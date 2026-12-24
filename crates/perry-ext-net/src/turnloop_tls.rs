@@ -143,6 +143,8 @@ pub struct TlsSession {
     server_name: Option<rustls::pki_types::ServerName<'static>>,
     /// The server's side of the connection; a client session has none.
     accepted: Option<Arc<Accepted>>,
+    /// What a client whose program judges the server's name asks it with.
+    asked: Option<Box<Asked>>,
     buffers: Buffers,
     handshaking: bool,
     handshake_reported: bool,
@@ -199,6 +201,7 @@ impl TlsSession {
             session,
             server_name,
             accepted: None,
+            asked: None,
             buffers: Buffers {
                 input: Vec::with_capacity(16 * 1024),
                 scratch: vec![0; SCRATCH_CAPACITY],
@@ -240,6 +243,24 @@ impl TlsSession {
     /// request keeps when it sends no SNI.
     pub fn server_name(&self) -> Option<&rustls::pki_types::ServerName<'static>> {
         self.server_name.as_ref()
+    }
+
+    /// The server a `checkServerIdentity` has to judge, once the handshake is
+    /// done. As in Node it is asked only about a chain that verified.
+    pub fn peer_to_judge(&self) -> Option<PeerToJudge> {
+        let asked = self.asked.as_deref()?;
+        let facts = crate::tls::HandshakeFacts::from_session(
+            self,
+            &asked.host,
+            asked.rejects,
+            Some(&asked.config),
+        );
+        facts.authorized.then(|| PeerToJudge {
+            host: asked.host.clone(),
+            rejects: asked.rejects,
+            certificate: facts.peer,
+            issuers: facts.issuers,
+        })
     }
 
     pub(crate) fn accepted(&self) -> Option<&Accepted> {
@@ -579,6 +600,66 @@ impl OtherHost {
     }
 }
 
+struct Asked {
+    host: String,
+    rejects: bool,
+    config: crate::tls::TlsClientConfigData,
+}
+
+/// A server with a verified chain, whose name the program judges.
+pub struct PeerToJudge {
+    host: String,
+    /// Whether a refusal ends the connection (`rejectUnauthorized`).
+    pub rejects: bool,
+    certificate: Vec<u8>,
+    issuers: crate::PeerIssuers,
+}
+
+impl PeerToJudge {
+    /// What `callback(host, certificate)` returns, or `Err` with what it threw.
+    pub fn ask(&self, callback: f64) -> Result<f64, f64> {
+        unsafe extern "C" {
+            fn js_tls_ask_identity(
+                callback: f64,
+                host: *const u8,
+                host_len: usize,
+                certificate: *const u8,
+                certificate_len: usize,
+                sent: *const u8,
+                sent_len: usize,
+                trusted: *const u8,
+                trusted_len: usize,
+                default_roots: i32,
+                threw: &mut i32,
+            ) -> f64;
+        }
+        let mut threw = 0;
+        let (host, certificate) = (self.host.as_bytes(), &self.certificate);
+        let (sent, trusted) = (&self.issuers.sent, &self.issuers.trusted);
+        // SAFETY: every slice lives through the call.
+        let answer = unsafe {
+            js_tls_ask_identity(
+                callback,
+                host.as_ptr(),
+                host.len(),
+                certificate.as_ptr(),
+                certificate.len(),
+                sent.as_ptr(),
+                sent.len(),
+                trusted.as_ptr(),
+                trusted.len(),
+                i32::from(self.issuers.trusts_default_roots),
+                &mut threw,
+            )
+        };
+        if threw != 0 {
+            Err(answer)
+        } else {
+            Ok(answer)
+        }
+    }
+}
+
 /// Parse a Node `servername` into the rustls type, keeping Node's error text.
 ///
 /// An IP literal is a valid `ServerName` but must not be sent as SNI; rustls
@@ -601,15 +682,27 @@ pub use perry_tls_session::verify::node_code;
 /// Construct a pure client codec for an independently owned phase-C transport.
 /// The caller stores this session in its existing connection record and owns
 /// all driver submissions; this function has no transport or JS side effects.
+/// With `custom_identity` the caller must ask the program about
+/// [`TlsSession::peer_to_judge`] before it uses the connection.
 pub fn open_client_session(
     servername: &str,
     verify: bool,
     alpn: Vec<Vec<u8>>,
     context: crate::ClientContext,
+    custom_identity: bool,
 ) -> Result<TlsSession, String> {
-    let config = crate::tls::TlsClientConfigData::for_alpn(alpn, context);
-    let config = crate::tls::build_client_config(verify, Some(&config))?;
-    TlsSession::client(config, server_name(servername)?)
+    let data = crate::tls::TlsClientConfigData::for_alpn(alpn, context, custom_identity);
+    let data = data.with_verifier();
+    let config = crate::tls::build_client_config(verify, Some(&data))?;
+    let mut session = TlsSession::client(config, server_name(servername)?)?;
+    session.asked = custom_identity.then(|| {
+        Box::new(Asked {
+            host: servername.to_owned(),
+            rejects: verify,
+            config: data,
+        })
+    });
+    Ok(session)
 }
 
 #[cfg(test)]

@@ -13,13 +13,6 @@ use x509_cert::der::{asn1::AnyRef, Decode, Encode};
 #[derive(Debug)]
 pub struct AcceptAnyChain;
 
-/// Key types this build cannot check but Node connects to. They are offered so
-/// such a server stays reachable; [`verdict`] never calls its peer authorized.
-const UNCHECKED_SCHEMES: [SignatureScheme; 2] = [
-    SignatureScheme::ECDSA_NISTP521_SHA512,
-    SignatureScheme::ED448,
-];
-
 /// The leaf's key algorithm identifier and key bits, when an algorithm of this
 /// build checks signatures made with it. Read without webpki, which refuses
 /// pre-v3 certificates.
@@ -71,12 +64,16 @@ pub(super) fn proves_possession(
     Some(proven)
 }
 
+/// Refuses a peer that does not prove it holds the leaf's key, and one with a
+/// key this build cannot check (Ed448, or a curve that TLS has no scheme for):
+/// anybody can send another server's certificate, whose fingerprint a program
+/// may trust.
 pub fn verify_possession(
     message: &[u8],
     leaf: &CertificateDer<'_>,
     signed: &DigitallySignedStruct,
 ) -> Result<HandshakeSignatureValid, rustls::Error> {
-    if proves_possession(message, leaf, signed) == Some(false) {
+    if proves_possession(message, leaf, signed) != Some(true) {
         return Err(rustls::Error::InvalidCertificate(
             rustls::CertificateError::BadSignature,
         ));
@@ -204,9 +201,7 @@ impl ServerCertVerifier for AcceptAnyChain {
 }
 
 pub fn offered_schemes() -> Vec<SignatureScheme> {
-    let mut schemes = signature_algorithms().supported_schemes();
-    schemes.extend(UNCHECKED_SCHEMES);
-    schemes
+    signature_algorithms().supported_schemes()
 }
 
 /// What a rejecting client's `verifier` says of the accepted `chain`; `Err` is

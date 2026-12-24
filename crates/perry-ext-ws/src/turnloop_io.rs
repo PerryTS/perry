@@ -602,38 +602,53 @@ pub(crate) fn connect(
 fn new_tls_session(host: &str) -> Result<perry_tls_session::TlsClientSession, String> {
     let config = tls_config()?;
     let name = perry_tls_session::server_name(host)?;
-    let mut session = perry_tls_session::TlsClientSession::new(config, name)?;
+    let mut session = perry_tls_session::TlsClientSession::new(&config, name)?;
     // Produce the ClientHello now, so `on_connect` has something to write.
     session.pump();
     Ok(session)
 }
 
-fn tls_config() -> Result<&'static turnloop_tls::ClientConfig, String> {
-    static CONFIG: OnceLock<Result<turnloop_tls::ClientConfig, String>> = OnceLock::new();
-    CONFIG
-        .get_or_init(|| {
-            let environment = perry_ffi::node_tls_client_environment();
-            let mut extra_ca_pem = Vec::new();
-            for pem in environment.ca_pems() {
-                extra_ca_pem.extend_from_slice(pem);
-                if !pem.ends_with(b"\n") {
-                    extra_ca_pem.push(b'\n');
-                }
-            }
-            let options = turnloop_tls::ClientOptions {
-                alpn: Vec::new(),
-                ca: None,
-                extra_ca_pem,
-                reject_unauthorized: !environment.accepts_invalid_certificates(),
-                enable_sni: true,
-                // `None` = perry-tls-session's client provider (ring, no key loader).
-                provider: None,
-            };
-            perry_tls_session::client::client_config(options, unix_seconds())
-                .map_err(|e| e.to_string())
-        })
-        .as_ref()
+/// Built again each time `tls.setDefaultCACertificates` replaces the roots.
+fn tls_config() -> Result<turnloop_tls::ClientConfig, String> {
+    type Built = Result<turnloop_tls::ClientConfig, String>;
+    static CONFIG: std::sync::Mutex<Option<(u64, Built)>> = std::sync::Mutex::new(None);
+    let mut built = CONFIG.lock().unwrap_or_else(|e| e.into_inner());
+    let known = built.as_ref().map(|(version, _)| *version);
+    let replaced = perry_ffi::replaced_default_ca(known);
+    let version = replaced.as_ref().map_or(0, |(version, _)| *version);
+    let current = built.take().filter(|(it, _)| *it == version);
+    let (_, config) =
+        built.insert(current.unwrap_or_else(|| (version, build_config(replaced.map(|it| it.1)))));
+    config
+        .clone()
         .map_err(|e| format!("TLS configuration: {e}"))
+}
+
+/// `replaced` is the PEM text that stands for every other root.
+fn build_config(replaced: Option<Vec<u8>>) -> Result<turnloop_tls::ClientConfig, String> {
+    use perry_tls_session::client;
+    let environment = perry_ffi::node_tls_client_environment();
+    let mut extra_ca_pem = Vec::new();
+    for pem in environment.ca_pems() {
+        extra_ca_pem.extend_from_slice(pem);
+        if !pem.ends_with(b"\n") {
+            extra_ca_pem.push(b'\n');
+        }
+    }
+    let options = turnloop_tls::ClientOptions {
+        alpn: Vec::new(),
+        ca: None,
+        extra_ca_pem,
+        reject_unauthorized: !environment.accepts_invalid_certificates(),
+        enable_sni: true,
+        // `None` = perry-tls-session's client provider (ring, no key loader).
+        provider: None,
+    };
+    match replaced {
+        Some(pem) => client::client_config_trusting(pem, options, unix_seconds()),
+        None => client::client_config(options, unix_seconds()),
+    }
+    .map_err(|e| e.to_string())
 }
 
 fn unix_seconds() -> u64 {

@@ -41,6 +41,7 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub mod client;
+mod nist;
 pub mod session;
 pub mod verify;
 pub use session::{needs_header, not_tls_code, TlsSession, NO_PEER_CERTIFICATE};

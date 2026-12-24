@@ -560,6 +560,14 @@
    "why": "Code address of module_constructor_identity_value, stored by arm_module_cjs_constructor_hook (native_module.rs:1093); function pointer."
   },
   {
+   "file": "crates/perry-stdlib/src/turnloop_tls_client.rs",
+   "names": [
+    "CONFIG"
+   ],
+   "verdict": "no_heap_address",
+   "why": "The version of the default CA list and the rustls configuration built from it: certificates copied out of the runtime's own Strings, never a JS value."
+  },
+  {
    "file": "crates/perry-stdlib/src/tls.rs",
    "names": [
     "NEXT_TLS_HANDLE_ID"

@@ -52,6 +52,7 @@ pub(crate) fn register_turnloop_server_session(
         ping_sent: Default::default(),
         settings_sent: Default::default(),
         timeout_callback: 0,
+        identity_callback: 0,
         turnloop_conn: 0,
     });
     if !encrypted {
@@ -224,6 +225,18 @@ pub(crate) fn queue_turnloop_session_tls_error(
         message,
         code: Some(code.to_string()),
         other_host,
+    });
+}
+
+/// The client's `checkServerIdentity` has to accept `peer` before the session
+/// uses the connection.
+pub(crate) fn queue_turnloop_identity(
+    session_handle: i64,
+    peer: perry_ext_net::turnloop_tls::PeerToJudge,
+) {
+    push_h2_event(Http2PendingEvent::ClientIdentity {
+        session_handle,
+        peer,
     });
 }
 

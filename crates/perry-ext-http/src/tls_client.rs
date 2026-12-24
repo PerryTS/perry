@@ -187,15 +187,17 @@ impl TlsOptions {
     /// The verifier a rejecting request with these options runs.
     pub(crate) fn node_verifier(&self) -> NodeVerifier {
         let skip_hostname = self.check_server_identity_callback != 0;
+        let issuers = &self.context.identity.issuers;
         if let Some(ca) = &self.context.ca {
-            return NodeVerifier::new(rustls::RootCertStore::empty().into(), ca, skip_hostname)
+            let ca = [&ca[..], issuers].concat();
+            return NodeVerifier::new(rustls::RootCertStore::empty().into(), &ca, skip_hostname)
                 .allow_partial_chain(self.context.allow_partial_trust_chain == Some(true));
         }
         let public = webpki_roots::TLS_SERVER_ROOTS.iter().cloned();
         let environment = perry_ffi::node_tls_client_environment();
         NodeVerifier::new(
             std::sync::Arc::new(public.collect()),
-            environment.ca_pems(),
+            &[environment.ca_pems(), issuers].concat(),
             skip_hostname,
         )
         .allow_partial_chain(self.context.allow_partial_trust_chain == Some(true))

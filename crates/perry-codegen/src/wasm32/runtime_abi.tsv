@@ -4464,6 +4464,7 @@ js_timer_tick	i32s
 js_timer_tick_if_refed	i32s	
 js_timer_unref	void	i64
 js_timer_validate_callback	i64	f64,i32s
+js_tls_ask_identity	f64	f64,ptr,usize,ptr,usize,ptr,usize,ptr,usize,i32s,ptr
 js_tls_check_server_identity	f64	f64,f64
 js_tls_client_attach_socket_prototype	void	i64
 js_tls_client_certificate	f64	i64,i32s,f64
@@ -4479,6 +4480,7 @@ js_tls_convert_alpn_protocols	f64	f64,f64
 js_tls_create_secure_context	f64	f64
 js_tls_create_server	i64	i64,i64
 js_tls_default_ca_is_configured	i32s	
+js_tls_default_ca_version	i64	
 js_tls_defaults_are_changed	i32s	
 js_tls_effective_version_mask	i32s	f64
 js_tls_get_ca_certificates	f64	f64
@@ -4527,6 +4529,7 @@ js_tls_socket_set_max_send_fragment	f64	i64,f64
 js_tls_tlssocket_constructor	i64	i64,i64
 js_tls_validate_connect_options	void	f64
 js_tls_validate_positional_connect_options	void	f64
+js_tls_with_default_ca	void	ptr,ptr
 js_to_integer_or_infinity	f64	f64
 js_to_numeric	f64	f64
 js_to_primitive	f64	f64,i32s
