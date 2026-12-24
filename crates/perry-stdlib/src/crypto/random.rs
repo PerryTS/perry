@@ -617,12 +617,8 @@ fn random_fill_element_size(buf: f64) -> usize {
 }
 
 fn raw_addr_from_value(value: f64) -> usize {
-    let bits = value.to_bits();
-    if (bits >> 48) >= 0x7FF8 {
-        (bits & 0x0000_FFFF_FFFF_FFFF) as usize
-    } else {
-        bits as usize
-    }
+    perry_runtime::buffer::object_address(value)
+        .unwrap_or_else(|| throw_invalid_random_fill_buffer(value))
 }
 
 fn throw_invalid_random_fill_buffer(value: f64) -> ! {

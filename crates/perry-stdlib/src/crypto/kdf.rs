@@ -426,14 +426,7 @@ unsafe fn argon2_value_bytes(bits: u64) -> Option<Vec<u8>> {
     if let Some(text) = js_string_bytes(bits).map(Zeroizing::new) {
         return Some(decode_string_bytes_with_tag(&text, EncodingTag::Utf8));
     }
-    let addr = if (bits >> 48) >= 0x7FF8 {
-        (bits & 0x0000_FFFF_FFFF_FFFF) as usize
-    } else {
-        bits as usize
-    };
-    if addr < 0x1000 {
-        return None;
-    }
+    let addr = perry_runtime::buffer::object_address(f64::from_bits(bits))?;
     if perry_runtime::typedarray_hook_slots::lookup_typed_array_kind(addr).is_some() {
         return perry_runtime::buffer::bytes::no_gc(|scope| {
             let value = f64::from_bits(JSValue::pointer(addr as *const u8).bits());
@@ -641,21 +634,15 @@ pub unsafe extern "C" fn js_crypto_timing_safe_equal(a_bits: f64, b_bits: f64) -
 }
 
 unsafe fn validate_timing_safe_equal_buffer_source(value: f64, arg_name: &str) -> Vec<u8> {
-    let addr = {
-        let bits = value.to_bits();
-        if (bits >> 48) >= 0x7FF8 {
-            (bits & 0x0000_FFFF_FFFF_FFFF) as usize
-        } else {
-            bits as usize
-        }
-    };
-    let is_key = perry_runtime::validators::is_key(value);
-    if let Some(bytes) = perry_runtime::buffer::bytes::no_gc(|scope| {
-        let value = f64::from_bits(JSValue::pointer(addr as *const u8).bits());
-        perry_runtime::buffer::bytes::bytes(value, scope)
-            .ok()
-            .filter(|_| !is_key)
-            .map(<[u8]>::to_vec)
+    let object = perry_runtime::buffer::object_address(value)
+        .filter(|_| !perry_runtime::validators::is_key(value));
+    if let Some(bytes) = object.and_then(|addr| {
+        perry_runtime::buffer::bytes::no_gc(|scope| {
+            let value = f64::from_bits(JSValue::pointer(addr as *const u8).bits());
+            perry_runtime::buffer::bytes::bytes(value, scope)
+                .ok()
+                .map(<[u8]>::to_vec)
+        })
     }) {
         return bytes;
     }
@@ -1407,12 +1394,12 @@ pub unsafe extern "C" fn js_crypto_hkdf_sync(
     keylen: f64,
 ) -> *mut perry_runtime::buffer::BufferHeader {
     use hkdf::Hkdf;
-    let digest = String::from_utf8_lossy(&bytes_from_ptr(digest_ptr))
+    let digest = String::from_utf8_lossy(&name_bytes_from_ptr(digest_ptr))
         .to_ascii_lowercase()
         .replace('-', "");
-    let ikm = secret_bytes_from_ptr(ikm_ptr);
     let salt = utf8_bytes_from_ptr(salt_ptr);
     let info = utf8_bytes_from_ptr(info_ptr);
+    let ikm = secret_bytes_from_ptr(ikm_ptr);
     let out_len = keylen as usize;
     // Cap at the largest HKDF output across supported digests (255*64 for
     // sha512); per-digest over-length is rejected by `expand` below.

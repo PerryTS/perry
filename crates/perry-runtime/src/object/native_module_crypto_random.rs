@@ -1,4 +1,3 @@
-use crate::value::value_addr;
 use crate::JSValue;
 
 fn number_arg(value: f64, name: &str) -> Option<f64> {
@@ -62,7 +61,7 @@ fn invalid_buf(value: f64) -> ! {
 pub(super) unsafe fn random_fill_sync(target: f64, offset_bits: f64, size_bits: f64) -> f64 {
     use rand::Rng;
 
-    let addr = value_addr(target);
+    let addr = crate::buffer::object_address(target).unwrap_or_else(|| invalid_buf(target));
     let elem_size = if let Some(kind) = crate::typedarray_hook_slots::lookup_typed_array_kind(addr)
     {
         crate::typedarray_hook_slots::elem_size_for_kind(kind).max(1)
@@ -250,4 +249,34 @@ pub(crate) unsafe fn create_hash_call(args_ptr: *const f64, args_len: usize) -> 
 crate::realm_decl! { "node:crypto.createHmac", effects = { coerce(arg(0), ShallowInspect); coerce(arg(1), ShallowInspect); reads(field(arg(2), encoding)); stores(fresh); returns(fresh("node:crypto.Hmac.prototype", fields = {_options: arg(2)})) } }
 pub(crate) unsafe fn create_hmac_call(args_ptr: *const f64, args_len: usize) -> f64 {
     stdlib_crypto_call("createHmac", args_ptr, args_len)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::exception::catch_js_throw;
+
+    #[test]
+    fn random_bytes_go_into_buffers_only() {
+        let _guard = crate::gc::global_side_table_test_lock();
+        let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+        use crate::buffer::bytes::{new_bytes, Brand, Init};
+        let (buffer, _pin) = new_bytes(Brand::Buffer, 8, Init::Zero);
+        let number = f64::from_bits(0x4010 << 48 | buffer.to_bits() & crate::value::POINTER_MASK);
+        let short = f64::from_bits(JSValue::try_short_string(b"x").unwrap().bits());
+        for value in [number, short, 1e300, undefined] {
+            assert!(
+                catch_js_throw(|| unsafe { random_fill_sync(value, undefined, undefined) })
+                    .is_err()
+            );
+            assert!(catch_js_throw(|| unsafe {
+                super::super::native_module_crypto_key_object::key_object_from(value)
+            })
+            .is_err());
+        }
+        let bytes = crate::buffer::bytes::no_gc(|scope| {
+            crate::buffer::bytes::bytes(buffer, scope).map(<[u8]>::to_vec)
+        });
+        assert_eq!(bytes.ok(), Some(vec![0; 8]));
+    }
 }
