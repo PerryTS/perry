@@ -18,12 +18,23 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
     minVersion: version, maxVersion: version, secureOptions, session: sessions[name],
   });
   socket.on("error", (error) => answer(error.code));
-  socket.on("session", (session) => (sessions[name] = session));
-  socket.on("secureConnect", () => setTimeout(() => {
-    sessions[name] ??= socket.getSession();
+  let connected = false;
+  // TLS 1.3 sends the session after the handshake, if at all, and a loaded machine sends it late.
+  const finish = (none) => {
+    if (socket.destroyed || !connected || !(sessions[name] || none)) return;
     answer(socket.isSessionReused());
     socket.destroy();
-  }, 300));
+  };
+  socket.on("session", (session) => {
+    if (socket.destroyed) return;
+    sessions[name] = session;
+    finish();
+  });
+  socket.on("secureConnect", () => {
+    connected = true;
+    finish();
+    setTimeout(finish, 3000, true);
+  });
 });
 `;
 const child = spawn("node", ["-e", client], { stdio: ["pipe", "pipe", "inherit"] });
