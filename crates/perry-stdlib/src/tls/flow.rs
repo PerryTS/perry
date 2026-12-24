@@ -13,6 +13,8 @@ use std::collections::VecDeque;
 
 /// Node's `highWaterMark` of a socket, for each direction.
 const HIGH_WATER_MARK: usize = 64 * 1024;
+/// The largest size `read()` takes, 1 GiB.
+const MAX_READ: f64 = 1_073_741_824.0;
 /// The callback of `end()`, which follows every write.
 const END: u64 = u64::MAX;
 
@@ -21,9 +23,13 @@ pub(super) struct Flow {
     /// `readableFlowing`: `None` until the program reads or pauses.
     flowing: Option<bool>,
     held: VecDeque<Vec<u8>>,
+    /// What the program already took of the first chunk.
+    taken: usize,
     held_len: usize,
+    /// The largest `read(size)`, which may wait for more than the mark.
+    largest_read: usize,
     read_stopped: bool,
-    /// The peer ended and `'end'` waits for `held`.
+    /// The peer ended and `'end'` was not heard yet.
     end_held: bool,
     destroyed: bool,
     ended: bool,
@@ -45,6 +51,33 @@ struct Write {
 }
 
 impl Flow {
+    fn full(&self) -> bool {
+        self.held_len >= HIGH_WATER_MARK.max(self.largest_read)
+    }
+
+    fn first_chunk(&self) -> usize {
+        self.held
+            .front()
+            .map_or(0, |chunk| chunk.len() - self.taken)
+    }
+
+    /// The first `size` held bytes, of which there are as many.
+    fn take(&mut self, size: usize) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(size);
+        while bytes.len() < size {
+            let chunk = &self.held[0][self.taken..];
+            let part = &chunk[..chunk.len().min(size - bytes.len())];
+            bytes.extend_from_slice(part);
+            self.taken += part.len();
+            if self.taken == self.held[0].len() {
+                self.held.pop_front();
+                self.taken = 0;
+            }
+        }
+        self.held_len -= size;
+        bytes
+    }
+
     pub(super) fn scan(&mut self, visitor: &mut perry_runtime::gc::RuntimeRootVisitor<'_>) {
         for write in self.writes.iter_mut().filter(|w| w.callback != 0) {
             visitor.visit_i64_slot(&mut write.callback);
@@ -67,6 +100,10 @@ fn with_flow<R>(handle: i64, f: impl FnOnce(&mut Flow) -> R) -> Option<R> {
         .get_mut(&handle)
         .filter(|socket| socket.live_transport)
         .map(|socket| f(&mut socket.flow))
+}
+
+pub(super) fn null() -> f64 {
+    f64::from_bits(JSValue::null().bits())
 }
 
 fn boolean(value: bool) -> f64 {
@@ -120,7 +157,7 @@ pub(super) unsafe fn on_data(handle: i64, bytes: Vec<u8>) {
         }
         flow.held_len += bytes.len();
         flow.held.push_back(bytes);
-        if flow.held_len >= HIGH_WATER_MARK && !flow.read_stopped {
+        if flow.full() && !flow.read_stopped {
             flow.read_stopped = true;
             turnloop_server::read(handle, false);
         }
@@ -137,11 +174,25 @@ pub(super) unsafe fn on_data(handle: i64, bytes: Vec<u8>) {
     }
 }
 
-/// `'end'`, once nothing is held.
+/// The peer ended: a last `'readable'`, for a reader that waited for more.
 pub(super) unsafe fn on_end(handle: i64) {
+    let open = with_flow(handle, |flow| {
+        flow.end_held = true;
+        !flow.destroyed
+    });
+    if open == Some(true) {
+        notify(handle, &"readable".into(), &[]);
+        run_poll_callback_checkpoint();
+        end_if_read(handle);
+    }
+}
+
+/// `'end'`, once nothing is held.
+unsafe fn end_if_read(handle: i64) {
     let heard = with_flow(handle, |flow| {
-        flow.end_held = !flow.held.is_empty();
-        !flow.end_held && !flow.destroyed
+        let heard = flow.end_held && flow.held.is_empty() && !flow.destroyed;
+        flow.end_held &= !heard;
+        heard
     });
     if heard == Some(true) {
         notify(handle, &"end".into(), &[]);
@@ -155,66 +206,70 @@ pub(super) unsafe fn on_end(handle: i64) {
 pub(super) unsafe fn on_flow(handle: i64) {
     loop {
         let next = with_flow(handle, |flow| {
-            let ready = flow.flowing == Some(true) && !flow.destroyed;
-            let bytes = ready.then(|| flow.held.pop_front()).flatten();
-            flow.held_len -= bytes.as_ref().map_or(0, Vec::len);
-            bytes
+            let ready = flow.flowing == Some(true) && !flow.destroyed && !flow.held.is_empty();
+            ready.then(|| flow.take(flow.first_chunk()))
         });
         let Some(bytes) = next.flatten() else { break };
         notify(handle, &"data".into(), &[buffer_from_bytes(&bytes)]);
         run_poll_callback_checkpoint();
     }
-    let left = with_flow(handle, |flow| {
-        if flow.held.is_empty() {
-            read_again(handle, flow);
-        }
-        (!flow.held.is_empty(), flow.end_held)
+    let held = with_flow(handle, |flow| {
+        read_again(handle, flow);
+        !flow.held.is_empty() && !flow.destroyed
     });
-    match left {
-        Some((true, _)) => {
-            notify(handle, &"readable".into(), &[]);
-        }
-        Some((false, true)) => on_end(handle),
-        _ => {}
+    if held == Some(true) {
+        notify(handle, &"readable".into(), &[]);
+    } else {
+        end_if_read(handle);
     }
 }
 
 fn read_again(handle: i64, flow: &mut Flow) {
-    if std::mem::take(&mut flow.read_stopped) {
+    if flow.read_stopped && !flow.full() {
+        flow.read_stopped = false;
         turnloop_server::read(handle, true);
     }
 }
 
+/// The size `read()` was asked for, `None` for a whole chunk.
+fn read_size(size: f64) -> Option<usize> {
+    let size = match size {
+        size if js_is_undefined_or_null(size) => f64::NAN,
+        size if size.is_finite() => size.trunc(),
+        size => perry_runtime::builtins::js_parse_int_value(size, 10.0),
+    };
+    if size > MAX_READ {
+        perry_runtime::validators::throw_out_of_range("size", "<= 1GiB", &size.to_string());
+    }
+    // A negative size reads nothing.
+    (!size.is_nan()).then_some(size as usize)
+}
+
 /// `socket.read([size])`.
 unsafe fn read(handle: i64, size: f64) -> f64 {
+    let size = read_size(size);
     let taken = with_flow(handle, |flow| {
-        let all = flow.held.make_contiguous().concat();
-        let size = if size.is_nan() {
-            all.len()
-        } else {
-            size as usize
+        let size = size.unwrap_or_else(|| flow.first_chunk());
+        flow.largest_read = flow.largest_read.max(size);
+        let size = match size {
+            // What is left after the end is all there will be.
+            size if size > flow.held_len && !flow.end_held => 0,
+            size => size.min(flow.held_len),
         };
-        // What is left after the end is all there will be.
-        if all.is_empty() || size == 0 || (size > all.len() && !flow.end_held) {
-            return None;
-        }
-        let rest = all[size.min(all.len())..].to_vec();
-        flow.held_len = rest.len();
-        flow.held.clear();
-        if !rest.is_empty() {
-            flow.held.push_back(rest);
-            return Some((all[..size].to_vec(), false));
-        }
+        let bytes = flow.take(size);
         read_again(handle, flow);
-        Some((all, flow.end_held))
+        (bytes, flow.end_held && flow.held.is_empty())
     });
-    let Some((bytes, end)) = taken.flatten() else {
-        return f64::from_bits(JSValue::null().bits());
+    let Some((bytes, end)) = taken.filter(|(bytes, _)| !bytes.is_empty()) else {
+        return null();
     };
     if end {
         schedule(handle);
     }
-    buffer_from_bytes(&bytes)
+    let scope = RuntimeHandleScope::new();
+    let chunk = scope.root_nanbox_f64(buffer_from_bytes(&bytes));
+    emit(handle, &"data".into(), &[chunk.get_nanbox_f64()]);
+    chunk.get_nanbox_f64()
 }
 
 // ── Writing ─────────────────────────────────────────────────────────────────
@@ -298,8 +353,6 @@ fn destroy(handle: i64, error: f64) -> f64 {
         if std::mem::replace(&mut flow.destroyed, true) {
             return false;
         }
-        flow.held.clear();
-        flow.held_len = 0;
         flow.error = (!js_is_undefined_or_null(error)).then_some(error);
         true
     });
@@ -449,7 +502,7 @@ pub(super) fn property(handle: i64, name: &str) -> Option<f64> {
     with_flow(handle, |flow| match name {
         "readableFlowing" => Some(match flow.flowing {
             Some(flowing) => boolean(flowing),
-            None => f64::from_bits(JSValue::null().bits()),
+            None => null(),
         }),
         "readableLength" => Some(flow.held_len as f64),
         "writableLength" => Some(flow.queued as f64),

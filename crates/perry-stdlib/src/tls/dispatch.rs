@@ -19,9 +19,8 @@ use super::{
     js_tls_socket_get_peer_finished, js_tls_socket_get_peer_x509_certificate,
     js_tls_socket_get_protocol, js_tls_socket_get_session, js_tls_socket_get_shared_sigalgs,
     js_tls_socket_get_x509_certificate, js_tls_socket_is_session_reused,
-    js_tls_socket_set_key_cert, js_tls_socket_set_max_send_fragment, jsvalue_to_bytes,
-    nanbox_handle, nanbox_str, raw_handle_value, server_tls, servers, sockets, undefined,
-    TAG_UNDEFINED_BITS,
+    js_tls_socket_set_key_cert, js_tls_socket_set_max_send_fragment, nanbox_handle, nanbox_str,
+    raw_handle_value, server_tls, servers, sockets, undefined, TAG_UNDEFINED_BITS,
 };
 
 /// Whether `handle` is an established server-side connection.
@@ -92,9 +91,9 @@ fn tls_socket_introspection_method_name_static(method: &str) -> Option<&'static 
 }
 
 fn tls_socket_server_method_name_static(method: &str) -> Option<&'static [u8]> {
-    tls_socket_introspection_method_name_static(method).or_else(|| match method {
-        _ => flow::method_name(method).or_else(|| event_method_name_static(method)),
-    })
+    tls_socket_introspection_method_name_static(method)
+        .or_else(|| flow::method_name(method))
+        .or_else(|| event_method_name_static(method))
 }
 
 /// `js_class_method_bind` retains the name pointer in the closure, so make a
@@ -109,7 +108,8 @@ unsafe fn bind_static_handle_method(handle: i64, method: &'static [u8]) -> f64 {
 
 pub fn should_dispatch_tls_handle(handle: i64, method: &str) -> bool {
     // A program can count until the last connection of a closed server ends.
-    if method == "getConnections" && is_closed_tls_handle(handle) {
+    // `null` ends the loop of a program that reads a closed socket.
+    if matches!(method, "getConnections" | "read") && is_closed_tls_handle(handle) {
         return true;
     }
     if is_tls_server_handle(handle) {
@@ -147,6 +147,9 @@ pub unsafe fn dispatch_tls_handle(handle: i64, method: &str, args: &[f64]) -> f6
         let count = count.unwrap_or(0) as f64;
         perry_ext_net::native_transport::report_connections(undefined(), callback, count);
         return nanbox_handle(handle);
+    }
+    if method == "read" && is_closed_tls_handle(handle) {
+        return flow::null();
     }
     if is_tls_server_handle(handle) {
         match method {

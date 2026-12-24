@@ -51,15 +51,15 @@ const cases: [string, (socket: any, log: Log) => void, any?][] = [
   }],
   ["peer resets", (s, log) => {
     s.on("error", () => {});
-    s.write(big);
-    s.write(big, (error: any) => log("cb", Boolean(error)));
+    // More than the kernel can take before the reset.
+    s.write(Buffer.alloc(30_000_000), (error: any) => log("cb", Boolean(error)));
   }, { reset: true }],
   ["error in the callback", (s) => s.write("hello", () => { setImmediate(() => s.end()); throw new Error("thrown"); })],
   ["error in a listener", (s, log) => {
-    s.on("data", () => { log("data"); throw new Error("thrown by data"); });
+    // Ends only now: the client's data may also come after the end was sent.
+    s.on("data", () => { log("data"); s.end("bye", () => log("ended")); throw new Error("thrown by data"); });
     s.on("end", () => log("end"));
     s.on("close", () => { throw new Error("thrown by close"); });
-    s.end("bye", () => log("ended"));
   }],
 ];
 
@@ -100,8 +100,8 @@ for (const [name, act, how = {}] of cases) {
   await once(server, "close");
   if (how.reset) relay.close();
   await wait(10);
-  // How much of it was sent before the socket was destroyed is a race.
-  if (how.reset || name === "destroy before" || name === "after the end") got = -1;
+  // How much of it was sent, and read before the reset, is a race.
+  if (how.reset || name.startsWith("destroy ") || name === "after the end") got = -1;
   console.log(`${name}:`, lines.join(" | "), "| client", got);
 }
 
