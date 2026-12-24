@@ -37,7 +37,7 @@ use perry_ffi::{
 };
 use rusqlite::{CachedStatement, Connection, Statement};
 use std::ops::{Deref, DerefMut};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
 unsafe extern "C" {
@@ -111,7 +111,9 @@ pub struct SqliteDbHandle {
     readonly: bool,
     /// The function that gets each SQL string before it runs, or undefined.
     /// A GC root, visited by the scanner `open` registers.
-    verbose: f64,
+    verbose: AtomicU64,
+    /// The JS thread that opened the database: only its collector visits `verbose`.
+    agent: u64,
     /// A call runs the logger: every other call on the database is refused.
     busy: AtomicBool,
     /// Iterations in progress: a call that can write is refused.
@@ -121,6 +123,14 @@ pub struct SqliteDbHandle {
 }
 
 impl SqliteDbHandle {
+    fn verbose(&self) -> f64 {
+        f64::from_bits(self.verbose.load(Ordering::Relaxed))
+    }
+
+    fn set_verbose(&self, function: f64) {
+        self.verbose.store(function.to_bits(), Ordering::Relaxed);
+    }
+
     fn is_busy(&self) -> bool {
         self.busy.load(Ordering::Relaxed)
     }

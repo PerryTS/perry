@@ -6,6 +6,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Mutex, Once};
 use std::time::Duration;
 
+use perry_ffi::agent_post::current_agent;
 use perry_ffi::handle_lifecycle::ParkedPayloadOwner;
 use perry_ffi::{
     alloc_string, call_value, register_handle, Handle, JsThis, JsValue, NativeRegistrationIdentity,
@@ -162,30 +163,61 @@ pub(crate) fn open(filename: f64, options: f64) -> Result<Handle, Failure> {
     conn.busy_timeout(Duration::from_millis(timeout.to_number() as u64))?;
     conn.set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)?;
     crate::dispatch_ext::ensure_registered();
+    close_with_the_thread();
     if !nullish(verbose.get()) {
-        static SCAN: Once = Once::new();
-        SCAN.call_once(|| {
-            perry_ffi::index_handle_type::<SqliteDbHandle>();
-            perry_ffi::gc_register_mutable_root_scanner_named(
-                "perry-ext-better-sqlite3",
-                |visitor| {
-                    perry_ffi::iter_handles_of_mut::<SqliteDbHandle, _>(|db| {
-                        visitor.visit_nanbox_f64_slot(&mut db.verbose);
-                    })
-                },
-            );
-        });
+        scan_roots();
     }
     Ok(register_handle(SqliteDbHandle {
         conn: Mutex::new(Some(conn)),
         name,
         memory,
         readonly,
-        verbose: verbose.get(),
+        verbose: verbose.get().to_bits().into(),
+        agent: current_agent(),
         busy: false.into(),
         iterators: 0.into(),
         transactions: false.into(),
     }))
+}
+
+/// Let the collector of this thread see the JS values that its databases keep.
+fn scan_roots() {
+    perry_ffi::gc_register_mutable_root_scanner_named("perry-ext-better-sqlite3", |visitor| {
+        let agent = current_agent();
+        // Shared borrows: a query of another thread does not hold up this one.
+        perry_ffi::iter_handles_of::<SqliteDbHandle, _>(|db| {
+            // A database of another thread keeps values of that thread's heap.
+            if db.agent == agent {
+                let mut verbose = db.verbose();
+                visitor.visit_nanbox_f64_slot(&mut verbose);
+                db.set_verbose(verbose);
+            }
+        });
+    });
+}
+
+/// A thread that ends closes the databases it opened, as in better-sqlite3.
+fn close_with_the_thread() {
+    static HOOK: Once = Once::new();
+    HOOK.call_once(|| {
+        perry_ffi::index_handle_type::<SqliteDbHandle>();
+        perry_ffi::agent_post::register_retire_hook(close_databases_of);
+    });
+}
+
+/// Runs no JS: the heap of `agent` is about to go.
+extern "C" fn close_databases_of(agent: u64) {
+    let mut databases = Vec::new();
+    perry_ffi::iter_handle_ids_of::<SqliteDbHandle, _>(|handle| databases.push(handle));
+    for handle in databases {
+        // SQLite cannot close under a cursor that was left half way.
+        let close = perry_ffi::with_handle::<SqliteDbHandle, _, _>(handle, |db| {
+            db.agent == agent && !db.iterates()
+        });
+        if close == Some(true) {
+            perry_ffi::drop_handle(handle);
+        }
+    }
 }
 
 fn connect(path: &str, readonly: bool, must_exist: bool) -> Result<Connection, Failure> {
@@ -226,7 +258,7 @@ pub extern "C" fn js_sqlite_close(db_handle: Handle) -> i32 {
         failure.throw();
     }
     let conn = perry_ffi::with_handle_mut::<SqliteDbHandle, _, _>(db_handle, |db| {
-        db.verbose = undefined();
+        db.set_verbose(undefined());
         db.lock().take()
     })
     .flatten();
@@ -313,7 +345,7 @@ pub(crate) fn pragma_rows(
 }
 
 fn has_logger(db_handle: Handle) -> bool {
-    perry_ffi::with_handle::<SqliteDbHandle, _, _>(db_handle, |db| !nullish(db.verbose))
+    perry_ffi::with_handle::<SqliteDbHandle, _, _>(db_handle, |db| !nullish(db.verbose()))
         .unwrap_or(false)
 }
 
@@ -330,7 +362,7 @@ pub(crate) fn log(db_handle: Handle, sql: &str) -> Result<(), Failure> {
     };
     let sql = bits(JsValue::from_string_ptr(alloc_string(sql).as_raw()));
     // Read after the allocation: a collection moves the function.
-    let logger = perry_ffi::with_handle::<SqliteDbHandle, _, _>(db_handle, |db| db.verbose);
+    let logger = perry_ffi::with_handle::<SqliteDbHandle, _, _>(db_handle, |db| db.verbose());
     let logger = logger.unwrap_or_else(undefined);
     set_busy(true);
     let logged = perry_ffi::catch_throw(|| unsafe {
