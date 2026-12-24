@@ -1,0 +1,1 @@
+`agent.keepAlive = true` on an existing `http.Agent` keeps its connections; the value was read as `false`. `http.ClientRequest` has `rawListeners`, `listeners`, `emit` and `prependOnceListener` as methods that a program can read.

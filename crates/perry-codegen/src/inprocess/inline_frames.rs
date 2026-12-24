@@ -45,6 +45,9 @@
 //!   that makes "can record frames" and "can reach the collector" one thing:
 //!   an inlined call is either gc-leaf (or an intrinsic / inline asm), or it
 //!   gets a chain; anything else fails the compile.
+//!   A call of a statement the HIR inliner copied names the statement's
+//!   function itself (`COPIED_FRAME_ATTR`), and that function is the
+//!   innermost element of its chain, whether LLVM inlined the call or not.
 //! - [`finish`], after the rewrite: the debug info [`prepare`] created goes
 //!   again (a normal build has none).
 
@@ -153,6 +156,27 @@ fn has_string_attr(inst: LLVMValueRef, callee: Option<LLVMValueRef>, key: &str) 
             )
             .is_null()
         })
+    }
+}
+
+/// The function whose copied statement makes the call `inst`
+/// (`RegCounter::copied_frame`).
+fn copied_frame(inst: LLVMValueRef) -> Option<String> {
+    let key = crate::function::COPIED_FRAME_ATTR;
+    unsafe {
+        let attr = LLVMGetCallSiteStringAttribute(
+            inst,
+            LLVMAttributeFunctionIndex,
+            key.as_ptr().cast(),
+            key.len() as u32,
+        );
+        if attr.is_null() {
+            return None;
+        }
+        let mut len = 0u32;
+        let value = LLVMGetStringAttributeValue(attr, &mut len);
+        let bytes = std::slice::from_raw_parts(value.cast::<u8>(), len as usize);
+        Some(String::from_utf8_lossy(bytes).into_owned())
     }
 }
 
@@ -298,7 +322,18 @@ pub(super) fn prepare(module: &Module<'_>, mut scopes: Scopes) -> Option<Prepare
         .filter(|&f| is_definition(f) && has_fn_enum_attr(f, always))
         .map(|f| f as usize)
         .collect();
-    if inlinable.is_empty() {
+    // The calls of statements the HIR inliner copied, per function.
+    let mut copied: HashMap<usize, Vec<LLVMValueRef>> = HashMap::new();
+    for &f in all.iter().filter(|&&f| is_definition(f)) {
+        let calls: Vec<_> = instructions(f)
+            .into_iter()
+            .filter(|&i| may_record(i) && copied_frame(i).is_some())
+            .collect();
+        if !calls.is_empty() {
+            copied.insert(f as usize, calls);
+        }
+    }
+    if inlinable.is_empty() && copied.is_empty() {
         return None;
     }
     let frames: HashSet<String> = all
@@ -310,6 +345,17 @@ pub(super) fn prepare(module: &Module<'_>, mut scopes: Scopes) -> Option<Prepare
     let ctx = unsafe { LLVMGetModuleContext(module.as_mut_ptr()) };
     let noinline = unsafe { LLVMCreateEnumAttribute(ctx, enum_kind("noinline"), 0) };
     let nomerge = unsafe { LLVMCreateEnumAttribute(ctx, enum_kind("nomerge"), 0) };
+
+    for &inst in copied.values().flatten() {
+        unsafe { LLVMAddCallSiteAttribute(inst, LLVMAttributeFunctionIndex, nomerge) };
+        // A module split into units may have the statement's function in
+        // another one. Only the attribute names it here, so nothing declared it.
+        let symbol = copied_frame(inst).expect("collected by it");
+        if module.get_function(&symbol).is_none() {
+            let ty = module.get_context().void_type().fn_type(&[], false);
+            module.add_function(&symbol, ty, None);
+        }
+    }
 
     // Bodies with a call that can record frames, and `nomerge` on those calls:
     // two such calls inlined into one caller must keep their own records.
@@ -356,6 +402,7 @@ pub(super) fn prepare(module: &Module<'_>, mut scopes: Scopes) -> Option<Prepare
     fn bound(
         f: usize,
         sites: &HashMap<usize, Vec<usize>>,
+        copied: &HashMap<usize, Vec<LLVMValueRef>>,
         memo: &mut HashMap<usize, u64>,
         open: &mut HashSet<usize>,
     ) -> u64 {
@@ -365,9 +412,10 @@ pub(super) fn prepare(module: &Module<'_>, mut scopes: Scopes) -> Option<Prepare
         if !open.insert(f) {
             return 0;
         }
-        let mut total = 0u64;
+        // At most one more chain for each call of a copied statement.
+        let mut total = copied.get(&f).map_or(0, |calls| calls.len() as u64);
         for &callee in sites.get(&f).map(Vec::as_slice).unwrap_or(&[]) {
-            total = total.saturating_add(1 + bound(callee, sites, memo, open));
+            total = total.saturating_add(1 + bound(callee, sites, copied, memo, open));
         }
         open.remove(&f);
         memo.insert(f, total);
@@ -386,7 +434,8 @@ pub(super) fn prepare(module: &Module<'_>, mut scopes: Scopes) -> Option<Prepare
     let mut refused = 0usize;
     let mut scoped: HashSet<usize> = inlinable.clone();
     // One budget for the module: chain indices are module-wide (`stamp`).
-    let mut budget = u64::from(MAX_INLINE_CHAINS);
+    let mut budget = u64::from(MAX_INLINE_CHAINS)
+        .saturating_sub(copied.values().map(|calls| calls.len() as u64).sum());
     // R-INLINE-PAYS (`inline_pays`): a body only chains admit, with a call
     // that needs a chain, is inlined only where the copy pays.
     let limits = super::inline_pays::Limits::from_env();
@@ -485,7 +534,13 @@ pub(super) fn prepare(module: &Module<'_>, mut scopes: Scopes) -> Option<Prepare
                     stack_maps
                 );
             }
-            let cost = 1 + bound(callee as usize, &callee_map, &mut memo, &mut HashSet::new());
+            let cost = 1 + bound(
+                callee as usize,
+                &callee_map,
+                &copied,
+                &mut memo,
+                &mut HashSet::new(),
+            );
             // Refused: a caller without stack maps has no record to carry the
             // chain, a function past the chain limit cannot name more, and a
             // body with no function the link keeps has no frame to name (a
@@ -704,11 +759,13 @@ pub(super) fn stamp(module: &Module<'_>, prepared: &Prepared, emit_asm: bool) ->
                 continue;
             }
             let loc = unsafe { LLVMInstructionGetDebugLoc(inst) };
-            if loc.is_null() {
-                continue;
-            }
-            let mut at = unsafe { LLVMDILocationGetInlinedAt(loc) };
-            if at.is_null() || !may_record(inst) {
+            let mut at = if loc.is_null() {
+                std::ptr::null_mut()
+            } else {
+                unsafe { LLVMDILocationGetInlinedAt(loc) }
+            };
+            let copied = copied_frame(inst);
+            if (at.is_null() && copied.is_none()) || !may_record(inst) {
                 // Not inlined, or frame-silent (gc-leaf, intrinsic, asm).
                 continue;
             }
@@ -736,8 +793,11 @@ pub(super) fn stamp(module: &Module<'_>, prepared: &Prepared, emit_asm: bool) ->
             };
             // Innermost first; the last `inlinedAt` is in `f` itself, whose
             // frame is the physical one.
-            let mut chain = vec![scope_name(unsafe { LLVMDILocationGetScope(loc) })?];
-            loop {
+            let mut chain = Vec::new();
+            if !at.is_null() {
+                chain.push(scope_name(unsafe { LLVMDILocationGetScope(loc) })?);
+            }
+            while !at.is_null() {
                 let next = unsafe { LLVMDILocationGetInlinedAt(at) };
                 if next.is_null() {
                     break;
@@ -773,6 +833,16 @@ pub(super) fn stamp(module: &Module<'_>, prepared: &Prepared, emit_asm: bool) ->
             // owns no frame holds no JS call of its own.)
             if !prepared.frames.contains(&fname) && chain.last() == Some(&fname) {
                 chain.pop();
+            }
+            // The copied statement's own function is the innermost frame.
+            if let Some(symbol) = copied {
+                let named = frame_function(module, &symbol).ok_or_else(|| {
+                    anyhow!(
+                        "R-INLINE-FRAMES: `{symbol}`, copied into `{fname}`, has no function \
+                         the link keeps to name its frame"
+                    )
+                })?;
+                chain.insert(0, named);
             }
             if chain.is_empty() {
                 // Every frame of this call is physical.

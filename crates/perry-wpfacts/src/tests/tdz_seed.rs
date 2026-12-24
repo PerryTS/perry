@@ -2,8 +2,8 @@
 //! and its cell is seeded with the dead-zone marker (`PreallocateTdzBoxes`).
 //! The marker is not a value: a program read that finds it throws a
 //! ReferenceError (`js_box_get_bits`), so only initialized values flow out
-//! of the read. Only a class capture snapshot (a TDZ-suppressed read) takes
-//! `undefined` from a cell in its dead zone.
+//! of the read. A class that is evaluated before the initializer holds a
+//! one-element cell, which is empty in the dead zone.
 
 use super::*;
 
@@ -58,11 +58,10 @@ fn hoisted_declaration_reads_a_string_let() {
 }
 
 #[test]
-fn class_capture_snapshot_keeps_the_dead_zone_undefined() {
+fn a_class_capture_keeps_the_dead_zone_undefined() {
     // The class is evaluated and constructed while `x` is in its dead zone:
-    // the capture snapshot takes `undefined` (no ReferenceError), and the
-    // refresh after the initializer republishes the string. A read through
-    // the snapshot sees both.
+    // it holds the cell `x` is stored in. A method checks that the cell is
+    // filled (its `length`), then reads the element.
     let pf = facts(
         "function run() {
            class C { n() { return x.length } static s() { return x.length } }
@@ -74,7 +73,12 @@ fn class_capture_snapshot_keeps_the_dead_zone_undefined() {
     // Both reads run after `x` is initialised (the methods are called after
     // the `let`, node prints 6): a String, plus the dead-zone `undefined` as
     // a TypeError arm (TESTRULE1 B5).
-    for s in sites_of(&pf, "length") {
+    let (cell, reads): (Vec<_>, Vec<_>) = sites_of(&pf, "length")
+        .into_iter()
+        .partition(|s| s.receivers.iter().all(|r| r.contains("[lit#")));
+    assert!(cell.iter().all(|s| s.verdict == Verdict::OwnLength));
+    assert_eq!(reads.len(), 2, "{}", pf.dump_text());
+    for s in reads {
         assert!(
             s.verdict == Verdict::OwnLength
                 && s.receivers

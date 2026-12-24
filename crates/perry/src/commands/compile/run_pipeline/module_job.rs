@@ -520,8 +520,9 @@ pub(super) fn run_all(
                             )
                         })
                         .unwrap_or_default();
+                    let outcome = if result.is_ok() { "finished" } else { "FAILED" };
                     eprintln!(
-                        "[perry] codegen: module job {} finished in {:.2}s (source {} bytes, {} callables, estimate {:.0} MiB{peak})",
+                        "[perry] codegen: module job {} {outcome} in {:.2}s (source {} bytes, {} callables, estimate {:.0} MiB{peak})",
                         module_name,
                         started.elapsed().as_secs_f64(),
                         fs::metadata(path).map(|m| m.len()).unwrap_or(0),

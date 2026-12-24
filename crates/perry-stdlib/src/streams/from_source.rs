@@ -1,14 +1,13 @@
 //! `ReadableStream.from(iterable)`, the Blob and Response body bridges, and the `renderToReadableStream` backend.
 
 use super::{
-    alloc_readable, alloc_readable_from_bytes, ensure_gc_registered, js_array_alloc, js_array_get,
-    js_array_is_array, js_array_length, js_array_push_f64, js_iterator_to_array,
-    js_nanbox_get_pointer, js_native_call_value, js_object_get_field_by_name, js_promise_reason,
-    js_promise_run_microtasks, js_promise_state, js_promise_value, js_string_from_bytes,
-    js_value_is_promise, provider_js_ffi_root_get_nanbox, provider_js_ffi_root_push_nanbox,
-    provider_js_ffi_root_scope_enter, provider_js_ffi_root_scope_exit, rs_rec, stream_value,
-    throw_type_error, JSValue, ObjectHeader, Promise, ReadableState, RsRef, POINTER_MASK, TAG_TRUE,
-    TAG_UNDEFINED,
+    alloc_readable, alloc_readable_from_bytes, box_promise, capture_stream, captured_stream,
+    controller::error_if_open, controller_stream_id, controller_value, ensure_gc_registered,
+    invoke_start, js_closure_alloc, js_closure_get_capture_ptr, js_closure_set_capture_ptr,
+    js_native_call_value, js_promise_rejected, js_promise_then,
+    js_readable_stream_controller_close, js_readable_stream_controller_enqueue,
+    make_type_error_with_code, pull, rs_rec, state, stream_value, throw_type_error_with_code,
+    ClosureHeader, JSValue, JsFunctionInfo, JsThis, ReadableState, RsRef, TAG_NULL, TAG_UNDEFINED,
 };
 
 // Refs #915 (effect smoke fallback path): the `crate::fetch::*` helpers
@@ -43,313 +42,227 @@ pub unsafe extern "C" fn js_readable_stream_from_response(_resp_id: f64) -> f64 
     alloc_readable_from_bytes(Vec::new()).value()
 }
 
-pub(super) fn ptr_addr_from_nanbox(value: f64) -> Option<usize> {
-    let bits = value.to_bits();
-    let top = bits >> 48;
-    if top == 0x7FFD || top == 0x7FFF {
-        Some((bits & POINTER_MASK) as usize)
-    } else if top == 0 && perry_runtime::value::addr_class::is_above_handle_band(bits as usize) {
-        Some(bits as usize)
-    } else {
-        None
-    }
+fn is_object(value: f64) -> bool {
+    JSValue::from_bits(value.to_bits()).is_pointer()
 }
 
-pub(super) unsafe fn chunks_from_array_ptr(arr_ptr: *const perry_runtime::ArrayHeader) -> Vec<u64> {
-    let len = js_array_length(arr_ptr);
-    (0..len).map(|i| js_array_get(arr_ptr, i).bits()).collect()
-}
-
-pub(super) unsafe fn chunks_from_sync_iterable(value: f64) -> Option<Vec<u64>> {
-    // `[Symbol.iterator]()` is JS: the iterable is rooted for the compare.
-    let scope = perry_runtime::gc::RuntimeHandleScope::new();
-    let value = scope.root_nanbox_f64(value);
-    let iter = perry_runtime::symbol::js_get_iterator(value.get_nanbox_f64());
-    if iter.to_bits() == value.get_nanbox_f64().to_bits() {
-        return None;
-    }
-    let arr = js_iterator_to_array(iter);
-    Some(chunks_from_array_ptr(arr))
-}
-
-pub(super) struct ReadableFromSource {
-    chunks: Vec<u64>,
-    error: Option<u64>,
-}
-
-impl ReadableFromSource {
-    fn closed(chunks: Vec<u64>) -> Self {
-        Self {
-            chunks,
-            error: None,
-        }
-    }
-}
-
-pub(super) enum SettledValue {
-    Fulfilled(f64),
-    Rejected(u64),
-    Pending,
-}
-
-pub(super) unsafe fn is_callable_value(value: f64) -> bool {
-    let raw = js_nanbox_get_pointer(value);
-    raw >= 0x10000 && perry_runtime::closure::is_closure_ptr(raw as usize)
-}
-
-pub(super) unsafe fn async_iterator_method(value: f64) -> Option<f64> {
+/// `value[Symbol.asyncIterator]`; undefined when there is none.
+unsafe fn async_iterator_method(value: f64) -> f64 {
     let sym = perry_runtime::symbol::well_known_symbol("asyncIterator");
-    if sym.is_null() {
-        return None;
+    if sym.is_null() || !is_object(value) {
+        return f64::from_bits(TAG_UNDEFINED);
     }
     let sym_value = f64::from_bits(JSValue::pointer(sym as *const u8).bits());
-    let method = perry_runtime::symbol::js_object_get_symbol_property(value, sym_value);
-    is_callable_value(method).then_some(method)
+    perry_runtime::symbol::js_object_get_symbol_property(value, sym_value)
 }
 
 /// Whether `value` has a callable `Symbol.asyncIterator` (without calling it).
 pub(crate) unsafe fn has_async_iterator(value: f64) -> bool {
-    async_iterator_method(value).is_some()
+    let method = async_iterator_method(value);
+    is_object(method)
+        && perry_runtime::closure::is_closure_ptr(perry_runtime::value::js_nanbox_get_pointer(
+            method,
+        ) as usize)
 }
 
-/// `value` is rooted by the caller: the `Symbol.asyncIterator` getter is JS.
-pub(super) unsafe fn call_symbol_async_iterator(
-    value: &perry_runtime::gc::RuntimeHandle<'_>,
-) -> Option<f64> {
-    let method = async_iterator_method(value.get_nanbox_f64())?;
-    let iterator = js_native_call_value(method, value.get_nanbox_f64(), std::ptr::null(), 0);
-    if iterator.to_bits() == TAG_UNDEFINED {
-        None
-    } else {
-        Some(iterator)
-    }
+unsafe fn property(object: f64, name: &str) -> f64 {
+    perry_runtime::value::js_get_property(object, name.as_ptr() as i64, name.len() as i64)
 }
 
-pub(super) unsafe fn has_iterator_next(value: f64) -> bool {
-    let ptr = js_nanbox_get_pointer(value);
-    if ptr == 0 {
-        return false;
+/// A closure over the traced values `captures`.
+pub(super) fn capturing(
+    info: *const JsFunctionInfo,
+    captures: &[perry_runtime::gc::RuntimeHandle<'_>],
+) -> *mut ClosureHeader {
+    let closure = js_closure_alloc(info, captures.len() as u32);
+    for (i, value) in (0..).zip(captures) {
+        js_closure_set_capture_ptr(closure, i, value.get_nanbox_u64() as i64);
     }
-    let obj = ptr as *const ObjectHeader;
-    let next_key = js_string_from_bytes(b"next".as_ptr(), 4);
-    let next = js_object_get_field_by_name(obj, next_key);
-    is_callable_value(f64::from_bits(next.bits()))
+    closure
 }
 
-pub(super) unsafe fn await_maybe_promise(value: f64) -> SettledValue {
-    if js_value_is_promise(value) == 0 {
-        return SettledValue::Fulfilled(value);
-    }
-    let promise = js_nanbox_get_pointer(value) as *mut Promise;
-    if promise.is_null() {
-        return SettledValue::Fulfilled(value);
-    }
+pub(super) fn captured(closure: *const ClosureHeader, index: u32) -> f64 {
+    f64::from_bits(js_closure_get_capture_ptr(closure, index) as u64)
+}
 
-    // The microtask drain runs JS: a collection inside it may move the
-    // promise, so the frame roots it and re-reads it after every drain.
+/// `ReadableStream.from(iterable)` (ReadableStreamFromIterable): each pull
+/// asks the iterator for one item and waits for it, and a cancel calls its
+/// `return()`. `next` is looked up once.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_readable_stream_from_iterable(value: f64) -> f64 {
+    ensure_gc_registered();
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
-    let held = scope.root_raw_mut_ptr(promise);
-    for _ in 0..100_000 {
-        if js_promise_state(held.get_raw_mut_ptr()) != 0 {
-            break;
-        }
-        if js_promise_run_microtasks() == 0 {
-            break;
-        }
+    let value = scope.root_nanbox_f64(value);
+    let method = async_iterator_method(value.get_nanbox_f64());
+    let iterator = if matches!(method.to_bits(), TAG_UNDEFINED | TAG_NULL) {
+        perry_runtime::symbol::js_get_iterator(value.get_nanbox_f64())
+    } else {
+        js_native_call_value(method, value.get_nanbox_f64(), std::ptr::null(), 0)
+    };
+    if !is_object(iterator) {
+        throw_type_error_with_code(
+            "Invalid state: The iterator method must return an object",
+            "ERR_INVALID_STATE",
+        );
     }
+    let iterator = scope.root_nanbox_f64(iterator);
+    let next = scope.root_nanbox_f64(property(iterator.get_nanbox_f64(), "next"));
+    let pull = scope.root_raw_mut_ptr(capturing(
+        perry_runtime::fn_info!(from_iterable_pull, 1; with_declared(1)),
+        &[iterator, next],
+    ));
+    let cancel = capturing(
+        perry_runtime::fn_info!(from_iterable_cancel, 1; with_declared(1)),
+        &[iterator],
+    );
+    let pull = pull.get_raw_mut_ptr::<ClosureHeader>() as i64;
+    stream_value(invoke_start(alloc_readable(0, pull, cancel as i64, 0.0)))
+}
 
-    let promise = held.get_raw_mut_ptr::<Promise>();
-    match js_promise_state(promise) {
-        1 => SettledValue::Fulfilled(js_promise_value(promise)),
-        2 => SettledValue::Rejected(js_promise_reason(promise).to_bits()),
-        _ => SettledValue::Pending,
+/// Run one of the reactions, which capture `stream`, once `value` settles.
+unsafe fn await_value(
+    value: f64,
+    stream: &state::Held<'_>,
+    fulfilled: *const JsFunctionInfo,
+) -> Result<(), f64> {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let promise = scope
+        .root_raw_mut_ptr(perry_runtime::promise::async_step::js_promise_resolved_catching(value)?);
+    let reaction = |info| {
+        let closure = js_closure_alloc(info, 1);
+        capture_stream(closure, 0, stream.id());
+        closure
+    };
+    let fulfilled = scope.root_raw_mut_ptr(reaction(fulfilled));
+    let rejected = reaction(perry_runtime::fn_info!(from_iterable_failed, 1; with_declared(1)));
+    js_promise_then(
+        promise.get_raw_mut_ptr(),
+        fulfilled.get_raw_mut_ptr::<ClosureHeader>(),
+        rejected,
+    );
+    Ok(())
+}
+
+extern "C" fn from_iterable_pull(
+    closure: *const ClosureHeader,
+    _this: JsThis,
+    controller: f64,
+) -> f64 {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let stream = state::Held::new(&scope, controller_stream_id(controller));
+    let [iterator, next] = [0, 1].map(|i| captured(closure, i));
+    let result = js_native_call_value(next, iterator, std::ptr::null(), 0);
+    let info = perry_runtime::fn_info!(from_iterable_result, 1; with_declared(1));
+    match unsafe { await_value(result, &stream, info) } {
+        Ok(()) => f64::from_bits(pull::PULL_PARKED),
+        Err(error) => box_promise(js_promise_rejected(error)),
     }
 }
 
-pub(super) unsafe fn call_iterator_next(iterator: f64) -> Option<f64> {
-    if js_nanbox_get_pointer(iterator) == 0 {
-        return None;
+/// `next()` settled: close, or enqueue its value, which is awaited when it is
+/// an object.
+extern "C" fn from_iterable_result(
+    closure: *const ClosureHeader,
+    _this: JsThis,
+    result: f64,
+) -> f64 {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let stream = state::Held::new(&scope, captured_stream(closure, 0));
+    let result = scope.root_nanbox_f64(result);
+    let step = perry_runtime::exception::catch_js_throw(|| unsafe {
+        if !is_object(result.get_nanbox_f64()) {
+            throw_type_error_with_code(
+                "Invalid state: The promise returned by the iterator.next() method must fulfill with an object",
+                "ERR_INVALID_STATE",
+            );
+        }
+        if perry_runtime::value::js_is_truthy(property(result.get_nanbox_f64(), "done")) != 0 {
+            js_readable_stream_controller_close(controller_value(stream.id()));
+            return Ok(());
+        }
+        let value = property(result.get_nanbox_f64(), "value");
+        if is_object(value) {
+            let info = perry_runtime::fn_info!(from_iterable_value, 1; with_declared(1));
+            return await_value(value, &stream, info);
+        }
+        enqueue(&stream, value);
+        Ok(())
+    });
+    if let Err(error) | Ok(Err(error)) = step {
+        unsafe { error_if_open(stream.id(), error) };
     }
-    // The key allocation can collect: the iterator is the receiver of the
-    // call below, so it is rooted across it and re-read.
-    let base = provider_call!(provider_js_ffi_root_scope_enter());
-    let slot = provider_call!(provider_js_ffi_root_push_nanbox(iterator.to_bits()));
-    let next_key = js_string_from_bytes(b"next".as_ptr(), 4);
-    let iterator = f64::from_bits(provider_call!(provider_js_ffi_root_get_nanbox(slot)));
-    provider_call!(provider_js_ffi_root_scope_exit(base));
-    let iter_obj = js_nanbox_get_pointer(iterator) as *const ObjectHeader;
-    let next_val = js_object_get_field_by_name(iter_obj, next_key);
-    let next = f64::from_bits(next_val.bits());
-    if is_callable_value(next) {
-        Some(js_native_call_value(next, iterator, std::ptr::null(), 0))
-    } else {
-        Some(perry_runtime::object::js_native_call_method(
-            iterator,
-            b"next".as_ptr() as *const i8,
-            4,
-            std::ptr::null(),
+    f64::from_bits(TAG_UNDEFINED)
+}
+
+/// Enqueue the item of a pull, which ends. A stream cancelled since takes none.
+unsafe fn enqueue(stream: &state::Held<'_>, value: f64) {
+    if rs_rec(RsRef(stream.id())).is_some_and(|s| s.state == ReadableState::Readable) {
+        js_readable_stream_controller_enqueue(controller_value(stream.id()), value);
+        pull::pull_settled(stream.id());
+    }
+}
+
+extern "C" fn from_iterable_value(closure: *const ClosureHeader, _this: JsThis, value: f64) -> f64 {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let stream = state::Held::new(&scope, captured_stream(closure, 0));
+    unsafe { enqueue(&stream, value) };
+    f64::from_bits(TAG_UNDEFINED)
+}
+
+extern "C" fn from_iterable_failed(
+    closure: *const ClosureHeader,
+    _this: JsThis,
+    error: f64,
+) -> f64 {
+    unsafe { error_if_open(captured_stream(closure, 0), error) };
+    f64::from_bits(TAG_UNDEFINED)
+}
+
+extern "C" fn from_iterable_cancel(
+    closure: *const ClosureHeader,
+    _this: JsThis,
+    reason: f64,
+) -> f64 {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let reason = scope.root_nanbox_f64(reason);
+    let iterator = scope.root_nanbox_f64(captured(closure, 0));
+    unsafe {
+        let method = property(iterator.get_nanbox_f64(), "return");
+        if method.to_bits() == TAG_UNDEFINED {
+            return method;
+        }
+        let arguments = [reason.get_nanbox_f64()];
+        let result = js_native_call_value(method, iterator.get_nanbox_f64(), arguments.as_ptr(), 1);
+        let result = perry_runtime::promise::async_step::js_promise_resolved_catching(result)
+            .unwrap_or_else(|error| js_promise_rejected(error));
+        let result = scope.root_raw_mut_ptr(result);
+        let check = js_closure_alloc(
+            perry_runtime::fn_info!(from_iterable_returned, 1; with_declared(1)),
             0,
+        );
+        box_promise(js_promise_then(
+            result.get_raw_mut_ptr(),
+            check,
+            std::ptr::null(),
         ))
     }
 }
 
-pub(super) unsafe fn try_call_iterator_next(iterator: f64) -> Result<Option<f64>, u64> {
-    perry_runtime::exception::catch_js_throw(|| unsafe { call_iterator_next(iterator) })
-        .map_err(f64::to_bits)
-}
-
-/// `value` is rooted by the caller: the iterator probes are getters (JS).
-pub(super) unsafe fn chunks_from_async_iterable(
-    value: &perry_runtime::gc::RuntimeHandle<'_>,
-) -> Option<ReadableFromSource> {
-    let iterator = if let Some(iterator) = call_symbol_async_iterator(value) {
-        iterator
-    } else if has_iterator_next(value.get_nanbox_f64()) {
-        value.get_nanbox_f64()
-    } else {
-        return None;
-    };
-    // Each `next()` runs JS, which can move heap values: keep everything we
-    // hold across it in runtime handles.
-    let scope = perry_runtime::gc::RuntimeHandleScope::new();
-    let iterator = scope.root_nanbox_f64(iterator);
-    let done_key = scope.root_string_ptr(js_string_from_bytes(b"done".as_ptr(), 4));
-    let value_key = scope.root_string_ptr(js_string_from_bytes(b"value".as_ptr(), 5));
-    let mut chunks = Vec::new();
-    let finish =
-        |chunks: &[perry_runtime::gc::RuntimeHandle<'_>], error: Option<u64>| ReadableFromSource {
-            chunks: perry_runtime::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(chunks)
-                .into_iter()
-                .map(f64::to_bits)
-                .collect(),
-            error,
+extern "C" fn from_iterable_returned(
+    _closure: *const ClosureHeader,
+    _this: JsThis,
+    result: f64,
+) -> f64 {
+    if !is_object(result) {
+        let error = unsafe {
+            make_type_error_with_code(
+                "Invalid state: The promise returned by the iterator.return() method must fulfill with an object",
+                "ERR_INVALID_STATE",
+            )
         };
-
-    for _ in 0..100_000 {
-        let step = match try_call_iterator_next(iterator.get_nanbox_f64()) {
-            Ok(Some(step)) => step,
-            Ok(None) => break,
-            Err(reason) => return Some(finish(&chunks, Some(reason))),
-        };
-        let step_result = match await_maybe_promise(step) {
-            SettledValue::Fulfilled(result) => result,
-            SettledValue::Rejected(reason) => return Some(finish(&chunks, Some(reason))),
-            SettledValue::Pending => break,
-        };
-        if js_nanbox_get_pointer(step_result) == 0 {
-            break;
-        }
-        // `done`/`value` getters are JS: the result object is rooted across
-        // them, in a step scope so it is released once its value is read.
-        let item = {
-            let step_scope = perry_runtime::gc::RuntimeHandleScope::new();
-            let result = step_scope.root_nanbox_f64(step_result);
-            let result_obj =
-                || js_nanbox_get_pointer(result.get_nanbox_f64()) as *const ObjectHeader;
-            let done_val = js_object_get_field_by_name(result_obj(), done_key.get_raw_const_ptr());
-            if perry_runtime::value::js_is_truthy(f64::from_bits(done_val.bits())) != 0 {
-                break;
-            }
-            js_object_get_field_by_name(result_obj(), value_key.get_raw_const_ptr()).bits()
-        };
-        chunks.push(scope.root_nanbox_u64(item));
+        return box_promise(js_promise_rejected(f64::from_bits(error)));
     }
-
-    Some(finish(&chunks, None))
-}
-
-/// `ReadableStream.from(iterable)` (Node 20+, #1645) — build a Web
-/// ReadableStream pre-loaded with the iterable's items, then closed. Async
-/// iterators preserve a terminal rejection after any chunks already yielded.
-/// Each element becomes one chunk so `getReader().read()` / `for await` yield
-/// them in order, then `done`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_readable_stream_from_iterable(value: f64) -> f64 {
-    ensure_gc_registered();
-    // The async-iterator probes run JS: the iterable is rooted across them
-    // and read back for the synchronous forms.
-    let source = {
-        let scope = perry_runtime::gc::RuntimeHandleScope::new();
-        let value = scope.root_nanbox_f64(value);
-        chunks_from_async_iterable(&value).ok_or(value.get_nanbox_f64())
-    };
-    let source = match source {
-        Ok(source) => source,
-        Err(value) => readable_source_from_sync_iterable(value),
-    };
-    readable_stream_from_source(source)
-}
-
-/// The synchronous `ReadableStream.from` forms: an array, a typed array, a
-/// Buffer, or a sync iterable (its iteration may run JS, but nothing else
-/// held here is used after it).
-unsafe fn readable_source_from_sync_iterable(value: f64) -> ReadableFromSource {
-    let ptr_addr = ptr_addr_from_nanbox(value);
-    if js_array_is_array(value).to_bits() == TAG_TRUE {
-        let arr_ptr = ptr_addr.unwrap_or(0) as *const perry_runtime::ArrayHeader;
-        ReadableFromSource::closed(chunks_from_array_ptr(arr_ptr))
-    } else if let Some(addr) = ptr_addr {
-        if perry_runtime::typedarray_hook_slots::lookup_typed_array_kind(addr).is_some() {
-            let ta = addr as *const perry_runtime::typedarray_hook_slots::TypedArrayHeader;
-            let len = perry_runtime::typedarray_hook_slots::js_typed_array_length(ta).max(0);
-            let chunks = (0..len)
-                .map(|i| perry_runtime::typedarray_hook_slots::js_typed_array_get(ta, i).to_bits())
-                .collect();
-            ReadableFromSource::closed(chunks)
-        } else if perry_runtime::buffer::is_registered_buffer(addr)
-            && !perry_runtime::buffer::is_any_array_buffer(addr)
-            && !perry_runtime::buffer::is_data_view(addr)
-        {
-            let chunks = perry_runtime::buffer::bytes::no_gc(|scope| {
-                perry_runtime::buffer::bytes::bytes(value, scope)
-                    .unwrap_or(&[])
-                    .iter()
-                    .map(|&byte| (byte as f64).to_bits())
-                    .collect()
-            });
-            ReadableFromSource::closed(chunks)
-        } else if let Some(chunks) = chunks_from_sync_iterable(value) {
-            ReadableFromSource::closed(chunks)
-        } else {
-            throw_type_error("ReadableStream.from requires an iterable");
-        }
-    } else {
-        throw_type_error("ReadableStream.from requires an iterable");
-    }
-}
-
-/// A closed (or errored) ReadableStream holding the collected chunks.
-unsafe fn readable_stream_from_source(source: ReadableFromSource) -> f64 {
-    // The stream and its queue allocate: the collected chunks (Rust heap) are
-    // rooted until they sit in the stream's queue slot.
-    let scope = perry_runtime::gc::RuntimeHandleScope::new();
-    let chunks: Vec<_> = source
-        .chunks
-        .iter()
-        .map(|&bits| scope.root_nanbox_u64(bits))
-        .collect();
-    let error = source.error.map(|bits| scope.root_nanbox_u64(bits));
-    let id = alloc_readable(0, 0, 0, 1.0);
-    {
-        if let Some(s) = rs_rec(RsRef(id)).as_deref_mut() {
-            for chunk in &chunks {
-                s.push_chunk(chunk.get_nanbox_u64(), 1.0);
-            }
-            s.started = true;
-            if let Some(error) = error.map(|e| e.get_nanbox_u64()) {
-                if s.chunks_empty() {
-                    s.state = ReadableState::Errored;
-                    s.set_error_value(error);
-                } else {
-                    s.state = ReadableState::Readable;
-                    s.set_pending_error_after_chunks(Some(error));
-                }
-            } else {
-                s.state = ReadableState::Closed;
-            }
-        }
-    }
-    stream_value(id)
+    f64::from_bits(TAG_UNDEFINED)
 }
 
 /// #1671: `renderToReadableStream` stream backend. Builds a closed
@@ -361,13 +274,14 @@ unsafe fn readable_stream_from_source(source: ReadableFromSource) -> f64 {
 /// rendered HTML node directly (degraded but usable).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_jsx_render_stream_from_value(html_value: f64) -> f64 {
-    // The array allocation can collect: root the HTML string across it.
-    let base = provider_call!(provider_js_ffi_root_scope_enter());
-    let slot = provider_call!(provider_js_ffi_root_push_nanbox(html_value.to_bits()));
-    let empty = js_array_alloc(1);
-    let html_value = f64::from_bits(provider_call!(provider_js_ffi_root_get_nanbox(slot)));
-    provider_call!(provider_js_ffi_root_scope_exit(base));
-    let arr = js_array_push_f64(empty, html_value);
-    let arr_f64 = f64::from_bits(perry_runtime::JSValue::pointer(arr as *const u8).bits());
-    js_readable_stream_from_iterable(arr_f64)
+    ensure_gc_registered();
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let html = scope.root_nanbox_f64(html_value);
+    let stream = RsRef(alloc_readable(0, 0, 0, 1.0));
+    if let Some(s) = rs_rec(stream).as_deref_mut() {
+        s.started = true;
+        s.push_chunk(html.get_nanbox_u64(), 1.0);
+        s.state = ReadableState::Closed;
+    }
+    stream.value()
 }

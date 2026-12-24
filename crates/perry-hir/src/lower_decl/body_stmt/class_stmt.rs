@@ -364,6 +364,14 @@ pub(super) fn lower_class_decl_stmt(
                 mutable: false,
             });
         }
+        // A function declared further down can have run already: it reads the
+        // binding, under the names `C` and `new C` look it up by.
+        let span_lo = class_decl.ident.span.lo.0;
+        if let Some(id) = forward_binding.filter(|_| ctx.early_reached_decls.contains(&span_lo)) {
+            for name in [class_name.as_str(), class_decl.ident.sym.as_str()] {
+                ctx.locals.push((name.to_string(), id, Type::Any));
+            }
+        }
     } else {
         // Duplicate same-named class: still evaluate its computed
         // member keys for their spec-mandated side effects. See

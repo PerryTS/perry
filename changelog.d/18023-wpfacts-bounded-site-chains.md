@@ -1,0 +1,1 @@
+Perry compiles lodash again: whole-program analysis no longer makes one context per chain of call sites without a limit. `import _ from "lodash"` did not finish in 15 minutes and used 24 GB; it now takes about 50 s and 2.4 GB in a development build. Smaller programs compile to the same code as before.

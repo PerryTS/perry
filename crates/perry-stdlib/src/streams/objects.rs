@@ -59,20 +59,18 @@ pub(super) mod rs {
     pub(crate) const TEE_BRANCH2: u32 = 11;
     pub(crate) const TEE_SOURCE: u32 = 12;
     pub(crate) const TEE_CANCEL_PROMISE: u32 = 13;
-    /// Readable side of a TransformStream: JS array of parked write promises.
-    pub(crate) const PARKED_WRITES: u32 = 14;
-    /// Readable side of a TransformStream: JS array of deferred write jobs.
-    pub(crate) const BACKPRESSURED_JOBS: u32 = 15;
+    /// The underlying source: `this` of the callbacks above.
+    pub(crate) const SOURCE: u32 = 14;
     /// JS array of outstanding BYOB read(view) entries.
-    pub(crate) const BYOB_PENDING: u32 = 16;
+    pub(crate) const BYOB_PENDING: u32 = 15;
     /// The current ReadableStreamBYOBRequest object.
-    pub(crate) const BYOB_REQUEST: u32 = 17;
+    pub(crate) const BYOB_REQUEST: u32 = 16;
     /// The native producer's pending read promise.
-    pub(crate) const NATIVE_PROMISE: u32 = 18;
-    pub(crate) const BODY_CONSUMER_PROMISE: u32 = 19;
+    pub(crate) const NATIVE_PROMISE: u32 = 17;
+    pub(crate) const BODY_CONSUMER_PROMISE: u32 = 18;
     /// Tee branch: the reason it was cancelled with.
-    pub(crate) const TEE_CANCEL_REASON: u32 = 20;
-    pub(crate) const LEN: u32 = 21;
+    pub(crate) const TEE_CANCEL_REASON: u32 = 19;
+    pub(crate) const LEN: u32 = 20;
 }
 
 /// Default / byte controller slots.
@@ -94,7 +92,10 @@ pub(super) mod reader {
     pub(crate) const CLOSED_PROMISE: u32 = 1;
     /// `true` while the reader holds its stream's lock.
     pub(crate) const LOCKED: u32 = 2;
-    pub(crate) const LEN: u32 = 3;
+    /// `true` when an async iterator owns the reader, or the promise of its
+    /// last call once a `return()` waits for a parked read.
+    pub(crate) const ITERATOR: u32 = 3;
+    pub(crate) const LEN: u32 = 4;
 }
 
 fn install_nothing(_: &mut PayloadPrototype) {}

@@ -33,6 +33,35 @@ pub fn extract_require_specifiers(source: &str) -> Vec<String> {
     specs
 }
 
+/// The string literals that calls with one argument pass in a source that uses
+/// `createRequire`: `createRequire(url)("node:http")` and `req("http")` through
+/// a function it returned, whatever its name. Any other call with one literal
+/// is in the list too, so a caller keeps only the names it knows.
+pub fn extract_create_require_specifiers(source: &str) -> Vec<String> {
+    if !source.contains("createRequire") {
+        return Vec::new();
+    }
+    let re =
+        perry_perex::tooling::Regex::new(r#"[A-Za-z0-9_$)\]]\s*\(\s*['"]([^'"]+)['"]\s*,?\s*\)"#)
+            .unwrap();
+    let masked = super::detect::strip_comments_and_strings(source);
+    let mut specs = Vec::new();
+    for cap in re.captures_iter(source) {
+        let (Some(call), Some(spec)) = (cap.get(0), cap.get(1)) else {
+            continue;
+        };
+        // In a comment or a string, the mask has blanked the callee.
+        if masked.as_bytes()[call.start()] != source.as_bytes()[call.start()] {
+            continue;
+        }
+        let spec = spec.as_str().to_string();
+        if !specs.contains(&spec) {
+            specs.push(spec);
+        }
+    }
+    specs
+}
+
 /// Issue #4872: extract `__exportStar(require('SPEC'), exports)` re-export
 /// calls — the tsc-emitted CJS lowering of `export * from 'SPEC'`. Matches
 /// the bare inline-helper form (`__exportStar(require("./x"), exports)`),

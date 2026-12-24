@@ -249,6 +249,8 @@ pub(crate) fn collect_module_finish(
             collected: Some(ctx.native_modules.len() + ctx.js_modules.len()),
             ..Default::default()
         });
+        perry_transform::inline::set_frames_named(ctx.copied_frames_named);
+        perry_transform::inline::set_program_growth(ctx.loop_copy_growth);
         perry_transform::inline::inline_functions_with_class_ids(
             &mut hir_module,
             &extra_methods,
@@ -258,6 +260,7 @@ pub(crate) fn collect_module_finish(
             next_class_id,
             ctx.inline_functions,
         );
+        ctx.loop_copy_growth = perry_transform::inline::program_growth();
         // Post-inline HIR cleanups, in ONE call because they share their
         // ordering constraint — `perry_transform::post_inline_cleanups`:
         // static-trip-count for-loop unroll, then redundant property-read

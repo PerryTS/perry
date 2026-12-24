@@ -508,6 +508,7 @@ fn collect_module_one(
         computed_require_warnings,
         wrap_dump,
         stdlib_modules,
+        create_require_specifiers,
         debug_prefix_line_count,
     } = prepared?;
     if is_in_compiled_pkg && !ctx.aot_discovered_modules.contains(&canonical) {
@@ -539,6 +540,7 @@ fn collect_module_one(
     };
     ctx.uses_dns |= super::cjs_wrap::extract_require_specifiers(&source)
         .iter()
+        .chain(&create_require_specifiers)
         .any(|spec| is_dns(spec));
     if source.contains("getBuiltinModule") {
         ctx.uses_dns |= node_specifier_literals(&source)

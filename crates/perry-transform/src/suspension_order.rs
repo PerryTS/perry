@@ -8,22 +8,6 @@
 use perry_hir::types::{LocalId, Type};
 use perry_hir::{ArrayElement, CallArg, Expr, Stmt};
 
-/// One operand: a value, or a spread whose iteration is part of evaluating it.
-struct Operand<'a> {
-    expr: &'a mut Expr,
-    spread: bool,
-}
-
-fn values<'a>(exprs: impl IntoIterator<Item = &'a mut Expr>) -> Vec<Operand<'a>> {
-    exprs
-        .into_iter()
-        .map(|expr| Operand {
-            expr,
-            spread: false,
-        })
-        .collect()
-}
-
 /// A callee or receiver whose evaluation runs code, which happens before the
 /// arguments. Any other one is a reference: it stays in place, where codegen
 /// reads what it names (a function, a module, a local).
@@ -63,93 +47,106 @@ fn runs_code(expr: &Expr) -> bool {
     }
 }
 
+/// Receives an operand, and whether it is a spread, whose iteration is part of
+/// evaluating it.
+type Visit<'v> = dyn FnMut(&mut Expr, bool) + 'v;
+
 /// The parts of a call's callee that run code ahead of its arguments. A method
 /// call keeps its member access, whose object is the `this` of the call.
-fn callee_operands(callee: &mut Expr) -> Vec<Operand<'_>> {
+fn callee_operands(callee: &mut Expr, visit: &mut Visit) {
     if !runs_code(callee) {
-        return Vec::new();
+        return;
     }
     match callee {
-        Expr::PropertyGet { object, .. } => values([object.as_mut()]),
-        Expr::IndexGet { object, index, .. } => values([object.as_mut(), index.as_mut()]),
-        callee => values([callee]),
+        Expr::PropertyGet { object, .. } => visit(object, false),
+        Expr::IndexGet { object, index, .. } => {
+            visit(object, false);
+            visit(index, false);
+        }
+        callee => visit(callee, false),
     }
 }
 
-fn call_args(args: &mut [CallArg]) -> impl Iterator<Item = Operand<'_>> {
-    args.iter_mut().map(|arg| {
+fn call_args(args: &mut [CallArg], visit: &mut Visit) {
+    for arg in args {
         let spread = matches!(arg, CallArg::Spread(_));
         let (CallArg::Expr(expr) | CallArg::Spread(expr)) = arg;
-        Operand { expr, spread }
-    })
+        visit(expr, spread);
+    }
 }
+
+/// The heritage and the computed names of a class.
+mod class_definition;
 
 /// The parts of a callee, a receiver and an assignment target.
 mod references;
 pub(crate) use references::scan_module;
 
-/// The operands whose values an expression consumes, in evaluation order.
-/// Assignment targets are references, not values.
-fn operands(expr: &mut Expr) -> Vec<Operand<'_>> {
+/// Visit the operands of `expr` in evaluation order.
+///
+/// Every child of an expression is an operand, in the order of the HIR walker,
+/// whose match over `Expr` is exhaustive: a call the runtime implements needs
+/// no entry here. The arms before the last are the exceptions: a callee or a
+/// reference, a spread, and a child that may not run or runs in another order.
+fn for_each_operand(expr: &mut Expr, visit: &mut Visit) {
     match expr {
         // The first argument of a dead-zone check names the binding whose slot
         // it tests, after the value: it is no read.
-        check if perry_hir::tdz_check::checked_binding(check).is_some() => Vec::new(),
+        check if perry_hir::tdz_check::checked_binding(check).is_some() => {}
         Expr::Call { callee, args, .. }
         | Expr::RegionCall { callee, args }
         | Expr::NewDynamic { callee, args, .. } => {
-            let mut all = callee_operands(callee);
-            all.extend(values(args));
-            all
+            callee_operands(callee, visit);
+            args.iter_mut().for_each(|arg| visit(arg, false));
         }
         Expr::CallSpread { callee, args, .. } | Expr::NewDynamicSpread { callee, args, .. } => {
-            let mut all = callee_operands(callee);
-            all.extend(call_args(args));
-            all
+            callee_operands(callee, visit);
+            call_args(args, visit);
         }
         Expr::NativeMethodCall { object, args, .. } => {
-            let mut all = match object {
-                Some(object) if runs_code(object) => values([object.as_mut()]),
-                _ => Vec::new(),
-            };
-            all.extend(values(args));
-            all
+            if let Some(object) = object.as_mut().filter(|object| runs_code(object)) {
+                visit(object, false);
+            }
+            args.iter_mut().for_each(|arg| visit(arg, false));
         }
-        Expr::New { args, .. }
-        | Expr::StaticMethodCall { args, .. }
-        | Expr::SuperMethodCall { args, .. }
-        | Expr::ObjectSuperMethodCall { args, .. }
-        | Expr::SuperCall(args, _)
-        | Expr::Array(args, _)
-        | Expr::DateNew(args)
-        | Expr::DateUtc(args)
-        | Expr::MathMin(args)
-        | Expr::MathMax(args)
-        | Expr::MathHypot(args)
-        | Expr::PathJoin(args) => values(args),
+        Expr::ObjectSuperMethodCall { key, args, .. } => {
+            visit(key, false);
+            args.iter_mut().for_each(|arg| visit(arg, false));
+        }
         Expr::SuperMethodCallSpread { args, .. } | Expr::SuperCallSpread(args) => {
-            call_args(args).collect()
+            call_args(args, visit)
         }
-        Expr::ArraySpread(items) => items
-            .iter_mut()
-            .filter_map(|item| {
-                let spread = matches!(item, ArrayElement::Spread(_));
+        Expr::ArraySpread(items) => {
+            for item in items {
                 match item {
-                    ArrayElement::Expr(expr) | ArrayElement::Spread(expr) => {
-                        Some(Operand { expr, spread })
-                    }
-                    ArrayElement::Hole => None,
+                    ArrayElement::Expr(expr) => visit(expr, false),
+                    ArrayElement::Spread(expr) => visit(expr, true),
+                    ArrayElement::Hole => {}
                 }
-            })
-            .collect(),
-        Expr::ObjectAssign { target, sources } => {
-            values(std::iter::once(target.as_mut()).chain(sources))
+            }
         }
-        Expr::Object(props) => values(props.iter_mut().map(|(_, value)| value)),
-        Expr::Binary { left, right, .. } | Expr::Compare { left, right, .. } => {
-            values([left.as_mut(), right.as_mut()])
+        // `references` has moved the parts of these.
+        Expr::PutValueSet { .. }
+        | Expr::PropertySet { .. }
+        | Expr::IndexSet { .. }
+        | Expr::IndexGet { .. }
+        | Expr::In { .. } => {}
+        // The hoist lifts these before it gets here when a later part suspends,
+        // or a later part belongs to a binding or a class the first one makes.
+        Expr::Conditional { .. }
+        | Expr::Logical { .. }
+        | Expr::Sequence(_)
+        | Expr::ScopedTemp { .. }
+        | Expr::WithGet { .. }
+        | Expr::ClassExprFresh { .. }
+        | Expr::LiteralChunks(_)
+        | Expr::LiteralSlotInit { .. } => {}
+        // The walker visits the pattern first.
+        Expr::StringMatch { string, regex } | Expr::StringMatchAll { string, regex } => {
+            visit(string, false);
+            visit(regex, false);
         }
-        _ => Vec::new(),
+        _ => perry_hir::walker::walk_expr_children_mut(expr, &mut |child| visit(child, false)),
     }
 }
 
@@ -195,36 +192,55 @@ pub(crate) fn spill_before_suspension(
         full: hoist,
     }
     .settle(expr);
-    let mut operands = operands(expr);
-    let Some(last) = operands.iter().rposition(|operand| suspends(operand.expr)) else {
+    class_definition::settle(expr, next_id, hoisted, suspends, hoist);
+    let (mut count, mut last) = (0, 0);
+    for_each_operand(expr, &mut |operand, _| {
+        if suspends(operand) {
+            last = count;
+        }
+        count += 1;
+    });
+    let mut index = 0;
+    for_each_operand(expr, &mut |operand, spread| {
+        if index < last {
+            spill(operand, spread, next_id, hoisted, hoist);
+        }
+        index += 1;
+    });
+}
+
+/// Evaluate one operand here, into a temp that takes its place.
+fn spill(
+    expr: &mut Expr,
+    spread: bool,
+    next_id: &mut LocalId,
+    hoisted: &mut Vec<Stmt>,
+    hoist: fn(&mut Expr, &mut LocalId, &mut Vec<Stmt>),
+) {
+    let first_temp = *next_id;
+    hoist(expr, next_id, hoisted);
+    // A temp of the hoist itself is already written once, in order.
+    let settled = matches!(expr, Expr::LocalGet(id) if *id >= first_temp);
+    // A spread is iterated here, and one of a constant can throw.
+    if !spread && (settled || is_fixed(expr)) {
         return;
-    };
-    for Operand { expr, spread } in &mut operands[..last] {
-        let first_temp = *next_id;
-        hoist(expr, next_id, hoisted);
-        // A temp of the hoist itself is already written once, in order.
-        let settled = matches!(expr, Expr::LocalGet(id) if *id >= first_temp);
-        // A spread is iterated here, and one of a constant can throw.
-        if !*spread && (settled || is_fixed(expr)) {
-            continue;
-        }
-        let mut value = std::mem::replace(*expr, Expr::Undefined);
-        if *spread {
-            value = Expr::ArraySpread(vec![ArrayElement::Spread(value)]);
-        }
-        let id = *next_id;
-        *next_id += 1;
-        hoisted.push(Stmt::Let {
-            lexical: false,
-            byte_offset: 0, /*HPOS*/
-            id,
-            name: format!("__operand_{id}"),
-            ty: Type::Any,
-            mutable: false,
-            init: Some(value),
-        });
-        **expr = Expr::LocalGet(id);
     }
+    let mut value = std::mem::replace(expr, Expr::Undefined);
+    if spread {
+        value = Expr::ArraySpread(vec![ArrayElement::Spread(value)]);
+    }
+    let id = *next_id;
+    *next_id += 1;
+    hoisted.push(Stmt::Let {
+        lexical: false,
+        byte_offset: 0, /*HPOS*/
+        id,
+        name: format!("__operand_{id}"),
+        ty: Type::Any,
+        mutable: false,
+        init: Some(value),
+    });
+    *expr = Expr::LocalGet(id);
 }
 
 #[cfg(test)]
@@ -372,6 +388,65 @@ mod tests {
             ),
             "{args:?}"
         );
+    }
+
+    /// Calls with no entry of their own: every child is an operand.
+    #[test]
+    fn any_native_calls_operands_move_in_source_order() {
+        let (a, b) = (|| Box::new(call(1)), || Box::new(call(2)));
+        let awaited = || Box::new(Expr::Await(Box::new(Expr::Integer(1)), 0));
+        let calls = [
+            Expr::ArrayIndexOf {
+                array: a(),
+                value: b(),
+                from_index: Some(awaited()),
+            },
+            Expr::JsonStringifyFull(a(), b(), awaited()),
+            Expr::MapSet {
+                map: a(),
+                key: b(),
+                value: awaited(),
+            },
+            Expr::ObjectDefineProperty(a(), b(), awaited()),
+        ];
+        for mut native in calls {
+            let text = format!("{native:?}");
+            let (mut next_id, mut hoisted) = (100, Vec::new());
+            hoist(&mut native, &mut next_id, &mut hoisted);
+            let ran: Vec<_> = hoisted
+                .iter()
+                .map(|stmt| match stmt {
+                    Stmt::Let {
+                        init: Some(Expr::Call { callee, .. }),
+                        ..
+                    } => format!("{callee:?}"),
+                    other => panic!("{other:?}"),
+                })
+                .collect();
+            assert_eq!(ran, ["FuncRef(1)", "FuncRef(2)"], "{text}");
+        }
+        // The walker visits the pattern first; the string runs first.
+        let mut matched = Expr::StringMatch {
+            string: a(),
+            regex: awaited(),
+        };
+        let (mut next_id, mut hoisted) = (100, Vec::new());
+        hoist(&mut matched, &mut next_id, &mut hoisted);
+        assert_eq!(hoisted.len(), 1, "{hoisted:?}");
+    }
+
+    /// The branches of a conditional run only when it takes them.
+    #[test]
+    fn a_child_that_may_not_run_stays() {
+        let mut conditional = Expr::Conditional {
+            byte_offset: 0,
+            condition: Box::new(Expr::Await(Box::new(Expr::Integer(1)), 0)),
+            then_expr: Box::new(call(1)),
+            else_expr: Box::new(call(2)),
+        };
+        let (mut next_id, mut hoisted) = (100, Vec::new());
+        hoist(&mut conditional, &mut next_id, &mut hoisted);
+        assert!(hoisted.is_empty(), "{hoisted:?}");
     }
 
     /// `f(1)(...null, a(), await 1)`: the callee runs first, and the spread of

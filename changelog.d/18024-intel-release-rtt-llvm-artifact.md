@@ -1,0 +1,1 @@
+Release builds on Intel macOS: the WASI `tcp_rtt` and `dgram_rtt` fixtures allow 6 % of the native cost on top of 60 ms, so a slow runner no longer fails them, and the LLVM that runner compiles is kept as a workflow artifact instead of an Actions cache entry that is evicted within hours (part of #15254).

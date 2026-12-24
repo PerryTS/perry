@@ -220,8 +220,8 @@ extern "C" fn rs_pipe_to(_: *const ClosureHeader, this: JsThis, dest: f64, optio
 extern "C" fn rs_tee(_: *const ClosureHeader, this: JsThis) -> f64 {
     unsafe { call(receiver(this, KIND_READABLE, RS), "tee", &[]) }
 }
-extern "C" fn rs_values(_: *const ClosureHeader, this: JsThis) -> f64 {
-    unsafe { call(receiver(this, KIND_READABLE, RS), "values", &[]) }
+extern "C" fn rs_values(_: *const ClosureHeader, this: JsThis, options: f64) -> f64 {
+    unsafe { call(receiver(this, KIND_READABLE, RS), "values", &[options]) }
 }
 
 extern "C" fn ctl_desired_size(_: *const ClosureHeader, this: JsThis) -> f64 {
@@ -472,7 +472,7 @@ extern "C" fn install(family: u8, proto: *mut ObjectHeader) {
             protos::method(proto, "pipeThrough", perry_runtime::fn_info!(#[realm("ReadableStream.prototype.pipeThrough")] export crate::streams::prototypes::rs_pipe_through, 2; with_declared(2)), 1);
             protos::method(proto, "pipeTo", perry_runtime::fn_info!(#[realm("ReadableStream.prototype.pipeTo")] export crate::streams::prototypes::rs_pipe_to, 2; with_declared(2)), 1);
             protos::method(proto, "tee", perry_runtime::fn_info!(#[realm("ReadableStream.prototype.tee")] export crate::streams::prototypes::rs_tee, 0; with_declared(0)), 0);
-            let values = protos::method(proto, "values", perry_runtime::fn_info!(#[realm("ReadableStream.prototype.values")] export crate::streams::prototypes::rs_values, 0; with_declared(0)), 0);
+            let values = protos::method(proto, "values", perry_runtime::fn_info!(#[realm("ReadableStream.prototype.values")] export crate::streams::prototypes::rs_values, 1; with_declared(0)), 0);
             protos::async_iterator(proto, values);
             // Node's own key order on the constructor: length, name, prototype, from.
             protos::method(protos::constructor(proto), "from", perry_runtime::fn_info!(#[realm(ReadableStream.from)] export crate::streams::statics::readable_stream_from_static, 1; with_declared(1)), 1);

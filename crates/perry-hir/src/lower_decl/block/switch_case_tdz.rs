@@ -16,8 +16,9 @@
 //! function can exist before the declaration runs.
 //! A binding neither names is untouched.
 //!
-//! A class declared in a case that a closure or a class member of an earlier
-//! case names follows `forward_class_bindings`, across the cases.
+//! A class declared in a case is such a binding when a later case names it, and
+//! follows `forward_class_bindings`, across the cases, when a closure or a class
+//! member of an earlier case does.
 
 use std::collections::HashSet;
 
@@ -52,10 +53,19 @@ pub(crate) fn register_switch_case_tdz_lets(ctx: &mut LoweringContext, cases: &[
         later[index] = names.0;
     }
     // What the functions of the cases before this one mention.
+    // A function declaration of any case exists from the start.
     let mut captured: HashSet<String> = HashSet::new();
     // What they read as a class binding, and the same with class members.
     let mut class_reads: HashSet<String> = HashSet::new();
     let mut member_reads: HashSet<String> = HashSet::new();
+    for case in cases {
+        captured.extend(super::hoisted_fn_decl_refs(&case.cons));
+        for stmt in &case.cons {
+            if matches!(stmt, ast::Stmt::Decl(ast::Decl::Fn(_))) {
+                super::class_binding_reads_stmt(stmt, &mut class_reads);
+            }
+        }
+    }
     for (index, case) in cases.iter().enumerate() {
         let after = &later[index + 1];
         let mut captured_here = HashSet::new();
@@ -65,7 +75,9 @@ pub(crate) fn register_switch_case_tdz_lets(ctx: &mut LoweringContext, cases: &[
         for stmt in &case.cons {
             if let ast::Stmt::Decl(ast::Decl::Class(class_decl)) = stmt {
                 let span_lo = class_decl.ident.span.lo.0;
-                if read_before_declared(ctx, class_decl, &class_reads, &member_reads)
+                // A later case can run without this one.
+                let skippable = after.contains(class_decl.ident.sym.as_ref());
+                if (skippable || read_before_declared(ctx, class_decl, &class_reads, &member_reads))
                     && !ctx.lexical_forward_decls.contains_key(&span_lo)
                 {
                     let id = ctx.fresh_local();
@@ -73,15 +85,15 @@ pub(crate) fn register_switch_case_tdz_lets(ctx: &mut LoweringContext, cases: &[
                     ctx.tdz_forward_ids.insert(id);
                     ctx.nested_forward_scope_ids.insert(id);
                     ctx.lexical_forward_decls.insert(span_lo, id);
-                    mark_pending(ctx, id, class_decl);
+                    if skippable {
+                        ctx.switch_case_tdz_ids.insert(id);
+                    } else {
+                        mark_pending(ctx, id, class_decl);
+                    }
                 }
             }
-            // A function declaration exists only once its case has run here,
-            // so nothing in it is taken as a read from before the class.
-            if !matches!(stmt, ast::Stmt::Decl(ast::Decl::Fn(_))) {
-                super::class_binding_reads_stmt(stmt, &mut class_reads);
-                super::cic_stmt(stmt, false, &mut member_reads);
-            }
+            super::class_binding_reads_stmt(stmt, &mut class_reads);
+            super::cic_stmt(stmt, false, &mut member_reads);
             let ast::Stmt::Decl(ast::Decl::Var(var_decl)) = stmt else {
                 continue;
             };

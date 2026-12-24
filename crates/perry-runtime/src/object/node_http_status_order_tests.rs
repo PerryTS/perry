@@ -72,9 +72,12 @@ fn an_out_of_order_status_fill_steps_to_the_fill_last_sibling() {
         let birth = || {
             let req = crate::object::js_object_create(f64::from_bits(crate::value::TAG_NULL));
             let res = super::js_node_http_server_response_birth(proto, req);
+            assert!(crate::native_payload::payload_cell_of_value(res).is_none());
+            assert_eq!(js_node_http_response_layout_receiver(res), 0);
             assert!(crate::native_payload::attach_to_object(
                 res, &FAMILY, 7u64, 0
             ));
+            assert_eq!(js_node_http_response_layout_receiver(res), 1);
             (res.to_bits() & POINTER_MASK) as usize
         };
 
@@ -140,6 +143,60 @@ fn an_out_of_order_status_fill_steps_to_the_fill_last_sibling() {
         set(c, "statusCode", 500.0);
         assert_eq!(status_keys(c), ["statusMessage", "statusCode"]);
         assert_eq!(get(c, "statusCode"), 500.0f64.to_bits());
+    });
+}
+
+#[test]
+fn incoming_reads_the_current_state_after_the_socket_getter() {
+    extern "C" fn hwm(_: *const ClosureHeader, this: crate::closure::JsThis) -> f64 {
+        unsafe {
+            let socket = (this.as_f64().to_bits() & POINTER_MASK) as usize;
+            let request = JSValue::from_bits(get(socket, "request"));
+            if !request.is_pointer() {
+                return -1.0;
+            }
+            let state = f64::from_bits(get(socket, "replacement"));
+            set(
+                request.as_pointer::<ObjectHeader>() as usize,
+                "_readableState",
+                state,
+            );
+            let calls = f64::from_bits(get(socket, "calls"));
+            set(socket, "calls", calls + 1.0);
+            8765.0
+        }
+    }
+
+    on_a_fresh_thread(|| unsafe {
+        let _no_move = crate::gc::GcSuppressScope::new();
+        let request = js_node_http_incoming_message_create(undefined());
+        let replacement = crate::object::js_object_alloc(0, 0);
+        let proto = crate::object::js_object_alloc(0, 0);
+        let getter = crate::closure::js_closure_alloc(crate::fn_info!(hwm, 0), 0);
+        crate::object::descriptor_state::set_builtin_accessor_descriptor(
+            proto as usize,
+            "readableHighWaterMark".to_string(),
+            crate::object::AccessorDescriptor {
+                get: crate::value::js_nanbox_pointer(getter as i64).to_bits(),
+                set: 0,
+            },
+            crate::object::PropertyAttrs::new(false, false, true),
+        );
+        let socket = crate::object::js_object_create(boxed(proto));
+        let addr = (socket.to_bits() & POINTER_MASK) as usize;
+        set(addr, "request", request);
+        set(addr, "replacement", boxed(replacement));
+        set(addr, "calls", 0.0);
+        js_node_http_incoming_message_init(request, socket);
+        assert_eq!(get(addr, "calls"), 1.0f64.to_bits());
+        assert_eq!(
+            get(replacement as usize, "highWaterMark"),
+            8765.0f64.to_bits()
+        );
+        assert_eq!(
+            get(replacement as usize, "readingMore"),
+            crate::value::TAG_TRUE
+        );
     });
 }
 

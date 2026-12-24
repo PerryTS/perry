@@ -105,6 +105,24 @@ impl<'ctx, 'm> FnReader<'ctx, 'm> {
             }
             _ => trailing_attr,
         };
+        // The function whose copied statement makes the call
+        // (`inst::copied_frame_attr`), read by `inprocess/inline_frames.rs`.
+        let frame = trailing_attr
+            .strip_prefix('"')
+            .and_then(|t| t.strip_prefix(crate::function::COPIED_FRAME_ATTR))
+            .and_then(|t| t.strip_prefix("\"=\""))
+            .and_then(|t| t.split_once('"'));
+        let trailing_attr = match frame {
+            Some((symbol, rest)) => {
+                site.add_attribute(
+                    inkwell::attributes::AttributeLoc::Function,
+                    self.ctx
+                        .create_string_attribute(crate::function::COPIED_FRAME_ATTR, symbol),
+                );
+                rest.trim_start()
+            }
+            None => trailing_attr,
+        };
         match trailing_attr {
             "" => {}
             // #8596: whole-module GC-effect closure can prove a direct

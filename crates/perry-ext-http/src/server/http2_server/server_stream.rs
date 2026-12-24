@@ -1,4 +1,5 @@
-//! The members of a server `Http2Stream` that read its request and answer it.
+//! The members of an `Http2Stream` that read one side and write the other. The
+//! stream of a client's request is made in [`super::client_stream`].
 //!
 //! In Node the compat request and response wrap the stream. Here the stream
 //! wraps that pair: they own the body and the response machinery, and every
@@ -8,6 +9,7 @@ use super::controls::is_nullish;
 use super::stream_state::{Life, StreamState, Transport, Writable};
 use super::*;
 
+use crate::server::types::PTR_MASK;
 use perry_ffi::{get_handle, get_handle_mut, throw_with_code, ErrorKind, JsValue};
 
 use crate::server::handle_dispatch::{
@@ -103,8 +105,11 @@ pub(super) fn release_exchange(stream_handle: i64) {
     if answered {
         crate::server::request::end_unread(exchange.request);
     }
-    // The copy is no one else's to release.
-    if exchange.owns_request {
+    // The program never sees the reader of a client.
+    if state_of(stream_handle).is_some_and(|state| state.client) {
+        perry_ffi::drop_handle(exchange.request);
+    } else if exchange.owns_request {
+        // The copy is no one else's to release.
         crate::server::request::retire_incoming_message(exchange.request);
     }
 }
@@ -192,7 +197,8 @@ pub(super) fn outcome(handle: i64) -> f64 {
 /// Run `method` of a stream or a request.
 pub(super) unsafe fn call(handle: i64, method: &str, args: &[f64]) {
     unsafe {
-        if dispatch(handle, method, args).is_none() {
+        let emitter = emitter::dispatch(handle, method, args);
+        if emitter.or_else(|| dispatch(handle, method, args)).is_none() {
             request_method(
                 handle,
                 method.as_ptr(),
@@ -213,24 +219,19 @@ pub(super) fn destroy_aborted(handle: i64, error: f64) {
     }
 }
 
-/// Which object keeps the listeners of an event and emits it.
-enum Owner {
-    Request,
-    Stream,
-}
-
-fn owner_of(event: &str) -> Owner {
-    match event {
-        "data" | "end" | "readable" => Owner::Request,
-        // `'drain'` and `'timeout'`, and `'aborted'`, `'finish'`, `'error'` and
-        // `'close'`, which a stream emits once.
-        _ => Owner::Stream,
-    }
-}
-
-/// Run `method` on a server stream, or `None` for one that every stream has.
+/// Run `method` on a stream, or `None` for one that does nothing here.
 pub(super) unsafe fn dispatch(handle: i64, method: &str, args: &[f64]) -> Option<f64> {
-    let exchange = get_handle::<Http2StreamHandle>(handle)?.exchange?;
+    let stream = get_handle::<Http2StreamHandle>(handle)?;
+    let exchange = stream.exchange?;
+    let client = stream.state.is_some_and(|state| state.client);
+    if client
+        && matches!(
+            method,
+            "respond" | "pushStream" | "respondWithFile" | "respondWithFD"
+        )
+    {
+        return None;
+    }
     let this = handle_to_pointer_f64(handle);
     let undefined = f64::from_bits(TAG_UNDEFINED);
     let on_request = || unsafe {
@@ -252,44 +253,6 @@ pub(super) unsafe fn dispatch(handle: i64, method: &str, args: &[f64]) -> Option
         )
     };
     Some(match method {
-        "on" | "addListener" | "once" | "prependOnceListener" => {
-            let callback = function_arg("listener", args.get(1).copied());
-            let event = raw_event_name(args[0]).unwrap_or_default();
-            match owner_of(&event) {
-                Owner::Request => {
-                    on_request();
-                }
-                Owner::Stream => {
-                    let repeats = matches!(event.as_str(), "drain" | "timeout");
-                    let once = repeats && method.contains("nce");
-                    let callback = match once {
-                        true => create_im_once_wrapper(handle, &event, callback),
-                        false => callback,
-                    };
-                    let stream = get_handle_mut::<Http2StreamHandle>(handle)?;
-                    let listeners = stream.listeners.entry(event).or_default();
-                    let at = match method {
-                        "prependOnceListener" => 0,
-                        _ => listeners.len(),
-                    };
-                    listeners.insert(at, callback);
-                }
-            }
-            this
-        }
-        "removeListener" | "off" => {
-            let callback = function_arg("listener", args.get(1).copied());
-            let event = raw_event_name(args[0]).unwrap_or_default();
-            match owner_of(&event) {
-                Owner::Request => {
-                    on_request();
-                }
-                Owner::Stream => {
-                    remove_own(handle, &event, callback);
-                }
-            }
-            this
-        }
         "setEncoding" | "pause" | "resume" => {
             on_request();
             this
@@ -358,7 +321,7 @@ pub(super) unsafe fn dispatch(handle: i64, method: &str, args: &[f64]) -> Option
 }
 
 const INTERNAL_ERROR: u32 = 2;
-const CANCEL: u32 = 8;
+pub(super) const CANCEL: u32 = 8;
 
 /// Node's names of the RFC 9113 error codes, by code.
 const ERROR_NAMES: [&str; 14] = [
@@ -492,7 +455,7 @@ fn trailing_callback(args: &[f64]) -> i64 {
     callbacks.into_iter().find(|cb| *cb != 0).unwrap_or(0)
 }
 
-fn stream_error(message: &str, code: &str) -> f64 {
+pub(super) fn stream_error(message: &str, code: &str) -> f64 {
     f64::from_bits(perry_ffi::error_value_with_code(message, code, ErrorKind::Error).bits())
 }
 
@@ -600,6 +563,8 @@ pub(crate) fn writable_ended(handle: i64) -> bool {
 pub(crate) fn end_writable(handle: i64, has_data: bool) {
     match transition(handle, |state| state.end(has_data)).flatten() {
         Some(Writable::Ending) => tick(handle, Step::Finish, None),
+        // The transport of a client says when the data left.
+        Some(_) if state_of(handle).is_some_and(|state| state.client) => {}
         Some(_) => tick(handle, Step::Later, None),
         None => {}
     }
@@ -633,9 +598,12 @@ enum Step {
     /// Emit the `'error'` the stream owes and `'close'`.
     Close,
     Timeout,
+    Destroy,
+    /// Send the head that waited for what follows it.
+    Flush,
 }
 
-const STEPS: [Step; 8] = [
+const STEPS: [Step; 10] = [
     Step::Written,
     Step::Error,
     Step::Finish,
@@ -644,6 +612,8 @@ const STEPS: [Step; 8] = [
     Step::Settle,
     Step::Close,
     Step::Timeout,
+    Step::Destroy,
+    Step::Flush,
 ];
 
 fn tick(handle: i64, step: Step, error: Option<f64>) {
@@ -659,7 +629,8 @@ fn step_closure(handle: i64, step: Step, error: Option<f64>) -> i64 {
     ) as i64);
     unsafe {
         let closure = turn.get() as *mut perry_ffi::RawClosureHeader;
-        perry_ffi::set_closure_capture_f64(closure, 0, handle as f64);
+        // The boxed handle keeps the id from being reused before the turn.
+        perry_ffi::set_closure_capture_f64(closure, 0, handle_to_pointer_f64(handle));
         perry_ffi::set_closure_capture_f64(closure, 1, error.get());
         perry_ffi::set_closure_capture_f64(closure, 2, step as u32 as f64);
     }
@@ -771,35 +742,24 @@ fn emit_timeout(response: i64) {
     }
 }
 
-/// Remove a listener the stream itself keeps; whether it was there.
-pub(crate) fn remove_own(handle: i64, event: &str, callback: i64) -> bool {
-    get_handle_mut::<Http2StreamHandle>(handle).is_some_and(|stream| {
-        crate::server::request::remove_from(&mut stream.listeners, event, callback)
-    })
-}
-
 unsafe extern "C" fn stream_turn(
     closure: *const perry_ffi::RawClosureHeader,
     _: perry_ffi::JsThis,
 ) -> f64 {
     let undefined = f64::from_bits(TAG_UNDEFINED);
     let capture = |index| unsafe { perry_ffi::closure_capture_f64(closure, index) };
-    let handle = capture(0) as i64;
+    let handle = (capture(0).to_bits() & PTR_MASK) as i64;
     let error = Some(capture(1)).filter(|error| !is_nullish(*error));
-    let response = exchange_of(handle).map_or(0, |exchange| exchange.response);
+    let response = || exchange_of(handle).map_or(0, |exchange| exchange.response);
     match STEPS[capture(2) as usize] {
-        Step::Written => {
-            transition(handle, |state| state.writing = false);
-            let scope = perry_ffi::TransientRootScope::enter();
-            for callback in scope.root_addrs(&take_write_callbacks(response)) {
-                emit(undefined, &[callback.get()], || [null_value()]);
-            }
-        }
+        Step::Written => written(handle, response()),
         Step::Error => {
             emit_error(handle, error.unwrap_or(undefined));
         }
+        // A request that is not open yet finishes when it is.
+        Step::Finish if is_pending(handle) => {}
         Step::Finish => {
-            finish(handle, response);
+            finish(handle, response());
             // Node's `kMaybeDestroy`.
             let read =
                 get_handle::<IncomingMessage>(reader(handle)).is_some_and(|im| im.end_emitted);
@@ -821,8 +781,84 @@ unsafe extern "C" fn stream_turn(
         Step::Close => emit_close(handle, error),
         // Of a response, which a server without streams has too.
         Step::Timeout => emit_timeout(handle),
+        Step::Destroy => destroy(handle, error, None),
+        Step::Flush => {
+            if let Some((target, _)) = turnloop_target_of_stream(handle) {
+                crate::server::turnloop_h2::conn::flush_id(target);
+            }
+        }
     }
     undefined
+}
+
+/// Run the callbacks of the writes. Those of a client wait until the transport
+/// took the data, so that a producer goes no faster than the peer.
+fn written(handle: i64, response: i64) {
+    let client = state_of(handle).is_some_and(|state| state.client);
+    if client && (is_pending(handle) || response_state(response).is_some_and(|r| r.needs_drain)) {
+        return;
+    }
+    transition(handle, |state| state.writing = false);
+    let scope = perry_ffi::TransientRootScope::enter();
+    for callback in scope.root_addrs(&take_write_callbacks(response)) {
+        emit(f64::from_bits(TAG_UNDEFINED), &[callback.get()], || {
+            [null_value()]
+        });
+    }
+}
+
+/// A client stream that waits for the transport, or for the peer to take one
+/// more.
+fn is_pending(handle: i64) -> bool {
+    get_handle::<Http2StreamHandle>(handle).is_some_and(|stream| {
+        let live = |state: StreamState| state.transport() == Transport::Live;
+        stream.pending && stream.state.is_some_and(live)
+    })
+}
+
+/// A client stream that waited is open now.
+pub(super) fn ready(handle: i64) {
+    emit_own(handle, "ready");
+    match state_of(handle) {
+        Some(state) if state.writable() == Writable::Ending => tick(handle, Step::Finish, None),
+        Some(state) if state.writing => tick(handle, Step::Written, None),
+        _ => {}
+    }
+}
+
+/// The transport took what a client wrote: `'drain'`, then the callbacks.
+pub(crate) fn drained(handle: i64) {
+    let response = exchange_of(handle).map_or(0, |exchange| exchange.response);
+    if crate::server::response::drain_ready(response) {
+        emit_own(handle, "drain");
+    } else if response_state(response).is_some_and(|response| response.needs_drain) {
+        if let Some((target, id)) = turnloop_target_of_stream(handle) {
+            crate::server::turnloop_h2::stream::await_drain(target, id);
+        }
+    }
+    written(handle, response);
+}
+
+/// The transport has all that a client's `end()` left to send.
+pub(super) fn sent(handle: i64) {
+    let response = exchange_of(handle).map_or(0, |exchange| exchange.response);
+    if state_of(handle).is_some_and(|state| state.writable() == Writable::Flushing) {
+        finish(handle, response);
+    }
+}
+
+/// End the writable side of a request that ends with its head.
+pub(super) fn end_request(handle: i64) {
+    let response = exchange_of(handle).map_or(0, |exchange| exchange.response);
+    if let Some(response) = get_handle_mut::<ServerResponse>(response) {
+        response.writable_ended = true;
+        response.held_end = Some(Vec::new());
+    }
+    end_writable(handle, false);
+}
+
+pub(super) fn destroy_later(handle: i64, error: f64) {
+    tick(handle, Step::Destroy, Some(error));
 }
 
 /// Run the tail of the writable side: the callbacks, then `'finish'`.
@@ -834,13 +870,21 @@ fn finish(handle: i64, response: i64) {
     if crate::server::response_end::run_held_callbacks(response) {
         emit_own(handle, "finish");
     }
+    // A client's `close()` let the request go out first.
+    if state_of(handle).is_some_and(|state| state.client && state.life() == Life::Closed) {
+        let code = get_handle::<Http2StreamHandle>(handle).map_or(0, |stream| stream.rst_code);
+        reset(handle, code as u32);
+        tick(handle, Step::Later, None);
+    }
 }
 
 /// Take the stream as far as its transport allows. Node does this from the
 /// transport's own callbacks, so it runs after the program's current code and
 /// ticks.
 pub(crate) fn settle(handle: i64) {
-    let (Some(state), Some(exchange)) = (state_of(handle), exchange_of(handle)) else {
+    let Some((state, exchange, code)) = get_handle::<Http2StreamHandle>(handle)
+        .and_then(|stream| Some((stream.state?, stream.exchange?, stream.rst_code)))
+    else {
         return;
     };
     if state.life() >= Life::Destroyed {
@@ -848,7 +892,7 @@ pub(crate) fn settle(handle: i64) {
     }
     match state.transport() {
         Transport::Live => return,
-        Transport::Lost => return destroy(handle, None, None),
+        Transport::Lost => return destroy(handle, None, state.client.then_some(CANCEL)),
         Transport::Reset(code) if state.life() == Life::Open => {
             close(handle, code);
             if code != 0 {
@@ -856,9 +900,10 @@ pub(crate) fn settle(handle: i64) {
             }
             return;
         }
+        // It comes back here once closed.
+        Transport::Done if state.client && state.life() == Life::Open => return close(handle, 0),
         Transport::Reset(_) | Transport::Done => {}
     }
-    let code = get_handle::<Http2StreamHandle>(handle).map_or(0, |stream| stream.rst_code);
     // The request's body and its end come first.
     if crate::server::response_end::tail_is_held(exchange.response) {
         return;
@@ -891,9 +936,107 @@ pub(crate) fn settle(handle: i64) {
     destroy(handle, None, None);
 }
 
+/// `stream.headersSent`.
+pub(crate) fn head_is_sent(handle: i64) -> bool {
+    headers_sent(
+        handle,
+        exchange_of(handle).map_or(0, |exchange| exchange.response),
+    )
+}
+
+pub(super) fn set_sent_headers(handle: i64, sent: super::headers::Sent) {
+    let Some(stream) = get_handle_mut::<Http2StreamHandle>(handle) else {
+        return;
+    };
+    match sent {
+        super::headers::Sent::Object(object) => stream.sent_headers = object.get(),
+        super::headers::Sent::Entries(entries) => stream.sent_entries = Some(entries),
+    }
+}
+
+/// `stream.sentHeaders`. The head of a compat response, and the one a first
+/// `write()` sends, is in the response.
+pub(crate) fn sent_headers(handle: i64) -> f64 {
+    let undefined = f64::from_bits(TAG_UNDEFINED);
+    let known = get_handle::<Http2StreamHandle>(handle).map_or(undefined, |s| s.sent_headers);
+    if !is_undefined(known) || !head_is_sent(handle) {
+        return known;
+    }
+    let entries =
+        get_handle_mut::<Http2StreamHandle>(handle).and_then(|stream| stream.sent_entries.take());
+    if let Some(entries) = entries {
+        let headers = entries.object();
+        if let Some(stream) = get_handle_mut::<Http2StreamHandle>(handle) {
+            stream.sent_headers = headers;
+        }
+        return headers;
+    }
+    let response = exchange_of(handle).map_or(0, |exchange| exchange.response);
+    let Some(head) = response_state(response).map(|response| {
+        let mut head = vec![(":status".to_string(), response.status_code.to_string())];
+        let fields = response.snapshot_headers().into_iter();
+        head.extend(fields.map(|(name, value)| (name.to_ascii_lowercase(), value)));
+        head
+    }) else {
+        return known;
+    };
+    let headers = super::headers::headers_object(&head);
+    if let Some(stream) = get_handle_mut::<Http2StreamHandle>(handle) {
+        stream.sent_headers = headers;
+    }
+    headers
+}
+
+/// `stream` of a compat request or response, or `None` for another object. A
+/// server without a `'stream'` listener makes it when the program asks.
+pub(crate) fn of_compat(handle: i64) -> Option<f64> {
+    let response = match get_handle::<IncomingMessage>(handle) {
+        Some(im) if im.http2_compat => im.h2_response,
+        Some(_) => return None,
+        None => handle,
+    };
+    let undefined = f64::from_bits(TAG_UNDEFINED);
+    let Some(state) = get_handle::<ServerResponse>(response) else {
+        return (response != handle).then_some(undefined);
+    };
+    if !state.http2_compat {
+        return None;
+    }
+    if state.h2_stream != 0 {
+        return Some(handle_to_pointer_f64(state.h2_stream));
+    }
+    let Some((crate::server::turnloop_route::ResponseConnection::H2Session(session), id)) =
+        state.turnloop
+    else {
+        return Some(undefined);
+    };
+    let request = state.req_handle;
+    let make = || {
+        let stream = register_turnloop_stream_handle(session, 0, id as i64);
+        // The id may be a recycled one.
+        unsafe { crate::server::types::js_handle_clear_side_tables(stream) };
+        stream
+    };
+    let live = turnloop_conn_of_session(session).and_then(|target| {
+        crate::server::turnloop_h2::stream::stream_handle(target, id as u32, make)
+    });
+    let stream = live.unwrap_or_else(make);
+    attach_exchange(stream, request, response, true);
+    if live.is_none() {
+        transition(stream, |state| state.report(Transport::Done));
+        tick(stream, Step::Later, None);
+    }
+    crate::server::request::catch_up(reader(stream), request);
+    Some(handle_to_pointer_f64(stream))
+}
+
 fn headers_sent(handle: i64, response: i64) -> bool {
     get_handle::<Http2StreamHandle>(handle).is_some_and(|stream| stream.headers_sent)
         || response_state_mut(response).is_some_and(|response| response.headers_sent)
+}
+
+pub(super) fn is_array(value: f64) -> bool {
+    truthy(unsafe { js_array_is_array(value) })
 }
 
 fn is_object(value: f64) -> bool {
@@ -902,90 +1045,8 @@ fn is_object(value: f64) -> bool {
 
 /// Node's `validateObject`: neither a function nor an array.
 pub(super) fn is_plain_object(value: f64) -> bool {
-    is_object(value) && !truthy(unsafe { js_array_is_array(value) })
+    is_object(value) && !is_array(value)
 }
-
-/// The status and the other headers of `respond()`, as an object or a flat
-/// array, by the checks of Node's `prepareResponseHeaders`.
-fn response_headers(headers: f64) -> (u16, Vec<(String, Vec<String>)>) {
-    use serde_json::Value;
-    let text = |value: &Value| {
-        value
-            .as_str()
-            .map_or_else(|| value.to_string(), str::to_string)
-    };
-    let json = perry_ffi::json_stringify(JsValue::from_bits(headers.to_bits()));
-    let entries: Vec<(String, Value)> = match json.and_then(|json| serde_json::from_str(&json).ok())
-    {
-        Some(Value::Object(fields)) => fields.into_iter().collect(),
-        Some(Value::Array(flat)) => flat
-            .chunks_exact(2)
-            .map(|field| (text(&field[0]), field[1].clone()))
-            .collect(),
-        _ => Vec::new(),
-    };
-    let mut status = 0;
-    let mut headers = Vec::new();
-    for (name, value) in entries {
-        let name = name.to_ascii_lowercase();
-        let values: Vec<String> = match &value {
-            Value::Array(values) => values.iter().map(text).collect(),
-            value => vec![text(value)],
-        };
-        if name == ":status" {
-            // `value | 0`
-            status = match values.concat().as_str() {
-                "true" => 1,
-                value => value.trim().parse::<f64>().unwrap_or(0.0) as i64 as i32,
-            };
-        } else {
-            headers.push((name, values));
-        }
-    }
-    if status == 0 {
-        status = 200;
-    }
-    if !(200..=599).contains(&status) {
-        throw_with_code(
-            &format!("Invalid status code: {status}"),
-            "ERR_HTTP2_STATUS_INVALID",
-            ErrorKind::RangeError,
-        );
-    }
-    for (name, values) in &headers {
-        let (message, code) = if name.starts_with(':') {
-            (
-                format!("\"{name}\" is an invalid pseudoheader or is used incorrectly"),
-                "ERR_HTTP2_INVALID_PSEUDOHEADER",
-            )
-        } else if !crate::validation::is_valid_token(name) {
-            (
-                format!("Header name must be a valid HTTP token [\"{name}\"]"),
-                "ERR_INVALID_HTTP_TOKEN",
-            )
-        } else if CONNECTION_HEADERS.contains(&name.as_str())
-            || (name == "te" && *values != ["trailers"])
-        {
-            (
-                format!("HTTP/1 Connection specific headers are forbidden: \"{name}\""),
-                "ERR_HTTP2_INVALID_CONNECTION_HEADERS",
-            )
-        } else {
-            continue;
-        };
-        throw_with_code(&message, code, ErrorKind::TypeError);
-    }
-    (status as u16, headers)
-}
-
-const CONNECTION_HEADERS: [&str; 6] = [
-    "connection",
-    "upgrade",
-    "http2-settings",
-    "keep-alive",
-    "proxy-connection",
-    "transfer-encoding",
-];
 
 /// `stream.respond([headers[, options]])`: send the head now. Node ends the
 /// stream itself when the response has no body.
@@ -1019,7 +1080,8 @@ fn respond(handle: i64, response: i64, args: &[f64]) {
     let options = JsValue::from_bits(options.to_bits());
     let end_stream = perry_ffi::object_field_by_name(options, "endStream");
     let end_stream = truthy(f64::from_bits(end_stream.bits()));
-    let (status, headers) = response_headers(headers.get());
+    let head = super::headers::response_head(&scope, headers.get());
+    let status = head.status;
 
     let Some(stream) = get_handle_mut::<Http2StreamHandle>(handle) else {
         return;
@@ -1027,40 +1089,32 @@ fn respond(handle: i64, response: i64, args: &[f64]) {
     stream.headers_sent = true;
     let bodyless = end_stream
         || matches!(status, 204 | 205 | 304)
-        || stream.request_headers.get(":method").map(String::as_str) == Some("HEAD");
-    stream.response_status = status;
-    stream.sent_headers = headers
-        .iter()
-        .map(|(name, values)| (name.clone(), values.join(", ")))
-        .collect();
+        || get_handle::<IncomingMessage>(reader(handle)).is_some_and(|im| im.method == "HEAD");
+    set_sent_headers(handle, head.sent);
     if let Some(state) = response_state_mut(response) {
         state.status_code = status;
     }
-    for (name, values) in headers {
+    for (name, values) in head.fields {
         for value in values {
             crate::server::response::header_values::append(response, &name, string_value(&value));
         }
     }
     restart_timer(response);
-    js_node_http_res_flush_headers(response);
     if bodyless {
+        // One frame ends the stream with the head.
         end_writable(handle, false);
         let end = b"end";
         unsafe { response_method(response, end.as_ptr(), end.len(), std::ptr::null(), 0) };
+    } else if crate::server::response::begin_streaming_head(response, true) {
+        // What the program sends in this turn leaves with the head.
+        tick(handle, Step::Flush, None);
+    } else {
+        js_node_http_res_flush_headers(response);
     }
 }
 
 /// `stream.close([code])`, and what the peer's reset does.
 pub(super) fn close(handle: i64, code: u32) {
-    if state_of(handle).is_none() {
-        // A client's stream.
-        if let Some(stream) = get_handle_mut::<Http2StreamHandle>(handle) {
-            stream.closed = true;
-            stream.destroyed = true;
-            stream.rst_code = code as i32;
-        }
-        return reset(handle, code);
-    }
     let writing = state_of(handle).is_some_and(|state| state.writing);
     let Some(close) = transition(handle, |state| state.close(code)).flatten() else {
         return;
@@ -1174,10 +1228,15 @@ fn emit_close(handle: i64, error: Option<f64>) {
     if let Some(exchange) = exchange_of(handle) {
         crate::server::response_end::run_held_close(exchange.response);
     }
+    let writer = exchange_of(handle).map_or(0, |exchange| exchange.response);
     release_exchange(handle);
+    if state_of(handle).is_some_and(|state| state.client) && writer != 0 {
+        perry_ffi::drop_handle(writer);
+    }
     if !uncaught {
         emit_own(handle, "close");
     }
+    parked::park(handle);
 }
 
 pub(crate) fn emit_own(handle: i64, event: &str) {

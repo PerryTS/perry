@@ -111,7 +111,7 @@ fn null() -> f64 {
     f64::from_bits(JsValue::NULL.bits())
 }
 
-fn truthy(value: f64) -> bool {
+pub(crate) fn truthy(value: f64) -> bool {
     unsafe { js_is_truthy(value) != 0 }
 }
 

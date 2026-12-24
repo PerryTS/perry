@@ -32,6 +32,8 @@ perry_ffi::realm_decl! {
         calls(field(result, emit), this = result,
             args = [str("upgrade"), returned(2), field(returned(2), socket), fresh(Buffer.prototype)], throws = host);
         calls(field(result, emit), this = result,
+            args = [str("connect"), returned(2), field(returned(2), socket), fresh(Buffer.prototype)], throws = host);
+        calls(field(result, emit), this = result,
             args = [str("clientError"), fresh(Error.prototype), fresh(node:net.Socket.prototype)], throws = host);
         reads(field(arg(0), key), field(arg(0), cert), field(arg(0), ca), field(arg(0), crl),
               field(arg(0), requestCert), field(arg(0), rejectUnauthorized), field(arg(0), SNICallback),
@@ -81,6 +83,8 @@ perry_ffi::realm_decl! {
         calls(field(returned(3), end), this = returned(3), args = [], throws = host);
         calls(field(result, emit), this = result,
             args = [str("upgrade"), returned(2), field(returned(2), socket), fresh(Buffer.prototype)], throws = host);
+        calls(field(result, emit), this = result,
+            args = [str("connect"), returned(2), field(returned(2), socket), fresh(Buffer.prototype)], throws = host);
         calls(field(result, emit), this = result,
             args = [str("clientError"), fresh(Error.prototype), fresh(node:net.Socket.prototype)], throws = host);
         reads(field(arg(0), key), field(arg(0), cert), field(arg(0), ca), field(arg(0), crl),

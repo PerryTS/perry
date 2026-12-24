@@ -1,5 +1,5 @@
 use perry_hir::types::{FuncId, LocalId, Type};
-use perry_hir::{Expr, Function, Param, Stmt};
+use perry_hir::{CopiedFrame, Expr, Function, Param, Stmt};
 use std::collections::{HashMap, HashSet};
 
 use super::discarded_result::discard_inlined_returns;
@@ -654,9 +654,18 @@ pub fn inline_calls_in_stmts(
                 invalidate_exact_receivers_for_expr(condition, exact_receiver_facts);
                 let after_condition_facts = exact_receiver_facts.clone();
                 let mut then_facts = after_condition_facts.clone();
+                // The whole-program facts take a parameter's default from its
+                // declaration, and this arm for one that never runs.
+                let plain;
+                let then_candidates = if census.is_default_test(condition) {
+                    plain = super::loop_helper::without_helpers(func_candidates, census);
+                    plain.as_ref()
+                } else {
+                    func_candidates
+                };
                 inline_calls_in_stmts(
                     then_branch,
-                    func_candidates,
+                    then_candidates,
                     method_candidates,
                     class_names,
                     local_types,
@@ -1363,8 +1372,17 @@ pub fn inline_calls_in_expr(
             captures,
             mutable_captures,
             enclosing_class: closure_enclosing,
+            is_async,
+            is_generator,
             ..
         } => {
+            let plain;
+            let func_candidates = if *is_async || *is_generator {
+                plain = super::loop_helper::without_helpers(func_candidates, census);
+                plain.as_ref()
+            } else {
+                func_candidates
+            };
             // Seed local_types entries for each param with a Named class
             // type. Exact receiver facts intentionally do not flow into
             // closures: the closure may run later, after aliases or own
@@ -1428,6 +1446,8 @@ fn inline_calls_in_ordered_operand(
     preserve_loop_closures: bool,
 ) -> Vec<Stmt> {
     let order = operand_order(operand);
+    let fixed =
+        census.has_helpers() && (census.is_fixed(operand) || census.is_private_read(operand));
     // A closure literal never hands setup outward (its body is inlined in
     // place), so it needs no trial copy.
     let setup = if earlier.is_empty() || matches!(operand, Expr::Closure { .. }) {
@@ -1459,7 +1479,7 @@ fn inline_calls_in_ordered_operand(
             class_field_types,
             preserve_loop_closures,
         );
-        if earlier.admits(&setup) {
+        if earlier.admits(&setup, census.limit()) {
             *operand = candidate;
             *exact_receiver_facts = candidate_facts;
             setup
@@ -1469,7 +1489,11 @@ fn inline_calls_in_ordered_operand(
             Vec::new()
         }
     };
-    earlier.note(order);
+    if fixed && order != super::operand_order::OperandOrder::Constant {
+        earlier.note_fixed();
+    } else {
+        earlier.note(order);
+    }
     setup
 }
 
@@ -1568,6 +1592,82 @@ fn inline_arg_needs_value_boundary(param: &Param, arg: &Expr) -> bool {
     )
 }
 
+/// The body of an R-INLINE-LOOP helper as setup, and what it returns. The
+/// copied statements stand between the borders of the helper's frame
+/// ([`CopiedFrame`]); the arguments are evaluated in front of it.
+fn splice_loop_helper(
+    func: &Function,
+    call: &Expr,
+    next_local_id: &mut LocalId,
+    census: &WriteCensus,
+) -> Option<(Vec<Stmt>, Option<Expr>)> {
+    let Expr::Call {
+        args, byte_offset, ..
+    } = call
+    else {
+        return None;
+    };
+    if args.len() > func.params.len() || !census.is_helper(func.id) {
+        return None;
+    }
+    let mut mutated = HashSet::new();
+    collect_mutated_local_ids(&func.body, &mut mutated);
+    let (mut setup, mut param_map) = build_inline_arg_bindings(
+        &func.params,
+        &func.body,
+        args,
+        &HashSet::new(),
+        &mutated,
+        next_local_id,
+        census,
+    )?;
+    if !census.take_copy(func.id, *byte_offset) {
+        return None;
+    }
+    let mut fresh = || {
+        *next_local_id += 1;
+        *next_local_id - 1
+    };
+    let mut body = func.body.clone();
+    for id in collect_body_local_ids(&body) {
+        param_map
+            .entry(id)
+            .or_insert_with(|| Expr::LocalGet(fresh()));
+    }
+    setup.push(CopiedFrame::Start(func.id).stmt(fresh()));
+    substitute_locals_in_stmts(&mut body, &param_map, next_local_id);
+    let mut fresh = || {
+        *next_local_id += 1;
+        *next_local_id - 1
+    };
+    let mut result = None;
+    if matches!(body.last(), Some(Stmt::Return(Some(_), _))) {
+        if let Some(Stmt::Return(Some(value), byte_offset)) = body.pop() {
+            // Anything but a binding or a literal can throw, or run code that
+            // reads the stack: that is still the helper's.
+            result = Some(match value {
+                Expr::LocalGet(_) | Expr::Integer(_) | Expr::Number(_) | Expr::Bool(_) => value,
+                value => {
+                    let id = fresh();
+                    body.push(Stmt::Let {
+                        id,
+                        name: "%copied.result".to_owned(),
+                        ty: func.return_type.clone(),
+                        mutable: false,
+                        init: Some(value),
+                        byte_offset,
+                        lexical: false,
+                    });
+                    Expr::LocalGet(id)
+                }
+            });
+        }
+    }
+    setup.extend(body);
+    setup.push(CopiedFrame::End.stmt(fresh()));
+    Some((setup, result))
+}
+
 /// Try to inline a simple function or method call.
 /// Handles two patterns:
 /// 1. Single `Return(expr)` body — classic expression-level inline
@@ -1595,7 +1695,8 @@ pub fn try_inline_simple_call(
                 // fixed-aggregate path in `try_inline_call`. Expression-level
                 // inlining has nowhere to place their control flow.
                 if !has_simple_control_flow(&func.body) {
-                    return None;
+                    let (setup, result) = splice_loop_helper(func, expr, next_local_id, census)?;
+                    return Some((setup, result?));
                 }
                 // Pattern 1: single Return(expr)
                 if func.body.len() == 1 {
@@ -2060,6 +2161,12 @@ pub fn try_inline_call(
                 if preserve_loop_closures && super::numeric_loop::introduces_closure(func) {
                     return None;
                 }
+                if census.is_helper(func.id) {
+                    let (mut setup, result) =
+                        splice_loop_helper(func, expr, next_local_id, census)?;
+                    setup.extend(result.map(|e| Stmt::Return(Some(e), 0)));
+                    return Some((setup, None));
+                }
                 let scalar_aggregate = if has_simple_control_flow(&func.body) {
                     None
                 } else {
@@ -2108,7 +2215,6 @@ pub fn try_inline_call(
                 substitute_locals_in_stmts(&mut inlined_body, &param_map, next_local_id);
 
                 setup_stmts.extend(inlined_body);
-
                 return Some((setup_stmts, None));
             }
         }

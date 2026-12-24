@@ -113,10 +113,6 @@ fn an_ineligible_module_keeps_the_factory_text() {
             "var __cjsexp_a = 1;\nexports.a = __cjsexp_a;\n",
         ),
         (
-            "E3 import local",
-            "const { sep } = require('node:path');\nvar _req_0 = 2;\nexports.a = _req_0 + sep;\n",
-        ),
-        (
             "E3 wrapper name",
             "function __perry_cjs_open() { return 1; }\nexports.a = __perry_cjs_open;\n",
         ),
@@ -232,6 +228,21 @@ fn a_rebound_extends_parent_is_snapshotted_flat() {
     );
     assert!(wrapped.contains("const __cjsexp_P = _cjs.P;"), "{wrapped}");
     lowers(&wrapped, &path);
+}
+
+/// The import takes a name the source does not hold, so the body's own `_req_0`
+/// neither hides it nor stops the flat form.
+#[test]
+fn an_import_takes_a_name_the_body_does_not_use() {
+    let source =
+        "const { sep } = require('node:path');\nvar _req_0 = 2, _lazyreq_4;\nexports.a = _req_0 + sep;\n";
+    let path = PathBuf::from("/tmp/c3/names.cjs");
+    let closed = wrap(source, &path, true);
+    assert!(
+        closed.contains("import _req_5 from 'node:path';"),
+        "{closed}"
+    );
+    assert!(!closed.contains("__perry_cjs_factory"), "{closed}");
 }
 
 /// A `var` keeps the parameter of Node's module wrapper, so a body that can

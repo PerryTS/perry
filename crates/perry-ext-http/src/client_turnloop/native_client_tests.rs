@@ -131,6 +131,7 @@ fn request(owner: f64, mode: Mode, port: u16, secure: bool, callback: i64) -> Ou
         request_handle: request,
         method: "GET".into(),
         url: url::Url::parse(&url).unwrap(),
+        target: None,
         headers: if mode == Mode::Upgrade {
             HashMap::from([
                 ("Connection".into(), "Upgrade".into()),

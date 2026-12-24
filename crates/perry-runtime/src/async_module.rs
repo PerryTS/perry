@@ -446,7 +446,7 @@ extern "C" fn entry_error_job(c: *const ClosureHeader, _this: JsThis, _value: f6
     if jobs > 1 {
         report_entry_error(error, jobs - 1);
     } else {
-        crate::os_hook_slots::emit_process_uncaught_exception(error);
+        crate::os_hook_slots::emit_esm_entry_error(error);
     }
     UNDEFINED
 }
@@ -487,13 +487,18 @@ pub unsafe extern "C" fn js_async_module_entry(addr: i64) {
 }
 
 /// `js_async_module_entry` for a program that may take an uncaught error: a
-/// failed evaluation is reported to its listeners, and this returns.
+/// failed evaluation is reported to its listeners, and this returns. A CommonJS
+/// entry (`esm` 0) is in a record because the program loads a module with a
+/// top-level await; its error is a plain exception, reported at once.
 ///
 /// # Safety
 /// `addr` is the compiled entry module's record.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_async_module_entry_reporting(addr: i64) {
-    evaluate_entry(addr, true);
+pub unsafe extern "C" fn js_async_module_entry_reporting(addr: i64, esm: i32) {
+    let m = evaluate_entry(addr, esm != 0);
+    if esm == 0 && (*m).status == FAILED {
+        crate::os_hook_slots::emit_process_uncaught_exception((*m).error);
+    }
 }
 
 unsafe fn evaluate_entry(addr: i64, reports: bool) -> *mut AsyncModule {
@@ -512,16 +517,22 @@ unsafe fn evaluate_entry(addr: i64, reports: bool) -> *mut AsyncModule {
             ptr::null(),
             rejected,
         );
+    } else {
+        // The caller raises the error itself.
+        promise::js_promise_mark_internally_handled(promise_ptr((*m).capability));
     }
     // Entry evaluation owns the host's startup await. Dependency traversal
     // has finished before the first checkpoint can resume a suspended body.
     // Each turn is the one the synchronous `await` loop runs (fs_await.rs):
-    // microtasks, the stdlib pump, then the timers, poll and check phases. A
+    // microtasks, the stdlib pump, then the timers, poll and check phases. No
+    // program frame is suspended on the stack here, so the microtasks end in
+    // the generated loop's checkpoint, which reports unhandled rejections. A
     // callback-style native completion (`fs.readdir(path, cb)`) is delivered
     // only by the poll phase, so a turn without it never settles the body.
     // The record's status changes only inside the callbacks this loop runs.
     while !settled(m) {
-        crate::event_pump::perry_poll();
+        promise::microtasks::js_promise_run_microtasks_event_loop();
+        crate::event_pump::run_stdlib_pump();
         crate::timer::js_await_loop_tick_timers();
         if settled(m) {
             break;

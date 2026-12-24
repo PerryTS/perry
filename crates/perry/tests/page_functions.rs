@@ -49,12 +49,16 @@ console.log(run(50));
 "#;
 
 /// The IR of the typed entry of `name`, compiled with `switch` (if any) off.
+/// The page functions of [`SOURCE`] would go into their callers; the entry
+/// costs are those of a function that stands alone.
 fn function(name: &str, switch: Option<&str>) -> String {
-    function_of(SOURCE, name, switch.map(|s| (s, "0")))
+    let mut env = vec![("PERRY_INLINE_LOOP_HELPER", "0")];
+    env.extend(switch.map(|s| (s, "0")));
+    function_of(SOURCE, name, &env)
 }
 
-/// [`function`] of any program, with one variable of the environment set.
-fn function_of(source: &str, name: &str, env: Option<(&str, &str)>) -> String {
+/// The typed entry of `name` in any program, with `env` set.
+fn function_of(source: &str, name: &str, env: &[(&str, &str)]) -> String {
     let dir = tempfile::tempdir().expect("tempdir");
     let entry = dir.path().join("pages.ts");
     std::fs::write(&entry, source).expect("write entry");
@@ -69,9 +73,7 @@ fn function_of(source: &str, name: &str, env: Option<(&str, &str)>) -> String {
         .arg("--no-cache")
         .arg("--no-link")
         .env("PERRY_SAVE_LL", &ll);
-    if let Some((var, value)) = env {
-        cmd.env(var, value);
-    }
+    cmd.envs(env.iter().copied());
     let out = cmd.output().expect("run perry compile");
     assert!(
         out.status.success(),
@@ -84,7 +86,8 @@ fn function_of(source: &str, name: &str, env: Option<(&str, &str)>) -> String {
         .filter(|p| p.extension().is_some_and(|e| e == "ll"))
         .map(|p| std::fs::read_to_string(p).expect("read ll"))
         .collect();
-    // The specialized entry, else the one of the function's typed signature.
+    // The specialized entry, else the one of the function's typed signature,
+    // else the only one.
     let entry = |suffix: &str| {
         let needle = format!("@perry_fn_pages_ts__{name}{suffix}");
         ir.split("\ndefine ")
@@ -92,6 +95,8 @@ fn function_of(source: &str, name: &str, env: Option<(&str, &str)>) -> String {
     };
     let body = entry("$spec_ta")
         .or_else(|| entry("$sig"))
+        .or_else(|| entry("$spec_b_b"))
+        .or_else(|| entry("("))
         .unwrap_or_else(|| panic!("no typed entry of {name}"));
     body[..body.find("\n}\n").expect("a body ends")].to_owned()
 }
@@ -117,16 +122,26 @@ fn blocks(f: &str, prefix: &str) -> String {
 
 /// The count read by a page function's `let` is the extent of its loop
 /// without a trip through a double: the word is used where it is the value
-/// the binding holds, and any other value is converted.
+/// the binding holds, and any other value is converted. With the webs beside
+/// a pair, the search's own locals are integers and need no such word.
 #[test]
 fn an_extent_read_from_an_element_keeps_its_word() {
-    let on = function("lower", None);
+    let on = function("lower", Some("PERRY_FACTS_PAIR_PARTNERS"));
     assert!(
         blocks(&on, "int.twin.done").contains("phi i32")
             && blocks(&on, "int.twin.convert").contains("fptosi"),
         "{on}"
     );
-    let off = function("lower", Some("PERRY_INT_TWIN"));
+    let off = function_of(
+        SOURCE,
+        "lower",
+        &[
+            ("PERRY_TA_LEN_CONST", "0"),
+            ("PERRY_INLINE_LOOP_HELPER", "0"),
+            ("PERRY_FACTS_PAIR_PARTNERS", "0"),
+            ("PERRY_INT_TWIN", "0"),
+        ],
+    );
     assert!(!off.contains("int.twin"), "{off}");
 }
 
@@ -170,9 +185,9 @@ function last(a: Uint16Array, b: Uint8Array, n: number): string {
 console.log(last(new Uint16Array([500, 3]), new Uint8Array(8), 3));
 "#;
     let exit = "indexed.owner.exit";
-    let on = function_of(source, "last", None);
+    let on = function_of(source, "last", &[]);
     assert!(blocks(&on, exit).contains("store i1"), "{on}");
-    let stale = function_of(source, "last", Some(("PERRY_FACTS_SABOTAGE", "iomstale")));
+    let stale = function_of(source, "last", &[("PERRY_FACTS_SABOTAGE", "iomstale")]);
     assert!(blocks(&stale, exit).contains("store double"), "{stale}");
     assert!(!blocks(&stale, exit).contains("store i1"), "{stale}");
 }
@@ -192,13 +207,13 @@ const arr: any[] = [0, 1, 2, "s", 4, 5, 6, 7, 8, 9, 10, 11];
 console.log(raise(arr, new Uint8Array([1, 2]), Number(process.argv[2] ?? 0)));
 "#;
     let resume = "numeric.range_add.fallback";
-    let on = function_of(source, "raise", None);
+    let on = function_of(source, "raise", &[]);
     assert!(blocks(&on, resume).contains("store i1"), "{on}");
     assert!(!on.contains("u32.local.verify_miss"), "{on}");
-    let stale = function_of(source, "raise", Some(("PERRY_FACTS_SABOTAGE", "iomstale")));
+    let stale = function_of(source, "raise", &[("PERRY_FACTS_SABOTAGE", "iomstale")]);
     assert!(blocks(&stale, resume).contains("store double"), "{stale}");
     assert!(!blocks(&stale, resume).contains("store i1"), "{stale}");
-    let check = function_of(source, "raise", Some(("PERRY_VERIFY_FACTS", "1")));
+    let check = function_of(source, "raise", &[("PERRY_VERIFY_FACTS", "1")]);
     assert!(check.contains("u32.local.verify_miss"), "{check}");
 }
 
@@ -213,4 +228,202 @@ fn a_region_entry_reads_the_header_as_an_access_does() {
     assert!(!on.contains(external), "{on}");
     let off = function("lower", Some("PERRY_REGION_HEADER"));
     assert!(blocks(&off, external).contains("load ptr"), "{off}");
+}
+
+/// A helper that loops over a typed array is part of its caller
+/// (R-INLINE-LOOP), also as an operand behind number arithmetic.
+#[test]
+fn a_loop_helper_is_part_of_its_caller() {
+    let helper = "@perry_fn_pages_ts__lower";
+    let on = function_of(SOURCE, "walk", &[]);
+    assert!(!on.contains(helper), "{on}");
+    let off = function("walk", None);
+    assert!(off.contains(helper), "{off}");
+    // `add` is part of `run` itself, and the copy is in the loop there.
+    let shift = "call double @perry_fn_pages_ts__shift";
+    let on = function_of(SOURCE, "run", &[]);
+    assert!(!on.contains(shift), "{on}");
+    let off = function("run", None);
+    assert!(off.contains(shift), "{off}");
+    // A Uint8Array's elements have expressions of their own.
+    let bytes = r#"
+const WORDS = 8;
+function lookup(a: Uint8Array, p: number, n: number): number {
+  for (let i = 0; i < 3; i++) { const g = p * WORDS; p = a[g + 1 + 2 * sum(a, n)]; }
+  return p;
+}
+function sum(a: Uint8Array, n: number): number { let s = 0; for (let i = 0; i < n; i++) s = s + a[i]; return s; }
+function fill(a: Uint8Array, n: number): void { for (let i = 0; i < n; i++) a[i] = i; }
+function rounds(a: Uint8Array, n: number): number {
+  let r = 0;
+  for (let j = 0; j < n; j++) { fill(a, j); r = r + sum(a, n); }
+  return r;
+}
+const u = new Uint8Array(64);
+console.log(rounds(u, Number(process.argv[2] ?? 9)), lookup(u, 1, Number(process.argv[2] ?? 9)));
+"#;
+    let calls =
+        |ir: &str| ["sum", "fill"].map(|f| ir.contains(&format!("@perry_fn_pages_ts__{f}")));
+    let on = function_of(bytes, "rounds", &[]);
+    assert_eq!(calls(&on), [false; 2], "{on}");
+    let off = function_of(bytes, "rounds", &[("PERRY_INLINE_LOOP_HELPER", "0")]);
+    assert_eq!(calls(&off), [true; 2], "{off}");
+    // `g + 1` in front of the call is Number arithmetic: `g` is a product
+    // with a constant.
+    let on = function_of(bytes, "lookup", &[]);
+    assert!(!on.contains("@perry_fn_pages_ts__sum"), "{on}");
+    // Nothing calls the helpers any more: their code is not compiled.
+    // Were one entered all the same, it stops the program.
+    let gone = function_of(bytes, "sum", &[]);
+    assert!(
+        gone.contains("@llvm.trap()") && !gone.contains(" phi "),
+        "{gone}"
+    );
+    let kept = function_of(bytes, "sum", &[("PERRY_INLINE_LOOP_HELPER", "0")]);
+    assert!(kept.contains(" phi ") || kept.contains("fcmp"), "{kept}");
+}
+
+/// An operand that can do something, or that the helper could change, runs
+/// before the helper; a helper that calls, or leaves from inside its loop,
+/// keeps its own frame.
+#[test]
+fn a_loop_helper_stays_where_order_or_exits_need_it() {
+    let source = r#"
+let seen = 0;
+function sum(a: Uint8Array, n: number): number {
+  let s = 0;
+  for (let i = 0; i < n; i++) s = s + a[i];
+  return s;
+}
+function first(a: Uint8Array, k: number): number {
+  for (let i = 0; i < 9; i++) if (a[i] === k) return i;
+  return -1;
+}
+function note(): number { seen++; if (seen > 3) console.log(seen); return seen; }
+function ordered(a: Uint8Array): number { let r = 0; for (let i = 0; i < 2; i++) r = note() + sum(a, 4); return r; }
+function early(a: Uint8Array, k: number): number { let r = 0; for (let i = 0; i < 2; i++) r = r + first(a, k + i); return r; }
+const a = new Uint8Array(9);
+console.log(ordered(a), early(a, 1));
+"#;
+    let ordered = function_of(source, "ordered", &[]);
+    assert!(ordered.contains("@perry_fn_pages_ts__sum"), "{ordered}");
+    // The copy tried there was dropped, the one in `plain` stayed: the call
+    // that is left needs the helper's own code.
+    let both = source.replace(
+        "function early",
+        "function plain(a: Uint8Array): number { let r = 0; for (let i = 0; i < 2; i++) r = r + sum(a, i); return r; }\nfunction early",
+    );
+    let both = both.replace("console.log(ordered(a)", "console.log(plain(a), ordered(a)");
+    let plain = function_of(&both, "plain", &[]);
+    assert!(!plain.contains("@perry_fn_pages_ts__sum"), "{plain}");
+    let sum = function_of(&both, "sum", &[]);
+    assert!(!sum.contains("@llvm.trap()"), "{sum}");
+    let early = function_of(source, "early", &[]);
+    assert!(early.contains("@perry_fn_pages_ts__first"), "{early}");
+}
+
+/// From one page to the next every value stays an integer: the page number a
+/// parameter brings, the offset, the search and the child it finds
+/// (R-IOM-FACTS and the webs beside a pair).
+#[test]
+fn a_page_walk_stays_in_integers() {
+    let source = r#"
+function find(pages: Uint32Array, root: number, k: number): number {
+  let p = root;
+  for (;;) {
+    const g = p * 4096;
+    if (pages[g] === 1) return p;
+    let lo = 1, hi = pages[g + 1];
+    while (lo < hi) {
+      const m = (lo + hi) >>> 1;
+      if (pages[g + 4 + 2 * m] <= k) lo = m + 1;
+      else hi = m;
+    }
+    p = pages[g + 5 + 2 * (lo - 1)];
+  }
+}
+const pages = new Uint32Array(1 << 16), st = new Uint32Array(2);
+pages[4096] = 1; pages[1] = 3; pages[5] = 1; pages[7] = 1; pages[9] = 1;
+let s = 0;
+for (let i = 0; i < Number(process.argv[2] ?? 9); i++) s += find(pages, st[1], i);
+console.log(s);
+"#;
+    let doubles = |ir: &str| ir.contains("fmul double") || ir.contains("fadd double");
+    let on = function_of(source, "find", &[]);
+    assert!(!doubles(&on), "{on}");
+    for switch in ["PERRY_IOM_FACTS", "PERRY_FACTS_PAIR_PARTNERS"] {
+        let off = function_of(source, "find", &[(switch, "0")]);
+        assert!(doubles(&off), "{switch}: {off}");
+    }
+}
+
+/// A local that holds an element enters a loop region as the integer it is:
+/// neither its start, its bound nor its offset goes through a double
+/// (R-REGION-PAIR).
+#[test]
+fn a_region_takes_an_element_as_its_integer() {
+    let source = r#"
+function shift(pages: Uint32Array, st: Uint32Array, k: number): number {
+  const g = st[1] * 4096;
+  let lo = 0, hi = pages[g + 1];
+  while (lo < hi) {
+    const m = (lo + hi) >>> 1;
+    if (pages[g + 4 + 2 * m] < k) lo = m + 1;
+    else hi = m;
+  }
+  const cnt = pages[g + 1], pos = st[0];
+  for (let j = cnt; j > pos; j--) pages[g + 4 + 2 * j] = pages[g + 2 + 2 * j];
+  return hi;
+}
+const pages = new Uint32Array(1 << 16), st = new Uint32Array(2);
+let s = 0;
+for (let i = 0; i < Number(process.argv[2] ?? 9); i++) s += shift(pages, st, i);
+console.log(s);
+"#;
+    // The blocks between a loop's first test and its body.
+    let entry = |ir: &str| blocks(ir, "indexed.owner.admitted");
+    let on = entry(&function_of(source, "shift", &[]));
+    assert!(on.contains("icmp"), "no region entry: {on}");
+    for conversion in ["fptosi", "sitofp", "uitofp", "fcmp oeq"] {
+        assert!(!on.contains(conversion), "{conversion}: {on}");
+    }
+    let off = entry(&function_of(source, "shift", &[("PERRY_REGION_PAIR", "0")]));
+    assert!(off.contains("fptosi"), "{off}");
+}
+
+/// An argument that is an element or `undefined` crosses a direct call in an
+/// integer register, and the callee's own copy of it takes that register, not
+/// a double (R-INT-ARG).
+#[test]
+fn an_integer_argument_crosses_in_a_register() {
+    let source = r#"
+function find(pages: Uint32Array, root: number, k: number): number {
+  let p = root;
+  for (let d = 0; d < 9; d++) {
+    const g = p * 4096;
+    if (pages[g] === 1) return p;
+    let lo = 1, hi = pages[g + 1];
+    while (lo < hi) {
+      const m = (lo + hi) >>> 1;
+      if (pages[g + 4 + 2 * m] <= k) lo = m + 1;
+      else hi = m;
+    }
+    p = pages[g + 5 + 2 * (lo - 1)];
+  }
+  return p;
+}
+const pages = new Uint32Array(1 << 16), st = new Uint32Array(2);
+pages[4096] = 1; pages[1] = 3; pages[5] = 1; pages[7] = 1; pages[9] = 1;
+let s = 0;
+for (let i = 0; i < Number(process.argv[2] ?? 9); i++) s += find(pages, st[i], i);
+console.log(s);
+"#;
+    let registers = |env: &[(&str, &str)]| {
+        let ir = function_of(source, "find", env);
+        let define = ir.lines().next().unwrap_or_default().to_owned();
+        define.matches("i64 %arg").count()
+    };
+    // The array's pointer, and the page number.
+    assert_eq!(registers(&[]), 2);
+    assert_eq!(registers(&[("PERRY_INT_ARG", "0")]), 1);
 }

@@ -42,8 +42,8 @@ fn string(text: &str) -> f64 {
 fn writable_fields(value: f64, emit: &mut dyn FnMut(&str, f64)) {
     let state = with_ws(WsRef(stream_id(value)), |s| {
         let state = match s.state {
-            // Node reports a close still waiting for its writes as writable.
-            WritableState::Writable | WritableState::Closing => "writable",
+            WritableState::Writable => "writable",
+            WritableState::Erroring => "erroring",
             WritableState::Closed => "closed",
             WritableState::Errored => "errored",
         };

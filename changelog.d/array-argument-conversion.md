@@ -1,0 +1,1 @@
+`new Uint8Array(array)`, `Buffer.from(array)` and `Math.min` / `Math.max` with a spread array read the array as Node does when converting one of its elements runs code. `new Uint8Array(array)` also uses the array's own iterator.

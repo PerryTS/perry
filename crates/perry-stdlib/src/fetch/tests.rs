@@ -902,6 +902,65 @@ fn a_missing_bun_file_body_still_fails_after_its_stream_is_taken() {
     assert_eq!(rejection_code(read).as_deref(), Some("ENOENT"));
 }
 
+/// Bun.serve sends a stream body chunk by chunk: the snapshot leaves the body
+/// where it is while the stream can still produce, and takes it whole once the
+/// stream has closed.
+#[test]
+fn a_live_stream_body_is_read_chunk_by_chunk() {
+    use crate::streams::{
+        controller_value, js_readable_stream_controller_close,
+        js_readable_stream_controller_enqueue, js_readable_stream_new, stream_id,
+    };
+    unsafe extern "C" fn collect(ctx: *mut std::ffi::c_void, bytes: *const u8, len: usize) {
+        (*ctx.cast::<Vec<u8>>()).extend_from_slice(std::slice::from_raw_parts(bytes, len));
+    }
+    let _band = crate::fetch::handle_band_test_lock();
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let undefined = f64::from_bits(TAG_UNDEFINED);
+    let stream = || {
+        scope.root_nanbox_f64(unsafe {
+            js_readable_stream_new(undefined, undefined, undefined, 1.0)
+        })
+    };
+    let controller = |stream: f64| controller_value(stream_id(stream));
+    let snapshot = |response: f64| {
+        let json = js_bun_http_response_snapshot_json(response);
+        let json = unsafe { crate::common::string_from_header(json) }.expect("a snapshot");
+        serde_json::from_str::<serde_json::Value>(&json).unwrap()
+    };
+    let chunk = rooted_str(&scope, "st");
+
+    let live = stream();
+    unsafe { js_readable_stream_controller_enqueue(controller(live.get_nanbox_f64()), chunk) };
+    let response = scope.root_nanbox_f64(unsafe { response_with_body(live.get_nanbox_f64()) });
+    let head = snapshot(response.get_nanbox_f64());
+    assert_eq!(head["streaming"], true);
+    assert_eq!(head["body"], serde_json::json!([]));
+
+    let reader = scope.root_nanbox_f64(js_bun_http_response_reader(response.get_nanbox_f64()));
+    assert_ne!(reader.get_nanbox_f64().to_bits(), TAG_UNDEFINED);
+    let mut bytes = Vec::<u8>::new();
+    let mut take = |read| unsafe { js_bun_http_body_take(read, collect, (&raw mut bytes).cast()) };
+    let read = || unsafe { js_bun_http_body_read(reader.get_nanbox_f64()) };
+    assert_eq!(take(read()), 1, "the queued chunk");
+    let waiting = scope.root_raw_mut_ptr(read());
+    assert_eq!(take(waiting.get_raw_mut_ptr()), 0, "nothing to send yet");
+    unsafe { js_readable_stream_controller_close(controller(live.get_nanbox_f64())) };
+    assert_eq!(take(waiting.get_raw_mut_ptr()), 2, "the end");
+    assert_eq!(bytes, b"st");
+
+    let closed = stream();
+    let chunk = rooted_str(&scope, "all");
+    unsafe {
+        js_readable_stream_controller_enqueue(controller(closed.get_nanbox_f64()), chunk);
+        js_readable_stream_controller_close(controller(closed.get_nanbox_f64()));
+    }
+    let response = scope.root_nanbox_f64(unsafe { response_with_body(closed.get_nanbox_f64()) });
+    let whole = snapshot(response.get_nanbox_f64());
+    assert_eq!(whole["streaming"], false);
+    assert_eq!(whole["body"], serde_json::json!(b"all"));
+}
+
 /// Parsed data that names a file is a plain object, whose body is its string.
 #[test]
 fn json_data_never_reads_a_file_as_a_body() {

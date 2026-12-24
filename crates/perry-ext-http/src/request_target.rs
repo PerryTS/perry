@@ -1,6 +1,7 @@
 //! Where a client request goes, before its port is settled: a port that is
 //! named and one that is absent differ here, and no longer do in a URL string.
 
+use crate::ClientRequestHandle;
 use serde_json::Value;
 
 pub(crate) struct Target {
@@ -10,6 +11,9 @@ pub(crate) struct Target {
     /// names none, as in `new URL()`; `options.port` names any but a falsy one.
     pub(crate) port: Option<String>,
     path: String,
+    /// `options.path` where it is no path of the host: the authority a CONNECT
+    /// names, the URL a proxy is asked for, `*`. It is sent as written.
+    pub(crate) written: Option<String>,
     /// Whether a URL or `options.protocol` chose the scheme.
     pub(crate) names_protocol: bool,
 }
@@ -40,7 +44,11 @@ impl Target {
                 .and_then(url::Url::port)
                 .map(|port| port.to_string()),
         };
-        let path = text("path").map_or_else(
+        let (written, path) = match text("path") {
+            Some(path) if !path.is_empty() && !path.starts_with('/') => (Some(path), Some("/")),
+            path => (None, path),
+        };
+        let path = path.map_or_else(
             || {
                 url.as_ref().map_or("/", |url| {
                     &url[url::Position::BeforePath..url::Position::AfterQuery]
@@ -50,6 +58,7 @@ impl Target {
         );
         Self {
             path: path.to_string(),
+            written: written.map(String::from),
             scheme,
             host,
             port,
@@ -66,6 +75,17 @@ impl Target {
             None => format!("{scheme}://{host}{path}"),
         }
     }
+}
+
+/// `req.path`: the request-target.
+pub(crate) fn path(request: &ClientRequestHandle) -> String {
+    if let Some(written) = &request.surface.written_target {
+        return written.clone();
+    }
+    url::Url::parse(&request.url)
+        .map(|url| url[url::Position::BeforePath..url::Position::AfterQuery].to_string())
+        .map(|path| if path.is_empty() { "/".into() } else { path })
+        .unwrap_or_default()
 }
 
 fn named_port(port: &Value) -> Option<String> {
@@ -98,6 +118,20 @@ mod tests {
         );
         let both = port(Some("http://h:7/"), json!({"port": 80}));
         assert_eq!(both.as_deref(), Some("80"));
+    }
+
+    #[test]
+    fn a_target_that_is_no_path_stays_out_of_the_url() {
+        for written in ["a.test:443", "*", "http://other.test/a?b"] {
+            let target = Target::new(None, &json!({"port": 8080, "path": written}), "http");
+            assert_eq!(target.written.as_deref(), Some(written));
+            assert_eq!(target.url(Some("8080")), "http://localhost:8080/");
+        }
+        for path in ["/", "/a?b", ""] {
+            let target = Target::new(None, &json!({ "path": path }), "http");
+            assert_eq!(target.written, None);
+            assert_eq!(target.url(None), format!("http://localhost{path}"));
+        }
     }
 
     #[test]

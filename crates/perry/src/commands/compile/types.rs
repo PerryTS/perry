@@ -1619,6 +1619,11 @@ pub struct CompilationContext {
     /// callee, so the facts the annotations come from would miss its
     /// arguments. The inliner's other passes still run.
     pub inline_functions: bool,
+    /// `err.stack` can name a function the HIR inliner copied.
+    pub copied_frames_named: bool,
+    /// What the copies of loop helpers added to the modules so far
+    /// (`perry_transform::inline::set_program_growth`).
+    pub loop_copy_growth: perry_transform::inline::ProgramGrowth,
     /// Worker threads that prepare module sources ahead of the module walk.
     /// `None` sizes them from the available parallelism; `Some(0)` prepares
     /// every module on the walk thread. Output is the same either way.
@@ -1934,6 +1939,8 @@ impl CompilationContext {
             cjs_require_diagnostics: true,
             debug_symbols: false,
             inline_functions: true,
+            copied_frames_named: true,
+            loop_copy_growth: Default::default(),
             source_prep_workers: None,
         }
     }

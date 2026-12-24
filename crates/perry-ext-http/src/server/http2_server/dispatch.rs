@@ -3,13 +3,10 @@
 
 use super::*;
 
-use perry_ffi::{alloc_string, get_handle, get_handle_mut, register_handle, StringHeader};
-use std::collections::HashMap;
+use perry_ffi::{alloc_string, get_handle, get_handle_mut, StringHeader};
 
 use crate::server::request::handle_to_pointer_f64;
-use crate::server::types::{
-    jsvalue_to_body_bytes, jsvalue_to_owned_string, read_string_header, TAG_UNDEFINED,
-};
+use crate::server::types::{read_string_header, TAG_UNDEFINED};
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_ext_http2_session_is_handle(handle: i64) -> i32 {
@@ -46,52 +43,12 @@ pub unsafe extern "C" fn js_ext_http2_session_dispatch_method(
         } else {
             &[]
         };
+        if let Some(value) = emitter::dispatch(handle, &method, args) {
+            return value;
+        }
         let self_ref = handle_to_pointer_f64(handle);
         match method.as_str() {
-            "request" => {
-                let headers = args.first().copied().unwrap_or(undef);
-                let request_headers = parse_headers_object(headers);
-                let end_stream = client_request_ends_stream(
-                    &request_headers,
-                    args.get(1).copied().unwrap_or(undef),
-                );
-                let stream_handle = register_handle(Http2StreamHandle {
-                    session_handle: handle,
-                    id: next_stream_id(),
-                    pending: false,
-                    closed: false,
-                    destroyed: false,
-                    aborted: false,
-                    rst_code: 0,
-                    headers_sent: false,
-                    sent_headers: Vec::new(),
-                    request_headers,
-                    listeners: HashMap::new(),
-                    encoding: None,
-                    response_status: 200,
-                    turnloop_conn: 0,
-                    exchange: None,
-                    state: None,
-                    request_started: false,
-                    close_queued: false,
-                });
-                if end_stream {
-                    start_client_request(stream_handle, Vec::new());
-                }
-                handle_to_pointer_f64(stream_handle)
-            }
-            "on" | "addListener" if args.len() >= 2 => {
-                if let Some(event) = raw_event_name(args[0]) {
-                    if let Some(session) = get_handle_mut::<Http2SessionHandle>(handle) {
-                        session
-                            .listeners
-                            .entry(event)
-                            .or_default()
-                            .push(closure_arg(Some(args[1])));
-                    }
-                }
-                self_ref
-            }
+            "request" => client_stream::open(handle, args),
             // Both only start the end: the session is destroyed, and emits
             // `'close'`, when its transport has closed.
             "close" => {
@@ -132,7 +89,7 @@ pub unsafe extern "C" fn js_ext_http2_session_dispatch_method(
                     live
                 });
                 if live {
-                    super::session::destroy_streams(handle, args.first().copied());
+                    super::session::destroy_streams(handle, args.first().copied(), false);
                 }
                 // `destroy()` is the abrupt one: no GOAWAY, no drain.
                 match turnloop {
@@ -185,8 +142,9 @@ pub unsafe extern "C" fn js_ext_http2_session_dispatch_property(
                 .into_owned();
         match property.as_str() {
             "request" => bind_handle_method(handle, b"request"),
-            "on" => bind_handle_method(handle, b"on"),
-            "addListener" => bind_handle_method(handle, b"addListener"),
+            name if let Some(method) = emitter::method(handle, name) => {
+                bind_handle_method(handle, method)
+            }
             "close" => bind_handle_method(handle, b"close"),
             "destroy" => bind_handle_method(handle, b"destroy"),
             "ref" => bind_handle_method(handle, b"ref"),
@@ -276,52 +234,14 @@ pub unsafe extern "C" fn js_ext_http2_stream_dispatch_method(
         } else {
             &[]
         };
+        if let Some(value) = emitter::dispatch(handle, &method, args) {
+            return value;
+        }
         if let Some(value) = super::server_stream::dispatch(handle, &method, args) {
             return value;
         }
         let self_ref = handle_to_pointer_f64(handle);
         match method.as_str() {
-            "on" | "addListener" if args.len() >= 2 => {
-                if let Some(event) = raw_event_name(args[0]) {
-                    if let Some(stream) = get_handle_mut::<Http2StreamHandle>(handle) {
-                        stream
-                            .listeners
-                            .entry(event)
-                            .or_default()
-                            .push(closure_arg(Some(args[1])));
-                    }
-                }
-                self_ref
-            }
-            "setEncoding" if !args.is_empty() => {
-                if let Some(stream) = get_handle_mut::<Http2StreamHandle>(handle) {
-                    stream.encoding = jsvalue_to_owned_string(args[0]);
-                }
-                self_ref
-            }
-            "end" => {
-                let chunk = args.first().copied();
-                let body = chunk
-                    .filter(|chunk| {
-                        closure_arg(Some(*chunk)) == 0 && !super::controls::is_nullish(*chunk)
-                    })
-                    .map(|chunk| super::server_stream::chunk_buffer(chunk, args.get(1).copied()))
-                    .and_then(jsvalue_to_body_bytes)
-                    .unwrap_or_default();
-                start_client_request(handle, body);
-                self_ref
-            }
-            "close" => {
-                let code = args
-                    .first()
-                    .and_then(|v| numeric_value(*v))
-                    .filter(|n| n.is_finite() && *n >= 0.0)
-                    .map(|n| n as u32);
-                // Node's `stream.close([code])` emits RST_STREAM, with NO_ERROR
-                // by default.
-                super::server_stream::close(handle, code.unwrap_or(0));
-                self_ref
-            }
             "setTimeout" | "priority" | "additionalHeaders" | "pushStream" | "sendTrailers" => {
                 self_ref
             }
