@@ -11,9 +11,11 @@
 //! function elsewhere can only add a write that never happens.
 //!
 //! Not seen: a namespace that reaches the store through a field, an array, a
-//! rest parameter or a destructured parameter.
+//! conditional value, a later assignment, a returned value, or a rest,
+//! destructured or defaulted parameter; and a function called through `?.`,
+//! `super(..)`, an inherited constructor, a private name, `bind` or `apply`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use swc_ecma_ast as ast;
 use swc_ecma_visit::{Visit, VisitWith};
@@ -29,6 +31,10 @@ const DEFAULT: &str = "%default";
 const MOCKS: &[&str] = &["method", "getter", "setter", "spyOn"];
 
 const DEEPEST: usize = 6;
+
+/// The calls and renames [`Helpers::writes`] follows. `walk(n) { walk(n.left); .. }` over
+/// 30 fields has 30^5 of them, and every module of the program asks again.
+const MOST_STEPS: usize = 50_000;
 
 /// An argument, or the key of a store. `Param` counts the parameters of the
 /// function the record belongs to; its text is the static member path below.
@@ -77,8 +83,14 @@ impl Helpers {
     pub(super) fn writes(&self) -> BTreeSet<(String, String)> {
         let mut writes = BTreeSet::new();
         let mut seen = self.handed.clone();
-        let mut work: Vec<Call> = self.handed.iter().cloned().collect();
-        while let Some(call) = work.pop() {
+        // In order of depth: what is left at the limit is the deep end.
+        let mut work: VecDeque<Call> = self.handed.iter().cloned().collect();
+        let mut steps = 0;
+        while let Some(call) = work.pop_front() {
+            if steps > MOST_STEPS {
+                writes.extend(call.args.iter().filter_map(anything_below));
+                continue;
+            }
             let mut store = |target: &Value, path: &str, key: &Value| {
                 if let Value::Module(ns) = below(target, path) {
                     let key = match key {
@@ -96,8 +108,9 @@ impl Helpers {
                 Value::Param(i, path) => below(arg(*i), path),
                 other => other.clone(),
             };
-            for name in self.names_of(&call.callee) {
+            for name in self.names_of(&call.callee, &mut steps) {
                 for uses in self.functions.get(name).into_iter().flatten() {
+                    steps += 1 + uses.stores.len() + uses.calls.len();
                     for (i, path, key) in &uses.stores {
                         store(arg(*i), path, &resolve(key));
                     }
@@ -107,7 +120,7 @@ impl Helpers {
                             args: inner.args.iter().map(resolve).collect(),
                         };
                         if inner.hands_a_module() && seen.insert(inner.clone()) {
-                            work.push(inner);
+                            work.push_back(inner);
                         }
                     }
                 }
@@ -116,11 +129,13 @@ impl Helpers {
         writes
     }
 
-    fn names_of<'a>(&'a self, name: &'a str) -> BTreeSet<&'a str> {
+    fn names_of<'a>(&'a self, name: &'a str, steps: &mut usize) -> BTreeSet<&'a str> {
         let mut names = BTreeSet::from([name]);
         let mut work = vec![name];
         while let Some(name) = work.pop() {
+            *steps += 1;
             for other in self.renames.get(name).into_iter().flatten() {
+                *steps += 1;
                 if names.insert(other) {
                     work.push(other);
                 }
@@ -151,6 +166,16 @@ fn below(value: &Value, path: &str) -> Value {
         Value::Text(_) if path.is_empty() => value.clone(),
         _ => Value::Unknown,
     }
+}
+
+/// The write that stands for every store a call may make into `value`. It
+/// names the first member of the path only, so that there are few of them.
+fn anything_below(value: &Value) -> Option<(String, String)> {
+    let Value::Module((module, path)) = value else {
+        return None;
+    };
+    let first = path.split('.').next().unwrap_or_default();
+    Some(node_ns::entry(&(module.clone(), first.into()), None))
 }
 
 /// A function being visited: its parameters by name, with the bindings made

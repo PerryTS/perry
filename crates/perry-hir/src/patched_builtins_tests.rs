@@ -1240,6 +1240,23 @@ fn a_helper_replaces_the_member_its_call_names() {
     assert!(!node_ns::member_patched(&s, "fs", &["existsSync"]));
 }
 
+/// A walker over many fields has more calls than the scan follows: the scan
+/// ends, and a store past its limit still counts.
+#[test]
+fn a_recursive_walker_over_many_fields_ends() {
+    let calls: String = (0..40).map(|i| format!("walk(n.f{i});")).collect();
+    let s = scan(&format!(
+        "import fs from \"node:fs\"; function walk(n) {{ n.existsSync = 1; {calls} }} walk(fs);"
+    ));
+    assert!(node_ns::member_patched(&s, "fs", &["existsSync"]));
+    assert!(node_ns::member_patched(
+        &s,
+        "fs",
+        &["f39", "f39", "f39", "f39", "existsSync"]
+    ));
+    assert!(!node_ns::member_patched(&s, "fs", &["readFileSync"]));
+}
+
 /// The helper and its call are in different modules, under different names.
 #[test]
 fn a_helper_is_followed_across_modules() {
