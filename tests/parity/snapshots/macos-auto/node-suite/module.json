@@ -29,6 +29,27 @@
       "category": "untriaged",
       "reason": ""
     },
+    "node-suite/module/module-surface": {
+      "status": "parity_fail",
+      "issue": null,
+      "added": "2026-12-23",
+      "category": "untriaged",
+      "reason": ""
+    },
+    "node-suite/module/native-namespace-enumeration-nskeys.cjs": {
+      "status": "parity_fail",
+      "issue": null,
+      "added": "2026-12-23",
+      "category": "untriaged",
+      "reason": ""
+    },
+    "node-suite/module/nskeys-native-enumeration": {
+      "status": "parity_fail",
+      "issue": null,
+      "added": "2026-12-23",
+      "category": "untriaged",
+      "reason": ""
+    },
     "node-suite/module/source-map/constructor-payload": {
       "status": "parity_fail",
       "issue": null,
@@ -66,34 +87,6 @@
     },
     "node-suite/module/source-map/receiver-validation": {
       "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
-    "node-suite/module/test_gap_native_namespace_enumeration_nskeys.cjs": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
-    "node-suite/module/test_gap_nskeys_native_enumeration": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
-    "node-suite/module/test_parity_module": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
-    "node-suite/module/test_require": {
-      "status": "skipped",
       "issue": null,
       "added": "2026-12-23",
       "category": "untriaged",

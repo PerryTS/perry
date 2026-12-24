@@ -257,6 +257,7 @@ pub(crate) fn decline_client_session(session_handle: i64) {
         session_handle,
         message: NO_LOOP_MESSAGE.to_string(),
         code: None,
+        other_host: None,
     });
     push_h2_event(Http2PendingEvent::ClientClose { session_handle });
 }
@@ -579,7 +580,8 @@ pub(crate) mod tests {
         let handle = register_handle(client_session(0));
         crate::server::http2_server::queue_turnloop_session_tls_error(
             handle,
-            "DEPTH_ZERO_SELF_SIGNED_CERT: invalid peer certificate: UnknownIssuer",
+            "DEPTH_ZERO_SELF_SIGNED_CERT: self-signed certificate",
+            None,
         );
         let events = H2_PENDING_EVENTS
             .lock()
@@ -591,6 +593,7 @@ pub(crate) mod tests {
                     session_handle: h,
                     message,
                     code,
+                    ..
                 } if *h == handle => Some((message.clone(), code.clone())),
                 _ => None,
             })

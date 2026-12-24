@@ -5,8 +5,7 @@
 **Status:** a performance worklist, not an architecture source of truth. The
 routing tracker #7294 is closed. Current collector architecture and operations
 live in [`src/internals/garbage-collector.md`](src/internals/garbage-collector.md);
-dated incident narrative and superseded sequencing live in
-[`engine-plan-history.md`](engine-plan-history.md). Last audited for GC drift
+dated incident narrative and superseded sequencing live in git history. Last audited for GC drift
 **2026-08-11**. The status narrative below is retained as measured history:
 the gc-ratchet is
 repaired, re-pinned, and liveness-proven (#7609 — fail open per cell, fail
@@ -31,7 +30,6 @@ a fresh sweep.
 | GC rooting correctness | [`src/internals/rfc-rooting-by-construction.md`](src/internals/rfc-rooting-by-construction.md) |
 | The rooting invariant + checker blind spots | [`src/internals/gc-rooting-invariant.md`](src/internals/gc-rooting-invariant.md) |
 | Representation selection (unbox-by-default) | [`representation-selection-rfc.md`](representation-selection-rfc.md) |
-| How each conclusion below was reached | [`engine-plan-history.md`](engine-plan-history.md) |
 
 ---
 

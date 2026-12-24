@@ -29,6 +29,34 @@
       "reason": "",
       "status": "parity_fail"
     },
+    "node-suite/module/module-surface": {
+      "added": "2026-11-03",
+      "category": "untriaged",
+      "issue": null,
+      "reason": "",
+      "status": "parity_fail"
+    },
+    "node-suite/module/native-module-timers-readline-promises": {
+      "added": "2026-11-03",
+      "category": "untriaged",
+      "issue": null,
+      "reason": "",
+      "status": "parity_fail"
+    },
+    "node-suite/module/native-namespace-enumeration-nskeys.cjs": {
+      "added": "2026-11-03",
+      "category": "untriaged",
+      "issue": null,
+      "reason": "",
+      "status": "parity_fail"
+    },
+    "node-suite/module/nskeys-native-enumeration": {
+      "added": "2026-11-03",
+      "category": "untriaged",
+      "issue": null,
+      "reason": "",
+      "status": "parity_fail"
+    },
     "node-suite/module/require/cache-identity-deletion": {
       "added": "2026-11-03",
       "category": "untriaged",
@@ -91,41 +119,6 @@
       "issue": null,
       "reason": "",
       "status": "parity_fail"
-    },
-    "node-suite/module/test_gap_native_module_timers_readline_promises": {
-      "added": "2026-11-03",
-      "category": "untriaged",
-      "issue": null,
-      "reason": "",
-      "status": "parity_fail"
-    },
-    "node-suite/module/test_gap_native_namespace_enumeration_nskeys.cjs": {
-      "added": "2026-11-03",
-      "category": "untriaged",
-      "issue": null,
-      "reason": "",
-      "status": "parity_fail"
-    },
-    "node-suite/module/test_gap_nskeys_native_enumeration": {
-      "added": "2026-11-03",
-      "category": "untriaged",
-      "issue": null,
-      "reason": "",
-      "status": "parity_fail"
-    },
-    "node-suite/module/test_parity_module": {
-      "added": "2026-11-03",
-      "category": "untriaged",
-      "issue": null,
-      "reason": "",
-      "status": "parity_fail"
-    },
-    "node-suite/module/test_require": {
-      "added": "2026-11-03",
-      "category": "untriaged",
-      "issue": null,
-      "reason": "",
-      "status": "skipped"
     }
   }
 }

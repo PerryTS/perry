@@ -101,6 +101,7 @@ pub unsafe fn dispatch_bound_method(
     this: crate::closure::JsThis,
     args: &[f64],
 ) -> f64 {
+    crate::stack_guard::check_native_stack();
     let mut namespace_obj = js_closure_get_capture_f64(closure, 0);
     #[cfg(feature = "native-host-objects")]
     if let Some(target) =

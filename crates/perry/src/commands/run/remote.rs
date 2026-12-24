@@ -229,8 +229,7 @@ pub fn remote_build_and_launch(
     // command; it now fails after 15 minutes of silence, and — unlike
     // `perry publish`, which has a `reconnect_or_bail!` loop — there is no
     // reconnect here to fall back on. Both shapes are bad; which is worse is a
-    // product call, and this one at least terminates. See
-    // docs/turnloop/p11-report.md, "Behaviour changes".
+    // product call, and this one at least terminates.
     let ws_read_timeout = std::time::Duration::from_secs(900);
     let mut ws = WebSocket::connect(&ws_url, std::time::Duration::from_secs(30))
         .context("Failed to connect WebSocket")?;

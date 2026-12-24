@@ -31,7 +31,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 REPO="$PWD"
-OUT="$REPO/experiments/llvm-inprocess-spike"
+OUT="$REPO/crates/perry-codegen/tests/fixtures/llvm-corpus"
 PROFILE="${PERRY_CORPUS_PROFILE:-perry-dev}"
 TARGET_DIR="${CARGO_TARGET_DIR:-$REPO/target}"
 BIN="$TARGET_DIR/$PROFILE/perry"
@@ -77,9 +77,9 @@ emit() {
 
 declare -a NAMES=(spike_text batch_kernel eh_text)
 declare -a SRCS=(
-  "experiments/llvm-inprocess-spike/spike.ts"
+  "crates/perry-codegen/tests/fixtures/llvm-corpus/spike.ts"
   "benchmarks/app-patterns/kernels/batch.ts"
-  "tests/parity/language/error/test_gap_7302_invoke_eh_paths.ts"
+  "tests/parity/language/error/invoke-eh-paths.ts"
 )
 
 rc=0

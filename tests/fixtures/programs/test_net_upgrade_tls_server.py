@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Companion server for test_net_upgrade_tls.ts.
+Companion server for node-suite/net/net-upgrade-tls.ts.
 
 Implements the Postgres-style plain→TLS upgrade (SSLRequest) flow:
   1. Accept a plain TCP connection on port 17892.

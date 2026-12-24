@@ -91,8 +91,8 @@ fn strip_nullish_union(ty: &HirType) -> Option<&HirType> {
 ///
 /// `.length` takes a claim on the same terms as an element read: its fallback,
 /// `js_value_length_property_f64`, has ordinary property semantics.
-/// `test_gap_declared_field_type_refine_guarded.ts`
-/// and `test_gap_7853_declared_array_length_runtime_value.ts` still pin it: the
+/// `typescript/type-erasure/declared-field-type-refine-guarded.ts`
+/// and `typescript/type-erasure/declared-array-length-runtime-value.ts` still pin it: the
 /// same declaration is handed strings, plain objects, numbers, `null` and
 /// `undefined`, and every row must match node.
 ///

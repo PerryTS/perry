@@ -1,0 +1,1 @@
+A module whose functions are compiled by several threads no longer fails with "redefinition of global": every per-site global is numbered from the place that defines it, not from a list of name prefixes. Reading `performance`, `navigator` or `crypto` in many functions of one module could hit this in an ordinary build.

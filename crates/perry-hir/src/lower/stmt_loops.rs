@@ -722,26 +722,7 @@ pub(super) fn lower_stmt_for_of_inner(
         false
     };
 
-    // Detect whether the called generator was an `async function*`.
-    // Async generators always return `Promise<{value, done}>` from
-    // `.next()`, so the iterator-protocol loop must `await` each
-    // call before reading `.value` / `.done`. Either the user
-    // wrote `for await (...)` (SWC `is_await`) or the callee was
-    // declared async — both must trigger awaiting.
-    let callee_is_async_gen = if let ast::Expr::Call(call) = &*for_of_stmt.right {
-        if let ast::Callee::Expr(callee_expr) = &call.callee {
-            if let ast::Expr::Ident(ident) = &**callee_expr {
-                ctx.async_generator_func_names.contains(ident.sym.as_ref())
-            } else {
-                false
-            }
-        } else {
-            false
-        }
-    } else {
-        false
-    };
-    let needs_await = for_of_stmt.is_await || callee_is_async_gen;
+    let needs_await = for_of_stmt.is_await;
 
     let is_timer_promises_interval_call = for_of_stmt.is_await
         && if let ast::Expr::Call(call) = &*for_of_stmt.right {
@@ -853,12 +834,10 @@ pub(super) fn lower_stmt_for_of_inner(
                 method: "iterator".to_string(),
                 args: vec![],
             }
-        } else if for_of_stmt.is_await && is_generator_call && !callee_is_async_gen {
-            // A sync generator used by `for await` must be adapted through
-            // CreateAsyncFromSyncIterator. Awaiting only its raw `next()`
-            // result does not await `result.value`, and therefore neither
-            // preserves a rejected yielded promise nor closes the generator.
-            Expr::GetAsyncIterator(Box::new(iter_expr))
+        } else if is_generator_call {
+            // `for await` adapts a sync generator with CreateAsyncFromSyncIterator,
+            // which awaits each yielded value and closes the generator.
+            iterator_of_call(ctx, iter_expr, for_of_stmt.is_await)
         } else {
             iter_expr
         };
@@ -961,6 +940,7 @@ pub(super) fn lower_stmt_for_of_inner(
             Some(ast::Pat::Ident(ident)) => {
                 let name = ident.id.sym.to_string();
                 let id = ctx.define_head_binding(head_is_var, &name, Type::Any, ident.id.span);
+                ctx.mark_head_immutable(&for_of_stmt.left, &[(name.clone(), id)]);
                 body_stmts.push(Stmt::Let {
                     lexical: false,
                     byte_offset: for_of_stmt.span.lo.0,
@@ -976,6 +956,7 @@ pub(super) fn lower_stmt_for_of_inner(
                 // reference them, then emit destructuring assignments.
                 let mut var_ids = Vec::new();
                 crate::lower::collect_head_pattern_leaves(ctx, pat, head_is_var, &mut var_ids);
+                ctx.mark_head_immutable(&for_of_stmt.left, &var_ids);
                 let mut var_idx = 0usize;
                 emit_for_of_pattern_binding(
                     ctx,
@@ -1400,10 +1381,6 @@ pub(super) fn lower_stmt_for_of_inner(
                             elem_type.clone(),
                             ident.id.span,
                         );
-                        if var_decl.kind == ast::VarDeclKind::Const {
-                            // `for (const x of …) { x = 1; }` → TypeError.
-                            ctx.mark_local_immutable(id);
-                        }
                         vec![(name, id)]
                     }
                     ast::Pat::Array(arr_pat) => {
@@ -1469,6 +1446,8 @@ pub(super) fn lower_stmt_for_of_inner(
         ast::ForHead::Pat(_) => Vec::new(),
         _ => return Err(anyhow!("Unsupported for-of left-hand side")),
     };
+    // `for (const x of …) { x = 1; }` → TypeError.
+    ctx.mark_head_immutable(&for_of_stmt.left, &var_ids);
 
     // `for (<expr-or-pattern> of …)` heads (bare ident, member expr,
     // destructuring assignment): resolve the target before the body so any

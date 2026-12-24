@@ -1,6 +1,6 @@
 {
   "_README": [
-    "tokio is GONE from Perry's workspace (final tokio lane; docs/turnloop/p8-report.md).",
+    "tokio is GONE from Perry's workspace.",
     "",
     "scripts/tokio_inventory.py (a `lint` step) fails on ANY tokio manifest edge (normal,",
     "dev or build, any target), ANY tokio package in Cargo.lock, and ANY non-comment",

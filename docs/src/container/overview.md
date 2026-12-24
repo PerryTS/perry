@@ -143,7 +143,7 @@ The pattern most production deployments follow is the same as
 Perry's runtime currently does not deliver `process.on('SIGINT', ...)`
 handlers to your TS code, so a `Ctrl-C`-tears-down pattern can't be
 written today. The example deployments under
-[`example-code/forgejo-deployment`](https://github.com/PerryTS/perry/tree/main/example-code/forgejo-deployment)
+[`examples/container/forgejo`](https://github.com/PerryTS/perry/tree/main/examples/container/forgejo)
 use the two-invocation pattern (`./forgejo_app` and
 `./forgejo_app --down`) instead.
 
@@ -183,5 +183,5 @@ container` for one-off tasks against the same containers.
 - [Security](security.md) — capabilities, image verification with
   cosign, and the workload-graph policy tiers.
 - [Production patterns](production-patterns.md) — case study using
-  the [`example-code/forgejo-deployment`](https://github.com/PerryTS/perry/tree/main/example-code/forgejo-deployment)
+  the [`examples/container/forgejo`](https://github.com/PerryTS/perry/tree/main/examples/container/forgejo)
   example and the gotchas it surfaced.

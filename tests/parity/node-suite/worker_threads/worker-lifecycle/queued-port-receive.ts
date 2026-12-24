@@ -5,7 +5,7 @@ process.chdir("tests/parity/node-suite/worker_threads/worker-lifecycle");
 const { port1, port2 } = new MessageChannel();
 port1.postMessage({ text: "queued", count: 2 });
 
-const worker = new Worker("./queued-port-receive-worker.cjs", {
+const worker = new Worker("./fixtures/queued-port-receive-worker.cjs", {
   workerData: { port: port2 },
   transferList: [port2],
 });

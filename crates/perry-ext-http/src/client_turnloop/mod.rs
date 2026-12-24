@@ -298,8 +298,10 @@ fn prepare(mut request: Request<'_>) -> Result<Outbound, String> {
         // `createConnection`, which may be stricter than the request's.
         let own = asked.map(|options| unsafe {
             tunnel = env_proxy::target(options.get());
+            let context = perry_ext_net::ClientContext::read(options.get());
+            // Last: it holds the raw address of `checkServerIdentity`.
             let mut own = crate::tls_client::parse_tls_options(options.get());
-            own.apply_context(options.get());
+            own.context = context;
             perry_ffi::with_handle_mut::<ClientRequestHandle, _, _>(
                 request.request_handle,
                 |req| req.tls = own.clone(),
@@ -339,9 +341,6 @@ fn prepare(mut request: Request<'_>) -> Result<Outbound, String> {
                         servername.to_string()
                     },
                 ));
-            }
-            if let Some(common_name) = request.tls.peer_certificate_cn.as_deref() {
-                extra.push(("x-perry-tls-peer-cn".to_string(), common_name.to_string()));
             }
         }
     }

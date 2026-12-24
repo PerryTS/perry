@@ -5,7 +5,7 @@ process.chdir("tests/parity/node-suite/worker_threads/worker-lifecycle");
 const shared = new SharedArrayBuffer(4);
 const view = new Int32Array(shared);
 const events: string[] = [];
-const worker = new Worker("./exit-unreachable-worker.cjs", {
+const worker = new Worker("./fixtures/exit-unreachable-worker.cjs", {
   workerData: shared,
 });
 

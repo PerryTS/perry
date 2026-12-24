@@ -6,9 +6,9 @@
 //! (20.2.3.2), as its runtime declaration says (`reads(field(this, k))`).
 //! JSON.stringify [[Get]]s each own enumerable key of what it serializes
 //! (25.5.2.5), so an accessor defined on a `JSON.parse` record after its
-//! birth runs. CXCHK0 gap witnesses test_gap_11866_object_assign_inherited,
-//! test_gap_bind_creation_metadata, test_gap_call_bind_explicit_this,
-//! test_gap_json_root_record.
+//! birth runs. CXCHK0 gap witnesses language/object/object-assign-inherited,
+//! language/function/bind-creation-metadata, language/function/call-bind-explicit-this,
+//! language/json/json-root-record.
 
 use super::*;
 

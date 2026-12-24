@@ -1,3 +1,4 @@
+// perry-test: run-timeout=180
 // The operand's `valueOf` stores objects into the array a numeric loop is
 // filling and allocates enough to collect: the loop must see the array as it
 // is now, and no number may be written over a pointer the collector has not

@@ -9,7 +9,7 @@ process.chdir("tests/parity/node-suite/worker_threads/environment-data");
 const original = { nested: { count: 1 }, values: [1, 2] };
 setEnvironmentData("snapshot", original);
 
-const worker = new Worker("./worker-snapshot-worker.cjs");
+const worker = new Worker("./fixtures/worker-snapshot-worker.cjs");
 setEnvironmentData("snapshot", { nested: { count: 9 }, values: [9] });
 original.nested.count = 7;
 

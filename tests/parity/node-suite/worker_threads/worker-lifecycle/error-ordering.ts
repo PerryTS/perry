@@ -3,7 +3,7 @@ import { Worker } from "node:worker_threads";
 process.chdir("tests/parity/node-suite/worker_threads/worker-lifecycle");
 
 const events: string[] = [];
-const worker = new Worker("./error-worker.cjs", { name: "error-worker" });
+const worker = new Worker("./fixtures/error-worker.cjs", { name: "error-worker" });
 
 worker.on("online", () => events.push("online"));
 worker.on("error", (error: any) => {

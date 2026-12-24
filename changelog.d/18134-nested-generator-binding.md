@@ -1,0 +1,1 @@
+fix(hir): a `function* d` declared in a function does not overwrite a variable `d` of an enclosing function, and it finds itself by its name when an enclosing function or its own parameter list has a `d` too, or when a block declares it and it is used after the block's function has returned.

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Wire-level regression harness for issue #1120 — fastify Buffer /
 # Uint8Array response body integrity + auto-HEAD-for-GET.
-# See test_issue_1120_fastify_buffer.ts for the bug writeup.
+# See npm/fastify/fastify-buffer.ts for the bug writeup.
 #
 # Usage:
 #   PERRY_BIN=./target/release/perry ./tests/fixtures/programs/run_test_issue_1120.sh
@@ -23,9 +23,9 @@ set -euo pipefail
 PERRY_BIN="${PERRY_BIN:-./target/release/perry}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 WORKSPACE_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-TEST_SRC="$WORKSPACE_ROOT/tests/parity/npm/fastify/test_issue_1120_fastify_buffer.ts"
+TEST_SRC="$WORKSPACE_ROOT/tests/parity/npm/fastify/fastify-buffer.ts"
 PORT=18996
-EXE="${TMPDIR:-/tmp}/test_issue_1120_fastify_buffer"
+EXE="${TMPDIR:-/tmp}/npm/fastify/fastify-buffer"
 EXPECTED_BUF_BODY="89504e470d0a1a0a"
 EXPECTED_U8_BODY="0102030405"
 EXPECTED_CT="application/octet-stream"

@@ -15,14 +15,14 @@
       "category": "untriaged",
       "reason": ""
     },
-    "node-suite/buffer/errors/runtime-error-objects": {
+    "node-suite/buffer/buffer-index-runtime": {
       "status": "parity_fail",
       "issue": null,
       "added": "2026-12-23",
       "category": "untriaged",
       "reason": ""
     },
-    "node-suite/buffer/test_issue_1140_buffer_index_runtime": {
+    "node-suite/buffer/errors/runtime-error-objects": {
       "status": "parity_fail",
       "issue": null,
       "added": "2026-12-23",

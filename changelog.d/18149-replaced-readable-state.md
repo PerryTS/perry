@@ -1,0 +1,1 @@
+node:stream: a stream given the `_readableState` of another one reads from that state, as in Node. Next.js puts a request's buffered body back this way after its middleware, so POST bodies arrived empty.

@@ -41,22 +41,30 @@ pub fn extract_create_require_specifiers(source: &str) -> Vec<String> {
     if !source.contains("createRequire") {
         return Vec::new();
     }
-    let re =
-        perry_perex::tooling::Regex::new(r#"[A-Za-z0-9_$)\]]\s*\(\s*['"]([^'"]+)['"]\s*,?\s*\)"#)
-            .unwrap();
+    // The callee is not part of the match: it may end with the parenthesis of
+    // the call before, as in `createRequire("file:///x.js")("fs")`.
+    let re = perry_perex::tooling::Regex::new(r#"\(\s*['"]([^'"]+)['"]\s*,?\s*\)"#).unwrap();
     let masked = super::detect::strip_comments_and_strings(source);
     let mut specs = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for cap in re.captures_iter(source) {
         let (Some(call), Some(spec)) = (cap.get(0), cap.get(1)) else {
             continue;
         };
-        // In a comment or a string, the mask has blanked the callee.
-        if masked.as_bytes()[call.start()] != source.as_bytes()[call.start()] {
+        // In a comment or a string, the mask has blanked the parenthesis. This
+        // comes first: the callee is then found without a walk over the blanks.
+        if masked.as_bytes()[call.start()] != b'(' {
             continue;
         }
-        let spec = spec.as_str().to_string();
-        if !specs.contains(&spec) {
-            specs.push(spec);
+        let before = masked.as_bytes()[..call.start()].trim_ascii_end();
+        if !before
+            .last()
+            .is_some_and(|c| c.is_ascii_alphanumeric() || b"_$)]".contains(c))
+        {
+            continue;
+        }
+        if seen.insert(spec.as_str()) {
+            specs.push(spec.as_str().to_string());
         }
     }
     specs

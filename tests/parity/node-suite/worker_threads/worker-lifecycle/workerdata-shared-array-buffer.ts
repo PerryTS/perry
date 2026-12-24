@@ -6,7 +6,7 @@ const shared = new SharedArrayBuffer(4);
 const view = new Uint8Array(shared);
 view.set([1, 2, 3, 4]);
 
-const worker = new Worker("./workerdata-shared-array-buffer-worker.cjs", {
+const worker = new Worker("./fixtures/workerdata-shared-array-buffer-worker.cjs", {
   workerData: { shared },
 });
 worker.on("message", (message) => {

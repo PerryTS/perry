@@ -976,7 +976,7 @@ unsafe fn object_assign_one(target_f64: f64, source_f64: f64, define: bool) -> f
     // can sit above 0x10000 and be 8-aligned, so the old floor let it through
     // and `crate::object::object_keys_array(src)` read unmapped memory (SIGSEGV). A native handle
     // has no own enumerable properties to spread, so skipping it yields `{}`,
-    // matching Node (`{...new Blob([])}` === `{}`). test_gap_handle_band_object_ops
+    // matching Node (`{...new Blob([])}` === `{}`). node-suite/zlib/handle-band-object-ops
     // `{...blob}`/`{...hash}`.
     if !crate::value::addr_class::is_above_handle_band(src_raw)
         || !src_raw.is_multiple_of(8)

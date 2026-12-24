@@ -43,6 +43,69 @@
       "category": "untriaged",
       "reason": ""
     },
+    "node-suite/http2/http2-alpn-secure": {
+      "status": "parity_fail",
+      "issue": null,
+      "added": "2026-12-23",
+      "category": "untriaged",
+      "reason": ""
+    },
+    "node-suite/http2/http2-e2e-streams": {
+      "status": "parity_fail",
+      "issue": null,
+      "added": "2026-12-23",
+      "category": "untriaged",
+      "reason": ""
+    },
+    "node-suite/http2/http2-session-isolation": {
+      "status": "parity_fail",
+      "issue": null,
+      "added": "2026-12-23",
+      "category": "untriaged",
+      "reason": ""
+    },
+    "node-suite/http2/http2-wire-frame-errors": {
+      "status": "parity_fail",
+      "issue": null,
+      "added": "2026-12-23",
+      "category": "untriaged",
+      "reason": ""
+    },
+    "node-suite/http2/http2-wire-goaway-recv": {
+      "status": "parity_fail",
+      "issue": null,
+      "added": "2026-12-23",
+      "category": "untriaged",
+      "reason": ""
+    },
+    "node-suite/http2/http2-wire-goaway-send": {
+      "status": "parity_fail",
+      "issue": null,
+      "added": "2026-12-23",
+      "category": "untriaged",
+      "reason": ""
+    },
+    "node-suite/http2/http2-wire-goaway-server": {
+      "status": "parity_fail",
+      "issue": null,
+      "added": "2026-12-23",
+      "category": "untriaged",
+      "reason": ""
+    },
+    "node-suite/http2/http2-wire-refused-stream": {
+      "status": "parity_fail",
+      "issue": null,
+      "added": "2026-12-23",
+      "category": "untriaged",
+      "reason": ""
+    },
+    "node-suite/http2/http2-wire-session-lifecycle": {
+      "status": "parity_fail",
+      "issue": null,
+      "added": "2026-12-23",
+      "category": "untriaged",
+      "reason": ""
+    },
     "node-suite/http2/plaintext/response-body": {
       "status": "parity_fail",
       "issue": null,
@@ -184,69 +247,6 @@
       "reason": ""
     },
     "node-suite/http2/stream/trailer-surface": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
-    "node-suite/http2/test_gap_http2_alpn_secure": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
-    "node-suite/http2/test_gap_http2_e2e_streams": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
-    "node-suite/http2/test_gap_http2_session_isolation": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
-    "node-suite/http2/test_gap_http2_wire_frame_errors": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
-    "node-suite/http2/test_gap_http2_wire_goaway_recv": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
-    "node-suite/http2/test_gap_http2_wire_goaway_send": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
-    "node-suite/http2/test_gap_http2_wire_goaway_server": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
-    "node-suite/http2/test_gap_http2_wire_refused_stream": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
-    "node-suite/http2/test_gap_http2_wire_session_lifecycle": {
       "status": "parity_fail",
       "issue": null,
       "added": "2026-12-23",

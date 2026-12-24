@@ -7,7 +7,7 @@ const buffer = new ArrayBuffer(4);
 const view = new Uint16Array(buffer);
 view[0] = 0x1234;
 
-const worker = new Worker("./workerdata-alias-view-worker.cjs", {
+const worker = new Worker("./fixtures/workerdata-alias-view-worker.cjs", {
   workerData: {
     left: shared,
     right: shared,

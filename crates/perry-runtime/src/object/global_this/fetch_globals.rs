@@ -535,7 +535,7 @@ fn realm_core_slow() -> f64 {
         // global is promoted (moved once) at the first minor collection, and
         // every registered copy is rewritten then. An unregistered copy would
         // name the old address
-        // (`test_gap_realm_two_phase_global_first_gc.ts`).
+        // (`node-suite/globals/realm-two-phase-global-first-gc.ts`).
         THREAD_GLOBAL_THIS.with(|c| {
             c.core.set(whole);
             crate::gc::js_gc_register_global_root(c.core.as_ptr() as i64);
@@ -1507,6 +1507,9 @@ pub unsafe extern "C-unwind" fn js_fetch_or_value_super(
                 // initializes the derived receiver.
                 ("assert" | "assert/strict", "AssertionError") => {
                     super::super::assert::js_assert_assertion_error_init_receiver(this_box, options)
+                }
+                ("assert" | "assert/strict", "Assert") => {
+                    super::super::assert::js_assert_assert_init_receiver(this_box, options)
                 }
                 _ => {
                     let ptr = crate::value::JS_NATIVE_SUBCLASS_INIT

@@ -26,9 +26,9 @@ async function main() {
   delete process.env.PERRY_TREE_C_SEES_B;
   delete process.env.PERRY_TREE_C_SEES_MAIN;
   try {
-    await wait(new Worker("./share-env-tree-a-worker.cjs"));
+    await wait(new Worker("./fixtures/share-env-tree-a-worker.cjs"));
     await wait(
-      new Worker("./share-env-tree-c-worker.cjs", { env: SHARE_ENV }),
+      new Worker("./fixtures/share-env-tree-c-worker.cjs", { env: SHARE_ENV }),
     );
     console.log(
       "C observations:",

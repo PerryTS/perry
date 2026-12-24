@@ -931,7 +931,7 @@ mod tests {
     /// Before the fix nothing armed the bucket on that path, so every such call
     /// silently returned `undefined`.
     ///
-    /// The gap-suite twin (`test_gap_6924_extends_buffer_statics.ts`) covers
+    /// The gap-suite twin (`node-suite/buffer/extends-buffer-statics.ts`) covers
     /// the end-to-end program shape but is tag-gated; this test is the per-PR
     /// gate. Three resets make the assertion non-vacuous (sabotage-verified:
     /// removing the mint's install call turns this red):

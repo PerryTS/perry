@@ -64,7 +64,7 @@
 //!      the guard-free store path never grows at all (it requires an
 //!      in-bounds proof). `pop`/`shift`/`splice`/`unshift`/`copyWithin`/
 //!      spread-push are disqualified outright, so no other mutator runs.
-//!      `test_gap_repsel_p4a3_numarray_growth.ts` pins this cross-module
+//!      `language/array/representation/p4a3-numarray-growth.ts` pins this cross-module
 //!      invariant as a regression test.
 //!   3. **Consumers re-derive the base per access.** Each site reloads the
 //!      NaN-boxed head from the (shadow-bound) slot — the slot address

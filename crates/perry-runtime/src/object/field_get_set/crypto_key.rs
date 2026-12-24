@@ -53,15 +53,6 @@ unsafe fn crypto_key_algorithm_value(addr: usize, algo: u8, hash: u8, bit_length
     if crypto_key_algorithm_is_rsa(algo) {
         set_rsa_key_fields(&key, &obj);
     }
-    if crypto_key_algorithm_has_hash(algo) {
-        let hash_obj = js_object_alloc(0, 1);
-        if !hash_obj.is_null() {
-            let hash_obj = scope.root_nanbox_u64(JSValue::pointer(hash_obj as *const u8).bits());
-            set_string_field(&scope, &hash_obj, b"name", crypto_key_hash_name(hash));
-            let hash_value = JSValue::from_bits(hash_obj.get_nanbox_u64());
-            set_value_field(&scope, &obj, b"hash", hash_value);
-        }
-    }
     if crypto_key_algorithm_has_length(algo) {
         let key =
             JSValue::from_bits(key.get_nanbox_u64()).as_pointer::<crate::buffer::BufferHeader>();
@@ -73,6 +64,15 @@ unsafe fn crypto_key_algorithm_value(addr: usize, algo: u8, hash: u8, bit_length
             crate::buffer::js_buffer_length(key) as f64 * 8.0
         };
         set_value_field(&scope, &obj, b"length", JSValue::number(bits));
+    }
+    if crypto_key_algorithm_has_hash(algo) {
+        let hash_obj = js_object_alloc(0, 1);
+        if !hash_obj.is_null() {
+            let hash_obj = scope.root_nanbox_u64(JSValue::pointer(hash_obj as *const u8).bits());
+            set_string_field(&scope, &hash_obj, b"name", crypto_key_hash_name(hash));
+            let hash_value = JSValue::from_bits(hash_obj.get_nanbox_u64());
+            set_value_field(&scope, &obj, b"hash", hash_value);
+        }
     }
     if let Some(curve) = crypto_key_named_curve(algo) {
         set_string_field(&scope, &obj, b"namedCurve", curve);

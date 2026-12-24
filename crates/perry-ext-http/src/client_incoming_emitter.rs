@@ -287,6 +287,19 @@ pub(crate) fn describe_received(value: f64) -> String {
         .unwrap_or_default()
 }
 
+/// Whether `value` is a KeyObject or CryptoKey. It is stored as a string or a
+/// buffer, so a body would take its key for text or bytes.
+pub(crate) fn is_key(value: f64) -> bool {
+    unsafe extern "C" {
+        fn js_util_types_is_key_object(value: f64) -> f64;
+        fn js_util_types_is_crypto_key(value: f64) -> f64;
+    }
+    unsafe {
+        js_util_types_is_key_object(value).to_bits() == TAG_TRUE
+            || js_util_types_is_crypto_key(value).to_bits() == TAG_TRUE
+    }
+}
+
 /// `res.setMaxListeners(n)`, validated as Node's `validateNumber(n, ..., 0)`.
 pub(crate) fn set_max_listeners(handle: Handle, args: &[f64]) -> f64 {
     let value = args

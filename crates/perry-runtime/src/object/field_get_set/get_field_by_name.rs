@@ -907,8 +907,8 @@ fn get_field_by_name_past_data_probe(
                     // is the GC-type probe at `js_object_get_field_by_name + 664`
                     // (`ldurb w8, [x22, #-0x8]`), reached after the plausibility
                     // checks pass because a retired from-space address still looks
-                    // like a heap pointer. `test_gap_field_lane_semantics` and
-                    // `test_gap_put_value_plan_cache` under from-space quarantine.
+                    // like a heap pointer. `language/class/field-lane-semantics` and
+                    // `language/object/put-value-plan-cache` under from-space quarantine.
                     //
                     // Scoped to this arm, which is gated on the key being exactly
                     // `"size"` — this is not the general property-read fast lane and

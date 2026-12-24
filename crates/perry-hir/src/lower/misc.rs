@@ -103,13 +103,13 @@ pub(crate) fn push_class_dedup(module: &mut Module, class: Class) {
 }
 
 /// Function declarations with the same name in the same scope follow JS's
-/// "last declaration wins" semantics. Keep the latest HIR body and avoid
-/// emitting duplicate LLVM symbols for the same scoped function name.
+/// "last declaration wins" semantics. They share one id: keep the latest HIR
+/// body. A nested generator of the same name has its own id and stays.
 pub(crate) fn push_function_decl_dedup(module: &mut Module, func: Function) {
     if let Some(existing) = module
         .functions
         .iter_mut()
-        .find(|existing| existing.name == func.name)
+        .find(|existing| existing.id == func.id)
     {
         *existing = func;
     } else {
@@ -305,37 +305,38 @@ pub(crate) fn number_to_js_key(m: f64) -> String {
     }
 }
 
+/// The generator a lowered call certainly returns: `Some(true)` for an async
+/// one. A call through a local is not known, whatever the local's name.
+fn called_generator(ctx: &LoweringContext, expr: &Expr) -> Option<bool> {
+    let (Expr::Call { callee, .. } | Expr::RegionCall { callee, .. }) = expr else {
+        return None;
+    };
+    let Expr::FuncRef(func_id) = callee.as_ref() else {
+        return None;
+    };
+    ctx.generator_func_ids.get(func_id).copied()
+}
+
+/// The iterator of a `for` loop over a call that may return a generator. A
+/// generator is its own iterator; any other value is asked for one.
+pub(crate) fn iterator_of_call(ctx: &LoweringContext, call: Expr, is_await: bool) -> Expr {
+    match (called_generator(ctx, &call), is_await) {
+        (Some(is_async), _) if is_async == is_await => call,
+        (_, true) => Expr::GetAsyncIterator(Box::new(call)),
+        (_, false) => Expr::GetIterator(Box::new(call)),
+    }
+}
+
+/// Is a lowered expression a call of a sync generator declaration?
+pub(super) fn is_generator_call_expr(ctx: &LoweringContext, expr: &Expr) -> bool {
+    called_generator(ctx, expr) == Some(false)
+}
+
 /// Detect whether an AST expression statically produces a string value.
 ///
 /// Used to specialize `for...of` and array-spread lowering when the iterable is
 /// a string — in that case we need char-by-char iteration via `str[i]` rather
 /// than array-element access.
-/// Check if a lowered HIR expression is a call to a generator function.
-pub(super) fn is_generator_call_expr(ctx: &LoweringContext, expr: &Expr) -> bool {
-    if let Expr::Call { callee, .. } | Expr::RegionCall { callee, .. } = expr {
-        if let Expr::FuncRef(func_id) = callee.as_ref() {
-            // Look up the function name by its ID
-            for (name, id) in &ctx.functions {
-                if *id == *func_id && ctx.generator_func_names.contains(name) {
-                    return true;
-                }
-            }
-        }
-        // #321: a generator function EXPRESSION bound to a name (`const range =
-        // function*(){}`) lowers `range()` to `Call { callee: LocalGet(id) }`,
-        // not a `FuncRef`. Resolve the local's name and check the same set the
-        // for-of path registers into (see destructuring/var_decl.rs).
-        if let Expr::LocalGet(local_id) = callee.as_ref() {
-            if let Some((name, _, _)) = ctx.locals.iter().find(|(_, id, _)| id == local_id) {
-                if ctx.generator_func_names.contains(name) {
-                    return true;
-                }
-            }
-        }
-    }
-    false
-}
-
 pub(crate) fn is_ast_string_expr(ctx: &LoweringContext, expr: &ast::Expr) -> bool {
     match expr {
         // String literals: "hello"

@@ -1,5 +1,5 @@
 // Once a known false inactive claim (CXCHK0 findings, accepted witness
-// language/array/test_gap_10086): the facts called the iterator's `return`
+// language/array/array-destructuring-fast-path): the facts called the iterator's `return`
 // inactive, yet destructuring runs it. The activation reach now reaches it, so
 // dead-body removal (`PERRY_FACTS_DCE=1`) keeps it and the output is Node's.
 let closed = 0;

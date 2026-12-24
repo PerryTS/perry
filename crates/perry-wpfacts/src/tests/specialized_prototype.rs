@@ -4,8 +4,8 @@
 //! read of an accessor there runs the origin's getter or setter, what the
 //! program installs there at run time is found there, and a method read is
 //! the origin's function; a method call runs the specialization's body by
-//! class id. SOUND3/SOUND4: test_gap_11183_generic_private_brand,
-//! test_edge_complex_patterns, test_gap_specialized_class_frame_identity.
+//! class id. SOUND3/SOUND4: language/class/generic-private-brand,
+//! test_edge_complex_patterns, language/class/specialized-class-frame-identity.
 use super::*;
 
 fn reach(src: &str) -> (perry_hir::Module, crate::ProgramFacts) {

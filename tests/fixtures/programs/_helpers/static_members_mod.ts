@@ -1,4 +1,4 @@
-// Helper for test_gap_static_member_call.ts (#1787 / #321).
+// Helper for language/class/static-member-call.ts (#1787 / #321).
 // A class exposing callable STATIC FIELDS (arrow + function expression) and a
 // static METHOD, plus a subclass that inherits them — mirrors effect's
 // `SchemaAST.Union` (`static make = (...) => ...`, `static unify = ...`).

@@ -1,7 +1,7 @@
 // A closure called before the block's class declaration runs reads that class
 // in its dead zone, whether the hidden outer binding is an import or a class.
 import { EventEmitter as Native } from "node:events";
-import { Dep } from "./import_name_shadowed_helper.ts";
+import { Dep } from "./fixtures/import_name_shadowed_helper.ts";
 class Outer {
   outer = 1;
 }
