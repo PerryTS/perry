@@ -269,8 +269,27 @@ pub(super) fn has_truthy_hidden(stream: f64, key: impl StateKey) -> bool {
     get_hidden_value(stream, key).is_some_and(|v| crate::value::js_is_truthy(v) != 0)
 }
 
+/// node's `destroyed`: that of the readable side and of the writable one.
 pub(super) fn stream_destroyed(stream: f64) -> bool {
     has_truthy_hidden(stream, Slot::Destroyed)
+        && !super::state_record::readable_side_renewed(stream)
+}
+
+/// [`stream_destroyed`] for a caller that has read `Slot::Destroyed`.
+fn readable_side_destroyed(stream: f64, destroyed: f64) -> bool {
+    crate::value::js_is_truthy(destroyed) != 0
+        && !super::state_record::readable_side_renewed(stream)
+}
+
+/// `destroy()` ran: the writable side takes nothing more, also when the
+/// readable side was given the state of another stream since.
+pub(super) fn writable_destroyed(stream: f64) -> bool {
+    has_truthy_hidden(stream, Slot::Destroyed)
+}
+
+/// `flag`, which `destroy()` sets, on the readable side of `stream`.
+pub(super) fn readable_side_flag(stream: f64, flag: Slot) -> bool {
+    has_truthy_hidden(stream, flag) && !super::state_record::readable_side_renewed(stream)
 }
 
 pub(super) fn stream_auto_destroy_enabled(stream: f64) -> bool {
@@ -421,7 +440,7 @@ pub(super) fn flush_pending_readable_chunks(stream: f64) {
             Slot::ReadablePending,
         ],
     );
-    if flow.to_bits() != TAG_TRUE || crate::value::js_is_truthy(destroyed) != 0 {
+    if flow.to_bits() != TAG_TRUE || readable_side_destroyed(stream, destroyed) {
         return;
     }
     // Both queuing the end and calling listeners can collect (#11828).
@@ -573,7 +592,7 @@ pub(super) fn pause_readable_stream_after_unpipe(stream: f64) -> f64 {
 
 pub(super) fn resume_readable_stream(stream: f64) -> f64 {
     let [readable, destroyed] = read_slots(stream, [Slot::ReadableFlag, Slot::Destroyed]);
-    if readable.to_bits() == TAG_UNDEFINED || crate::value::js_is_truthy(destroyed) != 0 {
+    if readable.to_bits() == TAG_UNDEFINED || readable_side_destroyed(stream, destroyed) {
         return stream;
     }
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -797,7 +816,7 @@ pub(super) fn schedule_readable_from_drain(stream: f64) {
     if crate::value::js_is_truthy(scheduled) != 0
         || crate::value::js_is_truthy(waiting) != 0
         || flow.to_bits() == TAG_FALSE
-        || crate::value::js_is_truthy(destroyed) != 0
+        || readable_side_destroyed(stream.get_nanbox_f64(), destroyed)
     {
         return;
     }
@@ -894,7 +913,7 @@ extern "C" fn http_read_zero_end(
     if get_hidden_value(s(), hidden_buffered_key()).unwrap_or(0.0) == 0.0
         && pending_readable_chunk_count(s()) == 0
         && readable_hidden_error(s()).is_none()
-        && !has_truthy_hidden(s(), Slot::CloseEmitted)
+        && !readable_side_flag(s(), Slot::CloseEmitted)
     {
         emit_readable_end(s(), true);
     }
@@ -1134,13 +1153,20 @@ pub(super) fn readable_chunks_nonempty(stream: f64) -> bool {
 /// The error of a stream that has emitted 'error'.
 pub(super) fn readable_hidden_error(value: f64) -> Option<f64> {
     get_hidden_value(value, hidden_error_key())
+        .filter(|_| !super::state_record::readable_side_renewed(value))
 }
 
 /// node's `errored`: set by `destroy(err)` itself, before 'error' is emitted.
 /// Code that would stop listening for the event asks
 /// [`readable_hidden_error`] instead, or nobody would hear it.
 pub(super) fn errored_value(stream: f64) -> Option<f64> {
-    readable_hidden_error(stream).or_else(|| get_hidden_value(stream, Slot::DestroyError))
+    writable_errored_value(stream).filter(|_| !super::state_record::readable_side_renewed(stream))
+}
+
+/// [`errored_value`] of the writable side.
+pub(super) fn writable_errored_value(stream: f64) -> Option<f64> {
+    get_hidden_value(stream, hidden_error_key())
+        .or_else(|| get_hidden_value(stream, Slot::DestroyError))
 }
 
 pub(super) fn stream_hidden_ended(value: f64) -> bool {
@@ -1158,7 +1184,7 @@ pub(super) fn readable_aborted_value(stream: f64) -> f64 {
     if get_hidden_value(stream, hidden_readable_flag_key()).is_none() {
         return f64::from_bits(TAG_FALSE);
     }
-    let destroyed = has_truthy_hidden(stream, Slot::Destroyed);
+    let destroyed = stream_destroyed(stream);
     let errored = readable_hidden_error(stream).is_some();
     let ended = stream_hidden_ended(stream) || has_truthy_hidden(stream, hidden_end_emitted_key());
     if (destroyed || errored) && !ended {

@@ -327,17 +327,17 @@ fn pipeline_destination_closed(stage: f64) -> bool {
         );
         return destroyed.to_bits() == TAG_TRUE;
     }
-    stream_destroyed(stage) && (errored_value(stage).is_some() || !ended_unread(stage))
+    writable_destroyed(stage) && (writable_errored_value(stage).is_some() || !ended_unread(stage))
 }
 
 /// Why chunks written to a destroyed `stream` are lost; its `write()` reports
 /// that to the write's callback only. A finished stream lost nothing yet
 /// unless another chunk is to come.
 fn lost_destination_error(stream: f64, has_chunk: bool) -> Option<f64> {
-    if let Some(err) = errored_value(stream) {
+    if let Some(err) = writable_errored_value(stream) {
         return Some(err);
     }
-    if !stream_destroyed(stream) {
+    if !writable_destroyed(stream) {
         return None;
     }
     if has_truthy_hidden(stream, hidden_finish_emitted_key()) {

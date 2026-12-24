@@ -444,7 +444,7 @@ extern "C" fn ns_finished_default_completion(
         || has_truthy_hidden(stream, hidden_end_emitted_key());
     let writable_done = !js_node_stream_has_writable_side(stream)
         || has_truthy_hidden(stream, hidden_finish_emitted_key());
-    let closed = has_truthy_hidden(stream, Slot::Closed);
+    let closed = readable_side_flag(stream, Slot::Closed);
     let error = readable_hidden_error(stream);
     if error.is_none() && !closed && !(readable_done && writable_done) {
         return f64::from_bits(TAG_UNDEFINED);
@@ -505,11 +505,11 @@ extern "C" fn ns_writable_finish_microtask(
         hidden_finish_scheduled_key(),
         f64::from_bits(TAG_FALSE),
     );
-    let destroyed = stream_destroyed(stream);
+    let destroyed = writable_destroyed(stream);
     // node's `needFinish`: an error or `destroy()` since `end()` cancels
     // `finish`, unless a `_final` (a Transform always has one) completed.
-    let errored =
-        destroyed || (!stream_auto_destroy_enabled(stream) && errored_value(stream).is_some());
+    let errored = destroyed
+        || (!stream_auto_destroy_enabled(stream) && writable_errored_value(stream).is_some());
     let cancelled = errored
         && !is_transform_stream(stream)
         && !has_truthy_hidden(stream, hidden_writable_final_invoked_key());
@@ -518,7 +518,7 @@ extern "C" fn ns_writable_finish_microtask(
             let scope = crate::gc::RuntimeHandleScope::new();
             let stream = scope.root_nanbox_f64(stream);
             let callback = scope.root_nanbox_f64(callback);
-            let err = errored_value(stream.get_nanbox_f64())
+            let err = writable_errored_value(stream.get_nanbox_f64())
                 .unwrap_or_else(|| write_state::writable_destroyed_error("end"));
             call_listener_args(stream.get_nanbox_f64(), callback.get_nanbox_f64(), &[err]);
         }
@@ -583,7 +583,7 @@ extern "C" fn ns_writable_final_callback_done(
         hidden_writable_final_pending_key(),
         f64::from_bits(TAG_FALSE),
     );
-    if stream_destroyed(stream) {
+    if writable_destroyed(stream) {
         // `destroy()` cancelled the finish and reports to the `end()` callback.
         return f64::from_bits(TAG_UNDEFINED);
     }
@@ -1277,7 +1277,7 @@ extern "C" fn transform_flush_callback(
         hidden_transform_finishing_key(),
         f64::from_bits(TAG_FALSE),
     );
-    if stream_destroyed(stream.get_nanbox_f64()) {
+    if writable_destroyed(stream.get_nanbox_f64()) {
         return f64::from_bits(TAG_UNDEFINED);
     }
     let callback = take_pending_writable_finish_callback(stream.get_nanbox_f64());
@@ -1633,7 +1633,7 @@ fn finish_stream_with_args(stream: f64, chunk: f64, encoding: f64, cb: f64) {
     let stream = s.get_nanbox_f64();
     // node's `needFinish`: a stream destroyed before it finished, as by a
     // write that failed, runs no `_final` or flush and emits no 'finish'.
-    if stream_destroyed(stream)
+    if writable_destroyed(stream)
         && !has_truthy_hidden(stream, hidden_finish_emitted_key())
         && !has_truthy_hidden(stream, hidden_finish_scheduled_key())
     {
@@ -1843,8 +1843,10 @@ pub extern "C" fn js_node_stream_method_readable_aborted(stream_handle: i64) -> 
 /// `stream.closed` property getter on typed stream instances.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_closed(stream_handle: i64) -> f64 {
-    get_hidden_value(stream_value_from_handle(stream_handle), Slot::Closed)
-        .unwrap_or(f64::from_bits(TAG_FALSE))
+    constructors::bool_value(readable_side_flag(
+        stream_value_from_handle(stream_handle),
+        Slot::Closed,
+    ))
 }
 
 /// `stream.errored` property getter on typed stream instances.
@@ -1877,7 +1879,7 @@ pub extern "C" fn js_node_stream_method_writable(stream_handle: i64) -> f64 {
     if get_hidden_value(stream, hidden_writable_flag_key()).is_none() {
         return f64::from_bits(TAG_UNDEFINED);
     }
-    let unavailable = writable_side_ended(stream) || errored_value(stream).is_some();
+    let unavailable = writable_side_ended(stream) || writable_errored_value(stream).is_some();
     f64::from_bits(if unavailable { TAG_FALSE } else { TAG_TRUE })
 }
 

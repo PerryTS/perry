@@ -606,6 +606,7 @@ extern "C" fn ns_undestroy0(_c: *const ClosureHeader, this: crate::closure::JsTh
     }
     set_hidden_value(stream, hidden_error_key(), f64::from_bits(TAG_UNDEFINED));
     set_hidden_value(stream, Slot::DestroyError, f64::from_bits(TAG_UNDEFINED));
+    super::state_record::join_sides(stream);
     refresh_readable_aborted_flag(stream);
     f64::from_bits(TAG_UNDEFINED)
 }
@@ -845,7 +846,7 @@ extern "C" fn ns_transform_final1(
         js_closure_set_capture_f64(d, 1, callback.get_nanbox_f64());
     });
     let done_value = done.with_mut_ptr::<ClosureHeader, _>(|d| box_pointer(d as *const u8));
-    if is_callable_value(flush.get_nanbox_f64()) && !stream_destroyed(stream.get_nanbox_f64()) {
+    if is_callable_value(flush.get_nanbox_f64()) && !writable_destroyed(stream.get_nanbox_f64()) {
         unsafe {
             crate::closure::native_call_value_this(
                 flush.get_nanbox_f64(),
@@ -946,9 +947,18 @@ impl Prop {
         let slot = |slot: Slot| read_slot(stream, slot).unwrap_or(undefined);
         let data = |data: StateData| read_state_data(stream, data).unwrap_or(undefined);
         let flag = |b: bool| f64::from_bits(if b { TAG_TRUE } else { TAG_FALSE });
+        // `destroy()` sets it for both sides.
+        let shared = |shared: Slot| {
+            let value = slot(shared);
+            if crate::value::js_is_truthy(value) != 0 && readable_side_renewed(stream) {
+                flag(false)
+            } else {
+                value
+            }
+        };
         match self {
-            Prop::Destroyed => slot(Slot::Destroyed),
-            Prop::Closed => slot(Slot::Closed),
+            Prop::Destroyed => shared(Slot::Destroyed),
+            Prop::Closed => shared(Slot::Closed),
             Prop::Errored => errored_value(stream).unwrap_or(f64::from_bits(TAG_NULL)),
             Prop::ReadableAborted => slot(Slot::ReadableAborted),
             Prop::ReadableLength => data(StateData::ReadableBuffered),
@@ -984,7 +994,7 @@ impl Prop {
                     .is_none_or(|v| v.to_bits() != TAG_FALSE);
                 flag(
                     writable_option
-                        && (stream_destroyed(stream) || errored_value(stream).is_some())
+                        && (writable_destroyed(stream) || writable_errored_value(stream).is_some())
                         && !has_truthy_hidden(stream, hidden_finish_emitted_key()),
                 )
             }
@@ -1013,6 +1023,9 @@ extern "C" fn stream_property_set(
         let v = scope.root_nanbox_f64(v);
         let stream = constructors::ensure_lazy_stream(this.as_f64());
         write_slot(stream, slot, v.get_nanbox_f64());
+        if slot == Slot::Destroyed {
+            super::state_record::join_sides(stream);
+        }
     }
     f64::from_bits(TAG_UNDEFINED)
 }

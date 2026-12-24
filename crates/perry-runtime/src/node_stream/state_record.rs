@@ -155,6 +155,11 @@ stream_slots! {
     /// Where a stream of a program's class has that object:
     /// `(layout word << 16) | slot`.
     HeldReadableStatePlace,
+    /// [`ReadableSide`] of a stream with a writable side, while the state its
+    /// readable side was given differs from the flags both sides share.
+    ReadableSideFlags,
+    ReadableSideError,
+    ReadableSideDestroyError,
 }
 
 /// `stream`'s record, when it has one. Never allocates.
@@ -500,15 +505,104 @@ const READABLE_STATE_SLOTS: [Slot; 13] = [
     Slot::EndEmitted,
     Slot::Disturbed,
 ];
-/// Those a stream with a writable side shares with it.
-const SHARED_STATE_SLOTS: [Slot; 6] = [
-    Slot::Destroyed,
-    Slot::Closed,
-    Slot::CloseEmitted,
-    Slot::ReadableError,
-    Slot::AutoDestroy,
-    Slot::EmitClose,
-];
+/// The constructor's options, which a writable side keeps.
+const SHARED_OPTION_SLOTS: [Slot; 2] = [Slot::AutoDestroy, Slot::EmitClose];
+
+/// What `destroy()` leaves in the state of the readable side. A stream with a
+/// writable side has one such set for both sides, as node keeps the two in
+/// step, until its readable side is given the state of another stream.
+#[derive(Clone, Copy)]
+struct ReadableSide {
+    /// [`SIDE_DESTROYED`] and the two after it.
+    flags: u64,
+    /// The bits of the emitted error and of the one given to `destroy()`.
+    errors: [u64; 2],
+}
+
+const SIDE_DIFFERS: u64 = 1;
+const SIDE_DESTROYED: u64 = 2;
+const SIDE_CLOSED: u64 = 4;
+const SIDE_CLOSE_EMITTED: u64 = 8;
+
+/// `stream` was destroyed, but its readable side has a state that was not.
+#[inline]
+pub(super) fn readable_side_renewed(stream: f64) -> bool {
+    read_slot(stream, Slot::ReadableSideFlags)
+        .is_some_and(|flags| flags as u64 & (SIDE_DIFFERS | SIDE_DESTROYED) == SIDE_DIFFERS)
+}
+
+/// Both sides of `stream` have the same flags again.
+pub(super) fn join_sides(stream: f64) {
+    let undefined = f64::from_bits(TAG_UNDEFINED);
+    for slot in [
+        Slot::ReadableSideFlags,
+        Slot::ReadableSideError,
+        Slot::ReadableSideDestroyError,
+    ] {
+        write_slot(stream, slot, undefined);
+    }
+}
+
+fn shared_side(stream: f64) -> ReadableSide {
+    let bits = |slot| read_slot(stream, slot).map_or(TAG_UNDEFINED, f64::to_bits);
+    let flag = |slot, flag| {
+        if has_truthy_hidden(stream, slot) {
+            flag
+        } else {
+            0
+        }
+    };
+    ReadableSide {
+        flags: flag(Slot::Destroyed, SIDE_DESTROYED)
+            | flag(Slot::Closed, SIDE_CLOSED)
+            | flag(Slot::CloseEmitted, SIDE_CLOSE_EMITTED),
+        errors: [bits(Slot::ReadableError), bits(Slot::DestroyError)],
+    }
+}
+
+fn readable_side(stream: f64) -> ReadableSide {
+    match read_slot(stream, Slot::ReadableSideFlags) {
+        None => shared_side(stream),
+        Some(flags) => {
+            let bits = |slot| read_slot(stream, slot).map_or(TAG_UNDEFINED, f64::to_bits);
+            ReadableSide {
+                flags: flags as u64 & !SIDE_DIFFERS,
+                errors: [
+                    bits(Slot::ReadableSideError),
+                    bits(Slot::ReadableSideDestroyError),
+                ],
+            }
+        }
+    }
+}
+
+fn set_readable_side(stream: f64, side: ReadableSide) {
+    let [error, destroy_error] = side.errors.map(f64::from_bits);
+    if read_slot(stream, Slot::WritableFlag).is_none() {
+        let flag = |flag| {
+            f64::from_bits(if side.flags & flag != 0 {
+                TAG_TRUE
+            } else {
+                TAG_FALSE
+            })
+        };
+        write_slot(stream, Slot::Destroyed, flag(SIDE_DESTROYED));
+        write_slot(stream, Slot::Closed, flag(SIDE_CLOSED));
+        write_slot(stream, Slot::CloseEmitted, flag(SIDE_CLOSE_EMITTED));
+        write_slot(stream, Slot::ReadableError, error);
+        write_slot(stream, Slot::DestroyError, destroy_error);
+        return;
+    }
+    let shared = shared_side(stream);
+    if (side.flags, side.errors) == (shared.flags, shared.errors) {
+        join_sides(stream);
+        return;
+    }
+    let flags = (side.flags | SIDE_DIFFERS) as f64;
+    write_slot(stream, Slot::ReadableSideFlags, flags);
+    write_slot(stream, Slot::ReadableSideError, error);
+    write_slot(stream, Slot::ReadableSideDestroyError, destroy_error);
+}
 
 /// Name the `_readableState` made for `stream` in its record.
 pub(super) fn hold_readable_state(stream: f64, state: f64) {
@@ -609,12 +703,15 @@ fn exchange_states(stream: f64, state: *mut ObjectHeader, owner: f64) -> bool {
         write_slot(owner, slot, own);
     };
     READABLE_STATE_SLOTS.into_iter().for_each(exchange);
+    let (own, given) = (readable_side(stream), readable_side(owner));
+    set_readable_side(stream, given);
+    set_readable_side(owner, own);
     if read_slot(stream, Slot::WritableFlag).is_none() {
         if read_slot(owner, Slot::WritableFlag).is_none() {
-            SHARED_STATE_SLOTS.into_iter().for_each(exchange);
+            SHARED_OPTION_SLOTS.into_iter().for_each(exchange);
         } else {
             // The owner's writable side keeps them.
-            for slot in SHARED_STATE_SLOTS {
+            for slot in SHARED_OPTION_SLOTS {
                 write_slot(stream, slot, word(owner, slot));
             }
         }

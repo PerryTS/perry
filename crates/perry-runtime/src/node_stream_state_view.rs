@@ -381,17 +381,22 @@ fn writable_field(stream: f64, field: &str) -> f64 {
             .unwrap_or_else(|| bool_bits(true)),
         "defaultEncoding" => get_hidden_value(stream, hidden_writable_default_encoding_key())
             .unwrap_or_else(|| literal_string_value(b"utf8")),
+        "destroyed" => bool_bits(writable_destroyed(stream)),
+        "closed" => bool_bits(has_truthy_hidden(stream, Slot::Closed)),
+        "closeEmitted" => bool_bits(has_truthy_hidden(stream, STREAM_CLOSE_EMITTED_KEY)),
+        "errored" => writable_errored_value(stream).unwrap_or(f64::from_bits(TAG_NULL)),
+        "errorEmitted" => bool_bits(get_hidden_value(stream, hidden_error_key()).is_some()),
         _ => common_field(stream, field),
     }
 }
 
-/// Fields both sides share: they live once on the stream in Perry, exactly as
-/// Node keeps them in sync across a Duplex's two states.
+/// Fields both states have. Perry keeps one copy for the two sides, as Node
+/// keeps them in sync, until the readable side is given another state.
 fn common_field(stream: f64, field: &str) -> f64 {
     match field {
         "destroyed" => bool_bits(stream_destroyed(stream)),
-        "closed" => bool_bits(has_truthy_hidden(stream, Slot::Closed)),
-        "closeEmitted" => bool_bits(has_truthy_hidden(stream, STREAM_CLOSE_EMITTED_KEY)),
+        "closed" => bool_bits(readable_side_flag(stream, Slot::Closed)),
+        "closeEmitted" => bool_bits(readable_side_flag(stream, STREAM_CLOSE_EMITTED_KEY)),
         "errored" => errored_value(stream).unwrap_or(f64::from_bits(TAG_NULL)),
         "errorEmitted" => bool_bits(readable_hidden_error(stream).is_some()),
         "emitClose" => bool_bits(stream_emit_close_enabled(stream)),

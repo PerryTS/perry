@@ -114,7 +114,7 @@ pub(super) fn destroy_stream(stream: f64, err: f64) {
     // node's `destroy(err)`: `errored` reads the first error at once.
     if err.to_bits() != TAG_UNDEFINED
         && err.to_bits() != TAG_NULL
-        && super::errored_value(stream).is_none()
+        && super::writable_errored_value(stream).is_none()
     {
         set_hidden_value(stream, Slot::DestroyError, err);
     }
@@ -168,7 +168,11 @@ pub(super) extern "C" fn ns_destroy1(
 #[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_destroyed(stream_handle: i64) -> f64 {
     let stream = stream_value_from_handle(stream_handle);
-    get_hidden_value(stream, Slot::Destroyed).unwrap_or(f64::from_bits(TAG_FALSE))
+    f64::from_bits(if super::stream_destroyed(stream) {
+        TAG_TRUE
+    } else {
+        TAG_FALSE
+    })
 }
 
 #[unsafe(no_mangle)]
