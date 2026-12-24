@@ -18,12 +18,12 @@ async function attempt(
   workerData: (handle: any) => unknown,
   transferList: (handle: any) => any[],
 ) {
-  const handle = await open("./process-env-option-worker.cjs", "r");
+  const handle = await open("./fixtures/process-env-option-worker.cjs", "r");
   let worker: Worker | undefined;
   let result = "created";
 
   try {
-    worker = new Worker("./constructor-validation-worker.cjs", {
+    worker = new Worker("./fixtures/constructor-validation-worker.cjs", {
       workerData: workerData(handle),
       transferList: transferList(handle),
     });

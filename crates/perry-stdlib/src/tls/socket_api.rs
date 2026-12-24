@@ -26,9 +26,20 @@ pub unsafe extern "C" fn js_tls_socket_get_cipher(handle: i64) -> f64 {
     if !is_tls_socket_handle(handle) {
         return undefined();
     }
-    json_value_from_str(
-        "{\"name\":\"TLS_AES_256_GCM_SHA384\",\"standardName\":\"TLS_AES_256_GCM_SHA384\",\"version\":\"TLSv1.3\"}",
-    )
+    let negotiated = match perry_runtime::tls::tls_client_metadata(handle) {
+        Some(client) => client.cipher.zip(client.protocol),
+        None => {
+            let sockets = sockets().lock().unwrap();
+            let socket = sockets.get(&handle);
+            socket.and_then(|it| it.cipher.clone().zip(it.protocol.clone()))
+        }
+    };
+    let Some(((name, standard), version)) = negotiated else {
+        return undefined();
+    };
+    json_value_from_str(&format!(
+        "{{\"name\":\"{name}\",\"standardName\":\"{standard}\",\"version\":\"{version}\"}}"
+    ))
 }
 
 #[unsafe(no_mangle)]
@@ -246,6 +257,11 @@ pub unsafe extern "C" fn js_tls_socket_get_peer_finished(handle: i64) -> f64 {
 pub unsafe extern "C" fn js_tls_socket_get_shared_sigalgs(handle: i64) -> f64 {
     if !is_tls_socket_handle(handle) {
         return undefined();
+    }
+    if perry_runtime::tls::is_tls_client_handle(handle) {
+        // OpenSSL has the list on the server's side of the handshake.
+        let empty = perry_runtime::array::js_array_alloc(0);
+        return f64::from_bits(JSValue::object_ptr(empty.cast()).bits());
     }
     shared_signature_algorithms()
 }

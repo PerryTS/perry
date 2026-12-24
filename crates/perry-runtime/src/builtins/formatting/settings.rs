@@ -3,6 +3,45 @@
 use super::frame_stack::{Frame, FrameStack};
 use std::cell::RefCell;
 
+/// The `getters` option: the getters that an inspection runs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Getters {
+    None,
+    All,
+    /// `'get'`: those of a property without a setter.
+    WithoutSetter,
+    /// `'set'`: those of a property with a setter too.
+    WithSetter,
+}
+
+impl Getters {
+    /// Node compares with `true`, `'get'` and `'set'`: any other value, a
+    /// truthy one too, runs none.
+    pub(crate) fn from_option(value: f64) -> Self {
+        let value_js = crate::value::JSValue::from_bits(value.to_bits());
+        if value_js.is_bool() && value_js.as_bool() {
+            return Self::All;
+        }
+        if !value_js.is_any_string() {
+            return Self::None;
+        }
+        match crate::value::boxed_text::get_string_content(value).as_str() {
+            "get" => Self::WithoutSetter,
+            "set" => Self::WithSetter,
+            _ => Self::None,
+        }
+    }
+
+    pub(super) fn runs(self, has_setter: bool) -> bool {
+        match self {
+            Self::None => false,
+            Self::All => true,
+            Self::WithoutSetter => !has_setter,
+            Self::WithSetter => has_setter,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct InspectSettings {
     /// The depth past which a container shows as `[Object]` / `[Array]`.
@@ -11,12 +50,13 @@ pub(crate) struct InspectSettings {
     pub(crate) show_proxy: bool,
     /// Whether an object's `[util.inspect.custom]` method formats it.
     pub(crate) custom_inspect: bool,
-    pub(crate) getters: bool,
+    pub(crate) getters: Getters,
     pub(crate) sorted: bool,
     pub(crate) compact: bool,
     /// `None`: no `maxArrayLength` was asked for.
     pub(crate) max_array_length: Option<usize>,
     pub(crate) break_length: usize,
+    pub(crate) colors: bool,
 }
 
 impl InspectSettings {
@@ -29,11 +69,12 @@ impl InspectSettings {
         show_hidden: false,
         show_proxy: false,
         custom_inspect: true,
-        getters: false,
+        getters: Getters::None,
         sorted: false,
         compact: true,
         max_array_length: None,
         break_length: super::array_layout::BREAK_LENGTH,
+        colors: false,
     };
 }
 

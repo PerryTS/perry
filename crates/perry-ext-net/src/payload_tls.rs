@@ -39,6 +39,9 @@ impl p::TlsSessionOps for crate::turnloop_tls::TlsSession {
     fn failure(&self) -> Option<&str> {
         Self::failure(self)
     }
+    fn other_host(&self) -> Option<crate::turnloop_tls::OtherHost> {
+        Self::other_host(self)
+    }
     fn handshake_facts(
         &self,
         servername: &str,
@@ -241,6 +244,7 @@ pub(crate) fn install_client_config(
             pending: VecDeque::new(),
             pending_shutdown: None,
             secure_emitted: false,
+            data_waits: false,
             verifying: false,
             held: Vec::new(),
             closing: false,
@@ -283,6 +287,7 @@ pub(crate) fn install_server(
             pending: VecDeque::new(),
             pending_shutdown: None,
             secure_emitted: false,
+            data_waits: false,
             verifying: false,
             held: Vec::new(),
             closing: false,
@@ -645,13 +650,16 @@ fn drive(owner: f64) {
             }
             let (output, end) = released(layer);
             layer.closing |= progress.peer_closed;
+            let plain = layer.session.take_plaintext();
+            let eof = progress.peer_closed && !layer.data_waits;
+            layer.data_waits |= facts.is_some() && !plain.is_empty();
             Some((
                 output,
                 end,
                 facts,
                 layer.server,
-                layer.session.take_plaintext(),
-                progress.peer_closed,
+                plain,
+                eof,
                 layer.session.failure().map(str::to_owned),
                 layer.closing,
                 layer.verify,
@@ -743,6 +751,12 @@ fn drive(owner: f64) {
         // The handshake's secure listener can change the codec. Read its
         // current route after JS, preserving the cell/read token/ref count.
         unsafe {
+            if let Some(layer) = p::socket_ptr(link)
+                .ok()
+                .and_then(|payload| (*payload).ext.tls.as_mut())
+            {
+                layer.data_waits = false;
+            }
             if let Ok(core) = p::socket_core(link) {
                 let _ = tl::link_dispatch_plaintext(core, link, &plain, false);
             }
@@ -894,8 +908,14 @@ fn fail(owner: f64, message: &str, closing: bool) {
     let error = if closing {
         p::undefined()
     } else {
-        let (code, text) = crate::turnloop_tls::node_failure(message);
-        socket::error(code, &text)
+        // SAFETY: the payload is read before anything allocates.
+        let other_host = unsafe { p::socket_ptr(socket::link(owner.get())) }
+            .ok()
+            .and_then(|payload| unsafe { (*payload).ext.tls.as_ref() }?.session.other_host());
+        other_host.and_then(|it| it.error()).unwrap_or_else(|| {
+            let (code, text) = crate::turnloop_tls::node_failure(message);
+            socket::error(code, &text)
+        })
     };
     socket::destroy(owner.get(), error);
 }

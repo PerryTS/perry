@@ -2029,6 +2029,17 @@ impl Drop for Birthing {
     }
 }
 
+/// Is `ptr` its realm's still unborn `lazy` constructor? Allocates nothing.
+///
+/// # Safety
+/// `ptr` is a proven, live closure cell.
+#[inline(always)]
+pub(crate) unsafe fn family_is_unborn(ptr: usize) -> bool {
+    let word = (*(ptr as *const crate::closure::ClosureHeader)).capture_count;
+    word & crate::codegen_abi::CLOSURE_CONSTRUCT_MASK != 0
+        && unborn_lazy_identity(ptr, word).is_some()
+}
+
 /// Birth the family of the closure at `ptr` when `ptr` is its realm's still
 /// unborn `lazy` constructor (which has no own property bag until then);
 /// true when it did. Every path that needs that constructor's own keys asks

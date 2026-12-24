@@ -201,6 +201,8 @@ pub(super) fn add_finished_once_listeners(
     }
     if watch_close {
         add_rooted_listener(&stream, b"close", &listener);
+    } else {
+        add_rooted_listener(&stream, b"error", &listener);
     }
 }
 
@@ -240,6 +242,7 @@ pub(super) fn add_finished_cleanup_completion_listener(stream: f64, callback: f6
         crate::fn_info!(ns_finished_default_completion, 0; with_declared(0)),
         &[&stream, &callback, &not_called],
     );
+    add_rooted_listener(&stream, b"error", &listener);
     add_rooted_listener(&stream, b"end", &listener);
     add_rooted_listener(&stream, b"finish", &listener);
     add_rooted_listener(&stream, b"close", &listener);
@@ -353,13 +356,17 @@ pub extern "C" fn js_node_stream_pipeline(args: *const crate::array::ArrayHeader
         }
     }
 
-    if pipeline_needs_collected_path(&stages) {
+    let collected = pipeline_needs_collected_path(&stages);
+    if refuse_closed_destinations(&stages, &callback, collected) {
+        return rooted_array_at(&stages, len - 1);
+    }
+    if collected {
         return run_collected_pipeline(&stages, &callback, options);
     }
 
     let source = normalize_pipeline_source(rooted_array_at(&stages, 0), 0);
     rooted_array_set(&stages, 0, source);
-    add_pipeline_callback_listeners(&stages, &callback, options);
+    add_pipeline_callback_listeners(&stages, &callback, options, |_| false);
 
     for i in 0..len - 1 {
         let is_final_pair = i + 1 == len - 1;

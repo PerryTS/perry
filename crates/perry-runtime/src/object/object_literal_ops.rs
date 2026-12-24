@@ -43,7 +43,8 @@ pub(super) unsafe fn object_literal_key_to_string(key_value: f64) -> *mut crate:
         live_obj(&key_handle),
         value_of_key.get_raw_const_ptr::<crate::StringHeader>(),
     );
-    if crate::object::shapes::object_prototype_is_null(live_obj(&key_handle))
+    // The key can be a cell of any kind, a Date or an Error for example.
+    if crate::object::shapes::cell_prototype_is_null(live_obj(&key_handle) as usize)
         && to_string.is_undefined()
         && value_of.is_undefined()
     {

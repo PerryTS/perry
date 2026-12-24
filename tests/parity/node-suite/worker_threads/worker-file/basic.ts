@@ -2,7 +2,7 @@ import { Worker } from "node:worker_threads";
 
 process.chdir("tests/parity/node-suite/worker_threads/worker-file");
 
-const worker = new Worker("./worker.cjs", {
+const worker = new Worker("./fixtures/worker.cjs", {
   workerData: { label: "perry", count: 41 },
   name: "probe-worker",
 });

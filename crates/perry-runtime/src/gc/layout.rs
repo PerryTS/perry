@@ -412,9 +412,6 @@ unsafe fn layout_all_pointer_array_append(
 pub(crate) fn layout_note_slot(parent_user: usize, slot_index: usize, value_bits: u64) {
     #[cfg(test)]
     crate::object::TEST_LAYOUT_NOTE_SLOT_CALLS.with(|calls| calls.set(calls.get() + 1));
-    if slot_index > 16_000_000 {
-        return;
-    }
     unsafe {
         let Some(header) = layout_header_for_user(parent_user) else {
             return;
@@ -569,9 +566,6 @@ pub(crate) fn layout_note_slot_aware(
         return;
     }
     if value_is_pointer && old_is_pointer {
-        if slot_index > 16_000_000 {
-            return;
-        }
         unsafe {
             let Some(header) = layout_header_for_user(parent_user) else {
                 return;

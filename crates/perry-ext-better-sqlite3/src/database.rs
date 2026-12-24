@@ -15,7 +15,7 @@ use rusqlite::{config::DbConfig, ffi, types::Value as SqliteValue, Connection, O
 
 use crate::error::Failure;
 use crate::rows::{Mode, RowShape};
-use crate::statement::{check_database, check_not_busy, owned_rows};
+use crate::statement::{check_database, check_idle, owned_rows, DATABASE_BUSY};
 use crate::{bits, js, js_value_typeof_tag, prepare_statement, with_connection};
 use crate::{SqliteDbHandle, NOT_A_STRING, TYPEOF_FUNCTION, TYPEOF_OBJECT};
 
@@ -31,17 +31,22 @@ fn undefined() -> f64 {
     bits(JsValue::UNDEFINED)
 }
 
+const NOT_OPTIONS: &str = "Expected second argument to be an options object";
+
 /// An options object, or none when the argument is null or undefined.
-struct Options(Option<TransientRootedNanbox>);
+pub(crate) struct Options(Option<TransientRootedNanbox>);
 
 impl Options {
-    fn new(scope: &TransientRootScope, value: f64) -> Result<Self, Failure> {
+    pub(crate) fn new(
+        scope: &TransientRootScope,
+        value: f64,
+        not_an_object: &'static str,
+    ) -> Result<Self, Failure> {
         if nullish(value) {
             return Ok(Self(None));
         }
         if unsafe { js_value_typeof_tag(value) } != TYPEOF_OBJECT {
-            let message = "Expected second argument to be an options object";
-            return Err(Failure::Type(message));
+            return Err(Failure::Type(not_an_object));
         }
         Ok(Self(Some(scope.root_nanbox(value))))
     }
@@ -55,7 +60,7 @@ impl Options {
     }
 
     /// `options[key]` when the object has the key.
-    fn get(&self, key: &'static str) -> Option<f64> {
+    pub(crate) fn get(&self, key: &'static str) -> Option<f64> {
         let object = self.0.filter(|_| self.has(key))?;
         Some(unsafe { perry_ffi::runtime_get(object.get(), key.as_bytes()) })
     }
@@ -100,7 +105,7 @@ pub(crate) fn open(filename: f64, options: f64) -> Result<Handle, Failure> {
         return Err(Failure::Type(NOT_A_STRING));
     }
 
-    let options = Options::new(&scope, options)?;
+    let options = Options::new(&scope, options, NOT_OPTIONS)?;
     if options.has("readOnly") {
         let message = r#"Misspelled option "readOnly" should be "readonly""#;
         return Err(Failure::Type(message));
@@ -184,6 +189,8 @@ pub(crate) fn open(filename: f64, options: f64) -> Result<Handle, Failure> {
         verbose: verbose.get(),
         busy: false.into(),
         iterators: 0.into(),
+        safe_integers: false.into(),
+        unsafe_mode: false.into(),
         transactions: false.into(),
     }))
 }
@@ -222,7 +229,7 @@ impl ParkedPayloadOwner for ClosedDatabases {
 /// proves that no JS value names it.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_sqlite_close(db_handle: Handle) -> i32 {
-    if let Err(failure) = check_not_busy(db_handle, true) {
+    if let Err(failure @ Failure::Type(DATABASE_BUSY)) = check_idle(db_handle) {
         failure.throw();
     }
     let conn = perry_ffi::with_handle_mut::<SqliteDbHandle, _, _>(db_handle, |db| {
@@ -275,11 +282,12 @@ pub unsafe extern "C" fn js_better_sqlite3_pragma(
 ) -> f64 {
     match pragma_rows(db_handle, source, options) {
         Ok((shape, rows, simple)) => unsafe {
+            let safe_integers = crate::safe_integers(db_handle);
             if simple {
                 let first = rows.first();
-                bits(first.map_or(JsValue::UNDEFINED, |row| shape.value(row, false)))
+                bits(first.map_or(JsValue::UNDEFINED, |row| shape.value(row, safe_integers)))
             } else {
-                bits(JsValue::from_object_ptr(shape.array(&rows, false)))
+                bits(JsValue::from_object_ptr(shape.array(&rows, safe_integers)))
             }
         },
         Err(failure) => failure.throw(),
@@ -298,7 +306,7 @@ pub(crate) fn pragma_rows(
     if !js(source.get()).is_any_string() {
         return Err(Failure::Type(NOT_A_STRING));
     }
-    let simple = Options::new(&scope, options)?
+    let simple = Options::new(&scope, options, NOT_OPTIONS)?
         .flag("simple", r#"Expected the "simple" option to be a boolean"#)?;
     let source = js(source.get()).to_owned_string().unwrap_or_default();
     let sql = format!("PRAGMA {source}");

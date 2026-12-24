@@ -1,4 +1,4 @@
-// Helper for test_gap_renamed_class_export_namespace.ts (#1758).
+// Helper for language/module/renamed-class-export-namespace.ts (#1758).
 // Mirrors effect's `class Number$ extends make(numberKeyword) {}` +
 // `export { Number$ as Number }` shape: a class whose static `ast` is
 // INHERITED from a class-expression parent, re-exported under a renamed

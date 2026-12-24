@@ -902,6 +902,65 @@ fn a_missing_bun_file_body_still_fails_after_its_stream_is_taken() {
     assert_eq!(rejection_code(read).as_deref(), Some("ENOENT"));
 }
 
+/// Bun.serve sends a stream body chunk by chunk: the snapshot leaves the body
+/// where it is while the stream can still produce, and takes it whole once the
+/// stream has closed.
+#[test]
+fn a_live_stream_body_is_read_chunk_by_chunk() {
+    use crate::streams::{
+        controller_value, js_readable_stream_controller_close,
+        js_readable_stream_controller_enqueue, js_readable_stream_new, stream_id,
+    };
+    unsafe extern "C" fn collect(ctx: *mut std::ffi::c_void, bytes: *const u8, len: usize) {
+        (*ctx.cast::<Vec<u8>>()).extend_from_slice(std::slice::from_raw_parts(bytes, len));
+    }
+    let _band = crate::fetch::handle_band_test_lock();
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let undefined = f64::from_bits(TAG_UNDEFINED);
+    let stream = || {
+        scope.root_nanbox_f64(unsafe {
+            js_readable_stream_new(undefined, undefined, undefined, 1.0)
+        })
+    };
+    let controller = |stream: f64| controller_value(stream_id(stream));
+    let snapshot = |response: f64| {
+        let json = js_bun_http_response_snapshot_json(response);
+        let json = unsafe { crate::common::string_from_header(json) }.expect("a snapshot");
+        serde_json::from_str::<serde_json::Value>(&json).unwrap()
+    };
+    let chunk = rooted_str(&scope, "st");
+
+    let live = stream();
+    unsafe { js_readable_stream_controller_enqueue(controller(live.get_nanbox_f64()), chunk) };
+    let response = scope.root_nanbox_f64(unsafe { response_with_body(live.get_nanbox_f64()) });
+    let head = snapshot(response.get_nanbox_f64());
+    assert_eq!(head["streaming"], true);
+    assert_eq!(head["body"], serde_json::json!([]));
+
+    let reader = scope.root_nanbox_f64(js_bun_http_response_reader(response.get_nanbox_f64()));
+    assert_ne!(reader.get_nanbox_f64().to_bits(), TAG_UNDEFINED);
+    let mut bytes = Vec::<u8>::new();
+    let mut take = |read| unsafe { js_bun_http_body_take(read, collect, (&raw mut bytes).cast()) };
+    let read = || unsafe { js_bun_http_body_read(reader.get_nanbox_f64()) };
+    assert_eq!(take(read()), 1, "the queued chunk");
+    let waiting = scope.root_raw_mut_ptr(read());
+    assert_eq!(take(waiting.get_raw_mut_ptr()), 0, "nothing to send yet");
+    unsafe { js_readable_stream_controller_close(controller(live.get_nanbox_f64())) };
+    assert_eq!(take(waiting.get_raw_mut_ptr()), 2, "the end");
+    assert_eq!(bytes, b"st");
+
+    let closed = stream();
+    let chunk = rooted_str(&scope, "all");
+    unsafe {
+        js_readable_stream_controller_enqueue(controller(closed.get_nanbox_f64()), chunk);
+        js_readable_stream_controller_close(controller(closed.get_nanbox_f64()));
+    }
+    let response = scope.root_nanbox_f64(unsafe { response_with_body(closed.get_nanbox_f64()) });
+    let whole = snapshot(response.get_nanbox_f64());
+    assert_eq!(whole["streaming"], false);
+    assert_eq!(whole["body"], serde_json::json!(b"all"));
+}
+
 /// Parsed data that names a file is a plain object, whose body is its string.
 #[test]
 fn json_data_never_reads_a_file_as_a_body() {
@@ -956,6 +1015,56 @@ fn a_body_hands_over_its_content_type() {
         boundary.to_string()
     });
     assert_ne!(boundaries[0], boundaries[1]);
+}
+
+/// A blob of `fs.openAsBlob` is an object of the runtime, not of this
+/// registry; its body is the file's bytes, typed as the blob is.
+#[test]
+fn an_open_as_blob_body_is_the_files_bytes_and_type() {
+    let _band = crate::fetch::handle_band_test_lock();
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let path = std::env::temp_dir().join(format!("perry-blob-body-{}.bin", std::process::id()));
+    std::fs::write(&path, [0u8, 255, 128, 10]).unwrap();
+    let path_value = rooted_str(&scope, path.to_str().unwrap());
+    let undefined = f64::from_bits(TAG_UNDEFINED);
+    let blob = perry_runtime::fs::js_fs_open_as_blob_sync(path_value, undefined);
+    let blob = scope.root_nanbox_f64(blob);
+    let kept = js_response_body_convert(blob.get_nanbox_f64());
+    assert_eq!(kept.to_bits(), blob.get_nanbox_f64().to_bits());
+    assert_eq!(js_response_body_init_ptr(kept), 0);
+    assert_eq!(
+        take_pending_fetch_body_bytes().as_deref(),
+        Some(&[0u8, 255, 128, 10][..])
+    );
+    assert!(take_pending_fetch_body_content_type().is_none());
+    let _ = std::fs::remove_file(&path);
+}
+
+/// The same blob as a part, a form entry and an object URL is a registry copy
+/// of the file's bytes.
+#[test]
+fn an_open_as_blob_part_entry_and_url_have_the_files_bytes() {
+    let _band = crate::fetch::handle_band_test_lock();
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let path = std::env::temp_dir().join(format!("perry-blob-part-{}.bin", std::process::id()));
+    std::fs::write(&path, [0u8, 255, 128, 10]).unwrap();
+    let path_value = rooted_str(&scope, path.to_str().unwrap());
+    let undefined = f64::from_bits(TAG_UNDEFINED);
+    let blob = perry_runtime::fs::js_fs_open_as_blob_sync(path_value, undefined);
+    let blob = scope.root_nanbox_f64(blob);
+    let bytes = |id: usize| BLOB_REGISTRY.lock().unwrap().get(&id).unwrap().body.clone();
+
+    let copy = unsafe { crate::fetch_blob::js_blob_new(blob.get_nanbox_f64(), undefined, 0.0) };
+    assert_eq!(bytes(handle_id(copy)), [0u8, 255, 128, 10]);
+
+    let url = unsafe { crate::fetch_blob::js_url_create_object_url(blob.get_nanbox_f64()) };
+    let url = unsafe { string_from_header(url) }.unwrap();
+    let id = crate::fetch_blob::object_url_blob_id(&url).unwrap();
+    assert_eq!(bytes(id), [0u8, 255, 128, 10]);
+
+    let plain = crate::fetch_blob::registry_blob(5.0);
+    assert_eq!(plain, 5.0);
+    let _ = std::fs::remove_file(&path);
 }
 
 /// The conversion leaves no state for JS that runs before the extraction.

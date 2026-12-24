@@ -302,7 +302,7 @@ pub(crate) fn emit_for_of_pattern_binding(
     var_idx: &mut usize,
     out: &mut Vec<Stmt>,
 ) -> Result<()> {
-    emit_named_pattern_binding(ctx, pat, source, ".for", var_ids, var_idx, out)
+    emit_named_pattern_binding(ctx, pat, source, ".for", false, var_ids, var_idx, out)
 }
 
 /// The same for a `catch` parameter.
@@ -313,7 +313,36 @@ pub(crate) fn emit_catch_pattern_binding(
     var_ids: &[(String, LocalId)],
     out: &mut Vec<Stmt>,
 ) -> Result<()> {
-    emit_named_pattern_binding(ctx, pat, source, ".catch", var_ids, &mut 0, out)
+    emit_named_pattern_binding(ctx, pat, source, ".catch", true, var_ids, &mut 0, out)
+}
+
+/// Give a catch parameter that a class in `body` captures a declaration at the
+/// head of the body. The parameter alone has none, and a capture shares the
+/// writes of a declared binding only (`shared_mutable_capture`).
+pub(crate) fn declare_captured_catch_param(
+    ctx: &mut LoweringContext,
+    param: Option<(LocalId, String)>,
+    body: &mut Vec<Stmt>,
+    byte_offset: u32,
+) -> Option<(LocalId, String)> {
+    let (id, name) = param?;
+    if !super::shared_mutable_capture::class_captures(body, id) {
+        return Some((id, name));
+    }
+    let caught = ctx.fresh_local();
+    body.insert(
+        0,
+        Stmt::Let {
+            lexical: false,
+            byte_offset,
+            id,
+            name,
+            ty: Type::Any,
+            mutable: true,
+            init: Some(Expr::LocalGet(caught)),
+        },
+    );
+    Some((caught, format!("__caught_{caught}")))
 }
 
 /// `source_name` is V8's name for the variable that holds the source.
@@ -322,13 +351,23 @@ fn emit_named_pattern_binding(
     pat: &ast::Pat,
     source: Expr,
     source_name: &str,
+    assignable: bool,
     var_ids: &[(String, LocalId)],
     var_idx: &mut usize,
     out: &mut Vec<Stmt>,
 ) -> Result<()> {
     if matches!(pat, ast::Pat::Array(_) | ast::Pat::Object(_)) && for_of_pattern_protocol_on() {
         let source_name = PatternSource::Named(source_name.to_string());
-        return emit_for_of_pattern_protocol(ctx, pat, source, &source_name, var_ids, var_idx, out);
+        return emit_for_of_pattern_protocol(
+            ctx,
+            pat,
+            source,
+            &source_name,
+            assignable,
+            var_ids,
+            var_idx,
+            out,
+        );
     }
     emit_for_of_pattern_binding_indexed(ctx, pat, source, var_ids, var_idx, out)
 }
@@ -392,6 +431,7 @@ fn emit_for_of_pattern_protocol(
     pat: &ast::Pat,
     source: Expr,
     source_name: &PatternSource,
+    assignable: bool,
     var_ids: &[(String, LocalId)],
     var_idx: &mut usize,
     out: &mut Vec<Stmt>,
@@ -409,7 +449,7 @@ fn emit_for_of_pattern_protocol(
         })?;
     // The leaves of a `var` head are the function's bindings, which any other
     // statement may write.
-    let mutable = ids.iter().any(|(_, id)| ctx.var_hoisted_ids.contains(id));
+    let mutable = assignable || ids.iter().any(|(_, id)| ctx.var_hoisted_ids.contains(id));
     for (lo, (_, id)) in spans.iter().zip(ids) {
         ctx.lexical_forward_decls.insert(*lo, *id);
     }
@@ -1862,7 +1902,7 @@ fn lower_stmt_inner(
                         pushed_catch_scope = true;
                     }
                 }
-                let mut catch_body = lower_block_stmt(ctx, &catch_clause.body)?;
+                let mut catch_body = lower_block_stmt_scoped(ctx, &catch_clause.body)?;
                 if pushed_catch_scope {
                     ctx.catch_param_scopes.pop();
                 }
@@ -1870,6 +1910,12 @@ fn lower_stmt_inner(
                     catch_body.insert(i, stmt);
                 }
                 ctx.exit_scope(scope_mark);
+                let param = declare_captured_catch_param(
+                    ctx,
+                    param,
+                    &mut catch_body,
+                    catch_clause.span.lo.0,
+                );
 
                 Some(CatchClause {
                     param,
@@ -1899,66 +1945,7 @@ fn lower_stmt_inner(
             module.init.push(Stmt::Throw(expr));
         }
         ast::Stmt::Switch(switch_stmt) => {
-            let mut discriminant = lower_expr(ctx, &switch_stmt.discriminant)?;
-            let interfaces =
-                enter_interface_scope(ctx, switch_stmt.cases.iter().flat_map(|case| &case.cons))?;
-            let mut cases = Vec::new();
-            let switch_scope_mark = ctx.push_block_scope();
-            // Case statement-lists share the switch's block scope without
-            // being a `BlockStmt`, so they don't pass through
-            // `lower_block_stmt` — re-bind their pre-registered
-            // forward-captured lets here (all cases up front: one scope), and
-            // (#9466) disambiguate the `class` declarations they hold for the
-            // same reason. Every case shares ONE lexical scope.
-            let mut saved_class_renames = Vec::new();
-            let mut saved_forward_classes = Vec::new();
-            let mut tdz_boxes = Vec::new();
-            crate::lower_decl::register_switch_case_tdz_lets(ctx, &switch_stmt.cases);
-            for case in &switch_stmt.cases {
-                tdz_boxes.extend(rebind_nested_forward_scope_lets(ctx, &case.cons));
-                saved_class_renames.extend(enter_class_rename_scope(ctx, &case.cons));
-                saved_forward_classes.extend(enter_forward_class_scope(ctx, &case.cons));
-            }
-
-            let zone = dead_zone::enter(ctx, dead_zone::case_items(&switch_stmt.cases));
-            for case in &switch_stmt.cases {
-                let test = case.test.as_ref().map(|e| lower_expr(ctx, e)).transpose()?;
-
-                let mut body = Vec::new();
-                for stmt in &case.cons {
-                    body.extend(lower_body_stmt(ctx, stmt)?);
-                }
-
-                cases.push(SwitchCase { test, body });
-            }
-
-            dead_zone::leave_switch(ctx, zone, &mut cases);
-            exit_forward_class_scope(ctx, saved_forward_classes);
-            exit_class_rename_scope(ctx, saved_class_renames);
-            exit_interface_scope(ctx, interfaces);
-            ctx.pop_block_scope(switch_scope_mark);
-
-            if !tdz_boxes.is_empty() {
-                // Evaluate the discriminant before entering the shared case
-                // environment; fallthrough must not allocate a second cell.
-                let id = ctx.fresh_local();
-                module.init.push(Stmt::Let {
-                    lexical: false,
-                    byte_offset: stmt.span().lo.0,
-                    id,
-                    name: "__switch_discriminant".into(),
-                    ty: Type::Any,
-                    mutable: ctx.var_hoisted_ids.contains(&id),
-                    init: Some(discriminant),
-                });
-                module.init.push(Stmt::PreallocateTdzBoxes(tdz_boxes));
-                discriminant = Expr::LocalGet(id);
-            }
-            module.init.push(Stmt::Switch {
-                byte_offset: switch_stmt.span.lo.0,
-                discriminant,
-                cases,
-            });
+            crate::lower_decl::lower_switch_stmt(ctx, switch_stmt, &mut module.init)?;
         }
         ast::Stmt::ForOf(for_of_stmt) => {
             lower_stmt_for_of(ctx, module, for_of_stmt)?;

@@ -32,7 +32,7 @@
 //! - The certificate rules where Node and webpki differ live in
 //!   `perry_ext_net::NodeVerifier`, which `tls.connect` shares.
 
-use perry_ext_net::{certificate_common_name, NodeVerifier};
+use perry_ext_net::{ClientContext, NodeVerifier};
 use perry_ffi::JsValue;
 use rustls::client::danger::ServerCertVerifier;
 
@@ -105,10 +105,10 @@ pub(crate) struct TlsOptions {
     /// `options.rejectUnauthorized`. `None` = unset (Node defaults to
     /// `true` for https).
     pub(crate) reject_unauthorized: Option<bool>,
-    /// PEM byte blobs from `options.ca` (string / Buffer / array of
-    /// either). Each blob may itself be a multi-cert bundle. `None` = the
-    /// default roots; an empty list trusts nothing.
-    pub(crate) ca_pems: Option<Vec<Vec<u8>>>,
+    /// What the secure context decides. A request that names a version, a
+    /// certificate or a context connects through `tls.connect`, unless a proxy
+    /// is in between.
+    pub(crate) context: ClientContext,
     /// Raw, GC-rooted `options.checkServerIdentity` closure pointer. Zero
     /// means the option was not supplied.
     pub(crate) check_server_identity_callback: i64,
@@ -124,37 +124,12 @@ pub(crate) struct TlsOptions {
     /// not independently configurable through rustls, but they still
     /// have to partition the TLS session cache exactly like Node's Agent.
     pub(crate) session_identity: Vec<(String, String)>,
-    /// PKCS#12 client identities supplied through `pfx`. They become the
-    /// rustls client-certificate resolver and also feed the server-side
-    /// peer-certificate compatibility facade.
-    pub(crate) client_pfx: Vec<(Vec<u8>, String)>,
-    pub(crate) peer_certificate_cn: Option<String>,
     /// `options.ALPNProtocols`, in preference order. An Agent's empty list
     /// replaces the request's.
     pub(crate) alpn_protocols: Option<Vec<Vec<u8>>>,
-    /// `options.allowPartialTrustChain`: a certificate of `ca` that another one
-    /// issued also ends a chain.
-    pub(crate) allow_partial_trust_chain: Option<bool>,
 }
 
 impl TlsOptions {
-    /// Owned identity facts for the Socket which will retain the TLS session
-    /// when an HTTPS request upgrades to another protocol.
-    pub(crate) fn client_certificate_pem(&self) -> Result<Vec<u8>, String> {
-        let Some((der, passphrase)) = self.client_pfx.first() else {
-            return Ok(Vec::new());
-        };
-        let (certificates, _) = pfx_certificate_and_key(der, passphrase)?;
-        use perry_base64::Engine;
-        let encoded = perry_base64::engine::general_purpose::STANDARD.encode(&certificates[0]);
-        let mut pem = b"-----BEGIN CERTIFICATE-----\n".to_vec();
-        for line in encoded.as_bytes().chunks(64) {
-            pem.extend_from_slice(line);
-            pem.push(b'\n');
-        }
-        pem.extend_from_slice(b"-----END CERTIFICATE-----\n");
-        Ok(pem)
-    }
     /// Whether these options require a dedicated TLS config instead of the
     /// shared default. `NODE_TLS_REJECT_UNAUTHORIZED=0` alone counts (it
     /// disables verification process-wide).
@@ -163,10 +138,12 @@ impl TlsOptions {
         self.reject_unauthorized == Some(false)
             || self.check_server_identity_callback != 0
             || self.servername.is_some()
-            || self.ca_pems.is_some()
-            || !self.client_pfx.is_empty()
+            || self.context.ca.is_some()
             || self.alpn_protocols.is_some()
-            || self.allow_partial_trust_chain == Some(true)
+            || self.context.allow_partial_trust_chain == Some(true)
+            || !self.context.identity.cert.is_empty()
+            || self.context.algorithms != Default::default()
+            || !matches!(self.context.version_mask, 0 | 0b11)
             || environment.accepts_invalid_certificates()
             || !environment.ca_pems().is_empty()
     }
@@ -188,8 +165,7 @@ impl TlsOptions {
     /// (`NODE_EXTRA_CA_CERTS`) extend them; `servername` selects the name the
     /// chain is verified against; a `checkServerIdentity` callback (run by the
     /// socket after the handshake) replaces only the hostname decision;
-    /// `rejectUnauthorized: false` accepts any chain; a PKCS#12 identity
-    /// becomes the client certificate. Without any of them this is webpki's
+    /// `rejectUnauthorized: false` accepts any chain. Without any of them this is webpki's
     /// public roots with hostname verification — plus the Node Common-Name
     /// fallback for certificates that carry no Subject Alternative Name.
     ///
@@ -203,7 +179,7 @@ impl TlsOptions {
         } else {
             verifier
         };
-        let mut config = build_node_tls_config(verifier, self.client_pfx.first())?;
+        let mut config = self.context.config(verifier)?;
         config.alpn_protocols = self.alpn_protocols.clone().unwrap_or_default();
         Ok(config)
     }
@@ -211,9 +187,9 @@ impl TlsOptions {
     /// The verifier a rejecting request with these options runs.
     pub(crate) fn node_verifier(&self) -> NodeVerifier {
         let skip_hostname = self.check_server_identity_callback != 0;
-        if let Some(ca) = &self.ca_pems {
+        if let Some(ca) = &self.context.ca {
             return NodeVerifier::new(rustls::RootCertStore::empty().into(), ca, skip_hostname)
-                .allow_partial_chain(self.allow_partial_trust_chain == Some(true));
+                .allow_partial_chain(self.context.allow_partial_trust_chain == Some(true));
         }
         let public = webpki_roots::TLS_SERVER_ROOTS.iter().cloned();
         let environment = perry_ffi::node_tls_client_environment();
@@ -222,43 +198,8 @@ impl TlsOptions {
             environment.ca_pems(),
             skip_hostname,
         )
-        .allow_partial_chain(self.allow_partial_trust_chain == Some(true))
+        .allow_partial_chain(self.context.allow_partial_trust_chain == Some(true))
     }
-}
-
-fn build_node_tls_config(
-    verifier: std::sync::Arc<dyn ServerCertVerifier>,
-    client_pfx: Option<&(Vec<u8>, String)>,
-) -> Result<rustls::ClientConfig, String> {
-    let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
-    let builder = rustls::ClientConfig::builder_with_provider(provider.clone())
-        .with_safe_default_protocol_versions()
-        .map_err(|error| format!("https: build TLS config: {error}"))
-        .map(|builder| {
-            builder
-                .dangerous()
-                .with_custom_certificate_verifier(verifier)
-        })?;
-    let Some((der, passphrase)) = client_pfx else {
-        return Ok(builder.with_no_client_auth());
-    };
-    let (certificates, private_key) = pfx_certificate_and_key(der, passphrase)?;
-    let signing_key = provider
-        .key_provider
-        .load_private_key(rustls::pki_types::PrivateKeyDer::Pkcs8(
-            rustls::pki_types::PrivatePkcs8KeyDer::from(private_key),
-        ))
-        .map_err(|error| format!("https: invalid pfx private key: {error}"))?;
-    let certified_key = rustls::sign::CertifiedKey::new(
-        certificates
-            .into_iter()
-            .map(rustls::pki_types::CertificateDer::from)
-            .collect(),
-        signing_key,
-    );
-    Ok(builder.with_client_cert_resolver(std::sync::Arc::new(
-        rustls::sign::SingleCertAndKey::from(certified_key),
-    )))
 }
 
 /// Parse the client TLS options off a NaN-boxed request options object.
@@ -280,15 +221,9 @@ pub(crate) unsafe fn parse_tls_options(opts_f64: f64) -> TlsOptions {
             if let Some(b) = opts.get("rejectUnauthorized").and_then(|v| v.as_bool()) {
                 tls.reject_unauthorized = Some(b);
             }
-            tls.ca_pems = opts.get("ca").and_then(explicit_ca);
-            tls.allow_partial_trust_chain = opts.get("allowPartialTrustChain").map(is_truthy);
-            let default_passphrase = opts
-                .get("passphrase")
-                .and_then(|value| value.as_str())
-                .unwrap_or("");
-            if let Some(pfx) = opts.get("pfx") {
-                collect_pfx(pfx, default_passphrase, &mut tls.client_pfx);
-            }
+            tls.context.ca = opts.get("ca").and_then(explicit_ca);
+            tls.context.allow_partial_trust_chain =
+                opts.get("allowPartialTrustChain").map(is_truthy);
             tls.servername = opts
                 .get("servername")
                 .and_then(|v| v.as_str())
@@ -321,15 +256,6 @@ pub(crate) unsafe fn parse_tls_options(opts_f64: f64) -> TlsOptions {
             }
         }
 
-        // JSON.stringify is only a fallback projection of Node's live options.
-        // In particular, an object entry inside a PFX array can expose `buf` and
-        // `passphrase` through ordinary/prototype property lookup while its JSON
-        // form drops the passphrase. Prefer the live values whenever they are
-        // readable so the private key is decrypted with the caller's password.
-        if let Some(client_pfx) = live_pfx_entries(options.get()) {
-            tls.client_pfx = client_pfx;
-        }
-
         if JsValue::from_bits(options.get().to_bits()).is_pointer() {
             let alpn = perry_ffi::object_field_by_name(
                 JsValue::from_bits(options.get().to_bits()),
@@ -339,98 +265,10 @@ pub(crate) unsafe fn parse_tls_options(opts_f64: f64) -> TlsOptions {
                 tls.alpn_protocols = Some(perry_ext_net::parse_alpn(f64::from_bits(alpn.bits())));
             }
         }
-        tls.peer_certificate_cn = tls
-            .client_pfx
-            .iter()
-            .find_map(|(der, passphrase)| pfx_common_name(der, passphrase));
         // Last: a raw address, and every other read can move what it names.
         tls.check_server_identity_callback = closure_field(options.get(), "checkServerIdentity");
 
         tls
-    }
-}
-
-unsafe fn live_pfx_entries(options: f64) -> Option<Vec<(Vec<u8>, String)>> {
-    unsafe {
-        unsafe extern "C" {
-            fn js_array_is_array(value: f64) -> f64;
-            fn js_buffer_is_buffer(ptr: i64) -> i32;
-        }
-
-        fn string_value(value: perry_ffi::JsValue) -> Option<String> {
-            // Heap or inline SSO string (#11519): a short passphrase fits inline.
-            value.to_owned_string()
-        }
-
-        unsafe fn buffer_value(
-            value: perry_ffi::JsValue,
-            is_buffer: unsafe extern "C" fn(i64) -> i32,
-        ) -> Option<Vec<u8>> {
-            unsafe {
-                if !value.is_pointer() {
-                    return None;
-                }
-                let raw = value.as_pointer::<u8>() as i64;
-                if is_buffer(raw) == 0 {
-                    return None;
-                }
-                perry_ffi::bytes::no_gc(|scope| {
-                    perry_ffi::read_buffer_bytes(raw as *const perry_ffi::BufferHeader, scope)
-                        .map(<[u8]>::to_vec)
-                })
-            }
-        }
-
-        unsafe fn entry(
-            value: perry_ffi::JsValue,
-            default_passphrase: &str,
-            is_buffer: unsafe extern "C" fn(i64) -> i32,
-        ) -> Option<(Vec<u8>, String)> {
-            unsafe {
-                if let Some(bytes) = buffer_value(value, is_buffer) {
-                    return Some((bytes, default_passphrase.to_string()));
-                }
-                if !value.is_pointer_or_raw() {
-                    return None;
-                }
-                let buf = perry_ffi::object_field_by_name(value, "buf");
-                let bytes = buffer_value(buf, is_buffer)?;
-                let passphrase = string_value(perry_ffi::object_field_by_name(value, "passphrase"))
-                    .unwrap_or_else(|| default_passphrase.to_string());
-                Some((bytes, passphrase))
-            }
-        }
-
-        let options_value = perry_ffi::JsValue::from_bits(options.to_bits());
-        let default_passphrase =
-            string_value(perry_ffi::object_field_by_name(options_value, "passphrase"))
-                .unwrap_or_default();
-        let pfx = perry_ffi::object_field_by_name(options_value, "pfx");
-        if pfx.is_undefined() || pfx.is_null() {
-            return None;
-        }
-
-        let is_array =
-            perry_ffi::JsValue::from_bits(js_array_is_array(f64::from_bits(pfx.bits())).to_bits());
-        let mut entries = Vec::new();
-        if is_array.is_bool() && is_array.to_bool() {
-            let array = pfx.as_pointer::<perry_ffi::ArrayHeader>();
-            if array.is_null() {
-                return None;
-            }
-            for index in 0..perry_ffi::js_array_length(array) {
-                if let Some(value) = entry(
-                    perry_ffi::js_array_get(array, index),
-                    &default_passphrase,
-                    js_buffer_is_buffer,
-                ) {
-                    entries.push(value);
-                }
-            }
-        } else if let Some(value) = entry(pfx, &default_passphrase, js_buffer_is_buffer) {
-            entries.push(value);
-        }
-        (!entries.is_empty()).then_some(entries)
     }
 }
 
@@ -440,15 +278,11 @@ pub(crate) fn merge_defaults(agent: &TlsOptions, request: &mut TlsOptions) {
     if agent.reject_unauthorized.is_some() {
         request.reject_unauthorized = agent.reject_unauthorized;
     }
-    if agent.ca_pems.is_some() {
-        request.ca_pems = agent.ca_pems.clone();
+    if agent.context.ca.is_some() {
+        request.context.ca = agent.context.ca.clone();
     }
-    if agent.allow_partial_trust_chain.is_some() {
-        request.allow_partial_trust_chain = agent.allow_partial_trust_chain;
-    }
-    if !agent.client_pfx.is_empty() {
-        request.client_pfx = agent.client_pfx.clone();
-        request.peer_certificate_cn = agent.peer_certificate_cn.clone();
+    if agent.context.allow_partial_trust_chain.is_some() {
+        request.context.allow_partial_trust_chain = agent.context.allow_partial_trust_chain;
     }
     if agent.check_server_identity_callback != 0 {
         request.check_server_identity_callback = agent.check_server_identity_callback;
@@ -466,106 +300,6 @@ pub(crate) fn merge_defaults(agent: &TlsOptions, request: &mut TlsOptions) {
             .session_identity
             .push((field.clone(), value.clone()));
     }
-}
-
-fn collect_pfx(
-    value: &serde_json::Value,
-    default_passphrase: &str,
-    out: &mut Vec<(Vec<u8>, String)>,
-) {
-    use serde_json::Value;
-    match value {
-        Value::Object(map) if map.get("type").and_then(Value::as_str) == Some("Buffer") => {
-            if let Some(data) = map.get("data").and_then(Value::as_array) {
-                out.push((numeric_array_to_bytes(data), default_passphrase.to_string()));
-            }
-        }
-        Value::Object(map) => {
-            let passphrase = map
-                .get("passphrase")
-                .and_then(Value::as_str)
-                .unwrap_or(default_passphrase);
-            if let Some(buf) = map.get("buf") {
-                collect_pfx(buf, passphrase, out);
-            }
-        }
-        Value::Array(values) => {
-            if !values.is_empty() && values.iter().all(|value| value.is_u64() || value.is_i64()) {
-                out.push((
-                    numeric_array_to_bytes(values),
-                    default_passphrase.to_string(),
-                ));
-            } else {
-                for value in values {
-                    collect_pfx(value, default_passphrase, out);
-                }
-            }
-        }
-        _ => {}
-    }
-}
-
-fn pfx_common_name(der: &[u8], passphrase: &str) -> Option<String> {
-    let pfx = p12::PFX::parse(der).ok()?;
-    let certificate_der = pfx.cert_x509_bags(passphrase).ok()?.into_iter().next()?;
-    certificate_common_name(&certificate_der)
-}
-
-fn pfx_private_keys(pfx: &p12::PFX, passphrase: &str) -> Result<Vec<Vec<u8>>, String> {
-    let mut keys = pfx
-        .key_bags(passphrase)
-        .map_err(|_| "https: invalid pfx passphrase or private key".to_string())?;
-    if !keys.is_empty() {
-        return Ok(keys);
-    }
-
-    // `p12` handles the legacy PKCS#12 PBE used by older Node fixtures but
-    // deliberately leaves modern PBES2 algorithms opaque. Decode that one
-    // bag shape with RustCrypto's PKCS#5 implementation so AES-256-CBC /
-    // PBKDF2-HMAC-SHA256 identities work as well.
-    use pkcs5::der::Decode;
-    for safe_bag in pfx
-        .bags(passphrase)
-        .map_err(|_| "https: invalid pfx passphrase or private key".to_string())?
-    {
-        let p12::SafeBagKind::Pkcs8ShroudedKeyBag(encrypted) = safe_bag.bag else {
-            continue;
-        };
-        let p12::AlgorithmIdentifier::OtherAlg(algorithm) = encrypted.encryption_algorithm else {
-            continue;
-        };
-        if algorithm.algorithm_type.to_string() != "1.2.840.113549.1.5.13" {
-            continue;
-        }
-        let Some(parameters_der) = algorithm.params else {
-            continue;
-        };
-        let parameters = pkcs5::pbes2::Parameters::from_der(&parameters_der)
-            .map_err(|_| "https: invalid pfx PBES2 parameters".to_string())?;
-        let private_key = parameters
-            .decrypt(passphrase.as_bytes(), &encrypted.encrypted_data)
-            .map_err(|_| "https: invalid pfx passphrase or private key".to_string())?;
-        keys.push(private_key);
-    }
-    Ok(keys)
-}
-
-fn pfx_certificate_and_key(
-    der: &[u8],
-    passphrase: &str,
-) -> Result<(Vec<Vec<u8>>, Vec<u8>), String> {
-    let pfx = p12::PFX::parse(der).map_err(|_| "https: invalid pfx identity".to_string())?;
-    let certificates = pfx
-        .cert_x509_bags(passphrase)
-        .map_err(|_| "https: invalid pfx passphrase or certificate".to_string())?;
-    if certificates.is_empty() {
-        return Err("https: pfx identity has no certificate".to_string());
-    }
-    let private_key = pfx_private_keys(&pfx, passphrase)?
-        .into_iter()
-        .next()
-        .ok_or_else(|| "https: pfx identity has no private key".to_string())?;
-    Ok((certificates, private_key))
 }
 
 /// JavaScript's ToBoolean of an option that went through JSON.
@@ -784,7 +518,7 @@ mod tests {
         assert!(!t.accept_invalid_certs());
 
         let mut t = TlsOptions::default();
-        t.ca_pems = Some(vec![b"pem".to_vec()]);
+        t.context.ca = Some(vec![b"pem".to_vec()]);
         assert!(t.needs_custom_client());
         // ca alone does NOT bypass verification — it replaces the trust roots.
         assert!(!t.accept_invalid_certs());
@@ -793,29 +527,6 @@ mod tests {
         t.servername = Some("agent1".to_string());
         assert!(t.needs_custom_client());
         assert!(!t.accept_invalid_certs());
-    }
-
-    #[test]
-    fn extracts_common_name_from_pkcs12_identity() {
-        let agent1 = fixture(include_str!("../tests/fixtures/agent1.pfx.b64"));
-        let agent10 = fixture(include_str!("../tests/fixtures/agent10.pfx.b64"));
-        assert_eq!(
-            pfx_common_name(&agent1, "sample").as_deref(),
-            Some("agent1")
-        );
-        assert_eq!(
-            pfx_common_name(&agent10, "sample").as_deref(),
-            Some("agent10.example.com")
-        );
-        for identity in [&agent1, &agent10] {
-            let options = TlsOptions {
-                reject_unauthorized: Some(false),
-                client_pfx: vec![(identity.clone(), "sample".to_string())],
-                ..TlsOptions::default()
-            };
-            let built = options.client_config(options.node_verifier().into());
-            assert!(built.is_ok(), "{:?}", built.err());
-        }
     }
 
     #[test]
@@ -845,7 +556,10 @@ mod tests {
     fn the_agent_wins_over_the_request() {
         let options = |name: &str, callback, reject| TlsOptions {
             reject_unauthorized: Some(reject),
-            ca_pems: Some(vec![name.into()]),
+            context: ClientContext {
+                ca: Some(vec![name.into()]),
+                ..ClientContext::default()
+            },
             check_server_identity_callback: callback,
             servername: Some(name.to_string()),
             session_identity: vec![("ciphers".to_string(), name.to_string())],
@@ -873,7 +587,10 @@ mod tests {
         let ca2 = fixture(include_str!("../tests/fixtures/ca2-cert.pem.b64"));
         let verify = |ca: Vec<Vec<u8>>, name: &'static str| {
             let options = TlsOptions {
-                ca_pems: Some(ca),
+                context: ClientContext {
+                    ca: Some(ca),
+                    ..ClientContext::default()
+                },
                 ..TlsOptions::default()
             };
             options.node_verifier().verify_server_cert(

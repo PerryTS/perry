@@ -56,7 +56,7 @@ pub(crate) struct Call {
 }
 
 impl SqliteStmtHandle {
-    pub(crate) fn new(source: Source, db_handle: Handle) -> Self {
+    pub(crate) fn new(source: Source, db_handle: Handle, safe_integers: bool) -> Self {
         Self {
             source: Arc::new(source),
             db_handle,
@@ -65,7 +65,7 @@ impl SqliteStmtHandle {
             }),
             state: Mutex::new(State {
                 mode: Mode::Flat,
-                safe_integers: false,
+                safe_integers,
                 bound: None,
                 cursor: None,
                 iteration: 0,
@@ -127,7 +127,7 @@ pub(crate) fn call(stmt_handle: Handle) -> Result<Call, Failure> {
 }
 
 /// Refuse a call on a database that is closed or busy. An iteration in
-/// progress refuses only a call that can write.
+/// progress refuses only a call that can write, and in unsafe mode none.
 pub(crate) fn check_database(db_handle: Handle, writes: bool) -> Result<(), Failure> {
     with_connection(db_handle, |_| Ok(()))?;
     check_not_busy(db_handle, writes)
@@ -135,11 +135,31 @@ pub(crate) fn check_database(db_handle: Handle, writes: bool) -> Result<(), Fail
 
 pub(crate) fn check_not_busy(db_handle: Handle, writes: bool) -> Result<(), Failure> {
     let busy = perry_ffi::with_handle::<SqliteDbHandle, _, _>(db_handle, |db| {
-        db.is_busy() || writes && db.iterates()
+        db.is_busy() || writes && db.iterates() && !db.is_unsafe()
     });
     match busy {
         Some(true) => Err(Failure::Type(DATABASE_BUSY)),
         _ => Ok(()),
+    }
+}
+
+/// Refuse a call that no iteration allows, in unsafe mode either.
+pub(crate) fn check_idle(db_handle: Handle) -> Result<(), Failure> {
+    check_database(db_handle, false)?;
+    let iterates =
+        perry_ffi::with_handle::<SqliteDbHandle, _, _>(db_handle, SqliteDbHandle::iterates);
+    match iterates {
+        Some(true) => Err(Failure::Type(DATABASE_BUSY)),
+        _ => Ok(()),
+    }
+}
+
+/// The argument of a mode: `true` when the call has none.
+pub(crate) fn switch(args: &[f64]) -> Result<bool, Failure> {
+    match args.first().copied().map(js) {
+        None => Ok(true),
+        Some(value) if value.is_bool() => Ok(value.to_bool()),
+        Some(_) => Err(Failure::Type(NOT_A_BOOLEAN)),
     }
 }
 
@@ -203,11 +223,7 @@ pub(crate) fn toggle(stmt_handle: Handle, name: &str, args: &[f64]) -> Result<()
     }
     check_not_busy(call.db_handle, false)?;
     call.check_unlocked()?;
-    let on = match args.first().copied().map(js) {
-        None => true,
-        Some(value) if value.is_bool() => value.to_bool(),
-        Some(_) => return Err(Failure::Type(NOT_A_BOOLEAN)),
-    };
+    let on = switch(args)?;
     perry_ffi::with_handle::<SqliteStmtHandle, _, _>(stmt_handle, |stmt| {
         let mut state = stmt.state();
         match mode {

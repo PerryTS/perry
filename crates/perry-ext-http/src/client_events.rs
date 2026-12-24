@@ -533,6 +533,7 @@ pub(crate) unsafe fn handle_upgrade_event(
     headers: Vec<(String, String)>,
     socket_handle: Handle,
     head: Vec<u8>,
+    http_version: (u8, u8),
 ) {
     unsafe {
         let scope = perry_ffi::TransientRootScope::enter();
@@ -569,7 +570,7 @@ pub(crate) unsafe fn handle_upgrade_event(
             pipes: Vec::new(),
             socket_handle: socket.get(),
             request_handle,
-            http_version: (1, 1),
+            http_version,
             complete: true,
             read: Default::default(),
         });
@@ -577,7 +578,11 @@ pub(crate) unsafe fn handle_upgrade_event(
         let upgrade_listeners =
             with_handle_mut::<ClientRequestHandle, _, _>(request_handle, |req| {
                 req.incoming_handle = incoming;
-                take_request_event_listeners(req, "upgrade")
+                let event = match req.method.as_str() {
+                    "CONNECT" => "connect",
+                    _ => "upgrade",
+                };
+                take_request_event_listeners(req, event)
             })
             .unwrap_or_default();
 

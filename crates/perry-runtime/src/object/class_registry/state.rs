@@ -822,19 +822,22 @@ pub(crate) fn template_has_class_objects(class_id: u32) -> bool {
 
 /// Read back the class object registered for `class_id`, or `None` when the
 /// class never materialized as a per-evaluation object (ordinary
-/// ClassRef-valued classes).
+/// ClassRef-valued classes). `None` too for a declaration's first evaluation:
+/// a re-entered body can store a later evaluation before the first one exists.
 pub(crate) fn class_object_value_for_cid(class_id: u32) -> Option<f64> {
     if class_id == 0 {
         return None;
     }
-    CLASS_OBJECT_VALUES.with(|table| {
-        table.read().ok().and_then(|guard| {
-            guard
-                .as_ref()
-                .and_then(|map| map.get(&class_id).copied())
-                .map(f64::from_bits)
+    CLASS_OBJECT_VALUES
+        .with(|table| {
+            table.read().ok().and_then(|guard| {
+                guard
+                    .as_ref()
+                    .and_then(|map| map.get(&class_id).copied())
+                    .map(f64::from_bits)
+            })
         })
-    })
+        .filter(|_| !crate::object::class_value::class_value_is_first_evaluation(class_id))
 }
 
 /// # Any mark that allocates must be the LAST thing its caller does with the
@@ -1649,6 +1652,17 @@ pub(crate) fn class_decl_prototype_value_selected(class_id: u32) -> f64 {
             .then(|| crate::value::js_nanbox_pointer(proto as i64))
             .unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED));
     }
+    // A WeakMap's or WeakSet's id is a brand: its prototype is the intrinsic
+    // one, which a declared holder would hide from every later instance.
+    match class_id {
+        crate::weakref::CLASS_ID_WEAKMAP => {
+            return crate::object::builtin_prototype_value("WeakMap")
+        }
+        crate::weakref::CLASS_ID_WEAKSET => {
+            return crate::object::builtin_prototype_value("WeakSet")
+        }
+        _ => {}
+    }
     // A runtime-native class has no compiler declaration; its prototype is
     // the object the runtime registered for it (`tty.WriteStream.prototype`;
     // a registered parent CLASS OBJECT is a heritage edge, not a prototype).
@@ -1841,6 +1855,15 @@ fn decl_prototype_parent_bits(class_id: u32) -> Option<u64> {
             }
         };
         evaluated_parent_proto.or_else(|| static_parent_prototype_bits(class_id))
+    }
+}
+
+/// Link `class_id`'s existing prototype object to the parent the template
+/// records now.
+pub(super) fn relink_decl_prototype(class_id: u32) {
+    if let Some(parent) = decl_prototype_parent_bits(class_id) {
+        let proto = class_decl_prototype_object(class_id);
+        super::super::prototype_chain::object_set_static_prototype(proto as usize, parent);
     }
 }
 

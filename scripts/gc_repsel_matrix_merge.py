@@ -21,6 +21,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
+from gc_corpus_sources import witnesses
 from gc_matrix_liveness_check import (
     MATRIX,
     REGISTRY,
@@ -32,19 +33,7 @@ from gc_matrix_liveness_check import (
 )
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-MANIFEST = REPO_ROOT / "tests/parity" / "gc_repsel_corpus.txt"
 RESULTS = ("PASS", "UNVER", "XFAIL", "FAIL")
-
-
-def corpus_from_manifest(text: str) -> list[str]:
-    corpus = []
-    for raw in text.splitlines():
-        value = raw.split("#", 1)[0].strip()
-        if value:
-            corpus.append("".join(value.split()))
-    if not corpus:
-        raise Violation(f"{MANIFEST.name}: corpus is empty")
-    return corpus
 
 
 def expected_arms(mode: str, matrix_text: str) -> list[dict[str, str]]:
@@ -303,12 +292,12 @@ def main(argv: list[str]) -> int:
 
     try:
         arms = expected_arms(args.mode, MATRIX.read_text(encoding="utf-8"))
-        corpus = corpus_from_manifest(MANIFEST.read_text(encoding="utf-8"))
+        corpus = [case_id for case_id, _ in witnesses(REPO_ROOT)]
         reports = [load(path) for path in args.inputs]
         merged = merge(reports, [str(path) for path in args.inputs], args.expect, arms, corpus)
         registry = parse_registry(REGISTRY.read_text(encoding="utf-8")) if REGISTRY.exists() else {}
         liveness_violations = check_report(merged, registry)
-    except Violation as exc:
+    except (Violation, ValueError) as exc:
         print(f"GC MATRIX FAN-IN: {exc}", file=sys.stderr)
         return 1
 

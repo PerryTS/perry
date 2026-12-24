@@ -553,6 +553,9 @@ fn async_consumer_promise(kind: ConsumerKind, stream: f64) -> Option<f64> {
 }
 
 fn consume_stream(kind: ConsumerKind, stream: f64) -> f64 {
+    if let Some(iterator) = crate::node_stream::async_iterator::live_readable_iterator(stream) {
+        return collect_by_method_promise(kind, iterator, CollectMethod::Next);
+    }
     if let Some(chunks) = crate::node_stream::js_node_stream_collect_chunks_result(stream) {
         return promise_from_consumer_chunks(kind, chunks);
     }

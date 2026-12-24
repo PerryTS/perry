@@ -1,4 +1,4 @@
-// Worker body for test_gap_rxsetup_worker.ts.
+// Worker body for node-suite/worker_threads/rxsetup-worker.ts.
 import { parentPort, workerData } from "node:worker_threads";
 
 const out: string[] = [];

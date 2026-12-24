@@ -1057,20 +1057,40 @@ fn wide_index(ctx: &mut FnCtx<'_>, value: Number) -> String {
         n @ (Number::Select { .. } | Number::Exact { .. }) => n.wide(ctx),
     }
 }
+/// The address of element `idx` of `storage`. Every index of the region, a
+/// string's and one in a conditional arm included, is in `[0, length)` before
+/// its first turn: the entry window tested it, or the facts prove it. And
+/// `storage.data` is where element 0 is. So the offset stays inside the
+/// storage and the address does not wrap (R-REGION-ADDRESS).
 fn address(ctx: &mut FnCtx<'_>, storage: &Storage, idx: &str) -> String {
+    if !window::address_enabled(ctx) {
+        let base = ctx.block().inttoptr(I64, &storage.data);
+        return advance(ctx, storage, &base, idx);
+    }
+    window::witness(ctx, storage, idx);
     let base = ctx.block().inttoptr(I64, &storage.data);
-    advance(ctx, storage, &base, idx)
+    let off = byte_offset(ctx, storage, idx);
+    ctx.block().gep_inbounds(I8, &base, &[(I64, &off)])
 }
 
-/// `ptr` moved by `idx` elements of `storage`.
-fn advance(ctx: &mut FnCtx<'_>, storage: &Storage, ptr: &str, idx: &str) -> String {
-    let shift = match storage.kind {
+/// An element of `storage` has `1 << shift` bytes.
+fn shift(storage: &Storage) -> u32 {
+    match storage.kind {
         0 | 1 | 8 | STRING_KIND | DATA_VIEW_KIND => 0,
         2 | 3 | 11 => 1,
         4..=6 => 2,
         _ => 3,
-    };
-    let off = ctx.block().shl(I64, idx, &shift.to_string());
+    }
+}
+
+/// `idx` elements of `storage` in bytes.
+fn byte_offset(ctx: &mut FnCtx<'_>, storage: &Storage, idx: &str) -> String {
+    ctx.block().shl(I64, idx, &shift(storage).to_string())
+}
+
+/// `ptr` moved by `idx` elements of `storage`.
+fn advance(ctx: &mut FnCtx<'_>, storage: &Storage, ptr: &str, idx: &str) -> String {
+    let off = byte_offset(ctx, storage, idx);
     ctx.block().gep(I8, ptr, &[(I64, &off)])
 }
 /// The address of the element the admitted `index` names.
@@ -1639,11 +1659,29 @@ fn emit_body(
     }
 }
 
+/// Negative control `PERRY_FACTS_SABOTAGE=regionstart`: a local some iteration
+/// may leave unwritten enters its integer slot untested.
+fn sabotaged_start() -> bool {
+    std::env::var("PERRY_FACTS_SABOTAGE").as_deref() == Ok("regionstart")
+}
+
 /// The region's scalar inputs, each a Number or the original loop.
-fn admit_inputs(ctx: &mut FnCtx<'_>, p: &Plan, slow: &str) -> BTreeMap<u32, Number> {
+/// `integers`: the inputs an index, a bound or a start is made of. Only such a
+/// one is read from its pair: a region that needs no more than a Number also
+/// runs for NaN.
+fn admit_inputs(
+    ctx: &mut FnCtx<'_>,
+    p: &Plan,
+    integers: &BTreeSet<u32>,
+    slow: &str,
+) -> BTreeMap<u32, Number> {
     let mut values = BTreeMap::new();
     for id in &p.inputs {
-        if let Some(held) = integer_binding(ctx, *id) {
+        let held = integer_binding(ctx, *id).or_else(|| {
+            let integer = integers.contains(id);
+            integer.then(|| pair_binding(ctx, *id, slow)).flatten()
+        });
+        if let Some(held) = held {
             values.insert(*id, held);
             continue;
         }
@@ -1847,7 +1885,14 @@ pub(super) fn lower(
     // is not split: `nopoll_clone::admit`.)
     let from_counter = Expr::LocalGet(counter);
     let headless = start_expr.is_none();
-    let start_expr = start_expr.filter(|_| !down).unwrap_or(&from_counter);
+    // Counting down from a local held as an integer, that local spares the
+    // counter's double.
+    let start_expr = start_expr
+        .filter(|e| {
+            let held = matches!(e, Expr::LocalGet(id) if integer_source(ctx, *id));
+            !down || (!assigned && held && p.numeric(ctx, e) && p.invariant(e))
+        })
+        .unwrap_or(&from_counter);
     if !(down || headless) && (!p.numeric(ctx, start_expr) || !p.invariant(start_expr)) {
         return Ok(false);
     }
@@ -1959,7 +2004,15 @@ pub(super) fn lower(
     let done_l = ctx.block_label(done_idx);
     let entry_blocks_start = ctx.func.num_blocks();
     let entry_block = ctx.current_block;
-    let mut values = admit_inputs(ctx, &p, &slow_l);
+    // An assign-init loop's entry has no test (`proof_only`).
+    let mut integers = BTreeSet::new();
+    if !assigned {
+        let own = indices.iter().map(|(_, e, _)| e);
+        for e in own.chain([bound_expr, start_expr]) {
+            index_locals(e, &mut integers);
+        }
+    }
+    let mut values = admit_inputs(ctx, &p, &integers, &slow_l);
     if !p.strings.is_empty() {
         string::prove_pristine(ctx, &slow_l);
     }
@@ -2196,7 +2249,7 @@ pub(super) fn lower(
     for (id, (_, lane)) in &slots {
         // A local the body declares has no value here (`Lane::of_let`). Any
         // other one does, also one some iteration may leave unwritten.
-        if !values.contains_key(id) {
+        if !values.contains_key(id) || (sabotaged_start() && p.carried.contains(id)) {
             continue;
         }
         if !lane.holds(ctx, *id) {

@@ -27,7 +27,7 @@ esac
 PERRY_BIN="${PERRY_BIN:-./target/release/perry}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 WORKSPACE_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
-TS_SRC="$WORKSPACE_ROOT/tests/parity/language/module/test_seed_run_twice_staticlib.ts"
+TS_SRC="$WORKSPACE_ROOT/tests/parity/language/module/seed-run-twice-staticlib.ts"
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/perry-seed-twice.XXXXXX")"
 C_SRC="$WORK_DIR/host.c"
 cleanup() { rm -rf "$WORK_DIR"; }

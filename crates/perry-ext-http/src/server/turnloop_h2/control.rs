@@ -113,7 +113,7 @@ pub(crate) fn send_settings(
             // Node accepts `settings()` on it immediately. Writing the frame
             // now would put it on the wire ahead of the client preface, and the
             // peer answers a connection error — measured as a hung
-            // `test_gap_gc_http2_pending_event_callback_rooting`.
+            // `node-suite/http2/gc/http2-pending-event-callback-rooting`.
             c.pending_controls
                 .push(PendingControl::Settings(effective.clone()));
             return Some(effective);
@@ -134,6 +134,10 @@ fn write_settings(c: &mut H2Conn, effective: &Http2SettingsState) -> bool {
         return false;
     }
     conn::write_raw(c, &frame);
+    c.settings.initial_window_size = c
+        .settings
+        .initial_window_size
+        .max(effective.initial_window_size);
     // The peer's acknowledgement is intercepted by `conn::prescan`, which is
     // what turns it into `'localSettings'` and the user's callback.
     c.owed_settings_acks = c.owed_settings_acks.saturating_add(1);
@@ -165,13 +169,8 @@ pub(crate) fn drain_pending(c: &mut H2Conn) {
             } => {
                 write_goaway(c, code, last_stream, &opaque);
             }
-            PendingControl::Close => {
-                if let Some(core) = c.core.as_mut() {
-                    let _ = core.shutdown();
-                }
-                c.draining = true;
-                conn::flush(c);
-            }
+            // The GOAWAY follows the requests made before the `close()`.
+            PendingControl::Close => c.shutdown_due = true,
         }
     }
 }

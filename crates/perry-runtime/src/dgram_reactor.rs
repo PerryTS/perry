@@ -1,5 +1,4 @@
-//! UDP transport for the real `node:dgram` sockets (#4911), on turnloop since
-//! P2 (`docs/turnloop/p2-report.md`, DESIGN §12 "P2").
+//! UDP transport for the real `node:dgram` sockets (#4911), on turnloop.
 //!
 //! The socket is created and bound by [`crate::dgram::net`] with
 //! `socket2`, because that is where Node's bind-time `SO_REUSEADDR` /

@@ -1,0 +1,1 @@
+Whole-program facts: `super.m(...xs)` calls the parent's member with `this` the receiver, as `super.m(x)` does (ECMA-262 13.3.6.2). Before, the member ran without a receiver: what it read from or stored on `this` counted as absent, and a program could read a wrong value.

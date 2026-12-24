@@ -5,7 +5,8 @@ use super::extract_exports::{
     module_reexport_specs,
 };
 use super::extract_requires::{
-    extract_require_aliases_with_ranges, extract_require_specifiers, function_local_specs,
+    extract_create_require_specifiers, extract_require_aliases_with_ranges,
+    extract_require_specifiers, function_local_specs,
 };
 use super::hoist_classes::{extract_top_level_class_decls, top_level_class_names};
 use super::wrap::{wrap_commonjs, wrap_commonjs_for_target, wrap_commonjs_with_body_offset};
@@ -236,6 +237,33 @@ fn ignores_require_text_split_across_string_concatenation() {
     let src = r#"console.warn("[HMR] unexpected require(" + request + ") from disposed module " + moduleId);"#;
     assert!(extract_require_specifiers(src).is_empty());
     assert!(function_local_specs(src).is_empty());
+}
+
+#[test]
+fn create_require_calls_name_their_modules_whatever_the_function_is_called() {
+    let src = r#"
+import { createRequire } from "node:module";
+const load = createRequire(import.meta.url);
+load("node:http"); load( 'crypto', );
+createRequire(import.meta.url)("node:net").createServer();
+loaders[0]("zlib");
+createRequire("file:///main.js")("node:dns");
+// load("vm")
+const text = 'load("tls")';
+load(name); load("a", "b"); load("node:http");
+"#;
+    assert_eq!(
+        extract_create_require_specifiers(src),
+        [
+            "node:http",
+            "crypto",
+            "node:net",
+            "zlib",
+            "file:///main.js",
+            "node:dns"
+        ]
+    );
+    assert!(extract_create_require_specifiers("load(\"http\")").is_empty());
 }
 
 #[test]
@@ -522,6 +550,23 @@ fn identifier_is_reassigned_distinguishes_declaration_from_write() {
         "var s = require('./d'); if (s === other) {} obj.s = 1; cb(() => s);",
         "s"
     ));
+}
+
+/// The wrap moves a read-only `require` alias out of the body. One the body
+/// declares again stays: what is left behind would hide the moved one (#17758).
+#[test]
+fn a_require_alias_the_body_declares_again_stays_in_the_body() {
+    let stays = |body: &str| {
+        let source = format!("var util = require('util');\n{body}\nmodule.exports = util;\n");
+        wrap_commonjs(&source, &PathBuf::from("/tmp/again.js")).contains("var util =")
+    };
+    assert!(stays("{ function util() {} }"));
+    assert!(stays("if (x) { for (;;) { function util() {} } }"));
+    assert!(stays("if (!util) { var util = {}; }"));
+    assert!(stays("for (var [util] of []) {}"));
+    assert!(!stays("function f() { function util() {} var util; }"));
+    assert!(!stays("{ let util = 1; }"));
+    assert!(!stays("const o = { m() { var util; } };"));
 }
 
 #[test]

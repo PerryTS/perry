@@ -142,10 +142,14 @@ pub(super) fn installed_export_value(module_name: &str, property_name: &str) -> 
     let info = if constructor_class.is_some() {
         &crate::closure::BOUND_NATIVE_CONSTRUCTOR_INFO
     } else {
-        &crate::closure::BOUND_METHOD_INFO
+        &crate::closure::BOUND_NATIVE_EXPORT_INFO
     };
-    let closure =
-        crate::closure::js_closure_alloc(info, 3 + u32::from(constructor_class.is_some()));
+    let captures = if constructor_class.is_some() {
+        4
+    } else {
+        crate::object::native_module_dispatch::BOUND_EXPORT_CAPTURES
+    };
+    let closure = crate::closure::js_closure_alloc(info, captures);
     let closure = scope.root_raw_mut_ptr(closure);
     closure.with_mut_ptr(|c: *mut crate::closure::ClosureHeader| {
         crate::closure::js_closure_set_capture_f64(c, 0, ns.get_nanbox_f64());
@@ -159,6 +163,10 @@ pub(super) fn installed_export_value(module_name: &str, property_name: &str) -> 
     if let Some(class) = constructor_class {
         closure.with_mut_ptr(|c: *mut crate::closure::ClosureHeader| {
             crate::closure::js_closure_set_capture_f64(c, 3, class as f64);
+        });
+    } else {
+        closure.with_mut_ptr(|c: *mut crate::closure::ClosureHeader| unsafe {
+            crate::object::native_module_dispatch::set_bound_export_target(c, callable_module_name)
         });
     }
     // A bound export declared `constructable = false` is born with the
@@ -451,8 +459,7 @@ extern "C" fn buffer_constructor_thunk(
     let buf = if value_js.is_undefined() || value_js.is_null() {
         crate::buffer::js_buffer_alloc(0, 0)
     } else if value_js.is_number() {
-        let size = value as i32;
-        crate::buffer::js_buffer_alloc_unsafe(size)
+        crate::buffer::js_buffer_alloc(crate::buffer::js_buffer_validate_size(value), 0)
     } else {
         let second = crate::value::JSValue::from_bits(encoding_or_offset.to_bits());
         let third = crate::value::JSValue::from_bits(length.to_bits());
@@ -1217,8 +1224,8 @@ fn util_inspect_highlight_regexp_value() -> f64 {
     function
 }
 
-/// shortcut: returns the source unstyled, as every Perry inspect is uncolored;
-/// colorize the groups if `colors: true` output lands.
+/// shortcut: returns the source unstyled, so `colors: true` leaves a RegExp
+/// uncoloured; colour its groups if a program relies on that output.
 extern "C" fn util_inspect_highlight_regexp(
     _closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
@@ -1353,12 +1360,51 @@ extern "C" fn tls_prototype_method_thunk(
     rest: f64,
 ) -> f64 {
     unsafe {
-        let name_ptr = crate::closure::js_closure_get_capture_ptr(closure, 0) as *const i8;
+        let name_ptr = crate::closure::js_closure_get_capture_ptr(closure, 0) as *const u8;
         let name_len = crate::closure::js_closure_get_capture_ptr(closure, 1) as usize;
-        let receiver = this.as_f64();
-        let args_array = crate::value::js_nanbox_get_pointer(rest);
-        crate::object::js_native_call_method_apply(receiver, name_ptr, name_len, args_array)
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let receiver = scope.root_nanbox_f64(this.as_f64());
+        let rest = scope.root_nanbox_f64(rest);
+        if !is_tls_socket(receiver.get_nanbox_f64()) {
+            // Node's methods ask the socket's `_handle` and do without one.
+            let proxy = std::slice::from_raw_parts(name_ptr, name_len) == b"getSharedSigalgs";
+            return f64::from_bits(if proxy {
+                crate::value::TAG_NULL
+            } else {
+                crate::value::TAG_UNDEFINED
+            });
+        }
+        // The handle dispatch, not a lookup by name: that finds this method on
+        // the prototype of a client socket again.
+        let Some(dispatch) = crate::object::class_handles::handle_method_dispatch_primary() else {
+            return f64::from_bits(crate::value::TAG_UNDEFINED);
+        };
+        let args = crate::value::js_nanbox_get_pointer(rest.get_nanbox_f64())
+            as *const crate::array::ArrayHeader;
+        let args: Vec<f64> = (0..crate::array::js_array_length(args))
+            .map(|i| crate::array::js_array_get_f64(args, i))
+            .collect();
+        let cells = crate::object::arg_cells::ArgCells::copy(args.as_ptr(), args.len());
+        drop(args);
+        let _args = scope.root_arg_cells(cells.cells());
+        let handle = crate::value::js_nanbox_get_pointer(receiver.get_nanbox_f64());
+        dispatch(handle, name_ptr, name_len, cells.as_ptr(), cells.len())
     }
+}
+
+/// Whether the handle dispatch knows `value` as a TLSSocket: a server's by its
+/// id, a client's by the address of the object.
+unsafe fn is_tls_socket(value: f64) -> bool {
+    if !JSValue::from_bits(value.to_bits()).is_reference() {
+        return false;
+    }
+    let handle = crate::value::js_nanbox_get_pointer(value);
+    if crate::value::addr_class::is_small_handle(handle as usize) {
+        return crate::object::tls_handle_kind_probe().is_some_and(|kind| kind(handle) == 2);
+    }
+    crate::native_payload::attached_family_class_id(value)
+        == Some(crate::native_class_ids::NET_SOCKET)
+        && crate::tls::is_tls_client_handle(handle)
 }
 
 fn attach_tls_constructor_prototype(constructor_value: f64, constructor_name: &str) -> f64 {

@@ -74,13 +74,6 @@ fn x509_subject_email_addresses(cert: &x509_cert::Certificate) -> Vec<String> {
     addresses
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum X509CheckSubject {
-    Default,
-    Always,
-    Never,
-}
-
 struct X509CheckHostOptions {
     subject: X509HostSubject,
     wildcards: bool,
@@ -99,43 +92,84 @@ impl Default for X509CheckHostOptions {
     }
 }
 
-unsafe fn x509_options_bool(opts: f64, name: &[u8], default: bool) -> bool {
-    let js = object_field_value(opts.to_bits(), name);
-    if js.is_bool() {
-        js.as_bool()
-    } else {
-        default
+/// node's `validateObject`: also a Date, a Map or any other native object, but
+/// no array.
+unsafe fn is_options_object(value: f64) -> bool {
+    let array = JSValue::from_bits(perry_runtime::js_array_is_array(value).to_bits());
+    if JSValue::from_bits(value.to_bits()).is_null() || array.as_bool() {
+        return false;
     }
+    let kind = perry_runtime::builtins::js_value_typeof(value);
+    let kind = perry_runtime::value::js_nanbox_string(kind as i64);
+    perry_runtime::string::with_string_value_bytes(kind, |kind| kind == b"object") == Some(true)
 }
 
-unsafe fn x509_subject_option(options: f64) -> Option<String> {
-    let subject = object_field_value(options.to_bits(), b"subject");
-    if subject.is_undefined() {
-        return None;
-    }
-    let subject = f64::from_bits(subject.bits());
-    perry_runtime::validators::validate_string(subject, "options.subject");
-    string_from_jsvalue(subject.to_bits())
-}
-
+/// The second argument of `checkHost()` and `checkEmail()`. node copies the own
+/// properties, then checks them.
 unsafe fn x509_check_host_options(args: &[f64]) -> X509CheckHostOptions {
+    use perry_runtime::validators;
     let mut options = X509CheckHostOptions::default();
-    // Reading an option can run a getter, which can collect.
+    let argument = ecdh_arg(args, 1);
+    if JSValue::from_bits(argument.to_bits()).is_undefined() {
+        return options;
+    }
+    // Every step can allocate, and a getter can run.
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
-    let opts = scope.root_nanbox_f64(ecdh_arg(args, 1));
+    let argument = scope.root_nanbox_f64(argument);
+    if !is_options_object(argument.get_nanbox_f64()) {
+        validators::throw_invalid_arg_type("options", "of type object", argument.get_nanbox_f64());
+    }
+    // A copy of a key would hold its text or bytes: its options are read in place.
+    let copy = if validators::is_key(argument.get_nanbox_f64()) {
+        argument
+    } else {
+        let none = f64::from_bits(JSValue::undefined().bits());
+        let argument = argument.get_nanbox_f64();
+        scope.root_nanbox_f64(perry_runtime::object::js_object_spread_fresh(
+            none, argument, 0,
+        ))
+    };
+    let read = |name: &str| {
+        let value = object_field_value(copy.get_nanbox_f64().to_bits(), name.as_bytes());
+        scope.root_nanbox_f64(f64::from_bits(value.bits()))
+    };
+    let subject = read("subject");
+    let flags = [
+        "wildcards",
+        "partialWildcards",
+        "multiLabelWildcards",
+        "singleLabelSubdomains",
+    ]
+    .map(|name| (name, read(name)));
 
-    if let Some(subject) = x509_subject_option(opts.get_nanbox_f64()) {
-        options.subject = match subject.as_str() {
-            "always" => X509HostSubject::Always,
-            "never" => X509HostSubject::Never,
-            _ => X509HostSubject::Default,
+    let subject = subject.get_nanbox_f64();
+    let given = !JSValue::from_bits(subject.to_bits()).is_undefined();
+    if given {
+        validators::validate_string(subject, "options.subject");
+    }
+    let [wildcards, partial_wildcards, multi_label_wildcards, _] = flags.map(|(name, value)| {
+        let value = value.get_nanbox_f64();
+        let js = JSValue::from_bits(value.to_bits());
+        (!js.is_undefined()).then(|| {
+            validators::validate_boolean(value, &format!("options.{name}"));
+            js.as_bool()
+        })
+    });
+    if given {
+        options.subject = match string_from_jsvalue(subject.to_bits()).as_deref() {
+            Some("default") => X509HostSubject::Default,
+            Some("always") => X509HostSubject::Always,
+            Some("never") => X509HostSubject::Never,
+            _ => validators::throw_invalid_arg_value(
+                "options.subject",
+                "is invalid",
+                &super::mac::inspected(subject),
+            ),
         };
     }
-
-    options.wildcards = x509_options_bool(opts.get_nanbox_f64(), b"wildcards", true);
-    options.partial_wildcards = x509_options_bool(opts.get_nanbox_f64(), b"partialWildcards", true);
-    options.multi_label_wildcards =
-        x509_options_bool(opts.get_nanbox_f64(), b"multiLabelWildcards", false);
+    options.wildcards = wildcards.unwrap_or(options.wildcards);
+    options.partial_wildcards = partial_wildcards.unwrap_or(options.partial_wildcards);
+    options.multi_label_wildcards = multi_label_wildcards.unwrap_or(options.multi_label_wildcards);
     options
 }
 
@@ -198,20 +232,6 @@ fn x509_dns_name_matches(candidate: &str, host: &str, options: &X509CheckHostOpt
     !host_label.is_empty() && host_label.starts_with(prefix) && host_label.ends_with(suffix)
 }
 
-unsafe fn x509_check_subject_option(args: &[f64]) -> X509CheckSubject {
-    let Some(options) = args.get(1) else {
-        return X509CheckSubject::Default;
-    };
-    let Some(subject) = x509_subject_option(*options) else {
-        return X509CheckSubject::Default;
-    };
-    match subject.as_str() {
-        "always" => X509CheckSubject::Always,
-        "never" => X509CheckSubject::Never,
-        _ => X509CheckSubject::Default,
-    }
-}
-
 fn x509_check_host_value(
     cert: &x509_cert::Certificate,
     name: &str,
@@ -247,7 +267,7 @@ fn x509_check_host_value(
 fn x509_check_email_value(
     cert: &x509_cert::Certificate,
     email: &str,
-    subject: X509CheckSubject,
+    subject: X509HostSubject,
 ) -> Option<String> {
     use x509_cert::ext::pkix::name::GeneralName;
 
@@ -265,8 +285,7 @@ fn x509_check_email_value(
         }
     }
 
-    if subject == X509CheckSubject::Never || (saw_email_san && subject != X509CheckSubject::Always)
-    {
+    if subject == X509HostSubject::Never || (saw_email_san && subject != X509HostSubject::Always) {
         return None;
     }
 
@@ -849,7 +868,7 @@ pub unsafe fn dispatch_x509_method(handle: i64, method: &str, args: &[f64]) -> f
             let scope = perry_runtime::gc::RuntimeHandleScope::new();
             let email = scope.root_nanbox_f64(ecdh_arg(args, 0));
             perry_runtime::validators::validate_string(email.get_nanbox_f64(), "email");
-            let subject = x509_check_subject_option(args);
+            let subject = x509_check_host_options(args).subject;
             let email = x509_required_string_arg(&[email.get_nanbox_f64()], "email");
             match x509_check_email_value(&h.cert, &email, subject) {
                 Some(value) => x509_string_f64(&value),

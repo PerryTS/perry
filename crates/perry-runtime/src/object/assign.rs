@@ -976,7 +976,7 @@ unsafe fn object_assign_one(target_f64: f64, source_f64: f64, define: bool) -> f
     // can sit above 0x10000 and be 8-aligned, so the old floor let it through
     // and `crate::object::object_keys_array(src)` read unmapped memory (SIGSEGV). A native handle
     // has no own enumerable properties to spread, so skipping it yields `{}`,
-    // matching Node (`{...new Blob([])}` === `{}`). test_gap_handle_band_object_ops
+    // matching Node (`{...new Blob([])}` === `{}`). node-suite/zlib/handle-band-object-ops
     // `{...blob}`/`{...hash}`.
     if !crate::value::addr_class::is_above_handle_band(src_raw)
         || !src_raw.is_multiple_of(8)
@@ -1149,11 +1149,17 @@ unsafe fn object_assign_one(target_f64: f64, source_f64: f64, define: bool) -> f
     // reads them, in order, with the rest.
     let elements_backed = crate::gc_type_is_object!(source_obj_type)
         && crate::array::subclass_elements::own_elements(src as usize).is_some();
+    // The array copy below reads the slots, and a slot does not say whether its
+    // element is enumerable.
+    let array_with_attributes = source_is_array
+        && (super::owner_has_property_descriptors(src as usize)
+            || crate::array::array_has_element_descriptors(src.cast()));
     let strict_set_is_shape_equivalent = !define
         && !elements_backed
         && positional_assign_target_is_safe(target, target_is_array, positional_plan);
     if (!define
         || elements_backed
+        || array_with_attributes
         || (crate::gc_type_is_object!(source_obj_type) && super::overflow::has_overflow(src)))
         && !strict_set_is_shape_equivalent
         && matches!(

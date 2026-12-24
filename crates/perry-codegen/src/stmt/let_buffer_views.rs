@@ -9,6 +9,9 @@ use crate::native_value::{
 };
 use crate::types::{I32, I64, PTR};
 
+// A view slot keeps a pointer to the elements behind the header.
+const _: () = assert!(!crate::runtime_abi::BYTE_CELLS_MOVE);
+
 pub(super) struct BufferViewInit {
     elem: BufferElem,
     element_width_bytes: u32,
@@ -34,7 +37,10 @@ pub(super) fn register_noalias_buffer_view(
     // Every caller registers only a `known_noalias_buffer_locals` member: an
     // immutable binding whose construction the HIR fact layer proved fresh
     // and owned (`collectors/hir_facts.rs::is_owned_u8_buffer_alloc`).
-    let owned_by_fact = ctx.known_noalias_buffer_locals.contains(&id);
+    // Or the only store of a module binding ([`start_view_at_only_store`]),
+    // which proved the same of the stored value.
+    let stored_once = ctx.native_facts.stored_once_buffer_locals().get(&id);
+    let owned_by_fact = stored_once.is_some() || ctx.known_noalias_buffer_locals.contains(&id);
     // Construction alone is not a lasting fact. Observing `.buffer` rebinds a
     // typed array to an external backing (its elements leave `header + 16`)
     // and `buffer.transfer()` then detaches it, so the cached data pointer,
@@ -46,8 +52,9 @@ pub(super) fn register_noalias_buffer_view(
     // use itself would not do: on a loop back edge an access that precedes
     // the use runs after it. An arena view keeps its own owner and dispose
     // lifecycle.
-    let sealed = ctx.sealed_buffer_locals.contains(&id);
-    let late = ctx.late_exposed_buffer_locals.contains(&id);
+    let sealed = stored_once == Some(&true) || ctx.sealed_buffer_locals.contains(&id);
+    let late = stored_once == Some(&false) || ctx.late_exposed_buffer_locals.contains(&id);
+    let interior = stored_once.is_some() || ctx.native_facts.interior_byte_locals().contains(&id);
     let Some(init) = buffer_view_init_for_expr(ctx, init_expr, owned_by_fact) else {
         return;
     };
@@ -109,7 +116,7 @@ pub(super) fn register_noalias_buffer_view(
             length_fixed: sealed && init.native_owner_local_id.is_none(),
         },
     );
-    if ctx.native_facts.interior_byte_locals().contains(&id) {
+    if interior {
         crate::expr::byte_cell::retain_fresh_local_owner(ctx, value);
     }
     if !sealed && !late && init.native_owner_local_id.is_none() {
@@ -119,18 +126,85 @@ pub(super) fn register_noalias_buffer_view(
     }
 }
 
+/// `stmts[i]` is lowered. When it is the only store of a module binding
+/// (`BufferExposure::stored_once`), the binding gets the view its declaration
+/// would have had without the top-level `await`, for the rest of this statement
+/// list. The store dominates that code, and control that leaves the function at
+/// a suspension leaves the list. No other place may start it: a later state
+/// runs in a later call, whose frame slots nothing filled.
+pub(super) fn start_view_at_only_store(
+    ctx: &mut FnCtx<'_>,
+    stmts: &[perry_hir::Stmt],
+    i: usize,
+) -> anyhow::Result<()> {
+    let perry_hir::Stmt::Expr(perry_hir::Expr::LocalSet(id, value)) = &stmts[i] else {
+        return Ok(());
+    };
+    if ctx.block().is_terminated()
+        || !ctx
+            .native_facts
+            .stored_once_buffer_locals()
+            .contains_key(id)
+        || !stmts[i + 1..].iter().any(|stmt| {
+            perry_hir::walker::stmt_any_expr(stmt, &mut |e| {
+                crate::collectors::directly_accesses_byte_local(e, *id)
+            })
+        })
+    {
+        return Ok(());
+    }
+    let stored = crate::expr::lower_expr(ctx, &perry_hir::Expr::LocalGet(*id))?;
+    register_noalias_buffer_view(ctx, *id, value, &stored);
+    Ok(())
+}
+
+/// The statement list ends, and with it the views its stores started.
+pub(super) fn end_views_of_only_stores(ctx: &mut FnCtx<'_>, stmts: &[perry_hir::Stmt]) {
+    if ctx.native_facts.stored_once_buffer_locals().is_empty() {
+        return;
+    }
+    for stmt in stmts {
+        let perry_hir::Stmt::Expr(perry_hir::Expr::LocalSet(id, _)) = stmt else {
+            continue;
+        };
+        if ctx
+            .native_facts
+            .stored_once_buffer_locals()
+            .contains_key(id)
+            && ctx.receiver_descriptors.contains_buffer_view(*id)
+        {
+            distrust_view(ctx, *id);
+            crate::expr::end_buffer_view_at_assignment(ctx, *id);
+        }
+    }
+}
+
+/// The bindings whose view a statement of this body may expose.
+fn late_exposed(ctx: &FnCtx<'_>) -> Vec<u32> {
+    let stored_once = ctx.native_facts.stored_once_buffer_locals();
+    ctx.late_exposed_buffer_locals
+        .iter()
+        .chain(
+            stored_once
+                .iter()
+                .filter(|(_, sealed)| !**sealed)
+                .map(|(id, _)| id),
+        )
+        .copied()
+        .collect()
+}
+
 /// Before `stmt` lowers: a late-exposed view (`late_exposed_buffer_locals`)
 /// that `stmt` may expose stops being trusted, for `stmt` and everything after
 /// it. Arena views keep their own owner and dispose lifecycle. A loop containing the exposing use is itself such a statement, so its
 /// whole body (the back edge included) runs untrusted.
 pub(crate) fn distrust_views_the_stmt_may_expose(ctx: &mut FnCtx<'_>, stmt: &perry_hir::Stmt) {
-    if ctx.late_exposed_buffer_locals.is_empty() {
+    let late = late_exposed(ctx);
+    if late.is_empty() {
         return;
     }
-    let exposed: Vec<u32> = ctx
-        .late_exposed_buffer_locals
-        .iter()
-        .copied()
+    let exposed: Vec<u32> = late
+        .into_iter()
         .filter(|id| {
             ctx.receiver_descriptors
                 .buffer_view(*id)
@@ -154,13 +228,12 @@ pub(crate) fn distrust_views_the_stmt_may_expose(ctx: &mut FnCtx<'_>, stmt: &per
 /// statements decides once for the whole run, so the run must stop before
 /// the statement that will distrust the view.
 pub(crate) fn late_exposure_limit(ctx: &FnCtx<'_>, stmts: &[perry_hir::Stmt], i: usize) -> usize {
-    if ctx.late_exposed_buffer_locals.is_empty() {
+    let late = late_exposed(ctx);
+    if late.is_empty() {
         return stmts.len();
     }
-    let trusted: Vec<u32> = ctx
-        .late_exposed_buffer_locals
-        .iter()
-        .copied()
+    let trusted: Vec<u32> = late
+        .into_iter()
         .filter(|id| {
             ctx.receiver_descriptors
                 .buffer_view(*id)

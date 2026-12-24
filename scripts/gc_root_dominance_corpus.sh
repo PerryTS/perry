@@ -14,7 +14,7 @@
 # Requires target/release/perry plus the runtime archives (see the workflow, or
 # `cargo build --release -p perry -p perry-runtime-static -p perry-stdlib-static`).
 #
-# Exit status is non-zero if PATTERNS matches fewer than MIN_SOURCES files, or
+# Exit status is non-zero if a listed source is missing, or
 # if more than MAX_SKIPPED (= 0) of them fail to produce IR. A source that stops
 # compiling is NOT allowed to pass quietly: it emits no IR, and IR that was
 # never emitted reads to the checker exactly like IR with no violations in it.
@@ -59,8 +59,8 @@
 #
 #   `PERRY_NO_AUTO_OPTIMIZE=1` (set in the loop below, deliberately) forbids
 #   the specialized runtime/stdlib rebuild. The only two corpus sources that
-#   import a node builtin -- `test_gap_gc_net_once_flags_rekey` (`node:net`)
-#   and `test_gap_gc_http2_pending_event_callback_rooting` (`node:http2`) --
+#   import a node builtin -- `node-suite/net/gc/net-once-flags-rekey` (`node:net`)
+#   and `node-suite/http2/gc/http2-pending-event-callback-rooting` (`node:http2`) --
 #   therefore need a prebuilt `libperry_ext_{net,http}.a`, which the build
 #   command above does NOT produce. perry auto-built each wrapper in its own
 #   cargo invocation, cargo unified features per invocation, and the wrapper
@@ -81,7 +81,7 @@
 #
 # A source that stops LINKING is still a finding -- just not THIS gate's.
 # The full tier's `scripts/parity.py --mode auto` compiles AND RUNS every
-# `test_gap_*.ts` under the shipping (auto-optimize) configuration, which is
+# program case under the shipping (auto-optimize) configuration, which is
 # where a broken link line belongs. Codegen failures are unaffected: perry still exits non-zero, and
 # the skip ratchet below still fails the run.
 
@@ -119,79 +119,16 @@ esac
 PERRY_BIN="${PERRY_BIN:-target/release/perry}"
 
 # Sources are chosen for the LOWERINGS they exercise, not for coverage of the
-# language. Every one of #7154/#7184/#7192/#7206 was in one of these paths:
-#
-#   gc/repsel  - the rooting machinery itself, and representation selection
-#                (a value that changes representation changes who must root it)
-#   class      - method receivers, `super()`, static initialisers. #7206's
-#                receiver-across-the-argument-list bug lives here.
-#   new        - inline-constructor `this_slot`, the still-open alloca case
-#   object/    - object and array literals: long runs of element stores, each
-#     array      one an allocation the accumulating literal must survive
-#   computed/  - computed reads. #7206's other bug is the base held in a
-#     index      register across the key expression's own allocations
-#   prop       - property stores
-#   static     - static field initialisers, which run in a synthetic frame
-#   closure    - captures, the js_closure_callN family
-#   dynamic    - dynamic dispatch, where the receiver's type is not proven
-#   spread     - spread/rest, which allocate per element
-#   map/set    - collection literals
-#   region     - loop regions: an unrooted derived element base kept across the
-#                loop poll and re-derived there only while the region is valid
-#                (module-level arrays read it back from a moving global root)
-#
-PATTERNS=(
-  'test_gap_gc_*.ts'
-  'test_gap_repsel*.ts'
-  'test_gap_class*.ts'
-  'test_gap_new*.ts'
-  'test_gap_object*.ts'
-  'test_gap_array*.ts'
-  'test_gap_computed*.ts'
-  'test_gap_prop*.ts'
-  'test_gap_static*.ts'
-  'test_gap_closure*.ts'
-  'test_gap_dynamic*.ts'
-  'test_gap_map*.ts'
-  'test_gap_set*.ts'
-  'test_gap_region*.ts'
-)
+# language: every case in a `gc/` or `representation/` folder, plus the cases
+# scripts/gc_root_dominance_corpus.txt lists, which cover method receivers and
+# static initialisers, inline-constructor `this`, literals built by long runs of
+# element stores, computed and property reads, captures, dynamic dispatch,
+# collection literals and loop regions.
+LISTED="scripts/gc_root_dominance_corpus.txt"
 
-# --- the two ratchets, and why a lone MIN_COMPILED could not fail -----------
-#
-# This used to be `MIN_COMPILED=90`, hand-synced to PATTERNS by a comment. The
-# comment drifted: PATTERNS grew to discover **131** sources while the floor
-# stayed at 90, so the run tolerated **41 sources failing to compile** and still
-# exited 0, printing the failures to a log nobody reads. That is CLAUDE.md's
-# hazard 4 in its purest form -- the gate ran, 41 of its subjects need not have.
-#
-# A floor expressed as an absolute count cannot track a corpus that grows. Both
-# numbers below are therefore ratchets against the corpus as DISCOVERED, and
-# both are checked in BOTH directions, so neither can drift above reality again:
-#
-#   MIN_SOURCES   how many files PATTERNS must still match. Falls only if
-#                 sources were deleted or renamed -- the "corpus shrank"
-#                 finding, which the old floor conflated with "sources failed
-#                 to compile". Two different failures, two different messages.
-#   MAX_SKIPPED   how many discovered sources may fail to compile. It is 0, and
-#                 0 is the measured truth on both lowerings, not an aspiration:
-#                 shadow reports 152/152, 0 skipped as of v0.5.1519 (it was
-#                 131/131 at v0.5.1402, before 21 sources were added). A skip
-#                 is a finding, not a tolerance.
-#
-# MIN_SOURCES had drifted the same way the MIN_COMPILED=90 floor did, just less
-# far: PATTERNS discovered 152 files against a floor of 131, so 21 sources
-# could vanish before the "corpus shrank" arm could fire. Raised to the
-# measured count (#8810).
-#
-# Raised again to the measured 245 with `test_gap_region*` (12 sources); the
-# floor had drifted to 152 against 233 discovered.
-#
-# Raise MIN_SOURCES when you add a prefix; there is nothing else to keep in
-# sync, because the compile floor is now DERIVED (MIN_SOURCES - MAX_SKIPPED)
-# rather than restated. Lowering either to make a run pass is the thing this
-# comment exists to stop.
-MIN_SOURCES="${MIN_SOURCES:-245}"
+# How many sources may fail to compile. 0 is the measured truth on both
+# lowerings: a skip is a finding, not a tolerance. A listed source that no longer
+# exists fails before anything compiles.
 MAX_SKIPPED="${MAX_SKIPPED:-0}"
 
 if [ ! -x "$PERRY_BIN" ]; then
@@ -252,26 +189,17 @@ fi
 
 shopt -s nullglob
 sources=()
-for pat in "${PATTERNS[@]}"; do
-  source_rows="$(python3 scripts/gc_corpus_sources.py --root "$PWD" --pattern "$pat")" || exit 2
-  matches=()
-  while IFS="$(printf '\t')" read -r source_id source_path; do
-    [ -n "$source_path" ] || continue
-    matches+=("$source_path")
-  done <<< "$source_rows"
-  if [ "${#matches[@]}" -eq 0 ]; then
-    # Loud, because a stale pattern is how a corpus silently loses a whole
-    # lowering: the run stays green and nobody re-reads the glob list.
-    echo "::error::pattern '$pat' matched nothing; it is stale. Remove it or fix it." >&2
+witness_rows="$(python3 scripts/gc_corpus_sources.py)" || exit 2
+while IFS="$(printf '\t')" read -r _ source_path; do
+  sources+=("$source_path")
+done <<< "$witness_rows"
+while IFS= read -r source_path; do
+  if [ ! -f "$source_path" ]; then
+    echo "::error::$LISTED lists $source_path, which does not exist" >&2
     exit 2
   fi
-  sources+=("${matches[@]}")
-done
-
-if [ "${#sources[@]}" -eq 0 ]; then
-  echo "::error::no corpus sources matched any pattern; the glob list is stale" >&2
-  exit 2
-fi
+  sources+=("$source_path")
+done < "$LISTED"
 
 rm -rf "$OUTDIR"
 mkdir -p "$OUTDIR"
@@ -301,7 +229,10 @@ scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
 
 for src in "${sources[@]}"; do
-  name="$(basename "$src" .ts)"
+  # The whole path: two subjects may each have a case of the same name.
+  name="${src#tests/parity/}"
+  name="${name%.*}"
+  name="${name//\//.}"
   rm -rf .perry-trace/llvm
   # PERRY_GC_MOVING_LOOP_POLLS=1 is what puts `js_gc_loop_safepoint` in the IR,
   # which is what the MOVING classification keys on. It is off by default
@@ -315,7 +246,7 @@ for src in "${sources[@]}"; do
   if [ "$LOWERING" = "shadow" ]; then target_args=(--target wasi); fi
   if ! env PERRY_GC_MOVING_LOOP_POLLS=1 \
            PERRY_NO_AUTO_OPTIMIZE=1 \
-       "$PERRY_BIN" compile "$src" "${target_args[@]}" -o "$scratch/$name.o" --no-link --trace llvm \
+       "$PERRY_BIN" compile "$src" ${target_args[@]+"${target_args[@]}"} -o "$scratch/$name.o" --no-link --trace llvm \
        >"$scratch/compile.log" 2>&1; then
     skipped=$((skipped + 1))
     skipped_names+=("$name -- $(first_error_line "$scratch/compile.log")")
@@ -383,26 +314,13 @@ if [ "$LOWERING" = "native" ]; then
   fi
 fi
 
-# --- ratchet 1: did PATTERNS still find the corpus? -------------------------
-#
-# Separate from the skip check below on purpose. "13 sources vanished" and "13
-# sources failed to compile" are different findings with different fixes, and
-# the single floor this replaced reported both as the same thing.
-if [ "${#sources[@]}" -lt "$MIN_SOURCES" ]; then
-  echo "::error::PATTERNS matched only ${#sources[@]} sources, expected at least $MIN_SOURCES." >&2
-  echo "The corpus shrank -- sources were deleted or renamed out from under it." >&2
-  echo "If that was deliberate, lower MIN_SOURCES in this file in the SAME PR so" >&2
-  echo "the reduction is reviewable." >&2
-  exit 1
-fi
-
-# --- ratchet 2: every discovered source must compile ------------------------
+# --- every source must compile ----------------------------------------------
 #
 # Two-sided. Over budget is a regression; UNDER budget means the budget is
 # stale and would silently absorb the next real failure, so it fails too and
 # names the number to write down. With MAX_SKIPPED=0 the second arm is
 # unreachable today -- it is what keeps the number honest if anyone ever
-# raises it, which is precisely how MIN_COMPILED=90 came to tolerate 41.
+# raises it.
 if [ "$skipped" -gt "$MAX_SKIPPED" ]; then
   echo "::error::$skipped of ${#sources[@]} sources failed to compile (budget: $MAX_SKIPPED)." >&2
   printf '  %s\n' "${skipped_names[@]}" >&2

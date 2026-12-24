@@ -46,7 +46,7 @@ pub(crate) use static_exports::{
     js_native_export_696e73706563746f722f70726f6d69736573_53657373696f6e as inspector_promises_session_export,
     js_native_export_696e73706563746f72_53657373696f6e as inspector_session_export,
     js_native_export_746c73_536563757265436f6e74657874 as tls_secure_context_export,
-    stream_export_value,
+    stream_export_value, with_arguments as with_native_arguments,
 };
 pub(crate) mod constants;
 mod constants_tables;
@@ -109,8 +109,8 @@ pub(crate) use namespace_builders::{
     native_namespace_or_create,
 };
 pub(crate) use namespace_prototype::{
-    native_module_namespace_default_prototype, native_module_namespace_initial_prototype,
-    native_module_namespace_prototype_bits,
+    is_module_namespace, native_module_namespace_default_prototype,
+    native_module_namespace_initial_prototype, native_module_namespace_prototype_bits,
 };
 use vtable_impls::vt_get_own_field;
 use vtable_impls::vt_own_keys_array;
@@ -148,8 +148,8 @@ crate::perry_thread_local! {
     pub(crate) static MODULE_CJS_PROTOTYPE_VALUE: Cell<u64> = const { Cell::new(0) };
     pub(crate) static MODULE_BUILTIN_MODULES_VALUE: Cell<u64> = const { Cell::new(0) };
     pub(crate) static MODULE_CONSTANTS_VALUE: Cell<u64> = const { Cell::new(0) };
-    pub(crate) static NATIVE_MODULE_NAMESPACES: RefCell<HashMap<String, u64>> =
-        RefCell::new(HashMap::new());
+    pub(crate) static NATIVE_MODULE_NAMESPACES: RefCell<HashMap<String, u64, crate::fast_hash::AHashState>> =
+        RefCell::new(HashMap::default());
     /// User overrides of native-module namespace properties, keyed
     /// `"{module}\0{prop}"`. CommonJS module exports are MUTABLE in Node —
     /// monkey-patching like Next.js's
@@ -160,8 +160,8 @@ crate::perry_thread_local! {
     /// The keys of `NATIVE_NAMESPACE_PROP_OVERRIDES` in creation order, the
     /// order `Object.keys` lists a namespace's added properties in.
     static NATIVE_NAMESPACE_OVERRIDE_ORDER: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
-    static NATIVE_ESM_EXPORT_VALUES: RefCell<HashMap<String, u64>> =
-        RefCell::new(HashMap::new());
+    static NATIVE_ESM_EXPORT_VALUES: RefCell<HashMap<String, u64, crate::fast_hash::AHashState>> =
+        RefCell::new(HashMap::default());
 }
 
 /// Store a user override for a native-module namespace property
@@ -178,7 +178,10 @@ pub(crate) fn native_namespace_prop_override_store(module: &str, prop: &str, val
     if module == "tls"
         && matches!(
             prop,
-            "DEFAULT_CIPHERS" | "DEFAULT_MIN_VERSION" | "DEFAULT_MAX_VERSION"
+            "DEFAULT_CIPHERS"
+                | "DEFAULT_ECDH_CURVE"
+                | "DEFAULT_MIN_VERSION"
+                | "DEFAULT_MAX_VERSION"
         )
     {
         NATIVE_ESM_EXPORT_VALUES.with(|values| {
@@ -260,8 +263,146 @@ fn native_namespace_prop_override_bits(module: &str, prop: &str) -> Option<u64> 
         if m.is_empty() {
             return None;
         }
-        m.get(&[module, prop].join("\0")).copied()
+        with_member_key(module, prop, |key| m.get(key).copied())
     })
+}
+
+/// Run `f` with the key `"<module>\0<prop>"` the member tables are keyed by.
+/// A read of an existing entry builds it on the stack.
+#[inline]
+fn with_member_key<R>(module: &str, prop: &str, f: impl FnOnce(&str) -> R) -> R {
+    let mut buffer = [0u8; 96];
+    let (split, len) = (module.len(), module.len() + 1 + prop.len());
+    if len > buffer.len() {
+        return f(&[module, prop].join("\0"));
+    }
+    buffer[..split].copy_from_slice(module.as_bytes());
+    buffer[split + 1..len].copy_from_slice(prop.as_bytes());
+    // SAFETY: two `str`s joined by a NUL byte are UTF-8.
+    f(unsafe { std::str::from_utf8_unchecked(&buffer[..len]) })
+}
+
+/// The value the export cell of `module.prop` holds, once it has been read.
+fn native_esm_export_cell(module: &str, prop: &str) -> Option<f64> {
+    with_member_key(module, prop, |key| {
+        NATIVE_ESM_EXPORT_VALUES.with(|v| v.borrow().get(key).copied())
+    })
+    .map(f64::from_bits)
+}
+
+/// Call the own member `name` of the native namespace `object` as a call
+/// performs it (ECMA-262 13.3.6): one [[Get]], then the value with the
+/// namespace as `this`. An own member ends the lookup, so the prototype chain
+/// is not read. `None` leaves the call to the by-name dispatcher: a receiver
+/// that is not a module's one namespace object (a performance entry list, an
+/// assert instance), a member the program wrote, and a name that is no
+/// callable export.
+///
+/// # Safety
+/// `args_ptr` holds `args_len` values.
+#[inline(always)]
+pub(crate) unsafe fn try_namespace_member_call(
+    object: f64,
+    name: &str,
+    args_ptr: *const f64,
+    args_len: usize,
+) -> Option<f64> {
+    let header = crate::value::addr_class::pointer_value_header(object.to_bits())?;
+    if !crate::gc_type_is_object!(header.obj_type) {
+        return None;
+    }
+    let obj = (object.to_bits() & crate::value::POINTER_MASK) as *const ObjectHeader;
+    if (*obj).class_id != NATIVE_MODULE_CLASS_ID {
+        return None;
+    }
+    namespace_member_call(object, name, args_ptr, args_len)
+}
+
+#[inline(never)]
+unsafe fn namespace_member_call(
+    object: f64,
+    name: &str,
+    args_ptr: *const f64,
+    args_len: usize,
+) -> Option<f64> {
+    if name.starts_with("__perry_") || is_namespace_inherited_method(name) {
+        return None;
+    }
+    let obj = (object.to_bits() & crate::value::POINTER_MASK) as *const ObjectHeader;
+    let field = crate::object::js_object_get_field(obj, 0);
+    let mut sso = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+    // SAFETY: a namespace's first field holds the UTF-8 name of its module;
+    // the borrow ends before anything below can collect.
+    let module =
+        std::str::from_utf8_unchecked(crate::string::js_string_key_bytes(field, &mut sso)?);
+    if NATIVE_MODULE_NAMESPACES.with(|v| v.borrow().get(module).copied()) != Some(object.to_bits())
+        || native_namespace_member_written(module, Some(object.to_bits()), name)
+    {
+        return None;
+    }
+    if let Some(function) = native_esm_export_cell(module, name) {
+        let callable =
+            crate::closure::is_closure_ptr(crate::value::js_nanbox_get_pointer(function) as usize);
+        return callable.then(|| {
+            crate::closure::js_native_call_value(
+                function,
+                crate::closure::JsThis::from_f64(object),
+                args_ptr,
+                args_len,
+            )
+        });
+    }
+    if native_module_constant_is_live(module, name)
+        || !is_native_module_callable_export(module, name)
+    {
+        return None;
+    }
+    // The member's first use fills its cell, as a read of it does.
+    // Both names can be a heap string's bytes, and the read can collect.
+    let (module, name) = (module.to_string(), name.to_string());
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let receiver = scope.root_nanbox_f64(object);
+    with_native_arguments(args_ptr, args_len, |args| {
+        let function = export_value_of(&module, &name, true);
+        crate::closure::is_closure_ptr(crate::value::js_nanbox_get_pointer(function) as usize).then(
+            || {
+                crate::closure::js_native_call_value(
+                    function,
+                    crate::closure::JsThis::from_f64(receiver.get_nanbox_f64()),
+                    args,
+                    args_len,
+                )
+            },
+        )
+    })
+}
+
+/// [`native_namespace_member_written`] for a caller without the namespace.
+fn native_namespace_member_is_written(module: &str, name: &str) -> bool {
+    let bits = NATIVE_MODULE_NAMESPACES.with(|cache| cache.borrow().get(module).copied());
+    native_namespace_member_written(module, bits, name)
+}
+
+/// Has the program written member `name` of `module`'s namespace object
+/// (`bits`, when it exists)? A store, a delete and an accessor each leave a
+/// key on the object or an entry in the override table.
+fn native_namespace_member_written(module: &str, bits: Option<u64>, name: &str) -> bool {
+    if native_namespace_prop_override_bits(module, name).is_some() {
+        return true;
+    }
+    let obj = bits.map_or(0, |bits| bits & crate::value::POINTER_MASK) as *const ObjectHeader;
+    if obj.is_null() {
+        return false;
+    }
+    // SAFETY: the cache holds live namespace objects (its slots are roots).
+    unsafe {
+        let keys = crate::object::object_keys(obj);
+        let count = keys.count();
+        // A namespace is born with one own key, `__module__`.
+        count > 1
+            && crate::object::keys_find_property_slot_by_bytes(keys, count, name.as_bytes())
+                .is_some()
+    }
 }
 
 /// Has the program stored `prop` on namespace `module` (and not deleted it)?
@@ -347,6 +488,9 @@ fn perf_hooks_exports_lack(module: &str, prop: &str) -> bool {
 /// landed on one.
 pub(crate) fn native_namespace_user_value(module: &str, prop: &str) -> Option<f64> {
     let namespace = NATIVE_MODULE_NAMESPACES.with(|cache| cache.borrow().get(module).copied());
+    if !native_namespace_member_written(module, namespace, prop) {
+        return None;
+    }
     if let Some(bits) = namespace {
         if let Some(value) = unsafe {
             super::field_get_set::own_accessor_get_by_bytes(
@@ -461,8 +605,16 @@ pub(crate) fn forget_image_run_values() -> usize {
     let mut forgotten = 0usize;
     for map in [
         NATIVE_MODULE_ACCESSOR_EXPORTS.erase(),
-        NATIVE_MODULE_NAMESPACES.erase(),
         NATIVE_NAMESPACE_PROP_OVERRIDES.erase(),
+    ] {
+        map.with(|m| {
+            let mut m = m.borrow_mut();
+            forgotten += m.len();
+            m.clear();
+        });
+    }
+    for map in [
+        NATIVE_MODULE_NAMESPACES.erase(),
         NATIVE_ESM_EXPORT_VALUES.erase(),
     ] {
         map.with(|m| {
@@ -1368,29 +1520,33 @@ fn native_module_export_value(module: f64, property: f64, observe_namespace_writ
     let Some(property) = native_module_string_arg(property) else {
         return f64::from_bits(crate::value::TAG_UNDEFINED);
     };
-    let module = normalize_native_module_alias(&module).to_string();
+    export_value_of(
+        normalize_native_module_alias(&module),
+        &property,
+        observe_namespace_writes,
+    )
+}
+
+/// The value of `module.property`: the program's own store when the caller
+/// observes namespace writes, else the export cell, filled by its first read.
+fn export_value_of(module: &str, property: &str, observe_namespace_writes: bool) -> f64 {
     if observe_namespace_writes {
         // A user write to the member wins over the built-in snapshot below.
         // Default and namespace imports expose Node's live mutable CommonJS
         // exports object. Named imports pass false and retain their ESM cell
         // until syncBuiltinESMExports() refreshes the shared cache.
-        if let Some(value) = native_namespace_user_value(&module, &property) {
+        if let Some(value) = native_namespace_user_value(module, property) {
             return value;
         }
     }
-    let live = native_module_constant_is_live(&module, &property)
+    let live = native_module_constant_is_live(module, property)
         || (observe_namespace_writes
-            && matches!(
-                module.as_str(),
-                "process" | "process.namespace" | "process.default"
-            )
+            && matches!(module, "process" | "process.namespace" | "process.default")
             && property == "title");
-    let key = format!("{module}\0{property}");
-    let cached = (!live)
-        .then(|| NATIVE_ESM_EXPORT_VALUES.with(|v| v.borrow().get(&key).copied()))
-        .flatten();
-    if let Some(bits) = cached {
-        return f64::from_bits(bits);
+    if !live {
+        if let Some(value) = native_esm_export_cell(module, property) {
+            return value;
+        }
     }
     let value = unsafe {
         native_module_property_by_name_impl(
@@ -1421,6 +1577,7 @@ fn native_module_export_value(module: f64, property: f64, observe_namespace_writ
     if live {
         return value;
     }
+    let key = format!("{module}\0{property}");
     NATIVE_ESM_EXPORT_VALUES.with(|values| {
         values.borrow_mut().insert(key, value.to_bits());
     });

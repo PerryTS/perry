@@ -8,6 +8,7 @@ fn request(mode: Mode) -> Outbound {
         request_handle: 123,
         method: "GET".into(),
         url: url::Url::parse("http://127.0.0.1:9/path").unwrap(),
+        target: None,
         headers: HashMap::new(),
         body: Vec::new(),
         timeout_ms: None,
@@ -102,6 +103,38 @@ fn upgrade_returns_binary_head_once_and_tls_remains_outside_the_parser() {
     assert!(!effects.iter().any(|effect| matches!(effect, Effect::Close)));
     assert!(conn.request().is_none());
     assert!(on_closed(&mut conn).is_empty());
+}
+#[test]
+fn any_answer_to_a_connect_hands_the_socket_over_with_what_follows_the_head() {
+    for (answer, code, rest) in [
+        (&b"HTTP/1.1 200 OK\r\n\r\nfirst"[..], 200, &b"first"[..]),
+        (
+            b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\nabc",
+            200,
+            b"abc",
+        ),
+        (
+            b"HTTP/1.0 407 No\r\nContent-Length: 4\r\n\r\nnope",
+            407,
+            b"nope",
+        ),
+        (b"HTTP/1.1 502 Bad Gateway\r\n\r\n", 502, b""),
+    ] {
+        let mut out = request(Mode::Normal);
+        out.method = "CONNECT".into();
+        out.target = Some("a.test:443".into());
+        let mut conn = Conn::new(out, false);
+        let sent = on_connect(&mut conn);
+        assert!(writes(&sent).starts_with(b"CONNECT a.test:443 HTTP/1.1\r\n"));
+        let effects = on_data(&mut conn, answer);
+        assert!(
+            effects.iter().any(|effect| matches!(effect,
+            Effect::Upgrade { request: 123, status, head, .. } if *status == code && head == rest))
+        );
+        assert_eq!(kinds(&effects), ["retire"]);
+        assert!(!conn.reusable());
+        assert!(on_closed(&mut conn).is_empty());
+    }
 }
 #[test]
 fn continue_waits_for_interim_then_sends_the_supplied_body() {

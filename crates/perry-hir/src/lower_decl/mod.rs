@@ -24,6 +24,7 @@ mod lexical_block;
 mod private_members;
 mod static_init;
 mod super_arrow_this;
+mod switch_stmt;
 mod type_alias;
 mod typeof_narrow;
 pub(crate) mod unobservable_private_statics;
@@ -38,7 +39,7 @@ pub(crate) use block::{
     collect_var_binding_names_from_stmt, compute_prealloc_for_hoisted_closures,
     direct_lexical_idents, early_reached_decls, enter_class_rename_scope,
     enter_forward_class_scope, exit_class_rename_scope, exit_forward_class_scope, hidden_name,
-    is_hidden_pending_binding, lower_block_stmt, lower_block_stmt_scoped, lower_fn_body_block_stmt,
+    is_hidden_pending_binding, lower_block_stmt_scoped, lower_fn_body_block_stmt,
     lower_stmts_using_aware, pre_register_forward_captured_lets, rebind_nested_forward_scope_lets,
     register_switch_case_tdz_lets, take_forward_class_binding,
     with_pending_forward_class_bindings_hidden,
@@ -91,6 +92,7 @@ pub(crate) use static_init::{
     build_interleaved_static_init_stmts, build_interleaved_static_init_stmts_after_computed_names,
     computed_field_key_initializers_with_order,
 };
+pub(crate) use switch_stmt::lower_switch_stmt;
 pub(crate) use type_alias::lower_type_alias_decl;
 
 mod class_home;

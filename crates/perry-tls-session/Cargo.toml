@@ -17,3 +17,6 @@ turnloop-tls.workspace = true
 ring = "0.17"
 webpki = { package = "rustls-webpki", version = "0.103", features = ["ring"] }
 webpki-roots = "1"
+# OpenSSL's rules on a chain, and the DER parser they use.
+perry-x509.workspace = true
+x509-cert = { version = "0.3", default-features = false }

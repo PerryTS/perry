@@ -19,10 +19,10 @@ use inkwell::basic_block::BasicBlock;
 use inkwell::builder::Builder;
 use inkwell::context::Context;
 use inkwell::module::{Linkage, Module};
-use inkwell::types::BasicTypeEnum;
+use inkwell::types::{AsTypeRef, BasicTypeEnum};
 use inkwell::values::{
     AsValueRef, BasicMetadataValueEnum, BasicValue, BasicValueEnum, FunctionValue,
-    InstructionValue, PhiValue,
+    InstructionValue, PhiValue, PointerValue,
 };
 use inkwell::{AddressSpace, FloatPredicate, IntPredicate};
 
@@ -820,10 +820,17 @@ impl<'ctx, 'm> FnReader<'ctx, 'm> {
     }
 
     fn gep(&mut self, dst: &str, rest: &str) -> Result<BasicValueEnum<'ctx>> {
-        let (inbounds, rest) = match rest.strip_prefix("inbounds ") {
-            Some(r) => (true, r),
-            None => (false, rest),
-        };
+        let mut flags = 0;
+        let mut rest = rest;
+        while let Some((word, tail)) = rest.split_once(' ') {
+            flags |= match word {
+                "inbounds" => llvm_sys::LLVMGEPFlagInBounds,
+                "nusw" => llvm_sys::LLVMGEPFlagNUSW,
+                "nuw" => llvm_sys::LLVMGEPFlagNUW,
+                _ => break,
+            };
+            rest = tail;
+        }
         let parts = split_top_level(rest);
         if parts.len() < 2 {
             bail!("bad getelementptr");
@@ -838,15 +845,22 @@ impl<'ctx, 'm> FnReader<'ctx, 'm> {
             let (ity, itok) = ty_and_val(part)?;
             idx.push(self.val(basic_type(self.ctx, ity)?, itok)?.into_int_value());
         }
-        let name = dst.trim_start_matches('%');
+        let name = std::ffi::CString::new(dst.trim_start_matches('%'))?;
+        let mut idx: Vec<_> = idx.iter().map(|v| v.as_value_ref()).collect();
+        // SAFETY: the builder is positioned in this function's block, and the
+        // operands are values and types of the same context. (inkwell has no
+        // builder with these flags.)
         let v = unsafe {
-            if inbounds {
-                self.builder.build_in_bounds_gep(pointee, p, &idx, name)
-            } else {
-                self.builder.build_gep(pointee, p, &idx, name)
-            }
-        }
-        .map_err(be)?;
+            PointerValue::new(llvm_sys::core::LLVMBuildGEPWithNoWrapFlags(
+                self.builder.as_mut_ptr(),
+                pointee.as_type_ref(),
+                p.as_value_ref(),
+                idx.as_mut_ptr(),
+                idx.len() as u32,
+                name.as_ptr(),
+                flags,
+            ))
+        };
         Ok(v.into())
     }
 

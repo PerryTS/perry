@@ -27,7 +27,7 @@
 //! bit-for-bit the argument the compiled program passes. Verified by sabotage:
 //! with the `0x7FF9` arm removed, `an_sso_string_receiver_reads_its_characters`
 //! fails `left: None  right: Some("a")`, which is the same wrong answer
-//! `test_gap_sso_concat_string_index.ts` reports against node.
+//! `language/string/sso-concat-string-index.ts` reports against node.
 
 use crate::builtins::jsvalue_string_content;
 use crate::value::JSValue;

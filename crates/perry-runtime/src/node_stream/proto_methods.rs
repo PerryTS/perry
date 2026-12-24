@@ -605,6 +605,7 @@ extern "C" fn ns_undestroy0(_c: *const ClosureHeader, this: crate::closure::JsTh
         set_hidden_value(stream, slot, f64::from_bits(TAG_FALSE));
     }
     set_hidden_value(stream, hidden_error_key(), f64::from_bits(TAG_UNDEFINED));
+    set_hidden_value(stream, Slot::DestroyError, f64::from_bits(TAG_UNDEFINED));
     refresh_readable_aborted_flag(stream);
     f64::from_bits(TAG_UNDEFINED)
 }
@@ -948,7 +949,7 @@ impl Prop {
         match self {
             Prop::Destroyed => slot(Slot::Destroyed),
             Prop::Closed => slot(Slot::Closed),
-            Prop::Errored => readable_hidden_error(stream).unwrap_or(f64::from_bits(TAG_NULL)),
+            Prop::Errored => errored_value(stream).unwrap_or(f64::from_bits(TAG_NULL)),
             Prop::ReadableAborted => slot(Slot::ReadableAborted),
             Prop::ReadableLength => data(StateData::ReadableBuffered),
             Prop::ReadableHwm => data(StateData::ReadableHwm),
@@ -983,7 +984,7 @@ impl Prop {
                     .is_none_or(|v| v.to_bits() != TAG_FALSE);
                 flag(
                     writable_option
-                        && (stream_destroyed(stream) || readable_hidden_error(stream).is_some())
+                        && (stream_destroyed(stream) || errored_value(stream).is_some())
                         && !has_truthy_hidden(stream, hidden_finish_emitted_key()),
                 )
             }

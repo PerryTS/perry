@@ -1252,6 +1252,11 @@ pub(crate) fn push_spec_declined(arr: *mut ArrayHeader, value: f64) -> *mut Arra
     if crate::array::array_iteration_is_exotic(cleaned) {
         return push_array_spec_path(cleaned, value);
     }
+    // As in `push_spec_if_plain`, which declines an array with named
+    // properties: the internal append below leaves such a receiver as it is.
+    if array_is_sealed_or_no_extend(cleaned) && !array_is_frozen(cleaned) {
+        throw_non_extensible_array_push(cleaned);
+    }
     js_array_push_f64(cleaned, value)
 }
 
@@ -1355,12 +1360,8 @@ fn push_array_spec_path(arr: *mut ArrayHeader, value: f64) -> *mut ArrayHeader {
         if array_is_frozen(current) {
             push_guard(current, 1);
         }
-        guard_writable_length(current);
-        (*current).length = length + 1;
-        crate::array::ek_note_published(current, length as usize);
-        rebuild_array_layout(current);
-        current
     }
+    finish_spec_length(&arr_handle, length + 1)
 }
 
 #[unsafe(no_mangle)]
@@ -2125,10 +2126,8 @@ unsafe fn shift_array_spec_path(arr: *mut ArrayHeader) -> f64 {
         if array_is_frozen(current) {
             throw_frozen_array_mutation();
         }
-        guard_writable_length(current);
-        crate::array::array_truncate_length(current, len - 1);
-        rebuild_array_layout(current);
     });
+    finish_spec_length(&arr_handle, len - 1);
     first_handle.get_nanbox_f64()
 }
 
@@ -2405,11 +2404,21 @@ fn unshift_array_spec_path(arr: *mut ArrayHeader, items: &[f64]) -> *mut ArrayHe
         if array_is_frozen(current) {
             throw_frozen_array_mutation();
         }
-        guard_writable_length(current);
-        (*current).length = new_length;
-        rebuild_array_layout(current);
-        current
     }
+    finish_spec_length(&arr_handle, new_length)
+}
+
+/// The final `Set(O, "length", n, true)` of `push` / `shift` / `unshift` on
+/// the spec path. A getter or setter that ran during the indexed steps may
+/// have made the array longer than `n`, moved it or replaced its store, so
+/// this is the ordinary length store: it deletes what lies past `n`, also
+/// past the store, and keeps `ek_prefix <= length`.
+pub(super) fn finish_spec_length(arr_handle: &gc::RuntimeHandle<'_>, n: u32) -> *mut ArrayHeader {
+    arr_handle.with_mut_ptr(|arr| js_array_set_length_strict(arr, f64::from(n)));
+    let current = arr_handle.with_mut_ptr(clean_arr_ptr_mut);
+    // SAFETY: the resolved live head of the rooted array.
+    unsafe { rebuild_array_layout(current) };
+    current
 }
 
 #[cfg(feature = "keepalive-anchors")]

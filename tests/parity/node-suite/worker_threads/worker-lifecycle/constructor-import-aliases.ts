@@ -27,6 +27,6 @@ await new Promise<void>((resolve) => {
   channel.port1.postMessage("alias-delivery");
 });
 
-const worker = new Thread("./natural-exit-worker.cjs");
+const worker = new Thread("./fixtures/natural-exit-worker.cjs");
 worker.on("message", (message) => console.log("worker message:", message));
 worker.on("exit", (code) => console.log("worker exit:", code));

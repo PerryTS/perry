@@ -193,7 +193,10 @@ fn recorded_evaluation(candidate: f64, cid: u32) -> Option<f64> {
     {
         super::capture_owner_for_template(candidate, cid)
     } else {
-        super::field_get_set::class_evaluation_of(candidate, cid)
+        super::field_get_set::class_evaluation_of(candidate, cid).or_else(|| {
+            let own = super::field_get_set::private_evaluation_brand_value(candidate)?;
+            super::capture_owner_for_template(own, cid)
+        })
     }
 }
 
@@ -236,7 +239,9 @@ fn subclass_instance_evaluation(receiver: f64, cid: u32) -> Option<u64> {
 /// The capture array of a non-owner evaluation, or `None` for the owner.
 fn foreign_caps(receiver: f64, cid: u32) -> Option<*mut crate::array::ArrayHeader> {
     let evaluation = member_evaluation(receiver, cid)?;
-    if with_env(cid, |env| env.owner == evaluation) {
+    if with_env(cid, |env| env.owner == evaluation)
+        || !super::class_registry::is_class_object_value(f64::from_bits(evaluation))
+    {
         return None;
     }
     let caps = super::js_object_get_own_field_or_undef(

@@ -1,0 +1,1 @@
+A function that keeps a typed array's length and data pointer in registers across a loop no longer clears 64 bytes of its frame on every call: the zeroed cell that a value of another kind reads instead is one constant of the module (R-TA-HOLD-EMPTY). `PERRY_TA_HOLD_EMPTY=0` turns it off.

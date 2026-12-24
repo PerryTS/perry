@@ -122,21 +122,7 @@ pub(super) fn instanceof_dynamic<const ASK_HOOK: bool>(value: f64, mut type_ref:
             });
         }
     }
-    // `proxy instanceof C` uses the proxy's `[[GetPrototypeOf]]`, which (absent a
-    // trap) forwards to the target — so it is equivalent to `target instanceof
-    // C`. The proxy itself is a small registered id with no class chain, so
-    // without this it always returned false. Unwrap nested proxies (drizzle
-    // aliases columns as `new Proxy(column, …)` and its `is(value, type)` brand
-    // check relies on `value instanceof type`). Bounded to guard a cycle.
     let mut value = value;
-    let lhs_non_proxy = {
-        let mut depth = 0;
-        while depth < 16 && crate::proxy_hooks::proxy_is_proxy(value) != 0 {
-            value = crate::proxy_hooks::proxy_target(value);
-            depth += 1;
-        }
-        depth < 16
-    };
     // Spec step (InstanceofOperator): an OWN user-defined `@@hasInstance`
     // overrides even native constructor brand checks. The native generic hook
     // lives on Function.prototype, so the own-property gate distinguishes an
@@ -186,6 +172,24 @@ pub(super) fn instanceof_dynamic<const ASK_HOOK: bool>(value: f64, mut type_ref:
             }
         }
     }
+    // `proxy instanceof C` uses the proxy's `[[GetPrototypeOf]]`, which (absent a
+    // trap) forwards to the target — so it is equivalent to `target instanceof
+    // C`. The proxy itself is a small registered id with no class chain, so
+    // without this it always returned false. Unwrap nested proxies (drizzle
+    // aliases columns as `new Proxy(column, …)` and its `is(value, type)` brand
+    // check relies on `value instanceof type`). Bounded to guard a cycle.
+    // The hooks above were handed the proxy itself, and the hooks asked below (a
+    // class's lifted method, a bound function's target) get it as `operand`.
+    let operand = value;
+    let lhs_non_proxy = {
+        let mut depth = 0;
+        while depth < super::MAX_PROXY_LAYERS && crate::proxy_hooks::proxy_is_proxy(value) != 0 {
+            value = crate::proxy_hooks::proxy_target(value);
+            depth += 1;
+        }
+        depth < super::MAX_PROXY_LAYERS
+    };
+    let unwrapped = lhs_non_proxy && operand.to_bits() == value.to_bits();
     // #6558 sibling: `mod instanceof WebAssembly.Module` for the wasm-host
     // module wrapper. Its `[[Prototype]]` does not reach the namespace ctor's
     // `.prototype`, so brand-check its GC-aware internal wrapper identity.
@@ -272,7 +276,7 @@ pub(super) fn instanceof_dynamic<const ASK_HOOK: bool>(value: f64, mut type_ref:
         let target = crate::closure::js_closure_get_capture_f64(closure, 0);
         // OrdinaryHasInstance step 2 is InstanceofOperator on the target: its
         // hook is asked in either form.
-        return js_instanceof_dynamic(value, target);
+        return js_instanceof_dynamic(operand, target);
     }
     // Class identity comes from the constructor function object. Numeric
     // INT32 words never supply an instanceof RHS class id.
@@ -304,19 +308,11 @@ pub(super) fn instanceof_dynamic<const ASK_HOOK: bool>(value: f64, mut type_ref:
         // A class-ref immediate had only its own keys asked.
         if rhs.closure.is_some() {
             return super::static_dispatch::instanceof_class_resolved(
-                value,
-                class_id,
-                type_ref,
-                primitive,
-                lhs_non_proxy,
+                operand, class_id, type_ref, primitive, unwrapped,
             );
         }
         return super::static_dispatch::instanceof_classified(
-            value,
-            class_id,
-            type_ref,
-            primitive,
-            lhs_non_proxy,
+            operand, class_id, type_ref, primitive, unwrapped,
         );
     }
     // #9502: a heap class object's template id identifies its code, not its

@@ -30,6 +30,7 @@ mod serde_prototypes;
 use crate::object::ObjectHeader;
 use crate::string::js_string_from_bytes;
 use crate::value::JSValue;
+pub(crate) use serde_prototypes::subclass_init as serde_subclass_init;
 
 // Symbol retention: these `#[unsafe(no_mangle)]` entry points are emitted only by
 // codegen's `node:v8` dispatch — no Rust caller references them, so the
@@ -408,7 +409,7 @@ unsafe fn build_v8_instance(module: &str, id: usize) -> f64 {
     crate::object::install_native_module_vtable();
     // `new v8.Serializer()` lowers straight to its factory without reading the
     // namespace, so arm the v8 attach hook before the constructor below is minted.
-    crate::object::nm_register_v8_constructor_hooks();
+    crate::object::js_nm_install_v8();
     let scope = crate::gc::RuntimeHandleScope::new();
     let constructor = crate::object::bound_native_callable_export_value(
         "v8",
@@ -457,7 +458,8 @@ unsafe fn build_v8_instance(module: &str, id: usize) -> f64 {
     })
 }
 
-/// Read the registry id out of a v8 instance object's field[1].
+/// Read the registry id out of a v8 instance object's field[1], or out of the
+/// element an instance of a subclass keeps it in.
 pub(crate) fn v8_instance_id_from_value(val: f64) -> usize {
     let jsv = JSValue::from_bits(val.to_bits());
     if !jsv.is_pointer() {
@@ -465,6 +467,9 @@ pub(crate) fn v8_instance_id_from_value(val: f64) -> usize {
     }
     {
         let obj = (val.to_bits() & crate::value::POINTER_MASK) as *mut ObjectHeader;
+        if crate::object::js_object_get_class_id(obj) != crate::object::NATIVE_MODULE_CLASS_ID {
+            return serde_prototypes::subclass_id(val);
+        }
         let f = crate::object::js_object_get_field(obj, 1);
         if f.is_number() {
             f.as_number() as usize
@@ -488,9 +493,8 @@ pub extern "C" fn js_v8_serializer_new(default_flag: f64) -> f64 {
     unsafe { build_v8_instance(module, id) }
 }
 
-/// `new v8.Deserializer(buffer)` / `new v8.DefaultDeserializer(buffer)`.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_v8_deserializer_new(buffer: f64, default_flag: f64) -> f64 {
+/// Allocate the state of a deserializer over `buffer`, and return its id.
+fn new_deserializer_state(buffer: f64) -> usize {
     let bytes = unsafe { input_bytes(buffer) };
     let Some(bytes) = bytes else {
         crate::fs::validate::throw_type_error_with_code(
@@ -498,7 +502,13 @@ pub extern "C" fn js_v8_deserializer_new(buffer: f64, default_flag: f64) -> f64 
             "ERR_INVALID_ARG_TYPE",
         );
     };
-    let id = crate::child_process::v8_class_deserializer_new(bytes);
+    crate::child_process::v8_class_deserializer_new(bytes)
+}
+
+/// `new v8.Deserializer(buffer)` / `new v8.DefaultDeserializer(buffer)`.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_v8_deserializer_new(buffer: f64, default_flag: f64) -> f64 {
+    let id = new_deserializer_state(buffer);
     let module = if default_flag.to_bits() == crate::value::TAG_TRUE {
         "v8.DefaultDeserializer"
     } else {

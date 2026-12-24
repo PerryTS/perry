@@ -76,6 +76,9 @@ fn is_canonical_numeric_index_string(name: &str) -> bool {
 /// and every other primitive via its natural string coercion. We must special-
 /// case Symbols because `js_jsvalue_to_string` on a Symbol itself throws.
 pub(super) unsafe fn describe_in_operand(value: f64) -> String {
+    if let Some(text) = crate::string::key_object_inspected(value) {
+        return text.to_string();
+    }
     let jv = JSValue::from_bits(value.to_bits());
     if jv.is_undefined() {
         return "undefined".to_string();
@@ -649,7 +652,7 @@ fn object_has_property_generic(obj: f64, key: f64) -> f64 {
     // key through the same handle property dispatcher reads use (present iff it
     // resolves to a non-undefined value), and otherwise report absent — never
     // fall through to a heap deref. (Regression from #6434, which narrowed the
-    // blanket handle-band guard to the fetch band; test_gap_handle_band_object_ops
+    // blanket handle-band guard to the fetch band; node-suite/zlib/handle-band-object-ops
     // `"__nope" in Blob/Hash`.)
     if crate::value::addr_class::is_handle_band(obj_addr as usize) {
         if key_val.is_any_string() {

@@ -4,7 +4,7 @@ process.chdir("tests/parity/node-suite/worker_threads/environment-data");
 const buffer = new Uint8Array([9, 8, 7]).buffer;
 setEnvironmentData("invalid", () => {});
 try {
-  new Worker("./payload-transaction-worker.cjs", {
+  new Worker("./fixtures/payload-transaction-worker.cjs", {
     workerData: buffer,
     transferList: [buffer],
   });
@@ -22,7 +22,7 @@ setEnvironmentData("order", {
   },
 });
 try {
-  new Worker("./payload-transaction-worker.cjs", {
+  new Worker("./fixtures/payload-transaction-worker.cjs", {
     workerData: () => 1,
     transferList: [buffer],
   });
@@ -34,7 +34,7 @@ let reads = 0;
 let count = 1;
 const shared = { get count() { reads++; return count; } };
 setEnvironmentData("alias", shared);
-const worker = new Worker("./payload-transaction-worker.cjs", { workerData: shared });
+const worker = new Worker("./fixtures/payload-transaction-worker.cjs", { workerData: shared });
 console.log("getter reads:", reads);
 count = 9;
 worker.on("message", (message) => console.log("snapshot:", message.same, message.count));

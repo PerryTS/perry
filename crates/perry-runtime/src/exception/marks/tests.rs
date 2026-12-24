@@ -234,6 +234,18 @@ pub(super) mod private_lexical_brand {
     }
 }
 
+pub(super) mod active_class_evaluation {
+    pub(in super::super) fn depth() -> usize {
+        crate::object::active_class_evaluations_depth()
+    }
+    pub(in super::super) fn push(_: u32, mark: usize) {
+        crate::object::push_active_class_evaluation_at(
+            mark,
+            f64::from_bits(crate::value::TAG_UNDEFINED),
+        );
+    }
+}
+
 pub(super) mod derived_super_binding {
     pub(in super::super) fn depth() -> usize {
         crate::object::derived_super_binding_len()
@@ -351,6 +363,7 @@ fn each_skipped_unwind_turns_its_witness_red() {
         "static_private_owner",
         "private_lexical_brand",
         "derived_super_binding",
+        "active_class_evaluation",
         "private_member_access_hints",
         "to_primitive",
         "stringify",
@@ -528,7 +541,7 @@ fn wasm_checkpoint_restores_nonempty_async_contexts() {
 #[cfg(not(windows))]
 fn catch_stack_record_reads_each_stack_depth() {
     type Field = fn(&super::CatchStackDepths) -> usize;
-    let stacks: [(&str, fn() -> usize, fn(u32, usize), Field); 11] = [
+    let stacks: [(&str, fn() -> usize, fn(u32, usize), Field); 12] = [
         (
             "async_context",
             async_context::depth,
@@ -565,6 +578,12 @@ fn catch_stack_record_reads_each_stack_depth() {
             derived_super_binding::depth,
             derived_super_binding::push,
             |d| d.derived_super_binding,
+        ),
+        (
+            "active_class_evaluation",
+            active_class_evaluation::depth,
+            active_class_evaluation::push,
+            |d| d.active_class_evaluation,
         ),
         (
             "private_member_access_hints",

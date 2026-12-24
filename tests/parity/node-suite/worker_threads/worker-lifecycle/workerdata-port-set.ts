@@ -8,7 +8,7 @@ process.chdir("tests/parity/node-suite/worker_threads/worker-lifecycle");
 
 const channel = new MessageChannel();
 try {
-  const worker = new Worker("./workerdata-port-container-worker.cjs", {
+  const worker = new Worker("./fixtures/workerdata-port-container-worker.cjs", {
     workerData: {
       kind: "set",
       container: new Set([channel.port1]),

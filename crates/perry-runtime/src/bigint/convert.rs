@@ -60,6 +60,9 @@ pub extern "C" fn js_bigint_from_f64(value: f64) -> *mut BigIntHeader {
     // dropping it to the `value as i64` fallback (NaN → 0n). Route through
     // the unified decoder, which materializes SSO bytes onto the heap.
     if jsval.is_any_string() {
+        if crate::string::key_object_inspected(value).is_some() {
+            throw_bigint_syntax_error("Cannot convert [object KeyObject] to a BigInt");
+        }
         let ptr = crate::value::js_get_string_pointer_unified(value)
             as *const crate::string::StringHeader;
         if !ptr.is_null() {

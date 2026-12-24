@@ -387,14 +387,10 @@ pub fn lower_fn_decl(ctx: &mut LoweringContext, fn_decl: &ast::FnDecl) -> Result
     ctx.exit_type_param_scope();
 
     // Track generator functions so for-of can use iterator protocol.
-    // Async generators are tracked separately so for-of paths can wrap
-    // `__iter.next()` in `Expr::Await` (`async function*` returns
-    // `Promise<{value, done}>`).
     if fn_decl.function.is_generator {
         ctx.generator_func_names.insert(name.clone());
-        if fn_decl.function.is_async {
-            ctx.async_generator_func_names.insert(name.clone());
-        }
+        ctx.generator_func_ids
+            .insert(func_id, fn_decl.function.is_async);
     }
 
     Ok(Function {

@@ -441,7 +441,7 @@ fn get_builtin_module_is_require_for_reach() {
     // `getBuiltinModule` member is matched on any object.
     let local = reach("function f(process) { process.getBuiltinModule(name); }");
     assert!(local.top.contains(&RealmTop::DynamicModule), "{local:?}");
-    // Through a global object, as test_gap_worker_zlib_stream.ts's helper does.
+    // Through a global object, as node-suite/worker_threads/worker-zlib-stream.ts's helper does.
     for source in [
         "const s = globalThis.process.getBuiltinModule(\"node:fs\");",
         "const s = (globalThis as any).process.getBuiltinModule(\"node:fs\");",

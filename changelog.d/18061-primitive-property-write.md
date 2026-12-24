@@ -1,0 +1,1 @@
+- A strict write to a property of a primitive throws, in Node's words: `Cannot create property 'foo' on string 'x'`, `Cannot assign to read only property '0' of string 'x'`. A computed write to a string or a symbol was silent and other primitives were called `#<Object>`. A setter on the primitive's prototype chain runs, with the primitive as `this`.

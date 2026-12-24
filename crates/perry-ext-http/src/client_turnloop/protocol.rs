@@ -27,6 +27,8 @@ pub(super) enum Effect {
         reason: String,
         headers: Vec<(String, String)>,
         head: Vec<u8>,
+        /// The HTTP/1 minor.
+        version: u8,
     },
 }
 
@@ -104,7 +106,15 @@ pub(crate) fn dial_host(url: &url::Url) -> Option<String> {
     })
 }
 
+/// Node hands over the socket of a CONNECT with any answer to it.
+fn is_connect(out: &Outbound) -> bool {
+    out.method == "CONNECT"
+}
+
 fn streams(out: &Outbound) -> bool {
+    if is_connect(out) {
+        return false;
+    }
     match out.mode {
         Mode::Normal | Mode::Continue => true,
         Mode::Trailers => false,
@@ -263,7 +273,10 @@ fn send_request(conn: &mut Conn, fx: &mut Vec<Effect>) {
 
     let out = &ex.out;
     let absolute = out.proxy.is_some() && !out.key.https;
-    let target = wire::request_target(&out.url, absolute);
+    let target = match &out.target {
+        Some(target) => target.clone(),
+        None => wire::request_target(&out.url, absolute),
+    };
     let mut extra = out.extra.clone();
     if absolute {
         if let Some(credentials) = out.proxy.as_ref().and_then(wire::basic_credentials) {
@@ -418,7 +431,13 @@ fn process(conn: &mut Conn, fx: &mut Vec<Effect>) {
                 }
             }
             Decoded::Informational(status) => on_informational(conn, status, fx),
-            Decoded::Head(head, reason) => on_head(conn, head, reason, fx),
+            Decoded::Head(head, reason) => {
+                on_head(conn, head, reason, fx);
+                if conn.exchange.as_ref().is_some_and(|ex| is_connect(&ex.out)) {
+                    on_upgrade(conn, fx);
+                    return;
+                }
+            }
             Decoded::Body(chunk) => on_body(conn, chunk, fx),
             Decoded::Trailers(trailers) => {
                 if let Some(ex) = conn.exchange.as_mut() {
@@ -549,7 +568,9 @@ fn on_body(conn: &mut Conn, chunk: Vec<u8>, fx: &mut Vec<Effect>) {
 
 fn on_upgrade(conn: &mut Conn, fx: &mut Vec<Effect>) {
     let requested = conn.exchange.as_ref().is_some_and(|ex| {
-        ex.out.mode == Mode::Upgrade && ex.head.as_ref().is_some_and(|head| head.status == 101)
+        ex.head.as_ref().is_some_and(|head| {
+            is_connect(&ex.out) || ex.out.mode == Mode::Upgrade && head.status == 101
+        })
     });
     if !requested {
         finish(conn, true, fx);
@@ -558,10 +579,10 @@ fn on_upgrade(conn: &mut Conn, fx: &mut Vec<Effect>) {
     let Some(ex) = take_exchange(conn, fx) else {
         return;
     };
-    // `requested` proved this exchange has a 101 head. take_exchange only
+    // `requested` proved this exchange has an answer's head. take_exchange only
     // moves that same exchange and queues owned effects; no JS runs or head
     // mutation occurs between the proof and this extraction.
-    let head = ex.head.expect("requested upgrade has its proven 101 head");
+    let head = ex.head.expect("requested upgrade has its proven head");
     // TLS remains on the Socket. Parser disposal cannot discard the session.
     fx.push(Effect::Upgrade {
         request: ex.out.request_handle,
@@ -569,6 +590,7 @@ fn on_upgrade(conn: &mut Conn, fx: &mut Vec<Effect>) {
         reason: head.reason,
         headers: head.headers,
         head: std::mem::take(&mut conn.inbuf),
+        version: head.version,
     });
     conn.phase = Phase::Closing;
 }

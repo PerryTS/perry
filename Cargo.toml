@@ -524,7 +524,7 @@ turnloop = "=0.1.0-beta.2"
 # which owns its OWN `Driver` and drops every completion whose token it did not
 # issue; Perry already owns a `turnloop::Loop` and routes P1/P2/P3 tokens
 # through it, so the codecs are driven sans-I/O over the P1 socket layer
-# instead (docs/turnloop/p5-report.md, "Why sans-I/O").
+# instead.
 #
 # `ring` is EXPLICIT here because alpha.7 made it an optional-but-default
 # feature of turnloop-tls (turnloop-http's `ring` only forwards to it and has no
@@ -550,9 +550,9 @@ turnloop-tls = { version = "=0.1.0-beta.2", default-features = false, features =
 # replace tokio-tungstenite everywhere in the tree. Default features only --
 # the `turnloop` feature pulls turnloop-io's LocalExecutor, which Perry cannot
 # adopt for the same reason P5 recorded (it builds its own Driver and drops
-# every completion it did not issue). See docs/turnloop/ws-report.md.
+# every completion it did not issue).
 turnloop-websocket = { version = "=0.1.0-beta.2", default-features = false }
-# turnloop P7 (docs/turnloop/p7-report.md): the sans-I/O database protocol
+# turnloop P7: the sans-I/O database protocol
 # cores that replace sqlx on the
 # paths Perry's bindings own. Default features only, for the same reason as the
 # two above — with the `turnloop` feature off these crates depend on neither
@@ -649,7 +649,7 @@ perry-component-io = { path = "crates/perry-component-io" }
 # `wasm-host` must stay out of `default`, generalized to all heavy features.
 perry-runtime = { path = "crates/perry-runtime", version = "0.5.1011", default-features = false }
 perry-ffi = { path = "crates/perry-ffi", version = "0.6.0" }
-# turnloop P11 (docs/turnloop/p11-report.md): the one copy of P6's outbound TLS
+# turnloop P11: the one copy of P6's outbound TLS
 # client session — no socket, no loop, no I/O — shared by perry-stdlib's fetch
 # and SMTP engines (which drive it from a completion sink) and by
 # perry-http-client (which drives it from a blocking call on a loop it owns).

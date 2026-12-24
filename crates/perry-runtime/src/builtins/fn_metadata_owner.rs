@@ -528,6 +528,46 @@ impl BundleFunctionNames<'_> {
         self.best(&|code| code <= ip, &|code, seen| code >= seen)
     }
 }
+/// The entries of the lowest and the highest named body in the program, and
+/// where the highest one ends when the image tells: the runtime's code can
+/// follow it directly.
+#[cfg(any(
+    target_vendor = "apple",
+    all(target_os = "linux", target_arch = "aarch64")
+))]
+#[derive(Clone, Copy)]
+pub(crate) struct NamedCode {
+    pub(crate) first: usize,
+    pub(crate) last: usize,
+    pub(crate) end: Option<usize>,
+}
+
+#[cfg(any(
+    target_vendor = "apple",
+    all(target_os = "linux", target_arch = "aarch64")
+))]
+impl BundleFunctionNames<'_> {
+    /// The walk that finds the bounds reads every record, so it runs once per
+    /// set of images.
+    pub(crate) fn bounds(&self) -> Option<NamedCode> {
+        static FOUND: Mutex<Option<(usize, NamedCode)>> = Mutex::new(None);
+        let mut found = FOUND.lock().ok()?;
+        match *found {
+            Some((images, bounds)) if images == self.0.len() => Some(bounds),
+            _ => {
+                let last = self.last_key_value()?.0;
+                let bounds = NamedCode {
+                    first: self.first_key_value()?.0,
+                    last,
+                    end: crate::eh_walker::function_end_for(last),
+                };
+                *found = Some((self.0.len(), bounds));
+                Some(bounds)
+            }
+        }
+    }
+}
+
 pub(crate) fn with_bundle_function_names<R>(
     read: impl FnOnce(&BundleFunctionNames<'_>) -> R,
 ) -> Option<R> {

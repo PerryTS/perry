@@ -258,6 +258,7 @@ fn lower_stmts_from(
     crate::expr::class_guard_memo::close(ctx);
     crate::expr::map_entry_fusion::close_list(ctx, stmts);
     end_var_proofs(ctx, stmts);
+    let_buffer_views::end_views_of_only_stores(ctx, stmts);
     ctx.ready_cell_roots.pop_list();
     ctx.numeric_order_ready.pop_list();
     lowered
@@ -419,6 +420,7 @@ fn lower_stmts_list(
         crate::expr::class_guard_memo::after_stmt(ctx);
         crate::expr::map_entry_fusion::after_stmt(ctx, stmts, i);
         lowered?;
+        let_buffer_views::start_view_at_only_store(ctx, stmts, i)?;
         if let Some(id) = ctx.born_let.take() {
             anyhow::bail!("closure birth table: declaration of local {id} was not lowered as born");
         }
@@ -531,6 +533,9 @@ pub(crate) fn lower_stmt(ctx: &mut FnCtx<'_>, stmt: &Stmt) -> Result<()> {
     }
     if held {
         crate::expr::ta_hold::exit_loop(ctx);
+    }
+    if lowered.is_ok() {
+        crate::expr::ta_resolve::declared(ctx, stmt);
     }
     if !straight {
         crate::expr::layout_read::end_run(ctx);

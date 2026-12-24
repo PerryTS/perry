@@ -6,6 +6,9 @@ pub(super) struct ClientRequestSurfaceState {
     pub(super) destroyed: bool,
     /// `url` as the constructor parsed it, until the transport takes it.
     pub(super) parsed_url: Option<url::Url>,
+    /// The request-target where it is not the path of `url`
+    /// ([`crate::request_target::Target::written`]).
+    pub(super) written_target: Option<String>,
 }
 
 unsafe extern "C" {
@@ -623,6 +626,7 @@ fn dispatch_property(handle: Handle, property: &str) -> Option<f64> {
         "once" => Some(b"once"),
         "addListener" => Some(b"addListener"),
         "prependListener" => Some(b"prependListener"),
+        "prependOnceListener" => Some(b"prependOnceListener"),
         "removeListener" => Some(b"removeListener"),
         "off" => Some(b"off"),
         "removeAllListeners" => Some(b"removeAllListeners"),
@@ -631,6 +635,8 @@ fn dispatch_property(handle: Handle, property: &str) -> Option<f64> {
         "setHeader" => Some(b"setHeader"),
         "setTimeout" => Some(b"setTimeout"),
         "listenerCount" => Some(b"listenerCount"),
+        "listeners" => Some(b"listeners"),
+        "rawListeners" => Some(b"rawListeners"),
         "getHeader" => Some(b"getHeader"),
         "hasHeader" => Some(b"hasHeader"),
         "removeHeader" => Some(b"removeHeader"),
@@ -674,20 +680,7 @@ fn dispatch_property(handle: Handle, property: &str) -> Option<f64> {
         })
         .unwrap_or_else(undefined_value),
         "path" => with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
-            let path = url::Url::parse(&req.url)
-                .map(|u| {
-                    let mut path = u.path().to_string();
-                    if path.is_empty() {
-                        path.push('/');
-                    }
-                    if let Some(q) = u.query() {
-                        path.push('?');
-                        path.push_str(q);
-                    }
-                    path
-                })
-                .unwrap_or_default();
-            string_value(&path)
+            string_value(&crate::request_target::path(req))
         })
         .unwrap_or_else(undefined_value),
         // #4909 — `out.constructor.name` discrimination (the corpus
@@ -858,21 +851,23 @@ fn dispatch_method(handle: Handle, method: &str, args: &[f64]) -> Option<f64> {
             }
             handle_value(handle)
         }
-        "once" => {
+        "once" | "prependOnceListener" => {
             let event = string_arg(args, 0).unwrap_or_default();
             let callback = client_outgoing::callback_from_bits(arg_bits(1));
             if !event.is_empty() && callback != 0 {
                 let raw_wrapper = create_client_once_wrapper(handle, &event, callback, false);
                 with_handle_mut::<ClientRequestHandle, _, _>(handle, |request| {
-                    request
-                        .listeners
-                        .entry(event.clone())
-                        .or_default()
-                        .push(ClientEventListener {
-                            callback,
-                            raw_wrapper,
-                            once: true,
-                        });
+                    let listeners = request.listeners.entry(event.clone()).or_default();
+                    let listener = ClientEventListener {
+                        callback,
+                        raw_wrapper,
+                        once: true,
+                    };
+                    if method == "once" {
+                        listeners.push(listener);
+                    } else {
+                        listeners.insert(0, listener);
+                    }
                 });
             }
             handle_value(handle)

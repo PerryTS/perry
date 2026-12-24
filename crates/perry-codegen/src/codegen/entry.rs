@@ -212,8 +212,11 @@ pub(super) fn compile_module_entry(
     // only; one with top-level await or a worker has no image.
     let snap_image = crate::stubs::snap_image_run() && !entry_in_init;
     // CTEVAL (`PERRY_CTEVAL`, the driver installs the collector only for a
-    // plain host program): the runner takes over here when the run asks.
-    let cteval = super::cteval::active().is_some() && !entry_in_init;
+    // plain host program): the runner takes over here when the run asks. It
+    // traps each module body and exits before `js_run_entry`, so an error at
+    // build time reaches no listener of the program.
+    let cteval = super::cteval::active().is_some()
+        && (!entry_in_init || (trapped_entry && !llmod.program_has_worker));
     if !is_entry || entry_in_init {
         module_init::compile_module_init(
             llmod,
@@ -1372,6 +1375,7 @@ pub(super) fn compile_module_entry(
             nopoll_private: None,
             nopoll_resumed_init: None,
             ta_held: Default::default(),
+            ta_resolves: Default::default(),
             ta_hold_regions: Vec::new(),
             ta_int_cmp_off: false,
             nopoll_live: Default::default(),
@@ -1538,31 +1542,31 @@ pub(super) fn compile_module_entry(
                 ctx.block()
                     .call_void("js_snap_entry_module", &[(I32, worker)]);
             }
+            let esm = entry_evaluates_as_esm(hir, cross_module);
+            let esm_arg = if esm { "1" } else { "0" };
             if trapped_entry {
                 let evaluate = format!(
                     "ptrtoint (ptr @{} to i64)",
                     entry_evaluate_name(module_prefix)
                 );
-                let esm = if entry_evaluates_as_esm(hir, cross_module) {
-                    "1"
-                } else {
-                    "0"
-                };
                 ctx.block()
-                    .call_void("js_run_entry", &[(I64, &evaluate), (I32, esm)]);
+                    .call_void("js_run_entry", &[(I64, &evaluate), (I32, esm_arg)]);
             } else if cross_module.program_has_tla {
-                if entry_evaluates_as_esm(hir, cross_module) {
+                if esm {
                     ctx.block().call_void("js_mark_entry_module_esm", &[]);
                 }
                 let record =
                     ctx.block()
                         .call(I64, &format!("{}__async_record", module_prefix), &[]);
-                let run = if cross_module.app_metadata.may_take_uncaught {
-                    "js_async_module_entry_reporting"
+                if cross_module.app_metadata.may_take_uncaught {
+                    ctx.block().call_void(
+                        "js_async_module_entry_reporting",
+                        &[(I64, &record), (I32, esm_arg)],
+                    );
                 } else {
-                    "js_async_module_entry"
-                };
-                ctx.block().call_void(run, &[(I64, &record)]);
+                    ctx.block()
+                        .call_void("js_async_module_entry", &[(I64, &record)]);
+                }
             } else {
                 ctx.block()
                     .call_void(&format!("{}__init", module_prefix), &[]);
@@ -1980,10 +1984,10 @@ pub(super) fn compile_module_entry(
             llmod.declare_function(&name, ret, &params);
         }
         for ic_name in &ic_globals {
-            llmod.add_raw_global(crate::expr::inline_cache_global_definition(ic_name));
+            llmod.add_site_global(crate::expr::inline_cache_global_definition(ic_name));
         }
         for raw in &typed_parse_rodata {
-            llmod.add_raw_global(raw.clone());
+            llmod.add_site_global(raw.clone());
         }
         // Plugin ABI shim — emitted once, from the dylib/staticlib's entry
         // module (this is where the top-level `activate`/`deactivate` exports

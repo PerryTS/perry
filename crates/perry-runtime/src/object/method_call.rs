@@ -1272,7 +1272,7 @@ unsafe fn function_receiver_inherited_get(
 
 /// The compiler's unpatched `slice` site, after its String arm declined.
 /// Arguments must be order-free and `argc <= 2`. The receiver's existing
-/// Array shape proves no own method or custom prototype; every other case
+/// Array shape proves no own `slice` or custom prototype; every other case
 /// retains the ordinary dispatcher in this one shared operation helper.
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_array_slice_method(
@@ -1294,8 +1294,35 @@ pub unsafe extern "C-unwind" fn js_array_slice_method(
                 let result = crate::array::js_array_slice_values(array, start, end);
                 return crate::value::js_nanbox_pointer(result as i64);
             }
+            if !array.is_null() && !crate::array::array_property_bag_resolved(array).is_null() {
+                return slice_named_array(recv, start, end, argc);
+            }
         }
     }
+    slice_by_name(recv, start, end, argc)
+}
+
+/// [`js_array_slice_method`] on an array with a named layout: the direct body
+/// when that layout proves the array owns no `slice`.
+#[inline(never)]
+unsafe fn slice_named_array(recv: f64, start: f64, end: f64, argc: usize) -> f64 {
+    // The first use of the atom allocates it.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let [recv, start, end] = [recv, start, end].map(|v| scope.root_nanbox_f64(v));
+    let key = crate::JSValue::string_ptr(crate::string::static_key_atom(b"slice")).bits();
+    let (start, end) = (start.get_nanbox_f64(), end.get_nanbox_f64());
+    match super::builtin_method::array_recv(recv.get_nanbox_f64(), key) {
+        Some(live) => {
+            let array = (live.to_bits() & crate::value::POINTER_MASK) as usize;
+            let result = crate::array::js_array_slice_values(array as *const _, start, end);
+            crate::value::js_nanbox_pointer(result as i64)
+        }
+        None => slice_by_name(recv.get_nanbox_f64(), start, end, argc),
+    }
+}
+
+/// [`js_array_slice_method`]'s ordinary dispatcher.
+unsafe fn slice_by_name(recv: f64, start: f64, end: f64, argc: usize) -> f64 {
     let args = [start, end];
     if !crate::object::builtin_proto::receiver_pristine(recv) {
         if let Some(value) =

@@ -1,17 +1,13 @@
 use perry_ffi::get_handle;
 
 use crate::server::http2_server::{
-    bind_handle_method, bool_value, empty_object_value, pairs_to_js_object, Http2StreamHandle,
+    bind_handle_method, bool_value, emitter, empty_object_value, server_stream, Http2StreamHandle,
 };
 use crate::server::request::handle_to_pointer_f64;
 use crate::server::types::TAG_UNDEFINED;
 
-/// What only a server stream answers to (`http2_server::server_stream`).
-static SERVER_METHODS: [&[u8]; 14] = [
-    b"once",
-    b"prependOnceListener",
-    b"removeListener",
-    b"off",
+/// The members of a stream that has its messages (`http2_server::server_stream`).
+static SERVER_METHODS: [&[u8]; 10] = [
     b"read",
     b"pause",
     b"resume",
@@ -44,8 +40,9 @@ pub unsafe extern "C" fn js_ext_http2_stream_dispatch_property(
             String::from_utf8_lossy(std::slice::from_raw_parts(property_ptr, property_len))
                 .into_owned();
         match property.as_str() {
-            "on" => bind_handle_method(handle, b"on"),
-            "addListener" => bind_handle_method(handle, b"addListener"),
+            name if let Some(method) = emitter::method(handle, name) => {
+                bind_handle_method(handle, method)
+            }
             "setEncoding" => bind_handle_method(handle, b"setEncoding"),
             "pushAllowed" => bool_value(false),
             name if let Some(method) = server_method(handle, name) => {
@@ -62,8 +59,8 @@ pub unsafe extern "C" fn js_ext_http2_stream_dispatch_property(
             "respondWithFile" => bind_handle_method(handle, b"respondWithFile"),
             "sendTrailers" => bind_handle_method(handle, b"sendTrailers"),
             "id" => get_handle::<Http2StreamHandle>(handle)
-                .map(|s| s.id as f64)
-                .unwrap_or(0.0),
+                .filter(|s| !s.pending)
+                .map_or(undef, |s| s.id as f64),
             "pending" => bool_value(
                 get_handle::<Http2StreamHandle>(handle)
                     .map(|s| s.pending)
@@ -87,24 +84,8 @@ pub unsafe extern "C" fn js_ext_http2_stream_dispatch_property(
             "rstCode" => get_handle::<Http2StreamHandle>(handle)
                 .map(|s| f64::from(s.rst_code as u32))
                 .unwrap_or(0.0),
-            "headersSent" => bool_value(
-                get_handle::<Http2StreamHandle>(handle)
-                    .map(|s| s.headers_sent)
-                    .unwrap_or(false),
-            ),
-            "sentHeaders" => match get_handle::<Http2StreamHandle>(handle) {
-                Some(stream) if stream.exchange.is_none() => {
-                    pairs_to_js_object(&stream.sent_headers)
-                }
-                Some(stream) if stream.headers_sent => {
-                    let scope = perry_ffi::TransientRootScope::enter();
-                    let headers = scope.root_nanbox(pairs_to_js_object(&stream.sent_headers));
-                    let status = f64::from(stream.response_status);
-                    perry_ffi::runtime_set(headers.get(), b":status", status);
-                    headers.get()
-                }
-                _ => undef,
-            },
+            "headersSent" => bool_value(server_stream::head_is_sent(handle)),
+            "sentHeaders" => server_stream::sent_headers(handle),
             "session" => get_handle::<Http2StreamHandle>(handle)
                 .map(|s| handle_to_pointer_f64(s.session_handle))
                 .unwrap_or(undef),

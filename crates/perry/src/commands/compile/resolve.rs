@@ -435,17 +435,27 @@ fn append_extension(stem: &Path, ext: &str) -> PathBuf {
     PathBuf::from(s)
 }
 
+/// All extensions in order of preference (TypeScript sources first, then
+/// their JS counterparts, then data). `.cts` sits with the other TS
+/// extensions so a bare specifier resolves to a `.cts` source directly,
+/// consistent with `.mts`/`.ts` — not only via the `.cjs` counterpart fallback.
+const IMPORT_EXTENSIONS: [&str; 8] = [
+    ".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".cjs", ".json",
+];
+
+/// The same for `require`: Node appends `.js` and `.json` there and never
+/// `.mjs` or `.cjs`, which must not win over a file Node loads.
+const REQUIRE_EXTENSIONS: [&str; 8] = [
+    ".ts", ".tsx", ".mts", ".cts", ".js", ".json", ".mjs", ".cjs",
+];
+
 /// Try to resolve a path with common extensions
 /// Prefers TypeScript source files over JavaScript for native compilation
 pub(super) fn resolve_with_extensions(base: &Path) -> Option<PathBuf> {
-    // All extensions in order of preference (TypeScript sources first, then
-    // their JS counterparts, then data). `.cts` sits with the other TS
-    // extensions so a bare specifier resolves to a `.cts` source directly,
-    // consistent with `.mts`/`.ts` — not only via the `.cjs` counterpart fallback.
-    let all_extensions = [
-        ".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".cjs", ".json",
-    ];
+    resolve_in_order(base, &IMPORT_EXTENSIONS)
+}
 
+fn resolve_in_order(base: &Path, all_extensions: &[&str]) -> Option<PathBuf> {
     // Check if the path has an explicit JS extension - if so, try its TS source
     // counterpart(s) first (`.cjs`→`.cts`, `.mjs`→`.mts`, `.js`→`.ts`/`.tsx`).
     if let Some(ext) = base.extension().and_then(|e| e.to_str()) {
@@ -548,7 +558,7 @@ pub(super) fn resolve_with_extensions(base: &Path) -> Option<PathBuf> {
             .and_then(|pkg| pkg.get("main")?.as_str().map(PathBuf::from));
         if let Some(entry) = main.map(|main| base.join(main)) {
             if !entry.components().eq(base.components()) {
-                if let Some(resolved) = resolve_with_extensions(&entry) {
+                if let Some(resolved) = resolve_in_order(&entry, all_extensions) {
                     return Some(resolved);
                 }
             }
@@ -716,6 +726,15 @@ pub(super) fn resolve_relative_import_path(
         .map(|resolved| resolved.canonical_path)
 }
 
+/// The file a relative `require` names.
+pub(super) fn resolve_relative_require_path(
+    specifier: &str,
+    source_path: &Path,
+) -> Option<PathBuf> {
+    resolve_relative_paths_in_order(specifier, source_path, &REQUIRE_EXTENSIONS)
+        .map(|resolved| resolved.canonical_path)
+}
+
 pub(super) struct ResolvedPath {
     pub source_path: PathBuf,
     pub canonical_path: PathBuf,
@@ -724,6 +743,14 @@ pub(super) struct ResolvedPath {
 pub(super) fn resolve_relative_import_paths(
     import_source: &str,
     importer_path: &Path,
+) -> Option<ResolvedPath> {
+    resolve_relative_paths_in_order(import_source, importer_path, &IMPORT_EXTENSIONS)
+}
+
+fn resolve_relative_paths_in_order(
+    import_source: &str,
+    importer_path: &Path,
+    extensions: &[&str],
 ) -> Option<ResolvedPath> {
     if !is_relative_specifier(import_source) {
         return None;
@@ -735,11 +762,11 @@ pub(super) fn resolve_relative_import_paths(
     // the filesystem about "a/../b" can follow the symlink before applying ".."
     // and accidentally probe the canonical sibling.
     let lexical = normalize_path_lexically(&resolved);
-    let source_path = resolve_with_extensions(&lexical).or_else(|| {
+    let source_path = resolve_in_order(&lexical, extensions).or_else(|| {
         if lexical == resolved {
             None
         } else {
-            resolve_with_extensions(&resolved)
+            resolve_in_order(&resolved, extensions)
         }
     })?;
     let canonical_path = source_path.canonicalize().ok()?;

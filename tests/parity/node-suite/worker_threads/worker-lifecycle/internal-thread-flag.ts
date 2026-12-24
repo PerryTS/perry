@@ -10,7 +10,7 @@ console.log(
   workerThreads.isMainThread,
 );
 
-const worker = new Worker("./internal-thread-worker.cjs");
+const worker = new Worker("./fixtures/internal-thread-worker.cjs");
 worker.on("message", (value: any) => {
   console.log("worker:", value.named, value.namespace, value.main);
 });

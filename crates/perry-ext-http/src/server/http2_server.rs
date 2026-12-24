@@ -16,7 +16,6 @@
 //! scope; the upgrade path stays HTTP/1.1-only.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use perry_ffi::{
@@ -42,8 +41,12 @@ unsafe extern "C" {
 }
 
 pub(crate) mod async_iterator;
+pub(crate) mod client_stream;
 mod controls;
 pub(crate) mod dispatch;
+pub(crate) mod emitter;
+pub(crate) mod headers;
+pub(crate) mod parked;
 mod pump;
 pub(crate) mod server_stream;
 mod session;
@@ -51,6 +54,7 @@ pub(crate) mod stream_state;
 mod turnloop_glue;
 mod turnloop_listen;
 
+pub(crate) use client_stream::bind_turnloop_stream_id;
 pub(crate) use controls::{
     numeric_value, queue_session_goaway, queue_session_ping, queue_session_settings,
 };
@@ -61,17 +65,15 @@ pub(crate) use pump::{
 #[cfg(test)]
 pub(crate) use session::tests::client_session as test_client_session;
 pub(crate) use session::{
-    client_request_ends_stream, local_client_connect_ready, local_server_handle_for_client,
-    local_server_session_event_ready, mark_server_sessions_closed, parse_headers_object,
-    start_client_request,
+    local_client_connect_ready, local_server_handle_for_client, local_server_session_event_ready,
+    mark_server_sessions_closed,
 };
 pub(crate) use turnloop_glue::{
-    announce_session, bind_turnloop_client_port, bind_turnloop_session, bind_turnloop_stream_id,
-    complete_turnloop_ping, complete_turnloop_settings, detach_turnloop_session,
-    mark_turnloop_client_connected, mark_turnloop_session_closed, mark_turnloop_session_ended,
-    mark_turnloop_settings_acked, mark_turnloop_stream_closed, queue_turnloop_client_body,
-    queue_turnloop_client_response, queue_turnloop_goaway, queue_turnloop_remote_settings,
-    queue_turnloop_session_error, queue_turnloop_session_tls_error, queue_turnloop_stream_cancel,
+    announce_session, bind_turnloop_client_port, bind_turnloop_session, complete_turnloop_ping,
+    complete_turnloop_settings, detach_turnloop_session, mark_turnloop_client_connected,
+    mark_turnloop_session_closed, mark_turnloop_session_ended, mark_turnloop_settings_acked,
+    mark_turnloop_stream_closed, queue_turnloop_goaway, queue_turnloop_protocol_error,
+    queue_turnloop_remote_settings, queue_turnloop_session_error, queue_turnloop_session_tls_error,
     queue_turnloop_stream_error, queue_turnloop_stream_reset, register_turnloop_server_session,
     register_turnloop_stream_handle, release_turnloop_session_socket, server_has_stream_listener,
     socket_of_session, turnloop_conn_of_session, turnloop_target_of_stream,
@@ -115,6 +117,11 @@ pub(crate) fn scan_h2_pending_event_roots(visitor: &mut perry_ffi::GcRootVisitor
                 }
                 _ => {}
             }
+            // Its handles are not reissued before it is dispatched.
+            let (session, stream) = pump::event_handles(event);
+            for handle in [session, stream].into_iter().flatten() {
+                visitor.visit_nanbox_f64_slot(&mut handle_to_pointer_f64(handle));
+            }
         }
     }
     if let Ok(mut queue) = H2_PENDING_EVENTS.lock() {
@@ -123,12 +130,6 @@ pub(crate) fn scan_h2_pending_event_roots(visitor: &mut perry_ffi::GcRootVisitor
     H2_DRAINED_EVENTS.with(|drained| {
         visit_event_callbacks(&mut drained.borrow_mut().iter_mut(), visitor);
     });
-}
-
-static NEXT_H2_STREAM_ID: AtomicI64 = AtomicI64::new(1);
-
-pub(crate) fn next_stream_id() -> i64 {
-    NEXT_H2_STREAM_ID.fetch_add(2, Ordering::SeqCst)
 }
 
 /// Backing struct for `http2.Http2SecureServer` JS-side handle.
@@ -213,24 +214,18 @@ pub struct Http2StreamHandle {
     pub aborted: bool,
     pub rst_code: i32,
     pub headers_sent: bool,
-    pub sent_headers: Vec<(String, String)>,
-    pub request_headers: HashMap<String, String>,
+    /// What the program sent as headers, or `undefined`.
+    pub sent_headers: f64,
+    /// What makes `sent_headers` when the program asks for it.
+    pub(crate) sent_entries: Option<headers::SentEntries>,
     pub listeners: HashMap<String, Vec<i64>>,
-    pub encoding: Option<String>,
-    pub response_status: u16,
-    /// A server stream's request and response.
+    /// The messages the stream reads from and writes to.
     pub(crate) exchange: Option<StreamExchange>,
-    /// A server stream's life. `closed` and `destroyed` follow from it.
+    /// `closed` and `destroyed` follow from it.
     pub(crate) state: Option<stream_state::StreamState>,
-    /// The turnloop connection this server stream belongs to; zero for a
-    /// stream with no connection behind it. When set, `id` carries the real
-    /// RFC 9113 stream id rather than the process-global odd counter.
+    /// The turnloop connection of the stream; zero without one.
     pub turnloop_conn: i64,
-    /// The client request went to the transport; a later `end()` must not open
-    /// a second stream.
-    pub request_started: bool,
-    /// The stream's `'close'` is queued; it fires once, after whichever
-    /// terminal event (`'end'`, `'error'`, a reset) retired the stream.
+    /// The transport's last word on the stream is queued.
     pub close_queued: bool,
 }
 
@@ -242,9 +237,12 @@ pub(crate) enum Http2PendingEvent {
     ClientConnect {
         session_handle: i64,
     },
-    ClientResponse {
+    /// A header block, by the name of its event.
+    ClientHeaders {
         stream_handle: i64,
-        headers: HashMap<String, String>,
+        event: &'static str,
+        headers: Vec<(String, String)>,
+        flags: u32,
     },
     ClientData {
         stream_handle: i64,
@@ -252,6 +250,30 @@ pub(crate) enum Http2PendingEvent {
     },
     ClientEnd {
         stream_handle: i64,
+        /// It ended with a header block.
+        bodyless: bool,
+    },
+    /// A stream that had to wait is open.
+    ClientReady {
+        stream_handle: i64,
+    },
+    /// The transport took what filled its buffer.
+    ClientDrain {
+        stream_handle: i64,
+    },
+    /// The transport took the whole request.
+    ClientSent {
+        stream_handle: i64,
+    },
+    /// The peer reset the stream, or its session ended.
+    ClientStreamOver {
+        stream_handle: i64,
+        how: stream_state::Transport,
+    },
+    /// The stream will not open.
+    ClientStreamCancel {
+        stream_handle: i64,
+        cause: Option<String>,
     },
     ClientStreamClose {
         stream_handle: i64,
@@ -284,11 +306,13 @@ pub(crate) enum Http2PendingEvent {
         opaque_data: Vec<u8>,
     },
     ClientError {
-        handle: i64,
+        session_handle: i64,
         message: String,
         /// Node's `err.code`. With one, `'error'` gets an `Error` carrying it;
         /// without one, the bare message string.
         code: Option<String>,
+        /// The server is another host: `'error'` gets Node's error for it.
+        other_host: Option<perry_ext_net::turnloop_tls::OtherHost>,
     },
     /// A socket failure on a session, as `net` reports it: an `Error` reading
     /// `connect ECONNREFUSED 127.0.0.1:1`, with `.code`, `.errno`, `.syscall`
@@ -306,40 +330,6 @@ pub(crate) fn push_h2_event(event: Http2PendingEvent) {
         q.push(event);
     }
     perry_ffi::notify_main_thread();
-}
-
-pub(crate) fn pairs_to_js_object(pairs: &[(String, String)]) -> f64 {
-    let mut map = HashMap::new();
-    for (key, value) in pairs {
-        map.insert(key.clone(), value.clone());
-    }
-    map_to_js_object(&map)
-}
-
-pub(crate) fn map_to_js_object(map: &HashMap<String, String>) -> f64 {
-    let keys: Vec<&str> = map.keys().map(|s| s.as_str()).collect();
-    let (packed, shape_id) = perry_ffi::build_object_shape(&keys);
-    let obj: *mut ObjectHeader = unsafe {
-        perry_ffi::js_object_alloc_with_shape(
-            shape_id,
-            keys.len() as u32,
-            packed.as_ptr(),
-            packed.len() as u32,
-        )
-    };
-    if obj.is_null() {
-        return f64::from_bits(TAG_UNDEFINED);
-    }
-    for (i, key) in keys.iter().enumerate() {
-        if let Some(value) = map.get(*key) {
-            let str_value = alloc_string(value);
-            let js_value = JsValue::from_string_ptr(str_value.as_raw());
-            unsafe {
-                perry_ffi::js_object_set_field(obj, i as u32, js_value);
-            }
-        }
-    }
-    f64::from_bits(JsValue::from_object_ptr(obj as *mut u8).bits())
 }
 
 pub(crate) fn empty_object_value() -> f64 {
@@ -438,7 +428,8 @@ pub(crate) fn emit_catching<const N: usize>(
                     [a] => closure.call1(this, a.get()),
                     [a, b] => closure.call2(this, a.get(), b.get()),
                     [a, b, c] => closure.call3(this, a.get(), b.get(), c.get()),
-                    _ => unreachable!("no event carries more than three arguments"),
+                    [a, b, c, d] => closure.call4(this, a.get(), b.get(), c.get(), d.get()),
+                    _ => unreachable!("no event carries more than four arguments"),
                 };
             }
             f64::from_bits(TAG_UNDEFINED)

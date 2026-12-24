@@ -87,3 +87,77 @@ fn the_first_evaluation_test_does_not_throw() {
     }
     assert!(tests > 0, "g tests the cell: {text}");
 }
+
+/// `n` classes in one function, each naming the three after it.
+fn classes_that_name_each_other(n: usize) -> String {
+    (0..n)
+        .map(|i| {
+            let [a, b, c] = [1, 2, 5].map(|k| (i + k) % n);
+            format!(
+                "class C{i} {{ make() {{ return [new C{a}(), new C{b}(), k{c}]; }} }} \
+                 const k{i} = {i}; "
+            )
+        })
+        .collect()
+}
+
+/// The captures all snapshots in `hir` name together, and the snapshots.
+fn snapshots(hir: &crate::ir::Module) -> (usize, usize) {
+    let text = format!("{:?} {:?}", hir.functions, hir.init);
+    let lists = text.split("RegisterClassCaptures {").skip(1);
+    let sizes: Vec<usize> = lists
+        .map(|list| {
+            list[..list.find(']').expect("the list ends")]
+                .matches("LocalGet(")
+                .count()
+        })
+        .collect();
+    (sizes.iter().sum(), sizes.len())
+}
+
+/// A class holds the cell of each binding that changes later, so one snapshot
+/// is enough: a refresh after each declaration would make the function grow
+/// with the cube of the number of classes.
+#[test]
+fn a_class_declaration_records_its_captures_once() {
+    for n in [6, 24] {
+        let classes = classes_that_name_each_other(n);
+        for source in [
+            format!("function f() {{ {classes} return C0; }}"),
+            format!("(function () {{ {classes} globalThis.c = C0; }})();"),
+            format!("const f = (o) => {{ {classes} o.c = C0; }}; f({{}}); f({{}});"),
+        ] {
+            let (captures, lists) = snapshots(&lower(&source));
+            assert_eq!(lists, n, "one snapshot for each class: {source}");
+            assert!(captures <= n * 2 * n, "{captures} captures: {source}");
+        }
+    }
+}
+
+#[test]
+fn a_run_once_class_records_its_captures_where_it_is_evaluated() {
+    let hir = lower(
+        "(function () { const a = [1]; class C { get() { return [a, b]; } } const b = [2]; \
+         globalThis.c = C; })();",
+    );
+    let init = format!("{:?}", hir.init);
+    let [a, class, b] = ["name: \"a\"", "RegisterClassCaptures", "IndexSet"]
+        .map(|text| init.find(text).unwrap_or_else(|| panic!("{text}: {init}")));
+    assert!(a < class && class < b, "{init}");
+}
+
+/// `new (class { … })()` lowers to a construction without a class value.
+#[test]
+fn a_class_expression_constructed_at_once_holds_the_cell() {
+    let late =
+        body("function f() { const k = new (class { m = () => a; })(); const a = 1; return k; }");
+    let cell = late
+        .find("init:Some(Array([],None))")
+        .expect("an empty cell");
+    let class = late.find("New{").expect("the construction");
+    let store = late.find("IndexSet").expect("the declaration's store");
+    assert!(cell < class && class < store, "{late}");
+
+    let settled = body("function f() { const a = 1; return new (class { m = () => a; })(); }");
+    assert!(!settled.contains("Array("), "{settled}");
+}

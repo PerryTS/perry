@@ -2,9 +2,9 @@
 //! and written through `Expr::PrivateGuard` under its dispatch key
 //! (`perry_hir::private_names::private_member_key`), not under its source
 //! spelling: the class holds it under that key. SOUND3:
-//! test_gap_private_accessor_probe, test_gap_class_advanced,
-//! test_gap_private_member_target_eval_order, test_issue_5893_private_brand_freshness,
-//! test_gap_11791_private_error_texts, test_gap_static_private_fields_stack.
+//! language/class/private-accessor-probe, language/class/class-advanced,
+//! language/class/private-member-target-eval-order, language/class/private-brand-freshness,
+//! language/class/private-error-texts, language/class/static-private-fields-stack.
 use super::*;
 
 /// Is accessor `key` (`setter` or getter) of class `class` active?

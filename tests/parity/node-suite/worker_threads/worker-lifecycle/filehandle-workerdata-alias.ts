@@ -4,10 +4,10 @@ import { Worker } from "node:worker_threads";
 process.chdir("tests/parity/node-suite/worker_threads/worker-lifecycle");
 
 async function main() {
-  const handle = await open("./process-env-option-worker.cjs", "r");
+  const handle = await open("./fixtures/process-env-option-worker.cjs", "r");
   let worker: Worker;
   try {
-    worker = new Worker("./filehandle-workerdata-alias-worker.cjs", {
+    worker = new Worker("./fixtures/filehandle-workerdata-alias-worker.cjs", {
       workerData: {
         direct: handle,
         alias: handle,

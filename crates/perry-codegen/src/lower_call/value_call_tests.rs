@@ -5,7 +5,7 @@
 
 use crate::{compile_module, CompileOptions};
 use perry_hir::types::Type;
-use perry_hir::{Expr, Module, Stmt};
+use perry_hir::{CallArg, Expr, Module, Stmt};
 
 fn let_any(id: u32, name: &str, init: Expr) -> Stmt {
     Stmt::Let {
@@ -71,6 +71,33 @@ fn keyed_call_reads_an_array_element_through_the_dense_prefix() {
     assert!(ir.contains("ccall.plain"), "{ir}");
     // the complete call (the dispatcher, naming the callee) on the cold edge.
     assert!(ir.contains("@js_native_call_method_value_text("), "{ir}");
+}
+
+#[test]
+fn a_keyed_spread_call_names_its_callee() {
+    let mut m = Module::new("keyed_spread.ts");
+    for (id, name) in [(1, "o"), (2, "k"), (3, "a")] {
+        m.init.push(let_any(id, name, Expr::GlobalGet(100 + id)));
+    }
+    m.init.push(Stmt::Expr(Expr::CallSpread {
+        byte_offset: 0,
+        byte_end: 0,
+        callee: Box::new(Expr::IndexGet {
+            element_offset: 0,
+            byte_offset: 0,
+            byte_end: 0,
+            object: Box::new(Expr::LocalGet(1)),
+            index: Box::new(Expr::LocalGet(2)),
+        }),
+        args: vec![CallArg::Spread(Expr::LocalGet(3))],
+        type_args: Vec::new(),
+        callee_text: Some("o[k]".into()),
+    }));
+    let ir = ir(&m);
+    assert!(
+        ir.contains("@js_native_call_method_value_apply_text("),
+        "{ir}"
+    );
 }
 
 #[test]

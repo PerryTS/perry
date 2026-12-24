@@ -33,43 +33,24 @@ fi
 # A fixed spread of the gap suite: strings, arrays, closures, classes, maps,
 # JSON, regex, async, errors. Named, not globbed, so the sample is stable.
 SAMPLES=(
-  test_gap_array_methods
-  test_gap_string_methods
-  test_gap_closures
-  test_gap_class_advanced
-  test_gap_map_set_extended
-  test_gap_json_advanced
-  test_gap_regexp_advanced
-  test_gap_async_advanced
-  test_gap_error_extensions
-  test_gap_object_methods
+  language/array/array-methods
+  language/string/string-methods
+  language/scope/closures
+  language/class/class-advanced
+  language/map/map-set-extended
+  language/json/json-advanced
+  language/regex/regexp-advanced
+  language/async/async-advanced
+  language/error/error-extensions
+  language/object/object-methods
 )
 
-# Resolve all samples before creating output or compiling; command substitution
-# retains the resolver's failure status, unlike process substitution.
-sources="$(python3 - "$ROOT" "${SAMPLES[@]}" <<'PY'
-from pathlib import Path
-import sys
-
-root = Path(sys.argv[1])
-sys.path.insert(0, str(root / "scripts"))
-from gc_corpus_sources import SourceResolutionError
-from wasi_run import gap_sources
-
-try:
-    for source in gap_sources(root, samples=sys.argv[2:]):
-        print(f"{source.stem}\t{source.relative_to(root).as_posix()}")
-except SourceResolutionError as exc:
-    print(exc.issues[0].diagnostic(root), file=sys.stderr)
-    sys.exit(3)
-PY
-)" || exit $?
-while IFS=$'\t' read -r name source; do
-  if [[ ! -f "$ROOT/$source" ]]; then
+for name in "${SAMPLES[@]}"; do
+  if [[ ! -f "$ROOT/tests/parity/$name.ts" ]]; then
     echo "::error::sample $name.ts no longer exists; update SAMPLES in $0" >&2
     exit 1
   fi
-done <<<"$sources"
+done
 OUT="$(mktemp -d)"
 trap 'rm -rf "$OUT"' EXIT
 
@@ -84,8 +65,8 @@ require_objects() {
 }
 
 n=0
-while IFS=$'\t' read -r name source; do
-  src="$ROOT/$source"
+for name in "${SAMPLES[@]}"; do
+  src="$ROOT/tests/parity/$name.ts"
   dir="$OUT/$name"
   mkdir -p "$dir"
   # The link may fail (no wasi-sdk here); the IR is saved before it runs.

@@ -13,7 +13,7 @@
 //! [`assert_rooted_across`] to prove the first operand's CONVERTED pointer was
 //! parked in a rooted slot before the second conversion ran, and that the
 //! consuming call read it back out of that slot. The runtime witnesses are
-//! `test_gap_gc_11830_*`; this file covers the sites a Linux gap test cannot
+//! `node-suite/http/gc/native-str-args`; this file covers the sites a Linux gap test cannot
 //! reach (`perry/ui` and `perry/system` tables, the FFI manifest, the i18n
 //! params) and pins the rest at the IR level.
 

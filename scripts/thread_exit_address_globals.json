@@ -2485,6 +2485,14 @@
   {
    "file": "crates/perry-runtime/src/object/native_module_registry.rs",
    "names": [
+    "NM_V8_SUBCLASS_INIT"
+   ],
+   "verdict": "no_heap_address",
+   "why": "The serde_subclass_init NmV8SubclassInitFn fn pointer, its only store in js_nm_install_v8; a code address."
+  },
+  {
+   "file": "crates/perry-runtime/src/object/native_module_registry.rs",
+   "names": [
     "NM_CONST_REGISTRY"
    ],
    "verdict": "no_heap_address",
@@ -3736,6 +3744,14 @@
    ],
    "verdict": "no_heap_address",
    "why": "Process-global list of the function-record images registered so far (it replaced the old OWNERS map). Each element is either a &'static FunctionRecordBounds (the linker-owned record section of a permanent image) or a leaked &'static [&'static OwnerState] for an unloadable image, whose CopiedEntry holds a static code address and Arc<[u8]> name/source bytes, with overrides keyed by owner ordinal. Nothing in it is allocated in a thread Arena or is a GC-managed pointer, so Arena::drop at thread exit cannot leave it stale."
+  },
+  {
+   "file": "crates/perry-runtime/src/builtins/fn_metadata_owner.rs",
+   "names": [
+    "FOUND"
+   ],
+   "verdict": "no_heap_address",
+   "why": "Cache of named_code_bounds: the number of registered images and the entries of the lowest and highest named function body, read from the keys of BundleFunctionNames. The keys are code addresses of linked functions, used only for range comparisons, never an arena or GC address."
   },
   {
    "file": "crates/perry-runtime/src/feature_hooks.rs",

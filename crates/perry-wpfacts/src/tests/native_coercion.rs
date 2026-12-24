@@ -3,8 +3,8 @@
 //! 23.1.3.7, ToPrimitive: `valueOf`), `toLocaleString` invokes each
 //! element's own `toLocaleString` (ECMA-402 19.5.1). The receivers are
 //! `any`, so each call stays a call of the native. CXCHK0 gap witnesses
-//! test_gap_array_fill_coercion_callbacks, test_gap_array_fill_coercion_gc,
-//! test_gap_array_dyndispatch_2803_2808_2791.
+//! language/array/array-fill-coercion-callbacks, language/array/array-fill-coercion-gc,
+//! language/array/array-dyndispatch.
 
 use super::*;
 

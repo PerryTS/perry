@@ -9,6 +9,7 @@ use crate::lower::{dead_zone, LoweringContext};
 
 use super::*;
 
+pub(crate) mod block_fns;
 mod closure_ident_scan;
 mod early_reach;
 mod forward_class_bindings;
@@ -20,6 +21,7 @@ mod var_names;
 
 pub(crate) use closure_ident_scan::cic_function;
 use closure_ident_scan::{cic_expr, cic_pat, cic_stmt, class_binding_reads_stmt, reads_class};
+use early_reach::early_reached_classes;
 pub(crate) use early_reach::early_reached_decls;
 pub(crate) use forward_class_bindings::{
     hidden_name, is_hidden_pending_binding, take_forward_class_binding,
@@ -31,10 +33,6 @@ pub(crate) use var_names::{
     collect_annexb_block_fn_decl_names, collect_lexical_decl_names,
     collect_var_binding_names_from_pat, collect_var_binding_names_from_stmt,
 };
-
-pub fn lower_block_stmt(ctx: &mut LoweringContext, block: &ast::BlockStmt) -> Result<Vec<Stmt>> {
-    lower_block_contents(ctx, &block.stmts)
-}
 
 fn lower_block_contents(ctx: &mut LoweringContext, stmts: &[ast::Stmt]) -> Result<Vec<Stmt>> {
     let interfaces = enter_interface_scope(ctx, stmts)?;
@@ -79,7 +77,7 @@ fn lower_block_contents(ctx: &mut LoweringContext, stmts: &[ast::Stmt]) -> Resul
 /// a loop must allocate NEW cells on every entry, both to restart the TDZ and
 /// to leave callbacks from previous iterations attached to their original cells.
 ///
-/// Called from [`lower_block_stmt`] (every `{}`-shaped scope: block, `try` /
+/// Called from [`lower_block_stmt_scoped`] (every `{}`-shaped scope: block, `try` /
 /// `catch` / `finally`, block-bodied `if` / loop / labeled bodies) and from
 /// the two switch-case lowering arms (`lower/stmt.rs`, `lower_decl/
 /// body_stmt.rs`), whose case statement-lists share the switch's block scope
@@ -144,10 +142,13 @@ fn pre_register_forward_captured_lets_in_scope(ctx: &mut LoweringContext, stmts:
     // The same with the members of the classes among them.
     let mut member_refs = std::collections::HashSet::new();
     let last_class = last_class_declaration(stmts);
+    let early_classes = early_reached_classes(stmts);
+    ctx.early_reached_decls.extend(&early_classes);
     for (index, stmt) in stmts.iter().enumerate() {
         if let ast::Stmt::Decl(ast::Decl::Class(class_decl)) = stmt {
             let span_lo = class_decl.ident.span.lo.0;
-            if read_before_declared(ctx, class_decl, &class_binding_refs, &member_refs)
+            if (early_classes.contains(&span_lo)
+                || read_before_declared(ctx, class_decl, &class_binding_refs, &member_refs))
                 && registered_here.insert(class_decl.ident.sym.to_string())
                 && !ctx.lexical_forward_decls.contains_key(&span_lo)
             {
@@ -321,14 +322,18 @@ pub(crate) fn pre_register_forward_captured_lets(
         // The same with the members of the classes among them.
         let mut member_refs: std::collections::HashSet<String> = std::collections::HashSet::new();
         let last_class = last_class_declaration(scope_stmts);
+        let early_classes = early_reached_classes(scope_stmts);
+        ctx.early_reached_decls.extend(&early_classes);
         for (index, stmt) in scope_stmts.iter().enumerate() {
             if let ast::Stmt::Decl(ast::Decl::Class(class_decl)) = stmt {
                 let name = class_decl.ident.sym.to_string();
                 // A closure created EARLIER in this scope reads the class
                 // through its binding: pre-register it like a forward
                 // `let` (boxed, TDZ until the declaration runs).
-                if read_before_declared(ctx, class_decl, &class_binding_refs, &member_refs) {
-                    let span_lo = class_decl.ident.span.lo.0;
+                let span_lo = class_decl.ident.span.lo.0;
+                if early_classes.contains(&span_lo)
+                    || read_before_declared(ctx, class_decl, &class_binding_refs, &member_refs)
+                {
                     if !registered_here.contains(&name)
                         && !ctx.lexical_forward_decls.contains_key(&span_lo)
                     {
@@ -840,7 +845,6 @@ fn lower_fn_body_block_stmt_inner(
     // Mirrors the function-expression twin (`lower_fn_expr`), including the
     // refresh-before-EVERY-return placement.
     {
-        let mut re_regs: Vec<Stmt> = Vec::new();
         let mut re_reg_capsets: Vec<(Stmt, std::collections::HashSet<crate::types::LocalId>)> =
             Vec::new();
         for stmt in stmts {
@@ -882,8 +886,7 @@ fn lower_fn_body_block_stmt_inner(
                                 captures,
                             }),
                         );
-                        re_reg_capsets.push((re_reg.clone(), captured.iter().copied().collect()));
-                        re_regs.push(re_reg);
+                        re_reg_capsets.push((re_reg, captured.iter().copied().collect()));
                     }
                 }
             }
@@ -902,18 +905,10 @@ fn lower_fn_body_block_stmt_inner(
         let class_expr_entries = ctx
             .body_class_expr_captures
             .split_off(body_class_expr_captures_mark);
-        if !re_regs.is_empty() {
-            // Audit P0-B: the decl-site snapshot is authoritative at
-            // construct time, so keep it TRACKING same-body assignments —
-            // refresh after every statement that assigns a captured local
-            // (else `let x=1; class C{..x..}; x=2; new C()` reads 1 and the
-            // capture write-back resets x to 1).
-            crate::lower::expr_function::insert_class_capture_refresh_after_assignments(
+        if !re_reg_capsets.is_empty() {
+            crate::lower::expr_function::insert_class_declaration_refreshes(
                 &mut body,
                 &re_reg_capsets,
-            );
-            crate::lower::expr_function::insert_class_capture_refresh_before_returns(
-                &mut body, &re_regs,
             );
             crate::lower::class_capture_scope::prune_out_of_scope_capture_refreshes(&mut body);
         }
@@ -1278,7 +1273,7 @@ pub fn lower_block_stmt_scoped(
 ) -> Result<Vec<Stmt>> {
     let interfaces = enter_interface_scope(ctx, &block.stmts)?;
     let mark = ctx.push_block_scope();
-    // #9466: this path does not route through `lower_block_stmt`, so bracket
+    // #9466: this path does not route through `lower_block_contents`, so bracket
     // block-scoped class disambiguation here.
     let saved_class_renames = enter_class_rename_scope(ctx, &block.stmts);
     let saved_forward_classes = enter_forward_class_scope(ctx, &block.stmts);
@@ -1293,85 +1288,21 @@ pub fn lower_block_stmt_scoped(
     Ok(stmts)
 }
 
-/// Block functions are lexical bindings initialized at block entry in both
-/// strict and sloppy code (#10079). Only their closure initializers move:
-/// Annex B's outer-var copies stay at the textual declaration positions.
 fn lower_block_fn_decls(ctx: &mut LoweringContext, block: &ast::BlockStmt) -> Result<Vec<Stmt>> {
-    use std::collections::{HashMap, HashSet};
-
     let tdz_boxes = rebind_nested_forward_scope_lets(ctx, &block.stmts);
-
-    let mut hoisted_ids = HashSet::new();
-    let mut block_ids = HashMap::new();
-    let mut saved_bindings = Vec::new();
-    for stmt in &block.stmts {
-        let ast::Stmt::Decl(ast::Decl::Fn(fn_decl)) = stmt else {
-            continue;
-        };
-        if fn_decl.function.body.is_none() {
-            continue;
-        }
-        let name = fn_decl.ident.sym.to_string();
-        // Always shadow enclosing bindings, including parameters and Annex
-        // B's hoisted var. Duplicate declarations in this block share one id.
-        let id = *block_ids
-            .entry(name.clone())
-            .or_insert_with(|| ctx.define_local(name.clone(), Type::Any));
-        let key = (fn_decl.ident.span.lo.0, name);
-        let previous = ctx.block_fn_decl_bindings.insert(key.clone(), id);
-        saved_bindings.push((key, previous));
-        hoisted_ids.insert(id);
-    }
-    if hoisted_ids.is_empty() {
-        let mut body = lower_stmts_using_aware(ctx, &block.stmts)?;
-        if !tdz_boxes.is_empty() {
-            body.insert(0, Stmt::PreallocateTdzBoxes(tdz_boxes));
-        }
-        return Ok(body);
-    }
-
+    let fns = block_fns::enter(ctx, &block.stmts);
     // Lower in source order first: a declaration body may capture lexical
     // bindings declared earlier in the block. Only its runtime initializer is
     // hoisted after every reference has resolved to the correct LocalId.
     let body = lower_stmts_using_aware(ctx, &block.stmts);
-    for (key, previous) in saved_bindings.into_iter().rev() {
-        if let Some(id) = previous {
-            ctx.block_fn_decl_bindings.insert(key, id);
-        } else {
-            ctx.block_fn_decl_bindings.remove(&key);
-        }
-    }
-    let body = body?;
-    let mut hoisted = Vec::new();
-    let mut other = Vec::new();
-    for stmt in body {
-        let is_hoisted = matches!(
-            &stmt,
-            Stmt::Let { id, init: Some(Expr::Closure { .. } | Expr::FuncRef(_)), .. }
-                if hoisted_ids.contains(id)
-        );
-        if is_hoisted {
-            hoisted.push(stmt);
-        } else {
-            other.push(stmt);
-        }
-    }
-
-    let combined: Vec<_> = hoisted.iter().chain(other.iter()).cloned().collect();
-    let mut prealloc = compute_prealloc_for_hoisted_closures(&combined, &hoisted_ids);
-    // A hoisted closure may capture a forward lexical from this block. Its
-    // TDZ cell is already allocated here; never replace it with an ordinary
-    // undefined-seeded cell or hoist a nested block's cell into this scope.
-    prealloc.retain(|id| !ctx.nested_forward_scope_ids.contains(id));
+    let hoisted = block_fns::leave(ctx, fns);
+    let mut body = body?;
     let mut result = Vec::new();
     if !tdz_boxes.is_empty() {
         result.push(Stmt::PreallocateTdzBoxes(tdz_boxes));
     }
-    if !prealloc.is_empty() {
-        result.push(Stmt::PreallocateBoxes(prealloc));
-    }
-    result.extend(hoisted);
-    result.extend(other);
+    result.extend(block_fns::take_out(ctx, &hoisted, &mut [&mut body]));
+    result.extend(body);
     Ok(result)
 }
 

@@ -9,7 +9,7 @@ delete process.env.PERRY_ISOLATED_WORKER;
 
 let observed: any;
 let workerError: any;
-const worker = new Worker("./env-isolation-worker.cjs");
+const worker = new Worker("./fixtures/env-isolation-worker.cjs");
 worker.once("message", (message) => {
   observed = message;
 });

@@ -204,18 +204,7 @@ fn instanceof_dispatch(
     if class_id == 0 {
         return false_val;
     }
-    // `proxy instanceof C` follows the proxy's prototype chain, which forwards
-    // to the target (absent a `getPrototypeOf` trap) — so unwrap to the target
-    // before walking the class chain. The proxy is a small id with no chain of
-    // its own. (drizzle's aliased-column proxies + `is(value, type)`.)
     let mut value = value;
-    if !lhs_non_proxy {
-        let mut depth = 0;
-        while depth < 16 && crate::proxy_hooks::proxy_is_proxy(value) != 0 {
-            value = crate::proxy_hooks::proxy_target(value);
-            depth += 1;
-        }
-    }
     // User-defined `Symbol.hasInstance` takes precedence over the built-in
     // prototype-chain walk — and over the ordinary class-chain fast path below.
     // `new C() instanceof C` must run a class-level `@@hasInstance` rather than
@@ -294,6 +283,18 @@ fn instanceof_dispatch(
         }
     }
 
+    // `proxy instanceof C` follows the proxy's prototype chain, which forwards
+    // to the target (absent a `getPrototypeOf` trap) — so unwrap to the target
+    // before walking the class chain. The proxy is a small id with no chain of
+    // its own; the hooks above were handed the proxy itself. (drizzle's
+    // aliased-column proxies + `is(value, type)`.)
+    if !lhs_non_proxy {
+        let mut depth = 0;
+        while depth < super::MAX_PROXY_LAYERS && crate::proxy_hooks::proxy_is_proxy(value) != 0 {
+            value = crate::proxy_hooks::proxy_target(value);
+            depth += 1;
+        }
+    }
     // OrdinaryHasInstance step 3: once no user `@@hasInstance` answered, a
     // primitive is never an instance of anything (#11261). Without this a
     // plain number reached the native brand probes below as a handle id.

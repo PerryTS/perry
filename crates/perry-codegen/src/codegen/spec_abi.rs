@@ -42,6 +42,9 @@ pub(crate) use super::param_guard::SpecParamGuard;
 pub(crate) use crate::collectors::SpecParamRep;
 use crate::types::{LlvmType, DOUBLE, I32, I64};
 
+// A `TaPtr` parameter and what its entry reads through it.
+const _: () = assert!(!crate::runtime_abi::BYTE_CELLS_MOVE);
+
 /// `PERRY_SPECIALIZED_ABI` gate. Default on; `0`/`off`/`false` disables the
 /// whole phase (no specialized entries, no static dispatch). Keyed into the
 /// object cache (`object_cache.rs`) so A/B arms never share objects.
@@ -197,12 +200,12 @@ pub(crate) fn spec_rep_llvm_ty(rep: SpecParamRep) -> LlvmType {
     match rep {
         SpecParamRep::Boxed | SpecParamRep::NumberArray | SpecParamRep::F64 => DOUBLE,
         SpecParamRep::I32 => I32,
-        SpecParamRep::TaPtr { .. } => I64,
+        SpecParamRep::TaPtr { .. } | SpecParamRep::IntOrUndefined { .. } => I64,
     }
 }
 
 /// Specialized-entry symbol: `{public}$spec_<label>_<label>...`. Labels are
-/// `[a-z0-9]`-only (`b`, `i32`, `f64`, `ta<kind>[x<len>]`); the `$` separator
+/// `[a-z0-9]`-only (`b`, `i32`, `f64`, `iu`, `ta<kind>[x<len>]`); the `$` separator
 /// puts the name in the reserved generated-clone namespace (issue #6927 —
 /// the identifier encoder never emits a raw `$`, so no
 /// user-derived public symbol can ever equal a specialized entry). Composed
@@ -210,6 +213,11 @@ pub(crate) fn spec_rep_llvm_ty(rep: SpecParamRep) -> LlvmType {
 pub(crate) fn spec_function_name(public_name: &str, reps: &[SpecParamRep]) -> String {
     let mangle: Vec<String> = reps.iter().map(|r| r.label()).collect();
     format!("{}$spec_{}", public_name, mangle.join("_"))
+}
+
+/// Whether `name` is a symbol [`spec_function_name`] made.
+pub(crate) fn is_spec_entry(name: &str) -> bool {
+    name.contains("$spec_")
 }
 
 /// Element-kind → class name, for stamping `local_types` inside the
