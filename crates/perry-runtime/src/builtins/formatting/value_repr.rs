@@ -169,7 +169,10 @@ where
     let limit = super::inspect_settings().max_array_length;
     let mut runs = EntryRuns::new(limit.unwrap_or(usize::MAX));
     crate::array::array_for_each_own_element_at(current, |index, elem| {
-        runs.present(index as usize, || render(elem))
+        // Styling the hole before this element can run the program's code.
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let elem = scope.root_nanbox_f64(elem);
+        runs.present(index as usize, || render(elem.get_nanbox_f64()))
     });
     // A render that ran program code (an inspect hook) may have shortened
     // the Array: the trailing run ends at its length now, as in node.
