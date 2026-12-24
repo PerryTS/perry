@@ -491,6 +491,18 @@ pub(crate) fn render_incompatible_receiver(bits: u64) -> String {
     if crate::regex::regexp_data_of(crate::value::js_nanbox_pointer((ptr) as i64)).is_some() {
         return "[object RegExp]".to_string();
     }
+    if let Some(kind) = crate::typedarray_hook_slots::lookup_typed_array_kind(ptr) {
+        // `%TypedArray%.prototype.toString` is Array's, so the tag is printed.
+        let name = crate::typedarray_hook_slots::name_for_kind(kind);
+        return format!("[object {name}]");
+    }
+    if crate::buffer::is_registered_buffer(ptr) && !crate::buffer::is_key_cell(ptr) {
+        return if crate::buffer::is_non_indexed_buffer_view(ptr) {
+            format!("#<{}>", crate::object::view_kind_name(ptr))
+        } else {
+            "[object Uint8Array]".to_string()
+        };
+    }
     // Heap-header classification — only a real heap pointer above the
     // synthetic handle band may be dereferenced (mirrors `as_real_array`).
     if crate::value::addr_class::is_above_handle_band(ptr)
@@ -536,6 +548,15 @@ pub(crate) fn render_incompatible_receiver(bits: u64) -> String {
                 if cid != 0 {
                     if let Some(name) = crate::object::class_name_for_id(cid) {
                         if !name.is_empty() {
+                            let mut classes = std::iter::successors(Some(cid), |&id| {
+                                get_parent_class_id(id)
+                                    .filter(|&parent| parent != 0 && parent != id)
+                            });
+                            if classes.any(|id| {
+                                super::native_module::class_has_own_method(id, "toString")
+                            }) {
+                                return "[object Object]".to_string();
+                            }
                             return format!("#<{name}>");
                         }
                     }

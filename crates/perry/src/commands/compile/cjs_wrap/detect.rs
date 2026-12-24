@@ -168,8 +168,11 @@ pub(in crate::commands::compile) fn module_syntax_is_esm(path: &std::path::Path)
             ast::ModuleDecl::ExportDefaultDecl(export) => {
                 !matches!(export.decl, ast::DefaultDecl::TsInterfaceDecl(_))
             }
-            ast::ModuleDecl::TsImportEquals(import) => !import.is_type_only,
-            _ => true,
+            // `import a = N.b` is a variable and `import a = require()`,
+            // `export =` are CommonJS.
+            ast::ModuleDecl::TsImportEquals(import) => import.is_export && !import.is_type_only,
+            ast::ModuleDecl::TsExportAssignment(_) | ast::ModuleDecl::TsNamespaceExport(_) => false,
+            ast::ModuleDecl::ExportDefaultExpr(_) => true,
         },
     };
 
@@ -908,6 +911,17 @@ mod declared_format_tests {
             ("export default class {}", Some(true)),
             ("import(\"node:fs\");", Some(false)),
             ("async () => { await 1; };", Some(false)),
+            (
+                "import A = N.x; namespace N { export const x = 1; }",
+                Some(false),
+            ),
+            (
+                "export import A = N.x; namespace N { export const x = 1; }",
+                Some(true),
+            ),
+            ("import fs = require(\"node:fs\");", Some(false)),
+            ("export = 1;", Some(false)),
+            ("#!/usr/bin/env node\nexport {};", Some(true)),
             ("let = = 1", None),
         ] {
             std::fs::write(&path, source).expect("source");
