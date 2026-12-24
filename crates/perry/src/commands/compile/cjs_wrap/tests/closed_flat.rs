@@ -239,10 +239,21 @@ fn an_import_takes_a_name_the_body_does_not_use() {
     let path = PathBuf::from("/tmp/c3/names.cjs");
     let closed = wrap(source, &path, true);
     assert!(
-        closed.contains("import _req_5 from 'node:path';"),
+        closed.contains("import _req_1 from 'node:path';"),
         "{closed}"
     );
     assert!(!closed.contains("__perry_cjs_factory"), "{closed}");
+    for (names, import) in [
+        ("var _req_0, _req_\\u0031 = 2;", "_req_2"),
+        ("// _req_4294967295\nvar _req_4294967296 = 2;", "_req_0"),
+        ("var _req_1 = 2, _lazyreq_0;", "_req_2"),
+    ] {
+        let source =
+            format!("const {{ sep }} = require('node:path');\n{names}\nexports.a = sep;\n");
+        let closed = wrap(&source, &path, true);
+        let import = format!("import {import} from 'node:path';");
+        assert!(closed.contains(&import), "{names}: {closed}");
+    }
 }
 
 /// A `var` keeps the parameter of Node's module wrapper, so a body that can
