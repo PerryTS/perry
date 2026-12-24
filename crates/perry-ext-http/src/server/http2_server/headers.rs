@@ -10,10 +10,10 @@ use super::*;
 
 unsafe extern "C-unwind" {
     fn js_object_assign_one(target: f64, source: f64) -> f64;
+    fn js_dyn_index_get(object: f64, key: f64) -> f64;
 }
 unsafe extern "C" {
     fn js_object_keys_value(value: f64) -> *mut ArrayHeader;
-    fn js_get_property(object: f64, name_ptr: i64, name_len: i64) -> f64;
     fn js_jsvalue_to_string(value: f64) -> *mut StringHeader;
     fn js_object_alloc_null_proto_entries(
         keys: *const *const u8,
@@ -252,9 +252,9 @@ fn each_property(object: f64, mut visit: impl FnMut(String, f64) -> bool) -> boo
     let length = unsafe { js_array_length(keys.get() as *const ArrayHeader) };
     (0..length).all(|index| {
         let key = unsafe { js_array_get(keys.get() as *const ArrayHeader, index) };
-        let key = key.to_owned_string().unwrap_or_default();
-        let value = unsafe { js_get_property(object.get(), key.as_ptr() as i64, key.len() as i64) };
-        visit(key, value)
+        let name = key.to_owned_string().unwrap_or_default();
+        let value = unsafe { js_dyn_index_get(object.get(), f64::from_bits(key.bits())) };
+        visit(name, value)
     })
 }
 
@@ -314,13 +314,15 @@ fn text(value: f64) -> String {
 
 /// The checks of Node's `buildNgHeaderString`, which throw.
 pub(super) fn validate(fields: &Fields, pseudo_headers: &[&str]) {
-    for (name, values) in fields {
+    for (at, (name, values)) in fields.iter().enumerate() {
+        // An object may have one name in several spellings.
+        let repeats = || values.len() > 1 || fields[..at].iter().any(|(key, _)| key == name);
         let (message, code) = if name.starts_with(':') && !pseudo_headers.contains(&name.as_str()) {
             (
                 format!("\"{name}\" is an invalid pseudoheader or is used incorrectly"),
                 "ERR_HTTP2_INVALID_PSEUDOHEADER",
             )
-        } else if values.len() > 1 && is_single_value(name) {
+        } else if is_single_value(name) && repeats() {
             (
                 format!("Header field \"{name}\" must only have a single value"),
                 "ERR_HTTP2_HEADER_SINGLE_VALUE",
