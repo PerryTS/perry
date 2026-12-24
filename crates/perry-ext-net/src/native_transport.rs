@@ -216,6 +216,14 @@ impl NativeIo<'_> {
     pub fn can_write_without_js(&self) -> bool {
         self.payload.ext.tls.is_none()
     }
+    /// The logical socket's state record.
+    pub fn state(&self) -> f64 {
+        self.state
+    }
+    /// The bytes of the writes that completed.
+    pub fn bytes_written(&self) -> u64 {
+        self.payload.ext.bytes_written
+    }
     pub fn write(&mut self, bytes: &[u8], user: u64) -> Result<usize, tl::NetError> {
         assert!(self.can_write_without_js());
         // This is the same submission routine used by Socket.write and TLS.

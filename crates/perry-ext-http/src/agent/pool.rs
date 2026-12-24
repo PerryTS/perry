@@ -559,7 +559,7 @@ fn unseen_free<'a>(scope: &'a TransientRootScope, socket: &Rooted) -> Option<(Ro
     }
     let unseen = unsafe {
         let emit = runtime_get(socket.get(), b"emit");
-        connect::is_emit(emit, socket.get()) && connect::emits_unseen(&agent)
+        connect::is_emit(emit, socket.get()) && connect::frees_unseen(&agent)
     };
     unseen.then_some((agent, options))
 }

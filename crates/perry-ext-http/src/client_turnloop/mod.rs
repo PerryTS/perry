@@ -222,16 +222,17 @@ fn prepare(request: Request<'_>) -> Result<Outbound, String> {
         Some(url) => url,
         None => url::Url::parse(request.url).map_err(|e| e.to_string())?,
     };
-    let (program, pooled) = perry_ffi::get_handle::<ClientRequestHandle>(request.request_handle)
-        .map_or((false, None), |req| {
-            (
-                req.connection != Connection::Native,
-                req.agent_active
-                    .then(|| f64::from_bits(req.pool_agent_bits)),
-            )
-        });
-    let written = perry_ffi::get_handle::<ClientRequestHandle>(request.request_handle)
-        .is_some_and(|req| req.surface.written_target.is_some());
+    let (program, pooled, written) = perry_ffi::get_handle::<ClientRequestHandle>(
+        request.request_handle,
+    )
+    .map_or((false, None, false), |req| {
+        (
+            req.connection != Connection::Native,
+            req.agent_active
+                .then(|| f64::from_bits(req.pool_agent_bits)),
+            req.surface.written_target.is_some(),
+        )
+    });
     let scope = TransientRootScope::enter();
     let (proxy, asked) = if program {
         socket_owner(request.request_handle)
@@ -386,20 +387,16 @@ fn start(outbound: Outbound) {
     }
 }
 
-/// The socket of `request`, once it takes what the request writes.
-pub(crate) fn writable(request: Handle) -> Option<RootedSocket> {
-    let socket = crate::current_request_socket(request)?;
-    native_client::takes(&socket, request).then_some(socket)
-}
-
-/// The bytes a rendered head has on this connection.
+/// The socket of `request`, once it takes what the request writes, and the
+/// bytes `head` has on this connection: a rendered head, whether it asks for
+/// an upgrade and whether it closes.
 pub(crate) fn send_head(
-    socket: &RootedSocket,
-    head: Vec<u8>,
-    upgrade: bool,
-    closes: bool,
-) -> Vec<u8> {
-    native_client::send_head(socket, head, upgrade, closes)
+    request: Handle,
+    head: impl FnOnce() -> (Vec<u8>, bool, bool),
+) -> Option<(RootedSocket, Vec<u8>)> {
+    let socket = crate::current_request_socket(request)?;
+    let head = native_client::send_head(&socket, request, head)?;
+    Some((socket, head))
 }
 
 /// Write to the socket of a request. `sent` runs once it took the bytes, or
@@ -408,11 +405,26 @@ pub(crate) fn write(socket: &RootedSocket, bytes: &[u8], sent: f64) {
     native_client::write(socket, bytes, sent);
 }
 
+/// Write the end of a request without a word when it completes. Nothing is
+/// written over TLS (`None`). Else what [`completed`] needs to know, or `None`
+/// when the socket did not take all the bytes at once.
+pub(crate) fn write_unwatched(
+    socket: &RootedSocket,
+    request: Handle,
+    bytes: &[u8],
+) -> Option<Option<u64>> {
+    native_client::write_unwatched(socket, request, bytes)
+}
+
+/// Whether the write that answered `mark` completed.
+pub(crate) fn completed(request: Handle, mark: u64) -> bool {
+    crate::current_request_socket(request)
+        .is_none_or(|socket| native_client::bytes_written(&socket) != Some(mark))
+}
+
 /// The socket took the whole request.
-pub(crate) fn request_sent(request: Handle) {
-    if let Some(socket) = crate::current_request_socket(request) {
-        native_client::request_sent(&socket, request);
-    }
+pub(crate) fn request_sent(socket: &RootedSocket, request: Handle) {
+    native_client::request_sent(socket, request);
 }
 
 /// The socket of `request` was busy.

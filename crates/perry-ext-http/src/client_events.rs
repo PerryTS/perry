@@ -596,16 +596,12 @@ pub(crate) unsafe fn handle_response_head_event(
 ) {
     unsafe {
         // A destroyed request delivers nothing.
-        let destroyed =
-            with_handle_mut::<ClientRequestHandle, _, _>(request_handle, |req| req.completed)
-                .unwrap_or(true);
-        if destroyed {
-            return;
-        }
-
-        let socket_handle = get_handle_mut::<ClientRequestHandle>(request_handle)
+        let Some(socket_handle) = get_handle::<ClientRequestHandle>(request_handle)
+            .filter(|request| !request.completed)
             .map(|request| request.socket_handle)
-            .unwrap_or(0);
+        else {
+            return;
+        };
         let incoming = register_handle(IncomingMessageHandle {
             owner_agent: perry_ffi::agent_post::current_agent(),
             status_code: status,
@@ -697,9 +693,11 @@ pub(crate) unsafe fn handle_response_end_event(
             return;
         }
         client_abort::cleanup_request_signal(request_handle);
-        with_handle_mut::<IncomingMessageHandle, _, _>(incoming, |im| {
-            im.trailers = trailers.into_iter().collect();
-        });
+        if !trailers.is_empty() {
+            with_handle_mut::<IncomingMessageHandle, _, _>(incoming, |im| {
+                im.trailers = trailers.into_iter().collect();
+            });
+        }
         // #10467 — `res.complete` flips before any `'end'` listener observes it.
         client_incoming_read::complete(incoming, request_handle);
     }
@@ -929,7 +927,6 @@ pub(crate) unsafe fn handle_informational_event(
 /// Whether the request can no longer send: it was destroyed, or a transport
 /// error closed it.
 pub(crate) fn request_gone(request_handle: Handle) -> bool {
-    client_request_surface::request_destroyed(request_handle)
-        || with_handle_mut::<ClientRequestHandle, _, _>(request_handle, |req| req.close_emitted)
-            .unwrap_or(true)
+    get_handle::<ClientRequestHandle>(request_handle)
+        .is_none_or(|req| req.close_emitted || req.surface.destroyed)
 }

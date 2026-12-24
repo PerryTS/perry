@@ -47,13 +47,12 @@ unsafe fn global_agent(module: &str) -> f64 {
     }
 }
 
-/// The value `req.agent` holds: `options.agent`, or the module's current
+/// The value `req.agent` holds: `agent`, which is `options.agent`, or the module's current
 /// `globalAgent` unless the request brings its own `createConnection`.
 /// `agent: false` is a new Agent of the class `globalAgent` has, so what the
 /// program did to that class applies to it.
-unsafe fn resolve(options: &perry_ffi::TransientRootedNanbox, module: &str) -> f64 {
+unsafe fn resolve(agent: f64, options: &perry_ffi::TransientRootedNanbox, module: &str) -> f64 {
     unsafe {
-        let agent = option(options.get(), "agent");
         if agent.to_bits() == JsValue::FALSE.bits() {
             let class = perry_ffi::runtime_get(global_agent(module), b"constructor");
             return js_new_function_construct(class, std::ptr::null(), 0);
@@ -86,8 +85,9 @@ pub(crate) unsafe fn settle(
     let scope = perry_ffi::TransientRootScope::enter();
     let options = scope.root_nanbox(options);
     unsafe {
-        let agent = scope.root_nanbox(resolve(&options, module));
-        let single = option(options.get(), "agent").to_bits() == JsValue::FALSE.bits()
+        let given = scope.root_nanbox(option(options.get(), "agent"));
+        let agent = scope.root_nanbox(resolve(given.get(), &options, module));
+        let single = given.get().to_bits() == JsValue::FALSE.bits()
             && js_is_truthy(agent::connect::get(agent.get(), b"keepAlive")) == 0;
         agent::connect::check_agent(agent.get());
         let speaks = agent_protocol(agent.get());
@@ -97,7 +97,7 @@ pub(crate) unsafe fn settle(
         {
             None
         } else {
-            let own = !is_nullish(option(options.get(), "agent"));
+            let own = !is_nullish(given.get());
             check_protocol(speaks, target, own, scheme);
             default_port(&agent, &options)
         };

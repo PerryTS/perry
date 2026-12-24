@@ -214,6 +214,13 @@ fn with_state_mut<T>(handle: Handle, f: impl FnOnce(&mut ClientRequestSurfaceSta
     }
 }
 
+/// The program listens for `event`.
+pub(crate) fn note_listener(handle: Handle, event: &str) {
+    if event == "finish" {
+        client_stream::watch(handle);
+    }
+}
+
 /// Whether `req.destroy()` has been called on this request (#4905 —
 /// the timeout drain path checks this to emit the coded ECONNRESET).
 pub(crate) fn request_destroyed(handle: Handle) -> bool {
@@ -368,9 +375,7 @@ fn state_bool(handle: Handle, property: &str) -> f64 {
         "aborted" => with_state_mut(handle, |state| state.aborted),
         "destroyed" => with_state_mut(handle, |state| state.destroyed),
         "finished" | "writableEnded" => ended,
-        "writableFinished" => {
-            get_handle::<ClientRequestHandle>(handle).is_some_and(|req| req.out.finished)
-        }
+        "writableFinished" => client_stream::finished(handle),
         "headersSent" => {
             get_handle::<ClientRequestHandle>(handle).is_some_and(|req| req.out.rendered())
         }
@@ -922,6 +927,7 @@ fn dispatch_method(handle: Handle, method: &str, args: &[f64]) -> Option<f64> {
                         listeners.push(listener);
                     }
                 });
+                note_listener(handle, &event);
             }
             handle_value(handle)
         }
@@ -943,6 +949,7 @@ fn dispatch_method(handle: Handle, method: &str, args: &[f64]) -> Option<f64> {
                         listeners.insert(0, listener);
                     }
                 });
+                note_listener(handle, &event);
             }
             handle_value(handle)
         }

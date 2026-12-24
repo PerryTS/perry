@@ -11,6 +11,7 @@ use perry_ext_net::native_transport as net;
 use perry_ffi::{js_function_info, JsThis, TransientRootScope, FN_BUILTIN};
 use server::response_end::call_program;
 use std::collections::VecDeque;
+use std::io::Write as _;
 
 /// Node's default `highWaterMark`: `write()` answers `false` from here on.
 pub(crate) const HIGH_WATER_MARK: usize = 64 * 1024;
@@ -72,7 +73,10 @@ pub(crate) struct Outgoing {
     last: bool,
     pub(crate) need_drain: bool,
     /// The socket took the whole request.
-    pub(crate) finished: bool,
+    finished: bool,
+    /// The write that ends the request, when nothing waits for it to complete:
+    /// [`finished`] and [`watch`] ask the socket.
+    unwatched: Option<u64>,
     /// Why it never will (NaN-boxed; 0 = it may).
     failure: u64,
     /// The response ended first: the socket is released with `'finish'`.
@@ -142,6 +146,16 @@ impl Outgoing {
         self.failure
     }
 
+    /// The socket has the whole request, and no callback waits here.
+    pub(crate) fn sent(&self) -> bool {
+        (self.finished || self.unwatched.is_some()) && self.end_callbacks.is_empty()
+    }
+
+    /// The request leaves its socket, which has all of it.
+    pub(crate) fn settle(&mut self) {
+        self.finished |= self.unwatched.take().is_some();
+    }
+
     /// Move the corked bytes to the queue, as one chunk.
     fn close_chunk(&mut self) {
         let part = std::mem::take(&mut self.chunk);
@@ -152,7 +166,7 @@ impl Outgoing {
 
 fn frame(out: &mut Vec<u8>, bytes: &[u8]) {
     if !bytes.is_empty() {
-        out.extend_from_slice(format!("{:x}\r\n", bytes.len()).as_bytes());
+        let _ = write!(out, "{:x}\r\n", bytes.len());
         out.extend_from_slice(bytes);
         out.extend_from_slice(b"\r\n");
     }
@@ -276,13 +290,17 @@ pub(crate) fn render_head(handle: Handle, length: Option<usize>) {
 /// The header lines the program set. Its values become text here, which can run
 /// its code.
 fn head_lines(handle: Handle) -> Vec<(String, String)> {
-    let scope = TransientRootScope::enter();
     let Some(request) = request_of(handle) else {
         return Vec::new();
     };
     if let Some(lines) = request.out.raw.take() {
         return lines;
     }
+    // Text was checked when it was set.
+    if let Some(lines) = request.headers.lines() {
+        return lines;
+    }
+    let scope = TransientRootScope::enter();
     let names: Vec<_> = request.headers.names().map(String::from).collect();
     let values: Vec<_> = request
         .headers
@@ -317,8 +335,9 @@ fn chunk_bytes(handle: Handle, chunk: f64, encoding: f64) -> Vec<u8> {
         );
     }
     let text = value.is_any_string();
-    if !text && unsafe { js_util_types_is_uint8_array(chunk) }.to_bits() != TAG_TRUE
-        || client_incoming_emitter::is_key(chunk)
+    if !text
+        && (unsafe { js_util_types_is_uint8_array(chunk) }.to_bits() != TAG_TRUE
+            || client_incoming_emitter::is_key(chunk))
     {
         let expected = "of type string or an instance of Buffer or Uint8Array";
         server::http2_server::server_stream::throw_invalid_type("chunk", expected, chunk);
@@ -343,8 +362,8 @@ fn chunk_bytes(handle: Handle, chunk: f64, encoding: f64) -> Vec<u8> {
 /// Whether nothing can be written any more: `callback` hears it, and the
 /// request too when it only ended.
 fn refuses(handle: Handle, callback: i64) -> bool {
-    let gone = client_events::request_gone(handle);
     let ended = request_of(handle).is_none_or(|request| request.ended);
+    let gone = client_events::request_gone(handle);
     if !gone && !ended {
         return false;
     }
@@ -464,8 +483,11 @@ pub(crate) fn end(handle: Handle, chunk: f64, encoding: f64, callback: i64) {
     out.last = true;
     out.corked = 0;
     out.socket_corked = 0;
+    let need_drain = out.need_drain;
     flush(handle);
-    drained(handle);
+    if need_drain {
+        drained(handle);
+    }
     if let Some(request) = request_of(handle) {
         request.ended = true;
     }
@@ -478,7 +500,7 @@ fn end_callback(handle: Handle, callback: i64) {
     };
     let scope = TransientRootScope::enter();
     let callback = scope.root_addr(callback);
-    if request.out.finished {
+    if finished(handle) {
         let error = scope.root_nanbox(stream_error(
             "Cannot call end after a stream was finished",
             "ERR_STREAM_ALREADY_FINISHED",
@@ -490,6 +512,7 @@ fn end_callback(handle: Handle, callback: i64) {
         next_tick(handle, Tick::Fail { raise: false }, callback.get(), error);
     } else {
         request.out.end_callbacks.push(callback.get());
+        watch(handle);
     }
 }
 
@@ -626,18 +649,18 @@ pub(crate) fn flush(handle: Handle) {
     if !request.out.rendered || !request.out.dispatched || request.out.socket_corked != 0 {
         return;
     }
-    let Some(socket) = client_turnloop::writable(handle) else {
+    let out = &mut request.out;
+    let head = || {
+        let head = match out.due || !out.queue.bytes.is_empty() {
+            true => std::mem::take(&mut out.head),
+            false => Vec::new(),
+        };
+        (head, out.upgrade, out.closes)
+    };
+    let Some((socket, mut bytes)) = client_turnloop::send_head(handle, head) else {
         return;
     };
     let scope = TransientRootScope::enter();
-    let out = &mut request.out;
-    let mut bytes = Vec::new();
-    if out.due || !out.queue.bytes.is_empty() {
-        bytes = std::mem::take(&mut out.head);
-    }
-    if !bytes.is_empty() {
-        bytes = client_turnloop::send_head(&socket, bytes, out.upgrade, out.closes);
-    }
     match bytes.is_empty() {
         true => bytes = std::mem::take(&mut out.queue.bytes),
         false => bytes.append(&mut out.queue.bytes),
@@ -647,7 +670,27 @@ pub(crate) fn flush(handle: Handle) {
         last: std::mem::take(&mut out.last),
     };
     if !bytes.is_empty() {
-        out.batches.push_back(batch);
+        let unheard = batch.last
+            && batch.callbacks.is_empty()
+            && out.batches.is_empty()
+            && out.end_callbacks.is_empty()
+            && !out.release_due
+            && request.listeners.get("finish").is_none_or(Vec::is_empty);
+        if unheard {
+            match client_turnloop::write_unwatched(&socket, handle, &bytes) {
+                Some(Some(mark)) => {
+                    request.out.unwatched = Some(mark);
+                    if request.timeout_ms.is_some() {
+                        client_turnloop::note_activity(handle);
+                    }
+                    return;
+                }
+                // An empty write completes after it.
+                Some(None) => bytes.clear(),
+                None => {}
+            }
+        }
+        request.out.batches.push_back(batch);
         let sent = scope.root_nanbox(sent_closure(handle));
         client_turnloop::write(&socket, &bytes, sent.get());
         return;
@@ -664,6 +707,43 @@ pub(crate) fn flush(handle: Handle) {
     out.batches.push_back(batch);
     let sent = sent_closure(handle);
     unsafe { js_queue_next_tick((sent.to_bits() & PTR_MASK) as i64) };
+}
+
+/// `req.writableFinished`.
+pub(crate) fn finished(handle: Handle) -> bool {
+    let Some(request) = request_of(handle) else {
+        return false;
+    };
+    if let Some(mark) = request.out.unwatched {
+        if client_turnloop::completed(handle, mark) {
+            request.out.settle();
+        }
+    }
+    request.out.finished
+}
+
+/// Something wants to hear of the end of the request.
+pub(crate) fn watch(handle: Handle) {
+    let Some(request) = request_of(handle).filter(|request| request.out.unwatched.is_some()) else {
+        return;
+    };
+    if !client_turnloop::available() {
+        return client_turnloop::on_loop_of(handle, watch);
+    }
+    if finished(handle) {
+        return;
+    }
+    let Some(socket) = current_request_socket(handle) else {
+        return;
+    };
+    request.out.unwatched = None;
+    request.out.batches.push_back(Batch {
+        callbacks: Vec::new(),
+        last: true,
+    });
+    let scope = TransientRootScope::enter();
+    let sent = scope.root_nanbox(sent_closure(handle));
+    client_turnloop::write(&socket, &[], sent.get());
 }
 
 fn sent_closure(handle: Handle) -> f64 {
@@ -717,7 +797,9 @@ fn finish(handle: Handle, error: Option<f64>) {
         Some(error) => request.out.failure = error.to_bits(),
         None => {
             request.out.finished = true;
-            client_turnloop::request_sent(handle);
+            if let Some(socket) = current_request_socket(handle) {
+                client_turnloop::request_sent(&socket, handle);
+            }
         }
     }
     let error = scope.root_nanbox(error.unwrap_or_else(null));

@@ -417,24 +417,21 @@ fn remember_capability(request: Handle, socket: &RootedSocket) {
     }
 }
 
-pub(super) fn takes(socket: &RootedSocket, request: Handle) -> bool {
-    with_conn(socket, |conn| conn.takes(request)).unwrap_or(false)
-}
-
 pub(super) fn waits_for(socket: &RootedSocket, request: Handle) -> bool {
     with_conn(socket, |conn| conn.waits_for(request)).unwrap_or(false)
 }
 
 pub(super) fn send_head(
     socket: &RootedSocket,
-    head: Vec<u8>,
-    upgrade: bool,
-    closes: bool,
-) -> Vec<u8> {
+    request: Handle,
+    head: impl FnOnce() -> (Vec<u8>, bool, bool),
+) -> Option<Vec<u8>> {
     with_conn(socket, |conn| {
-        protocol::send_head(conn, head, upgrade, closes)
-    })
-    .unwrap_or_default()
+        conn.takes(request).then(|| match head() {
+            (head, ..) if head.is_empty() => head,
+            (head, upgrade, closes) => protocol::send_head(conn, head, upgrade, closes),
+        })
+    })?
 }
 
 pub(super) fn write(socket: &RootedSocket, bytes: &[u8], sent: f64) {
@@ -445,6 +442,36 @@ pub(super) fn write(socket: &RootedSocket, bytes: &[u8], sent: f64) {
         });
         run(socket, effects.unwrap_or_default());
     }
+}
+
+pub(super) fn write_unwatched(
+    socket: &RootedSocket,
+    request: Handle,
+    bytes: &[u8],
+) -> Option<Option<u64>> {
+    let mut effects = Vec::new();
+    // SAFETY: a socket without TLS writes without JS, and nothing is retained.
+    let wrote = unsafe {
+        socket.with_native_io(|io| {
+            io.can_write_without_js().then(|| {
+                let took = matches!(io.write(bytes, 0), Ok(0));
+                took.then(|| {
+                    let parser = net::record_get(io.state(), PARSER_EDGE);
+                    if let Ok(conn) = np::payload_mut::<Conn>(parser, &PARSER) {
+                        effects = protocol::request_sent(conn, request);
+                    }
+                    io.bytes_written()
+                })
+            })
+        })
+    };
+    run(socket, effects);
+    wrote.flatten()
+}
+
+pub(super) fn bytes_written(socket: &RootedSocket) -> Option<u64> {
+    // SAFETY: a plain read of the payload.
+    unsafe { socket.with_native_io(|io| io.bytes_written()) }
 }
 
 pub(super) fn request_sent(socket: &RootedSocket, request: Handle) {

@@ -54,6 +54,14 @@ impl Headers {
         self.0.clear();
     }
 
+    /// The lines of a head, when every value is text already.
+    pub(crate) fn lines(&self) -> Option<Vec<(String, String)>> {
+        let line = |(name, value): &(String, u64)| {
+            Some((name.clone(), JsValue::from_bits(*value).to_owned_string()?))
+        };
+        self.0.iter().map(line).collect()
+    }
+
     pub(crate) fn names(&self) -> impl Iterator<Item = &str> {
         self.0.iter().map(|(name, _)| name.as_str())
     }
@@ -135,10 +143,15 @@ impl Given {
         }
     }
 
-    pub(crate) fn headers(&self) -> Headers {
-        let field =
-            |(name, value): &(String, TransientRootedNanbox)| (name.clone(), value.get().to_bits());
-        Headers(self.fields.iter().map(field).collect())
+    /// Take the fields. Nothing roots their values until the request has them.
+    pub(crate) fn headers(&mut self) -> Headers {
+        let field = |(name, value): (String, TransientRootedNanbox)| (name, value.get().to_bits());
+        Headers(
+            std::mem::take(&mut self.fields)
+                .into_iter()
+                .map(field)
+                .collect(),
+        )
     }
 }
 
@@ -159,6 +172,9 @@ unsafe extern "C-unwind" {
 /// The credentials of a URL string as `user:password`, unless the options have
 /// an `auth` of their own: an undefined one still hides the URL's, as in Node.
 pub(crate) unsafe fn url_auth(url: f64, options: f64) -> Option<String> {
+    if !crate::is_string_value(url) {
+        return None;
+    }
     let scope = perry_ffi::TransientRootScope::enter();
     let url = scope.root_nanbox(url);
     if JsValue::from_bits(options.to_bits()).is_pointer() {

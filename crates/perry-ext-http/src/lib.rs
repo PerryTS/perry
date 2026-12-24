@@ -721,7 +721,7 @@ impl ClientRequestHandle {
 fn make_request_handle(
     method: String,
     url: String,
-    given: &request_headers::Given,
+    given: &mut request_headers::Given,
     timeout_ms: Option<u64>,
     callback: i64,
     agent_handle: Handle,
@@ -1013,7 +1013,7 @@ unsafe fn open_request(
         let handle = make_request_handle(
             method,
             url,
-            &given,
+            &mut given,
             timeout,
             callback.get(),
             agent_handle,
@@ -1205,6 +1205,7 @@ pub(crate) unsafe fn finish_agent_request(request_handle: Handle, keep: bool) ->
         .filter(|request| request.agent_active)
         .map(|request| {
             request.agent_active = false;
+            request.out.settle();
             (request.socket_handle, request.socket_snapshot)
         })
     else {
@@ -1277,10 +1278,10 @@ pub(crate) fn keeps_socket(request_handle: Handle) -> bool {
 pub(crate) unsafe fn finish_exchange(request_handle: Handle) {
     unsafe {
         // The socket goes back once it has the whole request.
-        if client_turnloop::waits_for(request_handle) {
-            if let Some(request) = get_handle_mut::<ClientRequestHandle>(request_handle) {
-                request.out.release_due = true;
-            }
+        let unsent = get_handle_mut::<ClientRequestHandle>(request_handle)
+            .filter(|request| !request.out.sent());
+        if let Some(request) = unsent.filter(|_| client_turnloop::waits_for(request_handle)) {
+            request.out.release_due = true;
             return;
         }
         if keeps_socket(request_handle) {
@@ -1362,7 +1363,9 @@ pub unsafe extern "C" fn js_http_once(
                 });
             matched = true;
         });
-        if !matched {
+        if matched {
+            client_request_surface::note_listener(handle, &event);
+        } else {
             with_handle_mut::<IncomingMessageHandle, _, _>(handle, |response| {
                 response
                     .listeners
@@ -1397,6 +1400,7 @@ unsafe fn http_on_impl(handle: Handle, event_ptr: *const StringHeader, callback:
             matched = true;
         });
         if matched {
+            client_request_surface::note_listener(handle, &event);
             return handle;
         }
         with_handle_mut::<IncomingMessageHandle, _, _>(handle, |res| {

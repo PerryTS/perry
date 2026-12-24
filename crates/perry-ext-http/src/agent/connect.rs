@@ -197,6 +197,15 @@ type Method = (&'static [u8], fn(f64, f64) -> bool);
 
 const GET_NAME: Method = (b"getName", |value, _| is_code(value, proto_get_name as _));
 const EMIT: Method = (b"emit", is_emit);
+const REUSE_SOCKET: Method = (b"reuseSocket", |value, _| {
+    is_code(value, proto_reuse_socket as _)
+});
+const KEEP_SOCKET_ALIVE: Method = (b"keepSocketAlive", |value, _| {
+    is_code(value, proto_keep_socket_alive as _)
+});
+const REMOVE_SOCKET: Method = (b"removeSocket", |value, _| {
+    is_code(value, proto_remove_socket as _)
+});
 
 pub(super) fn is_emit(value: f64, emitter: f64) -> bool {
     unsafe { js_is_emitter_emit(value, emitter) != 0 }
@@ -220,10 +229,10 @@ unsafe fn inherits(agent: &Rooted, methods: &[Method]) -> bool {
     }
 }
 
-/// Whether the program can see neither an `emit` of `agent` nor the key it
-/// gets from `getName`.
-pub(super) unsafe fn emits_unseen(agent: &Rooted) -> bool {
-    unsafe { inherits(agent, &[EMIT, GET_NAME]) }
+/// Whether the program can see nothing of what `agent` does with a socket that
+/// is free: every method that takes part is Perry's.
+pub(super) unsafe fn frees_unseen(agent: &Rooted) -> bool {
+    unsafe { inherits(agent, &[EMIT, GET_NAME, KEEP_SOCKET_ALIVE, REMOVE_SOCKET]) }
 }
 
 fn is_code(value: f64, code: *const u8) -> bool {
@@ -531,6 +540,7 @@ pub(crate) unsafe fn begin(
                             is_code(value, proto_create_socket as _)
                         }),
                         GET_NAME,
+                        REUSE_SOCKET,
                     ],
                 );
             let req = request_value(request);
@@ -879,6 +889,7 @@ unsafe fn add_request(agent: &Rooted, req: &Rooted, own: &Rooted, stock: bool) {
             .to_owned_string()
             .as_deref()
             == Some("fifo");
+        let mut unseen = stock;
         while let Some(socket) = pool::take(agent, List::Free, &key, fifo) {
             let socket = scope.root_nanbox(socket);
             if net::has_pending_read(socket.get())
@@ -889,17 +900,12 @@ unsafe fn add_request(agent: &Rooted, req: &Rooted, own: &Rooted, stock: bool) {
                         options.as_ref().unwrap_or(own).get(),
                     )
             {
+                // It can run the program, which can replace `reuseSocket`.
                 call_method(socket.get(), "destroy", &[]);
+                unseen = false;
                 continue;
             }
-            if stock
-                && inherits(
-                    agent,
-                    &[(b"reuseSocket", |value, _| {
-                        is_code(value, proto_reuse_socket as _)
-                    })],
-                )
-            {
+            if unseen {
                 reuse_socket(socket.get(), req.get());
             } else {
                 call_method(agent.get(), "reuseSocket", &[socket.get(), req.get()]);
@@ -1230,7 +1236,7 @@ unsafe extern "C" fn on_socket_free(
     unsafe { socket_free(&agent, &socket, &options, false) }
 }
 
-/// What the listener does. `stock` is whether `getName` is the built-in one.
+/// What the listener does. `stock` is what [`frees_unseen`] says.
 pub(super) unsafe fn socket_free(
     agent: &Rooted,
     socket: &Rooted,
@@ -1273,18 +1279,6 @@ pub(super) unsafe fn socket_free(
         {
             return destroy();
         }
-        let stock = stock
-            && inherits(
-                agent,
-                &[
-                    (b"keepSocketAlive", |value, _| {
-                        is_code(value, proto_keep_socket_alive as _)
-                    }),
-                    (b"removeSocket", |value, _| {
-                        is_code(value, proto_remove_socket as _)
-                    }),
-                ],
-            );
         let free = pool::len(agent, List::Free, &key);
         let open = free + pool::len(agent, List::Sockets, &key);
         if pool::setting(agent, b"totalSocketCount") > pool::limit_of(agent, b"maxTotalSockets")

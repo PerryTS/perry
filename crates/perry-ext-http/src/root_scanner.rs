@@ -63,8 +63,10 @@ pub(super) fn scan_http_roots(visitor: &mut GcRootVisitor<'_>) {
         for value in req.headers.values_mut() {
             visit_value(visitor, full_mark, value, &mut named);
         }
-        for cb in req.out.callbacks_mut() {
-            visitor.visit_i64_slot(cb);
+        if !req.out.sent() {
+            for cb in req.out.callbacks_mut() {
+                visitor.visit_i64_slot(cb);
+            }
         }
         for listeners in req.listeners.values_mut() {
             for listener in listeners {
