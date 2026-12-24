@@ -730,10 +730,23 @@ unsafe fn member_get_code(recv: f64, name: &[u8]) -> Option<super::method_call::
     if class_holder::is_non_property_member_name(name) {
         return None;
     }
-    if super::native_module::is_module_namespace_value(recv) {
+    if super::native_module::is_module_namespace_value(recv)
+        || is_module_instance_inherited(recv, name)
+    {
         return Some(ReadCode::Chain);
     }
     member_read_code(recv, name)
+}
+
+/// Is this `histogram.toString()`: a name of `Object.prototype` on an instance
+/// that shares the class id of the modules' objects? No module's dispatcher
+/// answers one, and the arms for an ordinary object do not know the receiver.
+unsafe fn is_module_instance_inherited(recv: f64, name: &[u8]) -> bool {
+    std::str::from_utf8(name).is_ok_and(is_namespace_inherited_method)
+        && crate::value::addr_class::pointer_value_header(recv.to_bits())
+            .is_some_and(|header| crate::gc_type_is_object!(header.obj_type))
+        && (*JSValue::from_bits(recv.to_bits()).as_pointer::<ObjectHeader>()).class_id
+            == crate::object::native_module::NATIVE_MODULE_CLASS_ID
 }
 
 /// `<callee> is not a function` for a member call the dispatch tower could not

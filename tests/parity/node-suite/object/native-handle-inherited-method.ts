@@ -1,7 +1,7 @@
 // A method that a program adds to the prototype of a native object is called,
 // a replaced prototype decides what is inherited, and a call that has run is
 // no missing method, whatever it did to the property (#17631).
-import http from "node:http"; import https from "node:https"; import crypto from "node:crypto"; import { StringDecoder } from "node:string_decoder";
+import http from "node:http"; import https from "node:https"; import crypto from "node:crypto"; import { StringDecoder } from "node:string_decoder"; import assert from "node:assert"; import v8 from "node:v8"; import * as hooks from "node:perf_hooks";
 const id = (x: any): any => x, key = "added" + (process.argv.length ? "Later" : "");
 const t = (n: string, f: () => any) => { try { console.log(n, f()); } catch (e: any) { console.log(n, "threw", e.name); } };
 class SubAgent extends http.Agent {} class SubForm extends FormData {}
@@ -23,4 +23,11 @@ for (const make of [() => new FormData(), () => new SubForm()]) {
   t("forEach that hides itself", () => form.forEach(() => { form.forEach = undefined; })); t("then", () => form.forEach(() => {}));
 }
 for (const n of ["on", "once", "emit", "destroy", "pipe", "listeners"]) { t("StringDecoder." + n, () => id(new StringDecoder())[n]("x", () => {})); t("Response." + n, () => id(new Response("x"))[n]("x", () => {})); t("ECDH." + n, () => id(crypto.createECDH("prime256v1"))[n]("x", () => {})); }
+// Objects that a module's own dispatcher answers.
+const instances: [string, () => any][] = [["histogram", () => hooks.createHistogram()], ["event loop delay", () => hooks.monitorEventLoopDelay()], ["PerformanceObserver", () => new hooks.PerformanceObserver(() => {})], ["Assert", () => new (assert as any).Assert()], ["GCProfiler", () => new (v8 as any).GCProfiler()]];
+for (const [n, make] of instances) {
+  const o = id(make());
+  t(n + " toString", () => o.toString()); t(n + " valueOf", () => o.valueOf() === o); t(n + " toLocaleString", () => o.toLocaleString()); t(n + " keyed", () => o["to" + (key ? "String" : "")]()); t(n + " spread", () => o.toString(...[]));
+  t(n + " isPrototypeOf", () => o.isPrototypeOf({})); t(n + " hasOwnProperty", () => o.hasOwnProperty("zz")); t(n + " propertyIsEnumerable", () => o.propertyIsEnumerable("zz")); t(n + " __lookupGetter__", () => o.__lookupGetter__("zz")); t(n + " missing", () => o.nope());
+}
 process.exit(0);
