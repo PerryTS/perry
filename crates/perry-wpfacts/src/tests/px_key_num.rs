@@ -399,7 +399,7 @@ fn number_key_sabotage() {
 }
 
 /// The get trap of three.js TSL `getProxyParameters` with its recursive
-/// `nodeObject` (one run for every key run of the trap): `@@iterator` gives
+/// `nodeObject` (a run per call: rule R-GATE-CALLEE): `@@iterator` gives
 /// a generator, a key the target lacks the next positional value. `use`
 /// reads the Proxy.
 fn tsl(use_: &str) -> String {
@@ -460,15 +460,17 @@ fn iterator_test_undecided(src: &str) -> String {
 /// keeps every String key out of the trap's `@@iterator` arm, so the
 /// literal compare proves the site for "any String" keys too: widening the
 /// key (the negative control) claims nothing new, and node passes the trap
-/// `@@iterator` and "0" only, the payload staying inside the program. With
-/// the compare undecided the proof needs the Number key's names: there the
-/// negative control still loses it.
+/// `@@iterator` and "0" only, the payload staying inside the program. The
+/// same holds with the compare undecided: `nodeObject` runs once per call
+/// (rule R-GATE-CALLEE), so the value of an unknown key does not reach the
+/// results of its other calls, and nothing in the program lets the payload
+/// out. The sites above are the negative control of PX-KEY-NUM.
 fn tsl_known(src: &str) {
     lookup(src, true, FactsConfig::default()).unwrap();
     lookup(src, true, sabotage()).unwrap();
     let undecided = iterator_test_undecided(src);
     lookup(&undecided, true, FactsConfig::default()).unwrap();
-    lookup(&undecided, false, sabotage()).unwrap();
+    lookup(&undecided, true, sabotage()).unwrap();
 }
 
 /// Destructuring alone: the array pattern's GetIterator and the
