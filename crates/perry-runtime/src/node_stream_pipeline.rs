@@ -691,16 +691,10 @@ pub(super) fn collect_pipeline_chunks(value: f64) -> Result<f64, f64> {
         TAG_UNDEFINED | TAG_NULL => return Ok(pipeline_empty_chunks()),
         _ => {}
     }
-    if !readable_chunks_nonempty(value.get_nanbox_f64()) {
-        if let Some(source_iterator) =
-            get_hidden_value(value.get_nanbox_f64(), READABLE_SOURCE_ITERATOR_KEY)
-        {
-            let source_iterator = scope.root_nanbox_f64(source_iterator);
-            if let Some(chunks) =
-                collect_pipeline_iterator_chunks(source_iterator.get_nanbox_f64())?
-            {
-                return Ok(chunks);
-            }
+    // Its buffer is only what was read ahead of the source.
+    if get_hidden_value(value.get_nanbox_f64(), READABLE_SOURCE_ITERATOR_KEY).is_some() {
+        if let Some(iterator) = async_iterator::live_readable_iterator(value.get_nanbox_f64()) {
+            return collect_iterator_chunks(iterator, usize::MAX);
         }
     }
     if let Some(result) = js_node_stream_collect_chunks_result(value.get_nanbox_f64()) {
@@ -744,10 +738,15 @@ pub(super) fn collect_pipeline_iterator_chunks(iterable: f64) -> Result<Option<f
     if !pipeline_stage_has_next(iterable) {
         return Ok(None);
     }
+    collect_iterator_chunks(iterable, 100_000).map(Some)
+}
+
+/// At most `limit` values of an iterator, as an array.
+fn collect_iterator_chunks(iterable: f64, limit: usize) -> Result<f64, f64> {
     let scope = crate::gc::RuntimeHandleScope::new();
     let iterable = scope.root_nanbox_f64(iterable);
     let out = scope.root_raw_mut_ptr(crate::array::js_array_alloc(0));
-    for _ in 0..100_000 {
+    for _ in 0..limit {
         let next_result = catch_pipeline_throw(|| unsafe {
             crate::runtime_state_key!(b"next").call_value(
                 iterable.get_nanbox_f64(),
@@ -757,10 +756,10 @@ pub(super) fn collect_pipeline_iterator_chunks(iterable: f64) -> Result<Option<f
         })?;
         let next_result = settle_pipeline_value(next_result)?;
         let Some((done, value)) = pipeline_iterator_result(next_result) else {
-            return Ok(Some(box_pointer(out.get_raw_const_ptr())));
+            return Ok(box_pointer(out.get_raw_const_ptr()));
         };
         if done {
-            return Ok(Some(box_pointer(out.get_raw_const_ptr())));
+            return Ok(box_pointer(out.get_raw_const_ptr()));
         }
         let step_scope = crate::gc::RuntimeHandleScope::new();
         let value = step_scope.root_nanbox_f64(value);
@@ -769,7 +768,7 @@ pub(super) fn collect_pipeline_iterator_chunks(iterable: f64) -> Result<Option<f
             value.get_nanbox_f64(),
         ));
     }
-    Ok(Some(box_pointer(out.get_raw_const_ptr())))
+    Ok(box_pointer(out.get_raw_const_ptr()))
 }
 
 pub(super) fn call_pipeline_function_stage(
@@ -1163,7 +1162,12 @@ fn drain_compose_stream_stage(stage: f64) {
         let pending_write = writable_length(stage.get_nanbox_f64()) > 0.0;
         let pending_flush =
             has_truthy_hidden(stage.get_nanbox_f64(), hidden_transform_finishing_key());
-        let ran = crate::event_pump::perry_poll();
+        let mut ran = crate::event_pump::perry_poll();
+        if pending_write || pending_flush {
+            // The stage can wait for a timer, and this can run inside a job.
+            ran += crate::promise::microtasks::js_promise_run_microtasks_await_loop();
+            ran += crate::timer::js_await_loop_tick_timers();
+        }
         if !pending_write && !pending_flush && ran == 0 {
             break;
         }
@@ -1343,24 +1347,45 @@ pub(super) extern "C" fn compose_stage_error_callback(
     f64::from_bits(TAG_UNDEFINED)
 }
 
+/// The source waits while the stages run, as they poll the event loop until it
+/// is idle, and until the composite's `_read` asks for more.
 pub(super) extern "C" fn compose_source_data_callback(
     closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
     chunk: f64,
 ) -> f64 {
+    let undefined = f64::from_bits(TAG_UNDEFINED);
     if closure.is_null() {
-        return f64::from_bits(TAG_UNDEFINED);
+        return undefined;
     }
-    let composite = js_closure_get_capture_f64(closure, 0);
-    if stream_destroyed(composite) {
-        return f64::from_bits(TAG_UNDEFINED);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let composite = scope.root_nanbox_f64(js_closure_get_capture_f64(closure, 0));
+    let source = scope.root_nanbox_f64(js_closure_get_capture_f64(closure, 1));
+    let chunk = scope.root_nanbox_f64(chunk);
+    set_readable_flowing(source.get_nanbox_f64(), f64::from_bits(TAG_FALSE));
+    if stream_destroyed(composite.get_nanbox_f64()) {
+        return undefined;
     }
     let _ = write_writable_chunk(
-        composite,
-        chunk,
-        f64::from_bits(TAG_UNDEFINED),
-        f64::from_bits(TAG_UNDEFINED),
+        composite.get_nanbox_f64(),
+        chunk.get_nanbox_f64(),
+        undefined,
+        undefined,
     );
+    // Nothing was pushed for this chunk, so no other `_read` comes.
+    if read_more::read_in_flight(composite.get_nanbox_f64()) {
+        resume_readable_stream(source.get_nanbox_f64());
+    }
+    undefined
+}
+
+/// The `_read` of a composite with a live source.
+extern "C" fn compose_read_callback(
+    closure: *const ClosureHeader,
+    _this: crate::closure::JsThis,
+    _size: f64,
+) -> f64 {
+    resume_readable_stream(js_closure_get_capture_f64(closure, 0));
     f64::from_bits(TAG_UNDEFINED)
 }
 
@@ -1461,6 +1486,7 @@ pub(super) extern "C" fn compose_duplex_final_callback(
         .and_then(|chunks| compose_push_output(composite.get_nanbox_f64(), chunks));
     match result {
         Ok(()) => {
+            mark_stream_ended(composite.get_nanbox_f64());
             schedule_readable_end(composite.get_nanbox_f64());
             call_listener_args(composite.get_nanbox_f64(), cb.get_nanbox_f64(), &[]);
         }
@@ -1517,16 +1543,21 @@ fn install_compose_source_listeners(composite: f64, source: f64, stages: f64) {
     if !is_pipeline_stream(source.get_nanbox_f64()) {
         return;
     }
-    let data = js_closure_alloc(
-        crate::fn_info!(compose_source_data_callback, 1; with_declared(1)),
-        1,
+    let read = rooted_closure(&scope, compose_read_info(), &[&source]);
+    set_hidden_value(
+        composite.get_nanbox_f64(),
+        hidden_read_key(),
+        read.get_nanbox_f64(),
     );
-    let data = scope.root_raw_mut_ptr(data);
-    js_closure_set_capture_f64(data.get_raw_mut_ptr(), 0, composite.get_nanbox_f64());
+    let data = rooted_closure(
+        &scope,
+        crate::fn_info!(compose_source_data_callback, 1; with_declared(1)),
+        &[&composite, &source],
+    );
     add_stream_listener_for_event(
         source.get_nanbox_f64(),
         literal_string_value(b"data"),
-        box_pointer(data.get_raw_const_ptr()),
+        data.get_nanbox_f64(),
     );
 
     let end = js_closure_alloc(
@@ -1617,8 +1648,27 @@ fn install_composed_duplex_callbacks(composite: f64, stages: f64, source: f64, w
     }
 }
 
+/// Whether only the buffer of the source is taken. Of a source with a writable
+/// side it is, unless `compose()` made it from a live one: what is written to
+/// the composite does not reach the source.
 fn compose_source_has_snapshot(source: f64) -> bool {
-    readable_hidden_chunks(source).is_some() || compose_source_iterator(source).is_some()
+    let reads_live = || {
+        get_hidden_value(source, hidden_read_key()).is_some_and(|read| {
+            let raw = raw_ptr_from_value(read);
+            crate::closure::is_closure_ptr(raw)
+                && std::ptr::eq(
+                    unsafe { (*(raw as *const ClosureHeader)).info },
+                    compose_read_info(),
+                )
+        })
+    };
+    stream_hidden_ended(source)
+        || !async_iterator::is_live_readable(source)
+        || (has_writable_side(source) && !reads_live())
+}
+
+fn compose_read_info() -> *const crate::closure::JsFunctionInfo {
+    crate::fn_info!(compose_read_callback, 1; with_declared(1))
 }
 
 fn prime_composed_duplex_from_source(composite: f64, source: f64, stages: f64) -> bool {
@@ -1645,6 +1695,7 @@ fn prime_composed_duplex_from_source(composite: f64, source: f64, stages: f64) -
         .and_then(|chunks| compose_push_output(composite.get_nanbox_f64(), chunks))
     {
         Ok(()) => {
+            mark_stream_ended(composite.get_nanbox_f64());
             schedule_readable_end(composite.get_nanbox_f64());
         }
         Err(err) => {
