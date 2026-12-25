@@ -1,86 +1,84 @@
-//! `const [x, , z] = a`: an array pattern that holds only names and elisions.
+//! Array patterns that only bind names: `const [x, , z] = a`,
+//! `const [x = 1] = a` and `[x, y] = a`.
 //!
-//! The HIR (`perry_hir` `iterator_record`, `destructuring`) lowers it as
+//! The HIR (`perry_hir` `iterator_record`, `destructuring`) lowers one as
 //!
 //! ```text
 //! let mode = arrayRecordNeedsIterator(s := s)
 //! let i = 0; let p = payload(s); let next = …; let done = false
 //! let v0 = undefined; if (done) { … } else { step 0 into v0 }
-//! let x = v0
-//! …                                      // one group per element
+//! let x = v0                             // or `v0 === undefined ? D : v0`,
+//! …                                      // or an assignment `x = …`
 //! close(p, done); p = undefined; next = undefined
 //! ```
 //!
-//! Each step checks the array again, because user code can run between two
-//! steps. When `s` is an ordinary, unforwarded Array whose dense prefix covers
-//! the last index, no user code runs between the reads: the elements are own
-//! data properties, and there is no iterator to close. One check before the
-//! first read is then enough (`guarded_array::emit_dense_prefix_elements`).
-//! When it fails, the statements above run unchanged. When the whole-program
-//! facts prove that `s` passes, neither the check nor those statements are
-//! emitted.
+//! with the groups in a `try` that closes the iterator when the pattern has a
+//! default or assigns.
 //!
-//! A name that the pattern declares is bound after the two paths join. On the
-//! iterator path, `next` and `return` are user code that could read a name
-//! before that, so a pattern is left alone when other code can reach one of
-//! its names. A `var` exists since the function's entry and is still readable
-//! after the iterator throws, with the names of the earlier steps bound
-//! (ECMA-262 8.6.3), so the iterator path writes it right after its step.
+//! Each step checks the array again, because user code can run between two
+//! steps. When `s` is an ordinary, unforwarded Array whose read elements are
+//! all present, no user code runs between the reads: the elements are own data
+//! properties, and there is no iterator to close. One check before the first
+//! read is then enough (`guarded_array::emit_dense_prefix_elements`). A default
+//! that runs no user code is evaluated behind it; an `undefined` element with
+//! any other default fails the check as well. When it fails, the statements
+//! above run unchanged. Where nothing can fail, they are not emitted.
 
 use perry_hir::{CompareOp, Expr, Stmt};
 
+use super::iterator_record::{guarded_body, is_set, let_init, runtime};
 use super::*;
 
 /// One element of the pattern: the statement that declares its temporary, and
-/// its iterator step.
+/// its binding.
 struct Pull<'a> {
     value: &'a Stmt,
     value_id: u32,
-    step: &'a Stmt,
     /// The `value := s[i]` of the step; `None` for an elision.
     read: Option<&'a Expr>,
-    /// `let x = value`; `None` for an elision.
-    name: Option<&'a Stmt>,
+    /// `None` for an elision.
+    bind: Option<Bind<'a>>,
+}
+
+/// `let x = value` or `x = value`.
+#[derive(Clone, Copy)]
+struct Bind<'a> {
+    stmt: &'a Stmt,
+    name: u32,
+    /// D, where the bound expression is `value === undefined ? D : value`.
+    default: Option<&'a Expr>,
+}
+
+impl Bind<'_> {
+    fn declares(&self) -> bool {
+        matches!(self.stmt, Stmt::Let { .. })
+    }
+
+    /// The statement for a `value` that needs no default.
+    fn of_value(&self, value: u32) -> Stmt {
+        let mut stmt = self.stmt.clone();
+        match &mut stmt {
+            Stmt::Let { init, .. } => *init = Some(Expr::LocalGet(value)),
+            Stmt::Expr(Expr::LocalSet(_, bound)) => **bound = Expr::LocalGet(value),
+            _ => unreachable!("`bind` admits no other statement"),
+        }
+        stmt
+    }
 }
 
 struct Pattern<'a> {
     source: u32,
-    /// The declarations of the iterator record.
-    head: &'a [Stmt],
+    /// All statements of the iterator path.
+    protocol: &'a [Stmt],
     pulls: Vec<Pull<'a>>,
-    /// IteratorClose, then the writes that clear the payload and `next`.
-    tail: &'a [Stmt],
-    len: usize,
 }
 
-fn runtime<'a>(e: &'a Expr, name: &str) -> Option<&'a [Expr]> {
-    match e {
-        Expr::NativeMethodCall {
-            module,
-            class_name: None,
-            object: None,
-            method,
-            args,
-            ..
-        } if module == "__perry_runtime" && method == name => Some(args),
-        _ => None,
-    }
-}
-
-fn let_init(s: &Stmt) -> Option<(u32, &Expr)> {
-    match s {
-        Stmt::Let {
-            id, init: Some(e), ..
-        } => Some((*id, e)),
-        _ => None,
-    }
-}
-
-/// `local == true`.
-fn is_set(e: &Expr, local: u32) -> bool {
-    matches!(e, Expr::Compare { op: CompareOp::Eq, left, right, .. }
-        if matches!(left.as_ref(), Expr::LocalGet(id) if *id == local)
-            && matches!(right.as_ref(), Expr::Bool(true)))
+/// Whether `body` does nothing but write `done`.
+fn only_marks(body: &[Stmt], done: u32) -> bool {
+    body.iter().all(|stmt| {
+        matches!(stmt, Stmt::Expr(Expr::LocalSet(id, mark))
+            if *id == done && matches!(mark.as_ref(), Expr::Bool(_)))
+    })
 }
 
 /// The read `value := payload[arrayRecordIndex(i, position)]` that a step does
@@ -101,15 +99,36 @@ fn step_read(
     else {
         return None;
     };
-    let [Stmt::Let {
-        init:
-            Some(Expr::Conditional {
-                condition: by_mode,
-                else_expr: on_array,
-                ..
-            }),
+    // The pulls of a pattern with a `try` mark the iterator done around them.
+    let (pull, finish) = match otherwise.as_slice() {
+        [pull, finish] => (pull, finish),
+        [Stmt::Expr(Expr::LocalSet(id, mark)), pull, finish]
+            if *id == done && matches!(mark.as_ref(), Expr::Bool(true)) =>
+        {
+            (pull, finish)
+        }
+        _ => return None,
+    };
+    let Stmt::If {
+        then_branch,
+        else_branch,
         ..
-    }, Stmt::If { .. }] = otherwise.as_slice()
+    } = finish
+    else {
+        return None;
+    };
+    let otherwise = else_branch.as_deref().unwrap_or_default();
+    if !only_marks(then_branch, done) || !only_marks(otherwise, done) {
+        return None;
+    }
+    let (
+        _,
+        Expr::Conditional {
+            condition: by_mode,
+            else_expr: on_array,
+            ..
+        },
+    ) = let_init(pull)?
     else {
         return None;
     };
@@ -141,6 +160,55 @@ fn step_read(
     .then_some(read)
 }
 
+/// The binding of `value`, if `stmt` is one.
+fn bind(stmt: &Stmt, value: u32) -> Option<Bind<'_>> {
+    let (name, bound) = match stmt {
+        Stmt::Expr(Expr::LocalSet(id, bound)) => (*id, bound.as_ref()),
+        stmt => let_init(stmt)?,
+    };
+    let is_value = |e: &Expr| matches!(e, Expr::LocalGet(id) if *id == value);
+    let default = match bound {
+        Expr::Conditional {
+            condition,
+            then_expr,
+            else_expr,
+            ..
+        } => {
+            if !matches!(condition.as_ref(), Expr::Compare { op: CompareOp::Eq, left, right, .. }
+                if is_value(left) && matches!(right.as_ref(), Expr::Undefined))
+                || !is_value(else_expr)
+            {
+                return None;
+            }
+            Some(then_expr.as_ref())
+        }
+        bound if is_value(bound) => None,
+        _ => return None,
+    };
+    Some(Bind {
+        stmt,
+        name,
+        default,
+    })
+}
+
+/// Whether evaluating `default` runs no user code. A binding in its dead zone
+/// throws, which ends the pattern and leaves nothing to close.
+fn is_quiet(default: &Expr) -> bool {
+    match default {
+        Expr::Undefined
+        | Expr::Null
+        | Expr::Bool(_)
+        | Expr::Number(_)
+        | Expr::Integer(_)
+        | Expr::String(_)
+        | Expr::LocalGet(_) => true,
+        Expr::Array(elements, _) => elements.iter().all(is_quiet),
+        Expr::Object(fields) => fields.is_empty(),
+        _ => false,
+    }
+}
+
 /// The pattern that starts at `stmts[0]`.
 fn pattern(stmts: &[Stmt]) -> Option<Pattern<'_>> {
     let (mode, entry) = let_init(stmts.first()?)?;
@@ -160,33 +228,48 @@ fn pattern(stmts: &[Stmt]) -> Option<Pattern<'_>> {
     runtime(index, "arrayRecordIndex")?;
     runtime(taken, "arrayRecordPayload")?;
 
+    let guarded = stmts.get(5).and_then(|s| guarded_body(s, mode));
+    let (groups, mut at) = match guarded {
+        // A completion flag of the `try` precedes the groups.
+        Some(body) => {
+            let flags = body
+                .iter()
+                .take_while(|s| matches!(let_init(s), Some((_, Expr::Bool(false)))));
+            (body, flags.count())
+        }
+        None => (&stmts[5..], 0),
+    };
     let mut pulls = Vec::new();
-    let mut at = head.len();
-    while let Some((value_id, Expr::Undefined)) = stmts.get(at).and_then(let_init) {
-        let step = stmts.get(at + 1)?;
+    while let Some((value_id, Expr::Undefined)) = groups.get(at).and_then(let_init) {
+        let step = groups.get(at + 1)?;
         let read = step_read(step, mode, payload, done, value_id, pulls.len())?;
-        let name = stmts.get(at + 2).filter(
-            |s| matches!(let_init(s), Some((_, Expr::LocalGet(from))) if *from == value_id),
-        );
-        if name.is_some() != read.is_some() {
+        let bind = groups.get(at + 2).and_then(|s| bind(s, value_id));
+        if bind.is_some() != read.is_some() {
             return None;
         }
         pulls.push(Pull {
-            value: &stmts[at],
+            value: &groups[at],
             value_id,
-            step,
             read,
-            name,
+            bind,
         });
-        at += 2 + usize::from(name.is_some());
+        at += 2 + usize::from(bind.is_some());
     }
-    let tail = stmts.get(at..at + 3)?;
+    let tail = if guarded.is_some() {
+        if at != groups.len() {
+            return None;
+        }
+        6
+    } else {
+        5 + at
+    };
+    let len = tail + 3;
     let [Stmt::Expr(Expr::Conditional {
         condition,
         else_expr: close,
         ..
     }), Stmt::Expr(Expr::LocalSet(released, _)), Stmt::Expr(Expr::LocalSet(released_next, _))] =
-        tail
+        stmts.get(tail..len)?
     else {
         return None;
     };
@@ -200,10 +283,8 @@ fn pattern(stmts: &[Stmt]) -> Option<Pattern<'_>> {
     }
     Some(Pattern {
         source: *source,
-        head,
+        protocol: &stmts[..len],
         pulls,
-        tail,
-        len: at + tail.len(),
     })
 }
 
@@ -229,29 +310,48 @@ pub(super) fn try_lower(ctx: &mut FnCtx<'_>, stmts: &[Stmt]) -> Result<Option<us
         || !ctx.wpfacts.array_iterator_close_unwritten.get()
         || crate::expr::typed_feedback_emission_enabled()
         || crate::verify_facts::enabled()
-        || ctx.array_stack_records.contains_key(&p.source)
     {
         return Ok(None);
     }
-    let names = || p.pulls.iter().filter_map(|pull| pull.name);
-    if !names().all(|s| let_init(s).is_some_and(|(id, _)| is_private(ctx, id))) {
+    // Both arms declare the names, and a second declaration stores into the
+    // binding of the first. A captured name needs a new cell from each.
+    let binds = || p.pulls.iter().filter_map(|pull| pull.bind);
+    if ctx.array_stack_records.contains_key(&p.source)
+        || binds().any(|bind| bind.declares() && !is_private(ctx, bind.name))
+        || p.pulls
+            .iter()
+            .any(|pull| ctx.boxed_vars.contains(&pull.value_id))
+    {
         return Ok(None);
     }
 
+    // Before the loads: an element stays in a register until its temp has it.
     for pull in &p.pulls {
         lower_stmt(ctx, pull.value)?;
     }
     let source = crate::expr::lower_expr(ctx, &Expr::LocalGet(p.source))?;
     let reads = || {
         let pulls = p.pulls.iter().enumerate();
-        pulls.filter_map(|(i, pull)| Some((i, pull.value_id, pull.read?)))
+        pulls.filter_map(|(i, pull)| Some((i, pull, pull.read?)))
     };
     let positions: Vec<usize> = reads().map(|(i, ..)| i).collect();
     let proven = crate::expr::index_get::proven_array::in_floor_rep(ctx, &Expr::LocalGet(p.source))
         .filter(|rep| rep.floor as usize >= p.pulls.len());
-    let mut protocol = None;
-    let elements = if let Some(rep) = proven {
-        positions
+    let numbers = proven.is_some_and(|rep| rep.elem != crate::codegen::FactsElemRep::Boxed);
+    let runs_code = |pull: &Pull<'_>| {
+        let default = pull.bind.and_then(|bind| bind.default);
+        default.is_some_and(|default| !is_quiet(default))
+    };
+    let tests_defaults = !numbers && p.pulls.iter().any(runs_code);
+    let miss = (proven.is_none() || tests_defaults).then(|| {
+        let idx = ctx.new_cold_block("apattern.miss");
+        (idx, ctx.block_label(idx))
+    });
+    let elements: Vec<String> = match (proven, &miss) {
+        (None, Some((_, miss))) => {
+            crate::expr::emit_dense_prefix_elements(ctx, &source, p.pulls.len(), &positions, miss)
+        }
+        (Some(rep), _) => positions
             .iter()
             .map(|at| {
                 crate::expr::index_get::proven_array::lower_in_floor(
@@ -262,61 +362,53 @@ pub(super) fn try_lower(ctx: &mut FnCtx<'_>, stmts: &[Stmt]) -> Result<Option<us
                     rep.floor,
                 )
             })
-            .collect()
-    } else {
-        let miss_idx = ctx.new_cold_block("apattern.miss");
-        let miss = ctx.block_label(miss_idx);
-        protocol = Some(miss_idx);
-        let count = p.pulls.len();
-        crate::expr::emit_dense_prefix_elements(ctx, &source, count, &positions, &miss)
+            .collect(),
+        (None, None) => unreachable!("an unproven source has a test"),
     };
-    for ((_, value_id, read), element) in reads().zip(&elements) {
-        crate::expr::invalidate_local_write_facts(ctx, value_id);
-        crate::expr::bind_lowered_value_to_local(ctx, value_id, element, read)?;
-    }
-    let (bound, declared): (Vec<_>, Vec<_>) =
-        names().partition(|s| let_init(s).is_some_and(|(id, _)| ctx.locals.contains_key(&id)));
-    let write_bound = |ctx: &mut FnCtx<'_>, name: &Stmt| -> Result<()> {
-        if let Some((id, value)) = let_init(name) {
-            crate::expr::lower_expr(ctx, &Expr::LocalSet(id, Box::new(value.clone())))?;
+    if let (true, Some((_, miss))) = (tests_defaults, &miss) {
+        for ((_, pull, _), element) in reads().zip(&elements) {
+            if runs_code(pull) {
+                let present_idx = ctx.new_block("apattern.present");
+                let present = ctx.block_label(present_idx);
+                let bits = ctx.block().bitcast_double_to_i64(element);
+                let undefined = crate::nanbox::TAG_UNDEFINED_I64;
+                let missing = ctx.block().icmp_eq(crate::types::I64, &bits, undefined);
+                ctx.block().cond_br(&missing, miss, &present);
+                ctx.current_block = present_idx;
+            }
         }
-        Ok(())
-    };
-    for name in &bound {
-        write_bound(ctx, name)?;
+    }
+
+    for ((_, pull, read), element) in reads().zip(&elements) {
+        crate::expr::invalidate_local_write_facts(ctx, pull.value_id);
+        crate::expr::bind_lowered_value_to_local(ctx, pull.value_id, element, read)?;
     }
     crate::expr::lower_expr(ctx, &Expr::LocalSet(p.source, Box::new(Expr::Undefined)))?;
+    for pull in &p.pulls {
+        if let Some(bind) = pull.bind {
+            if numbers || runs_code(pull) {
+                lower_stmt(ctx, &bind.of_value(pull.value_id))?;
+            } else {
+                lower_stmt(ctx, bind.stmt)?;
+            }
+        }
+    }
 
-    if let Some(miss_idx) = protocol {
+    if let Some((miss_idx, _)) = miss {
         let join_idx = ctx.new_block("apattern.join");
         let join = ctx.block_label(join_idx);
         ctx.block().br(&join);
         ctx.current_block = miss_idx;
-        for stmt in p.head {
-            lower_stmt(ctx, stmt)?;
-        }
-        for pull in &p.pulls {
-            lower_stmt(ctx, pull.step)?;
-            if let Some(name) = pull
-                .name
-                .filter(|s| bound.iter().any(|b| std::ptr::eq(*b, *s)))
-            {
-                write_bound(ctx, name)?;
-            }
-        }
-        for stmt in p.tail {
+        for stmt in p.protocol {
             lower_stmt(ctx, stmt)?;
         }
         ctx.block().br(&join);
         ctx.current_block = join_idx;
-    }
-    let numbers = proven.is_some_and(|rep| rep.elem != crate::codegen::FactsElemRep::Boxed);
-    for name in declared {
-        lower_stmt(ctx, name)?;
-        if let (true, Some((id, _))) = (numbers, let_init(name)) {
+    } else if numbers {
+        for bind in binds().filter(|bind| bind.declares()) {
             ctx.proven_local_types
-                .insert(id, perry_hir::types::Type::Number);
+                .insert(bind.name, perry_hir::types::Type::Number);
         }
     }
-    Ok(Some(p.len))
+    Ok(Some(p.protocol.len()))
 }
