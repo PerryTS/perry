@@ -17,7 +17,6 @@ perry-stdlib-core = { package = "perry-stdlib", path = "../../../../../../../cra
   "database",
   "crypto",
   "email",
-  "image",
   "scheduler",
   "ids",
   "html-parser",

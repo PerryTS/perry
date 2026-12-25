@@ -5749,7 +5749,6 @@ dependencies = [
  "hkdf",
  "hmac 0.13.0",
  "http",
- "image",
  "k256",
  "libc",
  "md-5",
