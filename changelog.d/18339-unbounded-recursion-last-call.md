@@ -1,0 +1,1 @@
+A function whose last action is a call of itself or of a function that calls it back now throws a `RangeError` when the recursion has no end, as in Node. The compiler had turned such a call into a jump, so the stack check never reached its limit and the program ran on for ever. `--platform bun` keeps its tail calls.
