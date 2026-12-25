@@ -3836,6 +3836,9 @@ pub struct Model {
     /// token back (`record_entry_holds`), looked at again in
     /// `settle_record_entry`.
     pub record_entry_held: Vec<(Tok, NodeId, RecordOf)>,
+    /// (module, source offset, source, builtin) of each walked for-of over a
+    /// source annotated `Map` or `Set` (`collection_walks`).
+    pub collection_walks: Vec<(u32, u32, NodeId, RecordOf)>,
     /// Rules NOT-ERROR, NOT-INSTANCE: (token, constructor, hook, dst) of
     /// each `Cons::NotInstance` that dropped the token
     /// (`not_instance_drops`), looked at again in `settle_not_error`; the

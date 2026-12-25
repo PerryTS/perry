@@ -5,6 +5,7 @@
 //! untouched collection adds nothing to its element.
 
 use super::value_kinds::kinds;
+use super::*;
 use perry_hir::ValueKinds as K;
 
 const YIELD_ONE: &str = "function () { let n = 0; return { next(): any {
@@ -31,8 +32,18 @@ fn an_own_iterators_values_reach_the_loop_variable() {
     for (ty, init, head, item) in [
         ("Set<any>", "Set<any>([1])", "x", "\"own\""),
         ("Map<any, any>", "Map<any, any>([[1, 2]])", "x", "\"own\""),
-        ("Map<any, any>", "Map<any, any>([[1, 2]])", "[x]", "[\"own\"]"),
-        ("Map<any, any>", "Map<any, any>([[1, 2]])", "[, x]", "[3, \"own\"]"),
+        (
+            "Map<any, any>",
+            "Map<any, any>([[1, 2]])",
+            "[x]",
+            "[\"own\"]",
+        ),
+        (
+            "Map<any, any>",
+            "Map<any, any>([[1, 2]])",
+            "[, x]",
+            "[3, \"own\"]",
+        ),
     ] {
         let s = src(ty, init, head, item, true);
         let k = kinds(&s, ".v");
@@ -53,4 +64,73 @@ fn an_untouched_collection_gives_its_elements_only() {
         let k = kinds(&s, ".v");
         assert_eq!(k & (K::STRING | K::OBJECTS), 0, "{k:#x}\n{s}");
     }
+}
+
+/// How many loops of `src` are proven to walk by index, and how many not.
+fn walks(src: &str, sabotage: Option<&str>) -> (usize, usize) {
+    let ast = perry_parser::parse_typescript(src, "t.ts").expect("parses");
+    let hir = perry_hir::lower_module(&ast, "t", "t.ts").expect("lowers");
+    let mut cfg = FactsConfig::default();
+    cfg.sabotage = sabotage.map(str::to_owned);
+    let pf = compute(&[("t.ts".to_string(), &hir)], &cfg);
+    let mb = pf.bindings_for("t.ts").expect("module bindings");
+    (mb.collection_walks.len(), mb.collection_walks_open.len())
+}
+
+#[test]
+fn only_a_loop_over_untouched_collections_walks_by_index() {
+    let run = "declare function external(): any;\nfunction run(c: Set<any>) { for (const x of c) console.log(x); }\n";
+    let own = "Object.defineProperty(s, Symbol.iterator, { value: function () { return [7][Symbol.iterator](); } });";
+    for (rest, proven) in [
+        ("run(new Set<any>([1]));", true),
+        ("run(new Set<any>([1])); run(new Set<any>([2]));", true),
+        ("const s = new Set<any>([1]); s.add(2); run(s);", true),
+        // Another kind, no collection, nothing, an unknown value.
+        (
+            "run(new Set<any>([1])); run(new Map<any, any>() as any);",
+            false,
+        ),
+        ("run(new Set<any>([1])); run([1] as any);", false),
+        ("run(new Set<any>([1])); run(undefined as any);", false),
+        (
+            "run(new Set<any>([1])); run(JSON.parse(process.argv[2]));",
+            false,
+        ),
+        (
+            "class S extends Set<any> { *[Symbol.iterator](): any { yield 7; } } run(new S());",
+            false,
+        ),
+        // Its own iterator, or another prototype, whenever it is written.
+        (
+            &format!("const s = new Set<any>([1]); {own} run(s);"),
+            false,
+        ),
+        (
+            &format!("const s = new Set<any>([1]); run(s); {own} run(s);"),
+            false,
+        ),
+        (
+            "const s = new Set<any>([1]); Object.setPrototypeOf(s, null); run(s);",
+            false,
+        ),
+        (
+            "const s: any = new Set<any>([1]); s[external()] = 1; run(s);",
+            false,
+        ),
+    ] {
+        let src = format!("{run}{rest}\n");
+        let want = (proven as usize, !proven as usize);
+        assert_eq!(walks(&src, None), want, "{src}");
+        assert_eq!(walks(&src, Some("collection-walk")), (1, 0), "{src}");
+    }
+}
+
+#[test]
+fn a_map_loop_and_its_views_walk_by_index() {
+    let src = "const m: Map<string, number> = new Map<string, number>([[\"a\", 1]]);\n\
+        for (const [k, v] of m) console.log(k, v);\n\
+        for (const e of m) console.log(e);\n\
+        for (const k of m.keys()) console.log(k);\n\
+        for (const v of m.values()) console.log(v);\n";
+    assert_eq!(walks(src, None), (4, 0));
 }

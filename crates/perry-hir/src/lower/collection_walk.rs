@@ -9,17 +9,19 @@
 //! ```text
 //! const c = e;
 //! const it = collectionWalkIterator(c, isSet, view);
-//! const next = it !== undefined ? it.next : undefined;
+//! const foreign = it !== undefined;
+//! const next = foreign ? it.next : undefined;
 //! try {
-//!   for (let i = 0; it !== undefined ? !step(it, next) : (i = cursor(c, i)) >= 0; ++i) {
-//!     const x = it !== undefined ? value : c's entry at i;
+//!   for (let i = 0; foreign ? !step(it, next) : (i = cursor(c, i)) >= 0; ++i) {
+//!     const x = foreign ? value : c's entry at i;
 //!     body
 //!   }
-//! } catch / finally: IteratorClose(it) when it !== undefined
+//! } catch / finally: IteratorClose(it) when foreign
 //! ```
 //!
-//! The body is lowered once. `it` never changes, so a plain collection pays
-//! the entry question and a test of a loop constant. Closing the intrinsic
+//! The body is lowered once. `foreign` never changes, so a plain collection
+//! pays the entry question and a test of a loop constant: a Boolean, which
+//! needs no root as `it` does. Closing the intrinsic
 //! iterator is unobservable: its prototype has no `return` and is locked.
 use super::for_head::map_set_delete_safe_for_of;
 use super::stmt_loops::{
@@ -28,7 +30,7 @@ use super::stmt_loops::{
 use super::LoweringContext;
 use crate::iterator_record::runtime;
 use crate::types::{LocalId, Type};
-use crate::{CompareOp, Expr, Stmt, UnaryOp, UpdateOp};
+use crate::{CompareOp, Expr, Stmt, UpdateOp};
 use swc_ecma_ast as ast;
 
 /// Which iterable of the collection the loop names. `Keys` / `Values` of a
@@ -69,6 +71,7 @@ pub(crate) struct CollectionWalk {
     collection: LocalId,
     index: LocalId,
     iterator: LocalId,
+    foreign: LocalId,
     value: LocalId,
     is_set: bool,
     view: CollectionView,
@@ -115,10 +118,29 @@ impl CollectionWalk {
             byte_offset,
         );
         out.push(let_any(iterator, name, false, entry, byte_offset));
+        let foreign = ctx.fresh_local();
+        let foreign_name = format!("__walk_foreign_{foreign}");
+        ctx.locals
+            .push((foreign_name.clone(), foreign, Type::Boolean));
+        out.push(Stmt::Let {
+            lexical: false,
+            byte_offset,
+            id: foreign,
+            name: foreign_name,
+            ty: Type::Boolean,
+            mutable: false,
+            init: Some(Expr::Compare {
+                byte_offset,
+                op: CompareOp::Ne,
+                left: Box::new(Expr::LocalGet(iterator)),
+                right: Box::new(Expr::Undefined),
+            }),
+        });
         Self {
             collection,
             index,
             iterator,
+            foreign,
             value,
             is_set,
             view,
@@ -128,12 +150,7 @@ impl CollectionWalk {
 
     /// The loop steps an iterator, not the collection's own entries.
     fn foreign(&self) -> Expr {
-        Expr::Compare {
-            byte_offset: self.byte_offset,
-            op: CompareOp::Ne,
-            left: Box::new(Expr::LocalGet(self.iterator)),
-            right: Box::new(Expr::Undefined),
-        }
+        Expr::LocalGet(self.foreign)
     }
 
     fn select(&self, foreign: Expr, own: Expr) -> Expr {
@@ -253,10 +270,6 @@ impl CollectionWalk {
                 else_branch: None,
             };
         }
-        // A failed or finished step closes nothing (state 2); the bindings
-        // and the body do (state 0).
-        body.insert(0, Stmt::Expr(set_state(0.0)));
-
         let (mut out, cursor, prefix) =
             map_set_delete_safe_for_of(ctx, self.collection, self.index, self.is_set, at);
         debug_assert!(prefix.is_empty());
@@ -271,11 +284,15 @@ impl CollectionWalk {
         let value_name = format!("__walk_value_{}", self.value);
         out.push(let_any(self.value, value_name, true, Expr::Undefined, at));
         out.push(state_init);
+        // A failed or finished step closes nothing (state 2); the bindings
+        // and the body do (state 0). Only the iterator's arm writes it.
         let step = Expr::Sequence(vec![
             set_state(2.0),
-            Expr::Unary {
-                op: UnaryOp::Not,
-                operand: Box::new(iterator_step_call(self.iterator, next, self.value, at)),
+            Expr::Conditional {
+                byte_offset: at,
+                condition: Box::new(iterator_step_call(self.iterator, next, self.value, at)),
+                then_expr: Box::new(Expr::Bool(false)),
+                else_expr: Box::new(Expr::Sequence(vec![set_state(0.0), Expr::Bool(true)])),
             },
         ]);
         out.push(Stmt::Try {
