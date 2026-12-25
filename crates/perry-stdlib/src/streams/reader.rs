@@ -213,10 +213,9 @@ extern "C" fn readable_stream_iterator_resume_return(
     _read: f64,
 ) -> f64 {
     let [method, reason] = [0, 1].map(|i| captured(closure, i));
-    let method = perry_runtime::value::js_nanbox_get_pointer(method) as *const ClosureHeader;
     unsafe {
         super::js_closure_call1(
-            method,
+            perry_runtime::value::js_nanbox_get_pointer(method) as *const ClosureHeader,
             perry_runtime::closure::plain_call_receiver(),
             reason,
         )

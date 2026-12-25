@@ -1086,10 +1086,13 @@ mod tests {
         let callback =
             scope.root_nanbox_f64(perry_runtime::value::js_nanbox_pointer(callback as i64));
         let name = b"promiseResolve";
-        let key = perry_runtime::js_string_from_bytes(name.as_ptr(), name.len() as u32);
+        let key = scope.root_string_ptr(perry_runtime::js_string_from_bytes(
+            name.as_ptr(),
+            name.len() as u32,
+        ));
         perry_runtime::object::js_object_set_field_by_name(
             options.get_raw_mut_ptr(),
-            key,
+            key.get_raw_const_ptr(),
             callback.get_nanbox_f64(),
         );
         let hook = perry_runtime::async_hooks::js_async_hooks_create_hook(

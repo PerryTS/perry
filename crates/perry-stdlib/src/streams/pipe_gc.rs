@@ -363,10 +363,10 @@ fn pipe_with_invalid_signal_returns_a_live_rejection() {
         let readable = state::Held::new(scope, alloc_readable(0, 0, 0, 1.0));
         let signal = scope.root_raw_mut_ptr(js_object_alloc(0, 0));
         let options = scope.root_raw_mut_ptr(js_object_alloc(0, 1));
-        let key = js_string_from_bytes(b"signal".as_ptr(), 6);
+        let key = scope.root_string_ptr(js_string_from_bytes(b"signal".as_ptr(), 6));
         js_object_set_field_by_name(
             options.get_raw_mut_ptr(),
-            key,
+            key.get_raw_const_ptr(),
             f64::from_bits(JSValue::object_ptr(signal.get_raw_mut_ptr::<u8>()).bits()),
         );
         check_type_error_rejection(scope, || {
