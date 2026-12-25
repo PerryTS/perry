@@ -41,7 +41,7 @@ use super::{NativeBackend, NativeLibraryManifest};
 pub(in crate::commands::compile) mod edges;
 mod native_library;
 mod solid;
-pub(super) use solid::resolve_import_with_context;
+pub(super) use solid::{resolve_import_with_context, ResolveScope};
 // pub(crate): the `check --check-deps` dependency checker (commands/deps.rs)
 // consults both resolvers so `#` subpath imports and tsconfig-aliased
 // specifiers stop reporting false R003 "not found in node_modules" errors.
@@ -1273,20 +1273,32 @@ pub(super) fn compute_module_prefix(
     perry_codegen::symbol_names::module_prefix(&source_module_name)
 }
 
-/// Cached wrapper around resolve_import to avoid redundant I/O
+/// The module generated for an asset that `import_source` names.
+pub(super) fn generated_asset_module(
+    import_source: &str,
+    ctx: &CompilationContext,
+) -> Option<(PathBuf, ModuleKind)> {
+    let generated = ctx.generated_asset_modules.get(import_source)?;
+    Some((generated.source_path.clone(), ModuleKind::NativeCompiled))
+}
+
+/// An edge resolves the same from every file of one directory.
+pub(super) fn resolve_cache_key(import_source: &str, importer_path: &Path) -> (String, PathBuf) {
+    let importer_dir = importer_path.parent().unwrap_or(importer_path);
+    (import_source.to_string(), importer_dir.to_path_buf())
+}
+
+/// Cached wrapper around resolve_import to avoid redundant I/O. A module of
+/// the walk asks [`super::collect_modules::ModuleWalk::resolve_import`].
 pub(super) fn cached_resolve_import(
     import_source: &str,
     importer_path: &Path,
     ctx: &mut CompilationContext,
 ) -> Option<(PathBuf, ModuleKind)> {
-    if let Some(generated) = ctx.generated_asset_modules.get(import_source) {
-        return Some((generated.source_path.clone(), ModuleKind::NativeCompiled));
+    if let Some(generated) = generated_asset_module(import_source, ctx) {
+        return Some(generated);
     }
-    let importer_dir = importer_path
-        .parent()
-        .unwrap_or(importer_path)
-        .to_path_buf();
-    let cache_key = (import_source.to_string(), importer_dir);
+    let cache_key = resolve_cache_key(import_source, importer_path);
     if let Some(cached) = ctx.resolve_cache.get(&cache_key) {
         return cached.clone();
     }

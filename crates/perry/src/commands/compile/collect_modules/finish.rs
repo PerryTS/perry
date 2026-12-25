@@ -11,7 +11,7 @@ mod split_size;
 
 pub(crate) fn collect_module_finish(
     prepared: PreparedModule,
-    ctx: &mut CompilationContext,
+    ctx: &mut ModuleWalk<'_>,
     next_class_id: &mut perry_hir::ClassId,
     visited: &HashSet<PathBuf>,
     target: Option<&str>,
@@ -32,7 +32,7 @@ pub(crate) fn collect_module_finish(
     {
         let key = perry_hir::source_remap::baked_path_of(&canonical).into_owned();
         if !ctx.cjs_support_keys.contains(&key) {
-            ctx.cjs_support_keys.push(key);
+            ctx.out.cjs_support_keys.push(key);
         }
     }
 
@@ -150,7 +150,7 @@ pub(crate) fn collect_module_finish(
             next_class_id,
             ctx.inline_functions,
         );
-        ctx.loop_copy_growth = perry_transform::inline::program_growth();
+        ctx.out.loop_copy_growth = Some(perry_transform::inline::program_growth());
         ctx.inline_pool = pool;
         // Post-inline HIR cleanups, in ONE call because they share their
         // ordering constraint — `perry_transform::post_inline_cleanups`:
@@ -279,6 +279,6 @@ pub(crate) fn collect_module_finish(
         collected: Some(collected_after_insert),
         ..Default::default()
     });
-    ctx.native_modules.insert(canonical, hir_module);
+    ctx.out.finished = Some((canonical, hir_module));
     Ok(())
 }

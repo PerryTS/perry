@@ -180,15 +180,17 @@ fn walk_modules(
                 WorkFrame::EnterWorkerUrl(next_path) => (next_path, true),
                 WorkFrame::Finish(prepared) => {
                     let canonical = prepared.canonical.clone();
-                    collect_module_finish(
-                        prepared,
-                        ctx,
-                        next_class_id,
-                        visited,
-                        target,
-                        skip_transforms,
-                        progress,
-                    )?;
+                    ModuleWalk::run(ctx, |unit| {
+                        collect_module_finish(
+                            prepared,
+                            unit,
+                            next_class_id,
+                            visited,
+                            target,
+                            skip_transforms,
+                            progress,
+                        )
+                    })?;
                     states.insert(canonical, VisitState::Done);
                     continue;
                 }
@@ -221,19 +223,24 @@ fn walk_modules(
                 ..Default::default()
             });
 
-            let discovered = collect_module_one(
-                &next_path,
-                canonical.clone(),
-                ctx,
-                visited,
-                format,
-                target,
-                next_class_id,
-                progress,
-                parse_cache.as_deref_mut(),
-                prefetch,
-                sources,
-            );
+            // A failed module's writes count too: the walk goes on after a
+            // worker URL entry that does not compile.
+            let discovered = ModuleWalk::run(ctx, |unit| {
+                collect_module_one(
+                    &next_path,
+                    canonical.clone(),
+                    unit,
+                    visited,
+                    format,
+                    target,
+                    next_class_id,
+                    progress,
+                    parse_cache.as_deref_mut(),
+                    prefetch,
+                    sources,
+                )
+            });
+            let reexported = reexport_prune::activate(ctx);
             if let Some(prefetch) = prefetch {
                 prefetch.release(&canonical);
             }
@@ -260,9 +267,9 @@ fn walk_modules(
                 states.insert(canonical, VisitState::Done);
             }
             let pushed_from = stack.len();
-            for child in discovered.children.into_iter().rev() {
-                stack.push(WorkFrame::Enter(child));
-            }
+            let children = discovered.children.into_iter().chain(reexported);
+            stack.extend(children.map(WorkFrame::Enter));
+            stack[pushed_from..].reverse();
             submit(&stack[pushed_from..], visited);
         }
         let workers = worker_url::accept_pending(ctx, visited);

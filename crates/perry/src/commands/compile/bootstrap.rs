@@ -235,8 +235,11 @@ pub(super) fn rerun_collect_with_class_field_types(
     }
     // The last collected graph member can be an addon, after every source
     // module was lowered. Its definitions withdraw earlier create-add folds.
-    if super::foreign_native_census::install_for_lowering(ctx)
-        && ctx.patched_builtins_lowered_modules > 0
+    if super::foreign_native_census::install_for_lowering(
+        &ctx.proto_census,
+        &perry_hir::ProtoCensus::default(),
+        super::foreign_native_census::links_foreign_native_code(ctx),
+    ) && ctx.patched_builtins_lowered_modules > 0
     {
         ctx.patched_builtins_grew_after_lower = true;
     }

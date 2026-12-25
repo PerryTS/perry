@@ -1,3 +1,4 @@
+use super::super::CompilationContext;
 use super::*;
 use crate::commands::progress::VerboseProgress;
 use crate::OutputFormat;
@@ -81,7 +82,7 @@ fn a_barrel_publishes_its_targets_candidates() {
     let root = dir.path().canonicalize().unwrap();
     let mut pool = InlinePool::default();
     pool.sync(&ctx.native_modules);
-    let surface = pool.surface(&mut ctx);
+    let surface = ModuleWalk::run(&mut ctx, |unit| pool.surface(unit));
     let at = |file: &str, name: &str| {
         let path = root.join(file).to_string_lossy().into_owned();
         let found = surface.candidate(&(path, name.to_string()));

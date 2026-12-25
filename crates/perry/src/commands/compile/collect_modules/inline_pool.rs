@@ -23,7 +23,7 @@ use perry_transform::{
     gather_cross_module_methods_with_extern_imports, FunctionCandidate, MethodCandidate,
 };
 
-use super::super::{cached_resolve_import, CompilationContext};
+use super::ModuleWalk;
 
 type ByName = HashMap<String, Arc<FunctionCandidate>>;
 
@@ -130,7 +130,7 @@ impl InlinePool {
     /// mirrors ESM's transitive named/export-star surface without weakening
     /// identity matching to a bare name. Computed for each importer: which
     /// targets a barrel reaches depends on the modules finished by then.
-    pub(super) fn surface(&self, ctx: &mut CompilationContext) -> FunctionSurface<'_> {
+    pub(super) fn surface(&self, ctx: &mut ModuleWalk<'_>) -> FunctionSurface<'_> {
         enum Edge {
             Named { imported: String, exported: String },
             All,
@@ -168,8 +168,7 @@ impl InlinePool {
         let edges: Vec<(String, String, Edge)> = sources
             .into_iter()
             .filter_map(|(path, source, named)| {
-                let Some((target, ModuleKind::NativeCompiled)) =
-                    cached_resolve_import(&source, &path, ctx)
+                let Some((target, ModuleKind::NativeCompiled)) = ctx.resolve_import(&source, &path)
                 else {
                     return None;
                 };

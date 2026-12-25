@@ -1,6 +1,6 @@
 //! Resolve literal module/asset URLs without importing or executing the target.
 
-use super::super::{cached_resolve_import, CompilationContext};
+use super::ModuleWalk;
 use anyhow::Result;
 use std::path::{Path, PathBuf};
 use swc_ecma_ast as ast;
@@ -26,7 +26,7 @@ fn is_resolve(expr: &ast::Expr) -> bool {
 pub(super) fn resolve_static(
     module: &ast::Module,
     importer: &Path,
-    ctx: &mut CompilationContext,
+    ctx: &mut ModuleWalk<'_>,
 ) -> Result<Option<ast::Module>> {
     struct Find(bool);
     impl Visit for Find {
@@ -45,11 +45,11 @@ pub(super) fn resolve_static(
     Ok(Some(result))
 }
 
-struct Resolve<'a> {
+struct Resolve<'a, 'w> {
     importer: &'a Path,
-    ctx: &'a mut CompilationContext,
+    ctx: &'a mut ModuleWalk<'w>,
 }
-impl VisitMut for Resolve<'_> {
+impl VisitMut for Resolve<'_, '_> {
     fn visit_mut_expr(&mut self, expr: &mut ast::Expr) {
         expr.visit_mut_children_with(self);
         let ast::Expr::Call(call) = expr else { return };
@@ -105,7 +105,8 @@ impl VisitMut for Resolve<'_> {
                 .and_then(|url| url.to_file_path().ok())
                 .filter(|path| path.is_file())
         } else {
-            cached_resolve_import(spec, &importer, self.ctx)
+            self.ctx
+                .resolve_import(spec, &importer)
                 .map(|(path, _)| path)
                 .filter(|path| path.is_file())
         };
@@ -120,7 +121,7 @@ impl VisitMut for Resolve<'_> {
         let Ok(url) = url else {
             return;
         };
-        self.ctx.resolve_inputs.insert(path);
+        self.ctx.out.resolve_inputs.insert(path);
         *expr = ast::Expr::Lit(ast::Lit::Str(ast::Str {
             span: call.span,
             value: url.to_string().into(),

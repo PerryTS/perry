@@ -9,14 +9,13 @@ use perry_hir::{Export, ImportSpecifier, Module, ModuleKind};
 use perry_transform::ImportedName;
 
 use super::super::cjs_wrap::support::SPECIFIER;
-use super::super::resolve::cached_resolve_import;
-use super::super::CompilationContext;
+use super::ModuleWalk;
 
 /// The assigned exports of a module. `None` for a CommonJS module, and for one
 /// that is not finished yet, on an import cycle: any export may be assigned.
-type Assigned = Option<HashSet<String>>;
+pub(crate) type Assigned = Option<HashSet<String>>;
 
-fn assigned_by(ctx: &CompilationContext, path: PathBuf) -> Assigned {
+fn assigned_by(ctx: &ModuleWalk<'_>, path: PathBuf) -> Assigned {
     let known = ctx.assigned_exports.get(&path).cloned();
     known.or_else(|| {
         let canonical = path.canonicalize().ok()?;
@@ -26,7 +25,7 @@ fn assigned_by(ctx: &CompilationContext, path: PathBuf) -> Assigned {
 
 /// Hand the transforms the imports of `module`, and record its own exports for
 /// the modules that import it, which finish later.
-pub(super) fn settle(ctx: &mut CompilationContext, path: &Path, module: &Module) {
+pub(super) fn settle(ctx: &mut ModuleWalk<'_>, path: &Path, module: &Module) {
     let has = |assigned: &Assigned, name: &str| assigned.as_ref().is_none_or(|a| a.contains(name));
     let mut imported = HashMap::new();
     for import in &module.imports {
@@ -59,7 +58,7 @@ pub(super) fn settle(ctx: &mut CompilationContext, path: &Path, module: &Module)
     for export in &module.exports {
         let source = match export {
             Export::ReExport { source, .. } | Export::ExportAll { source } => {
-                match cached_resolve_import(source, path, ctx) {
+                match ctx.resolve_import(source, path) {
                     Some((_, ModuleKind::NativeRust)) | None => Some(HashSet::new()),
                     Some((source, _)) => assigned_by(ctx, source),
                 }
@@ -87,6 +86,6 @@ pub(super) fn settle(ctx: &mut CompilationContext, path: &Path, module: &Module)
             Export::NamespaceReExport { .. } => {}
         }
     }
-    ctx.assigned_exports.insert(path.to_path_buf(), exports);
+    ctx.out.assigned_exports = Some((path.to_path_buf(), exports));
     perry_transform::set_imported_names(imported);
 }
