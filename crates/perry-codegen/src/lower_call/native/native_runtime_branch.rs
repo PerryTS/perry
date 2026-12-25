@@ -468,6 +468,30 @@ return crate::lower_array_record_length::lower(ctx, &args[0]);
                 }
                 return lower_expr(ctx, &args[0]);
             }
+            // The entry of a for-of over a source annotated Map or Set, and the
+            // destructured item of its iterator (perry-hir `collection_walk`).
+            "collectionWalkIterator" | "collectionWalkEntry" => {
+                let count = |at: usize| match args.get(at) {
+                    Some(Expr::Integer(n)) => Ok(n.to_string()),
+                    Some(Expr::Bool(b)) => Ok(i32::from(*b).to_string()),
+                    _ => Err(anyhow::anyhow!("{method} takes compiler constants")),
+                };
+                let value = lower_expr(ctx, &args[0])?;
+                let first = count(1)?;
+                if method == "collectionWalkEntry" {
+                    return Ok(ctx.block().call(
+                        DOUBLE,
+                        "js_collection_walk_entry",
+                        &[(DOUBLE, &value), (I32, &first)],
+                    ));
+                }
+                let view = count(2)?;
+                return Ok(ctx.block().call(
+                    DOUBLE,
+                    "js_collection_walk_iterator",
+                    &[(DOUBLE, &value), (I32, &first), (I32, &view)],
+                ));
+            }
             // The admission of a for-of over a source annotated as a numeric
             // typed array (`for_of_guard::source_for_of`).
             "typedArrayForOfAdmits" => {

@@ -1,0 +1,307 @@
+//! `for (… of e)` over a source annotated `Map` or `Set`: one loop.
+//!
+//! A TypeScript type is erased, so the loop asks the value once, at entry
+//! (`collectionWalkIterator`, `js_collection_walk_iterator`): `undefined` when
+//! it is that builtin collection and `GetIterator` would return the intrinsic
+//! iterator, else the iterator `GetIterator(e)` returns (ECMA-262 7.4.3; a
+//! value that is not iterable throws there).
+//!
+//! ```text
+//! const c = e;
+//! const it = collectionWalkIterator(c, isSet, view);
+//! const next = it !== undefined ? it.next : undefined;
+//! try {
+//!   for (let i = 0; it !== undefined ? !step(it, next) : (i = cursor(c, i)) >= 0; ++i) {
+//!     const x = it !== undefined ? value : c's entry at i;
+//!     body
+//!   }
+//! } catch / finally: IteratorClose(it) when it !== undefined
+//! ```
+//!
+//! The body is lowered once. `it` never changes, so a plain collection pays
+//! the entry question and a test of a loop constant. Closing the intrinsic
+//! iterator is unobservable: its prototype has no `return` and is locked.
+use super::for_head::map_set_delete_safe_for_of;
+use super::stmt_loops::{
+    iterator_next_method_call, iterator_step_call, wrap_lazy_for_of_body_close_on_throw,
+};
+use super::LoweringContext;
+use crate::iterator_record::runtime;
+use crate::types::{LocalId, Type};
+use crate::{CompareOp, Expr, Stmt, UnaryOp, UpdateOp};
+use swc_ecma_ast as ast;
+
+/// Which iterable of the collection the loop names. `Keys` / `Values` of a
+/// Map come from `for_head::rewrite_collection_view_for_of`, which turned
+/// `for (x of m.keys())` into the entry head `[x]`: an iterator's own item is
+/// then `x` itself, not an entry.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CollectionView {
+    Default = 0,
+    Entries = 1,
+    Keys = 2,
+    Values = 3,
+}
+
+impl CollectionView {
+    /// The view the source loop of a rewritten head called; `Default` for a
+    /// loop over the collection itself (`rewritten` false).
+    pub(crate) fn of(stmt: &ast::ForOfStmt, rewritten: bool) -> Self {
+        let ast::Expr::Call(call) = stmt.right.as_ref() else {
+            return Self::Default;
+        };
+        let ast::Callee::Expr(callee) = &call.callee else {
+            return Self::Default;
+        };
+        match callee.as_ref() {
+            ast::Expr::Member(m) if rewritten => match &m.prop {
+                ast::MemberProp::Ident(p) if &*p.sym == "entries" => Self::Entries,
+                ast::MemberProp::Ident(p) if &*p.sym == "keys" => Self::Keys,
+                ast::MemberProp::Ident(p) if &*p.sym == "values" => Self::Values,
+                _ => Self::Default,
+            },
+            _ => Self::Default,
+        }
+    }
+}
+
+pub(crate) struct CollectionWalk {
+    collection: LocalId,
+    index: LocalId,
+    iterator: LocalId,
+    value: LocalId,
+    is_set: bool,
+    view: CollectionView,
+    byte_offset: u32,
+}
+
+fn let_any(id: LocalId, name: String, mutable: bool, init: Expr, byte_offset: u32) -> Stmt {
+    Stmt::Let {
+        lexical: false,
+        byte_offset,
+        id,
+        name,
+        ty: Type::Any,
+        mutable,
+        init: Some(init),
+    }
+}
+
+impl CollectionWalk {
+    /// `collection` and `index` are the loop's holder and cursor locals; the
+    /// holder is already bound in `out`.
+    pub(crate) fn new(
+        ctx: &mut LoweringContext,
+        collection: LocalId,
+        index: LocalId,
+        is_set: bool,
+        view: CollectionView,
+        out: &mut Vec<Stmt>,
+        byte_offset: u32,
+    ) -> Self {
+        let iterator = ctx.fresh_local();
+        let name = format!("__walk_iter_{iterator}");
+        ctx.locals.push((name.clone(), iterator, Type::Any));
+        let value = ctx.fresh_local();
+        ctx.locals
+            .push((format!("__walk_value_{value}"), value, Type::Any));
+        let entry = runtime(
+            "collectionWalkIterator",
+            vec![
+                Expr::LocalGet(collection),
+                Expr::Bool(is_set),
+                Expr::Integer(view as i64),
+            ],
+            byte_offset,
+        );
+        out.push(let_any(iterator, name, false, entry, byte_offset));
+        Self {
+            collection,
+            index,
+            iterator,
+            value,
+            is_set,
+            view,
+            byte_offset,
+        }
+    }
+
+    /// The loop steps an iterator, not the collection's own entries.
+    fn foreign(&self) -> Expr {
+        Expr::Compare {
+            byte_offset: self.byte_offset,
+            op: CompareOp::Ne,
+            left: Box::new(Expr::LocalGet(self.iterator)),
+            right: Box::new(Expr::Undefined),
+        }
+    }
+
+    fn select(&self, foreign: Expr, own: Expr) -> Expr {
+        Expr::Conditional {
+            byte_offset: self.byte_offset,
+            condition: Box::new(self.foreign()),
+            then_expr: Box::new(foreign),
+            else_expr: Box::new(own),
+        }
+    }
+
+    /// The item of this step: the iterator's value, or the collection's
+    /// element (a fresh `[key, value]` pair for a Map).
+    pub(crate) fn item(&self) -> Expr {
+        let own = if self.is_set {
+            Expr::SetValueAt {
+                set: Box::new(Expr::LocalGet(self.collection)),
+                idx: Box::new(Expr::LocalGet(self.index)),
+            }
+        } else {
+            super::map_entry_pair(self.collection, self.index)
+        };
+        runtime(
+            "arrayRecordForValue",
+            vec![self.foreign(), Expr::LocalGet(self.value), own],
+            self.byte_offset,
+        )
+    }
+
+    /// The bindings of an entry head (`[k, v]`, `[k]`, `[, v]`, identifiers
+    /// only), read from the entry without its pair. `slots`: per bound slot,
+    /// its position, name, local and type. An iterator's item is destructured
+    /// first (`collectionWalkEntry`: `count` pulls, then IteratorClose).
+    pub(crate) fn entry_bindings(
+        &self,
+        ctx: &mut LoweringContext,
+        count: usize,
+        slots: Vec<(usize, String, LocalId, Type)>,
+    ) -> Vec<Stmt> {
+        let whole_item = matches!(self.view, CollectionView::Keys | CollectionView::Values);
+        let mut out = Vec::new();
+        let entry = ctx.fresh_local();
+        if !whole_item {
+            let name = format!("__walk_entry_{entry}");
+            ctx.locals.push((name.clone(), entry, Type::Any));
+            let pulled = runtime(
+                "collectionWalkEntry",
+                vec![Expr::LocalGet(self.value), Expr::Integer(count as i64)],
+                self.byte_offset,
+            );
+            let init = self.select(pulled, Expr::Undefined);
+            out.push(let_any(entry, name, false, init, self.byte_offset));
+        }
+        for (slot, name, id, ty) in slots {
+            let map = Box::new(Expr::LocalGet(self.collection));
+            let idx = Box::new(Expr::LocalGet(self.index));
+            let own = if slot == 0 {
+                Expr::MapEntryKeyAt { map, idx }
+            } else {
+                Expr::MapEntryValueAt { map, idx }
+            };
+            let init = if whole_item {
+                runtime(
+                    "arrayRecordForValue",
+                    vec![self.foreign(), Expr::LocalGet(self.value), own],
+                    self.byte_offset,
+                )
+            } else {
+                self.select(
+                    Expr::index_get_at(
+                        Box::new(Expr::LocalGet(entry)),
+                        Box::new(Expr::Integer(slot as i64)),
+                        self.byte_offset,
+                    ),
+                    own,
+                )
+            };
+            out.push(Stmt::Let {
+                lexical: false,
+                byte_offset: self.byte_offset,
+                id,
+                name,
+                ty,
+                mutable: ctx.var_hoisted_ids.contains(&id),
+                init: Some(init),
+            });
+        }
+        out
+    }
+
+    /// The loop over `body` (the bindings, then the user's statements).
+    pub(crate) fn drive(&self, ctx: &mut LoweringContext, body: Vec<Stmt>) -> Vec<Stmt> {
+        let at = self.byte_offset;
+        let Stmt::Try {
+            mut body,
+            mut catch,
+            mut finally,
+            forof_completion,
+            ..
+        } = wrap_lazy_for_of_body_close_on_throw(ctx, self.iterator, at, body)
+        else {
+            unreachable!("the close wrapper is a try statement");
+        };
+        let state_init = body.remove(0);
+        let Stmt::Let { id: state, .. } = &state_init else {
+            unreachable!("the close wrapper declares its completion state first");
+        };
+        let state = *state;
+        let set_state = |to: f64| Expr::LocalSet(state, Box::new(Expr::Number(to)));
+        // Only an iterator is closed.
+        let handlers = catch.iter_mut().map(|c| &mut c.body).chain(&mut finally);
+        for close in handlers.filter_map(|stmts| stmts.first_mut()) {
+            let guarded = std::mem::replace(close, Stmt::Expr(Expr::Undefined));
+            *close = Stmt::If {
+                condition: self.foreign(),
+                then_branch: vec![guarded],
+                else_branch: None,
+            };
+        }
+        // A failed or finished step closes nothing (state 2); the bindings
+        // and the body do (state 0).
+        body.insert(0, Stmt::Expr(set_state(0.0)));
+
+        let (mut out, cursor, prefix) =
+            map_set_delete_safe_for_of(ctx, self.collection, self.index, self.is_set, at);
+        debug_assert!(prefix.is_empty());
+        let next = ctx.fresh_local();
+        let next_name = format!("__walk_next_{next}");
+        ctx.locals.push((next_name.clone(), next, Type::Any));
+        let next_init = self.select(
+            iterator_next_method_call(self.iterator, at),
+            Expr::Undefined,
+        );
+        out.push(let_any(next, next_name, false, next_init, at));
+        let value_name = format!("__walk_value_{}", self.value);
+        out.push(let_any(self.value, value_name, true, Expr::Undefined, at));
+        out.push(state_init);
+        let step = Expr::Sequence(vec![
+            set_state(2.0),
+            Expr::Unary {
+                op: UnaryOp::Not,
+                operand: Box::new(iterator_step_call(self.iterator, next, self.value, at)),
+            },
+        ]);
+        out.push(Stmt::Try {
+            byte_offset: at,
+            body: vec![Stmt::For {
+                init: Some(Box::new(Stmt::Let {
+                    lexical: false,
+                    byte_offset: at,
+                    id: self.index,
+                    name: format!("__idx_{}", self.index),
+                    ty: Type::Number,
+                    mutable: true,
+                    init: Some(Expr::Integer(0)),
+                })),
+                condition: Some(self.select(step, cursor)),
+                update: Some(Expr::Update {
+                    id: self.index,
+                    op: UpdateOp::Increment,
+                    prefix: true,
+                }),
+                body,
+            }],
+            catch,
+            finally,
+            forof_completion,
+        });
+        out
+    }
+}

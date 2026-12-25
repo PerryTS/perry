@@ -189,7 +189,7 @@ pub(crate) fn solve(m: &mut Model, copies: &crate::copies::Copies) {
                     | Cons::MemberOf { dst, .. }
                     | Cons::NotRegExp { dst }
                     | Cons::NotNull { dst }
-                    | Cons::RecordEntry { dst }
+                    | Cons::RecordEntry { dst, .. }
                     | Cons::ArrayRecordEntry { dst }
                     | Cons::SpreadOther { dst }
                     | Cons::SpreadPosSrc { dst }

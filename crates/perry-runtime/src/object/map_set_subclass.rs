@@ -293,6 +293,46 @@ pub(crate) fn subclass_backing_for_default_iteration(value: f64) -> Option<Colle
     subclass_backing_of(value)
 }
 
+/// May a loop over `value`, annotated as a collection of `kind`, read the
+/// entries of that collection by index? The value must be one (a genuine
+/// `Map` / `Set`, or an instance of a subclass, whose entries are its hidden
+/// backing's) and, unless the loop calls one of its views (`view`), its
+/// `@@iterator` must be the intrinsic one.
+pub(crate) fn walked_by_index(value: f64, kind: CollectionKind, view: bool) -> bool {
+    let is_kind = |backing: Option<CollectionBacking>| match backing {
+        Some(CollectionBacking::Map(_)) => kind == CollectionKind::Map,
+        Some(CollectionBacking::Set(_)) => kind == CollectionKind::Set,
+        None => false,
+    };
+    if is_kind(plain_collection_default_iteration(value)) {
+        return true;
+    }
+    let jsv = JSValue::from_bits(value.to_bits());
+    if !jsv.is_pointer() {
+        return false;
+    }
+    let raw = (value.to_bits() & POINTER_MASK) as usize;
+    let genuine = match kind {
+        CollectionKind::Map => crate::map::is_registered_map(raw),
+        CollectionKind::Set => crate::set::is_registered_set(raw),
+    };
+    if genuine {
+        // Some collection of the program had its `@@iterator` written: this
+        // one keeps the intrinsic member unless it owns one.
+        return view
+            || (collection_has_intrinsic_prototype(raw) && {
+                let key = crate::symbol::well_known_symbol("iterator");
+                let key = f64::from_bits(JSValue::pointer(key as *const u8).bits());
+                !unsafe { crate::symbol::js_object_has_own_symbol_property(value, key) }
+            });
+    }
+    is_kind(if view {
+        subclass_backing_of(value)
+    } else {
+        subclass_backing_for_default_iteration(value)
+    })
+}
+
 /// `super()` for a `class X extends Map | Set`. `kind`: 0 = Map, 1 = Set.
 /// `iterable` is the (optional) first constructor argument; `undefined`/`null`
 /// seed an empty collection.

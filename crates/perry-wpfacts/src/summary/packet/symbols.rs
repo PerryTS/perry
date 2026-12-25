@@ -198,7 +198,7 @@ impl Model {
             Cons::Falsy { dst } => format!("Falsy dst={:?}", dst),
             Cons::NotUndefined { dst } => format!("NotUndefined dst={:?}", dst),
             Cons::NotNull { dst } => format!("NotNull dst={:?}", dst),
-            Cons::RecordEntry { dst } => format!("RecordEntry dst={:?}", dst),
+            Cons::RecordEntry { dst, of } => format!("RecordEntry of={:?} dst={:?}", of, dst),
             Cons::ArrayRecordEntry { dst } => format!("ArrayRecordEntry dst={:?}", dst),
             Cons::SpreadOther { dst } => format!("SpreadOther dst={:?}", dst),
             Cons::SpreadPosSrc { dst } => format!("SpreadPosSrc dst={:?}", dst),

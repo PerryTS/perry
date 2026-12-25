@@ -157,6 +157,16 @@ impl std::fmt::Display for PrimLit {
     }
 }
 
+/// The builtin whose intrinsic iteration a loop reads without its iterator
+/// (`Cons::RecordEntry`): an Array record's, or the collection a source
+/// annotated `Map` / `Set` is (`collectionWalkIterator`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RecordOf {
+    Array,
+    Map,
+    Set,
+}
+
 /// Complex constraints, attached to the node whose new tokens trigger them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Cons {
@@ -562,7 +572,7 @@ pub enum Cons {
     /// the runtime takes the array arm for (`Model::record_entry_holds`),
     /// which is held back until it no longer qualifies
     /// (`settle_record_entry`).
-    RecordEntry { dst: NodeId },
+    RecordEntry { dst: NodeId, of: RecordOf },
     /// Rule RP2-false (`solve/record_entry.rs`): the values the array arm of
     /// a guarded iterator record may see: only those
     /// `arrayRecordNeedsIterator` may answer false for
