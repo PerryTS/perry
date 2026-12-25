@@ -63,6 +63,7 @@
 //! redefined on an object (the entry module emits them, section
 //! `perry_shadow_names`).
 
+use perry_parser::reads;
 use std::collections::BTreeSet;
 
 use swc_ecma_ast as ast;
@@ -154,6 +155,11 @@ impl ProtoCensus {
     /// definition the scan cannot name, an integrity operation)?
     fn create_add_blocked(&self) -> bool {
         self.dynamic_code || self.relink || self.dynamic_define || self.integrity
+    }
+
+    /// The part of the census lowering reads ([`install_lowering_census`]).
+    pub fn lowering_digest(&self) -> reads::Digest {
+        reads::digest_of(&(self.create_add_blocked(), &self.defined))
     }
 
     /// Can a dynamic write or a relink reach some object? Then a binding
@@ -667,6 +673,14 @@ thread_local! {
     /// (one copy per worker thread, as for the patched-builtin set).
     static LOWERING_CREATE_ADD: std::cell::RefCell<Option<CreateAddView>> =
         const { std::cell::RefCell::new(None) };
+}
+
+/// The create-add answers lowering reads now: the installed ones.
+pub fn installed_lowering_census() -> reads::Digest {
+    LOWERING_CREATE_ADD.with(|view| {
+        let view = view.borrow();
+        reads::digest_of(&view.as_ref().map(|view| (view.blocked, &view.defined)))
+    })
 }
 
 /// Install `census` (every module scanned so far, the one about to be

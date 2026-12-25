@@ -2,6 +2,7 @@
 //! assemble the IIFE-shaped module.
 
 use super::*;
+use perry_parser::reads::{self, AskPath};
 #[path = "wrap_platform.rs"]
 mod platform;
 use platform::{fold_parcel_watcher_template_require, is_watcher_facade, target_node_platform};
@@ -60,8 +61,8 @@ fn resolved_native_addon(
     }
     let package_root = target
         .ancestors()
-        .find(|directory| directory.join("package.json").is_file())?;
-    let manifest = std::fs::read_to_string(package_root.join("package.json")).ok()?;
+        .find(|directory| directory.join("package.json").ask_is_file())?;
+    let manifest = reads::read_to_string(package_root.join("package.json")).ok()?;
     let manifest: serde_json::Value = serde_json::from_str(&manifest).ok()?;
     let package = manifest.get("name")?.as_str()?;
     let relative = target.strip_prefix(package_root).ok()?;
@@ -111,7 +112,7 @@ fn resolve_compiled_require_target(
 fn required_package_file(specifier: &str, source_path: &Path) -> Option<PathBuf> {
     let published = published_package_file(specifier, source_path)?;
     super::super::resolve::resolve_with_extensions(&published)?
-        .canonicalize()
+        .ask_canonicalize()
         .ok()
 }
 
@@ -149,7 +150,7 @@ pub(crate) fn static_edge_target(
     if is_es_module_target(&target) || target.as_path() == source_path {
         return None;
     }
-    let source = std::fs::read_to_string(&target).ok()?;
+    let source = reads::read_to_string(&target).ok()?;
     super::detect::is_commonjs_file(&source, &target).then_some(target)
 }
 
@@ -168,7 +169,7 @@ fn is_es_module_target(target: &Path) -> bool {
     match target.extension().and_then(|extension| extension.to_str()) {
         Some("mjs" | "mts") => true,
         Some("cjs" | "cts") => false,
-        Some("js" | "jsx" | "ts" | "tsx") => std::fs::read_to_string(target).is_ok_and(|source| {
+        Some("js" | "jsx" | "ts" | "tsx") => reads::read_to_string(target).is_ok_and(|source| {
             super::detect::has_top_level_esm(&super::detect::strip_comments_and_strings(&source))
         }),
         _ => false,
@@ -193,7 +194,7 @@ fn required_es_module_file(specifier: &str, source_path: &Path) -> Option<PathBu
         super::super::resolve::resolve_relative_require_path(specifier, source_path)?
     };
     // A missing file is no ES module: its `require()` throws at run time.
-    (target.is_file() && is_es_module_target(&target)).then_some(target)
+    (target.ask_is_file() && is_es_module_target(&target)).then_some(target)
 }
 
 /// Is `name` declared at the module body's top level (brace depth 0) as a
@@ -426,7 +427,7 @@ fn reexported_names(
         else {
             continue;
         };
-        if let Ok(target_source) = std::fs::read_to_string(&target) {
+        if let Ok(target_source) = reads::read_to_string(&target) {
             for name in extract_exports_from_source(&target_source) {
                 if !names.contains(&name) {
                     names.push(name);
@@ -2242,7 +2243,7 @@ fn cyclic_require_specs(
     source_path: &Path,
 ) -> std::collections::HashSet<String> {
     let source_key = source_path
-        .canonicalize()
+        .ask_canonicalize()
         .unwrap_or_else(|_| source_path.to_path_buf());
     // Files whose whole require closure a search for an earlier specifier
     // explored without reaching this module. A later search that meets one
@@ -2279,7 +2280,7 @@ fn parent_sensitive_require_specs(
         .iter()
         .filter(|specifier| {
             super::super::resolve::resolve_relative_require_path(specifier, source_path)
-                .and_then(|target| std::fs::read_to_string(target).ok())
+                .and_then(|target| reads::read_to_string(target).ok())
                 .is_some_and(|dependency| dependency.contains("module.parent"))
         })
         .cloned()
@@ -2300,7 +2301,7 @@ fn cyclic_missing_property_names(
     if aliases.is_empty() {
         return Vec::new();
     }
-    let Ok(target_source) = std::fs::read_to_string(target_path) else {
+    let Ok(target_source) = reads::read_to_string(target_path) else {
         return Vec::new();
     };
     let cycle_at = extract_require_specifiers(&target_source)
@@ -2308,9 +2309,9 @@ fn cyclic_missing_property_names(
         .filter(|required| {
             super::super::resolve::resolve_relative_require_path(required, target_path).is_some_and(
                 |resolved| {
-                    resolved.canonicalize().unwrap_or(resolved)
+                    resolved.ask_canonicalize().unwrap_or(resolved)
                         == source_path
-                            .canonicalize()
+                            .ask_canonicalize()
                             .unwrap_or_else(|_| source_path.to_path_buf())
                 },
             )
@@ -2362,14 +2363,16 @@ fn require_graph_reaches(
     visited: &mut std::collections::HashSet<std::path::PathBuf>,
     unreachable: &std::collections::HashSet<std::path::PathBuf>,
 ) -> bool {
-    let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let path = path
+        .ask_canonicalize()
+        .unwrap_or_else(|_| path.to_path_buf());
     if path == target {
         return true;
     }
     if unreachable.contains(&path) || !visited.insert(path.clone()) {
         return false;
     }
-    let Ok(source) = std::fs::read_to_string(&path) else {
+    let Ok(source) = reads::read_to_string(&path) else {
         return false;
     };
     extract_require_specifiers(&source)

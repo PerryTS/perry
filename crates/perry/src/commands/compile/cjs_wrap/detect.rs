@@ -1,5 +1,7 @@
 //! CommonJS-vs-ESM heuristic detection plus reserved-word filtering.
 
+use perry_parser::reads::{self, AskPath};
+
 /// Heuristic CJS detection. Same shape as
 /// `perry-jsruntime/src/modules.rs::is_commonjs`. False negatives are
 /// acceptable (the file just falls through to the existing ESM-only
@@ -34,9 +36,9 @@ pub(in crate::commands::compile) fn declared_module_format_is_esm(
         .ancestors()
         .skip(1)
         .map(|dir| dir.join("package.json"))
-        .find(|manifest| manifest.is_file())?;
+        .find(|manifest| manifest.ask_is_file())?;
     let json: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(manifest).ok()?).ok()?;
+        serde_json::from_str(&reads::read_to_string(manifest).ok()?).ok()?;
     match json.get("type").and_then(|kind| kind.as_str()) {
         Some("module") => Some(true),
         Some("commonjs") => Some(false),
@@ -178,7 +180,7 @@ pub(in crate::commands::compile) fn module_syntax_is_esm(path: &std::path::Path)
         },
     };
 
-    let source = std::fs::read_to_string(path).ok()?;
+    let source = reads::read_to_string(path).ok()?;
     // The compilation proper prints the warnings.
     let mut warnings = Vec::new();
     let name = path.to_string_lossy();

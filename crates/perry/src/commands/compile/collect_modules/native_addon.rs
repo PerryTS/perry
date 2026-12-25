@@ -1,10 +1,10 @@
 //! Authorize and collect Node-API addon inputs for the authenticated sidecar.
 
 use anyhow::Result;
+use perry_parser::reads::{self, AskPath};
 mod discovery;
 mod imports;
 pub(in crate::commands::compile) use discovery::collect_declared_addons;
-use std::fs;
 use std::path::PathBuf;
 
 // Parent (`collect_modules`) private imports are visible to this child module.
@@ -15,7 +15,7 @@ use crate::commands::compile::NativeAddonModule;
 fn nearest_package_root(path: &std::path::Path) -> Option<PathBuf> {
     let mut dir = path.parent();
     while let Some(candidate) = dir {
-        if candidate.join("package.json").exists() {
+        if candidate.join("package.json").ask_exists() {
             return Some(candidate.to_path_buf());
         }
         dir = candidate.parent();
@@ -35,7 +35,7 @@ fn package_root_for_compile_package(
 }
 
 fn package_name_from_package_json(package_root: &std::path::Path) -> Option<String> {
-    let package_json = fs::read_to_string(package_root.join("package.json")).ok()?;
+    let package_json = reads::read_to_string(package_root.join("package.json")).ok()?;
     let parsed = serde_json::from_str::<serde_json::Value>(&package_json).ok()?;
     parsed
         .get("name")
@@ -44,7 +44,7 @@ fn package_name_from_package_json(package_root: &std::path::Path) -> Option<Stri
 }
 
 fn package_identity_from_package_json(package_root: &std::path::Path) -> Option<(String, String)> {
-    let package_json = fs::read_to_string(package_root.join("package.json")).ok()?;
+    let package_json = reads::read_to_string(package_root.join("package.json")).ok()?;
     let parsed = serde_json::from_str::<serde_json::Value>(&package_json).ok()?;
     let name = parsed.get("name")?.as_str()?.to_string();
     let version = parsed
@@ -86,7 +86,7 @@ fn approved_owner_package(
     }) {
         for allowed in ctx.config.native_addon_packages {
             let manifest =
-                fs::read_to_string(package_path(node_modules, allowed).join("package.json"))
+                reads::read_to_string(package_path(node_modules, allowed).join("package.json"))
                     .ok()
                     .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
             let declares_payload = manifest.as_ref().is_some_and(|manifest| {
@@ -104,7 +104,7 @@ fn approved_owner_package(
             }
         }
     }
-    let payload = package_root.canonicalize().ok()?;
+    let payload = package_root.ask_canonicalize().ok()?;
     ctx.native_addon_wrapper_roots()
         .into_iter()
         .find_map(|wrapper| {
@@ -144,12 +144,12 @@ pub(super) fn note_native_addon_wrapper(ctx: &mut ModuleWalk<'_>, module: &std::
 fn resolve_package_from(from: &std::path::Path, name: &str) -> Option<PathBuf> {
     from.ancestors()
         .map(|ancestor| package_path(&ancestor.join("node_modules"), name))
-        .find(|candidate| candidate.join("package.json").is_file())
-        .and_then(|candidate| candidate.canonicalize().ok())
+        .find(|candidate| candidate.join("package.json").ask_is_file())
+        .and_then(|candidate| candidate.ask_canonicalize().ok())
 }
 
 fn declared_dependencies(package_root: &std::path::Path) -> Vec<String> {
-    let Some(manifest) = fs::read_to_string(package_root.join("package.json"))
+    let Some(manifest) = reads::read_to_string(package_root.join("package.json"))
         .ok()
         .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
     else {
@@ -193,7 +193,7 @@ fn validate_node_api_binary(
     std::collections::BTreeSet<perry_runtime_manifest::NodeApiReach>,
     std::collections::BTreeSet<String>,
 )> {
-    let bytes = fs::read(path)?;
+    let bytes = reads::read(path)?;
     let file = object::File::parse(&*bytes).map_err(|error| {
         anyhow::anyhow!(
             "approved Node-API addon `{}` is not a supported Mach-O, ELF, or PE binary: {error}",
@@ -417,20 +417,20 @@ fn find_node_addon_file(dir: &std::path::Path, max_depth: usize) -> Option<PathB
     if max_depth == 0 {
         return None;
     }
-    let Ok(entries) = fs::read_dir(dir) else {
+    let Ok(entries) = reads::read_dir(dir) else {
         return None;
     };
-    for entry in entries.flatten() {
+    for entry in entries {
         let path = entry.path();
         let file_name = entry.file_name();
         let file_name = file_name.to_string_lossy();
         if file_name == "node_modules" || file_name == ".git" {
             continue;
         }
-        if path.is_file() && path.extension().and_then(|ext| ext.to_str()) == Some("node") {
+        if path.ask_is_file() && path.extension().and_then(|ext| ext.to_str()) == Some("node") {
             return Some(path);
         }
-        if path.is_dir() {
+        if path.ask_is_dir() {
             if let Some(found) = find_node_addon_file(&path, max_depth - 1) {
                 return Some(found);
             }
@@ -457,15 +457,15 @@ fn node_addon_marker(package_root: &std::path::Path) -> Option<(&'static str, St
 /// that are actually selected explicitly.
 fn wildcard_node_addon_marker(package_root: &std::path::Path) -> Option<(&'static str, String)> {
     let binding_gyp = package_root.join("binding.gyp");
-    if binding_gyp.exists() {
+    if binding_gyp.ask_exists() {
         return Some(("binding.gyp", binding_gyp.display().to_string()));
     }
     let prebuilds = package_root.join("prebuilds");
-    if prebuilds.is_dir() {
+    if prebuilds.ask_is_dir() {
         return Some(("prebuilds/", prebuilds.display().to_string()));
     }
     let package_json_path = package_root.join("package.json");
-    if let Ok(package_json) = fs::read_to_string(&package_json_path) {
+    if let Ok(package_json) = reads::read_to_string(&package_json_path) {
         if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&package_json) {
             if parsed
                 .get("gypfile")

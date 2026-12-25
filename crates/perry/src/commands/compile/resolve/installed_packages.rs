@@ -1,6 +1,7 @@
 //! Which packages are installed under a project: the node_modules, bun and pnpm store layouts.
 
 use super::*;
+use perry_parser::reads::{self, AskPath};
 
 /// Enumerate every installed package name reachable from `project_root`'s
 /// `node_modules` tree (the nearest one walking up, plus any nested
@@ -56,7 +57,7 @@ pub(in crate::commands::compile) fn enumerate_installed_package_roots(
     for roots in out.values_mut() {
         let mut seen = HashSet::new();
         roots.retain_mut(|root| {
-            *root = fs::canonicalize(&*root).unwrap_or_else(|_| root.clone());
+            *root = root.ask_canonicalize().unwrap_or_else(|_| root.clone());
             seen.insert(root.clone())
         });
     }
@@ -74,13 +75,13 @@ pub(super) fn collect_packages_in_bun_store(
     visited: &mut HashSet<PathBuf>,
 ) {
     let bun_dir = node_modules.join(".bun");
-    let entries = match fs::read_dir(&bun_dir) {
+    let entries = match reads::read_dir(&bun_dir) {
         Ok(e) => e,
         Err(_) => return,
     };
-    for entry in entries.flatten() {
+    for entry in entries {
         let nested = entry.path().join("node_modules");
-        if nested.is_dir() {
+        if nested.ask_is_dir() {
             collect_packages_in_node_modules(&nested, out, visited);
         }
     }
@@ -100,14 +101,14 @@ pub(super) fn collect_packages_in_pnpm_store(
     visited: &mut HashSet<PathBuf>,
 ) {
     let pnpm_dir = node_modules.join(".pnpm");
-    let entries = match fs::read_dir(&pnpm_dir) {
+    let entries = match reads::read_dir(&pnpm_dir) {
         Ok(e) => e,
         Err(_) => return,
     };
     collect_packages_in_node_modules(&pnpm_dir.join("node_modules"), out, visited);
-    for entry in entries.flatten() {
+    for entry in entries {
         let nested = entry.path().join("node_modules");
-        if nested.is_dir() {
+        if nested.ask_is_dir() {
             collect_packages_in_node_modules(&nested, out, visited);
         }
     }
@@ -134,15 +135,17 @@ pub(super) fn collect_packages_in_node_modules(
     // symlink paths counts as one visit. An un-canonicalizable path (a broken
     // link, a race with an installer) is walked under its literal path rather
     // than skipped.
-    let key = fs::canonicalize(node_modules).unwrap_or_else(|_| node_modules.to_path_buf());
+    let key = node_modules
+        .ask_canonicalize()
+        .unwrap_or_else(|_| node_modules.to_path_buf());
     if !visited.insert(key) {
         return;
     }
-    let entries = match fs::read_dir(node_modules) {
+    let entries = match reads::read_dir(node_modules) {
         Ok(e) => e,
         Err(_) => return,
     };
-    for entry in entries.flatten() {
+    for entry in entries {
         let name = entry.file_name();
         let name = name.to_string_lossy();
         // Skip npm bookkeeping dirs (`.bin`, `.cache`, `.package-lock.json`).
@@ -150,27 +153,27 @@ pub(super) fn collect_packages_in_node_modules(
             continue;
         }
         let path = entry.path();
-        if !path.is_dir() {
+        if !path.ask_is_dir() {
             continue;
         }
         if name.starts_with('@') {
             // Scope directory: each child is a `@scope/pkg`.
-            if let Ok(scoped) = fs::read_dir(&path) {
-                for sub in scoped.flatten() {
+            if let Ok(scoped) = reads::read_dir(&path) {
+                for sub in scoped {
                     let sub_name = sub.file_name();
                     let sub_name = sub_name.to_string_lossy();
                     if sub_name.starts_with('.') {
                         continue;
                     }
                     let sub_path = sub.path();
-                    if !sub_path.is_dir() {
+                    if !sub_path.ask_is_dir() {
                         continue;
                     }
                     out.entry(format!("{}/{}", name, sub_name))
                         .or_default()
                         .push(sub_path.clone());
                     let nested = sub_path.join("node_modules");
-                    if nested.is_dir() {
+                    if nested.ask_is_dir() {
                         collect_packages_in_node_modules(&nested, out, visited);
                     }
                 }
@@ -179,7 +182,7 @@ pub(super) fn collect_packages_in_node_modules(
         }
         out.entry(name.to_string()).or_default().push(path.clone());
         let nested = path.join("node_modules");
-        if nested.is_dir() {
+        if nested.ask_is_dir() {
             collect_packages_in_node_modules(&nested, out, visited);
         }
     }

@@ -761,6 +761,10 @@ const COMPILE_ENV_EXCLUSIONS: &[(&str, &str)] = &[
         "Prints lowering diagnostics; no emitted instructions depend on the report.",
     ),
     (
+        "PERRY_DEV_RECORD_CHECK",
+        "Records what each module read and reports on the records; the output stays the same.",
+    ),
+    (
         "PERRY_DEV_STATE",
         "Read by the compiled program at run time to restore State values; the compiler never reads it.",
     ),

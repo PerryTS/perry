@@ -7,15 +7,26 @@ use anyhow::{anyhow, bail, Context, Result};
 use object::{Object, ObjectSymbol};
 use perry_api_manifest::{NativeAbiType, NativeHandleAbi, NativeHandleThreadAffinity};
 use perry_hir::native_mode::{self, ir::Scalar, EntryType, SourceFile};
+use perry_parser::reads;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 pub(crate) type NativeFiles = BTreeMap<PathBuf, NativeFile>;
 
+#[derive(Clone)]
 pub(crate) struct NativeFile {
     /// The file as lowered, before the transforms for regular code.
     module: perry_hir::Module,
     prefix: String,
+}
+
+/// The digest of the files as lowered.
+pub(crate) fn digest(files: &NativeFiles) -> reads::Digest {
+    let files = files.iter().map(|(path, file)| {
+        let module = perry_hir::stable_hash::hash_module(&file.module);
+        (path, module, &file.prefix)
+    });
+    reads::digest_of(&files.collect::<Vec<_>>())
 }
 
 /// The LLVM triple native files are compiled for; `None` where they are compiled
@@ -33,7 +44,7 @@ fn native_triple(target: Option<&str>) -> Option<String> {
 
 /// An error with a source position, shown as a lowering error is.
 fn located(error: anyhow::Error, path: &Path) -> anyhow::Error {
-    let Ok(source) = std::fs::read_to_string(path) else {
+    let Ok(source) = reads::read_to_string(path) else {
         return error;
     };
     let name = path.to_string_lossy();
@@ -123,7 +134,7 @@ fn array_kind(element: Scalar) -> u8 {
 
 /// Names the line and column of a position in this file.
 fn place_in(path: &Path) -> Box<dyn Fn(u32) -> String> {
-    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let text = reads::read_to_string(path).unwrap_or_default();
     let mut lines = vec![0];
     lines.extend(text.match_indices('\n').map(|(at, _)| at + 1));
     let folder = std::env::current_dir().ok();
@@ -219,6 +230,7 @@ pub(crate) fn write_object(
     check_symbols(&object, ctx.native_debug)?;
     let path = directory.join("perry_native_files.o");
     std::fs::write(&path, object).with_context(|| format!("writing {}", path.display()))?;
+    reads::note_written(&path);
     Ok(Some(path))
 }
 

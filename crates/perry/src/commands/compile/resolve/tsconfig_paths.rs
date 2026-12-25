@@ -39,9 +39,10 @@
 //! functions (the higher-level `cached_resolve_import` memoizes the final
 //! result on the `CompilationContext`).
 
+use perry_parser::reads::{self, AskPath, Remembered};
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
 
 use super::{resolve_package_entry, resolve_with_extensions};
 
@@ -78,19 +79,19 @@ impl TsConfig {
     }
 }
 
-/// Process-global cache: tsconfig.json path -> merged config (or None if it
+/// Cache of one build: tsconfig.json path -> merged config (or None if it
 /// had no relevant fields / failed to parse). Resolution is hot (per import),
 /// so this avoids re-reading + re-parsing the same configs.
-fn config_cache() -> &'static Mutex<HashMap<PathBuf, Option<TsConfig>>> {
-    static CACHE: OnceLock<Mutex<HashMap<PathBuf, Option<TsConfig>>>> = OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+fn config_cache() -> &'static Remembered<PathBuf, Option<TsConfig>> {
+    static CACHE: OnceLock<Remembered<PathBuf, Option<TsConfig>>> = OnceLock::new();
+    CACHE.get_or_init(Remembered::default)
 }
 
 /// Cache: directory -> nearest governing tsconfig path (walking up). `None`
 /// means no tsconfig governs that directory.
-fn nearest_cache() -> &'static Mutex<HashMap<PathBuf, Option<PathBuf>>> {
-    static CACHE: OnceLock<Mutex<HashMap<PathBuf, Option<PathBuf>>>> = OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+fn nearest_cache() -> &'static Remembered<PathBuf, Option<PathBuf>> {
+    static CACHE: OnceLock<Remembered<PathBuf, Option<PathBuf>>> = OnceLock::new();
+    CACHE.get_or_init(Remembered::default)
 }
 
 /// Try to resolve `import_source` (a bare, non-relative, non-package
@@ -150,7 +151,7 @@ fn governing_config(source_path: &Path) -> Option<TsConfig> {
         dir.ancestors()
             .take_while(|dir| dir.file_name().is_none_or(|name| name != "node_modules"))
             .map(|dir| dir.join("tsconfig.json"))
-            .find(|path| path.is_file())
+            .find(|path| path.ask_is_file())
             .and_then(|path| build_merged_config(&path, &mut Vec::new()))
     })
 }
@@ -185,12 +186,12 @@ fn resolve_target(base_dir: &Path, target: &str) -> Option<PathBuf> {
     let candidate = base_dir.join(target);
     // File (with extension probing) first — the common case for `@/foo`.
     if let Some(resolved) = resolve_with_extensions(&candidate) {
-        return resolved.canonicalize().ok().or(Some(resolved));
+        return resolved.ask_canonicalize().ok().or(Some(resolved));
     }
     // Directory target: resolve via package.json entry / index files.
-    if candidate.is_dir() {
+    if candidate.ask_is_dir() {
         if let Some(resolved) = resolve_package_entry(&candidate, None) {
-            return resolved.canonicalize().ok().or(Some(resolved));
+            return resolved.ask_canonicalize().ok().or(Some(resolved));
         }
     }
     None
@@ -244,38 +245,20 @@ fn best_match_targets(
 /// Locate the nearest `tsconfig.json` walking up from `dir`, memoized per
 /// directory.
 fn nearest_tsconfig(dir: &Path) -> Option<PathBuf> {
-    let key = dir.to_path_buf();
-    if let Some(cached) = nearest_cache().lock().unwrap().get(&key) {
-        return cached.clone();
-    }
-    let mut current = Some(dir);
-    let mut found = None;
-    while let Some(d) = current {
-        let candidate = d.join("tsconfig.json");
-        if candidate.is_file() {
-            found = Some(candidate);
-            break;
-        }
-        current = d.parent();
-    }
-    nearest_cache().lock().unwrap().insert(key, found.clone());
-    found
+    nearest_cache().get_or(dir.to_path_buf(), || {
+        dir.ancestors()
+            .map(|dir| dir.join("tsconfig.json"))
+            .find(|candidate| candidate.ask_is_file())
+    })
 }
 
 /// Load + merge a tsconfig (following `extends`), memoized per config path.
 fn load_merged_config(tsconfig_path: &Path) -> Option<TsConfig> {
-    if let Some(cached) = config_cache().lock().unwrap().get(tsconfig_path) {
-        return cached.clone();
-    }
-    // Guard against `extends` cycles.
-    let mut seen = Vec::new();
-    let merged = build_merged_config(tsconfig_path, &mut seen);
-    let stored = merged.filter(|c| !c.is_empty());
-    config_cache()
-        .lock()
-        .unwrap()
-        .insert(tsconfig_path.to_path_buf(), stored.clone());
-    stored
+    config_cache().get_or(tsconfig_path.to_path_buf(), || {
+        // Guard against `extends` cycles.
+        let mut seen = Vec::new();
+        build_merged_config(tsconfig_path, &mut seen).filter(|config| !config.is_empty())
+    })
 }
 
 /// Recursively read `tsconfig_path` and its `extends` chain, merging
@@ -283,14 +266,14 @@ fn load_merged_config(tsconfig_path: &Path) -> Option<TsConfig> {
 /// `baseUrl`/`paths` carries the dir of the config that declared it.
 fn build_merged_config(tsconfig_path: &Path, seen: &mut Vec<PathBuf>) -> Option<TsConfig> {
     let canonical = tsconfig_path
-        .canonicalize()
+        .ask_canonicalize()
         .unwrap_or_else(|_| tsconfig_path.to_path_buf());
     if seen.contains(&canonical) {
         return None; // cycle
     }
     seen.push(canonical);
 
-    let content = std::fs::read_to_string(tsconfig_path).ok()?;
+    let content = reads::read_to_string(tsconfig_path).ok()?;
     let json: serde_json::Value = parse_jsonc(&content)?;
     let config_dir = tsconfig_path.parent()?.to_path_buf();
 
@@ -371,7 +354,7 @@ fn resolve_extends(extends_ref: &str, config_dir: &Path) -> Option<PathBuf> {
     // Relative / absolute path reference.
     if extends_ref.starts_with('.') || extends_ref.starts_with('/') {
         let direct = config_dir.join(extends_ref);
-        if direct.is_file() {
+        if direct.ask_is_file() {
             return Some(direct);
         }
         // Append `.json` if missing.
@@ -380,14 +363,14 @@ fn resolve_extends(extends_ref: &str, config_dir: &Path) -> Option<PathBuf> {
             .is_none_or(|extension| extension != "json")
         {
             let with_json = config_dir.join(format!("{}.json", extends_ref));
-            if with_json.is_file() {
+            if with_json.ask_is_file() {
                 return Some(with_json);
             }
         }
         // A directory reference points at its `tsconfig.json`.
-        if direct.is_dir() {
+        if direct.ask_is_dir() {
             let nested = direct.join("tsconfig.json");
-            if nested.is_file() {
+            if nested.ask_is_file() {
                 return Some(nested);
             }
         }
@@ -404,10 +387,10 @@ fn resolve_extends_package(extends_ref: &str, config_dir: &Path) -> Option<PathB
     let mut current = Some(config_dir);
     while let Some(dir) = current {
         let node_modules = dir.join("node_modules");
-        if node_modules.is_dir() {
+        if node_modules.ask_is_dir() {
             let pkg_path = node_modules.join(extends_ref);
             // Direct file (`pkg/tsconfig.custom.json`).
-            if pkg_path.is_file() {
+            if pkg_path.ask_is_file() {
                 return Some(pkg_path);
             }
             // `pkg/foo` without extension -> `.json`.
@@ -416,26 +399,26 @@ fn resolve_extends_package(extends_ref: &str, config_dir: &Path) -> Option<PathB
                 .is_none_or(|extension| extension != "json")
             {
                 let with_json = node_modules.join(format!("{}.json", extends_ref));
-                if with_json.is_file() {
+                if with_json.ask_is_file() {
                     return Some(with_json);
                 }
             }
             // Package directory: read its package.json `tsconfig`/`exports`,
             // else default to `tsconfig.json`.
-            if pkg_path.is_dir() {
+            if pkg_path.ask_is_dir() {
                 let pkg_json = pkg_path.join("package.json");
-                if let Ok(content) = std::fs::read_to_string(&pkg_json) {
+                if let Ok(content) = reads::read_to_string(&pkg_json) {
                     if let Ok(json) = serde_json::from_str::<serde_json::Value>(&content) {
                         if let Some(tc) = json.get("tsconfig").and_then(|v| v.as_str()) {
                             let p = pkg_path.join(tc);
-                            if p.is_file() {
+                            if p.ask_is_file() {
                                 return Some(p);
                             }
                         }
                     }
                 }
                 let default_tc = pkg_path.join("tsconfig.json");
-                if default_tc.is_file() {
+                if default_tc.ask_is_file() {
                     return Some(default_tc);
                 }
             }

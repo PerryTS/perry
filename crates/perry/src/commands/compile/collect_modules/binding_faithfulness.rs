@@ -1,3 +1,4 @@
+use perry_parser::reads::AskPath;
 use std::path::Path;
 
 use anyhow::Result;
@@ -73,7 +74,7 @@ fn node_modules_copy_on_disk(pkg_name: &str, entry_path: &Path, importer: &Path)
     starts.into_iter().any(|start| {
         super::super::resolve::ancestor_node_modules_dirs(start)
             .into_iter()
-            .any(|node_modules| node_modules.join(pkg_name).is_dir())
+            .any(|node_modules| node_modules.join(pkg_name).ask_is_dir())
     })
 }
 

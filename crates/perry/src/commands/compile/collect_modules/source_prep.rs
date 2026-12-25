@@ -24,6 +24,7 @@
 //! an input ([`WalkSources`]) and uses each one prepared for the settings
 //! and classification it computes itself, preparing the rest as usual.
 
+use perry_parser::reads::{self, AskPath, Evidence};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
@@ -49,21 +50,22 @@ use super::walk_config::WalkConfig;
 use super::wasm_asset::is_wasm_asset;
 use super::ModuleWalk;
 
-/// Classification inputs that importers can extend while the walk runs.
+/// Classification inputs of one module. Importers can extend the last two
+/// while the walk runs.
 pub(super) struct RouteInputs<'a> {
     pub(super) bunfs_root: Option<&'a Path>,
-    pub(super) aot_discovered_modules: &'a HashSet<PathBuf>,
     pub(super) compile_packages: &'a HashSet<String>,
-    pub(super) compile_package_dirs: &'a BTreeSet<PathBuf>,
+    pub(super) is_aot_discovered: bool,
+    pub(super) is_in_compile_package_dir: bool,
 }
 
 impl<'a> RouteInputs<'a> {
-    pub(super) fn of(unit: &ModuleWalk<'a>) -> Self {
+    pub(super) fn of(unit: &ModuleWalk<'a>, canonical: &Path) -> Self {
         Self {
             bunfs_root: unit.config.bunfs_root,
-            aot_discovered_modules: unit.view.aot_discovered_modules(),
             compile_packages: unit.config.compile_packages,
-            compile_package_dirs: unit.view.compile_package_dirs(),
+            is_aot_discovered: unit.view.is_aot_discovered(canonical),
+            is_in_compile_package_dir: unit.view.is_in_compile_package_dir(canonical),
         }
     }
 }
@@ -95,11 +97,11 @@ pub(super) fn route(canonical: &Path, inputs: &RouteInputs) -> Route {
         .bunfs_root
         .is_some_and(|root| canonical.starts_with(root));
     let is_in_compiled_pkg = is_in_bunfs_root
-        || inputs.aot_discovered_modules.contains(canonical)
+        || inputs.is_aot_discovered
         || (is_in_node_modules && is_in_compile_package(canonical, inputs.compile_packages))
         // Excludes nested node_modules/ inside the compiled package (e.g.,
         // @solana/web3.js/node_modules/bs58/ is NOT part of @solana/web3.js).
-        || is_in_compile_package_dir(canonical, inputs.compile_package_dirs)
+        || inputs.is_in_compile_package_dir
         // A file whose canonical path resolves to inside a perry.nativeLibrary package
         // but is NOT under any node_modules/ component (i.e., reached via a file: dep
         // that places the package inside the project root, as in #209 "file:./vendor/bloom/")
@@ -496,7 +498,7 @@ pub(super) fn prepare_plain(
     inputs: &PrepInputs,
 ) -> Result<ReadSource> {
     debug_assert!(inputs.bunfs_root.is_none());
-    let raw_source = std::fs::read_to_string(canonical)
+    let raw_source = reads::read_to_string(canonical)
         .map_err(|e| anyhow!("Failed to read {}: {}", canonical.display(), e))?;
     if import_meta_require_may_apply(&raw_source) {
         return Ok(ReadSource::NeedsWalk(raw_source));
@@ -528,6 +530,8 @@ pub(super) struct Prefetched {
     /// The classification the source was prepared for.
     pub(super) class: PrepClass,
     pub(super) read: Result<ReadSource>,
+    /// The file system questions `read` rests on.
+    pub(super) evidence: Evidence,
 }
 
 impl Prefetched {
@@ -566,6 +570,8 @@ pub(super) struct PrepSettings {
     entry_canonical: Option<PathBuf>,
     aot_discovered_modules: HashSet<PathBuf>,
     compile_package_dirs: BTreeSet<PathBuf>,
+    /// The walk is recorded: a result carries what its preparation asked.
+    recorded: bool,
     /// Modules an earlier walk prepared, which this walk takes from there.
     earlier: HashSet<PathBuf>,
 }
@@ -582,6 +588,7 @@ impl PrepSettings {
             entry_canonical: ctx.entry_canonical.clone(),
             aot_discovered_modules: ctx.aot_discovered_modules.clone(),
             compile_package_dirs: ctx.compile_package_dirs.clone(),
+            recorded: ctx.walk_records.is_some(),
             earlier: match sources {
                 WalkSources::Reuse(earlier) => earlier.modules.keys().cloned().collect(),
                 WalkSources::Keep(_) => HashSet::new(),
@@ -602,9 +609,12 @@ impl PrepSettings {
             canonical,
             &RouteInputs {
                 bunfs_root: None,
-                aot_discovered_modules: &self.aot_discovered_modules,
                 compile_packages: &self.config.compile_packages,
-                compile_package_dirs: &self.compile_package_dirs,
+                is_aot_discovered: self.aot_discovered_modules.contains(canonical),
+                is_in_compile_package_dir: is_in_compile_package_dir(
+                    canonical,
+                    &self.compile_package_dirs,
+                ),
             },
         );
         if route.should_use_js_runtime {
@@ -616,9 +626,13 @@ impl PrepSettings {
             is_text: is_recognized_text_asset(canonical),
             is_entry: self.entry_canonical.as_deref() == Some(canonical),
         };
+        let (read, evidence) = Evidence::of(self.recorded, || {
+            prepare_plain(canonical, class, &self.config.inputs())
+        });
         Some(Prefetched {
             class,
-            read: prepare_plain(canonical, class, &self.config.inputs()),
+            read,
+            evidence,
         })
     }
 }
@@ -629,6 +643,8 @@ enum KeptSource {
         class: PrepClass,
         read: KeptRead,
         prepared: PreparedSource,
+        /// The file system questions the preparation asked.
+        evidence: Evidence,
     },
     // The module's semantic syntax, before context-dependent re-lowering.
     // Its build-time effects have already happened in this compilation.
@@ -674,7 +690,13 @@ impl PreparedSources {
 
     /// Record `read`, prepared for `class` with the settings the walk
     /// started with (see [`WalkSources::start`]).
-    pub(super) fn keep(&mut self, canonical: &Path, class: PrepClass, read: &ReadSource) {
+    pub(super) fn keep(
+        &mut self,
+        canonical: &Path,
+        class: PrepClass,
+        read: &ReadSource,
+        evidence: Evidence,
+    ) {
         if self.config.is_none() {
             return;
         }
@@ -693,6 +715,7 @@ impl PreparedSources {
                         node_targets: node_targets.clone(),
                     },
                     prepared: prepared.clone(),
+                    evidence,
                 },
             );
         }
@@ -706,6 +729,7 @@ impl PreparedSources {
         class: PrepClass,
         raw_source: String,
         prepared: &PreparedSource,
+        evidence: Evidence,
     ) {
         if self.config.is_none() {
             return;
@@ -716,6 +740,7 @@ impl PreparedSources {
                 class,
                 read: KeptRead::AfterRewrite { raw_source },
                 prepared: prepared.clone(),
+                evidence,
             },
         );
     }
@@ -724,7 +749,11 @@ impl PreparedSources {
     /// it was prepared for `class` (the settings were checked when the walk
     /// started). A source prepared after the rewrite stays for
     /// [`Self::take_after_rewrite`].
-    pub(super) fn take(&mut self, canonical: &Path, class: PrepClass) -> Option<ReadSource> {
+    pub(super) fn take(
+        &mut self,
+        canonical: &Path,
+        class: PrepClass,
+    ) -> Option<(ReadSource, Evidence)> {
         if !matches!(
             self.modules.get(canonical)?,
             KeptSource::Prepared {
@@ -742,15 +771,17 @@ impl PreparedSources {
                     node_targets,
                 },
             prepared,
+            evidence,
         } = self.modules.remove(canonical)?
         else {
             unreachable!("checked above");
         };
-        (kept_class == class).then(|| ReadSource::Prepared {
+        let read = ReadSource::Prepared {
             require_specs,
             node_targets,
             prepared: Ok(prepared),
-        })
+        };
+        (kept_class == class).then_some((read, evidence))
     }
 
     /// Take the source the earlier walk prepared for `canonical` after the
@@ -761,7 +792,7 @@ impl PreparedSources {
         canonical: &Path,
         class: PrepClass,
         raw_source: &str,
-    ) -> Option<PreparedSource> {
+    ) -> Option<(PreparedSource, Evidence)> {
         if matches!(self.modules.get(canonical)?, KeptSource::Normalized { .. }) {
             return None;
         }
@@ -773,7 +804,8 @@ impl PreparedSources {
                         raw_source: kept_raw,
                     },
                 prepared,
-            } if kept_class == class && kept_raw == raw_source => Some(prepared),
+                evidence,
+            } if kept_class == class && kept_raw == raw_source => Some((prepared, evidence)),
             _ => None,
         }
     }
@@ -997,7 +1029,7 @@ impl SourcePrefetch {
                         .unwrap_or_else(|poison| poison.into_inner());
                 }
             };
-            let Ok(canonical) = path.canonicalize() else {
+            let Ok(canonical) = path.ask_canonicalize() else {
                 continue;
             };
             {
