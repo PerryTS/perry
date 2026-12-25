@@ -185,7 +185,7 @@ fn kind(object: &RuntimeHandle<'_>) -> Kind {
         Kind::Boxed
     } else if !is_undefined(crate::url::url_class::js_url_href_if_url(value)) {
         Kind::Url
-    } else if crate::buffer::crypto_key_meta(address(value)).is_some() {
+    } else if crate::crypto_key::crypto_key_meta(value).is_some() {
         Kind::CryptoKey
     } else if is_true(crate::object::js_util_types_is_promise(value))
         || is_true(crate::object::js_util_types_is_weak_map(value))
@@ -249,11 +249,8 @@ impl Walk<'_> {
     /// Node's `innerDeepEqual`.
     fn equal_values(self, left: f64, right: f64) -> bool {
         if identical(left, right) {
-            // `0 === -0`, but only `Loose` takes them for equal. A KeyObject
-            // is a branded string: the brand tells it from its text.
-            return (left != 0.0 || left.to_bits() == right.to_bits() || self.mode == Mode::Loose)
-                && crate::string::asymmetric_key_meta(left)
-                    == crate::string::asymmetric_key_meta(right);
+            // `0 === -0`, but only `Loose` takes them for equal.
+            return left != 0.0 || left.to_bits() == right.to_bits() || self.mode == Mode::Loose;
         }
         match (is_object(left), is_object(right)) {
             (true, true) => self.objects(left, right),
@@ -273,14 +270,9 @@ impl Walk<'_> {
     /// Node's `objectComparisonStart`, for two different objects.
     fn objects(self, left: f64, right: f64) -> bool {
         crate::stack_guard::check_native_stack();
-        let key = |value| {
-            (crate::string::asymmetric_key_meta(value).is_some()
-                || crate::buffer::is_secret_key(address(value)))
-            .then_some(value)
-        };
+        let key = |value| crate::key_object::is_key_object(value).then_some(value);
         match (key(left), key(right)) {
-            // Asymmetric keys with one text were identical.
-            (Some(_), Some(_)) => return same_secret(left, right),
+            (Some(_), Some(_)) => return crate::key_object::same_key(left, right),
             (None, None) => {}
             _ => return false,
         }
@@ -421,10 +413,7 @@ impl Walk<'_> {
                     )
             }
             Kind::CryptoKey => {
-                let meta = |key: &RuntimeHandle<'_>| {
-                    crate::buffer::crypto_key_meta(address(key.get_nanbox_f64()))
-                };
-                meta(a) == meta(b) && same_secret(a.get_nanbox_f64(), b.get_nanbox_f64())
+                crate::crypto_key::same_crypto_key(a.get_nanbox_f64(), b.get_nanbox_f64())
             }
             Kind::Opaque => false,
             Kind::Object if !tagged => true,
@@ -721,22 +710,6 @@ fn element(array: &RuntimeHandle<'_>, i: u32) -> f64 {
         crate::array::js_array_get_f64(crate::builtins::rooted_array(array), i)
     } else {
         crate::value::js_dyn_index_get(array.get_nanbox_f64(), f64::from(i))
-    }
-}
-
-fn same_secret(left: f64, right: f64) -> bool {
-    let secret = |value| {
-        crate::string::asymmetric_key_meta(value)
-            .is_none()
-            .then(|| address(value) as *const crate::buffer::BufferHeader)
-    };
-    match (secret(left), secret(right)) {
-        (Some(left), Some(right)) => {
-            crate::buffer::is_secret_key(left as usize)
-                == crate::buffer::is_secret_key(right as usize)
-                && crate::buffer::js_buffer_equals(left, right) != 0
-        }
-        _ => false,
     }
 }
 

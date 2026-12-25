@@ -220,7 +220,7 @@ fn snapshot_readable_stream(json: &str) -> f64 {
 /// `v8.serialize(value)` → Node `Buffer` holding the structured-clone payload.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_v8_serialize(value: f64) -> f64 {
-    let bytes = crate::child_process::v8_serialize(value);
+    let bytes = crate::child_process::v8_serialize_or_throw(value);
     crate::buffer::bytes::from_slice(crate::buffer::bytes::Brand::Buffer, &bytes)
 }
 

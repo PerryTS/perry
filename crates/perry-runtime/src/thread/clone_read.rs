@@ -8,7 +8,9 @@
 
 use std::ptr;
 
-use super::{fs_thread_codec, store_thread_array_slot, store_thread_object_field};
+use super::{
+    fs_thread_codec, key_thread_codec, store_thread_array_slot, store_thread_object_field,
+};
 use super::{CloneMessage, CloneNode, CloneSlot, SerializedValue, VIEW_KIND_DATA_VIEW};
 use super::{BIGINT_TAG, POINTER_MASK, TAG_UNDEFINED};
 use crate::codegen_abi::LayoutWord;
@@ -82,6 +84,7 @@ fn remembers(sv: &SerializedValue) -> bool {
             | SerializedValue::Set(_)
             | SerializedValue::Error { .. }
             | SerializedValue::RegExp { .. }
+            | SerializedValue::Key(_)
     )
 }
 
@@ -286,6 +289,11 @@ impl<'s, 'm> Reader<'s, 'm> {
                 Some(codec) => (codec.build_detached)().to_bits(),
                 // Only an armed writer makes this variant, and arming is
                 // process-wide.
+                None => TAG_UNDEFINED,
+            },
+            SerializedValue::Key(key) => match key_thread_codec() {
+                Some(codec) => (codec.build)(key.clone()).to_bits(),
+                // Set before the first key exists, process-wide.
                 None => TAG_UNDEFINED,
             },
             SerializedValue::SharedArrayBuffer { addr } => {

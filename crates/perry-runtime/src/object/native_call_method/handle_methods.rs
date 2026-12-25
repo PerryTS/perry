@@ -93,15 +93,73 @@ unsafe fn is_missing_ui_method(handle_id: usize, method_name: &str) -> bool {
         })
 }
 
-/// The native method `method_name` of the handle `raw_ptr` (the method its
-/// prototype supplies), never an own property of the handle.
-unsafe fn dispatch_handle_native_method(
-    raw_ptr: usize,
+/// Call the method `method_name` that a native object inherits and its own
+/// tables do not list: one the program added to its prototype, or one of
+/// `%Object.prototype%` (`request.toString()`). `None` when its prototype
+/// chain has no such method.
+///
+/// # Safety
+/// `args_ptr` names `args_len` rooted values; `method_name` is no heap
+/// string's bytes.
+pub(super) unsafe fn call_inherited_method(
     object: f64,
     method_name: &str,
     args_ptr: *const f64,
     args_len: usize,
+) -> Option<f64> {
+    use crate::object::prototype_chain;
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let object = scope.root_nanbox_f64(object);
+    let address = || (object.get_nanbox_u64() & crate::value::POINTER_MASK) as usize;
+    let proto = match prototype_chain::object_static_prototype(address()) {
+        Some(replaced) => f64::from_bits(replaced),
+        None => {
+            let proto = crate::object::js_object_get_prototype_of(object.get_nanbox_f64());
+            // `null` here is a kind of handle whose prototype nothing gives.
+            if JSValue::from_bits(proto.to_bits()).is_null() {
+                crate::object::builtin_prototype_value("Object")
+            } else {
+                proto
+            }
+        }
+    };
+    let proto = scope.root_nanbox_f64(proto);
+    let key = crate::string::js_string_from_bytes(method_name.as_ptr(), method_name.len() as u32);
+    let method = prototype_chain::resolve_inherited_field_from_prototype(
+        address(),
+        proto.get_nanbox_u64(),
+        key,
+    )?;
+    let method = f64::from_bits(method.bits());
+    if !crate::object::value_is_callable(method) {
+        return None;
+    }
+    Some(crate::object::method_call::js_method_call_value(
+        method,
+        object.get_nanbox_f64(),
+        args_ptr,
+        args_len,
+    ))
+}
+
+/// The native method `method_name` of the handle `raw_ptr` (the method its
+/// prototype supplies), never an own property of the handle.
+/// `key` is `None` for a method VALUE: it was read as a function, so it is no
+/// missing method, whatever internal spelling it calls by.
+pub(in crate::object) unsafe fn dispatch_handle_native_method(
+    raw_ptr: usize,
+    object: f64,
+    method_name: &str,
+    key: Option<&class_holder::MethodKey<'_>>,
+    args_ptr: *const f64,
+    args_len: usize,
 ) -> f64 {
+    // The name can be a heap string's bytes, and the method can collect.
+    let kept = match key {
+        Some(key) => key.keep(method_name),
+        None => class_holder::KeptName::new(method_name, false),
+    };
+    let method_name = kept.as_str();
     // This is a handle, not a real memory pointer - dispatch to stdlib
     if let Some(dispatch) = handle_method_dispatch() {
         let r = dispatch(
@@ -111,6 +169,8 @@ unsafe fn dispatch_handle_native_method(
             args_ptr,
             args_len,
         );
+        let not_run = crate::object::class_handles::is_handle_method_not_run(r);
+        let r = crate::object::class_handles::handle_method_result(r);
         // Wall 10 — when the native handle dispatch doesn't recognise the
         // method (returns `undefined`), the call may target a method that
         // a framework attached via `Object.setPrototypeOf(handle, proto)`
@@ -126,7 +186,18 @@ unsafe fn dispatch_handle_native_method(
             {
                 return v;
             }
-            if is_missing_ui_method(raw_ptr, method_name) {
+            let lacks = not_run
+                && key.is_some()
+                && crate::object::class_handles::handle_lacks_method(raw_ptr as i64, method_name);
+            if lacks {
+                if let Some(v) = call_inherited_method(object, method_name, args_ptr, args_len) {
+                    return v;
+                }
+            }
+            if lacks || is_missing_ui_method(raw_ptr, method_name) {
+                if let Some(key) = key.filter(|key| !key.callee_text.is_null()) {
+                    crate::closure::throw_not_callable_named(key.callee_text);
+                }
                 crate::error::js_throw_type_error_not_a_function(
                     std::ptr::null(),
                     0,
@@ -172,7 +243,7 @@ pub(crate) unsafe fn try_dispatch_handle_method_value(
     .ok()?;
     let raw_ptr = (jsval.bits() & crate::value::POINTER_MASK) as usize;
     Some(dispatch_handle_native_method(
-        raw_ptr, receiver, name, args_ptr, args_len,
+        raw_ptr, receiver, name, None, args_ptr, args_len,
     ))
 }
 
@@ -182,7 +253,7 @@ pub(super) unsafe fn dispatch_handle(
     arg_handles: &[crate::gc::RuntimeHandle],
     object: f64,
     method_name: &str,
-    callee_text: *const std::ffi::c_char,
+    key: &class_holder::MethodKey<'_>,
     args_ptr: *const f64,
     args_len: usize,
 ) -> Option<f64> {
@@ -224,6 +295,7 @@ pub(super) unsafe fn dispatch_handle(
                 raw_ptr,
                 object,
                 method_name,
+                Some(key),
                 args_ptr,
                 args_len,
             ));
@@ -1064,7 +1136,7 @@ pub(super) unsafe fn dispatch_handle(
                                     object_handle.get_nanbox_f64(),
                                     args_ptr,
                                     args_len,
-                                    callee_text,
+                                    key.callee_text,
                                 ));
                             }
                         }

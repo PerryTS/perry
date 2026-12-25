@@ -106,13 +106,6 @@
       "category": "untriaged",
       "reason": ""
     },
-    "node-suite/http/server/construction": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
     "node-suite/http/server/expectation-events": {
       "status": "parity_fail",
       "issue": null,

@@ -30,6 +30,56 @@ pub(super) fn module_constructor_name(
     }
 }
 
+impl LoweringContext {
+    /// The native class that `name` was imported as, when `new name()`
+    /// constructs the module's export value: codegen has no constructor arm for
+    /// it. The instance is an ordinary object with a prototype, so a binding
+    /// that holds one is no typed native instance: the tag would turn its
+    /// property reads into native method calls.
+    pub(crate) fn constructed_through_export(&self, name: &str) -> Option<(&str, &str)> {
+        let (module, export) = self.lookup_native_module(name)?;
+        let export = export?;
+        matches!(
+            (module.strip_prefix("node:").unwrap_or(module), export),
+            ("assert" | "assert/strict", "Assert" | "AssertionError")
+                | ("cluster", "Worker")
+                | ("dgram", "Socket")
+                | ("domain", "Domain")
+                | (
+                    "fs",
+                    "Dir"
+                        | "Dirent"
+                        | "FileReadStream"
+                        | "FileWriteStream"
+                        | "ReadStream"
+                        | "Stats"
+                        | "WriteStream"
+                )
+                | ("http" | "https", "Server")
+                | ("readline/promises", "Interface")
+                | ("sqlite", "Statement")
+                | ("tls", "SecureContext" | "Server" | "TLSSocket")
+                | ("tty", "ReadStream" | "WriteStream")
+                | ("vm", "Script")
+                | (
+                    "zlib",
+                    "BrotliCompress"
+                        | "BrotliDecompress"
+                        | "Deflate"
+                        | "DeflateRaw"
+                        | "Gunzip"
+                        | "Gzip"
+                        | "Inflate"
+                        | "InflateRaw"
+                        | "Unzip"
+                        | "ZstdCompress"
+                        | "ZstdDecompress"
+                )
+        )
+        .then_some((module, export))
+    }
+}
+
 /// Names on the global object that are real JS / Web built-in *constructors*
 /// (`typeof === "function"`, invokable with `new`). Consulted by `lower_new`
 /// to re-dispatch `new globalThis.<Ctor>(...)` through the bare-identifier

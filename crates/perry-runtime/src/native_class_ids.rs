@@ -91,6 +91,12 @@ pub const BS3_DATABASE: u32 = 0xFFFF_2441;
 pub const BS3_CORE: u32 = 0xFFFF_2442;
 pub const BS3_STATEMENT: u32 = 0xFFFF_2443;
 pub const BS3_STATEMENT_ITERATOR: u32 = 0xFFFF_2444;
+/// `node:crypto`'s `KeyObject`s (`key_object.rs`) and Web Crypto's `CryptoKey`
+/// (`crypto_key.rs`).
+pub const CRYPTO_PUBLIC_KEY: u32 = 0xFFFF_2445;
+pub const CRYPTO_PRIVATE_KEY: u32 = 0xFFFF_2446;
+pub const CRYPTO_SECRET_KEY: u32 = 0xFFFF_2447;
+pub const CRYPTO_KEY: u32 = 0xFFFF_2448;
 
 /// #10926: `AsyncResource` is native-backed too, but keeps its LEGACY
 /// `0xFFFF_0079`, which `instanceof` and `class_registry::parent_static`
@@ -111,7 +117,7 @@ pub const ASYNC_LOCAL_STORAGE_LEGACY: u32 = 0xFFFF_0078;
 /// family between them carries a `native_state` word the far side of a
 /// `postMessage` could not reconstruct.
 const NATIVE_BACKED_FIRST: u32 = ABORT_CONTROLLER;
-pub(crate) const NATIVE_BACKED_LAST: u32 = BS3_STATEMENT_ITERATOR;
+pub(crate) const NATIVE_BACKED_LAST: u32 = CRYPTO_KEY;
 
 /// Class ids whose instances are ordinary objects carrying native state that
 /// cannot cross a thread boundary (#340/#341).
@@ -212,6 +218,10 @@ const ALL: &[u32] = &[
     BS3_CORE,
     BS3_STATEMENT,
     BS3_STATEMENT_ITERATOR,
+    CRYPTO_PUBLIC_KEY,
+    CRYPTO_PRIVATE_KEY,
+    CRYPTO_SECRET_KEY,
+    CRYPTO_KEY,
 ];
 
 /// Strictly ascending ⟹ no two families share an id, and the block stays
@@ -319,6 +329,10 @@ mod tests {
             BS3_CORE,
             BS3_STATEMENT,
             BS3_STATEMENT_ITERATOR,
+            CRYPTO_PUBLIC_KEY,
+            CRYPTO_PRIVATE_KEY,
+            CRYPTO_SECRET_KEY,
+            CRYPTO_KEY,
             ASYNC_LOCAL_STORAGE_LEGACY,
             ASYNC_RESOURCE_LEGACY,
         ] {

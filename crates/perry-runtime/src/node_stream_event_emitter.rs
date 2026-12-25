@@ -1236,7 +1236,7 @@ pub(super) fn new_listener_pair(first: f64, second: f64) -> f64 {
     pair = crate::array::js_array_push_f64(pair, first.get_nanbox_f64());
     pair = crate::array::js_array_push_f64(pair, second.get_nanbox_f64());
     let pair = scope.root_nanbox_f64(super::box_pointer(pair as *const u8));
-    set_key(pair.get_nanbox_f64(), k_emitting(), 0.0);
+    listener_array::start_count(&pair);
     pair.get_nanbox_f64()
 }
 
@@ -1251,7 +1251,7 @@ fn ensure_mutable_listener_array(events: f64, event: f64, handler: f64) -> f64 {
     let events = scope.root_nanbox_f64(events);
     let event = scope.root_nanbox_f64(event);
     let handler = scope.root_nanbox_f64(handler);
-    let emitting = get_key(handler.get_nanbox_f64(), k_emitting());
+    let emitting = listener_array::emitting(handler.get_nanbox_f64());
     if crate::value::js_is_truthy(crate::builtins::js_rel_gt(emitting, 0.0)) == 0 {
         return handler.get_nanbox_f64();
     }
@@ -1427,10 +1427,7 @@ fn check_listener_limit(target: f64, event: f64, list: f64) {
     if crate::value::js_is_truthy(crate::builtins::js_rel_gt(max.get_nanbox_f64(), 0.0)) == 0 {
         return;
     }
-    let len = scope.root_nanbox_f64(get_named(
-        list.get_nanbox_f64(),
-        crate::runtime_state_key!(b"length"),
-    ));
+    let len = scope.root_nanbox_f64(listener_array::length(list.get_nanbox_f64()));
     if crate::value::js_is_truthy(crate::builtins::js_rel_gt(
         len.get_nanbox_f64(),
         max.get_nanbox_f64(),
@@ -1438,7 +1435,7 @@ fn check_listener_limit(target: f64, event: f64, list: f64) {
     {
         return;
     }
-    if crate::value::js_is_truthy(get_named(
+    if crate::value::js_is_truthy(listener_array::extra(
         list.get_nanbox_f64(),
         crate::runtime_state_key!(b"warned"),
     )) != 0
@@ -1651,7 +1648,7 @@ pub(super) fn remove_stream_listener_for_event(stream: f64, event: f64, cb: f64)
     }
     let original = crate::runtime_state_key!(b"listener");
     if list.get_nanbox_u64() == cb.get_nanbox_u64()
-        || get_named(list.get_nanbox_f64(), original).to_bits() == cb.get_nanbox_u64()
+        || listener_array::extra(list.get_nanbox_f64(), original).to_bits() == cb.get_nanbox_u64()
     {
         adjust_events_count(target.get_nanbox_f64(), CountChange::SubtractOne);
         if keeps_removed_keys(target.get_nanbox_f64()) {
@@ -1700,14 +1697,13 @@ pub(super) fn remove_stream_listener_for_event(stream: f64, event: f64, cb: f64)
         event.get_nanbox_f64(),
         list.get_nanbox_f64(),
     ));
-    let length = crate::runtime_state_key!(b"length");
-    let len = get_named(list.get_nanbox_f64(), length);
+    let len = listener_array::length(list.get_nanbox_f64());
     let mut position = unsafe { crate::value::js_dynamic_sub(len, 1.0) };
     loop {
         if !(position >= 0.0) {
             return false;
         }
-        let item = crate::value::js_dyn_index_get(list.get_nanbox_f64(), position);
+        let item = listener_array::item(list.get_nanbox_f64(), position);
         if item.to_bits() == cb.get_nanbox_u64()
             || get_named(item, original).to_bits() == cb.get_nanbox_u64()
         {
@@ -1715,32 +1711,25 @@ pub(super) fn remove_stream_listener_for_event(stream: f64, event: f64, cb: f64)
         }
         position -= 1.0;
     }
-    let method = if position == 0.0 {
-        crate::runtime_state_key!(b"shift")
-    } else {
+    let first = position == 0.0;
+    if !first {
         // Node's spliceOne reads the length on every iteration and calls
         // the receiver's pop after shifting the remaining entries.
-        while crate::builtins::js_rel_lt(position + 1.0, get_named(list.get_nanbox_f64(), length))
-            .to_bits()
+        while crate::builtins::js_rel_lt(
+            position + 1.0,
+            listener_array::length(list.get_nanbox_f64()),
+        )
+        .to_bits()
             == crate::value::TAG_TRUE
         {
-            let next = crate::value::js_dyn_index_get(list.get_nanbox_f64(), position + 1.0);
+            let next = listener_array::item(list.get_nanbox_f64(), position + 1.0);
             crate::value::js_dyn_index_set_strict(list.get_nanbox_f64(), position, next, 1);
             position += 1.0;
         }
-        crate::runtime_state_key!(b"pop")
-    };
-    let method = get_named(list.get_nanbox_f64(), method);
-    unsafe {
-        crate::closure::native_call_value_this(
-            method,
-            crate::closure::JsThis::from_f64(list.get_nanbox_f64()),
-            std::ptr::null(),
-            0,
-        );
     }
-    if get_named(list.get_nanbox_f64(), length) == 1.0 {
-        let survivor = crate::value::js_dyn_index_get(list.get_nanbox_f64(), 0.0);
+    listener_array::remove_end(list.get_nanbox_f64(), first);
+    if listener_array::length(list.get_nanbox_f64()) == 1.0 {
+        let survivor = listener_array::item(list.get_nanbox_f64(), 0.0);
         set_key(events.get_nanbox_f64(), event.get_nanbox_f64(), survivor);
     }
     emit_remove_listener_if_watched(

@@ -553,7 +553,7 @@ pub(super) unsafe fn extract_aes_cbc_args(
     algo_bits: u64,
     key_bits: u64,
     data_bits: u64,
-) -> Option<(Vec<u8>, Vec<u8>, Vec<u8>)> {
+) -> Option<(zeroize::Zeroizing<Vec<u8>>, Vec<u8>, Vec<u8>)> {
     let arguments = perry_runtime::gc::RuntimeHandleScope::new();
     let algo_bits = arguments.root_nanbox_u64(algo_bits);
     let key_bits = arguments.root_nanbox_u64(key_bits);
@@ -568,7 +568,7 @@ pub(super) unsafe fn extract_aes_cbc_args(
     if mat.algo != KeyAlgo::AesCbc {
         return None;
     }
-    let key_bytes = bytes_from_jsvalue(key_bits.get_nanbox_u64());
+    let key_bytes = crypto_key_bytes(key_bits.get_nanbox_u64());
     let data_bytes = bytes_from_jsvalue(data_bits.get_nanbox_u64());
     Some((key_bytes, iv, data_bytes))
 }
@@ -620,7 +620,7 @@ pub(super) unsafe fn extract_aes_ctr_args(
     algo_bits: u64,
     key_bits: u64,
     data_bits: u64,
-) -> Option<(Vec<u8>, Vec<u8>, u32, Vec<u8>)> {
+) -> Option<(zeroize::Zeroizing<Vec<u8>>, Vec<u8>, u32, Vec<u8>)> {
     let arguments = perry_runtime::gc::RuntimeHandleScope::new();
     let algo_bits = arguments.root_nanbox_u64(algo_bits);
     let key_bits = arguments.root_nanbox_u64(key_bits);
@@ -636,7 +636,7 @@ pub(super) unsafe fn extract_aes_ctr_args(
     if mat.algo != KeyAlgo::AesCtr {
         return None;
     }
-    let key_bytes = bytes_from_jsvalue(key_bits.get_nanbox_u64());
+    let key_bytes = crypto_key_bytes(key_bits.get_nanbox_u64());
     let data_bytes = bytes_from_jsvalue(data_bits.get_nanbox_u64());
     Some((key_bytes, counter, length, data_bytes))
 }
@@ -645,7 +645,7 @@ pub(super) unsafe fn extract_aes_gcm_args(
     algo_bits: u64,
     key_bits: u64,
     data_bits: u64,
-) -> Option<(Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>)> {
+) -> Option<(zeroize::Zeroizing<Vec<u8>>, Vec<u8>, Vec<u8>, Vec<u8>)> {
     let arguments = perry_runtime::gc::RuntimeHandleScope::new();
     let algo_bits = arguments.root_nanbox_u64(algo_bits);
     let key_bits = arguments.root_nanbox_u64(key_bits);
@@ -661,7 +661,7 @@ pub(super) unsafe fn extract_aes_gcm_args(
     if mat.algo != KeyAlgo::AesGcm {
         return None;
     }
-    let key_bytes = bytes_from_jsvalue(key_bits.get_nanbox_u64());
+    let key_bytes = crypto_key_bytes(key_bits.get_nanbox_u64());
     let data_bytes = bytes_from_jsvalue(data_bits.get_nanbox_u64());
     Some((key_bytes, iv, aad, data_bytes))
 }
@@ -670,7 +670,7 @@ pub(super) unsafe fn extract_chacha20_poly1305_args(
     algo_bits: u64,
     key_bits: u64,
     data_bits: u64,
-) -> Option<(Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>)> {
+) -> Option<(zeroize::Zeroizing<Vec<u8>>, Vec<u8>, Vec<u8>, Vec<u8>)> {
     let arguments = perry_runtime::gc::RuntimeHandleScope::new();
     let algo_bits = arguments.root_nanbox_u64(algo_bits);
     let key_bits = arguments.root_nanbox_u64(key_bits);
@@ -691,7 +691,7 @@ pub(super) unsafe fn extract_chacha20_poly1305_args(
     if mat.algo != KeyAlgo::ChaCha20Poly1305 {
         return None;
     }
-    let key_bytes = bytes_from_jsvalue(key_bits.get_nanbox_u64());
+    let key_bytes = crypto_key_bytes(key_bits.get_nanbox_u64());
     let data_bytes = bytes_from_jsvalue(data_bits.get_nanbox_u64());
     Some((key_bytes, iv, aad, data_bytes))
 }
@@ -700,7 +700,7 @@ pub(super) unsafe fn extract_aes_ocb_args(
     algo_bits: u64,
     key_bits: u64,
     data_bits: u64,
-) -> Option<(Vec<u8>, Vec<u8>, Vec<u8>, u32, Vec<u8>)> {
+) -> Option<(zeroize::Zeroizing<Vec<u8>>, Vec<u8>, Vec<u8>, u32, Vec<u8>)> {
     let arguments = perry_runtime::gc::RuntimeHandleScope::new();
     let algo_bits = arguments.root_nanbox_u64(algo_bits);
     let key_bits = arguments.root_nanbox_u64(key_bits);
@@ -718,7 +718,7 @@ pub(super) unsafe fn extract_aes_ocb_args(
     if mat.algo != KeyAlgo::AesOcb {
         return None;
     }
-    let key_bytes = bytes_from_jsvalue(key_bits.get_nanbox_u64());
+    let key_bytes = crypto_key_bytes(key_bits.get_nanbox_u64());
     let data_bytes = bytes_from_jsvalue(data_bits.get_nanbox_u64());
     Some((key_bytes, iv, aad, tag_len, data_bytes))
 }
@@ -772,7 +772,7 @@ unsafe fn encrypt(algo_bits: f64, key_bits: f64, data_bits: f64) -> *mut Promise
         ) {
             return reject_with_dom_exception(name, message);
         }
-        let key_bytes = bytes_from_jsvalue(key_bits.get_nanbox_u64());
+        let key_bytes = crypto_key_bytes(key_bits.get_nanbox_u64());
         let public_key = match rsa_public_key_from_spki_der(&key_bytes) {
             Some(k) => k,
             None => return reject_with_dom_exception("OperationError", "The operation failed"),
@@ -1023,7 +1023,7 @@ unsafe fn decrypt(algo_bits: f64, key_bits: f64, data_bits: f64) -> *mut Promise
         ) {
             return reject_with_dom_exception(name, message);
         }
-        let key_bytes = bytes_from_jsvalue(key_bits.get_nanbox_u64());
+        let key_bytes = crypto_key_bytes(key_bits.get_nanbox_u64());
         let private_key = match RsaPrivateKey::from_pkcs8_der(&key_bytes) {
             Ok(k) => k,
             Err(_) => return reject_with_dom_exception("OperationError", "The operation failed"),

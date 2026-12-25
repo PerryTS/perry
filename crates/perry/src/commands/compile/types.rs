@@ -1330,6 +1330,11 @@ pub struct CompilationContext {
     /// A process, loader or global object can reveal native modules through
     /// computed names. Dedicated process intrinsics do not expose that object.
     pub uses_dynamic_native_constants: bool,
+    /// Whether any module reaches a loader of `node:module` (`createRequire`,
+    /// `_load`, a `Module` record's `require`) or `getBuiltinModule` as a
+    /// value. The entry prologue then arms the install-all hooks and the
+    /// realm is full. A direct `createRequire(..)` call does not count.
+    pub loads_builtins_by_value: bool,
     /// Whether any module names `upgradeToTLS`, perry's TLS upgrade of a
     /// `net.Socket`: such a program reaches TLS without importing `tls`
     /// ([`super::optimized_libs::reaches_tls`]).
@@ -1893,6 +1898,7 @@ impl CompilationContext {
             reached_by_run_time_key: Default::default(),
             reaches_node_module_by_value: false,
             uses_dynamic_native_constants: false,
+            loads_builtins_by_value: false,
             uses_upgrade_to_tls: false,
             uses_dns: false,
             unresolved_imports: Default::default(),

@@ -448,16 +448,11 @@ unsafe fn import_key(
             return reject_with_dom_exception("DataError", message);
         }
     }
-    let buf = alloc_crypto_key_from_slice(&key_bytes);
-    if buf.is_null() {
-        return reject_with_dom_exception("OperationError", "The operation failed");
-    }
-    register_crypto_key(
-        buf as usize,
+    let key = make_crypto_key(
+        key_bytes,
         CryptoKeyMaterial::new(key_algo, hash, kind, extractable, usages),
     );
-    let val = JSValue::pointer(buf as *const u8).bits();
-    resolve_with_bits(val)
+    resolve_with_bits(key)
 }
 
 /// `crypto.subtle.exportKey("raw" | "spki" | "pkcs8", key)` → Promise<Uint8Array>.
@@ -543,7 +538,7 @@ unsafe fn export_key(format_bits: f64, key_bits: f64) -> *mut Promise {
             let message = format!("Unable to export {name} {kind} key using {format_lower} format");
             return reject_with_dom_exception("NotSupportedError", &message);
         }
-        let key_bytes = bytes_from_jsvalue(key_bits.to_bits());
+        let key_bytes = crypto_key_bytes(key_bits.to_bits());
         let exported = match format_lower.as_str() {
             "jwk" => {
                 let obj = match akp_jwk_export_object(&key_bytes, mat) {
@@ -554,10 +549,11 @@ unsafe fn export_key(format_bits: f64, key_bits: f64) -> *mut Promise {
                 };
                 return resolve_with_bits(JSValue::pointer(obj as *const u8).bits());
             }
-            "raw-public" => akp_public_bytes_from_der(mat.algo, &key_bytes),
-            "raw-seed" => {
-                akp_private_seed_and_public_from_der(mat.algo, &key_bytes).map(|(seed, _)| seed)
+            "raw-public" => {
+                akp_public_bytes_from_der(mat.algo, &key_bytes).map(zeroize::Zeroizing::new)
             }
+            "raw-seed" => akp_private_seed_and_public_from_der(mat.algo, &key_bytes)
+                .map(|(seed, _)| zeroize::Zeroizing::new(seed)),
             _ => Some(key_bytes),
         };
         return match exported {
@@ -611,7 +607,7 @@ unsafe fn export_key(format_bits: f64, key_bits: f64) -> *mut Promise {
     {
         return reject_with_dom_exception("OperationError", "The operation failed");
     }
-    let key_bytes = bytes_from_jsvalue(key_bits.to_bits());
+    let key_bytes = crypto_key_bytes(key_bits.to_bits());
     if format_lower == "jwk" {
         if mat.kind == KeyKind::Secret {
             let encoded = b64u(&key_bytes);

@@ -48,7 +48,7 @@ unsafe fn sign(algo_bits: f64, key_bits: f64, data_bits: f64) -> *mut Promise {
         }
     };
     let extra = signature_member(algo_bits.get_nanbox_u64(), &algo_upper);
-    let key_bytes = bytes_from_jsvalue(key_bits.get_nanbox_u64());
+    let key_bytes = crypto_key_bytes(key_bits.get_nanbox_u64());
     let data_bytes = bytes_from_jsvalue(data_bits.get_nanbox_u64());
     let sig = if algo_upper == "HMAC" {
         if mat.algo != KeyAlgo::Hmac || mat.kind != KeyKind::Secret {
@@ -83,10 +83,13 @@ unsafe fn sign(algo_bits: f64, key_bits: f64, data_bits: f64) -> *mut Promise {
         {
             return reject_with_dom_exception(name, message);
         }
+        // A getter of the length can throw, which skips destructors.
+        drop(key_bytes);
         let output_length = match kmac_output_length(algo_bits.get_nanbox_u64()) {
             Ok(length) => length,
             Err((name, message)) => return reject_with_dom_exception(name, message),
         };
+        let key_bytes = crypto_key_bytes(key_bits.get_nanbox_u64());
         match compute_kmac(key_algo, &key_bytes, &extra, &data_bytes, output_length) {
             Some(s) => s,
             None => return reject_with_dom_exception("OperationError", "The operation failed"),
@@ -279,7 +282,7 @@ unsafe fn verify(algo_bits: f64, key_bits: f64, sig_bits: f64, data_bits: f64) -
         }
     };
     let extra = signature_member(algo_bits.get_nanbox_u64(), &algo_upper);
-    let key_bytes = bytes_from_jsvalue(key_bits.get_nanbox_u64());
+    let key_bytes = crypto_key_bytes(key_bits.get_nanbox_u64());
     let data_bytes = bytes_from_jsvalue(data_bits.get_nanbox_u64());
     let provided_sig = bytes_from_jsvalue(sig_bits.get_nanbox_u64());
     let ok = if algo_upper == "HMAC" {
@@ -316,10 +319,13 @@ unsafe fn verify(algo_bits: f64, key_bits: f64, sig_bits: f64, data_bits: f64) -
         {
             return reject_with_dom_exception(name, message);
         }
+        // A getter of the length can throw, which skips destructors.
+        drop(key_bytes);
         let output_length = match kmac_output_length(algo_bits.get_nanbox_u64()) {
             Ok(length) => length,
             Err((name, message)) => return reject_with_dom_exception(name, message),
         };
+        let key_bytes = crypto_key_bytes(key_bits.get_nanbox_u64());
         if output_length == 0 {
             // An explicitly empty KMAC result verifies only a valid empty byte
             // source, never the generic bytes_from_jsvalue error sentinel.
@@ -597,8 +603,8 @@ pub(super) unsafe fn ecdh_shared_secret_bytes(
     if public_mat.kind != KeyKind::Public || base_mat.kind != KeyKind::Private {
         return None;
     }
-    let private_bytes = bytes_from_jsvalue(base_key_bits.get_nanbox_u64());
-    let public_bytes = bytes_from_jsvalue(public_bits);
+    let private_bytes = crypto_key_bytes(base_key_bits.get_nanbox_u64());
+    let public_bytes = crypto_key_bytes(public_bits);
     if algo_upper == "X25519" {
         if public_mat.algo != KeyAlgo::X25519 || base_mat.algo != KeyAlgo::X25519 {
             return None;
@@ -824,7 +830,7 @@ unsafe fn argon2_derive(
     let mut out = vec![0u8; byte_len];
     argon
         .hash_password_into(
-            &bytes_from_jsvalue(base_key_bits.get_nanbox_u64()),
+            &crypto_key_bytes(base_key_bits.get_nanbox_u64()),
             &nonce,
             &mut out,
         )
@@ -870,7 +876,7 @@ pub(super) unsafe fn kdf_derive_bytes(
         let hash = extract_algorithm_hash(algo_bits.get_nanbox_u64(), base_mat.hash);
         let salt = required_field_bytes(algo_bits.get_nanbox_u64(), b"salt", "HkdfParams");
         let info = required_field_bytes(algo_bits.get_nanbox_u64(), b"info", "HkdfParams");
-        let base_key = bytes_from_jsvalue(base_key_bits.get_nanbox_u64());
+        let base_key = crypto_key_bytes(base_key_bits.get_nanbox_u64());
         if hkdf_expand(hash, &base_key, &salt, &info, &mut out) {
             return Ok(Some(out));
         }
@@ -889,7 +895,7 @@ pub(super) unsafe fn kdf_derive_bytes(
         if iterations == 0 {
             return Ok(None);
         }
-        let base_key = bytes_from_jsvalue(base_key_bits.get_nanbox_u64());
+        let base_key = crypto_key_bytes(base_key_bits.get_nanbox_u64());
         pbkdf2_derive(hash, &base_key, &salt, iterations, &mut out);
         return Ok(Some(out));
     }

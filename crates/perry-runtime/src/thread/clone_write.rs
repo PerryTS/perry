@@ -17,7 +17,8 @@ use crate::gc::{RuntimeHandle, RuntimeHandleScope};
 use crate::object::descriptors::{OwnNamesSnapshot, OwnProperty};
 
 use super::{
-    fs_thread_codec, unsupported_transfer_type_name, SerializedValue, VIEW_KIND_DATA_VIEW,
+    fs_thread_codec, key_thread_codec, unsupported_transfer_type_name, SerializedValue,
+    VIEW_KIND_DATA_VIEW,
 };
 use super::{BIGINT_TAG, INTERNAL_WORD_TAG, POINTER_MASK, POINTER_TAG, STRING_TAG, TAG_MASK};
 use super::{TAG_FALSE, TAG_NULL, TAG_TRUE, TAG_UNDEFINED};
@@ -841,6 +842,12 @@ impl Writer<'_> {
             return match self.mode {
                 CloneMode::Thread => SerializedValue::DetachedFileHandle,
                 CloneMode::Message => self.unsupported("FileHandle"),
+            };
+        }
+        if let Some(key) = key_thread_codec().and_then(|codec| (codec.read)(value)) {
+            return match self.begin(Some(addr)) {
+                Ok(()) => SerializedValue::Key(key),
+                Err(seen) => seen,
             };
         }
         // #340/#341: native-backed builtins (TextEncoder, Timeout, the

@@ -1781,6 +1781,7 @@ pub(super) fn web_webcrypto_proto_methods(builtin_name: &str, proto_obj: *mut Ob
             ] {
                 install_webcrypto_proto_getter(proto_obj, name, func_ptr);
             }
+            super::set_intrinsic_to_string_tag(proto_obj, builtin_name);
         }
         "SubtleCrypto" => {
             for (name, func_ptr, length) in [

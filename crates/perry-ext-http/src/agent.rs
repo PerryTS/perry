@@ -687,7 +687,7 @@ pub unsafe extern "C" fn js_ext_http_agent_dispatch_method(
         let args: Vec<_> = args.iter().map(|arg| scope.root_nanbox(*arg)).collect();
         let method = connect::inherited(handle, &method);
         if !connect::is_function(method) {
-            return f64::from_bits(TAG_UNDEFINED);
+            return f64::from_bits(perry_ffi::HANDLE_METHOD_NOT_RUN);
         }
         let args: Vec<f64> = args.iter().map(|arg| arg.get()).collect();
         let this = perry_ffi::JsThis::from_f64(handle_value(handle));

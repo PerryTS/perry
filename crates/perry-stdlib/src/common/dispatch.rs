@@ -32,7 +32,7 @@ pub use init::{
     js_handle_own_property_names_dispatch, js_handle_property_set_dispatch,
     js_handle_prototype_dispatch, js_stdlib_init_dispatch,
 };
-pub use method_dispatch::js_handle_method_dispatch;
+pub use method_dispatch::{js_handle_method_dispatch, js_handle_method_missing};
 pub use property_dispatch::js_handle_property_dispatch;
 
 #[cfg(feature = "database-sqlite")]

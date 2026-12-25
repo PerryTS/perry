@@ -2525,6 +2525,16 @@ pub struct Model {
     /// every followed call taken as a leak (`CtorPhase::same_birth`, or that
     /// phase itself), the same whichever method the call runs.
     pub rule_m_free: crate::pts::FxHashSet<TmplId>,
+    /// Rule R-RECV-CHAIN: per class `Q`, the keys its constructor creates by
+    /// a plain store and the method names it reads while `this` is
+    /// unobserved (`CtorPhase::plain_adds`, `method_reads`): steps that run
+    /// no code only while no prototype of the constructed object's chain
+    /// holds an accessor under the key (`Model::birth_step_hit`).
+    pub birth_steps: FxHashMap<TmplId, Vec<Atom>>,
+    /// Negative controls `PERRY_FACTS_SABOTAGE=recvchain-gen` (1: the test
+    /// against the accessors class bodies declare is skipped) and
+    /// `recvchain-solved` (2: the test against the solved prototypes is).
+    pub recv_chain_sabotage: u8,
     /// RULEM2: the classes whose own birth keys were taken with the parent
     /// chain leaking `this` (`Gen::compute_birth_keys`, `parent_chain_leaks`):
     /// none of them is definite or an inert key.

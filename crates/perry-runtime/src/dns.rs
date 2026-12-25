@@ -401,16 +401,13 @@ fn invalid_arg_value_received(value: f64) -> String {
     if js_value.is_bool() {
         return if js_value.as_bool() { "true" } else { "false" }.to_string();
     }
-    if let Some(text) = crate::string::key_object_inspected(value) {
-        return text.to_string();
-    }
     if let Some(s) = js_string_to_rust(value) {
         return format!("'{s}'");
     }
     if js_value.is_number() {
         return value.to_string();
     }
-    "{}".to_string()
+    js_string_to_rust(crate::builtins::key_as_text(value)).unwrap_or_else(|| "{}".to_string())
 }
 
 fn type_error_value(message: &str, code: &'static str) -> crate::error::CoreError {

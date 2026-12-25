@@ -80,7 +80,7 @@ fn unlocked_member_reads_stay_open() {
     let (opaque, top, r) = reads_top("\"abc\".zzq");
     assert!(!opaque && !top, "\"abc\".zzq: {r}");
     assert!(
-        r.starts_with("[\"t.ts:Svc\", \"primitive:undefined (TypeError)\"] 0x10 T0Set"),
+        r.starts_with("[\"t.ts:Svc\", \"primitive:undefined (TypeError)\"] 0x10 T0Mono"),
         "{r}"
     );
     let (_, top, r) = reads_top("Object.prototype.constructor");

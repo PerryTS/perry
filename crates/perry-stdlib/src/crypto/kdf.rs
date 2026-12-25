@@ -221,10 +221,9 @@ unsafe fn deliver_kdf_callback(
 unsafe fn check_hkdf_inputs(ikm: f64, salt: f64, info: f64) {
     use perry_runtime::validators::{is_key, throw_invalid_arg_type};
     const BYTES: &str = "ArrayBuffer, TypedArray, DataView, or Buffer";
-    let ikm_addr = perry_runtime::js_nanbox_get_pointer(ikm) as usize;
-    if perry_runtime::string::asymmetric_key_meta(ikm).is_some() {
+    if perry_runtime::key_object::asymmetric_key_meta(ikm).is_some() {
         perry_runtime::validators::js_runtime_validate_crypto_key_arg(ikm, b"ikm".as_ptr(), 3);
-    } else if !is_byte_source(ikm) || perry_runtime::buffer::crypto_key_meta(ikm_addr).is_some() {
+    } else if !is_byte_source(ikm) {
         let expected = format!("of type string or an instance of SecretKeyObject, {BYTES}");
         throw_invalid_arg_type("ikm", &expected, ikm);
     }

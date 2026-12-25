@@ -760,6 +760,21 @@ mod tests {
     /// U+D83D alone, as WTF-8.
     const LONE_HIGH: &[u8] = &[0xED, 0xA0, 0xBD];
 
+    /// The runtime asks after a call gave `undefined`: only a name the
+    /// decoder does not have is a missing method (#17631).
+    #[test]
+    fn a_missing_method_is_told_from_one_that_returns_undefined() {
+        let missing = |handle: i64, name: &str| unsafe {
+            crate::common::dispatch::js_handle_method_missing(handle, name.as_ptr(), name.len())
+        };
+        let decoder = unsafe { js_string_decoder_new(0) };
+        assert_eq!(missing(decoder, "nope"), 1);
+        assert_eq!(missing(decoder, "write"), 0);
+        assert_eq!(missing(decoder, "end"), 0);
+        // A handle of no listed kind answers nothing.
+        assert_eq!(missing(i64::MAX, "nope"), 0);
+    }
+
     #[test]
     fn utf16le_holds_a_high_surrogate_for_the_next_unit() {
         let calls = |writes: &[&[u8]]| decode(DecodingMode::Utf16Le, writes);

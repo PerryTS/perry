@@ -450,10 +450,8 @@ unsafe fn x509_public_key_value(handle: &X509Handle) -> f64 {
     };
     let pem = x509_public_key_pem(&spki_der);
     let pem = curve25519_surrogate_from_pem(&pem).map_or(pem, |(surrogate, _)| surrogate);
-    nanbox_str(match classify_public_key_surrogate(&pem) {
-        Some(asym_type) => new_key_object(&pem, KeyKind::Public, asym_type),
-        None => js_string_from_bytes(pem.as_ptr(), pem.len() as u32),
-    })
+    let asym_type = classify_public_key_surrogate(&pem).unwrap_or(0);
+    new_key_object(&pem, KeyKind::Public, asym_type)
 }
 
 fn x509_signature_algorithm_oid(cert: &x509_cert::Certificate) -> String {
@@ -509,22 +507,14 @@ enum X509PkeyKind {
 }
 
 unsafe fn x509_pkey_kind(value: f64) -> Option<X509PkeyKind> {
-    let bits = value.to_bits();
-    let js = JSValue::from_bits(bits);
-    if let Some((kind, asym_type)) = perry_runtime::string::asymmetric_key_meta(value) {
+    if let Some((kind, asym_type)) = perry_runtime::key_object::asymmetric_key_meta(value) {
         return Some(if kind == 2 {
             X509PkeyKind::Private(asym_type)
         } else {
             X509PkeyKind::Public
         });
     }
-    if js.is_pointer() {
-        let addr = bits & 0x0000_FFFF_FFFF_FFFF;
-        if addr >= 0x1000 && perry_runtime::buffer::is_secret_key(addr as usize) {
-            return Some(X509PkeyKind::Secret);
-        }
-    }
-    None
+    perry_runtime::key_object::is_secret_key(value).then_some(X509PkeyKind::Secret)
 }
 
 fn throw_x509_pkey_type_error(value: f64) -> ! {
@@ -562,7 +552,7 @@ unsafe fn x509_verify_value(handle: &X509Handle, args: &[f64]) -> f64 {
         .first()
         .copied()
         .unwrap_or_else(|| f64::from_bits(JSValue::undefined().bits()));
-    let Some((kind, _asym_type)) = perry_runtime::string::asymmetric_key_meta(key_value) else {
+    let Some((kind, _asym_type)) = perry_runtime::key_object::asymmetric_key_meta(key_value) else {
         throw_x509_pkey_type_error(key_value);
     };
     if kind != 1 {

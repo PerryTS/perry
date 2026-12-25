@@ -436,12 +436,8 @@ pub unsafe extern "C" fn js_crypto_native_dispatch(
         // `secretOrPrivateKey.type` ("Cannot read properties of undefined").
         // The runtime helpers throw on invalid material, matching Node.
         "createSecretKey" => pointer_value(js_crypto_create_secret_key(arg(0), arg(1)) as *mut u8),
-        "createPrivateKey" => {
-            f64::from_bits(JSValue::string_ptr(js_crypto_create_private_key_value(arg(0))).bits())
-        }
-        "createPublicKey" => {
-            f64::from_bits(JSValue::string_ptr(js_crypto_create_public_key_value(arg(0))).bits())
-        }
+        "createPrivateKey" => js_crypto_create_private_key_value(arg(0)),
+        "createPublicKey" => js_crypto_create_public_key_value(arg(0)),
         "generatePrime" => js_crypto_generate_prime_async(arg(0), arg(1), arg(2)),
         "generatePrimeSync" => js_crypto_generate_prime_sync(arg(0), arg(1)),
         "checkPrime" => js_crypto_check_prime_async(arg(0), arg(1), arg(2)),
