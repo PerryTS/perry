@@ -103,17 +103,35 @@ fn array_kind(element: Scalar) -> u8 {
     }
 }
 
+/// Names the line and column of a position in this file.
+fn place_in(path: &Path) -> Box<dyn Fn(u32) -> String> {
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let mut lines = vec![0];
+    lines.extend(text.match_indices('\n').map(|(at, _)| at + 1));
+    let folder = std::env::current_dir().ok();
+    let name = folder.and_then(|folder| path.strip_prefix(folder).ok().map(Path::to_path_buf));
+    let name = name.unwrap_or_else(|| path.to_path_buf());
+    Box::new(move |position| {
+        // The parser counts bytes from 1.
+        let at = (position as usize).saturating_sub(1);
+        let line = lines.partition_point(|start| *start <= at);
+        let column = at - lines[line - 1] + 1;
+        format!("{}:{line}:{column}", name.display())
+    })
+}
+
 fn sources(ctx: &CompilationContext) -> Vec<SourceFile<'_>> {
     let file_of = |import: &perry_hir::Import| {
         let target = Path::new(import.resolved_path.as_deref()?);
         ctx.native_files.keys().position(|path| path == target)
     };
     ctx.native_files
-        .values()
-        .map(|file| SourceFile {
+        .iter()
+        .map(|(path, file)| SourceFile {
             module: &file.module,
             symbol: Box::new(|name| perry_codegen::native_mode::symbol(&file.prefix, name)),
             imports: file.module.imports.iter().map(file_of).collect(),
+            place: ctx.native_debug.then(|| place_in(path)),
         })
         .collect()
 }
@@ -182,20 +200,24 @@ pub(crate) fn write_object(
             first.display()
         );
     }
+    if ctx.native_debug && triple.contains("windows") {
+        bail!("--native-debug is not available for Windows yet");
+    }
     let module =
         native_mode::lower_program(&sources(ctx)).map_err(|error| located_in(ctx, error))?;
     let ir = perry_codegen::native_mode::emit(&module, &triple);
     let object = perry_codegen::linker::compile_native_mode_object(ir, target)
         .context("compiling the native files")?;
-    check_symbols(&object)?;
+    check_symbols(&object, ctx.native_debug)?;
     let path = directory.join("perry_native_files.o");
     std::fs::write(&path, object).with_context(|| format!("writing {}", path.display()))?;
     Ok(Some(path))
 }
 
 /// What the C library or the compiler's own library may provide. LLVM makes
-/// calls of `bzero` and `memset_pattern16` out of loops on Apple systems.
-const C_FUNCTIONS: [&str; 12] = [
+/// calls of `bzero` and `memset_pattern16` out of loops on Apple systems, and
+/// Windows objects name `_fltused` when they use floating point.
+const C_FUNCTIONS: [&str; 19] = [
     "malloc",
     "calloc",
     "free",
@@ -208,11 +230,21 @@ const C_FUNCTIONS: [&str; 12] = [
     "floor",
     "ceil",
     "trunc",
+    "fmodf",
+    "floorf",
+    "ceilf",
+    "truncf",
+    "__floattidf",
+    "__floatuntidf",
+    "_fltused",
 ];
+
+/// What the memory of a debug build needs as well.
+const DEBUG_FUNCTIONS: [&str; 4] = ["realloc", "atexit", "exit", "dprintf"];
 
 /// Native code calls only native code: anything else an object needs would
 /// bring in the runtime.
-fn check_symbols(object: &[u8]) -> Result<()> {
+fn check_symbols(object: &[u8], is_debug: bool) -> Result<()> {
     let object = object::File::parse(object)?;
     let is_macho = object.format() == object::BinaryFormat::MachO;
     for symbol in object.symbols().filter(|symbol| symbol.is_undefined()) {
@@ -221,7 +253,9 @@ fn check_symbols(object: &[u8]) -> Result<()> {
             true => name.strip_prefix('_').unwrap_or(name),
             false => name,
         };
-        let is_known = name.is_empty() || C_FUNCTIONS.contains(&name);
+        let is_known = name.is_empty()
+            || C_FUNCTIONS.contains(&name)
+            || (is_debug && DEBUG_FUNCTIONS.contains(&name));
         if !is_known {
             bail!("native code must not need `{name}`; this is an error in Perry");
         }

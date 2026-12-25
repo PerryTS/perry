@@ -26,6 +26,7 @@ pub(super) fn lower_files(files: &[(&str, &str)]) -> Result<NativeModule, FileEr
             module,
             symbol: Box::new(move |name| format!("{file}:{name}")),
             imports: module.imports.iter().map(file_of).collect(),
+            place: None,
         })
         .collect();
     lower_program(&sources)

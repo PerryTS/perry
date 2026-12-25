@@ -22,6 +22,10 @@ fn install_memory_package(dir: &Path) {
 }
 
 fn compile(dir: &Path, files: &[(&str, &str)]) -> Output {
+    compile_with(dir, files, &[])
+}
+
+fn compile_with(dir: &Path, files: &[(&str, &str)], flags: &[&str]) -> Output {
     for (name, source) in files {
         std::fs::write(dir.join(name), source).expect("write a source file");
     }
@@ -30,6 +34,7 @@ fn compile(dir: &Path, files: &[(&str, &str)]) -> Output {
         .current_dir(dir)
         .env("PERRY_NATIVE_MODE", "1")
         .args(["compile", "main.ts", "-o", "main_bin", "--no-cache"])
+        .args(flags)
         .output()
         .expect("run perry compile")
 }
@@ -405,8 +410,7 @@ fn regular_code_does_not_create_native_objects() {
     );
 }
 
-#[test]
-fn the_suite_of_the_memory_package_passes() {
+fn suite_passes(flags: &[&str]) {
     let dir = tempfile::tempdir().expect("a directory");
     let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/perry-native/test");
     std::fs::create_dir_all(dir.path().join("programs")).expect("a directory");
@@ -419,7 +423,7 @@ fn the_suite_of_the_memory_package_passes() {
             }
         }
     }
-    let compiled = compile(dir.path(), &[("main.ts", "import \"./suite.ts\"\n")]);
+    let compiled = compile_with(dir.path(), &[("main.ts", "import \"./suite.ts\"\n")], flags);
     assert!(compiled.status.success(), "{compiled:?}");
     let ran = Command::new(dir.path().join("main_bin"))
         .output()
@@ -431,6 +435,16 @@ fn the_suite_of_the_memory_package_passes() {
         output.contains("ok   tagged: leads back to the object"),
         "{output}"
     );
+}
+
+#[test]
+fn the_suite_of_the_memory_package_passes() {
+    suite_passes(&[]);
+}
+
+#[test]
+fn the_suite_of_the_memory_package_passes_in_a_debug_build() {
+    suite_passes(&["--native-debug"]);
 }
 
 #[test]
@@ -519,4 +533,65 @@ fn an_array_stays_in_native_code() {
         pass,
     );
     refuses("function f(a: Arena): u32 { return a.size }", pass);
+}
+
+#[test]
+fn a_debug_build_names_the_line_of_a_mistake() {
+    let native = "\"use native\"
+import { alloc, arena, free, u8, u32 } from \"@perryts/native\"
+class Item { x: u32 = 1; next: Item | null = null }
+export function f(n: u32, x: number): number {
+  using a = alloc(u32, 4)
+  const item = new Item()
+  if (n === 0) { free(item); return a[3] + x }
+  if (n === 1) return a[x]
+  if (n === 2) { free(item); return item.x }
+  if (n === 3) { free(item); free(item) }
+  if (n === 4) return item.next!.x
+  if (n === 5) { const small: u8 = x * 100; return small }
+  if (n === 6) { const r = arena(64); const b = r.alloc(u32, 2); free(r); return b[1] }
+  return x
+}
+";
+    let main = "import { f } from \"./native.ts\"\nconsole.log(f(Number(process.argv[2]), 4))\n";
+    let dir = tempfile::tempdir().expect("a directory");
+    let files = [("native.ts", native), ("main.ts", main)];
+    let compiled = compile_with(dir.path(), &files, &["--native-debug"]);
+    assert!(compiled.status.success(), "{compiled:?}");
+    let run = |case: &str| {
+        let ran = Command::new(dir.path().join("main_bin"))
+            .arg(case)
+            .output()
+            .expect("run the program");
+        let output = String::from_utf8_lossy(&ran.stdout).into_owned();
+        let errors = String::from_utf8_lossy(&ran.stderr).into_owned();
+        (ran.status.code(), output, errors)
+    };
+    assert_eq!(run("0"), (Some(0), "4\n".to_string(), String::new()));
+    let (code, output, errors) = run("7");
+    assert_eq!((code, output.as_str()), (Some(0), "4\n"));
+    assert!(errors.contains("Leak: 16 bytes"), "{errors}");
+    assert!(errors.contains("native.ts:6:"), "{errors}");
+    for (case, message, lines) in [
+        (
+            "1",
+            "index 4 is outside of an array with length 4",
+            &[8][..],
+        ),
+        ("2", "used after it was freed", &[9, 6, 9]),
+        ("3", "freed twice", &[10, 6, 10]),
+        ("4", "`null` is used as an object", &[11]),
+        ("5", "400 does not fit `u8`", &[12]),
+        ("6", "used after it was freed", &[13, 13, 13]),
+    ] {
+        let (code, output, errors) = run(case);
+        assert_eq!((code, output.as_str()), (Some(1), ""), "{case}: {errors}");
+        assert!(errors.contains(message), "{case}: {errors}");
+        let named: Vec<u32> = errors
+            .split("native.ts:")
+            .skip(1)
+            .filter_map(|rest| rest.split(':').next()?.parse().ok())
+            .collect();
+        assert_eq!(named, lines, "{case}: {errors}");
+    }
 }
