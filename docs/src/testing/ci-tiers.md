@@ -154,8 +154,11 @@ without adding Rust setup to docs-only PRs.
 changed snapshot, and the subjects that `scripts/test_owners.py`
 maps the changed source to. It downloads the compiler and both runtime variants
 from the parallel gap builds, which run even when no gap shard is selected.
-Auto mode still builds its per-feature runtimes. With no owned cases the job
-ends after selection, before downloading either artifact.
+Auto mode selects features from prebuilt archives. A partial rerun that did
+not rerun both producers rebuilds both variants locally: GitHub retains job
+outputs across attempts, but the artifacts expire after one day. Normal runs
+and full reruns skip local build setup and the Cargo cache. A failed download
+remains an error. With no owned cases the job ends after selection.
 
 A compiled source no row owns (the compiler, the heap, the object model) selects
 `language/` and `typescript/` for `gap-suite` instead
