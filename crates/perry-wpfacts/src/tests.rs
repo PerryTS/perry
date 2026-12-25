@@ -2217,6 +2217,8 @@ mod recv_chain;
 mod refold1;
 mod regexp_statics;
 mod require_resolve_decl;
+/// Rule R-REST-OWN: a rest binding store writes the fresh array only.
+mod rest_own;
 mod rootkey;
 mod rulem1;
 mod run_births;

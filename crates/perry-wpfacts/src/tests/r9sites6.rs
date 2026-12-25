@@ -89,13 +89,13 @@ fn r9sites6_s3_dead_reassignment_is_identity() {
 
 // S3 KEEP: a helper that reassigns its parameter where the reassignment CAN
 // run is no RP function: the literal may be returned, each shift may read
-// its object.
+// its `%j`, which formats the object after it.
 #[test]
 fn r9sites6_s3_keep_reassigned_helper() {
     let on = runs(
         &program(
             "'x'",
-            "function enh( params: any ) { if ( process.argv.length > 5 ) params = [ a ]; return params; }",
+            "function enh( params: any ) { if ( process.argv.length > 5 ) params = [ '%j', a ]; return params; }",
         ),
         "hit",
     );
