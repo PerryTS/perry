@@ -560,6 +560,12 @@ pub(crate) fn writable_ended(handle: i64) -> bool {
     state_of(handle).is_some_and(|state| state.writable() != Writable::Open)
 }
 
+/// `writableEnded`: a `destroy(error)` ends no side, a plain one does.
+pub(crate) fn writable_was_ended(handle: i64) -> bool {
+    writable_ended(handle)
+        && (state_of(handle).is_some_and(|state| state.ended) || is_undefined(errored(handle)))
+}
+
 /// `writableFinished`: `'finish'` was emitted.
 pub(crate) fn writable_finished(handle: i64) -> bool {
     state_of(handle).is_some_and(|state| state.writable() == Writable::Finished)

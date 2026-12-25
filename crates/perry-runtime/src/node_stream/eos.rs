@@ -19,6 +19,8 @@ pub(crate) struct EosOptions {
     /// node's `kEosNodeSynchronousCallback`: a stream that is done already
     /// calls back before `eos()` returns.
     pub(crate) sync: bool,
+    /// The promise form's `cleanup: true`: no listener stays after the callback.
+    pub(crate) cleanup: bool,
 }
 
 impl EosOptions {
@@ -27,18 +29,23 @@ impl EosOptions {
         writable: None,
         error: true,
         sync: false,
+        cleanup: false,
     };
 
-    /// The options object of a program. Reading it can run getters.
-    pub(crate) fn of(options: f64, sync: bool) -> Self {
+    /// The options object of a program; `promise` is the form that settles one.
+    /// Reading it can run getters.
+    pub(crate) fn of(options: f64, promise: bool) -> Self {
         let scope = RuntimeHandleScope::new();
         let options = scope.root_nanbox_f64(options);
-        let error = option(&options, crate::runtime_state_key!(b"error"));
+        let error = option(&options, crate::runtime_state_key!(b"error")).map(f64::to_bits);
+        let cleanup = promise
+            && side_option(&options, crate::runtime_state_key!(b"cleanup")).unwrap_or(false);
         Self {
             readable: side_option(&options, crate::runtime_state_key!(b"readable")),
             writable: side_option(&options, crate::runtime_state_key!(b"writable")),
-            error: error.is_none_or(|value| value.to_bits() != TAG_FALSE),
-            sync,
+            error: error != Some(TAG_FALSE),
+            sync: promise,
+            cleanup,
         }
     }
 }
@@ -132,7 +139,7 @@ fn errored(stream: &RuntimeHandle<'_>) -> Option<f64> {
         // A message that is sent has no such state: its `'error'` tells.
         return None;
     } else {
-        crate::runtime_state_key!(b"errored").read_value(value)
+        crate::runtime_state_key!(b"errored").read_value(stream.get_nanbox_f64())
     };
     // `true` says that it failed, and no more.
     (error.to_bits() != TAG_TRUE && crate::value::js_is_truthy(error) != 0).then_some(error)
@@ -190,12 +197,17 @@ fn is_closed(stream: &RuntimeHandle<'_>) -> bool {
 /// node's `isReadable`; `None` for a stream that does not say.
 pub(super) fn is_readable(stream: &RuntimeHandle<'_>) -> Option<bool> {
     let readable = flag_of(stream, crate::runtime_state_key!(b"readable"))?;
-    let ended = if is_classic(stream) {
-        has_truthy_hidden(stream.get_nanbox_f64(), hidden_end_emitted_key())
+    let value = stream.get_nanbox_f64();
+    let (unread, ended) = if is_classic(stream) {
+        // A Transform that ended says `readable: false` with chunks left.
+        (
+            pending_readable_chunk_count(value) > 0,
+            has_truthy_hidden(value, hidden_end_emitted_key()),
+        )
     } else {
-        readable_finished(stream)
+        (false, readable_finished(stream))
     };
-    Some(readable && !is_destroyed(stream) && !ended)
+    Some((readable || unread) && !is_destroyed(stream) && !ended)
 }
 
 /// node's `isWritable`; `None` for a stream that does not say.
@@ -236,6 +248,7 @@ const READABLE_DONE: u32 = 4;
 const WRITABLE_DONE: u32 = 8;
 const WILL_EMIT_CLOSE: u32 = 16;
 const SETTLED: u32 = 32;
+const CLEANUP: u32 = 64;
 
 fn flags_of(state: &RuntimeHandle<'_>) -> u32 {
     rooted_array_at(state, FLAGS) as u32
@@ -309,6 +322,7 @@ pub(crate) fn eos(
             sides == [readable, writable] && will_emit_close(stream),
             WILL_EMIT_CLOSE,
         ),
+        (options.cleanup, CLEANUP),
     ] {
         if on {
             flags |= flag;
@@ -375,7 +389,12 @@ pub(crate) fn eos(
         let abort = rooted_closure(&scope, crate::fn_info!(eos_aborted, 0), &[&state]);
         rooted_array_set(&state, SIGNAL, signal.get_nanbox_f64());
         rooted_array_set(&state, ON_ABORT, abort.get_nanbox_f64());
-        listen_to_abort(&signal, &abort);
+        if signal_is_aborted(signal.get_nanbox_f64()) {
+            // A `'newListener'` handler of the program aborted it just now.
+            crate::builtins::js_queue_microtask(raw_ptr_from_value(abort.get_nanbox_f64()) as i64);
+        } else {
+            listen_to_abort(&signal, &abort);
+        }
     }
     rooted_closure(&scope, crate::fn_info!(eos_cleanup, 0), &[&state]).get_nanbox_f64()
 }
@@ -431,6 +450,9 @@ fn settle(state: &RuntimeHandle<'_>, error: Option<f64>) {
     let signal = scope.root_nanbox_f64(rooted_array_at(state, SIGNAL));
     let on_abort = scope.root_nanbox_f64(rooted_array_at(state, ON_ABORT));
     leave_signal(&signal, &on_abort);
+    if flags & CLEANUP != 0 {
+        remove_listeners(state);
+    }
     let stream = rooted_array_at(state, STREAM);
     let callback = rooted_array_at(state, CALLBACK);
     match error {
@@ -452,9 +474,11 @@ fn side_done(closure: *const ClosureHeader, side: u32) -> f64 {
         let key = crate::runtime_state_key!(b"readable");
         (READABLE, READABLE_DONE, key)
     };
+    // It can run a getter of the program, which can settle this call.
+    let destroyed = is_destroyed(&stream);
     let mut flags = flags_of(&state) | side;
     // A stream that is destroyed here is one the program drives itself.
-    if is_destroyed(&stream) {
+    if destroyed {
         flags &= !WILL_EMIT_CLOSE;
     }
     set_flags(&state, flags);
@@ -514,7 +538,11 @@ extern "C" fn eos_settled(closure: *const ClosureHeader, _this: crate::closure::
 extern "C" fn eos_aborted(closure: *const ClosureHeader, _this: crate::closure::JsThis) -> f64 {
     let scope = RuntimeHandleScope::new();
     let state = scope.root_nanbox_f64(js_closure_get_capture_f64(closure, 0));
+    let flags = flags_of(&state);
+    // An `'error'` out of a `'removeListener'` handler does not come first.
+    set_flags(&state, flags | SETTLED);
     remove_listeners(&state);
+    set_flags(&state, flags);
     let error = abort_error_of(rooted_array_at(&state, SIGNAL));
     settle(&state, Some(error));
     undefined()
