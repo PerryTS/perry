@@ -26,6 +26,7 @@ use std::time::Instant;
 
 use crate::OutputFormat;
 
+mod c_library;
 mod codegen_helpers;
 mod cross_module_types;
 use codegen_helpers::{configured_module_codegen_threads, namespace_local_function_wrapper_symbol};
@@ -110,6 +111,7 @@ pub fn run_with_parse_cache(
     args.target = super::resolve_wasi_target(args.target.take(), args.wasi_preview.as_deref())?;
     // The flag is folded into `target`; the build-cache key hashes the whole args.
     args.wasi_preview = None;
+    c_library::check_target(&args.output_type, args.target.as_deref())?;
     super::wasi_flavour::require_support(args.target.as_deref())?;
     // #13717: fail an unrecognized explicit `--target` up-front, before any
     // object is emitted for the host triple.
@@ -207,6 +209,12 @@ fn compile_target(
             is_dylib: false,
             codegen_cache_stats: None,
         });
+    }
+
+    // A C library is its native files alone: nothing of the regular pipeline
+    // below has a part in it.
+    if args.output_type == c_library::OUTPUT_TYPE {
+        return c_library::build(&args, &ctx, format, verbose);
     }
 
     // #15750: needs the whole static import graph, and runs before every

@@ -24,26 +24,75 @@ fn ty(machine: Machine) -> &'static str {
     }
 }
 
-/// A type in a signature: a boolean is a C `int`, so a caller need not know
-/// how the target passes one bit.
-fn signature_type(scalar: Scalar) -> &'static str {
+/// How a function takes and returns a boolean and an integer of less than
+/// 32 bits.
+#[derive(Clone, Copy, PartialEq)]
+enum Convention {
+    /// What the functions of native files do among themselves: a boolean is
+    /// a C `int`, so a caller need not know how the target passes one bit, a
+    /// small result fills its register and a small parameter is not trusted.
+    Native,
+    /// As C does where the caller and the callee extend such a value to 32
+    /// bits: x86-64 and Apple's arm64.
+    Extended,
+    /// As C does where nobody extends it: the other arm64 systems, on which
+    /// only the low byte of a `bool` counts.
+    Plain,
+}
+
+impl Convention {
+    /// What a function of a C library does for this target, as clang does.
+    fn of_c(triple: &str) -> Convention {
+        let is_arm64 = triple.starts_with("aarch64") || triple.starts_with("arm64");
+        match is_arm64 && !triple.contains("-apple-") {
+            true => Convention::Plain,
+            false => Convention::Extended,
+        }
+    }
+}
+
+/// A type in a signature.
+fn signature_type(scalar: Scalar, convention: Convention) -> &'static str {
     match scalar {
-        Scalar::Bool => "i32",
+        Scalar::Bool if convention == Convention::Native => "i32",
+        Scalar::Bool => "i1",
         other => ty(other.machine()),
     }
 }
 
-/// A result type. A C caller expects a small integer to fill its register.
-fn result_type(result: Option<Scalar>) -> String {
+/// How a value of this type is extended to 32 bits, if it is.
+fn extension(scalar: Scalar) -> Option<&'static str> {
+    match scalar {
+        Scalar::I8 | Scalar::I16 => Some("signext"),
+        Scalar::U8 | Scalar::U16 | Scalar::Bool => Some("zeroext"),
+        _ => None,
+    }
+}
+
+/// A result type.
+fn result_type(result: Option<Scalar>, convention: Convention) -> String {
     let Some(scalar) = result else {
         return "void".to_string();
     };
-    let extension = match scalar {
-        Scalar::I8 | Scalar::I16 => "signext ",
-        Scalar::U8 | Scalar::U16 => "zeroext ",
-        _ => "",
+    let ty = signature_type(scalar, convention);
+    let is_extended = match convention {
+        Convention::Native => scalar != Scalar::Bool,
+        Convention::Extended => true,
+        Convention::Plain => false,
     };
-    format!("{extension}{}", signature_type(scalar))
+    match extension(scalar).filter(|_| is_extended) {
+        Some(extension) => format!("{extension} {ty}"),
+        None => ty.to_string(),
+    }
+}
+
+/// The type of an argument.
+fn argument_type(scalar: Scalar, convention: Convention) -> String {
+    let ty = signature_type(scalar, convention);
+    match extension(scalar).filter(|_| convention == Convention::Extended) {
+        Some(extension) => format!("{ty} {extension}"),
+        None => ty.to_string(),
+    }
 }
 
 /// The symbol of a native function. `prefix` names its file.
@@ -60,7 +109,7 @@ pub fn emit(module: &NativeModule, triple: &str) -> String {
     for (index, global) in module.globals.iter().enumerate() {
         let _ = writeln!(
             out,
-            "@g{index} = internal unnamed_addr global {} {}",
+            "@perry.g{index} = internal unnamed_addr global {} {}",
             ty(global.ty.machine()),
             constant(global)
         );
@@ -74,6 +123,8 @@ pub fn emit(module: &NativeModule, triple: &str) -> String {
     for function in &module.functions {
         let mut emitter = Emitter {
             module,
+            c_convention: Convention::of_c(triple),
+            convention: Convention::Native,
             has_jsconv,
             to_int32: false,
             hides_zero: false,
@@ -173,13 +224,13 @@ attributes #1 = { nounwind }
 /// so it cannot know the sum. Loops still vectorize. Remove this once Perry
 /// requires an LLVM with the fix.
 const MINUS_ZERO: &str = "
-@minus_zero = internal externally_initialized global double -0.0
+@perry.minus_zero = internal externally_initialized global double -0.0
 ";
 
 /// `ToInt32` for targets without an instruction for it. From 2^63 on, the low
 /// 32 bits are the mantissa shifted left; NaN and the infinities give 0.
 const TO_INT32: &str = "
-define internal i32 @to_int32(double %x) #0 {
+define internal i32 @perry.to_int32(double %x) #0 {
   %size = call double @llvm.fabs.f64(double %x)
   %is_small = fcmp olt double %size, 0x43E0000000000000
   br i1 %is_small, label %small, label %large
@@ -213,7 +264,7 @@ shifted:
 /// the memory itself. In JavaScript structs do not count towards the size, so
 /// an arena that is full gets another block.
 const ARENAS: &str = "
-define internal ptr @new_arena(i64 %size) #0 {
+define internal ptr @perry.new_arena(i64 %size) #0 {
   %bytes = add i64 %size, 32
   %arena = call noalias nonnull ptr @calloc(i64 1, i64 %bytes)
   %first = getelementptr inbounds i8, ptr %arena, i64 32
@@ -227,7 +278,7 @@ define internal ptr @new_arena(i64 %size) #0 {
   ret ptr %arena
 }
 
-define internal ptr @arena_allocate(ptr %arena, i64 %bytes, i64 %align) #0 {
+define internal ptr @perry.arena_allocate(ptr %arena, i64 %bytes, i64 %align) #0 {
   %next = load ptr, ptr %arena, !tbaa !6
   %end_at = getelementptr inbounds i8, ptr %arena, i64 8
   %end = load ptr, ptr %end_at, !tbaa !6
@@ -246,11 +297,11 @@ inside:
   store ptr %after, ptr %arena, !tbaa !6
   ret ptr %start
 full:
-  %added = call ptr @grow_arena(ptr %arena, i64 %bytes)
+  %added = call ptr @perry.grow_arena(ptr %arena, i64 %bytes)
   ret ptr %added
 }
 
-define internal ptr @grow_arena(ptr %arena, i64 %bytes) #0 noinline cold {
+define internal ptr @perry.grow_arena(ptr %arena, i64 %bytes) #0 noinline cold {
   %size_at = getelementptr inbounds i8, ptr %arena, i64 24
   %low = load i32, ptr %size_at, !tbaa !6
   %size = zext i32 %low to i64
@@ -271,7 +322,7 @@ define internal ptr @grow_arena(ptr %arena, i64 %bytes) #0 noinline cold {
   ret ptr %start
 }
 
-define internal void @free_arena(ptr %arena) #0 {
+define internal void @perry.free_arena(ptr %arena) #0 {
   %is_null = icmp eq ptr %arena, null
   br i1 %is_null, label %done, label %start
 start:
@@ -315,6 +366,10 @@ fn constant(global: &Global) -> String {
 
 struct Emitter<'a> {
     module: &'a NativeModule,
+    /// How the functions of a C library pass a boolean on this target.
+    c_convention: Convention,
+    /// How the function being written does.
+    convention: Convention,
     has_jsconv: bool,
     to_int32: bool,
     hides_zero: bool,
@@ -327,25 +382,34 @@ struct Emitter<'a> {
 }
 
 impl Emitter<'_> {
+    fn convention_of(&self, function: &Function) -> Convention {
+        match function.is_c_function {
+            true => self.c_convention,
+            false => Convention::Native,
+        }
+    }
+
     fn function(&mut self, function: &Function) {
+        self.convention = self.convention_of(function);
         let params: Vec<String> = function
             .params
             .iter()
             .enumerate()
             .map(|(index, param)| match param.machine() {
                 Machine::Array => format!("ptr %p{index}, i32 %p{index}.length"),
-                _ => format!("{} %p{index}", signature_type(*param)),
+                _ => format!("{} %p{index}", argument_type(*param, self.convention)),
             })
             .collect();
+        // Only the functions of a C library are for everyone to call.
+        let linkage = match (function.is_c_function, function.is_exported) {
+            (true, _) => "",
+            (false, true) => "hidden ",
+            (false, false) => "internal ",
+        };
         let _ = writeln!(
             self.out,
-            "\ndefine {} {} @{}({}) #0 {{\nentry:",
-            if function.is_exported {
-                "hidden"
-            } else {
-                "internal"
-            },
-            result_type(function.result),
+            "\ndefine {linkage}{} @{}({}) #0 {{\nentry:",
+            result_type(function.result, self.convention),
             function.symbol,
             params.join(", ")
         );
@@ -372,9 +436,9 @@ impl Emitter<'_> {
 
     fn param(&mut self, index: usize, param: Scalar, register: Machine) -> String {
         let value = format!("%p{index}");
-        let from = signature_type(param);
+        let from = signature_type(param, self.convention);
         let op = match param {
-            Scalar::Bool => "trunc",
+            Scalar::Bool if self.convention == Convention::Native => "trunc",
             Scalar::F32 => "fpext",
             _ if register == Machine::Array => {
                 return self.array(&value, &format!("{value}.length"));
@@ -438,7 +502,7 @@ impl Emitter<'_> {
             }
             Stmt::SetGlobal(global, value) => {
                 let text = self.value(value);
-                self.store(value.machine(), &text, &format!("@g{global}"), "");
+                self.store(value.machine(), &text, &format!("@perry.g{global}"), "");
             }
             Stmt::Store(object, access, value) => {
                 let object = self.value(object);
@@ -462,7 +526,7 @@ impl Emitter<'_> {
             Stmt::Return(Some(value)) => {
                 let mut text = self.value(value);
                 let mut result = ty(value.machine());
-                if value.machine() == Machine::I1 {
+                if value.machine() == Machine::I1 && self.convention == Convention::Native {
                     text = self.set(&format!("zext i1 {text} to i32"));
                     result = "i32";
                 }
@@ -551,7 +615,7 @@ impl Emitter<'_> {
             Value::Local(local, machine) => {
                 self.set(&format!("load {}, ptr %l{local}", ty(*machine)))
             }
-            Value::Global(global, machine) => self.load(*machine, &format!("@g{global}"), ""),
+            Value::Global(global, machine) => self.load(*machine, &format!("@perry.g{global}"), ""),
             Value::Null => "null".to_string(),
             Value::New(class) => {
                 // Two objects never share an address, not even empty ones. As in
@@ -731,13 +795,23 @@ impl Emitter<'_> {
     }
 
     fn call(&mut self, callee: Callee, args: &[Value]) -> String {
+        let (convention, params) = match callee {
+            Callee::Function(index) => {
+                let function = &self.module.functions[index as usize];
+                (self.convention_of(function), function.params.as_slice())
+            }
+            _ => (Convention::Native, &[][..]),
+        };
         let mut texts = Vec::new();
-        for arg in args {
+        for (index, arg) in args.iter().enumerate() {
             let text = self.value(arg);
             texts.push(match arg.machine() {
                 Machine::Array => {
                     let (first, length) = (self.part(&text, 0), self.part(&text, 1));
                     format!("ptr {first}, i32 {length}")
+                }
+                _ if convention != Convention::Native => {
+                    format!("{} {text}", argument_type(params[index], convention))
                 }
                 Machine::I1 => format!("i32 {}", self.set(&format!("zext i1 {text} to i32"))),
                 machine => format!("{} {text}", ty(machine)),
@@ -766,15 +840,15 @@ impl Emitter<'_> {
             Callee::AllocateZeros => {
                 return self.set(&format!("call noalias nonnull ptr @calloc({texts})"));
             }
-            Callee::NewArena => return self.set(&format!("call ptr @new_arena({texts})")),
+            Callee::NewArena => return self.set(&format!("call ptr @perry.new_arena({texts})")),
             Callee::ArenaAllocate => {
-                return self.set(&format!("call nonnull ptr @arena_allocate({texts})"));
+                return self.set(&format!("call nonnull ptr @perry.arena_allocate({texts})"));
             }
             Callee::CheckMemory => unreachable!("only a debug build checks memory"),
             Callee::Free | Callee::FreeArena | Callee::Move => {
                 self.line(&match callee {
                     Callee::Free => format!("call void @free({texts})"),
-                    Callee::FreeArena => format!("call void @free_arena({texts})"),
+                    Callee::FreeArena => format!("call void @perry.free_arena({texts})"),
                     _ => format!("call void @llvm.memmove.p0.p0.i64({texts}, i1 false)"),
                 });
                 return String::new();
@@ -783,7 +857,7 @@ impl Emitter<'_> {
         let result = function.result;
         let call = format!(
             "call {} @{}({})",
-            result_type(result),
+            result_type(result, convention),
             function.symbol,
             texts
         );
@@ -792,7 +866,7 @@ impl Emitter<'_> {
                 self.line(&call);
                 String::new()
             }
-            Some(Scalar::Bool) => {
+            Some(Scalar::Bool) if convention == Convention::Native => {
                 let value = self.set(&call);
                 self.set(&format!("trunc i32 {value} to i1"))
             }
@@ -810,7 +884,7 @@ impl Emitter<'_> {
             }
             Intrinsic::ToInt32 => {
                 self.to_int32 = true;
-                return self.set(&format!("call i32 @to_int32(double {})", args[0]));
+                return self.set(&format!("call i32 @perry.to_int32(double {})", args[0]));
             }
             Intrinsic::ToInt64Saturating => {
                 return self.set(&format!(
@@ -826,7 +900,7 @@ impl Emitter<'_> {
             }
             Intrinsic::HideZero => {
                 self.hides_zero = true;
-                let zero = self.set("load double, ptr @minus_zero, !invariant.load !0");
+                let zero = self.set("load double, ptr @perry.minus_zero, !invariant.load !0");
                 return self.set(&format!("fadd double {}, {zero}", args[0]));
             }
             Intrinsic::Minimum => "minimum",
@@ -911,5 +985,157 @@ fn cast(op: Cast) -> &'static str {
         Cast::FpToSi => "fptosi",
         Cast::PtrToInt => "ptrtoint",
         Cast::IntToPtr => "inttoptr",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `negate(x: boolean): boolean`, and `byte(x: u8, flag: boolean): u8`
+    /// that calls it.
+    fn module(is_c_function: bool) -> NativeModule {
+        let flag = |local| Box::new(Value::Local(local, Machine::I1));
+        let negate = Function {
+            symbol: "negate".to_string(),
+            is_exported: !is_c_function,
+            is_c_function,
+            params: vec![Scalar::Bool],
+            result: Some(Scalar::Bool),
+            locals: vec![Machine::I1],
+            body: vec![Stmt::Return(Some(Value::Compare(
+                Compare::Eq,
+                flag(0),
+                Box::new(Value::Int(Machine::I1, 0)),
+            )))],
+        };
+        let call = Value::Call(Callee::Function(0), Some(Machine::I1), vec![*flag(1)]);
+        let byte = Function {
+            symbol: "byte".to_string(),
+            params: vec![Scalar::U8, Scalar::Bool],
+            result: Some(Scalar::U8),
+            locals: vec![Machine::I8, Machine::I1],
+            body: vec![
+                Stmt::Do(call),
+                Stmt::Return(Some(Value::Local(0, Machine::I8))),
+            ],
+            ..negate.clone()
+        };
+        NativeModule {
+            functions: vec![negate, byte],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_function_of_a_c_library_has_its_name_and_c_types() {
+        // Where C extends a small value to 32 bits, both sides say so.
+        for triple in ["x86_64-unknown-linux-gnu", "arm64-apple-macosx15.0.0"] {
+            let ir = emit(&module(true), triple);
+            assert!(ir.contains("\ndefine zeroext i1 @negate(i1 zeroext %p0) #0 {"));
+            assert!(ir.contains("\ndefine zeroext i8 @byte(i8 zeroext %p0, i1 zeroext %p1) #0 {"));
+            assert!(ir.contains(" = call zeroext i1 @negate(i1 zeroext %v"));
+            // A boolean is one bit all the way.
+            let functions = ir.split("\ndeclare ").next().unwrap_or_default();
+            assert!(!functions.contains("i32"), "{ir}");
+        }
+        // Elsewhere nobody does, and the target's rule decides.
+        for triple in ["aarch64-unknown-linux-gnu", "aarch64-linux-android"] {
+            let ir = emit(&module(true), triple);
+            assert!(ir.contains("\ndefine i1 @negate(i1 %p0) #0 {"), "{ir}");
+            assert!(ir.contains("\ndefine i8 @byte(i8 %p0, i1 %p1) #0 {"));
+            assert!(ir.contains(" = call i1 @negate(i1 %v"));
+        }
+    }
+
+    /// `f(x: T): T` of a C library, in the IR for `triple`.
+    fn identity(scalar: Scalar, triple: &str) -> String {
+        let machine = scalar.machine();
+        let function = Function {
+            symbol: "f".to_string(),
+            is_exported: false,
+            is_c_function: true,
+            params: vec![scalar],
+            result: Some(scalar),
+            locals: vec![machine],
+            body: vec![Stmt::Return(Some(Value::Local(0, machine)))],
+        };
+        let module = NativeModule {
+            functions: vec![function],
+            ..Default::default()
+        };
+        let ir = emit(&module, triple);
+        let line = ir.lines().find(|line| line.starts_with("define "));
+        line.expect("a function").to_string()
+    }
+
+    #[test]
+    fn small_integers_of_a_c_library_are_extended_as_clang_does() {
+        let cases = [
+            (Scalar::U8, "zeroext", "i8"),
+            (Scalar::U16, "zeroext", "i16"),
+            (Scalar::I8, "signext", "i8"),
+            (Scalar::I16, "signext", "i16"),
+        ];
+        for (scalar, extension, ty) in cases {
+            for triple in ["x86_64-unknown-linux-gnu", "arm64-apple-macosx15.0.0"] {
+                let expected = format!("define {extension} {ty} @f({ty} {extension} %p0) #0 {{");
+                assert_eq!(identity(scalar, triple), expected, "{triple}");
+            }
+            let expected = format!("define {ty} @f({ty} %p0) #0 {{");
+            assert_eq!(identity(scalar, "aarch64-unknown-linux-gnu"), expected);
+        }
+        // A value of 32 bits or more has no rule of its own on any of them.
+        for triple in ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"] {
+            let line = identity(Scalar::U32, triple);
+            assert_eq!(line, "define i32 @f(i32 %p0) #0 {", "{triple}");
+        }
+    }
+
+    #[test]
+    fn other_functions_stay_out_of_sight() {
+        let ir = emit(&module(false), "x86_64-unknown-linux-gnu");
+        assert!(ir.contains("\ndefine hidden i32 @negate(i32 %p0) #0 {"));
+        assert!(ir.contains("\ndefine hidden zeroext i8 @byte(i8 %p0, i32 %p1) #0 {"));
+        assert!(ir.contains(" = call i32 @negate(i32 %v"));
+        let mut module = module(false);
+        module.functions[1].is_exported = false;
+        let ir = emit(&module, "x86_64-unknown-linux-gnu");
+        assert!(ir.contains("\ndefine internal zeroext i8 @byte(i8 %p0, i32 %p1) #0 {"));
+    }
+
+    /// The names of everything a piece of IR defines.
+    fn defined(ir: &str) -> Vec<&str> {
+        let lines = ir.lines().filter(|line| {
+            line.starts_with("define ") || (line.starts_with('@') && line.contains(" = "))
+        });
+        lines
+            .filter_map(|line| line.split('@').nth(1)?.split(['(', ' ']).next())
+            .collect()
+    }
+
+    #[test]
+    fn what_the_ir_defines_itself_has_no_name_of_a_function() {
+        // A function has the name of its export or one that starts with
+        // `perry_native_`; a dot is in neither.
+        let mut debug = String::new();
+        debug::emit(&["a.ts:1:1".to_string()], &mut debug);
+        for ir in [MINUS_ZERO, TO_INT32, ARENAS, debug.as_str()] {
+            let names = defined(ir);
+            assert!(!names.is_empty());
+            for name in names {
+                assert!(name.starts_with("perry."), "{name}");
+            }
+        }
+        let module = NativeModule {
+            globals: vec![Global {
+                name: "calls".to_string(),
+                ty: Scalar::U32,
+                start: Value::Int(Machine::I32, 0),
+            }],
+            ..module(true)
+        };
+        let ir = emit(&module, "x86_64-unknown-linux-gnu");
+        assert_eq!(defined(&ir), ["perry.g0", "negate", "byte"]);
     }
 }
