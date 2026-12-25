@@ -22,7 +22,7 @@ use swc_ecma_ast as ast;
 
 use crate::ir::*;
 use crate::patched_builtins::{
-    is_builtin_namespace, namespace_call_guarded, namespace_member_patched, static_member_name,
+    is_builtin_namespace, lowered_namespace_call_form, static_member_name, NamespaceCallForm,
 };
 
 use super::super::LoweringContext;
@@ -148,13 +148,14 @@ pub(super) fn try_patched_builtin_call(
     let Some(ns) = namespace_receiver_name(ctx, &member.obj) else {
         return Ok(NamespaceCall::Plain(args));
     };
-    if namespace_member_patched(&ns, &method) {
+    let form = lowered_namespace_call_form(&ns, &method);
+    if form == NamespaceCallForm::Generic {
         let object = live_namespace(&ns, member.obj.span().lo.0);
         return Ok(NamespaceCall::Dynamic(dynamic_member_call(
             call, member, object, method, args,
         )));
     }
-    if !namespace_call_guarded() {
+    if form == NamespaceCallForm::Direct {
         return Ok(NamespaceCall::Plain(args));
     }
     if !duplicable(&args) {
@@ -258,6 +259,7 @@ pub(super) fn named_builtin_call(
             holder,
             member,
             imported,
+            paired: false,
         })
     };
     let member = match unwrap_call_callee_ts_wrappers(callee) {
@@ -299,8 +301,8 @@ pub(super) fn named_builtin_call(
 
 /// Does `lowered`, the lowering of a call that names `call`, read the member
 /// off its live holder? It is then still a call of that property (or of the
-/// global binding), or is guarded by the holder's shadow bit; every other form
-/// is an operation the compiler chose by the name. `passed`: the number of
+/// global binding); every other form is an operation the compiler chose by the
+/// name. Asked of a namespace pair's intrinsic arm, not of the pair. `passed`: the number of
 /// arguments in the source.
 pub(super) fn reads_member(
     lowered: &Expr,
@@ -308,10 +310,6 @@ pub(super) fn reads_member(
     passed: usize,
 ) -> bool {
     let (callee, args) = match lowered {
-        // The arm the pair takes is noted when it is picked (`namespace_pairs`).
-        Expr::Conditional { condition, .. } => {
-            return matches!(**condition, Expr::NamespacePatched(_))
-        }
         Expr::Call { callee, args, .. } => (&**callee, args.len()),
         Expr::CallSpread { callee, args, .. } => (&**callee, args.len()),
         _ => return false,

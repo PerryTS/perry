@@ -1,0 +1,1 @@
+A built-in member that the program replaces through a value of its holder (`function patch(o) { o.from = f } patch(Array)`) is called again when the whole-program analysis stops at its limit; the call was bound to the original and gave a wrong value.
