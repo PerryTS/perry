@@ -922,6 +922,7 @@ pub(super) fn compile_function(
     let _ = lf.create_block("entry");
     let _verify_body = crate::verify_facts::body_scope(&lf.name);
     crate::verify_facts::raw_body_entry(lf, f.id);
+    let _cold = crate::verify_facts::cold_body(f.id);
 
     let mut boxed_vars = module_boxed_vars.clone();
     super::arguments::add_arguments_mapped_boxes(&f.params, Some(&f.body), &mut boxed_vars);

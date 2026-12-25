@@ -530,7 +530,7 @@ pub(crate) fn run(
     let cfg = perry_wpfacts::FactsConfig {
         namespace_pairs: namespace_pairs_on(),
         verify_facts: perry_codegen::verify_facts::enabled(),
-        dce_bodies: perry_codegen::verify_facts::dce_enabled(),
+        dce_bodies: perry_codegen::verify_facts::body_classes_used(),
         roots,
         diagnostics: dump.is_some(),
         // The integer webs are priced with the costs of the processor the
@@ -1001,7 +1001,7 @@ pub(crate) fn view_for(
     perry_codegen::ProgramFactsView {
         fallback: super::fallback_diag::facts_for(pf, &key),
         verification_bodies: if perry_codegen::verify_facts::enabled()
-            || perry_codegen::verify_facts::dce_enabled()
+            || perry_codegen::verify_facts::body_classes_used()
         {
             pf.verification_bodies.as_ref().map(|b| {
                 Arc::new(
@@ -1031,7 +1031,7 @@ pub(crate) fn view_for(
             Default::default()
         },
         verification_module: (perry_codegen::verify_facts::enabled()
-            || perry_codegen::verify_facts::dce_enabled())
+            || perry_codegen::verify_facts::body_classes_used())
         .then(|| key.clone()),
         verification_sites: perry_codegen::verify_facts::enabled()
             .then(|| Arc::new(verification_sites(pf, Some(&key)))),
