@@ -394,8 +394,6 @@ pub enum Brand {
     ArrayBuffer = 2,
     DataView = 3,
     SharedArrayBuffer = 4,
-    SecretKey = 5,
-    CryptoKey = 6,
 }
 pub enum Init {
     Zero,
@@ -409,8 +407,6 @@ impl Brand {
     pub(crate) fn cell_type(self) -> u8 {
         match self {
             Self::SharedArrayBuffer => crate::gc::GC_TYPE_BUFFER_SHARED_ARRAY_BUFFER,
-            Self::SecretKey => crate::gc::GC_TYPE_BUFFER_SECRET_KEY,
-            Self::CryptoKey => crate::gc::GC_TYPE_BUFFER_CRYPTO_KEY,
             Self::Buffer => crate::gc::GC_TYPE_BUFFER,
             Self::Uint8Array => crate::gc::GC_TYPE_BUFFER_UINT8ARRAY,
             Self::ArrayBuffer | Self::DataView => crate::gc::GC_TYPE_BUFFER_ARRAY_BUFFER,

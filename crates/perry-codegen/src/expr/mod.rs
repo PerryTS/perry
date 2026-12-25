@@ -987,6 +987,11 @@ pub(crate) struct FnCtx<'a> {
     /// parameters, indexed by callback local (including exact const aliases)
     /// and call arity.
     pub resolved_plain_callback_targets: std::collections::HashMap<(u32, usize), String>,
+    /// The entry slot of a target above whose binding this body declares (a
+    /// local of a generator or async state machine is a capture of the resumed
+    /// body). The target is that of the value the body entered with, so the
+    /// slot is null from the declaration on (`forget_entry_callees`).
+    pub entry_callee_slots: std::collections::HashMap<(u32, usize), String>,
     /// Nullable compiler-private callback targets whose guarded cold arms
     /// poison a versioned loop before they can run user code.
     pub resolved_versioned_loop_callback_targets: std::collections::HashMap<(u32, usize), String>,

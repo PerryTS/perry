@@ -417,7 +417,7 @@ unsafe fn create_checked_cipher(alg: f64, key: f64, iv: f64, options: f64, encry
     let ptr = perry_runtime::value::js_ffi_arg_ptr;
     create_cipher_handle(
         ptr(alg.get_nanbox_f64()),
-        encoded_argument_bytes(key.get_nanbox_f64(), key_encoding),
+        key_argument_bytes(key.get_nanbox_f64(), key_encoding),
         match iv_root.get_nanbox_f64() {
             iv if JSValue::from_bits(iv.to_bits()).is_null() => 0,
             iv => ptr(iv),

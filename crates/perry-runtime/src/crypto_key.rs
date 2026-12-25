@@ -1,13 +1,99 @@
-//! CryptoKey property reads + small field-setter helpers.
-//! Pure relocation out of field_get_set.rs (issue #1103 split).
+//! The `CryptoKey`s of Web Crypto: ordinary objects whose native payload holds
+//! the key (`native_payload.rs`), and the values of their getters. perry-stdlib
+//! makes and reads them.
+use crate::native_payload::{self, NativePayloadFamily};
+use crate::object::{js_object_alloc, js_object_set_field_by_name, ObjectHeader};
+use crate::value::JSValue;
+use zeroize::Zeroizing;
 
-use super::*;
+/// What a program can see of a `CryptoKey`. The numbers are perry-stdlib's.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct CryptoKeyMeta {
+    pub algo: u8,
+    pub hash: u8,
+    /// 1 secret, 2 private, 3 public.
+    pub kind: u8,
+    pub extractable: bool,
+    /// The `CRYPTO_USAGE_*` bits.
+    pub usages: u32,
+    /// The length in bits, or 0 for that of the bytes.
+    pub bit_length: u32,
+}
 
-pub(crate) const CLASS_ID_BOXED_NUMBER: u32 = 0xFFFF_00D0;
-pub(crate) const CLASS_ID_BOXED_STRING: u32 = 0xFFFF_00D1;
-pub(crate) const CLASS_ID_BOXED_BOOLEAN: u32 = 0xFFFF_00D2;
-pub(crate) const CLASS_ID_BOXED_BIGINT: u32 = 0xFFFF_00D3;
-pub(crate) const CLASS_ID_BOXED_SYMBOL: u32 = 0xFFFF_00D4;
+/// What a `CryptoKey` holds.
+#[derive(Clone)]
+pub struct CryptoKey {
+    pub bytes: Zeroizing<Vec<u8>>,
+    pub meta: CryptoKeyMeta,
+}
+
+/// Without the bytes: a debug print can end up in a log.
+impl std::fmt::Debug for CryptoKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CryptoKey").finish_non_exhaustive()
+    }
+}
+
+static CRYPTO_KEY: NativePayloadFamily = NativePayloadFamily {
+    class_id: crate::native_class_ids::CRYPTO_KEY,
+    links_owner: false,
+    name: "CryptoKey",
+    constructor_export: None,
+    constructor_length: 0,
+    // The prototype of the global constructor has its members.
+    install_prototype: |_| {},
+};
+
+/// Makes `CryptoKey.prototype` the prototype of the family.
+fn adopt_global_prototype() {
+    if !native_payload::adopted_prototype(CRYPTO_KEY.class_id).is_null() {
+        return;
+    }
+    let _no_move = crate::gc::GcSuppressScope::new();
+    let prototype = crate::object::builtin_prototype_value("CryptoKey");
+    if let Some(prototype) = native_payload::any_object(prototype) {
+        native_payload::adopt_prototype(&CRYPTO_KEY, prototype);
+    }
+}
+
+/// A `CryptoKey` that holds `key`.
+pub fn new_crypto_key(key: CryptoKey) -> f64 {
+    adopt_global_prototype();
+    crate::key_object::arm_thread_codec();
+    let bytes = key.bytes.capacity();
+    native_payload::alloc(&CRYPTO_KEY, key, bytes, &[])
+}
+
+/// The key of a `CryptoKey`; `None` for every other value.
+///
+/// # Safety
+/// The caller neither allocates a value nor calls JavaScript while it holds the
+/// reference.
+unsafe fn borrow<'a>(value: f64) -> Option<&'a CryptoKey> {
+    let key = native_payload::payload_mut::<CryptoKey>(value, &CRYPTO_KEY).ok()?;
+    Some(key)
+}
+
+/// A copy of what a `CryptoKey` holds; `None` for every other value.
+pub fn crypto_key(value: f64) -> Option<CryptoKey> {
+    unsafe { borrow(value) }.cloned()
+}
+
+/// What a program can see of a `CryptoKey`; `None` for every other value.
+pub fn crypto_key_meta(value: f64) -> Option<CryptoKeyMeta> {
+    unsafe { borrow(value) }.map(|key| key.meta)
+}
+
+/// Whether two `CryptoKey`s hold one key for the same use.
+pub(crate) fn same_crypto_key(left: f64, right: f64) -> bool {
+    if left.to_bits() == right.to_bits() {
+        return crypto_key_meta(left).is_some();
+    }
+    match unsafe { (borrow(left), borrow(right)) } {
+        (Some(left), Some(right)) => left.meta == right.meta && *left.bytes == *right.bytes,
+        _ => false,
+    }
+}
 
 const CRYPTO_USAGE_ENCRYPT: u32 = 1 << 0;
 const CRYPTO_USAGE_DECRYPT: u32 = 1 << 1;
@@ -22,10 +108,17 @@ const CRYPTO_USAGE_DECAPSULATE_BITS: u32 = 1 << 9;
 const CRYPTO_USAGE_ENCAPSULATE_KEY: u32 = 1 << 10;
 const CRYPTO_USAGE_DECAPSULATE_KEY: u32 = 1 << 11;
 
-pub(crate) unsafe fn crypto_key_property_value(addr: usize, key_bytes: &[u8]) -> Option<JSValue> {
-    let (algo, hash, kind, extractable, usages, bit_length) = crate::buffer::crypto_key_meta(addr)?;
-    match key_bytes {
-        b"algorithm" => Some(crypto_key_algorithm_value(addr, algo, hash, bit_length)),
+/// The value of the getter `name` of the `CryptoKey` `key`.
+pub(crate) unsafe fn crypto_key_property_value(key: f64, name: &[u8]) -> Option<JSValue> {
+    let meta = crypto_key_meta(key)?;
+    let CryptoKeyMeta {
+        kind,
+        extractable,
+        usages,
+        ..
+    } = meta;
+    match name {
+        b"algorithm" => Some(crypto_key_algorithm_value(key, meta)),
         b"extractable" => Some(JSValue::bool(extractable)),
         b"type" => Some(string_value(match kind {
             2 => "private",
@@ -33,17 +126,19 @@ pub(crate) unsafe fn crypto_key_property_value(addr: usize, key_bytes: &[u8]) ->
             _ => "secret",
         })),
         b"usages" => Some(crypto_key_usages_value(usages)),
-        b"constructor" => {
-            let ctor = crate::object::builtin_constructor_value("CryptoKey");
-            Some(JSValue::from_bits(ctor.to_bits()))
-        }
         _ => None,
     }
 }
 
-unsafe fn crypto_key_algorithm_value(addr: usize, algo: u8, hash: u8, bit_length: u32) -> JSValue {
+unsafe fn crypto_key_algorithm_value(key: f64, meta: CryptoKeyMeta) -> JSValue {
+    let CryptoKeyMeta {
+        algo,
+        hash,
+        bit_length,
+        ..
+    } = meta;
     let scope = crate::gc::RuntimeHandleScope::new();
-    let key = scope.root_nanbox_u64(JSValue::pointer(addr as *const u8).bits());
+    let key = scope.root_nanbox_f64(key);
     let obj = js_object_alloc(0, 4);
     if obj.is_null() {
         return JSValue::undefined();
@@ -54,14 +149,10 @@ unsafe fn crypto_key_algorithm_value(addr: usize, algo: u8, hash: u8, bit_length
         set_rsa_key_fields(&key, &obj);
     }
     if crypto_key_algorithm_has_length(algo) {
-        let key =
-            JSValue::from_bits(key.get_nanbox_u64()).as_pointer::<crate::buffer::BufferHeader>();
         let bits = if bit_length != 0 {
             bit_length as f64
-        } else if key.is_null() {
-            0.0
         } else {
-            crate::buffer::js_buffer_length(key) as f64 * 8.0
+            borrow(key.get_nanbox_f64()).map_or(0.0, |key| key.bytes.len() as f64 * 8.0)
         };
         set_value_field(&scope, &obj, b"length", JSValue::number(bits));
     }

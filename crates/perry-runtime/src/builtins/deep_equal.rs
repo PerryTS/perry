@@ -185,7 +185,7 @@ fn kind(object: &RuntimeHandle<'_>) -> Kind {
         Kind::Boxed
     } else if !is_undefined(crate::url::url_class::js_url_href_if_url(value)) {
         Kind::Url
-    } else if crate::buffer::crypto_key_meta(address(value)).is_some() {
+    } else if crate::crypto_key::crypto_key_meta(value).is_some() {
         Kind::CryptoKey
     } else if is_true(crate::object::js_util_types_is_promise(value))
         || is_true(crate::object::js_util_types_is_weak_map(value))
@@ -272,7 +272,7 @@ impl Walk<'_> {
         crate::stack_guard::check_native_stack();
         let key = |value| crate::key_object::is_key_object(value).then_some(value);
         match (key(left), key(right)) {
-            (Some(_), Some(_)) => return same_secret(left, right),
+            (Some(_), Some(_)) => return crate::key_object::same_key(left, right),
             (None, None) => {}
             _ => return false,
         }
@@ -413,10 +413,7 @@ impl Walk<'_> {
                     )
             }
             Kind::CryptoKey => {
-                let meta = |key: &RuntimeHandle<'_>| {
-                    crate::buffer::crypto_key_meta(address(key.get_nanbox_f64()))
-                };
-                meta(a) == meta(b) && same_secret(a.get_nanbox_f64(), b.get_nanbox_f64())
+                crate::crypto_key::same_crypto_key(a.get_nanbox_f64(), b.get_nanbox_f64())
             }
             Kind::Opaque => false,
             Kind::Object if !tagged => true,
@@ -713,25 +710,6 @@ fn element(array: &RuntimeHandle<'_>, i: u32) -> f64 {
         crate::array::js_array_get_f64(crate::builtins::rooted_array(array), i)
     } else {
         crate::value::js_dyn_index_get(array.get_nanbox_f64(), f64::from(i))
-    }
-}
-
-fn same_secret(left: f64, right: f64) -> bool {
-    if let Some(same) = crate::key_object::same_asymmetric_key(left, right) {
-        return same;
-    }
-    let secret = |value| {
-        crate::key_object::asymmetric_key_meta(value)
-            .is_none()
-            .then(|| address(value) as *const crate::buffer::BufferHeader)
-    };
-    match (secret(left), secret(right)) {
-        (Some(left), Some(right)) => {
-            crate::buffer::is_secret_key(left as usize)
-                == crate::buffer::is_secret_key(right as usize)
-                && crate::buffer::js_buffer_equals(left, right) != 0
-        }
-        _ => false,
     }
 }
 

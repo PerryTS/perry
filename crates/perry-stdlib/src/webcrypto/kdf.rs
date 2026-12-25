@@ -215,13 +215,9 @@ unsafe fn derive_key(
         }
         Err((name, message)) => return reject_with_dom_exception(name, message),
     };
-    let buf = alloc_crypto_key_from_slice(&key_bytes);
-    if buf.is_null() {
-        return reject_with_dom_exception("OperationError", "The operation failed");
-    }
-    register_crypto_key(
-        buf as usize,
+    let key = make_crypto_key(
+        key_bytes,
         CryptoKeyMaterial::new(key_algo, hash, KeyKind::Secret, extractable, usages),
     );
-    resolve_with_bits(JSValue::pointer(buf as *const u8).bits())
+    resolve_with_bits(key)
 }

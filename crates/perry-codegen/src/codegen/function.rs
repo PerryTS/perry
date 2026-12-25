@@ -1625,6 +1625,7 @@ pub(super) fn compile_function(
         guard_free_closure_bindings: std::collections::HashSet::new(),
         local_closure_param_counts: HashMap::new(),
         resolved_plain_callback_targets: HashMap::new(),
+        entry_callee_slots: HashMap::new(),
         resolved_versioned_loop_callback_targets: HashMap::new(),
         trusted_box_captures: false,
         fixed_generator_state: false,
