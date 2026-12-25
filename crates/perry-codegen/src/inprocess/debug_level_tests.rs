@@ -26,13 +26,15 @@ caught:
 fn a_debug_build_maps_the_roots_of_calls_and_invokes() {
     for triple in ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"] {
         let asm = single_piece(
-            compile_ll_to_object_inprocess(
-                ROOTS,
-                triple,
-                &["-S".into(), "-O0".into()],
-                "debug_level_roots",
-                true,
-            )
+            on_the_assembly_path(|| {
+                compile_ll_to_object_inprocess(
+                    ROOTS,
+                    triple,
+                    &["-S".into(), "-O0".into()],
+                    "debug_level_roots",
+                    true,
+                )
+            })
             .unwrap_or_else(|e| panic!("{triple}: {e:#}")),
         );
         let asm = String::from_utf8(asm).expect("assembly is text");
@@ -68,13 +70,15 @@ entry:
 "#;
     let triple = "aarch64-unknown-linux-gnu";
     let production = single_piece(
-        compile_ll_to_object_inprocess(
-            ir,
-            triple,
-            &["-S".into(), "-O0".into()],
-            "debug_level_isel",
-            false,
-        )
+        on_the_assembly_path(|| {
+            compile_ll_to_object_inprocess(
+                ir,
+                triple,
+                &["-S".into(), "-O0".into()],
+                "debug_level_isel",
+                false,
+            )
+        })
         .expect("emit"),
     );
     let emit = |global_isel: i32| {
