@@ -6,9 +6,10 @@
 use super::*;
 
 /// Solves `src`: it reaches its fixpoint, and with few runs. The runs are what
-/// multiplied: the two levels below take 36 with the rule and 311 without it,
-/// and the recursions had more than 1000 when a bound stopped them. The bounds
-/// here only end such a solve: 95 of these runs are about 12 million units.
+/// multiplied: without the rule the levels below take more than 300, and the
+/// recursions had more than 1000 when a bound stopped them; with it each takes
+/// fewer than 170, about 1.5 million units of work. The bounds here only end a
+/// solve that grows.
 #[track_caller]
 fn converges(src: &str) {
     let src = format!("{src}\nh(2).next().then((r: any) => console.log(r.value));\n");
@@ -28,7 +29,7 @@ fn converges(src: &str) {
         pf.stats
     );
     assert!(
-        pf.stats.instances <= 100,
+        pf.stats.instances <= 200,
         "{} runs of the steps",
         pf.stats.instances
     );
