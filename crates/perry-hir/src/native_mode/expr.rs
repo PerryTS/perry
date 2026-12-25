@@ -159,7 +159,7 @@ impl<'a> Body<'a> {
         }
     }
 
-    fn read(&mut self, id: LocalId) -> Result<Typed> {
+    pub(super) fn read(&mut self, id: LocalId) -> Result<Typed> {
         match self.file.globals.get(&id) {
             Some(Global::Constant(value)) => return Ok(value.clone()),
             Some(Global::Variable(index, ty)) => return Ok(Self::read_global(*index, *ty)),
@@ -191,6 +191,11 @@ impl<'a> Body<'a> {
             Some(Global::Variable(_, ty)) => Some(*ty),
             _ => self.declared.get(&id).copied(),
         };
+        if ty.is_none() {
+            if let Some(sum) = self.add_to(id, value)? {
+                return self.put(id, sum, false, out);
+            }
+        }
         if let Some(ty) = ty.filter(|_| self.is_debug()) {
             if let Some(value) = self.checked_value(value, ty, out)? {
                 return self.set(id, value, false, out);
@@ -200,7 +205,21 @@ impl<'a> Body<'a> {
         self.set(id, value, false, out)
     }
 
+    /// Sets a variable to a value that does not come from adding to it.
     fn set(
+        &mut self,
+        id: LocalId,
+        value: Typed,
+        is_step: bool,
+        out: &mut Vec<ir::Stmt>,
+    ) -> Result<Typed> {
+        if let Some(range) = value.range() {
+            self.sums.start(id, range);
+        }
+        self.put(id, value, is_step, out)
+    }
+
+    fn put(
         &mut self,
         id: LocalId,
         value: Typed,
@@ -414,7 +433,7 @@ impl<'a> Body<'a> {
         }
     }
 
-    fn range_of(&mut self, expr: &Expr) -> Result<Option<Range>> {
+    pub(super) fn range_of(&mut self, expr: &Expr) -> Result<Option<Range>> {
         match expr {
             Expr::LocalGet(_)
             | Expr::Integer(_)
