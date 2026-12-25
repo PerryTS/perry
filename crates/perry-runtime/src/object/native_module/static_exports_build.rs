@@ -72,7 +72,7 @@ pub fn emit(out: &Path) {
             } else if bucket == "worker_threads" {
                 format!("super::worker_environment::dispatch(&_ctx, {module:?}, {property:?})")
             } else {
-                format!("super::super::native_module_dispatch::nm_dispatch_{bucket}(&_ctx, {module:?}, {property:?})")
+                format!("super::super::class_handles::handle_method_result(super::super::native_module_dispatch::nm_dispatch_{bucket}(&_ctx, {module:?}, {property:?}))")
             };
             let receiver_init = match (bucket, property) {
                 ("net", "Socket" | "Stream" | "Server") => format!(

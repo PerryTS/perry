@@ -744,6 +744,9 @@ pub fn dispatch_blob_method(blob_id: usize, method: &str, args: &[f64]) -> Optio
     let args = scope.root_nanbox_f64_slice(args);
     let callee =
         perry_runtime::object::fetch_handle_property(blob_id, interface, method.as_bytes());
+    if callee.is_undefined() {
+        return None;
+    }
     let args = perry_runtime::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&args);
     Some(unsafe {
         perry_runtime::closure::js_native_call_value(

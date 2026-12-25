@@ -1398,7 +1398,13 @@ extern "C" fn tls_prototype_method_thunk(
         drop(args);
         let _args = scope.root_arg_cells(cells.cells());
         let handle = crate::value::js_nanbox_get_pointer(receiver.get_nanbox_f64());
-        dispatch(handle, name_ptr, name_len, cells.as_ptr(), cells.len())
+        crate::object::class_handles::handle_method_result(dispatch(
+            handle,
+            name_ptr,
+            name_len,
+            cells.as_ptr(),
+            cells.len(),
+        ))
     }
 }
 
