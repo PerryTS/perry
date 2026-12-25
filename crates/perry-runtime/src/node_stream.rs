@@ -397,7 +397,9 @@ extern "C" fn ns_readable_resume_tick(
                 &[],
             );
         }
-    } else if readable_is_flowing(stream.get_nanbox_f64()) {
+    } else if readable_is_flowing(stream.get_nanbox_f64())
+        || readable_from_iterator::read_by_listener(stream.get_nanbox_f64())
+    {
         // node's `resume_`: `read(0)` unless a `_read` is in flight, then
         // 'resume', the flow, and `read(0)` again while flowing.
         let hook = has_read_hook(stream.get_nanbox_f64());

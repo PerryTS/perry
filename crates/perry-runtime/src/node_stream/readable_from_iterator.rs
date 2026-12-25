@@ -90,6 +90,37 @@ pub(super) fn chunk_taken(stream: f64) {
     crate::builtins::js_queue_next_tick(tick as i64);
 }
 
+/// Whether only 'readable' listeners read this `from()` stream. node's
+/// `resume()` leaves such a stream out of flowing mode: a drain would take the
+/// chunks before the listener reads them.
+pub(super) fn read_by_listener(stream: f64) -> bool {
+    if !constructors::reads_a_source(stream) {
+        return false;
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    let listeners = |event: &[u8]| {
+        let event = literal_string_value(event);
+        stream_listener_count_for_event(stream.get_nanbox_f64(), event)
+    };
+    listeners(b"readable") > 0
+        && listeners(b"data") == 0
+        && crate::array::js_array_length(raw_ptr_from_value(pipe_destinations(
+            stream.get_nanbox_f64(),
+        )) as *const crate::array::ArrayHeader)
+            == 0
+}
+
+/// Whether the stream itself takes the items of its source, so that a direct
+/// `next()` on the source would take one out of order.
+pub(super) fn pulls_by_itself(stream: f64) -> bool {
+    readable_is_flowing(stream)
+        || has_truthy_hidden(
+            stream,
+            readable_from_promises::hidden_readable_from_promise_pending_key(),
+        )
+}
+
 /// Without a 'readable' listener nothing is pulled: `for await` after a first
 /// `read()` calls the source's `next()` itself, and a pull would take its item.
 extern "C" fn pull_for_listener(

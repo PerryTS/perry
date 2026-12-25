@@ -21,3 +21,28 @@ for (const [wrap, from] of wraps) {
     }
   }
 }
+
+// Nor does it take chunks from a reader that comes after it.
+async function* slow() { for (const chunk of ["a", "b", "c"]) { await null; yield chunk; } }
+const all: [string, () => any][] = [["array", () => ["a", "b", "c"]], ["generator", () => ["a", "b", "c"].values()], ["async", slow]];
+const readers: [string, (stream: any, seen: string[]) => any][] = [
+  ["listener", (stream, seen) => { stream.on("readable", () => { let chunk; while ((chunk = stream.read()) !== null) seen.push(chunk); }); }],
+  ["for await", async (stream, seen) => { for await (const chunk of stream) seen.push(chunk); }],
+  ["removed listener, data", (stream, seen) => {
+    const none = () => {};
+    stream.on("readable", none).resume();
+    stream.removeListener("readable", none).on("data", (chunk: string) => seen.push(chunk));
+  }],
+];
+for (const [wrap, from] of wraps) {
+  for (const [name, source] of all) {
+    for (const [reader, read] of readers) {
+      const stream = from(source());
+      const seen: string[] = [];
+      stream.resume();
+      read(stream, seen);
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      console.log(wrap, name, "resume, " + reader + ":", seen.join(), stream.readableEnded, stream.destroyed);
+    }
+  }
+}

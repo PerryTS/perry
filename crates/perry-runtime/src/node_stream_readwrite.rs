@@ -580,6 +580,9 @@ pub(super) fn readable_listener_added(stream: f64) {
         }
         return;
     }
+    if readable_is_flowing(s()) && super::readable_from_iterator::read_by_listener(s()) {
+        set_hidden_value(s(), Slot::ReadableFlowing, f64::from_bits(TAG_NULL));
+    }
     if empty && has_read_hook(s()) && !super::read_in_flight(s()) {
         super::read_more::schedule_read_zero(s());
     }
@@ -631,6 +634,12 @@ pub(super) fn resume_readable_stream(stream: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(stream);
     let s = || stream.get_nanbox_f64();
+    if super::readable_from_iterator::read_by_listener(s()) {
+        // Not paused either: a later 'data' listener starts the flow.
+        set_hidden_value(s(), Slot::ReadableFlowing, f64::from_bits(TAG_NULL));
+        schedule_readable_resume(s());
+        return s();
+    }
     set_hidden_value(s(), Slot::ReadableFlowing, f64::from_bits(TAG_TRUE));
     flush_pending_readable_chunks(s());
     schedule_readable_from_drain(s());

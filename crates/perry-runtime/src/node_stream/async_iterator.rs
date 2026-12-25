@@ -862,7 +862,13 @@ extern "C" fn ns_readable_iterator_next(
     follow_replaced_state(stream);
     let stream = scope.root_nanbox_f64(stream);
 
-    if !readable_chunks_nonempty(stream.get_nanbox_f64()) {
+    if !readable_chunks_nonempty(stream.get_nanbox_f64())
+        && !has_truthy_hidden(
+            iterator.get_nanbox_f64(),
+            crate::runtime_state_key!(READABLE_ITERATOR_ATTACHED_KEY),
+        )
+        && !readable_from_iterator::pulls_by_itself(stream.get_nanbox_f64())
+    {
         if let Some(source_iterator) =
             get_hidden_value(stream.get_nanbox_f64(), READABLE_SOURCE_ITERATOR_KEY)
         {
