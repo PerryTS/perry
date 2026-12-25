@@ -560,6 +560,22 @@
    "why": "Code address of module_constructor_identity_value, stored by arm_module_cjs_constructor_hook (native_module.rs:1093); function pointer."
   },
   {
+   "file": "crates/perry-runtime/src/dgram_reactor.rs",
+   "names": [
+    "REFED"
+   ],
+   "verdict": "no_heap_address",
+   "why": "BTreeMap<AgentId, u64>: how many bound, ref'd sockets each agent has. Agent ids and counts only; the exiting thread's purge removes its entry."
+  },
+  {
+   "file": "crates/perry-stdlib/src/tls/liveness.rs",
+   "names": [
+    "KEEPALIVE"
+   ],
+   "verdict": "no_heap_address",
+   "why": "BTreeMap<AgentId, usize>: how many TLS servers and sockets keep each agent's loop open. Agent ids and counts only; removed when the agent's records are dropped."
+  },
+  {
    "file": "crates/perry-stdlib/src/tls.rs",
    "names": [
     "NEXT_TLS_HANDLE_ID"

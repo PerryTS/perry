@@ -92,6 +92,10 @@ NON_HANDLE_TABLES = {
     ("crates/perry-runtime/src/object/class_env.rs", "CLASS_ENVS"),
     ("crates/perry-runtime/src/object/data_view_registry.rs", "EXTENDS_DATA_VIEW_REGISTRY"),
     ("crates/perry-runtime/src/object/data_view_registry.rs", "EXTENDS_TYPED_ARRAY_REGISTRY"),
+    # Agent id -> how many of that agent's sockets or servers keep its event
+    # loop open. A count, dropped with the agent; no handle and no address.
+    ("crates/perry-runtime/src/dgram_reactor.rs", "REFED"),
+    ("crates/perry-stdlib/src/tls/liveness.rs", "KEEPALIVE"),
     # A TLS option hash and a TCP port respectively.
     ("crates/perry-ext-http/src/client_turnloop/tls.rs", "CONFIGS"),
     ("crates/perry-ext-http/src/tls_client.rs", "INTERNAL_HTTPS_SERVERS"),
