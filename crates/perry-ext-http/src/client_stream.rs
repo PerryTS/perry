@@ -311,12 +311,7 @@ fn head_lines(handle: Handle) -> Vec<(String, String)> {
     for (name, value) in names.iter().zip(values) {
         header_values::render_value(name, value.get(), &mut lines);
     }
-    // An object can give another text each time: the one that is sent counts.
-    for (name, value) in &lines {
-        if !header_values::header_value_bytes_valid(value.as_bytes()) {
-            header_values::throw_invalid_char("header content", name);
-        }
-    }
+    header_values::check_lines(&lines);
     lines
 }
 
@@ -476,7 +471,8 @@ pub(crate) fn end(handle: Handle, chunk: f64, encoding: f64, callback: i64) {
     if out.chunked {
         let trailer = std::mem::take(&mut out.trailer);
         out.queue.bytes.extend_from_slice(b"0\r\n");
-        out.queue.bytes.extend_from_slice(trailer.as_bytes());
+        // Like the head, it leaves as Latin-1.
+        out.queue.bytes.extend(trailer.chars().map(|c| c as u8));
         out.queue.bytes.extend_from_slice(b"\r\n");
     }
     out.due = true;

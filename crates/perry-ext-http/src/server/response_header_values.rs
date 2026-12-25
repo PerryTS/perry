@@ -633,7 +633,17 @@ pub(crate) fn raw_fields(fields: f64) -> Vec<(String, String)> {
         validate(&name, value.get());
         render_value(&name, value.get(), &mut out);
     }
+    check_lines(&out);
     out
+}
+
+/// Check the text that is sent: an object can give another one each time.
+pub(crate) fn check_lines(lines: &[(String, String)]) {
+    for (name, value) in lines {
+        if !header_value_bytes_valid(value.as_bytes()) {
+            throw_invalid_char("header content", name);
+        }
+    }
 }
 
 /// `addTrailers(fields)`: the checked trailers, a list as one value or as one
@@ -861,5 +871,52 @@ mod header_value_bytes_tests {
         assert!(!ok(b"\xc3"));
         assert!(!ok(b"\xc3a"));
         assert!(!ok(b"\x80"));
+    }
+}
+
+#[cfg(test)]
+mod raw_field_tests {
+    use super::*;
+    use perry_runtime::{closure, fn_info, object, string, value};
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    static CALLS: AtomicU32 = AtomicU32::new(0);
+
+    /// `"ok"` the first time, a second header line from then on.
+    extern "C" fn changing_text(
+        _closure: *const closure::ClosureHeader,
+        _this: closure::JsThis,
+    ) -> f64 {
+        match CALLS.fetch_add(1, Ordering::Relaxed) {
+            0 => string_value("ok"),
+            _ => string_value("bad\r\nX-Injected: 1"),
+        }
+    }
+
+    #[test]
+    fn a_raw_value_is_checked_as_it_is_sent() {
+        crate::client_payloads::tests::on_mutator(|| {
+            for pairs in [false, true] {
+                CALLS.store(0, Ordering::Relaxed);
+                let scope = TransientRootScope::enter();
+                let object = scope.root_nanbox(boxed(object::js_object_alloc(0, 0)));
+                let method = closure::js_closure_alloc(fn_info!(changing_text, 0), 0);
+                let method = scope.root_nanbox(value::js_nanbox_pointer(method as i64));
+                let key = string::js_string_from_bytes(b"toString".as_ptr(), 8);
+                object::js_object_set_field_by_name(ptr(object.get()), key, method.get());
+                let name = string_value("X-A");
+                let mut fields = array(&[name, object.get()]);
+                if pairs {
+                    fields = array(&[fields]);
+                }
+                let fields = scope.root_nanbox(fields);
+                let refused = perry_ffi::catch_throw(|| {
+                    raw_fields(fields.get());
+                    undef()
+                });
+                assert!(refused.is_err());
+                assert_eq!(CALLS.load(Ordering::Relaxed), 2);
+            }
+        });
     }
 }
