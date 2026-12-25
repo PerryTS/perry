@@ -25,7 +25,7 @@ js_abort_controller_signal	ptr	ptr
 js_abort_error_value	f64	
 js_abort_signal_abort	ptr	f64
 js_abort_signal_add_listener	void	ptr,f64,f64
-js_abort_signal_any	ptr	ptr
+js_abort_signal_any	ptr	f64
 js_abort_signal_is_aborted	i32s	ptr
 js_abort_signal_listener_count	f64	ptr
 js_abort_signal_listeners_copy	ptr	ptr
