@@ -487,8 +487,8 @@ fn a_library_with_one_function_is_small() {
     let size = std::fs::metadata(&library).expect("the library").len();
     println!("a library with one function: {size} bytes");
     assert!(size < 100_000, "{size} bytes");
-    // Nothing is left beside the library.
-    let left: Vec<String> = std::fs::read_dir(dir.path())
+    // Only its header lies beside the library.
+    let mut left: Vec<String> = std::fs::read_dir(dir.path())
         .expect("the directory")
         .map(|entry| {
             entry
@@ -499,7 +499,8 @@ fn a_library_with_one_function_is_small() {
         })
         .filter(|name| !["calc.ts", "node_modules", library_name()].contains(&name.as_str()))
         .collect();
-    assert_eq!(left, Vec::<String>::new());
+    left.sort();
+    assert_eq!(left, ["calc.h"]);
 }
 
 #[test]

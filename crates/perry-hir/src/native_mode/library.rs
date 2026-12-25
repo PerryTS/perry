@@ -134,8 +134,9 @@ const CPP_KEYWORDS: &[&str] = &[
     "xor_eq",
 ];
 
-/// Why C code cannot call a function of this name, if it cannot.
-fn refusal(name: &str, library: &Library<'_>) -> Option<String> {
+/// Why C code cannot use this name for a `what`, if it cannot. A function
+/// also needs a name that nothing the library is linked with has.
+pub(super) fn refusal(name: &str, library: &Library<'_>, what: &str) -> Option<String> {
     let is_c_name = name
         .bytes()
         .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_');
@@ -144,16 +145,18 @@ fn refusal(name: &str, library: &Library<'_>) -> Option<String> {
             "`{name}` is not a name in C, which has letters, digits and `_`"
         ));
     }
+    let is_function = what == "function";
     let reason = if C_KEYWORDS.contains(&name) {
         "a keyword of C"
     } else if CPP_KEYWORDS.contains(&name) {
         "a keyword of C++"
     } else {
-        (library.taken)(name)?
+        is_function.then(|| (library.taken)(name)).flatten()?
     };
-    Some(format!(
-        "`{name}` is {reason}; export the function under another name"
-    ))
+    Some(match is_function {
+        true => format!("`{name}` is {reason}; export the function under another name"),
+        false => format!("`{name}` is {reason}; give the {what} another name"),
+    })
 }
 
 /// The exported functions of the entry file with their names in C.
@@ -172,7 +175,7 @@ pub(super) fn functions(
         let Some(function) = module.functions.iter().find(|f| f.name == local) else {
             continue;
         };
-        if let Some(message) = refusal(exported, library) {
+        if let Some(message) = refusal(exported, library, "function") {
             return refuse(message, function.byte_offset);
         }
         if !used.insert(exported) {
@@ -219,14 +222,16 @@ pub(super) fn check_result(function: &hir::Function, signature: &Signature) -> a
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::ir::NativeModule;
     use super::super::lower_tests::hir;
     use super::super::{lower_program, native_module, FileError, SourceFile};
     use super::Library;
 
     /// Lowers a library whose entry file is the first one.
-    fn library(files: &[(&str, &str)]) -> Result<NativeModule, FileError> {
+    pub(in crate::native_mode) fn library(
+        files: &[(&str, &str)],
+    ) -> Result<NativeModule, FileError> {
         let modules: Vec<crate::Module> = files
             .iter()
             .map(|(_, body)| native_module(&hir(body)))

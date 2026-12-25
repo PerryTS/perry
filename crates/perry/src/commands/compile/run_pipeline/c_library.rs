@@ -115,6 +115,19 @@ fn check_exports(library: &Path, functions: &[String]) -> Result<()> {
     Ok(())
 }
 
+/// The header of a library or object file lies beside it: `foo.h` for
+/// `libfoo.so`, `libfoo.so.1`, `foo.dll` and `foo.o`.
+fn header_path(beside: &Path) -> PathBuf {
+    let name = beside.file_name().and_then(|name| name.to_str());
+    let name = name.and_then(|name| name.split('.').next()).unwrap_or("");
+    let name = match name.strip_prefix("lib") {
+        Some(rest) if !rest.is_empty() => rest,
+        _ if name.is_empty() => "library",
+        _ => name,
+    };
+    beside.with_file_name(format!("{name}.h"))
+}
+
 pub(super) fn build(
     args: &CompileArgs,
     ctx: &CompilationContext,
@@ -124,7 +137,17 @@ pub(super) fn build(
     let target = args.target.as_deref();
     let triple = native_files::library_triple(target)?;
     let entry = args.input.canonicalize()?;
-    let (object, functions) = native_files::library_object(ctx, target, &entry)?;
+    let library = native_files::library_object(ctx, target, &entry)?;
+    let (object, functions) = (library.object, library.functions);
+    let header = library.header.context("the header of the library")?;
+    let write_header = |beside: &Path| -> Result<()> {
+        let path = header_path(beside);
+        fs::write(&path, &header).with_context(|| format!("writing {}", path.display()))?;
+        if let OutputFormat::Text = format {
+            println!("Wrote header: {}", path.display());
+        }
+        Ok(())
+    };
     let stem = args.input.file_stem().and_then(|stem| stem.to_str());
     let stem = crate::commands::sanitize::sanitize_for_linker_argv(stem.unwrap_or("output"));
     let result = |output_path: PathBuf| CompileResult {
@@ -141,6 +164,7 @@ pub(super) fn build(
         if let OutputFormat::Text = format {
             println!("Wrote object file: {}", output.display());
         }
+        write_header(&output)?;
         return Ok(result(output));
     }
     if !links_here(&triple) {
@@ -164,6 +188,7 @@ pub(super) fn build(
         bail!("Linking the library failed");
     }
     check_exports(&output, &functions)?;
+    write_header(&output)?;
     if args.keep_intermediates {
         let kept = directory.keep();
         eprintln!("Kept the object file in {}", kept.display());
@@ -244,5 +269,15 @@ mod tests {
             assert!(error.to_string().contains(message), "{error}");
             assert!(check_target("executable", Some(target)).is_ok());
         }
+    }
+
+    #[test]
+    fn the_header_has_the_name_of_the_library() {
+        let header = |library: &str| header_path(Path::new(library));
+        assert_eq!(header("out/libcalc.dylib"), Path::new("out/calc.h"));
+        assert_eq!(header("libcalc.so.1.2"), Path::new("calc.h"));
+        assert_eq!(header("calc.dll"), Path::new("calc.h"));
+        assert_eq!(header("build/calc.o"), Path::new("build/calc.h"));
+        assert_eq!(header("lib.so"), Path::new("lib.h"));
     }
 }

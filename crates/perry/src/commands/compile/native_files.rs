@@ -209,13 +209,21 @@ pub(crate) fn signatures(
         .collect())
 }
 
-/// The object of the native files, and the names of the functions it has for
-/// C code if it is a `library`.
+/// What the native files of a program are compiled to.
+pub(crate) struct Compiled {
+    pub object: Vec<u8>,
+    /// The functions a C library exports.
+    pub functions: Vec<String>,
+    /// The C header of a library.
+    pub header: Option<String>,
+}
+
+/// Compiles the native files, to a C library if `library` says which.
 fn compile(
     ctx: &CompilationContext,
     target: Option<&str>,
     library: Option<&Library<'_>>,
-) -> Result<(Vec<u8>, Vec<String>)> {
+) -> Result<Compiled> {
     let triple = native_triple(target).context("native files for a system without native mode")?;
     if ctx.native_debug && triple.contains("windows") {
         bail!("--native-debug is not available for Windows yet");
@@ -228,7 +236,11 @@ fn compile(
             .context("compiling the native files")?;
     check_symbols(&object, ctx.native_debug)?;
     let c_functions = module.functions.into_iter().filter(|f| f.is_c_function);
-    Ok((object, c_functions.map(|f| f.symbol).collect()))
+    Ok(Compiled {
+        object,
+        functions: c_functions.map(|f| f.symbol).collect(),
+        header: module.header,
+    })
 }
 
 /// Compiles the native files and returns their object file, if there are any.
@@ -240,7 +252,7 @@ pub(crate) fn write_object(
     if ctx.native_files.is_empty() {
         return Ok(None);
     }
-    let (object, _) = compile(ctx, target, None)?;
+    let object = compile(ctx, target, None)?.object;
     let path = directory.join("perry_native_files.o");
     std::fs::write(&path, object).with_context(|| format!("writing {}", path.display()))?;
     reads::note_written(&path);
@@ -321,13 +333,12 @@ fn taken(name: &str) -> Option<&'static str> {
     }
 }
 
-/// The object file of the C library with this entry file, and the functions
-/// it exports.
+/// The C library with this entry file.
 pub(crate) fn library_object(
     ctx: &CompilationContext,
     target: Option<&str>,
     entry: &Path,
-) -> Result<(Vec<u8>, Vec<String>)> {
+) -> Result<Compiled> {
     only_native_files(ctx, entry)?;
     let entry = ctx.native_files.keys().position(|path| path == entry);
     let library = Library {
