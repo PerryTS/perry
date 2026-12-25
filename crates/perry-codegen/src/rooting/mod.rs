@@ -771,6 +771,12 @@ pub(crate) fn with_materialized_receiver<R>(
     out
 }
 
+/// Is `key` a receiver held by [`with_materialized_receiver`] here? Emits
+/// nothing.
+pub(crate) fn receiver_is_materialized(key: usize) -> bool {
+    MATERIALIZED_RECEIVER.with(|cell| cell.borrow().iter().any(|(installed, _)| *installed == key))
+}
+
 /// Re-read the materialised receiver for `key` HERE, or `None` when this node
 /// is not the materialised one.
 ///

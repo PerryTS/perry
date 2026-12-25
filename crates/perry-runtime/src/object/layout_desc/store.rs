@@ -383,6 +383,34 @@ pub(crate) unsafe fn family_own_data_slot(
     }
 }
 
+/// The inline slot of `obj`'s own key `bytes`, where an ordinary store of the
+/// key overwrites in place: a class family object without an overflow, the
+/// key's entry plain writable data, the slot live. `None` for everything
+/// else, whose store or read asks the general path. Allocation-free; the slot
+/// is the object's only until its next shape change. The object's integrity
+/// and descriptor flags are the caller's to ask.
+///
+/// # Safety
+/// `obj` is a live object.
+pub(crate) unsafe fn family_overwrite_slot(obj: *const ObjectHeader, bytes: &[u8]) -> Option<u32> {
+    let word = (*obj).parent_class_id;
+    if word & LAYOUT_SHADOW_BIT != 0
+        || !(word_in_layout_index(word)
+            || super::super::shapes::shape_word_kind(word)
+                == super::super::shapes::SHAPE_ID_KIND_MIXED)
+        || super::super::overflow::has_overflow(obj)
+    {
+        return None;
+    }
+    let record = super::super::shapes::shape_record_of_receiver(word)?;
+    let d = evaluation_layout_desc(record.family_desc_index_plus_one())?;
+    let (pos, slot) = desc_own_key(d, bytes, None)??;
+    (super::super::key_attrs::entry_is_plain_writable_data((*d.keys.add(pos as usize)).attrs)
+        && slot < super::super::object_inline_capacity(obj)
+        && slot < super::super::object_live_slot_count(obj))
+    .then_some(slot)
+}
+
 /// [`family_own_key_hashed`] of an object whose family descriptor the caller
 /// already holds (`d`, from its layout word or its shape record).
 ///
