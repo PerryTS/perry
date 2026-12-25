@@ -11,6 +11,7 @@ use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use perry_hir::lowering_notes::{self, LoweringNotes};
 use perry_hir::realm_reach::RealmReach;
 use perry_hir::ModuleKind;
 use perry_hir::PatchedBuiltins;
@@ -177,7 +178,9 @@ impl<'a> ModuleWalk<'a> {
         work: impl FnOnce(&mut ModuleWalk<'_>) -> R,
     ) -> R {
         let mut unit = ModuleWalk::new(ctx);
+        lowering_notes::begin_module();
         let result = work(&mut unit);
+        unit.out.lowering_notes = lowering_notes::end_module();
         let ModuleWalk {
             out, reexport_scan, ..
         } = unit;
@@ -277,6 +280,9 @@ pub(crate) struct Contribution {
     pub(crate) patched_builtins_lowered_modules: usize,
     pub(crate) patched_builtins_grew_after_lower: bool,
 
+    /// What lowering and the transforms noted in `perry_hir`.
+    lowering_notes: LoweringNotes,
+
     // Diagnostics settled after the walk.
     pub(crate) unresolved_imports: BTreeSet<String>,
     pub(crate) partial_binding_autoprefers: BTreeSet<String>,
@@ -328,6 +334,7 @@ impl Contribution {
             loop_copy_growth,
             finished,
             assigned_exports,
+            lowering_notes,
             patched_builtins,
             patched_builtins_lowered_modules,
             patched_builtins_grew_after_lower,
@@ -390,6 +397,7 @@ impl Contribution {
         }
         ctx.native_modules.extend(finished);
         ctx.assigned_exports.extend(assigned_exports);
+        lowering_notes.install();
         if let Some(patched) = patched_builtins {
             ctx.patched_builtins = Arc::unwrap_or_clone(patched);
         }
