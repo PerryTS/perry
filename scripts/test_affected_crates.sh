@@ -65,14 +65,14 @@ if printf '%s\n' "$scope" | grep -qx 'perry-runtime'; then
   run cargo test --lib -p perry-runtime
 fi
 
-rest="$(printf '%s\n' "$scope" | sed '/^perry-runtime$/d' | python3 scripts/ci_test_scope.py --with-tests)"
+rest="$(printf '%s\n' "$scope" | sed '/^perry-runtime$/d' | python3 scripts/ci_test_scope.py --with-tests --targets)"
 echo "Crates with unit tests in scope:"
 printf '%s\n' "$rest"
-while IFS= read -r package; do
+while read -r package targets; do
   [[ -n "$package" ]] || continue
-  if printf '%s\n' "$package" | python3 scripts/ci_test_scope.py --has-lib; then
-    run cargo test --lib --bins -p "$package"
-  else
-    run cargo test --bins -p "$package"
-  fi
+  case "$targets" in
+    '--lib --bins') run cargo test --lib --bins -p "$package" ;;
+    '--bins') run cargo test --bins -p "$package" ;;
+    *) echo "error: unexpected targets for $package: $targets" >&2; exit 1 ;;
+  esac </dev/null # A test reading stdin must not consume the next package.
 done <<< "$rest"

@@ -1790,22 +1790,19 @@ jobs:
               python3 scripts/runtime_test_batches.py --lib
             fi
             export CARGO_BUILD_JOBS=1
-            rest="$(printf '%s\n' "$scope" | grep -vx 'perry-runtime' \
-              | python3 scripts/ci_test_scope.py --with-tests || true)"
+            rest="$(printf '%s\n' "$scope" | sed '/^perry-runtime$/d' \
+              | python3 scripts/ci_test_scope.py --with-tests --targets)"
             echo "Crates with unit tests in scope:"; printf '%s\n' "$rest"
-            for package in $rest; do
-              # `cargo test --lib` errors on a bin-only crate (perry), so pick
-              # the target filter per package: --lib --bins when it has a lib
-              # (lenient if it has no bins), else --bins.
-              if printf '%s\n' "$package" | python3 scripts/ci_test_scope.py --has-lib; then
-                target_filter="--lib --bins"
-              else
-                target_filter="--bins"
-              fi
-              echo "::group::cargo test $target_filter -p $package"
-              cargo test $target_filter -p "$package"
+            while read -r package targets; do
+              [[ -n "$package" ]] || continue
+              echo "::group::cargo test $targets -p $package"
+              case "$targets" in
+                '--lib --bins') cargo test --lib --bins -p "$package" ;;
+                '--bins') cargo test --bins -p "$package" ;;
+                *) echo "::error::unexpected targets for $package: $targets"; exit 1 ;;
+              esac </dev/null # A test reading stdin must not consume the next package.
               echo "::endgroup::"
-            done
+            done <<< "$rest"
           fi
 
       # #8113 — the perry-ffi <-> perry-runtime ABI mirror, which had NEVER
