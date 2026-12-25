@@ -965,7 +965,7 @@ fn resolve_route_name(
 /// to the 0-arg `NavStack()` stub (a blank `UIView` with no routes), which
 /// surfaced as a completely empty screen with zero compile diagnostics.
 fn warn_navstack_bail(reason: &str) {
-    eprintln!(
+    perry_hir::say!(
         "  Warning: NavStack(state, routes) skipped state-driven lowering ({reason}). \
          The call will fall through to the 0-arg `NavStack()` stub (empty container, no routing). \
          See https://github.com/PerryTS/perry/issues/1135"

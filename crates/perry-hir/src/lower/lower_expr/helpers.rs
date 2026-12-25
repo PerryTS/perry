@@ -303,7 +303,7 @@ pub(crate) fn with_set_fallback_for_ident(
     } else if ctx.current_strict {
         WithSetFallback::ThrowReferenceError
     } else {
-        eprintln!(
+        perry_parser::say!(
             "  Warning: Assignment to undeclared variable '{}', creating implicit local",
             name
         );

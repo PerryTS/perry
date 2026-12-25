@@ -966,7 +966,7 @@ pub(super) fn resolve_import_with_bunfs(
             // Spec-defined hard errors (`#` / `#/…`, escaping targets, …)
             // must be surfaced, not silently degraded to tsconfig aliasing.
             Err(err) => {
-                eprintln!(
+                perry_parser::say_once!(
                     "warning: cannot resolve '{}' (imported from {}): {}",
                     import_source,
                     importer_path.display(),

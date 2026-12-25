@@ -43,6 +43,8 @@ mod collect_modules_helpers;
 mod component_host;
 mod compressed_libs;
 mod cteval;
+mod dev_memory;
+mod dev_session;
 mod dynamic_code;
 mod dynamic_reach;
 mod embed;
@@ -217,13 +219,14 @@ pub use types::*;
 mod helpers;
 mod run_pipeline;
 
+pub use dev_session::{compare_units, verify_requested, DevSession};
 #[cfg(windows)]
 pub(crate) use helpers::is_windows_reserved_file_stem;
 pub(crate) use helpers::{
     apply_libc_to_target, canonical_class_source_prefix, native_object_file_stem,
     object_cache_project_root, print_deferred_eval_notice, NativeObjectArtifact,
 };
-pub use run_pipeline::run_with_parse_cache;
+pub use run_pipeline::{run_in_session, run_with_parse_cache};
 
 // `inject_ios_deeplinks`, `inject_google_auth_info_plist`, and
 // `lookup_bundle_id_from_info_plist` moved to `apple_info_plist.rs`.

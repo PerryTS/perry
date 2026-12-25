@@ -250,6 +250,7 @@ pub struct LoweringContext {
     /// Accessor names of classes other modules declare, shared like
     /// `imported_class_fields`; `class_accessor_names` wins over it.
     pub(crate) imported_class_accessors: Option<crate::ImportedClassAccessors>,
+    pub(crate) asked_classes: crate::class_accessors::AskedClasses,
     /// Enums: name -> (id, members with values)
     pub(crate) enums: Vec<(String, EnumId, Vec<(String, EnumValue)>)>,
     /// Enums declared inside a FUNCTION BODY, awaiting attachment to the

@@ -66,7 +66,7 @@ pub(crate) fn collect(
         return Ok(());
     }
     if native_triple(target).is_none() {
-        eprintln!(
+        perry_parser::say!(
             "note: {} is compiled as regular TypeScript: there is no native mode for {} yet",
             path.display(),
             target.unwrap_or("this system")

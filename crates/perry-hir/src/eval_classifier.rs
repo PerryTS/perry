@@ -753,7 +753,7 @@ fn env_flag(name: &str) -> bool {
 /// Log a classified site under `PERRY_EVAL_DIAG`. No-op otherwise.
 pub fn report(classification: &EvalClassification) {
     if eval_diag_enabled() {
-        eprintln!("{}", classification.diag_line());
+        perry_parser::say!("{}", classification.diag_line());
     }
 }
 

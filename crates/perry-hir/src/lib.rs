@@ -4,6 +4,8 @@
 //! that is easier to analyze and transform than the raw AST.
 
 pub mod analysis;
+// For the crates that transform a module and do not know the parser.
+pub use perry_parser::say;
 pub mod audit;
 pub mod cap_fields;
 pub mod capability;
@@ -71,7 +73,9 @@ pub use analysis::{
 };
 pub use audit::{audit_module, AuditManifest, ModuleAudit};
 pub use capability::{audit_module_capabilities, CapabilityPolicy, CapabilityViolation};
-pub use class_accessors::{ClassAccessorNames, ImportedClassAccessors, ImportedClassFields};
+pub use class_accessors::{
+    install_imported_classes, ClassAccessorNames, ImportedClassAccessors, ImportedClassFields,
+};
 pub use deferral::{arm_deferral_sink, disarm_deferral_sink, try_defer_refusal, DeferredRefusal};
 pub use dynamic_import::{
     collect_dynamic_import_local_candidate_literals, collect_dynamic_import_param_literals,

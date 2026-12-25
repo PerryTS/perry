@@ -134,6 +134,7 @@ pub(super) fn compile_module_job(
             told_the_same = Some((entry, cached_path));
         } else {
             let key = entry.key;
+            dev_session::note_units(ctx, path, entry.units());
             let cached_symbols: Vec<&str> = ffi_symbols.iter().map(String::as_str).collect();
             validate_module_ffi_symbols(
                 &ctx.native_routing,
@@ -274,6 +275,7 @@ pub(super) fn compile_module_job(
         module_store.map(|store| store.units()).unwrap_or_default(),
         read_log.reads(),
     );
+    dev_session::note_units(ctx, path, entry.units());
     if let Some((stored, path)) = &told_the_same {
         stored.check(&entry, path, &object_code, &module_name)?;
         if std::env::var("PERRY_DEV_VERBOSE").as_deref() == Ok("1") {

@@ -15,6 +15,7 @@ use super::*;
 ))]
 use super::helpers::backend_disabled_msg;
 
+use super::dev_session::{self, KeptWalks};
 use anyhow::{anyhow, bail, Context, Result};
 use perry_parser::reads;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -98,6 +99,30 @@ pub fn run_with_parse_cache(
     use_color: bool,
     verbose: u8,
 ) -> Result<CompileResult> {
+    run(args, parse_cache, None, format, use_color, verbose)
+}
+
+/// One build of a `perry dev` session.
+pub fn run_in_session(
+    args: CompileArgs,
+    session: &mut DevSession,
+    format: OutputFormat,
+    use_color: bool,
+    verbose: u8,
+) -> Result<CompileResult> {
+    let DevSession { parse_cache, walks } = session;
+    let walks = (!args.type_check && dev_session::is_on()).then_some(walks);
+    run(args, Some(parse_cache), walks, format, use_color, verbose)
+}
+
+fn run(
+    args: CompileArgs,
+    parse_cache: Option<&mut ParseCache>,
+    walks: Option<&mut KeptWalks>,
+    format: OutputFormat,
+    use_color: bool,
+    verbose: u8,
+) -> Result<CompileResult> {
     // `wasi`, `wasip2`, the WASI triples and `--wasi-preview` name Perry's WASI
     // targets; fold them first so every later `args.target` read sees one name.
     let _strip_tmp = super::strip_dedup::StripTmpGuard;
@@ -123,17 +148,21 @@ pub fn run_with_parse_cache(
         #[cfg(not(feature = "target-wasi"))]
         bail!(WEB_NEEDS_WASI);
     }
-    compile_target(args, parse_cache, format, use_color, verbose, None)
+    compile_target(args, parse_cache, walks, format, use_color, verbose, None)
 }
 
 fn compile_target(
     mut args: CompileArgs,
     mut parse_cache: Option<&mut ParseCache>,
+    mut walks: Option<&mut KeptWalks>,
     format: OutputFormat,
     use_color: bool,
     verbose: u8,
     web_ui: Option<&mut bool>,
 ) -> Result<CompileResult> {
+    if let Some(walks) = walks.as_deref_mut() {
+        walks.begin_build();
+    }
     #[cfg(feature = "target-wasi")]
     let web_runtime = args.target.as_deref() == Some(explicit_target::WEB_PAGE_TARGET);
     #[cfg(feature = "target-wasi")]
@@ -183,9 +212,12 @@ fn compile_target(
         i18n_translations,
         progress,
         bundled_extensions,
-    } = match collect_modules::record::Check::requested() {
-        None => collect(&mut ctx)?,
-        Some(check) => {
+    } = match (collect_modules::record::Check::requested(), walks) {
+        (None, None) => collect(&mut ctx)?,
+        (None, Some(walks)) => walks.collect(&mut ctx, collect, || {
+            Ok(context::create(&args, opt_report_format)?.ctx)
+        })?,
+        (Some(check), _) => {
             let mut recorded = |ctx: &mut CompilationContext| {
                 reads::begin_build();
                 ctx.walk_records = Some(Default::default());
@@ -851,11 +883,16 @@ fn compile_target(
     )?;
     // Finished LLVM units by the content of their IR, for the module jobs and
     // for the units the link stage compiles on this thread.
-    let unit_store = cache_enabled
+    let unit_store = (cache_enabled || ctx.unit_names.is_some())
         .then(|| super::object_cache::unit_store_identity(perry_version))
         .flatten()
-        .map(|identity| {
-            perry_codegen::unit_cache::UnitStore::open(&ctx.cache_dir, cache_target_dir, identity)
+        .map(|identity| match cache_enabled {
+            true => perry_codegen::unit_cache::UnitStore::open(
+                &ctx.cache_dir,
+                cache_target_dir,
+                identity,
+            ),
+            false => perry_codegen::unit_cache::UnitStore::naming(identity),
         });
     let _unit_store = perry_codegen::unit_cache::enter(unit_store.clone());
     // A CTEVAL build compiles every module: the candidate set comes from
