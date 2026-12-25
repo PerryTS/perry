@@ -1227,11 +1227,15 @@ impl Model {
         if !self.mixed_key_sabotage {
             named |= prim::NUM | prim::BIGINT;
         }
-        if node.prim & prim::STR == 0
-            || node.prim & !named != 0
-            || !node.pts.is_empty()
-            || node.strs < STRS_SET0
-        {
+        // Rule R-KEY-OBJECT: an object key its side node answers for
+        // (`key_objects`) is no part of this node's key.
+        let objs = !node.pts.is_empty()
+            && node
+                .pts
+                .to_sorted()
+                .iter()
+                .any(|&t| !self.objkey_done.contains(&(n, t)));
+        if node.prim & prim::STR == 0 || node.prim & !named != 0 || objs || node.strs < STRS_SET0 {
             return None;
         }
         // R-SUBSTR-SPAN: a key names each member itself (listed).
@@ -1657,6 +1661,13 @@ impl Model {
     /// either. The chain, or `None` (any string: arrays join, functions
     /// show their source, builtin and host objects, ⊤, markers).
     pub(crate) fn object_tag_chain(&mut self, t: Tok) -> Option<Vec<Tok>> {
+        self.object_tag_chain_of(t, false)
+    }
+
+    /// `object_tag_chain` for ToString (`key` false: hint default or
+    /// string, all four members) or for ToPropertyKey (`key` true, rule
+    /// R-KEY-OBJECT: hint string, so `valueOf` is never read).
+    pub(crate) fn object_tag_chain_of(&mut self, t: Tok, key: bool) -> Option<Vec<Tok>> {
         if t == TOP || self.is_marker(t) {
             return None;
         }
@@ -1682,7 +1693,10 @@ impl Model {
             if self.is_escaped(h)
                 || self.hard.contains_key(&h)
                 || self.super_relink.contains(&h)
-                || self.objtag_open.contains(&h)
+                || match key {
+                    true => self.objkey_open.contains(&h),
+                    false => self.objtag_open.contains(&h),
+                }
             {
                 return None;
             }
@@ -1704,6 +1718,9 @@ impl Model {
             }
         }
         for k in OBJECT_TAG_KEYS {
+            if key && k == "valueOf" {
+                continue;
+            }
             let a = self.atom(k);
             if crate::builtins::native_written(self, op, a) {
                 return None;
@@ -1715,11 +1732,29 @@ impl Model {
     /// The four [[Get]]s OrdinaryToPrimitive and Object.prototype.toString
     /// make on `t` (`Cons::ObjTagProbe`), once per object.
     fn objtag_probe(&mut self, t: Tok) {
-        if !self.objtag_probed.insert(t) {
+        self.objtag_probe_of(t, false)
+    }
+
+    /// The probes of `t` for ToString, or (`for_key`, rule R-KEY-OBJECT)
+    /// the three [[Get]]s ToPropertyKey makes (`OBJKEY_PROBE` in the
+    /// probe's position).
+    fn objtag_probe_of(&mut self, t: Tok, for_key: bool) {
+        let fresh = match for_key {
+            true => self.objkey_probed.insert(t),
+            false => self.objtag_probed.insert(t),
+        };
+        if !fresh {
             return;
         }
         let recv = self.node_l("objtag-recv");
         for (i, k) in OBJECT_TAG_KEYS.into_iter().enumerate() {
+            if for_key && k == "valueOf" {
+                continue;
+            }
+            let i = match for_key {
+                true => i | crate::model::OBJKEY_PROBE as usize,
+                false => i,
+            };
             let key = Key::Named(self.atom(k));
             let dst = self.node_l("objtag-read");
             self.cons(dst, Cons::ObjTagProbe { t, key: i as u8 });
@@ -1735,6 +1770,33 @@ impl Model {
         self.add_tok(recv, t);
     }
 
+    /// Rule R-KEY-OBJECT: the [[Get]] of "valueOf" ToPropertyKey makes on
+    /// `t` once its `toString` may be no function, once per object.
+    pub(crate) fn objkey_probe_value_of(&mut self, t: Tok) {
+        if !self.objkey_value_of.insert(t) {
+            return;
+        }
+        let recv = self.node_l("objtag-recv");
+        let key = Key::Named(self.atom("valueOf"));
+        let dst = self.node_l("objtag-read");
+        self.cons(
+            dst,
+            Cons::ObjTagProbe {
+                t,
+                key: 2 | crate::model::OBJKEY_PROBE,
+            },
+        );
+        self.cons(
+            recv,
+            Cons::Load {
+                key,
+                dst,
+                region: self.read_region(),
+            },
+        );
+        self.add_tok(recv, t);
+    }
+
     /// Is `f` %Object.prototype.<name>%?
     pub(crate) fn object_proto_native(&self, f: Tok, name: &str) -> bool {
         let want = format!("Object.prototype.{name}");
@@ -1742,6 +1804,91 @@ impl Model {
             TokKind::BuiltinFn(Native::Member { identity, .. }) => identity == want,
             TokKind::Builtin(ns) => crate::builtins::ns_by_name(&want) == Some(ns),
             _ => false,
+        }
+    }
+
+    /// Rule R-KEY-OBJECT, ECMA-262 7.1.19 ToPropertyKey -> 7.1.1
+    /// ToPrimitive( key, string ) -> 7.1.1.1 OrdinaryToPrimitive ->
+    /// 20.1.3.6 Object.prototype.toString: a key value that is an ordinary
+    /// object (`object_tag_chain_of`: program class instance, literal,
+    /// `new f()`, `Object.create(p)`, chain of program prototypes ending at
+    /// %Object.prototype%) with no `@@toPrimitive` on its chain, whose
+    /// [[Get]] of "toString" gives %Object.prototype.toString% and nothing
+    /// else, and with no `@@toStringTag`, is the one property name
+    /// "[object Object]". With hint string `toString` is called first and
+    /// the intrinsic returns a String, so `valueOf` is never read.
+    ///
+    /// The tokens of `toks` that are such objects leave the key the rule
+    /// `c` of key node `n` sees; `c` runs on the key node's side node as
+    /// well, which holds that String constant. The returned tokens are the
+    /// rest (⊤, markers, arrays, functions, builtin and host objects,
+    /// Proxies, escaped or relinked objects, objects with one of the three
+    /// members): the key they were before. When an object stops being
+    /// such an object (a probe sees another member, it or a link of its
+    /// chain escapes), the side node gets the object itself, where `c`
+    /// treats it as that general key (monotone: the name stays, the
+    /// general key is added). A (key node, object) pair the side node
+    /// answers for stays there. `PERRY_FACTS_SABOTAGE=keyobject`: off.
+    pub(crate) fn key_objects(
+        &mut self,
+        n: NodeId,
+        c: &Cons,
+        toks: crate::solve::Tokens<'_>,
+    ) -> Vec<Tok> {
+        let mut rest = Vec::new();
+        let mut routed = false;
+        for &t in toks {
+            if self.objkey_done.contains(&(n, t)) {
+                routed = true;
+                continue;
+            }
+            match self.object_tag_chain_of(t, true) {
+                Some(chain) => {
+                    let k = match self.objkey_node.get(&n) {
+                        Some(&k) => k,
+                        None => {
+                            let k = self.node_l("objkey");
+                            self.nodes[k as usize].frame = self.nodes[n as usize].frame;
+                            self.objkey_node.insert(n, k);
+                            k
+                        }
+                    };
+                    self.objkey_done.insert((n, t));
+                    self.objtag_probe_of(t, true);
+                    for c in chain {
+                        let w = self.objkey_watch.entry(c).or_default();
+                        if !w.contains(&(k, t)) {
+                            w.push((k, t));
+                        }
+                    }
+                    let name = self.atom("[object Object]");
+                    let strs = self.str_set(&[name]);
+                    self.add_s(k, &[], prim::STR, strs);
+                    // A probe that ran at once may have opened `t`.
+                    if self.objkey_open.contains(&t) {
+                        self.add_tok(k, t);
+                    }
+                    routed = true;
+                }
+                None => rest.push(t),
+            }
+        }
+        if routed {
+            let k = self.objkey_node[&n];
+            self.cons(k, *c);
+        }
+        rest
+    }
+
+    /// Rule R-KEY-OBJECT: ToPropertyKey of object `t` may be any key: every
+    /// side node that took "[object Object]" for a key object whose chain
+    /// holds `t` gets that key object, the general key.
+    pub(crate) fn objkey_widen(&mut self, t: Tok) {
+        if !self.objkey_open.insert(t) {
+            return;
+        }
+        for (k, o) in self.objkey_watch.remove(&t).unwrap_or_default() {
+            self.add_tok(k, o);
         }
     }
 

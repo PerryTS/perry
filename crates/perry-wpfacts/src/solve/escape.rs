@@ -611,6 +611,9 @@ impl Model {
         if self.objtag_watch.contains_key(&t) {
             self.objtag_widen(t);
         }
+        if self.objkey_watch.contains_key(&t) {
+            self.objkey_widen(t);
+        }
         self.ta_len_open(t);
         if self.is_rest_arr(t) {
             self.rest_front_widen(t);

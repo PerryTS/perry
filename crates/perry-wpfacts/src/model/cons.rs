@@ -1609,6 +1609,20 @@ impl Cons {
         )
     }
 
+    /// Rule R-KEY-OBJECT: the rules attached to a computed key's node whose
+    /// tokens are key values ToPropertyKey converts (ECMA-262 7.1.19).
+    pub fn converts_key(&self) -> bool {
+        matches!(
+            self,
+            Cons::IdxKey { .. }
+                | Cons::IdxOwnKey { .. }
+                | Cons::IdxKeyCall { .. }
+                | Cons::StoreIndexed { .. }
+                | Cons::DefineAnyKey { .. }
+                | Cons::DeleteKeyed { .. }
+        )
+    }
+
     /// Negative control (`FactsConfig::sabotage` = `rerunlists`): the rules
     /// ORDERFIX1 added to `carries_strs` / `carries_range`, which the
     /// sabotage leaves out again (`tests::order_independence`).

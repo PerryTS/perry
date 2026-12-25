@@ -1721,6 +1721,9 @@ pub const WK_HAS_INSTANCE: &str = "@@__perry_wk_hasInstance";
 pub const WK_TO_STRING_TAG: &str = "@@__perry_wk_toStringTag";
 /// The ordered lookups of ToPrimitive followed by Object.prototype.toString.
 /// ObjTagProbe uses each position to interpret its result.
+/// Rule R-KEY-OBJECT: the bit of an `ObjTagProbe` position that says the
+/// probe is ToPropertyKey's (`Model::key_objects`).
+pub(crate) const OBJKEY_PROBE: u8 = 0x10;
 pub(crate) const OBJECT_TAG_KEYS: [&str; 4] =
     [WK_TO_PRIMITIVE, "toString", "valueOf", WK_TO_STRING_TAG];
 /// A class's `[util.inspect.custom]()` as HIR names it (perry-hir
@@ -2676,6 +2679,17 @@ pub struct Model {
     pub(crate) objtag_probed: crate::pts::FxHashSet<Tok>,
     pub(crate) objtag_watch: crate::pts::FxHashMap<Tok, Vec<NodeId>>,
     pub(crate) objtag_sink: Option<NodeId>,
+    /// Rule R-KEY-OBJECT (`Model::key_objects`): objects whose
+    /// ToPropertyKey may be other than "[object Object]" (`objkey_open`),
+    /// the objects probed, per object of a chain the (key side node,
+    /// key object) pairs that took the name, the side node of each key
+    /// node, and the (key node, object) pairs the side node answers for.
+    pub(crate) objkey_open: crate::pts::FxHashSet<Tok>,
+    pub(crate) objkey_probed: crate::pts::FxHashSet<Tok>,
+    pub(crate) objkey_value_of: crate::pts::FxHashSet<Tok>,
+    pub(crate) objkey_watch: crate::pts::FxHashMap<Tok, Vec<(NodeId, Tok)>>,
+    pub(crate) objkey_node: crate::pts::FxHashMap<NodeId, NodeId>,
+    pub(crate) objkey_done: crate::pts::FxHashSet<(NodeId, Tok)>,
     pub(crate) regexp_pending: crate::pts::FxHashMap<Tok, Vec<(Tok, NodeId)>>,
     pub(crate) regexp_pending_recs: crate::pts::FxHashSet<Tok>,
     /// Rule M8: each regex literal template whose `source` is its pattern
@@ -2906,6 +2920,9 @@ pub struct Model {
     /// that may be a Number beside String constants reads under the site's
     /// shape (rule MIXED-KEY off).
     pub mixed_key_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=keyobject`): an object key
+    /// is the general key (rule R-KEY-OBJECT off).
+    pub key_object_sabotage: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=accbfn`): `__defineGetter__`
     /// on a builtin function under a computed key installs an any-key
     /// accessor (rule ACC-KEY-BFN off).

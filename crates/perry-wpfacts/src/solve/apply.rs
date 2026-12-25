@@ -18,6 +18,20 @@ impl Model {
         // A read runs in its access's region (ACCREGION); any other rule in
         // none of its own (`Model::read_region`: THROWN).
         let outer = std::mem::replace(&mut self.load_region, c.read_region());
+        // Rule R-KEY-OBJECT: the one place a rule of a computed key (read,
+        // call, own read, store, define, delete) takes its key objects.
+        let rest;
+        let toks = match c.converts_key()
+            && !toks.is_empty()
+            && !self.key_object_sabotage
+            && !self.to_prim_ret_nodes.contains(&n)
+        {
+            true => {
+                rest = self.key_objects(n, c, toks);
+                Tokens::Slice(&rest)
+            }
+            false => toks,
+        };
         self.apply_rule(n, c, toks, prim);
         self.load_region = outer;
     }
