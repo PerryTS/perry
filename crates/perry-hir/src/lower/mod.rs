@@ -272,3 +272,4 @@ mod early_class_use;
 
 #[cfg(feature = "native-frontend-host")]
 mod native_script_completion;
+pub(crate) mod with_vars;

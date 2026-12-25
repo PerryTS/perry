@@ -1898,8 +1898,9 @@ fn lower_stmt_inner(
                 mutable: false,
                 init: Some(lower_expr(ctx, &with_stmt.obj)?),
             });
+            let body = super::with_vars::var_writes_as_assignments(ctx, &with_stmt.body);
             ctx.push_with_env(env_id);
-            let body_result = lower_body_stmt(ctx, &with_stmt.body);
+            let body_result = lower_body_stmt(ctx, &body);
             ctx.pop_with_env();
             module.init.extend(body_result?);
             // Sentinel slots for implicit globals minted by with-set
