@@ -28,6 +28,6 @@ mid.write(Buffer.alloc(10), (e: any) => told("mid cb2", e?.code)); mid.destroy(O
 await new Promise((r) => setTimeout(r, 50));
 console.log(heard.sort());
 const t: any = http.request({ host: "127.0.0.1", port, method: "POST", timeout: 60 }); let n = 0; t.on("timeout", () => { console.log("timeout after", n); t.destroy(); }); t.on("error", (e: any) => console.log("T", e.code)); t.on("close", () => console.log("T close"));
-const iv = setInterval(() => { if (++n <= 6) t.write("x"); }, 25);
-await new Promise((r) => setTimeout(r, 400)); clearInterval(iv);
+const iv = setInterval(() => { t.write("x"); if (++n === 6) clearInterval(iv); }, 25);
+await new Promise((r) => setTimeout(r, 400));
 server.close();
