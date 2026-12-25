@@ -121,6 +121,23 @@ class CategoryRoutingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unrecognized gc schedule"):
             selected("gc", "schedule", {"schedule": "1 1 * * *"})
 
+    def test_pr_router_guards_cover_every_catalog_label(self):
+        import yaml
+        for key in ("gc", "compiler-runtime", "compatibility"):
+            with self.subTest(category=key):
+                category = CATALOG["categories"][key]
+                labels = {m.get("pr_label") for m in category["modules"]
+                          if "pull_request" in m["original_events"]}
+                self.assertNotIn(None, labels, "An ungated PR suite needs an ungated router")
+                terms = ["github.event_name != 'pull_request'"]
+                for label in sorted(labels):
+                    terms.extend([f"github.event.label.name == '{label}'",
+                                  f"contains(github.event.pull_request.labels.*.name, '{label}')"])
+                path = Path(".github/workflows") / category["entrypoint"]
+                jobs = yaml.load(path.read_text(), Loader=yaml.BaseLoader)["jobs"]
+                guard = jobs[category.get("route_job", "route")].get("if", "")
+                self.assertIn("(" + " || ".join(terms) + ")", guard.split(" && "))
+
     def test_extended_suites_are_labelled_and_not_unlabelled_by_router(self):
         event = {"action": "synchronize", "pull_request": {"base": {"ref": "main"}}}
         selected_ids = selected("gc", "pull_request", event, paths=["crates/perry-runtime/src/gc/mod.rs"])
