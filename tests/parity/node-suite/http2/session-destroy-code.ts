@@ -67,5 +67,14 @@ server.listen(0, "127.0.0.1", async () => {
   await run("client, a code", (stream) => stream.respond(), (session) => session.destroy(3));
   await run("client, an error", (stream) => stream.respond(), (session) =>
     session.destroy(new Error("mine")));
+  // `undefined` is the default of `error` and drops the code; `null` does not.
+  for (const args of [[undefined, 0], [undefined, 4], [null, 0], [null, 4], [0], [4]]) {
+    const given = args.map(String).join(" and ");
+    await run("server, " + given, (stream) => {
+      stream.respond();
+      stream.session.destroy(...args);
+    });
+    await run("client, " + given, (stream) => stream.respond(), (session) => session.destroy(...args));
+  }
   server.close();
 });

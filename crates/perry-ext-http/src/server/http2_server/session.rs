@@ -42,9 +42,13 @@ pub(crate) fn mark_server_sessions_closed(server_handle: i64) {
 }
 
 /// `session.destroy([error[, code]])`. A code alone brings its own error, and
-/// an error alone is an internal one.
+/// an error alone is an internal one. `undefined` is the default of `error`, a
+/// zero code, and so drops `code`; `null` does not.
 pub(super) fn destroy_with(handle: i64, args: &[f64]) {
     let given = args.first().copied();
+    if given.is_none_or(|error| error.to_bits() == TAG_UNDEFINED) {
+        return destroy(handle, None, 0, 0);
+    }
     let given = given.filter(|error| !super::controls::is_nullish(*error));
     let code = args.get(1).and_then(|code| numeric_value(*code));
     let (error, code) = match given.map(|error| (error, numeric_value(error))) {
