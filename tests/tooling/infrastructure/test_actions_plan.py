@@ -196,6 +196,51 @@ class CategoryRoutingTests(unittest.TestCase):
         }.items():
             self.assertEqual(jobs[module]["name"], display_name)
 
+    def test_scoped_parity_reuses_both_builds_even_when_gap_shards_are_off(self):
+        import yaml
+        from ci_plan import plan
+
+        owned = plan("pull_request", "refs/pull/1/merge", changed=["crates/perry-runtime/src/fs/mod.rs"])
+        self.assertTrue(owned["jobs"]["parity_scoped"])
+        self.assertFalse(owned["gap"]["run"])
+        self.assertTrue(owned["jobs"]["gap_suite"])
+
+        jobs = yaml.load(Path(".github/workflows/test.yml").read_text(), Loader=yaml.BaseLoader)["jobs"]
+        scoped = jobs["parity-scoped"]
+        steps = scoped["steps"]
+        for producer in ("gap-suite-build", "gap-suite-build-instr"):
+            self.assertIn(producer, scoped["needs"])
+            self.assertIn(producer, jobs["gate"]["needs"])
+            self.assertEqual(jobs[producer]["if"], "fromJSON(needs.plan.outputs.plan).jobs.gap_suite")
+            upload = next(s for s in jobs[producer]["steps"] if s.get("uses", "").endswith("/upload-artifact"))
+            download = next(s for s in steps if s.get("uses", "").endswith("/download-artifact")
+                            and s["with"]["name"] == upload["with"]["name"])
+            self.assertEqual(download["with"]["path"], "target/release")
+            self.assertEqual(download["if"], "steps.scope.outputs.selectors != ''")
+        commands = "\n".join(step.get("run", "") for step in steps)
+        self.assertNotIn("cargo build", commands)
+        self.assertNotIn("build_instr_runtime.sh", commands)
+        self.assertLess(commands.index("chmod +x target/release/perry"), commands.index("scripts/parity.py run"))
+        self.assertIn("--mode auto", commands)
+
+    def test_gate_requires_planned_scoped_parity_when_a_producer_skips(self):
+        import os
+        import subprocess
+        import yaml
+
+        jobs = yaml.load(Path(".github/workflows/test.yml").read_text(), Loader=yaml.BaseLoader)["jobs"]
+        self.assertIn("parity-scoped", jobs["gate"]["needs"])
+        for planned, outcome in [(True, "skipped"), (True, "success"), (False, "skipped")]:
+            needs = {
+                "route": {"result": "success"}, "tokio-ban": {"result": "success"},
+                "plan": {"result": "success", "outputs": {"plan": json.dumps({"jobs": {"parity_scoped": planned}})}},
+                "parity-scoped": {"result": outcome},
+            }
+            result = subprocess.run(["bash", "-c", jobs["gate"]["steps"][0]["run"]],
+                                    env=dict(os.environ, NEEDS=json.dumps(needs), TIER="pr"),
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode == 0, not planned or outcome == "success", result.stdout + result.stderr)
+
     def test_test262_runs_whenever_its_build_exists(self):
         from pathlib import Path
         import yaml
