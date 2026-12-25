@@ -377,6 +377,14 @@ fn promise_producers_without_a_promise_token_are_detected() {
         detect_for_source(r#"import { setTimeout as wait } from "node:timers/promises"; wait(1);"#)
             .uses_promises
     );
+    assert!(
+        detect_for_source(r#"import { finished } from "stream/promises"; finished(null as any);"#)
+            .uses_promises
+    );
+    assert!(
+        !detect_for_source(r#"import { setTimeout } from "node:timers"; setTimeout(() => {}, 1);"#)
+            .uses_promises
+    );
 }
 
 #[test]
