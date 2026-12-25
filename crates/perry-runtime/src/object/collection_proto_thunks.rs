@@ -541,7 +541,16 @@ pub(crate) fn render_incompatible_receiver(bits: u64) -> String {
                 let key = crate::string::js_string_from_bytes(b"toString".as_ptr(), 8);
                 let obj = crate::value::JSValue::from_bits(handle.get_nanbox_f64().to_bits())
                     .as_pointer::<u8>() as *mut ObjectHeader;
-                if unsafe { super::own_data_field_by_name(obj, key) }.is_some() {
+                // V8 compares the function: `Object.prototype.toString` put back
+                // on an object or a class is no override.
+                let overrides = |value: u64| {
+                    let value = JSValue::from_bits(value);
+                    !value.is_pointer()
+                        || crate::closure::get_valid_func_ptr(value.as_pointer())
+                            != super::global_this::object_prototype_to_string_thunk as *const u8
+                };
+                let own = unsafe { super::own_data_field_by_name(obj, key) };
+                if own.is_some_and(|value| overrides(value.bits())) {
                     return "[object Object]".to_string();
                 }
                 let cid = unsafe { (*obj).class_id };
@@ -552,9 +561,10 @@ pub(crate) fn render_incompatible_receiver(bits: u64) -> String {
                                 get_parent_class_id(id)
                                     .filter(|&parent| parent != 0 && parent != id)
                             });
-                            if classes.any(|id| {
-                                super::native_module::class_has_own_method(id, "toString")
-                            }) {
+                            let inherited = classes.find_map(|id| {
+                                super::native_module::class_own_data_value(id, b"toString")
+                            });
+                            if own.is_none() && inherited.is_some_and(overrides) {
                                 return "[object Object]".to_string();
                             }
                             return format!("#<{name}>");

@@ -4,6 +4,8 @@ class AppError extends Error { detail = 1; }
 class Point { x = 1; }
 class Named { toString() { return "never called"; } }
 class Inherits extends Named {}
+class Restores extends Named {}
+Restores.prototype.toString = Object.prototype.toString;
 const reasons: [string, any][] = [
   ["number", 5], ["string", "text"], ["empty", ""], ["undefined", undefined], ["null", null],
   ["bigint", 7n], ["boolean", false], ["symbol", Symbol("s")], ["object", { a: 1 }],
@@ -13,6 +15,7 @@ const reasons: [string, any][] = [
   ["typed array", new Uint8Array([1, 2])], ["float array", new Float64Array(1)], ["buffer", Buffer.from("ab")],
   ["array buffer", new ArrayBuffer(2)], ["data view", new DataView(new ArrayBuffer(1))],
   ["class toString", new Named()], ["inherited toString", new Inherits()],
+  ["restored toString", new Restores()], ["own restored toString", { toString: Object.prototype.toString }],
   ["name and message", { name: "N", message: "M" }],
   ["own stack", { stack: "s" }], ["error", new Error("e")], ["type error", new TypeError("t")],
   ["subclass", new AppError("sub")], ["aggregate", new AggregateError([], "a")],
