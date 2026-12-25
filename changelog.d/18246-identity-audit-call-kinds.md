@@ -1,0 +1,1 @@
+The identity audit of the realm declarations no longer reads a method call such as `x.get(..)` as a call of an unrelated free function, and `removeAllListeners` of a `MessagePort` declares that it compares its argument.

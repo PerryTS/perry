@@ -266,7 +266,12 @@ fn detect_optional_feature_usage_with_capabilities(
         "timers/promises",
     ]
     .iter()
-    .any(|name| hir_debug.contains(name));
+    .any(|name| hir_debug.contains(name))
+        // A named import lowers to a bare `ExternFuncRef`: no module name.
+        || hir_module
+            .imports
+            .iter()
+            .any(|import| import.source.ends_with("/promises"));
     ctx.uses_iterators |= [
         "is_generator: true",
         "ArrayEntries",

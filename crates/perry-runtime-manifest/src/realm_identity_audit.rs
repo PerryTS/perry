@@ -29,7 +29,8 @@ pub(crate) const DEPTH: usize = 3;
 
 /// Every `fn name` of the sources, and of the source their `macro_rules!`
 /// invocations expand to (`macros::expansions`: `url_getter!(get_href, ..)`
-/// defines `get_href`): name -> bodies (one per definition).
+/// defines `get_href`): name -> bodies (one per definition). A method (its
+/// signature takes `self`) is under `.name`, a free function under `name`.
 pub(crate) fn fn_bodies(files: &[String]) -> BTreeMap<String, Vec<String>> {
     let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let expanded = macros::expansions(files);
@@ -72,7 +73,12 @@ pub(crate) fn fn_bodies(files: &[String]) -> BTreeMap<String, Vec<String>> {
                 }
             }
             if end > open {
-                out.entry(name)
+                let key = if takes_self(&text[at..open]) {
+                    format!(".{name}")
+                } else {
+                    name
+                };
+                out.entry(key)
                     .or_default()
                     .push(text[open..=end].to_string());
             }
@@ -96,14 +102,41 @@ pub(crate) fn fn_bodies(files: &[String]) -> BTreeMap<String, Vec<String>> {
             if !name.contains('_') || inner.contains('"') {
                 continue;
             }
-            let body: String = words.map(|w| format!("{w}() ")).collect();
+            let body: String = words.map(|w| format!("::{w}() ")).collect();
             out.entry(name.to_string()).or_default().push(body);
         }
     }
     out
 }
 
-/// The identifiers a body calls (`name(` or `name::<..>(`), outside its
+/// Whether a signature has a receiver: the word `self`, but not a path
+/// (`self::Kind`).
+fn takes_self(signature: &str) -> bool {
+    signature.match_indices("self").any(|(at, word)| {
+        let after = &signature[at + word.len()..];
+        !signature[..at].ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+            && !after.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+            && !after.starts_with("::")
+    })
+}
+
+/// The definitions a callee of [`callees`] can name: a method for `.name`, a
+/// free function for `name`, either for `::name`.
+fn definitions<'a>(
+    fns: &'a BTreeMap<String, Vec<String>>,
+    callee: &str,
+) -> impl Iterator<Item = &'a [String]> {
+    let name = callee.trim_start_matches([':', '.']);
+    let free = (!callee.starts_with('.')).then(|| name.to_string());
+    let method = callee.starts_with([':', '.']).then(|| format!(".{name}"));
+    [free, method]
+        .into_iter()
+        .flatten()
+        .filter_map(|key| fns.get(&key).map(Vec::as_slice))
+}
+
+/// The functions a body calls, as `.name` (`x.name(`), `::name`
+/// (`path::name(`) or `name` (`name(`), outside its
 /// comments and string literals (`// for(cur=raw; !LEAF.includes(cur);`
 /// calls nothing). A closure the body binds (`let search = |..|`) hides the
 /// function of that name; what the closure calls is in the body itself.
@@ -132,7 +165,14 @@ fn callees(body: &str) -> BTreeSet<String> {
                 i += 1;
             }
             if b.get(i) == Some(&b'(') {
-                out.insert(body[s..i].to_string());
+                let kind = if body[..s].ends_with("::") {
+                    "::"
+                } else if body[..s].ends_with('.') && !body[..s].ends_with("..") {
+                    "."
+                } else {
+                    ""
+                };
+                out.insert(format!("{kind}{}", &body[s..i]));
             } else if b[..s].ends_with(b"let ")
                 && (b[i..].starts_with(b" = |") || b[i..].starts_with(b" = move |"))
             {
@@ -168,15 +208,14 @@ pub(crate) fn reaches_identity_from<'a>(
         for (defs, path) in frontier {
             for def in defs {
                 for c in callees(def) {
+                    let name = c.trim_start_matches([':', '.']);
                     let mut p = path.clone();
-                    p.push(c.clone());
-                    if IDENTITY_FNS.contains(&c.as_str()) {
+                    p.push(name.to_string());
+                    if IDENTITY_FNS.contains(&name) {
                         return Some(p);
                     }
                     if seen.insert(c.clone()) {
-                        if let Some(d) = fns.get(&c) {
-                            next.push((d.as_slice(), p));
-                        }
+                        next.extend(definitions(fns, &c).map(|d| (d, p.clone())));
                     }
                 }
             }
@@ -353,6 +392,35 @@ mod tests {
             assert_eq!(reaches_identity(&fns, local), None, "{local}");
         }
         for reaching in ["calls", "inside"] {
+            assert!(reaches_identity(&fns, reaching).is_some(), "{reaching}");
+        }
+    }
+
+    /// `x.get(..)` calls a method and `get(..)` a free function; a path can
+    /// name either.
+    #[test]
+    fn a_method_call_and_a_free_call_reach_their_own_kind() {
+        let files = vec!["fn get(a: f64) -> bool { js_jsvalue_equals(a, a) != 0 }\n\
+             fn same(&self, a: f64) -> bool { js_jsvalue_equals(a, a) != 0 }\n\
+             fn dotted_free(v: &Bag) -> bool { v.get(0) }\n\
+             fn bare_method(a: f64) -> bool { same(a) }\n\
+             fn bare_free(a: f64) -> bool { get(a) }\n\
+             fn range_to_free(a: f64) -> bool { (0..get(a)).is_empty() }\n\
+             fn dotted_method(v: &Bag) -> bool { v.same(0.0) }\n\
+             fn path_to_free(a: f64) -> bool { bag::get(a) }\n\
+             fn path_to_method(v: &Bag) -> bool { Bag::same(v, 0.0) }\n"
+            .to_string()];
+        let fns = fn_bodies(&files);
+        for other_kind in ["dotted_free", "bare_method"] {
+            assert_eq!(reaches_identity(&fns, other_kind), None, "{other_kind}");
+        }
+        for reaching in [
+            "bare_free",
+            "range_to_free",
+            "dotted_method",
+            "path_to_free",
+            "path_to_method",
+        ] {
             assert!(reaches_identity(&fns, reaching).is_some(), "{reaching}");
         }
     }
