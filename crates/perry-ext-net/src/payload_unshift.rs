@@ -93,9 +93,16 @@ enum Put {
     Ended,
 }
 
-fn flows(socket: OwnerLink) -> bool {
+/// Whether received bytes go to `'data'`. The listener of a `for await` loop
+/// does not set `flowing`, and data reaches it all the same.
+fn flowing(state: Option<bool>, listeners: usize) -> bool {
+    state.unwrap_or(listeners != 0)
+}
+
+fn flows(owner: f64, socket: OwnerLink) -> bool {
+    let listeners = events::listener_count(owner, "data");
     // SAFETY: The retained link belongs to this agent; projection checks family/open lifecycle.
-    unsafe { p::socket_ptr(socket).is_ok_and(|payload| (*payload).ext.flowing == Some(true)) }
+    unsafe { p::socket_ptr(socket).is_ok_and(|payload| flowing((*payload).ext.flowing, listeners)) }
 }
 
 pub(crate) fn unshift(owner: f64, chunk: f64, encoding: f64) -> f64 {
@@ -108,7 +115,7 @@ pub(crate) fn unshift(owner: f64, chunk: f64, encoding: f64) -> f64 {
     let value = JsValue::from_bits(chunk.get().to_bits());
     if value.is_null() {
         // A paused socket ends once it is read again.
-        if payload_io::end_reading(owner.get()) && flows(socket) {
+        if payload_io::end_reading(owner.get()) && flows(owner.get(), socket) {
             queue_read_end(owner.get());
         }
         return boolean(false);
@@ -131,7 +138,10 @@ pub(crate) fn unshift(owner: f64, chunk: f64, encoding: f64) -> f64 {
             Put::Held(false)
         } else if fields.read_end_emitted {
             Put::Ended
-        } else if fields.flowing == Some(true) && listeners != 0 && fields.read_buffer.is_empty() {
+        } else if flowing(fields.flowing, listeners)
+            && listeners != 0
+            && fields.read_buffer.is_empty()
+        {
             // Bytes are not decoded: only text gets the socket's encoding.
             Put::Now(fields.encoding.filter(|_| value.is_any_string()))
         } else {
