@@ -295,6 +295,11 @@ pub(crate) unsafe fn store_proven_own_slot(
         if bits & 0x7ff0_0000_0000_0000 != 0x7ff0_0000_0000_0000
             && rep != super::field_rep::REP_SPECIAL
         {
+            // An `Any` slot may hold a reference the snapshot reaches, which
+            // the Number drops (an `F64` lane holds a raw double).
+            if rep == super::field_rep::REP_ANY {
+                crate::gc::satb_pre_store(address);
+            }
             // GC_STORE_AUDIT(POINTER_FREE): a canonical finite Number.
             address.write(bits);
             return true;

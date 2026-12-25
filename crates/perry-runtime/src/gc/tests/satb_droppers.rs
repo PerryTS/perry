@@ -151,6 +151,73 @@ unsafe fn cut_numeric_store_site(h: usize, _x: u64) {
     );
     assert_eq!(stored.to_bits(), NUMBER);
 }
+/// [`make_shaped`]'s object with the birth mark of a program's own `{}`: the
+/// store probe refuses a class-less receiver without it.
+unsafe fn make_plain(x: u64) -> usize {
+    let obj = make_shaped(x);
+    crate::object::mark_object_plain_ordinary(obj as *mut _);
+    obj
+}
+/// The computed-key store's complete probe. While a cycle marks, the atom index
+/// answers no lookup, so `o[key] = n` with a short computed key comes here and
+/// not to `own_set`.
+unsafe fn store_number_by_atom(h: usize, key: u64, name: &str) {
+    let hash = crate::object::key_bytes_hash(name.as_ptr(), name.len());
+    let stored = crate::object::layout_probe::probe_store_atom(
+        crate::object::shapes::ordinary_dir_addr(),
+        ptr_bits(h),
+        key,
+        hash,
+        f64::from_bits(NUMBER),
+    );
+    use crate::object::layout_probe::KeyedStore;
+    let answer = match stored {
+        KeyedStore::Stored => "Stored",
+        KeyedStore::Append(..) => "Append",
+        KeyedStore::Complete(_) => "Complete",
+        KeyedStore::Unresolved => "Unresolved",
+    };
+    assert_eq!(answer, "Stored", "the store probe's answer for `{name}`");
+}
+unsafe fn cut_numeric_computed_store(h: usize, _x: u64) {
+    let key = crate::JSValue::string_ptr(delete_key("sdel_a") as *mut _).bits();
+    store_number_by_atom(h, key, "sdel_a");
+}
+unsafe fn cut_numeric_own_store(h: usize, _x: u64) {
+    assert!(crate::object::shape_store::try_own_store(
+        h as *mut _,
+        delete_key("sdel_a"),
+        f64::from_bits(NUMBER),
+    ));
+}
+/// [`make_plain`]'s object with `x` in an overflow entry only.
+unsafe fn make_overflowed(x: u64) -> usize {
+    let obj = make_plain(NUMBER) as *mut crate::object::ObjectHeader;
+    crate::object::overflow::insert(obj, delete_key("sdel_c"), x, 0);
+    let holder = promote_holder(ptr_bits(obj as usize));
+    let table = crate::object::overflow::table(holder as *const _);
+    assert!(
+        !table.is_null() && !crate::arena::pointer_in_nursery(table as usize),
+        "premise: the overflow table is old"
+    );
+    holder
+}
+unsafe fn cut_numeric_overflow_store(h: usize, _x: u64) {
+    let table = crate::object::overflow::table(h as *const _);
+    let key = *crate::object::overflow::key_at(table, (*table).length - 1);
+    store_number_by_atom(h, key, "sdel_c");
+}
+/// Ages the holder and its storage into the old space, the only space a
+/// budgeted full marks (R-YOUNG-OUT): a young holder is never white. Only the
+/// fixture's chain may reach the holder afterwards, so the root is emptied.
+unsafe fn promote_holder(bits: u64) -> usize {
+    let root = Box::into_raw(Box::new(bits));
+    js_gc_register_global_root(root as i64);
+    promote_young_space_for_tests();
+    let holder = (*root & POINTER_MASK) as usize;
+    *root = NUMBER;
+    holder
+}
 thread_local! {
     /// The live WeakMap key of the current fixture (rooted for its run).
     static WEAK_KEY: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -167,15 +234,7 @@ unsafe fn make_weakmap(x: u64) -> usize {
         f64::from_bits(k),
         f64::from_bits(x),
     );
-    // A WeakMap is born young, and the young space is outside the budgeted
-    // full (R-YOUNG-OUT): a young holder is never white, so the fixture makes
-    // the holder old (the other droppers' holders are born old).
-    let map_root = Box::into_raw(Box::new(map_bits));
-    js_gc_register_global_root(map_root as i64);
-    promote_young_space_for_tests();
-    let map = (*map_root & POINTER_MASK) as usize;
-    // Only the chain may reach the holder: empty the promotion root.
-    *map_root = NUMBER;
+    let map = promote_holder(map_bits);
     assert!(
         !crate::arena::pointer_in_nursery(map),
         "premise: the WeakMap is old"
@@ -250,6 +309,21 @@ const DROPPERS: &[Dropper] = &[
         name: "numeric store site",
         make: make_shaped,
         cut: cut_numeric_store_site,
+    },
+    Dropper {
+        name: "numeric computed-key store",
+        make: make_plain,
+        cut: cut_numeric_computed_store,
+    },
+    Dropper {
+        name: "numeric own-slot store",
+        make: make_plain,
+        cut: cut_numeric_own_store,
+    },
+    Dropper {
+        name: "numeric overflow store",
+        make: make_overflowed,
+        cut: cut_numeric_overflow_store,
     },
     Dropper {
         name: "WeakMap delete",
