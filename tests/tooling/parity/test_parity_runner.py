@@ -377,6 +377,43 @@ class Verdicts(Repo):
         self.assertEqual(self.run_cli()[0], 2)
 
 
+class CappedOutput(Repo):
+    def test_only_the_prefix_is_kept_but_the_whole_output_is_counted(self):
+        path = self.root / "output"
+        with mock.patch.object(parity, "MAX_OUTPUT_LINES", 2), \
+                mock.patch.object(Path, "read_bytes", side_effect=AssertionError("unbounded read")):
+            for raw, expected in [
+                (b"", ""), (b"\x00", ""), (b"a\r\n\xff\x00", "a\r\n\ufffd"),
+                (b"a\n\n\0", "a\n"),
+                (b"a\nb\nc\nd", "a\nb\nTRUNCATED at 2 lines (total: 4)"),
+                (b"a\nb\nc\n", "a\nb\nTRUNCATED at 2 lines (total: 3)"),
+            ]:
+                path.write_bytes(raw)
+                self.assertEqual(parity.read_capped(path), expected)
+
+    def test_failed_native_compile_reads_its_diagnostics_once(self):
+        write(self.root / "tests/fixtures/programs/a.ts", "// perry-compile-fail\n")
+        with mock.patch.object(parity, "read_capped", wraps=parity.read_capped) as read:
+            code, data = self.run_cli()
+        self.assertEqual((code, self.statuses(data)), (1, {"a": "compile_fail"}))
+        self.assertEqual(sum(call.args[0].name == "compile" for call in read.call_args_list), 1)
+
+    def test_js_runtime_retry_reports_the_second_failure(self):
+        source = write(self.root / "a.ts")
+        ctx = {"root": self.root, "mode": "fast", "perry": "perry"}
+
+        def fail(cmd, timeout, root, env, log):
+            write(log, "second failure" if "--enable-js-runtime" in cmd else "perry-jsruntime")
+            return 1
+
+        with mock.patch.object(parity, "run", fail):
+            _, status, detail = parity.compile_case(ctx, "a", source, "", parity.parse_headers(""),
+                                                    source, [], self.root)
+        self.assertEqual(status, "compile_fail")
+        self.assertIn("second failure", detail)
+        self.assertNotIn("perry-jsruntime", detail)
+
+
 class RunTimeout(Repo):
     def test_a_case_that_asks_for_more_time_gets_it(self):
         programs = self.root / "tests/fixtures/programs"

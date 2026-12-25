@@ -263,11 +263,17 @@ def run(cmd, timeout, cwd, env, out_path) -> int:
 
 
 def read_capped(path: Path) -> str:
-    lines = path.read_bytes().decode("utf-8", "replace").replace("\x00", "").split("\n")
-    if lines and lines[-1] == "":
-        lines.pop()
-    if len(lines) > MAX_OUTPUT_LINES:
-        lines = lines[:MAX_OUTPUT_LINES] + [f"TRUNCATED at {MAX_OUTPUT_LINES} lines (total: {len(lines)})"]
+    lines, total = [], 0
+    with path.open("rb") as stream:
+        for raw in stream:
+            # An unterminated tail of NULs vanishes before the line count.
+            if not raw.strip(b"\x00"):
+                break
+            total += 1
+            if total <= MAX_OUTPUT_LINES:
+                lines.append(raw.removesuffix(b"\n").decode("utf-8", "replace").replace("\x00", ""))
+    if total > MAX_OUTPUT_LINES:
+        lines.append(f"TRUNCATED at {MAX_OUTPUT_LINES} lines (total: {total})")
     return "\n".join(lines)
 
 
@@ -368,11 +374,15 @@ def compile_case(ctx: dict, cid: str, path: Path, text: str, hdr: dict, source: 
         program = [str(output)]
     compile_line = [ctx["perry"], *compile_cmd, *flags, str(source), *target, "-o", str(output)]
     code = run(compile_line, budget, root, env, work / "compile")
-    if code != 0 and not web and "perry-jsruntime" in read_capped(work / "compile"):
-        compile_line.insert(-3, "--enable-js-runtime")
-        code = run(compile_line, budget, root, env, work / "compile")
     if code != 0:
-        tail = "".join(f"\n       {line}" for line in read_capped(work / "compile").splitlines()[-3:])
+        diagnostics = read_capped(work / "compile")
+        if not web and "perry-jsruntime" in diagnostics:
+            compile_line.insert(-3, "--enable-js-runtime")
+            code = run(compile_line, budget, root, env, work / "compile")
+            if code != 0:
+                diagnostics = read_capped(work / "compile")
+    if code != 0:
+        tail = "".join(f"\n       {line}" for line in diagnostics.splitlines()[-3:])
         # A compiler that dies or hangs is a crash, which no snapshot accepts.
         if abnormal(code):
             return None, "crash", f"compiler exit {code}" + tail
