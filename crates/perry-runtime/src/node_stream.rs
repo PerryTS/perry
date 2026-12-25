@@ -2192,7 +2192,9 @@ pub(crate) use proto_methods::{
 use state_record::*;
 pub(crate) use state_record::{
     follow_replaced_state, is_stream_record_word, js_node_http_request_lean_flags,
-    mark_http_incoming, record_alias_word, response_own_state, store_record_alias_word,
+    js_node_stream_end_done, js_node_stream_error_pending, js_node_stream_finished_error,
+    js_node_stream_readable_closed, js_node_stream_readable_renewed, mark_http_incoming,
+    record_alias_word, response_own_state, store_record_alias_word,
 };
 #[cfg(test)]
 pub(crate) use state_record::{

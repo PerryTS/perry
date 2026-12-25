@@ -1155,3 +1155,34 @@ fn http_receivers_without_payloads_keep_distinct_lean_state() {
         TAG_UNDEFINED
     );
 }
+
+/// The error `finished()` reports: that of the writable side comes first.
+pub(crate) fn js_node_stream_finished_error(stream: f64) -> Option<f64> {
+    get_hidden_value(stream, hidden_error_key()).or_else(|| readable_hidden_error(stream))
+}
+
+/// `destroy(err)` was called, and 'error' is still to come.
+pub(crate) fn js_node_stream_error_pending(stream: f64) -> bool {
+    has_writable_side(stream)
+        && stream_errored(stream)
+        && get_hidden_value(stream, hidden_error_key()).is_none()
+}
+
+pub(crate) fn js_node_stream_readable_renewed(stream: f64) -> bool {
+    has_writable_side(stream) && readable_side_renewed(stream)
+}
+
+/// `finished()` does not wait for 'end' any more: it was emitted, or nothing is
+/// left to read and no automatic 'close' is awaited instead.
+pub(crate) fn js_node_stream_end_done(stream: f64) -> bool {
+    !js_node_stream_has_readable_side(stream)
+        || has_truthy_hidden(stream, hidden_end_emitted_key())
+        || stream_hidden_ended(stream)
+            && pending_readable_chunk_count(stream) == 0
+            && (has_writable_side(stream) || !stream_emit_close_enabled(stream))
+}
+
+/// No 'close' of the readable side comes any more.
+pub(crate) fn js_node_stream_readable_closed(stream: f64) -> bool {
+    readable_side_flag(stream, Slot::Closed)
+}
