@@ -58,8 +58,8 @@ pub fn symbol(prefix: &str, function: &str) -> String {
 /// Module metadata that tells the back end this is native code.
 pub(crate) const MARKER: &str = "perry.native_mode";
 
-/// The IR of a native file.
-pub fn emit(module: &NativeModule, prefix: &str, triple: &str) -> String {
+/// The IR of the native files of a program.
+pub fn emit(module: &NativeModule, triple: &str) -> String {
     let mut out = format!("target triple = \"{triple}\"\n\n");
     for (index, global) in module.globals.iter().enumerate() {
         let _ = writeln!(
@@ -69,34 +69,14 @@ pub fn emit(module: &NativeModule, prefix: &str, triple: &str) -> String {
             constant(global)
         );
     }
-    let symbols: Vec<String> = module
-        .functions
-        .iter()
-        .map(|function| symbol(prefix, &function.name))
-        .collect();
     let _ = writeln!(out, "!{MARKER} = !{{!0}}\n!0 = !{{}}");
     emit_fields(module, &mut out);
-    let mut declared = std::collections::HashSet::new();
-    for import in &module.imports {
-        if !declared.insert(&import.symbol) {
-            continue;
-        }
-        let params: Vec<&str> = import.params.iter().map(|ty| signature_type(*ty)).collect();
-        let _ = writeln!(
-            out,
-            "declare hidden {} @{}({})",
-            result_type(import.result),
-            import.symbol,
-            params.join(", ")
-        );
-    }
     let has_jsconv = triple.starts_with("arm64-apple") || triple.starts_with("aarch64-apple");
     let mut to_int32 = false;
     let mut hides_zero = false;
-    for (function, symbol) in module.functions.iter().zip(&symbols) {
+    for function in &module.functions {
         let mut emitter = Emitter {
             module,
-            symbols: &symbols,
             has_jsconv,
             to_int32: false,
             hides_zero: false,
@@ -105,7 +85,7 @@ pub fn emit(module: &NativeModule, prefix: &str, triple: &str) -> String {
             block: "entry".to_string(),
             is_terminated: false,
         };
-        emitter.function(function, symbol);
+        emitter.function(function);
         to_int32 |= emitter.to_int32;
         hides_zero |= emitter.hides_zero;
         out.push_str(&emitter.out);
@@ -239,7 +219,6 @@ struct Place {
 
 struct Emitter<'a> {
     module: &'a NativeModule,
-    symbols: &'a [String],
     has_jsconv: bool,
     to_int32: bool,
     hides_zero: bool,
@@ -251,7 +230,7 @@ struct Emitter<'a> {
 }
 
 impl Emitter<'_> {
-    fn function(&mut self, function: &Function, symbol: &str) {
+    fn function(&mut self, function: &Function) {
         let params: Vec<String> = function
             .params
             .iter()
@@ -260,13 +239,14 @@ impl Emitter<'_> {
             .collect();
         let _ = writeln!(
             self.out,
-            "\ndefine {} {} @{symbol}({}) #0 {{\nentry:",
+            "\ndefine {} {} @{}({}) #0 {{\nentry:",
             if function.is_exported {
                 "hidden"
             } else {
                 "internal"
             },
             result_type(function.result),
+            function.symbol,
             params.join(", ")
         );
         for (index, local) in function.locals.iter().enumerate() {
@@ -585,24 +565,18 @@ impl Emitter<'_> {
                 machine => format!("{} {text}", ty(machine)),
             });
         }
-        let (symbol, result) = match callee {
-            Callee::Function(index) => (
-                &self.symbols[index as usize],
-                self.module.functions[index as usize].result,
-            ),
-            Callee::Import(index) => {
-                let import = &self.module.imports[index as usize];
-                (&import.symbol, import.result)
-            }
+        let function = match callee {
+            Callee::Function(index) => &self.module.functions[index as usize],
             Callee::Free => {
                 self.line(&format!("call void @free({})", texts.join(", ")));
                 return String::new();
             }
         };
+        let result = function.result;
         let call = format!(
             "call {} @{}({})",
             result_type(result),
-            symbol,
+            function.symbol,
             texts.join(", ")
         );
         match result {

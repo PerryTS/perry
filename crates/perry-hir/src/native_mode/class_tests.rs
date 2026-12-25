@@ -1,5 +1,6 @@
-use super::lower_tests::{hir, lower, refuses, text};
-use super::{interface, ir::Machine};
+use super::call_native_object;
+use super::ir::Machine;
+use super::lower_tests::{hir, lower, lower_files, refuses, text};
 
 const ITEM: &str = "class Item {
     value: u64 = 0n
@@ -22,7 +23,7 @@ fn body(code: &str) -> String {
     let function = module
         .functions
         .iter()
-        .find(|function| function.name == "f");
+        .find(|function| function.symbol == "a.ts:f");
     format!("{:?}", function.expect("the function").body)
 }
 
@@ -75,7 +76,7 @@ fn a_constructor_sets_every_field_first() {
     let constructor = module
         .functions
         .iter()
-        .find(|function| function.name == "A.constructor")
+        .find(|function| function.symbol == "a.ts:A.constructor")
         .expect("a constructor");
     assert_eq!(constructor.params.len(), 2);
     let text = format!("{:?}", constructor.body);
@@ -148,23 +149,83 @@ fn refuses_what_an_object_cannot_do() {
 }
 
 #[test]
-fn an_object_does_not_leave_its_file_yet() {
-    let taken = hir(&format!("{ITEM}export function f(item: Item): void {{}}"));
-    let error = interface(&taken, &|name| name.to_string()).expect_err("an object");
+fn native_files_share_classes() {
+    // `list.ts` never names `Item`, and the two classes name each other.
+    let module = lower_files(&[
+        (
+            "item.ts",
+            "import { type List } from \"./list.ts\"
+            export class Item { value: u64 = 1n; owner: List | null = null
+              get twice(): u64 { return this.value * 2n } }
+            export function make(): Item { return new Item() }",
+        ),
+        (
+            "list.ts",
+            "import { make, Item as Entry } from \"./item.ts\"
+            export class List { first: Entry | null = null; other: Other | null = null }
+            class Other { x: u32 = 0 }
+            export function f(list: List): u64 {
+              const item = make()
+              item.owner = list
+              list.first = item
+              return item.twice + item.owner.first.value
+            }",
+        ),
+    ])
+    .expect("both files are native");
+    let names: Vec<&str> = module
+        .structs
+        .iter()
+        .map(|class| class.name.as_str())
+        .collect();
+    assert_eq!(names, ["Item", "List", "Other"]);
+}
+
+#[test]
+fn classes_of_the_same_name_in_two_files_differ() {
+    let files = [
+        (
+            "a.ts",
+            "import { make } from \"./b.ts\"
+            class Item { x: u32 = 0 }
+            export function f(): u32 { const item: Item = make(); return item.x }",
+        ),
+        (
+            "b.ts",
+            "class Item { y: u64 = 0n }\nexport function make(): Item { return new Item() }",
+        ),
+    ];
+    let (file, error) = lower_files(&files).expect_err("two classes");
+    assert_eq!(file, 0);
     assert!(
         error
             .to_string()
-            .contains("cannot take or return an object yet"),
+            .contains("a `Item` cannot be used as a `Item`"),
         "{error}"
     );
-    let exported = hir("export class A { x: u32 = 0 }");
-    let error = interface(&exported, &|name| name.to_string()).expect_err("a class");
-    assert!(
-        error
-            .to_string()
-            .contains("cannot export the class `A` yet"),
-        "{error}"
-    );
+}
+
+#[test]
+fn regular_code_does_not_see_objects_yet() {
+    let mut module = hir(&format!(
+        "import {{ type Other, LIMIT, twice }} from \"./b.ts\"\nexport {ITEM}
+        export function f(item: Item): void {{}}
+        export function g(): Item | null {{ return null }}
+        export function h(other: Other): void {{}}
+        export const DOUBLE = LIMIT * 2
+        export function plain(x: u32): u32 {{ return twice(x) }}"
+    ));
+    let entries = call_native_object(&mut module, &|name| name.to_string()).expect("entries");
+    let symbols: Vec<&str> = entries.iter().map(|entry| entry.symbol.as_str()).collect();
+    assert_eq!(symbols, ["plain"]);
+    assert!(module.classes.is_empty());
+    assert_eq!(module.type_exports.len(), 1, "{:?}", module.type_exports);
+    assert_eq!(module.exports.len(), 2, "{:?}", module.exports);
+    let [import] = module.imports.as_slice() else {
+        panic!("{:?}", module.imports);
+    };
+    assert_eq!(import.source, "./b.ts");
+    assert_eq!(import.specifiers.len(), 1, "{:?}", import.specifiers);
 }
 
 #[test]

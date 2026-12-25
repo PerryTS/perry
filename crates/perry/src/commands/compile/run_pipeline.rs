@@ -1018,7 +1018,9 @@ fn compile_target(
         }
     }
 
-    for path in super::native_files::write_objects(&ctx, target.as_deref(), &object_output_dir)? {
+    if let Some(path) =
+        super::native_files::write_object(&ctx, target.as_deref(), &object_output_dir)?
+    {
         obj_cleanup_paths.push(path.clone());
         obj_paths.push(path);
     }
