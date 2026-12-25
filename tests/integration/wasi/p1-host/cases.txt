@@ -3,6 +3,7 @@ discard_reuse
 discard_resizable
 echo
 fd_reuse
+http_agent
 http_server
 listen_addrs
 listen_exhausted

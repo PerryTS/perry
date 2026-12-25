@@ -23,6 +23,7 @@ import os
 import queue
 import re
 import socket
+import struct
 import subprocess
 import sys
 import threading
@@ -46,7 +47,7 @@ class Run:
     def __init__(self, host: Path, wasm: Path, listen: int, signals: list[str], stats: Path,
                  listen_at: int | None = None, announce: bool = True,
                  dns: list[str] = (), peer_port: int = 0, peer: socket.socket | None = None,
-                 host_args: list[str] = ()):
+                 host_args: list[str] = (), pipe_stdin: bool = False):
         command = [str(host), "--stats", str(stats), *host_args]
         for _ in range(listen):
             command += ["--listen", f"{listen_at}=127.0.0.1:0" if listen_at else "127.0.0.1:0"]
@@ -61,7 +62,8 @@ class Run:
         if peer_port:
             command += ["--env", f"PEER_PORT={peer_port}"]
         self.process = subprocess.Popen(
-            command + [str(wasm)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            command + [str(wasm)], stdin=subprocess.PIPE if pipe_stdin else None,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         # The host announces every listener before the guest starts.
         self.addrs = [self.process.stderr.readline().split()[-1] for _ in range(listen)]
         self.lines: queue.Queue[str | None] = queue.Queue()
@@ -171,6 +173,7 @@ class Case:
     # The program dials PEER_PORT: "listen" is a peer the case serves, "closed"
     # a port nothing listens on.
     peer: str = ""
+    pipe_stdin: bool = False
     # The fixture to compile when it is not the case's own name.
     source: str = ""
     # Built with PERRY_WASM_DISCARD=1: the module imports perry_host.discard_pages.
@@ -299,6 +302,29 @@ def mixed(run: Run) -> None:
 
 def attempts(n: int) -> Callable[[dict], None]:
     return lambda s: check(s["connect_attempts"] == n, f"{s['connect_attempts']} connect attempts, expected {n}")
+
+
+@case("http_agent", net=True, peer="listen", pipe_stdin=True, stats=attempts(2),
+      stdout="reused false\nreused true\nidle\nreused false\n")
+def http_agent(run: Run) -> None:
+    reply = b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"
+    run.peer.settimeout(TIMEOUT)
+    with run.peer.accept()[0] as conn, conn.makefile("rb") as requests:
+        conn.settimeout(TIMEOUT)
+        for _ in range(2):
+            assert requests.readline().startswith(b"GET / ")
+            while requests.readline().strip():
+                pass
+            conn.sendall(reply)
+        run.expect("idle")
+        # A blocking close with linger waits for the FIN to be acknowledged.
+        # shutdown(SHUT_WR) can return before the guest's socket is readable.
+        conn.setblocking(True)
+        conn.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, TIMEOUT))
+    with run.process.stdin as signal:
+        signal.write("x")
+    run.expect("reused false")
+    assert run.serve_once(reply).startswith(b"GET / ")
 
 
 @case("net_dns_delayed", net=True, listen=1, peer="listen", dns=["slow.test=127.0.0.1,delay=400"],
@@ -466,7 +492,7 @@ def run_case(c: Case, host: Path, wasm: Path, out: Path) -> str | None:
             peer.close()  # the port stays unbound: connecting to it is refused
             peer = None
     run = Run(host, wasm, c.listen, c.signals, stats_path, c.listen_at, c.announce,
-              c.dns, peer_port, peer, c.host_args)
+              c.dns, peer_port, peer, c.host_args, c.pipe_stdin)
     try:
         if c.drive:
             c.drive(run)
