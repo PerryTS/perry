@@ -73,6 +73,21 @@ pub(super) fn hand_out_rest(stream: f64) {
     }
 }
 
+/// The resume tick of a Readable destroyed since. It comes before the 'close'
+/// in node, so `flow()` still hands out the buffer.
+pub(super) fn hand_out_destroyed(stream: f64) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    let s = || stream.get_nanbox_f64();
+    while readable_is_flowing(s()) && pending_readable_chunk_count(s()) > 0 {
+        let pending = ensure_hidden_array(s(), hidden_readable_pending_key());
+        let pending = raw_ptr_from_value(pending) as *mut crate::array::ArrayHeader;
+        let chunk = scope.root_nanbox_f64(crate::array::js_array_shift_f64(pending));
+        readable_from_promises::consume_readable_buffered_front(s(), chunk.get_nanbox_f64());
+        emit_readable_data_unchecked(s(), chunk.get_nanbox_f64());
+    }
+}
+
 fn high_water_mark(stream: f64) -> f64 {
     get_hidden_value(stream, hidden_hwm_key()).unwrap_or_else(|| default_hwm(false))
 }

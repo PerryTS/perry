@@ -6,8 +6,8 @@ use crate::node_stream::Slot;
 use crate::value::JSValue;
 
 use super::{
-    get_hidden_value, has_truthy_hidden, hidden_error_key, set_hidden_value,
-    stream_value_from_handle, this_value, TAG_FALSE, TAG_NULL, TAG_TRUE, TAG_UNDEFINED,
+    get_hidden_value, hidden_error_key, set_hidden_value, stream_value_from_handle, this_value,
+    TAG_FALSE, TAG_NULL, TAG_TRUE, TAG_UNDEFINED,
 };
 
 pub(super) extern "C" fn ns_destroy_error_microtask(
@@ -20,6 +20,8 @@ pub(super) extern "C" fn ns_destroy_error_microtask(
     let scope = crate::gc::RuntimeHandleScope::new();
     let stream = scope.root_nanbox_u64(js_closure_get_capture_ptr(closure, 0) as u64);
     let closure = scope.root_raw_const_ptr(closure);
+    let scheduled = f64::from_bits(TAG_FALSE);
+    set_hidden_value(stream.get_nanbox_f64(), Slot::CloseScheduled, scheduled);
     super::follow_replaced_state(stream.get_nanbox_f64());
     let err = closure.with_const_ptr(|c| js_closure_get_capture_f64(c, 1));
     let bits = err.to_bits();
@@ -39,10 +41,19 @@ pub(super) extern "C" fn ns_destroy_error_microtask(
         );
     }
     let after_end = closure.with_const_ptr(|c| js_closure_get_capture_f64(c, 2));
-    super::mark_stream_closed_and_emit_close(
-        stream.get_nanbox_f64(),
-        after_end.to_bits() == TAG_TRUE,
-    );
+    let after_end = after_end.to_bits() == TAG_TRUE;
+    // A state given to a Readable since `destroy()` keeps neither the error nor
+    // `closed`: node notes both at `destroy()`.
+    if !super::has_writable_side(stream.get_nanbox_f64())
+        && !super::stream_destroyed(stream.get_nanbox_f64())
+    {
+        let none = f64::from_bits(TAG_UNDEFINED);
+        set_hidden_value(stream.get_nanbox_f64(), hidden_error_key(), none);
+        set_hidden_value(stream.get_nanbox_f64(), Slot::DestroyError, none);
+        super::emit_close(stream.get_nanbox_f64(), after_end);
+        return none;
+    }
+    super::mark_stream_closed_and_emit_close(stream.get_nanbox_f64(), after_end);
     f64::from_bits(TAG_UNDEFINED)
 }
 
@@ -92,7 +103,16 @@ fn queue_destroy_events(stream: f64, err: f64, after_end: bool) {
         );
         return;
     }
-    crate::builtins::js_queue_microtask(closure as i64);
+    // Without a writable side, all flags go with the state.
+    if !super::has_writable_side(stream.get_nanbox_f64()) {
+        crate::builtins::js_queue_microtask(closure as i64);
+        return;
+    }
+    // node's `process.nextTick(emitErrorAndCloseNT)`: a state that the program
+    // gives the stream before the tick is the one that is closed.
+    crate::builtins::js_queue_next_tick(closure as i64);
+    let scheduled = f64::from_bits(TAG_TRUE);
+    set_hidden_value(stream.get_nanbox_f64(), Slot::CloseScheduled, scheduled);
 }
 
 pub(super) fn destroy_stream(stream: f64, err: f64) {

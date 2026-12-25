@@ -103,6 +103,8 @@ stream_slots! {
     PipelineCallbackDone,
     ReadableLivePush,
     CloseEmitted,
+    /// `destroy()` queued the tick that emits 'close'.
+    CloseScheduled,
     Construct,
     ConstructEvent,
     ConstructPending,
@@ -506,8 +508,6 @@ const READABLE_STATE_SLOTS: [Slot; 14] = [
     Slot::EndEmitted,
     Slot::Disturbed,
 ];
-/// The constructor's options, which a writable side keeps.
-const SHARED_OPTION_SLOTS: [Slot; 2] = [Slot::AutoDestroy, Slot::EmitClose];
 
 /// What `destroy()` leaves in the state of the readable side. A stream with a
 /// writable side has one such set for both sides, as node keeps the two in
@@ -524,6 +524,8 @@ const SIDE_DIFFERS: u64 = 1;
 const SIDE_DESTROYED: u64 = 2;
 const SIDE_CLOSED: u64 = 4;
 const SIDE_CLOSE_EMITTED: u64 = 8;
+/// `emitClose: false`.
+const SIDE_KEEPS_CLOSE: u64 = 16;
 
 /// `flag`, one of those `destroy()` sets, on the readable side of the stream
 /// whose record has `shared` for it and `side` in `ReadableSideFlags`.
@@ -576,10 +578,22 @@ pub(super) fn sides_differ(stream: f64) -> bool {
     read_slot(stream, Slot::ReadableSideFlags).is_some()
 }
 
+/// The state given to the readable side wants 'close': one side is enough.
+pub(super) fn given_state_emits_close(stream: f64) -> bool {
+    sides_differ(stream) && readable_side(stream).flags & SIDE_KEEPS_CLOSE == 0
+}
+
 /// `stream` was destroyed, but its readable side has a state that was not.
 #[inline]
 pub(super) fn readable_side_renewed(stream: f64) -> bool {
     writable_destroyed(stream) && !readable_side_flag(stream, Slot::Destroyed)
+}
+
+/// Such a stream before its queued 'close', or [`reads_after_close`]: node's
+/// loop reads what is buffered and is done.
+pub(super) fn loop_reads_the_rest(stream: f64) -> bool {
+    reads_after_close(stream)
+        || has_truthy_hidden(stream, Slot::CloseScheduled) && readable_side_renewed(stream)
 }
 
 /// Set `flag` of a readable side that has its own.
@@ -683,7 +697,12 @@ fn shared_side(stream: f64) -> ReadableSide {
     ReadableSide {
         flags: flag(Slot::Destroyed, SIDE_DESTROYED)
             | flag(Slot::Closed, SIDE_CLOSED)
-            | flag(Slot::CloseEmitted, SIDE_CLOSE_EMITTED),
+            | flag(Slot::CloseEmitted, SIDE_CLOSE_EMITTED)
+            | if read_slot(stream, Slot::EmitClose).is_some_and(|v| v.to_bits() == TAG_FALSE) {
+                SIDE_KEEPS_CLOSE
+            } else {
+                0
+            },
         errors: [bits(Slot::ReadableError), bits(Slot::DestroyError)],
     }
 }
@@ -717,6 +736,12 @@ fn set_readable_side(stream: f64, side: ReadableSide) {
         write_slot(stream, Slot::Destroyed, flag(SIDE_DESTROYED));
         write_slot(stream, Slot::Closed, flag(SIDE_CLOSED));
         write_slot(stream, Slot::CloseEmitted, flag(SIDE_CLOSE_EMITTED));
+        let emits = if side.flags & SIDE_KEEPS_CLOSE == 0 {
+            TAG_TRUE
+        } else {
+            TAG_FALSE
+        };
+        write_slot(stream, Slot::EmitClose, f64::from_bits(emits));
         write_slot(stream, Slot::ReadableError, error);
         write_slot(stream, Slot::DestroyError, destroy_error);
         return;
@@ -814,6 +839,16 @@ pub(crate) fn state_is_of_another(stream: f64) -> bool {
         .is_some_and(|owner| !same_object(owner, stream))
 }
 
+/// `state` is one the stream had before, and its 'end' was emitted.
+pub(super) fn is_ended_former_state(stream: f64, state: f64) -> bool {
+    if read_slot(stream, Slot::HeldReadableState).is_none_or(|held| same_object(held, state)) {
+        return false;
+    }
+    crate::object::field_get_set::runtime_read_site::object_receiver(state)
+        .and_then(super::state_view::state_owner)
+        .is_some_and(|owner| has_truthy_hidden(owner, Slot::EndEmitted))
+}
+
 #[inline]
 fn same_object(a: f64, b: f64) -> bool {
     (a.to_bits() ^ b.to_bits()) & crate::value::POINTER_MASK == 0
@@ -844,12 +879,10 @@ fn exchange_states(stream: f64, state: *mut ObjectHeader, owner: f64) -> bool {
     set_readable_side(owner, own);
     if read_slot(stream, Slot::WritableFlag).is_none() {
         if read_slot(owner, Slot::WritableFlag).is_none() {
-            SHARED_OPTION_SLOTS.into_iter().for_each(exchange);
+            exchange(Slot::AutoDestroy);
         } else {
-            // The owner's writable side keeps them.
-            for slot in SHARED_OPTION_SLOTS {
-                write_slot(stream, slot, word(owner, slot));
-            }
+            // The owner's writable side keeps it.
+            write_slot(stream, Slot::AutoDestroy, word(owner, Slot::AutoDestroy));
         }
     }
     let displaced = word(stream, Slot::HeldReadableState);

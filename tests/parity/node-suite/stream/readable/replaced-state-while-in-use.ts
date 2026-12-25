@@ -1,6 +1,7 @@
 // A stream gets the `_readableState` of another one while something is still
 // under way: a slow pipe, its own destroy(), or a flag written by hand.
-import { Duplex, PassThrough, Readable, Writable } from "node:stream";
+import { Duplex, PassThrough, Readable, Writable, finished } from "node:stream";
+import { finished as finishedPromise } from "node:stream/promises";
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 const limit = (work: Promise<unknown>) =>
@@ -134,4 +135,50 @@ for (const how of ["not written", "after", "before", "donor", "own"]) {
   stream.destroy();
   await settle();
   console.log(`flag ${how}:`, flags, stream.destroyed, log.join());
+}
+
+// The queued 'close' belongs to the state that the stream has when it comes.
+type Reader = (stream: any, out: (text: unknown) => void) => void;
+const readers: Record<string, Reader> = {
+  data: (stream, out) => { stream.on("data", out); },
+  pipe: (stream, out) => {
+    const slow = new Writable({ highWaterMark: 1, write(chunk, _encoding, done) { out(chunk); setImmediate(done); } });
+    stream.pipe(slow.on("finish", () => out("<finish>")));
+  },
+  loop: async (stream, out) => {
+    try { for await (const chunk of stream) out(chunk); out("<done>"); } catch (error: any) { out(`<${error.message}>`); }
+  },
+  finished: (stream, out) => { finished(stream, { writable: false }, (error) => out(error ? error.message : "ok")); },
+  promise: (stream, out) => { finishedPromise(stream, { writable: false }).then(() => out("ok"), (error) => out(error.message)); },
+};
+for (const kind of ["Duplex", "PassThrough"]) for (const when of ["same turn", "one job later", "closed"]) for (const error of [undefined, new Error("own")]) for (const emitClose of [true, false]) {
+  const lines = await Promise.all(Object.keys(readers).filter((name) => name !== "finished" || when !== "closed").map(async (name) => {
+    const options = { emitClose, read() {}, write(_chunk: unknown, _encoding: unknown, done: () => void) { done(); } };
+    const stream: any = kind === "Duplex" ? new Duplex(options) : new PassThrough({ emitClose });
+    const next = source("a", "b", null);
+    const events: string[] = [];
+    for (const event of ["end", "error", "close"]) stream.on(event, () => events.push(event));
+    let text = "";
+    stream.destroy(error);
+    if (when === "one job later") await null;
+    if (when === "closed") await settle();
+    stream._readableState = next._readableState;
+    readers[name](stream, (part) => { text += part; });
+    await settle();
+    await settle();
+    return `${name} [${text}] ${events.join()} ${stream._readableState.closeEmitted}`;
+  }));
+  console.log(`${kind}, ${when}, ${error?.message}, emitClose ${emitClose}: ${lines.join("; ")}`);
+}
+
+// A Readable keeps its slow pipe, also when it is destroyed in the same turn.
+for (const destroyed of [false, true]) {
+  const stream: any = new Readable({ read() {} });
+  stream._readableState = source("a", "b", null)._readableState;
+  let text = "";
+  readers.pipe(stream, (part) => { text += part; });
+  if (destroyed) stream.destroy();
+  await settle();
+  await settle();
+  console.log("Readable to a slow destination:", destroyed, text);
 }

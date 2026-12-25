@@ -185,7 +185,7 @@ pub(super) extern "C" fn pipe_drain_callback(
     let src = scope.root_nanbox_f64(js_closure_get_capture_f64(closure, 0));
     let dest = scope.root_nanbox_f64(js_closure_get_capture_f64(closure, 1));
     // A job of the stream the state came from can have taken it back.
-    follow_replaced_state(src.get_nanbox_f64());
+    let given = follow_replaced_state(src.get_nanbox_f64());
     let listener = scope.root_nanbox_f64(js_closure_get_capture_f64(closure, 2));
     destination_listener(
         dest.get_nanbox_f64(),
@@ -204,6 +204,11 @@ pub(super) extern "C" fn pipe_drain_callback(
             return f64::from_bits(TAG_UNDEFINED);
         }
         let _ = resume_readable_stream_from_pipe(src.get_nanbox_f64());
+    } else if given && !has_writable_side(src.get_nanbox_f64()) {
+        // In node a full destination does not pause a destroyed source.
+        let flowing = f64::from_bits(TAG_TRUE);
+        set_hidden_value(src.get_nanbox_f64(), Slot::ReadableFlowing, flowing);
+        super::read_more::hand_out_destroyed(src.get_nanbox_f64());
     }
     f64::from_bits(TAG_UNDEFINED)
 }

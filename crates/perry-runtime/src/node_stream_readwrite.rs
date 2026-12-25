@@ -295,8 +295,12 @@ pub(super) fn stream_emit_close_enabled(stream: f64) -> bool {
 
 pub(super) fn mark_stream_closed_and_emit_close(stream: f64, after_end: bool) {
     mark_stream_closed(stream);
+    emit_close(stream, after_end);
+}
+
+pub(super) fn emit_close(stream: f64, after_end: bool) {
     note_close_emitted(stream, after_end);
-    if stream_emit_close_enabled(stream) {
+    if stream_emit_close_enabled(stream) || super::state_record::given_state_emits_close(stream) {
         let _ = emit_stream_event(stream, literal_string_value(b"close"), &[]);
     }
 }
@@ -608,8 +612,10 @@ pub(super) fn schedule_readable_resume(stream: f64) {
     // node's `resume()`: `process.nextTick(resume_, stream, state)`.
     let scope = crate::gc::RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(stream);
-    let closure = js_closure_alloc(crate::fn_info!(ns_readable_resume_tick, 0), 1);
+    let closure = js_closure_alloc(crate::fn_info!(ns_readable_resume_tick, 0), 2);
     js_closure_set_capture_ptr(closure, 0, stream.get_nanbox_u64() as i64);
+    let state = read_slots(stream.get_nanbox_f64(), [Slot::HeldReadableState])[0];
+    js_closure_set_capture_f64(closure, 1, state);
     crate::builtins::js_queue_next_tick(closure as i64);
 }
 
@@ -645,6 +651,11 @@ pub(super) fn resume_readable_stream(stream: f64) -> f64 {
     let stream = scope.root_nanbox_f64(stream);
     let s = || stream.get_nanbox_f64();
     set_hidden_value(s(), Slot::ReadableFlowing, f64::from_bits(TAG_TRUE));
+    // Behind a 'close' that is queued, as in node.
+    if has_truthy_hidden(s(), Slot::CloseScheduled) {
+        schedule_readable_resume(s());
+        return s();
+    }
     flush_pending_readable_chunks(s());
     schedule_readable_from_drain(s());
     let [ended, pending, flow] = read_slots(
@@ -755,11 +766,8 @@ pub(super) fn pipe_stream_to_destination(stream: f64, dest: f64, end_dest: bool)
         &[stream.get_nanbox_f64()],
     );
     set_readable_flowing(stream.get_nanbox_f64(), f64::from_bits(TAG_TRUE));
-    // node's flow starts on the next tick, behind a 'close' that is still to
-    // come. Only a state given since `destroy()` can have data before it.
-    if super::state_record::readable_side_renewed(stream.get_nanbox_f64())
-        && !has_truthy_hidden(stream.get_nanbox_f64(), Slot::CloseEmitted)
-    {
+    // node's flow starts on the next tick, behind a 'close' that is queued.
+    if has_truthy_hidden(stream.get_nanbox_f64(), Slot::CloseScheduled) {
         schedule_readable_resume(stream.get_nanbox_f64());
         return dest.get_nanbox_f64();
     }
@@ -955,7 +963,8 @@ fn schedule_readable_end_with(stream: f64, next_tick: bool) {
         1,
         f64::from_bits(if was_read { TAG_TRUE } else { TAG_FALSE }),
     );
-    if next_tick {
+    // Never ahead of a 'close' that is queued already.
+    if next_tick || has_truthy_hidden(stream.get_nanbox_f64(), Slot::CloseScheduled) {
         crate::builtins::js_queue_next_tick(closure as i64);
     } else {
         crate::builtins::js_queue_microtask(closure as i64);
@@ -1035,7 +1044,7 @@ fn emit_readable_end(stream: f64, explicit_zero_read: bool) {
                 .is_some()
                 && !has_truthy_hidden(s.get_nanbox_f64(), hidden_finish_emitted_key());
             if !writable_pending {
-                destroy_stream_after_end(s.get_nanbox_f64());
+                super::destroy_state::destroy_stream_after_end(s.get_nanbox_f64());
             }
         }
     }
@@ -2241,6 +2250,37 @@ pub(crate) fn js_node_stream_hidden_error_after_read(stream: f64) -> Option<f64>
 
 pub(crate) fn js_node_stream_hidden_error(stream: f64) -> Option<f64> {
     readable_hidden_error(stream)
+}
+
+/// The error `finished()` reports: that of the writable side comes first.
+pub(crate) fn js_node_stream_finished_error(stream: f64) -> Option<f64> {
+    get_hidden_value(stream, hidden_error_key()).or_else(|| readable_hidden_error(stream))
+}
+
+/// `destroy(err)` was called, and 'error' is still to come.
+pub(crate) fn js_node_stream_error_pending(stream: f64) -> bool {
+    has_writable_side(stream)
+        && stream_errored(stream)
+        && get_hidden_value(stream, hidden_error_key()).is_none()
+}
+
+pub(crate) fn js_node_stream_readable_renewed(stream: f64) -> bool {
+    has_writable_side(stream) && super::state_record::readable_side_renewed(stream)
+}
+
+/// `finished()` does not wait for 'end' any more: it was emitted, or nothing is
+/// left to read and no automatic 'close' is awaited instead.
+pub(crate) fn js_node_stream_end_done(stream: f64) -> bool {
+    !js_node_stream_has_readable_side(stream)
+        || has_truthy_hidden(stream, hidden_end_emitted_key())
+        || stream_hidden_ended(stream)
+            && pending_readable_chunk_count(stream) == 0
+            && (has_writable_side(stream) || !stream_emit_close_enabled(stream))
+}
+
+/// No 'close' of the readable side comes any more.
+pub(crate) fn js_node_stream_readable_closed(stream: f64) -> bool {
+    readable_side_flag(stream, Slot::Closed)
 }
 
 pub(crate) fn js_node_stream_is_classic_stream(stream: f64) -> bool {

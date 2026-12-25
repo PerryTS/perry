@@ -418,7 +418,7 @@ fn pause_iterator_source(stream: f64) {
 
 fn resume_iterator_source(stream: f64) {
     // `next()` reads the buffer of such a stream itself.
-    if super::state_record::reads_after_close(stream) {
+    if super::state_record::loop_reads_the_rest(stream) {
         return;
     }
     resume_readable_stream(stream);
@@ -920,7 +920,7 @@ extern "C" fn ns_readable_iterator_next(
         }
     }
 
-    let closed = super::state_record::reads_after_close(stream.get_nanbox_f64());
+    let closed = super::state_record::loop_reads_the_rest(stream.get_nanbox_f64());
     // A stream with one live side is not `destroyed` in node, and its loop first
     // reads what a destroyed state still holds.
     let half = cut
@@ -942,7 +942,8 @@ extern "C" fn ns_readable_iterator_next(
     if (closed || super::state_record::sides_differ(stream.get_nanbox_f64()))
         && (cut || !readable_chunks_nonempty(stream.get_nanbox_f64()))
     {
-        let error = writable_errored_value(stream.get_nanbox_f64());
+        let error = writable_errored_value(stream.get_nanbox_f64())
+            .or_else(|| iterator_stored_error(iterator.get_nanbox_f64()));
         if error.is_some()
             || super::state_record::readable_side_renewed(stream.get_nanbox_f64())
             || closed && stream_hidden_ended(stream.get_nanbox_f64())
@@ -954,6 +955,10 @@ extern "C" fn ns_readable_iterator_next(
             }
             iterator_mark_done(iterator.get_nanbox_f64());
             iterator_remove_listeners(iterator.get_nanbox_f64());
+            // The loop's end destroys its stream, which still has one live side.
+            if !has_writable_side(stream.get_nanbox_f64()) {
+                destroy_stream(stream.get_nanbox_f64(), f64::from_bits(TAG_UNDEFINED));
+            }
             return error.map_or_else(readable_iterator_done, |err| {
                 rejected_promise(err.get_nanbox_f64())
             });

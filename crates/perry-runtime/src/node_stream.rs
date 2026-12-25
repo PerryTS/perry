@@ -379,12 +379,21 @@ extern "C" fn ns_readable_resume_tick(
     let scope = crate::gc::RuntimeHandleScope::new();
     let stream =
         scope.root_nanbox_f64(f64::from_bits(js_closure_get_capture_ptr(closure, 0) as u64));
-    follow_replaced_state(stream.get_nanbox_f64());
+    let state = js_closure_get_capture_f64(closure, 1);
+    let given = follow_replaced_state(stream.get_nanbox_f64());
     set_hidden_value(
         stream.get_nanbox_f64(),
         hidden_readable_resume_scheduled_key(),
         f64::from_bits(TAG_FALSE),
     );
+    // In node this tick comes before the 'end' of its state. A state that the
+    // program gave the stream at that 'end' waits for a tick of its own.
+    if state_record::is_ended_former_state(stream.get_nanbox_f64(), state) {
+        if readable_is_flowing(stream.get_nanbox_f64()) {
+            schedule_readable_resume(stream.get_nanbox_f64());
+        }
+        return f64::from_bits(TAG_UNDEFINED);
+    }
     if read_more::has_rest(stream.get_nanbox_f64()) {
         let _ = emit_stream_event(
             stream.get_nanbox_f64(),
@@ -392,6 +401,11 @@ extern "C" fn ns_readable_resume_tick(
             &[],
         );
         read_more::hand_out_rest(stream.get_nanbox_f64());
+    } else if given
+        && !has_writable_side(stream.get_nanbox_f64())
+        && stream_destroyed(stream.get_nanbox_f64())
+    {
+        read_more::hand_out_destroyed(stream.get_nanbox_f64());
     } else if hands_out_nothing(stream.get_nanbox_f64()) {
         // An unread request ends, and is destroyed for it, before a `resume()`
         // of the 'finish' listener gets here: 'resume' is still due before
@@ -455,6 +469,20 @@ extern "C" fn ns_finished_default_completion(
     closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
 ) -> f64 {
+    complete_finished(closure, false)
+}
+
+/// node's `finished()` on a stream that is closed already: no event comes any
+/// more, so the callback is a job of its own.
+extern "C" fn ns_finished_closed_before(
+    closure: *const ClosureHeader,
+    _this: crate::closure::JsThis,
+) -> f64 {
+    let listener = js_closure_get_capture_f64(closure, 0);
+    complete_finished(raw_ptr_from_value(listener) as *const ClosureHeader, true)
+}
+
+fn complete_finished(closure: *const ClosureHeader, closed_before: bool) -> f64 {
     if closure.is_null() || js_closure_get_capture_f64(closure, 2).to_bits() == TAG_TRUE {
         return f64::from_bits(TAG_UNDEFINED);
     }
@@ -463,8 +491,11 @@ extern "C" fn ns_finished_default_completion(
         || has_truthy_hidden(stream, hidden_end_emitted_key());
     let writable_done = !js_node_stream_has_writable_side(stream)
         || has_truthy_hidden(stream, hidden_finish_emitted_key());
-    let closed = readable_side_flag(stream, Slot::Closed);
-    let error = readable_hidden_error(stream);
+    // The readable side can have the state of another stream since the close.
+    let closed = closed_before
+        || readable_side_flag(stream, Slot::Closed)
+        || has_truthy_hidden(stream, Slot::CloseEmitted);
+    let error = js_node_stream_finished_error(stream);
     if error.is_none() && !closed && !(readable_done && writable_done) {
         return f64::from_bits(TAG_UNDEFINED);
     }
@@ -473,6 +504,11 @@ extern "C" fn ns_finished_default_completion(
     let callback = js_closure_get_capture_f64(closure, 1);
     if let Some(error) = error {
         call_listener_args(stream, callback, &[error]);
+    } else if closed_before && !readable_done {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let [stream, callback] = [stream, callback].map(|value| scope.root_nanbox_f64(value));
+        let error = pipeline_premature_close_error();
+        call_listener_args(stream.get_nanbox_f64(), callback.get_nanbox_f64(), &[error]);
     } else {
         call_listener_args(stream, callback, &[]);
     }
@@ -2155,8 +2191,8 @@ pub(crate) use proto_methods::{
 };
 use state_record::*;
 pub(crate) use state_record::{
-    is_stream_record_word, js_node_http_request_lean_flags, mark_http_incoming, record_alias_word,
-    response_own_state, store_record_alias_word,
+    follow_replaced_state, is_stream_record_word, js_node_http_request_lean_flags,
+    mark_http_incoming, record_alias_word, response_own_state, store_record_alias_word,
 };
 #[cfg(test)]
 pub(crate) use state_record::{
