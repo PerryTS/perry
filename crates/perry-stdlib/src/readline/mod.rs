@@ -893,12 +893,18 @@ fn close_custom_interface(handle: i64) {
         // replays the buffered lines and close below. This compensates for
         // Perry's native-call checkpoint draining Readable.from microtasks
         // between adjacent JS statements (#6764).
-        READLINE_INTERFACES.with(|interfaces| {
-            if let Some(slot) = interfaces.borrow_mut().get_mut(handle as usize) {
-                *slot = None;
-            }
-        });
+        release_interface(handle);
     }
+}
+
+/// Frees the slot of a closed interface, unless its async iterator still has
+/// lines to hand out: those come before `{ done: true }`.
+fn release_interface(handle: i64) {
+    READLINE_INTERFACES.with(|interfaces| {
+        if let Some(slot) = interfaces.borrow_mut().get_mut(handle as usize) {
+            slot.take_if(|state| !state.async_iter_active || state.buffered_lines.is_empty());
+        }
+    });
 }
 
 fn append_custom_input(handle: i64, chunk: f64) {
@@ -1529,11 +1535,7 @@ pub extern "C" fn js_readline_on(
                     perry_runtime::closure::plain_call_receiver(),
                 );
             }
-            READLINE_INTERFACES.with(|interfaces| {
-                if let Some(slot) = interfaces.borrow_mut().get_mut(handle as usize) {
-                    *slot = None;
-                }
-            });
+            release_interface(handle);
         }
         return undefined();
     }
