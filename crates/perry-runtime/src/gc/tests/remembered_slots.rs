@@ -922,3 +922,22 @@ fn a_compressed_old_stub_remembers_its_young_head() {
         "the minor rewrites the compressed word to the moved head"
     );
 }
+
+/// The arena walk names blocks in the order they were opened, and the system
+/// may map a later block below an earlier one.
+#[test]
+fn the_verifier_finds_an_owner_in_blocks_walked_in_any_address_order() {
+    let walked = vec![
+        (0x9000, 0x40),
+        (0x9040, 0x20),
+        (0x5000, 0x2020),
+        (0x7000, 0x18),
+    ];
+    let extents = crate::gc::verify::LiveExtents::new(walked);
+    assert_eq!(extents.enclosing(0x5228), Some(0x5000));
+    assert_eq!(extents.enclosing(0x7010), Some(0x7000));
+    assert_eq!(extents.enclosing(0x9058), Some(0x9040));
+    for outside in [0x4ff8, 0x7020, 0x7018, 0x9060] {
+        assert_eq!(extents.enclosing(outside), None, "{outside:#x}");
+    }
+}
