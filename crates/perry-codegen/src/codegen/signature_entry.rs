@@ -756,7 +756,20 @@ pub(crate) fn select_methods(
                 Some("index-clone")
             } else if cm.pshape_methods.contains_key(&key) && proven_this.is_none() {
                 Some("proven-this")
-            } else if cm.pshape_arg_methods.contains_key(&key) {
+            } else if cm.pshape_arg_methods.get(&key).is_some_and(|plan| {
+                // The facts can prove for every call what the clone's guard
+                // tests at each: the body then reads those fields directly.
+                !plan.args.iter().all(|a| {
+                    let Some(cid) = class_ids.get(&a.fact.class_name) else {
+                        return false;
+                    };
+                    facts.classes.get(cid).is_some_and(|c| c.fixed_layout)
+                        && facts
+                            .locals
+                            .get(&a.param_id)
+                            .is_some_and(|r| !r.checked && r.class_ids == [*cid])
+                })
+            }) {
                 Some("proven-argument")
             } else {
                 None
