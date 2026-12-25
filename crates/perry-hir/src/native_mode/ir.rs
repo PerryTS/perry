@@ -14,6 +14,7 @@ pub enum Machine {
     I128,
     F32,
     F64,
+    Ptr,
 }
 
 impl Machine {
@@ -23,7 +24,7 @@ impl Machine {
             Machine::I8 => 8,
             Machine::I16 => 16,
             Machine::I32 | Machine::F32 => 32,
-            Machine::I64 | Machine::F64 => 64,
+            Machine::I64 | Machine::F64 | Machine::Ptr => 64,
             Machine::I128 => 128,
         }
     }
@@ -43,6 +44,8 @@ pub enum Scalar {
     I64,
     F32,
     F64,
+    /// The address of a struct of this file, or null.
+    Pointer(u32),
 }
 
 impl Scalar {
@@ -73,6 +76,7 @@ impl Scalar {
             Scalar::U64 | Scalar::I64 => Machine::I64,
             Scalar::F32 => Machine::F32,
             Scalar::F64 => Machine::F64,
+            Scalar::Pointer(_) => Machine::Ptr,
         }
     }
 
@@ -89,25 +93,9 @@ impl Scalar {
     pub fn range(self) -> Option<(i128, i128)> {
         let bits = self.machine().bits();
         match self {
-            Scalar::Bool | Scalar::F32 | Scalar::F64 => None,
+            Scalar::Bool | Scalar::F32 | Scalar::F64 | Scalar::Pointer(_) => None,
             _ if self.is_signed() => Some((-(1 << (bits - 1)), (1 << (bits - 1)) - 1)),
             _ => Some((0, (1 << bits) - 1)),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FieldType {
-    Scalar(Scalar),
-    /// The address of a struct of this file, or null.
-    Pointer(u32),
-}
-
-impl FieldType {
-    pub fn size(self) -> u32 {
-        match self {
-            FieldType::Scalar(ty) => ty.size(),
-            FieldType::Pointer(_) => 8,
         }
     }
 }
@@ -115,7 +103,7 @@ impl FieldType {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Field {
     pub name: String,
-    pub ty: FieldType,
+    pub ty: Scalar,
     /// Bytes from the start of the struct.
     pub offset: u32,
 }
@@ -205,11 +193,20 @@ pub enum Intrinsic {
     Trunc,
 }
 
-/// An index into the functions of this file or into its imports.
+/// A field of a struct, both by index.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FieldId {
+    pub class: u32,
+    pub field: u32,
+}
+
+/// An index into the functions of this file or into its imports, or the
+/// allocator's `free`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Callee {
     Function(u32),
     Import(u32),
+    Free,
 }
 
 pub type LocalId = u32;
@@ -219,8 +216,13 @@ pub type JumpId = u32;
 pub enum Value {
     Int(Machine, i128),
     Float(f64),
+    Null,
     Local(LocalId, Machine),
     Global(u32, Machine),
+    /// A field of the object at this address.
+    Load(Box<Value>, FieldId, Machine),
+    /// Memory for a struct, with no value in it yet.
+    New(u32),
     /// `nuw`/`nsw`: the exact result fits, so wrapping cannot happen.
     Binary {
         op: BinaryOp,
@@ -248,10 +250,12 @@ impl Value {
             Value::Int(ty, _)
             | Value::Local(_, ty)
             | Value::Global(_, ty)
+            | Value::Load(_, _, ty)
             | Value::Binary { ty, .. }
             | Value::Cast(_, ty, _)
             | Value::Intrinsic(_, ty, _) => *ty,
             Value::Float(_) => Machine::F64,
+            Value::Null | Value::New(_) => Machine::Ptr,
             Value::Compare(..) => Machine::I1,
             Value::If(_, value, _) | Value::Select(_, value, _) | Value::After(_, value) => {
                 value.machine()
@@ -265,6 +269,8 @@ impl Value {
 pub enum Stmt {
     Set(LocalId, Value),
     SetGlobal(u32, Value),
+    /// The address of an object, its field and the new value.
+    Store(Value, FieldId, Value),
     Do(Value),
     Return(Option<Value>),
     If(Value, Vec<Stmt>, Vec<Stmt>),

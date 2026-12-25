@@ -95,6 +95,8 @@ pub(super) enum Kind {
     Int(Range),
     Float,
     Big(Range),
+    /// The address of an object of a class; `None` for `null` itself.
+    Object(Option<u32>),
 }
 
 impl Kind {
@@ -104,6 +106,7 @@ impl Kind {
             Scalar::F32 | Scalar::F64 => Kind::Float,
             Scalar::U64 => Kind::Big(Range::U64),
             Scalar::I64 => Kind::Big(Range::I64),
+            Scalar::Pointer(class) => Kind::Object(Some(class)),
             _ => {
                 let (lo, hi) = ty.range().expect("an integer type");
                 Kind::Int(Range::new(lo, hi))
@@ -114,6 +117,7 @@ impl Kind {
         match self {
             Kind::Bool => Machine::I1,
             Kind::Float => Machine::F64,
+            Kind::Object(_) => Machine::Ptr,
             Kind::Int(range) | Kind::Big(range) => range.machine(),
         }
     }
@@ -122,6 +126,7 @@ impl Kind {
             Kind::Bool => "boolean",
             Kind::Int(_) | Kind::Float => "number",
             Kind::Big(_) => "bigint",
+            Kind::Object(_) => "reference",
         }
     }
     /// The kind of a variable that holds both; `None` when they do not mix.
@@ -131,6 +136,9 @@ impl Kind {
             (Kind::Int(a), Kind::Int(b)) => Some(Kind::Int(a.join(b))),
             (Kind::Big(a), Kind::Big(b)) => Some(Kind::Big(a.join(b))),
             (Kind::Int(_) | Kind::Float, Kind::Int(_) | Kind::Float) => Some(Kind::Float),
+            (Kind::Object(a), Kind::Object(b)) if a.is_none() || b.is_none() || a == b => {
+                Some(Kind::Object(a.or(b)))
+            }
             _ => None,
         }
     }
@@ -235,7 +243,7 @@ impl Typed {
     /// The value in a variable of this kind, trusted to fit.
     pub(super) fn as_kind(self, kind: Kind) -> Value {
         match kind {
-            Kind::Bool => self.value,
+            Kind::Bool | Kind::Object(_) => self.value,
             Kind::Float => self.to_double(),
             Kind::Int(range) | Kind::Big(range) if self.kind == Kind::Float => {
                 let cast = if range.lo < 0 {
@@ -252,7 +260,7 @@ impl Typed {
     /// The value as a declared type has it in memory, trusted to fit.
     pub(super) fn trusted(self, ty: Scalar) -> Value {
         match ty {
-            Scalar::Bool => self.value,
+            Scalar::Bool | Scalar::Pointer(_) => self.value,
             Scalar::F64 => self.to_double(),
             Scalar::F32 => Value::Cast(Cast::FpTrunc, Machine::F32, Box::new(self.to_double())),
             _ => resize(self.as_kind(Kind::of(ty)), ty.machine(), ty.is_signed()),
@@ -262,6 +270,7 @@ impl Typed {
     pub(super) fn truth(self) -> Value {
         match self.kind {
             Kind::Bool => self.value,
+            Kind::Object(_) => compare(Compare::Ne, self.value, Value::Null),
             Kind::Float => compare(Compare::FNonZero, self.value, Value::Float(0.0)),
             Kind::Int(_) | Kind::Big(_) => match self.constant() {
                 Some(value) => Value::Int(Machine::I1, (value != 0) as i128),

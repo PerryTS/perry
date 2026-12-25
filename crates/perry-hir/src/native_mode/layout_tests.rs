@@ -1,4 +1,4 @@
-use super::ir::{FieldType, Scalar, Struct};
+use super::ir::{Scalar, Struct};
 use super::layout::structs;
 use super::lower_tests::hir;
 use std::collections::HashMap;
@@ -10,7 +10,10 @@ fn layout(classes: &str) -> anyhow::Result<Vec<Struct>> {
             Scalar::from_name(name).expect("a number type"),
         )
     });
-    structs(&hir(classes), &HashMap::from(scalars))
+    let module = hir(classes);
+    let mut types = HashMap::from(scalars);
+    super::class::add_types(&module, &mut types);
+    structs(&module, &types)
 }
 
 /// The offsets of the fields, then the size and the alignment.
@@ -46,8 +49,8 @@ fn a_reference_is_one_pointer() {
     .expect("the classes have a layout");
     assert_eq!(places(&classes[0]), (vec![0, 8], 16, 8));
     assert_eq!(places(&classes[1]), (vec![0, 8], 16, 8));
-    assert_eq!(classes[0].fields[1].ty, FieldType::Pointer(1));
-    assert_eq!(classes[1].fields[1].ty, FieldType::Pointer(0));
+    assert_eq!(classes[0].fields[1].ty, Scalar::Pointer(1));
+    assert_eq!(classes[1].fields[1].ty, Scalar::Pointer(0));
 }
 
 #[test]

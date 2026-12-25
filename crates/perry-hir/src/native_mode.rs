@@ -5,6 +5,7 @@
 //! is refused. It never changes what a file means.
 
 mod body;
+mod class;
 mod expr;
 mod interface;
 pub mod ir;
@@ -23,6 +24,8 @@ use swc_ecma_visit::{Visit, VisitWith};
 use crate::lower::string_directive_stmt_lit;
 use crate::lower_bail;
 
+#[cfg(test)]
+mod class_tests;
 #[cfg(test)]
 mod layout_tests;
 #[cfg(test)]

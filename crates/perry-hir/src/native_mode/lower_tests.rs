@@ -1,7 +1,7 @@
 use super::ir::{BinaryOp, Machine, NativeModule, Stmt, Value};
-use super::{call_native_object, interface, lower_module};
+use super::{call_native_object, interface, lower_module, native_module};
 
-const HEADER: &str = "\"use native\"\nimport { type u8, type i32, type u32, type u64, type i64 } from \"@perryts/native\"\n";
+const HEADER: &str = "\"use native\"\nimport { free, type u8, type i32, type u32, type u64, type i64 } from \"@perryts/native\"\n";
 
 pub(super) fn hir(body: &str) -> crate::Module {
     let source = format!("{HEADER}{body}");
@@ -9,18 +9,19 @@ pub(super) fn hir(body: &str) -> crate::Module {
     crate::lower_module(&module, "a", "a.ts").expect("the file is native")
 }
 
-fn lower(body: &str) -> NativeModule {
-    lower_module(&hir(body), &|_| None).unwrap_or_else(|error| panic!("{body}\n{error}"))
+pub(super) fn lower(body: &str) -> NativeModule {
+    lower_module(&native_module(&hir(body)), &|_| None)
+        .unwrap_or_else(|error| panic!("{body}\n{error}"))
 }
 
-fn refuses(body: &str, needle: &str) {
-    let error = lower_module(&hir(body), &|_| None)
+pub(super) fn refuses(body: &str, needle: &str) {
+    let error = lower_module(&native_module(&hir(body)), &|_| None)
         .expect_err(body)
         .to_string();
     assert!(error.contains(needle), "{body}\nmessage: {error}");
 }
 
-fn text(body: &str) -> String {
+pub(super) fn text(body: &str) -> String {
     format!("{:?}", lower(body).functions)
 }
 
@@ -183,6 +184,6 @@ fn a_global_needs_no_check_that_it_has_a_value() {
         let calls: u32 = 0
         export function count(): u32 { calls++; return calls }");
     assert!(format!("{:?}", module.functions).contains("js_tdz_check_binding"));
-    let native = super::native_module(&module);
+    let native = native_module(&module);
     lower_module(&native, &|_| None).expect("no check is left");
 }
