@@ -138,7 +138,6 @@ unsafe extern "C" {
     fn js_node_http_res_cork(handle: i64);
     fn js_node_http_res_uncork(handle: i64);
     fn js_node_http_res_set_timeout(handle: i64, msecs: f64, callback: i64) -> i64;
-    fn js_node_http_res_write_early_hints(handle: i64, headers: f64, callback: i64);
     fn js_node_http_res_write_continue(handle: i64);
     fn js_node_http_res_write_processing(handle: i64);
     fn js_node_http_res_on(handle: i64, event_name_ptr: *const StringHeader, callback: i64) -> f64;
@@ -934,9 +933,7 @@ pub unsafe extern "C" fn js_ext_http_server_response_dispatch_method(
             "appendHeader" if !args.is_empty() => {
                 super::response_methods::append_header(response_root.get(), args)
             }
-            "setHeaders" if !args.is_empty() => {
-                super::response_methods::set_headers(response_root.get(), args)
-            }
+            "setHeaders" => super::response_methods::set_headers(response_root.get(), args),
             "writeHead" if !args.is_empty() => {
                 super::response_methods::write_head(response_root.get(), args)
             }
@@ -965,12 +962,15 @@ pub unsafe extern "C" fn js_ext_http_server_response_dispatch_method(
                 handle_to_pointer_f64(response_root.get())
             }
             "writeEarlyHints" => {
-                js_node_http_res_write_early_hints(
+                let sent = super::response::write_early_hints(
                     response_root.get(),
                     args.first().copied().unwrap_or(undef),
                     closure_arg(args.get(1).copied()),
                 );
-                undef
+                match super::response::response_state(response_root.get()) {
+                    Some(state) if state.http2_compat => bool_value(sent),
+                    _ => undef,
+                }
             }
             "writeContinue" => {
                 js_node_http_res_write_continue(response_root.get());
@@ -984,6 +984,7 @@ pub unsafe extern "C" fn js_ext_http_server_response_dispatch_method(
             // back by the `destroyed` getter) and returns `this`. A subsequent
             // `write()` then errors its callback with `ERR_STREAM_DESTROYED`
             // rather than buffering (see `js_node_http_res_write_with_cb`).
+            "destroy" if server_stream::destroy_response(response_root.get(), args) => undef,
             "destroy" => {
                 let turnloop =
                     super::response::response_state_mut(response_root.get()).and_then(|sr| {

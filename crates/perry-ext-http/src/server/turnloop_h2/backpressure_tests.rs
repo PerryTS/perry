@@ -35,6 +35,7 @@ fn connection(id: i64) -> H2Conn {
         destroyed: false,
         shutdown_due: false,
         last_pending: 0,
+        last_peer: 0,
         allow_http1: false,
         settings: Http2SettingsState::default(),
         preface_done: true,
@@ -152,6 +153,28 @@ fn a_drain_that_comes_too_late_is_asked_for_again() {
     crate::server::http2_server::server_stream::drained(stream);
     assert_eq!(peek(f.conn, |c| c.streams[0].blocked), Some(true));
     perry_ffi::drop_handle(stream);
+}
+
+/// A write callback waits for the last byte of the outbox, and is asked for
+/// once.
+#[test]
+fn a_write_callback_waits_for_an_empty_outbox() {
+    use super::super::stream::{await_sent, has_unsent, pump_outbox};
+    let f = Fixture::new();
+    let target = Target::Client(f.conn);
+    assert!(!await_sent(target, 1), "nothing to wait for");
+    with_owned(f.conn, |c| {
+        c.streams[0].headers_sent = true;
+        c.streams[0].outbox.resize(10, 0);
+    });
+    assert!(has_unsent(target, 1) && await_sent(target, 1));
+    with_owned(f.conn, |c| {
+        pump_outbox(c);
+        assert!(c.streams[0].owes_sent, "the peer took nothing");
+        c.streams[0].outbox.clear();
+        pump_outbox(c);
+        assert!(!c.streams[0].owes_sent);
+    });
 }
 
 #[test]

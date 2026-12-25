@@ -388,6 +388,7 @@ pub extern "C" fn js_node_http_res_write_continue(handle: i64) {
             &conn.root(response_socket(handle)),
             seq,
             b"HTTP/1.1 100 Continue\r\n\r\n",
+            None,
         );
     }
 }
@@ -400,6 +401,7 @@ pub extern "C" fn js_node_http_res_write_processing(handle: i64) {
             &conn.root(response_socket(handle)),
             seq,
             b"HTTP/1.1 102 Processing\r\n\r\n",
+            None,
         );
     }
 }

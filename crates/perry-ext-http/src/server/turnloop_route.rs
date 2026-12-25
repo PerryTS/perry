@@ -87,10 +87,28 @@ pub(crate) fn forget_h2_request(connection: ResponseConnection, h2_id: u64) {
         }
     }
 }
-pub(crate) fn send_interim(connection: &RootedConnection, seq: u64, bytes: &[u8]) {
+/// A 1xx head of HTTP/1.1, and a callback for once it is written.
+pub(crate) fn send_interim(
+    connection: &RootedConnection,
+    seq: u64,
+    bytes: &[u8],
+    notify: Option<&mut dyn FnMut() -> f64>,
+) {
     if let Some(socket) = connection.socket() {
-        crate::server::turnloop_serve::send_interim(socket, seq, bytes)
+        crate::server::turnloop_serve::send_interim(socket, seq, bytes, notify)
     }
+}
+
+/// A 1xx head of HTTP/2; whether it was sent.
+pub(crate) fn send_informational(
+    connection: &RootedConnection,
+    id: u64,
+    status: u16,
+    headers: &[(String, String)],
+) -> bool {
+    connection.h2().is_some_and(|target| {
+        crate::server::turnloop_h2::stream::send_informational(target, id as u32, status, headers)
+    })
 }
 
 /// `res.end(body)` on a fully buffered response.

@@ -211,7 +211,11 @@ pub(super) unsafe fn get_header_names(handle: i64, _args: &[f64]) -> f64 {
 pub(super) unsafe fn set_headers(handle: i64, args: &[f64]) -> f64 {
     let response_scope = TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
-    super::response::js_node_http_res_set_headers(response_root.get(), args[0]);
+    let headers = args.first().copied();
+    super::response::js_node_http_res_set_headers(
+        response_root.get(),
+        headers.unwrap_or(f64::from_bits(TAG_UNDEFINED)),
+    );
     handle_to_pointer_f64(response_root.get())
 }
 

@@ -133,6 +133,8 @@ pub(crate) struct H2Stream {
     pub(crate) pending_head: Option<(Vec<Header>, bool)>,
     /// A client write was answered `false`: its `'drain'` is owed.
     pub(crate) blocked: bool,
+    /// A write's callback waits until `outbox` is empty.
+    pub(crate) owes_sent: bool,
 }
 
 impl H2Stream {
@@ -161,6 +163,7 @@ impl H2Stream {
             withheld: 0,
             pending_head: None,
             blocked: false,
+            owes_sent: false,
         }
     }
 }
@@ -203,6 +206,7 @@ pub(crate) fn on_headers(
     let i = match index_of(conn, h2_id) {
         Some(i) => i,
         None => {
+            conn.last_peer = conn.last_peer.max(h2_id);
             conn.streams.push(H2Stream::new(h2_id));
             conn.streams.len() - 1
         }
@@ -596,6 +600,25 @@ pub(crate) fn stream_handle(target: Target, h2_id: u32, make: impl FnOnce() -> i
     Some(handle)
 }
 
+/// Whether `h2_id` has bytes that its peer has made no room for.
+pub(crate) fn has_unsent(target: Target, h2_id: u32) -> bool {
+    super::conn::peek(target, |conn| {
+        index_of(conn, h2_id).is_some_and(|i| !conn.streams[i].outbox.is_empty())
+    })
+    .unwrap_or(false)
+}
+
+/// [`has_unsent`], and the stream hears of it once it has none.
+pub(crate) fn await_sent(target: Target, h2_id: u32) -> bool {
+    has_unsent(target, h2_id)
+        && super::conn::with_owned(target, |conn| {
+            if let Some(i) = index_of(conn, h2_id) {
+                conn.streams[i].owes_sent = true;
+            }
+        })
+        .is_some()
+}
+
 /// Whether `h2_id` is still open here.
 pub(crate) fn has_stream(target: Target, h2_id: u32) -> bool {
     super::conn::peek(target, |conn| index_of(conn, h2_id).is_some()).unwrap_or(false)
@@ -688,6 +711,24 @@ pub(crate) fn h2_send_response(conn_id: impl Into<Target>, h2_id: u32, shape: Re
         pump_outbox(conn);
         flush(conn);
     });
+}
+
+/// A 1xx head, which no head may precede; whether it was sent.
+pub(crate) fn send_informational(
+    target: Target,
+    h2_id: u32,
+    status: u16,
+    headers: &[(String, String)],
+) -> bool {
+    let sent = super::conn::with_owned(target, |conn| {
+        let i = index_of(conn, h2_id).filter(|i| !conn.streams[*i].headers_sent)?;
+        let id = conn.streams[i].h2_id;
+        let headers = response_headers(status, headers);
+        conn.core.as_mut()?.send_headers(id, &headers, false).ok()?;
+        flush(conn);
+        Some(())
+    });
+    sent.flatten().is_some()
 }
 
 /// `res.flushHeaders()` / the first `res.write(...)`: send the head now, or
@@ -893,7 +934,13 @@ pub(crate) fn pump_outbox(conn: &mut H2Conn) {
                 break;
             }
         }
-        conn.streams[i].outbox.drain(..sent);
+        let stream = &mut conn.streams[i];
+        stream.outbox.drain(..sent);
+        if stream.outbox.is_empty() && std::mem::take(&mut stream.owes_sent) {
+            crate::server::http2_server::push_h2_event(Http2PendingEvent::StreamWritten {
+                stream_handle: stream.handle,
+            });
+        }
     }
     for h2_id in finished {
         finish_stream(conn, h2_id);

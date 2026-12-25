@@ -103,6 +103,8 @@ pub struct IncomingMessage {
     /// Trailers placeholder — Node populates after `'end'`. We hand
     /// back an empty object until trailing-headers support lands.
     pub trailers: HashMap<String, String>,
+    /// The trailers of an HTTP/1 request that waits for its delivery.
+    pub(crate) raw_trailers: Vec<(String, String)>,
     /// Lazily-created AbortController/AbortSignal pair backing
     /// `req.signal`.
     pub signal_controller: f64,
@@ -181,6 +183,7 @@ impl IncomingMessage {
             end_emitted: false,
             encoding: None,
             trailers: HashMap::new(),
+            raw_trailers: Vec::new(),
             signal_controller: f64::from_bits(crate::server::types::TAG_UNDEFINED),
             signal: f64::from_bits(crate::server::types::TAG_UNDEFINED),
             close_emitted: false,

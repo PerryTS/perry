@@ -793,11 +793,15 @@ unsafe extern "C" fn stream_turn(
     undefined
 }
 
-/// Run the callbacks of the writes. Those of a client wait until the transport
-/// took the data, so that a producer goes no faster than the peer.
+/// Run the callbacks of the writes. They wait until the transport took the
+/// data, so that a producer goes no faster than the peer.
 fn written(handle: i64, response: i64) {
     let client = state_of(handle).is_some_and(|state| state.client);
     if client && (is_pending(handle) || response_state(response).is_some_and(|r| r.needs_drain)) {
+        return;
+    }
+    let target = turnloop_target_of_stream(handle);
+    if target.is_some_and(|(conn, id)| crate::server::turnloop_h2::stream::await_sent(conn, id)) {
         return;
     }
     transition(handle, |state| state.writing = false);
@@ -807,6 +811,37 @@ fn written(handle: i64, response: i64) {
             [null_value()]
         });
     }
+}
+
+/// The transport has all that was written.
+pub(super) fn all_written(handle: i64) {
+    let response = exchange_of(handle).map_or(0, |exchange| exchange.response);
+    written(handle, response);
+}
+
+/// Whether the peer still has to make room for what `response`, of the compat
+/// API, sent. Its stream then has its callbacks, and is made here for one that
+/// has none.
+pub(crate) fn follows_stream(response: i64) -> bool {
+    use crate::server::turnloop_route::ResponseConnection::H2Session;
+    let state = get_handle::<ServerResponse>(response).filter(|state| state.http2_compat);
+    let Some((H2Session(session), id)) = state.and_then(|state| state.turnloop) else {
+        return false;
+    };
+    let unsent = turnloop_conn_of_session(session)
+        .is_some_and(|target| crate::server::turnloop_h2::stream::has_unsent(target, id as u32));
+    unsent && of_compat(response).is_some()
+}
+
+/// The write callbacks of a compat response are due: whether they wait.
+pub(crate) fn hold_write_callbacks(response: i64) -> bool {
+    if !follows_stream(response) {
+        return false;
+    }
+    let stream = response_state(response).map_or(0, |state| state.h2_stream);
+    transition(stream, |state| state.writing = true);
+    written(stream, response);
+    true
 }
 
 /// A client stream that waits for the transport, or for the peer to take one
@@ -894,7 +929,11 @@ pub(crate) fn settle(handle: i64) {
     }
     match state.transport() {
         Transport::Live => return,
-        Transport::Lost => return destroy(handle, None, state.client.then_some(CANCEL)),
+        Transport::Lost => {
+            let session = get_handle::<Http2StreamHandle>(handle).filter(|_| state.client);
+            let code = session.map(|stream| super::session::lost_code(stream.session_handle));
+            return destroy(handle, None, code);
+        }
         Transport::Reset(code) if state.life() == Life::Open => {
             close(handle, code);
             if code != 0 {
@@ -916,7 +955,7 @@ pub(crate) fn settle(handle: i64) {
         Writable::Open if state.life() == Life::Open => return destroy(handle, None, None),
         Writable::Open => return,
         // The write that failed took the place of the tail.
-        Writable::Flushing if state.errored() => {}
+        Writable::Flushing if state.errored() || state.cut => {}
         // The read side starts to end first, so that `'end'` can follow
         // `'finish'` at once.
         Writable::Flushing if code == 0 => {
@@ -1145,6 +1184,10 @@ pub(super) fn close(handle: i64, code: u32) {
         }
     }
     if close.resets {
+        let target = turnloop_target_of_stream(handle).filter(|_| code != 0);
+        let unsent = target
+            .is_some_and(|(conn, id)| crate::server::turnloop_h2::stream::has_unsent(conn, id));
+        transition(handle, |state| state.cut = unsent);
         reset(handle, code);
     }
     tick(handle, Step::Later, None);
@@ -1207,6 +1250,26 @@ pub(super) fn destroy(handle: i64, error: Option<f64>, code: Option<u32>) {
     }
     reset(handle, code);
     tick(handle, Step::Close, error.map(|error| error.get()));
+}
+
+/// `destroy([error])` of an HTTP/2 response is that of its stream. False for a
+/// response without one.
+pub(crate) fn destroy_response(response: i64, args: &[f64]) -> bool {
+    let compat = response_state(response).is_some_and(|state| state.http2_compat);
+    if !compat || of_compat(response).is_none_or(is_undefined) {
+        return false;
+    }
+    let stream = response_state(response).map_or(0, |state| state.h2_stream);
+    destroy(stream, args.first().copied(), None);
+    true
+}
+
+/// The callback of an `end()` after the writable side of `stream` ended.
+pub(crate) fn late_end(response: i64, stream: i64, callback: i64) {
+    if state_of(stream).is_some_and(|state| state.life() >= Life::Destroyed) {
+        return emit(handle_to_pointer_f64(response), &[callback], || []);
+    }
+    unsafe { js_queue_next_tick_args(callback, std::ptr::null(), 0) };
 }
 
 /// Keep the first error of the stream.

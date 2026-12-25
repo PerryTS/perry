@@ -18,11 +18,12 @@
 //! | event            | writable `Open`                    | `Ending`   | `Flushing` | `Finished`, `Failed` |
 //! |------------------|------------------------------------|------------|------------|----------------------|
 //! | `end()`          | `Ending`, or `Flushing` with data  | nothing    | nothing    | nothing              |
-//! | `close(code)`    | `'aborted'`, then as `end()`       | nothing    | nothing    | nothing              |
+//! | `close(code)`    | `'aborted'`, then as `end()`       | nothing    | `cut`      | nothing              |
 //! | `destroy(error)` | `'aborted'` if not closed, `Failed`| still ends | `Failed`   | nothing              |
 //! | the tail runs    | -                                  | `Finished` | `Finished` | nothing              |
 //!
-//! `Failed` runs no `'finish'`, and its callbacks get the error.
+//! `Failed` runs no `'finish'`, and its callbacks get the error. A `cut` side
+//! fails with the stream instead of running its tail.
 
 /// Ordered: a stream only moves forward.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -66,6 +67,8 @@ pub(crate) struct StreamState {
     transport: Transport,
     /// A write's callback has not run yet.
     pub(crate) writing: bool,
+    /// A reset with a code dropped what `end()` left to send.
+    pub(crate) cut: bool,
     /// `'error'` was emitted; a stream has one.
     errored: bool,
     /// Of `session.request()`: the response comes after the request was sent.
@@ -98,6 +101,7 @@ impl StreamState {
             writable: Writable::Open,
             transport: Transport::Live,
             writing: false,
+            cut: false,
             errored: false,
             client: false,
         }

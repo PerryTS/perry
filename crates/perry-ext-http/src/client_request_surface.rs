@@ -284,12 +284,13 @@ fn note_removed(req: &mut ClientRequestHandle, name: &str, removed: bool) {
 fn set_headers(handle: Handle, headers: f64) {
     client_stream::check_open_head(handle, "set");
     let scope = perry_ffi::TransientRootScope::enter();
-    let entries = scope.root_nanbox(unsafe { js_node_setheaders_entries(headers) });
+    let headers = scope.root_nanbox(headers);
+    let entries = scope.root_nanbox(unsafe { js_node_setheaders_entries(headers.get()) });
     if entries.get().to_bits() == TAG_UNDEFINED {
-        perry_ffi::throw_with_code(
-            "The \"headers\" argument must be an instance of Headers or Map.",
-            "ERR_INVALID_ARG_TYPE",
-            perry_ffi::ErrorKind::TypeError,
+        crate::server::http2_server::server_stream::throw_invalid_type(
+            "headers",
+            "an instance of Headers or Map",
+            headers.get(),
         );
     }
     // Node sets the cookies after every other field.

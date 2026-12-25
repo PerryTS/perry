@@ -82,23 +82,7 @@ pub unsafe extern "C" fn js_ext_http2_session_dispatch_method(
                 self_ref
             }
             "destroy" => {
-                let turnloop = super::turnloop_conn_of_session(handle);
-                let live = get_handle_mut::<Http2SessionHandle>(handle).is_some_and(|session| {
-                    let live = !session.destroyed;
-                    session.mark_destroyed();
-                    live
-                });
-                if live {
-                    super::session::destroy_streams(handle, args.first().copied(), false);
-                }
-                // `destroy()` is the abrupt one: no GOAWAY, no drain.
-                match turnloop {
-                    Some(conn) => crate::server::turnloop_h2::control::session_destroy(conn),
-                    None if live => push_h2_event(Http2PendingEvent::ClientClose {
-                        session_handle: handle,
-                    }),
-                    None => {}
-                }
+                super::session::destroy_with(handle, args);
                 self_ref
             }
             "ref" | "unref" => undef,

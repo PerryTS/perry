@@ -54,6 +54,7 @@ pub(crate) fn register_turnloop_server_session(
         timeout_callback: 0,
         identity_callback: 0,
         turnloop_conn: 0,
+        destroy_error: f64::from_bits(TAG_UNDEFINED),
     });
     if !encrypted {
         announce_session(server_handle, session_handle);
@@ -195,7 +196,8 @@ pub(crate) fn queue_turnloop_session_error(
     code: &str,
     target: Option<perry_ffi::turnloop_net::Endpoint>,
 ) {
-    if session_handle == 0 {
+    let session = get_handle::<Http2SessionHandle>(session_handle);
+    if session.is_none_or(|session| session.destroyed) {
         return;
     }
     mark_failed(session_handle);
@@ -353,6 +355,15 @@ pub(crate) fn queue_turnloop_goaway(
 ) {
     if session_handle == 0 {
         return;
+    }
+    if let Some(session) = get_handle_mut::<Http2SessionHandle>(session_handle) {
+        // A code is the error of the session, whatever its socket reports next.
+        if !matches!(session.goaway_code(), None | Some(0.0)) {
+            return;
+        }
+        if !session.destroyed {
+            session.destroy_error = f64::from(code);
+        }
     }
     push_h2_event(Http2PendingEvent::SessionGoaway {
         session_handle,

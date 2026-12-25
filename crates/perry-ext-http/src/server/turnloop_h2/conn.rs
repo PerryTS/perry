@@ -253,6 +253,8 @@ pub(crate) struct H2Conn {
     pub(crate) shutdown_due: bool,
     /// Counts the placeholder ids of those streams.
     pub(crate) last_pending: u32,
+    /// The newest stream the peer opened, or zero.
+    pub(crate) last_peer: u32,
     /// `allowHTTP1` for a server connection that negotiates `http/1.1`.
     pub(crate) allow_http1: bool,
     pub(crate) settings: Http2SettingsState,
@@ -619,6 +621,7 @@ pub(crate) fn connect_client(
         destroyed: false,
         shutdown_due: false,
         last_pending: 0,
+        last_peer: 0,
         allow_http1: false,
         // What this connection's core will actually advertise, so
         // `clamp_to_core` in `control.rs` has something truthful to clamp a
@@ -1494,6 +1497,10 @@ pub(crate) fn cancel_requests(id: impl Into<Target>, cause: Option<&str>) {
 /// for the transport is cancelled naming that message.
 pub(super) fn on_error(id: impl Into<Target>, code: Option<&str>, syscall: Option<&str>) {
     let id = id.into();
+    if syscall == Some("shutdown") && code == Some("ENOTCONN") {
+        // The peer closed first, and there is nothing left to end.
+        return id.destroy();
+    }
     let session = peek(id, |conn| conn.session_handle).unwrap_or(0);
     if session != 0 {
         let code = code.unwrap_or("ECONNRESET");
@@ -1574,6 +1581,7 @@ mod prescan_tests {
             destroyed: false,
             shutdown_due: false,
             last_pending: 0,
+            last_peer: 0,
             allow_http1: false,
             settings: Http2SettingsState::default(),
             preface_done: true,
