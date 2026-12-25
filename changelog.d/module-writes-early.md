@@ -1,0 +1,1 @@
+A module variable that a function sets to a value of another type has the new value in the top-level code, also in a module with classes. Before, `n + 1` could print `text` for `text1`, and `5n * 5n` could give `5`.

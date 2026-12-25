@@ -197,6 +197,12 @@ impl ModuleDispatchFacts {
         &self,
         module_globals: &HashMap<u32, String>,
     ) -> &HashSet<u32> {
+        // Passes that run before the globals exist ask with none. Their answer
+        // must not stand for the later ones.
+        static NONE: std::sync::LazyLock<HashSet<u32>> = std::sync::LazyLock::new(HashSet::new);
+        if module_globals.is_empty() {
+            return &NONE;
+        }
         self.globals_written.get_or_init(|| {
             let mut ids: HashSet<u32> = module_globals.keys().copied().collect();
             if let Some(written) = &self.written_by_functions {
@@ -1233,6 +1239,22 @@ mod tests {
             written_by_functions: Some(HashSet::new()),
             globals_written: Default::default(),
         }
+    }
+
+    #[test]
+    fn an_early_question_without_globals_does_not_answer_the_later_ones() {
+        let facts = ModuleDispatchFacts {
+            written_by_functions: Some(HashSet::from([3, 9])),
+            ..stable_facts()
+        };
+        assert!(facts
+            .globals_written_by_functions(&HashMap::new())
+            .is_empty());
+        let globals = HashMap::from([(3, "a".to_string()), (4, "b".to_string())]);
+        assert_eq!(
+            facts.globals_written_by_functions(&globals),
+            &HashSet::from([3])
+        );
     }
 
     #[test]
