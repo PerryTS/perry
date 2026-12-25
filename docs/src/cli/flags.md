@@ -905,8 +905,10 @@ imports used by module code or individual declarations. An `import { x }; export
 pair is first normalized to a re-export only in barrels whose runtime imports
 are bare imports or named bindings forwarded through local export lists, and
 whose entire static dependency tree is proven free of side effects and cycles.
-Bare imports remain in the graph. Cyclic barrels retain their original imports
-so normalization cannot change their initialization entry point.
+If a bare import repeats a dependency of a forwarded binding, that dependency
+can be collected on demand through the binding. Independent bare imports stay
+in the graph. Cyclic barrels retain their original imports so normalization
+cannot change their initialization entry point.
 Imports with attributes, nonstandard phases, or package aliases retain their original resolution.
 Namespace and dynamic imports retain the
 complete exported surface, and existing dynamic initialization stays deferred.

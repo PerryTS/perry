@@ -1,15 +1,14 @@
 //! Published barrels (notably Remeda) spell re-exports as imports followed by
 //! `export { local as public }`. Normalize only modules whose runtime imports
 //! are bare imports or named bindings forwarded through local export lists,
-//! with an entirely side-effect-free, acyclic static dependency tree. Bare
-//! imports remain imports; the cycle proof permits moving forwarded bindings
-//! after them without changing the initialization of exported values.
+//! with an entirely side-effect-free, acyclic static dependency tree.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use swc_ecma_ast as ast;
 
+use super::super::import_helpers::cached_resolve_import_with_lexical_base;
 use super::CompilationContext;
 
 pub(crate) fn normalize(
@@ -74,45 +73,35 @@ pub(crate) fn normalize(
                 .push(single);
         }
     }
-    let candidates: HashSet<String> = module
-        .body
-        .iter()
-        .filter_map(|item| match item {
-            ast::ModuleItem::ModuleDecl(ast::ModuleDecl::Import(import)) if !import.type_only => {
-                Some(import)
-            }
-            _ => None,
-        })
-        .flat_map(|import| import.specifiers.iter())
-        .filter_map(|spec| match spec {
-            ast::ImportSpecifier::Named(named)
-                if !named.is_type_only && exports.contains_key(named.local.sym.as_ref()) =>
-            {
-                Some(named.local.sym.to_string())
-            }
-            _ => None,
-        })
-        .collect();
-    if candidates.is_empty() {
-        return None;
-    }
-
-    // Keep namespaces and bindings with uses other than forwarding. Genuine
-    // bare imports can stay in place: can_drop_tree below proves the complete
-    // graph free of effects AND cycles before any dependency order changes.
-    // This covers generated barrels that repeat their shared helper chunks
-    // as bare imports, as well as mixed direct/indirect re-exports.
-    if module.body.iter().any(|item| match item {
-        ast::ModuleItem::ModuleDecl(ast::ModuleDecl::Import(import)) if !import.type_only => {
-            import.specifiers.iter().any(|spec| match spec {
-                ast::ImportSpecifier::Named(named) => {
-                    !named.is_type_only && !candidates.contains(named.local.sym.as_ref())
-                }
-                _ => true,
-            })
+    let mut candidates = HashSet::<&str>::new();
+    let mut bare = Vec::new();
+    let mut sources = Vec::new();
+    for item in &module.body {
+        let ast::ModuleItem::ModuleDecl(ast::ModuleDecl::Import(import)) = item else {
+            continue;
+        };
+        if import.type_only {
+            continue;
         }
-        _ => false,
-    }) {
+        if import.specifiers.is_empty() {
+            bare.push(import.src.as_ref());
+        } else if import.specifiers.iter().any(|s| !s.is_type_only()) {
+            sources.push(import.src.as_ref());
+        }
+        for spec in &import.specifiers {
+            let ast::ImportSpecifier::Named(named) = spec else {
+                return None;
+            };
+            if named.is_type_only {
+                continue;
+            }
+            if !exports.contains_key(named.local.sym.as_ref()) {
+                return None;
+            }
+            candidates.insert(named.local.sym.as_ref());
+        }
+    }
+    if candidates.is_empty() {
         return None;
     }
 
@@ -123,18 +112,52 @@ pub(crate) fn normalize(
         return None;
     }
 
+    // Bundlers also emit bare imports of chunks reachable through forwarded
+    // bindings. In a pure, acyclic tree those chunks can follow demand for
+    // the bindings. Independent bare imports stay in place.
+    let mut repeated = HashSet::new();
+    if !bare.is_empty() {
+        let canonical = path.canonicalize().ok()?;
+        let resolve = |source: &ast::Str, ctx: &mut CompilationContext| {
+            cached_resolve_import_with_lexical_base(
+                &source.value.to_string_lossy(),
+                path,
+                &canonical,
+                ctx,
+            )
+        };
+        let mut covered = HashSet::new();
+        for source in sources {
+            let dep = resolve(source, ctx)?;
+            ctx.reexport_pruner
+                .scan
+                .static_tree(&dep.source_path, &mut covered);
+        }
+        for source in bare {
+            if covered.contains(&resolve(source, ctx)?.canonical_path) {
+                repeated.insert(&source.value);
+            }
+        }
+    }
+
     let mut result = module.clone();
     result.body.clear();
     for item in &module.body {
         match item {
             ast::ModuleItem::ModuleDecl(ast::ModuleDecl::Import(import)) if !import.type_only => {
+                if import.specifiers.is_empty() {
+                    if !repeated.contains(&import.src.value) {
+                        result.body.push(item.clone());
+                    }
+                    continue;
+                }
                 let mut remaining = import.clone();
                 let mut forwarded = Vec::new();
                 remaining.specifiers.retain(|spec| {
                     let ast::ImportSpecifier::Named(named) = spec else {
                         return true;
                     };
-                    if named.is_type_only || !candidates.contains(named.local.sym.as_ref()) {
+                    if named.is_type_only {
                         return true;
                     }
                     let imported = named
@@ -156,8 +179,7 @@ pub(crate) fn normalize(
                     }
                     false
                 });
-                // Preserve genuine bare imports, even under sideEffects:false.
-                if !remaining.specifiers.is_empty() || forwarded.is_empty() {
+                if !remaining.specifiers.is_empty() {
                     result
                         .body
                         .push(ast::ModuleItem::ModuleDecl(ast::ModuleDecl::Import(
@@ -193,4 +215,33 @@ pub(crate) fn normalize(
         }
     }
     Some(result)
+}
+
+#[test]
+fn only_runtime_bindings_can_cover_a_bare_import() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let path = root.join("index.ts");
+    let source = "import './shared'; import './other';
+                  import { type T } from './other';
+                  import { value } from './middle';
+                  export { value };";
+    std::fs::write(&path, source).unwrap();
+    std::fs::write(root.join("middle.ts"), "export { value } from './shared';").unwrap();
+    std::fs::write(root.join("shared.ts"), "export const value = 1;").unwrap();
+    std::fs::write(root.join("other.ts"), "export type T = number;").unwrap();
+    let module = perry_parser::parse_typescript(source, "index.ts").unwrap();
+    let mut ctx = CompilationContext::new(root.to_owned());
+    let result = normalize(&module, &path, &mut ctx).unwrap();
+    let bare: Vec<_> = result
+        .body
+        .iter()
+        .filter_map(|item| match item {
+            ast::ModuleItem::ModuleDecl(ast::ModuleDecl::Import(i)) if i.specifiers.is_empty() => {
+                Some(i.src.value.to_string_lossy())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(bare, ["./other"]);
 }
