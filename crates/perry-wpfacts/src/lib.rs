@@ -599,6 +599,14 @@ enum Hold {
     Seeded(Option<String>),
 }
 
+/// The control `name` is in `PERRY_FACTS_SABOTAGE`, read as a comma list:
+/// a control whose claim two rules answer switches both off.
+fn sabotage_names(cfg: &FactsConfig, name: &str) -> bool {
+    cfg.sabotage
+        .as_deref()
+        .is_some_and(|s| s.split(',').any(|x| x == name))
+}
+
 /// Generation and the summaries for one analysis of `sorted` (with `act`,
 /// DECISIONS 225: only the bodies that can run are walked; an unfixed set
 /// is the activation pass, which walks each body once it is activated).
@@ -706,7 +714,7 @@ fn generate<'a>(
     g.m.arr_len_sabotage = cfg.sabotage.as_deref() == Some("arrlen");
     g.m.seal_name_sabotage = cfg.sabotage.as_deref() == Some("sealname");
     g.m.held_state_sabotage = cfg.sabotage.as_deref() == Some("heldstate");
-    g.m.protodef_sabotage = cfg.sabotage.as_deref() == Some("protodef");
+    g.m.protodef_sabotage = sabotage_names(&cfg, "protodef");
     g.m.work_sabotage = cfg.sabotage.as_deref() == Some("work");
     g.m.sets.stale_id_sabotage = cfg.sabotage.as_deref() == Some("submemo-stale");
     g.m.submemo_marker_sabotage = cfg.sabotage.as_deref() == Some("submemo-marker");
@@ -833,6 +841,13 @@ fn generate<'a>(
     g.m.fill_births = fill_births::enabled();
     g.m.push_fills = push_fills::enabled();
     g.m.push_fill_sabotage = cfg.sabotage.as_deref() == Some("restpush");
+    g.m.recv_chain_sabotage = if sabotage_names(&cfg, "recvchain-gen") {
+        1
+    } else if sabotage_names(&cfg, "recvchain-solved") {
+        2
+    } else {
+        0
+    };
     g.m.rest_elem_sabotage = cfg.sabotage.as_deref() == Some("restelem");
     g.m.rest_fields = rest_fields::enabled();
     g.m.key_sign = element_keys::sign_enabled();
@@ -2078,12 +2093,22 @@ fn compute_act<'a>(
                     .collect()
             })
             .unwrap_or_default();
+    // The field-initializer body of a class without instance fields is empty:
+    // a construction skips it (`Model::runs_field_inits`), so that it was not
+    // walked does not say that it never runs. It stays unclassified.
+    let empty: crate::pts::FxHashSet<_> = g
+        .field_init_fn
+        .iter()
+        .filter(|(tm, _)| !g.m.fielded_tmpls.contains(tm))
+        .map(|(_, f)| g.m.act_key(*f))
+        .collect();
     let seen: std::collections::BTreeSet<BodyIdentity> =
         g.m.act
             .as_ref()
             .map(|a| {
                 a.seen
                     .iter()
+                    .filter(|k| !empty.contains(k))
                     .filter_map(|(mi, id, name)| {
                         Some((sorted.get(*mi as usize)?.0.to_owned(), *id, name.clone()))
                     })

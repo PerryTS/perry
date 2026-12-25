@@ -68,6 +68,7 @@ pub(crate) fn emit_stream_event_rooted(
     let stream = stream_h.get_nanbox_f64();
     let event = event_h.get_nanbox_f64();
     let is_error = super::super::string_value_eq(event, b"error");
+    let mut known_list = None;
     if !is_error {
         // The shapes' answer for `this._events[type]`: no listener, or one.
         if let Some(handler) = listeners_of_fast(stream, event) {
@@ -79,6 +80,7 @@ pub(crate) fn emit_stream_event_rooted(
                 dispatch_listener(stream_h, event_h, arg_handles, &handler, false);
                 return f64::from_bits(super::super::TAG_TRUE);
             }
+            known_list = Some(handler);
         }
     }
     if is_error {
@@ -88,6 +90,9 @@ pub(crate) fn emit_stream_event_rooted(
             super::super::set_hidden_value(stream_h.get_nanbox_f64(), key, first.get_nanbox_f64());
             super::super::refresh_readable_aborted_flag(stream_h.get_nanbox_f64());
         }
+    }
+    if let Some(list) = known_list {
+        return emit_to_list(scope, stream_h, event_h, arg_handles, list, false);
     }
     let mut events = events_of(stream_h.get_nanbox_f64());
     let mut unhandled_error = is_error;
@@ -134,17 +139,30 @@ pub(crate) fn emit_stream_event_rooted(
         dispatch_listener(stream_h, event_h, arg_handles, &handler, is_error);
         return f64::from_bits(super::super::TAG_TRUE);
     }
-    let list = scope.root_nanbox_f64(handler);
+    emit_to_list(scope, stream_h, event_h, arg_handles, handler, is_error)
+}
+
+/// `emit` to `events[type]` when it is a list: each listener in turn, the
+/// list marked for as long as the walk lasts.
+fn emit_to_list(
+    scope: &crate::gc::RuntimeHandleScope,
+    stream_h: &crate::gc::RuntimeHandle<'_>,
+    event_h: &crate::gc::RuntimeHandle<'_>,
+    arg_handles: &RootedArgs<'_>,
+    list: f64,
+    is_error: bool,
+) -> f64 {
+    let list = scope.root_nanbox_f64(list);
     listener_array::step_emitting(&list, true);
     let outcome = crate::exception::catch_thrown(|| {
         let callback = scope.root_nanbox_f64(undefined_value());
         let mut index = 0.0;
         loop {
-            let length = get_named(list.get_nanbox_f64(), crate::runtime_state_key!(b"length"));
+            let length = listener_array::length(list.get_nanbox_f64());
             if crate::builtins::js_rel_lt(index, length).to_bits() != crate::value::TAG_TRUE {
                 break;
             }
-            callback.set_nanbox_f64(crate::value::js_dyn_index_get(list.get_nanbox_f64(), index));
+            callback.set_nanbox_f64(listener_array::item(list.get_nanbox_f64(), index));
             dispatch_listener(stream_h, event_h, arg_handles, &callback, is_error);
             index += 1.0;
         }

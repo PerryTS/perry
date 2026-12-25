@@ -17,12 +17,14 @@ use perry_hir::Expr;
 
 use crate::expr::{
     current_closure_ptr_value, emit_root_nanbox_store_on_block, lower_expr, nanbox_string_inline,
-    unbox_str_handle, FnCtx,
+    operand_keeps_string, unbox_str_handle, FnCtx,
 };
 use crate::type_analysis::is_string_expr;
-use crate::types::{DOUBLE, I32, I64};
+use crate::types::{DOUBLE, I1, I32, I64};
 
-use crate::rooting::{operand_may_collect, with_operands_rooted, with_rooted_group, Repr};
+use crate::rooting::{
+    operand_may_collect, with_operands_rooted, with_rooted_group, EmittedValue, Repr, RootedGroup,
+};
 
 /// Storage used by a source-level binding that can own an appendable string.
 ///
@@ -171,7 +173,66 @@ pub(crate) fn lower_string_self_append(
     // that the slot contains a string. Use the same inline tag dispatch for
     // canonical and ordinary boxed locals: this keeps the true-string append
     // arm direct and makes the annotation-lie arm choose the real JS `+`.
-    lower_tag_dispatched_str_self_append(ctx, rhs, &target)
+    lower_tag_dispatched_str_self_append(ctx, local_id, rhs, &target)
+}
+
+/// The length of the heap string in `value`; 0 for any other value.
+fn heap_string_length(ctx: &mut FnCtx<'_>, value: &str) -> String {
+    use crate::nanbox::{POINTER_MASK_I64, STRING_TAG_TOP16_I64};
+    let blk = ctx.block();
+    let bits = blk.bitcast_double_to_i64(value);
+    let tag = blk.lshr(I64, &bits, "48");
+    let is_heap = blk.icmp_eq(I64, &tag, STRING_TAG_TOP16_I64);
+    let handle = blk.and(I64, &bits, POINTER_MASK_I64);
+    let handle = blk.select(I1, &is_heap, I64, &handle, "0");
+    blk.safe_load_i32_from_ptr(&handle)
+}
+
+/// The length of `lhs`, the left side of `s += rhs`, when evaluating `rhs` can
+/// append to `s` too: `s += (s += "b")`, `s += f()`. That append grows the
+/// string in place, so `lhs` would no longer be the value `s` had before `rhs`.
+fn length_before_rhs(ctx: &mut FnCtx<'_>, id: u32, lhs: &str, rhs: &[&Expr]) -> Option<String> {
+    let may_grow = rhs
+        .iter()
+        .any(|part| operand_may_collect(ctx, part) && !operand_keeps_string(ctx, part, id));
+    may_grow.then(|| heap_string_length(ctx, lhs))
+}
+
+/// The root of the left side as it was before `rhs`: a string that is longer
+/// than `length` ([`length_before_rhs`]) by now is cut back to it, in a copy.
+fn cut_to_length_before_rhs(
+    ctx: &mut FnCtx<'_>,
+    group: &mut RootedGroup<'_>,
+    lhs_root: EmittedValue,
+    length: &str,
+) -> EmittedValue {
+    let lhs = group.reread_emitted(ctx, lhs_root);
+    let length_now = heap_string_length(ctx, &lhs);
+    let grown = ctx.block().icmp_ne(I32, &length_now, length);
+    let kept_pred = ctx.block().label.clone();
+    let cut_idx = ctx.new_cold_block("strapp.cut");
+    let done_idx = ctx.new_block("strapp.uncut");
+    let cut_label = ctx.block_label(cut_idx);
+    let done_label = ctx.block_label(done_idx);
+    ctx.block().cond_br(&grown, &cut_label, &done_label);
+
+    ctx.current_block = cut_idx;
+    let bits = ctx.block().bitcast_double_to_i64(&lhs);
+    let handle = ctx.block().and(I64, &bits, crate::nanbox::POINTER_MASK_I64);
+    let prefix = ctx.block().call(
+        I64,
+        "js_string_slice",
+        &[(I64, &handle), (I32, "0"), (I32, length)],
+    );
+    let prefix = nanbox_string_inline(ctx.block(), &prefix);
+    let cut_pred = ctx.block().label.clone();
+    ctx.block().br(&done_label);
+
+    ctx.current_block = done_idx;
+    let value = ctx
+        .block()
+        .phi(DOUBLE, &[(&lhs, &kept_pred), (&prefix, &cut_pred)]);
+    group.adopt_emitted(ctx, Repr::Boxed, &value, true)
 }
 
 /// Lower `str = str + a + b + ...` without allocating the `a + b + ...`
@@ -192,15 +253,19 @@ pub(crate) fn lower_string_self_append_chain(
     let lhs_collects = suffix_parts
         .iter()
         .any(|part| operand_may_collect(ctx, part));
+    let length = length_before_rhs(ctx, local_id, &lhs, suffix_parts);
 
     with_rooted_group(ctx, suffix_parts.len() + 1, |ctx, group| {
-        let lhs_root = group.adopt_emitted(ctx, Repr::Boxed, &lhs, lhs_collects);
+        let mut lhs_root = group.adopt_emitted(ctx, Repr::Boxed, &lhs, lhs_collects);
         let mut suffix_roots = Vec::with_capacity(suffix_parts.len());
         for (index, part) in suffix_parts.iter().enumerate() {
             let later_collects = suffix_parts[index + 1..]
                 .iter()
                 .any(|later| operand_may_collect(ctx, later));
-            suffix_roots.push(group.lower(ctx, part, later_collects)?);
+            suffix_roots.push(group.lower(ctx, part, later_collects || length.is_some())?);
+        }
+        if let Some(length) = &length {
+            lhs_root = cut_to_length_before_rhs(ctx, group, lhs_root, length);
         }
 
         let mut values = Vec::with_capacity(suffix_parts.len() + 1);
@@ -332,6 +397,7 @@ pub(crate) fn str_operand_handle_tag_dispatched(
 ///   `js_dynamic_string_or_number_add`, without any prior ToString coercion.
 fn lower_tag_dispatched_str_self_append(
     ctx: &mut FnCtx<'_>,
+    local_id: u32,
     rhs: &Expr,
     target: &StringAppendTarget,
 ) -> Result<String> {
@@ -348,9 +414,15 @@ fn lower_tag_dispatched_str_self_append(
         // coercion + in-place append sequence.
         let lhs_box = target.load(ctx)?;
         let protect_lhs = operand_may_collect(ctx, rhs);
+        let length = length_before_rhs(ctx, local_id, &lhs_box, &[rhs]);
         return with_rooted_group(ctx, 0, |ctx, group| {
-            let lhs_root = group.adopt_emitted(ctx, Repr::Boxed, &lhs_box, protect_lhs);
-            let rhs_box = lower_expr(ctx, rhs)?;
+            let mut lhs_root = group.adopt_emitted(ctx, Repr::Boxed, &lhs_box, protect_lhs);
+            let mut rhs_box = lower_expr(ctx, rhs)?;
+            if let Some(length) = &length {
+                let rhs_root = group.adopt_emitted(ctx, Repr::Boxed, &rhs_box, true);
+                lhs_root = cut_to_length_before_rhs(ctx, group, lhs_root, length);
+                rhs_box = group.reread_emitted(ctx, rhs_root);
+            }
             let lhs_box = group.reread_emitted(ctx, lhs_root);
             let bits_d = ctx.block().bitcast_double_to_i64(&lhs_box);
             let tag_d = ctx.block().lshr(I64, &bits_d, "48");
@@ -397,6 +469,8 @@ fn lower_tag_dispatched_str_self_append(
             ctx.block().br(&merge_label);
 
             ctx.current_block = dynamic_idx;
+            // The conversion of an object can run code that appends to `s`.
+            crate::expr::emit_string_addref_if_heap_string(ctx, &lhs_box);
             let box_dynamic = ctx.block().call(
                 DOUBLE,
                 "js_dynamic_string_or_number_add",
@@ -431,9 +505,15 @@ fn lower_tag_dispatched_str_self_append(
     //                          total: lies delegate to dynamic `+`)
     let lhs_box = target.load(ctx)?;
     let protect_lhs = operand_may_collect(ctx, rhs);
+    let length = length_before_rhs(ctx, local_id, &lhs_box, &[rhs]);
     with_rooted_group(ctx, 0, |ctx, group| {
-        let lhs_root = group.adopt_emitted(ctx, Repr::Boxed, &lhs_box, protect_lhs);
-        let rhs_box = lower_expr(ctx, rhs)?;
+        let mut lhs_root = group.adopt_emitted(ctx, Repr::Boxed, &lhs_box, protect_lhs);
+        let mut rhs_box = lower_expr(ctx, rhs)?;
+        if let Some(length) = &length {
+            let rhs_root = group.adopt_emitted(ctx, Repr::Boxed, &rhs_box, true);
+            lhs_root = cut_to_length_before_rhs(ctx, group, lhs_root, length);
+            rhs_box = group.reread_emitted(ctx, rhs_root);
+        }
         let lhs_box = group.reread_emitted(ctx, lhs_root);
         let bits_d = ctx.block().bitcast_double_to_i64(&lhs_box);
         let bits_r = ctx.block().bitcast_double_to_i64(&rhs_box);

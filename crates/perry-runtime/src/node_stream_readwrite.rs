@@ -341,6 +341,11 @@ fn readable_state_sync_cleared(stream: f64) -> bool {
 }
 
 pub(super) fn set_readable_flowing(stream: f64, value: f64) {
+    // node's `resume()` does nothing on a destroyed stream: no flow begins there,
+    // and only one under way hands out data in front of an error.
+    if value.to_bits() == TAG_TRUE && stream_destroyed(stream) {
+        return;
+    }
     if get_hidden_value(stream, hidden_readable_flag_key()).is_some() {
         set_hidden_value(stream, Slot::ReadableFlowing, value);
     }
@@ -421,7 +426,9 @@ pub(super) fn flush_pending_readable_chunks(stream: f64) {
             Slot::ReadablePending,
         ],
     );
-    if flow.to_bits() != TAG_TRUE || crate::value::js_is_truthy(destroyed) != 0 {
+    if flow.to_bits() != TAG_TRUE
+        || (crate::value::js_is_truthy(destroyed) != 0 && !hands_out_before_error(stream))
+    {
         return;
     }
     // Both queuing the end and calling listeners can collect (#11828).
@@ -452,7 +459,7 @@ pub(super) fn flush_pending_readable_chunks(stream: f64) {
     // end.
     let mut replaced = false;
     while (replaced || readable_is_flowing(s.get_nanbox_f64()))
-        && !stream_destroyed(s.get_nanbox_f64())
+        && !hands_out_nothing(s.get_nanbox_f64())
     {
         if pending_readable_chunk_count(s.get_nanbox_f64()) == 0 {
             // node's `read()` never calls `_read` after EOF: an ended stream
@@ -479,7 +486,7 @@ pub(super) fn flush_pending_readable_chunks(stream: f64) {
                 super::read_more::chunk_units(s.get_nanbox_f64(), head),
             );
             if !(replaced || readable_is_flowing(s.get_nanbox_f64()))
-                || stream_destroyed(s.get_nanbox_f64())
+                || hands_out_nothing(s.get_nanbox_f64())
             {
                 break;
             }
@@ -517,13 +524,25 @@ pub(super) fn readable_listener_added(stream: f64) {
     if get_hidden_value(stream, hidden_readable_flag_key()).is_none() {
         return;
     }
-    if has_read_hook(stream)
-        && get_hidden_value(stream, hidden_buffered_key()).unwrap_or(0.0) <= 0.0
-        && !super::read_in_flight(stream)
-    {
-        super::read_more::schedule_read_zero(stream);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    let s = || stream.get_nanbox_f64();
+    let empty = get_hidden_value(s(), hidden_buffered_key()).unwrap_or(0.0) <= 0.0;
+    if empty && stream_hidden_ended(s()) {
+        let [emitted, scheduled] =
+            read_slots(s(), [hidden_end_emitted_key(), hidden_end_scheduled_key()]);
+        if crate::value::js_is_truthy(emitted) == 0 && crate::value::js_is_truthy(scheduled) == 0 {
+            // Nobody listened when the stream ended: node emits the event now,
+            // and its `read(0)` ends the stream.
+            queue_readable_event(s());
+            super::read_more::schedule_read_zero(s());
+        }
+        return;
     }
-    schedule_readable_event(stream);
+    if empty && has_read_hook(s()) && !super::read_in_flight(s()) {
+        super::read_more::schedule_read_zero(s());
+    }
+    schedule_readable_event(s());
 }
 
 pub(super) fn schedule_readable_resume(stream: f64) {
@@ -898,7 +917,9 @@ fn emit_readable_end(stream: f64, explicit_zero_read: bool) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(stream);
     let s = &stream;
-    if !has_truthy_hidden(s.get_nanbox_f64(), hidden_end_emitted_key()) {
+    if !has_truthy_hidden(s.get_nanbox_f64(), hidden_end_emitted_key())
+        && !stream_errored(s.get_nanbox_f64())
+    {
         if pending_readable_chunk_count(s.get_nanbox_f64()) > 0 {
             if !readable_is_paused(s.get_nanbox_f64()) {
                 flush_pending_readable_chunks(s.get_nanbox_f64());
@@ -1129,6 +1150,26 @@ pub(super) fn readable_hidden_error(value: f64) -> Option<f64> {
 /// [`readable_hidden_error`] instead, or nobody would hear it.
 pub(super) fn errored_value(stream: f64) -> Option<f64> {
     readable_hidden_error(stream).or_else(|| get_hidden_value(stream, Slot::DestroyError))
+}
+
+/// The stream itself failed: node's `state.errored`, which no `emit('error')`
+/// of the program sets.
+pub(super) fn stream_errored(stream: f64) -> bool {
+    get_hidden_value(stream, Slot::DestroyError).is_some_and(|err| err.to_bits() != TAG_UNDEFINED)
+}
+
+/// Whether a destroyed stream still hands out what it holds. In node a flow
+/// that is under way does so until `'error'` is emitted, so the data in front
+/// of a `push()` behind the end is not lost.
+fn hands_out_before_error(stream: f64) -> bool {
+    stream_hidden_ended(stream)
+        && stream_errored(stream)
+        && readable_hidden_error(stream).is_none()
+        && !has_truthy_hidden(stream, Slot::CloseEmitted)
+}
+
+pub(super) fn hands_out_nothing(stream: f64) -> bool {
+    stream_destroyed(stream) && !hands_out_before_error(stream)
 }
 
 pub(super) fn stream_hidden_ended(value: f64) -> bool {

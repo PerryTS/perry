@@ -328,6 +328,11 @@ extern "C" fn ns_readable_event_microtask(
         hidden_readable_scheduled_key(),
         f64::from_bits(TAG_FALSE),
     );
+    // node's `emitReadable_`: a destroyed stream emits nothing. After 'end' the
+    // automatic destroy can come before this tick, which node's never does.
+    if stream_destroyed(stream) && !has_truthy_hidden(stream, hidden_end_emitted_key()) {
+        return f64::from_bits(TAG_UNDEFINED);
+    }
     let _ = emit_stream_event(stream, literal_string_value(b"readable"), &[]);
     f64::from_bits(TAG_UNDEFINED)
 }
@@ -369,7 +374,7 @@ extern "C" fn ns_readable_resume_tick(
         hidden_readable_resume_scheduled_key(),
         f64::from_bits(TAG_FALSE),
     );
-    if stream_destroyed(stream.get_nanbox_f64()) {
+    if hands_out_nothing(stream.get_nanbox_f64()) {
         // An unread request ends, and is destroyed for it, before a `resume()`
         // of the 'finish' listener gets here: 'resume' is still due before
         // 'close', paused again or not, and nothing is left to read or deliver.
@@ -505,9 +510,11 @@ extern "C" fn ns_writable_finish_microtask(
     // `finish`, unless a `_final` (a Transform always has one) completed.
     let errored =
         destroyed || (!stream_auto_destroy_enabled(stream) && errored_value(stream).is_some());
-    let cancelled = errored
-        && !is_transform_stream(stream)
-        && !has_truthy_hidden(stream, hidden_writable_final_invoked_key());
+    // One before `_final` completed cancels it for them too.
+    let cancelled = js_closure_get_capture_ptr(closure, 2) != 0
+        || errored
+            && !is_transform_stream(stream)
+            && !has_truthy_hidden(stream, hidden_writable_final_invoked_key());
     if cancelled {
         if is_callable_value(callback) {
             let scope = crate::gc::RuntimeHandleScope::new();
@@ -787,6 +794,9 @@ fn push_chunk(stream: f64, chunk: f64) -> f64 {
         return f64::from_bits(TAG_FALSE);
     }
     if has_truthy_hidden(stream, hidden_ended_key()) {
+        if readable_object_mode(stream) || chunk_byte_len(chunk) > 0 {
+            proto_methods::push_after_eof(stream);
+        }
         return f64::from_bits(TAG_FALSE);
     }
     let Some(chunk) = decode_readable_chunk_for_encoding(stream, chunk) else {
@@ -2152,7 +2162,6 @@ pub(super) fn bound_method(stream: f64, name: &'static [u8]) -> f64 {
 
 /// The bytes of a stream chunk (Buffer, typed array or string), for runtime
 /// consumers outside node:stream (child_process exec output).
-#[cfg(unix)]
 pub(crate) fn chunk_bytes(value: f64, out: &mut Vec<u8>) {
     append_chunk_bytes(value, out, 0);
 }

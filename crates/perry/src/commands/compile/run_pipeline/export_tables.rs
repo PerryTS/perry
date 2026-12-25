@@ -14,6 +14,8 @@ pub(super) struct ExportTables<'a> {
     pub(super) exported_classes: BTreeMap<(String, String), &'a perry_hir::Class>,
     pub(super) class_canonical_path: HashMap<usize, String>,
     pub(super) exported_var_names: BTreeSet<(String, String)>,
+    /// Those a self-append of their own module writes.
+    pub(super) exported_append_names: BTreeSet<(String, String)>,
     pub(super) exported_func_param_counts: BTreeMap<(String, String), usize>,
     pub(super) exported_func_has_rest: BTreeMap<(String, String), bool>,
     pub(super) exported_func_synthetic_arguments: BTreeSet<(String, String)>,
@@ -128,6 +130,16 @@ pub(super) fn build<'a>(
         &mut exported_return_shapes,
     );
     declared::variables(native_modules, &mut exported_var_names);
+    let exported_append_names = native_modules
+        .iter()
+        .flat_map(|(path, hir_module)| {
+            let path = path.to_string_lossy().to_string();
+            perry_codegen::exported_append_targets(hir_module)
+                .into_iter()
+                .map(move |name| (path.clone(), name))
+        })
+        .filter(|key| exported_var_names.contains(key))
+        .collect();
     declared::module_exports(
         native_modules,
         &mut all_module_export_origin_names,
@@ -170,6 +182,7 @@ pub(super) fn build<'a>(
         exported_classes,
         class_canonical_path,
         exported_var_names,
+        exported_append_names,
         exported_func_param_counts,
         exported_func_has_rest,
         exported_func_synthetic_arguments,

@@ -17,9 +17,8 @@ use super::new_ctor_args::{
 };
 use super::new_helpers::{
     collect_decl_local_ids, ctor_body_calls_super, ctor_body_closure_calls_super,
-    ctor_body_has_value_return, ctor_body_uses_this, ctor_chain_uses_new_target,
-    default_ctor_dynamic_parent_owner, emit_promise_subclass_init, local_constructor_symbol_exists,
-    node_stream_parent_kind,
+    ctor_body_has_value_return, ctor_chain_uses_new_target, default_ctor_dynamic_parent_owner,
+    emit_promise_subclass_init, local_constructor_symbol_exists, node_stream_parent_kind,
 };
 use crate::expr::{lower_expr, lower_js_args_array, nanbox_pointer_inline, FnCtx};
 use crate::nanbox::double_literal;
@@ -1333,6 +1332,7 @@ fn lower_new_impl_inner<'a>(
     // argument values. Locals/local_types are saved and restored to keep
     // the constructor's bindings scoped to its body — they don't leak
     // back into the enclosing function.
+    let mut own_binding = None;
     if let Some(ctor) = &class.constructor {
         // Issue #740: ctor params were already bound above so field
         // initializers could read them. Don't re-bind (the slots already
@@ -1350,15 +1350,15 @@ fn lower_new_impl_inner<'a>(
             || class.extends_expr.is_some();
         if is_derived_class {
             crate::expr::this_super_call::push_shared_super_called_slot(ctx);
+            own_binding = ctx.super_called_stack.last().cloned();
         }
         // A closure-captured `super()` may run during construction, so it
-        // suppresses the static throw — but only when the body never touches
-        // `this` directly (a direct `this` in a no-direct-super derived ctor
-        // throws before any closure could fire). A value-bearing `return`
-        // takes the return-override path instead of the implicit `return
-        // this`, so it suppresses the throw too.
+        // suppresses the static throw: a `this` that is read before it checks
+        // the binding itself. A value-bearing `return` takes the
+        // return-override path instead of the implicit `return this`, so it
+        // suppresses the throw too.
         let no_super_throw_statically = !ctor_body_calls_super(&ctor.body)
-            && !(ctor_body_closure_calls_super(&ctor.body) && !ctor_body_uses_this(&ctor.body))
+            && !ctor_body_closure_calls_super(&ctor.body)
             && !ctor_body_has_value_return(&ctor.body);
         if is_derived_class && no_super_throw_statically {
             ctx.block()
@@ -1462,8 +1462,10 @@ fn lower_new_impl_inner<'a>(
                         family_run: None,
                         bind_watch: None,
                     });
+                    let mut parent_binding = None;
                     if parent_is_derived {
                         crate::expr::this_super_call::push_shared_super_called_slot(ctx);
+                        parent_binding = ctx.super_called_stack.last().cloned();
                     }
                     let caller_try_depth = ctx.try_depth;
                     ctx.try_depth = 0;
@@ -1483,6 +1485,12 @@ fn lower_new_impl_inner<'a>(
                     }
                     ctx.current_block = parent_after_idx;
                     let parent_raw = ctx.block().load(DOUBLE, &parent_return.result_slot);
+                    super::new_helpers::check_derived_completion(
+                        ctx,
+                        parent_class,
+                        parent_binding,
+                        &parent_raw,
+                    );
                     let inherited_this = ctx.block().load(DOUBLE, &this_slot);
                     let effective_this = super::new_helpers::emit_ctor_return_override(
                         ctx,
@@ -2091,6 +2099,7 @@ fn lower_new_impl_inner<'a>(
     // `try { return <primitive>; } catch {}` still throws uncaught.
     let final_box = if let Some(ret) = inline_return {
         let raw = ctx.block().load(DOUBLE, &ret.result_slot);
+        super::new_helpers::check_derived_completion(ctx, class, own_binding, &raw);
         super::new_helpers::emit_ctor_return_override(ctx, &obj_box, &raw, ret.is_derived)
     } else {
         obj_box

@@ -1244,6 +1244,10 @@ pub const METHOD_SITE_BY_NAME: u64 = 0x7FFC_0000_0000_0010;
 /// `bits | 2 == METHOD_SITE_BY_NAME_DIRECT` tests for either by-name answer.
 pub const METHOD_SITE_BY_NAME_DIRECT: u64 = 0x7FFC_0000_0000_0012;
 const _: () = assert!(METHOD_SITE_BY_NAME | 2 == METHOD_SITE_BY_NAME_DIRECT);
+/// What a native handle's method dispatcher returns when it ran no method: the
+/// receiver has none of that name, or is no handle it knows. A method that ran
+/// may return `undefined`. In the same never-a-value namespace.
+pub const HANDLE_METHOD_NOT_RUN: u64 = 0x7FFC_0000_0000_0013;
 /// The member word a `call`/`apply` site passes `js_function_member_lookup`
 /// when no program layout colours its key: a colour past every mask, so the
 /// leaf goes straight to its decline (which reads `Function.prototype`'s
@@ -1500,6 +1504,7 @@ pub struct WasmEhCheckpoint {
     pub private_member_access_hints: u64,
     pub to_primitive: u64,
     pub stringify: u64,
+    pub join_receivers: u64,
     pub ui_owner: u64,
 }
 

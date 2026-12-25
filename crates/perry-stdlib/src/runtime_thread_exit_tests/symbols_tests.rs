@@ -13,18 +13,6 @@ use perry_runtime::value::{js_nanbox_pointer, js_nanbox_string};
 const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
 const ADDR_MASK: u64 = 0x0000_FFFF_FFFF_FFFF;
 
-unsafe extern "C" {
-    fn js_buffer_set_crypto_key_meta_external(
-        addr: usize,
-        algo: u8,
-        hash: u8,
-        kind: u8,
-        extractable: u8,
-        usages: u32,
-        bit_length: u32,
-    );
-}
-
 fn undefined() -> f64 {
     f64::from_bits(TAG_UNDEFINED)
 }
@@ -170,100 +158,6 @@ fn thread_exit_releases_the_threads_buffer_own_props() {
     assert!(
         perry_runtime::buffer::buffer_get_own_prop(addr, PROP).is_none(),
         "a dead thread's buffer expando outlived its heap"
-    );
-}
-
-/// Record CryptoKey metadata while the exiting thread still owns its heap.
-/// Checking after join could mistake a new allocation at the same address
-/// for metadata left behind by the dead thread.
-static EXTERNAL_BUFFER_EXIT_PROBE: std::sync::Mutex<(usize, Option<bool>)> =
-    std::sync::Mutex::new((0, None));
-
-fn record_external_buffer_release(freed: &perry_runtime::arena::thread_exit::FreedRanges) {
-    let mut probe = EXTERNAL_BUFFER_EXIT_PROBE
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let (key, seen) = *probe;
-    if key != 0 && seen.is_none() && freed.contains(key) {
-        probe.1 = Some(perry_runtime::buffer::external_registries_hold_for_test(
-            key,
-        ));
-    }
-}
-
-fn external_buffer_release_verdict(seen: Option<bool>) -> Result<(), &'static str> {
-    match seen {
-        Some(false) => Ok(()),
-        Some(true) => Err("EXTERNAL_CRYPTO_KEY_META_REGISTRY outlived the thread"),
-        None => Err("the thread's release never reported the buffer's range"),
-    }
-}
-
-#[test]
-fn thread_exit_releases_the_threads_external_buffer_registrations() {
-    let alive = std::thread::spawn(|| {
-        let scope = RuntimeHandleScope::new();
-        let buf = scope.root_raw_mut_ptr(
-            perry_runtime::JSValue::from_bits(
-                perry_runtime::buffer::bytes::from_slice(
-                    perry_runtime::buffer::bytes::Brand::CryptoKey,
-                    &[0; 16],
-                )
-                .to_bits(),
-            )
-            .as_pointer::<u8>()
-            .cast_mut(),
-        );
-        let addr = buf.get_raw_mut_ptr::<u8>() as usize;
-        // Registration installs the cleanup hook before the observing hook.
-        unsafe { js_buffer_set_crypto_key_meta_external(addr, 1, 0, 1, 1, 0, 0) };
-        *EXTERNAL_BUFFER_EXIT_PROBE.lock().unwrap() = (addr, None);
-        perry_runtime::arena::thread_exit::register_thread_exit_range_hook(
-            record_external_buffer_release,
-        );
-        perry_runtime::buffer::external_registries_hold_for_test(addr)
-    })
-    .join()
-    .unwrap();
-    let seen = std::mem::replace(&mut *EXTERNAL_BUFFER_EXIT_PROBE.lock().unwrap(), (0, None)).1;
-    assert!(alive, "the registration must exist while its thread lives");
-    if let Err(table) = external_buffer_release_verdict(seen) {
-        panic!("{table}");
-    }
-}
-
-#[test]
-fn external_buffer_verdict_is_taken_at_release_not_by_address() {
-    let scope = RuntimeHandleScope::new();
-    let buf = scope.root_raw_mut_ptr(
-        perry_runtime::JSValue::from_bits(
-            perry_runtime::buffer::bytes::from_slice(
-                perry_runtime::buffer::bytes::Brand::CryptoKey,
-                &[0; 16],
-            )
-            .to_bits(),
-        )
-        .as_pointer::<u8>()
-        .cast_mut(),
-    );
-    let addr = buf.get_raw_mut_ptr::<u8>() as usize;
-    unsafe { js_buffer_set_crypto_key_meta_external(addr, 1, 0, 1, 1, 0, 0) };
-    assert!(
-        perry_runtime::buffer::external_registries_hold_for_test(addr),
-        "the newcomer is registered, so an address-only check would fail"
-    );
-    assert_eq!(
-        external_buffer_release_verdict(Some(false)),
-        Ok(()),
-        "a newcomer at a released address was reported as the dead buffer"
-    );
-    assert_eq!(
-        external_buffer_release_verdict(Some(true)),
-        Err("EXTERNAL_CRYPTO_KEY_META_REGISTRY outlived the thread")
-    );
-    assert!(
-        external_buffer_release_verdict(None).is_err(),
-        "a release that never reported the range must not pass"
     );
 }
 

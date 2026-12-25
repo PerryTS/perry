@@ -403,9 +403,8 @@ impl<'a> Gen<'a> {
                 if matches!(ty, perry_hir::types::Type::Array(_)) {
                     self.cell_locals.insert((fx.module, *id));
                 }
-                if let (Some(perry_hir::Expr::ClassMethodHome { .. }), Some(tm)) = (init, fx.class)
-                {
-                    self.class_homes.insert((fx.module, *id), tm);
+                if let Some(init) = init {
+                    self.note_class_home(fx.module, *id, init);
                 }
                 let list_tmpl = self.m.tmpls.len() as TmplId;
                 // Rule R-VAR-INIT (`webs::var_init_dead`): a `var`'s

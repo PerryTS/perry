@@ -21,21 +21,10 @@ fn to_property_key(key: Expr, byte_offset: u32) -> Expr {
     }
 }
 
-/// Hidden slot/value pairs for public computed fields in source order. The
-/// values include the required ToPropertyKey coercion.
-pub(crate) fn computed_field_key_initializers(
-    class_body: &[ast::ClassMember],
-    fields: &[ClassField],
-    static_fields: &[ClassField],
-) -> Vec<(String, Expr, u32)> {
-    computed_field_key_initializers_with_order(class_body, fields, static_fields)
-        .into_iter()
-        .map(|(_, name, value, byte_offset)| (name, value, byte_offset))
-        .collect()
-}
-
-/// [`computed_field_key_initializers`] plus each element's absolute ClassBody
-/// position, used to merge field names with computed methods/accessors.
+/// Hidden slot/value pairs for public computed fields in source order, with
+/// each element's absolute ClassBody position (used to merge field names with
+/// computed methods/accessors). The values include the required ToPropertyKey
+/// coercion.
 pub(crate) fn computed_field_key_initializers_with_order(
     class_body: &[ast::ClassMember],
     fields: &[ClassField],
@@ -96,49 +85,14 @@ pub(crate) fn computed_field_key_initializers_with_order(
 /// test262 language/statements/class/static-init-sequence.js and
 /// static-init-abrupt.js cover this (a throw inside an earlier block must also skip
 /// the later-positioned field).
-pub(crate) fn build_interleaved_static_init_stmts(
-    class_body: &[ast::ClassMember],
-    class_name: &str,
-    fields: &[ClassField],
-    static_fields: &[ClassField],
-    static_methods: &[Function],
-) -> Vec<Stmt> {
-    build_interleaved_static_init_stmts_impl(
-        class_body,
-        class_name,
-        fields,
-        static_fields,
-        static_methods,
-        true,
-    )
-}
-
-/// Static initialization after a caller has already evaluated and stored all
-/// computed names in source order.
+///
+/// The caller has already evaluated and stored all computed names in source
+/// order (`prepare_ordered_class_computed_names`).
 pub(crate) fn build_interleaved_static_init_stmts_after_computed_names(
     class_body: &[ast::ClassMember],
     class_name: &str,
-    fields: &[ClassField],
     static_fields: &[ClassField],
     static_methods: &[Function],
-) -> Vec<Stmt> {
-    build_interleaved_static_init_stmts_impl(
-        class_body,
-        class_name,
-        fields,
-        static_fields,
-        static_methods,
-        false,
-    )
-}
-
-fn build_interleaved_static_init_stmts_impl(
-    class_body: &[ast::ClassMember],
-    class_name: &str,
-    fields: &[ClassField],
-    static_fields: &[ClassField],
-    static_methods: &[Function],
-    emit_computed_names: bool,
 ) -> Vec<Stmt> {
     let emit_field = |out: &mut Vec<Stmt>, sf: &ClassField| {
         // ClassDefinitionEvaluation defines every static field, one without an
@@ -174,23 +128,7 @@ fn build_interleaved_static_init_stmts_impl(
         });
     };
 
-    // ClassDefinitionEvaluation first evaluates every ComputedPropertyName in
-    // source order. Keep the resolved keys on hidden static slots so static
-    // initialization and each later instance construction reuse the same key.
     let mut out = Vec::new();
-    if emit_computed_names {
-        for (field_name, value, byte_offset) in
-            computed_field_key_initializers(class_body, fields, static_fields)
-        {
-            out.push(Stmt::Expr(Expr::StaticFieldSet {
-                byte_offset,
-                class_name: class_name.to_string(),
-                field_name,
-                value: Box::new(value),
-            }));
-        }
-    }
-
     // Static fields and blocks initialize only after all computed keys above
     // have been resolved. Their relative source order is still preserved.
     let mut field_idx = 0usize;

@@ -156,6 +156,8 @@ fn e20g2_bare_window_reads_the_store() {
             bad.push(format!("{name}: w.v not proven"));
         }
         // Either stored class: the read sees the store, not the global object.
+        // `v` is slot 0 of N and slot 1 of M, so no one slot is named: the
+        // read finds each receiver's own data property by its key.
         let src2 = format!(
             "class N {{ v = 1; }}
             class M {{ q = 2; v = 3; }}
@@ -171,8 +173,11 @@ fn e20g2_bare_window_reads_the_store() {
             .filter(|s| s.key == "v" && !s.is_call && s.byte_offset >= at)
             .min_by_key(|s| s.byte_offset)
             .unwrap();
-        if !matches!(site.verdict, Verdict::T0Set | Verdict::T0Mono) {
-            bad.push(format!("{name}: N | M read is {:?}", site.verdict));
+        if site.verdict != Verdict::OwnDataOrAbsent
+            || site.top
+            || objects_of(&site.receivers) != ["main.ts:N", "main.ts:M"]
+        {
+            bad.push(format!("{name}: N | M read is {site:?}"));
         }
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));

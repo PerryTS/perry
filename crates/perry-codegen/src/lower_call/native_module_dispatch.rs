@@ -282,6 +282,7 @@ pub fn lower_native_module_dispatch(
             NativeRetKind::GcPtr
             | NativeRetKind::NullableGcPtr
             | NativeRetKind::HandleId
+            | NativeRetKind::Reference
             | NativeRetKind::Promise
             | NativeRetKind::Str
             | NativeRetKind::ObjFromJsonStr => I64,
@@ -301,6 +302,14 @@ pub fn lower_native_module_dispatch(
                 let blk = ctx.block();
                 let raw = blk.call(I64, sig.runtime, &arg_slices);
                 Ok(crate::expr::nanbox_inline::nanbox_handle_inline(blk, &raw))
+            }
+
+            NativeRetKind::Reference => {
+                let blk = ctx.block();
+                let raw = blk.call(I64, sig.runtime, &arg_slices);
+                Ok(crate::expr::nanbox_inline::nanbox_reference_inline(
+                    blk, &raw,
+                ))
             }
 
             NativeRetKind::NullableGcPtr => {

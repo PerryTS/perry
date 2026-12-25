@@ -27,6 +27,18 @@ fn stop_blocks(src: &str) -> Vec<String> {
     crate::topstop::take_captured()
 }
 
+/// The one unknown value the member makes is its callback's `this`, node's
+/// `RandomBytesJob` (#17706). The capture holds the first block only, so the
+/// tests also check the values the program keeps.
+fn assert_only_the_receiver_is_unknown(stops: &[String]) {
+    assert!(
+        stops
+            .iter()
+            .all(|s| s.contains("node:crypto.randomBytes: a value of unknown code")),
+        "{stops:#?}"
+    );
+}
+
 /// `rb` is the module's function value the program calls (next.js calls
 /// `(0, _nodecrypto.randomBytes)(8)` on a CommonJS module object); `c` is
 /// the module, whose direct `c.randomBytes(n)` the HIR names itself.
@@ -35,15 +47,17 @@ const R: &str = "class R { v: any; constructor(v: any) { this.v = v; } }\n\
                  function pick(o: any) { return o.randomBytes; }\n\
                  const rb: any = pick(c);\n";
 
-/// The next.js line: no TOP.
+/// The next.js line: the result is known.
 #[test]
 fn random_bytes_value_call_creates_no_top() {
     let src = format!(
         "{R}const id = rb(8).toString(\"hex\");\n\
          const r = new R(id);\nconsole.log(r.v);\n"
     );
-    let stops = stop_blocks(&src);
-    assert!(stops.is_empty(), "{stops:#?}");
+    assert_only_the_receiver_is_unknown(&stop_blocks(&src));
+    let pf = program(&src);
+    let v = &field(tmpl(&pf, "R"), "v").kind;
+    assert!(!v.top, "{}", v.desc());
 }
 
 /// One argument: the result is the fresh Buffer only (no `undefined`).
@@ -68,8 +82,7 @@ fn random_bytes_callback_gets_null_and_a_buffer() {
          const r = new R(rb(8, (err: any, buf: any) => {{ e.v = err; b.v = buf; }}));\n\
          console.log(r.v, e.v, b.v);\n"
     );
-    let stops = stop_blocks(&src);
-    assert!(stops.is_empty(), "{stops:#?}");
+    assert_only_the_receiver_is_unknown(&stop_blocks(&src));
     let pf = program(&src);
     let t = tmpl(&pf, "R");
     let v = &field(t, "v").kind;
@@ -108,4 +121,17 @@ fn random_bytes_direct_call_is_a_buffer() {
         "{}",
         v.desc()
     );
+}
+
+/// The callback's `this` is an object the program does not know (#17706): no
+/// test of it folds.
+#[test]
+fn random_bytes_callback_receiver_is_unknown() {
+    let src = format!(
+        "{R}const r = new R(0);\n\
+         rb(8, function (this: any) {{ r.v = this; }});\nconsole.log(r.v);\n"
+    );
+    let pf = program(&src);
+    let v = &field(tmpl(&pf, "R"), "v").kind;
+    assert!(v.top, "{}", v.desc());
 }

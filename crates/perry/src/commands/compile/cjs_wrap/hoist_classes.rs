@@ -222,12 +222,13 @@ pub fn rewrite_module_exports_class_expression(source: &str) -> Option<String> {
 pub fn extract_top_level_class_decls(source: &str) -> (String, Vec<String>, String) {
     let exported_names = super::extract_exports::extract_exports_from_source(source);
     let (block, names, rest, _) =
-        extract_top_level_class_decls_with_exports(source, &exported_names, true);
+        extract_top_level_class_decls_with_exports(source, &exported_names, &[], true);
     (block, names, rest)
 }
 
 /// `exported_names`: `extract_exports_from_source(source)`, which the caller
-/// already computed for its own use. `copy_literal_consts`: apply
+/// already computed for its own use. `kept_aliases`: `require` aliases that
+/// stay in the body, also those declared in a block. `copy_literal_consts`: apply
 /// R-LITCONST ([`collect_literal_consts`]); the flat emission, whose body runs
 /// at module scope next to the hoisted block, passes `false`. The fourth
 /// result names the literal consts the hoisted block declares at module
@@ -235,6 +236,7 @@ pub fn extract_top_level_class_decls(source: &str) -> (String, Vec<String>, Stri
 pub fn extract_top_level_class_decls_with_exports(
     source: &str,
     exported_names: &[String],
+    kept_aliases: &[String],
     copy_literal_consts: bool,
 ) -> (String, Vec<String>, String, Vec<String>) {
     let bytes = source.as_bytes();
@@ -274,6 +276,7 @@ pub fn extract_top_level_class_decls_with_exports(
     // is to leave the class inside the IIFE when *any* of its referenced
     // identifiers would lose their binding to the IIFE-local state.
     let mut iife_locals = collect_top_level_let_const_var_names(source);
+    iife_locals.extend_from_slice(kept_aliases);
     // Issue #5251 — the cjs_wrap preamble injects `var exports`, `var module`,
     // and a `require` function as IIFE-local bindings (see `wrap.rs`'s
     // `cjs_preamble`). They are NOT declared in the original source, so the

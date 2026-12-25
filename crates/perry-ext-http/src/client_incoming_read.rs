@@ -242,11 +242,8 @@ pub(crate) unsafe fn deliver_to_consumers(incoming: Handle, bytes: &[u8], end: b
         };
         let arg = scope.root_nanbox(arg);
         let this = this_value(incoming);
-        for cb in data_listeners {
-            if cb.get() != 0 {
-                let closure = JsClosure::from_raw(cb.get() as *const RawClosureHeader);
-                let _ = closure.call1(this, arg.get());
-            }
+        if !crate::client_events::call_listeners(&data_listeners, this, &[&arg]) {
+            return;
         }
         for dest in pipes {
             crate::client_events::forward_pipe_write_value(dest.get(), arg.get());
@@ -338,7 +335,7 @@ unsafe fn advance(incoming: Handle) {
                     return None;
                 }
                 if im.read.readable_listening {
-                    let fire = !im.body.is_empty() && !im.read.signaled;
+                    let fire = !im.read.signaled && (im.read.eof_seen || !im.body.is_empty());
                     return Some((fire, false, Vec::new()));
                 }
                 if flows(im) {
@@ -428,50 +425,24 @@ pub(crate) unsafe fn handle_drain(incoming: Handle) {
         let scope = perry_ffi::TransientRootScope::enter();
         let error = (error != 0).then(|| scope.root_nanbox(f64::from_bits(error)));
         if let Some(error) = error.as_ref().filter(|_| request_error) {
-            emit_edge(|| crate::client_events::raise_request_error(request, error.get()));
+            crate::client_events::raise_request_error(request, error.get());
         }
         with_handle_mut::<IncomingMessageHandle, _, _>(incoming, |im| im.read.closed = true);
         let heard = error.as_ref().is_none_or(|error| {
-            emit_edge(|| {
-                crate::client_events::fire_incoming_event(incoming, "error", Some(error.get()))
-            })
+            crate::client_events::fire_incoming_event(incoming, "error", Some(error.get()))
         });
         // Node emits both in one step, so a throw from 'error' skips 'close'.
         if heard {
-            emit_edge(|| crate::client_events::fire_incoming_event(incoming, "close", None));
+            crate::client_events::fire_incoming_event(incoming, "close", None);
         }
         // Owed until here: a listener's `req.destroy()` must not close first.
         let request_close = with_handle_mut::<IncomingMessageHandle, _, _>(incoming, |im| {
             std::mem::take(&mut im.read.request_close)
         });
         if request_close == Some(true) {
-            emit_edge(|| crate::client_events::fire_request_close_once(request));
+            crate::client_events::fire_request_close_once(request);
         }
     }
-}
-
-/// Emit one of a destroyed message's queued events. What a listener throws is
-/// uncaught, and must not take the later events with it. Returns whether none
-/// threw.
-fn emit_edge(emit: impl FnOnce()) -> bool {
-    match thrown_by(emit) {
-        Some(error) => {
-            perry_ext_net::native_transport::uncaught(error);
-            false
-        }
-        None => true,
-    }
-}
-
-fn thrown_by(emit: impl FnOnce()) -> Option<f64> {
-    // SAFETY: the listeners are rooted by the emit they run in.
-    let result = unsafe {
-        crate::server::call_catching(|| {
-            emit();
-            f64::from_bits(TAG_UNDEFINED)
-        })
-    };
-    result.thrown
 }
 
 /// `res.read([size])`: a Buffer (a string after `setEncoding`), or `null` when
@@ -528,6 +499,39 @@ pub(crate) fn read(handle: Handle, size: f64) -> f64 {
     crate::client_surface::body_chunk_value(&bytes, encoding.as_deref())
 }
 
+pub(crate) fn is_destroyed(handle: Handle) -> bool {
+    get_handle::<IncomingMessageHandle>(handle).is_none_or(|im| im.read.destroyed)
+}
+
+/// Whether node's `eos()` settles at once for the message.
+pub(crate) fn is_over(handle: Handle) -> bool {
+    get_handle::<IncomingMessageHandle>(handle)
+        .is_none_or(|im| im.read.destroyed || im.read.ended || im.read.closed)
+}
+
+/// How a message that is over ended: `null`, or an error, also for one closed
+/// before its end.
+pub(crate) fn outcome(handle: Handle) -> f64 {
+    let read = get_handle::<IncomingMessageHandle>(handle).map(|im| &im.read);
+    match read {
+        Some(read) if read.pending_error != 0 => f64::from_bits(read.pending_error),
+        Some(read) if read.ended => null_value(),
+        _ => f64::from_bits(
+            perry_ffi::error_value_with_code(
+                "Premature close",
+                "ERR_STREAM_PREMATURE_CLOSE",
+                perry_ffi::ErrorKind::Error,
+            )
+            .bits(),
+        ),
+    }
+}
+
+pub(crate) fn abort_request(handle: Handle) {
+    let request = get_handle::<IncomingMessageHandle>(handle).map_or(0, |im| im.request_handle);
+    crate::client_request_surface::js_http_client_request_abort(request);
+}
+
 /// The transport failed under the message: it is destroyed and closed.
 pub(crate) fn mark_destroyed(incoming: Handle) {
     with_handle_mut::<IncomingMessageHandle, _, _>(incoming, |im| {
@@ -562,9 +566,8 @@ pub(crate) unsafe fn destroy(handle: Handle, error: Option<f64>) -> f64 {
     };
     queue_drain(handle);
     if unread {
-        let thrown = thrown_by(|| unsafe {
-            crate::client_events::fire_incoming_event(handle, "aborted", None)
-        });
+        // SAFETY: the listeners are rooted by the emit.
+        let thrown = unsafe { crate::client_events::emit_incoming_event(handle, "aborted", None) };
         // Node's destroy catches the throw, which replaces the reason, before
         // it gets to the socket.
         if let Some(thrown) = thrown {

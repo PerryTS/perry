@@ -141,6 +141,12 @@ pub fn namespace_member_var_key(namespace: &str, member: &str) -> String {
     format!("\0perry_namespace_var\0{namespace}\0{member}")
 }
 
+/// The `imported_vars` entry of an import whose module appends to the binding:
+/// its module emits `symbol_names::unmarked_getter` for it.
+pub fn imported_append_key(local: &str) -> String {
+    format!("\0perry_append_var\0{local}")
+}
+
 /// R-CLASS-REF-NEW: the namespace that holds the class a compiled CommonJS
 /// module exports under a key, as `require(source)` in the importing module
 /// names it ([`cjs_class_ref_key`]). Never a lexical binding: the class is

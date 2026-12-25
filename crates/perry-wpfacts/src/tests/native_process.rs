@@ -37,7 +37,10 @@ fn exec_argv_elements_are_strings() {
         ));
         let s = site(&pf, "length");
         assert!(
-            !s.top && s.receivers.is_empty(),
+            !s.top
+                && s.receivers
+                    .iter()
+                    .all(|r| r == "primitive:string" || r == "primitive:undefined (TypeError)"),
             "{key}\n{}",
             pf.dump_text()
         );

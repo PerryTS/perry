@@ -511,7 +511,13 @@ fn attach_pending_settle(rec: &Rec<'_>, promise: *mut Promise, out: *mut Promise
     let out = scope.root_raw_mut_ptr(out);
     let completion =
         make_record_wrapper(crate::fn_info!(async_generator_complete_step, 2), rec, &out);
+    let forwarded = out.with_mut_ptr::<Promise, _>(|out| !out.is_null());
     promise.with_mut_ptr(|promise| {
+        // The program holds `out`, never this promise: `out` alone tells
+        // whether anything handles the rejection.
+        if forwarded {
+            crate::promise::js_promise_mark_internally_handled(promise);
+        }
         crate::promise::step_completion::attach_step_completion(promise, completion)
     });
 }

@@ -1,6 +1,3 @@
-pub(super) use std::collections::HashMap;
-pub(super) use std::sync::Mutex;
-
 pub(super) use crate::crypto::util::{
     b64u_decode_uint, b64u_uint, rsa_e, rsa_n, rsa_private_key_from_components, rsa_public_key,
     rsa_public_key_from_spki_der, string_fields_object, RSA_MAX_SIGNATURE_LEN,
@@ -53,7 +50,6 @@ pub(super) use rsa::signature::SignatureEncoding as RsaSignatureEncoding;
 pub(super) use rsa::{Oaep, PrivateKey as RsaPrivateKey, PublicKey as RsaPublicKey};
 pub(super) use sha1::Sha1;
 pub(super) use sha2::{Digest as Sha2Digest, Sha256, Sha384, Sha512};
-pub(super) use std::sync::LazyLock as Lazy;
 
 pub(super) use ml_kem::kem::KeyExport as MlKemKeyExport;
 pub(super) use ml_kem::pkcs8::DecodePublicKey as MlKemDecodePublicKey;
@@ -64,27 +60,30 @@ pub(super) use perry_runtime::{
     StringHeader,
 };
 
-unsafe extern "C" {
-    fn js_buffer_set_crypto_key_meta_external(
-        addr: usize,
-        algo: u8,
-        hash: u8,
-        kind: u8,
-        extractable: u8,
-        usages: u32,
-        bit_length: u32,
-    );
-}
-
 /// Resolve inline, shared-view, and foreign-backed buffer storage.
 #[inline]
 pub(super) unsafe fn buffer_payload_copy(addr: usize) -> Vec<u8> {
     perry_runtime::buffer::bytes::no_gc(|scope| {
         let value = f64::from_bits(JSValue::pointer(addr as *const u8).bits());
-        perry_runtime::buffer::bytes::bytes(value, scope)
-            .map(<[u8]>::to_vec)
-            .unwrap_or_default()
+        perry_runtime::buffer::bytes::bytes(value, scope).map(<[u8]>::to_vec)
     })
+    .unwrap_or_else(|_| throw_not_bytes(JSValue::pointer(addr as *const u8).bits()))
+}
+
+/// The end of every reader here for a value it does not know: an empty copy
+/// would be used like the bytes of an argument.
+fn throw_not_bytes(bits: u64) -> ! {
+    perry_runtime::validators::throw_invalid_arg_type(
+        "data",
+        "of type string or an instance of ArrayBuffer, Buffer, TypedArray, or DataView",
+        f64::from_bits(bits),
+    )
+}
+
+/// Runs a `SubtleCrypto` method: what it throws rejects its promise.
+pub(super) unsafe fn rejecting(method: impl FnOnce() -> *mut Promise) -> *mut Promise {
+    perry_runtime::exception::catch_js_throw(method)
+        .unwrap_or_else(|error| perry_runtime::js_promise_rejected(error))
 }
 
 // #854: NaN-boxing tag contract — see CLAUDE.md. `POINTER_TAG`,
@@ -101,7 +100,6 @@ pub(super) const STRING_TAG: u64 = 0x7FFF_0000_0000_0000;
 #[allow(dead_code)]
 pub(super) const SHORT_STRING_TAG: u64 = 0x7FF9_0000_0000_0000;
 pub(super) const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
-pub(super) const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub(super) enum HashAlgo {
@@ -285,31 +283,44 @@ impl CryptoKeyMaterial {
     }
 }
 
-pub(super) static CRYPTO_KEY_REGISTRY: Lazy<Mutex<HashMap<usize, CryptoKeyMaterial>>> =
-    Lazy::new(|| Mutex::new(HashMap::new()));
-
-pub(super) fn register_crypto_key(buf_addr: usize, mat: CryptoKeyMaterial) {
-    register_crypto_key_with_bit_length(buf_addr, mat, 0);
+/// A new CryptoKey over `bytes`.
+pub(super) fn make_crypto_key(bytes: Vec<u8>, mat: CryptoKeyMaterial) -> u64 {
+    make_crypto_key_with_bit_length(bytes, mat, 0)
 }
 
-pub(super) fn register_crypto_key_with_bit_length(
-    buf_addr: usize,
+/// [`make_crypto_key`] whose `algorithm.length` is `bit_length`.
+pub(super) fn make_crypto_key_with_bit_length(
+    bytes: Vec<u8>,
     mat: CryptoKeyMaterial,
     bit_length: u32,
-) {
-    ensure_crypto_key_thread_exit_hook_registered();
-    CRYPTO_KEY_REGISTRY.lock().unwrap().insert(buf_addr, mat);
-    unsafe {
-        js_buffer_set_crypto_key_meta_external(
-            buf_addr,
-            runtime_algo_id(mat.algo),
-            runtime_hash_id(mat.hash),
-            runtime_key_kind_id(mat.kind),
-            u8::from(mat.extractable),
-            mat.usages,
+) -> u64 {
+    crate::crypto::install_at_birth();
+    let key = perry_runtime::crypto_key::new_crypto_key(perry_runtime::crypto_key::CryptoKey {
+        bytes: zeroize::Zeroizing::new(bytes),
+        meta: perry_runtime::crypto_key::CryptoKeyMeta {
+            algo: runtime_algo_id(mat.algo),
+            hash: runtime_hash_id(mat.hash),
+            kind: runtime_key_kind_id(mat.kind),
+            extractable: mat.extractable,
+            usages: mat.usages,
             bit_length,
-        );
-    }
+        },
+    });
+    #[cfg(test)]
+    let key = JSValue::pointer(super::rooting_tests::collect_after(
+        strip_ptr(key.to_bits()) as *mut u8,
+    ))
+    .bits();
+    #[cfg(not(test))]
+    let key = key.to_bits();
+    key
+}
+
+/// A copy of the bytes of the CryptoKey `bits`; any other value throws.
+pub(super) fn crypto_key_bytes(bits: u64) -> zeroize::Zeroizing<Vec<u8>> {
+    perry_runtime::crypto_key::crypto_key(f64::from_bits(bits))
+        .map(|key| key.bytes)
+        .unwrap_or_else(|| throw_not_bytes(bits))
 }
 
 fn runtime_algo_id(algo: KeyAlgo) -> u8 {
@@ -367,133 +378,73 @@ fn runtime_key_kind_id(kind: KeyKind) -> u8 {
     }
 }
 
-/// GC buffer-sweep callback: the `BufferHeader` backing this CryptoKey died,
-/// so drop its material entry. Registered with the runtime by
-/// `js_stdlib_init_dispatch` via `js_set_crypto_key_death_hook`.
-///
-/// Without this the map grew without bound (one entry per CryptoKey ever
-/// created) and — worse — a recycled buffer address inherited the dead key's
-/// material, so `lookup_crypto_key` would hand an unrelated fresh Buffer to
-/// the subtle sign/verify/encrypt paths. Runs inside the sweep: only removes a
-/// HashMap entry, never allocates.
-pub(crate) extern "C" fn crypto_key_buffer_died(buf_addr: usize) {
-    if let Ok(mut r) = CRYPTO_KEY_REGISTRY.lock() {
-        r.remove(&buf_addr);
-    }
-}
-
-/// #11471: a CryptoKey's backing Buffer lives in the arena of the thread that
-/// generated / imported it. The GC sweep reports its death
-/// (`crypto_key_buffer_died`), but a thread exit frees the whole arena without
-/// a sweep, so the entry would survive and a Buffer later allocated at the same
-/// address on another thread would read as that dead key.
-fn ensure_crypto_key_thread_exit_hook_registered() {
-    static REGISTER: std::sync::Once = std::sync::Once::new();
-    REGISTER.call_once(|| {
-        perry_runtime::arena::thread_exit::register_thread_exit_range_hook(
-            release_crypto_keys_in_freed_ranges,
-        )
-    });
-}
-
-/// Thread-exit hook (#11471): drop every CryptoKey entry keyed by a Buffer in
-/// the exiting thread's arena. Only removes map entries, like the sweep hook.
-fn release_crypto_keys_in_freed_ranges(freed: &perry_runtime::arena::thread_exit::FreedRanges) {
-    let mut registry = CRYPTO_KEY_REGISTRY
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    registry.retain(|buf_addr, _| !freed.contains(*buf_addr));
-}
-
-/// #11471 test probe: register a fresh secret HMAC key on a Buffer allocated in
-/// the calling thread's arena, as `subtle.importKey` does. Returns its address.
-/// Exported by symbol because `webcrypto::util` is private to `webcrypto`.
-#[cfg(test)]
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_test_11471_register_crypto_key() -> usize {
-    let buf = unsafe { alloc_crypto_key_from_slice(&[7u8; 32]) };
-    let addr = buf as usize;
-    register_crypto_key(
-        addr,
-        CryptoKeyMaterial::new(KeyAlgo::Hmac, HashAlgo::Sha256, KeyKind::Secret, true, 0),
-    );
-    addr
-}
-
-/// #11471 test probe: is `buf_addr` in the stdlib CryptoKey registry itself
-/// (not the runtime metadata fallback `lookup_crypto_key` also consults)?
-#[cfg(test)]
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_test_11471_crypto_key_registered(buf_addr: usize) -> bool {
-    CRYPTO_KEY_REGISTRY.lock().unwrap().contains_key(&buf_addr)
-}
-
-pub(super) fn lookup_crypto_key(buf_addr: usize) -> Option<CryptoKeyMaterial> {
-    CRYPTO_KEY_REGISTRY
-        .lock()
-        .unwrap()
-        .get(&buf_addr)
-        .copied()
-        .or_else(|| {
-            let (algo, hash, kind, extractable, usages, _bit_length) =
-                perry_runtime::buffer::crypto_key_meta(buf_addr)?;
-            let algo = match algo {
-                1 => KeyAlgo::Hmac,
-                2 => KeyAlgo::AesGcm,
-                3 => KeyAlgo::AesKw,
-                4 => KeyAlgo::AesCbc,
-                5 => KeyAlgo::AesCtr,
-                6 => KeyAlgo::Hkdf,
-                7 => KeyAlgo::Pbkdf2,
-                8 => KeyAlgo::EcdsaP256,
-                9 => KeyAlgo::EcdhP256,
-                10 => KeyAlgo::Ed25519,
-                11 => KeyAlgo::X25519,
-                12 => KeyAlgo::RsassaPkcs1,
-                13 => KeyAlgo::RsaOaep,
-                14 => KeyAlgo::RsaPss,
-                15 => KeyAlgo::EcdsaP384,
-                16 => KeyAlgo::EcdhP384,
-                17 => KeyAlgo::EcdsaP521,
-                18 => KeyAlgo::EcdhP521,
-                19 => KeyAlgo::Argon2d,
-                20 => KeyAlgo::Argon2i,
-                21 => KeyAlgo::Argon2id,
-                22 => KeyAlgo::ChaCha20Poly1305,
-                23 => KeyAlgo::Kmac128,
-                24 => KeyAlgo::Kmac256,
-                25 => KeyAlgo::AesOcb,
-                26 => KeyAlgo::X448,
-                27 => KeyAlgo::Ed448,
-                30 => KeyAlgo::MlKem512,
-                31 => KeyAlgo::MlKem768,
-                32 => KeyAlgo::MlKem1024,
-                33 => KeyAlgo::MlDsa44,
-                34 => KeyAlgo::MlDsa65,
-                35 => KeyAlgo::MlDsa87,
-                _ => return None,
-            };
-            let hash = match hash {
-                1 => HashAlgo::Sha1,
-                2 => HashAlgo::Sha256,
-                3 => HashAlgo::Sha384,
-                4 => HashAlgo::Sha512,
-                _ => HashAlgo::Sha256,
-            };
-            let kind = match kind {
-                1 => KeyKind::Secret,
-                2 => KeyKind::Private,
-                3 => KeyKind::Public,
-                _ => KeyKind::Secret,
-            };
-            Some(CryptoKeyMaterial {
-                algo,
-                hash,
-                kind,
-                extractable,
-                usages,
-            })
-        })
+/// What the object at `addr` is good for, when it is a CryptoKey.
+pub(super) fn lookup_crypto_key(addr: usize) -> Option<CryptoKeyMaterial> {
+    let key = f64::from_bits(JSValue::pointer(addr as *const u8).bits());
+    let perry_runtime::crypto_key::CryptoKeyMeta {
+        algo,
+        hash,
+        kind,
+        extractable,
+        usages,
+        ..
+    } = perry_runtime::crypto_key::crypto_key_meta(key)?;
+    let algo = match algo {
+        1 => KeyAlgo::Hmac,
+        2 => KeyAlgo::AesGcm,
+        3 => KeyAlgo::AesKw,
+        4 => KeyAlgo::AesCbc,
+        5 => KeyAlgo::AesCtr,
+        6 => KeyAlgo::Hkdf,
+        7 => KeyAlgo::Pbkdf2,
+        8 => KeyAlgo::EcdsaP256,
+        9 => KeyAlgo::EcdhP256,
+        10 => KeyAlgo::Ed25519,
+        11 => KeyAlgo::X25519,
+        12 => KeyAlgo::RsassaPkcs1,
+        13 => KeyAlgo::RsaOaep,
+        14 => KeyAlgo::RsaPss,
+        15 => KeyAlgo::EcdsaP384,
+        16 => KeyAlgo::EcdhP384,
+        17 => KeyAlgo::EcdsaP521,
+        18 => KeyAlgo::EcdhP521,
+        19 => KeyAlgo::Argon2d,
+        20 => KeyAlgo::Argon2i,
+        21 => KeyAlgo::Argon2id,
+        22 => KeyAlgo::ChaCha20Poly1305,
+        23 => KeyAlgo::Kmac128,
+        24 => KeyAlgo::Kmac256,
+        25 => KeyAlgo::AesOcb,
+        26 => KeyAlgo::X448,
+        27 => KeyAlgo::Ed448,
+        30 => KeyAlgo::MlKem512,
+        31 => KeyAlgo::MlKem768,
+        32 => KeyAlgo::MlKem1024,
+        33 => KeyAlgo::MlDsa44,
+        34 => KeyAlgo::MlDsa65,
+        35 => KeyAlgo::MlDsa87,
+        _ => return None,
+    };
+    let hash = match hash {
+        1 => HashAlgo::Sha1,
+        2 => HashAlgo::Sha256,
+        3 => HashAlgo::Sha384,
+        4 => HashAlgo::Sha512,
+        _ => HashAlgo::Sha256,
+    };
+    let kind = match kind {
+        1 => KeyKind::Secret,
+        2 => KeyKind::Private,
+        3 => KeyKind::Public,
+        _ => KeyKind::Secret,
+    };
+    Some(CryptoKeyMaterial {
+        algo,
+        hash,
+        kind,
+        extractable,
+        usages,
+    })
 }
 
 /// Strip POINTER_TAG / STRING_TAG from a NaN-boxed value, returning the
@@ -507,9 +458,40 @@ pub(super) fn strip_ptr(bits: u64) -> usize {
     }
 }
 
+/// Web IDL's `BufferSource`: an `ArrayBuffer` or a view of one.
+pub(super) unsafe fn is_buffer_source(value: f64) -> bool {
+    use perry_runtime::object::{
+        js_util_types_is_array_buffer, js_util_types_is_array_buffer_view,
+    };
+    let truthy = |answer: f64| perry_runtime::value::js_is_truthy(answer) != 0;
+    truthy(js_util_types_is_array_buffer(value))
+        || truthy(js_util_types_is_array_buffer_view(value))
+}
+
+/// The rejection of the `position` argument of `method` when it holds no bytes:
+/// neither an `ArrayBuffer` nor a view of one.
+pub(super) unsafe fn reject_unless_bytes(
+    method: &str,
+    position: &str,
+    value: f64,
+) -> Option<*mut Promise> {
+    if is_buffer_source(value) {
+        return None;
+    }
+    let message = format!(
+        "Failed to execute '{method}' on 'SubtleCrypto': {position} argument is not instance of \
+         ArrayBuffer, Buffer, TypedArray, or DataView."
+    );
+    Some(super::encapsulation::reject_type_error_with_code(
+        &message,
+        "ERR_INVALID_ARG_TYPE",
+    ))
+}
+
 /// Read raw bytes from a NaN-boxed value. Accepts strings (StringHeader),
 /// Buffers / Uint8Arrays (BufferHeader — perry uses one type for both),
 /// and TypedArrayHeader (Uint8Array allocated via the typed-array path).
+/// Any other value throws.
 pub(super) unsafe fn bytes_from_jsvalue(bits: u64) -> Vec<u8> {
     let top16 = (bits >> 48) as u16;
     // Inline SSO short string.
@@ -524,7 +506,7 @@ pub(super) unsafe fn bytes_from_jsvalue(bits: u64) -> Vec<u8> {
     }
     let raw = strip_ptr(bits);
     if raw < 0x1000 {
-        return Vec::new();
+        throw_not_bytes(bits);
     }
     if is_registered_buffer(raw)
         || perry_runtime::typedarray_hook_slots::lookup_typed_array_kind(raw).is_some()
@@ -537,7 +519,7 @@ pub(super) unsafe fn bytes_from_jsvalue(bits: u64) -> Vec<u8> {
         let data = (raw as *const u8).add(std::mem::size_of::<StringHeader>());
         return std::slice::from_raw_parts(data, len).to_vec();
     }
-    Vec::new()
+    throw_not_bytes(bits)
 }
 
 /// Coerce a NaN-boxed value to a String. Returns None for non-string
@@ -976,9 +958,7 @@ pub(super) unsafe fn new_crypto_key<'scope>(
     bytes: &[u8],
     material: CryptoKeyMaterial,
 ) -> perry_runtime::gc::RuntimeHandle<'scope> {
-    let key = alloc_crypto_key_from_slice(bytes);
-    register_crypto_key(key as usize, material);
-    scope.root_nanbox_u64(JSValue::pointer(key as *const u8).bits())
+    scope.root_nanbox_u64(make_crypto_key(bytes.to_vec(), material))
 }
 
 /// Resolves with a new object of `members`, in order.
@@ -1012,23 +992,6 @@ pub(super) unsafe fn resolve_with_key_pair(
     let public = material(KeyKind::Public, true, usages.1);
     let public = new_crypto_key(&scope, public_bytes, public);
     resolve_with_members(&[(b"publicKey", public), (b"privateKey", private)])
-}
-
-/// Allocate key bytes with their final CryptoKey brand.
-pub(super) unsafe fn alloc_crypto_key_from_slice(bytes: &[u8]) -> *mut BufferHeader {
-    crate::crypto::install_at_birth();
-    let key = JSValue::from_bits(
-        perry_runtime::buffer::bytes::from_slice(
-            perry_runtime::buffer::bytes::Brand::CryptoKey,
-            bytes,
-        )
-        .to_bits(),
-    )
-    .as_pointer::<perry_runtime::buffer::BufferHeader>()
-    .cast_mut();
-    #[cfg(test)]
-    let key = super::rooting_tests::collect_after(key);
-    key
 }
 
 /// Wrap a heap value (NaN-boxed bits) in an already-resolved Promise.

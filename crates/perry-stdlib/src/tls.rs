@@ -26,6 +26,7 @@ const TLS_DISPATCH_MISSING_BITS: u64 = TAG_UNDEFINED_BITS;
 
 mod dispatch;
 mod event_pump;
+mod flow;
 mod listeners;
 pub use listeners::*;
 mod liveness;
@@ -83,6 +84,8 @@ struct TlsServerState {
     bound_host: String,
     listening: bool,
     active_connections: usize,
+    /// Those of them that [`liveness::set_quiet`] noted.
+    quiet_connections: usize,
     closing: bool,
     close_event_queued: bool,
     tls: Arc<ServerTls>,
@@ -121,6 +124,9 @@ struct TlsSocketState {
     server_handle: Option<i64>,
     /// Set while `ALPNCallback` runs: what `setKeyCert` can still change.
     choice: Option<Arc<Choice>>,
+    flow: flow::Flow,
+    /// See [`liveness::set_quiet`].
+    quiet: bool,
 }
 
 enum PendingTlsEvent {
@@ -131,6 +137,12 @@ enum PendingTlsEvent {
     ServerTlsClientError(i64, i64, String, Option<String>),
     SocketData(i64, Vec<u8>),
     SocketEnd(i64),
+    SocketFlow(i64, flow::Tick),
+    /// Every write up to this one was sent.
+    SocketWrote(i64, u64),
+    SocketFinish(i64),
+    /// A `write()` after `end()` or `destroy()`.
+    SocketLateWrite(i64),
     SocketClose(i64),
     /// The socket was closed before a listener could hear it.
     SocketGone(i64),
@@ -259,6 +271,8 @@ fn servers() -> &'static Mutex<HashMap<i64, TlsServerState>> {
     TLS_SERVERS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// The collector locks this table too: nobody may allocate a JS value while
+/// holding it.
 fn sockets() -> &'static Mutex<HashMap<i64, TlsSocketState>> {
     TLS_SOCKETS.get_or_init(|| Mutex::new(HashMap::new()))
 }
@@ -338,6 +352,12 @@ fn release_tls_tables_in_freed_ranges(freed: &perry_runtime::arena::thread_exit:
             !dead
         });
     }
+    if let Some(all) = TLS_SOCKETS.get() {
+        let mut all = all
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        all.values_mut().for_each(|s| s.flow.release(freed));
+    }
 }
 
 #[cfg(test)]
@@ -360,6 +380,7 @@ pub(crate) mod thread_exit_probe {
                 bound_host: String::new(),
                 listening: false,
                 active_connections: 0,
+                quiet_connections: 0,
                 closing: false,
                 close_event_queued: false,
                 tls: ServerTls::new(ServerOptions::default()).unwrap(),
@@ -398,6 +419,9 @@ fn scan_tls_roots_mut(visitor: &mut perry_runtime::gc::RuntimeRootVisitor<'_>) {
                 visitor.visit_i64_slot(&mut server.alpn_callback);
             }
         }
+    }
+    if let Ok(mut all) = sockets().lock() {
+        all.values_mut().for_each(|s| s.flow.scan(visitor));
     }
 }
 
@@ -640,6 +664,8 @@ unsafe fn failed_server_socket(server_handle: i64, servername: Option<String>) -
             cipher: None,
             server_handle: Some(server_handle),
             choice: None,
+            flow: flow::Flow::default(),
+            quiet: false,
         },
     );
     socket_id
@@ -879,6 +905,7 @@ pub unsafe extern "C" fn js_tls_create_server(options_bits: i64, listener_bits: 
             bound_host: String::new(),
             listening: false,
             active_connections: 0,
+            quiet_connections: 0,
             closing: false,
             close_event_queued: false,
             tls,
@@ -933,6 +960,8 @@ pub unsafe extern "C" fn js_tls_tlssocket_constructor(socket_bits: i64, options_
             cipher: None,
             server_handle: None,
             choice: None,
+            flow: flow::Flow::default(),
+            quiet: false,
         },
     );
     handle
@@ -974,6 +1003,7 @@ pub unsafe extern "C" fn js_tls_server_listen(
         liveness::update_server(server, |server| {
             server.listening = true;
             server.active_connections = 0;
+            server.quiet_connections = 0;
             server.closing = false;
             server.close_event_queued = false;
         });

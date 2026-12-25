@@ -100,7 +100,7 @@ fn member_text(value: &Handle<'_>, name: &str) -> Option<String> {
 fn assert_key(value: u64, algo: KeyAlgo, kind: KeyKind) -> Vec<u8> {
     let material = lookup_crypto_key(strip_ptr(value)).expect("a CryptoKey");
     assert!(material.algo == algo && material.kind == kind, "{algo:?}");
-    unsafe { bytes_from_jsvalue(value) }
+    crypto_key_bytes(value).to_vec()
 }
 
 #[test]
@@ -294,7 +294,7 @@ fn a_dom_exception_keeps_its_name_and_message_across_a_moving_collection() {
         let usages = strings(&scope, &["verify"]);
         ARMED.set(true);
         let error = perry_runtime::exception::catch_js_throw(|| unsafe {
-            js_webcrypto_key_object_to_crypto_key(
+            to_crypto_key::js_webcrypto_key_object_to_crypto_key(
                 key.get_nanbox_f64(),
                 algorithm.get_nanbox_f64(),
                 f64::from_bits(TAG_TRUE),

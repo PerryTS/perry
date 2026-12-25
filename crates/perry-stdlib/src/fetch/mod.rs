@@ -1419,8 +1419,7 @@ pub extern "C" fn js_request_get_method(handle: f64) -> *mut StringHeader {
     js_string_from_bytes(method.as_ptr(), method.len() as u32)
 }
 
-/// req.body — the unread body as a string, the read body's stream, or null.
-/// NaN-boxed return.
+/// req.body — the body's stream, or null. NaN-boxed return.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_request_get_body(handle: f64) -> f64 {
     let _fetch_roots = lifecycle::pin_handles(&[handle]);
@@ -1428,25 +1427,28 @@ pub extern "C" fn js_request_get_body(handle: f64) -> f64 {
 }
 
 /// `request.body` of the Request record `id` (both the typed getter and the
-/// dynamic property read). A read body is a `ReadableStream` that is closed,
-/// disturbed and locked, as Node leaves it after `text()` and friends, so
-/// `getReader()` on it throws and `bodyUsed` agrees with it.
+/// dynamic property read), as `response_body_stream` is of a Response. The
+/// first read moves the bytes into the stream, which the record keeps, so every
+/// read gives the same one and the body methods read what is left in it. A read
+/// body is a `ReadableStream` that is closed, disturbed and locked, as Node
+/// leaves it after `text()` and friends, so `getReader()` on it throws and
+/// `bodyUsed` agrees with it.
 pub(super) fn request_body_value(id: usize) -> f64 {
-    // #8163: snapshot under the guard, allocate after (see `js_request_get_url`).
-    let unread = match REQUEST_REGISTRY.lock().unwrap().get(&id) {
-        Some(req) => match (&req.body, req.body_stream) {
+    // #8163: take the bytes under the guard, allocate after (see
+    // `js_request_get_url`).
+    let unread = match REQUEST_REGISTRY.lock().unwrap().get_mut(&id) {
+        Some(req) => match (&mut req.body, req.body_stream) {
             (None, _) => return f64::from_bits(TAG_NULL),
             (Some(_), Some(stream)) => return f64::from_bits(stream),
             (Some(_), None) if req.body_used => None,
-            (Some(bytes), None) => Some(bytes.clone()),
+            (Some(bytes), None) => Some(std::mem::take(bytes)),
         },
         None => return f64::from_bits(TAG_NULL),
     };
-    if let Some(bytes) = unread {
-        let s = js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
-        return f64::from_bits(JSValue::string_ptr(s).bits());
-    }
-    let stream = crate::streams::alloc_read_body_stream();
+    let stream = match unread {
+        Some(bytes) => crate::streams::alloc_readable_from_bytes(bytes),
+        None => crate::streams::alloc_read_body_stream(),
+    };
     if let Some(req) = REQUEST_REGISTRY.lock().unwrap().get_mut(&id) {
         req.body_stream = Some(stream.bits());
     }

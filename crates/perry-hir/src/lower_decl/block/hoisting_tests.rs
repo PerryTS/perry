@@ -378,3 +378,103 @@ fn a_nested_function_own_var_does_not_box_a_same_named_binding() {
         );
     }
 }
+
+/// A name declared by `const` in the head of a classic `for` cannot be
+/// assigned; one declared by `let` can.
+#[test]
+fn a_const_of_a_classic_for_head_is_immutable() {
+    for (kind, throws) in [("const", true), ("let", false)] {
+        for head in [
+            "{K} [a] = m",
+            "{K} { b: { a = 1 } } = m",
+            "{K} a = 1",
+            "{K} b = m, { a } = m",
+            "{K} b = m, a = m",
+            "{K} [{ a }] = m",
+        ] {
+            let loop_ = format!("for ({}; ;) {{ a = 6; break; }}", head.replace("{K}", kind));
+            for source in [
+                format!("function f(m) {{ {loop_} }}"),
+                format!("const m = [1]; {loop_}"),
+            ] {
+                let module = lower(&source);
+                let text = format!("{:?} {:?}", module.functions, module.init);
+                assert_eq!(
+                    text.contains("js_throw_type_error_const_assignment"),
+                    throws,
+                    "{source}: {text}"
+                );
+            }
+        }
+    }
+}
+
+/// `{ a }` and `{ a = 1 }` in a `const` declaration bind a name that cannot be
+/// assigned, as `{ b: a }` and `[a]` do.
+#[test]
+fn a_shorthand_leaf_of_a_const_pattern_is_immutable() {
+    for (kind, throws) in [("const", true), ("let", false), ("var", false)] {
+        for pattern in ["{ a }", "{ a = 1 }", "{ b: [{ a }] }", "{ b: a }", "[a]"] {
+            for write in ["a = 6", "a++"] {
+                let code = format!("{kind} {pattern} = m; {write};");
+                for source in [
+                    format!("function f(m) {{ {code} }}"),
+                    format!("const m = {{}}; {code}"),
+                ] {
+                    let module = lower(&source);
+                    let text = format!("{:?} {:?}", module.functions, module.init);
+                    assert_eq!(
+                        text.contains("js_throw_type_error_const_assignment"),
+                        throws,
+                        "{source}: {text}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// The names of a `let` pattern in a `for...of` head can be assigned, in the
+/// body and in the pattern's own defaults, whatever the loop iterates; those of
+/// a `const` pattern cannot.
+#[test]
+fn only_a_const_pattern_of_a_for_of_head_is_immutable() {
+    let prelude = "function* gen() { yield m; } \
+        class It { [Symbol.iterator]() { return gen(); } } const it = new It();";
+    let heads = [
+        ("for", "gen()"),
+        ("for", "it"),
+        ("for", "[m]"),
+        ("for", "list"),
+        ("for await", "list"),
+        ("for await", "gen()"),
+    ];
+    let loops = [
+        ("{ a }", "a++;"),
+        ("{ a = 1 }", "a = 6;"),
+        ("{ x: a }", "a++;"),
+        ("[a]", "a = 6;"),
+        ("{ a, b = a++ }", ""),
+        ("{ a, b = () => { a = 6; } }", ""),
+        ("[a, b = a++]", ""),
+    ];
+    for (kind, throws) in [("const", true), ("let", false), ("var", false)] {
+        for (head, source) in heads {
+            for (pattern, body) in loops {
+                let loop_ = format!("{head} ({kind} {pattern} of {source}) {{ {body} }}");
+                for code in [
+                    format!("async function f(m, list) {{ {loop_} }}"),
+                    format!("const list = [m]; {loop_}"),
+                ] {
+                    let module = lower(&format!("const m = {{}}; {prelude} {code}"));
+                    let text = format!("{:?} {:?}", module.functions, module.init);
+                    assert_eq!(
+                        text.contains("js_throw_type_error_const_assignment"),
+                        throws,
+                        "{code}: {text}"
+                    );
+                }
+            }
+        }
+    }
+}

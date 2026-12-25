@@ -1,6 +1,6 @@
 //! Higher-order array methods.
-use super::rooted_iter::{array_receiver_value, present_array_element, RootedIterArray};
-use super::search::array_element_get_value;
+use super::rooted_iter::{array_receiver_value, RootedIterArray};
+use super::search::{array_element_get_value, present_array_element};
 use super::*;
 use crate::closure::ClosureHeader;
 
@@ -124,25 +124,8 @@ pub extern "C" fn js_array_forEach(arr: *const ArrayHeader, callback: *const Clo
             Some(h) => h.get_nanbox_f64(),
             None => rooted.receiver(),
         };
-        if crate::array::array_iteration_is_exotic(arr) {
-            for i in 0..length as usize {
-                let arr = rooted.arr();
-                if !crate::array::array_spec_has_index(arr, i as u32) {
-                    continue;
-                }
-                let element = crate::array::array_spec_get(arr, i as u32);
-                cb_site.call(
-                    current_callback(),
-                    crate::closure::plain_call_receiver(),
-                    element,
-                    i as f64,
-                    self_value(&rooted),
-                );
-            }
-            return;
-        }
         for i in 0..length as usize {
-            let Some(element) = rooted.present(i) else {
+            let Some(element) = rooted.present(i as u32) else {
                 continue;
             };
             // JS forEach passes (element, index, array). The callback
@@ -229,22 +212,12 @@ pub extern "C" fn js_array_map(
             (rooted.get_nanbox_u64() & crate::value::POINTER_MASK) as *mut ArrayHeader
         };
 
-        let exotic = crate::array::array_iteration_is_exotic(arr);
         // The plain result's dense prefix: the leading run of written slots
         // (a source hole leaves the result's slot a hole).
         let mut written_run: u32 = 0;
         for i in 0..length as usize {
-            let element = if exotic {
-                let arr = rooted.arr();
-                if !crate::array::array_spec_has_index(arr, i as u32) {
-                    continue;
-                }
-                crate::array::array_spec_get(arr, i as u32)
-            } else {
-                match rooted.present(i) {
-                    Some(e) => e,
-                    None => continue,
-                }
+            let Some(element) = rooted.present(i as u32) else {
+                continue;
             };
             // JS .map() callback receives (element, index, array).
             let callback = cb_handle.get_raw_const_ptr::<ClosureHeader>();
@@ -348,25 +321,8 @@ pub extern "C" fn js_array_map_discard(arr: *const ArrayHeader, callback: *const
         let current_callback = || {
             crate::value::js_nanbox_get_pointer(cb_handle.get_nanbox_f64()) as *const ClosureHeader
         };
-        if crate::array::array_iteration_is_exotic(arr) {
-            for i in 0..length as usize {
-                let arr = rooted.arr();
-                if !crate::array::array_spec_has_index(arr, i as u32) {
-                    continue;
-                }
-                let element = crate::array::array_spec_get(arr, i as u32);
-                let _ = cb_site.call(
-                    current_callback(),
-                    crate::closure::plain_call_receiver(),
-                    element,
-                    i as f64,
-                    rooted.receiver(),
-                );
-            }
-            return;
-        }
         for i in 0..length as usize {
-            let Some(element) = rooted.present(i) else {
+            let Some(element) = rooted.present(i as u32) else {
                 continue;
             };
             let _ = cb_site.call(
@@ -441,19 +397,9 @@ pub extern "C" fn js_array_filter(
         // `Object.entries` pair) was pushed dangling.
         let element_root = scope.root_nanbox_f64(f64::from_bits(crate::value::TAG_UNDEFINED));
 
-        let exotic = crate::array::array_iteration_is_exotic(arr);
         for i in 0..length as usize {
-            let element = if exotic {
-                let arr = rooted.arr();
-                if !crate::array::array_spec_has_index(arr, i as u32) {
-                    continue;
-                }
-                crate::array::array_spec_get(arr, i as u32)
-            } else {
-                match rooted.present(i) {
-                    Some(e) => e,
-                    None => continue,
-                }
+            let Some(element) = rooted.present(i as u32) else {
+                continue;
             };
             element_root.set_nanbox_f64(element);
             let callback = cb_handle.get_raw_const_ptr::<ClosureHeader>();
@@ -534,17 +480,12 @@ pub extern "C" fn js_array_find(arr: *const ArrayHeader, callback: *const Closur
         let current_callback = || {
             crate::value::js_nanbox_get_pointer(cb_handle.get_nanbox_f64()) as *const ClosureHeader
         };
-        let exotic = crate::array::array_iteration_is_exotic(arr);
         // #11816: see `js_array_filter` — the found value must survive the
         // callback's collections.
         let element_root = scope.root_nanbox_f64(f64::from_bits(crate::value::TAG_UNDEFINED));
 
         for i in 0..length as usize {
-            let element = if exotic {
-                crate::array::array_spec_get(rooted.arr(), i as u32)
-            } else {
-                rooted.get_or_undefined(i)
-            };
+            let element = rooted.get(i as u32);
             element_root.set_nanbox_f64(element);
             let result = cb_site.call(
                 current_callback(),
@@ -614,14 +555,9 @@ pub extern "C" fn js_array_findIndex(
         let current_callback = || {
             crate::value::js_nanbox_get_pointer(cb_handle.get_nanbox_f64()) as *const ClosureHeader
         };
-        let exotic = crate::array::array_iteration_is_exotic(arr);
 
         for i in 0..length as usize {
-            let element = if exotic {
-                crate::array::array_spec_get(rooted.arr(), i as u32)
-            } else {
-                rooted.get_or_undefined(i)
-            };
+            let element = rooted.get(i as u32);
             let result = cb_site.call(
                 current_callback(),
                 crate::closure::plain_call_receiver(),
@@ -675,15 +611,10 @@ pub extern "C" fn js_array_find_last(
         let current_callback = || {
             crate::value::js_nanbox_get_pointer(cb_handle.get_nanbox_f64()) as *const ClosureHeader
         };
-        let exotic = crate::array::array_iteration_is_exotic(arr);
         // #11816: see `js_array_filter`.
         let element_root = scope.root_nanbox_f64(f64::from_bits(crate::value::TAG_UNDEFINED));
         for i in (0..length).rev() {
-            let element = if exotic {
-                crate::array::array_spec_get(rooted.arr(), i as u32)
-            } else {
-                rooted.get_or_undefined(i)
-            };
+            let element = rooted.get(i as u32);
             element_root.set_nanbox_f64(element);
             let result = cb_site.call(
                 current_callback(),
@@ -736,13 +667,8 @@ pub extern "C" fn js_array_find_last_index(
         let current_callback = || {
             crate::value::js_nanbox_get_pointer(cb_handle.get_nanbox_f64()) as *const ClosureHeader
         };
-        let exotic = crate::array::array_iteration_is_exotic(arr);
         for i in (0..length).rev() {
-            let element = if exotic {
-                crate::array::array_spec_get(rooted.arr(), i as u32)
-            } else {
-                rooted.get_or_undefined(i)
-            };
+            let element = rooted.get(i as u32);
             let result = cb_site.call(
                 current_callback(),
                 crate::closure::plain_call_receiver(),
@@ -845,20 +771,10 @@ pub extern "C" fn js_array_some(arr: *const ArrayHeader, callback: *const Closur
         let current_callback = || {
             crate::value::js_nanbox_get_pointer(cb_handle.get_nanbox_f64()) as *const ClosureHeader
         };
-        let exotic = crate::array::array_iteration_is_exotic(arr);
 
         for i in 0..length as usize {
-            let element = if exotic {
-                let arr = rooted.arr();
-                if !crate::array::array_spec_has_index(arr, i as u32) {
-                    continue;
-                }
-                crate::array::array_spec_get(arr, i as u32)
-            } else {
-                match rooted.present(i) {
-                    Some(e) => e,
-                    None => continue,
-                }
+            let Some(element) = rooted.present(i as u32) else {
+                continue;
             };
             let result = cb_site.call(
                 current_callback(),
@@ -891,10 +807,7 @@ pub extern "C" fn js_array_callback_element(arr: i64, index: u32) -> f64 {
     // HasProperty runs user code when a Proxy is on the prototype chain.
     let scope = crate::gc::RuntimeHandleScope::new();
     let rooted = RootedIterArray::new(&scope, arr);
-    if !crate::array::array_spec_has_index(rooted.arr(), index) {
-        return absent;
-    }
-    crate::array::array_spec_get(rooted.arr(), index)
+    unsafe { rooted.present(index) }.unwrap_or(absent)
 }
 
 /// The result array of an inline `map` loop (codegen `array_callback_loop`), or
@@ -994,20 +907,10 @@ pub extern "C" fn js_array_every(arr: *const ArrayHeader, callback: *const Closu
         let current_callback = || {
             crate::value::js_nanbox_get_pointer(cb_handle.get_nanbox_f64()) as *const ClosureHeader
         };
-        let exotic = crate::array::array_iteration_is_exotic(arr);
 
         for i in 0..length as usize {
-            let element = if exotic {
-                let arr = rooted.arr();
-                if !crate::array::array_spec_has_index(arr, i as u32) {
-                    continue;
-                }
-                crate::array::array_spec_get(arr, i as u32)
-            } else {
-                match rooted.present(i) {
-                    Some(e) => e,
-                    None => continue,
-                }
+            let Some(element) = rooted.present(i as u32) else {
+                continue;
             };
             let result = cb_site.call(
                 current_callback(),
@@ -1081,20 +984,9 @@ pub extern "C" fn js_array_flatMap(
             ));
         };
 
-        // A sparse store, an index accessor or an inherited index: the
-        // receiver is read by HasProperty / Get, as `map` and `filter` do.
-        let exotic = crate::array::array_iteration_is_exotic(arr);
         for i in 0..length as usize {
-            let element = if exotic {
-                if !crate::array::array_spec_has_index(rooted.arr(), i as u32) {
-                    continue;
-                }
-                crate::array::array_spec_get(rooted.arr(), i as u32)
-            } else {
-                match rooted.present(i) {
-                    Some(element) => element,
-                    None => continue,
-                }
+            let Some(element) = rooted.present(i as u32) else {
+                continue;
             };
             let mapped = cb_site.call(
                 current_callback(),
@@ -1218,24 +1110,13 @@ pub extern "C" fn js_array_reduce(
         let current_callback = || {
             crate::value::js_nanbox_get_pointer(cb_handle.get_nanbox_f64()) as *const ClosureHeader
         };
-        let exotic = crate::array::array_iteration_is_exotic(arr);
-        let present = |i: usize| -> Option<f64> {
-            if exotic {
-                // An exotic index read can run a user getter → GC → move.
-                let arr = rooted.arr();
-                crate::array::array_spec_has_index(arr, i as u32)
-                    .then(|| crate::array::array_spec_get(rooted.arr(), i as u32))
-            } else {
-                rooted.present(i)
-            }
-        };
 
         let (accumulator, start_idx) = if has_initial != 0 {
             (initial, 0)
         } else {
             let mut seed = None;
             for i in 0..length {
-                if let Some(element) = present(i) {
+                if let Some(element) = rooted.present(i as u32) {
                     seed = Some((element, i + 1));
                     break;
                 }
@@ -1247,11 +1128,11 @@ pub extern "C" fn js_array_reduce(
         };
 
         // Root the accumulator: it can hold a heap value, and both the
-        // callback and an exotic getter can trigger a moving GC between
+        // callback and a getter can trigger a moving GC between
         // iterations while it sits in this Rust local.
         let acc_rooted = scope.root_nanbox_f64(accumulator);
         for i in start_idx..length {
-            let Some(element) = present(i) else {
+            let Some(element) = rooted.present(i as u32) else {
                 continue;
             };
             // Spec callback is `(accumulator, currentValue, currentIndex, array)`.
@@ -1311,6 +1192,11 @@ pub(crate) fn array_like_to_locale_string(receiver: f64, locales: f64, options: 
     let options = scope.root_nanbox_f64(options);
     object.set_nanbox_f64(super::generic::to_object(object.get_nanbox_f64()));
     let len = super::generic::al_length(object.get_nanbox_f64());
+    if len <= 0 || super::join_receivers::contains(object.get_nanbox_f64()) {
+        let empty = crate::string::js_string_from_bytes(std::ptr::null(), 0);
+        return crate::value::js_nanbox_string(empty as i64);
+    }
+    let _joining = super::join_receivers::Joining::enter(object.get_nanbox_f64());
     let mut out: Vec<u8> = Vec::new();
     for k in 0..len {
         if k > 0 {

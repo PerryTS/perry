@@ -59,7 +59,7 @@ const POINTER_BAND_SPAN: &str = crate::expr::receiver_range::RECEIVER_SPAN_LITER
 
 /// The parts of an instance private FIELD access this module compiles.
 pub(crate) struct PrivateFieldSite<'e> {
-    pub(super) receiver: &'e Expr,
+    pub(crate) receiver: &'e Expr,
     class_id: u32,
     field_name: &'e str,
     receiver_is_brand_owner: bool,
@@ -145,6 +145,25 @@ pub(crate) fn private_field_site<'e>(
         is_static,
         static_final,
     })
+}
+
+/// `callee` as the read `recv.#f` of a STATIC private field.
+///
+/// The field's value lives in its evaluation's private storage, which no
+/// by-name method lookup reads (PrivateGet, 7.3.30). A call of it is a read
+/// of the value ([`lower_static_get_operands`]) and a call of that value with
+/// the receiver as `this`.
+pub(crate) fn static_field_callee<'e>(
+    ctx: &FnCtx<'_>,
+    callee: &'e Expr,
+) -> Option<PrivateFieldSite<'e>> {
+    let Expr::PropertyGet {
+        object, property, ..
+    } = callee
+    else {
+        return None;
+    };
+    private_field_site(ctx, object, property, 0).filter(|site| site.is_static)
 }
 
 /// Where a hit's slot comes from: the completed static shape, or the site
@@ -272,7 +291,7 @@ fn storage_key_box(ctx: &mut FnCtx<'_>, property: &str) -> String {
     ctx.block().load(DOUBLE, &key_global)
 }
 
-pub(super) fn lower_static_get_operands(
+pub(crate) fn lower_static_get_operands(
     ctx: &mut FnCtx<'_>,
     site: &PrivateFieldSite<'_>,
     obj: &str,

@@ -18,6 +18,9 @@ use perry_runtime::buffer::TransferAs;
 /// One outstanding `read(view)`: the read promise and an empty view, which
 /// names the transferred buffer and the class of the result. `extent` alone
 /// says which bytes the read covers.
+///
+/// Without a promise (null) no `read(view)` waits: its reader was released, or
+/// the stream allocated the buffer for a default read ([`park_auto_allocated`]).
 pub(super) struct ByobPending {
     pub(super) promise: *mut Promise,
     pub(super) view_bits: u64,
@@ -45,7 +48,8 @@ pub(super) fn has_pending(stream_id: usize) -> bool {
     with_rs(RsRef(stream_id), |s| s.byob_read_waits()).unwrap_or(false)
 }
 
-/// Like [`has_pending`], or a released reader left its request to answer.
+/// Like [`has_pending`], or `byobRequest` is there without a `read(view)`: a
+/// released reader left it, or it offers an automatically allocated buffer.
 fn has_descriptor(stream_id: usize) -> bool {
     with_rs(RsRef(stream_id), |s| !s.byob_pending_is_empty()).unwrap_or(false)
 }
@@ -394,15 +398,81 @@ unsafe fn park(
     });
 }
 
+/// ReadableByteStreamControllerPullSteps with an `autoAllocateChunkSize`: a
+/// default read of an empty queue gets a buffer, which `byobRequest` offers to
+/// the source. The source cannot tell when it is allocated, so that is left to
+/// the first look at it. A `close()` is one, and so is a `releaseLock()`: the
+/// request outlives the read ([`park_auto_allocated_if_it_fits`]). Throws
+/// `RangeError` for a size no buffer can have.
+pub(super) unsafe fn park_auto_allocated(stream_id: usize) {
+    let size = with_rs(RsRef(stream_id), |s| {
+        let wanted = s.auto_allocate > 0.0
+            && s.state == ReadableState::Readable
+            && s.chunks_empty()
+            && s.byob_pending_is_empty();
+        if wanted {
+            s.auto_allocate
+        } else {
+            0.0
+        }
+    });
+    let Some(size) = size.filter(|size| *size > 0.0) else {
+        return;
+    };
+    if !super::pull::read_waits(stream_id) {
+        return;
+    }
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let held = state::Held::new(&scope, stream_id);
+    let view = perry_runtime::buffer::js_uint8array_new(size);
+    let view = scope.root_nanbox_u64(JSValue::pointer(view as *const u8).bits());
+    let extent = ByobExtent {
+        offset: 0,
+        len: size as usize,
+        buffer: size as usize,
+        filled: 0,
+    };
+    let no_promise = scope.root_raw_mut_ptr(std::ptr::null_mut::<Promise>());
+    park(&held, &no_promise, &view, extent, false);
+}
+
+/// [`park_auto_allocated`] for `close()` and `releaseLock()`, which do not
+/// throw: without a buffer there is no request, and they go on.
+pub(super) unsafe fn park_auto_allocated_if_it_fits(stream_id: usize) {
+    // The longest buffer `js_uint8array_new` makes.
+    const LONGEST: f64 = i32::MAX as f64;
+    if with_rs(RsRef(stream_id), |s| s.auto_allocate <= LONGEST) == Some(true) {
+        park_auto_allocated(stream_id);
+    }
+}
+
+/// The source enqueues a chunk and does not fill the buffer `byobRequest`
+/// offers: the request ends, and its view is detached.
+pub(super) unsafe fn drop_auto_allocated(held: &state::Held<'_>) {
+    let unused = with_rs(RsRef(held.id()), |s| {
+        s.auto_allocate > 0.0 && s.byob_head_is_released()
+    });
+    if unused != Some(true) || parked_filled(held.id()) != 0 {
+        return;
+    }
+    check_parked_buffer(held.id(), 0);
+    if let Some(pending) = with_rs(RsRef(held.id()), |s| s.byob_pop_front()).flatten() {
+        retransfer(pending.view_bits);
+    }
+}
+
 /// Controller property `byobRequest` — non-null while a BYOB read is
-/// outstanding on this byte stream.
+/// outstanding on this byte stream, or a default read with an
+/// `autoAllocateChunkSize`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_readable_stream_controller_byob_request(stream_handle: f64) -> f64 {
-    let id = controller_stream_id(stream_handle);
-    if parked_view(id).is_none() {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let held = state::Held::new(&scope, controller_stream_id(stream_handle));
+    park_auto_allocated(held.id());
+    if parked_view(held.id()).is_none() {
         return f64::from_bits(TAG_NULL);
     }
-    byob_request_object(id)
+    byob_request_object(held.id())
 }
 
 /// The stream's current ReadableStreamBYOBRequest: born on the first
@@ -578,8 +648,13 @@ unsafe fn settle_or_park(
 ) {
     let elem_size = view_class(view.get_nanbox_u64()).map_or(1, |(_, size)| size);
     if promise.get_raw_mut_ptr::<Promise>().is_null() {
-        queue_filled(held, view, extent);
-        process_pending_using_queue(held, false);
+        let auto = with_rs(RsRef(held.id()), |s| s.auto_allocate > 0.0);
+        if auto == Some(true) {
+            enqueue_filled(held, view, extent);
+        } else {
+            queue_filled(held, view, extent);
+            process_pending_using_queue(held, false);
+        }
     } else if extent.filled < elem_size {
         park(held, promise, view, extent, true);
     } else {
@@ -607,6 +682,20 @@ unsafe fn queue_filled(
         with_rs(RsRef(held.id()), |s| {
             s.push_chunk(chunk, bytes.len() as f64)
         });
+    }
+}
+
+/// With an `autoAllocateChunkSize` every waiting read, a default one too, has a
+/// request: the bytes given to the first one are the next chunk for any of them.
+unsafe fn enqueue_filled(
+    held: &state::Held<'_>,
+    view: &perry_runtime::gc::RuntimeHandle<'_>,
+    extent: ByobExtent,
+) {
+    let view = f64::from_bits(view.get_nanbox_u64());
+    let chunk = perry_runtime::buffer::view_range(view, extent.offset, extent.filled, None);
+    if let Some(chunk) = chunk {
+        super::controller::controller_enqueue(controller_value(held.id()), chunk, false);
     }
 }
 

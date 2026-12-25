@@ -1,0 +1,1 @@
+**fix(cjs): a required file without exports runs at the `require()` call** — `require("./polyfill.cjs")` of a file that only sets globals ran before the first line of the file that requires it. It now runs when the call does, as in Node.

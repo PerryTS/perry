@@ -52,9 +52,7 @@ pub(crate) use class_captures::{
     append_new_args_in_declaring_body, synthesize_class_captures, CaptureDefinition,
 };
 pub(crate) use class_computed::fresh_class_static_init_order;
-pub(crate) use class_computed::{
-    class_computed_member_registration_expr, prepare_ordered_class_computed_names,
-};
+pub(crate) use class_computed::prepare_ordered_class_computed_names;
 pub(crate) use class_decl::{
     annotate_cjs_class_ref, fresh_class_decl_self_binding, guard_shared_first_capture_snapshot,
     guard_shared_first_new, guard_shared_first_static_call, guard_shared_first_static_get,
@@ -89,7 +87,7 @@ pub(crate) use private_members::{
     lower_private_setter,
 };
 pub(crate) use static_init::{
-    build_interleaved_static_init_stmts, build_interleaved_static_init_stmts_after_computed_names,
+    build_interleaved_static_init_stmts_after_computed_names,
     computed_field_key_initializers_with_order,
 };
 pub(crate) use switch_stmt::lower_switch_stmt;

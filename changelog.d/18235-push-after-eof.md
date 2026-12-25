@@ -1,0 +1,1 @@
+**`push()` behind `push(null)` fails with `ERR_STREAM_PUSH_AFTER_EOF`.** The chunk was dropped without an error, so `pipeline()` reported success for a Transform that ended its output before its source did. The data in front of the end is still delivered.

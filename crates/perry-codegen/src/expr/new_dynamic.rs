@@ -626,7 +626,7 @@ fn lower_construct(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     byte_offset: new_byte_offset,
                     callee_text: ctx.strings.pending_callee_text(),
                 };
-                return lower_conditional(ctx, condition, &then_synth, &else_synth);
+                return lower_conditional(ctx, condition, &then_synth, &else_synth, false);
             }
 
             // Issue #838 followup (b): callee is a function declaration

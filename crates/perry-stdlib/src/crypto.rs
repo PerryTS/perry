@@ -31,6 +31,7 @@ mod mac;
 mod pkcs12;
 mod prime;
 mod random;
+mod rsa_cipher;
 pub(crate) mod rsa_keygen;
 mod sign;
 pub(crate) mod util;
@@ -50,6 +51,8 @@ pub use self::{
     hash_handles::*, kdf::*, keys::*, prime::*, random::*, sign::*, x509::*,
 };
 
+#[cfg(test)]
+mod argument_reader_tests;
 #[cfg(test)]
 mod bytes_contract_tests;
 #[cfg(test)]

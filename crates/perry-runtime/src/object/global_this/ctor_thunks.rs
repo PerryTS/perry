@@ -504,23 +504,6 @@ pub(crate) extern "C" fn webcrypto_subtle_getter_thunk(
     super::super::native_module::subtle_crypto_namespace()
 }
 
-fn cryptokey_receiver_addr(this: crate::closure::JsThis) -> Option<usize> {
-    let this_bits = this.bits();
-    let this_jsv = crate::value::JSValue::from_bits(this_bits);
-    let raw = if this_jsv.is_pointer() {
-        (this_bits & crate::value::POINTER_MASK) as usize
-    } else if this_bits >> 48 == 0
-        && this_bits > 0x10000
-        && crate::buffer::header_is_owned(this_bits as usize)
-    {
-        // #10694: a raw word must be allocator-owned before the brand read.
-        this_bits as usize
-    } else {
-        return None;
-    };
-    crate::buffer::crypto_key_meta(raw).map(|_| raw)
-}
-
 fn cryptokey_brand_error() -> ! {
     super::super::object_ops::throw_object_type_error(
         b"Value of CryptoKey getter must be an instance of CryptoKey",
@@ -528,12 +511,8 @@ fn cryptokey_brand_error() -> ! {
 }
 
 fn cryptokey_property_getter(this: crate::closure::JsThis, key: &[u8]) -> f64 {
-    let addr = cryptokey_receiver_addr(this).unwrap_or_else(|| cryptokey_brand_error());
-    unsafe {
-        super::super::crypto_key_property_value(addr, key)
-            .map(|value| f64::from_bits(value.bits()))
-            .unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED))
-    }
+    let value = unsafe { crate::crypto_key::crypto_key_property_value(this.as_f64(), key) };
+    f64::from_bits(value.unwrap_or_else(|| cryptokey_brand_error()).bits())
 }
 
 pub(crate) extern "C" fn cryptokey_algorithm_getter_thunk(

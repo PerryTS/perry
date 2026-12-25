@@ -14,13 +14,6 @@
       "added": "2026-12-23",
       "category": "untriaged",
       "reason": ""
-    },
-    "language/typed-array/ta-view-nullish-mixed": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
     }
   }
 }

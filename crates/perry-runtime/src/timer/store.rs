@@ -107,6 +107,9 @@ pub(super) struct Entry {
     /// The `Timeout`/`Immediate` object the callback runs with as `this`, or
     /// `TAG_UNDEFINED` when there is none. A GC root like `callback`/`args`.
     pub(super) js_handle: f64,
+    /// The callback runs with an object as `this` though there is no handle
+    /// (`Receiver::Job`).
+    pub(super) job_receiver: bool,
     pub(super) args: Vec<f64>,
     pub(super) context: crate::async_context::AsyncContextSnapshot,
     pub(super) async_id: u64,
@@ -159,6 +162,7 @@ impl Entry {
             value: 0.0,
             callback,
             js_handle,
+            job_receiver: false,
             args,
             context,
             async_id,
@@ -191,6 +195,7 @@ impl Entry {
             value: self.value,
             callback: self.callback,
             js_handle: self.js_handle,
+            job_receiver: self.job_receiver,
             args: self.args.clone(),
             context: self.context.clone(),
             async_id: self.async_id,
@@ -219,6 +224,7 @@ impl Entry {
             value,
             callback: 0,
             js_handle: f64::from_bits(crate::value::TAG_UNDEFINED),
+            job_receiver: false,
             args: Vec::new(),
             context: {
                 #[allow(unused_mut)]

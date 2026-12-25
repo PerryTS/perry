@@ -62,9 +62,6 @@ const BUFFER_SOURCE: &str = "an instance of ArrayBuffer, Buffer, TypedArray, or 
 
 /// `util.inspect(value)`, for the `Received ...` of an `ERR_INVALID_ARG_VALUE`.
 pub(super) unsafe fn inspected(value: f64) -> String {
-    if let Some(text) = perry_runtime::string::key_object_inspected(value) {
-        return text.to_string();
-    }
     let undefined = f64::from_bits(JSValue::undefined().bits());
     string_from_jsvalue(perry_runtime::builtins::js_util_inspect(value, undefined).to_bits())
         .unwrap_or_default()
@@ -116,8 +113,8 @@ unsafe fn validate_provider_name(value: f64, name: &str) -> String {
     text
 }
 
-/// The bytes of an `ArrayBuffer`, `Buffer`, `TypedArray` or `DataView`
-/// (a secret `KeyObject` is a branded Buffer); `None` for anything else.
+/// The bytes of an `ArrayBuffer`, `Buffer`, `TypedArray` or `DataView`; `None`
+/// for anything else.
 pub(super) unsafe fn buffer_source_bytes(value: f64) -> Option<Vec<u8>> {
     let js = JSValue::from_bits(value.to_bits());
     if js.is_any_string() || !js.is_pointer() {
@@ -131,25 +128,28 @@ pub(super) unsafe fn buffer_source_bytes(value: f64) -> Option<Vec<u8>> {
 }
 
 /// node's JS-side validation, in its order: `algorithm`, `key`, `options`,
-/// then each MAC option's type. Returns the algorithm, key bytes and the
-/// options that were given.
-unsafe fn validated_arguments(
+/// then each MAC option's type. `work` gets the algorithm, the key's bytes and
+/// the options that were given.
+unsafe fn with_arguments<R>(
     algorithm: f64,
     key: f64,
     options: f64,
-) -> (
-    String,
-    Zeroizing<Vec<u8>>,
-    Vec<(&'static MacOption, OptionValue)>,
-) {
+    work: impl FnOnce(&str, &[u8], Vec<(&'static MacOption, OptionValue)>) -> R,
+) -> R {
     perry_runtime::validators::validate_string(algorithm, "algorithm");
     let name = validate_provider_name(algorithm, "algorithm");
-    let Some(key_bytes) = buffer_source_bytes(key).map(Zeroizing::new) else {
+    let key_bytes: Option<Zeroizing<Vec<u8>>> = perry_runtime::key_object::secret_key_bytes(key)
+        .or_else(|| buffer_source_bytes(key).map(Zeroizing::new));
+    let Some(key_bytes) = key_bytes else {
         throw_invalid_mac_key(key);
     };
+    with_key(key_bytes, |key| work(&name, key, given_options(options)))
+}
+
+unsafe fn given_options(options: f64) -> Vec<(&'static MacOption, OptionValue)> {
     let mut given = Vec::new();
     if JSValue::from_bits(options.to_bits()).is_undefined() {
-        return (name, key_bytes, given);
+        return given;
     }
     perry_runtime::validators::validate_object(options, "options");
     for option in &MAC_OPTIONS {
@@ -182,15 +182,14 @@ unsafe fn validated_arguments(
         };
         given.push((option, value));
     }
-    (name, key_bytes, given)
+    given
 }
 
 const MAC_KEY: &str = "an instance of ArrayBuffer, Buffer, TypedArray, DataView, or KeyObject";
 
-/// An asymmetric `KeyObject` is a branded string holding its key material, so
-/// it is named by its class, as node does, and never echoed.
+/// An asymmetric `KeyObject` is named by its class, as node does.
 unsafe fn throw_invalid_mac_key(key: f64) -> ! {
-    match perry_runtime::string::asymmetric_key_meta(key).map(|(kind, _)| kind) {
+    match perry_runtime::key_object::asymmetric_key_meta(key).map(|(kind, _)| kind) {
         Some(kind) => perry_runtime::fs::validate::throw_type_error_with_code(
             &format!(
                 "The \"key\" argument must be {MAC_KEY}. Received an instance of {}",
@@ -370,8 +369,17 @@ mod openssl_backend {
         /// `createMac(algorithm, key, options)`: validate as node does, fetch
         /// the implementation and initialize it with the key and options.
         pub(in crate::crypto) unsafe fn create(algorithm: f64, key: f64, options: f64) -> Self {
-            let (name, key, given) = validated_arguments(algorithm, key, options);
-            let c_name = std::ffi::CString::new(name.as_str()).unwrap_or_default();
+            with_arguments(algorithm, key, options, |name, key, given| {
+                Self::fetch(name, key, given)
+            })
+        }
+
+        unsafe fn fetch(
+            name: &str,
+            key: &[u8],
+            given: Vec<(&'static MacOption, OptionValue)>,
+        ) -> Self {
+            let c_name = std::ffi::CString::new(name).unwrap_or_default();
             let mac = ffi::EVP_MAC_fetch(std::ptr::null_mut(), c_name.as_ptr(), std::ptr::null());
             if mac.is_null() {
                 ffi::ERR_clear_error();
@@ -380,7 +388,7 @@ mod openssl_backend {
                     "ERR_CRYPTO_INVALID_MAC",
                 );
             }
-            let context = Self::configure(mac, &name, &key, given);
+            let context = Self::configure(mac, name, key, given);
             ffi::EVP_MAC_free(mac);
             context
         }
@@ -515,11 +523,12 @@ pub(super) struct MacContext;
 #[cfg(target_os = "wasi")]
 impl MacContext {
     pub(super) unsafe fn create(algorithm: f64, key: f64, options: f64) -> Self {
-        let (name, _, _) = validated_arguments(algorithm, key, options);
-        perry_runtime::fs::validate::throw_type_error_with_code(
-            &format!("Invalid MAC: {name}"),
-            "ERR_CRYPTO_INVALID_MAC",
-        )
+        with_arguments(algorithm, key, options, |name, _, _| {
+            perry_runtime::fs::validate::throw_type_error_with_code(
+                &format!("Invalid MAC: {name}"),
+                "ERR_CRYPTO_INVALID_MAC",
+            )
+        })
     }
 
     pub(super) fn update(&mut self, _bytes: &[u8]) -> bool {
@@ -549,23 +558,4 @@ pub(super) fn throw_openssl_error(fallback: (&'static str, &str)) -> ! {
 pub unsafe extern "C" fn js_crypto_get_macs() -> *mut perry_runtime::array::ArrayHeader {
     let names = mac_names();
     string_array(&names.iter().map(String::as_str).collect::<Vec<_>>())
-}
-
-#[cfg(test)]
-mod zeroize_tests {
-    use super::*;
-
-    /// #15740: the MAC key bytes clear on drop.
-    #[test]
-    fn mac_key_bytes_are_cleared_on_drop() {
-        let _: unsafe fn(
-            f64,
-            f64,
-            f64,
-        ) -> (
-            String,
-            Zeroizing<Vec<u8>>,
-            Vec<(&'static MacOption, OptionValue)>,
-        ) = validated_arguments;
-    }
 }

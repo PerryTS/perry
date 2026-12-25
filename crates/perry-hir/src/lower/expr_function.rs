@@ -33,7 +33,7 @@ use crate::lower_types::hoisted_text_codec::{
     infer_hoisted_text_codec_var_type, require_literal_specifier,
 };
 
-use super::{lower_expr, LoweringContext};
+use super::LoweringContext;
 
 /// Independent original AST metadata. Never inferred from retained text.
 pub(crate) fn capture_native_function_source(
@@ -228,6 +228,9 @@ fn collect_direct_eval_var_names_from_expr(expr: &ast::Expr, out: &mut Vec<Strin
 pub(super) fn lower_arrow(ctx: &mut LoweringContext, arrow: &ast::ArrowExpr) -> Result<Expr> {
     // Lower arrow function to a closure
     let func_id = ctx.fresh_func();
+    // NamedEvaluation (8.4.5) names this function only, nothing in its body.
+    let inferred_name = ctx.assignment_inferred_name.take();
+    let result_name = ctx.arrow_result_name.take();
     // #4101: retain source text for `fn.toString()`.
     capture_native_function_source(
         ctx,
@@ -426,7 +429,8 @@ pub(super) fn lower_arrow(ctx: &mut LoweringContext, arrow: &ast::ArrowExpr) -> 
             crate::lower_decl::lower_fn_body_block_stmt(ctx, block.span, &block.stmts)?
         }
         ast::ArrowFunctionBody::Expr(expr) => {
-            let return_expr = lower_expr(ctx, expr)?;
+            let return_expr =
+                super::expr_assign::lower_rhs_with_assignment_name(ctx, expr, result_name)?;
             vec![Stmt::Return(Some(return_expr), expr.span().lo.0)]
         }
     };
@@ -491,10 +495,8 @@ pub(super) fn lower_arrow(ctx: &mut LoweringContext, arrow: &ast::ArrowExpr) -> 
         None
     };
 
-    if let Some(name) = ctx.assignment_inferred_name.as_ref() {
-        if !name.is_empty() {
-            ctx.closure_display_names.insert(func_id, name.clone());
-        }
+    if let Some(name) = inferred_name.filter(|name| !name.is_empty()) {
+        ctx.closure_display_names.insert(func_id, name);
     }
 
     Ok(Expr::Closure {
@@ -645,6 +647,8 @@ fn lower_fn_expr_anon(ctx: &mut LoweringContext, fn_expr: &ast::FnExpr) -> Resul
     // without `this` capture — function expressions have their own
     // `this` binding determined by how they're called).
     let func_id = ctx.fresh_func();
+    // NamedEvaluation (8.4.5) names this function only, nothing in its body.
+    let inferred_name = ctx.assignment_inferred_name.take();
     let strict = fn_expr
         .function
         .body
@@ -1483,10 +1487,8 @@ fn lower_fn_expr_anon(ctx: &mut LoweringContext, fn_expr: &ast::FnExpr) -> Resul
         if !own_name.is_empty() {
             ctx.closure_display_names.insert(func_id, own_name);
         }
-    } else if let Some(name) = ctx.assignment_inferred_name.as_ref() {
-        if !name.is_empty() {
-            ctx.closure_display_names.insert(func_id, name.clone());
-        }
+    } else if let Some(name) = inferred_name.filter(|name| !name.is_empty()) {
+        ctx.closure_display_names.insert(func_id, name);
     }
 
     Ok(Expr::Closure {

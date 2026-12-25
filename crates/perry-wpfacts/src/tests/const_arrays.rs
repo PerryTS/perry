@@ -158,12 +158,19 @@ fn a_write_through_a_function_value_makes_it_mutable() {
 
 #[test]
 fn a_native_that_receives_it_makes_it_mutable() {
-    // `JSON.stringify` and `console.log` take the Array to native code: its
-    // length is ⊤ there (an escape), so it is no fixed `Arr` and no
-    // immutable Array.
+    // `JSON.stringify` reads the Array (ECMA-262 25.5.2.5 SerializeJSONArray)
+    // and writes nothing on it by itself.
+    let src = "const K = [1, 2, 3];\nconst t = JSON.stringify(K);\nconsole.log(t);\n";
+    assert!(im(src, "K"));
+    assert_eq!(elems(src, "K"), Some(vec![1.0, 2.0, 3.0]));
+    // Program code it runs may write: a replacer gets the holder and the
+    // value (25.5.2.2 step 3).
+    // `console.log` prints it and writes nothing on it either.
+    let src = "const K = [1, 2, 3];\nconsole.log(K);\n";
+    assert!(im(src, "K"));
+    assert_eq!(elems(src, "K"), Some(vec![1.0, 2.0, 3.0]));
     for use_ in [
-        "const t = JSON.stringify(K);\nconsole.log(t);",
-        "console.log(K);",
+        "const t = JSON.stringify(K, (k: any, v: any) => { if (k === '') v[0] = 9; return v; });\nconsole.log(t);",
     ] {
         let src = format!("const K = [1, 2, 3];\n{use_}\n");
         assert!(!im(&src, "K"), "{use_}");

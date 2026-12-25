@@ -14,7 +14,7 @@ use super::opts::{NamespaceEntry, NamespaceEntryKind};
 
 // Relocated to `static_fields.rs` (file-size cap); re-exported so the
 // existing `helpers::init_static_fields_*` paths keep resolving.
-pub(super) use super::static_fields::{init_static_fields_early, init_static_fields_late};
+pub(super) use super::static_fields::init_static_fields_early;
 
 // The generator body predicates are the function prototype-kind
 // predicate's (`perry_hir::fn_proto`), which the whole-program solver reads
@@ -1729,7 +1729,9 @@ pub(super) fn callee_binding_resolution_enabled() -> bool {
 /// every call keeps its full-dispatcher fallback, so a body that runs before a
 /// captured binding initializes behaves exactly as before. The binding being
 /// unassigned module-wide (the collector's admission) is what makes the
-/// entry-resolved identity stand for every later call.
+/// entry-resolved identity stand for every later call, up to a declaration of
+/// the binding in this body: each resume of a generator or async state machine
+/// runs its captured locals' declarations again ([`forget_entry_callees`]).
 ///
 /// The `Function` type-hint check mirrors the guarded direct-dispatch arm in
 /// `lower_call/early_branches.rs` — the ONLY consumer of the map — so a
@@ -1740,7 +1742,7 @@ pub(super) fn emit_callee_binding_resolutions(
     param_ids: &std::collections::HashSet<u32>,
     // `None` = the caller has no module-wide reassignment oracle; only
     // parameters (whose writes are all in this body) are admitted then.
-    module_reassigned: Option<&std::collections::HashSet<u32>>,
+    module_rebinds: Option<&crate::collectors::spec_abi_sites::ModuleRebinds>,
     this_closure_available: bool,
 ) -> anyhow::Result<()> {
     use crate::types::{DOUBLE, I32, I64, PTR};
@@ -1754,7 +1756,7 @@ pub(super) fn emit_callee_binding_resolutions(
     let empty = std::collections::HashSet::new();
     let no_captures = std::collections::HashMap::new();
     let no_globals = std::collections::HashMap::new();
-    let (capture_ids, module_global_ids) = if module_reassigned.is_some() {
+    let (capture_ids, module_global_ids) = if module_rebinds.is_some() {
         (&ctx.closure_captures, ctx.module_globals)
     } else {
         (&no_captures, &no_globals)
@@ -1764,8 +1766,12 @@ pub(super) fn emit_callee_binding_resolutions(
         param_ids,
         capture_ids,
         module_global_ids,
-        module_reassigned.unwrap_or(&empty),
+        module_rebinds.map_or(&empty, |rebinds| &rebinds.writes),
     );
+    if candidates.is_empty() {
+        return Ok(());
+    }
+    let declared_here = crate::collectors::rebound_locals(body);
     for (id, arity) in candidates {
         if ctx
             .resolved_plain_callback_targets
@@ -1806,6 +1812,10 @@ pub(super) fn emit_callee_binding_resolutions(
                 continue;
             }
             if ctx.boxed_vars.contains(&id) {
+                // This body can step the generator that declares the `var`.
+                if module_rebinds.is_some_and(|rebinds| rebinds.resumed_vars.contains(&id)) {
+                    continue;
+                }
                 let cell_bits =
                     if let Some((slot, base)) = crate::scope_env::access::load_base(ctx, id)? {
                         crate::scope_env::access::read_bits(ctx, id, slot, &base)
@@ -1816,10 +1826,10 @@ pub(super) fn emit_callee_binding_resolutions(
                     };
                 ctx.block().bitcast_i64_to_double(&cell_bits)
             } else {
-                let offset = crate::target_layout::closure_header_size_bytes(ctx.target_triple)
-                    + 8 * u64::from(capture_idx);
+                let index = crate::expr::private_resume_frame::slot_index(ctx, capture_idx);
+                let offset = crate::expr::private_resume_frame::slot_offset(ctx, &index);
                 let blk = ctx.block();
-                let slot_addr = blk.add(I64, "%this_closure", &offset.to_string());
+                let slot_addr = blk.add(I64, "%this_closure", &offset);
                 let slot_ptr = blk.inttoptr(I64, &slot_addr);
                 let bits = blk.load(I64, &slot_ptr);
                 ctx.block().bitcast_i64_to_double(&bits)
@@ -1840,10 +1850,39 @@ pub(super) fn emit_callee_binding_resolutions(
             "js_closure_resolve_plain_direct_call",
             &[(I64, &handle), (I32, &arity.to_string())],
         );
+        if declared_here.contains(&id) {
+            let slot = ctx.func.alloca_entry(PTR);
+            ctx.block().store(PTR, &fn_ptr, &slot);
+            ctx.entry_callee_slots.insert((id, arity), slot);
+        }
         ctx.resolved_plain_callback_targets
             .insert((id, arity), fn_ptr);
     }
     Ok(())
+}
+
+/// `stmt` gives the bindings it declares a new value or a new cell: their
+/// entry-resolved targets are another value's code from here on.
+pub(crate) fn forget_entry_callees(ctx: &mut crate::expr::FnCtx<'_>, stmt: &perry_hir::Stmt) {
+    use perry_hir::Stmt;
+    if ctx.entry_callee_slots.is_empty() {
+        return;
+    }
+    let declared = match stmt {
+        Stmt::Let { id, .. } => std::slice::from_ref(id),
+        Stmt::PreallocateBoxes(ids) | Stmt::PreallocateTdzBoxes(ids) => ids.as_slice(),
+        _ => return,
+    };
+    let mut slots: Vec<String> = ctx
+        .entry_callee_slots
+        .iter()
+        .filter(|((id, _), _)| declared.contains(id))
+        .map(|(_, slot)| slot.clone())
+        .collect();
+    slots.sort_unstable();
+    for slot in slots {
+        ctx.block().store(crate::types::PTR, "null", &slot);
+    }
 }
 
 /// Class callable entries forward their exact owner to this private factory.

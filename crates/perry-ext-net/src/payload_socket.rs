@@ -1,7 +1,7 @@
 //! Link-routed Socket methods; every reentrant call ends its payload borrow.
 
 pub(crate) use super::payload_callbacks::{
-    cancel_callbacks, take_callback, take_callback_from_state, write_callback,
+    cancel_callbacks, owes_callback, take_callback, take_callback_from_state, write_callback,
 };
 use super::payload_callbacks::{register_callback, CallbackKind};
 use super::payload_delivery::chunk_value;

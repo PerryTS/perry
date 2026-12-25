@@ -318,6 +318,7 @@ ohos-napi = []
 dyn-eval = ["dep:perry-parser", "dep:perry-diagnostics", "dep:swc_ecma_visit"]
 
 [dependencies]
+zeroize = { version = "1.9", default-features = false, features = ["alloc"] }
 # Replacement/search metadata stays inline until it outgrows the operation stack.
 smallvec = { version = "1.15", optional = true }
 num-bigint = "0.5.1"

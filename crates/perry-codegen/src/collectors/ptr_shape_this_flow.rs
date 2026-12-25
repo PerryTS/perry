@@ -438,6 +438,17 @@ impl<'a, 'b> ThisFlowAnalysis<'a, 'b> {
                 // method with such an argument.
                 args.iter().all(|a| self.expr_this_safe(a, ctx))
             }
+            // `this.m(...args)` runs `m` with this `this` too, so its callee is
+            // no plain field read: a function held in the field may store any
+            // field of the receiver.
+            Expr::CallSpread { callee, .. }
+                if matches!(
+                    callee.as_ref(),
+                    Expr::PropertyGet { object, .. } if matches!(object.as_ref(), Expr::This)
+                ) =>
+            {
+                false
+            }
             // `super(...)`: the parent constructor body was already vetted by
             // `ctor_chain_safe` (whole chain). Args must not leak `this`; in
             // constructor context, record them for parent-ctor parameter

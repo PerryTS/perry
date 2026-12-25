@@ -72,9 +72,7 @@ impl<'a> Gen<'a> {
                 // hoisted box and this write): `super` in the step closure
                 // names the same home as in the method (ECMA-262 10.2.5
                 // MakeMethod, 13.3.7.1).
-                if let (Expr::ClassMethodHome { .. }, Some(tm)) = (v.as_ref(), fx.class) {
-                    self.class_homes.insert((mi, *id), tm);
-                }
+                self.note_class_home(mi, *id, v);
                 if matches!(v.as_ref(), Expr::Array(x, _) if x.is_empty()) {
                     self.direct_arr = Some(crate::records::ArrBirth::Local(mi, *id));
                 }
@@ -111,6 +109,7 @@ impl<'a> Gen<'a> {
                 vn
             }
             Expr::ScopedTemp { id, value, body } => {
+                self.note_class_home(mi, *id, value);
                 let vn = self.expr_zs(fx, value);
                 for l in self.local_decl_def(mi, crate::r#gen::webs::Site::expr(e), *id) {
                     self.m.edge(vn, l);

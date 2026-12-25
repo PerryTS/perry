@@ -603,9 +603,6 @@ pub extern "C" fn js_fs_write_file_sync(path_value: f64, content_value: f64) -> 
 }
 
 fn js_string_value(value: f64) -> Option<String> {
-    if crate::string::asymmetric_key_meta(value).is_some() {
-        return None;
-    }
     unsafe {
         let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
         let (ptr, len) = crate::string::str_bytes_from_jsvalue(value, &mut scratch)?;
@@ -635,7 +632,10 @@ pub(crate) fn read_file_encoding(options_value: f64) -> Option<String> {
         } else if let Some(text) = js_string_value(f64::from_bits(enc.bits())) {
             Some(text)
         } else {
-            let key = crate::string::key_object_inspected(f64::from_bits(enc.bits()));
+            let encoding = f64::from_bits(enc.bits());
+            let key = crate::builtins::is_key(encoding)
+                .then(|| js_string_value(crate::builtins::key_as_text(encoding)))
+                .flatten();
             let received = key.map_or(String::new(), |key| format!(". Received {key}"));
             validate::throw_type_error_with_code(
                 &format!("The argument 'encoding' is invalid encoding{received}"),
@@ -1519,9 +1519,6 @@ pub(crate) unsafe fn decode_path_value_named(path_value: f64, arg_name: &str) ->
 }
 
 fn string_value(value: f64) -> Option<String> {
-    if crate::string::asymmetric_key_meta(value).is_some() {
-        return None;
-    }
     // Both string representations (heap `STRING_TAG` and inline
     // `SHORT_STRING_TAG`); `None` for anything that is not a string.
     let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
@@ -2285,5 +2282,5 @@ mod sso_tests_1781 {
 }
 
 mod roots;
-pub(crate) use roots::install_roots;
 pub(crate) use roots::{install_handle_roots, install_stream_roots, install_watcher_roots};
+pub(crate) use roots::{install_roots, register_roots};

@@ -52,7 +52,7 @@ fn view_cell(value: f64) -> Option<usize> {
     let base = ty & !crate::codegen_abi::BYTES_TYPE_VIEW;
     let buffer_itself = base == crate::gc::GC_TYPE_BUFFER_ARRAY_BUFFER
         || base == crate::gc::GC_TYPE_BUFFER_SHARED_ARRAY_BUFFER;
-    (!buffer_itself && !super::is_key_cell(addr)).then_some(addr)
+    (!buffer_itself).then_some(addr)
 }
 
 /// Whether `view` is a view over a SharedArrayBuffer.
@@ -70,20 +70,16 @@ fn refuses_detach(owner: usize) -> bool {
     // Only `dispose` ends a NativeArena's bytes: native code may hold them.
     if unsafe { (*super::store::header(owner)).obj_type } == crate::gc::GC_TYPE_NATIVE_ARENA_OWNER
         || is_untransferable_buffer(owner)
-        || unsafe { super::store::bag_get(owner, super::store::WASM_MEMORY_KEY) }.is_some()
     {
         return true;
     }
     let alias = unsafe { super::store::bag_get(owner, super::store::ARRAY_BUFFER_KEY) };
-    alias.is_some_and(|alias| {
-        let alias = crate::value::JSValue::from_bits(alias.to_bits()).as_pointer::<u8>() as usize;
-        is_untransferable_buffer(alias)
-    })
+    alias.is_some_and(crate::clone_markers::is_untransferable)
 }
 
 /// Detach the live, detachable buffer `source` names and return a fresh
 /// ArrayBuffer that holds its bytes, of the same byteLength and maxByteLength.
-fn transfer_bytes(source: &crate::gc::RuntimeHandle<'_>) -> *mut BufferHeader {
+pub(super) fn transfer_bytes(source: &crate::gc::RuntimeHandle<'_>) -> *mut BufferHeader {
     // Neither cell moves (old arena); `source` only keeps the bytes alive
     // while the copy's destination allocates.
     let owner =
