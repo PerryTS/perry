@@ -20,7 +20,7 @@
 //! ```
 //!
 //! The body is lowered once. `foreign` never changes, so a plain collection
-//! pays the entry question and a test of a loop constant: a Boolean, which
+//! pays the entry question and tests of a loop constant: a Boolean, which
 //! needs no root as `it` does. Closing the intrinsic
 //! iterator is unobservable: its prototype has no `return` and is locked.
 use super::for_head::map_set_delete_safe_for_of;
@@ -183,7 +183,8 @@ impl CollectionWalk {
     /// The bindings of an entry head (`[k, v]`, `[k]`, `[, v]`, identifiers
     /// only), read from the entry without its pair. `slots`: per bound slot,
     /// its position, name, local and type. An iterator's item is destructured
-    /// first (`collectionWalkEntry`: `count` pulls, then IteratorClose).
+    /// first, before the first slot (`collectionWalkEntry`: `count` pulls, then
+    /// IteratorClose), and takes the item's place.
     pub(crate) fn entry_bindings(
         &self,
         ctx: &mut LoweringContext,
@@ -192,17 +193,14 @@ impl CollectionWalk {
     ) -> Vec<Stmt> {
         let whole_item = matches!(self.view, CollectionView::Keys | CollectionView::Values);
         let mut out = Vec::new();
-        let entry = ctx.fresh_local();
-        if !whole_item {
-            let name = format!("__walk_entry_{entry}");
-            ctx.locals.push((name.clone(), entry, Type::Any));
-            let pulled = runtime(
-                "collectionWalkEntry",
-                vec![Expr::LocalGet(self.value), Expr::Integer(count as i64)],
-                self.byte_offset,
-            );
-            let init = self.select(pulled, Expr::Undefined);
-            out.push(let_any(entry, name, false, init, self.byte_offset));
+        let mut pulled = (!whole_item).then(|| {
+            let args = vec![Expr::LocalGet(self.value), Expr::Integer(count as i64)];
+            let entry = runtime("collectionWalkEntry", args, self.byte_offset);
+            Expr::LocalSet(self.value, Box::new(entry))
+        });
+        if slots.is_empty() {
+            let pulled = pulled.take().map(|p| self.select(p, Expr::Undefined));
+            out.extend(pulled.map(Stmt::Expr));
         }
         for (slot, name, id, ty) in slots {
             let map = Box::new(Expr::LocalGet(self.collection));
@@ -219,14 +217,16 @@ impl CollectionWalk {
                     self.byte_offset,
                 )
             } else {
-                self.select(
-                    Expr::index_get_at(
-                        Box::new(Expr::LocalGet(entry)),
-                        Box::new(Expr::Integer(slot as i64)),
-                        self.byte_offset,
-                    ),
-                    own,
-                )
+                let read = Expr::index_get_at(
+                    Box::new(Expr::LocalGet(self.value)),
+                    Box::new(Expr::Integer(slot as i64)),
+                    self.byte_offset,
+                );
+                let read = match pulled.take() {
+                    Some(pulled) => Expr::Sequence(vec![pulled, read]),
+                    None => read,
+                };
+                self.select(read, own)
             };
             out.push(Stmt::Let {
                 lexical: false,

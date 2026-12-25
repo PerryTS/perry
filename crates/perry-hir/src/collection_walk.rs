@@ -2,12 +2,15 @@
 //! entry whether its entries may be read by index (`lower::collection_walk`).
 //! For the loops the facts prove (`perry_wpfacts` `collection_walks`) the
 //! answer is known: `take_index_walks` leaves the question, the iterator's arm
-//! and the completion state out, and the loop is the plain index loop.
+//! and the completion state out, and the loop is the plain index loop. In a
+//! loop that keeps the question, `read_pairs_by_slot` leaves out the pair of
+//! an entry read by slot.
+use crate::analysis::collect_local_refs_stmt;
 use crate::ir::{Expr, Function, Module, Stmt, UnaryOp};
 use crate::iterator_record::walk_stmt;
-use crate::types::LocalId;
-use crate::walker::walk_expr_children_mut;
-use std::collections::BTreeSet;
+use crate::types::{LocalId, Type};
+use crate::walker::{module_for_each_code_root_mut, walk_expr_children_mut};
+use std::collections::{BTreeMap, BTreeSet};
 
 const RUNTIME: &str = "__perry_runtime";
 const QUESTION: &str = "collectionWalkIterator";
@@ -20,11 +23,25 @@ pub fn take_index_walks(module: &mut Module, proven: &BTreeSet<u32>, check: bool
     if proven.is_empty() {
         return 0;
     }
-    let mut pick = Pick {
-        proven,
-        check,
-        taken: 0,
-    };
+    let pick = Pick { proven, check };
+    let mut taken = 0;
+    each_list(module, &mut |list| {
+        let mut at = 0;
+        while at < list.len() {
+            if let Some((len, walk)) = pick.index_walk(&list[at..]) {
+                list.splice(at..at + len, walk);
+                taken += 1;
+            }
+            at += 1;
+        }
+    });
+    taken
+}
+
+/// Hand `f` every statement list of `module`, an outer list before those in
+/// it.
+fn each_list(module: &mut Module, f: &mut dyn FnMut(&mut Vec<Stmt>)) {
+    let mut pick = Lists(f);
     pick.list(&mut module.init);
     for global in &mut module.globals {
         global.init.iter_mut().for_each(|e| pick.expr(e));
@@ -48,16 +65,16 @@ pub fn take_index_walks(module: &mut Module, proven: &BTreeSet<u32>, check: bool
             .chain(class.computed_members.iter_mut().map(|m| &mut m.function))
             .for_each(|f| pick.function(f));
     }
-    pick.taken
 }
 
 struct Pick<'a> {
     proven: &'a BTreeSet<u32>,
     check: bool,
-    taken: usize,
 }
 
-impl Pick<'_> {
+struct Lists<'a>(&'a mut dyn FnMut(&mut Vec<Stmt>));
+
+impl Lists<'_> {
     fn function(&mut self, f: &mut Function) {
         for p in &mut f.params {
             p.default.iter_mut().for_each(|e| self.expr(e));
@@ -73,14 +90,7 @@ impl Pick<'_> {
     }
 
     fn list(&mut self, list: &mut Vec<Stmt>) {
-        let mut at = 0;
-        while at < list.len() {
-            if let Some((len, walk)) = self.index_walk(&list[at..]) {
-                list.splice(at..at + len, walk);
-                self.taken += 1;
-            }
-            at += 1;
-        }
+        (self.0)(list);
         list.iter_mut().for_each(|s| self.stmt(s));
     }
 
@@ -139,7 +149,9 @@ impl Pick<'_> {
             _ => {}
         }
     }
+}
 
+impl Pick<'_> {
     /// The statements of a proven walk that starts `list` (its length there,
     /// and what replaces it), if they are the ones `CollectionWalk` makes:
     /// the question, `foreign`, then declarations up to the guarded loop.
@@ -417,4 +429,263 @@ fn locals(e: &mut Expr, used: &mut BTreeSet<LocalId>) {
         _ => {}
     }
     walk_expr_children_mut(e, &mut |c| locals(c, used));
+}
+
+/// A loop over a Map that keeps its question and reads its entry `e` only as
+/// `e[0]` and `e[1]` makes no pair in the collection's arm: key and value are
+/// read where the pair would be made (the body may change the entry), and
+/// `e[i]` is that slot, or the same read of the iterator's item. A proven
+/// loop's pair is an array literal, which codegen takes apart itself.
+/// Key and value are read under one test of the answer (`join_entry_reads`),
+/// here and in a `[k, v]` head. `next_local` gives the module's first free
+/// local. Returns the number of pairs left out.
+pub fn read_pairs_by_slot(
+    module: &mut Module,
+    next_local: impl FnOnce(&Module) -> LocalId,
+) -> usize {
+    each_list(module, &mut |list| {
+        for at in 1..list.len() {
+            let item = match &list[at] {
+                Stmt::Let {
+                    init: Some(Expr::Conditional { then_expr, .. }),
+                    ..
+                } => match then_expr.as_ref() {
+                    Expr::IndexGet { object, .. } => match object.as_ref() {
+                        Expr::LocalGet(item) => *item,
+                        _ => continue,
+                    },
+                    _ => continue,
+                },
+                _ => continue,
+            };
+            join_entry_reads(&mut list[at - 1..=at], item);
+        }
+    });
+    // Per entry: its reads by slot, and the closures that hold it.
+    let mut entries: BTreeMap<LocalId, [usize; 3]> = BTreeMap::new();
+    each_list(module, &mut |list| {
+        for at in 0..list.len() {
+            let Some(entry) = pair_entry(&list[at]) else {
+                continue;
+            };
+            let reads = entries.entry(entry).or_default();
+            for s in &mut list[at + 1..] {
+                walk_stmt(s, &mut |e| {
+                    pair_reads(e, entry, &mut |_, slot| reads[slot] += 1)
+                });
+            }
+        }
+    });
+    if entries.is_empty() {
+        return 0;
+    }
+    let mut refs = Vec::new();
+    module_for_each_code_root_mut(module, &mut |root| {
+        let mut visited = Default::default();
+        for s in root.stmts.iter() {
+            collect_local_refs_stmt(s, &mut refs, &mut visited);
+        }
+    });
+    let mut uses: BTreeMap<LocalId, usize> = BTreeMap::new();
+    for id in refs {
+        *uses.entry(id).or_default() += 1;
+    }
+    entries.retain(|id, [key, value, held]| {
+        *held == 0 && *key + *value > 0 && uses.get(id) == Some(&(*key + *value))
+    });
+    if entries.is_empty() {
+        return 0;
+    }
+    let mut next = next_local(module);
+    let mut split = 0;
+    each_list(module, &mut |list| {
+        let mut at = 0;
+        while at < list.len() {
+            let entry = pair_entry(&list[at]).filter(|id| entries.contains_key(id));
+            if let Some(entry) = entry {
+                let lets = split_pair(&mut list[at..], entry, &entries[&entry], &mut next);
+                list.splice(at..=at, lets);
+                split += 1;
+            }
+            at += 1;
+        }
+    });
+    split
+}
+
+/// The local bound to `arrayRecordForValue(foreign, item, [key, value])`.
+fn pair_entry(s: &Stmt) -> Option<LocalId> {
+    let Stmt::Let {
+        id,
+        mutable: false,
+        init:
+            Some(Expr::NativeMethodCall {
+                module,
+                method,
+                args,
+                ..
+            }),
+        ..
+    } = s
+    else {
+        return None;
+    };
+    let [Expr::LocalGet(_), Expr::LocalGet(_), Expr::Array(pair, _)] = &args[..] else {
+        return None;
+    };
+    (module == RUNTIME
+        && method == "arrayRecordForValue"
+        && matches!(
+            &pair[..],
+            [Expr::MapEntryKeyAt { .. }, Expr::MapEntryValueAt { .. }]
+        ))
+    .then_some(*id)
+}
+
+/// `list` starts with the binding of `entry`; its reads become reads of the
+/// slots the returned declarations hold.
+fn split_pair(
+    list: &mut [Stmt],
+    entry: LocalId,
+    reads: &[usize; 3],
+    next: &mut LocalId,
+) -> Vec<Stmt> {
+    let Stmt::Let {
+        ty,
+        byte_offset,
+        init: Some(Expr::NativeMethodCall { args, .. }),
+        ..
+    } = &mut list[0]
+    else {
+        unreachable!("`pair_entry` matched it");
+    };
+    let (ty, at, args) = (ty.clone(), *byte_offset, std::mem::take(args));
+    let Ok([foreign, item, Expr::Array(pair, _)]) = <[Expr; 3]>::try_from(args) else {
+        unreachable!("`pair_entry` matched it");
+    };
+    let select = |then_expr: Expr, own: Expr| Expr::Conditional {
+        byte_offset: at,
+        condition: Box::new(foreign.clone()),
+        then_expr: Box::new(then_expr),
+        else_expr: Box::new(own),
+    };
+    let item_id = match &item {
+        Expr::LocalGet(id) => *id,
+        _ => unreachable!("`pair_entry` matched it"),
+    };
+    let first = *next;
+    *next += 2;
+    for s in &mut list[1..] {
+        walk_stmt(s, &mut |e| {
+            pair_reads(e, entry, &mut |read, slot| {
+                if let Expr::IndexGet { object, .. } = read {
+                    **object = item.clone();
+                }
+                let of_item = std::mem::replace(read, Expr::Undefined);
+                *read = select(of_item, Expr::LocalGet(first + slot as LocalId));
+            })
+        });
+    }
+    let slots = pair.into_iter().enumerate();
+    let slots = slots.filter(|(slot, _)| reads[*slot] > 0);
+    let bind = |(slot, own): (usize, Expr)| Stmt::Let {
+        lexical: false,
+        byte_offset: at,
+        id: first + slot as LocalId,
+        name: format!("__walk_slot_{}", first + slot as LocalId),
+        ty: match &ty {
+            Type::Tuple(tys) => tys.get(slot).cloned().unwrap_or(Type::Any),
+            _ => Type::Any,
+        },
+        mutable: false,
+        init: Some(select(Expr::Undefined, own)),
+    };
+    let mut lets: Vec<Stmt> = slots.map(bind).collect();
+    join_entry_reads(&mut lets, item_id);
+    lets
+}
+
+/// `let k = foreign ? a : key; let v = foreign ? b : value` of one Map entry
+/// become `foreign ? a : (item = value, key)` and `foreign ? b : item`: a
+/// test between the two reads would make the second one check the Map's
+/// header again. The collection's arm has no other use of `item`.
+fn join_entry_reads(lets: &mut [Stmt], item: LocalId) {
+    let [Stmt::Let {
+        init:
+            Some(Expr::Conditional {
+                condition: first,
+                else_expr: key,
+                ..
+            }),
+        ..
+    }, Stmt::Let {
+        init:
+            Some(Expr::Conditional {
+                condition: second,
+                else_expr: value,
+                ..
+            }),
+        ..
+    }] = lets
+    else {
+        return;
+    };
+    let one_answer = matches!((first.as_ref(), second.as_ref()),
+        (Expr::LocalGet(a), Expr::LocalGet(b)) if a == b);
+    let local = |e: &Expr| match e {
+        Expr::LocalGet(id) => Some(*id),
+        _ => None,
+    };
+    let one_entry = match (key.as_ref(), value.as_ref()) {
+        (Expr::MapEntryKeyAt { map, idx }, Expr::MapEntryValueAt { map: m, idx: i }) => {
+            local(map).is_some()
+                && local(idx).is_some()
+                && (local(map), local(idx)) == (local(m), local(i))
+        }
+        _ => false,
+    };
+    if !one_answer || !one_entry {
+        return;
+    }
+    let value = std::mem::replace(value.as_mut(), Expr::LocalGet(item));
+    let read_key = std::mem::replace(key.as_mut(), Expr::Undefined);
+    **key = Expr::Sequence(vec![Expr::LocalSet(item, Box::new(value)), read_key]);
+}
+
+/// Hand `f` each read `entry[0]` and `entry[1]` in `e`, with its index, and
+/// each closure that holds `entry`, with 2. A read that is more than a value
+/// is left out: a callee (its receiver is `entry`), the operand of `delete`.
+fn pair_reads(e: &mut Expr, entry: LocalId, f: &mut impl FnMut(&mut Expr, usize)) {
+    let slot_of = |e: &Expr| {
+        let Expr::IndexGet { object, index, .. } = e else {
+            return None;
+        };
+        match (object.as_ref(), index.as_ref()) {
+            (Expr::LocalGet(id), Expr::Integer(slot @ (0 | 1))) if *id == entry => {
+                Some(*slot as usize)
+            }
+            _ => None,
+        }
+    };
+    let more = match &*e {
+        Expr::Closure { captures, .. } => {
+            if captures.contains(&entry) {
+                f(e, 2);
+            }
+            return;
+        }
+        Expr::Call { callee, .. }
+        | Expr::CallSpread { callee, .. }
+        | Expr::RegionCall { callee, .. }
+        | Expr::JsCallValue { callee, .. }
+        | Expr::Delete(callee) => slot_of(callee).is_some(),
+        _ => false,
+    };
+    if more {
+        return;
+    }
+    if let Some(slot) = slot_of(e) {
+        return f(e, slot);
+    }
+    walk_expr_children_mut(e, &mut |c| pair_reads(c, entry, f));
 }

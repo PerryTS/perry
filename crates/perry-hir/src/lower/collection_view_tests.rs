@@ -421,3 +421,55 @@ fn a_proven_collection_loop_is_the_index_loop() {
         }
     }
 }
+
+/// `for (const e of m)` that only reads `e[0]` and `e[1]` makes no pair in
+/// the collection's arm. Any other use of `e` keeps it: `e` itself, a method
+/// call on it, a write, a closure that outlives the step.
+#[test]
+fn an_entry_read_by_slot_makes_no_pair() {
+    let pair = |body: &str| {
+        let src = map_src(&format!("for (const e of m) {{ {body} }}"));
+        let mut module = lower(&src);
+        let split = crate::collection_walk::read_pairs_by_slot(&mut module, |_| 90_000);
+        let hir = format!("{module:?}");
+        assert!(hir.contains("\"collectionWalkIterator\""), "{src}");
+        assert_eq!(split, hir.contains("__walk_slot_") as usize, "{src}");
+        (hir.contains("Array([MapEntryKeyAt"), hir)
+    };
+    for body in [
+        "console.log(e[0] + e[1]);",
+        "if (e[0]) { while (e[1]) console.log(e[1]); }",
+        "m.delete(e[0]); console.log(e[1].x, e[1].y());",
+    ] {
+        let (made, hir) = pair(body);
+        assert!(!made, "{body}\n{hir}");
+    }
+    // Both slots, or both names of a `[k, v]` head, under one test.
+    let joined = |head: &str, body: &str| {
+        let mut module = lower(&map_src(&format!("for (const {head} of m) {{ {body} }}")));
+        crate::collection_walk::read_pairs_by_slot(&mut module, |_| 90_000);
+        let hir = format!("{module:?}");
+        assert_eq!(hir.matches("MapEntryValueAt").count(), 1, "{hir}");
+        let value = hir.find("MapEntryValueAt").expect("a value read");
+        value < hir.find("MapEntryKeyAt").expect("a key read")
+    };
+    assert!(joined("e", "console.log(e[0], e[1]);"));
+    assert!(joined("[k, v]", "console.log(k, v);"));
+    assert!(!joined("e", "console.log(e);"));
+    let (_, one) = pair("console.log(e[1]);");
+    assert!(!one.contains("MapEntryKeyAt"), "{one}");
+    for body in [
+        "console.log(e);",
+        "console.log(e[0], e.length);",
+        "console.log(e[0], e[2]);",
+        "console.log((e as any)[0]());",
+        "console.log(delete (e as any)[0]);",
+        "e[0] = 1 as any; console.log(e[0]);",
+        "setTimeout(() => console.log(e[0]), 1);",
+        "function late() { return e[0]; } console.log(late, e[1]);",
+        "console.log(m.size);",
+    ] {
+        let (made, hir) = pair(body);
+        assert!(made, "{body}\n{hir}");
+    }
+}
