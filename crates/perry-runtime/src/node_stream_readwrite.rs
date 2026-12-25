@@ -1035,7 +1035,7 @@ fn emit_readable_end(stream: f64, explicit_zero_read: bool) {
                 .is_some()
                 && !has_truthy_hidden(s.get_nanbox_f64(), hidden_finish_emitted_key());
             if !writable_pending {
-                destroy_stream(s.get_nanbox_f64(), f64::from_bits(TAG_UNDEFINED));
+                destroy_stream_after_end(s.get_nanbox_f64());
             }
         }
     }

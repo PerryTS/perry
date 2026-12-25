@@ -64,18 +64,18 @@ extern "C" fn ns_destroy_option_done(
         err
     };
     super::state_record::note_destroy_done(stream, destroy_err);
-    queue_destroy_events(stream, destroy_err);
+    let after_end = js_closure_get_capture_f64(closure, 1).to_bits() == TAG_TRUE;
+    queue_destroy_events(stream, destroy_err, after_end);
     f64::from_bits(TAG_UNDEFINED)
 }
 
-fn queue_destroy_events(stream: f64, err: f64) {
+fn queue_destroy_events(stream: f64, err: f64, after_end: bool) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(stream);
     let err = scope.root_nanbox_f64(err);
     // Destroy has completed, even though error/close delivery is deferred.
     // A custom asynchronous _destroy reaches this point only via its callback.
     super::mark_stream_closed(stream.get_nanbox_f64());
-    let after_end = has_truthy_hidden(stream.get_nanbox_f64(), Slot::EndEmitted);
     let closure = js_closure_alloc(crate::fn_info!(ns_destroy_error_microtask, 0), 3);
     js_closure_set_capture_ptr(closure, 0, stream.get_nanbox_u64() as i64);
     js_closure_set_capture_f64(closure, 1, err.get_nanbox_f64());
@@ -96,6 +96,15 @@ fn queue_destroy_events(stream: f64, err: f64) {
 }
 
 pub(super) fn destroy_stream(stream: f64, err: f64) {
+    destroy_stream_with(stream, err, false);
+}
+
+/// `autoDestroy` once 'end' was emitted.
+pub(super) fn destroy_stream_after_end(stream: f64) {
+    destroy_stream_with(stream, f64::from_bits(TAG_UNDEFINED), true);
+}
+
+fn destroy_stream_with(stream: f64, err: f64, after_end: bool) {
     // An `fs.WriteStream` keeps its state and listeners in the fs registry,
     // so only the fs destroy applies; destroying it again is a no-op, as in
     // node, and must not close it under listeners still being dispatched.
@@ -144,7 +153,8 @@ pub(super) fn destroy_stream(stream: f64, err: f64) {
                 2,
             );
             js_closure_set_capture_f64(cb, 0, stream.get_nanbox_f64());
-            js_closure_set_capture_f64(cb, 1, err.get_nanbox_f64());
+            let automatic = if after_end { TAG_TRUE } else { TAG_FALSE };
+            js_closure_set_capture_f64(cb, 1, f64::from_bits(automatic));
             let cb_value = f64::from_bits(JSValue::pointer(cb as *const u8).bits());
             let destroy_arg = if err.get_nanbox_f64().to_bits() == TAG_UNDEFINED {
                 f64::from_bits(TAG_NULL)
@@ -163,7 +173,7 @@ pub(super) fn destroy_stream(stream: f64, err: f64) {
             return;
         }
     }
-    queue_destroy_events(stream, err);
+    queue_destroy_events(stream, err, after_end);
 }
 
 pub(super) extern "C" fn ns_destroy1(

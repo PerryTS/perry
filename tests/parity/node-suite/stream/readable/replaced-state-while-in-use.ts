@@ -89,6 +89,22 @@ for (const kind of ["PassThrough", "Duplex"]) {
   }
 }
 
+// The 'close' of an explicit destroy() is still to come, also after 'end'.
+for (const kind of Object.keys(kinds)) {
+  const stream = kinds[kind]();
+  if (kind === "PassThrough") stream.end();
+  else stream.push(null);
+  await new Promise((resolve) => stream.resume().on("end", resolve));
+  const log: string[] = [];
+  for (const name of ["end", "close"]) stream.on(name, () => log.push(name));
+  stream.destroy();
+  stream._readableState = source("new", null)._readableState;
+  await settle();
+  stream.on("data", (chunk: unknown) => log.push("data " + chunk));
+  await settle();
+  console.log(`${kind}, destroy after end:`, log.join(), stream._readableState.closeEmitted, stream.readableEnded);
+}
+
 // A loop reads the chunks of a destroyed state before it fails.
 for (const error of [undefined, new Error("donor")]) {
   const other = source("a", "b");
