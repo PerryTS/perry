@@ -189,6 +189,8 @@ def find_fn_body(sources: dict, name: str):
     """(path, body) of the first `fn <name>(` definition found."""
     pattern = re.compile(r"\bfn\s+" + re.escape(name) + r"\s*(<[^>]*>)?\s*\(")
     for path, text in sources.items():
+        if name not in text:
+            continue
         match = pattern.search(text)
         if match:
             return path, brace_body(text, match.end())
@@ -265,6 +267,7 @@ def declaration_kind(sources: dict, ident: str, prefer=None):
     than one file. Searching the whole crate first named the wrong file and, for
     `per_test_global!`-converted tables, the wrong VERDICT.
     """
+    declaration = re.compile(r"static\s+" + re.escape(ident) + r"\s*:")
     static_re = re.compile(
         r"^([ \t]*)(?:pub(?:\([^)]*\))?\s+)?static\s+" + re.escape(ident) + r"\s*:\s*([^=]*)=", re.M
     )
@@ -276,6 +279,10 @@ def declaration_kind(sources: dict, ident: str, prefer=None):
     if prefer is not None and prefer in sources:
         ordered.sort(key=lambda kv: 0 if kv[0] == prefer else 1)
     for path, text in ordered:
+        # A reference alone is common. All three storage forms require this
+        # declaration, even when it spans lines or sits inside a macro.
+        if ident not in text or not declaration.search(text):
+            continue
         # thread_local! { ... IDENT: ... }
         for tls in re.finditer(r"thread_local!\s*\{", text):
             body = brace_body(text, tls.end() - 1)
@@ -492,8 +499,21 @@ static SHADOWED_REALM_CACHE: RealmAtomicU64 = FakeAtomic::new();
 
 def self_test() -> int:
     import io
+    from unittest.mock import patch
 
     failures = []
+    unrelated = Path("unrelated.rs")
+    owner = Path("owner.rs")
+    sources = {
+        unrelated: "thread_local! { static OTHER: u32 = SHARED; }",
+        owner: "static\n SHARED : u32 = 0;",
+    }
+    with patch(__name__ + ".brace_body", wraps=brace_body) as walk:
+        if declaration_kind(sources, "SHARED") != ("static", owner):
+            failures.append("a bare static outside the first module was missed")
+        if walk.called:
+            failures.append("walked macro bodies in a file that only references the static")
+
     fake = {
         Path("object/mod.rs"): _FAKE_SRC,
         Path("object/child.rs"): _FAKE_CHILD_SRC,
@@ -720,13 +740,15 @@ def asserted_globals(sources) -> set[str]:
         in_safe = False
         found: list[tuple[str, str]] = []
         for line in text.splitlines():
-            if not in_safe and _SAFE_BLOCK.search(line):
+            if not in_safe and "!" in line and _SAFE_BLOCK.search(line):
                 in_safe, depth = True, 0
             if in_safe:
                 depth += line.count("{") - line.count("}")
                 if depth <= 0 and "{" in line or (in_safe and depth <= 0):
                     if depth <= 0:
                         in_safe = False
+                continue
+            if "static" not in line:
                 continue
             m = _STATIC.match(line)
             if m and (m.group(1) or _SHARED_TY.search(m.group(3))):
@@ -742,14 +764,17 @@ def asserted_globals(sources) -> set[str]:
     # those made the first draft of this list 481 entries of mostly noise.
     # The failure this gate exists for always looks the same: a test asserts a
     # global count and a sibling makes it off by one.
-    asserted_text = "\n".join(
-        m.group(0)
+    # Static names are word characters only: index the same word boundaries
+    # once rather than searching every assertion for each declaration.
+    asserted_words = {
+        word
         for text in tests_by_path.values()
         for m in _ASSERT_CALL.finditer(text)
-    )
+        for word in re.findall(r"\w+", m.group())
+    }
     for path, decls in bare.items():
         for name, _ty in decls:
-            if re.search(r"\b%s\b" % re.escape(name), asserted_text):
+            if name in asserted_words:
                 # repo-relative, so the baseline is stable across checkouts
                 rel = path.split("/crates/", 1)
                 key = ("crates/" + rel[1]) if len(rel) == 2 else path
@@ -817,8 +842,7 @@ def asserted_review_self_test() -> int:
     return 0
 
 
-def check_asserted(update: bool = False) -> int:
-    sources = rust_sources()
+def check_asserted(sources, update: bool = False) -> int:
     head = asserted_globals(sources)
     review_path = REPO_ROOT / "scripts" / "global_sink_asserted_reviews.json"
     try:
@@ -926,14 +950,15 @@ def main() -> int:
     if args.self_test:
         return self_test() or asserted_self_test() or asserted_review_self_test()
     if args.update_asserted:
-        return check_asserted(update=True)
+        return check_asserted(rust_sources(), update=True)
     if args.asserted_no_raise_vs:
         return asserted_no_raise_vs(args.asserted_no_raise_vs)
 
+    sources = rust_sources()
     try:
         violations = audit(
-            rust_sources(),
-            SUPPORT.read_text(encoding="utf-8"),
+            sources,
+            sources[SUPPORT],
             ALLOWLIST,
             floor=CLASSIFIED_FLOOR,
         )
@@ -952,7 +977,7 @@ def main() -> int:
         )
         return 1
     # #10944's ratchet runs unconditionally alongside the clear-list rule.
-    return check_asserted()
+    return check_asserted(sources)
 
 
 def asserted_self_test() -> int:
@@ -969,6 +994,11 @@ def asserted_self_test() -> int:
     )]
     if asserted_globals(hazard) != {"b.rs::HITS"}:
         print("self-test FAILED: a bare asserted static was NOT reported", file=sys.stderr)
+        return 1
+
+    near_miss = hazard[0][1].replace("HITS.load", "TOTAL_HITS.load")
+    if asserted_globals([("b.rs", near_miss)]):
+        print("self-test FAILED: an identifier suffix matched HITS", file=sys.stderr)
         return 1
 
     safe_macro = [(
