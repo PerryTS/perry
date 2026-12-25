@@ -97,7 +97,11 @@ const _: () = assert!(ARRAY_MAX_CAPACITY <= crate::object::shape_rule3::MAX_PLUS
 /// initialized-prefix contract as js_array_alloc_pointer_elements. Literal
 /// producers publish their immediate stores before any subsequent safepoint.
 #[inline(always)]
-unsafe fn initialize_fresh_array_layout(arr: *mut ArrayHeader, raw_f64: bool, all_ptr: bool) {
+pub(super) unsafe fn initialize_fresh_array_layout(
+    arr: *mut ArrayHeader,
+    raw_f64: bool,
+    all_ptr: bool,
+) {
     debug_assert!(!raw_f64 || !all_ptr);
     use crate::gc::{
         GC_ARRAY_RAW_F64_LAYOUT, GC_LAYOUT_ALL_POINTERS, GC_LAYOUT_POINTER_FREE,

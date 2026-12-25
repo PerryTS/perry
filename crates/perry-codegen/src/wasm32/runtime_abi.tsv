@@ -191,6 +191,7 @@ js_array_length	i32u	ptr
 js_array_length__Arr	i32u	ptr
 js_array_length_leaf	i64	ptr
 js_array_like_to_array	ptr	f64
+js_array_literal_push	ptr	ptr,f64
 js_array_live_head	i64	i64
 js_array_m_at1	f64	f64,f64
 js_array_m_entries0	f64	f64
@@ -312,6 +313,7 @@ js_array_splice_delete_count	i32s	f64
 js_array_splice_values	ptr	f64,f64,f64,ptr,i32u,ptr
 js_array_spread_append	ptr	ptr,f64
 js_array_spread_append_iterator	ptr	ptr,f64
+js_array_spread_first	ptr	f64,i32u
 js_array_subclass_init	f64	f64,f64
 js_array_subclass_init_args	f64	f64,ptr,usize
 js_array_to_locale_string	ptr	ptr,f64,f64

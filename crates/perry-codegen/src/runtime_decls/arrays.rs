@@ -387,6 +387,8 @@ pub fn declare_phase_b_arrays(module: &mut LlModule) {
     // Spread `[...x]` — strict GetIterator/materialization.
     module.declare_function("js_array_clone_for_spread", I64, &[DOUBLE]);
     module.declare_function("js_array_spread_append", I64, &[I64, DOUBLE]);
+    module.declare_function("js_array_spread_first", I64, &[DOUBLE, I32]);
+    module.declare_function("js_array_literal_push", I64, &[I64, DOUBLE]);
     // The spread drain of an iterator the site obtained itself.
     module.declare_function("js_array_spread_append_iterator", I64, &[I64, DOUBLE]);
     // Generator / iterator protocol: walk `.next()`/`.value` loop and collect into array.
