@@ -390,6 +390,7 @@ impl LoweringContext {
         if let Some(fields) = self.class_field_names.get(class_name) {
             return Some(ClassFieldNames::Registered(fields));
         }
+        self.asked_classes.note(class_name);
         self.imported_class_fields
             .as_ref()?
             .get(class_name)
@@ -418,6 +419,7 @@ impl LoweringContext {
         if let Some(accessors) = self.class_accessor_names.get(class_name) {
             return Some(accessors);
         }
+        self.asked_classes.note(class_name);
         self.imported_class_accessors.as_ref()?.get(class_name)
     }
 
@@ -465,7 +467,10 @@ impl LoweringContext {
     ) -> Option<&Type> {
         let fields = match self.class_field_types.get(class_name) {
             Some(fields) => fields,
-            None => self.imported_class_fields.as_ref()?.get(class_name)?,
+            None => {
+                self.asked_classes.note(class_name);
+                self.imported_class_fields.as_ref()?.get(class_name)?
+            }
         };
         fields
             .iter()

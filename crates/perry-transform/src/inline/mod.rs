@@ -22,7 +22,9 @@ mod factory_specialize;
 mod imul;
 mod loop_helper;
 pub(crate) use loop_helper::Copies as LoopHelperCopies;
-pub use loop_helper::{program_growth, set_frames_named, set_program_growth, ProgramGrowth};
+pub use loop_helper::{
+    program_growth, set_frames_named, set_program_growth, GrowthStep, ProgramGrowth,
+};
 mod numeric_loop;
 mod operand_order;
 mod substitute;

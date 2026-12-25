@@ -546,6 +546,7 @@ pub(super) fn compile(
     let mut result = super::compile_target(
         args,
         parse_cache,
+        None,
         OutputFormat::Json,
         use_color,
         verbose,

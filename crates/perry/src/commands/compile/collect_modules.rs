@@ -150,7 +150,8 @@ struct ModuleDiscovery {
 pub(crate) struct PreparedModule {
     canonical: PathBuf,
     module_name: String,
-    hir_module: perry_hir::Module,
+    /// Shared with the module's record in a recorded program.
+    hir_module: std::sync::Arc<perry_hir::Module>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -189,6 +190,7 @@ fn collect_module_one(
     sources: &mut source_prep::WalkSources,
 ) -> Result<ModuleDiscovery> {
     let mut pending = Vec::new();
+    ctx.view.note_demand(&canonical);
 
     // A `.node` member is a sidecar native module, never UTF-8 source. Record
     // an approved entry and stop this discovery frame before any JS/TS parser
@@ -535,15 +537,15 @@ fn collect_module_one(
         refuse_compile_package_native_addon(ctx, &canonical)?;
     }
     for message in messages {
-        eprintln!("{message}");
+        perry_parser::say!("{message}");
     }
     if ctx.config.cjs_require_diagnostics {
         for warning in computed_require_warnings {
-            eprintln!("{warning}");
+            perry_parser::say!("{warning}");
         }
     }
     if let Some(dump) = wrap_dump {
-        eprintln!("{dump}");
+        perry_parser::say!("{dump}");
     }
     for module in stdlib_modules {
         ctx.out.needs_stdlib = true;
@@ -620,6 +622,9 @@ fn collect_module_one(
         source_prep::WalkSources::Reuse(earlier) => earlier.take_normalized(&canonical, &source)?,
         source_prep::WalkSources::Keep(_) => None,
     };
+    // The questions of an expansion are the first walk's, and its effects
+    // have to happen again.
+    ctx.repeatable &= normalized_module.is_none();
     let ast_module_owned: swc_ecma_ast::Module;
     let ast_module: &swc_ecma_ast::Module = if let Some(module) = normalized_module.as_deref() {
         module
@@ -663,6 +668,7 @@ fn collect_module_one(
     } else {
         None
     };
+    ctx.repeatable &= expanded_module.is_none();
     if let (source_prep::WalkSources::Keep(kept), Some(module)) = (sources, &expanded_module) {
         kept.keep_normalized(&canonical, &source, std::sync::Arc::clone(module));
     }
@@ -682,7 +688,7 @@ fn collect_module_one(
     let text_loader_sources = text_loader_import_sources(ast_module);
     let source_file_path = canonical.to_string_lossy().to_string();
     if !perry_hir::source_remap::is_covered(&canonical) {
-        eprintln!(
+        perry_parser::say!(
             "warning: {} is outside --source-root; its real path is baked into the output",
             canonical.display()
         );
@@ -1343,12 +1349,13 @@ fn collect_module_one(
                     // failing the whole compile. Push an empty set to keep
                     // the fill pass aligned with resolved siblings.
                     if matches!(format, OutputFormat::Text) {
-                        eprintln!(
+                        perry_parser::say!(
                             "  Warning: worker_threads Worker in module {}: {} — \
                              at run time this Worker starts only if its file is a \
                              worker entry compiled into this binary, otherwise it \
                              throws ERR_WORKER_NOT_COMPILED",
-                            module_name, reason
+                            module_name,
+                            reason
                         );
                     }
                     worker_path_sets.push((Vec::new(), false));
@@ -2007,7 +2014,7 @@ fn collect_module_one(
 
                     match format {
                         OutputFormat::Text => {
-                            println!(
+                            perry_parser::say_output!(
                                 "  JS module: {} -> {}",
                                 import.source,
                                 resolved_path.display()
@@ -2097,9 +2104,10 @@ fn collect_module_one(
                 } else {
                     match format {
                         OutputFormat::Text => {
-                            println!(
+                            perry_parser::say_output!(
                                 "  Warning: Could not resolve import '{}' from {}",
-                                import.source, filename
+                                import.source,
+                                filename
                             );
                         }
                         OutputFormat::Json => {}
@@ -2115,10 +2123,11 @@ fn collect_module_one(
         for import in unresolved_static {
             if unresolved::elided(&import, values.as_ref()) {
                 if matches!(format, OutputFormat::Text) {
-                    println!(
+                    perry_parser::say_output!(
                         "  Warning: Could not resolve import '{}' from {} (its bindings are \
                          used only as types, so TypeScript drops it)",
-                        import.source, filename
+                        import.source,
+                        filename
                     );
                 }
             } else {
@@ -2393,7 +2402,7 @@ fn collect_module_one(
         finish: Some(PreparedModule {
             canonical,
             module_name,
-            hir_module,
+            hir_module: std::sync::Arc::new(hir_module),
         }),
         children: pending,
     })

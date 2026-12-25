@@ -1641,6 +1641,9 @@ pub struct CompilationContext {
     pub resolve_inputs: BTreeSet<PathBuf>,
     /// What each module read and left behind, when the program is recorded.
     pub(crate) walk_records: Option<Box<super::collect_modules::record::WalkRecords>>,
+    /// Where the build notes the LLVM units of each module, when they are
+    /// compared with another build's.
+    pub(crate) unit_names: Option<super::dev_session::UnitNames>,
     /// #5247 (CJS-wrap coordinate skew): for each CommonJS module rewritten by
     /// `cjs_wrap::wrap_commonjs_for_target`, the final wrapped source
     /// text plus the number of newline characters the injected wrapper prefix
@@ -1990,6 +1993,7 @@ impl CompilationContext {
             parsed_defines: perry_parser::defines::Defines::default(),
             resolve_inputs: BTreeSet::new(),
             walk_records: None,
+            unit_names: None,
             cjs_wrap_debug_sources: HashMap::new(),
             cjs_require_diagnostics: true,
             debug_symbols: false,

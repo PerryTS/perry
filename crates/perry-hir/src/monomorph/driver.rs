@@ -61,9 +61,10 @@ fn monomorphize_with_context(module: &mut Module, ctx: &mut MonomorphizationCont
                     check_function_constraints(original, &request.type_args, module, &idx)
                 {
                     for err in errors {
-                        eprintln!(
+                        perry_parser::say!(
                             "Warning: Constraint violation in function '{}': {:?}",
-                            original.name, err
+                            original.name,
+                            err
                         );
                     }
                     // Continue with specialization even on constraint errors
@@ -115,9 +116,10 @@ fn monomorphize_with_context(module: &mut Module, ctx: &mut MonomorphizationCont
                     check_class_constraints(original, &request.type_args, module, &idx)
                 {
                     for err in errors {
-                        eprintln!(
+                        perry_parser::say!(
                             "Warning: Constraint violation in class '{}': {:?}",
-                            original.name, err
+                            original.name,
+                            err
                         );
                     }
                     // Continue with specialization even on constraint errors

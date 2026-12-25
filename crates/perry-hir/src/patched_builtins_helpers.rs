@@ -15,13 +15,13 @@
 //! destructured or defaulted parameter; and a function called through `?.`,
 //! `super(..)`, an inherited constructor, a private name, `bind` or `apply`.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 use swc_ecma_ast as ast;
 use swc_ecma_visit::{Visit, VisitWith};
 
 use super::node_ns::{self, NodeBindings, NsPath};
-use super::{object_literal_keys, peel, prop_name_key, static_member_name, str_arg};
+use super::{object_literal_keys, peel, prop_name_key, static_member_name, str_arg, Kept};
 
 /// The name of whatever a module exports as its default.
 const DEFAULT: &str = "%default";
@@ -32,7 +32,7 @@ const MOCKS: &[&str] = &["method", "getter", "setter", "spyOn"];
 
 const DEEPEST: usize = 6;
 
-/// The calls and renames [`Helpers::writes`] follows. `walk(n) { walk(n.left); .. }` over
+/// The calls and renames [`writes`] follows. `walk(n) { walk(n.left); .. }` over
 /// 30 fields has 30^5 of them, and every module of the program asks again.
 const MOST_STEPS: usize = 50_000;
 
@@ -70,21 +70,56 @@ pub(super) struct Helpers {
     handed: BTreeSet<Call>,
 }
 
-impl Helpers {
-    pub(super) fn scan(&mut self, module: &ast::Module, bindings: &NodeBindings) {
-        module.visit_with(&mut Collector {
-            out: self,
-            bindings,
-            frames: Vec::new(),
-        });
+/// Add what `module` has to `parts`, unless a source scanned before, or the
+/// module itself in an earlier walk, had the same.
+pub(super) fn scan(module: &ast::Module, bindings: &NodeBindings, parts: &mut Vec<Kept<Helpers>>) {
+    let mut own = Helpers::default();
+    module.visit_with(&mut Collector {
+        out: &mut own,
+        bindings,
+        frames: Vec::new(),
+    });
+    if own != Helpers::default() && parts.iter().all(|part| **part != own) {
+        parts.push(own.into());
+    }
+}
+
+/// The members the program's calls replace, as entries of the patched set.
+pub(super) fn writes(parts: &[Kept<Helpers>]) -> BTreeSet<(String, String)> {
+    let handed: BTreeSet<&Call> = parts.iter().flat_map(|part| &part.handed).collect();
+    if handed.is_empty() {
+        return BTreeSet::new();
+    }
+    Program::of(parts).writes(handed)
+}
+
+/// The parts of all scanned sources, by name.
+#[derive(Default)]
+struct Program<'a> {
+    functions: HashMap<&'a str, BTreeSet<&'a Uses>>,
+    renames: HashMap<&'a str, BTreeSet<&'a str>>,
+}
+
+impl<'a> Program<'a> {
+    fn of(parts: &'a [Kept<Helpers>]) -> Self {
+        let mut program = Self::default();
+        for part in parts {
+            for (name, uses) in &part.functions {
+                program.functions.entry(name).or_default().extend(uses);
+            }
+            for (name, others) in &part.renames {
+                let others = others.iter().map(String::as_str);
+                program.renames.entry(name).or_default().extend(others);
+            }
+        }
+        program
     }
 
-    /// The members the program's calls replace, as entries of the patched set.
-    pub(super) fn writes(&self) -> BTreeSet<(String, String)> {
+    fn writes(&self, handed: BTreeSet<&Call>) -> BTreeSet<(String, String)> {
         let mut writes = BTreeSet::new();
-        let mut seen = self.handed.clone();
+        let mut seen: BTreeSet<Call> = handed.iter().copied().cloned().collect();
         // In order of depth: what is left at the limit is the deep end.
-        let mut work: VecDeque<Call> = self.handed.iter().cloned().collect();
+        let mut work: VecDeque<Call> = handed.into_iter().cloned().collect();
         let mut steps = 0;
         while let Some(call) = work.pop_front() {
             if steps > MOST_STEPS {
@@ -129,12 +164,12 @@ impl Helpers {
         writes
     }
 
-    fn names_of<'a>(&'a self, name: &'a str, steps: &mut usize) -> BTreeSet<&'a str> {
+    fn names_of<'n>(&'n self, name: &'n str, steps: &mut usize) -> BTreeSet<&'n str> {
         let mut names = BTreeSet::from([name]);
         let mut work = vec![name];
         while let Some(name) = work.pop() {
             *steps += 1;
-            for other in self.renames.get(name).into_iter().flatten() {
+            for &other in self.renames.get(name).into_iter().flatten() {
                 *steps += 1;
                 if names.insert(other) {
                     work.push(other);
