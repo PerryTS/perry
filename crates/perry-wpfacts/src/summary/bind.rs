@@ -489,8 +489,7 @@ impl Model {
     /// (`SumState::ctx_lay`): the walk stopped there too, and a step that
     /// resumes itself made a new site per run, the generator objects the step
     /// makes were new closures there, and each of those was a new run: without
-    /// end for a generator that delegates to itself, a factor per level of
-    /// `yield*` for any other. The chain holds each function at most once, so the runs
+    /// end for a generator that delegates to itself. The chain holds each function at most once, so the runs
     /// are at most the acyclic call paths, times the closures of the
     /// callee at a site; `nested_runs_left` bounds them. (Folding by token
     /// alone let a recursion that reaches every closure of one function run

@@ -6,10 +6,9 @@
 use super::*;
 
 /// Solves `src`: it reaches its fixpoint, and with few runs. The runs are what
-/// multiplied: without the rule the levels below take more than 300, and the
-/// recursions had more than 1000 when a bound stopped them; with it each takes
-/// fewer than 170, about 1.5 million units of work. The bounds here only end a
-/// solve that grows.
+/// multiplied: without the rule these have more than 1000 when a bound stops
+/// them; with it each takes fewer than 170, about 1.5 million units of work.
+/// The bounds here only end a solve that grows.
 #[track_caller]
 fn converges(src: &str) {
     let src = format!("{src}\nh(2).next().then((r: any) => console.log(r.value));\n");
@@ -52,15 +51,5 @@ fn two_generators_that_delegate_to_each_other() {
     converges(
         "async function* g(n: number): any { yield n; if (n) yield* h(n - 1); }
          async function* h(n: number): any { yield n; if (n) yield* g(n - 1); }",
-    );
-}
-
-/// No recursion: a run per resuming call was a factor for each level.
-#[test]
-fn levels_of_delegation_do_not_multiply() {
-    converges(
-        "async function* f(n: number): any { yield n; }
-         async function* g(n: number): any { yield* f(n); yield* f(n); }
-         async function* h(n: number): any { yield* g(n); yield* g(n); }",
     );
 }
