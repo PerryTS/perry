@@ -226,7 +226,7 @@ pub(super) fn try_lower(ctx: &mut FnCtx<'_>, stmts: &[Stmt]) -> Result<Option<us
     // not be able to change array iteration or give the array iterator a
     // `return`. Check mode and the feedback builds observe the skipped steps.
     if crate::expr::array_iteration_facts(&ctx.wpfacts) != 0
-        || !ctx.wpfacts.array_iterator_close_unwritten
+        || !ctx.wpfacts.array_iterator_close_unwritten.get()
         || crate::expr::typed_feedback_emission_enabled()
         || crate::verify_facts::enabled()
         || ctx.array_stack_records.contains_key(&p.source)

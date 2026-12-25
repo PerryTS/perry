@@ -28,8 +28,8 @@ fn ir_with_floor(src: &str, closes: bool, floor: Option<u32>) -> String {
         .join()
         .expect("lowering thread");
     let mut elision = ElisionFacts {
-        array_iteration_unwritten: true,
-        array_iterator_close_unwritten: !closes,
+        array_iteration_unwritten: true.into(),
+        array_iterator_close_unwritten: (!closes).into(),
         ..Default::default()
     };
     let sources = module.functions[0].body.iter().filter_map(|s| match s {
