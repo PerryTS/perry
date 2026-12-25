@@ -35,7 +35,7 @@ fn an_accessor_without_effects_reads_any_value() {
 fn a_member_the_payload_installer_adds_is_not_absent() {
     for key in ["name", "withScope"] {
         let v = value(ALS, &format!("x.{key}"));
-        assert!(v.top, "{key}: {v:?}");
+        assert!(v.top || v.prims != prim::UNDEF, "{key}: {v:?}");
     }
 }
 
@@ -69,9 +69,10 @@ fn the_socket_prototype_declares_its_members() {
         }
     };
     use perry_hir::realm_manifest::RealmOwnValue as V;
-    assert_eq!(own("setNoDelay"), V::Any);
-    assert_eq!(own("cork"), V::Any);
-    assert_eq!(own("remoteAddress"), V::Any);
+    assert_eq!(own("setNoDelay"), V::Function);
+    assert_eq!(own("cork"), V::Function);
+    assert_eq!(own("remoteAddress"), V::Primitive);
+    assert_eq!(own("_readableState"), V::Any);
     assert_eq!(own("bytesRead"), V::Number);
     assert_eq!(own("connecting"), V::Boolean);
     assert_eq!(own("readyState"), V::String);

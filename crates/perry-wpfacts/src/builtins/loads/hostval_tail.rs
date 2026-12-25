@@ -407,7 +407,23 @@ pub(super) fn hostval_member(
         if opaque_written(m, t, a, NativeMiss::Load(dst)) {
             opaque_member(m, dst);
         }
-        unmodelled_member(m, e.name, n, dst);
+        if holder.is_some_and(|h| h.kind == K::Prototype) {
+            // An instance's member (`socket._readableState`): what unknown
+            // code that holds the instance reaches through it (R-TOP-HOLDS).
+            let bound = crate::family_reach::tok_bound(m, t);
+            m.add_top_bounded(dst, bound, |_| format!("runtime member {}.{n}", e.name));
+            m.add_prim(dst, prim::ALL);
+        } else {
+            unmodelled_member(m, e.name, n, dst);
+        }
+        return true;
+    }
+    if o.is_some_and(|o| matches!(o.value, V::Function)) {
+        if opaque_written(m, t, a, NativeMiss::Load(dst)) {
+            opaque_member(m, dst);
+        } else {
+            undescribed_member(m, dst);
+        }
         return true;
     }
     let model: Option<Tok> = match o {
