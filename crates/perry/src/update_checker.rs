@@ -156,20 +156,23 @@ static NEXT_TMP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::ne
 /// vanishes and the user is told twice. Returns `None` when the lock cannot be
 /// taken, in which case the caller proceeds unlocked — losing a cache update is
 /// better than refusing to update a cache.
-fn lock_cache() -> Option<fslock::LockFile> {
+fn lock_cache() -> Option<fs::File> {
     let path = cache_path().with_extension("json.lock");
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
     }
-    let mut lock = fslock::LockFile::open(&path).ok()?;
+    let lock = fs::File::options()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&path)
+        .ok()?;
     // `try_lock`, NOT `lock`. This runs at teardown, after the command the user
     // asked for has finished — so blocking here would hang their terminal on
     // another `perry`'s cache write, for a cache. The doc above promises we
     // proceed unlocked rather than wait, and `lock()` did not honour it.
-    match lock.try_lock() {
-        Ok(true) => Some(lock),
-        _ => None,
-    }
+    lock.try_lock().ok()?;
+    Some(lock)
 }
 
 /// Record that the user has just been told about an available update.
