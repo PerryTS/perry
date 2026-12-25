@@ -758,7 +758,21 @@ pub(super) fn pipe_stream_to_destination(stream: f64, dest: f64, end_dest: bool)
     );
     flush_pending_readable_chunks(stream.get_nanbox_f64());
     schedule_readable_from_drain(stream.get_nanbox_f64());
+    if has_truthy_hidden(stream.get_nanbox_f64(), hidden_end_emitted_key()) {
+        // node's `pipe`: `if (state.endEmitted) process.nextTick(endFn)`.
+        let tick = js_closure_alloc(crate::fn_info!(end_late_destinations, 0), 1);
+        js_closure_set_capture_f64(tick, 0, stream.get_nanbox_f64());
+        crate::builtins::js_queue_next_tick(tick as i64);
+    }
     dest.get_nanbox_f64()
+}
+
+extern "C" fn end_late_destinations(
+    closure: *const ClosureHeader,
+    _this: crate::closure::JsThis,
+) -> f64 {
+    end_pipe_destinations(js_closure_get_capture_f64(closure, 0));
+    f64::from_bits(TAG_UNDEFINED)
 }
 
 fn is_small_native_handle_destination(value: f64) -> bool {

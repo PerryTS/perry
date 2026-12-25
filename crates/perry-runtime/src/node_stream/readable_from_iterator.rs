@@ -112,9 +112,11 @@ pub(super) fn read_by_listener(stream: f64) -> bool {
 }
 
 /// Whether the stream itself takes the items of its source, so that a direct
-/// `next()` on the source would take one out of order.
+/// `next()` on the source would take one from its other readers. A Duplex
+/// always does.
 pub(super) fn pulls_by_itself(stream: f64) -> bool {
-    readable_is_flowing(stream)
+    has_writable_side(stream)
+        || readable_is_flowing(stream)
         || has_truthy_hidden(
             stream,
             readable_from_promises::hidden_readable_from_promise_pending_key(),
