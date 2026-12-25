@@ -164,6 +164,11 @@ pub(crate) fn run_fatal_exit_sequence(code: i32) -> i32 {
     {
         crate::exception::js_clear_exception();
     }
+    pending_exit_code_or(code)
+}
+
+/// `process.exitCode`, or `code` when it is nullish.
+fn pending_exit_code_or(code: i32) -> i32 {
     let set = JSValue::from_bits(js_process_exit_code_get().to_bits());
     if set.is_undefined() || set.is_null() {
         code
@@ -179,13 +184,30 @@ pub(crate) fn run_fatal_exit_sequence(code: i32) -> i32 {
 ///
 /// It emits `exit` even when a `process.exit()` already did: that call ended in
 /// an error of a listener the program caught. An error a listener throws here
-/// is an uncaught exception, and the listeners after it are not called.
+/// is an uncaught exception, and the listeners after it are not called. When it
+/// is taken, the exit goes on without the epilogue: no promise job runs any
+/// more, and clearing `process.exitCode` keeps the status `exit` was given.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_process_run_exit_sequence() {
     crate::os_hook_slots::rearm_process_exit_event();
+    let code = js_process_pending_exit_code();
+    let mut finished = false;
     crate::exception::with_uncaught_trap(|| {
         let _ = run_process_exit_sequence(None);
+        finished = true;
     });
+    if finished {
+        return;
+    }
+    js_process_exit_code_set(f64::from(pending_exit_code_or(code)));
+    // A worker ends in its own epilogue, which runs no job; an embedded agent
+    // shares the worker base but has the generated one.
+    if crate::exception::in_worker_base() && !crate::agent_state::active() {
+        return;
+    }
+    super::finalization::js_process_run_finalization_exit();
+    crate::node_submodules::flush_trace_events_output();
+    exit_without_exit_listeners(js_process_pending_exit_code());
 }
 
 // Codegen-only symbol — anchor it against the auto-optimize whole-program

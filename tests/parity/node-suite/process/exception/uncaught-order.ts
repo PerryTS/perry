@@ -108,6 +108,27 @@ const roles: Record<string, () => void> = {
     process.on("uncaughtException", (e: any) => log("listener", e.message));
     exits(() => log("never"));
   },
+  "exit listener, job queued": () => {
+    process.on("uncaughtException", (e: any) => log("listener", e.message));
+    process.on("exit", () => {
+      queueMicrotask(() => { log("never"); process.exitCode = 9; });
+      Promise.reject(new Error("rejected"));
+    });
+    exits();
+  },
+  "exit listener, listener sets the code": () => {
+    process.on("uncaughtException", (e: any) => { log("listener", e.message); process.exitCode = 4; });
+    exits();
+  },
+  "exit listener, listener clears the code": () => {
+    process.on("uncaughtException", (e: any) => { log("listener", e.message); process.exitCode = undefined; });
+    process.exitCode = 5;
+    exits();
+  },
+  "exit listener, listener exits": () => {
+    process.on("uncaughtException", (e: any) => { log("listener", e.message); process.exit(3); });
+    exits();
+  },
   "exit listener, exit code": () => {
     process.on("uncaughtException", (e: any) => log("listener", e.message));
     process.exitCode = 5;
@@ -147,6 +168,7 @@ if (role) {
   const self = typeof script === "string" && script.endsWith(".ts") ? [script] : [];
   for (const name of Object.keys(roles)) {
     const child = spawnSync(process.execPath, [...self, marker, name], { encoding: "utf8" });
-    console.log(`${name}: status=${child.status} reported=${child.stderr.includes("Error")}\n${child.stdout}`);
+    const reported = child.stderr.match(/^Error: .*/m)?.[0];
+    console.log(`${name}: status=${child.status} reported=${reported}\n${child.stdout}`);
   }
 }
