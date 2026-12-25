@@ -1,0 +1,1 @@
+Compiling takes less CPU: 10 to 17% fewer instructions for a cold `--debug` build of the programs measured. Modules share one table of runtime declarations, layout words come from an index, and the object cache reads the compiler's build id from its image. A `--debug` build also leaves out two passes that only affect speed and size, and verifies each module once.

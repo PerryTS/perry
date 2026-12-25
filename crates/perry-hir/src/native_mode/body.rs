@@ -2,12 +2,15 @@
 //! and their statements.
 
 use anyhow::Result;
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use swc_common::{BytePos, Span};
 
 use super::class::{self, Members, Source};
+use super::debug::Sites;
 use super::ir::{self, Callee, JumpId, Machine, NativeModule, Scalar, Value};
 use super::number::{self, Kind, Range, Typed};
+use super::sum::Sums;
 use super::{is_memory_package, DeclaredVariables};
 use crate::ir as hir;
 use crate::lower_bail;
@@ -43,6 +46,7 @@ pub(super) struct File<'a> {
     /// Functions and constants of other native files, by the names they have here.
     pub imports: HashMap<String, (Callee, Signature)>,
     pub imported_constants: HashMap<String, Typed>,
+    pub place: Option<&'a dyn Fn(u32) -> String>,
 }
 
 /// A native file of a program.
@@ -52,6 +56,8 @@ pub struct SourceFile<'a> {
     pub symbol: Box<dyn Fn(&str) -> String + 'a>,
     /// For each import of the module the native file it names.
     pub imports: Vec<Option<usize>>,
+    /// In a debug build: names the line of a position, for messages.
+    pub place: Option<Box<dyn Fn(u32) -> String + 'a>>,
 }
 
 /// An error and the file it is in.
@@ -62,6 +68,11 @@ pub type FileError = (usize, anyhow::Error);
 pub(super) struct Program {
     pub structs: Vec<ir::Struct>,
     pub members: Members,
+    /// For each class: a new object is all zero bytes.
+    pub starts_as_zeros: Vec<bool>,
+    /// Classes whose objects' addresses become numbers, or the other way.
+    pub addressed: RefCell<HashSet<u32>>,
+    pub sites: RefCell<Sites>,
     globals: Vec<ir::Global>,
 }
 
@@ -105,14 +116,16 @@ fn native_imports(sources: &[SourceFile<'_>], at: usize) -> Vec<(String, usize, 
 
 /// The files with every class they can name.
 fn open_files<'a>(
-    sources: &[SourceFile<'a>],
+    sources: &'a [SourceFile<'a>],
     imports: &[Vec<(String, usize, String)>],
     no_variables: &'a DeclaredVariables,
 ) -> Vec<File<'a>> {
     let mut files = Vec::new();
     let mut classes = 0;
     for source in sources {
-        files.push(File::new(source.module, no_variables, classes));
+        let mut file = File::new(source.module, no_variables, classes);
+        file.place = source.place.as_deref();
+        files.push(file);
         classes += source.module.classes.len() as u32;
     }
     for (at, names) in imports.iter().enumerate() {
@@ -136,6 +149,11 @@ pub enum EntryType {
         class: String,
         nullable: bool,
     },
+    /// Numbers of this type, until the function returns.
+    Numbers {
+        element: Scalar,
+        nullable: bool,
+    },
 }
 
 /// A native function that regular code can call.
@@ -153,7 +171,12 @@ pub fn entries(sources: &[SourceFile<'_>]) -> std::result::Result<Vec<Entry>, Fi
         .map(|at| native_imports(sources, at))
         .collect();
     let files = open_files(sources, &imports, &no_variables);
+    let is_nullable = |ty: &Type| matches!(ty, Type::Union(all) if all.contains(&Type::Null));
     let entry_type = |scalar: Scalar, ty: &Type| match scalar {
+        Scalar::Numbers(element) => EntryType::Numbers {
+            element: *element,
+            nullable: is_nullable(ty),
+        },
         Scalar::Pointer(class) => {
             // Files without a class share their first number with the next.
             let file = files.iter().rposition(|file| file.first_class <= class);
@@ -162,7 +185,7 @@ pub fn entries(sources: &[SourceFile<'_>]) -> std::result::Result<Vec<Entry>, Fi
             EntryType::Object {
                 file,
                 class: sources[file].module.classes[index].name.clone(),
-                nullable: matches!(ty, Type::Union(all) if all.contains(&Type::Null)),
+                nullable: is_nullable(ty),
             }
         }
         scalar => EntryType::Scalar(scalar),
@@ -178,6 +201,26 @@ pub fn entries(sources: &[SourceFile<'_>]) -> std::result::Result<Vec<Entry>, Fi
             }
             let Signature { params, result } =
                 files[at].signature(function).map_err(|error| (at, error))?;
+            let refuse = |message: &str, position_of: u32| {
+                let error = crate::error::LowerError::new(message, position(position_of));
+                Err((at, error.into()))
+            };
+            for (scalar, param) in params.iter().zip(&function.params) {
+                if matches!(scalar, Scalar::Structs(_) | Scalar::Arena) {
+                    return refuse(
+                        "a regular file cannot pass this; pass an object of a native class \
+                         that has it as a field",
+                        param.byte_offset,
+                    );
+                }
+            }
+            if let Some(Scalar::Numbers(_) | Scalar::Structs(_) | Scalar::Arena) = result {
+                return refuse(
+                    "a regular file cannot hold this; return an object of a native class \
+                     that has it as a field",
+                    function.byte_offset,
+                );
+            }
             entries.push(Entry {
                 symbol: (source.symbol)(&function.name),
                 params: params
@@ -205,6 +248,10 @@ pub fn lower_program(sources: &[SourceFile<'_>]) -> std::result::Result<NativeMo
         let structs =
             super::layout::structs(source.module, &files[at].types).map_err(|error| (at, error))?;
         program.structs.extend(structs);
+        let classes = source.module.classes.iter();
+        program
+            .starts_as_zeros
+            .extend(classes.map(class::starts_as_zeros));
     }
     let import_constants = |files: &mut Vec<File<'_>>, at: usize| {
         for (local, from, name) in &imports[at] {
@@ -265,7 +312,13 @@ pub fn lower_program(sources: &[SourceFile<'_>]) -> std::result::Result<NativeMo
                 .map_err(|error| (*at, error))
         })
         .collect::<std::result::Result<_, _>>()?;
+    for class in program.addressed.take() {
+        program.structs[class as usize].is_addressed = true;
+    }
     Ok(NativeModule {
+        sites: (sources.iter())
+            .any(|source| source.place.is_some())
+            .then(|| program.sites.take().names),
         structs: program.structs,
         globals: program.globals,
         functions,
@@ -283,6 +336,10 @@ fn memory_package(module: &hir::Module) -> (HashMap<String, Scalar>, HashMap<Str
             if let ImportSpecifier::Named { imported, local } = specifier {
                 match Scalar::from_name(imported) {
                     Some(ty) => drop(types.insert(local.clone(), ty)),
+                    // The class comes from the argument, `Structs<T>`.
+                    None if imported == "Structs" => {
+                        types.insert(local.clone(), Scalar::Structs(u32::MAX));
+                    }
                     None => drop(functions.insert(local.clone(), imported.clone())),
                 }
             }
@@ -308,6 +365,7 @@ impl<'a> File<'a> {
             functions: HashMap::new(),
             imports: HashMap::new(),
             imported_constants: HashMap::new(),
+            place: None,
         }
     }
 
@@ -379,7 +437,7 @@ impl<'a> File<'a> {
                 (Some(ty), _) => ty,
                 (None, Kind::Bool) => Scalar::Bool,
                 (None, Kind::Int(_) | Kind::Float) => Scalar::F64,
-                (None, Kind::Object(_)) => lower_bail!(
+                (None, Kind::Object(_) | Kind::Memory(_)) => lower_bail!(
                     position(*byte_offset),
                     "declare `{name}` with a type such as `Item | null`"
                 ),
@@ -428,6 +486,7 @@ fn lower_function(
         }
         let mut stmts = Vec::new();
         let falls_through = body.stmts(&function.body, &mut stmts)?;
+        body.finish_sums()?;
         if body.has_changed {
             continue;
         }
@@ -449,10 +508,12 @@ fn lower_function(
     }
 }
 
-struct Jump {
+pub(super) struct Jump {
     id: JumpId,
     labels: Vec<String>,
-    is_loop: bool,
+    pub is_loop: bool,
+    /// The most rounds of a loop, if known.
+    pub rounds: Option<i128>,
     /// The locals a loop sets.
     assigned: HashSet<LocalId>,
     /// Reached by a plain `break`.
@@ -482,10 +543,21 @@ pub(super) struct Body<'a> {
     pub facts: Facts,
     slots: HashMap<LocalId, ir::LocalId>,
     locals: Vec<Machine>,
-    jumps: Vec<Jump>,
+    pub jumps: Vec<Jump>,
+    pub sums: Sums,
     next_jump: JumpId,
     /// The source position of the last node that had one.
     pub at: u32,
+    /// Locals `using` can release.
+    disposable: HashSet<LocalId>,
+    /// What the open `using` declarations release, the last one first.
+    releases: Vec<Release>,
+}
+
+struct Release {
+    local: LocalId,
+    /// How many jump targets were open at the declaration.
+    depth: usize,
 }
 
 impl<'a> Body<'a> {
@@ -504,8 +576,11 @@ impl<'a> Body<'a> {
             slots: HashMap::new(),
             locals: Vec::new(),
             jumps: Vec::new(),
+            sums: Sums::default(),
             next_jump: 0,
             at,
+            disposable: HashSet::new(),
+            releases: Vec::new(),
         }
     }
 
@@ -514,6 +589,17 @@ impl<'a> Body<'a> {
             Kind::Object(Some(class)) => {
                 format!("`{}`", self.program.structs[class as usize].name)
             }
+            Kind::Memory(Scalar::Structs(class)) => {
+                let class = &self.program.structs[class as usize].name;
+                format!("`Structs<{class}>`")
+            }
+            Kind::Memory(Scalar::Numbers(ty)) => {
+                let array = super::NUMBER_ARRAYS
+                    .iter()
+                    .find(|(_, element)| Scalar::from_name(element) == Some(*ty));
+                format!("`{}`", array.map_or("array", |(array, _)| array))
+            }
+            Kind::Memory(_) => "`Arena`".to_string(),
             kind => kind.name().to_string(),
         }
     }
@@ -524,6 +610,7 @@ impl<'a> Body<'a> {
         self.facts.clear();
         self.slots.clear();
         self.locals.clear();
+        self.sums.start_pass();
         self.next_jump = 0;
     }
 
@@ -651,8 +738,20 @@ impl<'a> Body<'a> {
                 byte_offset,
                 ..
             } => {
+                if is_part_of_using(name) {
+                    return Ok(true);
+                }
                 self.at = *byte_offset;
-                if let Some(ty) = self.file.declared(name, ty, *byte_offset) {
+                self.sums.depths.insert(*id, self.jumps.len());
+                if init.as_ref().is_some_and(|init| self.is_disposable(init)) {
+                    self.disposable.insert(*id);
+                }
+                // `a[i * n + j] += x` keeps its index in a variable of its own.
+                let is_index = name.starts_with("__cmpd_key_")
+                    && !self.is_debug()
+                    && init.as_ref().is_some_and(|init| !self.is_big(init));
+                let index = is_index.then_some(Scalar::U32);
+                if let Some(ty) = index.or_else(|| self.file.declared(name, ty, *byte_offset)) {
                     self.declared.insert(*id, ty);
                     self.kinds.insert(*id, Kind::of(ty));
                 }
@@ -680,8 +779,44 @@ impl<'a> Body<'a> {
                         "this `return` does not match the type the function returns"
                     ),
                 };
+                let value = match value {
+                    // The value can come from memory that is released now.
+                    Some(value) if !self.releases.is_empty() => {
+                        let slot = self.temp(value.machine());
+                        let result = ir::Value::Local(slot, value.machine());
+                        out.push(ir::Stmt::Set(slot, value));
+                        Some(result)
+                    }
+                    value => value,
+                };
+                self.release_from(0, out)?;
                 out.push(ir::Stmt::Return(value));
                 Ok(false)
+            }
+            hir::Stmt::If { then_branch, .. } if using_check(then_branch).is_some() => {
+                let id = using_check(then_branch).expect("a declaration");
+                if !self.disposable.contains(&id) {
+                    lower_bail!(
+                        self.span(),
+                        "`using` takes what `alloc` or `arena` returns; release this with `free`"
+                    );
+                }
+                Ok(true)
+            }
+            hir::Stmt::Try {
+                body,
+                finally: Some(finally),
+                ..
+            } if released(finally).is_some() => {
+                let local = released(finally).expect("a declaration");
+                let depth = self.jumps.len();
+                self.releases.push(Release { local, depth });
+                let ends = self.stmts(body, out)?;
+                if ends {
+                    self.release_from(self.releases.len() - 1, out)?;
+                }
+                self.releases.pop();
+                Ok(ends)
             }
             hir::Stmt::If {
                 condition: hir::Expr::Bool(true),
@@ -766,6 +901,7 @@ impl<'a> Body<'a> {
             id,
             labels,
             is_loop,
+            rounds: None,
             assigned: HashSet::new(),
             is_breakable,
             has_break: false,
@@ -784,7 +920,7 @@ impl<'a> Body<'a> {
         is_continue: bool,
         out: &mut Vec<ir::Stmt>,
     ) -> Result<bool> {
-        let target = self.jumps.iter_mut().rev().find(|jump| match label {
+        let target = self.jumps.iter().rposition(|jump| match label {
             Some(label) => jump.labels.contains(label),
             None if is_continue => jump.is_loop,
             None => jump.is_breakable,
@@ -792,6 +928,10 @@ impl<'a> Body<'a> {
         let Some(target) = target else {
             lower_bail!(self.span(), "this jump has no target");
         };
+        let is_left = |release: &Release| release.depth > target;
+        let first = self.releases.iter().position(is_left);
+        self.release_from(first.unwrap_or(self.releases.len()), out)?;
+        let target = &mut self.jumps[target];
         if is_continue {
             target.has_continue = true;
             out.push(ir::Stmt::Continue(target.id));
@@ -800,6 +940,49 @@ impl<'a> Body<'a> {
             out.push(ir::Stmt::Break(target.id));
         }
         Ok(false)
+    }
+
+    /// Releases what the `using` declarations from this one on hold.
+    fn release_from(&mut self, first: usize, out: &mut Vec<ir::Stmt>) -> Result<()> {
+        for index in (first..self.releases.len()).rev() {
+            let id = self.releases[index].local;
+            let Some(kind) = self.kinds.get(&id).copied() else {
+                lower_bail!(self.span(), "`using` needs a value");
+            };
+            let value = Value::Local(self.slot(id), kind.machine());
+            let release = self.release(Typed { value, kind });
+            out.push(ir::Stmt::Do(release));
+        }
+        Ok(())
+    }
+
+    /// Runs a statement for each 64-bit index from `from` up to `to`.
+    pub(super) fn count(
+        &mut self,
+        from: Value,
+        to: Value,
+        out: &mut Vec<ir::Stmt>,
+        body: impl FnOnce(Value) -> ir::Stmt,
+    ) {
+        let slot = self.temp(Machine::I64);
+        let index = Value::Local(slot, Machine::I64);
+        let next = Value::Binary {
+            op: ir::BinaryOp::Add,
+            ty: Machine::I64,
+            nuw: true,
+            nsw: true,
+            left: Box::new(index.clone()),
+            right: Box::new(Value::Int(Machine::I64, 1)),
+        };
+        out.push(ir::Stmt::Set(slot, from));
+        out.push(ir::Stmt::Loop {
+            id: self.next_jump,
+            test: Some(number::compare(ir::Compare::SLt, index.clone(), to)),
+            do_while: false,
+            update: vec![ir::Stmt::Set(slot, next)],
+            body: vec![body(index)],
+        });
+        self.next_jump += 1;
     }
 
     fn block(
@@ -837,10 +1020,17 @@ impl<'a> Body<'a> {
         let test = test.filter(|test| !matches!(test, hir::Expr::Bool(true)));
         let in_body = assigned_in(body, &[]);
         let assigned = assigned_in(body, &[test, update]);
+        let first_round = self.first_round(update);
         self.forget(&assigned);
         let outside = self.facts.clone();
         let id = self.open(labels, true, true);
         self.jumps.last_mut().expect("the loop").assigned = assigned;
+        if let (Some((step, from)), Some(test), false) = (first_round, test, do_while) {
+            if !in_body.contains(&step.0) {
+                let rounds = self.rounds(test, step, from)?;
+                self.jumps.last_mut().expect("the loop").rounds = rounds;
+            }
+        }
         let mut lowered_test = None;
         if let Some(test) = test.filter(|_| !do_while) {
             lowered_test = Some(self.condition(test)?);
@@ -918,6 +1108,43 @@ impl<'a> Body<'a> {
         });
         Ok(ends || has_break || default.is_none())
     }
+}
+
+/// Lowering writes `using` as a `try` statement that keeps a thrown error in
+/// variables with these names. Native code throws nothing.
+fn is_part_of_using(name: &str) -> bool {
+    name.starts_with("__perry_pending_") || name.starts_with("__perry_has_err_")
+}
+
+/// The variable whose method of this name the first statement calls.
+fn method_target(stmts: &[hir::Stmt], method: &str) -> Option<LocalId> {
+    let [hir::Stmt::Expr(hir::Expr::Call { callee, .. })] = stmts else {
+        return None;
+    };
+    match &**callee {
+        hir::Expr::PropertyGet {
+            object, property, ..
+        } if property == method => match **object {
+            hir::Expr::LocalGet(id) => Some(id),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn using_check(stmts: &[hir::Stmt]) -> Option<LocalId> {
+    method_target(stmts, "__perry_using_check__")
+}
+
+/// The variable the end of a `using` block releases.
+fn released(finally: &[hir::Stmt]) -> Option<LocalId> {
+    let [hir::Stmt::Try { body, .. }, ..] = finally else {
+        return None;
+    };
+    let [hir::Stmt::If { then_branch, .. }] = &body[..] else {
+        return None;
+    };
+    method_target(then_branch, "__perry_dispose__")
 }
 
 /// Every local these statements and expressions give a value.

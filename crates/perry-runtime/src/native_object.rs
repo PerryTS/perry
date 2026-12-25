@@ -110,6 +110,46 @@ pub extern "C" fn js_native_object_address(value: f64, type_id: i64, nullable: i
     )
 }
 
+/// The first element of a typed array that a native function works on until it
+/// returns. `kind` is the class it takes; `null` gives 0 where it may.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_native_number_array_data(value: f64, kind: i32, nullable: i32) -> i64 {
+    if nullable != 0 && value.to_bits() == crate::value::TAG_NULL {
+        return 0;
+    }
+    let brand = crate::object::view_brand::view_brand(value).filter(|brand| brand.has_storage());
+    if brand
+        .and_then(|brand| brand.typed_array_kind())
+        .map(i32::from)
+        != Some(kind)
+    {
+        crate::native_handle::throw_type_error(
+            "Expected a typed array of the class the native function declares",
+        );
+    }
+    // A detached array has no memory, but it is not `null` either.
+    const NO_ELEMENTS: i64 = 16;
+    crate::buffer::bytes::no_gc(|_| {
+        crate::buffer::bytes::span(value, false).map_or(NO_ELEMENTS, |span| span.ptr as i64)
+    })
+}
+
+/// How many elements that array has.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_native_number_array_length(value: f64) -> u32 {
+    let kind = crate::object::view_brand::view_brand(value).and_then(|b| b.typed_array_kind());
+    let Some(kind) = kind else {
+        return 0;
+    };
+    let bytes = crate::buffer::bytes::no_gc(|_| {
+        crate::buffer::bytes::span(value, false).map_or(0, |span| span.len)
+    });
+    let length = bytes / crate::typedarray::elem_size_for_kind(kind);
+    u32::try_from(length).unwrap_or_else(|_| {
+        crate::native_handle::throw_type_error("A native function takes at most 2^32 - 1 elements")
+    })
+}
+
 /// Takes the handles this collection found dead out of the table.
 pub(crate) fn prune_dead_handles(is_dead: &dyn Fn(usize) -> bool) {
     let _ = HANDLES.try_with(|handles| {

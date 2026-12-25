@@ -1,7 +1,8 @@
 # Native gate: C and Perry kernels K1-K9
 
 Each kernel exists in C (`kernels.c`) and, where Perry can express it, in TypeScript
-(`kernels.ts`). Both take `<name> <iterations> <seed>` and print
+(`kernels.ts`). K1, K2, K3, K5, K7 and K9 also exist in native TypeScript (`native.ts`, a file
+that starts with `"use native"`) and in Rust (`kernels.rs`, without checks). All take `<name> <iterations> <seed>` and print
 `<name> <iterations> <checksum>`; the runner fails if the two checksums differ.
 `run_gate.py` measures instructions retired per op and CPU time per op, and writes
 `results.json`. Under `--gate`, both are limits and either one fails the run.
@@ -110,6 +111,21 @@ bound by load latency:
 
 The span is read from a volatile, so the span builds compile to the same loop. The
 self-test passes only if each case trips exactly the checks listed.
+
+## Native TypeScript (Apple M1, macOS, LLVM 23.1.8 for C and Perry)
+
+Time per op, and the ratio of native TypeScript to C and to Rust. The 1-minute load average
+was 7.1 at the start and 2.4 at the end, on 8 logical CPUs. The gate holds native
+TypeScript to the same limits against both.
+
+| Kernel | C ns/op | Rust ns/op | native ns/op | to C | to Rust |
+|---|---|---|---|---|---|
+| K1 page binary search | 24.37 | 24.35 | 24.39 | 1.00x | 1.00x |
+| K2 sequential u32 read | 0.16 | 0.16 | 0.16 | 1.00x | 1.00x |
+| K3 64-bit FNV step | 1.25 | 1.25 | 1.25 | 1.00x | 1.00x |
+| K5 row field read by offset | 1.03 | 1.03 | 1.03 | 1.00x | 1.00x |
+| K7 filter and sum, 1,024-row batches | 80.82 | 80.70 | 80.78 | 1.00x | 1.00x |
+| K9 B+ tree insert and lookup | 254.24 | 262.40 | 258.55 | 1.02x | 0.99x |
 
 ## Results (Apple M1 Max, macOS 27.2, Homebrew clang 22.1.8, installed Perry 0.5.1663)
 

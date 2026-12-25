@@ -3,7 +3,7 @@
 //! Identity assignment stays in static_shape_ids. This plan assigns physical
 //! static rows from full keys, independently of identity hash slots and section
 //! order. Every package in an image receives the same Arc.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum LayoutKey {
@@ -941,6 +941,13 @@ struct ModulePlan {
     inputs: Vec<OrdinalInput>,
     desc_rows: Vec<DescBandRow>,
     emitted_requests: std::collections::BTreeSet<u32>,
+    /// `PlanIndex::of(plan)`, looked up at the module's first question.
+    index: std::sync::OnceLock<std::sync::Arc<PlanIndex>>,
+}
+impl ModulePlan {
+    fn index(&self) -> &std::sync::Arc<PlanIndex> {
+        self.index.get_or_init(|| PlanIndex::of(&self.plan))
+    }
 }
 
 /// R-STATIC-BAND S3 (R-DESC-ROW): a startup descriptor's key list as the
@@ -977,6 +984,113 @@ pub(crate) fn note_desc_band_row(row: DescBandRow) {
 pub fn take_module_desc_rows() -> Vec<DescBandRow> {
     MODULE.with(|m| std::mem::take(&mut m.borrow_mut().desc_rows))
 }
+/// The plan's lookups by identity, by key and by family descriptor symbol.
+/// The plan is one immutable value per image and its entries number in the ten
+/// thousands, while lowering asks for a word at every class, guard and method
+/// site. Each answer is the first entry a walk of the plan would find.
+pub(crate) struct PlanIndex {
+    plan: std::sync::Arc<ProgramLayoutOrdinals>,
+    /// `requested_shape_id` (never 0) -> first entry.
+    by_identity: HashMap<u32, u32>,
+    /// Hash of the key -> entries, in plan order.
+    by_key: HashMap<u64, Vec<u32>>,
+    /// Descriptor symbol -> entries a class family's instances can carry.
+    family_descriptors: HashMap<String, Vec<u32>>,
+}
+
+fn key_hash(key: &LayoutKey) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::hash::DefaultHasher::new();
+    key.hash(&mut hasher);
+    hasher.finish()
+}
+
+impl PlanIndex {
+    fn new(plan: std::sync::Arc<ProgramLayoutOrdinals>) -> Self {
+        let mut by_identity = HashMap::with_capacity(plan.entries.len());
+        let mut by_key: HashMap<u64, Vec<u32>> = HashMap::with_capacity(plan.entries.len());
+        let mut family_descriptors: HashMap<String, Vec<u32>> = HashMap::new();
+        for (i, entry) in plan.entries.iter().enumerate() {
+            let i = i as u32;
+            if entry.requested_shape_id != 0 {
+                by_identity.entry(entry.requested_shape_id).or_insert(i);
+            }
+            by_key.entry(key_hash(&entry.key)).or_default().push(i);
+            if let LayoutKey::Descriptor { symbol, .. } = &entry.key {
+                if entry.role == LayoutRole::ClassFamily && entry.band == 0 && entry.proto_kind == 0
+                {
+                    family_descriptors
+                        .entry(symbol.clone())
+                        .or_default()
+                        .push(i);
+                }
+            }
+        }
+        Self {
+            plan,
+            by_identity,
+            by_key,
+            family_descriptors,
+        }
+    }
+
+    /// The index of `plan`, shared by every module that carries the plan.
+    fn of(plan: &std::sync::Arc<ProgramLayoutOrdinals>) -> std::sync::Arc<Self> {
+        static LATEST: std::sync::Mutex<Option<std::sync::Arc<PlanIndex>>> =
+            std::sync::Mutex::new(None);
+        let mut latest = LATEST.lock().unwrap_or_else(|e| e.into_inner());
+        match &*latest {
+            Some(index) if std::sync::Arc::ptr_eq(&index.plan, plan) => index.clone(),
+            _ => {
+                let index = std::sync::Arc::new(Self::new(plan.clone()));
+                *latest = Some(index.clone());
+                index
+            }
+        }
+    }
+
+    pub(crate) fn plan(&self) -> &std::sync::Arc<ProgramLayoutOrdinals> {
+        &self.plan
+    }
+
+    /// [`ProgramLayoutOrdinals::entry`].
+    fn entry(&self, key: &LayoutKey) -> Option<&OrdinalEntry> {
+        self.by_key
+            .get(&key_hash(key))?
+            .iter()
+            .map(|&i| &self.plan.entries[i as usize])
+            .find(|entry| &entry.key == key)
+    }
+
+    /// [`ProgramLayoutOrdinals::identity_word`].
+    fn identity_word(&self, identity: u32) -> Option<u32> {
+        if identity != 0 && self.plan.empty_ordinary.contains(&identity) {
+            return self
+                .entry(&LayoutKey::Native(EMPTY_ORDINARY_NATIVE.into()))
+                .map(OrdinalEntry::word);
+        }
+        self.by_identity
+            .get(&identity)
+            .map(|&i| self.plan.entries[i as usize].word())
+    }
+
+    /// The plan positions of the family descriptor rows named `symbol`.
+    pub(crate) fn family_descriptor(&self, symbol: &str) -> &[u32] {
+        self.family_descriptors
+            .get(symbol)
+            .map_or(&[], Vec::as_slice)
+    }
+
+    pub(crate) fn word_at(&self, position: u32) -> u32 {
+        self.plan.entries[position as usize].word()
+    }
+}
+
+/// The index of the plan the current module carries.
+pub(crate) fn current_index() -> std::sync::Arc<PlanIndex> {
+    MODULE.with(|m| m.borrow().index().clone())
+}
+
 thread_local! {
     static MODULE: std::cell::RefCell<ModulePlan> = Default::default();
 }
@@ -993,6 +1107,7 @@ pub(crate) fn begin_module(
             inputs: Vec::new(),
             desc_rows: Vec::new(),
             emitted_requests: Default::default(),
+            index: Default::default(),
         }
     });
 }
@@ -1052,11 +1167,11 @@ pub(crate) fn descriptor_word_in(
         }
         if identity != 0 {
             return m
-                .plan
+                .index()
                 .identity_word(identity)
                 .expect("static descriptor identity in image plan");
         }
-        m.plan
+        m.index()
             .entry(&input.key)
             .unwrap_or_else(|| {
                 panic!(
@@ -1094,7 +1209,7 @@ pub(crate) fn static_word(identity: u32) -> u32 {
     if MODULE.with(|m| m.borrow().collecting) {
         return 0;
     }
-    current_plan()
+    current_index()
         .identity_word(identity)
         .expect("compiler identity in whole-image ordinal plan")
 }
@@ -1102,8 +1217,7 @@ pub(crate) fn request_symbol(identity: u32) -> String {
     format!("perry_layout_request_{identity}")
 }
 pub(crate) fn emit_request(module: &mut crate::module::LlModule, id: u32) {
-    let plan = current_plan();
-    let Some(word) = plan.identity_word(id) else {
+    let Some(word) = current_index().identity_word(id) else {
         return;
     };
     if !MODULE.with(|m| m.borrow_mut().emitted_requests.insert(id)) {

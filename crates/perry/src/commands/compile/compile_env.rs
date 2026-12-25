@@ -389,7 +389,6 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_METHOD_INLINE_PROBE",
     "PERRY_METHOD_SITE",
     "PERRY_NAN_BRANCH",
-    "PERRY_NATIVE_MODE",
     "PERRY_NOPOLL_DECLARED",
     "PERRY_NO_5951",
     "PERRY_NO_AUTO_OPTIMIZE",
@@ -923,6 +922,10 @@ const COMPILE_ENV_EXCLUSIONS: &[(&str, &str)] = &[
     (
         "PERRY_HARMONYOS_SIGN_ALG",
         "Used by standalone CLI/update/publish commands, outside the compile pipeline.",
+    ),
+    (
+        "PERRY_INCR_VERIFY",
+        "Recomputes reused results beside their reuse and stops the compile on a difference; the output is the same.",
     ),
     (
         "PERRY_INLINE_DEBUG",

@@ -18,6 +18,7 @@
 - [Supported Features](language/supported-features.md)
 - [Iterator Helpers](language/iterator-helpers.md)
 - [Type System](language/type-system.md)
+- [Native Files](language/native-files.md)
 - [Native Layout Values](language/native-values.md)
 - [Decorators](language/decorators.md)
 - [Limitations](language/limitations.md)

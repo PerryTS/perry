@@ -63,7 +63,7 @@ pub(crate) fn guards(ctx: &FnCtx<'_>, object: &Expr, property: &str) -> bool {
     // onto a builtin prototype or namespace is the runtime's shadow bit of
     // that holder, which every direct builtin site under dynamic reach
     // tests (`Pristine(family)`, `builtin_proto::emit_patched_test`;
-    // `namespace_call_guarded`), and what a direct eval writes onto a class
+    // `namespace_call_form`), and what a direct eval writes onto a class
     // prototype it names is that prototype's shadow bit, which every site
     // binding a class member tests (object model step 3, `object::shadow`).
     if !method_patched(property) {

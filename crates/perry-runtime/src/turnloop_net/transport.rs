@@ -47,6 +47,7 @@ use super::write_queue::{due_failure, hold_failure, Eager};
 use super::*;
 use crate::native_payload::{self as np, OwnerLink};
 
+pub(super) mod accept_retry;
 mod attempt;
 #[cfg(all(test, windows))]
 mod pipe_ref_tests;
@@ -595,6 +596,7 @@ pub(crate) unsafe fn cluster_listen(
         let mut entry = Entry::new(handle, c.route, true);
         entry.local = Some(local);
         entry.accept_op = Some(op);
+        entry.channel = rr;
         census::note_submit(OP_ACCEPT);
         install(driver, c, link, entry);
         Ok(())
@@ -656,9 +658,17 @@ pub unsafe fn accept_start(core: *mut TransportCore, link: OwnerLink) -> NetResu
         if entry.accept_op.is_some() {
             return Ok(());
         }
-        let op = driver
-            .accept_start(entry.handle, name.token(OP_ACCEPT))
-            .map_err(|e| map_error(e, "accept"))?;
+        #[cfg(unix)]
+        accept_retry::reserve_descriptor();
+        #[cfg(unix)]
+        let op = if entry.channel {
+            driver.recv_handle(entry.handle, name.token(OP_ACCEPT))
+        } else {
+            driver.accept_start(entry.handle, name.token(OP_ACCEPT))
+        };
+        #[cfg(not(unix))]
+        let op = driver.accept_start(entry.handle, name.token(OP_ACCEPT));
+        let op = op.map_err(|e| map_error(e, "accept"))?;
         entry.accept_op = Some(op);
         census::note_submit(OP_ACCEPT);
         Ok(())
@@ -1753,6 +1763,7 @@ unsafe fn dispatch_timer(link: OwnerLink, handle: Option<Handle>, result: OpResu
                 return;
             };
             c.deadline = None;
+            let listener = c.entry.as_ref().is_some_and(|entry| entry.listener);
             let route = c.route;
             let name = Name::Link {
                 route,
@@ -1763,6 +1774,10 @@ unsafe fn dispatch_timer(link: OwnerLink, handle: Option<Handle>, result: OpResu
             let closed = with_driver(|driver| driver.close(timer, name.token(OP_TIMER)).is_ok());
             if closed != Some(true) {
                 release(link);
+            }
+            if listener {
+                accept_retry::resume(c, link);
+                return;
             }
             sink::emit(route, NetCompletion::timer(link.0 as i64).linked());
         }
@@ -1948,22 +1963,9 @@ unsafe fn dispatch_stream(
                 close_null(conn);
                 return;
             };
-            let route = c.route;
             let entry = c.entry.as_mut().expect("current listener has its handle");
-            let name = Name::Link {
-                route,
-                cell: link.0,
-            };
-            let rearm =
-                with_driver(|driver| driver.recv_handle(entry.handle, name.token(OP_ACCEPT)));
-            match rearm {
-                Some(Ok(op)) => entry.accept_op = Some(op),
-                Some(Err(error)) => {
-                    entry.accept_op = None;
-                    report_error(route, link, &[], 0, map_error(error, "accept"), true);
-                }
-                None => {}
-            }
+            entry.accept_op = None;
+            accept_retry::resume(c, link);
             let peer = with_driver(|driver| {
                 let turnloop::RawTransport::Fd(fd) = driver.raw_transport(conn).ok()? else {
                     return None;
@@ -2088,6 +2090,9 @@ unsafe fn dispatch_stream(
             emit_wrote(route, link, &written);
             let user = shut.first().map_or(0, |r| r.0);
             sink::emit(route, NetCompletion::shutdown(id, user).linked());
+        }
+        OpResult::Err(err) if op == OP_ACCEPT => {
+            accept_retry::accept_failed(link, handle, map_error(err, "accept"), terminal);
         }
         OpResult::Err(err) => {
             let Some(c) = current(link, handle) else {
