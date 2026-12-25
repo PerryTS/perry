@@ -75,6 +75,10 @@ pub(crate) unsafe fn read_input_from_bits(bits: i64) -> Option<Vec<u8>> {
         if let Some(bytes) = bytes::no_gc(|scope| bytes::borrow(value, scope).map(|b| b.to_vec())) {
             return Some(bytes);
         }
+        // A detached view has no bytes left, and it is no string to read.
+        if !value.is_any_string() {
+            return Some(Vec::new());
+        }
         let ptr = js_get_string_pointer_unified(f64::from_bits(bits as u64))
             as *const perry_ffi::StringHeader;
         if ptr.is_null() {

@@ -62,6 +62,13 @@ extern "C" fn completed(
     undefined_value()
 }
 
+extern "C" fn controlled_iterator(
+    _closure: *const ClosureHeader,
+    this: crate::closure::JsThis,
+) -> f64 {
+    this.as_f64()
+}
+
 fn tick() {
     crate::timer::js_callback_timer_tick();
     crate::promise::js_promise_run_microtasks();
@@ -81,7 +88,7 @@ fn pending_operation() -> (usize, [u64; 2]) {
             id,
             [
                 operation.roots[ITERATOR].to_bits(),
-                operation.roots[OPTIONS].to_bits(),
+                operation.roots[PENDING].to_bits(),
             ],
         )
     })
@@ -148,6 +155,20 @@ fn pending_operation_rewrites_live_root_slots() {
                 crate::value::js_nanbox_pointer(ptr as i64)
             }));
             set_object_field_rooted(&setup, &iterator, b"next", next.get_nanbox_f64());
+            let itself = setup.root_raw_mut_ptr(js_closure_alloc(
+                crate::fn_info!(controlled_iterator, 0; with_declared(0)),
+                0,
+            ));
+            let symbol = crate::symbol::well_known_symbol("asyncIterator");
+            unsafe {
+                crate::symbol::js_object_set_symbol_property(
+                    iterator.get_nanbox_f64(),
+                    crate::value::js_nanbox_pointer(symbol as i64),
+                    itself.with_mut_ptr(|ptr: *mut ClosureHeader| {
+                        crate::value::js_nanbox_pointer(ptr as i64)
+                    }),
+                );
+            }
             let options = setup.root_nanbox_f64(object_value(crate::object::js_object_alloc(0, 0)));
             sink.set_nanbox_f64(crate::fs::defer_write_file_promise(
                 fd.unwrap_or_else(|| output_path.get_nanbox_f64()),
@@ -211,7 +232,7 @@ fn pending_operation_rewrites_live_root_slots() {
         );
         assert!(
             before[0] != after[0] || before[1] != after[1],
-            "premise: an actual live ITERATOR or OPTIONS registry slot must be rewritten"
+            "premise: an actual live ITERATOR or PENDING registry slot must be rewritten"
         );
         assert_eq!(PULLS.with(Cell::get), 1);
         assert_eq!(COMPLETIONS.with(Cell::get), 0);

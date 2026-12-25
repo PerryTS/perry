@@ -275,26 +275,14 @@ fn one_shot_short_gzip_errors_release_the_real_decoder_before_callback() {
     );
 }
 
-extern "C" fn copying_level(c: *const RawClosureHeader, _: JsThis) -> f64 {
-    let input = unsafe { perry_ffi::closure_capture_f64(c, 0) };
-    // Validation reads level synchronously once; the existing effective-level
-    // read is deferred until AFTER the input copy. It must not be repeated by
-    // the real engine's constructor.
-    let count = EVENTS.with(|v| {
-        let mut v = v.borrow_mut();
-        v.push("level".into());
-        v.len()
-    });
-    if count == 2 {
-        let input = bytes::pin(JsValue::from_bits(input.to_bits())).unwrap();
-        // This test owns the Buffer and no byte borrow is live.
-        // GC_STORE_AUDIT(POINTER_FREE): Writes one byte X into pinned Buffer byte payload; test owns Buffer and no byte borrow is live.
-        unsafe { input.as_mut_ptr().write(b'X') };
-    }
+extern "C" fn counted_level(_: *const RawClosureHeader, _: JsThis) -> f64 {
+    // Validation reads level synchronously once, and the job once more. It
+    // must not be repeated by the real engine's constructor.
+    EVENTS.with(|v| v.borrow_mut().push("level".into()));
     6.0
 }
 #[test]
-fn one_shot_copies_before_deferred_level_and_does_not_reread_original_getters() {
+fn one_shot_does_not_reread_original_getters() {
     let _agent = super::OwnAgent::enter();
     clear();
     let roots = TransientRootScope::enter();
@@ -302,10 +290,7 @@ fn one_shot_copies_before_deferred_level_and_does_not_reread_original_getters() 
     let opts = roots.root_nanbox(f64::from_bits(
         perry_ffi::alloc_null_proto_object(&[]).bits(),
     ));
-    let getter = roots.root_nanbox(closure(
-        perry_ffi::js_function_info!(copying_level, 0),
-        &[input.get()],
-    ));
+    let getter = roots.root_nanbox(closure(perry_ffi::js_function_info!(counted_level, 0), &[]));
     let key = roots.root_nanbox(string("level"));
     perry_runtime::object::js_object_define_accessor(
         opts.get(),

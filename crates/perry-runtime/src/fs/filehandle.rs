@@ -1147,7 +1147,11 @@ pub(crate) extern "C" fn filehandle_close_impl(
 ) -> f64 {
     let fd = filehandle_fd(closure);
     if let Some(handle) = filehandle_object(closure) {
-        close_filehandle_fd(filehandle_field_fd(handle).unwrap_or(fd), handle);
+        let fd = filehandle_field_fd(handle).unwrap_or(fd);
+        if let Some(promise) = close_after_writes(fd, handle) {
+            return promise;
+        }
+        close_filehandle_fd(fd, handle);
         return filehandle_close_promise();
     }
     let _ = js_fs_close_sync(fd as f64);
@@ -1281,33 +1285,19 @@ pub(crate) extern "C" fn filehandle_write_file_impl(
         Ok(fd) => fd,
         Err(rejection) => return rejection,
     };
-    // Node does NOT rewind/truncate on FileHandle#writeFile. The live file
-    // position advances naturally, while append-mode descriptors still append.
-    write_file_to_handle(fd, data, options, false)
-}
-
-/// What an option getter or the iterable throws rejects the promise too.
-fn write_file_to_handle(fd: i32, data: f64, options: f64, append: bool) -> f64 {
-    let written = crate::exception::catch_js_throw(|| unsafe {
-        write_file_to_fd_result(fd, data, options, append)
-    });
-    match written.and_then(|written| written) {
-        Ok(()) => promise_undefined_fs(),
-        Err(err) => promise_rejected_fs(err),
-    }
+    // Neither form rewinds, truncates or seeks to the end: both write at the
+    // file position, while append-mode descriptors still append.
+    let target = filehandle_object(closure).unwrap_or(fd as f64);
+    write_file_to_handle(target, data, options)
 }
 
 pub(crate) extern "C" fn filehandle_append_file_impl(
     closure: *const ClosureHeader,
-    _this: crate::closure::JsThis,
+    this: crate::closure::JsThis,
     data: f64,
     options: f64,
 ) -> f64 {
-    let fd = match live_filehandle_fd_or_ebadf(closure, "write") {
-        Ok(fd) => fd,
-        Err(rejection) => return rejection,
-    };
-    write_file_to_handle(fd, data, options, true)
+    filehandle_write_file_impl(closure, this, data, options)
 }
 
 pub(crate) extern "C" fn filehandle_read_impl(
