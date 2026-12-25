@@ -794,6 +794,11 @@ pub fn map_cons(
             start: if start == NO_NODE { NO_NODE } else { n(start) },
             end: if end == NO_NODE { NO_NODE } else { n(end) },
         },
+        StrAt { dst, recv, key } => StrAt {
+            dst: n(dst),
+            recv: n(recv),
+            key: n(key),
+        },
         ClassReplace { dst, tok, repl } => ClassReplace {
             dst: n(dst),
             tok,
@@ -1081,6 +1086,7 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | StrReplace { .. }
             | StrIndex { .. }
             | StrSubstring { .. }
+            | StrAt { .. }
             | ClassReplace { .. }
             | RegExpPattern { .. }
             | ViewedBuffer { .. }
@@ -1123,6 +1129,7 @@ pub(super) fn read_dst(c: &Cons) -> Option<NodeId> {
         | StrReplace { dst, .. }
         | StrIndex { dst, .. }
         | StrSubstring { dst, .. }
+        | StrAt { dst, .. }
         | ClassReplace { dst, .. }
         | IterNext { dst }
         | FromArrayLike { dst }

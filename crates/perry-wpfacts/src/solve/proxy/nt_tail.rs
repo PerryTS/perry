@@ -757,6 +757,7 @@ impl Model {
             // replaceValue (step 6, `replace_value`).
             Cons::StrIndex { .. }
             | Cons::StrSubstring { .. }
+            | Cons::StrAt { .. }
             | Cons::StrReplace { .. }
             | Cons::ClassReplace { .. }
             | Cons::Captures { .. }

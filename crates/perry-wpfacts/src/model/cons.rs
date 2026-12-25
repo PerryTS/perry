@@ -1372,6 +1372,16 @@ pub enum Cons {
         start: NodeId,
         end: NodeId,
     },
+    /// Rule R-STR-FINITE (i): the node is the receiver or the key of an
+    /// index read `recv[key]` whose receiver may be a String (10.4.3.5
+    /// StringGetOwnProperty): `dst` holds the code unit of every constant
+    /// at the one constant index (`Model::str_at`); any one-unit String or
+    /// `undefined` otherwise.
+    StrAt {
+        dst: NodeId,
+        recv: NodeId,
+        key: NodeId,
+    },
     /// Rule M7: the node is the pattern operand of the `new RegExp(P)` that
     /// made `tok` (`Model::regexp_pattern`).
     RegExpPattern { tok: Tok },
@@ -1577,6 +1587,7 @@ impl Cons {
                 | Cons::StrReplace { .. }
                 | Cons::StrIndex { .. }
                 | Cons::StrSubstring { .. }
+                | Cons::StrAt { .. }
                 | Cons::Falsy { .. }
                 | Cons::ClassReplace { .. }
                 | Cons::RegExpPattern { .. }
@@ -1673,6 +1684,7 @@ impl Cons {
                 | Cons::DeclaredArm { .. }
                 | Cons::StrIndex { .. }
                 | Cons::StrSubstring { .. }
+                | Cons::StrAt { .. }
                 | Cons::LenPermuted { .. }
                 | Cons::CopyLen { .. }
                 | Cons::ElemUndef { .. }
@@ -1874,6 +1886,7 @@ impl Cons {
             Cons::StrReplace { .. } => "strreplace",
             Cons::StrIndex { .. } => "strindex",
             Cons::StrSubstring { .. } => "strsubstring",
+            Cons::StrAt { .. } => "strat",
             Cons::ClassReplace { .. } => "classreplace",
             Cons::RegExpPattern { .. } => "regexppattern",
             Cons::ViewedBuffer { .. } => "viewedbuffer",
@@ -1974,6 +1987,7 @@ impl Cons {
             | Cons::Super { .. }
             | Cons::StrIndex { .. }
             | Cons::StrSubstring { .. }
+            | Cons::StrAt { .. }
             | Cons::StrReplace { .. }
             | Cons::ClassReplace { .. }
             | Cons::Captures { .. }

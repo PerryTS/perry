@@ -331,6 +331,7 @@ fn classify(m: &Model, n: NodeId, c: &Cons, ruled: &mut Ruled) -> Use {
         | Cons::StrReplace { .. }
         | Cons::StrIndex { .. }
         | Cons::StrSubstring { .. }
+        | Cons::StrAt { .. }
         | Cons::ClassReplace { .. }
         | Cons::RegExpPattern { .. }
         | Cons::ViewedBuffer { .. }

@@ -2386,21 +2386,177 @@ impl Model {
         }
         // Step 1 RequireObjectCoercible: an undefined or null receiver
         // throws, it gives no result.
-        let one = |m: &Self, n: NodeId, but: u16| {
-            m.one_str_const_but(n, but)
+        // Rule R-STR-FINITE (ii): each operand as its finite set of ASCII
+        // constants; the result is the replacement of every member triple
+        // (22.1.3.19 runs on one receiver, one search string and one
+        // replacement at a time), while the product stays within the
+        // per-step limit `PLUS_PREFIXES_K`. Negative control `strfinite`:
+        // one constant per operand only.
+        let set = |m: &Self, n: NodeId, but: u16| match m.str_finite_sabotage {
+            false => m.ascii_consts_but(n, but).flatten(),
+            true => m
+                .one_str_const_but(n, but)
                 .map(|a| m.atoms[a as usize].clone())
                 .filter(|s| s.is_ascii())
+                .map(|s| vec![s]),
         };
         let nullish = prim::UNDEF | prim::NULL;
-        let (Some(s), Some(q), Some(r)) = (
-            one(self, recv, nullish),
-            one(self, search, 0),
-            one(self, repl, 0),
+        let (Some(ss), Some(qs), Some(rs)) = (
+            set(self, recv, nullish),
+            set(self, search, 0),
+            set(self, repl, 0),
         ) else {
             return Some(STRS_TOP);
         };
-        let out = match s.find(q.as_str()) {
-            None => s,
+        if ss.len().saturating_mul(qs.len()).saturating_mul(rs.len()) > PLUS_PREFIXES_K {
+            return Some(STRS_TOP);
+        }
+        let mut atoms: Vec<Atom> = Vec::new();
+        for s in &ss {
+            for q in &qs {
+                for r in &rs {
+                    match self.str_const_atom(&replace_first(s, q, r)) {
+                        Some(a) if !atoms.contains(&a) => atoms.push(a),
+                        Some(_) => {}
+                        None => return Some(STRS_TOP),
+                    }
+                }
+            }
+        }
+        Some(self.str_set(&atoms))
+    }
+
+    /// Rule R-STR-FINITE (i). ECMA-262 10.4.3.5 StringGetOwnProperty: an
+    /// own property of a String under an integer index `i` is the String of
+    /// its one code unit at `i` when `0 <= i < length`, and no property
+    /// otherwise (the read then walks its prototype chain,
+    /// `str_past_end`). `recv[key]` of a
+    /// receiver node whose Strings are a finite set of ASCII constants
+    /// (one code unit per byte; any other member reads as any String) and
+    /// of a key that is one non-negative integer: `dst` holds the unit of
+    /// each member at that index, and what `str_past_end` reads when a member is shorter.
+    /// Any other receiver set or key: any one-unit String or `undefined`,
+    /// as before the rule. Sets only grow, so a later member or key adds
+    /// its units or that general result. The receiver's other values (an
+    /// object, another primitive kind) are read by their own rules.
+    pub(crate) fn str_at(&mut self, dst: NodeId, recv: NodeId, key: NodeId) {
+        if self.nodes[recv as usize].prim & prim::STR == 0 {
+            return;
+        }
+        let Some(i) = self.str_at_index(key) else {
+            return;
+        };
+        let members = match i {
+            Some(_) if !self.finite_fallback => self.ascii_str_members(recv),
+            _ => None,
+        };
+        let (Some(i), Some(members)) = (i, members.filter(|m| m.len() <= PLUS_PREFIXES_K)) else {
+            self.add_prim(dst, prim::STR);
+            self.str_past_end(dst);
+            return;
+        };
+        let mut atoms: Vec<Atom> = Vec::new();
+        let mut undef = false;
+        for s in &members {
+            match s.as_bytes().get(i) {
+                None => undef = true,
+                Some(&b) => match self.str_const_atom(&char::from(b).to_string()) {
+                    Some(a) if !atoms.contains(&a) => atoms.push(a),
+                    Some(_) => {}
+                    None => {
+                        self.add_prim(dst, prim::STR);
+                        self.str_past_end(dst);
+                        return;
+                    }
+                },
+            }
+        }
+        if undef {
+            self.str_past_end(dst);
+        }
+        if !atoms.is_empty() {
+            let set = self.str_set(&atoms);
+            let set = self.generated_strs(set);
+            self.add_s(dst, &[], prim::STR, set);
+        }
+    }
+
+    /// `dst` reads an index a String has no unit at: its prototype chain
+    /// (10.1.8.1 OrdinaryGet), which holds a Number key only where the
+    /// program stored one; `undefined` otherwise.
+    fn str_past_end(&mut self, dst: NodeId) {
+        let num = self.atom(crate::model::NUM_KEY);
+        self.with_b(|m| crate::builtins::prim_load(m, prim::STR, Key::Named(num), dst));
+    }
+
+    /// The index a key node names for `str_at`: `None` while it holds no
+    /// Number or BigInt (a String's or an object's key is read under the
+    /// general key, `builtins::prim_load`) or a Number whose interval has
+    /// not arrived, `Some(None)` when it may be anything but one
+    /// non-negative integer (a BigInt, another kind beside the Number, an
+    /// object, an interval, a fraction), else that integer. A constant key
+    /// (`key_nodes`) is an index when its name is one (7.1.21
+    /// CanonicalNumericIndexString, `index_string`).
+    fn str_at_index(&self, key: NodeId) -> Option<Option<usize>> {
+        if let Some(&a) = self.key_nodes.get(&key) {
+            let s = &self.atoms[a as usize];
+            return Some(index_string(s).then(|| s.parse::<usize>().ok()).flatten());
+        }
+        let x = &self.nodes[key as usize];
+        if x.prim & (prim::NUM | prim::BIGINT) == 0 {
+            return None;
+        }
+        if x.prim != prim::NUM || !x.pts.is_empty() {
+            return Some(None);
+        }
+        let iv = x.range;
+        if iv.is_empty() {
+            return None;
+        }
+        if iv.is_top() || iv.lo != iv.hi || iv.lo < 0 {
+            return Some(None);
+        }
+        Some(usize::try_from(iv.lo).ok())
+    }
+
+    /// The String constants of node `n` when its Strings are a finite set
+    /// of ASCII constants (code units are bytes only for ASCII); `None`
+    /// for any other String set (unknown, a prefix / infix / suffix /
+    /// exclusion entry, a constant that is not ASCII). The node's other
+    /// values are not looked at.
+    fn ascii_str_members(&self, n: NodeId) -> Option<Vec<String>> {
+        let x = &self.nodes[n as usize];
+        if x.strs < STRS_SET0 {
+            return None;
+        }
+        let mut out = Vec::new();
+        for &a in self.str_atoms(x.strs) {
+            if let Some(sp) = self.atom_span(a) {
+                // R-SUBSTR-SPAN: each member (of an ASCII receiver).
+                out.extend(
+                    sp.windows()
+                        .map(|(f, t)| self.span_text(&sp, f, t).to_string()),
+                );
+                continue;
+            }
+            let s = &self.atoms[a as usize];
+            if self.atom_is_mark(a) || !s.is_ascii() {
+                return None;
+            }
+            out.push(s.clone());
+        }
+        Some(out)
+    }
+}
+
+/// 22.1.3.19 String.prototype.replace of a String search value: the first
+/// occurrence of `q` in `s` replaced by GetSubstitution (22.1.3.19.1) of
+/// the template `r` with no captures (`$$`, `$&`, `` $` ``, `$'`; any other
+/// `$` stays as written).
+fn replace_first(s: &str, q: &str, r: &str) -> String {
+    {
+        match s.find(q) {
+            None => s.to_string(),
             Some(p) => {
                 let (head, rest) = (&s[..p], &s[p + q.len()..]);
                 let mut o = String::from(head);
@@ -2410,7 +2566,7 @@ impl Model {
                     if b[i] == b'$' && i + 1 < b.len() {
                         let sub = match b[i + 1] {
                             b'$' => Some("$"),
-                            b'&' => Some(q.as_str()),
+                            b'&' => Some(q),
                             b'`' => Some(head),
                             b'\'' => Some(rest),
                             _ => None,
@@ -2427,13 +2583,11 @@ impl Model {
                 o.push_str(rest);
                 o
             }
-        };
-        Some(match self.str_const_atom(&out) {
-            Some(a) => self.str_set(&[a]),
-            None => STRS_TOP,
-        })
+        }
     }
+}
 
+impl Model {
     /// The constants of a String-only node, the primitives `but` aside
     /// (values the operation throws on): `None` while it holds no value,
     /// `Some(None)` when it may hold anything else (an object, another
@@ -2447,23 +2601,7 @@ impl Model {
         if x.prim & !but != prim::STR || !x.pts.is_empty() || x.strs < STRS_SET0 {
             return Some(None);
         }
-        let mut out = Vec::new();
-        for &a in self.str_atoms(x.strs) {
-            if let Some(sp) = self.atom_span(a) {
-                // R-SUBSTR-SPAN: each member (of an ASCII receiver).
-                out.extend(
-                    sp.windows()
-                        .map(|(f, t)| self.span_text(&sp, f, t).to_string()),
-                );
-                continue;
-            }
-            let s = &self.atoms[a as usize];
-            if self.atom_is_mark(a) || !s.is_ascii() {
-                return Some(None);
-            }
-            out.push(s.clone());
-        }
-        Some(Some(out))
+        Some(self.ascii_str_members(n))
     }
 
     /// A Number-, String- or undefined operand of a String method

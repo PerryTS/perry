@@ -673,6 +673,9 @@ impl Model {
                 search,
                 last,
             } => format!("StrIndex dst={dst:?} recv={recv:?} search={search:?} last={last}"),
+            Cons::StrAt { dst, recv, key } => {
+                format!("StrAt dst={dst:?} recv={recv:?} key={key:?}")
+            }
             Cons::StrSubstring {
                 dst,
                 recv,
