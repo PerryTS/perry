@@ -856,6 +856,56 @@ fn offer_uncaught_exception(error: f64, source: UncaughtSource) -> bool {
     emit_process_event("uncaughtException", &args())
 }
 
+/// What an unhandled rejection raises as an uncaught exception: `reason` itself
+/// when it is an error, else an `ERR_UNHANDLED_REJECTION` that names it (Node's
+/// `throwUnhandledRejectionsMode`). Node's `isErrorLike` asks for an own
+/// `stack`; an object that only inherits from `Error` counts here too, since
+/// an `AssertionError` has no own `stack` in Perry.
+pub(crate) fn unhandled_rejection_error(reason: f64) -> f64 {
+    let value = crate::value::JSValue::from_bits(reason.to_bits());
+    let function =
+        value.is_pointer() && crate::closure::is_closure_ptr(value.as_pointer::<u8>() as usize);
+    let object =
+        value.is_pointer() && !function && unsafe { crate::symbol::js_is_symbol(reason) } == 0;
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let reason = scope.root_nanbox_f64(reason);
+    if object {
+        let stack = crate::string::js_string_from_bytes(b"stack".as_ptr(), 5);
+        let stack = crate::value::js_nanbox_string(stack as i64);
+        let own = crate::object::js_object_has_own(reason.get_nanbox_f64(), stack);
+        if own.to_bits() == crate::value::TAG_TRUE
+            || crate::error::is_error_like(reason.get_nanbox_f64())
+        {
+            return reason.get_nanbox_f64();
+        }
+    }
+    let bits = reason.get_nanbox_f64().to_bits();
+    let named = if function {
+        let closure = (bits & crate::value::POINTER_MASK) as usize;
+        crate::node_vm::function_source_for_closure(closure)
+    } else {
+        crate::object::render_incompatible_receiver(bits)
+    };
+    let message = format!(
+        "This error originated either by throwing inside of an async function without a catch \
+         block, or by rejecting a promise which was not handled with .catch(). The promise \
+         rejected with the reason \"{named}\"."
+    );
+    let message = crate::string::js_string_from_bytes(message.as_ptr(), message.len() as u32);
+    let error = crate::error::CoreError::named(b"UnhandledPromiseRejection", message);
+    let error = scope.root_nanbox_f64(error.value());
+    for (key, text) in [
+        ("code", "ERR_UNHANDLED_REJECTION"),
+        ("name", "UnhandledPromiseRejection"),
+    ] {
+        let text = crate::string::js_string_from_bytes(text.as_ptr(), text.len() as u32);
+        let text = crate::value::js_nanbox_string(text as i64);
+        let address = crate::value::js_nanbox_get_pointer(error.get_nanbox_f64()) as usize;
+        crate::node_submodules::set_error_user_prop(address, key, text);
+    }
+    error.get_nanbox_f64()
+}
+
 use crate::process::tick_args::collect_emit_args;
 pub use crate::process::tick_args::js_process_next_tick;
 
