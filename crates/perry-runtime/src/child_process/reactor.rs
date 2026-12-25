@@ -1123,10 +1123,7 @@ pub extern "C" fn js_child_process_spawn_streams(cmd_ptr: i64, args: f64, option
     let stderr_obj = scope.root_nanbox_f64(cp_build_readable());
     #[cfg(not(unix))]
     let stdin_obj = scope.root_nanbox_f64(cp_build_writable());
-    let stdio_count = cp_array_ptr(cp_get_field(opts.get_nanbox_f64(), b"stdio"))
-        .map(|arr| crate::array::js_array_length(arr) as usize)
-        .unwrap_or(3)
-        .max(3);
+    let stdio_count = cp_stdio_slots(opts.get_nanbox_f64());
     let stdio_kinds = cp_read_stdio(opts.get_nanbox_f64(), stdio_count);
     let timeout = cp_read_timeout(opts.get_nanbox_f64());
     let kill_signal = cp_read_kill_signal(opts.get_nanbox_f64());
