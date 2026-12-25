@@ -6,7 +6,7 @@ use perry_hir::ValueKinds as K;
 
 /// The kinds claimed at the sites named `key` of `src`: `K::ALL` where one
 /// of them has no claim.
-fn kinds(src: &str, key: &str) -> u16 {
+pub(super) fn kinds(src: &str, key: &str) -> u16 {
     kinds_under(src, key, None)
 }
 

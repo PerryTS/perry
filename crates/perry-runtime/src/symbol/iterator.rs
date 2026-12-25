@@ -308,7 +308,7 @@ pub extern "C-unwind" fn js_collection_walk_entry(item: f64, count: i32) -> f64 
         pulled.set_nanbox_f64(crate::value::js_nanbox_pointer(array as i64));
     }
     if open {
-        crate::iterator_close::js_iterator_close_if_not_done(
+        crate::array::js_iterator_close_if_not_done(
             iter.get_nanbox_f64(),
             f64::from_bits(crate::value::TAG_FALSE),
         );

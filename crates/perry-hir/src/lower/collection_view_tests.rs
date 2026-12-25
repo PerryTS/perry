@@ -319,3 +319,27 @@ fn method_map_destructuring_preserves_key_and_value_types() {
         "typed commands.some should use the specialized ArraySome HIR"
     );
 }
+
+/// A type annotation is no proof: every collection loop asks the value once
+/// whether its entries may be read by index, and steps its iterator
+/// otherwise, in one loop with one copy of the body.
+#[test]
+fn a_collection_loop_steps_an_own_iterator_in_the_same_loop() {
+    let heads = ["const x", "const [x]", "const [, x]", "const [[x]]", "const { x }", "let x"];
+    let loops = heads.iter().flat_map(|h| {
+        let body = "{ console.log(\"body\", x); }";
+        [
+            map_src(&format!("for ({h} of m) {body}")),
+            set_src(&format!("for ({h} of s) {body}")),
+        ]
+    });
+    for src in loops {
+        for src in [src.clone(), format!("function f() {{ {src} }} f();")] {
+            let hir = format!("{:?}", lower(&src));
+            for (what, times) in [("\"collectionWalkIterator\"", 1), ("\"iteratorStep\"", 1), ("\"body\"", 1)] {
+                assert_eq!(hir.matches(what).count(), times, "{what} in:\n{src}");
+            }
+            assert!(!hir.contains("MapEntries") && !hir.contains("SetValues"), "a snapshot in:\n{src}");
+        }
+    }
+}
