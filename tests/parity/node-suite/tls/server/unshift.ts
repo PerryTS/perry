@@ -44,6 +44,18 @@ const reads: [string, Read, string?][] = [
     },
   ],
   [
+    "handed over, flowing",
+    async (socket, log) => {
+      await new Promise<void>((resolve) =>
+        socket.once("data", (chunk) => {
+          log("returns", socket.unshift(chunk), socket.readableLength);
+          collect(socket, log).then(resolve);
+          more(socket);
+        }),
+      );
+    },
+  ],
+  [
     "inside data",
     async (socket, log) => {
       let first = true;

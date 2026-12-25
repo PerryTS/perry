@@ -465,6 +465,8 @@ unsafe fn unshift(handle: i64, chunk: f64, encoding: f64) -> f64 {
         destroy(handle, error);
         return boolean(false);
     };
+    // Without a listener they wait: the next reader is still to come.
+    let heard = listens(handle, &"data".into());
     let mut now = false;
     let room = with_flow(handle, |flow| {
         if !bytes.is_empty() {
@@ -474,7 +476,7 @@ unsafe fn unshift(handle: i64, chunk: f64, encoding: f64) -> f64 {
             if flow.destroyed {
                 return Some(false);
             }
-            now = flow.flowing == Some(true) && flow.held.is_empty();
+            now = heard && flow.flowing == Some(true) && flow.held.is_empty();
             if !now {
                 let taken = std::mem::take(&mut flow.taken);
                 if let Some(first) = flow.held.front_mut() {
