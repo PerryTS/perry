@@ -69,9 +69,9 @@ pub(super) fn lower_default_named(
     lower_expr(ctx, default_expr)
 }
 
-/// The binding name to use for NamedEvaluation of a `Pat::Assign` target — only
-/// a single `BindingIdentifier` qualifies (nested array/object patterns don't).
-fn single_name_target(pat: &ast::Pat) -> Option<String> {
+/// The name to use for NamedEvaluation of a `Pat::Assign` target. Only a bare
+/// identifier gives one: a nested pattern, a member and `(a)` do not.
+pub(super) fn single_name_target(pat: &ast::Pat) -> Option<String> {
     match pat {
         ast::Pat::Ident(ident) => Some(ident.id.sym.to_string()),
         _ => None,
