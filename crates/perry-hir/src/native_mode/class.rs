@@ -5,7 +5,8 @@ use std::collections::HashMap;
 
 use super::body::{Body, File, Global, Program, Signature};
 use super::expr::Use;
-use super::ir::{self, Callee, FieldId, Machine, Scalar, Value};
+use super::ir::{self, Access, Callee, FieldId, Machine, Scalar, Value};
+use super::memory::release;
 use super::number::{Kind, Typed};
 use crate::ir as hir;
 use crate::lower_bail;
@@ -85,6 +86,23 @@ pub(super) fn functions(
     sources
 }
 
+/// Whether an object of the class is all zero bytes after `new`.
+pub(super) fn starts_as_zeros(class: &hir::Class) -> bool {
+    let is_zero = |init: &Expr| match init {
+        Expr::Integer(value) => *value == 0,
+        Expr::Number(value) => value.to_bits() == 0,
+        Expr::BigInt(digits) => digits == "0",
+        Expr::Bool(value) => !value,
+        Expr::Null => true,
+        _ => false,
+    };
+    class.constructor.is_none()
+        && class
+            .fields
+            .iter()
+            .all(|field| field.init.as_ref().is_none_or(is_zero))
+}
+
 /// Sets every field to its start value, then runs what the class declares.
 fn constructor(module: &hir::Module, class: &hir::Class, layout: &ir::Struct) -> hir::Function {
     let mut function = class.constructor.clone().unwrap_or_else(|| hir::Function {
@@ -115,7 +133,7 @@ fn constructor(module: &hir::Module, class: &hir::Class, layout: &ir::Struct) ->
                 Kind::Bool => Expr::Bool(false),
                 Kind::Int(_) | Kind::Float => Expr::Integer(0),
                 Kind::Big(_) => Expr::BigInt("0".to_string()),
-                Kind::Object(_) => Expr::Null,
+                Kind::Object(_) | Kind::Memory(_) => Expr::Null,
             };
             hir::Stmt::Expr(Expr::PropertySet {
                 object: Box::new(Expr::This),
@@ -170,7 +188,12 @@ impl Program {
         Some((field, fields[index].ty))
     }
 
-    fn member(&self, class: u32, member: Member, name: &str) -> Option<&(Callee, Signature)> {
+    pub(super) fn member(
+        &self,
+        class: u32,
+        member: Member,
+        name: &str,
+    ) -> Option<&(Callee, Signature)> {
         self.members.get(&(class, member, name.to_string()))
     }
 }
@@ -188,8 +211,13 @@ impl<'a> Body<'a> {
     /// An object as an address, and its class.
     fn object(&mut self, expr: &Expr) -> Result<(Typed, u32)> {
         let value = self.expr(expr, Use::Exact)?;
+        let class = self.class_of_object(&value)?;
+        Ok((value, class))
+    }
+
+    fn class_of_object(&self, value: &Typed) -> Result<u32> {
         match value.kind {
-            Kind::Object(Some(class)) => Ok((value, class)),
+            Kind::Object(Some(class)) => Ok(class),
             Kind::Object(None) => lower_bail!(
                 self.span(),
                 "this is `null` here; declare the variable with a type such as `Item | null`"
@@ -197,7 +225,7 @@ impl<'a> Body<'a> {
             kind => lower_bail!(
                 self.span(),
                 "a {} has no properties in native code",
-                kind.name()
+                self.name(kind)
             ),
         }
     }
@@ -214,14 +242,18 @@ impl<'a> Body<'a> {
         at: u32,
     ) -> Result<Typed> {
         let (object, name) = member(object, property);
-        let (object, class) = self.object(object)?;
+        let object = self.expr(object, Use::Exact)?;
         self.at = at;
+        if let Kind::Memory(ty) = object.kind {
+            return self.read_memory_property(object, ty, name);
+        }
+        let class = self.class_of_object(&object)?;
         self.read_member(object, class, name)
     }
 
     fn read_member(&mut self, object: Typed, class: u32, name: &str) -> Result<Typed> {
         if let Some((field, ty)) = self.program.field(class, name) {
-            let value = Value::Load(Box::new(object.value), field, ty.machine());
+            let value = Value::Load(Box::new(object.value), Access::Field(field), ty.machine());
             return Ok(Self::from_memory(value, ty));
         }
         let Some((getter, signature)) = self.program.member(class, Member::Getter, name) else {
@@ -255,7 +287,7 @@ impl<'a> Body<'a> {
         out: &mut Vec<ir::Stmt>,
     ) {
         if let Some((field, _)) = self.program.field(class, name) {
-            out.push(ir::Stmt::Store(object, field, value));
+            out.push(ir::Stmt::Store(object, Access::Field(field), value));
         } else if let Some((setter, _)) = self.program.member(class, Member::Setter, name) {
             let call = Value::Call(*setter, None, vec![object, value]);
             out.push(ir::Stmt::Do(call));
@@ -362,8 +394,12 @@ impl<'a> Body<'a> {
     ) -> Result<(Value, Option<Scalar>)> {
         let at = self.at;
         let (object, name) = member(object, property);
-        let (object, class) = self.object(object)?;
+        let object = self.expr(object, Use::Exact)?;
         self.at = at;
+        if let Kind::Memory(ty) = object.kind {
+            return self.call_memory_method(object, ty, name, args);
+        }
+        let class = self.class_of_object(&object)?;
         let program = self.program;
         match program.member(class, Member::Method, name) {
             Some(target) => self.call_with(target, Some(object.value), args),
@@ -397,14 +433,14 @@ impl<'a> Body<'a> {
             lower_bail!(self.span(), "`free` takes one object");
         };
         let object = self.expr(object, Use::Exact)?;
-        if !matches!(object.kind, Kind::Object(_)) {
+        if !matches!(object.kind, Kind::Object(_) | Kind::Memory(_)) {
             lower_bail!(
                 self.span(),
                 "`free` takes an object, not a {}",
                 object.kind.name()
             );
         }
-        Ok((Value::Call(Callee::Free, None, vec![object.value]), None))
+        Ok((release(object), None))
     }
 
     pub(super) fn this(&self) -> Result<Typed> {
@@ -431,6 +467,7 @@ impl<'a> Body<'a> {
                 };
                 match kind {
                     Kind::Object(class) => class.map(Scalar::Pointer),
+                    Kind::Memory(ty) => Some(ty),
                     _ => None,
                 }
             }
@@ -445,15 +482,23 @@ impl<'a> Body<'a> {
                 let (object, name) = member(object, property);
                 self.stored_type(self.class_of(object)?, name).ok()
             }
-            Expr::Call { callee, .. } => match &**callee {
+            Expr::Call { callee, args, .. } => match &**callee {
                 Expr::PropertyGet {
                     object, property, ..
                 } => {
                     let (object, name) = member(object, property);
-                    let class = self.class_of(object)?;
-                    self.program.member(class, Member::Method, name)?.1.result
+                    match self.type_of(object)? {
+                        Scalar::Pointer(class) => {
+                            self.program.member(class, Member::Method, name)?.1.result
+                        }
+                        Scalar::Arena => self.allocated_type(args),
+                        ty => Some(ty),
+                    }
                 }
-                callee => self.callee(callee)?.1.result,
+                callee => match self.callee(callee) {
+                    Some((_, signature)) => signature.result,
+                    None => self.built_in_type(callee, args),
+                },
             },
             Expr::StaticMethodCall {
                 class_name,
@@ -473,7 +518,7 @@ impl<'a> Body<'a> {
                 ..
             } => self.type_of(then_expr).or_else(|| self.type_of(else_expr)),
             Expr::Sequence(exprs) => self.type_of(exprs.last()?),
-            _ => None,
+            _ => self.element_type(expr),
         }
     }
 

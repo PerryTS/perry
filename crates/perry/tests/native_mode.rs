@@ -404,3 +404,119 @@ fn regular_code_does_not_create_native_objects() {
         "{message}"
     );
 }
+
+#[test]
+fn the_suite_of_the_memory_package_passes() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/perry-native/test");
+    std::fs::create_dir_all(dir.path().join("programs")).expect("a directory");
+    for folder in ["", "programs"] {
+        for file in std::fs::read_dir(tests.join(folder)).expect("the suite") {
+            let file = file.expect("a file");
+            if file.path().is_file() {
+                let target = dir.path().join(folder).join(file.file_name());
+                std::fs::copy(file.path(), target).expect("copy a test");
+            }
+        }
+    }
+    let compiled = compile(dir.path(), &[("main.ts", "import \"./suite.ts\"\n")]);
+    assert!(compiled.status.success(), "{compiled:?}");
+    let ran = Command::new(dir.path().join("main_bin"))
+        .output()
+        .expect("run the suite");
+    let output = String::from_utf8_lossy(&ran.stdout);
+    assert!(ran.status.success(), "{output}");
+    assert!(output.contains(" passed, 0 failed"), "{output}");
+    assert!(
+        output.contains("ok   tagged: leads back to the object"),
+        "{output}"
+    );
+}
+
+#[test]
+fn a_native_function_works_on_the_arrays_of_its_caller() {
+    let native = "\"use native\"
+        import { type u8, type u32, type u64, type i64 } from \"@perryts/native\"
+        export function bytes(a: Uint8Array): u32 { let s: u32 = 0; for (const x of a) s += x; return s }
+        export function fill(a: Uint32Array, x: number): void { a.fill(x) }
+        export function views(a: Uint8Array, b: Uint32Array): u32 {
+          let s: u32 = 0
+          for (let i = 0; i < b.length; i++) { b[i] = i + 1; s += a[i * 4]; a[i * 4] = 9; s += b[i] }
+          return s
+        }
+        export function halves(a: Float64Array, b: Float32Array): number {
+          for (let i = 0; i < a.length; i++) a[i] = b[i] / 2
+          return a.length
+        }
+        export function small(a: Int8Array, b: Int16Array, c: Uint16Array, d: Int32Array): number {
+          a[0] = 200; b[0] = 40000; c[0] = -1; d[0] = 3000000000
+          return a[0] + b[0] + c[0] + d[0]
+        }
+        export function wide(a: BigUint64Array, b: BigInt64Array): u64 { a[0] = a[1] * 3n; b[0]--; return a[0] }
+        export function maybe(a: Uint8Array | null): u32 { return a === null ? 99 : a.length }";
+    let output = run(&[
+        ("native.ts", native),
+        (
+            "main.ts",
+            r#"import { bytes, fill, views, halves, small, wide, maybe } from "./native.ts"
+const a = new Uint8Array([1, 2, 3, 250])
+console.log(bytes(a), bytes(a.subarray(1, 3)), bytes(new Uint8Array(0)), bytes(Buffer.from("abc")))
+const all = new Uint32Array(6)
+fill(all.subarray(1, 4), -1)
+console.log(all.join())
+const buffer = new ArrayBuffer(12)
+console.log(views(new Uint8Array(buffer), new Uint32Array(buffer)))
+console.log(views(new Uint8Array(buffer, 0, 8), new Uint32Array(buffer, 0, 2)))
+const half = new Float64Array(3)
+console.log(halves(half, new Float32Array([1, 0.5, 3])), half.join())
+const [b, c, d, e] = [new Int8Array(1), new Int16Array(1), new Uint16Array(1), new Int32Array(1)]
+console.log(small(b, c, d, e), b[0], c[0], d[0], e[0])
+const f = new BigUint64Array([0n, 2n ** 63n + 5n]), g = new BigInt64Array([-(2n ** 63n)])
+console.log(wide(f, g), f[0], g[0])
+console.log(maybe(null), maybe(a), maybe(new Uint8Array(0)))
+const any = (x: unknown) => x as never
+for (const wrong of [new Uint32Array(1), new Uint8ClampedArray(1), new DataView(buffer), buffer, [1], null, undefined, 5, "a"]) {
+  try { console.log(bytes(any(wrong))) } catch (error) { console.log((error as Error).name) }
+}
+"#,
+        ),
+    ]);
+    let expected = "256 5 0 294\n0,4294967295,4294967295,4294967295,0,0\n33\n21\n\
+        3 0.5,0.25,1.5\n-1294927353 -56 -25536 65535 -1294967296\n\
+        9223372036854775823n 9223372036854775823n 9223372036854775807n\n99 4 0\n";
+    assert_eq!(output, format!("{expected}{}", "TypeError\n".repeat(9)));
+}
+
+#[test]
+fn an_array_stays_in_native_code() {
+    let refuses = |function: &str, message: &str| {
+        let native = format!(
+            "\"use native\"\nimport {{ alloc, u32, type Arena, type Structs }} from \"@perryts/native\"
+            class Slot {{ x: u32 = 0 }}\nexport {function}"
+        );
+        let output = refusal(&[
+            ("native.ts", &native),
+            (
+                "main.ts",
+                "import { f } from \"./native.ts\"\nf(null as never)\n",
+            ),
+        ]);
+        assert!(output.contains(message), "{function}\n{output}");
+        assert!(output.contains("native.ts:"), "{output}");
+    };
+    let hold = "a regular file cannot hold this";
+    refuses(
+        "function f(n: u32): Uint32Array { return alloc(u32, n) }",
+        hold,
+    );
+    refuses(
+        "function f(n: u32): Structs<Slot> { return alloc(Slot, n) }",
+        hold,
+    );
+    let pass = "a regular file cannot pass this";
+    refuses(
+        "function f(a: Structs<Slot>): u32 { return a.length }",
+        pass,
+    );
+    refuses("function f(a: Arena): u32 { return a.size }", pass);
+}

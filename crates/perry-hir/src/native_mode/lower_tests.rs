@@ -1,7 +1,7 @@
 use super::ir::{BinaryOp, Machine, NativeModule, Stmt, Value};
 use super::{call_native_object, lower_program, native_module, FileError, SourceFile};
 
-const HEADER: &str = "\"use native\"\nimport { free, type u8, type i32, type u32, type u64, type i64 } from \"@perryts/native\"\n";
+const HEADER: &str = "\"use native\"\nimport { addressOf, alloc, arena, free, fromAddress, u8, type i32, u32, u64, type i64, type Arena, type Structs } from \"@perryts/native\"\n";
 
 pub(super) fn hir(body: &str) -> crate::Module {
     let source = format!("{HEADER}{body}");
