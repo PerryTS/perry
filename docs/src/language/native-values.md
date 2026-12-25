@@ -54,6 +54,10 @@ console.log(byteLength, alignment, sequenceOffset, headers.length);
 arena.dispose();
 ```
 
+> `pod<T>`, `PodView` and `NativeArena` are deprecated. A
+> [native file](native-files.md) does the same with ordinary classes, `alloc`,
+> `arena` and `free` from `@perryts/native`, is faster, and also runs in Node.js.
+
 ## Supported scalar layouts
 
 The public profile exposes the native representations the POD and native ABI
@@ -66,9 +70,9 @@ verifier supports:
 | `u8`, `byte` | unsigned 8-bit integer (`byte` is a type alias) |
 | `u16` | unsigned 16-bit integer |
 | `i32` | signed 32-bit integer |
-| `i64` | signed 64-bit integer |
+| `i64` | signed 64-bit integer, a `bigint` in TypeScript |
 | `u32` | unsigned 32-bit integer |
-| `u64` | unsigned 64-bit integer |
+| `u64` | unsigned 64-bit integer, a `bigint` in TypeScript |
 | `usize` | target pointer-sized unsigned integer |
 | `isize` | target pointer-sized signed integer |
 | `f32` | IEEE-754 binary32 |
@@ -76,16 +80,17 @@ verifier supports:
 
 These names replace the internal-looking `PerryI32`, `PerryU64`,
 `PerryF32`, and related spellings in new application code. The old names
-remain available as compatibility aliases.
+remain available as compatibility aliases. `PerryU64` and `PerryI64` are still
+numbers.
 
 Each scalar name is both a type and a checked conversion function. Integer
 conversions accept only finite integral values in range; unsigned conversions
-also reject negative values. Because standalone results remain
-JavaScript-compatible numbers, `i64`, `u64`, `isize`, and `usize` reject values outside
+also reject negative values. `i64` and `u64` take a number or a `bigint` and
+return a `bigint`. `isize` and `usize` are numbers, so they reject values outside
 the safe-integer range rather than returning an imprecise number. `f32` makes
 binary32 rounding explicit and rejects values that are non-finite before or
 after rounding; `f64` validates that its input is finite. A non-number throws a
-`TypeError`; an unrepresentable number throws a `RangeError`.
+`TypeError`; an unrepresentable value throws a `RangeError`.
 
 ```typescript,no-test
 import { i8, i16, u8, u16, i32, u32, u64, isize, f32 } from "perry/native";
@@ -106,7 +111,7 @@ supported native ABI boundaries. A matching checked conversion may initialize
 a POD field from a dynamic value without forcing the whole record back to an
 ordinary object; the conversion guard runs before the value enters the native
 record. They do not change standalone TypeScript arithmetic: operators still
-follow ordinary JavaScript number rules unless an explicit checked conversion
+follow ordinary JavaScript rules unless an explicit checked conversion
 is used. The brand records intent for POD layout and native boundaries; it is
 not a second runtime number object.
 
@@ -145,12 +150,13 @@ The checked value and layout behavior above is stable language contract. The
 compiler may keep a proven POD local or scalar in native storage, but that is
 an optimization rather than an observable promise. Passing values through an
 ordinary TypeScript function, array, object, or other managed API may
-materialize JavaScript-compatible numbers or objects. Materialization must
-preserve the checked value; in particular, no `i64`, `u64`, `isize`, or
-`usize` conversion can silently introduce an imprecise JavaScript number.
+materialize JavaScript-compatible values or objects. Materialization must
+preserve the checked value; in particular, no `isize` or `usize` conversion can
+silently introduce an imprecise JavaScript number.
 
 At a `perry.nativeLibrary` boundary, manifest descriptors restore the exact C
-ABI width and signedness. A manifest POD may reference the exported TypeScript
+ABI width and signedness. A `u64` or `i64` parameter takes a number or a
+`bigint`; a `u64` or `i64` result is a number. A manifest POD may reference the exported TypeScript
 `pod<T>` declaration; compilation and `perry native validate` reject drift in
 field type or order before generating a call. See [Native Library Manifest
 v1](../native-libraries/manifest-v1.md#functions).

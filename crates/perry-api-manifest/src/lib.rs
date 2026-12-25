@@ -610,7 +610,11 @@ mod tests {
                 .unwrap_or_else(|| panic!("perry/native missing conversion {name}"));
             assert!(matches!(entry.kind, ApiKind::Method { .. }));
             assert_eq!(entry.source, ApiSource::Stdlib, "{name}");
-            assert_eq!(entry.returns, TypeSpec::Number, "{name}");
+            let returns = match name {
+                "i64" | "u64" => TypeSpec::BigInt,
+                _ => TypeSpec::Number,
+            };
+            assert_eq!(entry.returns, returns, "{name}");
         }
 
         let arena = module_has_symbol("perry/native", "NativeArena")

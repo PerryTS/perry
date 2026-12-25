@@ -1092,8 +1092,8 @@ pub(crate) const API_MANIFEST_PART_1: &[ApiEntry] = &[
         "i64",
         false,
         None,
-        &[p_num("value")],
-        TypeSpec::Number,
+        &[p_any("value")],
+        TypeSpec::BigInt,
     ),
     method_sig(
         "perry/native",
@@ -1108,8 +1108,8 @@ pub(crate) const API_MANIFEST_PART_1: &[ApiEntry] = &[
         "u64",
         false,
         None,
-        &[p_num("value")],
-        TypeSpec::Number,
+        &[p_any("value")],
+        TypeSpec::BigInt,
     ),
     method_sig(
         "perry/native",

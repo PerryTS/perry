@@ -473,6 +473,20 @@ fn bigint_views_select_the_bigint_producer() {
 }
 
 #[test]
+fn the_64_bit_integers_of_perry_native_select_the_bigint_producer() {
+    for source in [
+        r#"import { u64 } from "perry/native"; console.log(typeof u64(process.argv.length));"#,
+        r#"import { i64 as Wide } from "perry/native"; console.log([1].map((n) => Wide(n)));"#,
+        r#"import * as native from "perry/native"; console.log(native.u64(1));"#,
+        r#"import type { pod, u64 } from "perry/native"; type E = pod<{ at: u64 }>; export function f(e: E) { return e.at; }"#,
+    ] {
+        assert!(detect_for_source(source).uses_bigint, "{source}");
+    }
+    let narrow = r#"import { u32 } from "perry/native"; console.log(u32(1));"#;
+    assert!(!detect_for_source(narrow).uses_bigint);
+}
+
+#[test]
 fn emitter_members_do_not_select_process_hooks() {
     for source in [
         r#"import { EventEmitter } from "events"; const e = new EventEmitter(); e.on("x", () => {}); e.emit("x");"#,
