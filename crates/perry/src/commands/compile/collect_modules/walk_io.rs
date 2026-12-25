@@ -13,7 +13,7 @@ use std::sync::Arc;
 use perry_hir::lowering_notes::{self, LoweringNotes};
 use perry_hir::realm_reach::RealmReach;
 use perry_hir::PatchedBuiltins;
-use perry_hir::{ClassId, ModuleKind};
+use perry_hir::{ClassIds, ModuleKind};
 use perry_parser::reads;
 
 use super::super::export_demand;
@@ -50,8 +50,8 @@ pub(crate) struct ModuleWalk<'a> {
     pub(crate) config: WalkConfig<'a>,
     pub(crate) view: WalkView<'a>,
     pub(crate) out: Contribution,
-    /// The class id the next class takes.
-    pub(crate) next_class_id: ClassId,
+    /// The program's class numbering.
+    pub(crate) class_ids: ClassIds,
     /// The type checker process, when the program is compiled with one.
     pub(crate) type_checker: Option<TsGoClient>,
     /// Would the same answers give the same outcome? Not where the work ran
@@ -257,10 +257,10 @@ impl<'a> ModuleWalk<'a> {
         ctx: &mut CompilationContext,
         work: impl FnOnce(&mut ModuleWalk<'_>) -> R,
     ) -> R {
-        Self::run_counting(ctx, None, &mut 0, work)
+        Self::run_counting(ctx, None, &ClassIds::sequential(1), work)
     }
 
-    /// Run `work`, whose classes take their ids from `next_class_id` on, and
+    /// Run `work`, whose classes take their ids from `class_ids`, and
     /// fold what it writes when it ends.
     ///
     /// `of` names the module the work is for. Its record joins the program's
@@ -268,7 +268,7 @@ impl<'a> ModuleWalk<'a> {
     pub(crate) fn run_counting<R>(
         ctx: &mut CompilationContext,
         of: Option<(record::Stage, &Path)>,
-        next_class_id: &mut ClassId,
+        class_ids: &ClassIds,
         work: impl FnOnce(&mut ModuleWalk<'_>) -> R,
     ) -> R {
         // Read ahead and grown on demand, not program state.
@@ -278,12 +278,13 @@ impl<'a> ModuleWalk<'a> {
             config: WalkConfig::of(ctx),
             view: WalkView::of(ctx),
             out: Contribution::default(),
-            next_class_id: *next_class_id,
+            class_ids: class_ids.clone(),
             type_checker,
             repeatable: true,
             resolved_part: None,
             reexport_scan,
         };
+        let given = class_ids.given();
         lowering_notes::begin_module();
         let (result, log) = match unit.view.is_recorded() {
             true => {
@@ -295,18 +296,18 @@ impl<'a> ModuleWalk<'a> {
         unit.out.lowering_notes = lowering_notes::end_module();
         let ModuleWalk {
             out,
-            next_class_id: next,
             type_checker,
             repeatable,
             reexport_scan,
             ..
         } = unit;
-        let class_ids = *next_class_id..next;
-        *next_class_id = next;
         ctx.type_checker = type_checker;
         ctx.reexport_pruner.scan = reexport_scan;
         match log {
-            Some(log) => record::absorb(ctx, of, log, out, class_ids, repeatable),
+            Some(log) => {
+                let class_ids = class_ids.taken_since(given);
+                record::absorb(ctx, of, log, out, class_ids, repeatable);
+            }
             None => out.absorb(ctx),
         }
         result

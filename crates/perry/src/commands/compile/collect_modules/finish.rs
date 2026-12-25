@@ -133,7 +133,7 @@ pub(crate) fn collect_module_finish(
             &extra_functions,
             candidates.class_fields(),
             &extra_anon_classes,
-            &mut ctx.next_class_id,
+            &ctx.class_ids,
             ctx.config.inline_functions,
         );
         let step = growth.step_to(perry_transform::inline::program_growth());

@@ -331,7 +331,7 @@ fn lower_namespace_block(
             body_classes.insert(name.clone());
             let qualified = format!("{qualified}.{name}");
             if ctx.lookup_class(&qualified).is_none() {
-                let id = ctx.fresh_class();
+                let id = ctx.fresh_class(&qualified);
                 ctx.register_class(qualified.clone(), id);
             }
             // Binding probes such as `typeof C` look up the source spelling

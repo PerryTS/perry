@@ -23,6 +23,7 @@ mod bundle_apple;
 mod bundle_ios;
 mod bundle_macos;
 mod cache_files;
+mod class_numbering;
 mod compile_env;
 mod debug_facts_budget;
 mod defines;

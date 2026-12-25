@@ -1471,7 +1471,7 @@ mod tests {
     #[test]
     fn push_owning_class_type_sees_through_union() {
         let mut ctx = LoweringContext::new("array-only-methods-union-test.ts");
-        let id = ctx.fresh_class();
+        let id = ctx.fresh_class("Foo");
         ctx.register_class("Foo".to_string(), id);
 
         assert!(is_push_owning_class_type(
