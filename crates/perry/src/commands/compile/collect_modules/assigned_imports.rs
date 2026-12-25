@@ -60,8 +60,8 @@ pub(super) fn settle(ctx: &mut CompilationContext, path: &Path, module: &Module)
         let source = match export {
             Export::ReExport { source, .. } | Export::ExportAll { source } => {
                 match cached_resolve_import(source, path, ctx) {
-                    Some((source, ModuleKind::NativeCompiled)) => assigned_by(ctx, source),
-                    _ => Some(HashSet::new()),
+                    Some((_, ModuleKind::NativeRust)) | None => Some(HashSet::new()),
+                    Some((source, _)) => assigned_by(ctx, source),
                 }
             }
             Export::Named { .. } | Export::NamespaceReExport { .. } => None,

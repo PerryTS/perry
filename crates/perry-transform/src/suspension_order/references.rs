@@ -93,19 +93,18 @@ pub fn set_imported_names(names: HashMap<String, ImportedName>) {
 /// it.
 pub fn assigned_exports(module: &Module) -> HashSet<String> {
     let mut exported: HashMap<LocalId, Vec<&str>> = HashMap::new();
-    for stmt in &module.init {
-        let Stmt::Let { id, name, .. } = stmt else {
-            continue;
-        };
-        for export in &module.exports {
-            if let Export::Named { local, exported: e } = export {
-                if local == name {
-                    exported.entry(*id).or_default().push(e);
-                }
-            }
-        }
-    }
     let mut assigned = HashSet::new();
+    for_each_var(&module.init, false, &mut |id, name, nested| {
+        // `var x = 1; var x = 2`, or a `var` that a loop or a branch runs.
+        if nested || exported.contains_key(&id) {
+            let names = exported_as(module, name);
+            assigned.extend(names.map(|name| name.to_string()));
+        }
+        exported
+            .entry(id)
+            .or_insert_with(|| exported_as(module, name).collect());
+    });
+    exported.retain(|_, names| !names.is_empty());
     if !exported.is_empty() {
         perry_hir::walker::module_for_each_expr(module, &mut |expr| {
             let names = written_local(expr).and_then(|id| exported.get(&id));
@@ -113,6 +112,37 @@ pub fn assigned_exports(module: &Module) -> HashSet<String> {
         });
     }
     assigned
+}
+
+/// The names `module` exports its own binding `name` under.
+fn exported_as<'a>(module: &'a Module, name: &'a str) -> impl Iterator<Item = &'a str> {
+    module
+        .exports
+        .iter()
+        .filter_map(move |export| match export {
+            Export::Named { local, exported } if local == name => Some(exported.as_str()),
+            _ => None,
+        })
+}
+
+/// Each declaration in `stmts` that can be a binding of the module: all at the
+/// top level, and the `var`s of nested statements.
+fn for_each_var<'a>(
+    stmts: impl IntoIterator<Item = &'a Stmt>,
+    nested: bool,
+    f: &mut dyn FnMut(LocalId, &'a str, bool),
+) {
+    for stmt in stmts {
+        if let Stmt::Let {
+            id, name, lexical, ..
+        } = stmt
+        {
+            if !nested || !lexical {
+                f(*id, name, nested);
+            }
+        }
+        perry_hir::walker::stmt_for_each_child(stmt, &mut |child| for_each_var([child], true, f));
+    }
 }
 
 /// The local `expr` writes.
@@ -705,17 +735,18 @@ mod tests {
 
     #[test]
     fn an_export_is_assigned_when_its_binding_is_written_again() {
+        let declare = |id, name: &str, lexical| Stmt::Let {
+            lexical,
+            byte_offset: 0,
+            id,
+            name: name.to_string(),
+            ty: Type::Any,
+            mutable: true,
+            init: None,
+        };
         let mut module = Module::new("t");
-        for (id, name) in [(1, "a"), (2, "b")] {
-            module.init.push(Stmt::Let {
-                lexical: true,
-                byte_offset: 0,
-                id,
-                name: name.to_string(),
-                ty: Type::Any,
-                mutable: true,
-                init: None,
-            });
+        for (id, name) in [(1, "a"), (2, "b"), (3, "twice"), (4, "branch")] {
+            module.init.push(declare(id, name, false));
             module.exports.push(Export::Named {
                 local: name.to_string(),
                 exported: format!("{name}2"),
@@ -723,7 +754,15 @@ mod tests {
         }
         let write = Expr::LocalSet(2, Box::new(Expr::Integer(1)));
         module.init.push(Stmt::Expr(write));
-        assert_eq!(assigned_exports(&module), HashSet::from(["b2".to_string()]));
+        module.init.push(declare(3, "twice", false));
+        module.init.push(Stmt::If {
+            condition: Expr::Bool(true),
+            // The other `a` belongs to the block.
+            then_branch: vec![declare(4, "branch", false), declare(5, "a", true)],
+            else_branch: None,
+        });
+        let names = ["b2", "twice2", "branch2"].map(str::to_string);
+        assert_eq!(assigned_exports(&module), HashSet::from(names));
     }
 
     #[test]

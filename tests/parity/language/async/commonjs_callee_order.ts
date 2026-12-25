@@ -2,7 +2,7 @@
 import { box, call, change, Made } from "./fixtures/live-commonjs.cjs";
 import { box as boxed } from "./fixtures/live-commonjs-reexport.ts";
 
-const later = async () => change();
+const later = async () => (await null, change());
 
 // All of them start, and read what they call, before the first change.
 const results = await Promise.all([
