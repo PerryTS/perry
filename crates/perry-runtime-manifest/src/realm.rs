@@ -350,6 +350,12 @@ pub enum RealmOwnValue {
         get: Option<&'static str>,
         set: Option<&'static str>,
     },
+    /// A primitive the runtime computes, of no one kind
+    /// (`runtime(net.Socket.remoteAddress, primitive)`).
+    Primitive,
+    /// A builtin function without declared effects
+    /// (`runtime(net.Socket.ref, function)`).
+    Function,
     /// A value the runtime computes, declared to have no one type
     /// (`runtime(process.permission, any)`).
     Any,
@@ -390,6 +396,15 @@ impl RealmProperty {
             {
                 "Any".into()
             }
+            // A runtime value of one declared type.
+            (None, None, Some(RealmValue::Dynamic(_))) => match self.value_type.as_deref() {
+                Some("string") => "String".into(),
+                Some("number") => "Number".into(),
+                Some("boolean") => "Boolean".into(),
+                Some("primitive") => "Primitive".into(),
+                Some("function") => "Function".into(),
+                _ => "Other".into(),
+            },
             (None, None, Some(v)) => v.emit_own_value(),
             (None, None, None) => "Undefined".into(),
             (get, set, _) => format!("Accessor {{ get: {get:?}, set: {set:?} }}"),

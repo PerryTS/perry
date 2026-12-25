@@ -554,6 +554,7 @@ mod typed_array_numeric_key;
 mod typed_array_symbol_absent;
 mod typed_array_this_throws;
 mod typed_elem;
+mod undeclared_native_members;
 mod unheld_key;
 mod unknown_accessor_key;
 mod unknown_seeds;

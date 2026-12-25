@@ -1019,7 +1019,8 @@ pub(super) fn declared_value_member(what: &str, name: &str) -> bool {
                         | V::Boolean
                         | V::Number
                         | V::String
-                        | V::Symbol,
+                        | V::Symbol
+                        | V::Primitive,
                     ..
                 },
                 _

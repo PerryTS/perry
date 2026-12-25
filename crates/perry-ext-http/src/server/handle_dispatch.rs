@@ -364,11 +364,11 @@ pub unsafe extern "C" fn js_ext_http_server_dispatch_method(
                 undef
             }
             "listen" => {
-                let parsed =
-                    crate::server::types::parse_listen_values(args.iter().take(8).copied());
                 if is_h2 {
-                    crate::server::http2_server::listen_http2_server(handle, parsed);
+                    crate::server::http2_server::listen_http2_server(handle, args);
                 } else {
+                    let parsed =
+                        crate::server::types::parse_listen_values(args.iter().take(8).copied());
                     crate::server::server::listen_http_server(handle, parsed);
                 }
                 // Node returns the server for chaining (`createServer(...).listen(p).address()`).

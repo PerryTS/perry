@@ -144,6 +144,101 @@ fn idle_destroy_keeps_ordinary_identity_and_delivers_a_late_close_listener() {
     .unwrap();
 }
 
+#[cfg(unix)]
+#[test]
+fn close_removes_only_the_socket_file_the_server_created() {
+    use crate::listen_args::SocketFile;
+    let dir = std::env::temp_dir().join(format!("perry-socket-file-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("elsewhere")).unwrap();
+    std::env::set_current_dir(&dir).unwrap();
+    let bind = || std::os::unix::net::UnixListener::bind(dir.join("s")).unwrap();
+
+    let _listener = bind();
+    let file = SocketFile::new("s").expect("a relative path");
+    std::env::set_current_dir("elsewhere").unwrap();
+    std::fs::write("s", "another file").unwrap();
+    file.remove();
+    assert!(!dir.join("s").exists(), "its own file is gone");
+    assert!(std::fs::exists("s").unwrap(), "the one here is not");
+
+    let _listener = bind();
+    let file = SocketFile::new(dir.join("s").to_str().unwrap()).unwrap();
+    std::fs::rename(dir.join("s"), dir.join("moved")).unwrap();
+    std::fs::write(dir.join("s"), "another file").unwrap();
+    file.remove();
+    assert!(dir.join("s").exists(), "a file that replaced it stays");
+
+    assert!(SocketFile::new("missing").is_none());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_listener_that_cannot_accept_leaves_no_socket_file() {
+    let _serial = crate::test_serial();
+    std::thread::spawn(|| {
+        let agent = perry_runtime::agent::enter_worker_agent();
+        unsafe { crate::native_dispatch::js_ext_net_nm_install() };
+        assert!(io::enabled());
+        let path = std::env::temp_dir().join(format!("perry-no-accept-{}", std::process::id()));
+        let path = path.to_str().unwrap();
+        let scope = TransientRootScope::enter();
+        let owner = scope.root_nanbox(server::new_server(
+            io::ROUTE,
+            p::undefined(),
+            p::undefined(),
+        ));
+        let link = server::link(owner.get());
+        // SAFETY: the rooted server keeps its link; a closed listener refuses to accept.
+        unsafe {
+            let core = p::server_core(link).unwrap();
+            perry_ffi::turnloop_net::link_pipe_listen(&mut *core, link, path, 1).unwrap();
+            perry_ffi::turnloop_net::link_close(&mut *core, link).unwrap();
+        }
+        assert!(std::fs::exists(path).unwrap(), "the bind created the file");
+        assert!(server::start_accepting(link, Some(path)).is_err());
+        assert!(!std::fs::exists(path).unwrap());
+        crate::native_transport::listen_pipe(owner.get(), path, 1, None).unwrap();
+        server::close(owner.get(), p::undefined());
+        assert!(!std::fs::exists(path).unwrap());
+        perry_runtime::agent::retire_agent(agent);
+    })
+    .join()
+    .unwrap();
+}
+
+#[test]
+fn an_http2_server_gets_the_host_that_node_ignores() {
+    let _serial = crate::test_serial();
+    std::thread::spawn(|| {
+        let agent = perry_runtime::agent::enter_worker_agent();
+        let scope = TransientRootScope::enter();
+        let object = |fields: &[(&str, f64)]| {
+            let object = scope.root_nanbox(f64::from_bits(perry_ffi::alloc_object().bits()));
+            for (name, value) in fields {
+                p::own_set(object.get(), name, *value);
+            }
+            object
+        };
+        let host = scope.root_nanbox(events::string("127.0.0.1"));
+        let number = scope.root_nanbox(events::string("511"));
+        let options = object(&[("port", 0.0), ("hostname", host.get())]);
+        let port = object(&[("port", 0.0)]);
+        let ignored = |args: &[f64]| crate::listen_args::ignored_host(args);
+        let wanted = Some("127.0.0.1".to_string());
+        assert_eq!(ignored(&[options.get()]), wanted);
+        assert_eq!(ignored(&[port.get(), host.get()]), wanted);
+        assert_eq!(ignored(&[0.0, p::undefined(), host.get()]), wanted);
+        assert_eq!(ignored(&[0.0, 5.0, host.get(), p::undefined()]), wanted);
+        assert_eq!(ignored(&[port.get(), number.get()]), None, "a backlog");
+        assert_eq!(ignored(&[0.0]), None);
+        assert_eq!(ignored(&[]), None);
+        perry_runtime::agent::retire_agent(agent);
+    })
+    .join()
+    .unwrap();
+}
+
 #[test]
 fn listener_reopens_the_same_cell_before_its_previous_closed_is_dispatched() {
     let _serial = crate::test_serial();

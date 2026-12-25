@@ -257,6 +257,8 @@ pub extern "C" fn js_node_http2_server_address_json(handle: i64) -> *mut StringH
         .map(|s| {
             if !s.base.listening {
                 "null".to_string()
+            } else if s.base.on_path {
+                serde_json::json!(s.base.bound_host).to_string()
             } else {
                 let family = if s.base.bound_host.contains(':') {
                     "IPv6"

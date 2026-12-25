@@ -769,6 +769,11 @@ pub(crate) mod stdlib_pump {
                 func();
             }
         }
+        // #4911: deliver this agent's queued UDP datagrams as `'message'`
+        // events. Lives in perry-runtime so node:dgram works without
+        // perry-stdlib linked. Zero-cost (one relaxed load) when no sockets
+        // are bound.
+        crate::module_hooks::dgram_pump();
     }
 
     // #9591: the has-active counterpart of `RUNTIME_PUMP_FNS` — armed slots
@@ -859,7 +864,7 @@ pub(crate) mod stdlib_pump {
 
     /// Run the per-agent pumps on this thread: a worker's loop calls this to
     /// deliver its own events. That is the runtime reactors (its child
-    /// processes, ptys and fs watchers — each delivers only what this agent
+    /// processes, ptys, fs watchers and UDP sockets — each delivers only what this agent
     /// created) and the per-agent auxiliary pumps (zlib streams, …).
     #[unsafe(no_mangle)]
     pub extern "C" fn js_run_agent_pumps() -> i32 {
@@ -1023,10 +1028,6 @@ pub(crate) mod stdlib_pump {
         // first live handle appears (see `register_runtime_pump`) — a program
         // that never spawns links neither reactor.
         run_runtime_pumps();
-        // #4911: deliver queued UDP datagrams as `'message'` events. Lives in
-        // perry-runtime so node:dgram works without perry-stdlib linked.
-        // Zero-cost (one relaxed load) when no sockets are bound.
-        crate::module_hooks::dgram_pump();
         crate::process::js_process_ipc_drain();
         let f = STDLIB_PUMP_FN.load(Ordering::Acquire);
         if !f.is_null() {

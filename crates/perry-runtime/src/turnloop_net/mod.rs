@@ -537,6 +537,16 @@ pub fn tcp_listen(
     .unwrap_or_else(|| Err(no_loop()))
 }
 
+/// libuv answers a missing directory of a local endpoint with EACCES.
+fn pipe_listen_error(error: Error) -> NodeError {
+    let error = map_error(error, "listen");
+    #[cfg(unix)]
+    if error.code == "ENOENT" {
+        return errors::from_os(libc::EACCES, "listen");
+    }
+    error
+}
+
 /// Bind and listen on a local endpoint: a Unix-domain socket path, or a
 /// Windows named pipe (`\\.\pipe\...`). Removing a stale socket file is the
 /// caller's job, as it is in Node.
@@ -552,7 +562,7 @@ pub fn pipe_listen(id: i64, subsystem: u8, path: &Path, backlog: u32) -> NetResu
         let name = PipeName(path.to_path_buf());
         let handle = driver
             .pipe_listen(&name, &opts)
-            .map_err(|e| map_error(e, "listen"))?;
+            .map_err(pipe_listen_error)?;
         let mut entry = Entry::new(handle, subsystem, true);
         entry.path = Some(path.into());
         NET.with(|net| net.borrow_mut().entries.insert(id, entry));

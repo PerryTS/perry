@@ -773,6 +773,10 @@ unsafe extern "C" {
 /// The microtask/nextTick queues are `perry_thread_local!` either way, so
 /// draining those is confined to this worker.
 fn pump_worker_microtasks() {
+    // One turn of the loop runs its timers and immediates once, as Node does:
+    // an immediate that queues the next one leaves the poll, and with it this
+    // worker's sockets and messages, a turn in between.
+    let mut timers_ran = false;
     // Bounded so a job queue that re-arms itself cannot wedge the worker here.
     for _ in 0..4096 {
         // This worker's own events first (its child processes, ptys, fs
@@ -784,7 +788,9 @@ fn pump_worker_microtasks() {
         // (see the spawn body), this fires only timers whose closures live in
         // this worker's arena. That is what lets `await` of a timer — or of
         // anything a timer ultimately resolves — resume inside a worker.
-        ran += perry_runtime::timer::js_await_loop_tick_timers();
+        if !std::mem::replace(&mut timers_ran, true) {
+            ran += perry_runtime::timer::js_await_loop_tick_timers();
+        }
         // This worker's native completions (#11433 tags each with its owner
         // agent, so this settles only promises in this worker's heap): a
         // fetch's response lands here once a turn of the worker's own loop
@@ -1558,6 +1564,8 @@ fn worker_new_started(
                                 // timers and native completions still keep this agent alive.
                                 if CURRENT_WORKER_CLOSE_REQUESTED.with(Cell::get)
                                     || perry_runtime::event_pump::perry_has_work() == 0
+                                        && perry_runtime::timer::js_callback_timer_has_pending()
+                                            == 0
                                 {
                                     break 'reload;
                                 }

@@ -69,23 +69,23 @@ impl perry_ffi::handle_lifecycle::ParkedPayloadOwner for H2Payloads {
     }
 }
 
-/// Visit what the sessions and the streams hold.
+/// Visit what this agent's sessions and streams hold. Every agent visits its
+/// own, and their listener lists.
 pub(crate) fn scan(visitor: &mut GcRootVisitor<'_>) {
     fn listeners(lists: &mut HashMap<String, Vec<i64>>, visitor: &mut GcRootVisitor<'_>) {
         for callback in lists.values_mut().flatten() {
             visitor.visit_i64_slot(callback);
         }
     }
+    let agent = perry_ffi::agent_post::current_agent();
     let full_mark = visitor.is_full_mark();
     // A full mark reaches a parked record only through a word naming it.
     let skips = |id| full_mark && !perry_ffi::handle_lifecycle::payload_edges_are_rooted(id);
     perry_ffi::iter_handle_entries_of_mut::<Http2SessionHandle, _>(|id, session| {
-        if skips(id) {
+        if session.owner_agent != agent || skips(id) {
             return;
         }
-        if session.owner_agent == perry_ffi::agent_post::current_agent() {
-            visitor.visit_nanbox_f64_slot(&mut session.socket_value);
-        }
+        visitor.visit_nanbox_f64_slot(&mut session.socket_value);
         listeners(&mut session.listeners, visitor);
         for callback in session.close_callbacks.iter_mut() {
             visitor.visit_i64_slot(callback);
@@ -100,7 +100,7 @@ pub(crate) fn scan(visitor: &mut GcRootVisitor<'_>) {
         visitor.visit_i64_slot(&mut session.identity_callback);
     });
     perry_ffi::iter_handle_entries_of_mut::<Http2StreamHandle, _>(|id, stream| {
-        if skips(id) {
+        if stream.owner_agent != agent || skips(id) {
             return;
         }
         listeners(&mut stream.listeners, visitor);

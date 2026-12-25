@@ -287,6 +287,7 @@ pub(crate) fn register_turnloop_stream_handle(
     h2_id: i64,
 ) -> i64 {
     register_handle(Http2StreamHandle {
+        owner_agent: perry_ffi::agent_post::current_agent(),
         session_handle,
         id: h2_id,
         pending: false,

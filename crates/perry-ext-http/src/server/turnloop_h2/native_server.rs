@@ -370,7 +370,8 @@ fn undefined() -> f64 {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn listen(
     server_handle: i64,
-    host: &str,
+    path: Option<&str>,
+    host: Option<&str>,
     port: u16,
     backlog: u32,
     tls: Option<std::sync::Arc<perry_ext_net::ServerTls>>,
@@ -379,7 +380,7 @@ pub(crate) fn listen(
     _max_session_memory: usize,
     reuse_port: bool,
     no_delay: bool,
-) -> Result<(f64, u16, String), tl::NetError> {
+) -> Result<(u16, String), tl::NetError> {
     static REGISTERED: std::sync::Once = std::sync::Once::new();
     REGISTERED.call_once(|| assert!(tl::register_link_sink(LINK_SUBSYSTEM, sink)));
     let scope = TransientRootScope::enter();
@@ -408,16 +409,30 @@ pub(crate) fn listen(
     crate::server::server::with_base_server_mut(server_handle, |server| {
         server.transport_listener = listener.get()
     });
-    let bound = net::listen_tcp(
-        listener.get(),
-        host,
-        port,
-        backlog,
-        reuse_port,
-        no_delay,
-        tls,
-    )?;
-    Ok((listener.get(), bound.port, bound.address))
+    if let Some(path) = path {
+        net::listen_pipe(listener.get(), path, backlog, tls)?;
+        return Ok((0, path.to_string()));
+    }
+    let bind = |host| {
+        net::listen_tcp(
+            listener.get(),
+            host,
+            port,
+            backlog,
+            reuse_port,
+            no_delay,
+            tls.clone(),
+        )
+    };
+    // Node's default is every address, or every IPv4 one where IPv6 is missing.
+    let bound = match host {
+        Some(host) => bind(host),
+        None => bind("::").or_else(|error| match error.code.as_str() {
+            "EAFNOSUPPORT" | "EADDRNOTAVAIL" | "EINVAL" => bind("0.0.0.0"),
+            _ => Err(error),
+        }),
+    }?;
+    Ok((bound.port, bound.address))
 }
 
 #[cfg(test)]
