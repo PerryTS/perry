@@ -65,11 +65,7 @@ use crate::types::{DOUBLE, I32, I64, PTR};
 /// but a boxed async/closure local is read through its box cell and never
 /// observes that forwarding, so without this write-back a growing `unshift`
 /// inside an async fn left the variable reading `undefined` (#6229).
-pub(crate) fn emit_grow_mutator_writeback(
-    ctx: &mut FnCtx<'_>,
-    array_id: u32,
-    new_box: &str,
-) -> Result<()> {
+fn emit_grow_mutator_writeback(ctx: &mut FnCtx<'_>, array_id: u32, new_box: &str) -> Result<()> {
     if crate::scope_env::access::write_back_boxed_local(ctx, array_id, new_box)? {
         return Ok(());
     }
