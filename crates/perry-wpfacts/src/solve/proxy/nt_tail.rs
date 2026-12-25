@@ -764,6 +764,7 @@ impl Model {
             | Cons::StrSubstring { .. }
             | Cons::StrAt { .. }
             | Cons::StrReplace { .. }
+            | Cons::StrSplit { .. }
             | Cons::ClassReplace { .. }
             | Cons::Captures { .. }
             // A run's argument and result relays (DECISIONS 44 (b)): the

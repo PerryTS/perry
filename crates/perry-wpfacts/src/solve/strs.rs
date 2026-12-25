@@ -2426,6 +2426,86 @@ impl Model {
         Some(self.str_set(&atoms))
     }
 
+    /// Rule R-SPLIT-CONST, ECMA-262 22.1.3.23 `String.prototype.split(
+    /// separator, limit)` on a String receiver S with a String or absent
+    /// separator (a primitive has no own @@split; a program @@split on
+    /// String.prototype is the `sym_call` result beside this): the elements
+    /// of the result Array. Step 8: an undefined separator gives [S]; step
+    /// 10: an empty S gives [S] unless the separator is empty too; step 11:
+    /// an empty separator gives the code units of S; steps 13-17: the
+    /// substrings of S between the occurrences of the separator
+    /// (StringIndexOf, searched from the end of the last one). A limit only
+    /// truncates that list (steps 6, 9, 11, 15.c), so the pieces without a
+    /// limit hold every element with one. Exact when receiver and separator
+    /// hold ASCII constants only (code units are bytes): the union over
+    /// every (S, separator) pair within the per-step limit
+    /// `PLUS_PREFIXES_K`. `None` while an operand holds no value yet (its
+    /// arrival runs the rule again), `Some(None)`: any String, as before.
+    pub(crate) fn split_strs(&mut self, recv: NodeId, sep: NodeId) -> Option<Option<StrSet>> {
+        if self.finite_fallback {
+            return Some(None);
+        }
+        // Step 1 RequireObjectCoercible: an undefined or null receiver
+        // throws, it gives no result.
+        let ss = self.ascii_consts_but(recv, prim::UNDEF | prim::NULL)?;
+        let (qs, undef) = match sep {
+            NO_NODE => (Some(Vec::new()), true),
+            q => {
+                let x = &self.nodes[q as usize];
+                let undef = x.prim & prim::UNDEF != 0;
+                match x.prim == prim::UNDEF && x.pts.is_empty() {
+                    true => (Some(Vec::new()), true),
+                    false => (self.ascii_consts_but(q, prim::UNDEF)?, undef),
+                }
+            }
+        };
+        let (Some(ss), Some(qs)) = (ss, qs) else {
+            return Some(None);
+        };
+        if ss.len().saturating_mul(qs.len() + 1) > PLUS_PREFIXES_K {
+            return Some(None);
+        }
+        let mut atoms: Vec<Atom> = Vec::new();
+        let mut put = |m: &mut Self, p: &str| -> bool {
+            match m.str_const_atom(p) {
+                Some(a) => {
+                    if !atoms.contains(&a) {
+                        atoms.push(a);
+                    }
+                    atoms.len() <= PLUS_PREFIXES_K
+                }
+                None => false,
+            }
+        };
+        for s in &ss {
+            if undef && !put(self, s) {
+                return Some(None);
+            }
+            for q in &qs {
+                let ok = match (s.is_empty(), q.is_empty()) {
+                    (true, true) => true,
+                    (true, false) => put(self, s),
+                    (false, true) => (0..s.len()).all(|i| put(self, &s[i..i + 1])),
+                    (false, false) => {
+                        let mut pieces: Vec<&str> = s.split(q.as_str()).collect();
+                        if self.split_const_sabotage {
+                            pieces.pop();
+                        }
+                        pieces.into_iter().all(|p| put(self, p))
+                    }
+                };
+                if !ok {
+                    return Some(None);
+                }
+            }
+        }
+        // No pair has a piece: the result Array has no element yet.
+        if atoms.is_empty() {
+            return None;
+        }
+        Some(Some(self.str_set(&atoms)))
+    }
+
     /// Rule R-STR-FINITE (i). ECMA-262 10.4.3.5 StringGetOwnProperty: an
     /// own property of a String under an integer index `i` is the String of
     /// its one code unit at `i` when `0 <= i < length`, and no property

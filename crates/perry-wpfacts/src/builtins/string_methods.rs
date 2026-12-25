@@ -646,7 +646,19 @@ pub(super) fn string_method(m: &mut Model, call: CallId, name: &str) -> bool {
             }
             let a = site_tmpl(m, call, "Array");
             let fa = m.field_any(a);
-            m.add_prim(fa, prim::STR);
+            // Rule R-SPLIT-CONST: the pieces of constants
+            // (`Cons::StrSplit`); else any String.
+            match c.this {
+                ThisArg::Node(recv) if ops.len() <= 2 => {
+                    let sep = arg0.unwrap_or(NO_NODE);
+                    let k = Cons::StrSplit { dst: fa, recv, sep };
+                    m.cons(recv, k);
+                    if sep != NO_NODE {
+                        m.cons(sep, k);
+                    }
+                }
+                _ => m.add_prim(fa, prim::STR),
+            }
             ret_tok(m, call, a);
             return true;
         }

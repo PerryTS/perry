@@ -738,6 +738,7 @@ fn generate<'a>(
     g.m.elem_undef_sabotage = cfg.sabotage.as_deref() == Some("arrundef");
     g.m.copy_len_sabotage = cfg.sabotage.as_deref() == Some("copylen");
     g.m.str_finite_sabotage = cfg.sabotage.as_deref() == Some("strfinite");
+    g.m.split_const_sabotage = cfg.sabotage.as_deref() == Some("splitconst");
     g.m.text_sabotage = ["htmltag", "htmlrun", "textthis", "normkeep"]
         .into_iter()
         .find(|s| cfg.sabotage.as_deref() == Some(*s));

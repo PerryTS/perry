@@ -2773,6 +2773,9 @@ pub struct Model {
     /// of a String is any one-unit String, a `replace` is exact for one
     /// constant per operand only (rule R-STR-FINITE off).
     pub str_finite_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=splitconst`): rule
+    /// R-SPLIT-CONST leaves out the last piece.
+    pub(crate) split_const_sabotage: bool,
     /// The native method runs on what ToString (22.1.3 `String.prototype`
     /// methods) or unboxing makes of a receiver that is not that primitive
     /// (`builtins::converted_method`): the String entries of the call's

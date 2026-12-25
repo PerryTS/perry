@@ -802,6 +802,11 @@ pub fn map_cons(
             search: n(search),
             repl: n(repl),
         },
+        StrSplit { dst, recv, sep } => StrSplit {
+            dst: n(dst),
+            recv: n(recv),
+            sep: if sep == NO_NODE { NO_NODE } else { n(sep) },
+        },
         StrIndex {
             dst,
             recv,
@@ -1116,6 +1121,7 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | Captures { .. }
             | ObjTagProbe { .. }
             | StrReplace { .. }
+            | StrSplit { .. }
             | StrIndex { .. }
             | StrSubstring { .. }
             | StrAt { .. }
@@ -1160,6 +1166,7 @@ pub(super) fn read_dst(c: &Cons) -> Option<NodeId> {
         | CaseMap { dst, .. }
         | TextOp { dst, .. }
         | StrReplace { dst, .. }
+        | StrSplit { dst, .. }
         | StrIndex { dst, .. }
         | StrSubstring { dst, .. }
         | StrAt { dst, .. }
