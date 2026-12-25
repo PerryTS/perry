@@ -599,6 +599,23 @@ class CategoryRoutingTests(unittest.TestCase):
             self.assertEqual(selected(category, 'workflow_dispatch', {}, suite='all'),
                              [module['id'] for module in CATALOG['categories'][category]['modules']])
 
+    def test_extended_scheduled_routers_match_their_catalog(self):
+        import yaml
+        parent = "compiler-runtime.yml"
+        workflow = yaml.load(Path(".github/workflows", parent).read_text(), Loader=yaml.BaseLoader)
+        for key in CATALOG["entrypoints"][parent]["categories"]:
+            category = CATALOG["categories"][key]
+            route = category["route_job"]
+            guard = workflow["jobs"][route].get("if", "")
+            if route == "route":
+                # The primary router must still reject an unknown schedule.
+                self.assertNotIn("schedule", guard)
+                continue
+            crons = {row["cron"] for module in category["modules"]
+                     for row in module["original_events"].get("schedule", [])}
+            allowed = " || ".join(f"github.event.schedule == '{cron}'" for cron in sorted(crons))
+            self.assertIn(f"(github.event_name != 'schedule' || {allowed})", guard.split(" && "), route)
+
     def test_shared_parent_schedules_allow_inactive_sibling_routes(self):
         for parent in CATALOG['entrypoints'].values():
             for owner in parent['categories']:
