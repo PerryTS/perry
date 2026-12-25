@@ -89,7 +89,7 @@ pub(super) fn retain_late(
 }
 
 pub(super) fn finish(layouts: &mut ProgramLayouts, literals: &BTreeSet<u32>) {
-    for (id, family) in &mut layouts.families {
+    for (id, family) in layouts.families.iter_mut() {
         if !literals.contains(id) {
             continue;
         }
@@ -135,7 +135,7 @@ pub(super) fn record_keys(layouts: &mut ProgramLayouts, keys: BTreeMap<u32, Vec<
     layouts.digest.hash(&mut digest);
     keys.hash(&mut digest);
     layouts.digest = digest.finish();
-    layouts.literal_keys = keys;
+    layouts.literal_keys = keys.into();
 }
 
 #[cfg(test)]

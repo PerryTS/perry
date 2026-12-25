@@ -24,6 +24,7 @@
 use std::sync::RwLock;
 
 use crate::layout_ordinals::StaticWord;
+use crate::read_log::{hash_of, note, Query};
 use crate::types::{DOUBLE, I1, I32, I64, I8, PTR};
 
 static PROGRAM_PROTO_CENSUS: RwLock<Option<perry_hir::ProtoCensus>> = RwLock::new(None);
@@ -33,22 +34,38 @@ pub fn set_program_proto_census(census: Option<perry_hir::ProtoCensus>) {
     *PROGRAM_PROTO_CENSUS.write().unwrap() = census;
 }
 
-/// The object-cache key of the installed census.
-pub fn program_proto_census_key() -> String {
-    PROGRAM_PROTO_CENSUS
-        .read()
-        .unwrap()
-        .as_ref()
-        .map(perry_hir::ProtoCensus::cache_key)
-        .unwrap_or_default()
-}
-
 fn with_census<R>(f: impl FnOnce(&perry_hir::ProtoCensus) -> R) -> Option<R> {
     #[cfg(test)]
     if let Some(census) = TEST_CENSUS.with(|c| c.borrow().clone()) {
         return Some(f(&census));
     }
     PROGRAM_PROTO_CENSUS.read().unwrap().as_ref().map(f)
+}
+
+/// The two stores' answer to a question a module noted ([`crate::read_log`]);
+/// `None`: not a question to them.
+pub(crate) fn answer(query: &Query) -> Option<u64> {
+    Some(match query {
+        Query::MethodConstant(name) => hash_of(&census_method_constant(name)),
+        Query::CreateAddFree(name) => hash_of(&census_create_add_free(name)),
+        Query::PrototypeName(name) => hash_of(&is_prototype_name(name)),
+        Query::ShadowTests => hash_of(&shadow_tests()),
+        Query::ShadowNames => hash_of(&shadow_names()),
+        Query::ChainBlocker {
+            receiver,
+            chain,
+            method,
+        } => hash_of(&find_chain_blocker(*receiver, chain, method)),
+        _ => return None,
+    })
+}
+
+fn census_method_constant(name: &str) -> bool {
+    with_census(|c| c.method_is_constant(name)).unwrap_or(false)
+}
+
+fn census_create_add_free(name: &str) -> bool {
+    with_census(|c| c.create_add_free(name)).unwrap_or(false)
 }
 
 /// GUARDS3: what a program write may give one class's instances or its
@@ -100,37 +117,16 @@ impl ProgramShadowWrites {
 
 type ShadowWritesMap = ProgramShadowWrites;
 
-static PROGRAM_SHADOW_WRITES: RwLock<Option<(std::sync::Arc<ShadowWritesMap>, String)>> =
-    RwLock::new(None);
+static PROGRAM_SHADOW_WRITES: RwLock<Option<std::sync::Arc<ShadowWritesMap>>> = RwLock::new(None);
 
 /// Install the program's shadow-write facts (driver, before module codegen;
 /// `None`: no whole-program facts, every site keeps its tests).
 pub fn set_program_shadow_writes(writes: Option<ShadowWritesMap>) {
-    *PROGRAM_SHADOW_WRITES.write().unwrap() = writes.map(|w| {
-        use std::hash::{Hash, Hasher};
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        w.hash(&mut h);
-        let key = format!("{}:{:016x}", w.classes.len(), h.finish());
-        (std::sync::Arc::new(w), key)
-    });
-}
-
-/// The object-cache key of the installed shadow-write facts.
-pub fn program_shadow_writes_key() -> String {
-    PROGRAM_SHADOW_WRITES
-        .read()
-        .unwrap()
-        .as_ref()
-        .map(|(_, k)| k.clone())
-        .unwrap_or_default()
+    *PROGRAM_SHADOW_WRITES.write().unwrap() = writes.map(std::sync::Arc::new);
 }
 
 fn shadow_writes() -> Option<std::sync::Arc<ShadowWritesMap>> {
-    PROGRAM_SHADOW_WRITES
-        .read()
-        .unwrap()
-        .as_ref()
-        .map(|(w, _)| w.clone())
+    PROGRAM_SHADOW_WRITES.read().unwrap().clone()
 }
 
 /// GUARDS3: why a lookup of `method` along `chain` (prototype class ids,
@@ -141,6 +137,19 @@ fn shadow_writes() -> Option<std::sync::Arc<ShadowWritesMap>> {
 /// keeps its [[Prototype]]; the holder keeps its `method` (its own
 /// [[Prototype]] is past the member).
 pub(crate) fn chain_blocker(receiver: Option<u32>, chain: &[u32], method: &str) -> Option<String> {
+    let blocker = find_chain_blocker(receiver, chain, method);
+    note(
+        || Query::ChainBlocker {
+            receiver,
+            chain: chain.to_vec(),
+            method: method.to_string(),
+        },
+        || hash_of(&blocker),
+    );
+    blocker
+}
+
+fn find_chain_blocker(receiver: Option<u32>, chain: &[u32], method: &str) -> Option<String> {
     let Some(w) = shadow_writes() else {
         return Some("no facts".into());
     };
@@ -213,7 +222,11 @@ pub(crate) fn class_unshadowed(
 /// and can no object gain an own property of that name except through a
 /// write that sets its shadow bit?
 pub fn method_is_constant(name: &str) -> bool {
-    let proved = with_census(|c| c.method_is_constant(name)).unwrap_or(false);
+    let proved = census_method_constant(name);
+    note(
+        || Query::MethodConstant(name.to_string()),
+        || hash_of(&proved),
+    );
     if proved {
         crate::verify_facts::consumed(
             crate::verify_facts::Fact::ProtoHolder,
@@ -227,7 +240,11 @@ pub fn method_is_constant(name: &str) -> bool {
 /// prototype is a closed literal never intercepted (`ProtoCensus::
 /// create_add_free`)? False with no census installed.
 pub(crate) fn create_add_free(name: &str) -> bool {
-    let proved = with_census(|c| c.create_add_free(name)).unwrap_or(false);
+    let proved = census_create_add_free(name);
+    note(
+        || Query::CreateAddFree(name.to_string()),
+        || hash_of(&proved),
+    );
     if proved {
         crate::verify_facts::consumed(
             crate::verify_facts::Fact::ProtoAdd,
@@ -243,13 +260,20 @@ pub(crate) fn create_add_free(name: &str) -> bool {
 /// compile-time family birth never does, so its keys must not be one. True
 /// with no census installed.
 pub(crate) fn is_prototype_name(name: &str) -> bool {
-    with_census(|c| c.prototype_names().any(|n| n == name)).unwrap_or(true)
+    let known = with_census(|c| c.prototype_names().any(|n| n == name)).unwrap_or(true);
+    note(
+        || Query::PrototypeName(name.to_string()),
+        || hash_of(&known),
+    );
+    known
 }
 
 /// Must a binding site test the shadow bits (a dynamic write or a relink
 /// exists somewhere in the program)?
 pub(crate) fn shadow_tests() -> bool {
-    with_census(perry_hir::ProtoCensus::shadow_reachable).unwrap_or(true)
+    let tests = with_census(perry_hir::ProtoCensus::shadow_reachable).unwrap_or(true);
+    note(|| Query::ShadowTests, || hash_of(&tests));
+    tests
 }
 
 /// No compiled or interpreted operation can relink a constructor's heritage.
@@ -279,13 +303,15 @@ pub(crate) fn heritage_is_unrelinked(ctx: &crate::expr::FnCtx<'_>, class_id: u32
 /// names), `receiver` when it is also a receiver's (a constant member in a
 /// program with a dynamic write or relink).
 pub(crate) fn shadow_names() -> Vec<(String, bool)> {
-    with_census(|c| {
+    let names: Vec<(String, bool)> = with_census(|c| {
         let receiver: std::collections::BTreeSet<&String> = c.shadow_names().collect();
         c.prototype_names()
             .map(|n| (n.clone(), receiver.contains(n)))
             .collect()
     })
-    .unwrap_or_default()
+    .unwrap_or_default();
+    note(|| Query::ShadowNames, || hash_of(&names));
+    names
 }
 
 #[cfg(test)]

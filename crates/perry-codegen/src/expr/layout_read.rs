@@ -1540,26 +1540,11 @@ fn run_target(ctx: &mut FnCtx<'_>, property: &str, value: &Expr) -> Option<RunPl
         .filter_map(|(k, _)| k.name())
         .collect();
     let value = run_value(value, &keys);
-    let descends = |mut c: u32| {
-        for _ in 0..64 {
-            if c == class_id {
-                return true;
-            }
-            match fams.get(&c) {
-                Some(f) if f.parent_class_id != 0 => c = f.parent_class_id,
-                _ => return false,
-            }
-        }
-        false
-    };
     // Every family layout descending from the class holds the key at the
     // same position and slot: the run's check proves the receiver one of
     // them, so each store of the run needs no receiver test of its own.
     let slot = own.keys[pos].1;
-    for f in fams.values() {
-        if !descends(f.class_id) {
-            continue;
-        }
+    for f in ctx.program_layouts.descending_from(class_id) {
         if f.keys.get(pos).map(|(k, s)| (k.name(), *s)) != Some((Some(property), slot))
             || f.variants.iter().any(|v| {
                 v.keys.get(pos).map(|(k, s)| (k.name(), *s)) != Some((Some(property), slot))
@@ -1776,11 +1761,11 @@ fn run_arm(
 /// or an ordinary MIXED evaluation word. The runtime recovers the immutable
 /// family descriptor from the live record and verifies the requested family.
 fn emit_family_word_test(blk: &mut crate::block::LlBlock, word: &str) -> String {
-    let plan = crate::layout_ordinals::current_plan();
-    let base = (crate::runtime_abi::LAYOUT_TAG | plan.family_first)
+    let (family_first, family_count) = crate::layout_ordinals::family_block();
+    let base = (crate::runtime_abi::LAYOUT_TAG | family_first)
         .wrapping_sub(crate::runtime_abi::LAYOUT_ROW_BIAS);
     let rel = blk.sub(I32, word, &(base as i32).to_string());
-    let in_static = blk.icmp_ult(I32, &rel, &plan.family_count.to_string());
+    let in_static = blk.icmp_ult(I32, &rel, &family_count.to_string());
     let kind = blk.and(
         I32,
         word,

@@ -125,65 +125,70 @@ pub(super) fn compile_module_job(
         object_output_dir.join(format!("{}.{}", obj_name, ext))
     };
 
-    if let Some((key, cached_path, ffi_symbols, seeds)) = cache_key.and_then(|k| {
-        object_cache
-            .lookup_path_with_ffi(k)
-            .map(|(p, s, seeds)| (k, p, s, seeds))
-    }) {
-        let cached_symbols: Vec<&str> = ffi_symbols.iter().map(String::as_str).collect();
-        validate_module_ffi_symbols(
-            &ctx.native_routing,
-            &hir_module.name,
-            "cached",
-            &cached_symbols,
-        )?;
-        // Design step 4: a hit replays the module's static shape
-        // seeds exactly as the skipped codegen reported them, so the
-        // seed unit is the same cold and warm. A sidecar that does not
-        // decode was already a miss in the lookup, so a hit never drops
-        // a seed.
-        program_static_seeds
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .extend(seeds);
-        // #6439: a hit skips `compile_module`, so the manifest stored
-        // beside the `.o` stands in for its emissions and is checked
-        // against the providers computed from HIR, exactly as a fresh
-        // compile is: the same source links (or is refused) the same
-        // way cold and warm.
-        check_module_providers(&program_providers, &hir_module.name, &cached_symbols)?;
-        // #7167: `-o` must name the same file whether the object cache
-        // was warm or cold. A linking compile can hand the linker the
-        // cache path directly — the bytes are the bytes and nothing
-        // else looks at them — but `--no-link` promised the user a file
-        // at `-o`, so a hit has to materialise one there too. Copy
-        // rather than hand back the cache path: the cache entry is
-        // shared with every other build and must not become an output
-        // the user may overwrite or delete.
-        let hit_path = if args.no_link {
-            fs::copy(&cached_path, &obj_path).map_err(|e| {
-                format!(
-                    "failed to write cached object to {}: {}",
-                    obj_path.display(),
-                    e
-                )
-            })?;
-            obj_path
+    let check_slice = super::super::object_cache::check_key_slice();
+    let mut told_the_same = None;
+    if let Some((entry, (cached_path, ffi_symbols, seeds))) =
+        cache_key.and_then(|k| object_cache.lookup_told(k, &opts))
+    {
+        if check_slice {
+            told_the_same = Some((entry, cached_path));
         } else {
-            cached_path
-        };
-        return Ok(NativeObjectArtifact {
-            path: hit_path,
-            bytes: None,
-            fingerprint: format!("cache:{:016x}", key),
-            cleanup_after_link: false,
-            // The *cache* was reused either way — that is what the
-            // hit/miss stats and the `--keep-intermediates` exemption
-            // are about. The label printed below keys on whether the
-            // path we are reporting is the cache's or the user's.
-            reused_cache_path: true,
-            stored_cache_path: false,
-        });
+            let key = entry.key;
+            let cached_symbols: Vec<&str> = ffi_symbols.iter().map(String::as_str).collect();
+            validate_module_ffi_symbols(
+                &ctx.native_routing,
+                &hir_module.name,
+                "cached",
+                &cached_symbols,
+            )?;
+            // Design step 4: a hit replays the module's static shape
+            // seeds exactly as the skipped codegen reported them, so the
+            // seed unit is the same cold and warm. A sidecar that does not
+            // decode was already a miss in the lookup, so a hit never drops
+            // a seed.
+            program_static_seeds
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .extend(seeds);
+            // #6439: a hit skips `compile_module`, so the manifest stored
+            // beside the `.o` stands in for its emissions and is checked
+            // against the providers computed from HIR, exactly as a fresh
+            // compile is: the same source links (or is refused) the same
+            // way cold and warm.
+            check_module_providers(&program_providers, &hir_module.name, &cached_symbols)?;
+            // #7167: `-o` must name the same file whether the object cache
+            // was warm or cold. A linking compile can hand the linker the
+            // cache path directly — the bytes are the bytes and nothing
+            // else looks at them — but `--no-link` promised the user a file
+            // at `-o`, so a hit has to materialise one there too. Copy
+            // rather than hand back the cache path: the cache entry is
+            // shared with every other build and must not become an output
+            // the user may overwrite or delete.
+            let hit_path = if args.no_link {
+                fs::copy(&cached_path, &obj_path).map_err(|e| {
+                    format!(
+                        "failed to write cached object to {}: {}",
+                        obj_path.display(),
+                        e
+                    )
+                })?;
+                obj_path
+            } else {
+                cached_path
+            };
+            return Ok(NativeObjectArtifact {
+                path: hit_path,
+                bytes: None,
+                fingerprint: format!("cache:{:016x}", key),
+                cleanup_after_link: false,
+                // The *cache* was reused either way — that is what the
+                // hit/miss stats and the `--keep-intermediates` exemption
+                // are about. The label printed below keys on whether the
+                // path we are reporting is the cache's or the user's.
+                reused_cache_path: true,
+                stored_cache_path: false,
+            });
+        }
     }
 
     // PERRY_DEV_VERBOSE=1: report the per-module HIR + cache key on
@@ -234,6 +239,11 @@ pub(super) fn compile_module_job(
     // everything recorded on this worker thread between these two
     // calls belongs to this module and nothing else.
     perry_codegen::ext_registry::begin_module_capture();
+    let read_log = perry_codegen::read_log::ReadLog::default();
+    let logged = perry_codegen::read_log::enter(cache_key.map(|_| read_log.clone()));
+    let module_store = unit_store
+        .as_ref()
+        .map(|store| store.for_module(&module_name));
     let compiled = if let Some(session) = &typed_feedback {
         let result = super::super::typed_feedback_profile::compile(
             session,
@@ -245,13 +255,10 @@ pub(super) fn compile_module_job(
         drop(owned_hir);
         result
     } else {
-        let _store = perry_codegen::unit_cache::enter(
-            unit_store
-                .as_ref()
-                .map(|store| store.for_module(&module_name)),
-        );
+        let _store = perry_codegen::unit_cache::enter(module_store.clone());
         perry_codegen::compile_module_owned(owned_hir, opts)
     };
+    drop(logged);
     let module_static_seeds = perry_codegen::take_module_static_seeds();
     let object_code = compiled.map_err(|e| {
         perry_codegen::ext_registry::take_module_capture();
@@ -262,6 +269,19 @@ pub(super) fn compile_module_job(
             e
         )
     })?;
+    let entry = super::super::object_cache::ToldEntry::new(
+        cache_key.unwrap_or_default(),
+        module_store.map(|store| store.units()).unwrap_or_default(),
+        read_log.reads(),
+    );
+    if let Some((stored, path)) = &told_the_same {
+        stored.check(&entry, path, &object_code, &module_name)?;
+        if std::env::var("PERRY_DEV_VERBOSE").as_deref() == Ok("1") {
+            eprintln!("  • key slice checked: {module_name}");
+        }
+    }
+    let reduced_key = cache_key;
+    let cache_key = cache_key.map(|_| entry.key);
     let emitted_ffi_symbols = perry_codegen::ext_registry::take_module_capture();
     check_module_providers(&program_providers, &module_name, &emitted_ffi_symbols)?;
     validate_module_ffi_symbols(
@@ -289,6 +309,7 @@ pub(super) fn compile_module_job(
             .store_static_seeds(k, &module_static_seeds)
             .then(|| object_cache.store_and_get_path(k, &object_code))
             .flatten()
+            .inspect(|_| object_cache.remember(reduced_key.unwrap_or_default(), &entry))
     }) {
         // #7167: handing back the cache path saves a copy for a
         // compile that is going to *link* — the linker is the only
