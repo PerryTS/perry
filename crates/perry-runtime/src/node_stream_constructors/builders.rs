@@ -960,6 +960,16 @@ pub extern "C" fn js_node_stream_readable_from_options(iterable: f64, opts: f64)
     let iterable = scope.root_nanbox_f64(iterable);
     let options = readable_from_options(opts);
     let readable = scope.root_nanbox_f64(js_node_stream_readable_new(options));
+    read_from(readable.get_nanbox_f64(), iterable.get_nanbox_f64());
+    readable.get_nanbox_f64()
+}
+
+/// Make `iterable` the source of the new `readable`: node's `from()` on a
+/// Readable, or on the readable side of a Duplex.
+pub(super) fn read_from(readable: f64, iterable: f64) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let readable = scope.root_nanbox_f64(readable);
+    let iterable = scope.root_nanbox_f64(iterable);
     let read = scope.root_raw_mut_ptr(js_closure_alloc(
         crate::fn_info!(from_read, 1; with_declared(0)),
         0,
@@ -1029,7 +1039,6 @@ pub extern "C" fn js_node_stream_readable_from_options(iterable: f64, opts: f64)
             }
         }
     }
-    readable.get_nanbox_f64()
 }
 
 extern "C" fn transform_prefinish(_: *const ClosureHeader, this: crate::closure::JsThis) -> f64 {
@@ -1043,6 +1052,11 @@ extern "C" fn transform_prefinish(_: *const ClosureHeader, this: crate::closure:
 extern "C" fn from_read(_: *const ClosureHeader, this: crate::closure::JsThis, _: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(this.as_f64());
+    if readable_chunks_nonempty(stream.get_nanbox_f64()) {
+        // The buffered items answer this read; the read after the last one
+        // asks for more or finds the end.
+        super::super::read_more::note_push(stream.get_nanbox_f64());
+    }
     if get_hidden_value(stream.get_nanbox_f64(), READABLE_SOURCE_ITERATOR_KEY).is_some() {
         if !readable_chunks_nonempty(stream.get_nanbox_f64()) {
             super::super::readable_from_iterator::pull(stream.get_nanbox_f64());
@@ -1062,6 +1076,28 @@ extern "C" fn from_read(_: *const ClosureHeader, this: crate::closure::JsThis, _
     f64::from_bits(TAG_UNDEFINED)
 }
 
+/// Give a `Duplex.from` that only writes the destroy hook of one that reads.
+pub(super) fn set_from_destroy(stream: f64) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    let destroy = js_closure_alloc(crate::fn_info!(from_destroy, 2), 0);
+    set_hidden_value(
+        stream.get_nanbox_f64(),
+        STREAM_DESTROY_KEY,
+        box_pointer(destroy as *const u8),
+    );
+}
+
+/// Whether [`read_from`] gave `stream` its source.
+pub(crate) fn reads_a_source(stream: f64) -> bool {
+    get_hidden_value(stream, hidden_read_key())
+        .filter(|read| JSValue::from_bits(read.to_bits()).is_pointer())
+        .and_then(|read| {
+            crate::closure::closure_info(raw_ptr_from_value(read) as *const ClosureHeader)
+        })
+        .is_some_and(|info| info.code == from_read as *const u8)
+}
+
 extern "C" fn from_destroy(
     _: *const ClosureHeader,
     this: crate::closure::JsThis,
@@ -1072,7 +1108,12 @@ extern "C" fn from_destroy(
     let stream = scope.root_nanbox_f64(this.as_f64());
     let err = scope.root_nanbox_f64(err);
     let callback = scope.root_nanbox_f64(callback);
-    super::super::async_iterator::call_source_iterator_return(stream.get_nanbox_f64());
+    super::pipeline::destroy_duplex_sink(stream.get_nanbox_f64(), err.get_nanbox_f64());
+    // The iterator of a destroyed source rejects by itself; `return()` would
+    // settle the read that waits for it as the end.
+    if !super::pipeline::destroy_duplex_source(stream.get_nanbox_f64(), err.get_nanbox_f64()) {
+        super::super::async_iterator::call_source_iterator_return(stream.get_nanbox_f64());
+    }
     set_hidden_value(
         stream.get_nanbox_f64(),
         READABLE_SOURCE_ITERATOR_KEY,

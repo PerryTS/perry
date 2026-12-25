@@ -580,6 +580,9 @@ pub(super) fn readable_listener_added(stream: f64) {
         }
         return;
     }
+    if readable_is_flowing(s()) && super::readable_from_iterator::read_by_listener(s()) {
+        set_hidden_value(s(), Slot::ReadableFlowing, f64::from_bits(TAG_NULL));
+    }
     if empty && has_read_hook(s()) && !super::read_in_flight(s()) {
         super::read_more::schedule_read_zero(s());
     }
@@ -631,6 +634,12 @@ pub(super) fn resume_readable_stream(stream: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(stream);
     let s = || stream.get_nanbox_f64();
+    if super::readable_from_iterator::read_by_listener(s()) {
+        // Not paused either: a later 'data' listener starts the flow.
+        set_hidden_value(s(), Slot::ReadableFlowing, f64::from_bits(TAG_NULL));
+        schedule_readable_resume(s());
+        return s();
+    }
     set_hidden_value(s(), Slot::ReadableFlowing, f64::from_bits(TAG_TRUE));
     flush_pending_readable_chunks(s());
     schedule_readable_from_drain(s());
@@ -749,7 +758,21 @@ pub(super) fn pipe_stream_to_destination(stream: f64, dest: f64, end_dest: bool)
     );
     flush_pending_readable_chunks(stream.get_nanbox_f64());
     schedule_readable_from_drain(stream.get_nanbox_f64());
+    if has_truthy_hidden(stream.get_nanbox_f64(), hidden_end_emitted_key()) {
+        // node's `pipe`: `if (state.endEmitted) process.nextTick(endFn)`.
+        let tick = js_closure_alloc(crate::fn_info!(end_late_destinations, 0), 1);
+        js_closure_set_capture_f64(tick, 0, stream.get_nanbox_f64());
+        crate::builtins::js_queue_next_tick(tick as i64);
+    }
     dest.get_nanbox_f64()
+}
+
+extern "C" fn end_late_destinations(
+    closure: *const ClosureHeader,
+    _this: crate::closure::JsThis,
+) -> f64 {
+    end_pipe_destinations(js_closure_get_capture_f64(closure, 0));
+    f64::from_bits(TAG_UNDEFINED)
 }
 
 fn is_small_native_handle_destination(value: f64) -> bool {
@@ -873,20 +896,24 @@ pub(super) fn schedule_readable_event(stream: f64) {
 }
 
 pub(super) fn queue_readable_event(stream: f64) {
-    if has_truthy_hidden(stream, hidden_readable_scheduled_key())
-        || stream_listener_count_for_event(stream, literal_string_value(b"readable")) == 0
-    {
+    if has_truthy_hidden(stream, hidden_readable_scheduled_key()) {
+        return;
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    let event = literal_string_value(b"readable");
+    if stream_listener_count_for_event(stream.get_nanbox_f64(), event) == 0 {
         return;
     }
     set_hidden_value(
-        stream,
+        stream.get_nanbox_f64(),
         hidden_readable_scheduled_key(),
         f64::from_bits(TAG_TRUE),
     );
     // node's `emitReadable`: the event fires from the next-tick queue, ahead
     // of promise jobs and in order with the stream's other ticks.
     let closure = js_closure_alloc(crate::fn_info!(ns_readable_event_microtask, 0), 1);
-    js_closure_set_capture_ptr(closure, 0, stream.to_bits() as i64);
+    js_closure_set_capture_ptr(closure, 0, stream.get_nanbox_u64() as i64);
     crate::builtins::js_queue_next_tick(closure as i64);
 }
 
