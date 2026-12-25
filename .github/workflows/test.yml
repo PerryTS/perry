@@ -3237,6 +3237,8 @@ jobs:
     needs: plan
     if: fromJSON(needs.plan.outputs.plan).jobs.gap_suite
     runs-on: ubuntu-latest
+    outputs:
+      attempt: ${{ github.run_attempt }}
     steps:
       - name: Checkout repository (inline git)
         shell: bash
@@ -3301,6 +3303,8 @@ jobs:
     runs-on: ubuntu-latest
     # A hang bound well above a cold build of the instrumented graph.
     timeout-minutes: 60
+    outputs:
+      attempt: ${{ github.run_attempt }}
     steps:
       - name: Checkout repository (inline git)
         shell: bash
@@ -3680,6 +3684,8 @@ jobs:
       - name: Select the program cases this PR owns
         id: scope
         env:
+          FAST_ATTEMPT: ${{ needs.gap-suite-build.outputs.attempt }}
+          INSTR_ATTEMPT: ${{ needs.gap-suite-build-instr.outputs.attempt }}
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -3691,9 +3697,17 @@ jobs:
             --expected-head "$PR_HEAD_SHA" | python3 scripts/test_owners.py)"
           printf '%s\n' "${selectors:-(none)}"
           { echo 'selectors<<PERRY_EOF'; printf '%s\n' "$selectors"; echo 'PERRY_EOF'; } >> "$GITHUB_OUTPUT"
-      # Leave room for auto mode's per-feature runtimes in target/perry-auto-*.
+          # A job-only retry can outlive the one-day artifacts. Never mix a
+          # fresh build with an older one or mask a failed download.
+          if [[ -n "$selectors" ]]; then
+            if [[ "$FAST_ATTEMPT" == "$GITHUB_RUN_ATTEMPT" && "$INSTR_ATTEMPT" == "$GITHUB_RUN_ATTEMPT" ]]; then
+              echo "build_source=artifact" >> "$GITHUB_OUTPUT"
+            else
+              echo "build_source=local" >> "$GITHUB_OUTPUT"
+            fi
+          fi
       - name: Free up disk space (Linux)
-        if: steps.scope.outputs.selectors != ''
+        if: steps.scope.outputs.build_source == 'local'
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
       - name: Install Rust toolchain
         if: steps.scope.outputs.selectors != ''
@@ -3701,7 +3715,7 @@ jobs:
       - uses: ./.github/actions/setup-llvm23
         if: steps.scope.outputs.selectors != ''
       - uses: ./.github/actions/perry-rust-cache
-        if: steps.scope.outputs.selectors != ''
+        if: steps.scope.outputs.build_source == 'local'
         with:
           key: gap-suite-build
       - name: Setup Node.js
@@ -3712,20 +3726,26 @@ jobs:
       - name: Install the npm packages the oracle imports
         if: steps.scope.outputs.selectors != ''
         run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Rebuild both variants on a partial retry
+        if: steps.scope.outputs.build_source == 'local'
+        run: |
+          cargo build-perry --release
+          scripts/gc_call_effects/sidecars.sh target/release
+          scripts/build_instr_runtime.sh
       - name: Download the shared fast-mode build
-        if: steps.scope.outputs.selectors != ''
+        if: steps.scope.outputs.build_source == 'artifact'
         uses: ./.github/actions/perry/actions/download-artifact # v8
         with:
           name: gap-suite-fast-build
           path: target/release
       - name: Download the instrumented build
-        if: steps.scope.outputs.selectors != ''
+        if: steps.scope.outputs.build_source == 'artifact'
         uses: ./.github/actions/perry/actions/download-artifact # v8
         with:
           name: gap-suite-instr-build
           path: target/release
       - name: Ensure the downloaded compiler is executable
-        if: steps.scope.outputs.selectors != ''
+        if: steps.scope.outputs.build_source == 'artifact'
         run: chmod +x target/release/perry
       - name: Run the selected cases (auto mode)
         if: steps.scope.outputs.selectors != ''

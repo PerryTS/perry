@@ -259,12 +259,62 @@ class CategoryRoutingTests(unittest.TestCase):
             download = next(s for s in steps if s.get("uses", "").endswith("/download-artifact")
                             and s["with"]["name"] == upload["with"]["name"])
             self.assertEqual(download["with"]["path"], "target/release")
-            self.assertEqual(download["if"], "steps.scope.outputs.selectors != ''")
+            self.assertEqual(download["if"], "steps.scope.outputs.build_source == 'artifact'")
+            self.assertNotIn("continue-on-error", download)
         commands = "\n".join(step.get("run", "") for step in steps)
-        self.assertNotIn("cargo build", commands)
-        self.assertNotIn("build_instr_runtime.sh", commands)
+        for step in steps:
+            if "cargo build" in step.get("run", "") or "build_instr_runtime.sh" in step.get("run", ""):
+                self.assertEqual(step["if"], "steps.scope.outputs.build_source == 'local'")
         self.assertLess(commands.index("chmod +x target/release/perry"), commands.index("scripts/parity.py run"))
         self.assertIn("--mode auto", commands)
+
+    def test_scoped_parity_rebuilds_only_for_selected_cases_on_partial_retries(self):
+        import os
+        import subprocess
+        import tempfile
+        import yaml
+
+        jobs = yaml.load(Path(".github/workflows/test.yml").read_text(), Loader=yaml.BaseLoader)["jobs"]
+        steps = jobs["parity-scoped"]["steps"]
+        scope = next(s for s in steps if s.get("id") == "scope")
+        for key, job in (("FAST_ATTEMPT", "gap-suite-build"), ("INSTR_ATTEMPT", "gap-suite-build-instr")):
+            self.assertEqual(jobs[job]["outputs"]["attempt"], "${{ github.run_attempt }}")
+            self.assertEqual(scope["env"][key], "${{ needs." + job + ".outputs.attempt }}")
+
+        # Use the real selector with a deterministic PR file list.
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp, "output")
+            for attempt, fast, instr, path, source in (
+                ("1", "1", "1", "fs", "artifact"),
+                ("2", "2", "2", "fs", "artifact"),
+                ("2", "1", "1", "fs", "local"),
+                ("2", "1", "2", "fs", "local"),
+                ("2", "2", "1", "fs", "local"),
+                ("2", "1", "1", "gc", None),
+            ):
+                output.write_text("")
+                env = dict(os.environ, GITHUB_OUTPUT=str(output), GITHUB_RUN_ATTEMPT=attempt,
+                           FAST_ATTEMPT=fast, INSTR_ATTEMPT=instr, SUBJECT=path,
+                           REPOSITORY="fixture", PR_NUMBER="1", PR_HEAD_SHA="abc")
+                stub = """
+                python3() {
+                  case "$1" in
+                    scripts/ci_pr_files.py) echo "crates/perry-runtime/src/$SUBJECT/mod.rs";;
+                    *) [[ "${2:-}" == --self-test ]] || command python3 "$@";;
+                  esac
+                }
+                """
+                subprocess.run(["bash", "-c", stub + scope["run"]], env=env, check=True, capture_output=True)
+                lines = [line for line in output.read_text().splitlines() if line.startswith("build_source=")]
+                self.assertEqual(lines, [] if source is None else ["build_source=" + source])
+
+        local = [s for s in steps if s.get("if") == "steps.scope.outputs.build_source == 'local'"]
+        self.assertTrue(any(s.get("uses", "").endswith("/perry-rust-cache") for s in local))
+        self.assertTrue(any("Free up disk space" in s.get("name", "") for s in local))
+        commands = "\n".join(s.get("run", "") for s in local)
+        self.assertIn("cargo build-perry --release", commands)
+        self.assertIn("scripts/gc_call_effects/sidecars.sh target/release", commands)
+        self.assertIn("scripts/build_instr_runtime.sh", commands)
 
     def test_gate_requires_planned_scoped_parity_when_a_producer_skips(self):
         import os
