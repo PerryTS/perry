@@ -1,0 +1,1 @@
+The compile of an async generator that delegates to itself (`yield* h(n - 1)`, `for await` over itself, or two generators in a cycle) ends. The whole-program facts gave each `await` of such a step a new run, whose generator objects were new runs again. A step now keeps the run of the place its generator was made at (#18151).

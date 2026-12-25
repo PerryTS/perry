@@ -2040,6 +2040,7 @@ mod animoom5;
 mod any_key_builtin_method;
 mod arguments_iterator;
 mod arr_absent;
+mod async_step_self_call;
 mod atomics_wait_decl;
 mod b1_conv;
 mod birth1;
