@@ -3,6 +3,8 @@
 
 use super::{payload_events as events, payload_socket as socket, payload_transport as p};
 use perry_ffi::{ErrorKind, JsThis, JsValue, RawClosureHeader, TransientRootScope};
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 unsafe extern "C" {
     fn js_abort_signal_add_listener(signal: *mut u8, event: f64, listener: f64);
@@ -49,6 +51,41 @@ pub fn backlog(value: f64) -> u32 {
     } else {
         BACKLOG
     }
+}
+
+/// The socket file a listener created, for `close()` to remove. By then a
+/// relative path can lead elsewhere, and the file can be someone else's.
+pub struct SocketFile {
+    path: PathBuf,
+    identity: (u64, u64, Option<SystemTime>),
+}
+
+impl SocketFile {
+    /// Taken right after the bind. `None` for a name that is no file.
+    pub fn new(path: &str) -> Option<Self> {
+        let path = std::path::absolute(path).ok()?;
+        let identity = identity(&path)?;
+        Some(SocketFile { path, identity })
+    }
+
+    pub fn remove(self) {
+        if identity(&self.path) == Some(self.identity) {
+            let _ = std::fs::remove_file(self.path);
+        }
+    }
+}
+
+/// An inode number is used again, so its creation time is a part of it.
+#[cfg(unix)]
+fn identity(path: &Path) -> Option<(u64, u64, Option<SystemTime>)> {
+    use std::os::unix::fs::MetadataExt;
+    let file = std::fs::symlink_metadata(path).ok()?;
+    Some((file.dev(), file.ino(), file.created().ok()))
+}
+
+#[cfg(not(unix))]
+fn identity(_: &Path) -> Option<(u64, u64, Option<SystemTime>)> {
+    None
 }
 
 /// The callback of `listen()`: its last argument, when that is a function.
@@ -102,7 +139,8 @@ pub fn listen_target(args: &[f64]) -> ListenTarget {
         }
         if target.path.is_none() {
             // SAFETY: a rooted live value.
-            target.host = unsafe { crate::jsvalue_to_owned_string(second.get()) };
+            target.host = unsafe { crate::jsvalue_to_owned_string(second.get()) }
+                .filter(|host| !host.is_empty());
             if !is_nullish(first.get()) && !is_function(first.get()) {
                 target.port = valid_port(first.get());
             }
@@ -132,7 +170,7 @@ pub fn listen_target(args: &[f64]) -> ListenTarget {
     }
     // SAFETY: rooted live values.
     unsafe {
-        target.host = crate::jsvalue_to_owned_string(field("host").get());
+        target.host = host_name(field("host").get());
         target.backlog = js_number_from_value(field("backlog").get());
         if target.backlog == 0.0 || target.backlog.is_nan() {
             target.backlog = backlog_arg();
@@ -143,6 +181,50 @@ pub fn listen_target(args: &[f64]) -> ListenTarget {
         target.exclusive = reuse_port || js_is_truthy(field("exclusive").get()) != 0;
     }
     target
+}
+
+/// A host that Node ignores and an `http2` server obeys: `hostname` in the
+/// options, or a string after another argument. A server that asked for one
+/// address must not open on all of them.
+pub fn ignored_host(args: &[f64]) -> Option<String> {
+    let scope = TransientRootScope::enter();
+    let args: Vec<_> = args.iter().map(|&arg| scope.root_nanbox(arg)).collect();
+    let (options, rest) = args.split_first()?;
+    // A string that is a number is a backlog.
+    let later = rest
+        .iter()
+        .rev()
+        .find_map(|arg| pipe_name(arg.get()))
+        .filter(|host| !host.is_empty());
+    if later.is_some() || !JsValue::from_bits(options.get().to_bits()).is_pointer() {
+        return later;
+    }
+    // SAFETY: a rooted object.
+    host_name(unsafe { crate::get_object_value_field(options.get(), "hostname") }?)
+}
+
+/// `None` for a falsy host, as in Node.
+fn host_name(host: f64) -> Option<String> {
+    let scope = TransientRootScope::enter();
+    let host = scope.root_nanbox(host);
+    // SAFETY: a rooted live value.
+    let (truthy, text) = unsafe {
+        (
+            js_is_truthy(host.get()) != 0,
+            crate::jsvalue_to_owned_string(host.get()),
+        )
+    };
+    if truthy && text.is_none() {
+        perry_ffi::throw_with_code(
+            &format!(
+                "The \"hostname\" argument must be of type string. Received {}",
+                received(host.get())
+            ),
+            "ERR_INVALID_ARG_TYPE",
+            ErrorKind::TypeError,
+        );
+    }
+    text.filter(|_| truthy)
 }
 
 fn is_nullish(value: f64) -> bool {
@@ -209,19 +291,20 @@ pub fn refuse_second_listen() -> ! {
     )
 }
 
-/// `listen({ signal })`: an abort closes `server`, which can be a handle.
+/// `listen({ signal })`: an abort closes `server`, which can be a handle. This
+/// reads the last option: a getter of them can have opened the server, which
+/// then keeps that listener.
 pub fn close_on_abort(server: f64, args: &[f64]) {
-    let Some(&options) = args.first() else {
-        return;
-    };
     let scope = TransientRootScope::enter();
     let server = scope.root_nanbox(server);
-    let options = JsValue::from_bits(options.to_bits());
-    if !options.is_pointer() || socket::is_callback(f64::from_bits(options.bits())) {
-        return;
-    }
+    let options = args
+        .first()
+        .copied()
+        .filter(|&options| JsValue::from_bits(options.to_bits()).is_pointer())
+        .filter(|&options| !socket::is_callback(options));
     // SAFETY: the caller's live options object.
-    let signal = unsafe { crate::get_object_value_field(f64::from_bits(options.bits()), "signal") };
+    let signal =
+        options.and_then(|options| unsafe { crate::get_object_value_field(options, "signal") });
     let signal = scope.root_nanbox(signal.unwrap_or_else(p::undefined));
     if JsValue::from_bits(signal.get().to_bits()).is_undefined() {
         return;

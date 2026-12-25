@@ -287,21 +287,27 @@ pub(super) fn listen(server_id: i64, target: ListenTarget, acceptor: Acceptor) {
             Ok(local) => local,
             Err(error) => return listen_failed(server_id, target, error),
         };
+        let file = target
+            .path
+            .as_deref()
+            .and_then(listen_args::SocketFile::new);
+        if let Err(error) = tl::accept_start(tl_id(server_id)) {
+            if let Some(file) = file {
+                file.remove();
+            }
+            let _ = tl::close(tl_id(server_id));
+            return listen_failed(server_id, target, error);
+        }
         if let Some(server) = servers().lock().unwrap().get_mut(&server_id) {
             if let Some(local) = local {
                 server.bound_port = local.port();
                 server.bound_host = local.ip().to_string();
             }
+            server.socket_file = file;
             server.listener_open = true;
         }
         ACCEPTORS.with(|acceptors| acceptors.borrow_mut().insert(server_id, acceptor));
         push_tls_event(PendingTlsEvent::ServerListening(server_id));
-        if let Err(error) = tl::accept_start(tl_id(server_id)) {
-            push_tls_event(PendingTlsEvent::ServerError(
-                server_id,
-                format!("accept: {}", os_error_text(&error)),
-            ));
-        }
     });
     if !posted {
         // This agent has no loop anywhere (a host where `Loop::new` failed).

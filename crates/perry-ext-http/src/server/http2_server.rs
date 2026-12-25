@@ -544,13 +544,18 @@ pub(super) unsafe fn listen_http2_server(server_handle: i64, args: &[f64]) -> i6
         let scope = perry_ffi::TransientRootScope::enter();
         let args: Vec<_> = args.iter().map(|&arg| scope.root_nanbox(arg)).collect();
         let args = || args.iter().map(|arg| arg.get()).collect::<Vec<_>>();
-        if perry_ffi::get_handle::<Http2SecureServer>(server_handle)
-            .is_some_and(|s| s.base.listening)
-        {
+        let listening = || {
+            perry_ffi::get_handle::<Http2SecureServer>(server_handle)
+                .is_some_and(|s| s.base.listening)
+        };
+        if listening() {
             listen_args::refuse_second_listen();
         }
         // A parked callback keeps the loop alive, so refused arguments park none.
-        let target = listen_args::listen_target(&args());
+        let mut target = listen_args::listen_target(&args());
+        if target.path.is_none() && target.host.is_none() {
+            target.host = listen_args::ignored_host(&args());
+        }
         listen_args::close_on_abort(handle_to_pointer_f64(server_handle), &args());
         let callback = listen_args::listen_callback(&args())
             .filter(|cb| crate::server::types::js_value_is_closure(cb.to_bits() as i64) != 0);
@@ -560,6 +565,9 @@ pub(super) unsafe fn listen_http2_server(server_handle: i64, args: &[f64]) -> i6
                 let callback = callback.as_pointer::<u8>() as i64;
                 crate::server::server::register_listen_callback(&mut s.base, callback);
             }
+        }
+        if listening() {
+            return server_handle;
         }
         let target = turnloop_listen::H2Target::new(target);
 
@@ -573,12 +581,11 @@ pub(super) unsafe fn listen_http2_server(server_handle: i64, args: &[f64]) -> i6
                 if outcome.is_bound() {
                     crate::server::server::queue_deferred_listening_emit(&mut s.base);
                 } else {
-                    crate::server::server::withdraw_listen_callbacks(&mut s.base);
+                    crate::server::server::keep_listen_callbacks(&mut s.base);
                 }
             }
             match outcome {
-                // A failed bind already queued its `'error'`: no `'listening'`,
-                // and the `listen(cb)` callback never runs (Node).
+                // A failed bind already queued its `'error'`: no `'listening'`.
                 turnloop_listen::H2Listen::Bound | turnloop_listen::H2Listen::Failed => {}
                 // A `createSecureServer` whose TLS material did not load: the
                 // create call already said why, and the listen refuses.
@@ -600,16 +607,9 @@ pub(super) unsafe fn listen_http2_server(server_handle: i64, args: &[f64]) -> i6
             return server_handle;
         }
         let job_target = target.clone();
+        let closes = turnloop_listen::closes(server_handle);
         let posted = crate::server::turnloop_serve::post_to_owner(Box::new(move || {
-            let listening = crate::server::turnloop_h2::enabled()
-                && turnloop_listen::try_listen_on_turnloop(server_handle, &job_target).is_bound();
-            if let Some(s) = get_handle_mut::<Http2SecureServer>(server_handle) {
-                if listening {
-                    crate::server::server::queue_deferred_listening_emit(&mut s.base);
-                } else {
-                    crate::server::server::withdraw_listen_callbacks(&mut s.base);
-                }
-            }
+            turnloop_listen::listen_posted(server_handle, &job_target, closes)
         }));
         if let Some(code) = posted.error_code() {
             crate::server::server::queue_listen_error_parts(
@@ -621,7 +621,7 @@ pub(super) unsafe fn listen_http2_server(server_handle: i64, args: &[f64]) -> i6
                 "listen",
             );
             if let Some(s) = get_handle_mut::<Http2SecureServer>(server_handle) {
-                crate::server::server::withdraw_listen_callbacks(&mut s.base);
+                crate::server::server::keep_listen_callbacks(&mut s.base);
             }
         }
 

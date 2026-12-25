@@ -176,9 +176,11 @@ pub(crate) fn listen(owner: f64, args: &[f64]) -> f64 {
     let args: Vec<_> = args.iter().map(|&arg| scope.root_nanbox(arg)).collect();
     let args = || args.iter().map(|arg| arg.get()).collect::<Vec<_>>();
     let server = link(owner.get());
-    // Node rejects an active listener before registering the new callback.
     // SAFETY: the rooted owner retains the link. The borrow ends before any JS call.
-    if unsafe { p::server_ptr(server).is_ok_and(|payload| (*payload).ext.listening) } {
+    let listening =
+        || unsafe { p::server_ptr(server).is_ok_and(|payload| (*payload).ext.listening) };
+    // Node rejects an active listener before registering the new callback.
+    if listening() {
         listen_args::refuse_second_listen();
     }
     // Registration can re-enter or throw before backlog coercion or port
@@ -190,6 +192,9 @@ pub(crate) fn listen(owner: f64, args: &[f64]) -> f64 {
     }
     let target = listen_args::listen_target(&args());
     listen_args::close_on_abort(owner.get(), &args());
+    if listening() {
+        return owner.get();
+    }
     let port = f64::from(target.port);
     let listen_args::ListenTarget {
         path,
@@ -329,12 +334,14 @@ pub(crate) fn setup_listen_handle(owner: f64, address: f64, port: f64, backlog: 
                 true,
             )
         };
-        result.and_then(|_| tl::link_accept_start(&mut *core, server))
+        result
     };
-    if let Err(failure) = result {
-        listen_error(owner.get(), &address, port as i32, failure);
-        return;
-    }
+    let on_path = port == -1.0;
+    let result = result.and_then(|_| start_accepting(server, on_path.then_some(address.as_str())));
+    let file = match result {
+        Ok(file) => file,
+        Err(failure) => return listen_error(owner.get(), &address, port as i32, failure),
+    };
     #[cfg(unix)]
     if shared {
         let local = unsafe {
@@ -353,7 +360,7 @@ pub(crate) fn setup_listen_handle(owner: f64, address: f64, port: f64, backlog: 
             }
         }
     }
-    finish_listen(owner.get(), (port == -1.0).then_some(address));
+    finish_listen(owner.get(), on_path.then_some(address), file);
 }
 
 /// The HTTP listener uses the same Server acceptance and child ownership,
@@ -380,7 +387,7 @@ pub(crate) fn listen_tcp(
         tl::link_tcp_listen(
             &mut *core, server, host, port, backlog, reuse_port, no_delay,
         )?;
-        tl::link_accept_start(&mut *core, server)?;
+        start_accepting(server, None)?;
         tl::link_local_address(&mut *core, server).ok_or_else(|| tl::NetError {
             code: "EBADF".into(),
             syscall: "getsockname".into(),
@@ -388,7 +395,7 @@ pub(crate) fn listen_tcp(
             no_loop: false,
         })?
     };
-    finish_listen(owner.get(), None);
+    finish_listen(owner.get(), None, None);
     Ok(endpoint)
 }
 
@@ -410,10 +417,33 @@ pub(crate) fn listen_pipe(
     unsafe {
         let core = p::server_core(server).unwrap_or_else(super::payload_prototype::throw_miss);
         tl::link_pipe_listen(&mut *core, server, path, backlog)?;
-        tl::link_accept_start(&mut *core, server)?;
     }
-    finish_listen(owner.get(), Some(path.to_string()));
+    let file = start_accepting(server, Some(path))?;
+    finish_listen(owner.get(), Some(path.to_string()), file);
     Ok(())
+}
+
+/// Accept on the listener just bound. A failure leaves neither the listener
+/// nor the file of its socket.
+pub(crate) fn start_accepting(
+    server: OwnerLink,
+    path: Option<&str>,
+) -> Result<Option<listen_args::SocketFile>, tl::NetError> {
+    let file = path.and_then(listen_args::SocketFile::new);
+    // SAFETY: as in `listen_pipe`.
+    unsafe {
+        let core = p::server_core(server).unwrap_or_else(super::payload_prototype::throw_miss);
+        let Err(failure) = tl::link_accept_start(&mut *core, server) else {
+            return Ok(file);
+        };
+        if let Some(file) = file {
+            file.remove();
+        }
+        let _ = tl::link_close(&mut *core, server);
+        tl::issue_submitted();
+        np::close_link(server, &SERVER);
+        Err(failure)
+    }
 }
 
 fn reopen_with(owner: f64, server: OwnerLink, tls: Option<std::sync::Arc<crate::ServerTls>>) {
@@ -428,7 +458,7 @@ fn reopen_with(owner: f64, server: OwnerLink, tls: Option<std::sync::Arc<crate::
     }
 }
 
-fn finish_listen(owner: f64, path: Option<String>) {
+fn finish_listen(owner: f64, path: Option<String>, file: Option<listen_args::SocketFile>) {
     let scope = TransientRootScope::enter();
     let owner = scope.root_nanbox(owner);
     let server = link(owner.get());
@@ -452,6 +482,7 @@ fn finish_listen(owner: f64, path: Option<String>) {
         let fields = &mut (*payload).ext;
         fields.local = local;
         fields.path = path;
+        fields.socket_file = file;
         fields.listening = true;
     }
     let state = scope.root_nanbox(state(owner.get()));
@@ -532,23 +563,20 @@ pub(crate) fn close(owner: f64, callback: f64) -> f64 {
     let group = scope.root_nanbox(p::record_get(state.get(), "activeGroup"));
     // SAFETY: The retained link belongs to this agent; projection checks family/open lifecycle, and
     // field/core access ends before allocation or JS.
-    let (path, options) = unsafe {
+    let (file, options) = unsafe {
         let Ok(payload) = p::server_ptr(server) else {
             return owner.get();
         };
-        let fields = &(*payload).ext;
+        let fields = &mut (*payload).ext;
         (
-            fields.path.clone(),
+            fields.socket_file.take(),
             (fields.allow_half_open, fields.pause_on_connect),
         )
     };
     // Unlink synchronously. A late old Closed must never unlink a new bind.
-    #[cfg(unix)]
-    if let Some(path) = path {
-        let _ = std::fs::remove_file(path);
+    if let Some(file) = file {
+        file.remove();
     }
-    #[cfg(not(unix))]
-    let _ = path;
     // SAFETY: The retained link belongs to this agent; projection checks family/open lifecycle, and
     // field/core access ends before allocation or JS.
     let result = unsafe {

@@ -39,7 +39,7 @@ pub(crate) use in_flight::{
 pub(crate) mod deferred_events;
 pub use deferred_events::ListenError;
 pub(crate) use deferred_events::{
-    close_server, queue_deferred_close_emit, queue_deferred_listening_emit,
+    close_server, keep_listen_callbacks, queue_deferred_close_emit, queue_deferred_listening_emit,
     queue_listen_error_parts, register_listen_callback, withdraw_listen_callbacks,
 };
 use deferred_events::{drain_deferred_close_for, drain_deferred_listen_for};
@@ -95,6 +95,10 @@ pub struct HttpServer {
     /// listener list after the emit fires. Raw closure pointers; rooted
     /// by the GC scanner in lib.rs.
     pub deferred_listen_cbs: Vec<i64>,
+    /// Those are of a `listen()` that did not listen; the next one runs them.
+    pub listen_failed: bool,
+    /// How many times `close()` ran, for a bind that was posted before it.
+    pub closes: u32,
     /// `close()` is asynchronous in Node. Keep the event pending until the
     /// next pump tick so `await once(server, 'close')` registered immediately
     /// after `close()` observes it.
@@ -223,6 +227,8 @@ impl HttpServer {
             listening: false,
             pending_listening_emit: false,
             deferred_listen_cbs: Vec::new(),
+            listen_failed: false,
+            closes: 0,
             pending_close_emit: false,
             deferred_close_cbs: Vec::new(),
             pending_error_emit: None,

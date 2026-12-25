@@ -143,6 +143,25 @@ pub(super) fn try_listen_on_turnloop(server_handle: i64, target: &H2Target) -> H
     }
 }
 
+pub(super) fn closes(server_handle: i64) -> Option<u32> {
+    get_handle::<Http2SecureServer>(server_handle).map(|server| server.base.closes)
+}
+
+/// The bind of a `listen()` that another thread posted. A `close()` since then,
+/// as an abort does, revokes it: `closes` is the count when it was posted.
+pub(super) fn listen_posted(server_handle: i64, target: &H2Target, closes: Option<u32>) {
+    let bound = self::closes(server_handle) == closes
+        && crate::server::turnloop_h2::enabled()
+        && try_listen_on_turnloop(server_handle, target).is_bound();
+    if let Some(server) = get_handle_mut::<Http2SecureServer>(server_handle) {
+        if bound {
+            crate::server::server::queue_deferred_listening_emit(&mut server.base);
+        } else {
+            crate::server::server::keep_listen_callbacks(&mut server.base);
+        }
+    }
+}
+
 /// `options.settings` and `options.allowHTTP1` on `createServer` /
 /// `createSecureServer`, read once at construction because the options object
 /// is not kept until `listen()`.
@@ -171,4 +190,37 @@ pub(super) fn server_options(opts: f64) -> (Http2SettingsState, bool) {
         }
     }
     (settings, allow_http1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_posted_listen_is_revoked_by_a_close() {
+        crate::test_runtime::install();
+        let undefined = f64::from_bits(crate::server::types::TAG_UNDEFINED);
+        // SAFETY: no options and no handler.
+        let server = unsafe { super::super::js_node_http2_create_server(undefined, undefined) };
+        let target = H2Target {
+            path: None,
+            host: Some("127.0.0.1".to_string()),
+            port: 0,
+            backlog: 1,
+            reuse_port: false,
+        };
+        let listening = || {
+            get_handle::<Http2SecureServer>(server)
+                .unwrap()
+                .base
+                .listening
+        };
+        let posted = closes(server);
+        crate::server::server::close_server(server, 0);
+        listen_posted(server, &target, posted);
+        assert!(!listening(), "closed after it was posted");
+        listen_posted(server, &target, closes(server));
+        assert!(listening(), "posted after the close");
+        crate::server::server::close_server(server, 0);
+    }
 }

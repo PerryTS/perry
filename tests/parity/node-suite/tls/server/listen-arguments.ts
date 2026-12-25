@@ -30,6 +30,8 @@ const cases: [string, any[], ((server: any) => void)?][] = [
   ["options", [{ port: free, host: "127.0.0.1" }]],
   ["options, callback", [{ port: free, host: "127.0.0.1", backlog: 5, exclusive: true }, () => console.log("  callback")]],
   ["IPv6 host", [{ port: free, host: "::1", ipv6Only: true }]],
+  ["empty host", [{ port: free, host: "" }]],
+  ["a host that is no string", [{ port: 0, host: 5 }]],
   ["numeric strings", [{ port: String(free), host: "127.0.0.1" }]],
   ["zero", [0]], ["nothing", []], ["null", [null]], ["undefined", [undefined]],
   ["path", [socketPath, () => console.log("  callback")]],
@@ -69,4 +71,43 @@ await new Promise<void>((done) => local.listen(socketPath, () => done()));
 const client = net.connect(socketPath, () => { console.log("connected over the path"); client.destroy(); });
 await new Promise((done) => client.on("close", done));
 await new Promise((done) => local.close(done));
+// A failed listen() leaves its callback and its signal to the next one.
+const retry = make();
+const old = new AbortController();
+const heard: string[] = [];
+const refused = new Promise((done) => retry.once("error", done));
+retry.listen({ port: busy, host: "127.0.0.1", signal: old.signal }, () => heard.push("first"));
+await refused;
+await new Promise<void>((done) => retry.listen(0, "127.0.0.1", () => { heard.push("second"); done(); }));
+console.log("after a failure", heard.join());
+const retired = new Promise((done) => retry.on("close", done));
+old.abort();
+await retired;
+console.log("closed by the old signal");
+
+const atOnce = make();
+const now = new AbortController();
+atOnce.on("listening", () => console.log("never"));
+const gone = new Promise((done) => atOnce.on("close", done));
+atOnce.listen({ port: 0, host: "127.0.0.1", signal: now.signal });
+now.abort();
+await gone;
+console.log("aborted before listening");
+
+const twice = make();
+let inner = true;
+const options = {
+  host: "127.0.0.1",
+  get port() { if (inner) { inner = false; twice.listen(0, "127.0.0.1"); } return 0; },
+};
+await new Promise<void>((done) => { twice.once("listening", () => done()); twice.listen(options); });
+console.log("a getter that listens", where(twice.address()));
+await new Promise((done) => twice.close(done));
+
+const odd = `${socketPath}\t\u0001"`;
+const named = make();
+await new Promise<void>((done) => named.listen(odd, () => done()));
+console.log("a path with a tab", named.address() === odd);
+await new Promise((done) => named.close(done));
+console.log(fs.existsSync(odd));
 probe.close();

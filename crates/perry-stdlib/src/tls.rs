@@ -92,6 +92,7 @@ struct TlsServerState {
     bound_host: String,
     /// It listens on this socket file, not on a port.
     bound_path: Option<String>,
+    socket_file: Option<listen_args::SocketFile>,
     listening: bool,
     active_connections: usize,
     /// Those of them that [`liveness::set_quiet`] noted.
@@ -419,6 +420,7 @@ pub(crate) mod thread_exit_probe {
                 bound_port: 0,
                 bound_host: String::new(),
                 bound_path: None,
+                socket_file: None,
                 listening: false,
                 active_connections: 0,
                 quiet_connections: 0,
@@ -957,6 +959,7 @@ pub unsafe extern "C" fn js_tls_create_server(options_bits: i64, listener_bits: 
             bound_port: 0,
             bound_host: String::new(),
             bound_path: None,
+            socket_file: None,
             listening: false,
             active_connections: 0,
             quiet_connections: 0,
@@ -1058,7 +1061,7 @@ unsafe fn listen_server(handle: i64, args: &[f64]) {
     listen_args::close_on_abort(nanbox_handle(handle), &args());
     let acceptor = {
         let mut all = servers().lock().unwrap();
-        let Some(server) = all.get_mut(&handle) else {
+        let Some(server) = all.get_mut(&handle).filter(|server| !server.listening) else {
             return;
         };
         server.bound_port = target.port;
@@ -1085,7 +1088,7 @@ pub unsafe extern "C" fn js_tls_server_close(handle: i64, callback_bits: i64) ->
     if cb != 0 {
         register_listener(handle, "close".into(), cb, true, false);
     }
-    let (listener_open, path) =
+    let (listener_open, file) =
         servers()
             .lock()
             .unwrap()
@@ -1093,18 +1096,15 @@ pub unsafe extern "C" fn js_tls_server_close(handle: i64, callback_bits: i64) ->
             .map_or((false, None), |server| {
                 (
                     std::mem::take(&mut server.listener_open),
-                    server.bound_path.take(),
+                    server.socket_file.take(),
                 )
             });
     tls_server_begin_close(handle);
     if listener_open {
         // Before the next `listen()` can bind the same path.
-        #[cfg(unix)]
-        if let Some(path) = path {
-            let _ = std::fs::remove_file(path);
+        if let Some(file) = file {
+            file.remove();
         }
-        #[cfg(not(unix))]
-        let _ = path;
         turnloop_server::close_listener(handle);
     }
     handle
@@ -1117,7 +1117,7 @@ pub unsafe extern "C" fn js_tls_server_address(handle: i64) -> *mut StringHeader
             listening: true,
             bound_path: Some(path),
             ..
-        }) => format!("\"{}\"", json_escape(path)),
+        }) => serde_json::json!(path).to_string(),
         Some(server) if server.listening => {
             let family = if server.bound_host.contains(':') {
                 "IPv6"

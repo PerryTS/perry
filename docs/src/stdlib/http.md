@@ -348,6 +348,15 @@ and `signal`. A failed bind gives `'error'` with Node's `code`, `errno`,
 Not supported: `ipv6Only`, and listening on a descriptor or another server's
 handle, which throws.
 
+Two differences from Node are deliberate:
+
+- An `http2` server also takes its host from `listen({ port, hostname })`, and
+  from a string after another argument, as in `listen({ port }, host)`. Node
+  ignores both and listens on every address.
+- `close()` of a server on a path removes only the socket file that the server
+  created. Node removes whatever file has that name then, also after
+  `process.chdir()` or when another program replaced it.
+
 ### `http2.connect(url)` and `session.request(headers)`
 
 A request stream reads and writes piece by piece, as in Node: each `write()`
