@@ -625,6 +625,72 @@ fn every_callable_a_native_module_object_answers_is_declared() {
     );
 }
 
+/// A module object that states only `__module__` but extends an interface
+/// prototype (`node:crypto.webcrypto`, `node:crypto.subtle`) is described by
+/// that prototype: wpfacts reads a key its declared chain lacks as absent
+/// (`members::members_unstated`). So the live object answers no such key:
+/// every member name of the realm and of the callable export table is read.
+#[test]
+fn an_instance_answers_no_member_its_declared_chain_lacks() {
+    let _gc = crate::gc::GcSuppressScope::new();
+    let realm: serde_json::Value =
+        serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/realm-v1.json")))
+            .expect("realm-v1.json");
+    let decls: std::collections::BTreeMap<&str, &serde_json::Value> = realm["declarations"]
+        .as_array()
+        .expect("declarations")
+        .iter()
+        .filter_map(|d| Some((d["name"].as_str()?, d)))
+        .collect();
+    let keys = |d: &serde_json::Value| -> Vec<String> {
+        let props = d["properties"].as_array().into_iter().flatten();
+        props
+            .filter(|p| p["symbol"].as_bool() != Some(true))
+            .filter_map(|p| p["key"].as_str().map(str::to_string))
+            .collect()
+    };
+    let mut names: std::collections::BTreeSet<String> =
+        decls.values().flat_map(|d| keys(d)).collect();
+    names.extend(
+        perry_dispatch::native_callable_exports::CALLABLE_EXPORT_TABLE
+            .iter()
+            .flat_map(|(_, k)| k.iter().map(|k| k.to_string())),
+    );
+    assert!(names.len() > 1000, "only {} names", names.len());
+    let mut checked = Vec::new();
+    for (&name, d) in &decls {
+        let proto = d["prototype"].as_str().unwrap_or("Object.prototype");
+        if keys(d) != ["__module__"] || proto == "Object.prototype" {
+            continue;
+        }
+        let obj = match name {
+            "node:crypto.webcrypto" => crate::object::webcrypto_namespace(),
+            "node:crypto.subtle" => crate::object::subtle_crypto_namespace(),
+            _ => panic!("{name}: no live object is compared with its declaration"),
+        };
+        let mut declared = std::collections::BTreeSet::new();
+        let mut at = Some(d);
+        while let Some(&d) = at {
+            declared.extend(keys(d));
+            at = d["prototype"].as_str().and_then(|p| decls.get(p));
+        }
+        let extra: Vec<&String> = names
+            .iter()
+            .filter(|k| !declared.contains(*k))
+            .filter(|k| !crate::value::JSValue::from_bits(field(obj, k).to_bits()).is_undefined())
+            .collect();
+        assert!(extra.is_empty(), "{name} answers undeclared {extra:?}");
+        let method = if name.ends_with("subtle") {
+            "digest"
+        } else {
+            "randomUUID"
+        };
+        assert!(crate::value::JSValue::from_bits(field(obj, method).to_bits()).is_pointer());
+        checked.push(name);
+    }
+    assert_eq!(checked, ["node:crypto.subtle", "node:crypto.webcrypto"]);
+}
+
 /// The exports object of `node:perf_hooks` has none of the members of
 /// `performance`, which keeps them all.
 #[test]

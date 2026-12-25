@@ -2075,8 +2075,27 @@ pub(super) fn realm_confirms_absent(ns: BuiltinNs, name: &str, chain: bool) -> b
 /// own property is then `__module__`, the field that names the runtime's
 /// member table (`fs.constants`, `os.constants`: perry-runtime
 /// native_module/constants.rs), which answers a member by name.
+///
+/// An object declared to extend an interface's prototype object
+/// (`node:crypto.webcrypto extends Crypto.prototype`) is a platform object:
+/// its operations and attributes are properties of that prototype (Web IDL
+/// 3.7.6, 3.7.7), which the realm declares in full, and it owns none. Its
+/// layout is stated: a key it lacks is read on that chain
+/// (`chain_written`). perry-runtime's
+/// `an_instance_answers_no_member_its_declared_chain_lacks` compares the
+/// live objects with it.
 pub(crate) fn members_unstated(e: &RealmEntry) -> bool {
-    matches!(e.own, [p] if p.key == "__module__")
+    matches!(e.own, [p] if p.key == "__module__") && interface_proto(e).is_none()
+}
+
+/// The [[Prototype]] declaration `e` names when it is one a program may add
+/// members to and the realm declares: any but `Object.prototype`, whose
+/// members are locked.
+pub(crate) fn interface_proto(e: &RealmEntry) -> Option<&'static str> {
+    match declared_object_proto(e.name) {
+        NsProto::Realm(p) => Some(p),
+        _ => None,
+    }
 }
 
 /// Does the realm declare `name` on namespace `ns` (MATHB1)?
