@@ -2715,6 +2715,15 @@ pub struct Model {
     /// token born as a copy of other Arrays' indices, and the length
     /// interval it is born with.
     pub arr_copy_birth: FxHashMap<Tok, Iv>,
+    /// Rule R-STR-FINITE (i) (`Model::str_at`): the (receiver, key, result)
+    /// triples that carry `Cons::StrAt`, and the (key, result) pairs whose
+    /// String receivers it answers for.
+    pub(crate) str_at_done: crate::pts::FxHashSet<(NodeId, NodeId, NodeId)>,
+    pub(crate) str_at_keys: crate::pts::FxHashSet<(NodeId, NodeId)>,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=strfinite`): an index read
+    /// of a String is any one-unit String, a `replace` is exact for one
+    /// constant per operand only (rule R-STR-FINITE off).
+    pub str_finite_sabotage: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=copylen`): a copy is born
     /// one longer than its source (rule COPY-LEN).
     pub copy_len_sabotage: bool,

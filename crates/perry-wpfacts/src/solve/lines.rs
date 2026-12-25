@@ -302,6 +302,7 @@ impl Model {
             Cons::StrReplace { dst, .. } => format!("strreplace {n} {dst}"),
             Cons::StrIndex { dst, .. } => format!("strindex {n} {dst}"),
             Cons::StrSubstring { dst, .. } => format!("strsubstring {n} {dst}"),
+            Cons::StrAt { dst, .. } => format!("strat {n} {dst}"),
             Cons::ClassReplace { dst, .. } => format!("classreplace {n} {dst}"),
             Cons::RegExpPattern { tok } => format!("regexppattern {n} {tok}"),
             Cons::ViewedBuffer { view, fresh, share } => {

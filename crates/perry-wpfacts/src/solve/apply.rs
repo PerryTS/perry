@@ -207,6 +207,7 @@ impl Model {
             | Cons::StrReplace { .. }
             | Cons::StrIndex { .. }
             | Cons::StrSubstring { .. }
+            | Cons::StrAt { .. }
             | Cons::ClassReplace { .. }
             | Cons::RegExpPattern { .. }
             | Cons::Captures { .. }

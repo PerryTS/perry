@@ -733,6 +733,7 @@ fn generate<'a>(
     g.m.elem_undef = !cfg.no_elem_undef;
     g.m.elem_undef_sabotage = cfg.sabotage.as_deref() == Some("arrundef");
     g.m.copy_len_sabotage = cfg.sabotage.as_deref() == Some("copylen");
+    g.m.str_finite_sabotage = cfg.sabotage.as_deref() == Some("strfinite");
     g.m.numkey_sabotage = cfg.sabotage.as_deref() == Some("numkey");
     g.m.fnproto_noenum_sabotage = match cfg.sabotage.as_deref() {
         Some("fnprotoarrow") => 1,

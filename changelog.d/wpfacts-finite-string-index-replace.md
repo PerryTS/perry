@@ -1,0 +1,1 @@
+perf(wpfacts): an index read `S[i]` of a finite set of Strings under one constant index is the set of those code units (with `undefined` when a member is shorter), and `S.replace(pattern, replacement)` over three finite sets is the replacement of every member triple. A chain read of `String.prototype` under an index now adds `undefined` only when the index is past a member.
