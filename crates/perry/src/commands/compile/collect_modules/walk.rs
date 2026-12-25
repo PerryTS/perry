@@ -180,11 +180,13 @@ fn walk_modules(
                 WorkFrame::EnterWorkerUrl(next_path) => (next_path, true),
                 WorkFrame::Finish(prepared) => {
                     let canonical = prepared.canonical.clone();
-                    ModuleWalk::run(ctx, |unit| {
+                    if !skip_transforms {
+                        inline_pool::sync(ctx)?;
+                    }
+                    ModuleWalk::run_counting(ctx, next_class_id, |unit| {
                         collect_module_finish(
                             prepared,
                             unit,
-                            next_class_id,
                             visited,
                             target,
                             skip_transforms,
@@ -225,7 +227,7 @@ fn walk_modules(
 
             // A failed module's writes count too: the walk goes on after a
             // worker URL entry that does not compile.
-            let discovered = ModuleWalk::run(ctx, |unit| {
+            let discovered = ModuleWalk::run_counting(ctx, next_class_id, |unit| {
                 collect_module_one(
                     &next_path,
                     canonical.clone(),
@@ -233,7 +235,6 @@ fn walk_modules(
                     visited,
                     format,
                     target,
-                    next_class_id,
                     progress,
                     parse_cache.as_deref_mut(),
                     prefetch,

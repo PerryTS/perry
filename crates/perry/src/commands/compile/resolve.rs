@@ -29,11 +29,12 @@
 
 use anyhow::{anyhow, Result};
 use perry_hir::ModuleKind;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
+use super::types::GeneratedAssetModule;
 use super::CompilationContext;
 #[cfg(test)]
 use super::{NativeBackend, NativeLibraryManifest};
@@ -1276,9 +1277,9 @@ pub(super) fn compute_module_prefix(
 /// The module generated for an asset that `import_source` names.
 pub(super) fn generated_asset_module(
     import_source: &str,
-    ctx: &CompilationContext,
+    generated: &BTreeMap<String, GeneratedAssetModule>,
 ) -> Option<(PathBuf, ModuleKind)> {
-    let generated = ctx.generated_asset_modules.get(import_source)?;
+    let generated = generated.get(import_source)?;
     Some((generated.source_path.clone(), ModuleKind::NativeCompiled))
 }
 
@@ -1295,7 +1296,7 @@ pub(super) fn cached_resolve_import(
     importer_path: &Path,
     ctx: &mut CompilationContext,
 ) -> Option<(PathBuf, ModuleKind)> {
-    if let Some(generated) = generated_asset_module(import_source, ctx) {
+    if let Some(generated) = generated_asset_module(import_source, &ctx.generated_asset_modules) {
         return Some(generated);
     }
     let cache_key = resolve_cache_key(import_source, importer_path);

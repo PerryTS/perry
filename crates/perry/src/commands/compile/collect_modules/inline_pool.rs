@@ -23,6 +23,7 @@ use perry_transform::{
     gather_cross_module_methods_with_extern_imports, FunctionCandidate, MethodCandidate,
 };
 
+use super::super::CompilationContext;
 use super::ModuleWalk;
 
 type ByName = HashMap<String, Arc<FunctionCandidate>>;
@@ -61,6 +62,19 @@ pub(crate) struct InlinePool {
     class_fields: FirstByPath<(String, String), String>,
     /// By the module's path as an import's `resolved_path` spells it.
     functions: BTreeMap<String, ByName>,
+}
+
+/// Bring the pool of a walk up to the modules finished so far, for a module
+/// that may take their candidates.
+pub(super) fn sync(ctx: &mut CompilationContext) -> anyhow::Result<()> {
+    if ctx.native_modules.len() > super::MAX_CROSS_MODULE_INLINE_PRIOR_MODULES {
+        return Ok(());
+    }
+    ctx.inline_pool.sync(&ctx.native_modules);
+    if super::super::incr_verify::enabled() {
+        ctx.inline_pool.verify(&ctx.native_modules)?;
+    }
+    Ok(())
 }
 
 impl InlinePool {
@@ -144,7 +158,8 @@ impl InlinePool {
             return surface;
         }
         let sources: Vec<(PathBuf, String, Option<(String, String)>)> = ctx
-            .native_modules
+            .view
+            .modules()
             .iter()
             .flat_map(|(path, module)| {
                 module
@@ -184,7 +199,7 @@ impl InlinePool {
             })
             .collect();
         // An edge a round adds nothing through can add something in the next.
-        for _ in 0..=ctx.native_modules.len() {
+        for _ in 0..=ctx.view.modules().len() {
             let mut additions = Vec::new();
             for (barrel, target, edge) in &edges {
                 let mut publish = |name: &str, candidate: &Arc<FunctionCandidate>| {

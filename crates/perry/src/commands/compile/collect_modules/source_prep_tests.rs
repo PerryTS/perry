@@ -5,6 +5,7 @@
 //! without them.
 
 use super::source_prep::{PrepClass, PreparedSources, ReadSource, WalkSources};
+use super::walk_config::WalkConfig;
 use super::{collect_modules, collect_modules_with_sources};
 use crate::commands::compile::CompilationContext;
 use crate::commands::progress::VerboseProgress;
@@ -280,7 +281,7 @@ fn kept_source_is_reused_only_for_the_same_classification() {
     let read = super::source_prep::prepare_plain(
         &path,
         class,
-        &super::source_prep::PrepInputs::of(&ctx, None),
+        &super::source_prep::PrepInputs::of(&WalkConfig::of(&ctx), None),
     )
     .unwrap();
     let mut prepared = PreparedSources::default();
@@ -335,7 +336,7 @@ fn source_prepared_after_the_rewrite_is_reused_only_for_the_same_rewrite_output(
     };
     let path = dir.path().join("lib/meta.js").canonicalize().unwrap();
     let raw = std::fs::read_to_string(&path).unwrap();
-    let inputs = super::source_prep::PrepInputs::of(&ctx, None);
+    let inputs = super::source_prep::PrepInputs::of(&WalkConfig::of(&ctx), None);
     let prepared =
         super::source_prep::prepare_from_raw(raw.clone(), &path, class, &inputs).unwrap();
     let mut sources = PreparedSources::default();
@@ -372,7 +373,7 @@ fn explicit_commonjs_entry_gets_bindings_without_source_tokens() {
             "console.log(typeof module, typeof require, typeof exports);".to_string(),
             &path,
             class,
-            &super::source_prep::PrepInputs::of(&ctx, None),
+            &super::source_prep::PrepInputs::of(&WalkConfig::of(&ctx), None),
         )
         .unwrap();
         assert_eq!(prepared.was_cjs_wrapped, wrapped, "{filename}");

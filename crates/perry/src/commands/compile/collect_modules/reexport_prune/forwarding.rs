@@ -38,7 +38,7 @@ pub(crate) fn normalize(
             ast::ModuleItem::ModuleDecl(ast::ModuleDecl::Import(import))
                 if import.phase != ast::ImportPhase::Evaluation
                     || import.with.is_some()
-                    || unit.package_aliases.contains_key(import.src.value.to_string_lossy().as_ref())
+                    || unit.config.package_aliases.contains_key(import.src.value.to_string_lossy().as_ref())
         )
     }) {
         return None;

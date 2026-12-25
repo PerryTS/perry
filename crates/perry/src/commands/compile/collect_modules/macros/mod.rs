@@ -223,11 +223,16 @@ pub(super) fn expand(
         return Ok(None);
     }
     expand_with(module, |module, calls| {
-        if ctx.macro_import_stack.iter().any(|path| path == importer) {
+        if ctx
+            .config
+            .macro_import_stack
+            .iter()
+            .any(|path| path == importer)
+        {
             bail!(
                 "cyclic macro expansion in {} (import stack: {:?})",
                 importer.display(),
-                ctx.macro_import_stack
+                ctx.config.macro_import_stack
             );
         }
         let mut paths = Vec::new();
@@ -249,7 +254,7 @@ pub(super) fn expand(
             importer,
             calls,
             &paths,
-            &ctx.macro_import_stack,
+            ctx.config.macro_import_stack,
             &mut executed,
         );
         ctx.out.has_build_time_execution |= executed;

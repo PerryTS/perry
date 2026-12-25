@@ -13,13 +13,19 @@ pub(in crate::commands::compile) fn collect_declared_addons(
 }
 
 fn declared_addons(ctx: &mut ModuleWalk<'_>, target: Option<&str>) -> Result<()> {
-    if ctx.native_addon_packages.is_empty() && ctx.native_addon_paths.is_empty() {
+    if ctx.config.native_addon_packages.is_empty() && ctx.config.native_addon_paths.is_empty() {
         return Ok(());
     }
     let triple = crate::commands::compile::rust_target_triple(target)
         .or_else(crate::commands::compile::host_target_triple)
         .ok_or_else(|| anyhow::anyhow!("cannot determine native addon target"))?;
-    for path in ctx.native_addon_paths.keys().cloned().collect::<Vec<_>>() {
+    for path in ctx
+        .config
+        .native_addon_paths
+        .keys()
+        .cloned()
+        .collect::<Vec<_>>()
+    {
         anyhow::ensure!(
             matches_target(&path, triple)?,
             "declared addon {} does not match target {triple}",
@@ -29,9 +35,10 @@ fn declared_addons(ctx: &mut ModuleWalk<'_>, target: Option<&str>) -> Result<()>
     }
     // Only packages actually reached by compilation participate. An unused
     // allowlist entry must not turn an ordinary program into a Node-API host.
-    let mut reached = ctx.checked_compile_package_native_addon_roots.clone();
+    let mut reached = ctx.view.checked_native_addon_roots().clone();
     reached.extend(
-        ctx.native_modules
+        ctx.view
+            .modules()
             .keys()
             .filter_map(|path| nearest_package_root(path)),
     );
@@ -48,7 +55,7 @@ fn declared_addons(ctx: &mut ModuleWalk<'_>, target: Option<&str>) -> Result<()>
         if node_addon_marker(root).is_some() {
             required.insert(approved_owner_package(ctx, root, &name).unwrap());
         }
-        if !ctx.native_addon_packages.contains(&name) {
+        if !ctx.config.native_addon_packages.contains(&name) {
             continue;
         }
         let manifest: serde_json::Value =
@@ -76,6 +83,7 @@ fn declared_addons(ctx: &mut ModuleWalk<'_>, target: Option<&str>) -> Result<()>
                 continue;
             };
             let declared = ctx
+                .config
                 .native_addon_wasm
                 .get(&name)
                 .cloned()

@@ -1,4 +1,3 @@
-use super::super::CompilationContext;
 use super::*;
 use crate::commands::progress::VerboseProgress;
 use crate::OutputFormat;

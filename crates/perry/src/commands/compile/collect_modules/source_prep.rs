@@ -45,7 +45,9 @@ use super::import_meta_require::import_meta_require_may_apply;
 use super::json_module::synthesize_json_module;
 use super::node_specifier_literals;
 use super::static_require_transform::transform_static_literal_requires_with_bunfs;
+use super::walk_config::WalkConfig;
 use super::wasm_asset::is_wasm_asset;
+use super::ModuleWalk;
 
 /// Classification inputs that importers can extend while the walk runs.
 pub(super) struct RouteInputs<'a> {
@@ -56,12 +58,12 @@ pub(super) struct RouteInputs<'a> {
 }
 
 impl<'a> RouteInputs<'a> {
-    pub(super) fn of(ctx: &'a CompilationContext) -> Self {
+    pub(super) fn of(unit: &ModuleWalk<'a>) -> Self {
         Self {
-            bunfs_root: ctx.bunfs_root.as_deref(),
-            aot_discovered_modules: &ctx.aot_discovered_modules,
-            compile_packages: &ctx.compile_packages,
-            compile_package_dirs: &ctx.compile_package_dirs,
+            bunfs_root: unit.config.bunfs_root,
+            aot_discovered_modules: unit.view.aot_discovered_modules(),
+            compile_packages: unit.config.compile_packages,
+            compile_package_dirs: unit.view.compile_package_dirs(),
         }
     }
 }
@@ -142,19 +144,19 @@ pub(super) struct PrepInputs<'a> {
 }
 
 impl<'a> PrepInputs<'a> {
-    pub(super) fn of(ctx: &'a CompilationContext, target: Option<&'a str>) -> Self {
+    pub(super) fn of(config: &WalkConfig<'a>, target: Option<&'a str>) -> Self {
         Self {
             target,
-            compile_packages: &ctx.compile_packages,
-            package_wildcard: ctx.package_wildcard.as_ref(),
-            native_addon_paths: &ctx.native_addon_paths,
-            bunfs_root: ctx.bunfs_root.as_deref(),
-            debug_symbols: ctx.debug_symbols,
-            cjs_demanded_exports: &ctx.cjs_demanded_exports,
-            cjs_wrap_closed: ctx.cjs_wrap_closed,
+            compile_packages: config.compile_packages,
+            package_wildcard: config.package_wildcard,
+            native_addon_paths: config.native_addon_paths,
+            bunfs_root: config.bunfs_root,
+            debug_symbols: config.debug_symbols,
+            cjs_demanded_exports: config.cjs_demanded_exports,
+            cjs_wrap_closed: config.cjs_wrap_closed,
             defines: BranchDefines {
-                expressions: Some(&ctx.parsed_defines),
-                literals: Some(&ctx.define),
+                expressions: Some(config.parsed_defines),
+                literals: Some(config.define),
             },
         }
     }
