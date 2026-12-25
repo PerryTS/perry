@@ -76,7 +76,7 @@ fn approved_owner_package(
     package_root: &std::path::Path,
     actual_name: &str,
 ) -> Option<String> {
-    if ctx.native_addon_packages.contains(actual_name) {
+    if ctx.config.native_addon_packages.contains(actual_name) {
         return Some(actual_name.to_string());
     }
     for node_modules in package_root.ancestors().filter(|ancestor| {
@@ -84,7 +84,7 @@ fn approved_owner_package(
             .file_name()
             .is_some_and(|name| name == "node_modules")
     }) {
-        for allowed in &ctx.native_addon_packages {
+        for allowed in ctx.config.native_addon_packages {
             let manifest =
                 fs::read_to_string(package_path(node_modules, allowed).join("package.json"))
                     .ok()
@@ -123,17 +123,17 @@ fn approved_owner_package(
 /// Record the package root of a walked module when it is an allowlisted
 /// Node-API wrapper, so its platform payloads can be approved through it.
 pub(super) fn note_native_addon_wrapper(ctx: &mut ModuleWalk<'_>, module: &std::path::Path) {
-    if ctx.native_addon_packages.is_empty() {
+    if ctx.config.native_addon_packages.is_empty() {
         return;
     }
     let Some(root) = nearest_package_root(module) else {
         return;
     };
-    if ctx.native_addon_wrapper_roots.contains(&root) {
+    if ctx.view.native_addon_wrapper_roots().contains(&root) {
         return;
     }
     if package_name_from_package_json(&root)
-        .is_some_and(|name| ctx.native_addon_packages.contains(&name))
+        .is_some_and(|name| ctx.config.native_addon_packages.contains(&name))
     {
         ctx.out.native_addon_wrapper_roots.insert(root);
     }
@@ -237,7 +237,7 @@ pub(super) fn collect_node_addon_request(
     if canonical.extension().and_then(|ext| ext.to_str()) != Some("node") {
         return Ok(None);
     }
-    if let Some(project_path) = ctx.native_addon_paths.get(canonical).cloned() {
+    if let Some(project_path) = ctx.config.native_addon_paths.get(canonical).cloned() {
         // Keep project entries in a namespace that cannot collide with the
         // existing `<package>/<entry>` logical-id scheme.
         let logical_id = format!("$project/{project_path}");
@@ -392,7 +392,7 @@ pub(super) fn is_other_target_package_addon(
     canonical: &std::path::Path,
     target: Option<&str>,
 ) -> bool {
-    if ctx.native_addon_paths.contains_key(canonical)
+    if ctx.config.native_addon_paths.contains_key(canonical)
         || !nearest_package_root(canonical)
             .as_deref()
             .is_some_and(path_is_inside_node_modules)
@@ -545,7 +545,7 @@ pub(super) fn refuse_compile_package_native_addon(
     // `.node` edge is collected, so scanning the host root here would reject
     // an authorized addon merely because Bun-root routing selected the host
     // JS. Keep checking symlinked/file: dependency roots outside node_modules.
-    if ctx.cache_root.starts_with(&package_root) {
+    if ctx.config.cache_root.starts_with(&package_root) {
         return Ok(());
     }
     if !ctx.check_native_addon_root(&package_root) {

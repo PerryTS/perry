@@ -58,7 +58,9 @@ mod tests;
 mod unresolved;
 pub(super) use unresolved::import_line;
 mod walk;
+mod walk_config;
 mod walk_io;
+mod walk_view;
 mod wasm_asset;
 mod worker;
 pub(crate) mod worker_url;
@@ -114,7 +116,7 @@ fn node_specifier_literals(source: &str) -> Vec<&str> {
 }
 
 fn register_bunfs_literal_assets(source: &str, ctx: &mut ModuleWalk<'_>) {
-    let Some(root) = ctx.bunfs_root.clone() else {
+    let Some(root) = ctx.config.bunfs_root.clone() else {
         return;
     };
     for (name, path) in super::embed::resolve_bunfs_literal_assets(source, &root) {
@@ -161,10 +163,10 @@ fn cjs_support_path(ctx: &mut ModuleWalk<'_>) -> PathBuf {
     }
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    ctx.entry_canonical.hash(&mut hasher);
+    ctx.config.entry_canonical.hash(&mut hasher);
     // Canonical, like every collected module's key: the file itself is
     // written only after the walk, so its directory is canonicalized.
-    let dir = ctx.cache_dir.join("synthetic-modules");
+    let dir = ctx.config.cache_dir.join("synthetic-modules");
     let _ = super::cache_files::create_dir_all(&dir);
     let dir = dir.canonicalize().unwrap_or(dir);
     let path = dir.join(format!("perry-cjs-{:016x}.mjs", hasher.finish()));
@@ -179,10 +181,9 @@ fn collect_module_one(
     entry_path: &PathBuf,
     canonical: PathBuf,
     ctx: &mut ModuleWalk<'_>,
-    visited: &mut HashSet<PathBuf>,
+    visited: &HashSet<PathBuf>,
     format: OutputFormat,
     target: Option<&str>,
-    next_class_id: &mut perry_hir::ClassId,
     progress: &VerboseProgress,
     parse_cache: Option<&mut ParseCache>,
     prefetch: Option<&source_prep::SourcePrefetch>,
@@ -209,13 +210,13 @@ fn collect_module_one(
     // default export is the file contents as a JS string (see the text branch
     // below, mirroring the JSON-module path).
     let is_text_asset =
-        is_recognized_text_asset(&canonical) || ctx.text_loader_asset_paths.contains(&canonical);
+        is_recognized_text_asset(&canonical) || ctx.view.is_text_loader_asset(&canonical);
     // Bun's `{ type: "file" }` loader exposes a virtual path string while
     // keeping the imported bytes out of the TypeScript parser. The importer
     // registers this canonical path before the child frame is visited.
     let imported_file_asset = ctx
-        .file_loader_asset_paths
-        .contains(&canonical)
+        .view
+        .is_file_loader_asset(&canonical)
         .then(|| {
             ctx.embedded_assets()
                 .find_map(|(name, path)| (path == &canonical).then(|| name.clone()))
@@ -263,7 +264,7 @@ fn collect_module_one(
             stage: "collect-js-module",
             module_path: Some(&canonical),
             visited: Some(visited.len()),
-            collected: Some(ctx.native_modules.len() + ctx.js_modules.len()),
+            collected: Some(ctx.view.collected()),
             ..Default::default()
         });
 
@@ -333,7 +334,7 @@ fn collect_module_one(
 
     // #10735: this module's `require.main` (CJS preamble) must resolve to the
     // compile-time entry -- same comparison as `is_entry_module` below.
-    let cjs_is_entry_module = ctx.entry_canonical.as_ref() == Some(&canonical);
+    let cjs_is_entry_module = ctx.config.entry_canonical == Some(&canonical);
     // The explicit file loader and the wasm adapter synthesize executable
     // TypeScript; extension-based JSON/text loaders must not reinterpret that
     // generated source as asset bytes.
@@ -350,7 +351,7 @@ fn collect_module_one(
     // when one has it ready for this classification, otherwise here. Asset
     // adapters, `--bunfs-root` sources and sources that need the
     // `import.meta.require` rewrite take the walk-only path below.
-    let read = if plain_source && ctx.bunfs_root.is_none() {
+    let read = if plain_source && ctx.config.bunfs_root.is_none() {
         let earlier = match sources {
             source_prep::WalkSources::Reuse(earlier) => earlier.take(&canonical, prep_class),
             source_prep::WalkSources::Keep(_) => None,
@@ -366,7 +367,7 @@ fn collect_module_one(
                     None => source_prep::prepare_plain(
                         &canonical,
                         prep_class,
-                        &source_prep::PrepInputs::of(ctx, target),
+                        &source_prep::PrepInputs::of(&ctx.config, target),
                     )?,
                 }
             }
@@ -422,11 +423,12 @@ fn collect_module_one(
                             anyhow!("Failed to read {}: {}", canonical.display(), e)
                         })?;
                         let asset_name = ctx
+                            .config
                             .file_loader_asset_names
                             .get(&canonical)
                             .cloned()
                             .unwrap_or_else(|| {
-                                imported_file_asset_name(&canonical, &ctx.cache_root)
+                                imported_file_asset_name(&canonical, ctx.config.cache_root)
                             });
                         if !ctx.embedded_assets().any(|(_, path)| path == &canonical) {
                             ctx.out
@@ -486,7 +488,7 @@ fn collect_module_one(
                         raw_source,
                         &canonical,
                         prep_class,
-                        &source_prep::PrepInputs::of(ctx, target),
+                        &source_prep::PrepInputs::of(&ctx.config, target),
                     );
                     if let (source_prep::WalkSources::Keep(kept), Some(raw), Ok(prepared)) =
                         (&mut *sources, kept_raw, &prepared)
@@ -510,13 +512,13 @@ fn collect_module_one(
         loader_call_specifiers,
         debug_prefix_line_count,
     } = prepared?;
-    if is_in_compiled_pkg && !ctx.aot_discovered_modules.contains(&canonical) {
+    if is_in_compiled_pkg && !ctx.view.aot_discovered_modules().contains(&canonical) {
         refuse_compile_package_native_addon(ctx, &canonical)?;
     }
     for message in messages {
         eprintln!("{message}");
     }
-    if ctx.cjs_require_diagnostics {
+    if ctx.config.cjs_require_diagnostics {
         for warning in computed_require_warnings {
             eprintln!("{warning}");
         }
@@ -573,7 +575,7 @@ fn collect_module_one(
     // tagged-template site IDs (and capture salts). Renaming the modules
     // after discovery cannot repair identities already embedded in HIR.
     // Relative paths keep those identities independent of the checkout.
-    let module_name = super::asset_manifest::relative_path(&ctx.project_root, &canonical)
+    let module_name = super::asset_manifest::relative_path(ctx.config.project_root, &canonical)
         .unwrap_or_else(|| canonical.clone())
         .to_string_lossy()
         .into_owned();
@@ -586,11 +588,11 @@ fn collect_module_one(
         module_path: Some(&canonical),
         module_name: Some(&module_name),
         visited: Some(visited.len()),
-        collected: Some(ctx.native_modules.len() + ctx.js_modules.len()),
+        collected: Some(ctx.view.collected()),
         ..Default::default()
     });
     let source = unparsable_candidate_stub(
-        ctx.glob_candidate_files.contains(&canonical),
+        ctx.view.is_glob_candidate(&canonical),
         &source,
         parse_filename,
     )
@@ -632,7 +634,7 @@ fn collect_module_one(
         }
     };
     let defined_module = if normalized_module.is_none() {
-        ctx.parsed_defines.apply(ast_module)
+        ctx.config.parsed_defines.apply(ast_module)
     } else {
         None
     };
@@ -651,7 +653,8 @@ fn collect_module_one(
     let forwarding_module =
         reexport_prune::normalize_forwarding_barrel(ast_module, entry_path, ctx);
     let ast_module = forwarding_module.as_ref().unwrap_or(ast_module);
-    let native_namespace_module = native_esm_namespace::rewrite_static(ast_module, &ctx.cache_dir)?;
+    let native_namespace_module =
+        native_esm_namespace::rewrite_static(ast_module, ctx.config.cache_dir)?;
     let ast_module = native_namespace_module.as_ref().unwrap_or(ast_module);
     // Layer-1 DCE: summarized in the first walk, pruned in the second.
     let demand_pruned = super::export_demand::visit(ctx, &canonical, ast_module, was_cjs_wrapped);
@@ -705,7 +708,7 @@ fn collect_module_one(
     // before the first `collect_modules` invocation. Bundle-extension
     // entries don't update `entry_canonical`, so their `import.meta.main`
     // correctly resolves to false.
-    let is_entry_module = ctx.entry_canonical.as_ref() == Some(&canonical);
+    let is_entry_module = ctx.config.entry_canonical == Some(&canonical);
     // Issue #668: external means "module reached via npm package import".
     // We can't rely on the canonical path containing "/node_modules/" because
     // bun's pnpm-style installs symlink each package file out to a single
@@ -714,7 +717,7 @@ fn collect_module_one(
     // robust against this — user code lives under `project_root`, library
     // imports canonicalize away from it. Files imported via `/node_modules/`
     // also keep the legacy fall-through behavior for the same reason.
-    let is_external_module = !canonical.starts_with(&ctx.project_root)
+    let is_external_module = !canonical.starts_with(ctx.config.project_root)
         || canonical.to_string_lossy().contains("/node_modules/")
         || entry_path.to_string_lossy().contains("/node_modules/");
     // Refs #665: install per-thread override so HIR's `is_native_module`
@@ -733,7 +736,7 @@ fn collect_module_one(
     // is rayon-safe (each worker thread has its own copy) and cleared
     // immediately after the lower call so it can't leak to subsequent
     // unrelated work on the same thread.
-    perry_hir::set_compile_packages_override(ctx.compile_packages.clone());
+    perry_hir::set_compile_packages_override(ctx.config.compile_packages.clone());
     // #5009: install the `process.env.<NAME>` build-time defines so a static
     // `process.env.X` read folds to its `perry.define` literal at lowering —
     // esbuild-style, in every context and independent of tree-shaking. Keyed
@@ -741,17 +744,17 @@ fn collect_module_one(
     // after the lower below (rayon-safe). The runtime-env default
     // (`NODE_ENV → "production"` for node_modules) stays in the tree-shake
     // `env_fold` pass; only explicit defines are folded here.
-    perry_hir::set_env_defines(env_defines_for_lowering(&ctx.define));
+    perry_hir::set_env_defines(env_defines_for_lowering(ctx.config.define));
     // #503: re-install the dynamic-stdlib-dispatch config on the current
     // thread before each lower. Driver may be a rayon worker that didn't
     // inherit the thread-local set on the main thread by `compile.rs`.
-    perry_hir::set_refuse_dynamic_stdlib_dispatch(ctx.refuse_dynamic_stdlib_dispatch);
-    perry_hir::set_allow_dynamic_stdlib_packages(ctx.allow_dynamic_stdlib_packages.clone());
+    perry_hir::set_refuse_dynamic_stdlib_dispatch(ctx.config.refuse_dynamic_stdlib_dispatch);
+    perry_hir::set_allow_dynamic_stdlib_packages(ctx.config.allow_dynamic_stdlib_packages.clone());
     // #5206: re-install strict-eval mode on this (possibly rayon-worker)
     // thread before each lower, mirroring the dynamic-stdlib knob above.
-    perry_hir::set_eval_strict_mode(ctx.strict_eval);
+    perry_hir::set_eval_strict_mode(ctx.config.strict_eval);
     // #5245: likewise re-install strict-unimplemented mode per worker thread.
-    perry_hir::set_unimplemented_strict_mode(ctx.strict_unimplemented);
+    perry_hir::set_unimplemented_strict_mode(ctx.config.strict_unimplemented);
     // #503: stash the module source text so the dynamic-dispatch check
     // can look up `// @perry-allow-dynamic` line annotations adjacent to
     // any violation site without re-reading the file. Cleared right
@@ -762,7 +765,7 @@ fn collect_module_one(
     // hard-erroring — but only for node_modules modules under tree-shaking.
     // User/host source refusals stay fatal. The sink is thread-local
     // (rayon-safe) and drained right after the lower below.
-    let tree_shake_defer_armed = ctx.tree_shake && is_in_node_modules;
+    let tree_shake_defer_armed = ctx.config.tree_shake && is_in_node_modules;
     if tree_shake_defer_armed {
         perry_hir::arm_deferral_sink();
     }
@@ -770,21 +773,21 @@ fn collect_module_one(
     // #1681: re-install build-time precompile state on the (possibly rayon
     // worker) lowering thread — capture mode emits `precompile(EXPR)` source;
     // otherwise the captured results are substituted. Cleared after the lower.
-    perry_hir::set_precompile_capture(ctx.precompile_capture);
-    if !ctx.precompile_results.is_empty() {
-        perry_hir::set_precompile_results(ctx.precompile_results.clone());
+    perry_hir::set_precompile_capture(ctx.config.precompile_capture);
+    if !ctx.config.precompile_results.is_empty() {
+        perry_hir::set_precompile_results(ctx.config.precompile_results.clone());
     }
     progress.record(ProgressSnapshot {
         stage: "lower",
         module_path: Some(&canonical),
         module_name: Some(&module_name),
         visited: Some(visited.len()),
-        collected: Some(ctx.native_modules.len() + ctx.js_modules.len()),
+        collected: Some(ctx.view.collected()),
         ..Default::default()
     });
     // Expand only in the selected mode. Ordinary accessor/closure lowering then
     // owns captures, source-order semantics and the generated renderer imports.
-    let solid_runtime = ctx.solid_jsx.runtime_for(entry_path)?;
+    let solid_runtime = ctx.config.solid_jsx.runtime_for(entry_path)?;
     if solid_runtime.is_some() {
         ctx.use_solid_client();
     }
@@ -809,7 +812,7 @@ fn collect_module_one(
         ctx.out.possible_events_loads.insert(canonical.clone());
     }
     ctx.out.realm_reach.merge(&reach);
-    let mut patched_builtins = ctx.patched_builtins.clone();
+    let mut patched_builtins = ctx.view.patched_builtins().clone();
     let patched_before = patched_builtins.len_without_statics();
     let guarded_before = patched_builtins
         .dynamic_code_reach
@@ -852,7 +855,7 @@ fn collect_module_one(
     if (patched_builtins.len_without_statics() != patched_before
         || guarded_now != guarded_before
         || perry_hir::patched_builtins::static_queries_flip(&patched_builtins))
-        && ctx.patched_builtins_lowered_modules > 0
+        && ctx.view.has_lowered_modules()
     {
         ctx.out.patched_builtins_grew_after_lower = true;
     }
@@ -862,7 +865,7 @@ fn collect_module_one(
     );
     // A builder fold reads the census's create-add answers; one that changed
     // after a module was lowered re-walks every module against the union.
-    if ctx.install_proto_census() && ctx.patched_builtins_lowered_modules > 0 {
+    if ctx.install_proto_census() && ctx.view.has_lowered_modules() {
         ctx.out.patched_builtins_grew_after_lower = true;
     }
     patched_builtins.namespace_pairs = super::program_facts::namespace_pairs_on();
@@ -873,36 +876,40 @@ fn collect_module_one(
     // in another module (and that module was already lowered earlier in
     // the walk OR via the post-pass re-lowering kick-off below). Empty on
     // the first pre-walk; populated for the second authoritative walk.
-    let imported_class_fields = if ctx.cross_module_class_field_types.is_empty() {
+    let imported_class_fields = if ctx.config.cross_module_class_field_types.is_empty() {
         None
     } else {
-        Some(&ctx.cross_module_class_field_types)
+        Some(ctx.config.cross_module_class_field_types)
     };
-    let imported_class_accessors = if ctx.cross_module_class_accessors.is_empty() {
+    let imported_class_accessors = if ctx.config.cross_module_class_accessors.is_empty() {
         None
     } else {
-        Some(&ctx.cross_module_class_accessors)
+        Some(ctx.config.cross_module_class_accessors)
     };
     let lower_result = perry_hir::lower_module_full_with_browser_context(
         solid_module.as_ref().unwrap_or(ast_module),
         &module_name,
         &source_file_path,
-        *next_class_id,
+        ctx.next_class_id,
         resolved_types,
         imported_class_fields,
         imported_class_accessors,
         is_entry_module,
         is_external_module,
-        if ctx.bun_platform { &["Bun"] } else { &[] },
+        if ctx.config.bun_platform {
+            &["Bun"]
+        } else {
+            &[]
+        },
         assign_class_fields,
-        ctx.native_browser_code_type,
+        ctx.config.native_browser_code_type,
     );
     progress.heartbeat(ProgressSnapshot {
         stage: "lower",
         module_path: Some(&canonical),
         module_name: Some(&module_name),
         visited: Some(visited.len()),
-        collected: Some(ctx.native_modules.len() + ctx.js_modules.len()),
+        collected: Some(ctx.view.collected()),
         ..Default::default()
     });
     ctx.out.patched_builtins_lowered_modules += 1;
@@ -950,14 +957,14 @@ fn collect_module_one(
         }
     }
     super::cjs_wrap::capability_values::refine(&mut hir_module);
-    *next_class_id = new_next_class_id; // Update the global class_id counter
+    ctx.next_class_id = new_next_class_id;
 
     // #9599: Bun platform mode is a real global mode, not merely a direct-call
     // syntax rewrite. Seed `globalThis.Bun` before every module initializer so
     // dependency code can observe it before the entry module runs. The native
     // namespace is cached by the runtime, making every idempotent assignment
     // install the same object and preserving `Bun === globalThis.Bun`.
-    if ctx.bun_platform {
+    if ctx.config.bun_platform {
         hir_module.init.insert(
             0,
             perry_hir::Stmt::Expr(perry_hir::Expr::PropertySet {
@@ -997,8 +1004,8 @@ fn collect_module_one(
     // `import()` edges are registered below, so a dead `import()` inside a
     // statically-false branch never enters the module graph. No-op unless
     // tree-shaking is enabled.
-    if ctx.tree_shake {
-        super::env_fold::fold_env_branches(&mut hir_module, &ctx.define, is_in_node_modules);
+    if ctx.config.tree_shake {
+        super::env_fold::fold_env_branches(&mut hir_module, ctx.config.define, is_in_node_modules);
     }
 
     // Issue #100: const-fold dynamic `import()` paths, register each
@@ -1173,7 +1180,7 @@ fn collect_module_one(
                     // and keep building so plugin-loader apps compile + run their
                     // core. `PERRY_ALLOW_EVAL=1` forces defer (shared AOT escape
                     // hatch).
-                    if ctx.strict_dynamic_import
+                    if ctx.config.strict_dynamic_import
                         && !perry_hir::eval_classifier::eval_override_enabled()
                     {
                         dyn_errors.push(format!(
@@ -1446,7 +1453,7 @@ fn collect_module_one(
             continue;
         }
         if let Some(target) = super::cjs_wrap::required_esm::facade_target(&import.source) {
-            let path = super::cjs_wrap::required_esm::write_facade(&ctx.cache_dir, target)?;
+            let path = super::cjs_wrap::required_esm::write_facade(ctx.config.cache_dir, target)?;
             // Compiled natively wherever the cache dir is, as `perry:cjs`.
             ctx.out.aot_discovered_modules.insert(path.clone());
             import.resolved_path = Some(path.to_string_lossy().into_owned());
@@ -1458,7 +1465,7 @@ fn collect_module_one(
         // a static namespace import. Keep default/named native imports native:
         // their binding values and method lowering already have the right ABI.
         if import.is_dynamic && native_esm_namespace::is_builtin(&import.source) {
-            let path = native_esm_namespace::materialize(&ctx.cache_dir, &import.source)?;
+            let path = native_esm_namespace::materialize(ctx.config.cache_dir, &import.source)?;
             let path = path.canonicalize()?;
             import.resolved_path = Some(path.to_string_lossy().into_owned());
             import.is_native = false;
@@ -1476,7 +1483,12 @@ fn collect_module_one(
         // fallback is created. In particular, the `@standard-schema/spec`
         // case from #684 remains erased at runtime.
         if import.type_only {
-            if let Some(alias) = ctx.package_aliases.get(import.source.as_str()).cloned() {
+            if let Some(alias) = ctx
+                .config
+                .package_aliases
+                .get(import.source.as_str())
+                .cloned()
+            {
                 import.source = alias;
                 import.is_native = perry_hir::is_native_module(&import.source);
             }
@@ -1511,12 +1523,17 @@ fn collect_module_one(
             module_name: Some(&module_name),
             import_specifier: Some(&import.source),
             visited: Some(visited.len()),
-            collected: Some(ctx.native_modules.len() + ctx.js_modules.len()),
+            collected: Some(ctx.view.collected()),
             ..Default::default()
         });
 
         // Apply package alias (e.g., @parse/node-apn → perry-push from perry.packageAliases)
-        if let Some(alias) = ctx.package_aliases.get(import.source.as_str()).cloned() {
+        if let Some(alias) = ctx
+            .config
+            .package_aliases
+            .get(import.source.as_str())
+            .cloned()
+        {
             import.source = alias;
             import.is_native = perry_hir::is_native_module(&import.source);
         }
@@ -1546,7 +1563,7 @@ fn collect_module_one(
         // `resolve::resolve_import`.
         if import.is_native {
             let (import_pkg_name, _) = super::resolve::parse_package_specifier(&import.source);
-            if ctx.compile_packages.contains(&import_pkg_name) {
+            if ctx.config.compile_packages.contains(&import_pkg_name) {
                 import.is_native = false;
             }
         }
@@ -1718,10 +1735,13 @@ fn collect_module_one(
             }
             if uses_file_loader {
                 let name = ctx
+                    .config
                     .file_loader_asset_names
                     .get(&resolved_path)
                     .cloned()
-                    .unwrap_or_else(|| imported_file_asset_name(&resolved_path, &ctx.cache_root));
+                    .unwrap_or_else(|| {
+                        imported_file_asset_name(&resolved_path, ctx.config.cache_root)
+                    });
                 ctx.out
                     .file_loader_asset_paths
                     .insert(resolved_path.clone());
@@ -1761,7 +1781,7 @@ fn collect_module_one(
                     let module_name = &import.source;
                     if !module_name.starts_with('.') && !module_name.starts_with('/') {
                         let (pkg_name, _) = parse_package_specifier(module_name);
-                        if ctx.compile_packages.contains(&pkg_name) {
+                        if ctx.config.compile_packages.contains(&pkg_name) {
                             if let Some(pkg_dir) =
                                 extract_compile_package_dir(&resolved_path, &pkg_name)
                             {
@@ -1816,7 +1836,7 @@ fn collect_module_one(
                                     // explicitly allow it.
                                     if !super::allowlist_matches(
                                         &manifest.module,
-                                        &ctx.allow_native_library,
+                                        ctx.config.allow_native_library,
                                     ) {
                                         anyhow::bail!(
                                             "package `{}` declares `perry.nativeLibrary` \
@@ -1914,7 +1934,7 @@ fn collect_module_one(
                                     // explicitly allow it.
                                     if !super::allowlist_matches(
                                         &manifest.module,
-                                        &ctx.allow_native_library,
+                                        ctx.config.allow_native_library,
                                     ) {
                                         anyhow::bail!(
                                             "package `{}` declares `perry.nativeLibrary` \
@@ -2145,11 +2165,11 @@ fn collect_module_one(
     ctx.out.uses_dns |= hir_module.imports.iter().any(|i| is_dns(&i.source));
     ctx.out.import_demands = reexport_prune::import_demands(&hir_module.imports);
 
-    if !ctx.package_aliases.is_empty() {
+    if !ctx.config.package_aliases.is_empty() {
         // Request identities must match rewritten edges to preserve ESM evaluation order.
         let mut seen = HashSet::new();
         hir_module.requested_modules.retain_mut(|source| {
-            if let Some(alias) = ctx.package_aliases.get(source.as_str()) {
+            if let Some(alias) = ctx.config.package_aliases.get(source.as_str()) {
                 *source = alias.clone();
             }
             seen.insert(source.clone())
@@ -2161,7 +2181,7 @@ fn collect_module_one(
         | perry_hir::Export::ExportAll { source }
         | perry_hir::Export::NamespaceReExport { source, .. } = export
         {
-            if let Some(alias) = ctx.package_aliases.get(source.as_str()) {
+            if let Some(alias) = ctx.config.package_aliases.get(source.as_str()) {
                 *source = alias.clone();
             }
         }
@@ -2189,7 +2209,7 @@ fn collect_module_one(
                 module_name: Some(&module_name),
                 import_specifier: Some(src),
                 visited: Some(visited.len()),
-                collected: Some(ctx.native_modules.len() + ctx.js_modules.len()),
+                collected: Some(ctx.view.collected()),
                 ..Default::default()
             });
             if let Some(resolved) =
@@ -2250,7 +2270,7 @@ fn collect_module_one(
                                 }
                                 if !super::allowlist_matches(
                                     &manifest.module,
-                                    &ctx.allow_native_library,
+                                    ctx.config.allow_native_library,
                                 ) {
                                     anyhow::bail!(
                                         "package `{}` declares `perry.nativeLibrary` \

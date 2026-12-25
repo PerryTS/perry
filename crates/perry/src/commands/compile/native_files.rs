@@ -64,7 +64,11 @@ pub(crate) fn collect(
     }
     let mut prefix = perry_codegen::symbol_names::module_prefix(&module.name);
     let is_taken = |prefix: &str| {
-        let mut others = ctx.native_files.iter().filter(|(other, _)| *other != path);
+        let mut others = ctx
+            .view
+            .native_files()
+            .iter()
+            .filter(|(other, _)| *other != path);
         others.any(|(_, file)| file.prefix == prefix)
     };
     while is_taken(&prefix) {

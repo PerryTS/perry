@@ -2,13 +2,13 @@
 use super::*;
 
 fn resolved<'a>(ctx: &'a ModuleWalk<'_>, from: &Path, source: &str) -> Option<&'a PathBuf> {
-    if let Some(module) = ctx.native_modules.get(from) {
+    if let Some(module) = ctx.view.modules().get(from) {
         if let Some(path) = module.imports.iter().find_map(|i| {
             (i.source == source)
                 .then_some(i.resolved_path.as_deref())
                 .flatten()
         }) {
-            if let Some((key, _)) = ctx.native_modules.get_key_value(Path::new(path)) {
+            if let Some((key, _)) = ctx.view.modules().get_key_value(Path::new(path)) {
                 return Some(key);
             }
         }
@@ -42,7 +42,7 @@ fn exports(
     if seen.contains(path) {
         return 0;
     }
-    let Some(module) = ctx.native_modules.get(path) else {
+    let Some(module) = ctx.view.modules().get(path) else {
         return 0;
     };
     seen.push(path.clone());
@@ -73,7 +73,8 @@ fn exports(
 
 pub(super) fn namespace_members(ctx: &ModuleWalk<'_>, from: &Path, source: &str) -> usize {
     let path = if Path::new(source).is_absolute() {
-        ctx.native_modules
+        ctx.view
+            .modules()
             .get_key_value(Path::new(source))
             .map(|(key, _)| key)
     } else {

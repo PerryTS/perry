@@ -342,7 +342,7 @@ pub(super) fn rewrite_import_meta_require_addons(
         let target = resolve_static_require(
             module_path.parent().unwrap_or_else(|| Path::new(".")),
             &specifier,
-            ctx.bunfs_root.as_deref(),
+            ctx.config.bunfs_root.as_deref(),
         );
         let Some(target) = target else {
             if looks_like_node_addon(&specifier) {

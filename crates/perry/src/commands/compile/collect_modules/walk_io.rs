@@ -7,59 +7,58 @@
 //! that does so.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use perry_hir::lowering_notes::{self, LoweringNotes};
 use perry_hir::realm_reach::RealmReach;
-use perry_hir::ModuleKind;
 use perry_hir::PatchedBuiltins;
+use perry_hir::{ClassId, ModuleKind};
 
 use super::super::export_demand;
 use super::super::foreign_native_census;
 use super::super::native_files::NativeFiles;
-use super::super::resolve::{self, ResolveScope};
+use super::super::resolve;
 use super::super::types::{CjsWrapDebugSource, CompilationContext, JsModule};
 use super::assigned_imports::Assigned;
 use super::reexport_prune::{self, scan::Scanner};
+use super::walk_config::WalkConfig;
+use super::walk_view::WalkView;
 use super::worker_url::WorkerUrlCandidate;
 use crate::commands::compile::{NativeAddonModule, NativeLibraryManifest};
+use crate::commands::typecheck::TsGoClient;
 
 type ResolveKey = (String, PathBuf);
 type Resolved = Option<(PathBuf, ModuleKind)>;
 
-/// One module's view of the walk while it is collected.
+/// The work of one module: all it can read of the program, and what it wrote.
 ///
-/// A field the module writes lives in `out`. A read through the context does
-/// not see `out`, so a field that is also read during the walk is read
-/// through a method here that looks at both.
+/// `config` and `view` hold the program as the modules before this one left
+/// it. A field the module may read after it wrote it is read through a method
+/// here, which looks at `view` and `out`.
 pub(crate) struct ModuleWalk<'a> {
-    ctx: &'a mut CompilationContext,
+    pub(crate) config: WalkConfig<'a>,
+    pub(crate) view: WalkView<'a>,
     pub(crate) out: Contribution,
+    /// The class id the next class takes.
+    pub(crate) next_class_id: ClassId,
+    /// The type checker process, when the program is compiled with one.
+    pub(crate) type_checker: Option<TsGoClient>,
     reexport_scan: Scanner,
 }
 
 impl<'a> ModuleWalk<'a> {
-    pub(crate) fn new(ctx: &'a mut CompilationContext) -> Self {
-        Self {
-            reexport_scan: std::mem::take(&mut ctx.reexport_pruner.scan),
-            ctx,
-            out: Contribution::default(),
-        }
-    }
-
     /// Embedded assets in registration order.
     pub(crate) fn embedded_assets(&self) -> impl Iterator<Item = &(String, PathBuf)> {
-        self.ctx
-            .embedded_assets
+        self.view
+            .embedded_assets()
             .iter()
             .chain(&self.out.embedded_assets)
     }
 
     pub(crate) fn has_native_library(&self, module: &str) -> bool {
-        self.ctx
-            .native_libraries
+        self.view
+            .native_libraries()
             .iter()
             .chain(&self.out.native_libraries)
             .any(|library| library.module == module)
@@ -69,19 +68,19 @@ impl<'a> ModuleWalk<'a> {
         self.out
             .cjs_support_path
             .as_ref()
-            .or(self.ctx.cjs_support_path.as_ref())
+            .or(self.view.cjs_support_path())
     }
 
     /// The program so far, this module included, links foreign native code.
     pub(crate) fn links_foreign_native_code(&self) -> bool {
-        foreign_native_census::links_foreign_native_code(self.ctx)
+        self.view.links_foreign_native_code()
             || !self.out.native_addons.is_empty()
             || !self.out.native_libraries.is_empty()
     }
 
     pub(crate) fn has_native_addon_of(&self, package: &str) -> bool {
-        self.ctx
-            .native_addons
+        self.view
+            .native_addons()
             .values()
             .chain(self.out.native_addons.values())
             .any(|addon| addon.package == package)
@@ -90,22 +89,26 @@ impl<'a> ModuleWalk<'a> {
     /// Package roots of the allowlisted Node-API wrappers reached so far, in
     /// path order.
     pub(crate) fn native_addon_wrapper_roots(&self) -> BTreeSet<&PathBuf> {
-        self.ctx
-            .native_addon_wrapper_roots
+        self.view
+            .native_addon_wrapper_roots()
             .union(&self.out.native_addon_wrapper_roots)
             .collect()
     }
 
     /// Where `source` in the module at `importer` leads.
     pub(crate) fn resolve_import(&mut self, source: &str, importer: &Path) -> Resolved {
-        if let Some(generated) = resolve::generated_asset_module(source, self.ctx) {
+        if let Some(generated) =
+            resolve::generated_asset_module(source, self.config.generated_asset_modules)
+        {
             return Some(generated);
         }
         let key = resolve::resolve_cache_key(source, importer);
         if let Some(known) = self.resolved_import(&key) {
             return known.clone();
         }
-        let resolved = ResolveScope::of(self.ctx)
+        let resolved = self
+            .view
+            .resolve_scope()
             .with(&self.out.compile_package_dirs, self.out.solid_client)
             .resolve(source, importer);
         self.out.resolve_cache.insert(key, resolved.clone());
@@ -127,12 +130,12 @@ impl<'a> ModuleWalk<'a> {
     /// The answers of the modules before this one: void once this module
     /// changes the conditions.
     fn program_resolve_cache(&self) -> Option<&HashMap<ResolveKey, Resolved>> {
-        (!self.out.solid_client).then_some(&self.ctx.resolve_cache)
+        (!self.out.solid_client).then_some(self.view.resolve_cache())
     }
 
     /// Solid JSX is compiled for the client: so is every `solid-js` import.
     pub(crate) fn use_solid_client(&mut self) {
-        if !self.ctx.solid_client && !self.out.solid_client {
+        if !self.view.solid_client() && !self.out.solid_client {
             self.out.solid_client = true;
             self.out.resolve_cache.clear();
         }
@@ -140,12 +143,12 @@ impl<'a> ModuleWalk<'a> {
 
     /// Roots of the compiled packages reached so far.
     pub(crate) fn compile_package_dirs(&self) -> impl Iterator<Item = &PathBuf> {
-        let program = self.ctx.compile_package_dirs.iter();
+        let program = self.view.compile_package_dirs().iter();
         program.chain(&self.out.compile_package_dirs)
     }
 
     pub(crate) fn add_compile_package_dir(&mut self, dir: &Path) {
-        if !self.ctx.compile_package_dirs.contains(dir) {
+        if !self.view.compile_package_dirs().contains(dir) {
             self.out.compile_package_dirs.insert(dir.to_path_buf());
         }
     }
@@ -154,7 +157,7 @@ impl<'a> ModuleWalk<'a> {
     /// the ones lowering reads. True when an answer changed.
     pub(crate) fn install_proto_census(&self) -> bool {
         foreign_native_census::install_for_lowering(
-            &self.ctx.proto_census,
+            self.view.proto_census(),
             &self.out.proto_census,
             self.links_foreign_native_code(),
         )
@@ -162,10 +165,7 @@ impl<'a> ModuleWalk<'a> {
 
     /// Note that `root` is checked for native addons; false when it was.
     pub(crate) fn check_native_addon_root(&mut self, root: &Path) -> bool {
-        !self
-            .ctx
-            .checked_compile_package_native_addon_roots
-            .contains(root)
+        !self.view.checked_native_addon_roots().contains(root)
             && self
                 .out
                 .checked_compile_package_native_addon_roots
@@ -174,16 +174,42 @@ impl<'a> ModuleWalk<'a> {
 
     /// Run `work` outside a module, folding what it writes when it ends.
     pub(crate) fn run<R>(
-        ctx: &'a mut CompilationContext,
+        ctx: &mut CompilationContext,
         work: impl FnOnce(&mut ModuleWalk<'_>) -> R,
     ) -> R {
-        let mut unit = ModuleWalk::new(ctx);
+        Self::run_counting(ctx, &mut 0, work)
+    }
+
+    /// Run `work`, whose classes take their ids from `next_class_id` on, and
+    /// fold what it writes when it ends.
+    pub(crate) fn run_counting<R>(
+        ctx: &mut CompilationContext,
+        next_class_id: &mut ClassId,
+        work: impl FnOnce(&mut ModuleWalk<'_>) -> R,
+    ) -> R {
+        // Read ahead and grown on demand, not program state.
+        let reexport_scan = std::mem::take(&mut ctx.reexport_pruner.scan);
+        let type_checker = ctx.type_checker.take();
+        let mut unit = ModuleWalk {
+            config: WalkConfig::of(ctx),
+            view: WalkView::of(ctx),
+            out: Contribution::default(),
+            next_class_id: *next_class_id,
+            type_checker,
+            reexport_scan,
+        };
         lowering_notes::begin_module();
         let result = work(&mut unit);
         unit.out.lowering_notes = lowering_notes::end_module();
         let ModuleWalk {
-            out, reexport_scan, ..
+            out,
+            next_class_id: next,
+            type_checker,
+            reexport_scan,
+            ..
         } = unit;
+        *next_class_id = next;
+        ctx.type_checker = type_checker;
         ctx.reexport_pruner.scan = reexport_scan;
         out.absorb(ctx);
         result
@@ -198,20 +224,6 @@ impl<'a> ModuleWalk<'a> {
         let result = work(&mut scan, self);
         self.reexport_scan = scan;
         result
-    }
-}
-
-impl Deref for ModuleWalk<'_> {
-    type Target = CompilationContext;
-
-    fn deref(&self) -> &CompilationContext {
-        self.ctx
-    }
-}
-
-impl DerefMut for ModuleWalk<'_> {
-    fn deref_mut(&mut self) -> &mut CompilationContext {
-        self.ctx
     }
 }
 
@@ -430,7 +442,7 @@ mod tests {
             let names: Vec<_> = unit.embedded_assets().map(|(name, _)| name).collect();
             assert_eq!(names, ["a", "b"]);
             assert_eq!(unit.cjs_support_path(), Some(&PathBuf::from("/support")));
-            assert_eq!(unit.ctx.embedded_assets.len(), 1);
+            assert_eq!(unit.view.embedded_assets().len(), 1);
         });
         assert_eq!(ctx.embedded_assets.len(), 2);
         assert_eq!(ctx.cjs_support_path, Some("/support".into()));

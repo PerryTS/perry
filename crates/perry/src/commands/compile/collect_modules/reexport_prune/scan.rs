@@ -56,7 +56,7 @@ impl Scanner {
             perry_parser::parse_typescript(&source, &path.to_string_lossy()).ok()
         });
         if let Some(module) = parsed {
-            let defined = ctx.parsed_defines.apply(&module);
+            let defined = ctx.config.parsed_defines.apply(&module);
             let module = defined.as_ref().unwrap_or(&module);
             result.pure = super::purity::module_is_pure(module);
             let mut opaque = OpaqueLoads::default();
@@ -140,6 +140,7 @@ impl Scanner {
                 if let Some(source) = dependency {
                     let source = source.value.to_string_lossy();
                     let source = ctx
+                        .config
                         .package_aliases
                         .get(source.as_ref())
                         .cloned()

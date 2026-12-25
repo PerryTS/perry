@@ -16,10 +16,10 @@ use super::ModuleWalk;
 pub(crate) type Assigned = Option<HashSet<String>>;
 
 fn assigned_by(ctx: &ModuleWalk<'_>, path: PathBuf) -> Assigned {
-    let known = ctx.assigned_exports.get(&path).cloned();
+    let known = ctx.view.assigned_exports(&path).cloned();
     known.or_else(|| {
         let canonical = path.canonicalize().ok()?;
-        ctx.assigned_exports.get(&canonical).cloned()
+        ctx.view.assigned_exports(&canonical).cloned()
     })?
 }
 

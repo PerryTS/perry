@@ -38,7 +38,7 @@ pub(crate) use summary::Summary;
 #[derive(Default)]
 pub(crate) struct ExportDemand {
     summaries: HashMap<PathBuf, Summary>,
-    plan: Option<BTreeMap<PathBuf, Prune>>,
+    pub(super) plan: Option<BTreeMap<PathBuf, Prune>>,
     /// Modules whose second-walk body differs from the summarized one.
     changed: Vec<PathBuf>,
 }
@@ -75,7 +75,7 @@ pub(super) fn visit(
     if !enabled() {
         return None;
     }
-    match &ctx.export_demand.plan {
+    match ctx.config.export_prunes {
         None => {
             let mut summary = summary::summarize(module, cjs_wrapped);
             summary.prunable &=

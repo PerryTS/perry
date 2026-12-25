@@ -25,7 +25,7 @@ pub(super) fn ensure_bunfs_import_resolves(
     if !import_source.starts_with(super::super::resolve::BUNFS_ROOT_PREFIX) {
         return Ok(());
     }
-    let root = ctx.bunfs_root.as_deref().ok_or_else(|| {
+    let root = ctx.config.bunfs_root.as_deref().ok_or_else(|| {
         anyhow!(
             "cannot resolve Bun virtual path `{}` imported from `{}`: pass \
              `--bunfs-root <DIR>` pointing at the extracted standalone root",
@@ -184,20 +184,27 @@ pub(super) fn cached_resolve_import_with_lexical_base(
     // source is authored as though the module existed at the package root.
     // Resolve relative file-loader edges from that logical path rather than
     // from `<cache>/generated-asset-modules/`.
-    if let Some(logical_path) = ctx.generated_asset_modules.values().find_map(|generated| {
-        (generated.source_path == canonical_importer_path).then(|| generated.logical_path.clone())
-    }) {
+    if let Some(logical_path) = ctx
+        .config
+        .generated_asset_modules
+        .values()
+        .find_map(|generated| {
+            (generated.source_path == canonical_importer_path)
+                .then(|| generated.logical_path.clone())
+        })
+    {
         return cached_resolve_import_from_base(import_source, &logical_path, ctx);
     }
     // A `--module-alias` replacement stands in for the module file it
     // replaces, so its imports resolve from that file, as a bundler onLoad
     // hook's contents do.
-    if let Some(replaced) = ctx
-        .module_file_aliases
-        .iter()
-        .find_map(|(original, replacement)| {
-            (replacement == canonical_importer_path).then(|| original.clone())
-        })
+    if let Some(replaced) =
+        ctx.config
+            .module_file_aliases
+            .iter()
+            .find_map(|(original, replacement)| {
+                (replacement == canonical_importer_path).then(|| original.clone())
+            })
     {
         return cached_resolve_import_from_base(import_source, &replaced, ctx);
     }
