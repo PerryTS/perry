@@ -218,9 +218,9 @@ pub(crate) fn build_and_run_link(
         is_cross_macos,
     )?;
 
-    // `PERRY_LINK_LLD=1`: lld instead of GNU ld for a native glibc Linux
-    // executable built on Linux with the default function layout
-    // (`elf_linker`).
+    // A debug build, or `PERRY_LINK_LLD=1`: lld instead of GNU ld for a
+    // native glibc Linux executable built on Linux with the default function
+    // layout (`elf_linker`).
     let lld = super::elf_linker::use_lld(
         cfg!(target_os = "linux")
             && is_linux
@@ -357,6 +357,8 @@ pub(crate) fn build_and_run_link(
                 && is_linux
                 && !is_musl
                 && matches!(target, None | Some("linux")),
+            // Layout only, and the shortest link is lld's without them.
+            !(runs_lld && super::super::bootstrap::is_debug_build()),
             verbose,
         )?;
         // PERRY_LINK_MAP=<path> — emit a linker map (which archive each symbol

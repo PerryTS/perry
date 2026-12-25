@@ -683,6 +683,79 @@ fn a_link_line_that_picks_lld_takes_the_lld_hot_text_script() {
     assert!(inside >= 200, "{inside} functions in the hot run");
 }
 
+/// A debug build links with lld and without the default layout orders; the
+/// JS text section keeps its bounds and the program its output. The user's
+/// own choice of linker wins, and without `ld.lld` on PATH the link line is
+/// the one `PERRY_LINK_LLD=off` gives.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[test]
+fn a_debug_build_links_with_lld_and_without_the_layout_orders() {
+    let has_lld = |dir: &std::path::PathBuf| dir.join("ld.lld").is_file();
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    if !std::env::split_paths(&path).any(|dir| has_lld(&dir)) {
+        eprintln!("skipped: no ld.lld on PATH");
+        return;
+    }
+    let without_lld =
+        std::env::join_paths(std::env::split_paths(&path).filter(|dir| !has_lld(dir))).unwrap();
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("main.ts"), SOURCE).unwrap();
+    let output = dir.path().join("out");
+    let build = |args: &[&str], env: &[(&str, &std::ffi::OsStr)]| {
+        let mut cmd = Command::new(perry_bin());
+        cmd.current_dir(dir.path())
+            .env("PERRY_KEEP_SYMBOLS", "1")
+            .env_remove("PERRY_HOT_TEXT_ORDER")
+            .env_remove("PERRY_HOT_DATA_ORDER")
+            .env_remove("PERRY_LINK_LLD")
+            .env_remove("PERRY_EXTRA_LINK_ARGS")
+            .env_remove("PERRY_LL_OPT_LEVEL")
+            .env_remove("PERRY_DEBUG_BUILD")
+            .envs(env.iter().copied())
+            .arg("compile")
+            .arg(dir.path().join("main.ts"))
+            .arg("-o")
+            .arg(&output)
+            .args(["--no-cache", "--no-auto-optimize", "--verbose"])
+            .args(args);
+        let compile = cmd.output().expect("run perry compile");
+        let stderr = String::from_utf8_lossy(&compile.stderr).into_owned();
+        assert!(compile.status.success(), "perry compile failed:\n{stderr}");
+        let line = stderr
+            .lines()
+            .find(|l| l.starts_with("[link] invoking: "))
+            .unwrap_or_else(|| panic!("no link line:\n{stderr}"));
+        line.to_string()
+    };
+    let normal = build(&[], &[]);
+    let expected = run(&output, None);
+    assert!(!normal.contains("-fuse-ld="), "{normal}");
+    assert!(normal.contains("hot-text-"), "{normal}");
+
+    let debug = build(&["--debug"], &[]);
+    assert!(debug.contains("-fuse-ld=lld"), "{debug}");
+    assert!(debug.contains("-Wl,--gc-sections"), "{debug}");
+    assert!(debug.contains("js-text."), "{debug}");
+    assert!(!debug.contains("hot-text-"), "{debug}");
+    assert_eq!(run(&output, None), expected);
+    let symbols = symbol_addresses(&output);
+    let at = |name: &str| symbols.iter().find(|s| s.2 == name).map(|s| s.0);
+    assert!(at("__start_perry_js_text").unwrap() < at("__stop_perry_js_text").unwrap());
+
+    let off = build(&["--debug"], &[("PERRY_LINK_LLD", "off".as_ref())]);
+    let none = build(&["--debug"], &[("PATH", &without_lld)]);
+    for line in [&off, &none] {
+        assert!(!line.contains("-fuse-ld="), "{line}");
+        assert!(line.contains("hot-text-"), "{line}");
+    }
+    let own = build(
+        &["--debug"],
+        &[("PERRY_EXTRA_LINK_ARGS", "-fuse-ld=bfd".as_ref())],
+    );
+    assert!(!own.contains("-fuse-ld=lld"), "{own}");
+    assert!(own.contains("hot-text-"), "{own}");
+}
+
 /// The runtime's default hot-data order (`link/hot_data_order.rs`): an
 /// ordinary x86-64 glibc build places the listed runtime data at the front of
 /// `.rodata` and `.data.rel.ro`, the list still names data of the runtime

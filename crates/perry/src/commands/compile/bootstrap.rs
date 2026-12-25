@@ -1155,6 +1155,12 @@ fn knob_level(exported: Option<&str>, requested: impl FnOnce() -> bool) -> Optio
 /// `PERRY_LL_OPT_LEVEL` into this process.
 static DEBUG_KNOB_SET_LEVEL: AtomicBool = AtomicBool::new(false);
 
+/// This is a debug build: `--debug` (or its variable or perry.toml key) asked
+/// for it and no explicit `PERRY_LL_OPT_LEVEL` won.
+pub(super) fn is_debug_build() -> bool {
+    DEBUG_KNOB_SET_LEVEL.load(Ordering::Relaxed)
+}
+
 /// The variables the debug knob added to this process. A program Perry starts
 /// must not inherit them. A value the user exported is not listed.
 pub(crate) fn debug_knob_env() -> Vec<&'static str> {

@@ -1,0 +1,1 @@
+- `--debug` builds of native Linux (glibc) executables link with lld, without the default hot-text and hot-data layout order, when `ld.lld` 13 or newer is on `PATH`: the link takes 55 to 70% less CPU time. Without lld, and in normal builds, the link is unchanged. `PERRY_LINK_LLD=off` or a `-fuse-ld=` in `PERRY_EXTRA_LINK_ARGS` keeps the user's linker.
