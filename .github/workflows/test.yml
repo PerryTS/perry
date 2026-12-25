@@ -3722,8 +3722,8 @@ jobs:
         if: steps.scope.outputs.build_source == 'local'
         run: |
           cargo build-perry --release
-          scripts/gc_call_effects/sidecars.sh target/release
-          scripts/build_instr_runtime.sh
+          # Staging the instrumented archives generates sidecars for both variants.
+          PERRY_INSTR_BUILD_ONLY=0 scripts/build_instr_runtime.sh
       - name: Download the shared fast-mode build
         if: steps.scope.outputs.build_source == 'artifact'
         uses: ./.github/actions/perry/actions/download-artifact # v8
