@@ -184,7 +184,8 @@ pub(crate) fn global_load(m: &mut Model, n: &str, dst: NodeId) -> bool {
             }
         }
         V::Accessor { get: None, .. } => m.add_prim(dst, crate::model::prim::UNDEF),
-        V::Any | V::Other => unknown(m, dst, e.name),
+        V::Primitive => m.add_prim(dst, crate::model::prim::ALL),
+        V::Function | V::Any | V::Other => unknown(m, dst, e.name),
     }
     true
 }

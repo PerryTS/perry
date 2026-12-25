@@ -690,6 +690,8 @@ fn realm_chain_load_from(
             } else if matches!(p.value, V::Accessor { get: None, .. }) {
                 // 10.1.8.1 OrdinaryGet step 6.
                 m.add_prim(dst, prim::UNDEF);
+            } else if matches!(p.value, V::Function) {
+                undescribed_member(m, dst);
             } else if matches!(p.value, V::Any | V::Other) {
                 // A value the runtime computes: any value of the host.
                 undeclared_getter_result(m, dst);
@@ -761,6 +763,7 @@ fn realm_value_prim(v: perry_hir::realm_manifest::RealmOwnValue) -> Option<u16> 
         V::Number => prim::NUM,
         V::String => prim::STR,
         V::Symbol => prim::SYMBOL,
+        V::Primitive => prim::ALL,
         _ => return None,
     })
 }

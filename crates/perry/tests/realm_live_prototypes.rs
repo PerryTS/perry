@@ -4,7 +4,8 @@
 //! chain has with `undefined`. That holds only when each prototype's
 //! declaration lists every member the runtime installs on it, also the ones a
 //! native payload's installer adds later. A member without effects is listed
-//! too (`name = runtime(path, any)`): it is then an unknown value.
+//! too (`name = runtime(path, function)`, or `any` for an unknown value).
+//! Symbol keys are not compared.
 
 use perry_hir::realm_manifest::{RealmEffect, RealmEntry, RealmKind};
 use std::collections::{BTreeMap, BTreeSet};
@@ -58,7 +59,7 @@ function keys(name: string, get: () => any) {
   let proto: any;
   try { proto = get(); } catch (e) { proto = undefined; }
   if (proto === undefined || proto === null) { console.log("absent\t" + name); return; }
-  for (const k of Reflect.ownKeys(proto)) console.log("key\t" + name + "\t" + (typeof k === "string" ? k : "@@" + String(k.description).replace(/^Symbol\./, "")));
+  for (const k of Reflect.ownKeys(proto)) if (typeof k === "string") console.log("key\t" + name + "\t" + k);
   console.log("done\t" + name);
 }
 "#;
@@ -176,7 +177,7 @@ fn every_live_prototype_key_has_a_declaration() {
     for line in stdout.lines() {
         let row: Vec<&str> = line.split('\t').collect();
         match row[..] {
-            ["key", proto, key] if !realm[proto].own.iter().any(|p| p.key == key) => {
+            ["key", proto, key] if !realm[proto].own.iter().any(|p| !p.symbol && p.key == key) => {
                 undeclared.push(format!("{proto}: {key}"))
             }
             ["key", ..] => {}

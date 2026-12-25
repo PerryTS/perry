@@ -492,7 +492,8 @@ pub(super) fn realm_born_method(
                 | RealmOwnValue::Boolean
                 | RealmOwnValue::Number
                 | RealmOwnValue::String
-                | RealmOwnValue::Symbol => {}
+                | RealmOwnValue::Symbol
+                | RealmOwnValue::Primitive => {}
                 RealmOwnValue::Reference(r) => match members::realm_entry(r) {
                     Some(e)
                         if matches!(e.kind, RealmKind::Function | RealmKind::Method)
@@ -521,9 +522,10 @@ pub(super) fn realm_born_method(
                             ) => {}
                     _ => unknown_method(m, call, why),
                 },
-                RealmOwnValue::Accessor { .. } | RealmOwnValue::Any | RealmOwnValue::Other => {
-                    unknown_method(m, call, why)
-                }
+                RealmOwnValue::Accessor { .. }
+                | RealmOwnValue::Function
+                | RealmOwnValue::Any
+                | RealmOwnValue::Other => unknown_method(m, call, why),
             }
             if written {
                 unknown_method(m, call, &format!("argument of a written method {name}"));

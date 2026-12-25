@@ -399,9 +399,16 @@ pub(super) fn runtime_type(ts: &[Token<'_>]) -> Option<&'static str> {
     if n < 7 || !matches!(ts[0].text, "runtime" | "target") || ts[n - 3].text != "," {
         return None;
     }
-    ["string", "number", "boolean", "any"]
-        .into_iter()
-        .find(|&k| ts[n - 2].text == k)
+    [
+        "string",
+        "number",
+        "boolean",
+        "primitive",
+        "function",
+        "any",
+    ]
+    .into_iter()
+    .find(|&k| ts[n - 2].text == k)
 }
 
 pub(super) fn constant(ts: &[Token<'_>]) -> Result<Value, String> {
