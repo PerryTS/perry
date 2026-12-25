@@ -24,6 +24,12 @@ pub(crate) fn process_exit_event_emitted() -> bool {
         .peek()
         .map_or_else(|| EXIT_SEQUENCE_RAN.with(|ran| ran.get()), |run| run())
 }
+static REARM_PROCESS_EXIT_EVENT: Hook<fn()> = Hook::empty();
+pub(crate) fn rearm_process_exit_event() {
+    if let Some(rearm) = REARM_PROCESS_EXIT_EVENT.get() {
+        rearm();
+    }
+}
 static EMIT_PROCESS_EVENT: Hook<fn(&str, &[f64], bool) -> Option<bool>> = Hook::empty();
 pub(crate) fn emit_process_event(event: &str, args: &[f64]) -> bool {
     EMIT_PROCESS_EVENT
@@ -346,6 +352,7 @@ pub(crate) fn install() {
     crate::perry_install_once!({
         crate::os::os_process_emitter::install_exit_tls_resolver();
         PROCESS_EXIT_EVENT_EMITTED.set(crate::os::os_process_emitter::process_exit_event_emitted);
+        REARM_PROCESS_EXIT_EVENT.set(crate::os::os_process_emitter::rearm_process_exit_event);
         crate::os::os_process_emitter::install_process_signal_sync();
         ADD_INTERNAL_PROCESS_LISTENER
             .set(crate::os::os_process_emitter::add_internal_process_listener);

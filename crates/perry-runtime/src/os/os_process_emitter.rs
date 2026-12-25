@@ -561,6 +561,12 @@ pub extern "C" fn js_process_emit_exit(code: f64) {
     let _ = emit_process_event("exit", &[code]);
 }
 
+/// Let the natural exit emit `exit` after an earlier emit that ended in an
+/// error the program caught.
+pub(crate) fn rearm_process_exit_event() {
+    PROCESS_EXIT_EVENT_EMITTED.with(|emitted| emitted.set(false));
+}
+
 /// Whether the one-shot `exit` emit has already happened on this thread.
 pub(crate) fn process_exit_event_emitted() -> bool {
     PROCESS_EXIT_EVENT_EMITTED.with(|emitted| emitted.get())
