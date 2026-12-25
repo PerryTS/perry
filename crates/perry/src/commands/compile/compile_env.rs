@@ -1014,6 +1014,10 @@ const COMPILE_ENV_EXCLUSIONS: &[(&str, &str)] = &[
         "Set by build.rs to the triple perry itself was built for; it selects package roots, never emitted code.",
     ),
     (
+        "PERRY_HUGE_PAGES",
+        "Selects the page size of the compiler process's own memory (Linux); no lowering decision or emitted byte depends on it.",
+    ),
+    (
         "PERRY_NO_AUTO_FETCH",
         "Decides only whether a missing ext package is downloaded before the link; the archives linked are the same verified bytes either way.",
     ),
