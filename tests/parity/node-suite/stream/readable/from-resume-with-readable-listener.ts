@@ -39,9 +39,10 @@ for (const [wrap, from] of wraps) {
     for (const [reader, read] of readers) {
       const stream = from(source());
       const seen: string[] = [];
+      const closed = new Promise((resolve) => stream.on("close", resolve));
       stream.resume();
       read(stream, seen);
-      await new Promise((resolve) => setTimeout(resolve, 15));
+      await Promise.race([closed, new Promise((resolve) => setTimeout(resolve, 1000))]);
       console.log(wrap, name, "resume, " + reader + ":", seen.join(), stream.readableEnded, stream.destroyed);
     }
   }
