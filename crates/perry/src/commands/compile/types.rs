@@ -889,6 +889,8 @@ pub struct CompilationContext {
     /// Files that start with `"use native"`, for `native_files`.
     pub(crate) native_files: super::native_files::NativeFiles,
     pub(crate) reexport_pruner: super::collect_modules::reexport_prune::ReexportPruner,
+    /// The inline candidates of `native_modules` during a module walk.
+    pub(crate) inline_pool: super::collect_modules::inline_pool::InlinePool,
     /// Some module of the program uses worker_threads (imports it, names it in
     /// a string literal, or constructs a Worker). Gates worker entries named
     /// by URL literals (`collect_modules/worker_url.rs`).
@@ -1788,6 +1790,7 @@ impl CompilationContext {
             has_build_time_execution: false,
             macro_import_stack: Vec::new(),
             reexport_pruner: Default::default(),
+            inline_pool: Default::default(),
             uses_worker_threads: false,
             uses_thread_codec: false,
             uses_date: false,
