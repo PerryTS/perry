@@ -674,20 +674,18 @@ def cmd_run(args, root: Path) -> int:
                            + ". Output is compared byte for byte; pass --unpinned-oracle to explore.")
     perry, _ = check_toolchain(root, args.mode, cases)
     ctx = {"root": root, "mode": args.mode, "perry": perry, "node": node, "jobs": args.jobs}
-    if args.mode == "auto":
-        # Concurrent first compiles of one subject would each rebuild the same
-        # feature-stripped runtime; one serial compile per subject warms it.
-        warm = {}
-        for cid, path in cases:
-            warm.setdefault(subject_of(cid), path)
-        for path in warm.values():
-            with tempfile.TemporaryDirectory(prefix="perry-parity-warm-") as td:
-                run([perry, str(path), "-o", str(Path(td) / f"o{EXE}")], TOOLCHAIN_TIMEOUT, root,
-                    dict(os.environ), Path(td) / "log")
     texts = {cid: path.read_text(encoding="utf-8", errors="replace") for cid, path in cases}
     # Packages compiled from source take longest, so each lane starts with them
     # and no worker is left alone with one at the end.
     ordered = sorted(cases, key=lambda c: not c[0].startswith("npm/"))
+    warm = {}
+    if args.mode == "auto":
+        for cid, path in ordered:
+            subject = subject_of(cid)
+            if subject not in warm:
+                hdr = parse_headers(texts[cid])
+                if not hdr["skip"] and auto_optimizes(hdr, args.mode):
+                    warm[subject] = (cid, path)
     serial = [c for c in ordered if runs_serially(c[0], texts[c[0]])]
     parallel = [c for c in ordered if c not in serial]
     # A case of the serial lane shares the machine first. The verdict its snapshot
@@ -712,27 +710,39 @@ def cmd_run(args, root: Path) -> int:
         print(f"[{done}/{len(cases)}] {status.upper():12} {cid}" + (f" ({detail})" if detail else ""),
               flush=True)
 
+    def record_shared(cid, result):
+        (status, detail), built = result
+        if status in ("skipped", expected[cid]):
+            record(cid, status, detail)
+        else:
+            repeated[cid] = status, detail
+        # A failed compile is repeated too: the machine may have run out of memory or time.
+        if cid in repeated and built and built[2][0] and len(held) < batch:
+            held[cid] = built
+        elif built:
+            shutil.rmtree(built[0], ignore_errors=True)
+
     companions = start_companions(root, cases)
     try:
         # Leaving the directory removes the builds a failed or interrupted run still holds.
         with tempfile.TemporaryDirectory(prefix="perry-parity-", ignore_cleanup_errors=True) as scratch, \
                 CasePool(max_workers=args.jobs) as pool:
             ctx["scratch"] = scratch
-            futures = {pool.submit(run_apart, ctx, cid, path): cid for cid, path in parallel}
+            # Concurrent first compiles can rebuild the same feature-stripped runtime.
+            # Warm it with a real case before the pool starts, keeping its verdict.
+            for cid, path in warm.values():
+                if cid in expected:
+                    record_shared(cid, run_shared(ctx, cid, path))
+                else:
+                    record(cid, *run_apart(ctx, cid, path))
+            futures = {pool.submit(run_apart, ctx, cid, path): cid for cid, path in parallel
+                       if cid not in results}
             for future in as_completed(futures):
                 record(futures[future], *future.result())
-            futures = {pool.submit(run_shared, ctx, cid, path): cid for cid, path in serial}
+            futures = {pool.submit(run_shared, ctx, cid, path): cid for cid, path in serial
+                       if cid not in results and cid not in repeated}
             for future in as_completed(futures):
-                cid, ((status, detail), built) = futures[future], future.result()
-                if status in ("skipped", expected[cid]):
-                    record(cid, status, detail)
-                else:
-                    repeated[cid] = status, detail
-                # A failed compile is repeated too: the machine may have run out of memory or time.
-                if cid in repeated and built and built[2][0] and len(held) < batch:
-                    held[cid] = built
-                elif built:
-                    shutil.rmtree(built[0], ignore_errors=True)
+                record_shared(futures[future], future.result())
             # Held builds go first, so they and a batch's new ones stay within one batch.
             serial = sorted((c for c in serial if c[0] not in results), key=lambda c: c[0] not in held)
             # A whole batch compiles before any of its cases runs, so a serial
