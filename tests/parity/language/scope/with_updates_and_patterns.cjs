@@ -40,3 +40,7 @@ show('delete in rhs =',()=>{let x=1;const o={x:10};with(o){x=(delete o.x,1)}retu
 show('var in with',()=>{const o={x:10};with(o){var x=3;x+=1}return[o.x,x]});
 show('logical fn name',()=>{let x;const o={x:null};with(o){x??=function(){}}return[o.x.name]});
 var gx=1;show('global',()=>{const o={gx:10};with(o){gx+=1;gx++}return[o.gx,gx]});
+show('inner hit asks no other',()=>{let x=0;const i={x:1},m={x:2,get[Symbol.unscopables](){throw new Error('asked')}},o={x:5};with(o){with(m){with(i){x=3;x+=1;x++}}}return[i.x,o.x,x]});
+show('asked once',()=>{let x=0,n=0;const q={x:1,get[Symbol.unscopables](){return{x:++n>1}}};with({}){with(q){x=7}}return[n,q.x,x]});
+show('traps',()=>{const L=[],p=(n,o)=>new Proxy(o,{has(t,k){L.push(n+'has '+String(k));return k in t},set(t,k,v){L.push(n+'set '+k);t[k]=v;return true}});const a={y:1},b={x:1};with(p('a',a)){with(p('b',b)){x=2;y=2}}return[a,b,L.filter(s=>s[1]==='s'||s[5]===' '||s.length===6)]});
+show('rhs first',()=>{let x=0;const i={x:1},o={x:2};with(o){with(i){x=(delete i.x,3)}}return[i,o.x,x]});

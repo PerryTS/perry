@@ -15,3 +15,7 @@ switch (1) { case 1: class b { static x() { return "switch"; } } console.log(b.x
 try { class a { static x() { return "try"; } } console.log(a.x()); } finally { console.log(a.x()); }
 { class b {} (globalThis as any).B = b; }
 console.log(a.x(), b, c.x(), d, e.length, p.join("a", "b"), path.join("a", "b"), (globalThis as any).B.name);
+switch (1 as number) { case 1: const early = () => b; try { console.log(typeof early()); } catch (e: any) { console.log(e.name); } class b { static x() { return "after"; } } console.log((early() as any).x(), b.x()); }
+switch (1 as number) { case 1: const early = () => Free; try { console.log(typeof early()); } catch (e: any) { console.log(e.name); } class Free {} console.log(early() === Free); }
+{ const early = () => a; try { console.log(typeof early()); } catch (e: any) { console.log(e.name); } class a { static x() { return "after"; } } console.log(early().x()); }
+console.log(a.x(), b);

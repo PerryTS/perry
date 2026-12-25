@@ -1382,9 +1382,15 @@ pub(crate) fn enter_class_rename_scope(
             saved.push(DisplacedByClass::Alias(name.clone(), displaced));
         }
         // A class of a function's block has a local of its own; one outside
-        // every function has only its name, which any local would win over.
+        // every function has only its name, which any local would win over,
+        // or the forward cell a use before the declaration needs.
         if ctx.scope_depth == 0 {
-            while let Some(index) = ctx.lookup_local_index(&name) {
+            let forward = ctx.lexical_forward_decls.get(&class_decl.ident.span.lo.0);
+            let forward = forward.copied();
+            while let Some(index) = ctx
+                .lookup_local_index(&name)
+                .filter(|index| Some(ctx.locals[*index].1) != forward)
+            {
                 saved.push(DisplacedByClass::Local(name.clone(), ctx.locals[index].1));
                 ctx.locals.rename_at(index, hidden_name(&name));
             }

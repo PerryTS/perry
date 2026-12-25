@@ -58,6 +58,17 @@ const servers = [
     req.resume();
     (res as any).send("four");
   }),
+  http.createServer((_req: IncomingMessage, res: ServerResponse) => {
+    const replaced = (name: string) => () => console.log("too late", name);
+    res.setHeader("x-late", (((res as any).setHeader = replaced("setHeader")), "native"));
+    console.log(res.getHeader("x-late"));
+    const end = res.end;
+    (res as any).end = function (this: any, text: string) {
+      console.log("own end", text, this === res);
+      return end.call(this, text);
+    };
+    res.end((((res as any).end = replaced("end")), "five"));
+  }),
 ];
 
 for (const server of servers) {

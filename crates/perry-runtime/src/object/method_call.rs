@@ -984,22 +984,33 @@ pub unsafe extern "C-unwind" fn js_method_call_value(
     )
 }
 
-/// The member `key` (a STRING-tagged property atom, `name` its text) called on
-/// a receiver that a native row does not take: a function the shapes find is
-/// called as a method site calls it, everything else by name.
+/// What the shapes of `recv` find under the property atom `key`, or a hole.
+///
+/// # Safety
+/// `recv` is a live value and `key` a STRING-tagged property atom.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_native_row_member(recv: f64, key: u64) -> f64 {
+    crate::object::layout_probe::native_row::member_value(recv, key)
+}
+#[cfg(feature = "keepalive-anchors")]
+#[used(compiler)]
+static KEEP_ROW_MEMBER: unsafe extern "C" fn(f64, u64) -> f64 = js_native_row_member;
+
+/// The member `name` called on a receiver that a native row does not take: a
+/// function [`js_native_row_member`] found is called as a method site calls
+/// it, everything else by name.
 ///
 /// # Safety
 /// `args_ptr` holds `argc` values.
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_native_row_member_call(
     recv: f64,
-    key: u64,
+    member: f64,
     name: *const i8,
     name_len: usize,
     args_ptr: *const f64,
     argc: usize,
 ) -> f64 {
-    let member = crate::object::layout_probe::native_row::member_value(recv, key);
     let value = crate::value::JSValue::from_bits(member.to_bits());
     if value.is_pointer() && crate::closure::is_closure_ptr(value.as_pointer::<u8>() as usize) {
         return js_method_call_value(member, recv, args_ptr, argc);
@@ -1010,7 +1021,7 @@ pub unsafe extern "C-unwind" fn js_native_row_member_call(
 #[used(compiler)]
 static KEEP_ROW_MEMBER_CALL: unsafe extern "C-unwind" fn(
     f64,
-    u64,
+    f64,
     *const i8,
     usize,
     *const f64,

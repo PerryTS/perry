@@ -2358,7 +2358,8 @@ js_native_module_property_by_name	f64	ptr,usize,ptr,usize
 js_native_namespace_member	f64	f64,ptr,usize,ptr,usize,ptr
 js_native_pod_view	ptr	i64,i64,i64,i64,i64,i64
 js_native_pod_view_length	f64	f64
-js_native_row_member_call	f64	f64,i64,ptr,usize,ptr,usize
+js_native_row_member	f64	f64,i64
+js_native_row_member_call	f64	f64,f64,ptr,usize,ptr,usize
 js_native_this_alias	f64	f64
 js_native_transport_is_own	i32s	f64,i64
 js_native_work_submitted	void	
@@ -4975,7 +4976,7 @@ js_webcrypto_verify	ptr	f64,f64,f64,f64
 js_webcrypto_wrap_key	ptr	f64,f64,f64,f64
 js_well_known_symbol	f64	i32s
 js_with_delete_binding	i32s	f64,ptr
-js_with_env_holding	f64	f64,f64,f64
+js_with_env_set	f64	f64,f64,f64,f64
 js_with_get_binding	f64	f64,ptr
 js_with_has_binding	i32s	f64,ptr
 js_with_implicit_read	f64	f64,f64

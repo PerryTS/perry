@@ -13,6 +13,7 @@ use crate::native_value::{
     materialize_native_handle_to_js_value, materialize_promise_boundary_to_js_value, LoweredValue,
     MaterializationReason,
 };
+use crate::rooting::Repr;
 use crate::types::{DOUBLE, I1, I32, I64, PTR};
 
 use super::{NativeArgKind, NativeModSig, NativeRetKind, NATIVE_MODULE_TABLE};
@@ -422,21 +423,43 @@ pub fn lower_native_module_dispatch(
         // lowered. A `VarArgsAsArray` tail allocates its array after the
         // re-read, so every window is "collects" there; a later coercion is a
         // window too.
+        let kind = recv.and_then(|_| native_row_receiver(sig.module, sig.class_filter, sig.method));
+        let mut callee = None;
         for (i, operand) in operands.iter().enumerate() {
-            let collects = packs_varargs
-                || coerces[i + 1..].iter().any(|c| *c)
-                || crate::rooting::any_operand_may_collect(ctx, operands[i + 1..].iter().copied());
+            let runs_code =
+                crate::rooting::any_operand_may_collect(ctx, operands[i + 1..].iter().copied());
+            let collects = packs_varargs || coerces[i + 1..].iter().any(|c| *c) || runs_code;
             group.lower(ctx, operand, collects)?;
+            // An argument that runs code may replace the member; the call's
+            // callee is the member before it.
+            if let (0, true, Some(kind), NativeRowMember::Call(name)) = (
+                i,
+                runs_code,
+                kind,
+                native_row_member(sig.module, sig.method, args.len()),
+            ) {
+                let receiver = group.reread(ctx, 0)?;
+                let is_own = receiver_is_of_row(ctx, kind, sig, args.len(), &receiver);
+                let member = foreign_member(ctx, is_own.as_deref(), &receiver, name);
+                let member = group.adopt_emitted(ctx, Repr::Boxed, &member, true);
+                callee = Some((is_own, member));
+            }
         }
-        let Some(kind) =
-            recv.and_then(|_| native_row_receiver(sig.module, sig.class_filter, sig.method))
-        else {
+        let Some(kind) = kind else {
             return row(ctx, group, &coerces, body);
         };
-        let receiver = group.reread(ctx, 0)?;
-        let Some(is_own) = receiver_is_of_row(ctx, kind, sig, args.len(), &receiver) else {
+        let (is_own, member) = match callee {
+            Some((is_own, member)) => (is_own, Some(member)),
+            None => {
+                let receiver = group.reread(ctx, 0)?;
+                let is_own = receiver_is_of_row(ctx, kind, sig, args.len(), &receiver);
+                (is_own, None)
+            }
+        };
+        let Some(is_own) = is_own else {
             let values = group.reread_all(ctx)?;
-            return member_of_receiver(ctx, sig, &values);
+            let member = member.map(|member| group.reread_emitted(ctx, member));
+            return member_of_receiver(ctx, sig, &values, member);
         };
         let row_idx = ctx.new_block("native.row");
         let foreign_idx = ctx.new_cold_block("native.foreign");
@@ -448,7 +471,8 @@ pub fn lower_native_module_dispatch(
 
         ctx.current_block = foreign_idx;
         let values = group.reread_all(ctx)?;
-        let foreign = member_of_receiver(ctx, sig, &values)?;
+        let member = member.map(|member| group.reread_emitted(ctx, member));
+        let foreign = member_of_receiver(ctx, sig, &values, member)?;
         let foreign_end = ctx.block().label.clone();
         ctx.block().br(&merge_label);
 
@@ -586,11 +610,43 @@ fn member_key(ctx: &mut FnCtx<'_>, name: &str) -> String {
     blk.bitcast_double_to_i64(&key)
 }
 
-/// The member the program wrote, on the receiver as an ordinary value.
+/// The function the shapes of `receiver` find under `name`, or a hole.
+fn shape_member(ctx: &mut FnCtx<'_>, receiver: &str, name: &str) -> String {
+    let key = member_key(ctx, name);
+    ctx.block().call(
+        DOUBLE,
+        "js_native_row_member",
+        &[(DOUBLE, receiver), (I64, &key)],
+    )
+}
+
+/// [`shape_member`] of a receiver the row does not take, a hole for its own.
+fn foreign_member(ctx: &mut FnCtx<'_>, is_own: Option<&str>, receiver: &str, name: &str) -> String {
+    let Some(is_own) = is_own else {
+        return shape_member(ctx, receiver, name);
+    };
+    let own_end = ctx.block().label.clone();
+    let foreign_idx = ctx.new_cold_block("native.callee");
+    let args_idx = ctx.new_block("native.args");
+    let foreign_label = ctx.block_label(foreign_idx);
+    let args_label = ctx.block_label(args_idx);
+    ctx.block().cond_br(is_own, &args_label, &foreign_label);
+    ctx.current_block = foreign_idx;
+    let member = shape_member(ctx, receiver, name);
+    ctx.block().br(&args_label);
+    ctx.current_block = args_idx;
+    let hole = double_literal(f64::from_bits(crate::nanbox::TAG_HOLE));
+    ctx.block()
+        .phi(DOUBLE, &[(&hole, &own_end), (&member, &foreign_label)])
+}
+
+/// The member the program wrote, on the receiver as an ordinary value;
+/// `callee` is what [`shape_member`] found before the arguments ran.
 fn member_of_receiver(
     ctx: &mut FnCtx<'_>,
     sig: &NativeModSig,
     values: &[String],
+    callee: Option<String>,
 ) -> Result<String> {
     let receiver = &values[0];
     let args = &values[1..];
@@ -635,7 +691,7 @@ fn member_of_receiver(
                 }
                 buf
             };
-            let key = member_key(ctx, name);
+            let callee = callee.unwrap_or_else(|| shape_member(ctx, receiver, name));
             let name_idx = ctx.strings.intern(name);
             let entry = ctx.strings.entry(name_idx);
             let bytes = format!("@{}", entry.bytes_global);
@@ -645,7 +701,7 @@ fn member_of_receiver(
                 "js_native_row_member_call",
                 &[
                     (DOUBLE, receiver),
-                    (I64, &key),
+                    (DOUBLE, &callee),
                     (PTR, &bytes),
                     (I64, &len),
                     (PTR, &argv),

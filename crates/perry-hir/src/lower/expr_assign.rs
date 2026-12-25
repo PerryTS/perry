@@ -602,29 +602,51 @@ pub(crate) fn lower_ident_assignment(
         });
     }
     if let Some((outermost, inner)) = with_envs.split_last() {
-        // The nearest object that has the name takes the write.
-        let object = inner
-            .iter()
-            .rev()
-            .fold(Expr::LocalGet(*outermost), |outer, env| Expr::Call {
-                byte_end: 0,
-                callee: Box::new(Expr::ExternFuncRef {
-                    name: "js_with_env_holding".to_string(),
-                    param_types: vec![Type::Any; 3],
-                    return_type: Type::Any,
-                }),
-                args: vec![Expr::LocalGet(*env), Expr::String(name.clone()), outer],
-                type_args: Vec::new(),
-                byte_offset,
-                callee_text: None,
-            });
         let fallback = with_set_fallback_for_ident(ctx, &name);
-        return Ok(Expr::WithSet {
-            object: Box::new(object),
-            property: name,
+        let strict = ctx.current_strict;
+        let set = |value| Expr::WithSet {
+            object: Box::new(Expr::LocalGet(*outermost)),
+            property: name.clone(),
             value,
             fallback,
-            strict: ctx.current_strict,
+            strict,
+        };
+        if inner.is_empty() {
+            return Ok(set(value));
+        }
+        // The nearest object that has the name takes the write, and no object
+        // outside it is asked.
+        let written = ctx.fresh_local();
+        let last = set(Box::new(Expr::LocalGet(written)));
+        let body = inner.iter().rev().fold(last, |outer, env| {
+            let args = vec![
+                Expr::LocalGet(*env),
+                Expr::String(name.clone()),
+                Expr::LocalGet(written),
+                Expr::Bool(strict),
+            ];
+            Expr::Conditional {
+                byte_offset,
+                condition: Box::new(Expr::Call {
+                    byte_end: 0,
+                    callee: Box::new(Expr::ExternFuncRef {
+                        name: "js_with_env_set".to_string(),
+                        param_types: vec![Type::Any; args.len()],
+                        return_type: Type::Any,
+                    }),
+                    args,
+                    type_args: Vec::new(),
+                    byte_offset,
+                    callee_text: None,
+                }),
+                then_expr: Box::new(Expr::LocalGet(written)),
+                else_expr: Box::new(outer),
+            }
+        });
+        return Ok(Expr::ScopedTemp {
+            id: written,
+            value,
+            body: Box::new(body),
         });
     }
     let targets_class_inner = ctx.resolve_class_inner_binding(&name).is_some();
