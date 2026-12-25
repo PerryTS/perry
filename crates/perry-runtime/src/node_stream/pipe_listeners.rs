@@ -184,6 +184,8 @@ pub(super) extern "C" fn pipe_drain_callback(
     let scope = crate::gc::RuntimeHandleScope::new();
     let src = scope.root_nanbox_f64(js_closure_get_capture_f64(closure, 0));
     let dest = scope.root_nanbox_f64(js_closure_get_capture_f64(closure, 1));
+    // A job of the stream the state came from can have taken it back.
+    follow_replaced_state(src.get_nanbox_f64());
     let listener = scope.root_nanbox_f64(js_closure_get_capture_f64(closure, 2));
     destination_listener(
         dest.get_nanbox_f64(),

@@ -597,6 +597,34 @@ pub(super) fn set_side_destroyed(stream: f64, destroyed: bool) {
     set_side_flag(stream, SIDE_DESTROYED, destroyed);
 }
 
+/// `_readableState.destroyed = on`: the writable side keeps its own flag.
+pub(super) fn set_state_destroyed(stream: f64, on: bool) {
+    let mut side = readable_side(stream);
+    side.flags = side.flags & !SIDE_DESTROYED | if on { SIDE_DESTROYED } else { 0 };
+    set_readable_side(stream, side);
+}
+
+/// `_destroy` called back, with `err` if it failed: node's `onDestroy` notes
+/// that in the state the stream has now.
+pub(super) fn note_destroy_done(stream: f64, err: f64) {
+    follow_replaced_state(stream);
+    if sides_differ(stream) {
+        set_side_flag(stream, SIDE_CLOSED, true);
+        if crate::value::js_is_truthy(err) != 0 {
+            note_destroy_error(stream, err);
+        }
+    }
+}
+
+/// 'close' was emitted, but the readable side has a state that is not
+/// destroyed. node's `read()` hands its chunks out, without 'data' and 'end'.
+/// The 'close' of a request can come before the new data is read.
+pub(super) fn reads_after_close(stream: f64) -> bool {
+    readable_side_flag(stream, Slot::CloseEmitted)
+        && !stream_destroyed(stream)
+        && !super::http_incoming::is_incoming_message(stream)
+}
+
 /// The destruction of `stream` got as far as `flag`. A side given to it since
 /// was not destroyed, but 'close' is emitted for it too.
 pub(super) fn note_side_closed(stream: f64, flag: Slot) {

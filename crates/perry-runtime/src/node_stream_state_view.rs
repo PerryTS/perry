@@ -457,8 +457,8 @@ extern "C" fn writable_state_get(
     state_get(WRITABLE_KIND, closure, this)
 }
 
-/// Only `ReadableState.dataEmitted` (the disturbed flag) and `readingMore` write;
-/// every other state setter accepts and drops the value.
+/// Only `ReadableState.dataEmitted` (the disturbed flag), `readingMore` and
+/// `destroyed` write; every other state setter accepts and drops the value.
 extern "C" fn readable_state_set(
     closure: *const ClosureHeader,
     this: crate::closure::JsThis,
@@ -479,6 +479,12 @@ extern "C" fn readable_state_set(
         if let Some(stream) = view_owner(this) {
             let on = crate::value::js_is_truthy(value) != 0;
             set_hidden_value(stream, Slot::ReadableReadingMore, bool_bits(on));
+        }
+    }
+    if captured_field(closure, READABLE_KIND) == Some("destroyed") {
+        if let Some(stream) = view_owner(this) {
+            let on = crate::value::js_is_truthy(value) != 0;
+            super::state_record::set_state_destroyed(stream, on);
         }
     }
     f64::from_bits(TAG_UNDEFINED)
@@ -828,8 +834,16 @@ pub(super) fn install_writable_state_view(stream: f64) {
 }
 
 /// Node sets `closeEmitted` right before `'close'` would be emitted, whether
-/// or not `emitClose` lets the event itself out.
-pub(super) fn note_close_emitted(stream: f64) {
+/// or not `emitClose` lets the event itself out. The 'close' that follows 'end'
+/// comes there before the program can react to 'end', so it is not one of a
+/// state given to the stream since.
+pub(super) fn note_close_emitted(stream: f64, after_end: bool) {
+    if after_end && !stream_destroyed(stream) {
+        if js_node_stream_has_writable_side(stream) {
+            set_hidden_value(stream, STREAM_CLOSE_EMITTED_KEY, bool_bits(true));
+        }
+        return;
+    }
     set_hidden_value(stream, STREAM_CLOSE_EMITTED_KEY, bool_bits(true));
     super::state_record::note_side_closed(stream, STREAM_CLOSE_EMITTED_KEY);
 }

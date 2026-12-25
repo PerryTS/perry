@@ -1,0 +1,109 @@
+// A stream gets the `_readableState` of another one while something is still
+// under way: a slow pipe, its own destroy(), or a flag written by hand.
+import { Duplex, PassThrough, Readable, Writable } from "node:stream";
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+const limit = (work: Promise<unknown>) =>
+  Promise.race([work, new Promise((resolve) => setTimeout(resolve, 1000, "HANGS"))]);
+const source = (...parts: (string | null)[]): any => {
+  const stream = new Readable({ read() {} });
+  for (const part of parts) stream.push(part);
+  return stream;
+};
+const kinds: Record<string, () => any> = {
+  PassThrough: () => new PassThrough(),
+  Duplex: () => new Duplex({ read() {}, write(_chunk, _encoding, callback) { callback(); } }),
+  "Duplex, slow destroy": () =>
+    new Duplex({ read() {}, destroy(error, callback) { setTimeout(callback, 5, error); } }),
+};
+const pull = (stream: any) => {
+  let text = "";
+  for (let chunk; (chunk = stream.read()) !== null; ) text += chunk;
+  return text;
+};
+
+// Each write() of the sink answers false: the pipe waits for 'drain'.
+for (const used of [true, false]) {
+  for (const settled of [true, false]) {
+    const stream: any = new PassThrough();
+    if (used) stream.resume().end("old");
+    await settle();
+    const other = source("one ", "two ", "three", null);
+    if (settled) await settle();
+    stream._readableState = other._readableState;
+    let text = "";
+    const sink = new Writable({ highWaterMark: 1, write(chunk, _encoding, callback) { text += chunk; setImmediate(callback); } });
+    const finished = new Promise((resolve) => sink.on("finish", () => resolve("finish")));
+    stream.pipe(sink);
+    console.log(`slow pipe, used ${used}, settled ${settled}:`, await limit(finished), text);
+  }
+}
+
+// 'close' is still to come when the state is replaced: read() hands the new
+// data out, but there is no 'data' and no 'end' after 'close'.
+const uses: Record<string, (stream: any, out: (text: unknown) => void) => unknown> = {
+  data: (stream, out) => stream.on("data", out),
+  pipe: (stream, out) => stream.pipe(new PassThrough()).on("data", out).on("end", () => out("<end>")),
+  read: (stream, out) => out(pull(stream)),
+};
+for (const kind of Object.keys(kinds)) {
+  for (const use of Object.keys(uses)) {
+    for (const [error, wait] of [[undefined, true], [new Error("bad"), true], [undefined, false]] as const) {
+      // Without the wait the slow destroy() is not done when the use starts.
+      if (!wait && kind === "Duplex, slow destroy") continue;
+      const stream = kinds[kind]();
+      const log: string[] = [];
+      let text = "";
+      for (const name of ["end", "error", "close"]) stream.on(name, () => log.push(name));
+      stream.destroy(error);
+      stream._readableState = source("new", null)._readableState;
+      if (wait) await settle();
+      uses[use](stream, (part) => { text += part; });
+      await settle();
+      console.log(`${kind}, ${use}, ${error?.message}, ${wait}: [${text}]`, log.join(), stream._readableState.closeEmitted, stream.readableEnded);
+    }
+  }
+}
+{
+  const stream = kinds.PassThrough();
+  stream.destroy();
+  stream._readableState = source("a", "b", null)._readableState;
+  await settle();
+  let text = "";
+  const loop = async () => { for await (const chunk of stream) text += chunk; return "done"; };
+  console.log("loop after close:", await limit(loop()), text);
+}
+
+// A state given as soon as 'end' was heard is read like any other.
+for (const kind of ["PassThrough", "Duplex"]) {
+  for (const use of ["data", "pipe", "read"]) {
+    const stream = kinds[kind]();
+    stream.end();
+    if (kind === "Duplex") stream.push(null);
+    await new Promise((resolve) => stream.resume().on("end", resolve));
+    stream._readableState = source("new", null)._readableState;
+    let text = "";
+    uses[use](stream, (part) => { text += part; });
+    await settle();
+    console.log(`${kind}, ${use}, after end: [${text}]`, stream._readableState.closeEmitted, stream.readableEnded);
+  }
+}
+
+// destroy() asks the flag of both sides, as the program left it.
+for (const how of ["not written", "after", "before", "donor", "own"]) {
+  const stream = kinds.Duplex();
+  const other = source().destroy();
+  await settle();
+  const log: string[] = [];
+  stream.on("close", () => log.push("close"));
+  if (how === "before") other._readableState.destroyed = false;
+  if (how === "donor") other.destroyed = false;
+  stream._readableState = other._readableState;
+  if (how === "after") stream._readableState.destroyed = false;
+  if (how === "own") stream.destroyed = false;
+  const flags = [stream.destroyed, stream._readableState.destroyed, stream._writableState.destroyed].join();
+  stream.destroy();
+  stream.destroy();
+  await settle();
+  console.log(`flag ${how}:`, flags, stream.destroyed, log.join());
+}

@@ -417,6 +417,10 @@ fn pause_iterator_source(stream: f64) {
 }
 
 fn resume_iterator_source(stream: f64) {
+    // `next()` reads the buffer of such a stream itself.
+    if super::state_record::reads_after_close(stream) {
+        return;
+    }
     resume_readable_stream(stream);
     call_foreign_flow_method(stream, crate::runtime_state_key!(b"resume"));
 }
@@ -916,14 +920,28 @@ extern "C" fn ns_readable_iterator_next(
         }
     }
 
+    let closed = super::state_record::reads_after_close(stream.get_nanbox_f64());
+    if closed && readable_chunks_nonempty(stream.get_nanbox_f64()) {
+        let undefined = f64::from_bits(TAG_UNDEFINED);
+        let chunk = read_stream_with_size_arg(stream.get_nanbox_f64(), undefined);
+        if chunk.to_bits() != TAG_NULL {
+            let chunk = scope.root_nanbox_f64(chunk);
+            note_yield(iterator.get_nanbox_f64());
+            return readable_iterator_chunk_result(chunk.get_nanbox_f64());
+        }
+    }
+
     // node's iterator also asks the writable side of a stream that was given
     // another state: its error rejects the loop, and once destroyed it lets the
     // loop end after what is buffered, as no 'end' has to come.
-    if super::state_record::sides_differ(stream.get_nanbox_f64())
+    if (closed || super::state_record::sides_differ(stream.get_nanbox_f64()))
         && (cut || !readable_chunks_nonempty(stream.get_nanbox_f64()))
     {
         let error = writable_errored_value(stream.get_nanbox_f64());
-        if error.is_some() || super::state_record::readable_side_renewed(stream.get_nanbox_f64()) {
+        if error.is_some()
+            || super::state_record::readable_side_renewed(stream.get_nanbox_f64())
+            || closed && stream_hidden_ended(stream.get_nanbox_f64())
+        {
             let error = error.map(|err| scope.root_nanbox_f64(err));
             // node's last `read()`, which finds nothing, still ends the stream.
             if !cut && stream_hidden_ended(stream.get_nanbox_f64()) {

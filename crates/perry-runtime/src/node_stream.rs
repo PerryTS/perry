@@ -333,7 +333,9 @@ extern "C" fn ns_readable_event_microtask(
     }
     // node's `emitReadable_`: a destroyed stream emits nothing. After 'end' the
     // automatic destroy can come before this tick, which node's never does.
-    if stream_destroyed(stream) && !has_truthy_hidden(stream, hidden_end_emitted_key()) {
+    if (stream_destroyed(stream) || readable_errored(stream))
+        && !has_truthy_hidden(stream, hidden_end_emitted_key())
+    {
         return f64::from_bits(TAG_UNDEFINED);
     }
     let _ = emit_stream_event(stream, literal_string_value(b"readable"), &[]);
@@ -564,7 +566,7 @@ extern "C" fn ns_writable_finish_microtask(
             if stream_auto_destroy_enabled(stream) {
                 mark_stream_destroyed(stream);
             }
-            mark_stream_closed_and_emit_close(stream);
+            mark_stream_closed_and_emit_close(stream, false);
         }
     }
     f64::from_bits(TAG_UNDEFINED)

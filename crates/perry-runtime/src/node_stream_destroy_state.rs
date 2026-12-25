@@ -19,7 +19,9 @@ pub(super) extern "C" fn ns_destroy_error_microtask(
     }
     let scope = crate::gc::RuntimeHandleScope::new();
     let stream = scope.root_nanbox_u64(js_closure_get_capture_ptr(closure, 0) as u64);
-    let err = js_closure_get_capture_f64(closure, 1);
+    let closure = scope.root_raw_const_ptr(closure);
+    super::follow_replaced_state(stream.get_nanbox_f64());
+    let err = closure.with_const_ptr(|c| js_closure_get_capture_f64(c, 1));
     let bits = err.to_bits();
     if bits != TAG_UNDEFINED && bits != TAG_NULL {
         let err = scope.root_nanbox_f64(err);
@@ -36,7 +38,11 @@ pub(super) extern "C" fn ns_destroy_error_microtask(
             &[err.get_nanbox_f64()],
         );
     }
-    super::mark_stream_closed_and_emit_close(stream.get_nanbox_f64());
+    let after_end = closure.with_const_ptr(|c| js_closure_get_capture_f64(c, 2));
+    super::mark_stream_closed_and_emit_close(
+        stream.get_nanbox_f64(),
+        after_end.to_bits() == TAG_TRUE,
+    );
     f64::from_bits(TAG_UNDEFINED)
 }
 
@@ -57,6 +63,7 @@ extern "C" fn ns_destroy_option_done(
     } else {
         err
     };
+    super::state_record::note_destroy_done(stream, destroy_err);
     queue_destroy_events(stream, destroy_err);
     f64::from_bits(TAG_UNDEFINED)
 }
@@ -68,9 +75,15 @@ fn queue_destroy_events(stream: f64, err: f64) {
     // Destroy has completed, even though error/close delivery is deferred.
     // A custom asynchronous _destroy reaches this point only via its callback.
     super::mark_stream_closed(stream.get_nanbox_f64());
-    let closure = js_closure_alloc(crate::fn_info!(ns_destroy_error_microtask, 0), 2);
+    let after_end = has_truthy_hidden(stream.get_nanbox_f64(), Slot::EndEmitted);
+    let closure = js_closure_alloc(crate::fn_info!(ns_destroy_error_microtask, 0), 3);
     js_closure_set_capture_ptr(closure, 0, stream.get_nanbox_u64() as i64);
     js_closure_set_capture_f64(closure, 1, err.get_nanbox_f64());
+    js_closure_set_capture_f64(
+        closure,
+        2,
+        f64::from_bits(if after_end { TAG_TRUE } else { TAG_FALSE }),
+    );
     #[cfg(test)]
     if super::native_hooks::stream_sabotage("close_sync") {
         ns_destroy_error_microtask(

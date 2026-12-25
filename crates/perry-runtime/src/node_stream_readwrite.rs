@@ -293,9 +293,9 @@ pub(super) fn stream_emit_close_enabled(stream: f64) -> bool {
         .unwrap_or(true)
 }
 
-pub(super) fn mark_stream_closed_and_emit_close(stream: f64) {
+pub(super) fn mark_stream_closed_and_emit_close(stream: f64, after_end: bool) {
     mark_stream_closed(stream);
-    note_close_emitted(stream);
+    note_close_emitted(stream, after_end);
     if stream_emit_close_enabled(stream) {
         let _ = emit_stream_event(stream, literal_string_value(b"close"), &[]);
     }
@@ -398,7 +398,7 @@ fn pending_length(pending: f64) -> u32 {
 }
 
 pub(super) fn emit_readable_data(stream: f64, chunk: f64) {
-    if stream_destroyed(stream) {
+    if stream_destroyed(stream) || super::state_record::reads_after_close(stream) {
         return;
     }
     emit_readable_data_unchecked(stream, chunk);
@@ -428,7 +428,7 @@ pub(super) fn emit_readable_data_unchecked(stream: f64, chunk: f64) {
 /// 'data' for a chunk taken from the buffer. After a failed `_read` node's
 /// `flow()` still takes the chunks, but emits none.
 fn emit_buffered_data(stream: f64, chunk: f64) {
-    if !super::read_more::read_failed(stream) {
+    if !super::read_more::read_failed(stream) && !super::state_record::reads_after_close(stream) {
         emit_readable_data_unchecked(stream, chunk);
     }
 }
@@ -755,6 +755,14 @@ pub(super) fn pipe_stream_to_destination(stream: f64, dest: f64, end_dest: bool)
         &[stream.get_nanbox_f64()],
     );
     set_readable_flowing(stream.get_nanbox_f64(), f64::from_bits(TAG_TRUE));
+    // node's flow starts on the next tick, behind a 'close' that is still to
+    // come. Only a state given since `destroy()` can have data before it.
+    if super::state_record::readable_side_renewed(stream.get_nanbox_f64())
+        && !has_truthy_hidden(stream.get_nanbox_f64(), Slot::CloseEmitted)
+    {
+        schedule_readable_resume(stream.get_nanbox_f64());
+        return dest.get_nanbox_f64();
+    }
     let _ = emit_stream_event(
         stream.get_nanbox_f64(),
         literal_string_value(b"resume"),
@@ -989,6 +997,7 @@ fn emit_readable_end(stream: f64, explicit_zero_read: bool) {
     if !has_truthy_hidden(s.get_nanbox_f64(), hidden_end_emitted_key())
         && !super::read_more::read_failed(s.get_nanbox_f64())
         && !readable_errored(s.get_nanbox_f64())
+        && !super::state_record::reads_after_close(s.get_nanbox_f64())
         && !(readable_side_flag(s.get_nanbox_f64(), Slot::CloseEmitted)
             && (errored_value(s.get_nanbox_f64()).is_some()
                 || writable_errored_value(s.get_nanbox_f64()).is_some()))
