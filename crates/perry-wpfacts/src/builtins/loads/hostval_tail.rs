@@ -176,6 +176,11 @@ pub(crate) fn pn151_note(arm: &str, n: &str) {
 /// the declaration has but no arm models stays today's ⊤ (returns false).
 /// A declaration that states no member (`members::members_unstated`) says
 /// nothing of the keys it lacks: they are unknown (R-UNSTATED).
+///
+/// [[Get]] of a key the object lacks goes on to its [[Prototype]]
+/// (ECMA-262 10.1.8.1 step 3): a key the program writes onto a declared
+/// interface prototype (`Crypto.prototype.toJSON = f`, by name or under a
+/// computed key) is read here too, now or later in the solve.
 pub(super) fn pn151_ruleb_load(
     m: &mut Model,
     t: Tok,
@@ -199,7 +204,7 @@ pub(super) fn pn151_ruleb_load(
             if unstated {
                 crate::unstated_value(m, dst, &format!("{owner}.{name}"));
             }
-            if opaque_written(m, t, a, NativeMiss::Load(dst)) {
+            if opaque_written(m, t, a, NativeMiss::Load(dst)) || chain_written(m, owner, a, dst) {
                 opaque_member(m, dst);
             } else {
                 m.add_prim(dst, prim::UNDEF);
@@ -226,13 +231,26 @@ pub(super) fn pn151_ruleb_load(
                 crate::unstated_value(m, dst, &format!("{owner}[computed]"));
             }
             let star = m.atom(crate::STAR_KEY);
-            if opaque_written(m, t, star, NativeMiss::Load(dst)) {
+            if opaque_written(m, t, star, NativeMiss::Load(dst))
+                || chain_written(m, owner, star, dst)
+            {
                 opaque_member(m, dst);
             }
             m.add_prim(dst, prim::UNDEF);
             true
         }
     }
+}
+
+/// Did the program write key `a` onto an interface prototype on the declared
+/// chain of host object `owner` with a value no record names? Values the
+/// records name are read into `dst`, and a later write replays this load
+/// (`intrinsic_miss_on`).
+fn chain_written(m: &mut Model, owner: &str, a: Atom, dst: NodeId) -> bool {
+    let Some(proto) = members::realm_entry(owner).and_then(members::interface_proto) else {
+        return false;
+    };
+    !intrinsic_miss_on(m, Some(proto), a, NativeMiss::Load(dst))
 }
 
 /// make_require returns the named_closure allocated for require_thunk. Its
