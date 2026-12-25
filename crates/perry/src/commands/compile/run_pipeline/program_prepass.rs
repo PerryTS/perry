@@ -200,15 +200,22 @@ pub(super) fn run(
         args.target.as_deref(),
     );
     // A facts phase that claims nothing (production mode past its budget,
-    // owner 2026-12-17) leaves the program as the pass off has it: each
-    // namespace pair made for the facts takes its intrinsic arm, the HIR
-    // without the pairs (MATHC4), and no pair is left for codegen.
-    if program_facts.is_none() && ctx.patched_builtins.namespace_pairs {
-        for module in ctx.native_modules.values_mut() {
-            let bound = perry_hir::namespace_pairs::take_intrinsic_arms(module);
-            perry_hir::builtin_write_flag::add_direct_members(bound);
+    // owner 2026-12-17) leaves the program as the pass off has it: the
+    // builtin-write scan settles each namespace pair made for the facts
+    // (MATHC4), as the lowering without them does, and the calls it binds to
+    // the builtin are guarded like the ones bound at lowering. A module that
+    // keeps a generic call is scanned for its features again (below).
+    let mut generic_kept = Vec::new();
+    if program_facts.is_none() {
+        let paired = std::mem::take(&mut ctx.patched_builtins.namespace_pairs);
+        for (path, module) in ctx.native_modules.iter_mut() {
+            if perry_hir::namespace_pairs::settle_without_facts(module, &ctx.patched_builtins) > 0 {
+                generic_kept.push(path.clone());
+            }
         }
-        ctx.patched_builtins.namespace_pairs = false;
+        if paired {
+            super::hir_finish::guard_bound_members(ctx);
+        }
     }
     {
         let (index, methods) =
@@ -228,7 +235,6 @@ pub(super) fn run(
     // (`feature_detect::detect_program_optional_feature_usage`); a module
     // whose pick keeps a generic call, or whose pairs stay for codegen, is
     // scanned again so its generic calls select their features.
-    let mut generic_kept = Vec::new();
     if ctx.patched_builtins.namespace_pairs_by_verdict() {
         for (path, module) in ctx.native_modules.iter_mut() {
             let proven = super::super::program_facts::namespace_pair_proven(&program_facts, path);
@@ -242,8 +248,6 @@ pub(super) fn run(
                 generic_kept.push(path.clone());
             }
         }
-    } else if ctx.patched_builtins.namespace_pairs {
-        generic_kept.extend(ctx.native_modules.keys().cloned());
     }
     super::super::program_facts::link_imported_consts(&program_facts, &mut ctx.native_modules);
     collect_modules::feature_detect::detect_kept_generic_calls(ctx, &generic_kept);
