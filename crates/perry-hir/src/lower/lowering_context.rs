@@ -1299,6 +1299,8 @@ pub struct LoweringContext {
     /// are constructor-store reservations and initializers are assignments
     /// in the constructor (`lower_decl::class_field_assign`).
     pub(crate) assign_class_fields: bool,
+    /// The file starts with `"use native"`.
+    pub(crate) is_native_file: bool,
     /// Depth of nested `try { ... }` bodies currently being lowered.
     /// Optional platform modules in Electron-style code commonly use
     /// `try { var x = require("native-addon") } catch {}`. Let those sites

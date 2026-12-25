@@ -236,6 +236,8 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
         Cons::WalkLive => Allowed,
         // The site node of an eval-like source holds the global object only.
         Cons::InterpRuns { .. } => Allowed,
+        // A call binding's positional write of a rest array (R-SPREAD-REST).
+        Cons::RestSpread { .. } => Reject(R2Write("[rest]".to_string())),
         Cons::OwnProp { .. } | Cons::DeleteIdx { .. } | Cons::Meta { .. } => Allowed,
         Cons::Identity { route } => match route {
             IdentityRoute::JsonReplacer => Reject(R5Protocol("JsonReplacer".into())),
@@ -304,7 +306,7 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
         // Arithmetic and coercion: ToPrimitive on the record.
         Cons::Implicit { proto, .. } if sanctioned(*proto) => Allowed,
         Cons::Implicit { proto, .. } => Reject(R5Protocol(proto.name().into())),
-        Cons::Arith { .. } | Cons::Plus { .. } | Cons::CaseMap { .. } | Cons::StrReplace { .. } | Cons::StrIndex { .. } | Cons::StrSubstring { .. } | Cons::ClassReplace { .. } => {
+        Cons::Arith { .. } | Cons::Plus { .. } | Cons::CaseMap { .. } | Cons::StrReplace { .. } | Cons::StrIndex { .. } | Cons::StrSubstring { .. } | Cons::StrAt { .. } | Cons::ClassReplace { .. } => {
             Reject(R5Protocol("ToPrimitive".into()))
         }
         // Stores into the record or its layout.

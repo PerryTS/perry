@@ -10,6 +10,10 @@ pub(super) fn lower_for_of_stmt(
     stmt: &ast::Stmt,
     for_of_stmt: &ast::ForOfStmt,
 ) -> Result<Vec<Stmt>> {
+    if ctx.is_native_file {
+        let counted = ast::Stmt::For(crate::native_mode::counted_for_of(for_of_stmt));
+        return lower_body_stmt(ctx, &counted);
+    }
     let mut result = Vec::new();
     // `for (… of m.values()/keys()/entries())` on a statically-proven
     // Map/Set is the direct-collection loop written another way; see

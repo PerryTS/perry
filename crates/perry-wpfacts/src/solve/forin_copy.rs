@@ -41,7 +41,7 @@ impl Model {
         // A primitive subject: what the read takes off its ToObject'ed value.
         if from.is_none() && prim & !(prim::NULL | prim::UNDEF) != 0 {
             let v = self.node_l("forin-copy-prim");
-            self.idx_load_prim(c.idx, prim, c.key.shape, c.key.enumerable, v);
+            self.idx_load_prim(c.idx, prim, c.key.shape, c.key.enumerable, v, None);
             self.enum_key_any(o, v, site);
         }
         for &t in toks {

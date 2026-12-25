@@ -841,7 +841,7 @@ pub(crate) fn emit_method_site(
         // Only rows whose emitted index contains this name can answer. The
         // runtime still checks the live receiver, holders, and call ABI.
         let mut dispatch = format!("switch i32 {word}, label %{ordinary_l} [");
-        for word in family_words {
+        for word in family_words.iter() {
             dispatch.push_str(&format!(" i32 {word}, label %{family_probe_l}"));
         }
         dispatch.push_str(" ]");

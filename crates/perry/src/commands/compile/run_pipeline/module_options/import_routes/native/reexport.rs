@@ -79,8 +79,7 @@ pub(super) fn register(
                     break;
                 }
                 let importer = std::path::Path::new(&ns_scan_path);
-                let Some((ns_target, _)) = resolve_import_with_context(ns_src, importer, &ctx)
-                else {
+                let Some((ns_target, _)) = env.edges.resolve(ns_src, importer) else {
                     break;
                 };
                 let ns_target_str = ns_target.to_string_lossy().to_string();

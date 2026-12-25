@@ -231,7 +231,7 @@ pub(crate) extern "C" fn sink(completion: *const tl::NetCompletion) {
             // these reads do not retain the borrowed metadata.
             let bytes = unsafe { event.bytes() };
             if event.flags & tl::NET_FLAG_PLAINTEXT == 0 && super::payload_tls::installed(link) {
-                super::payload_tls::receive(owner.get(), bytes);
+                super::payload_tls::receive(owner.get(), bytes, true);
                 return;
             }
             // SAFETY: The retained link belongs to this agent; projection checks family/open
@@ -491,34 +491,43 @@ pub(crate) fn eof(owner: f64) {
     if super::payload_tls::handshaking(link) {
         return super::payload_tls::hang_up(owner.get());
     }
+    if end_reading(owner.get()) {
+        socket::queue_read_end(owner.get());
+    }
+}
+
+/// Node's `onEofChunk`: nothing more is read, and `'readable'` tells it.
+/// `false` when that was known, or a listener closed the socket.
+pub(crate) fn end_reading(owner: f64) -> bool {
+    let scope = TransientRootScope::enter();
+    let owner = scope.root_nanbox(owner);
+    let link = socket::link(owner.get());
     // SAFETY: Receipt only marks the callback-free transport state. Deliver
     // end on the existing generation-bound nextTick, like endReadableNT,
     // so promise continuations cannot overtake the deferred writable end.
     let undecoded = unsafe {
         let Ok(payload) = p::socket_ptr(link) else {
-            return;
+            return false;
         };
         let fields = &mut (*payload).ext;
         if fields.read_ended {
-            return;
+            return false;
         }
         fields.read_ended = true;
         std::mem::take(&mut fields.undecoded)
     };
     let Some(snapshot) = snapshot(link) else {
-        return;
+        return false;
     };
     if !undecoded.is_empty() {
         super::payload_delivery::flush_undecoded(owner.get(), undecoded);
         if !eof_owner_matches(owner.get(), link, &snapshot) {
-            return;
+            return false;
         }
     }
     // Readable.onEofChunk notifies even a flowing socket before endReadableNT.
     events::emit(owner.get(), "readable", &[]);
-    if eof_owner_matches(owner.get(), link, &snapshot) {
-        socket::queue_read_end(owner.get());
-    }
+    eof_owner_matches(owner.get(), link, &snapshot)
 }
 
 pub(crate) fn emit_eof(owner: f64) {

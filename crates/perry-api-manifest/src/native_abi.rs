@@ -325,6 +325,15 @@ pub enum NativeAbiType {
     /// the same handle while that handle is alive. A manifest has no spelling
     /// for it.
     NativeObject(NativeHandleAbi),
+    /// A typed array of one class for the length of a call, as two slots: the
+    /// address of its first element and an `i32` with its `u32` length. Native
+    /// files use it; a manifest has no spelling for it. Param-only.
+    NumberArray {
+        /// The runtime's number for the class (`KIND_*`).
+        kind: u8,
+        /// `null` lowers to `(NULL, 0)` instead of throwing.
+        nullable: bool,
+    },
     /// Opaque native promise boundary handle with completion metadata.
     Promise(NativePromiseAbi),
     /// Pointer to a verifier-backed C-layout POD record.
@@ -482,6 +491,7 @@ impl NativeAbiType {
             Self::OptionalF64 => "f64?",
             Self::Handle(_) => "handle",
             Self::NativeObject(_) => "native_object",
+            Self::NumberArray { .. } => "number_array",
             Self::Promise(_) => "promise",
             Self::Pod(_) => "pod",
             Self::PodAndCount(_) => "pod+count",
@@ -511,7 +521,10 @@ impl NativeAbiType {
     pub fn abi_slot_count(&self) -> usize {
         match self {
             Self::Void => 0,
-            Self::BufferAndLen { .. } | Self::Bytes | Self::PodAndCount(_) => 2,
+            Self::BufferAndLen { .. }
+            | Self::Bytes
+            | Self::PodAndCount(_)
+            | Self::NumberArray { .. } => 2,
             _ => 1,
         }
     }
@@ -603,6 +616,7 @@ impl NativeAbiType {
         !matches!(
             self,
             Self::BufferAndLen { .. }
+                | Self::NumberArray { .. }
                 | Self::OptionalF64
                 | Self::Pod(_)
                 | Self::PodAndCount(_)
@@ -628,6 +642,7 @@ impl NativeAbiType {
             Self::BufferAndLen { nullable: false } => "ArrayBuffer | ArrayBufferView",
             Self::BufferAndLen { nullable: true } => "ArrayBuffer | ArrayBufferView | null",
             Self::Bytes => "ArrayBuffer | ArrayBufferView",
+            Self::NumberArray { .. } => "ArrayBufferView",
             Self::OptionalF64 => "number | undefined",
             Self::I8
             | Self::I16
@@ -668,6 +683,13 @@ impl fmt::Display for NativeAbiType {
             // Distinct from the strict spelling: the object cache keys native
             // signatures by this text, and the two lower to different guards.
             Self::BufferAndLen { nullable: true } => f.write_str("buffer+len?"),
+            Self::NumberArray { kind, nullable } => {
+                write!(
+                    f,
+                    "number_array<{kind}>{}",
+                    if *nullable { "?" } else { "" }
+                )
+            }
             Self::Pod(pod) => write!(f, "{pod}"),
             Self::PodAndCount(pod) => {
                 if let Some(name) = pod.name.as_deref() {

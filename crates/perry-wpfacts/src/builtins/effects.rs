@@ -1757,8 +1757,6 @@ impl Run {
             Cow::Borrowed("null") => "nullrecord",
             Cow::Owned(p) if p == "Object.prototype" => "hostrecord",
             Cow::Borrowed("Array.prototype") => "Array",
-            // The array iterator `Array.prototype.values` makes (23.1.5.1).
-            Cow::Borrowed("%ArrayIteratorPrototype%") => super::members::ARRAY_ITERATOR,
             Cow::Borrowed("Set.prototype") => "Set",
             Cow::Owned(p) if p == "Set.prototype" || p == "perry-realm:Set.prototype" => "Set",
             // The Date object `new Date(t)` makes (constructors.rs).
@@ -1811,6 +1809,29 @@ impl Run {
             }
             Cow::Owned(_) => "builtin",
         };
+        // Rule R-BORN-ITER: an object made with a builtin iterator prototype
+        // IS that iterator, the one the solver's own model of the method
+        // makes (`iter_over`), whatever receiver the declaration ran on: its
+        // methods are the exact ones (`collections::iterator_method`). It
+        // yields what the declaration names (`elems`); the code points of a
+        // String Iterator are Strings (ECMA-262 22.1.3.36 step 3,
+        // 22.1.5.1). Another kind whose values the declaration does not name
+        // stays the opaque object of its prototype.
+        let iter = match fields.is_empty() && !m.born_iter_sabotage {
+            true => {
+                let p = proto.strip_prefix("perry-realm:").unwrap_or(proto);
+                members::iterator_kind_of_prototype(p)
+                    .filter(|&k| k == members::STRING_ITERATOR || !elems.is_empty())
+            }
+            false => None,
+        };
+        let what = match iter {
+            Some(kind) => {
+                own = false;
+                kind
+            }
+            None => what,
+        };
         // The call's result (`returns`) is born in the result's context
         // (rule SINKBIRTH, `site_tmpl_result`).
         let out = match result {
@@ -1823,11 +1844,17 @@ impl Run {
             let f = super::viewed_buffer(m, out);
             m.add_tok(f, pool);
         }
-        if !elems.is_empty() {
-            let ofa = match what {
-                super::members::ARRAY_ITERATOR => super::collections::iter_elems(m, out),
-                _ => m.field_any(out),
-            };
+        if let Some(kind) = iter {
+            let yields = super::collections::iter_elems(m, out);
+            if kind == members::STRING_ITERATOR {
+                m.add_prim(yields, prim::STR);
+            }
+            for e in elems {
+                let v = self.operand(m, e);
+                m.edge(v, yields);
+            }
+        } else if !elems.is_empty() {
+            let ofa = m.field_any(out);
             for e in elems {
                 let v = self.operand(m, e);
                 m.edge(v, ofa);

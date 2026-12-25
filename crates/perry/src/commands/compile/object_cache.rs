@@ -30,6 +30,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
 
+mod build_id;
+
 pub fn djb2_hash(bytes: &[u8]) -> u64 {
     let mut hash: u64 = 5381;
     for b in bytes {
@@ -48,7 +50,9 @@ fn pinned_build_id(raw: Option<String>) -> Option<u64> {
     raw.and_then(|v| u64::from_str_radix(v.trim(), 16).ok())
 }
 
-/// Hash of the running `perry` executable, computed once per process.
+/// Identity of the running `perry` executable, computed once per process: the
+/// id its linker gave it ([`build_id`]), or a hash of the whole file where the
+/// image carries none.
 ///
 /// `CARGO_PKG_VERSION` only invalidates the cache on a version bump; during
 /// HIR/codegen pass development the version usually doesn't move between
@@ -67,11 +71,14 @@ fn pinned_build_id(raw: Option<String>) -> Option<u64> {
 /// Failure modes degrade silently: if `current_exe()` or the read fails,
 /// returns 0 and we fall back to the version-only behavior — at worst the
 /// user is back to the pre-fix status quo, never worse.
-fn perry_build_id() -> u64 {
+pub(super) fn perry_build_id() -> u64 {
     static BUILD_ID: OnceLock<u64> = OnceLock::new();
     *BUILD_ID.get_or_init(|| {
         if let Some(pinned) = pinned_build_id(std::env::var("PERRY_OBJECT_CACHE_BUILD_ID").ok()) {
             return pinned;
+        }
+        if let Some(id) = build_id::linker_build_id() {
+            return djb2_hash(&id);
         }
         std::env::current_exe()
             .ok()
