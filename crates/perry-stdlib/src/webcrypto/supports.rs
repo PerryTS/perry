@@ -127,9 +127,10 @@ pub unsafe extern "C" fn js_webcrypto_supports(
         "ENCRYPT" | "DECRYPT" => {
             algorithm == "RSA-OAEP"
                 || (algorithm == "CHACHA20-POLY1305"
-                    && object_field_bytes(algorithm_bits.get_nanbox_u64(), b"iv")
-                        .map(|iv| iv.len() == 12)
-                        .unwrap_or(false)
+                    && perry_runtime::exception::catch_js_throw(|| {
+                        object_field_bytes(algorithm_bits.get_nanbox_u64(), b"iv")
+                    })
+                    .is_ok_and(|iv| iv.is_some_and(|iv| iv.len() == 12))
                     && object_field_number(algorithm_bits.get_nanbox_u64(), b"tagLength")
                         .map(|tag_length| tag_length == 128)
                         .unwrap_or(true))

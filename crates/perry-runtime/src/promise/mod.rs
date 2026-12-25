@@ -96,7 +96,7 @@ pub use combinators::{
 };
 pub use microtasks::{
     js_promise_run_before_exit_checkpoint, js_promise_run_microtasks,
-    js_promise_run_microtasks_event_loop,
+    js_promise_run_microtasks_await_loop, js_promise_run_microtasks_event_loop,
 };
 pub use native_async::{
     js_native_async_completion_attach_handle, js_native_async_completion_cancel,

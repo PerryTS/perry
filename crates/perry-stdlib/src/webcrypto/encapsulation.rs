@@ -1,4 +1,5 @@
 use super::*;
+use crate::crypto::util::with_key;
 use ml_kem::kem::Decapsulate;
 
 pub(super) unsafe fn reject_type_error_with_code(
@@ -133,7 +134,7 @@ unsafe fn key_material_arg(
     usage: u32,
     usage_message: &'static str,
     invalid_type_message: &'static str,
-) -> Result<Vec<u8>, *mut Promise> {
+) -> Result<zeroize::Zeroizing<Vec<u8>>, *mut Promise> {
     let key_addr = strip_ptr(key_bits);
     let Some(mat) = lookup_crypto_key(key_addr) else {
         return Err(reject_type_error_with_code(
@@ -156,7 +157,7 @@ unsafe fn key_material_arg(
     if let Err((name, message)) = require_usage(mat, usage, usage_message) {
         return Err(reject_with_dom_exception(name, message));
     }
-    Ok(bytes_from_jsvalue(key_bits))
+    Ok(crypto_key_bytes(key_bits))
 }
 
 unsafe fn object_with_two_buffers(first_bytes: &[u8], second_bytes: &[u8]) -> *mut Promise {
@@ -240,6 +241,10 @@ unsafe fn import_shared_secret_key<'scope>(
 }
 
 pub unsafe fn js_webcrypto_encapsulate_bits(args_ptr: *const f64, args_len: usize) -> *mut Promise {
+    rejecting(|| encapsulate_bits(args_ptr, args_len))
+}
+
+unsafe fn encapsulate_bits(args_ptr: *const f64, args_len: usize) -> *mut Promise {
     if let Some(promise) = check_required_args("encapsulateBits", 2, args_len) {
         return promise;
     }
@@ -269,11 +274,19 @@ pub unsafe fn js_webcrypto_encapsulate_bits(args_ptr: *const f64, args_len: usiz
 }
 
 pub unsafe fn js_webcrypto_decapsulate_bits(args_ptr: *const f64, args_len: usize) -> *mut Promise {
+    rejecting(|| decapsulate_bits(args_ptr, args_len))
+}
+
+unsafe fn decapsulate_bits(args_ptr: *const f64, args_len: usize) -> *mut Promise {
     if let Some(promise) = check_required_args("decapsulateBits", 3, args_len) {
         return promise;
     }
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let args = root_args(&scope, args_ptr, args_len);
+    if let Some(rejection) = reject_unless_bytes("decapsulateBits", "3rd", args[2].get_nanbox_f64())
+    {
+        return rejection;
+    }
     let algo = match ml_kem_algo_arg(args[0].get_nanbox_u64()) {
         Ok(algo) => algo,
         Err(promise) => return promise,
@@ -299,6 +312,10 @@ pub unsafe fn js_webcrypto_decapsulate_bits(args_ptr: *const f64, args_len: usiz
 }
 
 pub unsafe fn js_webcrypto_encapsulate_key(args_ptr: *const f64, args_len: usize) -> *mut Promise {
+    rejecting(|| encapsulate_key(args_ptr, args_len))
+}
+
+unsafe fn encapsulate_key(args_ptr: *const f64, args_len: usize) -> *mut Promise {
     if let Some(promise) = check_required_args("encapsulateKey", 5, args_len) {
         return promise;
     }
@@ -324,7 +341,11 @@ pub unsafe fn js_webcrypto_encapsulate_key(args_ptr: *const f64, args_len: usize
         Some(result) => result,
         None => return reject_with_dom_exception("OperationError", "The operation failed"),
     };
-    let shared_key = match import_shared_secret_key(&scope, &shared, &args[2..5]) {
+    // Reading the algorithm can throw.
+    let shared_key = with_key(shared, |shared| {
+        import_shared_secret_key(&scope, shared, &args[2..5])
+    });
+    let shared_key = match shared_key {
         Ok(key) => key,
         Err(promise) => return promise,
     };
@@ -334,11 +355,19 @@ pub unsafe fn js_webcrypto_encapsulate_key(args_ptr: *const f64, args_len: usize
 }
 
 pub unsafe fn js_webcrypto_decapsulate_key(args_ptr: *const f64, args_len: usize) -> *mut Promise {
+    rejecting(|| decapsulate_key(args_ptr, args_len))
+}
+
+unsafe fn decapsulate_key(args_ptr: *const f64, args_len: usize) -> *mut Promise {
     if let Some(promise) = check_required_args("decapsulateKey", 6, args_len) {
         return promise;
     }
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let args = root_args(&scope, args_ptr, args_len);
+    if let Some(rejection) = reject_unless_bytes("decapsulateKey", "3rd", args[2].get_nanbox_f64())
+    {
+        return rejection;
+    }
     let algo = match ml_kem_algo_arg(args[0].get_nanbox_u64()) {
         Ok(algo) => algo,
         Err(promise) => return promise,
@@ -360,7 +389,12 @@ pub unsafe fn js_webcrypto_decapsulate_key(args_ptr: *const f64, args_len: usize
         Some(shared) => shared,
         None => return reject_with_dom_exception("OperationError", "The operation failed"),
     };
-    let shared_key = match import_shared_secret_key(&scope, &shared, &args[3..6]) {
+    drop(private_bytes);
+    // Reading the algorithm can throw.
+    let shared_key = with_key(shared, |shared| {
+        import_shared_secret_key(&scope, shared, &args[3..6])
+    });
+    let shared_key = match shared_key {
         Ok(key) => key,
         Err(promise) => return promise,
     };

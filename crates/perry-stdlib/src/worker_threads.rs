@@ -10,7 +10,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io::{self, BufRead, Write};
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, LazyLock, Mutex};
 
@@ -388,6 +388,8 @@ struct WorkerListener {
     /// which receive a `MessageEvent` wrapper instead of the raw payload that
     /// the Node-style `on`/`once` listeners receive.
     web_event: bool,
+    /// Set as a `once` listener runs, so that a nested emit does not repeat it.
+    fired: Arc<AtomicBool>,
 }
 
 enum WorkerEvent {
@@ -512,6 +514,7 @@ pub(crate) mod thread_exit_probe {
                 callback_bits,
                 once: false,
                 web_event: false,
+                fired: Arc::default(),
             }],
         );
         let mut record = WorkerRecord {
@@ -1025,6 +1028,7 @@ fn worker_add_listener(
                 callback_bits,
                 once,
                 web_event,
+                fired: Arc::default(),
             });
     }
     js_undefined()

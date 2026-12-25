@@ -108,10 +108,9 @@ pub(crate) fn hash_input_is_buffer(ctx: &FnCtx<'_>, e: &Expr) -> bool {
     ) {
         return true;
     }
-    // `crypto.createSecretKey(...)` / `crypto.generateKeySync(...)` /
     // `crypto.pbkdf2Sync(...)` / `crypto.scryptSync(...)` / `crypto.hkdfSync(...)`
     // all return a BufferHeader (Uint8Array-marked) — the HIR cannot infer
-    // that statically without this hint, so without it `createHmac(secretKey, ...)`
+    // that statically without this hint, so without it `createHmac(derivedKey, ...)`
     // would route to the string fast-path that misreads buffer bytes as UTF-8.
     if let Expr::Call { callee, .. } | Expr::RegionCall { callee, .. } = e {
         if let Expr::PropertyGet {
@@ -121,13 +120,7 @@ pub(crate) fn hash_input_is_buffer(ctx: &FnCtx<'_>, e: &Expr) -> bool {
             if matches!(object.as_ref(), Expr::NativeModuleRef(n) if n == "crypto")
                 && matches!(
                     property.as_str(),
-                    "createSecretKey"
-                        | "generateKeySync"
-                        | "pbkdf2Sync"
-                        | "scryptSync"
-                        | "hkdfSync"
-                        | "randomBytes"
-                        | "randomFillSync"
+                    "pbkdf2Sync" | "scryptSync" | "hkdfSync" | "randomBytes" | "randomFillSync"
                 )
             {
                 return true;

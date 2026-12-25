@@ -70,7 +70,7 @@ pub(crate) unsafe fn nm_dispatch_module(ctx: &NmCtx, module_name: &str, method_n
             crate::process::js_module_strip_typescript_types(arg(0), arg(1))
         }
         ("module", "syncBuiltinESMExports") => crate::object::js_module_sync_builtin_esm_exports(),
-        _ => f64::from_bits(JSValue::undefined().bits()),
+        _ => NOT_RUN,
     }
 }
 
@@ -130,7 +130,7 @@ pub(crate) unsafe fn nm_dispatch_net(ctx: &NmCtx, module_name: &str, method_name
         // ── perf_hooks module (performance.*) ──
         // Statically lowered at call sites (module_static.rs); these arms
         // also serve the generic namespace-object method-dispatch path.
-        _ => f64::from_bits(JSValue::undefined().bits()),
+        _ => NOT_RUN,
     }
 }
 
@@ -322,7 +322,7 @@ pub(crate) unsafe fn nm_dispatch_node_pty(
     match (module_name, method_name) {
         ("node-pty", "spawn") => crate::pty::js_pty_spawn(arg_bits(0), arg_bits(1), arg_bits(2)),
         ("bun-pty", "spawn") => crate::pty::js_bun_pty_spawn(arg_bits(0), arg_bits(1), arg_bits(2)),
-        _ => f64::from_bits(JSValue::undefined().bits()),
+        _ => NOT_RUN,
     }
 }
 
@@ -399,7 +399,7 @@ pub(crate) unsafe fn nm_dispatch_os(ctx: &NmCtx, module_name: &str, method_name:
         ("os", "setPriority") => crate::os::js_os_set_priority(arg(0), arg(1)),
 
         // ── path module (args are NaN-boxed strings → extract raw StringHeader ptr) ──
-        _ => f64::from_bits(JSValue::undefined().bits()),
+        _ => NOT_RUN,
     }
 }
 
@@ -580,7 +580,7 @@ pub(crate) unsafe fn nm_dispatch_path(ctx: &NmCtx, module_name: &str, method_nam
         ("path.posix", "format") => str_to_f64(crate::path::js_path_posix_format(arg(0))),
 
         // ── util module ──
-        _ => f64::from_bits(JSValue::undefined().bits()),
+        _ => NOT_RUN,
     }
 }
 
@@ -701,12 +701,11 @@ pub(crate) unsafe fn nm_dispatch_perf(ctx: &NmCtx, module_name: &str, method_nam
             } else {
                 std::slice::from_raw_parts(args_ptr, args_len)
             };
-            crate::perf_hook_slots::histogram_method(obj, method_name, args)
-                .unwrap_or_else(|| f64::from_bits(JSValue::undefined().bits()))
+            crate::perf_hook_slots::histogram_method(obj, method_name, args).unwrap_or(NOT_RUN)
         }
 
         // ── timers module ──
-        _ => f64::from_bits(JSValue::undefined().bits()),
+        _ => NOT_RUN,
     }
 }
 
@@ -919,7 +918,7 @@ pub(crate) unsafe fn nm_dispatch_process(ctx: &NmCtx, module_name: &str, method_
         ("process", "hrtime.bigint") => crate::os::js_process_hrtime_bigint(),
         ("process", "cpuUsage") => crate::process::js_process_cpu_usage(arg(0)),
         // ── crypto module ──
-        _ => f64::from_bits(JSValue::undefined().bits()),
+        _ => NOT_RUN,
     }
 }
 

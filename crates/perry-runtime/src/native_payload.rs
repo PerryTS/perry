@@ -271,7 +271,7 @@ pub enum PayloadMiss {
 /// `class_id - WEB_BUILTIN_BLOCK_START`; a slot is a GC root (scanned by
 /// [`scan_payload_prototype_roots_mut`]) because every instance's
 /// `[[Prototype]]` points there.
-const PROTOTYPE_SLOTS: usize = 72;
+const PROTOTYPE_SLOTS: usize = 80;
 
 crate::perry_thread_local! {
     static PAYLOAD_PROTOTYPES: [AtomicI64; PROTOTYPE_SLOTS] =
@@ -586,6 +586,11 @@ pub unsafe fn payload_cell_of_object(obj: *const ObjectHeader) -> Option<*mut Na
 #[inline(always)]
 fn layout_payload_slot(word: u32) -> Option<u32> {
     crate::object::shapes::payload_slot_of_word(word)
+}
+
+/// Whether `value` is an ordinary object.
+pub fn is_object(value: f64) -> bool {
+    any_object(value).is_some()
 }
 
 /// [`payload_cell_of_object`] for a value (`None` for a non-object).

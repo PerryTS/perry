@@ -240,7 +240,6 @@ pub(crate) fn typed_array_to_string_tag_name(value: f64) -> Option<&'static str>
     // Buffer-backed `Uint8Array` (and Node `Buffer`) — registered as a buffer
     // but still a TypedArray. Exclude the non-TypedArray buffer flavours.
     if crate::buffer::is_registered_buffer(raw_addr)
-        && crate::buffer::crypto_key_meta(raw_addr).is_none()
         && !crate::buffer::is_array_buffer(raw_addr)
         && !crate::buffer::is_shared_array_buffer(raw_addr)
         && !crate::buffer::is_data_view(raw_addr)
@@ -379,9 +378,7 @@ pub unsafe fn object_prototype_to_string(value: f64) -> f64 {
         return f64::from_bits(STRING_TAG | (str_ptr as u64 & POINTER_MASK));
     }
     if raw_addr >= 0x1000 && crate::buffer::is_registered_buffer(raw_addr) {
-        let tag = if crate::buffer::crypto_key_meta(raw_addr).is_some() {
-            "CryptoKey"
-        } else if crate::buffer::is_array_buffer(raw_addr) {
+        let tag = if crate::buffer::is_array_buffer(raw_addr) {
             "ArrayBuffer"
         } else if crate::buffer::is_shared_array_buffer(raw_addr) {
             "SharedArrayBuffer"

@@ -66,7 +66,10 @@ fn parsed_json_receiver_has_json_domain_and_all_primitives() {
     let pf = facts(src);
     let site = at(&pf, src, "recv[key]", ElementOp::Read);
     assert!(!site.top, "{site:?}");
-    assert_eq!(site.prims, prim::ALL);
+    // The receiver is a JSON value (ECMA-262 25.5.1): never `undefined`, a
+    // BigInt or a Symbol.
+    let json = prim::NUM | prim::STR | prim::BOOL | prim::NULL;
+    assert_eq!(site.prims, json, "{site:?}");
     assert!(!site.receivers.is_empty());
     assert!(
         site.receivers

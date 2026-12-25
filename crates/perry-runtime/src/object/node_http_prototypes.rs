@@ -610,6 +610,7 @@ pub extern "C" fn js_node_http_method_fallback(
             len,
         )
     };
+    let result = crate::object::class_handles::handle_method_result(result);
     let target_bits = receiver.get_nanbox_u64() & crate::value::POINTER_MASK;
     if JSValue::from_bits(result.to_bits()).is_reference()
         && result.to_bits() & crate::value::POINTER_MASK == target_bits

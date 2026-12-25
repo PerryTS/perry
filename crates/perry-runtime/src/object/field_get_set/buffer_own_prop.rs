@@ -61,33 +61,13 @@ pub(super) fn buffer_own_prop_or_method(
     // holds (the caller walks it). A closure bound to the NAME is no method
     // value: its call looked the name up on `obj` again, so it recursed
     // without end once `obj`'s chain led back to it, and ran on `obj` whatever
-    // `this` it was given. Only a KeyObject or CryptoKey, whose cell has no
-    // modeled chain, still has its methods by name.
-    if !crate::buffer::is_key_cell(obj as usize) {
-        return None;
-    }
-    // The bound closure keeps the name POINTER and re-reads it at call time
-    // (`dispatch_bound_method`), so it must not point into the key string:
-    // that is a movable GC heap allocation, and `key_bytes` borrows its
-    // interior. Bind the `'static` literal instead.
-    if let Some(method) = crate::object::buffer_dispatch::buffer_method_name_static(name) {
-        let bound = crate::object::js_class_method_bind(
-            crate::value::js_nanbox_pointer(obj as i64),
-            method.as_ptr(),
-            method.len(),
-        );
-        return Some(JSValue::from_bits(bound.to_bits()));
-    }
+    // `this` it was given.
     None
 }
 
 /// What the byte view at `addr` inherits under `name`: the read of its real
 /// [[Prototype]] chain, for a caller that has read the own properties.
-/// `undefined` for a KeyObject or CryptoKey (no modeled chain).
 pub(crate) fn byte_view_inherited(addr: usize, name: &[u8]) -> JSValue {
-    if crate::buffer::is_key_cell(addr) {
-        return JSValue::undefined();
-    }
     let scope = crate::gc::RuntimeHandleScope::new();
     let view = scope.root_raw_const_ptr(addr as *const ObjectHeader);
     let key = crate::string::canonical_key(name) as *const crate::StringHeader;

@@ -13,12 +13,31 @@ pub(super) extern "C" fn emit_error_then_close(
     closure: *const ClosureHeader,
     this: crate::closure::JsThis,
 ) -> f64 {
-    let unhandled = {
+    throw_if_unhandled(error_then_close(closure, this, false));
+    cp_undefined()
+}
+
+/// The same for `exec` and `execFile`, which listen for `'error'` themselves
+/// in Node: it is never unhandled, and `'close'` always follows.
+pub(super) extern "C" fn emit_exec_error_then_close(
+    closure: *const ClosureHeader,
+    this: crate::closure::JsThis,
+) -> f64 {
+    error_then_close(closure, this, true);
+    cp_undefined()
+}
+
+fn error_then_close(
+    closure: *const ClosureHeader,
+    this: crate::closure::JsThis,
+    heard: bool,
+) -> Option<f64> {
+    {
         let scope = crate::gc::RuntimeHandleScope::new();
         let cp = scope.root_nanbox_f64(cp_this(this, closure));
         #[cfg(unix)]
-        reactor::cp_destroy_stdin(cp.get_nanbox_f64());
-        let unhandled = emit_spawn_error(cp.get_nanbox_f64());
+        reactor::cp_destroy_pipe(cp.get_nanbox_f64(), b"stdin");
+        let unhandled = emit_spawn_error(cp.get_nanbox_f64()).filter(|_| !heard);
         // An unhandled error ends the process in Node before `close` fires.
         #[cfg(unix)]
         if unhandled.is_none() {
@@ -38,9 +57,7 @@ pub(super) extern "C" fn emit_error_then_close(
             crate::timer::schedule_native_timeout(close as i64, 1.0, "PIPEWRAP");
         }
         unhandled
-    };
-    throw_if_unhandled(unhandled);
-    cp_undefined()
+    }
 }
 
 /// Emit the deferred spawn/fork failure `error` on the ChildProcess `cp`.

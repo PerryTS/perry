@@ -257,8 +257,8 @@ impl PqAlgorithm {
         akp_key_algo_from_name(&name.to_ascii_uppercase()).map(Self)
     }
 
-    /// The `asym_type` tag of a KeyObject string
-    /// (`perry_runtime::string::mark_as_asymmetric_key`).
+    /// The `asym_type` of a KeyObject
+    /// (`perry_runtime::key_object::AsymmetricKey`).
     pub(crate) fn asym_type(self) -> u8 {
         match self.0 {
             KeyAlgo::MlKem512 => 7,

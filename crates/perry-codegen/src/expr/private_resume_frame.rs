@@ -12,7 +12,7 @@ use crate::types::{DOUBLE, I32, I64, PTR};
 // while retaining the explicit owner/offset ABI and relocation rereads.
 const FRAME_WORD_OFFSET: u32 = 1;
 
-pub(super) fn slot_index(ctx: &mut FnCtx<'_>, index: u32) -> String {
+pub(crate) fn slot_index(ctx: &mut FnCtx<'_>, index: u32) -> String {
     (index
         + if ctx.private_resume_frame {
             FRAME_WORD_OFFSET
@@ -21,7 +21,7 @@ pub(super) fn slot_index(ctx: &mut FnCtx<'_>, index: u32) -> String {
         })
     .to_string()
 }
-pub(super) fn slot_offset(ctx: &mut FnCtx<'_>, index: &str) -> String {
+pub(crate) fn slot_offset(ctx: &mut FnCtx<'_>, index: &str) -> String {
     let header = crate::target_layout::closure_header_size_bytes(ctx.target_triple);
     (header + index.parse::<u64>().expect("constant frame capture") * 8).to_string()
 }

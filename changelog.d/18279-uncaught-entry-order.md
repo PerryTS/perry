@@ -1,0 +1,1 @@
+An uncaught error in an ES module program without asynchronous work ends the process with code 1 again when the program contains the text `uncaughtException`; it ended silently with code 0. When an imported module throws, the promise jobs it queued run before its ticks.
