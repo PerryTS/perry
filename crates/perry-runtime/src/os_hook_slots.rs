@@ -93,6 +93,11 @@ pub(crate) fn is_process_stdin_handle(handle: i64) -> bool {
         .get()
         .map_or_else(|| false, |run| run(handle))
 }
+static IS_PROCESS_OUTPUT_STREAM: Hook<fn(f64) -> bool> = Hook::empty();
+/// `value` is `process.stdout` or `process.stderr`.
+pub(crate) fn is_process_output_stream(value: f64) -> bool {
+    IS_PROCESS_OUTPUT_STREAM.get().is_some_and(|run| run(value))
+}
 static JS_PROCESS_ADD_LISTENER: Hook<extern "C" fn(i64, i64) -> f64> = Hook::empty();
 pub(crate) fn js_process_add_listener(event_bits: i64, listener_bits: i64) -> f64 {
     JS_PROCESS_ADD_LISTENER.get().map_or_else(
@@ -414,6 +419,7 @@ pub(crate) fn install_stdio() {
     crate::perry_install_once!({
         ENABLE_PROCESS_STDIN_KEYPRESS_EVENTS.set(crate::os::enable_process_stdin_keypress_events);
         IS_PROCESS_STDIN_HANDLE.set(crate::os::is_process_stdin_handle);
+        IS_PROCESS_OUTPUT_STREAM.set(crate::os::is_process_output_stream);
         JS_PROCESS_STDERR.set(crate::os::js_process_stderr);
         JS_PROCESS_STDIN.set(crate::os::js_process_stdin);
         JS_PROCESS_STDOUT.set(crate::os::js_process_stdout);

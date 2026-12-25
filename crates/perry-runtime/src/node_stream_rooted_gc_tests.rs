@@ -280,11 +280,11 @@ fn writable_with_write(scope: &RuntimeHandleScope, object_mode: bool) -> Runtime
     scope.root_nanbox_f64(js_node_stream_writable_new(opts.get_nanbox_f64()))
 }
 
-/// `pipeline(source, fn, destination, cb)` takes the collected path. The
-/// function stage collects; the destination and the callback must still be
-/// used at their live addresses afterwards.
+/// `pipeline(source, fn, destination, cb)` takes `live_pipeline`. The
+/// function stage collects; the destination and the callback must still be used
+/// at their live addresses afterwards.
 #[test]
-fn collected_pipeline_rereads_stages_and_callback_after_collecting_stage() {
+fn live_pipeline_rereads_stages_and_callback_after_collecting_stage() {
     let _gc = moving_gc();
     let scope = RuntimeHandleScope::new();
     let chunks = rooted_values(&scope, &[string(b"one"), string(b"two")]);
@@ -315,6 +315,7 @@ fn collected_pipeline_rereads_stages_and_callback_after_collecting_stage() {
         "the function stage must collect"
     );
     assert_all_moved(&before, &bits(&[&destination, &callback]));
+    let _ = crate::promise::js_promise_run_microtasks();
     let seen = RECORDED_CALLS.with(|seen| seen.borrow().clone());
     assert_eq!(
         seen.len(),

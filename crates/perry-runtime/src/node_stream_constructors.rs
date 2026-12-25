@@ -498,6 +498,7 @@ pub use introspection::{
 // `use super::*`. Re-export both so those paths resolve.
 pub(crate) use introspection::{attach_abort_signal, bool_value};
 
+pub(crate) use pipeline::pipeline_with_options;
 pub use pipeline::{
     js_node_stream_compose, js_node_stream_compose_args, js_node_stream_duplex_from_options,
     js_node_stream_duplex_pair, js_node_stream_finished, js_node_stream_pipeline,

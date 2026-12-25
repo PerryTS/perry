@@ -374,10 +374,20 @@ pub extern "C" fn js_node_stream_finished(args: *const crate::array::ArrayHeader
 /// invokes the callback once on success or on the first observed error.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_pipeline(args: *const crate::array::ArrayHeader) -> f64 {
+    pipeline_with_options(args, None)
+}
+
+/// `options` are those of the promise form: `{ signal, end }`.
+pub(crate) fn pipeline_with_options(
+    args: *const crate::array::ArrayHeader,
+    options: Option<f64>,
+) -> f64 {
     // `Readable.from`, the listener allocations, the `'pipe'`/`'resume'`
     // listeners and each stage's `_read` can all collect, so the stage list is
     // a rooted GC array and every stage is read from it just before use.
     let scope = crate::gc::RuntimeHandleScope::new();
+    let has_options = options.is_some();
+    let options = scope.root_nanbox_f64(options.unwrap_or(f64::from_bits(TAG_UNDEFINED)));
     let args = rooted_args_copy(&scope, args);
     let mut len = rooted_array_len(&args);
     if len == 0 {
@@ -390,11 +400,10 @@ pub extern "C" fn js_node_stream_pipeline(args: *const crate::array::ArrayHeader
     }
     len -= 1;
 
-    let options = PipelineOptions {
-        end_final: true,
-        signal: None,
-    };
-    if len > 0 && is_pipeline_options_arg(rooted_array_at(&args, len - 1)) {
+    if len > 0
+        && is_pipeline_options_arg(rooted_array_at(&args, len - 1))
+        && is_invalid_pipeline_stage(rooted_array_at(&args, len - 1))
+    {
         throw_pipeline_invalid_body(rooted_array_at(&args, len - 1));
     }
 
@@ -422,29 +431,29 @@ pub extern "C" fn js_node_stream_pipeline(args: *const crate::array::ArrayHeader
     }
 
     let collected = pipeline_needs_collected_path(&stages);
+    let end = !has_options || pipe_options_end(options.get_nanbox_f64());
+    let native = live_pipeline::has_native_stage(&stages);
+    if (has_options || collected || native) && live_pipeline::takes_stages(&stages) {
+        let signal = options_signal(options.get_nanbox_f64());
+        return live_pipeline::run(&stages, &callback, end, signal);
+    }
     if refuse_closed_destinations(&stages, &callback, collected) {
         return rooted_array_at(&stages, len - 1);
     }
     if collected {
-        return run_collected_pipeline(&stages, &callback, options);
+        return run_collected_pipeline(&stages, &callback, end);
     }
 
     let source = normalize_pipeline_source(rooted_array_at(&stages, 0), 0);
     rooted_array_set(&stages, 0, source);
-    let failed = scope.root_nanbox_f64(add_pipeline_callback_listeners(
-        &stages,
-        &callback,
-        options,
-        |_| false,
-    ));
+    let failed = scope.root_nanbox_f64(add_pipeline_callback_listeners(&stages, &callback));
 
     let mut starts = true;
     for i in 0..len - 1 {
-        let is_final_pair = i + 1 == len - 1;
         starts &= wire_pipeline_pair(
             rooted_array_at(&stages, i),
             rooted_array_at(&stages, i + 1),
-            options.end_final || !is_final_pair,
+            end || i + 1 < len - 1,
             &failed,
         );
     }

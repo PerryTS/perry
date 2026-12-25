@@ -338,6 +338,7 @@ pub(crate) extern "C" fn thunk_streamP_pipeline(
                 source.get_nanbox_f64(),
                 destination.get_nanbox_f64(),
                 rest,
+                None,
             );
         }
         return direct_stream_promises_pipeline(source, destination, options_or_rest);
@@ -353,12 +354,7 @@ pub(crate) extern "C" fn thunk_streamP_pipeline(
             let source = scope.root_nanbox_f64(source);
             let destination = scope.root_nanbox_f64(destination);
             let rest_value = scope.root_nanbox_f64(options_or_rest);
-            let signal = options_signal(last).map(|v| scope.root_nanbox_f64(v));
-            if let Some(signal) = &signal {
-                if signal_aborted(signal.get_nanbox_f64()) {
-                    return promise_rejected(signal_reason(signal.get_nanbox_f64()));
-                }
-            }
+            let options = scope.root_nanbox_f64(last);
             let streams = scope.root_raw_mut_ptr(crate::array::js_array_alloc(len - 1));
             for i in 0..len - 1 {
                 let array = crate::value::js_nanbox_get_pointer(rest_value.get_nanbox_f64())
@@ -368,21 +364,15 @@ pub(crate) extern "C" fn thunk_streamP_pipeline(
                     streams.with_mut_ptr(|list| crate::array::js_array_push_f64(list, stage)),
                 );
             }
-            let promise = stream_list_pipeline(
+            return stream_list_pipeline(
                 source.get_nanbox_f64(),
                 destination.get_nanbox_f64(),
                 streams.with_mut_ptr(|list| list as *const crate::array::ArrayHeader),
+                Some(options.get_nanbox_f64()),
             );
-            // The signal aborts the pipeline's promise, as in Node.
-            if let Some(signal) = &signal {
-                let promise_ptr =
-                    crate::value::js_nanbox_get_pointer(promise) as *mut crate::promise::Promise;
-                register_abort_listener(signal.get_nanbox_f64(), promise_ptr);
-            }
-            return promise;
         }
     }
-    stream_list_pipeline(source, destination, rest)
+    stream_list_pipeline(source, destination, rest, None)
 }
 
 /// A plain options object (`{ signal, end }`) rather than a pipeline stage: an
@@ -420,8 +410,10 @@ fn stream_list_pipeline(
     source: f64,
     destination: f64,
     rest: *const crate::array::ArrayHeader,
+    options: Option<f64>,
 ) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
+    let options = options.map(|options| scope.root_nanbox_f64(options));
     let source = scope.root_nanbox_f64(source);
     let destination = scope.root_nanbox_f64(destination);
     let rest = scope.root_raw_const_ptr(rest);
@@ -469,9 +461,10 @@ fn stream_list_pipeline(
     }
     push(callback.with_const_ptr(value_from_ptr));
 
-    // `js_node_stream_pipeline` copies its arguments out of `args` on entry.
+    // `pipeline_with_options` copies its arguments out of `args` on entry.
     if let Err(err) = catch_stream_promises_throw(|| {
-        args.with_const_ptr(|args| crate::node_stream::js_node_stream_pipeline(args));
+        let options = options.as_ref().map(|options| options.get_nanbox_f64());
+        args.with_const_ptr(|args| crate::node_stream::pipeline_with_options(args, options));
     }) {
         promise.with_mut_ptr(|promise| crate::promise::js_promise_reject(promise, err));
     }

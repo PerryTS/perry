@@ -39,7 +39,7 @@ mod readable_from_promises;
 #[path = "node_stream_event_emitter.rs"]
 mod event_emitter;
 use event_emitter::{
-    add_stream_listener_for_event, call_listener_args, emit_stream_event,
+    add_stream_listener_for_event, call_listener_args, call_method, emit_stream_event,
     emit_stream_event_from_array, emit_stream_event_via_method, is_callable_value, ns_once2,
     remove_stream_listener_for_event, stream_listener_count_for_event,
 };
@@ -2081,6 +2081,7 @@ mod readwrite;
 pub use readwrite::*;
 
 pub(crate) mod eos;
+mod live_pipeline;
 mod read_more;
 #[path = "node_stream_readable_read.rs"]
 mod readable_read;
@@ -2105,7 +2106,9 @@ pub(crate) use json_stream::*;
 
 #[path = "node_stream_constructors.rs"]
 mod constructors;
-pub(crate) use constructors::{init_readable_in_slots, init_readable_native, note_birth_carriers};
+pub(crate) use constructors::{
+    init_readable_in_slots, init_readable_native, note_birth_carriers, pipeline_with_options,
+};
 pub(crate) mod http_incoming;
 pub use constructors::*;
 

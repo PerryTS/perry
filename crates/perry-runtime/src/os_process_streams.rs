@@ -61,6 +61,11 @@ fn singleton_write_fd(this: f64) -> Option<i32> {
     None
 }
 
+/// `value` is `process.stdout` or `process.stderr`.
+pub(crate) fn is_process_output_stream(value: f64) -> bool {
+    singleton_write_fd(value).is_some()
+}
+
 /// The fd a `write` call lands on, from its receiver: a singleton's own fd,
 /// and for any other receiver (a derived stream, a Proxy, `Reflect.apply`
 /// with a foreign `this`) its `fd` property when that is 2, else fd 1. The

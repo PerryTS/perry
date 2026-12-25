@@ -1,6 +1,6 @@
 //! node's `eos()` (`lib/internal/streams/end-of-stream.js`, 26.12.1): the one
-//! place that decides when a stream is done. `finished()` in its two forms
-//! and `addAbortSignal()` ask it.
+//! place that decides when a stream is done. `finished()` in its two forms,
+//! `pipeline()` and `addAbortSignal()` ask it.
 //!
 //! A stream of `node:stream` answers from its state record. Any other one (a
 //! socket, an HTTP message, an HTTP/2 stream, a child's pipe, an fs stream or
@@ -28,6 +28,14 @@ impl EosOptions {
         error: true,
         sync: false,
     };
+
+    pub(super) const fn sides(readable: bool, writable: bool) -> Self {
+        Self {
+            readable: Some(readable),
+            writable: Some(writable),
+            ..Self::ALL
+        }
+    }
 
     /// The options object of a program. Reading it can run getters.
     pub(crate) fn of(options: f64, sync: bool) -> Self {
