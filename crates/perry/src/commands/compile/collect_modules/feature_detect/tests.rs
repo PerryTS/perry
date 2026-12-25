@@ -193,6 +193,56 @@ pub(super) fn detect_for_source(source: &str) -> crate::commands::compile::Compi
     ctx
 }
 
+/// Every way to reach a library member of the global `crypto` object links
+/// perry-stdlib's crypto; a program that only wants random bytes does not.
+#[test]
+fn each_form_of_the_global_crypto_object_selects_crypto() {
+    for source in [
+        "const c = crypto; c.randomUUID();",
+        "const { subtle } = crypto; subtle.digest(\"SHA-256\", new Uint8Array(1));",
+        "const { subtle } = globalThis.crypto; subtle.digest(\"SHA-256\", new Uint8Array(1));",
+        "const c = globalThis.crypto; export const f = () => c.subtle;",
+        "const c = (globalThis as any)[\"crypto\"]; c.randomUUID();",
+        "const { crypto: c } = globalThis; c.randomUUID();",
+        "const g: any = globalThis; g.crypto.randomUUID();",
+        "export class A { id() { const { subtle } = globalThis.crypto; return subtle; } }",
+        "export class A { s = crypto.subtle; }",
+        "export class A { static s = globalThis.crypto; id() { return A.s.randomUUID(); } }",
+        "const c: any = globalThis.crypto; const k = \"subtle\"; console.log(c[k]);",
+    ] {
+        let ctx = detect_for_source(source);
+        assert!(ctx.uses_crypto_builtins && ctx.needs_stdlib, "{source}");
+    }
+    for source in [
+        "const o = { crypto: 1 }; console.log(o.crypto);",
+        "const g: any = globalThis; console.log(g.process);",
+        "const crypto = { subtle: 1 }; console.log(crypto.subtle);",
+        "console.log(\"crypto\", typeof globalThis);",
+        "const c = typeof globalThis === \"object\" ? globalThis.crypto : null;\n\
+         export const r = () => c!.getRandomValues(new Uint8Array(8));",
+    ] {
+        assert!(!detect_for_source(source).uses_crypto_builtins, "{source}");
+    }
+}
+
+/// The read and the member may be in different modules, in either order.
+#[test]
+fn global_crypto_and_its_member_are_found_across_modules() {
+    let read = "export const c: any = globalThis.crypto;";
+    let member = "import { c } from \"./c\"; export const s = c.subtle;";
+    for order in [[read, member], [member, read]] {
+        let mut ctx =
+            crate::commands::compile::CompilationContext::new(std::path::PathBuf::from("/tmp"));
+        for (source, both) in order.into_iter().zip([false, true]) {
+            let ast = perry_parser::parse_typescript(source, "entry.ts").expect("parse");
+            let hir = perry_hir::lower_module(&ast, "entry", "/tmp/feature-detect/entry.ts")
+                .expect("lower");
+            super::detect_optional_feature_usage(&mut ctx, &hir);
+            assert_eq!(ctx.uses_crypto_builtins, both, "{source}");
+        }
+    }
+}
+
 /// A `createRequire` specifier selects the byte group as its import does: the
 /// module's results are Buffers the program never names.
 #[test]
