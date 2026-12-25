@@ -1,0 +1,1 @@
+`AbortSignal.any` and `new StringDecoder(encoding)` check the kind of their argument as in Node: an element that is no `AbortSignal` is a `TypeError`, and a value that names no encoding, `0` included, is `ERR_UNKNOWN_ENCODING`.
