@@ -206,6 +206,9 @@ fn strict_pod_copy_field(ctx: &mut FnCtx<'_>, value: &str, field: &PodLayoutFiel
             "js_native_abi_check_u64",
             &[(DOUBLE, value)],
         )),
+        NativeRep::BigU64 | NativeRep::BigI64 => {
+            super::i32_fast_path::check_bigint64(ctx, field.native_rep.clone(), value)
+        }
         NativeRep::ISize => LoweredValue::isize(ctx.block().call(
             I64,
             "js_native_abi_check_isize",
@@ -558,8 +561,12 @@ pub(crate) fn load_pod_field_native(
         NativeRep::F32 => crate::expr::nanbox_inline::canonicalize_lane_f32(ctx.block(), &value),
         _ => value,
     };
+    let semantic = match field.native_rep {
+        NativeRep::BigU64 | NativeRep::BigI64 => SemanticKind::BigInt,
+        _ => SemanticKind::JsNumber,
+    };
     let lowered = LoweredValue {
-        semantic: SemanticKind::JsNumber,
+        semantic,
         rep: field.native_rep.clone(),
         llvm_ty,
         value,
@@ -669,7 +676,6 @@ fn materialize_pod_parts(
             parent_path = child_path;
         }
         let property = field.path.last().unwrap_or(&field.name);
-        let key_handle = interned_key_handle(ctx, property);
         let value_js = load_pod_field_as_js(
             ctx,
             local_id,
@@ -678,6 +684,8 @@ fn materialize_pod_parts(
             reason.clone(),
             "pod_record_materialize_field",
         );
+        // Read after the value, which can be a new `bigint`.
+        let key_handle = interned_key_handle(ctx, property);
         let parent = roots.reread_emitted(ctx, nested_objects[&parent_path]);
         ctx.block().call_void(
             "js_object_set_field_by_name",
@@ -781,6 +789,9 @@ fn coerce_js_double_to_native(
     field: &PodLayoutField,
 ) -> LoweredValue {
     let value = match field.native_rep {
+        NativeRep::BigU64 | NativeRep::BigI64 => {
+            return super::i32_fast_path::check_bigint64(ctx, field.native_rep.clone(), value_js);
+        }
         NativeRep::I8 => ctx.block().fptosi(DOUBLE, value_js, I8),
         NativeRep::I16 => ctx.block().fptosi(DOUBLE, value_js, I16),
         NativeRep::U8 => ctx.block().fptoui(DOUBLE, value_js, I8),
@@ -835,6 +846,8 @@ fn pod_scalar_guard_rep_id(rep: &NativeRep) -> i32 {
         NativeRep::BufferLen => 8,
         NativeRep::HandleId => 9,
         NativeRep::ISize => 14,
+        NativeRep::BigU64 => 15,
+        NativeRep::BigI64 => 16,
         _ => 0,
     }
 }

@@ -30,11 +30,11 @@ export type i32 = number & { readonly __perryI32?: never };
 /** Convert a finite integer to `i32`, throwing when it is out of range. */
 export declare function i32(value: number): i32;
 
-/** Exact-width signed 64-bit integer when used in a native/POD contract. */
-export type i64 = number & { readonly __perryI64?: never };
+/** A `bigint` that fits in a signed 64-bit integer. */
+export type i64 = bigint;
 
-/** Convert a safe integer to `i64`, throwing rather than losing precision. */
-export declare function i64(value: number): i64;
+/** Convert a safe integer or a `bigint` to `i64`, throwing when it does not fit. */
+export declare function i64(value: number | bigint): i64;
 
 /** Exact-width unsigned 16-bit integer when used in a native/POD contract. */
 export type u16 = number & { readonly __perryU16?: never };
@@ -48,11 +48,11 @@ export type u32 = number & { readonly __perryU32?: never };
 /** Convert a non-negative finite integer to `u32`, throwing when out of range. */
 export declare function u32(value: number): u32;
 
-/** Exact-width unsigned 64-bit integer when used in a native/POD contract. */
-export type u64 = number & { readonly __perryU64?: never };
+/** A `bigint` that fits in an unsigned 64-bit integer. */
+export type u64 = bigint;
 
-/** Convert a non-negative safe integer to `u64`, throwing rather than losing precision. */
-export declare function u64(value: number): u64;
+/** Convert a safe integer or a `bigint` to `u64`, throwing when it does not fit. */
+export declare function u64(value: number | bigint): u64;
 
 /** Target pointer-sized unsigned integer in a native/POD contract. */
 export type usize = number & { readonly __perryUSize?: never };
@@ -82,10 +82,17 @@ export declare function f64(value: number): f64;
  * A record with compiler-verified C field order, alignment, and padding.
  * Accepted fields are native scalar aliases, nested `pod` records, and the
  * compatible legacy `Perry*` scalar markers.
+ *
+ * @deprecated Write a class in a file that starts with `"use native"` and use
+ * `alloc` and `free` of `@perryts/native`.
  */
 export type pod<T> = T & { readonly __perryPod?: never };
 
-/** A read-only indexed view of POD records stored in a `NativeArena`. */
+/**
+ * A read-only indexed view of POD records stored in a `NativeArena`.
+ *
+ * @deprecated Use `alloc(Class, n)` of `@perryts/native` in a native file.
+ */
 export interface PodView<T extends pod<any>> {
   readonly length: number;
   readonly [index: number]: T;
@@ -104,7 +111,11 @@ export declare function alignof<T extends pod<any>>(): number;
  */
 export declare function offsetof<T extends pod<any>>(field: string): number;
 
-/** Owned native allocation used to create typed-array and POD views. */
+/**
+ * Owned native allocation used to create typed-array and POD views.
+ *
+ * @deprecated Use `arena(size)` of `@perryts/native` in a native file.
+ */
 export interface NativeArena {
   view(kind: typeof Int8Array, byteOffset: number, length: number): Int8Array;
   view(kind: typeof Uint8Array, byteOffset: number, length: number): Uint8Array;
@@ -132,4 +143,5 @@ export interface NativeArenaConstructor {
   alloc(byteLength: number): NativeArena;
 }
 
+/** @deprecated Use `arena(size)` of `@perryts/native` in a native file. */
 export declare const NativeArena: NativeArenaConstructor;

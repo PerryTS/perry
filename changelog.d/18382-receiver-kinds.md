@@ -1,0 +1,1 @@
+The functions that write to a Buffer, a Map, a Set, an array or an object take their receiver by its kind: a store through a variable typed as an array that holds another kind of value is the ordinary store of that value, as in Node.

@@ -340,8 +340,8 @@ fn iterator_set_error(iterator: f64, err: f64) {
 
 // ── persistent stream-event listeners feeding the iterator ─────────────────
 
-/// #11620: readable streams that are bare handles, not objects — a zlib
-/// transform. perry-stdlib owns them, so it registers the predicate.
+/// Readable streams that are bare handles, not objects: the accepted sockets of
+/// a TLS server. perry-stdlib owns them, so it registers the predicate.
 static READABLE_HANDLE_PREDICATE: std::sync::atomic::AtomicPtr<()> =
     std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 
@@ -354,10 +354,10 @@ pub extern "C" fn js_register_readable_handle_predicate(f: unsafe extern "C" fn(
 /// hidden fields; its listeners go through its own `on`/`off`.
 pub(crate) fn is_readable_handle(value: f64) -> bool {
     let bits = value.to_bits();
-    if bits >> 48 != 0x7FFD {
+    if bits & crate::value::TAG_MASK != crate::value::HANDLE_TAG && bits >> 48 != 0x7FFD {
         return false;
     }
-    let raw = (bits & 0x0000_FFFF_FFFF_FFFF) as usize;
+    let raw = (bits & crate::value::POINTER_MASK) as usize;
     if !crate::value::addr_class::is_handle_band(raw) {
         return false;
     }
@@ -405,7 +405,7 @@ pub(super) fn is_foreign_readable(stream: f64) -> bool {
 /// pull is waiting gives `Readable.toWeb()` one-file-chunk backpressure instead
 /// of eagerly buffering the complete file on its first read (#9616).
 fn call_foreign_flow_method(stream: f64, method: crate::runtime_state_key::NamedStateKey) {
-    if !is_foreign_readable(stream) && !is_method_readable(stream) {
+    if !is_foreign_readable(stream) && !is_method_readable(stream) && !is_net_socket(stream) {
         return;
     }
     unsafe {
@@ -428,6 +428,12 @@ fn resume_iterator_source(stream: f64) {
         stream.get_nanbox_f64(),
         crate::runtime_state_key!(b"resume"),
     );
+}
+
+/// Its flow is in its own payload, not in node:stream's state.
+fn is_net_socket(value: f64) -> bool {
+    crate::native_payload::attached_family_class_id(value)
+        == Some(crate::native_class_ids::NET_SOCKET)
 }
 
 fn iterator_from_listener(closure: *const ClosureHeader) -> f64 {
@@ -749,25 +755,21 @@ fn iterator_ensure_attached(iterator: f64, stream: f64) {
         iterator_set_stream_ended(iterator.get_nanbox_f64());
         return;
     }
+    // A closed socket has emitted its last event, and its 'close' set no
+    // node:stream state that the checks above could see.
+    if is_net_socket(stream.get_nanbox_f64())
+        && crate::value::js_is_truthy(
+            crate::runtime_state_key!(b"closed").read_value(stream.get_nanbox_f64()),
+        ) != 0
+    {
+        let reason = pipeline_premature_close_error();
+        iterator_set_error(iterator.get_nanbox_f64(), reason);
+        return;
+    }
 
     // Start flow: delivers any already-buffered chunks via `data` (on the
     // resume/drain microtask) and schedules `end` if the source is finite.
     resume_iterator_source(stream.get_nanbox_f64());
-    // A `net.Socket` has no node:stream state: the bytes its payload held
-    // before the loop leave only through its own `resume()`.
-    let s = stream.get_nanbox_f64();
-    if get_hidden_value(s, hidden_readable_flag_key()).is_none()
-        && !is_foreign_readable(s)
-        && !is_method_readable(s)
-    {
-        unsafe {
-            crate::runtime_state_key!(b"resume").call_value(
-                stream.get_nanbox_f64(),
-                std::ptr::null(),
-                0,
-            );
-        }
-    }
 }
 
 fn remove_iterator_listener(
@@ -1084,7 +1086,12 @@ extern "C" fn ns_readable_iterator_return(
                 f64::from_bits(TAG_UNDEFINED)
             };
             let reason = scope.root_nanbox_f64(reason);
-            destroy_stream(stream.get_nanbox_f64(), reason.get_nanbox_f64());
+            if is_net_socket(stream.get_nanbox_f64()) {
+                let destroy = crate::runtime_state_key!(b"destroy");
+                unsafe { destroy.call_value(stream.get_nanbox_f64(), std::ptr::null(), 0) };
+            } else {
+                destroy_stream(stream.get_nanbox_f64(), reason.get_nanbox_f64());
+            }
         }
     } else {
         release_error_listener(iterator.get_nanbox_f64());

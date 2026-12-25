@@ -134,6 +134,8 @@ pub use exotic_view::{
 };
 
 // ---- Re-exports: Buffer.from / alloc / concat (FFI) ----
+pub(crate) use access::set_from_value;
+pub(crate) use from::fill_value_range;
 pub use from::string_bytes_in_encoding;
 pub use from::{
     js_array_buffer_new, js_array_buffer_new_value, js_buffer_alloc, js_buffer_alloc_fill_value,

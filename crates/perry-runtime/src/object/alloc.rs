@@ -1369,16 +1369,11 @@ pub unsafe extern "C" fn js_object_clone_with_extra(
 /// `js_object_clone_with_extra`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_object_copy_own_fields(dst_i64: i64, src_f64: f64) {
-    // Extract dst pointer (may be NaN-boxed or raw)
-    let dst_bits = dst_i64 as u64;
-    let dst_top16 = dst_bits >> 48;
-    let dst_raw = if dst_top16 >= 0x7FF8 {
-        (dst_bits & 0x0000_FFFF_FFFF_FFFF) as usize
-    } else {
-        dst_bits as usize
-    };
-    if dst_raw < 0x10000 {
-        return;
+    // `dst` is an object, NaN-boxed or raw; nothing else takes fields.
+    let dst_raw = crate::value::addr_class::receiver_addr(dst_i64 as u64);
+    match crate::value::addr_class::try_read_gc_header(dst_raw) {
+        Some(h) if crate::gc_type_is_object!(h.obj_type) => {}
+        _ => return,
     }
     let dst = dst_raw as *mut ObjectHeader;
 

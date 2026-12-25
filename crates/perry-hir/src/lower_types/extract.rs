@@ -197,6 +197,8 @@ pub(crate) fn extract_ts_type_with_ctx(
                     | "PerryU16"
                     | "PerryU32"
                     | "PerryU64"
+                    | "PerryBigU64"
+                    | "PerryBigI64"
                     | "PerryUSize"
                     | "PerryISize"
                     | "PerryF32"

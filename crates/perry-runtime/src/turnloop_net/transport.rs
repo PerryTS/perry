@@ -43,7 +43,7 @@ use std::ffi::c_void;
 use std::net::SocketAddr;
 use std::path::Path;
 
-use super::write_queue::Eager;
+use super::write_queue::{due_failure, hold_failure, Eager};
 use super::*;
 use crate::native_payload::{self as np, OwnerLink};
 
@@ -171,7 +171,7 @@ impl TransportCore {
         if let Some(entry) = &self.entry {
             bytes += entry.writes.capacity() * size_of::<PendingWrite>();
             if let Some(path) = &entry.path {
-                bytes += path.capacity();
+                bytes += path.as_os_str().len();
             }
         }
         if let Some(plan) = &self.plan {
@@ -636,7 +636,7 @@ pub unsafe fn pipe_listen(
             .pipe_listen(&PipeName(path.to_path_buf()), &opts)
             .map_err(|e| map_error(e, "listen"))?;
         let mut entry = Entry::new(handle, c.route, true);
-        entry.path = Some(path.to_path_buf());
+        entry.path = Some(path.into());
         install(driver, c, link, entry);
         Ok(())
     })
@@ -864,7 +864,7 @@ pub unsafe fn pipe_connect(
             .pipe_connect(&PipeName(path.to_path_buf()), name.token(OP_CONNECT))
             .map_err(|e| map_error(e, "connect"))?;
         let mut entry = Entry::new(handle, c.route, false);
-        entry.path = Some(path.to_path_buf());
+        entry.path = Some(path.into());
         entry.connecting = true;
         install(driver, c, link, entry);
         Ok(())
@@ -2025,8 +2025,12 @@ unsafe fn dispatch_stream(
             if n != 0 {
                 defer_eof::note_data(defer_eof::Key::Link(link.0));
             }
+            let failed = c.entry.as_ref().is_some_and(|e| e.failed.is_some());
             sink::emit(route, NetCompletion::data(id, bytes).linked());
             drop(lease);
+            if failed {
+                report_failed_write(link, handle);
+            }
         }
         OpResult::Eof => {
             let Some(c) = current(link, handle) else {
@@ -2047,6 +2051,9 @@ unsafe fn dispatch_stream(
                 if let Some(restarted) = entry.read_op.take().filter(|&id| Some(id) != op_id) {
                     let _ = with_driver(|driver| driver.cancel(restarted));
                 }
+            }
+            if report_failed_write(link, handle) {
+                return;
             }
             if defer_eof::park(defer_eof::Key::Link(link.0), route, handle) {
                 // Pins the cell until the parked EOF is delivered or dropped.
@@ -2106,15 +2113,33 @@ unsafe fn dispatch_stream(
             let Some(c) = current(link, handle) else {
                 return;
             };
-            let queued = total_queued(c);
             if terminal {
                 clear_op(c, op, op_id);
             }
+            if op == OP_READ && report_failed_write(link, handle) {
+                return;
+            }
+            let Some(c) = current(link, handle) else {
+                return;
+            };
+            let queued = total_queued(c);
             let mapped = map_error(err, syscall_for(op));
             if op == OP_CONNECT && connect_failed(c, link, mapped) {
                 return;
             }
-            report_error(route, link, &users, queued, mapped, terminal);
+            let entry = c
+                .entry
+                .as_mut()
+                .filter(|_| op == OP_WRITE || op == OP_SHUTDOWN);
+            let users = match entry {
+                Some(entry) => {
+                    with_driver(|driver| hold_failure(driver, entry, op, users, mapped)).flatten()
+                }
+                None => Some(users),
+            };
+            if let Some(users) = users {
+                report_error(route, link, &users, queued, mapped, terminal);
+            }
         }
         OpResult::Cancelled | OpResult::Stopped => {
             if let Some(c) = current(link, handle) {
@@ -2122,10 +2147,27 @@ unsafe fn dispatch_stream(
                 if op == OP_WRITE || op == OP_SHUTDOWN {
                     retire(c, op);
                 }
+                if op == OP_READ {
+                    report_failed_write(link, handle);
+                }
             }
         }
         _ => {}
     }
+}
+
+/// Report the failed write the socket holds back, when nothing is left to read.
+unsafe fn report_failed_write(link: OwnerLink, handle: Option<Handle>) -> bool {
+    let Some(c) = current(link, handle) else {
+        return false;
+    };
+    let due = |entry| with_driver(|driver| due_failure(driver, entry)).flatten();
+    let Some(failed) = c.entry.as_mut().and_then(due) else {
+        return false;
+    };
+    let (route, queued) = (c.route, total_queued(c));
+    report_error(route, link, &failed.users, queued, failed.error, true);
+    true
 }
 
 /// Deliver an EOF `defer_eof` parked, if the incarnation that read it is

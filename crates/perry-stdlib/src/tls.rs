@@ -304,6 +304,13 @@ fn is_closed_tls_handle(handle: i64) -> bool {
         && !sockets().lock().unwrap().contains_key(&handle)
 }
 
+/// Whether `handle` is, or was, a connection of a TLS server.
+pub(crate) fn is_accepted_socket(handle: i64) -> bool {
+    let accepted = |socket: &TlsSocketState| socket.server_side;
+    let live = sockets().lock().unwrap().get(&handle).map(accepted);
+    live.unwrap_or_else(|| is_closed_tls_handle(handle))
+}
+
 fn nanbox_handle(handle: i64) -> f64 {
     perry_runtime::value::js_nanbox_handle(handle)
 }
