@@ -889,6 +889,7 @@ fn generate<'a>(
     g.m.json_wild_parent_sabotage = cfg.sabotage.as_deref() == Some("jsonwildparent");
     g.m.json_name_text_sabotage = cfg.sabotage.as_deref() == Some("jsonnametext");
     g.m.iter_record_sabotage = cfg.sabotage.as_deref() == Some("iterrecord");
+    g.m.json_own_sabotage = cfg.sabotage.as_deref() == Some("jsonown");
     g.m.using_dispose_sabotage = cfg.sabotage.as_deref() == Some("usingdispose");
     g.m.declined_sabotage = cfg.sabotage.as_deref() == Some("declined");
     g.m.feed_core_error_own(cfg.sabotage.as_deref() == Some("ceown"));

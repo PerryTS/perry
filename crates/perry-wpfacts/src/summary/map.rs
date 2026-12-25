@@ -41,6 +41,17 @@ pub fn map_cons(
             region: n(region),
         },
         ProtoKey { key, dst } => ProtoKey { key, dst: n(dst) },
+        JsonOwn {
+            t,
+            reason,
+            region,
+            reads,
+        } => JsonOwn {
+            t,
+            reason,
+            region: n(region),
+            reads: n(reads),
+        },
         OwnValues { dst, region } => OwnValues {
             dst: n(dst),
             region: n(region),

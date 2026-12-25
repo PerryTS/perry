@@ -771,6 +771,7 @@ impl Model {
             // Rule PXASSIGN: the Proxy as a value of a copied unnamed key
             // (`fa_s` of a copy source): the Set of it on the target is the
             // ordinary rule; no internal method of the Proxy runs.
+            | Cons::JsonOwn { .. }
             | Cons::UnnamedSet { .. } => {
                 let t = self.tok(TokKind::Proxy(p));
                 self.apply_inner(n, c, Tokens::Slice(&[t]), 0);
@@ -791,9 +792,9 @@ impl Model {
             // console argument (`proxy_inspect`).
             Cons::Implicit {
                 reason,
-                proto: Protocol::Json,
+                proto: proto @ (Protocol::Json | Protocol::JsonValue),
                 region,
-            } => self.shared_scope(|m| m.proxy_json(p, reason, region)),
+            } => self.shared_scope(|m| m.proxy_json(p, reason, proto, region)),
             Cons::Implicit {
                 reason,
                 proto: Protocol::Inspect(at),

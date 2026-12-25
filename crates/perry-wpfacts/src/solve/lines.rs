@@ -18,6 +18,7 @@ impl Model {
                 format!("protokey {n} {} {dst}", self.key_name(Key::Named(*key)))
             }
             Cons::OwnValues { dst, .. } => format!("ownvalues {n} {dst}"),
+            Cons::JsonOwn { t, .. } => format!("jsonown {n} {t}"),
             Cons::MapEntryAt { value, dst } => format!("mapentryat {n} {value} {dst}"),
             Cons::MapKeyed { t, node, get } => format!("mapkeyed {n} {t} {node} {get}"),
             Cons::OwnKeys { dst } => format!("ownkeys {n} {dst}"),

@@ -1346,9 +1346,15 @@ pub enum Protocol {
     /// `buffer`, `type`, `data` and the elements are read, each element
     /// ToNumber'd (here: every own value ToPrimitive'd, a superset).
     BufferFrom,
-    /// SerializeJSONProperty (25.5.2.2): `toJSON`; what it returns and every
-    /// value read off the object are serialized in turn.
+    /// SerializeJSONProperty (25.5.2.2): step 2 looks up `toJSON` and calls
+    /// it; what it returns replaces the value and is serialized by the steps
+    /// after it (`JsonValue`). The value itself is, once the lookup may give
+    /// a value that is not callable (rule JSON-TOJSON, `Cons::JsonOwn`).
     Json,
+    /// SerializeJSONProperty from step 3 on, of a value that is not asked for
+    /// `toJSON` (again): its own values are read, each serialized in turn as
+    /// a property of its own (`Json`).
+    JsonValue,
     /// InstanceofOperator (13.10.2): `@@hasInstance`. OrdinaryHasInstance
     /// reads `prototype`, which no program can make an accessor of a
     /// function (it is non-configurable).
@@ -1465,7 +1471,7 @@ impl Model {
 }
 
 impl Protocol {
-    pub const ALL: [Protocol; 19] = [
+    pub const ALL: [Protocol; 20] = [
         Protocol::ToPrimitive,
         Protocol::Iterate,
         Protocol::IterNext,
@@ -1475,6 +1481,7 @@ impl Protocol {
         Protocol::AsyncIterResult,
         Protocol::BufferFrom,
         Protocol::Json,
+        Protocol::JsonValue,
         Protocol::HasInstance,
         Protocol::OwnKeys,
         Protocol::Inspect(InspectAt::DEFAULT_ARG),
@@ -1529,6 +1536,7 @@ impl Protocol {
             | Protocol::OwnKeys
             | Protocol::InspectTarget(_)
             | Protocol::Clone
+            | Protocol::JsonValue
             | Protocol::BytesOperand => &[],
             Protocol::Any | Protocol::Callback => return None,
         })
@@ -1570,7 +1578,7 @@ impl Protocol {
     /// own value under `reads_all`).
     pub fn read_touches(self) -> &'static [Protocol] {
         match self {
-            Protocol::Json => &[Protocol::Json],
+            Protocol::Json | Protocol::JsonValue => &[Protocol::Json],
             Protocol::Inspect(_) => &[Protocol::InspectShown(InspectAt::DEFAULT_ARG)],
             Protocol::InspectShown(_) | Protocol::InspectTarget(_) => {
                 &[Protocol::InspectShown(InspectAt::DEFAULT_ARG)]
@@ -1589,6 +1597,7 @@ impl Protocol {
         matches!(
             self,
             Protocol::Json
+                | Protocol::JsonValue
                 | Protocol::Inspect(_)
                 | Protocol::InspectShown(_)
                 | Protocol::InspectTarget(_)
@@ -1606,6 +1615,7 @@ impl Protocol {
             Protocol::IterResult => MARK_TOUCH_ITER_RESULT,
             Protocol::HasInstance => MARK_TOUCH_HAS_INSTANCE,
             Protocol::Json
+            | Protocol::JsonValue
             | Protocol::Inspect(_)
             | Protocol::InspectShown(_)
             | Protocol::InspectTarget(_)
@@ -1644,7 +1654,9 @@ impl Protocol {
             Protocol::AsyncIterate => Some(Protocol::AsyncIterNext),
             Protocol::AsyncIterNext => Some(Protocol::AsyncIterResult),
             Protocol::BufferFrom => Some(Protocol::BufferFrom),
-            Protocol::Json => Some(Protocol::Json),
+            // What `toJSON` returns replaces the value (step 2.b): it is not
+            // asked for `toJSON` again.
+            Protocol::Json => Some(Protocol::JsonValue),
             Protocol::Inspect(at) => Some(Protocol::Inspect(at)),
             Protocol::InspectShown(at) => Some(Protocol::InspectShown(at)),
             Protocol::ShallowInspect => Some(Protocol::ShallowInspect),
@@ -1657,6 +1669,7 @@ impl Protocol {
             | Protocol::OwnKeys
             | Protocol::InspectTarget(_)
             | Protocol::Clone
+            | Protocol::JsonValue
             | Protocol::BytesOperand => None,
         }
     }
@@ -1688,6 +1701,7 @@ impl Protocol {
             Protocol::AsyncIterResult => "asynciterresult",
             Protocol::BufferFrom => "bufferfrom",
             Protocol::Json => "json",
+            Protocol::JsonValue => "jsonvalue",
             Protocol::HasInstance => "hasinstance",
             Protocol::OwnKeys => "ownkeys",
             Protocol::Inspect(_) => "inspect",
@@ -3091,6 +3105,9 @@ pub struct Model {
     pub json_name_text_sabotage: bool,
     /// Negative control: skip the iterator protocol call.
     pub iter_record_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=jsonown`): an object whose
+    /// `toJSON` may be not callable has no value read by JSON.
+    pub json_own_sabotage: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=usingdispose`): a `using`
     /// disposal calls only the method HIR names, not the symbol-keyed one.
     pub using_dispose_sabotage: bool,

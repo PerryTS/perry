@@ -202,7 +202,11 @@ fn sanctioned(p: Protocol) -> bool {
     p.inspect_at().is_some()
         || matches!(
             p,
-            Protocol::ToPrimitive | Protocol::ShallowInspect | Protocol::Json | Protocol::OwnKeys
+            Protocol::ToPrimitive
+                | Protocol::ShallowInspect
+                | Protocol::Json
+                | Protocol::JsonValue
+                | Protocol::OwnKeys
         )
 }
 
@@ -302,7 +306,9 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
         | Cons::TopIfTop { .. }
         | Cons::Raise { .. } | Cons::HandRaise { .. }
         // It reads the node's Strings only (rule CONSOLE-PCT).
-        | Cons::ConsoleFormat { .. } => Allowed,
+        | Cons::ConsoleFormat { .. }
+        // It asks whether the value is callable (rule JSON-TOJSON).
+        | Cons::JsonOwn { .. } => Allowed,
         // Arithmetic and coercion: ToPrimitive on the record.
         Cons::Implicit { proto, .. } if sanctioned(*proto) => Allowed,
         Cons::Implicit { proto, .. } => Reject(R5Protocol(proto.name().into())),
@@ -425,6 +431,7 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
         | Cons::EnumKeyAny { .. }
         | Cons::DeleteEnumWhen { .. }
         | Cons::OwnValues { .. }
+        | Cons::JsonOwn { .. }
         | Cons::OwnKeys { .. }
         | Cons::OwnNames { .. }
         | Cons::OwnDescs { .. }
@@ -2011,7 +2018,8 @@ impl<'a, 'g> Scan<'a, 'g> {
                 | Cons::ArgInto { .. }
                 | Cons::Arith { .. }
                 | Cons::Plus { .. }
-                | Cons::ConsoleFormat { .. } => continue,
+                | Cons::ConsoleFormat { .. }
+                | Cons::JsonOwn { .. } => continue,
                 Cons::Implicit { proto, .. } if sanctioned(*proto) => continue,
                 Cons::Store { .. }
                 | Cons::DeleteKey { .. }
