@@ -632,6 +632,35 @@ class Lanes(unittest.TestCase):
             self.assertFalse(parity.auto_optimizes(plain, mode), mode)
 
 
+class AutoWarmup(Repo):
+    def test_warmups_are_real_cases_including_serial_cases(self):
+        root = self.root / "tests/parity"
+        write(root / "language/a/skip.ts", "// parity-skip: unsupported\n")
+        write(root / "language/a/x.ts", "// parity-env: A=1\n")
+        write(root / "language/a/y.ts")
+        write(root / "node-suite/http/a.cjs")
+        write(root / "node-suite/http/b.ts")
+        write(root / "language/b/pinned.ts", "// parity-env: PERRY_NO_AUTO_OPTIMIZE=1\n")
+        with mock.patch.object(parity, "run", wraps=parity.run) as run:
+            code, data = self.run_cli("--mode", "auto", "--update")
+        self.assertEqual(code, 0)
+        self.assertEqual(data["summary"]["parity_pass"], 5)
+        self.assertEqual(self.statuses(data)["language/a/skip"], "skipped")
+        calls = [c.args for c in run.call_args_list if c.args[0][0] == os.environ["PERRY_BIN"]]
+        self.assertEqual([Path(c[0][-3]).name for c in calls[:2]], ["x.ts", "a.cjs"])
+        self.assertEqual(calls[0][3]["A"], "1")
+        self.assertEqual(calls[1][0][1], "compile")
+        self.assertCountEqual([Path(c[0][-3]).name for c in calls],
+                              ["x.ts", "y.ts", "a.cjs", "b.ts", "pinned.ts"])
+
+    def test_serial_warmup_compile_failure_is_retried_and_reported(self):
+        write(self.root / "tests/parity/node-suite/http/a.ts", "// perry-compile-fail\n")
+        with mock.patch.object(parity, "run", wraps=parity.run) as run:
+            code, data = self.run_cli("--mode", "auto")
+        self.assertEqual((code, self.statuses(data)), (1, {"node-suite/http/a": "compile_fail"}))
+        self.assertEqual(sum(c.args[0][0] == os.environ["PERRY_BIN"] for c in run.call_args_list), 2)
+
+
 class SerialLane(Repo):
     def case(self, name, *directives):
         return write(self.root / "tests/fixtures/programs" / f"{name}.ts",
