@@ -103,16 +103,24 @@ fn queue_destroy_events(stream: f64, err: f64, after_end: bool) {
         );
         return;
     }
-    // Without a writable side, all flags go with the state.
-    if !super::has_writable_side(stream.get_nanbox_f64()) {
-        crate::builtins::js_queue_microtask(closure as i64);
-        return;
+    if queue_destroy_job(stream.get_nanbox_f64(), closure as i64) {
+        let scheduled = f64::from_bits(TAG_TRUE);
+        set_hidden_value(stream.get_nanbox_f64(), Slot::CloseScheduled, scheduled);
     }
-    // node's `process.nextTick(emitErrorAndCloseNT)`: a state that the program
-    // gives the stream before the tick is the one that is closed.
-    crate::builtins::js_queue_next_tick(closure as i64);
-    let scheduled = f64::from_bits(TAG_TRUE);
-    set_hidden_value(stream.get_nanbox_f64(), Slot::CloseScheduled, scheduled);
+}
+
+/// Queue `job` in order with the 'error' and 'close' of `stream`. Those of a
+/// Duplex are a tick, as node's `emitErrorAndCloseNT`: a readable state that the
+/// program gives it before the tick is the one that is closed. Answers whether
+/// it is a tick.
+pub(super) fn queue_destroy_job(stream: f64, job: i64) -> bool {
+    let tick = super::has_writable_side(stream) && super::js_node_stream_has_readable_side(stream);
+    if tick {
+        crate::builtins::js_queue_next_tick(job);
+    } else {
+        crate::builtins::js_queue_microtask(job);
+    }
+    tick
 }
 
 pub(super) fn destroy_stream(stream: f64, err: f64) {

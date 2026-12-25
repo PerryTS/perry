@@ -224,11 +224,12 @@ fn reject_write_after_end(stream: f64, callback: f64) {
     if is_callable_value(callback.get_nanbox_f64()) {
         // The queue the destroy events use, so the callback comes first from
         // synchronous code and from a promise reaction alike.
-        crate::builtins::js_queue_microtask(write_error_closure(
+        let job = write_error_closure(
             crate::fn_info!(ns_write_error_tick, 0),
             callback.get_nanbox_f64(),
             err.get_nanbox_f64(),
-        ));
+        );
+        super::destroy_state::queue_destroy_job(s.get_nanbox_f64(), job);
     }
     let destroyed = writable_destroyed(s.get_nanbox_f64());
     if destroyed && !ended_unread(s.get_nanbox_f64()) {
@@ -238,11 +239,12 @@ fn reject_write_after_end(stream: f64, callback: f64) {
         destroy_stream(s.get_nanbox_f64(), err.get_nanbox_f64());
     } else if writable_errored_value(s.get_nanbox_f64()).is_none() {
         super::state_record::note_destroy_error(s.get_nanbox_f64(), err.get_nanbox_f64());
-        crate::builtins::js_queue_microtask(write_error_closure(
+        let job = write_error_closure(
             crate::fn_info!(ns_emit_error_tick, 0),
             s.get_nanbox_f64(),
             err.get_nanbox_f64(),
-        ));
+        );
+        super::destroy_state::queue_destroy_job(s.get_nanbox_f64(), job);
     }
 }
 
