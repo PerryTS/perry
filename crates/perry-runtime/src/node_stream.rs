@@ -1575,7 +1575,7 @@ fn finish_stream(stream: f64, callback: Option<f64>) {
         if !has_truthy_hidden(rooted.get_nanbox_f64(), hidden_ended_key()) {
             // This EOF is node's `push(null)`, which ends the decoder first.
             flush_readable_decoder(rooted.get_nanbox_f64());
-            mark_stream_ended(rooted.get_nanbox_f64());
+            mark_readable_eof(rooted.get_nanbox_f64());
             refresh_readable_aborted_flag(rooted.get_nanbox_f64());
             // node set `ending` before `final` ran, so a write from this
             // 'readable' listener is a write after end.
@@ -1587,7 +1587,7 @@ fn finish_stream(stream: f64, callback: Option<f64>) {
             );
             return;
         }
-        mark_stream_ended(rooted.get_nanbox_f64());
+        mark_readable_eof(rooted.get_nanbox_f64());
         refresh_readable_aborted_flag(rooted.get_nanbox_f64());
         finish_stream_after_eof(
             rooted.get_nanbox_f64(),

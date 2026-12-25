@@ -197,17 +197,12 @@ fn is_closed(stream: &RuntimeHandle<'_>) -> bool {
 /// node's `isReadable`; `None` for a stream that does not say.
 pub(super) fn is_readable(stream: &RuntimeHandle<'_>) -> Option<bool> {
     let readable = flag_of(stream, crate::runtime_state_key!(b"readable"))?;
-    let value = stream.get_nanbox_f64();
-    let (unread, ended) = if is_classic(stream) {
-        // A Transform that ended says `readable: false` with chunks left.
-        (
-            pending_readable_chunk_count(value) > 0,
-            has_truthy_hidden(value, hidden_end_emitted_key()),
-        )
+    let ended = if is_classic(stream) {
+        has_truthy_hidden(stream.get_nanbox_f64(), hidden_end_emitted_key())
     } else {
-        (false, readable_finished(stream))
+        readable_finished(stream)
     };
-    Some((readable || unread) && !is_destroyed(stream) && !ended)
+    Some(readable && !is_destroyed(stream) && !ended)
 }
 
 /// node's `isWritable`; `None` for a stream that does not say.
