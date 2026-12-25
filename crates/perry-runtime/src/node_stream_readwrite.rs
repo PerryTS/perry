@@ -924,7 +924,11 @@ fn emit_readable_end(stream: f64, explicit_zero_read: bool) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(stream);
     let s = &stream;
-    if !has_truthy_hidden(s.get_nanbox_f64(), hidden_end_emitted_key()) {
+    if !has_truthy_hidden(s.get_nanbox_f64(), hidden_end_emitted_key())
+        && !(readable_side_flag(s.get_nanbox_f64(), Slot::CloseEmitted)
+            && (errored_value(s.get_nanbox_f64()).is_some()
+                || writable_errored_value(s.get_nanbox_f64()).is_some()))
+    {
         if pending_readable_chunk_count(s.get_nanbox_f64()) > 0 {
             if !readable_is_paused(s.get_nanbox_f64()) {
                 flush_pending_readable_chunks(s.get_nanbox_f64());

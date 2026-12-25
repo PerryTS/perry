@@ -345,12 +345,16 @@ extern "C" fn ns_readable_end_microtask(
         return f64::from_bits(TAG_UNDEFINED);
     }
     let stream = f64::from_bits(js_closure_get_capture_ptr(closure, 0) as u64);
-    follow_replaced_state(stream);
     set_hidden_value(
         stream,
         hidden_end_scheduled_key(),
         f64::from_bits(TAG_FALSE),
     );
+    // In node only a `read()` of a stream ends it. Following the state here
+    // would take it back from the stream that reads from it now.
+    if state_record::state_is_of_another(stream) {
+        return f64::from_bits(TAG_UNDEFINED);
+    }
     if pending_readable_chunk_count(stream) == 0 && !stream_destroyed(stream) {
         emit_readable_end_once(stream);
     }

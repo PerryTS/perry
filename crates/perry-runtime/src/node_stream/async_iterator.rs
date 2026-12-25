@@ -925,6 +925,10 @@ extern "C" fn ns_readable_iterator_next(
         let error = writable_errored_value(stream.get_nanbox_f64());
         if error.is_some() || super::state_record::readable_side_renewed(stream.get_nanbox_f64()) {
             let error = error.map(|err| scope.root_nanbox_f64(err));
+            // node's last `read()`, which finds nothing, still ends the stream.
+            if !cut && stream_hidden_ended(stream.get_nanbox_f64()) {
+                schedule_readable_end_next_tick(stream.get_nanbox_f64());
+            }
             iterator_mark_done(iterator.get_nanbox_f64());
             iterator_remove_listeners(iterator.get_nanbox_f64());
             return error.map_or_else(readable_iterator_done, |err| {

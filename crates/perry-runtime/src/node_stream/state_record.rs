@@ -597,9 +597,9 @@ pub(super) fn set_side_destroyed(stream: f64, destroyed: bool) {
 }
 
 /// The destruction of `stream` got as far as `flag`. A side given to it since
-/// was not destroyed.
+/// was not destroyed, but 'close' is emitted for it too.
 pub(super) fn note_side_closed(stream: f64, flag: Slot) {
-    if stream_destroyed(stream) {
+    if flag == Slot::CloseEmitted || stream_destroyed(stream) {
         let bit = if flag == Slot::Closed {
             SIDE_CLOSED
         } else {
@@ -775,6 +775,14 @@ fn look_for_replaced_state(stream: f64, object: *mut ObjectHeader) -> bool {
         }
     }
     false
+}
+
+/// Another stream reads from the state of `stream`, or `stream` was given one
+/// that it did not look at yet.
+pub(crate) fn state_is_of_another(stream: f64) -> bool {
+    state_data_object(stream, true)
+        .and_then(super::state_view::state_owner)
+        .is_some_and(|owner| !same_object(owner, stream))
 }
 
 #[inline]
