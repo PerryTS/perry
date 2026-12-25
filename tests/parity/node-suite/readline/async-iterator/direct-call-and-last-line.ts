@@ -10,6 +10,7 @@ for await (const line of make({ input: source() })) console.log("renamed:", line
 for await (const line of readline.createInterface({ input: source() })) console.log("namespace:", line);
 for await (const line of rl.createInterface({ input: source() })) console.log("default:", line);
 for await (const line of (createInterface({ input: source(), crlfDelay: Infinity }) as any)) console.log("cast:", line);
+for await (const line of createInterface({ input: source() }) satisfies AsyncIterable<string>) console.log("satisfies:", line);
 const bound = createInterface({ input: source() });
 for await (const line of bound) console.log("bound:", line);
 

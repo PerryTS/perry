@@ -14,6 +14,7 @@ fn strip_for_of_expr_wrappers(mut expr: &ast::Expr) -> &ast::Expr {
             ast::Expr::TsAs(x) => &x.expr,
             ast::Expr::TsNonNull(x) => &x.expr,
             ast::Expr::TsConstAssertion(x) => &x.expr,
+            ast::Expr::TsSatisfies(x) => &x.expr,
             ast::Expr::Paren(x) => &x.expr,
             _ => return expr,
         };
