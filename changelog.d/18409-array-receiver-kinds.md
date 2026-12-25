@@ -1,0 +1,1 @@
+`a.unshift(x)` reads the array before it evaluates `x`: an element goes into the array the call was made on, and a variable the argument assigns keeps its new value. `splice`, `copyWithin`, `shift` and `unshift` take an array or an object only from a value of that kind, and `push` and `unshift` on an array-like object return the receiver from its root.
