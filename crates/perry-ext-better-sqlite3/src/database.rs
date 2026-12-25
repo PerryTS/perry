@@ -357,7 +357,7 @@ pub(crate) fn pragma_rows(
     Ok((shape, rows, simple))
 }
 
-fn has_logger(db_handle: Handle) -> bool {
+pub(crate) fn has_logger(db_handle: Handle) -> bool {
     perry_ffi::with_handle::<SqliteDbHandle, _, _>(db_handle, |db| !nullish(db.verbose()))
         .unwrap_or(false)
 }
