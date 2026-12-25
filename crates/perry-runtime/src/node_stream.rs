@@ -328,6 +328,9 @@ extern "C" fn ns_readable_event_microtask(
         hidden_readable_scheduled_key(),
         f64::from_bits(TAG_FALSE),
     );
+    if read_more::read_failed(stream) {
+        return f64::from_bits(TAG_UNDEFINED);
+    }
     // node's `emitReadable_`: a destroyed stream emits nothing. After 'end' the
     // automatic destroy can come before this tick, which node's never does.
     if stream_destroyed(stream) && !has_truthy_hidden(stream, hidden_end_emitted_key()) {
@@ -374,7 +377,14 @@ extern "C" fn ns_readable_resume_tick(
         hidden_readable_resume_scheduled_key(),
         f64::from_bits(TAG_FALSE),
     );
-    if hands_out_nothing(stream.get_nanbox_f64()) {
+    if read_more::has_rest(stream.get_nanbox_f64()) {
+        let _ = emit_stream_event(
+            stream.get_nanbox_f64(),
+            literal_string_value(b"resume"),
+            &[],
+        );
+        read_more::hand_out_rest(stream.get_nanbox_f64());
+    } else if hands_out_nothing(stream.get_nanbox_f64()) {
         // An unread request ends, and is destroyed for it, before a `resume()`
         // of the 'finish' listener gets here: 'resume' is still due before
         // 'close', paused again or not, and nothing is left to read or deliver.
@@ -400,6 +410,7 @@ extern "C" fn ns_readable_resume_tick(
             &[],
         );
         flush_pending_readable_chunks(stream.get_nanbox_f64());
+        read_more::hand_out_rest(stream.get_nanbox_f64());
         schedule_readable_from_drain(stream.get_nanbox_f64());
         if !hook
             || (readable_is_flowing(stream.get_nanbox_f64())
@@ -760,7 +771,9 @@ fn push_chunk(stream: f64, chunk: f64) -> f64 {
     let answered = note_push(stream);
     let jsval = JSValue::from_bits(chunk.to_bits());
     if jsval.is_null() || jsval.is_undefined() {
-        flush_readable_decoder(stream);
+        if !read_more::read_failed(stream) {
+            flush_readable_decoder(stream);
+        }
         // node's `onEofChunk`: `state.ended` only. The stream stays
         // `readable` until `'end'` is emitted, and `'end'` waits for a
         // reader: a stream nobody has asked for data (`flowing` still null,
@@ -791,6 +804,10 @@ fn push_chunk(stream: f64, chunk: f64) -> f64 {
             return f64::from_bits(TAG_FALSE);
         }
         schedule_readable_end(stream);
+        return f64::from_bits(TAG_FALSE);
+    }
+    // node's `readableAddChunk` drops a chunk of an errored stream.
+    if read_more::read_failed(stream) {
         return f64::from_bits(TAG_FALSE);
     }
     if has_truthy_hidden(stream, hidden_ended_key()) {
@@ -1064,6 +1081,9 @@ fn unshift_chunk(stream: f64, chunk: f64) -> f64 {
     if jsval.is_null() || jsval.is_undefined() {
         return push_chunk(stream, chunk);
     }
+    if read_more::read_failed(stream) {
+        return f64::from_bits(TAG_FALSE);
+    }
     if has_truthy_hidden(stream, hidden_end_emitted_key()) {
         destroy_stream(stream, readable_unshift_after_end_error());
         return f64::from_bits(TAG_FALSE);
@@ -1199,7 +1219,12 @@ fn install_pipe_destination_listeners(src: f64, dest: f64) {
     }
 }
 
+/// A destroyed source never resumes, and its `pause()` does nothing: each chunk
+/// it still hands out to a full destination would add one more listener.
 fn add_pipe_drain_listener(src: f64, dest: f64) {
+    if stream_destroyed(src) {
+        return;
+    }
     let scope = crate::gc::RuntimeHandleScope::new();
     let src = scope.root_nanbox_f64(src);
     let dest = scope.root_nanbox_f64(dest);
