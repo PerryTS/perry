@@ -167,11 +167,11 @@ class CategoryRoutingTests(unittest.TestCase):
             env = dict(os.environ, PATH=tmp + os.pathsep + os.environ["PATH"],
                        CARGO_TARGET_DIR=str(root / "target"), PERRY_INSTR_TARGET_DIR=str(root / "target-instr"),
                        COMPONENT_CHECK_UNIT_TESTS="0", WASI_SDK_PATH=tmp, CC_wasm32_wasip2="clang")
-            for held_exit in ("0", "1"):
+            for build_only, held_exit in (("1", "0"), ("1", "1"), ("0", "0"), ("0", "1")):
                 calls = root / "target/calls"
                 calls.write_text("")
                 result = subprocess.run(["bash", "scripts/component_check.sh"], capture_output=True,
-                                        text=True, env=dict(env, HELD_EXIT=held_exit))
+                                        text=True, env=dict(env, PERRY_INSTR_BUILD_ONLY=build_only, HELD_EXIT=held_exit))
                 self.assertEqual(result.returncode == 0, held_exit == "0", result.stdout + result.stderr)
                 self.assertEqual(calls.read_text().splitlines(), ["sidecars", "held"])
 
