@@ -103,6 +103,14 @@ impl Model {
             if self.protocol_calls.contains(t) {
                 self.protocol_calls.insert(id);
             }
+            // The runtime's own run of an async step (`Model::step_calls`)
+            // is one in every context: it resumes the suspended body
+            // (ECMA-262 27.7.5.3 Await steps 3-5, 27.6.3.5
+            // AsyncGeneratorResume), no program call of the generator
+            // object (R-GEN-NOT-CALLABLE).
+            if self.step_calls.contains(t) {
+                self.step_calls.insert(id);
+            }
             if let Some(&brand) = self.name_fold_calls.get(t) {
                 self.name_fold_calls.insert(id, brand);
             }
