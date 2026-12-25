@@ -320,6 +320,22 @@ fn red_reactssr7_param_read_before_its_first_write_is_the_argument() {
     assert!(mono(&v[0]), "the entry read sees only the argument: {v:?}");
 }
 
+/// Control: an initializer of the parameter list that assigns an earlier
+/// parameter runs after that parameter was bound and before the body
+/// (ECMA-262 10.2.11 steps 24-26): the body's first read sees its value.
+#[test]
+fn param_assigned_by_a_later_default_has_no_entry_version() {
+    for f in [
+        "function h(b: any, d: any = (b = new N())) {{ b.go(); return d; }}",
+        "function h(b: any, d: any = (b = new N())) {{ b.go(); b = new M(); return d; }}",
+        "function h(b: any, d: any = [0, (b = new N())]) {{ b.go(); b = new M(); return d; }}",
+        "function h(b: any, d: any = (() => (b = new N()))()) {{ b.go(); b = new M(); return d; }}",
+    ] {
+        let v = go_calls(&format!("{CLASSES}{}\nh(new M());\n", f.replace("{{", "{").replace("}}", "}")));
+        assert!(!mono(&v[0]), "the default's write reaches the read: {f}: {v:?}");
+    }
+}
+
 /// The `trackUsedThenable` shape: reads before the write in one arm of a
 /// `?:` (the other arm, the test) see the argument; the read after the write
 /// in the arm sees the written value.
