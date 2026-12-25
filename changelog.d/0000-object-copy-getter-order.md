@@ -1,0 +1,1 @@
+An object spread calls the getters of its source in the order of `[[OwnPropertyKeys]]`: those with an array index for a key first, in ascending order, then the others in creation order. It called them all in creation order, which is visible when a getter has a side effect or throws.

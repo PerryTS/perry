@@ -1367,6 +1367,21 @@ unsafe fn object_assign_one(target_f64: f64, source_f64: f64, define: bool) -> f
             // be deleted: this is the plain loop. It stops at the first
             // accessor key, before reading it, and the rest are copied with
             // the re-check.
+            //
+            // [[OwnPropertyKeys]] lists the array indices first, in ascending
+            // order: a getter, or a throw, makes the order visible. The names
+            // of a boxed String are listed in that order already.
+            let may_have_index = super::shapes::object_shape_record(src)
+                .is_none_or(|record| record.enum_bits() & super::key_attrs::ENUM_INDEX_KEY != 0);
+            let order = if may_have_index {
+                ecma_own_key_order(crate::object::ObjectKeys::new(
+                    src_keys.arr(),
+                    key_count as u32,
+                ))
+            } else {
+                None
+            };
+            let order = order.as_deref();
             for i in 0..key_count {
                 if copy_string_key::<false>(
                     define,
@@ -1376,7 +1391,7 @@ unsafe fn object_assign_one(target_f64: f64, source_f64: f64, define: bool) -> f
                     &keys_h,
                     hide_internal,
                     holey,
-                    i,
+                    order.map_or(i, |order| order[i] as usize),
                 ) {
                     copy_string_keys_rechecking(
                         define,
@@ -1386,6 +1401,7 @@ unsafe fn object_assign_one(target_f64: f64, source_f64: f64, define: bool) -> f
                         &keys_h,
                         hide_internal,
                         holey,
+                        order,
                         i,
                         key_count,
                     );
@@ -1641,9 +1657,10 @@ unsafe fn copy_string_key<const RECHECK: bool>(
     false
 }
 
-/// Keys `from..key_count` of a spread/assign source, from its first own
-/// accessor key on: each key is re-checked for own presence first, since a
-/// getter may have deleted it. Out of line so the plain loop stays main's.
+/// Keys `from..key_count` in `order` (the list's own when `None`) of a
+/// spread/assign source, from its first own accessor key on: each key is
+/// re-checked for own presence first, since a getter may have deleted it. Out
+/// of line so the plain loop stays main's.
 ///
 /// # Safety
 /// As [`copy_string_key`].
@@ -1658,6 +1675,7 @@ unsafe fn copy_string_keys_rechecking(
     keys_h: &crate::gc::RuntimeHandle<'_>,
     hide_internal: bool,
     holey: bool,
+    order: Option<&[u32]>,
     from: usize,
     key_count: usize,
 ) {
@@ -1670,7 +1688,7 @@ unsafe fn copy_string_keys_rechecking(
             keys_h,
             hide_internal,
             holey,
-            i,
+            order.map_or(i, |order| order[i] as usize),
         );
     }
 }
