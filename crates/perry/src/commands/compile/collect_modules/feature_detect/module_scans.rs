@@ -632,3 +632,56 @@ pub(super) fn module_uses_json_format(module: &perry_hir::Module) -> bool {
                 || decorators_use_json_format(&class.decorators)
         })
 }
+
+/// Whether the module may read the global `crypto` object in any form: `crypto`
+/// (class bodies included), `globalThis.crypto`, `globalThis["crypto"]`, and
+/// `x.crypto` / `const { crypto } = x` in a module that also uses the global
+/// object as a value (`x` may be it).
+pub(super) fn module_reads_crypto_of_global_object(module: &perry_hir::Module) -> bool {
+    use perry_hir::walker::walk_expr_children;
+    use perry_hir::Expr;
+
+    #[derive(Default)]
+    struct Seen {
+        read: bool,
+        global_object: bool,
+        crypto_member: bool,
+    }
+
+    fn is_global_object(expr: &Expr) -> bool {
+        matches!(expr, Expr::GlobalThisExpr)
+            || matches!(expr, Expr::PropertyGet { object, property, .. }
+                if matches!(object.as_ref(), Expr::GlobalGet(0))
+                    && matches!(property.as_str(), "globalThis" | "global" | "self"))
+    }
+
+    fn visit(expr: &Expr, seen: &mut Seen) -> bool {
+        let receiver = match expr {
+            Expr::PropertyGet {
+                object, property, ..
+            } if property == "crypto" => Some(object),
+            Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. } if matches!(index.as_ref(), Expr::String(key) if key == "crypto") => {
+                Some(object)
+            }
+            _ => None,
+        };
+        if let Some(object) = receiver {
+            seen.crypto_member = true;
+            seen.read |= matches!(object.as_ref(), Expr::GlobalGet(0)) || is_global_object(object);
+        }
+        seen.global_object |= is_global_object(expr);
+        if let Expr::Closure { body, .. } = expr {
+            stmts_any_expr(body, &mut |e| visit(e, seen));
+        }
+        walk_expr_children(expr, &mut |child| {
+            if !seen.read {
+                visit(child, seen);
+            }
+        });
+        seen.read
+    }
+
+    let mut seen = Seen::default();
+    module_any_expr(module, &mut |expr| visit(expr, &mut seen))
+        || (seen.global_object && seen.crypto_member)
+}

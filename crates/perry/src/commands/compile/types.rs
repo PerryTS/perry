@@ -1171,6 +1171,11 @@ pub struct CompilationContext {
     /// `CryptoSha256`/`CryptoMd5` which dispatch to runtime symbols that
     /// live behind the perry-stdlib `crypto` feature.
     pub uses_crypto_builtins: bool,
+    /// Some module may read `crypto` off the global object, and some module
+    /// names a member of it that perry-stdlib implements (`subtle`,
+    /// `randomUUID`). Both together set `uses_crypto_builtins`.
+    pub reads_global_object_crypto: bool,
+    pub names_crypto_library_member: bool,
     /// The program may reach the global `crypto` object by name
     /// (`collect_modules/feature_detect/crypto_names.rs`) or register a loader
     /// hook / resolve a builtin by a run-time name. With the compiled objects'
@@ -1862,6 +1867,8 @@ impl CompilationContext {
             uses_dynamic_import_options: false,
             uses_fetch: false,
             uses_crypto_builtins: false,
+            reads_global_object_crypto: false,
+            names_crypto_library_member: false,
             crypto_names_open: false,
             uses_zlib_brotli: false,
             uses_zlib_zstd: false,
