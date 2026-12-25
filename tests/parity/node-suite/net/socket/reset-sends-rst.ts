@@ -1,5 +1,6 @@
 // resetAndDestroy() ends a TCP connection with RST: the other side gets
 // ECONNRESET, not an end. What it does in the other states of a socket.
+import https from "node:https";
 import net from "node:net";
 import tls from "node:tls";
 import { readFileSync } from "node:fs";
@@ -99,6 +100,19 @@ const refused = (label: string, socket: net.Socket) => {
   client.on("error", () => {});
   await new Promise<void>((resolve) => client.on("secureConnect", resolve));
   refused("a TLS socket", client);
+  server.close();
+}
+{
+  const read = (name: string) =>
+    readFileSync(new URL(`../../tls/fixtures/${name}.pem`, import.meta.url));
+  const server = https.createServer({ key: read("localhost-key"), cert: read("localhost-cert") });
+  server.on("tlsClientError", () => {});
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const { port } = server.address() as any;
+  const request = https.get({ host: "127.0.0.1", port, rejectUnauthorized: false, agent: false });
+  request.on("error", () => {});
+  const socket = await new Promise<net.Socket>((resolve) => request.on("socket", resolve));
+  refused("the connecting socket of an https request", socket);
   server.close();
 }
 if (process.platform !== "win32") {
