@@ -398,7 +398,9 @@ pub(crate) fn write(handle: Handle, chunk: f64, encoding: f64, callback: i64) ->
         next_tick(handle, Tick::Uncork, 0, undefined());
     }
     let out = &mut request.out;
-    let part = if out.chunked && out.corked != 0 && !bytes.is_empty() {
+    // An empty write joins an open chunk, so that its callback keeps its turn.
+    let joins = !bytes.is_empty() || !out.chunk.bytes.is_empty();
+    let part = if out.chunked && out.corked != 0 && joins {
         out.chunk.bytes.extend_from_slice(&bytes);
         &mut out.chunk
     } else {
