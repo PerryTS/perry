@@ -161,19 +161,25 @@ pub(super) fn assign<'a>(
     // births take the runtime's dynamic publication, and its layout image is
     // the runtime catalog alone, so it can share an agent with the image that
     // owns the program rows.
+    let triple = target.and_then(perry_codegen::resolve_target_triple);
+    let names_by_cell =
+        perry_codegen::layout_ordinals::names_words_by_cell(executable, triple.as_deref());
     let static_shape_ids = if dynamic_layouts {
         HashMap::new()
     } else {
-        perry_codegen::assign_static_shape_ids(
-            module_births
-                .iter()
-                .flat_map(|(_, b)| b.iter().map(|m| &m.shape))
-                .chain(
-                    exported_object_literals
-                        .values()
-                        .filter_map(|c| c.final_shape.as_ref()),
-                ),
-        )
+        let contents = module_births
+            .iter()
+            .flat_map(|(_, b)| b.iter().map(|m| &m.shape))
+            .chain(
+                exported_object_literals
+                    .values()
+                    .filter_map(|c| c.final_shape.as_ref()),
+            );
+        if names_by_cell {
+            perry_codegen::assign_sparse_static_shape_ids(contents)
+        } else {
+            perry_codegen::assign_static_shape_ids(contents)
+        }
     };
     let mut ordinal_inputs = descriptor_inputs.into_inner().unwrap();
     if dynamic_layouts
@@ -280,11 +286,9 @@ pub(super) fn assign<'a>(
         plan.class_rows = class_rows;
         plan.class_decls = class_decls;
         plan.surfaced_classes = surfaced_classes;
-        let triple = target.and_then(perry_codegen::resolve_target_triple);
         // A dynamic-layout or banded image shares its rows with another image.
-        plan.word_cells = !dynamic_layouts
-            && matches!(layout_bands, Mode::Ordinary)
-            && perry_codegen::layout_ordinals::names_words_by_cell(executable, triple.as_deref());
+        plan.word_cells =
+            !dynamic_layouts && matches!(layout_bands, Mode::Ordinary) && names_by_cell;
         if std::env::var_os("PERRY_LAYOUT_REPORT").is_some() {
             eprintln!("perry: layout {}", plan.row_report());
         }
