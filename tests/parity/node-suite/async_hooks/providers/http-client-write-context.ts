@@ -1,6 +1,6 @@
 // The callbacks of what a client request writes run in the context that handed
 // the bytes to the socket: the request's own one until it is connected, the
-// writer's afterwards. A reused socket keeps nothing of the request before.
+// writer's afterwards, also on a reused socket.
 import * as http from "node:http";
 import * as https from "node:https";
 import type { AddressInfo } from "node:net";
