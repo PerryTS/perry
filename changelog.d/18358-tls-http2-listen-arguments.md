@@ -41,18 +41,18 @@ High risk: how a server binds, which file `close()` deletes, and the signature o
 ## Test plan
 
 ```bash
-scripts/dev_build.sh test perry-ext-net                # 92 passed
-scripts/dev_build.sh test perry-stdlib tls             # 22 passed
-scripts/dev_build.sh test perry-ext-http               # 264 passed
+scripts/dev_build.sh test perry-ext-net                # 95 passed
+scripts/dev_build.sh test perry-stdlib tls             # 23 passed
+scripts/dev_build.sh test perry-ext-http               # 266 passed
 PERRY_BIN=target/perry-dev/perry python3 scripts/parity.py run node-suite/net node-suite/tls node-suite/https node-suite/http2 --mode auto --jobs 5
 ```
 
-549 pass, 41 differ, all of them in the macOS snapshot. `net/validation/listen-options` now passes and leaves the snapshot.
+555 pass, 41 differ and 2 fail in Node, all of them in the macOS snapshot. `net/validation/listen-options` now passes and leaves the snapshot.
 
 The two new parity cases fail on `main`.
 
 - [x] Added or updated a test in the layer that owns it: a unit test beside the code, `crates/*/tests/`, or a parity case under `tests/parity/` (see tests/README.md)
-- [ ] `scripts/run_lint_gates.sh` passes: see below
+- [ ] `scripts/run_lint_gates.sh` passes: the gates that need no compiler fail in the same places as on `main`, none in a file of this diff (macOS)
 - [x] (CLI, stdlib or runtime API changed) Updated `docs/src/`
 
 ## Checklist
