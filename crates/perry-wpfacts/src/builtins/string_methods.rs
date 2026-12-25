@@ -6,7 +6,7 @@
 //! (`intrinsic_miss`) still runs what was stored, beside the rule.
 
 use super::call_effects::site_births::{declared_array, site_part};
-use super::collections::{cb_call, cb_call_spread_in};
+use super::collections::cb_call_spread_in;
 use super::*;
 
 const WK: &str = collections::WK_PREFIX;
