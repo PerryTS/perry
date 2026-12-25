@@ -43,6 +43,7 @@ fn runs_code(expr: &Expr) -> bool {
         Expr::Sequence(parts) | Expr::Array(parts, _) => parts.iter().any(runs_code),
         Expr::Object(props) => props.iter().any(|(_, value)| runs_code(value)),
         Expr::ArraySpread(_) => true,
+        Expr::ScopedTemp { value, body, .. } => runs_code(value) || runs_code(body),
         _ => false,
     }
 }
@@ -174,6 +175,37 @@ fn is_fixed(expr: &Expr) -> bool {
             | Expr::Closure { .. }
             | Expr::This
     )
+}
+
+/// A temp whose scope suspends becomes a statement ahead of the expression:
+/// its value runs first and is still there when the body goes on. `hoist` is
+/// the pass's own statement hoist.
+pub(crate) fn lift_scoped_temp(
+    expr: &mut Expr,
+    next_id: &mut LocalId,
+    hoisted: &mut Vec<Stmt>,
+    suspends: fn(&Expr) -> bool,
+    hoist: fn(Stmt, &mut LocalId, &mut Vec<Stmt>) -> Stmt,
+) -> bool {
+    if !matches!(expr, Expr::ScopedTemp { .. }) || !suspends(expr) {
+        return false;
+    }
+    let Expr::ScopedTemp { id, value, body } = std::mem::replace(expr, Expr::Undefined) else {
+        unreachable!()
+    };
+    let declaration = Stmt::Let {
+        lexical: false,
+        byte_offset: 0, /*HPOS*/
+        id,
+        name: format!("__optional_base_{id}"),
+        ty: Type::Any,
+        mutable: false,
+        init: Some(*value),
+    };
+    let declaration = hoist(declaration, next_id, hoisted);
+    hoisted.push(declaration);
+    *expr = *body;
+    true
 }
 
 /// Move every operand that precedes the last suspending one into a temp.

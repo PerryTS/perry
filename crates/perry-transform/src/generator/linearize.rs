@@ -24,6 +24,10 @@ thread_local! {
     static LINEARIZE_DELEGATIONS: std::cell::RefCell<Vec<DelegationRoute>> =
         const { std::cell::RefCell::new(Vec::new()) };
 
+    /// The `yield *` loops of an async generator.
+    static LINEARIZE_ASYNC_DELEGATIONS: std::cell::RefCell<Vec<AsyncDelegation>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+
     /// How many `try` statements with a `catch` or `finally` of their own
     /// enclose the statement being linearized, inside the same function.
     static LINEARIZE_HANDLERS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
@@ -60,6 +64,7 @@ fn linearize_plain_async() -> bool {
 /// Clear any `yield *` delegation routes left over from a previous generator.
 pub(crate) fn reset_delegation_routes() {
     LINEARIZE_DELEGATIONS.with(|c| c.borrow_mut().clear());
+    LINEARIZE_ASYNC_DELEGATIONS.with(|c| c.borrow_mut().clear());
 }
 
 /// Drain the `yield *` delegation routes collected during the last linearization.
@@ -67,65 +72,30 @@ pub(crate) fn take_delegation_routes() -> Vec<DelegationRoute> {
     LINEARIZE_DELEGATIONS.with(|c| std::mem::take(&mut *c.borrow_mut()))
 }
 
-/// One `yield *` delegation region in a generator. The outer generator is
+pub(crate) fn take_async_delegations() -> Vec<AsyncDelegation> {
+    LINEARIZE_ASYNC_DELEGATIONS.with(|c| std::mem::take(&mut *c.borrow_mut()))
+}
+
+/// One `yield *` delegation region in a sync generator. The outer generator is
 /// "suspended inside this `yield *`" whenever its state id is in
 /// `(suspend_state_lo, suspend_state_hi]` — the same exclusive-lower/inclusive-
 /// upper convention as [`FinallyRoute`]. `iter_id` is the captured delegated
 /// iterator (the `this` for its `return`/`throw` methods).
 #[derive(Clone)]
 pub struct DelegationRoute {
-    pub is_async: bool,
     pub suspend_state_lo: u32,
     pub suspend_state_hi: u32,
     pub iter_id: LocalId,
     /// The drive loop's iter-result local (`__del_result`). `gen.throw(e)`
-    /// forwards into the delegated iterator's `throw`, stores the awaited
-    /// result here, then re-drives the state machine so the loop's condition
-    /// state observes `__del_result.done` (spec `yield *` step 6.b.ii.5-7).
+    /// forwards into the delegated iterator's `throw` and stores the result
+    /// here (spec `yield *` step 6.b.ii.5-7).
     pub result_id: LocalId,
-    /// Sync delegations: the step kind of the value in `result_id` (0 a raw
-    /// yielded value, 1 a raw completion value, 2 an inner result object; see
-    /// `js_iterator_delegate_kind`). Async delegations always hold objects.
-    pub kind_id: Option<LocalId>,
-    /// The drive loop's condition-check state — where `gen.throw(e)` re-enters
-    /// the dispatch loop after writing `result_id`, so a `done` inner result
-    /// resumes the outer body after the `yield *` and a not-`done` result
-    /// re-yields. This is the `while` loop's `cond_state`, which the linearizer
-    /// emits as `suspend_state_lo + 1` (the non-empty pre-loop state always
-    /// takes `suspend_state_lo`).
-    pub resume_state: u32,
+    /// The step kind of the value in `result_id` (0 a raw yielded value, 1 a
+    /// raw completion value, 2 an inner result object; see
+    /// `js_iterator_delegate_kind`).
+    pub kind_id: LocalId,
     /// Source offset of the `yield*` expression this route delegates for.
     pub byte_offset: u32,
-}
-
-impl DelegationRoute {
-    pub fn invoke_method(&self, method: LocalId, args: Vec<Expr>) -> Expr {
-        debug_assert!(self.is_async, "sync protocol work lives in the runtime");
-        let mut call_args = vec![Expr::LocalGet(self.iter_id)];
-        call_args.extend(args);
-        let call = Expr::Call {
-            byte_end: 0,
-            callee: Box::new(Expr::PropertyGet {
-                byte_end: 0,
-                byte_offset: self.byte_offset,
-                object: Box::new(Expr::LocalGet(method)),
-                property: "call".to_string(),
-            }),
-            args: call_args,
-            type_args: vec![],
-            byte_offset: self.byte_offset,
-            callee_text: None,
-        };
-        self.await_result(call)
-    }
-
-    pub fn await_result(&self, call: Expr) -> Expr {
-        if self.is_async {
-            Expr::Await(Box::new(call), self.byte_offset)
-        } else {
-            call
-        }
-    }
 }
 
 /// The drive loop of a SYNC `yield*` re-yields the inner result object itself
@@ -173,81 +143,6 @@ fn passthrough_result(value: &Expr) -> Option<(Expr, LocalId)> {
     }
 }
 
-/// Resolve a `yield*` operand into its iterator. An async generator delegates
-/// through the async-iterator protocol (`GetAsyncIterator`, which honours
-/// `[Symbol.asyncIterator]` and wraps a sync iterable via
-/// CreateAsyncFromSyncIterator); a sync generator uses `GetIterator`.
-fn delegate_get_iterator(inner: Expr) -> Expr {
-    if linearize_async_generator() {
-        Expr::GetAsyncIterator(Box::new(inner))
-    } else {
-        Expr::GetIterator(Box::new(inner))
-    }
-}
-
-/// Wrap a delegated-iterator `next()`/`return()`/`throw()` call. In an async
-/// generator the delegated iterator's methods return a promise of the
-/// iter-result, which must be awaited before `.value`/`.done` are read (`await`
-/// is a synchronous promise-drain in codegen). Sync generators read the
-/// iter-result directly.
-fn delegate_await(call: Expr, byte_offset: u32) -> Expr {
-    if linearize_async_generator() {
-        Expr::Await(Box::new(call), byte_offset)
-    } else {
-        call
-    }
-}
-
-/// Spec `yield *` in an **async** generator awaits each delegated
-/// `next()`/`return()`/`throw()` result and then requires it to be an Object —
-/// `If Type(innerResult) is not Object, throw a TypeError exception`
-/// (AsyncGeneratorYield delegation; also enforced by the
-/// `%AsyncFromSyncIteratorPrototype%` wrapper for a wrapped sync iterator).
-/// Returns the guard statement (empty for sync generators, where
-/// `IteratorComplete`/`IteratorValue` read `.done`/`.value` off a primitive via
-/// `GetV` and never throw). `result_id` holds the just-awaited iter-result.
-fn delegate_result_object_check(result_id: LocalId, byte_offset: u32) -> Vec<Stmt> {
-    if !linearize_async_generator() {
-        return Vec::new();
-    }
-    // not Object  <=>  result === null
-    //                  || (typeof result !== "object" && typeof result !== "function")
-    let not_object = Expr::Logical {
-        byte_offset,
-        op: LogicalOp::Or,
-        left: Box::new(Expr::Compare {
-            byte_offset,
-            op: CompareOp::Eq,
-            left: Box::new(Expr::LocalGet(result_id)),
-            right: Box::new(Expr::Null),
-        }),
-        right: Box::new(Expr::Logical {
-            byte_offset,
-            op: LogicalOp::And,
-            left: Box::new(Expr::Compare {
-                byte_offset,
-                op: CompareOp::Ne,
-                left: Box::new(Expr::TypeOf(Box::new(Expr::LocalGet(result_id)))),
-                right: Box::new(Expr::String("object".to_string())),
-            }),
-            right: Box::new(Expr::Compare {
-                byte_offset,
-                op: CompareOp::Ne,
-                left: Box::new(Expr::TypeOf(Box::new(Expr::LocalGet(result_id)))),
-                right: Box::new(Expr::String("function".to_string())),
-            }),
-        }),
-    };
-    vec![Stmt::If {
-        condition: not_object,
-        then_branch: vec![Stmt::Throw(Expr::TypeErrorNew(
-            Box::new(Expr::String("Iterator result is not an object".to_string())),
-            0,
-        ))],
-        else_branch: None,
-    }]
-}
-
 /// Invoke the captured delegated `[[NextMethod]]` (`del_next_id`) with `this` =
 /// the delegated iterator (`del_iter_id`). Spec `yield *` reads `next` exactly
 /// once at iterator-record creation (GetIterator) and re-uses the captured
@@ -267,7 +162,7 @@ fn delegate_result_object_check(result_id: LocalId, byte_offset: u32) -> Vec<Stm
 /// builtin iterators that expose no *readable* `next` property (string and
 /// typed-array iterators dispatch `.next()` through the class-id method tower);
 /// for those, re-reading is harmless because there is no observable getter.
-fn delegate_next_call(
+pub(super) fn delegate_next_call(
     del_next_id: LocalId,
     del_iter_id: LocalId,
     arg: Expr,
@@ -397,19 +292,32 @@ fn emit_yield_star_loop(
     catches: &mut Vec<CatchRoute>,
     finallys: &mut Vec<FinallyRoute>,
 ) -> LocalId {
+    if linearize_async_generator() {
+        let (value_id, delegation) = super::async_delegate::emit(
+            inner,
+            byte_offset,
+            states,
+            current,
+            state_num,
+            state_id,
+            next_local_id,
+            sent_id,
+            catches,
+            finallys,
+        );
+        LINEARIZE_ASYNC_DELEGATIONS.with(|c| c.borrow_mut().push(delegation));
+        return value_id;
+    }
     let del_iter_id = alloc_local(next_local_id);
     let del_next_id = alloc_local(next_local_id);
     let del_result_id = alloc_local(next_local_id);
-    // Sync: the pulled value's step kind. A fixed-state delegate hands back
-    // its raw value, so no IteratorResult exists between the two generators.
-    let del_kind_id = (!linearize_async_generator()).then(|| alloc_local(next_local_id));
+    // The pulled value's step kind. A fixed-state delegate hands back its raw
+    // value, so no IteratorResult exists between the two generators.
+    let del_kind_id = alloc_local(next_local_id);
 
-    // #1831: resolve the iterator (a generator *call* already is its iterator;
-    // an arbitrary iterable resolves via `[Symbol.iterator]` /
-    // `[Symbol.asyncIterator]`).
     current.push(Stmt::Expr(Expr::LocalSet(
         del_iter_id,
-        Box::new(delegate_get_iterator(inner.clone())),
+        Box::new(Expr::GetIterator(Box::new(inner.clone()))),
     )));
     // Capture `[[NextMethod]]` once (see `delegate_next_call`).
     current.push(Stmt::Expr(Expr::LocalSet(
@@ -422,76 +330,38 @@ fn emit_yield_star_loop(
         }),
     )));
     // Initial pull: `received` starts as `NormalCompletion(undefined)`, so the
-    // first inner `next()` gets an explicit `undefined` argument. In an async
-    // generator the pull is awaited: linearize it so the await is a suspend
-    // point (a state of its own), not an inline await.
-    linearize_body(
-        &[Stmt::Expr(Expr::LocalSet(
-            del_result_id,
-            Box::new(delegate_await(
-                delegate_next_call(del_next_id, del_iter_id, Expr::Undefined, byte_offset),
-                byte_offset,
-            )),
-        ))],
-        states,
-        current,
-        state_num,
-        state_id,
-        next_local_id,
-        sent_id,
-        catches,
-        finallys,
-    );
-    current.extend(
-        del_kind_id.map(|kind| delegate_kind_set(kind, del_next_id, del_iter_id, byte_offset)),
-    );
-    // Async `yield *`: the awaited iter-result must be an Object or `next()`
-    // throws a TypeError (test262 yield-star-next-non-object-ignores-then).
-    current.extend(delegate_result_object_check(del_result_id, byte_offset));
+    // first inner `next()` gets an explicit `undefined` argument.
+    current.push(Stmt::Expr(Expr::LocalSet(
+        del_result_id,
+        Box::new(delegate_next_call(
+            del_next_id,
+            del_iter_id,
+            Expr::Undefined,
+            byte_offset,
+        )),
+    )));
+    current.push(delegate_kind_set(
+        del_kind_id,
+        del_next_id,
+        del_iter_id,
+        byte_offset,
+    ));
 
     // #1832: in-loop pull forwards the outer resume value (`outer.next(v)` →
     // `sent_id`) into the delegated iterator's `next(v)`.
-    let reyield = match del_kind_id {
-        None => Stmt::Expr(Expr::Yield {
-            byte_offset,
-            value: Some(Box::new(Expr::PropertyGet {
-                byte_end: 0,
-                byte_offset: byte_offset,
-                object: Box::new(Expr::LocalGet(del_result_id)),
-                property: "value".to_string(),
-            })),
-            delegate: false,
-        }),
-        Some(kind) => Stmt::Expr(passthrough_yield(del_result_id, kind, byte_offset)),
-    };
-    let mut while_body = vec![
-        // Spec step `received be AsyncGeneratorYield(? IteratorValue(innerResult))`.
-        // Unlike a plain `yield x` (which is `AsyncGeneratorYield(? Await(x))` and
-        // is handled by the #4777 await pass), the DELEGATED value is NOT awaited:
-        // current `AsyncGeneratorYield` does not await its operand, so a delegated
-        // promise value flows through un-unwrapped (test262
-        // yield-star-promise-not-unwrapped). Only the `next()` RESULT is awaited
-        // (via `delegate_await` on the pull below). A sync generator
-        // instead re-yields the inner result object unchanged.
-        reyield,
+    let while_body = vec![
+        Stmt::Expr(passthrough_yield(del_result_id, del_kind_id, byte_offset)),
         Stmt::Expr(Expr::LocalSet(
             del_result_id,
-            Box::new(delegate_await(
-                delegate_next_call(
-                    del_next_id,
-                    del_iter_id,
-                    Expr::LocalGet(sent_id),
-                    byte_offset,
-                ),
+            Box::new(delegate_next_call(
+                del_next_id,
+                del_iter_id,
+                Expr::LocalGet(sent_id),
                 byte_offset,
             )),
         )),
+        delegate_kind_set(del_kind_id, del_next_id, del_iter_id, byte_offset),
     ];
-    while_body.extend(
-        del_kind_id.map(|kind| delegate_kind_set(kind, del_next_id, del_iter_id, byte_offset)),
-    );
-    // Same Object-check on the in-loop pull (async generators only).
-    while_body.extend(delegate_result_object_check(del_result_id, byte_offset));
     let not_done = Expr::Unary {
         op: UnaryOp::Not,
         operand: Box::new(Expr::PropertyGet {
@@ -502,16 +372,13 @@ fn emit_yield_star_loop(
         }),
     };
     let while_stmt = Stmt::While {
-        // Sync: an inner result object answers IteratorComplete by [[Get]];
-        // a raw pull value is unfinished exactly when it was yielded.
-        condition: match del_kind_id {
-            None => not_done,
-            Some(kind) => Expr::Conditional {
-                byte_offset: 0, /*HPOS*/
-                condition: Box::new(kind_is(kind, 2.0, byte_offset)),
-                then_expr: Box::new(not_done),
-                else_expr: Box::new(kind_is(kind, 0.0, byte_offset)),
-            },
+        // An inner result object answers IteratorComplete by [[Get]]; a raw
+        // pull value is unfinished exactly when it was yielded.
+        condition: Expr::Conditional {
+            byte_offset: 0, /*HPOS*/
+            condition: Box::new(kind_is(del_kind_id, 2.0, byte_offset)),
+            then_expr: Box::new(not_done),
+            else_expr: Box::new(kind_is(del_kind_id, 0.0, byte_offset)),
         },
         body: while_body,
     };
@@ -537,16 +404,11 @@ fn emit_yield_star_loop(
         let deleg_hi = *state_num;
         LINEARIZE_DELEGATIONS.with(|c| {
             c.borrow_mut().push(DelegationRoute {
-                is_async: linearize_async_generator(),
                 suspend_state_lo: deleg_lo,
                 suspend_state_hi: deleg_hi,
                 iter_id: del_iter_id,
                 result_id: del_result_id,
                 kind_id: del_kind_id,
-                // `current` always holds the iterator-setup prelude pushed above,
-                // so the `while` linearizer emits a non-empty pre-loop state at
-                // `deleg_lo` and the condition state at `deleg_lo + 1`.
-                resume_state: deleg_lo + 1,
                 byte_offset,
             })
         });
@@ -566,15 +428,12 @@ fn emit_yield_star_loop(
     };
     current.push(Stmt::Expr(Expr::LocalSet(
         del_value_id,
-        Box::new(match del_kind_id {
-            None => inner_value,
-            // A raw completion value is the delegate's return value itself.
-            Some(kind) => Expr::Conditional {
-                byte_offset: 0, /*HPOS*/
-                condition: Box::new(kind_is(kind, 2.0, byte_offset)),
-                then_expr: Box::new(inner_value),
-                else_expr: Box::new(Expr::LocalGet(del_result_id)),
-            },
+        // A raw completion value is the delegate's return value itself.
+        Box::new(Expr::Conditional {
+            byte_offset: 0, /*HPOS*/
+            condition: Box::new(kind_is(del_kind_id, 2.0, byte_offset)),
+            then_expr: Box::new(inner_value),
+            else_expr: Box::new(Expr::LocalGet(del_result_id)),
         }),
     )));
 
@@ -761,6 +620,40 @@ pub(super) fn pair_await_sites(states: &mut [State], sent: LocalId, next_id: &mu
     }
 }
 
+/// Whether `stmts` leave for another state: the loop being linearized has
+/// already spelled its own `break` and `continue` as an assignment of one.
+fn jumps_to_state(stmts: &[Stmt], state_id: LocalId) -> bool {
+    stmts.iter().any(|stmt| match stmt {
+        Stmt::Expr(Expr::LocalSet(id, _)) => *id == state_id,
+        Stmt::If {
+            then_branch,
+            else_branch,
+            ..
+        } => {
+            jumps_to_state(then_branch, state_id)
+                || else_branch
+                    .as_ref()
+                    .is_some_and(|b| jumps_to_state(b, state_id))
+        }
+        Stmt::Try {
+            body,
+            catch,
+            finally,
+            ..
+        } => {
+            jumps_to_state(body, state_id)
+                || catch
+                    .as_ref()
+                    .is_some_and(|c| jumps_to_state(&c.body, state_id))
+                || finally
+                    .as_ref()
+                    .is_some_and(|f| jumps_to_state(f, state_id))
+        }
+        Stmt::Switch { cases, .. } => cases.iter().any(|c| jumps_to_state(&c.body, state_id)),
+        _ => false,
+    })
+}
+
 /// Linearize the generator body into a sequence of states.
 /// Splits at yield points and handles for-loops with yields.
 pub fn linearize_body(
@@ -863,11 +756,8 @@ pub fn linearize_body(
                 });
                 // Bare `await x;` — result discarded, no continuation binding.
             }
-            // `x = await e;` — the shape the `yield *` desugar emits for each
-            // awaited delegated pull (`__del_result = await next.call(..)`).
-            // Generated after the await-hoisting pass, so it must split here
-            // too; left inline it lowered to the busy-wait await, which never
-            // settles under an embedder's event loop.
+            // `x = await e;` — the shape the `yield *` loop of an async
+            // generator has for each inner result (`async_delegate`).
             Stmt::Expr(Expr::LocalSet(id, value))
                 if linearize_async_generator() && matches!(value.as_ref(), Expr::Await(_, _)) =>
             {
@@ -1719,7 +1609,10 @@ pub fn linearize_body(
                     let error_is_routed = has_enclosing_handler()
                         && (forof_completion.is_none() || !linearize_plain_async());
                     let suspends = body_contains_yield(fin);
-                    if error_is_routed || suspends {
+                    // A `break` or `continue` out of the finally replaces the
+                    // completion that entered it, so it needs the dispatch
+                    // loop, which only states have.
+                    if error_is_routed || suspends || jumps_to_state(fin, state_id) {
                         // #4438 B2-finally: the finally is linearized into
                         // states with a clean entry so abrupt completion can route
                         // INTO it (its `yield`s suspend) and re-raise the pending
