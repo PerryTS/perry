@@ -39,7 +39,10 @@ fn a_direct_call_of_a_generator_object_names_no_body() {
     for head in [SYNC, ASYNC] {
         let src = format!("{head}try {{ it(); }} catch (e) {{ console.log(1); }}");
         let s = site(&dump_with(&src, None), ".()");
-        assert!(s.contains("targets={}") && s.contains(NOT_A_FUNCTION), "{s}");
+        assert!(
+            s.contains("targets={}") && s.contains(NOT_A_FUNCTION),
+            "{s}"
+        );
     }
 }
 
@@ -62,7 +65,10 @@ fn a_generator_object_beside_a_function_leaves_the_call_checked() {
          try {{ x(); }} catch (e) {{ console.log(1); }}"
     );
     let s = site(&dump_with(&src, None), ".()");
-    assert!(s.contains("targets={}") && s.contains(NOT_A_FUNCTION), "{s}");
+    assert!(
+        s.contains("targets={}") && s.contains(NOT_A_FUNCTION),
+        "{s}"
+    );
 }
 
 #[test]

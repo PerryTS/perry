@@ -20,7 +20,12 @@ fn hit_runs(src: &str, sabotage: Option<&str>) -> bool {
     };
     let pf = crate::compute(&[("t.ts".to_string(), &hir)], &cfg);
     assert!(pf.body_reach.complete, "activated");
-    let id = hir.functions.iter().find(|f| f.name == "hit").expect("hit").id;
+    let id = hir
+        .functions
+        .iter()
+        .find(|f| f.name == "hit")
+        .expect("hit")
+        .id;
     pf.body_reach.bodies.iter().any(|(_, i, _)| *i == id)
 }
 
@@ -33,8 +38,14 @@ const ASYNC: &str =
 /// Calls of the generator object: each throws a TypeError.
 const CALLS: &[(&str, &str)] = &[
     ("plain call", "try { g(); } catch (e) { console.log(1); }"),
-    ("plain call with an argument", "try { g(5); } catch (e) { console.log(1); }"),
-    ("Reflect.apply", "try { Reflect.apply(g, {}, []); } catch (e) { console.log(1); }"),
+    (
+        "plain call with an argument",
+        "try { g(5); } catch (e) { console.log(1); }",
+    ),
+    (
+        "Reflect.apply",
+        "try { Reflect.apply(g, {}, []); } catch (e) { console.log(1); }",
+    ),
     (
         "Function.prototype.call",
         "try { Function.prototype.call.call(g, {}); } catch (e) { console.log(1); }",
@@ -44,8 +55,14 @@ const CALLS: &[(&str, &str)] = &[
         "try { Function.prototype.call.call(g, g); } catch (e) { console.log(1); }",
     ),
     ("new", "try { new g(); } catch (e) { console.log(1); }"),
-    ("a method call", "const box: any = { g }; try { box.g(); } catch (e) { console.log(1); }"),
-    ("a callback", "try { [1].map(g); } catch (e) { console.log(1); }"),
+    (
+        "a method call",
+        "const box: any = { g }; try { box.g(); } catch (e) { console.log(1); }",
+    ),
+    (
+        "a callback",
+        "try { [1].map(g); } catch (e) { console.log(1); }",
+    ),
 ];
 
 #[test]
@@ -62,7 +79,10 @@ fn a_call_of_a_generator_object_runs_no_body() {
 fn without_the_rule_the_step_closure_ran_as_a_function() {
     for (name, tail) in CALLS {
         if matches!(*name, "plain call" | "Reflect.apply" | "a method call") {
-            assert!(hit_runs(&format!("{SYNC}{tail}"), Some("gencall")), "{name}");
+            assert!(
+                hit_runs(&format!("{SYNC}{tail}"), Some("gencall")),
+                "{name}"
+            );
         }
     }
 }
