@@ -1707,12 +1707,13 @@ pub(super) fn compile_module_entry(
                 // return after running top-level statements (which set up
                 // module-level state like Maps, class registrations, etc.).
                 ctx.block().ret_void();
-            } else if cross_module.program_is_synchronous {
+            } else if cross_module.program_is_synchronous && !trapped_entry {
                 // Proven synchronous program (see perry's `sync_program`):
                 // nothing can be queued, so there is no loop to drain and no
                 // `beforeExit` to emit — only Node's exit sequence. Skipping
                 // the loop drops the microtask runner and the event-loop
-                // phases from the link.
+                // phases from the link. An error of a trapped entry is reported
+                // by a queued job, so that entry keeps the loop.
                 crate::verify_facts::life_measure::turn(&mut ctx);
                 ctx.block().call_void("js_process_run_exit_sequence", &[]);
                 ctx.block()
