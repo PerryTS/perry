@@ -626,8 +626,9 @@ fn lower_body_stmt_impl(ctx: &mut LoweringContext, stmt: &ast::Stmt) -> Result<V
                 mutable: false,
                 init: Some(lower_expr(ctx, &with_stmt.obj)?),
             });
+            let body = crate::lower::with_vars::var_writes_as_assignments(ctx, &with_stmt.body);
             ctx.push_with_env(env_id);
-            let body_result = lower_body_stmt(ctx, &with_stmt.body);
+            let body_result = lower_body_stmt(ctx, &body);
             ctx.pop_with_env();
             result.extend(body_result?);
             // #5579: a with-set fallback sloppy implicit is a MODULE-level

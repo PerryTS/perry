@@ -98,6 +98,10 @@ static KEEP_NS_METHOD_ALLOW_HALF_OPEN: extern "C" fn(i64) -> f64 =
     super::js_node_stream_method_allow_half_open;
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]
+static KEEP_NS_IS_OWN_INSTANCE: unsafe extern "C" fn(f64, u64) -> i32 =
+    super::js_node_stream_is_own_instance;
+#[cfg(feature = "keepalive-anchors")]
+#[used(compiler)]
 static KEEP_NS_METHOD_PAUSE: extern "C" fn(i64) -> f64 = super::js_node_stream_method_pause;
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]
