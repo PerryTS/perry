@@ -33,6 +33,13 @@ pub(super) extern "C" fn ns_destroy_error_microtask(
     }
     let err = closure.with_const_ptr(|c| js_closure_get_capture_f64(c, 1));
     let bits = err.to_bits();
+    // A state given to a Readable since `destroy()` did not fail with `err`.
+    let errors = [hidden_error_key(), Slot::DestroyError]
+        .map(|key| get_hidden_value(stream.get_nanbox_f64(), key));
+    let given = !super::has_writable_side(stream.get_nanbox_f64())
+        && !super::stream_destroyed(stream.get_nanbox_f64())
+        && errors[1].is_none_or(|own| own.to_bits() != bits);
+    let emitted = scope.root_nanbox_f64(errors[0].unwrap_or(f64::from_bits(TAG_UNDEFINED)));
     if bits != TAG_UNDEFINED && bits != TAG_NULL {
         let err = scope.root_nanbox_f64(err);
         set_hidden_value(
@@ -48,17 +55,21 @@ pub(super) extern "C" fn ns_destroy_error_microtask(
             &[err.get_nanbox_f64()],
         );
     }
-    super::follow_replaced_state(stream.get_nanbox_f64());
-    // A state given to a Readable since `destroy()` keeps neither the error nor
-    // `closed`: node notes both at `destroy()`.
+    let given = !super::follow_replaced_state(stream.get_nanbox_f64()) && given;
+    // It keeps the error it came with, and is not `closed`: node notes both at
+    // `destroy()`.
     if !super::has_writable_side(stream.get_nanbox_f64())
         && !super::stream_destroyed(stream.get_nanbox_f64())
     {
-        let none = f64::from_bits(TAG_UNDEFINED);
-        set_hidden_value(stream.get_nanbox_f64(), hidden_error_key(), none);
-        set_hidden_value(stream.get_nanbox_f64(), Slot::DestroyError, none);
+        if given {
+            set_hidden_value(
+                stream.get_nanbox_f64(),
+                hidden_error_key(),
+                emitted.get_nanbox_f64(),
+            );
+        }
         super::emit_close(stream.get_nanbox_f64(), after_end);
-        return none;
+        return f64::from_bits(TAG_UNDEFINED);
     }
     let state = scope.root_nanbox_f64(held_readable_state(stream.get_nanbox_f64()));
     // For a listener of 'close', and a state it gives, the 'close' is over.

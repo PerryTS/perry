@@ -64,3 +64,16 @@ for (const [name, make] of Object.entries(writables)) {
   const callback = new Promise((resolve) => finished(stream, (error) => resolve(settled(error))));
   console.log(name, "callback", await limit(callback));
 }
+
+// `_destroy` calls back without the error that destroy() was given.
+const drop = (_error: unknown, callback: () => void) => callback();
+const dropping: Record<string, any> = {
+  "writable, finished": new Writable({ autoDestroy: false, write, destroy: drop }).end("a"),
+  readable: readable({ destroy: drop }),
+};
+await wait(10);
+for (const [name, stream] of Object.entries(dropping)) {
+  stream.destroy(new Error("dropped"));
+  await wait(10);
+  console.log(name, await limit(finishedPromise(stream).then(() => "done", settled)));
+}

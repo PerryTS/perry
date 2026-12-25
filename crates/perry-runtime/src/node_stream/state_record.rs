@@ -1163,9 +1163,17 @@ fn http_receivers_without_payloads_keep_distinct_lean_state() {
     );
 }
 
-/// The error `finished()` reports: that of the writable side comes first.
+/// The error `finished()` reports: that of the writable side comes first. After
+/// 'close' also one that `_destroy` did not hand on, so no 'error' told of it.
 pub(crate) fn js_node_stream_finished_error(stream: f64) -> Option<f64> {
-    get_hidden_value(stream, hidden_error_key()).or_else(|| readable_hidden_error(stream))
+    let kept = || writable_errored_value(stream).or_else(|| errored_value(stream));
+    get_hidden_value(stream, hidden_error_key())
+        .or_else(|| readable_hidden_error(stream))
+        .or_else(|| {
+            has_truthy_hidden(stream, Slot::CloseEmitted)
+                .then(kept)
+                .flatten()
+        })
 }
 
 /// `destroy(err)` was called, and 'error' is still to come.

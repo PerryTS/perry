@@ -31,3 +31,17 @@ for (const later of [true, false]) {
   await settle();
   console.log(later ? "during a slow _destroy:" : "after a sync _destroy:", flags(stream));
 }
+for (const own of [undefined, new Error("own")]) {
+  const donor = healthy();
+  donor.on("error", () => {});
+  donor.destroy(new Error("donor"));
+  await settle();
+  donor.destroyed = false;
+  const stream = healthy();
+  stream.on("error", () => {});
+  stream.destroy(own);
+  stream._readableState = donor._readableState;
+  await settle();
+  const { errored, errorEmitted } = stream._readableState;
+  console.log("a state that failed before:", stream.errored?.message, errored?.message, errorEmitted);
+}
