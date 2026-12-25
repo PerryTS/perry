@@ -52,7 +52,7 @@ fn a_key_no_declaration_has_stays_undefined() {
 #[test]
 fn a_request_without_a_signal_option_has_a_signal() {
     let v = value(r#"new Request("http://a.b/")"#, "x.signal");
-    assert!(v.top || !v.objs.is_empty(), "{v:?}");
+    assert!(v.top || v.builtin_objs != 0, "{v:?}");
 }
 
 /// A Socket's own members are its prototype's, not Duplex's of the same
