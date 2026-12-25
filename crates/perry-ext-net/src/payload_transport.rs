@@ -48,6 +48,8 @@ pub(crate) struct SocketFields {
     pub connect_async_id: u64,
     pub shutdown_async_id: u64,
     pub connecting: bool,
+    /// The last `connect()` named a path.
+    pub pipe: bool,
     pub opened: bool,
     pub read_ended: bool,
     pub read_end_emitted: bool,

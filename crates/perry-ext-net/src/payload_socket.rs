@@ -555,6 +555,7 @@ pub(crate) fn connect(owner: f64, arg1: f64, arg2: f64, arg3: f64) -> f64 {
         let fields =
             &mut (*p::socket_ptr(socket).unwrap_or_else(super::payload_prototype::throw_miss)).ext;
         fields.connecting = true;
+        fields.pipe = path.is_some();
         fields.host = host.clone();
         fields.port = port as u16;
         fields.wanted = wanted;
