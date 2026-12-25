@@ -110,7 +110,7 @@ app.listen({ port: 3000 }, () => console.log('Listening on :3000'));
 perry compile src/main.ts -o api && ./api    # one binary — no node_modules on the server
 ```
 
-Same code, other platforms: `--target ios`, `--target android`, `--target web`… full list in the [platforms guide](https://perryts.github.io/perry/platforms/overview.html). APT, Scoop, install script, and source builds are in the [installation guide](https://perryts.github.io/perry/getting-started/installation.html); run `perry doctor` to verify your setup.
+Same code, other platforms: `--target ios`, `--target android`, `--target web`… full list in the [platforms guide](https://perryts.github.io/perry/platforms/overview.html). APT, WinGet, install script, and source builds are in the [installation guide](https://perryts.github.io/perry/getting-started/installation.html); run `perry doctor` to verify your setup.
 
 ## Built with Perry
 

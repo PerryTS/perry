@@ -15,17 +15,17 @@
 //! An iterator's `return` runs through the consumer's IteratorClose, a
 //! protocol call on the value GetIterator produced: what
 //! `v[Symbol.iterator]()` returned, not only `v` (CXCHK0 gap witnesses
-//! test_gap_10524_untyped_array_destructuring and the iterator-close
+//! language/destructuring/untyped-array-destructuring and the iterator-close
 //! family).
 //! A `new` of a generic class without a constructor of its own names its
 //! specialization (`S$num`), while the program constructs the class as
 //! written when its heritage is live (codegen `super_constructor::new`), so
 //! the written class's default constructor and field initializers run
-//! (CXCHK0 witnesses test_gap_6232_class_extends_array, the Map/Promise
-//! subclass family, test_gap_sp_live_super_defaults).
+//! (CXCHK0 witnesses language/class/class-extends-array, the Map/Promise
+//! subclass family, language/class/sp-live-super-defaults).
 //! A static accessor is found on the class object (and through it on a
 //! subclass), where the program reads it (CXCHK0 gap witnesses
-//! test_gap_class_name_length_own, test_gap_class_accessor_shape_facts and
+//! language/class/class-name-length-own, language/class/class-accessor-shape-facts and
 //! the static-accessor family).
 //! `instance`, `composed` and `for-in` fire only inside a transfer that
 //! `call`, `accessor`, `this` or `for-in`'s caller already activates (an

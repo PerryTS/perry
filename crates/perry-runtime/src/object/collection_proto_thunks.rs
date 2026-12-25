@@ -496,7 +496,7 @@ pub(crate) fn render_incompatible_receiver(bits: u64) -> String {
         let name = crate::typedarray_hook_slots::name_for_kind(kind);
         return format!("[object {name}]");
     }
-    if crate::buffer::is_registered_buffer(ptr) && !crate::buffer::is_key_cell(ptr) {
+    if crate::buffer::is_registered_buffer(ptr) {
         return if crate::buffer::is_non_indexed_buffer_view(ptr) {
             format!("#<{}>", crate::object::view_kind_name(ptr))
         } else {

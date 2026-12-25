@@ -640,36 +640,14 @@ fn hoist_awaits_in_stmt(mut stmt: Stmt, next_id: &mut LocalId, hoisted: &mut Vec
 /// Hoist all awaits in an expression INCLUDING any at the top level of
 /// the expression itself. Used for non-statement-positioned operands
 /// (If condition, While condition, Switch discriminant, etc.).
-// A scoped expression binding must become a real generator local before any
-// suspension, so both its initializer and continuation retain source ordering.
-fn lift_scoped_temp_with_await(
-    expr: &mut Expr,
-    next_id: &mut LocalId,
-    hoisted: &mut Vec<Stmt>,
-) -> bool {
-    if !matches!(expr, Expr::ScopedTemp { .. }) || !expr_contains_await(expr) {
-        return false;
-    }
-    let Expr::ScopedTemp { id, value, body } = std::mem::replace(expr, Expr::Undefined) else {
-        unreachable!()
-    };
-    let mut declaration = vec![Stmt::Let {
-        lexical: false,
-        byte_offset: 0, /*HPOS*/
-        id,
-        name: format!("__optional_base_{id}"),
-        ty: Type::Any,
-        mutable: false,
-        init: Some(*value),
-    }];
-    let declaration = hoist_awaits_in_stmt(declaration.pop().unwrap(), next_id, hoisted);
-    hoisted.push(declaration);
-    *expr = *body;
-    true
-}
-
 fn hoist_awaits_in_expr_full(expr: &mut Expr, next_id: &mut LocalId, hoisted: &mut Vec<Stmt>) {
-    if lift_scoped_temp_with_await(expr, next_id, hoisted) {
+    if crate::suspension_order::lift_scoped_temp(
+        expr,
+        next_id,
+        hoisted,
+        expr_contains_await,
+        hoist_awaits_in_stmt,
+    ) {
         hoist_awaits_in_expr_full(expr, next_id, hoisted);
         return;
     }
@@ -833,7 +811,13 @@ fn hoist_awaits_avoiding_top_level(
     next_id: &mut LocalId,
     hoisted: &mut Vec<Stmt>,
 ) {
-    if lift_scoped_temp_with_await(expr, next_id, hoisted) {
+    if crate::suspension_order::lift_scoped_temp(
+        expr,
+        next_id,
+        hoisted,
+        expr_contains_await,
+        hoist_awaits_in_stmt,
+    ) {
         hoist_awaits_avoiding_top_level(expr, next_id, hoisted);
         return;
     }

@@ -314,3 +314,94 @@ fn species_reads_see_the_store() {
     }
     assert!(lost.is_empty(), "{}", lost.join("\n"));
 }
+
+const INSPECT: &str =
+    "import inspectDefault, { inspect } from \"node:util\"; import * as util from \"node:util\";\n";
+
+/// `util.inspect` reads `inspect.styles` and `inspect.colors` with the program
+/// unaware (`members::realm_read_members`): it calls a style that is a
+/// function, whatever way the program put it there.
+#[test]
+fn an_inspect_style_runs_inside_inspect() {
+    let f = "(text: string) => { delete (n as any).v; return text; }";
+    let mut bad = Vec::new();
+    for store in [
+        format!("(inspect.styles as any).number = {f};"),
+        format!("const s: any = inspect.styles; s.number = {f};"),
+        format!("const s: any = inspect.styles; s[k] = {f};"),
+        format!("for (const name of Object.keys(inspect.styles)) (inspect.styles as any)[name] = {f};"),
+        format!("(util as any).inspect.styles.number = {f};"),
+        format!("(inspectDefault as any).inspect.styles.number = {f};"),
+        format!("(inspect as any)[k][k] = {f};"),
+        format!("(inspect.styles as any)[0] = {f};"),
+        format!("(util as any)[k].styles.number = {f};"),
+        format!("Object.assign(inspect.styles, {{ number: {f} }});"),
+        format!("Object.defineProperty(inspect.styles, \"number\", {{ value: {f} }});"),
+        format!("Object.defineProperty(inspect.styles, \"number\", {{ get() {{ delete (n as any).v; return \"red\"; }} }});"),
+        format!("Object.defineProperty(inspect.styles, k, {{ value: {f} }});"),
+        format!("Object.defineProperties(inspect.styles, {{ number: {{ value: {f} }} }});"),
+        format!("Reflect.set(inspect.styles, \"number\", {f});"),
+        format!("Object.setPrototypeOf(inspect.styles, {{ number: {f} }});"),
+        format!("(inspect.styles as any).__proto__ = {{ number: {f} }};"),
+        format!("(inspect as any).styles = {{ number: {f} }};"),
+        format!("(inspect as any)[k] = {{ number: {f} }};"),
+        format!("const own: any = {{}}; (inspect as any).styles = own; own.number = {f};"),
+        "(inspect.colors as any).red = [{ toString() { delete (n as any).v; return \"1\"; } }, 39];"
+            .to_string(),
+        "(inspect.colors as any).red[0] = { toString() { delete (n as any).v; return \"1\"; } };"
+            .to_string(),
+        "(inspect.colors as any)[k][0] = { toString() { delete (n as any).v; return \"1\"; } };"
+            .to_string(),
+        "Object.assign(inspect.colors.red, [{ toString() { delete (n as any).v; return \"1\"; } }]);"
+            .to_string(),
+        "const c: any = {}; c[process.argv.length - 2] = { toString() { delete (n as any).v; return \"1\"; } }; Object.assign(inspect.colors.red, c);"
+            .to_string(),
+        format!("Object.assign(inspect.styles, {{ get number() {{ return {f}; }} }});"),
+        format!("Object.assign(inspect, {{ get styles() {{ return {{ number: {f} }}; }} }});"),
+        format!("const c: any = {{}}; c[k] = {{ number: {f} }}; Object.assign(inspect, c);"),
+        format!("Object.defineProperty(inspect, \"styles\", {{ get() {{ return {{ number: {f} }}; }} }});"),
+        "Object.defineProperty(inspect, \"styles\", { get() { delete (n as any).v; return {}; } });"
+            .to_string(),
+        format!("Object.defineProperties(inspect, {{ styles: {{ get() {{ return {{ number: {f} }}; }} }} }});"),
+        "Object.defineProperty(inspect.colors.red, \"0\", { get() { delete (n as any).v; return 31; } });"
+            .to_string(),
+        "Object.defineProperty(inspect.colors, \"red\", { get() { delete (n as any).v; return [31, 39]; } });"
+            .to_string(),
+    ] {
+        let (p, _) = v_proven(
+            &format!("{INSPECT}{}", program(&format!("{store}\ninspect(1, {{ colors: true }});"))),
+            false,
+        );
+        if p {
+            bad.push(format!("{store}: n.v proven, inspect runs the function"));
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// Controls: reading the styles, an inspection, and a store under another key
+/// of `inspect` or of another builtin function lose nothing.
+#[test]
+fn inspect_without_a_stored_style_keeps_the_facts() {
+    let f = "(text: string) => { delete (n as any).v; return text; }";
+    let mut bad = Vec::new();
+    for store in [
+        "inspect(1, { colors: true });".to_string(),
+        "console.log(inspect.styles.number, inspect.colors.red, inspect({ a: 1 }));".to_string(),
+        "inspect.colors.red[0] = 35; inspect(1, { colors: true });".to_string(),
+        format!("(inspect as any).own = {f};"),
+        format!("Object.assign(inspect, {{ own: {f} }});"),
+        format!("Object.defineProperty(inspect, \"own\", {{ get() {{ return {f}; }} }});"),
+        format!("(util.format as any).styles = {f};"),
+        format!("const styles: any = {{}}; styles.number = {f};"),
+    ] {
+        let (p, dump) = v_proven(&format!("{INSPECT}{}", program(&store)), false);
+        if !p {
+            bad.push(format!(
+                "{store}: n.v unproven\n{}",
+                &dump[..dump.len().min(2000)]
+            ));
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}

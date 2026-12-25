@@ -151,9 +151,39 @@
     },
     {
       "file": "crates/perry-runtime/src/async_hooks.rs",
+      "name": "GC_DESTROY_QUEUE",
+      "verdict": "not_a_gc_pointer",
+      "why": "Serial, promise flag and job-domain token (an Arc of native state) of each resource whose destroy hook is due on this thread; no JS value."
+    },
+    {
+      "file": "crates/perry-runtime/src/async_hooks.rs",
+      "name": "HOOKS_ACTIVE",
+      "verdict": "not_a_gc_pointer",
+      "why": "Count of this thread's enabled hooks that have a callback; the callbacks are in HOOKS, which is scanned."
+    },
+    {
+      "file": "crates/perry-runtime/src/async_hooks.rs",
+      "name": "NEXT_ASYNC_ID",
+      "verdict": "not_a_gc_pointer",
+      "why": "Next async id of this thread; a sequence number."
+    },
+    {
+      "file": "crates/perry-runtime/src/async_hooks.rs",
+      "name": "PROMISE_HOOKS_ACTIVE",
+      "verdict": "not_a_gc_pointer",
+      "why": "Count of this thread's enabled hooks that also see promises; the callbacks are in HOOKS, which is scanned."
+    },
+    {
+      "file": "crates/perry-runtime/src/v8.rs",
+      "name": "PROMISE_HOOKS_ACTIVE",
+      "verdict": "not_a_gc_pointer",
+      "why": "Count of this thread's enabled v8.promiseHooks records; the callbacks are in PROMISE_HOOKS, which is scanned."
+    },
+    {
+      "file": "crates/perry-runtime/src/async_hooks.rs",
       "name": "TEST_FORCE_RESOLVE_GC",
       "verdict": "test_only",
-      "why": "#[cfg(test)] AtomicUsize countdown that asks the AsyncResource resolver test to force one collection. It is a count, never an address, and is absent from shipped binaries."
+      "why": "#[cfg(test)] Cell<bool> one-shot flag that asks the AsyncResource resolver test to force one collection. It stores only true/false, never an address, and is absent from shipped binaries."
     },
     {
       "file": "crates/perry-runtime/src/async_hooks.rs",
@@ -923,18 +953,6 @@
       "name": "ACTIVE_THREAD_JOBS",
       "verdict": "not_a_gc_pointer",
       "why": "In-flight job counter for perry/thread."
-    },
-    {
-      "file": "crates/perry-runtime/src/timer.rs",
-      "name": "PROFILE_CALLBACK_TIMER_REGISTRATIONS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Monotonic profiling counter bumped once per timer registration (crate::promise::bump); a plain u64 count, never a heap address. Surfaced by rule B only because #11583 made timer.rs call an allocator (the timer handle object is now built before the async_hooks init)."
-    },
-    {
-      "file": "crates/perry-runtime/src/timer.rs",
-      "name": "PROFILE_INTERVAL_TIMER_REGISTRATIONS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Monotonic profiling counter bumped once per timer registration (crate::promise::bump); a plain u64 count, never a heap address. Surfaced by rule B only because #11583 made timer.rs call an allocator (the timer handle object is now built before the async_hooks init)."
     },
     {
       "file": "crates/perry-runtime/src/timer/handle_object.rs",
@@ -3221,6 +3239,10 @@
     {
       "file": "crates/perry-runtime/src/promise/microtasks.rs",
       "name": "MICROTASK_RUN_DEPTH"
+    },
+    {
+      "file": "crates/perry-runtime/src/promise/microtasks.rs",
+      "name": "TICK_THROWS"
     },
     {
       "file": "crates/perry-runtime/src/promise/mod.rs",

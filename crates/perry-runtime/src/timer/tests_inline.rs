@@ -197,6 +197,31 @@ mod mock_dispatch_own_pin_tests {
         0.0
     }
 
+    /// Mock timers belong to the thread that enabled them: another thread keeps
+    /// its real clock and queues, and may enable its own.
+    #[test]
+    fn mock_timers_are_the_enabling_threads_own() {
+        use std::sync::mpsc::channel;
+        js_mock_timers_reset();
+        let (enabled, is_enabled) = channel::<()>();
+        let (checked, is_checked) = channel::<()>();
+        let other = std::thread::spawn(move || {
+            js_mock_timers_enable(MOCK_TIMERS_ALL_APIS, 7.0);
+            enabled.send(()).unwrap();
+            is_checked.recv().unwrap();
+            js_mock_timers_date_now()
+        });
+        is_enabled.recv().unwrap();
+        assert_eq!(js_mock_timers_date_now(), None);
+        assert!(schedule_mock_interval_timer(0, 1, Vec::new()).is_none());
+        js_mock_timers_enable(MOCK_TIMERS_API_DATE, 100.0);
+        js_mock_timers_tick(5.0);
+        assert_eq!(js_mock_timers_date_now(), Some(105.0));
+        js_mock_timers_reset();
+        checked.send(()).unwrap();
+        assert_eq!(other.join().unwrap(), Some(7.0));
+    }
+
     /// #10447 follow-up: `mock_timers_advance_to` used to pop a one-shot mock
     /// timer off the queue with `state.callbacks.remove(idx)` and destructure
     /// out `(id, callback, args, context)` — leaving the popped entry's
@@ -501,7 +526,7 @@ mod honest_tag_tests {
 /// That is not merely slow. A timer's deadline is `now + delay`, taken per call,
 /// so 6 ms spent inside call #1 pushes call #2's deadline 6 ms later and a
 /// `setTimeout(…, 10)` written before a `setTimeout(…, 5)` fires FIRST — the
-/// `test_gap_6287_timer_batch_order` failure that blocked merge train 248.
+/// `node-suite/timers/timer-batch-order` failure that blocked merge train 248.
 ///
 /// The property is only observable on a thread that has not yet built its realm
 /// global, which is why the subject runs on its own thread: libtest may run unit

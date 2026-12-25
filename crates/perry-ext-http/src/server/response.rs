@@ -14,7 +14,7 @@ use crate::client_outgoing::pick_trailing_callback;
 use crate::server::http2_server::server_stream;
 use crate::server::request::handle_to_pointer_f64;
 use crate::server::response_cork::{
-    queue_connection_cork_tick, throw_unknown_chunked_encoding, writable_length,
+    self, queue_connection_cork_tick, throw_unknown_chunked_encoding, writable_length,
 };
 use crate::server::response_end::call_program;
 use crate::server::types::{
@@ -39,18 +39,6 @@ pub(crate) const WRITABLE_HIGH_WATER_MARK: usize = 65_536;
 // to the JS handler frame.
 // ------------------------------------------------------------------
 
-/// Node HTTP token bytes (`tchar`, mirrored from `lib/_http_common.js`).
-fn http_is_token_byte(b: u8) -> bool {
-    matches!(b,
-        b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9'
-        | b'!' | b'#' | b'$' | b'%' | b'&' | b'\'' | b'*'
-        | b'+' | b'-' | b'.' | b'^' | b'_' | b'`' | b'|' | b'~')
-}
-
-fn http_is_valid_token(s: &str) -> bool {
-    !s.is_empty() && s.bytes().all(http_is_token_byte)
-}
-
 /// Returns whether the response's headers have already been flushed. A throw
 /// must fire even when the handle has gone away, so callers check this before
 /// touching state.
@@ -71,7 +59,7 @@ fn response_headers_sent(handle: i64) -> bool {
 /// `'invalid string'`).
 fn is_valid_link_header(value: &str) -> bool {
     let s = value.trim();
-    if !s.starts_with('<') {
+    if !s.starts_with('<') || !header_values::header_value_bytes_valid(s.as_bytes()) {
         return false;
     }
     let close = match s.find('>') {
@@ -622,13 +610,6 @@ pub unsafe extern "C" fn js_node_http_res_append_header(
             perry_ffi::ErrorKind::Error,
         );
     }
-    if !http_is_valid_token(&name) {
-        perry_ffi::throw_with_code(
-            &format!("Header name must be a valid HTTP token [\"{name}\"]"),
-            "ERR_INVALID_HTTP_TOKEN",
-            perry_ffi::ErrorKind::TypeError,
-        );
-    }
     header_values::validate(&name, value.get());
     header_values::append(owner.get(), &name, value.get());
     owner.get()
@@ -1083,14 +1064,23 @@ fn stream_write_with_cb(handle: i64, bytes: &[u8], callback: i64) -> Option<bool
             return Some(below_hwm);
         }
     }
-    // A backpressured HTTP/2 write has already accepted these bytes. Preserve
-    // its answer instead of falling back to buffering a duplicate chunk.
-    let below_hwm = crate::server::turnloop_route::send_body(&conn, seq, bytes)?;
+    let below_hwm = if conn.is_h2() {
+        // A backpressured HTTP/2 write has already accepted these bytes. Preserve
+        // its answer instead of falling back to buffering a duplicate chunk.
+        let below_hwm = crate::server::turnloop_route::send_body(&conn, seq, bytes)?;
+        if callback != 0 {
+            push_write_callback(response_root.get(), callback_root.get());
+        }
+        below_hwm
+    } else {
+        if callback != 0 {
+            push_write_callback(response_root.get(), callback_root.get());
+        }
+        // Node's `_writeRaw` answers `false` when the socket is gone.
+        response_cork::send_with_callbacks(response_root.get(), &conn, seq, bytes).unwrap_or(false)
+    };
     if !below_hwm {
         response_state_mut(response_root.get())?.needs_drain = true;
-    }
-    if callback != 0 {
-        push_write_callback(response_root.get(), callback_root.get());
     }
     Some(below_hwm)
 }
@@ -1150,8 +1140,9 @@ pub(crate) fn checked_chunk(handle: i64, chunk: f64, encoding: f64, ends: bool) 
         }
         return server_stream::chunk_buffer(chunk, Some(encoding));
     }
-    if value.is_any_string() || unsafe { js_util_types_is_uint8_array(chunk) }.to_bits() == TAG_TRUE
-    {
+    let is_bytes = value.is_any_string()
+        || unsafe { js_util_types_is_uint8_array(chunk) }.to_bits() == TAG_TRUE;
+    if is_bytes && !crate::client_incoming_emitter::is_key(chunk) {
         return chunk;
     }
     if ends && (!open || !heap::truthy(chunk)) {
@@ -1171,7 +1162,7 @@ pub(crate) fn checked_chunk(handle: i64, chunk: f64, encoding: f64, ends: bool) 
 /// `res.write(chunk[, encoding][, callback])` — the full Node surface routed
 /// from the static native dispatch table. The trailing `(encoding?,
 /// callback?)` args arrive as raw NaN-boxed JSValues (`NA_JSV`); the callback
-/// is queued (it fires in order at `.end()`, #4904) and the encoding string is
+/// runs once the socket took the chunk and the encoding string is
 /// ignored for the buffered body. Returns a NaN-boxed boolean: `false` once
 /// the buffered body passes the 16 KiB high-water mark (Node's backpressure
 /// signal, which terminates `while (res.write(buf))` producer loops), else
@@ -1187,22 +1178,24 @@ pub extern "C" fn js_node_http_res_write_full(
     let response_root = response_scope.root_addr(handle);
     let callback_scope = perry_ffi::TransientRootScope::enter();
     let callback_root = callback_scope.root_addr(pick_trailing_callback(arg2, arg3));
-    let chunk = checked_chunk(handle, chunk, f64::from_bits(arg2 as u64), false);
-    let callback = callback_root.get();
-    let bytes = jsvalue_to_body_bytes(chunk);
+    let encoding = response_scope.root_nanbox(f64::from_bits(arg2 as u64));
+    let chunk = checked_chunk(handle, chunk, encoding.get(), false);
+    let chunk = response_scope.root_nanbox(chunk);
+    if refuse_destroyed_write(response_root.get(), callback_root.get()) {
+        return f64::from_bits(TAG_FALSE);
+    }
+    let bytes = jsvalue_to_body_bytes(chunk.get());
     let ended = response_state(response_root.get())
         .map(|sr| sr.writable_ended)
         .unwrap_or(true);
     if ended {
         return f64::from_bits(TAG_TRUE);
     }
-    throw_unknown_chunked_encoding(response_root.get(), chunk, arg2);
+    let encoding = encoding.get().to_bits() as i64;
+    throw_unknown_chunked_encoding(response_root.get(), chunk.get(), encoding);
     if let Some(b) = &bytes {
-        if let Some(below_hwm) = stream_write(response_root.get(), b) {
-            // Streaming: the chunk is on its way to the wire, so the write
-            // callback fires now rather than queueing for `.end()`.
-            let undefined = f64::from_bits(TAG_UNDEFINED);
-            call_program(undefined, callback_root.get(), || []);
+        if let Some(below_hwm) = stream_write_with_cb(response_root.get(), b, callback_root.get()) {
+            queue_compat_callbacks(response_root.get());
             return f64::from_bits(if below_hwm { TAG_TRUE } else { TAG_FALSE });
         }
     }
@@ -1221,7 +1214,7 @@ pub extern "C" fn js_node_http_res_write_full(
     }
     // Object-owned JS state may allocate or invoke a property accessor. End
     // the native borrow before touching it; reentrant JS may close the payload.
-    if accepted && callback != 0 {
+    if accepted && callback_root.get() != 0 {
         push_write_callback(response_root.get(), callback_root.get());
     }
     if super::response_payload::is_response(response_root.get()) {
@@ -1238,32 +1231,18 @@ pub extern "C" fn js_node_http_res_add_trailers(handle: i64, headers_value: f64)
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
     let v = JsValue::from_bits(headers_value.to_bits());
-    if v.is_undefined() || v.is_null() {
+    if !v.is_pointer() {
         return;
     }
-    let json = match perry_ffi::json_stringify(v) {
-        Some(j) => j,
-        None => return,
-    };
-    let parsed: serde_json::Value = match serde_json::from_str(&json) {
-        Ok(p) => p,
-        Err(_) => return,
-    };
-    let Some(obj) = parsed.as_object() else {
-        return;
-    };
+    let trailers = header_values::trailers(headers_value);
     if let Some(sr) = response_state_mut(response_root.get()) {
         if sr.writable_ended {
             return;
         }
-        for (k, v) in obj {
-            let lower = k.to_lowercase();
-            let value = match v {
-                serde_json::Value::String(s) => s.clone(),
-                other => other.to_string(),
-            };
+        for (name, value) in trailers {
+            let lower = name.to_lowercase();
             sr.trailers.insert(lower.clone(), value);
-            sr.raw_trailer_names.insert(lower, k.clone());
+            sr.raw_trailer_names.insert(lower, name);
         }
     }
     if super::response_payload::is_response(response_root.get()) {
@@ -1614,8 +1593,7 @@ pub extern "C" fn js_node_http_res_set_timeout(handle: i64, msecs: f64, callback
 
 /// `res.writeEarlyHints(hints[, cb])` — interim 103 response is not yet sent
 /// (accepted no-op), but the `hints` argument is validated to match Node
-/// (#4907): a non-object throws `ERR_INVALID_ARG_TYPE`, and a malformed
-/// `link` value throws `ERR_INVALID_ARG_VALUE`.
+/// (#4907).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_res_write_early_hints(
     _handle: i64,
@@ -1626,8 +1604,10 @@ pub unsafe extern "C" fn js_node_http_res_write_early_hints(
         // Serialize the hints object and inspect it. Node requires `typeof hints
         // === 'object'` (and non-null); a string / number / null throws
         // `ERR_INVALID_ARG_TYPE`.
+        let scope = perry_ffi::TransientRootScope::enter();
+        let hints = scope.root_nanbox(hints);
         let json = {
-            let ptr = js_json_stringify(hints, 0);
+            let ptr = js_json_stringify(hints.get(), 0);
             if ptr.is_null() {
                 None
             } else {
@@ -1649,11 +1629,17 @@ pub unsafe extern "C" fn js_node_http_res_write_early_hints(
                         _ => true,
                     };
                     if invalid {
-                        perry_ffi::throw_with_code(
-                        "The property 'hints.link' must be an array or string of format \"</styles.css>; rel=preload; as=style\".",
-                        "ERR_INVALID_ARG_VALUE",
-                        perry_ffi::ErrorKind::TypeError,
-                    );
+                        let link = js_get_property(hints.get(), b"link".as_ptr() as i64, 4);
+                        header_values::throw_invalid_argument(
+                            "The argument 'hints' must be an array or string of format \"</styles.css>; rel=preload; as=style\".",
+                            link,
+                        );
+                    }
+                }
+                for (name, value) in map.iter().filter(|(name, _)| *name != "link") {
+                    header_values::check_name("Header name", name);
+                    if !header_values::json_is_valid(value) {
+                        header_values::throw_invalid_char("header content", name);
                     }
                 }
             }
@@ -1915,35 +1901,20 @@ pub extern "C" fn js_node_http_res_detach_socket(handle: i64, _socket: f64) {
 }
 
 /// `res.write(chunk[, encoding][, callback])` — callback-aware variant of
-/// `js_node_http_res_write`. The callback queues until the buffered body
-/// flushes on `.end()`, preserving call order (#4904).
+/// `js_node_http_res_write`. The callback runs once the socket took the chunk;
+/// that of a buffered body waits for `.end()`.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_write_with_cb(handle: i64, chunk: f64, callback: i64) -> i32 {
     let callback_scope = perry_ffi::TransientRootScope::enter();
     let callback_root = callback_scope.root_addr(callback);
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
-    // #4975: `write()` after `destroy()` must not buffer; Node invokes the
-    // callback with an `ERR_STREAM_DESTROYED` error and returns `false` (no
-    // `'error'` event is emitted, so an `on('error', …)` listener stays silent).
-    if response_destroyed(response_root.get()) {
-        if callback_root.get() != 0 {
-            let err = perry_ffi::error_value_with_code(
-                "Cannot call write after a stream was destroyed",
-                "ERR_STREAM_DESTROYED",
-                perry_ffi::ErrorKind::Error,
-            );
-            crate::server::http2_server::emit(
-                f64::from_bits(TAG_UNDEFINED),
-                &[callback_root.get()],
-                || [f64::from_bits(err.bits())],
-            );
-        }
-        return 0;
-    }
-    // `implicit_header` can run JS that moves a young chunk (see
+    // Both calls below can run JS that moves a young chunk (see
     // `finalize_buffered_end`).
     let chunk_root = response_scope.root_nanbox(chunk);
+    if refuse_destroyed_write(response_root.get(), callback_root.get()) {
+        return 0;
+    }
     implicit_header(response_root.get());
     let bytes = jsvalue_to_body_bytes(chunk_root.get());
     // Honor streaming mode (after `res.flushHeaders()` / a prior streamed
@@ -1960,11 +1931,6 @@ pub extern "C" fn js_node_http_res_write_with_cb(handle: i64, chunk: f64, callba
             .map(|sr| sr.writable_ended)
             .unwrap_or(true);
         if !ended {
-            // Register the write callback BEFORE the data frame is published so
-            // a receiver that drains immediately can't run it out of order
-            // relative to later writes / `.end()` (Node fires it once the chunk
-            // is flushed; queued, it drains in order, #4904). `stream_write_with_cb`
-            // enqueues the callback ahead of the `tx.send`.
             if let Some(below_hwm) =
                 stream_write_with_cb(response_root.get(), b, callback_root.get())
             {
@@ -2133,6 +2099,35 @@ pub(crate) fn push_write_callback(handle: i64, cb: i64) {
         super::response_payload::push(response_root.get(), ResponseKey::WriteCallbacks, cb);
     } else if let Some(r) = get_handle_mut::<ServerResponse>(response_root.get()) {
         r.pending_write_callbacks.push(cb);
+    }
+}
+pub(crate) fn has_write_callbacks(handle: i64) -> bool {
+    if heap::is_response(handle) {
+        return heap::get_existing(handle, ResponseKey::WriteCallbacks).to_bits() != TAG_UNDEFINED;
+    }
+    get_handle::<ServerResponse>(handle).is_some_and(|r| !r.pending_write_callbacks.is_empty())
+}
+/// Node's `write()` after `destroy()` sends nothing: its callback gets the error
+/// and no `'error'` is emitted.
+fn refuse_destroyed_write(handle: i64, callback: i64) -> bool {
+    // A `destroyed` accessor of the program runs here and can collect.
+    let scope = perry_ffi::TransientRootScope::enter();
+    let response = scope.root_addr(handle);
+    let callback = scope.root_addr(callback);
+    if !response_destroyed(response.get()) {
+        return false;
+    }
+    if callback.get() != 0 {
+        push_write_callback(response.get(), callback.get());
+        response_cork::queue_write_callbacks(response.get(), true);
+    }
+    true
+}
+/// The callback of a `write()` of an HTTP/2 compat response, which has no
+/// socket write of its own to wait for.
+pub(crate) fn queue_compat_callbacks(handle: i64) {
+    if response_state(handle).is_some_and(|sr| sr.http2_compat) {
+        response_cork::queue_write_callbacks(handle, false);
     }
 }
 pub(crate) fn take_write_callbacks(handle: i64) -> Vec<i64> {

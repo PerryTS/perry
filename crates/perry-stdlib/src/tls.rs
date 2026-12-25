@@ -26,6 +26,7 @@ const TLS_DISPATCH_MISSING_BITS: u64 = TAG_UNDEFINED_BITS;
 
 mod dispatch;
 mod event_pump;
+mod flow;
 mod listeners;
 pub use listeners::*;
 mod liveness;
@@ -64,6 +65,7 @@ pub use socket_api::{
     js_tls_socket_set_max_send_fragment,
 };
 
+const FIRST_TLS_HANDLE_ID: i64 = 0x70000;
 static NEXT_TLS_HANDLE_ID: OnceLock<Mutex<i64>> = OnceLock::new();
 static TLS_SERVERS: OnceLock<Mutex<HashMap<i64, TlsServerState>>> = OnceLock::new();
 static TLS_SOCKETS: OnceLock<Mutex<HashMap<i64, TlsSocketState>>> = OnceLock::new();
@@ -82,10 +84,11 @@ struct TlsServerState {
     bound_host: String,
     listening: bool,
     active_connections: usize,
+    /// Those of them that [`liveness::set_quiet`] noted.
+    quiet_connections: usize,
     closing: bool,
     close_event_queued: bool,
     tls: Arc<ServerTls>,
-    ticket_keys: Vec<u8>,
     allow_half_open: bool,
     pause_on_connect: bool,
     sni_callback: i64,
@@ -116,9 +119,14 @@ struct TlsSocketState {
     peer_certificate: Vec<u8>,
     peer_issuers: PeerIssuers,
     own_certificate: Vec<u8>,
+    /// OpenSSL's name and the standard one.
+    cipher: Option<(String, String)>,
     server_handle: Option<i64>,
     /// Set while `ALPNCallback` runs: what `setKeyCert` can still change.
     choice: Option<Arc<Choice>>,
+    flow: flow::Flow,
+    /// See [`liveness::set_quiet`].
+    quiet: bool,
 }
 
 enum PendingTlsEvent {
@@ -129,6 +137,12 @@ enum PendingTlsEvent {
     ServerTlsClientError(i64, i64, String, Option<String>),
     SocketData(i64, Vec<u8>),
     SocketEnd(i64),
+    SocketFlow(i64, flow::Tick),
+    /// Every write up to this one was sent.
+    SocketWrote(i64, u64),
+    SocketFinish(i64),
+    /// A `write()` after `end()` or `destroy()`.
+    SocketLateWrite(i64),
     SocketClose(i64),
     /// The socket was closed before a listener could hear it.
     SocketGone(i64),
@@ -257,6 +271,8 @@ fn servers() -> &'static Mutex<HashMap<i64, TlsServerState>> {
     TLS_SERVERS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// The collector locks this table too: nobody may allocate a JS value while
+/// holding it.
 fn sockets() -> &'static Mutex<HashMap<i64, TlsSocketState>> {
     TLS_SOCKETS.get_or_init(|| Mutex::new(HashMap::new()))
 }
@@ -266,11 +282,19 @@ fn pending_events() -> &'static Mutex<Vec<PendingTlsEvent>> {
 }
 
 fn next_tls_handle_id() -> i64 {
-    let lock = NEXT_TLS_HANDLE_ID.get_or_init(|| Mutex::new(0x70000));
+    let lock = NEXT_TLS_HANDLE_ID.get_or_init(|| Mutex::new(FIRST_TLS_HANDLE_ID));
     let mut guard = lock.lock().unwrap();
     let id = *guard;
     *guard += 1;
     id
+}
+
+/// Whether `handle` was a server or a socket that is closed.
+fn is_closed_tls_handle(handle: i64) -> bool {
+    let next = NEXT_TLS_HANDLE_ID.get().map(|next| *next.lock().unwrap());
+    next.is_some_and(|next| (FIRST_TLS_HANDLE_ID..next).contains(&handle))
+        && !is_tls_server_handle(handle)
+        && !sockets().lock().unwrap().contains_key(&handle)
 }
 
 fn nanbox_handle(handle: i64) -> f64 {
@@ -328,6 +352,12 @@ fn release_tls_tables_in_freed_ranges(freed: &perry_runtime::arena::thread_exit:
             !dead
         });
     }
+    if let Some(all) = TLS_SOCKETS.get() {
+        let mut all = all
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        all.values_mut().for_each(|s| s.flow.release(freed));
+    }
 }
 
 #[cfg(test)]
@@ -350,10 +380,10 @@ pub(crate) mod thread_exit_probe {
                 bound_host: String::new(),
                 listening: false,
                 active_connections: 0,
+                quiet_connections: 0,
                 closing: false,
                 close_event_queued: false,
                 tls: ServerTls::new(ServerOptions::default()).unwrap(),
-                ticket_keys: vec![0; 48],
                 allow_half_open: false,
                 pause_on_connect: false,
                 sni_callback,
@@ -389,6 +419,9 @@ fn scan_tls_roots_mut(visitor: &mut perry_runtime::gc::RuntimeRootVisitor<'_>) {
                 visitor.visit_i64_slot(&mut server.alpn_callback);
             }
         }
+    }
+    if let Ok(mut all) = sockets().lock() {
+        all.values_mut().for_each(|s| s.flow.scan(visitor));
     }
 }
 
@@ -570,14 +603,6 @@ unsafe fn validate_server_options(options: f64) -> (f64, bool, bool, Option<Vec<
 
     let scope = perry_ffi::TransientRootScope::enter();
     let options = scope.root_nanbox(options);
-    let session_timeout =
-        JSValue::from_bits(object_field(options.get(), "sessionTimeout").to_bits());
-    if !session_timeout.is_undefined() && !session_timeout.is_number() {
-        throw_type_error(
-            "The \"options.sessionTimeout\" property must be of type number",
-            "ERR_INVALID_ARG_TYPE",
-        );
-    }
     let sni_callback = object_field(options.get(), "SNICallback");
     if !js_is_undefined_or_null(sni_callback) && !is_closure_value(sni_callback) {
         throw_type_error(
@@ -604,27 +629,6 @@ unsafe fn validate_server_options(options: f64) -> (f64, bool, bool, Option<Vec<
     }
     let protocols = validate_alpn_protocols(alpn_value);
 
-    let ticket_keys = object_field(options.get(), "ticketKeys");
-    if !JSValue::from_bits(ticket_keys.to_bits()).is_undefined() {
-        if JSValue::from_bits(ticket_keys.to_bits()).is_any_string() {
-            throw_type_error(
-                "The \"options.ticketKeys\" property must be an ArrayBufferView",
-                "ERR_INVALID_ARG_TYPE",
-            );
-        }
-        let Some(bytes) = jsvalue_to_bytes(ticket_keys) else {
-            throw_type_error(
-                "The \"options.ticketKeys\" property must be an ArrayBufferView",
-                "ERR_INVALID_ARG_TYPE",
-            );
-        };
-        if bytes.len() != 48 {
-            throw_type_error(
-                "The \"options.ticketKeys\" property must be exactly 48 bytes",
-                "ERR_INVALID_ARG_VALUE",
-            );
-        }
-    }
     let allow_half_open =
         perry_runtime::value::js_is_truthy(object_field(options.get(), "allowHalfOpen")) != 0;
     let pause_on_connect =
@@ -657,8 +661,11 @@ unsafe fn failed_server_socket(server_handle: i64, servername: Option<String>) -
                 .get(&server_handle)
                 .map(|server| server.tls.certificate())
                 .unwrap_or_default(),
+            cipher: None,
             server_handle: Some(server_handle),
             choice: None,
+            flow: flow::Flow::default(),
+            quiet: false,
         },
     );
     socket_id
@@ -898,10 +905,10 @@ pub unsafe extern "C" fn js_tls_create_server(options_bits: i64, listener_bits: 
             bound_host: String::new(),
             listening: false,
             active_connections: 0,
+            quiet_connections: 0,
             closing: false,
             close_event_queued: false,
             tls,
-            ticket_keys: vec![0; 48],
             allow_half_open,
             pause_on_connect,
             sni_callback: sni_callback.get(),
@@ -950,8 +957,11 @@ pub unsafe extern "C" fn js_tls_tlssocket_constructor(socket_bits: i64, options_
             peer_certificate: Vec::new(),
             peer_issuers: PeerIssuers::default(),
             own_certificate: Vec::new(),
+            cipher: None,
             server_handle: None,
             choice: None,
+            flow: flow::Flow::default(),
+            quiet: false,
         },
     );
     handle
@@ -993,6 +1003,7 @@ pub unsafe extern "C" fn js_tls_server_listen(
         liveness::update_server(server, |server| {
             server.listening = true;
             server.active_connections = 0;
+            server.quiet_connections = 0;
             server.closing = false;
             server.close_event_queued = false;
         });
@@ -1089,38 +1100,13 @@ pub unsafe extern "C" fn js_tls_server_add_context(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_tls_server_get_ticket_keys(handle: i64) -> f64 {
-    let keys = servers()
-        .lock()
-        .unwrap()
-        .get(&handle)
-        .map(|server| server.ticket_keys.clone())
-        .unwrap_or_else(|| vec![0; 48]);
-    buffer_from_bytes(&keys)
+    server_tls(handle).map_or_else(|| undefined(), |tls| tls.ticket_keys_value())
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_tls_server_set_ticket_keys(handle: i64, value_bits: i64) {
-    let value = f64_from_raw_bits(value_bits);
-    if JSValue::from_bits(value.to_bits()).is_any_string() {
-        throw_type_error(
-            "The \"keys\" argument must be an ArrayBufferView",
-            "ERR_INVALID_ARG_TYPE",
-        );
-    }
-    let Some(bytes) = jsvalue_to_bytes(value) else {
-        throw_type_error(
-            "The \"keys\" argument must be an ArrayBufferView",
-            "ERR_INVALID_ARG_TYPE",
-        );
-    };
-    if bytes.len() != 48 {
-        throw_error(
-            "Ticket keys must be exactly 48 bytes",
-            "ERR_INVALID_ARG_VALUE",
-        );
-    }
-    if let Some(server) = servers().lock().unwrap().get_mut(&handle) {
-        server.ticket_keys = bytes;
+    if let Some(tls) = server_tls(handle) {
+        tls.set_ticket_keys_value(f64_from_raw_bits(value_bits));
     }
 }
 

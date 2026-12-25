@@ -91,8 +91,8 @@ fn strip_nullish_union(ty: &HirType) -> Option<&HirType> {
 ///
 /// `.length` takes a claim on the same terms as an element read: its fallback,
 /// `js_value_length_property_f64`, has ordinary property semantics.
-/// `test_gap_declared_field_type_refine_guarded.ts`
-/// and `test_gap_7853_declared_array_length_runtime_value.ts` still pin it: the
+/// `typescript/type-erasure/declared-field-type-refine-guarded.ts`
+/// and `typescript/type-erasure/declared-array-length-runtime-value.ts` still pin it: the
 /// same declaration is handed strings, plain objects, numbers, `null` and
 /// `undefined`, and every row must match node.
 ///
@@ -844,13 +844,11 @@ pub(crate) fn refine_type_from_init(ctx: &FnCtx<'_>, init: &Expr) -> Option<HirT
                         // NaN-boxed BufferHeader. Without this refinement
                         // they're typed `Any`, so the HMAC fast-path's
                         // `key_is_buffer` check can't identify a
-                        // `SecretKey` / `pbkdf2Sync` result as a Buffer —
+                        // `pbkdf2Sync` / `randomBytes` result as a Buffer —
                         // the call falls through to handle-dispatch
                         // (~3 mutex locks) instead of the inline-FFI
                         // literal-key fast path.
-                        "createSecretKey"
-                        | "generateKeySync"
-                        | "scryptSync"
+                        "scryptSync"
                         | "pbkdf2Sync"
                         | "argon2Sync"
                         | "decapsulate"
@@ -861,12 +859,6 @@ pub(crate) fn refine_type_from_init(ctx: &FnCtx<'_>, init: &Expr) -> Option<HirT
                         // Inventory helpers expose a `string[]` to JS.
                         "getHashes" | "getCiphers" | "getCurves" => {
                             return Some(HirType::Array(Box::new(HirType::String)));
-                        }
-                        // `generateKeyPairSync` returns a `{ publicKey,
-                        // privateKey }` object; tagging it lets callers
-                        // refine the field types downstream.
-                        "generateKeyPairSync" => {
-                            return Some(HirType::Named("CryptoKeyPair".into()));
                         }
                         _ => {}
                     }

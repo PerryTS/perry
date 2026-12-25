@@ -129,7 +129,7 @@ pub type TrapBody = unsafe extern "C-unwind" fn(*mut core::ffi::c_void);
 // the panic=abort runtime, and that function's LSDA (rust_eh_personality,
 // listing only the shim call) makes every OTHER call site in it a terminate
 // site, so a throw passing through such a frame failed phase 1 with
-// `_URC_FATAL_PHASE1_ERROR` (gap test_gap_7911, run_combinator).
+// `_URC_FATAL_PHASE1_ERROR` (language/promise/promise-all-fast-arm, run_combinator).
 unsafe extern "C" {
     /// The landing-pad shim (`src/ffi/perry_trap.ll`, compiled by build.rs):
     /// `invoke body(ctx)` under a catch-all pad with Perry's personality,
@@ -240,6 +240,9 @@ pub unsafe extern "C" fn js_run_entry(evaluate: i64, esm: i32) {
     } else if trap(|| evaluate()).is_none() {
         let error = js_get_exception();
         js_clear_exception();
+        // A dependency that throws ends the evaluation before the entry marks
+        // the checkpoint; the jobs it queued still run before its ticks.
+        crate::promise::microtasks::js_mark_entry_module_esm();
         crate::async_module::report_entry_error(error, 4);
     }
 }
@@ -401,6 +404,23 @@ pub(crate) fn exit_on_uncaught_listener_throw(value: f64) -> ! {
     hand_to_worker_base(value);
     print_uncaught(value);
     crate::process::exit_without_exit_listeners(7)
+}
+
+/// Run one callback of a host event: a signal, a datagram, a message of a
+/// Worker. An error it throws is an uncaught exception, as Node reports one
+/// out of a callback of its event loop, and `None` is returned; the caller goes
+/// on with its next event.
+///
+/// A throw skips the frames `callback` entered, so it holds the call and no
+/// Rust value that owns memory.
+pub fn run_host_callback<R>(callback: impl FnOnce() -> R) -> Option<R> {
+    let result = trap(callback);
+    if result.is_none() {
+        let error = js_get_exception();
+        js_clear_exception();
+        crate::os_hook_slots::emit_process_uncaught_exception(error);
+    }
+    result
 }
 
 /// End this thread's JS for an uncaught exception: a worker's base trap
@@ -771,12 +791,19 @@ pub(crate) unsafe fn uncaught_native_error_report(eh: *mut crate::error::ErrorHe
     }
 }
 
+/// The text of a thrown object's `message` or `stack`.
+fn uncaught_member_text(value: f64) -> String {
+    let text = crate::value::js_jsvalue_to_string(crate::builtins::key_as_text(value));
+    unsafe { string_header_to_string(text) }
+}
+
 /// Best-effort display of a thrown value for uncaught-exception reporting.
 /// Matches Node semantics roughly: Errors print `name: message` + stack,
 /// regular objects probe for `.message`/`.stack`, everything else goes
 /// through the generic `js_jsvalue_to_string` (which handles strings,
 /// numbers, booleans, arrays, user `[Symbol.toPrimitive]`, etc.).
 pub(crate) fn print_uncaught(value: f64) {
+    let value = crate::builtins::key_as_text(value);
     let bits = value.to_bits();
     let top16 = bits >> 48;
 
@@ -811,8 +838,7 @@ pub(crate) fn print_uncaught(value: f64) {
                     ptr as *const crate::object::ObjectHeader,
                     stack_key as *const crate::string::StringHeader,
                 );
-                let msg_str_ptr = crate::value::js_jsvalue_to_string(msg_val);
-                let msg_str = unsafe { string_header_to_string(msg_str_ptr) };
+                let msg_str = uncaught_member_text(msg_val);
                 if !msg_str.is_empty() && msg_str != "undefined" {
                     crate::agent_eprintln!("Uncaught exception: {}", msg_str);
                 } else {
@@ -827,8 +853,7 @@ pub(crate) fn print_uncaught(value: f64) {
                         crate::agent_eprintln!("Uncaught exception: {}", obj_str);
                     }
                 }
-                let stack_str_ptr = crate::value::js_jsvalue_to_string(stack_val);
-                let stack_str = unsafe { string_header_to_string(stack_str_ptr) };
+                let stack_str = uncaught_member_text(stack_val);
                 if !stack_str.is_empty() && stack_str != "undefined" {
                     crate::agent_eprintln!("{}", stack_str);
                 }

@@ -1,4 +1,4 @@
-// Fixture of test_gap_family_rest_lane_slot: plain JS classes (no field
+// Fixture of language/class/family-rest-lane-slot: plain JS classes (no field
 // declarations), so `Ray` and `Caster` are static class families whose keys
 // are their constructor stores.
 export class Ray {

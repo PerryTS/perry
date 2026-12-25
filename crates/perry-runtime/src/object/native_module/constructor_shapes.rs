@@ -82,6 +82,12 @@ fn native_parent(module: &str, name: &str) -> Option<fn() -> f64> {
         ("crypto", "Cipheriv" | "Decipheriv" | "#Hash" | "#Hmac" | "#Mac") => || {
             private_parent_value("crypto", crate::realm_decl! { native_key "#LazyTransform"; realm { "node:crypto.Cipheriv.<prototype>", receiver = "%NativeNamespace:crypto%", kind = prototype, instance = "node:crypto.Cipheriv.prototype.<prototype>", extends = "node:stream.Transform"; } })
         },
+        ("crypto", "#PublicKeyObject" | "#PrivateKeyObject") => {
+            || private_parent_value("crypto", "#AsymmetricKeyObject")
+        }
+        ("crypto", "#AsymmetricKeyObject" | "#SecretKeyObject") => {
+            || private_parent_value("crypto", "KeyObject")
+        }
         ("crypto", "Hash") => || {
             private_parent_value("crypto", crate::realm_decl! { native_key "#Hash"; realm { "node:crypto.Hash.prototype.constructor", receiver = "%NativeNamespace:crypto%", kind = constructor, instance = "node:crypto.Hash.prototype", extends = "node:crypto.Cipheriv.<prototype>"; } })
         },
@@ -282,7 +288,10 @@ pub(crate) fn link_parent(value: f64, parent: f64) -> f64 {
         let parent = crate::object::builtin_constructor_value("SyntaxError");
         return link_parent(ctor.get_nanbox_f64(), parent);
     }
-    if matches!((module, name), ("http" | "https" | "tls", "Server") | ("http" | "https", "Agent")) {
+    if (module, name) == ("tls", "Server") {
+        crate::tls::server_prototype::install(prototype(ctor.get_nanbox_f64()));
+    }
+    if matches!((module, name), ("http" | "https", "Server" | "Agent")) {
         let proto = prototype(ctor.get_nanbox_f64());
         let proto = scope.root_nanbox_f64(proto);
         if (module, name) == ("http", "Server") {
@@ -343,6 +352,12 @@ pub(crate) fn link_parent(value: f64, parent: f64) -> f64 {
     }
     if (module, name) == ("zlib", "#ZlibBase") {
         install_zlib_closed_getter(prototype(ctor.get_nanbox_f64()));
+    }
+    if (module, name) == ("crypto", "#AsymmetricKeyObject") {
+        let proto = prototype(ctor.get_nanbox_f64());
+        crate::key_object::install_asymmetric_prototype(
+            crate::value::js_nanbox_get_pointer(proto) as *mut ObjectHeader,
+        );
     }
     if (module, name) == ("crypto", "#LazyTransform") {
         let proto = prototype(ctor.get_nanbox_f64());

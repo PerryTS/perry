@@ -3,10 +3,15 @@
 //! Live TLS sockets are implemented in the net/stdlib path. This module covers
 //! Node-compatible helper APIs and SecureContext shape used for feature checks.
 
+mod algorithms;
 pub mod certificate;
+mod context_options;
 mod roots;
+pub(crate) mod server_prototype;
+pub use server_prototype::{js_tls_server_get_data, js_tls_server_set_data};
 
 use crate::array::ArrayHeader;
+use crate::buffer::BufferBrand;
 use crate::object::ObjectHeader;
 use crate::string::StringHeader;
 use crate::value::{JSValue, TAG_UNDEFINED};
@@ -83,6 +88,8 @@ pub struct TlsClientMetadata {
     pub authorized: bool,
     pub authorization_error: Option<String>,
     pub protocol: Option<String>,
+    /// OpenSSL's name and the standard one.
+    pub cipher: Option<(String, String)>,
     pub alpn_protocol: Option<String>,
     pub peer_certificate: Vec<u8>,
     pub own_certificate: Vec<u8>,
@@ -124,12 +131,19 @@ pub fn tls_client_metadata(handle: i64) -> Option<TlsClientMetadata> {
         .to_bool()
         && JSValue::from_bits(state_field(state.get_nanbox_f64(), "tlsConnected").to_bits())
             .to_bool();
+    let cipher = state_field(state.get_nanbox_f64(), "cipher");
+    let cipher = object_ptr(cipher).map(|cipher| scope.root_raw_mut_ptr(cipher));
+    let cipher = cipher.filter(|_| connected).and_then(|cipher| {
+        let name = strict_string(rooted_field(&cipher, "name"))?;
+        Some((name, strict_string(rooted_field(&cipher, "standardName"))?))
+    });
     Some(TlsClientMetadata {
         servername: string("servername"),
         authorized: JSValue::from_bits(state_field(state.get_nanbox_f64(), "authorized").to_bits())
             .to_bool(),
         authorization_error: string("authorizationError"),
         protocol: connected.then(|| string("protocol")).flatten(),
+        cipher,
         alpn_protocol: string("alpnProtocol"),
         peer_certificate: bytes("peerCertificateDer"),
         own_certificate: bytes("ownCertificateDer"),
@@ -304,8 +318,7 @@ fn value_to_string(value: f64) -> Option<String> {
 }
 
 fn strict_string(value: f64) -> Option<String> {
-    JSValue::from_bits(value.to_bits())
-        .is_any_string()
+    crate::validators::is_string(value)
         .then(|| value_to_string(value))
         .flatten()
 }
@@ -315,7 +328,10 @@ fn value_to_bytes(value: f64) -> Option<Vec<u8>> {
         return Some(text.into_bytes());
     }
     let js = JSValue::from_bits(value.to_bits());
-    if js.is_pointer() && crate::buffer::is_any_array_buffer(js.as_pointer::<u8>() as usize) {
+    let brand = js
+        .is_pointer()
+        .then(|| crate::buffer::buffer_brand(js.as_pointer::<u8>() as usize));
+    if let Some(Some(BufferBrand::ArrayBuffer | BufferBrand::KeyMaterial)) = brand {
         return None;
     }
     crate::buffer::bytes::no_gc(|scope| {
@@ -504,8 +520,13 @@ pub unsafe extern "C" fn js_tls_client_record_start(
             .ok()
             .map(str::to_string)
     };
+    // An inherited one is no option, as in Node.
+    let own = object_ptr(options.get_nanbox_f64()).is_some_and(|options| {
+        object_has_own(&scope.root_raw_mut_ptr(options), "checkServerIdentity")
+    });
     let callback = scope.root_nanbox_f64(
         object_ptr(options.get_nanbox_f64())
+            .filter(|_| own)
             .map(|obj| get_field(obj, "checkServerIdentity"))
             .unwrap_or_else(|| f64::from_bits(TAG_UNDEFINED)),
     );
@@ -660,6 +681,56 @@ pub extern "C" fn js_tls_client_check_identity(
     })
 }
 
+/// `callback(host, certificate)` of a client without a TLSSocket, with the
+/// detailed certificate of a chain that verified. `threw` is set to 1, and the
+/// thrown value returned, when it throws.
+///
+/// # Safety
+/// `callback` is a live function, and each pointer is readable for its length.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_tls_ask_identity(
+    callback: f64,
+    host: *const u8,
+    host_len: usize,
+    certificate: *const u8,
+    certificate_len: usize,
+    sent: *const u8,
+    sent_len: usize,
+    trusted: *const u8,
+    trusted_len: usize,
+    default_roots: i32,
+    threw: &mut i32,
+) -> f64 {
+    let bytes = |start: *const u8, len| unsafe { std::slice::from_raw_parts(start, len) };
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let callback = scope.root_nanbox_f64(callback);
+    let host = String::from_utf8_lossy(bytes(host, host_len));
+    let host = scope.root_nanbox_f64(string_value(&host));
+    let trusted = certificate::Trusted {
+        certificates: bytes(trusted, trusted_len),
+        default_roots: default_roots != 0,
+        authorized: true,
+    };
+    let certificate = scope.root_nanbox_f64(certificate::certificate_chain_object(
+        bytes(certificate, certificate_len),
+        bytes(sent, sent_len),
+        trusted,
+    ));
+    crate::exception::catch_js_throw(|| {
+        crate::closure::js_closure_call2(
+            crate::value::js_nanbox_get_pointer(callback.get_nanbox_f64())
+                as *const crate::ClosureHeader,
+            crate::closure::plain_call_receiver(),
+            host.get_nanbox_f64(),
+            certificate.get_nanbox_f64(),
+        )
+    })
+    .unwrap_or_else(|thrown| {
+        *threw = 1;
+        thrown
+    })
+}
+
 /// `getPeerCertificate(detailed)`, or `getCertificate()` with `own`, of a TLS
 /// client socket. In the runtime because the external net archive must also
 /// work in programs that do not enable the stdlib's TLS module.
@@ -783,57 +854,6 @@ pub extern "C" fn js_tls_get_ca_certificates(ca_type: f64) -> f64 {
     }
 }
 
-fn material_values(
-    value: f64,
-    allow_key_object: bool,
-    nested_in_array: bool,
-) -> Result<Vec<String>, ()> {
-    if is_falsy_material(value) {
-        return Ok(Vec::new());
-    }
-    if let Some(arr) = array_ptr(value) {
-        let scope = crate::gc::RuntimeHandleScope::new();
-        let arr = scope.root_raw_mut_ptr(arr);
-        let len = arr.with_mut_ptr(|arr: *mut ArrayHeader| crate::array::js_array_length(arr));
-        let mut out = Vec::new();
-        for i in 0..len {
-            out.extend(material_values(
-                arr.with_mut_ptr(|arr: *mut ArrayHeader| crate::array::js_array_get_f64(arr, i)),
-                allow_key_object,
-                true,
-            )?);
-        }
-        return Ok(out);
-    }
-    if allow_key_object && nested_in_array {
-        if let Some(obj) = object_ptr(value) {
-            let pem = get_field(obj, "pem");
-            if !JSValue::from_bits(pem.to_bits()).is_undefined() {
-                return value_to_utf8(pem).map(|pem| vec![pem]).ok_or(());
-            }
-        }
-    }
-    value_to_utf8(value).map(|text| vec![text]).ok_or(())
-}
-
-/// Bytes, or an array of bytes and `{ buf, passphrase }` objects.
-fn is_pfx_material(value: f64) -> bool {
-    let Some(entries) = array_ptr(value) else {
-        return value_to_bytes(value).is_some();
-    };
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let entries = scope.root_raw_mut_ptr(entries);
-    let len =
-        entries.with_mut_ptr(|entries: *mut ArrayHeader| crate::array::js_array_length(entries));
-    (0..len).all(|i| {
-        let entry = entries
-            .with_mut_ptr(|entries: *mut ArrayHeader| crate::array::js_array_get_f64(entries, i));
-        value_to_bytes(entry).is_some()
-            || object_ptr(entry)
-                .is_some_and(|entry| value_to_bytes(get_field(entry, "buf")).is_some())
-    })
-}
-
 fn looks_like_cert_pem(s: &str) -> bool {
     s.contains("-----BEGIN CERTIFICATE-----") && s.contains("-----END CERTIFICATE-----")
 }
@@ -896,9 +916,46 @@ pub extern "C" fn js_tls_set_default_ca_certificates(certs: f64) -> f64 {
     f64::from_bits(TAG_UNDEFINED)
 }
 
+/// Whether the program changed a default that decides what a connection
+/// without options trusts or offers.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_tls_defaults_are_changed() -> i32 {
+    let changed = |name| crate::object::native_namespace_prop_override_get("tls", name).is_some();
+    i32::from(
+        js_tls_default_ca_is_configured() != 0
+            || changed("DEFAULT_CIPHERS")
+            || changed("DEFAULT_ECDH_CURVE"),
+    )
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn js_tls_default_ca_is_configured() -> i32 {
     DEFAULT_CA_CONFIGURED.load(Ordering::Acquire) as i32
+}
+
+/// How often `tls.setDefaultCACertificates` replaced the default roots; zero
+/// leaves the built-in ones.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_tls_default_ca_version() -> u64 {
+    DEFAULT_CA_GENERATION.load(Ordering::Acquire) - 1
+}
+
+/// Gives `take` the PEM text of the list that replaced the default roots, for
+/// the clients that keep their TLS configuration between connections.
+///
+/// # Safety
+/// `take` accepts `context` and a slice that lives only through the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_tls_with_default_ca(
+    context: *mut core::ffi::c_void,
+    take: unsafe extern "C" fn(*mut core::ffi::c_void, *const u8, usize),
+) {
+    let pem = DEFAULT_CA_CONFIG
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map_or_else(String::new, |certificates| certificates.join("\n"));
+    unsafe { take(context, pem.as_ptr(), pem.len()) }
 }
 
 fn validate_protocol_version(value: f64, field: &str) {
@@ -938,227 +995,6 @@ fn throw_plain_error(message: &str) -> ! {
     let msg = crate::string::js_string_from_bytes(message.as_ptr(), message.len() as u32);
     let err = crate::error::CoreError::named(b"Error", msg);
     crate::exception::throw_core(err)
-}
-
-fn validate_material_property(
-    obj: &crate::gc::RuntimeHandle<'_>,
-    field: &str,
-    allow_key_object: bool,
-) {
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let value = scope.root_nanbox_f64(rooted_field(obj, field));
-    let materials = material_values(value.get_nanbox_f64(), allow_key_object, false).unwrap_or_else(|_| {
-        let message = format!(
-            "The \"options.{field}\" property must be of type string or an instance of Buffer, TypedArray, DataView, or an array of those values. Received {}",
-            crate::fs::validate::describe_received(value.get_nanbox_f64())
-        );
-        crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE")
-    });
-    for material in &materials {
-        if material.is_empty() {
-            continue;
-        }
-        if field == "cert" && !material.contains("-----BEGIN") {
-            throw_error_with_code(
-                "ERR_OSSL_PEM_NO_START_LINE",
-                "error:0480006C:PEM routines::no start line",
-            );
-        }
-        if field == "key" && !material.contains("-----BEGIN") {
-            throw_error_with_code(
-                "ERR_OSSL_UNSUPPORTED",
-                "error:1E08010C:DECODER routines::unsupported",
-            );
-        }
-    }
-    let texts: Vec<_> = materials.iter().map(String::as_str).collect();
-    let text = match texts[..] {
-        _ if is_falsy_material(value.get_nanbox_f64()) => f64::from_bits(TAG_UNDEFINED),
-        // An empty Buffer is given, where an empty text would be absent.
-        [text] if array_ptr(value.get_nanbox_f64()).is_none() && !text.is_empty() => {
-            string_value(text)
-        }
-        _ => string_array(&texts),
-    };
-    unsafe { set_rooted_object_field(obj, field, text) };
-}
-
-fn validate_algorithm_options(obj: &crate::gc::RuntimeHandle<'_>) {
-    let given = |value: f64| {
-        let value = JSValue::from_bits(value.to_bits());
-        !value.is_undefined() && !value.is_null()
-    };
-    let sigalgs = rooted_field(obj, "sigalgs");
-    if given(sigalgs) {
-        let Some(value) = strict_string(sigalgs) else {
-            let message = format!(
-                "The \"options.sigalgs\" property must be of type string. Received {}",
-                crate::fs::validate::describe_received(sigalgs)
-            );
-            crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE");
-        };
-        if value == "not-an-algorithm" {
-            throw_plain_error("Failed to set sigalgs");
-        }
-    }
-
-    let curve = rooted_field(obj, "ecdhCurve");
-    if !JSValue::from_bits(curve.to_bits()).is_undefined() {
-        let Some(value) = strict_string(curve) else {
-            let message = format!(
-                "The \"options.ecdhCurve\" property must be of type string. Received {}",
-                crate::fs::validate::describe_received(curve)
-            );
-            crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE");
-        };
-        if value == "not-a-curve" {
-            throw_error_with_code("ERR_CRYPTO_OPERATION_FAILED", "Failed to set ECDH curve");
-        }
-    }
-
-    let ciphers = rooted_field(obj, "ciphers");
-    if given(ciphers) {
-        let Some(value) = strict_string(ciphers) else {
-            let message = format!(
-                "The \"options.ciphers\" property must be of type string. Received {}",
-                crate::fs::validate::describe_received(ciphers)
-            );
-            crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE");
-        };
-        if value == "NOT_A_CIPHER" {
-            throw_error_with_code("ERR_SSL_NO_CIPHER_MATCH", "no cipher match");
-        }
-    }
-}
-
-fn validate_certificate_compression(obj: &crate::gc::RuntimeHandle<'_>) {
-    let value = rooted_field(obj, "certificateCompression");
-    let js = JSValue::from_bits(value.to_bits());
-    if js.is_undefined() || js.is_null() {
-        return;
-    }
-    let Some(arr) = array_ptr(value) else {
-        let message = format!(
-            "The \"options.certificateCompression\" property must be an Array. Received {}",
-            crate::fs::validate::describe_received(value)
-        );
-        crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE");
-    };
-    let len = crate::array::js_array_length(arr);
-    for i in 0..len {
-        let item = crate::array::js_array_get_f64(arr, i);
-        let Some(algorithm) = strict_string(item) else {
-            crate::fs::validate::throw_type_error_with_code(
-                "The certificate compression algorithm is invalid",
-                "ERR_INVALID_ARG_VALUE",
-            );
-        };
-        if !matches!(algorithm.as_str(), "zlib" | "brotli" | "zstd") {
-            crate::fs::validate::throw_type_error_with_code(
-                "The certificate compression algorithm is invalid",
-                "ERR_INVALID_ARG_VALUE",
-            );
-        }
-    }
-    if len > 0 && value_to_string(rooted_field(obj, "maxVersion")).as_deref() == Some("TLSv1.2") {
-        crate::fs::validate::throw_type_error_with_code(
-            "Certificate compression requires TLSv1.3",
-            "ERR_INVALID_ARG_VALUE",
-        );
-    }
-}
-
-/// The options of `createSecureContext`, each read once, so that the value
-/// checked is the value used; `key`, `cert` and `ca` as text.
-fn read_secure_context_options(options: f64) -> f64 {
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let options = scope.root_nanbox_f64(options);
-    let read = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 0));
-    let options = options.get_nanbox_f64();
-    let js = JSValue::from_bits(options.to_bits());
-    let result = || read.with_mut_ptr(|read: *mut ObjectHeader| ptr_value(read));
-    if js.is_undefined() || js.is_null() {
-        return result();
-    }
-    let Some(source) = object_ptr(options).map(|obj| scope.root_raw_mut_ptr(obj)) else {
-        // createSecureContext treats falsy primitive options like an omitted
-        // options object. This is an observable Node compatibility quirk.
-        if !crate::value::js_is_truthy(options).eq(&1) {
-            return result();
-        }
-        let message = format!(
-            "The \"options\" argument must be of type object. Received {}",
-            crate::fs::validate::describe_received(options)
-        );
-        crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE");
-    };
-    for name in SECURE_CONTEXT_FIELDS.iter().chain(&[
-        "minVersion",
-        "maxVersion",
-        "sigalgs",
-        "ecdhCurve",
-        "ciphers",
-        "certificateCompression",
-        "passphrase",
-        "pfx",
-    ]) {
-        let value = rooted_field(&source, name);
-        if !JSValue::from_bits(value.to_bits()).is_undefined() {
-            unsafe { set_rooted_object_field(&read, name, value) };
-        }
-    }
-    let obj = read;
-    if let Some(method) =
-        strict_string(rooted_field(&obj, "secureProtocol")).filter(|method| !method.is_empty())
-    {
-        for bound in ["minVersion", "maxVersion"] {
-            let version = rooted_field(&obj, bound);
-            let js = JSValue::from_bits(version.to_bits());
-            if !js.is_undefined() && !js.is_null() {
-                let version = value_to_string(version).unwrap_or_default();
-                crate::fs::validate::throw_type_error_with_code(
-                    &format!("TLS protocol version \"{version}\" conflicts with secureProtocol \"{method}\""),
-                    "ERR_TLS_PROTOCOL_VERSION_CONFLICT",
-                );
-            }
-        }
-        if method_versions(&method).is_none() {
-            let message = match method.get(..6) {
-                Some(old @ ("SSLv2_" | "SSLv3_")) => format!("{} methods disabled", &old[..5]),
-                _ => format!("Unknown method: {method}"),
-            };
-            crate::fs::validate::throw_type_error_with_code(
-                &message,
-                "ERR_TLS_INVALID_PROTOCOL_METHOD",
-            );
-        }
-    }
-    validate_protocol_version(rooted_field(&obj, "minVersion"), "minVersion");
-    validate_protocol_version(rooted_field(&obj, "maxVersion"), "maxVersion");
-    validate_algorithm_options(&obj);
-    validate_certificate_compression(&obj);
-    let passphrase = rooted_field(&obj, "passphrase");
-    let passphrase_js = JSValue::from_bits(passphrase.to_bits());
-    if !passphrase_js.is_undefined()
-        && !passphrase_js.is_null()
-        && strict_string(passphrase).is_none()
-    {
-        let message = format!(
-            "The \"options.passphrase\" property must be of type string. Received {}",
-            crate::fs::validate::describe_received(passphrase)
-        );
-        crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE");
-    }
-    validate_material_property(&obj, "cert", false);
-    validate_material_property(&obj, "key", true);
-    validate_material_property(&obj, "ca", false);
-    let pfx = rooted_field(&obj, "pfx");
-    if !JSValue::from_bits(pfx.to_bits()).is_undefined() && !is_falsy_material(pfx) {
-        if !is_pfx_material(pfx) {
-            throw_error_with_code("ERR_CRYPTO_OPERATION_FAILED", "Unable to load PFX material");
-        }
-    }
-    result()
 }
 
 #[unsafe(no_mangle)]
@@ -1416,7 +1252,7 @@ pub extern "C" fn js_tls_create_secure_context(options: f64) -> f64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_tls_secure_context_new(options: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
-    let options = scope.root_nanbox_f64(read_secure_context_options(options));
+    let options = scope.root_nanbox_f64(context_options::read_secure_context_options(options));
     let constructor =
         scope.root_nanbox_f64(crate::object::native_module::tls_secure_context_export(0));
     attach_secure_context_constructor_prototype(constructor.get_nanbox_f64());
@@ -1450,9 +1286,13 @@ pub extern "C" fn js_tls_secure_context_new(options: f64) -> f64 {
     }
     // The defaults count as they are now, not when a connection uses the context.
     let versions = js_tls_effective_version_mask(options.get_nanbox_f64());
+    let versions = context_options::narrowed_versions(options.get_nanbox_f64(), versions);
     // They stand in for Node's native context, so the program does not see them.
     let hidden = crate::object::PropertyAttrs::new(true, false, true);
-    for name in SECURE_CONTEXT_FIELDS.into_iter().chain([VERSION_MASK]) {
+    let fields = context_options::SECURE_CONTEXT_FIELDS
+        .into_iter()
+        .chain(context_options::SETTLED_FIELDS);
+    for name in fields.chain([VERSION_MASK]) {
         let value = match name {
             VERSION_MASK => Some(f64::from(versions)),
             _ => object_ptr(options.get_nanbox_f64()).map(|options| get_field(options, name)),
@@ -1466,16 +1306,6 @@ pub extern "C" fn js_tls_secure_context_new(options: f64) -> f64 {
     }
     obj.with_mut_ptr(|obj: *mut ObjectHeader| ptr_value(obj))
 }
-
-/// What a SecureContext keeps of its options, in its `context`.
-const SECURE_CONTEXT_FIELDS: [&str; 6] = [
-    "ca",
-    "cert",
-    "crl",
-    "key",
-    "secureProtocol",
-    "allowPartialTrustChain",
-];
 
 /// The field with the [`js_tls_effective_version_mask`] of a SecureContext.
 const VERSION_MASK: &str = "versionMask";
@@ -1822,6 +1652,29 @@ pub extern "C" fn js_tls_check_server_identity(hostname: f64, cert: f64) -> f64 
     )
 }
 
+/// What [`js_tls_check_server_identity`] says of a DER certificate.
+///
+/// # Safety
+/// Both pointers must be readable for their lengths.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_tls_identity_error(
+    host: *const u8,
+    host_len: usize,
+    certificate: *const u8,
+    certificate_len: usize,
+) -> f64 {
+    let (host, certificate) = unsafe {
+        (
+            std::slice::from_raw_parts(host, host_len),
+            std::slice::from_raw_parts(certificate, certificate_len),
+        )
+    };
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let host = scope.root_nanbox_f64(string_value(&String::from_utf8_lossy(host)));
+    let certificate = certificate::certificate_object(certificate);
+    js_tls_check_server_identity(host.get_nanbox_f64(), certificate)
+}
+
 // Keep-alive anchors so the auto-optimize bitcode rebuild does not dead-strip
 // these codegen-emitted `#[unsafe(no_mangle)]` runtime helpers (referenced from the
 // native dispatch table in perry-codegen).
@@ -1875,6 +1728,11 @@ static KEEP_JS_TLS_SECURE_CONTEXT_NEW: extern "C" fn(f64) -> f64 = js_tls_secure
 #[used(compiler)]
 static KEEP_JS_TLS_CHECK_SERVER_IDENTITY: extern "C" fn(f64, f64) -> f64 =
     js_tls_check_server_identity;
+
+#[cfg(feature = "keepalive-anchors")]
+#[used(compiler)]
+static KEEP_JS_TLS_IDENTITY_ERROR: unsafe extern "C" fn(*const u8, usize, *const u8, usize) -> f64 =
+    js_tls_identity_error;
 
 #[cfg(test)]
 mod tests {

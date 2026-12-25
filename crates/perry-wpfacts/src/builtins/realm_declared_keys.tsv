@@ -666,6 +666,7 @@ accessor	node:cluster.settings	__proto__	Object.prototype.__proto__.<get>	Object
 accessor	node:cluster.workers	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:console.default	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:constants.default	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
+accessor	node:crypto.KeyObject.prototype	type	node:crypto.KeyObject.prototype.type.<get>
 accessor	node:crypto.X509Certificate.prototype	issuerCertificate	node:crypto.X509Certificate.prototype.issuerCertificate.<get>
 accessor	node:crypto.constants	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:crypto.default	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
@@ -4560,6 +4561,8 @@ native	node:crypto.Hmac.prototype	constructor	node:crypto.Hmac.prototype.constru
 native	node:crypto.Hmac.prototype	digest	node:crypto.Hmac.prototype.digest
 native	node:crypto.Hmac.prototype	update	node:crypto.Hmac.prototype.update
 native	node:crypto.KeyObject.prototype	constructor	node:crypto.KeyObject
+native	node:crypto.KeyObject.prototype	equals	node:crypto.KeyObject.prototype.equals
+native	node:crypto.KeyObject.prototype	toCryptoKey	node:crypto.KeyObject.prototype.toCryptoKey
 native	node:crypto.Sign.prototype	constructor	node:crypto.Sign
 native	node:crypto.Verify.prototype	constructor	node:crypto.Verify
 native	node:crypto.X509Certificate.prototype	constructor	node:crypto.X509Certificate
@@ -6269,6 +6272,7 @@ native	node:process	hasUncaughtExceptionCaptureCallback	node:process.hasUncaught
 native	node:process	hrtime	process.hrtime
 native	node:process	initgroups	node:process.initgroups
 native	node:process	kill	process.kill
+native	node:process	loadEnvFile	process.loadEnvFile
 native	node:process	memoryUsage	process.memoryUsage
 native	node:process	nextTick	process.nextTick
 native	node:process	openStdin	process.openStdin
@@ -9517,8 +9521,11 @@ native	node:tls	getCertificateCompressionAlgorithms	node:tls.getCertificateCompr
 native	node:tls	getCiphers	node:tls.getCiphers
 native	node:tls	setDefaultCACertificates	node:tls.setDefaultCACertificates
 native	node:tls.SecureContext.prototype	constructor	node:tls.SecureContext
+native	node:tls.Server.prototype	_getServerData	node:tls.Server.prototype._getServerData
+native	node:tls.Server.prototype	_setServerData	node:tls.Server.prototype._setServerData
 native	node:tls.Server.prototype	addContext	node:tls.Server.prototype.addContext
 native	node:tls.Server.prototype	constructor	node:tls.Server
+native	node:tls.Server.prototype	getTicketKeys	node:tls.Server.prototype.getTicketKeys
 native	node:tls.Server.prototype	setSecureContext	node:tls.Server.prototype.setSecureContext
 native	node:tls.Server.prototype	setTicketKeys	node:tls.Server.prototype.setTicketKeys
 native	node:tls.TLSSocket.prototype	constructor	node:tls.TLSSocket
@@ -10210,6 +10217,7 @@ native	process	isPrototypeOf	Object.prototype.isPrototypeOf
 native	process	kill	process.kill
 native	process	listenerCount	process.listenerCount
 native	process	listeners	process.listeners
+native	process	loadEnvFile	process.loadEnvFile
 native	process	memoryUsage	process.memoryUsage
 native	process	nextTick	process.nextTick
 native	process	off	process.off
@@ -13379,6 +13387,7 @@ ns	process	initgroups
 ns	process	kill
 ns	process	listenerCount
 ns	process	listeners
+ns	process	loadEnvFile
 ns	process	memoryUsage
 ns	process	moduleLoadList
 ns	process	nextTick
@@ -13467,6 +13476,8 @@ ns	process.hrtime	length
 ns	process.hrtime	name
 ns	process.kill	length
 ns	process.kill	name
+ns	process.loadEnvFile	length
+ns	process.loadEnvFile	name
 ns	process.memoryUsage	length
 ns	process.memoryUsage	name
 ns	process.nextTick	length

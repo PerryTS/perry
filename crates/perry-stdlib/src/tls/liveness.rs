@@ -14,11 +14,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 static KEEPALIVE: AtomicUsize = AtomicUsize::new(0);
 
 pub(super) fn server_keeps_alive(server: &TlsServerState) -> bool {
-    server.listening || (server.closing && server.active_connections > 0)
+    server.listening || (server.closing && server.active_connections > server.quiet_connections)
 }
 
 pub(super) fn socket_keeps_alive(socket: &TlsSocketState) -> bool {
-    socket.server_side && socket.live_transport
+    socket.server_side && socket.live_transport && !socket.quiet
 }
 
 /// Apply one record's transition from `before` to `after`.
@@ -32,6 +32,32 @@ pub(super) fn step(before: bool, after: bool) {
             debug_assert!(previous > 0, "TLS keep-alive count underflow");
         }
         _ => {}
+    }
+}
+
+/// Note whether a socket has nothing left to receive or send, which keeps no
+/// loop alive while the program does not read what is held.
+pub(super) fn set_quiet(socket_id: i64, quiet: bool) {
+    let changed = {
+        let mut sockets = super::sockets().lock().unwrap();
+        let Some(socket) = sockets.get_mut(&socket_id).filter(|s| s.quiet != quiet) else {
+            return;
+        };
+        let before = socket_keeps_alive(socket);
+        socket.quiet = quiet;
+        step(before, socket_keeps_alive(socket));
+        socket.server_handle
+    };
+    let mut servers = super::servers().lock().unwrap();
+    if let Some(server) = changed.and_then(|server| servers.get_mut(&server)) {
+        update_server(server, |server| {
+            let count = server.quiet_connections;
+            server.quiet_connections = if quiet {
+                count + 1
+            } else {
+                count.saturating_sub(1)
+            };
+        });
     }
 }
 

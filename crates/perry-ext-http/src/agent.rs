@@ -34,9 +34,10 @@ mod tls_compat;
 pub(crate) use connect::{install_http_prototype, Connection};
 pub(crate) use session_cache::install_prototype;
 pub(crate) use tls_compat::{
-    default_https_agent_handle, emit_client_keylog, invalidate_tls_sessions_for_server_port,
-    merge_tls_defaults, parsed_pfx_identity, resumption, set_max_cached_sessions,
-    set_tls_session_authorized, tls_session_authorized, tls_session_for_request, TlsSessionEntry,
+    default_https_agent_handle, emit_client_keylog, has_ca,
+    invalidate_tls_sessions_for_server_port, merge_tls_defaults, parsed_pfx_identity,
+    refresh_tls_defaults, resumption, set_max_cached_sessions, set_tls_session_authorized,
+    tls_session_authorized, tls_session_for_request, TlsSessionEntry,
 };
 
 const PTR_MASK: u64 = 0x0000_FFFF_FFFF_FFFF;
@@ -477,6 +478,10 @@ pub(crate) fn scan_agent_roots(visitor: &mut GcRootVisitor<'_>, named: &mut Vec<
             Some(&mut agent.agent_keep_alive_timeout_buffer),
             Some(&mut agent.default_port),
             Some(&mut agent.max_cached_sessions),
+            Some(&mut agent.max_sockets),
+            Some(&mut agent.max_free_sockets),
+            Some(&mut agent.max_total_sockets),
+            Some(&mut agent.keep_alive_msecs),
             agent.session_cache.as_mut(),
             agent.options.as_mut(),
             agent.protocol.as_mut(),
@@ -515,6 +520,10 @@ pub(crate) fn retire_agent_roots(owner: u64) {
         agent.agent_keep_alive_timeout_buffer = 1000.0;
         agent.default_port = 0.0;
         agent.max_cached_sessions = 0.0;
+        agent.max_sockets = 0.0;
+        agent.max_free_sockets = 0.0;
+        agent.max_total_sockets = 0.0;
+        agent.keep_alive_msecs = 0.0;
         agent.session_cache = None;
         agent.options = None;
         agent.protocol = None;
@@ -678,7 +687,7 @@ pub unsafe extern "C" fn js_ext_http_agent_dispatch_method(
         let args: Vec<_> = args.iter().map(|arg| scope.root_nanbox(*arg)).collect();
         let method = connect::inherited(handle, &method);
         if !connect::is_function(method) {
-            return f64::from_bits(TAG_UNDEFINED);
+            return f64::from_bits(perry_ffi::HANDLE_METHOD_NOT_RUN);
         }
         let args: Vec<f64> = args.iter().map(|arg| arg.get()).collect();
         let this = perry_ffi::JsThis::from_f64(handle_value(handle));
@@ -1077,28 +1086,28 @@ pub extern "C" fn js_http_agent_set_protocol(handle: Handle, value: f64) {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_http_agent_set_max_sockets(handle: Handle, value: f64) {
     if let Some(agent) = get_handle_mut::<AgentHandle>(handle) {
-        agent.max_sockets = pool::number(value);
+        agent.max_sockets = plain_number(value);
     }
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_http_agent_set_max_free_sockets(handle: Handle, value: f64) {
     if let Some(agent) = get_handle_mut::<AgentHandle>(handle) {
-        agent.max_free_sockets = pool::number(value);
+        agent.max_free_sockets = plain_number(value);
     }
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_http_agent_set_max_total_sockets(handle: Handle, value: f64) {
     if let Some(agent) = get_handle_mut::<AgentHandle>(handle) {
-        agent.max_total_sockets = pool::number(value);
+        agent.max_total_sockets = plain_number(value);
     }
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_http_agent_set_keep_alive_msecs(handle: Handle, value: f64) {
     if let Some(agent) = get_handle_mut::<AgentHandle>(handle) {
-        agent.keep_alive_msecs = pool::number(value);
+        agent.keep_alive_msecs = plain_number(value);
     }
 }
 
@@ -1241,6 +1250,9 @@ mod tests {
         let handle = unsafe { js_http_agent_new(f64::from_bits(TAG_UNDEFINED)) };
         js_http_agent_set_max_sockets(handle, 4.0);
         assert_eq!(js_http_agent_max_sockets(handle), 4.0);
+        let null = f64::from_bits(JsValue::NULL.bits());
+        js_http_agent_set_max_sockets(handle, null);
+        assert_eq!(js_http_agent_max_sockets(handle).to_bits(), null.to_bits());
         js_http_agent_set_keep_alive(handle, 1.0);
         assert_js_bool(js_http_agent_keep_alive(handle), true);
         js_http_agent_set_keep_alive(handle, bool_f64(false));

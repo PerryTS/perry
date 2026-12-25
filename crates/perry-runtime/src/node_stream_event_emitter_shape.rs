@@ -442,7 +442,7 @@ fn emitter_view(target: f64, meta: &[u8]) -> Option<EmitterView> {
 /// key `meta`, as node's `events[meta]` reads it: its own key list lacks it,
 /// and so does its chain ([`chain_lacks_meta_events`]).
 fn meta_event_absent(events: *mut crate::object::ObjectHeader, flags: u16, meta: &[u8]) -> bool {
-    own_slot_in(events, flags, 0, meta) == Some(None) && chain_lacks_meta_events(events)
+    matches!(event_place(events, flags, 0, meta), Some(None)) && chain_lacks_meta_events(events)
 }
 
 /// The chain of `_events` holds no `newListener` / `removeListener`: a null
@@ -543,10 +543,105 @@ impl EmitterView {
     }
 }
 
+/// Where an event map holds an own plain data key: a slot its layout names,
+/// or an entry of its overflow, which takes the keys a program adds and then
+/// lists all of them.
+#[derive(Clone, Copy)]
+enum Place {
+    Slot(u32),
+    Entry(u32),
+}
+
+/// The place of the key `bytes` in the event map `map` (`flags` its header
+/// flags, validated by `ordinary_object`). `Some(None)` when it has no such
+/// own key, `None` when its keys cannot say so.
+#[inline(always)]
+fn event_place(
+    map: *mut crate::object::ObjectHeader,
+    flags: u16,
+    key_bits: u64,
+    bytes: &[u8],
+) -> Option<Option<Place>> {
+    // SAFETY: a live ordinary object. Without the shadow bit it has no overflow.
+    if unsafe { !crate::object::overflow::shadowed(map) } {
+        return own_slot_in(map, flags, key_bits, bytes).map(|slot| slot.map(Place::Slot));
+    }
+    overflow_place(map, flags, key_bits, bytes)
+}
+
+/// [`event_place`] of a map that can have an overflow. Out of line, so that
+/// an emitter without added keys pays one test.
+#[inline(never)]
+fn overflow_place(
+    map: *mut crate::object::ObjectHeader,
+    flags: u16,
+    key_bits: u64,
+    bytes: &[u8],
+) -> Option<Option<Place>> {
+    use crate::object::overflow;
+    // SAFETY: a live ordinary object; nothing here allocates.
+    unsafe {
+        let table = overflow::table(map);
+        if table.is_null() {
+            return own_slot_in(map, flags, key_bits, bytes).map(|slot| slot.map(Place::Slot));
+        }
+        // An index key can live outside the table.
+        if flags & crate::gc::OBJ_FLAG_HAS_DESCRIPTORS != 0
+            || bytes.first().is_some_and(u8::is_ascii_digit)
+        {
+            return None;
+        }
+        match overflow::find_bytes(table, bytes) {
+            None => Some(None),
+            Some(entry) => {
+                let attrs = overflow::entry_attrs(table as *const crate::array::ArrayHeader, entry);
+                (crate::object::key_attrs::entry_is_plain_writable_data(attrs)
+                    && overflow::get_from(table, map, entry)
+                        .is_some_and(|bits| bits != crate::value::TAG_HOLE))
+                .then_some(Some(Place::Entry(entry)))
+            }
+        }
+    }
+}
+
+impl Place {
+    /// # Safety
+    /// `event_place` named this place of the live `map`, which has not
+    /// gained or lost a key since.
+    unsafe fn read(self, map: *mut crate::object::ObjectHeader) -> f64 {
+        f64::from_bits(match self {
+            Place::Slot(slot) => slot_bits(map, slot),
+            Place::Entry(entry) => {
+                crate::object::overflow::get(map, entry).unwrap_or(crate::value::TAG_UNDEFINED)
+            }
+        })
+    }
+
+    /// # Safety
+    /// As [`Self::read`]; the map is not frozen.
+    unsafe fn store(self, map: *mut crate::object::ObjectHeader, value: f64) {
+        match self {
+            Place::Slot(slot) => {
+                crate::object::store_object_field_slot(map, slot as usize, value.to_bits())
+            }
+            Place::Entry(entry) => {
+                crate::object::overflow::store_own_value_entry(map, entry, value)
+            }
+        }
+    }
+}
+
+/// Does a key `map` lacks read `undefined` and add as an own key: a null
+/// `[[Prototype]]`, or an unwritten `%Object.prototype%` without the key?
+fn absent_key_is_free(map: *mut crate::object::ObjectHeader, flags: u16, event: f64) -> bool {
+    null_prototype(map, flags)
+        || (chain_lacks_meta_events(map)
+            && with_string_bytes(event, |bytes| !names_object_prototype_key(bytes)) == Some(true))
+}
+
 /// node's `_addListener(target, type, listener, prepend)` with no
 /// `newListener` listener, answered by the two shapes: `events[type]` is an
-/// own key of `_events` (a stream's preset key) or absent from a
-/// null-prototype map. No listener yet: `events[type] = listener;
+/// own key of `_events` or absent from it. No listener yet: `events[type] = listener;
 /// ++this._eventsCount`. One: the pair. Several: the list grows. The leak
 /// check runs as node's does. `false`, having changed nothing, otherwise.
 pub(super) fn add_listener_fast(target: f64, event: f64, listener: f64, prepend: bool) -> bool {
@@ -560,34 +655,28 @@ pub(super) fn add_listener_fast(target: f64, event: f64, listener: f64, prepend:
         return false;
     }
     let Some(Some(found)) = with_string_bytes(event, |bytes| {
-        own_slot_in(events_obj, events_flags, key_bits, bytes)
+        event_place(events_obj, events_flags, key_bits, bytes)
     }) else {
         return false;
     };
     match found {
-        Some(slot) => {
-            // SAFETY: `own_slot_in` resolved the inline slot on the live map.
-            let existing = f64::from_bits(unsafe { slot_bits(events_obj, slot) });
+        Some(place) => {
+            // SAFETY: `event_place` resolved the place on the live map.
+            let existing = unsafe { place.read(events_obj) };
             if is_undefined(existing) {
                 let Some(count) = view.count() else {
                     return false;
                 };
-                // SAFETY: an own plain data slot of the live, extensible,
+                // SAFETY: own plain data of the live, extensible,
                 // descriptor-free map; the funnel runs the barrier.
-                unsafe {
-                    crate::object::store_object_field_slot(
-                        events_obj,
-                        slot as usize,
-                        listener.to_bits(),
-                    )
-                };
+                unsafe { place.store(events_obj, listener) };
                 view.store_count(count + 1.0);
                 return true;
             }
-            add_more_listener(target, &view, slot, existing, listener, event, prepend)
+            add_more_listener(target, &view, place, existing, listener, event, prepend)
         }
         None => {
-            if !null_prototype(events_obj, events_flags) {
+            if !absent_key_is_free(events_obj, events_flags, event) {
                 return false;
             }
             add_absent_listener(&view, event, listener)
@@ -596,14 +685,14 @@ pub(super) fn add_listener_fast(target: f64, event: f64, listener: f64, prepend:
 }
 
 /// [`add_listener_fast`] when `type`'s one listener is a function
-/// (`existing`, at `_events`' own slot `slot`): node's pair
-/// (`[existing, listener]`, `pair[kEmitting] = 0`) into that slot, then the
-/// leak check. Any other `existing` is a list to node (its `kEmitting` read,
+/// (`existing`, at `place` of `_events`): node's pair
+/// (`[existing, listener]`, `pair[kEmitting] = 0`) into that place, then
+/// the leak check. Any other `existing` is a list to node (its `kEmitting` read,
 /// its own `push`): `false`, nothing changed, for the full path.
 fn add_more_listener(
     target: f64,
     view: &EmitterView,
-    slot: u32,
+    place: Place,
     existing: f64,
     listener: f64,
     event: f64,
@@ -625,19 +714,13 @@ fn add_more_listener(
     };
     let list = scope.root_nanbox_f64(new_listener_pair(first, second));
     {
-        // The map moved at most (a collection keeps its shape): the same own
-        // slot names `type`.
+        // The map moved at most (a collection keeps its keys): the same place
+        // names `type`.
         let Some((events_obj, _)) = ordinary_object(events.get_nanbox_f64()) else {
             unreachable!("a rooted live map stays an ordinary object");
         };
-        // SAFETY: the slot `own_slot_in` resolved on this map's unchanged shape.
-        unsafe {
-            crate::object::store_object_field_slot(
-                events_obj,
-                slot as usize,
-                list.get_nanbox_f64().to_bits(),
-            )
-        };
+        // SAFETY: the place `event_place` resolved on this map's unchanged keys.
+        unsafe { place.store(events_obj, list.get_nanbox_f64()) };
     }
     // The pair's length is 2; a `_maxListeners` that is not a Number takes
     // node's comparisons in the full check.
@@ -651,16 +734,12 @@ fn add_more_listener(
     true
 }
 
-/// [`add_listener_fast`] for a key absent from a null-prototype `_events`:
-/// the key-add transition, the count first (the add may grow the map's
-/// spill buffer); a refused add restores it.
+/// [`add_listener_fast`] for a key absent from `_events`: the count first
+/// (the add may allocate), then the key; a refused add restores the count.
 fn add_absent_listener(view: &EmitterView, event: f64, listener: f64) -> bool {
     let (events_obj, events_flags) = view.events_obj;
     let key_bits = event.to_bits();
     let key = with_string_bytes(event, |bytes| {
-        if own_slot_in(events_obj, events_flags, key_bits, bytes) != Some(None) {
-            return None;
-        }
         // The key-add edges are keyed by the interned heap string.
         let heap = key_bits & !crate::value::POINTER_MASK == crate::value::STRING_TAG;
         let ptr = (key_bits & crate::value::POINTER_MASK) as *const crate::StringHeader;
@@ -671,18 +750,14 @@ fn add_absent_listener(view: &EmitterView, event: f64, listener: f64) -> bool {
             crate::string::intern_lookup_bytes(bytes)
         }
     });
-    let Some(Some(key)) = key else {
-        return false;
-    };
+    let key = key
+        .flatten()
+        .filter(|_| null_prototype(events_obj, events_flags));
     let Some(count) = view.count() else {
-        return matches!(view.count, Count::Hole) && add_first_listener(view, key, listener);
+        return matches!(view.count, Count::Hole) && add_first_listener(view, key, event, listener);
     };
     view.store_count(count + 1.0);
-    // SAFETY: `emitter_view` and the lookup above proved the add's
-    // preconditions on `_events`: a class-less ordinary object, no frozen,
-    // sealed, non-extensible or descriptor flag, a null `[[Prototype]]`, the
-    // key absent from its own list and interned.
-    if !unsafe { crate::object::add_absent_key_to_null_proto_object(events_obj, key, listener) } {
+    if !add_absent_key(events_obj, key, event, listener) {
         restore_count(view, count);
         return false;
     }
@@ -692,18 +767,41 @@ fn add_absent_listener(view: &EmitterView, event: f64, listener: f64) -> bool {
 /// [`add_absent_listener`] on a layout emitter whose count is absent and not
 /// the next key in node's order: `_events[type] = listener`, then
 /// `_eventsCount` created as [`layout_create`] orders it.
-fn add_first_listener(view: &EmitterView, key: *const crate::StringHeader, listener: f64) -> bool {
+fn add_first_listener(
+    view: &EmitterView,
+    key: Option<*const crate::StringHeader>,
+    event: f64,
+    listener: f64,
+) -> bool {
     let target = crate::value::js_nanbox_pointer(view.target.0 as i64);
     let scope = crate::gc::RuntimeHandleScope::new();
     let target = scope.root_nanbox_f64(target);
-    // SAFETY: the preconditions `add_absent_listener` proved.
-    if !unsafe {
-        crate::object::add_absent_key_to_null_proto_object(view.events_obj.0, key, listener)
-    } {
+    if !add_absent_key(view.events_obj.0, key, event, listener) {
         return false;
     }
     super::adjust_events_count(target.get_nanbox_f64(), super::CountChange::Increment);
     true
+}
+
+/// `_events[type] = listener` for the absent key `event`: by the key-add
+/// transition when a null-prototype map has one for the interned `key`, else
+/// as the dynamic write that puts it in the map's overflow. `false`, having
+/// changed and allocated nothing, otherwise.
+fn add_absent_key(
+    map: *mut crate::object::ObjectHeader,
+    key: Option<*const crate::StringHeader>,
+    event: f64,
+    listener: f64,
+) -> bool {
+    // SAFETY: `emitter_view` and `add_listener_fast` proved the add's
+    // preconditions: a class-less ordinary object, no frozen, sealed,
+    // non-extensible or descriptor flag, the key absent.
+    unsafe {
+        key.is_some_and(|key| {
+            crate::object::overflow::table(map).is_null()
+                && crate::object::add_absent_key_to_null_proto_object(map, key, listener)
+        }) || crate::object::shape_store::try_dynamic_store(map, event, listener).is_some()
+    }
 }
 
 /// Undo [`EmitterView::store_count`] of a refused add: the previous own
@@ -745,14 +843,14 @@ pub(super) fn remove_only_listener_fast(target: f64, event: f64, listener: f64) 
     };
     let (events_obj, events_flags) = view.events_obj;
     let key_bits = event.to_bits();
-    let slot = with_string_bytes(event, |bytes| {
-        own_slot_in(events_obj, events_flags, key_bits, bytes)
+    let place = with_string_bytes(event, |bytes| {
+        event_place(events_obj, events_flags, key_bits, bytes)
     });
-    let Some(Some(Some(slot))) = slot else {
+    let Some(Some(Some(place))) = place else {
         return false;
     };
-    // SAFETY: the slot was resolved on the live map just validated.
-    let list = unsafe { slot_bits(events_obj, slot) };
+    // SAFETY: the place was resolved on the live map just validated.
+    let list = unsafe { place.read(events_obj) }.to_bits();
     let Count::Slot(_) = view.count else {
         return false;
     };
@@ -765,14 +863,8 @@ pub(super) fn remove_only_listener_fast(target: f64, event: f64, listener: f64) 
     view.store_count(count - 1.0);
     if shape_mode {
         // node: `events[type] = undefined`, an overwrite of the own slot.
-        // SAFETY: the own data slot of the live, descriptor-free map.
-        unsafe {
-            crate::object::store_object_field_slot(
-                events_obj,
-                slot as usize,
-                crate::value::TAG_UNDEFINED,
-            )
-        };
+        // SAFETY: own data of the live, descriptor-free map.
+        unsafe { place.store(events_obj, undefined_value()) };
         return true;
     }
     if count == 1.0 {
@@ -785,10 +877,14 @@ pub(super) fn remove_only_listener_fast(target: f64, event: f64, listener: f64) 
     // `delete events[type]`: the last-added key's rollback when it is one
     // (`object::delete_last_key`), else the full delete. Nothing reads the
     // emitter after it.
-    // SAFETY: `_events` is the live object validated above, `slot` its key's
-    // slot on its current shape; the delete re-validates the receiver.
-    let deleted =
-        unsafe { crate::object::delete_last_key::try_delete_last_added_key_at(events_obj, slot) };
+    let deleted = match place {
+        // SAFETY: `_events` is the live object validated above, `slot` its
+        // key's slot on its current shape; the delete re-validates the receiver.
+        Place::Slot(slot) => unsafe {
+            crate::object::delete_last_key::try_delete_last_added_key_at(events_obj, slot)
+        },
+        Place::Entry(_) => None,
+    };
     if deleted.is_none() {
         let _ = crate::object::delete_dynamic_value(view.events, event);
     }
@@ -846,8 +942,8 @@ pub(super) fn listeners_of_fast(target: f64, event: f64) -> Option<f64> {
                 return (bits != crate::value::TAG_HOLE).then_some(f64::from_bits(bits));
             }
         }
-        match own_slot_in(map, flags, event.to_bits(), bytes)? {
-            Some(slot) => Some(f64::from_bits(unsafe { slot_bits(map, slot) })),
+        match event_place(map, flags, event.to_bits(), bytes)? {
+            Some(place) => Some(unsafe { place.read(map) }),
             None if null_prototype(map, flags) => Some(undefined_value()),
             None => (!names_object_prototype_key(bytes) && chain_lacks_meta_events(map))
                 .then(undefined_value),
@@ -934,23 +1030,13 @@ mod method_body_tests {
         // A scalar suffices to test the storage operation; the public add
         // operation validates callability before entering this helper.
         let event = name_key(b"x");
-        // Object model step 4: a listener map's event keys are computed keys,
-        // which the map's overflow takes (§3.3); no key-add transition is
-        // learned for the fast helper, which declines and leaves the map and
-        // the count untouched until step 5's probe serves it.
-        set_key(new_events_object(), event, 17.0);
-        assert!(!add_listener_fast(target, event, 17.0, false));
+        // An event key is a computed key, which the map's overflow takes. The
+        // fast helper adds it there and counts it in the spilled state.
+        assert!(add_listener_fast(target, event, 17.0, false));
         assert_eq!(
             state_get(target, crate::runtime_state_key!(EVENTS_COUNT_KEY)),
-            0.0
+            1.0
         );
-        assert_eq!(
-            get_key(events, event).to_bits(),
-            crate::value::TAG_UNDEFINED
-        );
-        // The generic add the public path takes, then the count it keeps.
-        set_key(events, event, 17.0);
-        state_set(target, crate::runtime_state_key!(EVENTS_COUNT_KEY), 1.0);
         assert_eq!(get_key(events, event), 17.0);
         // A memo hit must stop answering after this key's attributes change.
         let descriptor = crate::object::js_object_alloc(0, 2);
@@ -1101,15 +1187,22 @@ mod method_body_tests {
             l2.to_bits()
         );
         assert_eq!(count(r), 1.0);
-        // A key the preset lacks, on an Object.prototype map: the full path.
-        let foo = name_key(b"foo");
-        assert!(!add_listener_fast(r, foo, l1, false));
+        // A key the preset lacks, on an Object.prototype map, is added too; a
+        // name that Object.prototype defines takes the full path.
+        let (foo, to_string) = (name_key(b"foo"), name_key(b"toString"));
         assert_eq!(
             listeners_of_fast(r, foo).map(f64::to_bits),
             Some(crate::value::TAG_UNDEFINED)
         );
-        assert!(listeners_of_fast(r, name_key(b"toString")).is_none());
+        assert!(!add_listener_fast(r, to_string, l1, false));
         assert_eq!(count(r), 1.0);
+        assert!(add_listener_fast(r, foo, l1, false));
+        assert_eq!(
+            listeners_of_fast(r, foo).map(f64::to_bits),
+            Some(l1.to_bits())
+        );
+        assert!(listeners_of_fast(r, to_string).is_none());
+        assert_eq!(count(r), 2.0);
         // Shape mode (the preset map): removing the only listener keeps the
         // key, holding undefined.
         let finish = name_key(b"finish");

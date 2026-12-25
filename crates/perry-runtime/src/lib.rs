@@ -282,6 +282,8 @@ pub mod iter_result;
 pub mod iterator_helpers;
 pub mod layout_slot;
 pub mod loop_interrupt;
+#[cfg(target_vendor = "apple")]
+mod macho_function_end;
 pub mod macos_bundle;
 pub mod map;
 pub mod math;
@@ -296,6 +298,8 @@ pub mod native_handle;
 pub(crate) mod native_wasm_v2;
 #[cfg(all(test, feature = "native-host-wasm"))]
 extern crate perry_wasm_host_native;
+pub mod crypto_key;
+pub mod key_object;
 pub mod native_payload;
 pub mod native_payload_abi;
 pub mod native_payload_buffer;

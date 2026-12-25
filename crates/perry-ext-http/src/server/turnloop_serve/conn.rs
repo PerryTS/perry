@@ -353,7 +353,7 @@ pub(crate) fn with_connections(server_handle: i64, mut visit: impl FnMut(&Rooted
 /// buffered but not yet completed are the host's to know"), so those bytes sit
 /// in `input` with `building` still `None`. Node counts that connection as
 /// active and leaves it open; treating it as idle destroyed a client mid-way
-/// through sending its request (#11586, `test_issue_4971_tls_connect_options`
+/// through sending its request (#11586, `node-suite/https/tls-connect-options`
 /// — the tokio implementation tracked this as `read_active`, and the turnloop
 /// port in b77aba634 dropped it).
 pub(crate) fn is_busy(id: &RootedSocket) -> bool {
@@ -699,6 +699,12 @@ fn decode_step(c: &mut Conn) -> Step {
                 );
                 let mut building = building_from(head);
                 building.body_limit = body_limit(c.server);
+                if building.body_limit.is_none() && !client_error::is_method(&building.method) {
+                    return Step::Failed(turnloop_http::Error::new(
+                        "HPE_INVALID_METHOD",
+                        "Invalid method encountered",
+                    ));
+                }
                 let length = last_header(&building.raw_headers, "content-length")
                     .and_then(|v| v.trim().parse::<u64>().ok());
                 if building
@@ -1473,8 +1479,14 @@ pub(crate) fn omits_body(conn_id: &RootedSocket, seq: u64) -> bool {
     .unwrap_or(false)
 }
 
-/// A streaming `res.write(chunk)`.
-pub(crate) fn send_body(conn_id: &RootedSocket, seq: u64, bytes: &[u8]) -> bool {
+/// A streaming `res.write(chunk)`. The callback contract is that of
+/// [`send_response_notified`].
+pub(crate) fn send_body_notified(
+    conn_id: &RootedSocket,
+    seq: u64,
+    bytes: &[u8],
+    notify: Option<&mut dyn FnMut() -> f64>,
+) -> bool {
     let framed = with_conn(conn_id, |c| {
         if !owns(c, seq) {
             return None;
@@ -1499,9 +1511,7 @@ pub(crate) fn send_body(conn_id: &RootedSocket, seq: u64, bytes: &[u8]) -> bool 
     let Some(Some(out)) = framed else {
         return false;
     };
-    if !out.is_empty() {
-        write_raw(conn_id, &out);
-    }
+    write_raw_notified(conn_id, &out, notify);
     true
 }
 
@@ -1535,12 +1545,7 @@ pub(crate) fn finish_body_notified(
     let Some(Some((out, framing))) = framed else {
         return false;
     };
-    // An empty tail has no write to attach the callback to.
-    let armed = if out.is_empty() {
-        false
-    } else {
-        write_raw_notified(conn_id, &out, notify)
-    };
+    let armed = write_raw_notified(conn_id, &out, notify);
     complete_response(conn_id, seq, framing);
     armed
 }
@@ -1901,8 +1906,8 @@ fn write_raw(conn_id: &RootedSocket, bytes: &[u8]) {
 }
 
 /// [`write_raw`] that registers the callback `notify` builds for these bytes.
-/// Returns false, without calling `notify`, when there is no live connection
-/// to write to or no `notify`.
+/// Returns false, without calling `notify`, when there is no live connection to
+/// write to, no `notify`, or nothing to wait for.
 fn write_raw_notified(
     conn_id: &RootedSocket,
     bytes: &[u8],
@@ -1912,7 +1917,8 @@ fn write_raw_notified(
         write_raw(conn_id, bytes);
         return false;
     };
-    if bytes.is_empty() || !conn_id.is_current() {
+    // An empty write waits for the ones ahead of it, and is done without any.
+    if !conn_id.is_current() || bytes.is_empty() && !net::writes_ahead(conn_id.value()) {
         return false;
     }
     let callback = notify();
@@ -2477,6 +2483,7 @@ fn on_upgrade(id: &RootedSocket, building: Building) {
         0,
     );
     im.http_version = if building.version == 0 { "1.0" } else { "1.1" }.to_string();
+    im.complete = true;
     let request_handle = alloc_incoming_message(im);
     incoming_socket_assign(request_handle, id.value());
     #[cfg(test)]

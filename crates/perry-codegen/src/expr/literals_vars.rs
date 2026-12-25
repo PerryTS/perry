@@ -320,7 +320,7 @@ pub(crate) fn with_non_escaping_read<T>(
 /// leaves its string as it is ([`operand_keeps_string`]): a comparison yields
 /// a boolean, and no step of it hands an operand string to user code
 /// (`s === f(s)` keeps its argument read marking).
-pub(crate) fn compare_operand_read(ctx: &FnCtx<'_>, left: &Expr, right: &Expr) -> Option<u32> {
+fn compare_operand_read(ctx: &FnCtx<'_>, left: &Expr, right: &Expr) -> Option<u32> {
     let direct = |direct: &Expr, other: &Expr| match direct {
         Expr::LocalGet(id) if !expr_reads(other, *id) && operand_keeps_string(ctx, other, *id) => {
             Some(*id)
@@ -330,6 +330,40 @@ pub(crate) fn compare_operand_read(ctx: &FnCtx<'_>, left: &Expr, right: &Expr) -
     direct(left, right).or_else(|| direct(right, left))
 }
 
+/// Lower the comparison `left` / `right` through `f`, with the binding it only
+/// compares read as non-escaping ([`compare_operand_read`]). An import is
+/// written by whatever code the other operand runs, so that one runs none.
+pub(crate) fn with_compare_operand_read<T>(
+    ctx: &mut FnCtx<'_>,
+    left: &Expr,
+    right: &Expr,
+    f: impl FnOnce(&mut FnCtx<'_>) -> T,
+) -> T {
+    if let Some(id) = compare_operand_read(ctx, left, right) {
+        return with_non_escaping_read(ctx, id, f);
+    }
+    match (left, right) {
+        (Expr::ExternFuncRef { name, .. }, other) | (other, Expr::ExternFuncRef { name, .. })
+            if is_plain_literal(other) =>
+        {
+            with_non_escaping_import(ctx, name, f)
+        }
+        _ => f(ctx),
+    }
+}
+
+/// [`with_non_escaping_read`] for the import `name`.
+pub(crate) fn with_non_escaping_import<T>(
+    ctx: &mut FnCtx<'_>,
+    name: &str,
+    f: impl FnOnce(&mut FnCtx<'_>) -> T,
+) -> T {
+    let saved = ctx.non_escaping_import.replace(name.to_string());
+    let result = f(ctx);
+    ctx.non_escaping_import = saved;
+    result
+}
+
 /// Does evaluating `operand` (and coercing its value) after an unmarked read
 /// of `id` leave the string that read took as it is? An append to a
 /// sole-owned string grows it in place, so the earlier read would see the
@@ -337,31 +371,130 @@ pub(crate) fn compare_operand_read(ctx: &FnCtx<'_>, left: &Expr, right: &Expr) -
 /// assignments, so an operand that assigns `id` nowhere keeps it. Any other
 /// binding (a capture, a box, a module binding) is written by whatever code
 /// the operand runs, a call or a coercion's `valueOf` / `toString`, so only an
-/// operand that runs no user code keeps it: a primitive literal, `id.length`,
-/// and a binary operation on those.
+/// operand that runs no user code keeps it ([`runs_no_user_code`]).
 pub(crate) fn operand_keeps_string(ctx: &FnCtx<'_>, operand: &Expr, id: u32) -> bool {
     if persistent_binding(ctx, id) {
-        runs_no_user_code(operand, id)
+        runs_no_user_code(ctx, operand, &Expr::LocalGet(id))
     } else {
         !expr_assigns(operand, id)
     }
 }
 
-fn runs_no_user_code(expr: &Expr, id: u32) -> bool {
-    match expr {
+fn is_plain_literal(expr: &Expr) -> bool {
+    matches!(
+        expr,
         Expr::Undefined
-        | Expr::Null
-        | Expr::Bool(_)
-        | Expr::Number(_)
-        | Expr::Integer(_)
-        | Expr::String(_) => true,
+            | Expr::Null
+            | Expr::Bool(_)
+            | Expr::Number(_)
+            | Expr::Integer(_)
+            | Expr::String(_)
+    )
+}
+
+/// A primitive literal, a local proven to hold a primitive, the `.length` of
+/// `string` (a binding read), and the operators on those. A declared type is no
+/// proof: an object behind it runs its `valueOf` when it is coerced.
+fn runs_no_user_code(ctx: &FnCtx<'_>, expr: &Expr, string: &Expr) -> bool {
+    match expr {
+        _ if is_plain_literal(expr) => true,
+        Expr::LocalGet(id) | Expr::Update { id, .. } => {
+            crate::type_analysis::local_is_number(ctx, *id)
+                || crate::codegen::facts_number_locals::cell_is_number(ctx, *id)
+                || crate::scope_env::int_cell::is_int_cell(ctx, *id)
+                || crate::rooting::expr_is_inert_primitive(ctx, expr)
+        }
         Expr::PropertyGet {
             object, property, ..
-        } => property == "length" && matches!(object.as_ref(), Expr::LocalGet(read) if *read == id),
+        } => {
+            property == "length"
+                && match (object.as_ref(), string) {
+                    (Expr::LocalGet(read), Expr::LocalGet(id)) => read == id,
+                    (Expr::ExternFuncRef { name: read, .. }, Expr::ExternFuncRef { name, .. }) => {
+                        read == name
+                    }
+                    _ => false,
+                }
+        }
+        Expr::Unary { operand, .. } => runs_no_user_code(ctx, operand, string),
         Expr::Binary { left, right, .. } => {
-            runs_no_user_code(left, id) && runs_no_user_code(right, id)
+            runs_no_user_code(ctx, left, string) && runs_no_user_code(ctx, right, string)
         }
         _ => false,
+    }
+}
+
+/// The string and the operands of a read of one of its characters
+/// (`s.charCodeAt(i)`, `s[i]`). Its result is a number or a one-character
+/// string of its own, never a view of the string. Every operand must run no
+/// user code; [`receiver_free_string_method`] is the list for a method call
+/// whose operands may, on a plain slot that they do not assign.
+pub(crate) fn character_read(expr: &Expr) -> Option<(&Expr, &[Expr])> {
+    match expr {
+        Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } => {
+            match callee.as_ref() {
+                Expr::PropertyGet {
+                    object, property, ..
+                } if matches!(
+                    property.as_str(),
+                    "charCodeAt" | "codePointAt" | "charAt" | "at"
+                ) =>
+                {
+                    Some((object, args))
+                }
+                _ => None,
+            }
+        }
+        Expr::IndexGet { object, index, .. } => Some((object, std::slice::from_ref(index))),
+        _ => None,
+    }
+}
+
+/// The operands of `temp?.charCodeAt(i)`, `temp?.[i]` or `temp?.length`: a
+/// body that reads `temp` for a nullish test and one fact about its string.
+fn optional_character_read(body: &Expr, temp: u32) -> Option<&[Expr]> {
+    let is_temp = |expr: &Expr| matches!(expr, Expr::LocalGet(id) if *id == temp);
+    let Expr::Conditional {
+        condition,
+        then_expr,
+        else_expr,
+        ..
+    } = body
+    else {
+        return None;
+    };
+    let nullish_test = matches!(condition.as_ref(),
+        Expr::Compare { left, right, .. } if is_temp(left) && matches!(right.as_ref(), Expr::Null));
+    let (string, operands) = match else_expr.as_ref() {
+        Expr::PropertyGet {
+            object, property, ..
+        } if property == "length" => (object.as_ref(), &[][..]),
+        other => character_read(other)?,
+    };
+    (nullish_test && matches!(then_expr.as_ref(), Expr::Undefined) && is_temp(string))
+        .then_some(operands)
+}
+
+/// Lower `f`, a read of `string` through [`character_read`], with `string`
+/// read as non-escaping when it is a binding and nothing `operands` run can
+/// append to it. A getter that a program adds to `String.prototype` sees the
+/// string of an index past its end; the runtime's
+/// `string_property_get_canonical` marks that one held.
+pub(crate) fn with_character_read<T>(
+    ctx: &mut FnCtx<'_>,
+    string: &Expr,
+    operands: &[Expr],
+    f: impl FnOnce(&mut FnCtx<'_>) -> T,
+) -> T {
+    let quiet = |ctx: &FnCtx<'_>| {
+        operands
+            .iter()
+            .all(|operand| runs_no_user_code(ctx, operand, string))
+    };
+    match string {
+        Expr::LocalGet(id) if quiet(ctx) => with_non_escaping_read(ctx, *id, f),
+        Expr::ExternFuncRef { name, .. } if quiet(ctx) => with_non_escaping_import(ctx, name, f),
+        _ => f(ctx),
     }
 }
 
@@ -410,9 +543,17 @@ pub(crate) fn receiver_free_string_method(property: &str) -> bool {
 /// than its loads, so `codegen::closure::returned_capture` does not answer
 /// for it.
 pub(crate) fn string_read_marks_held(ctx: &FnCtx<'_>, id: u32) -> bool {
-    (persistent_binding(ctx, id) || ctx.string_accumulator_locals.is_append_target(&id))
-        && (matches!(ctx.local_type_hint(&id), Some(HirType::String))
-            || ctx.string_accumulator_locals.is_accumulator(&id))
+    let persistent = persistent_binding(ctx, id);
+    let appended = ctx.string_accumulator_locals.is_append_target(&id);
+    match ctx.local_type_hint(&id) {
+        Some(HirType::String) => persistent || appended,
+        Some(HirType::Number | HirType::Int32 | HirType::Boolean | HirType::BigInt) => {
+            ctx.string_accumulator_locals.is_accumulator(&id)
+        }
+        // The function that appends to a persistent binding can know it for a
+        // string where this one does not.
+        _ => persistent && appended || ctx.string_accumulator_locals.is_accumulator(&id),
+    }
 }
 
 /// A binding other code can write: a capture, a box or a module binding.
@@ -448,6 +589,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
         // undefined. Used both as `void 0` (a common idiom for `undefined`)
         // and `void (sideEffect = 42)` for discarding an assignment value.
         Expr::Void(operand) => {
+            ctx.discard_this_expr = true;
             let _ = lower_expr(ctx, operand)?;
             Ok(double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)))
         }
@@ -532,9 +674,12 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
         // This lets closures read captured outer variables, regular
         // functions read their own params/lets, and any function read
         // module-scope `let`s (the ones in `hir.init` at top level).
-        Expr::ScopedTemp { id, value, body } => {
-            crate::rooting::lower_scoped_binding(ctx, *id, value, body)
-        }
+        Expr::ScopedTemp { id, value, body } => match optional_character_read(body, *id) {
+            Some(operands) => with_character_read(ctx, value, operands, |ctx| {
+                crate::rooting::lower_scoped_binding(ctx, *id, value, body)
+            }),
+            None => crate::rooting::lower_scoped_binding(ctx, *id, value, body),
+        },
         Expr::LocalGet(id) => {
             crate::codegen::arguments::ensure_arguments_object(ctx, *id);
             if let Some(value) = facts_const_number::read(ctx, *id) {
@@ -1592,13 +1737,8 @@ pub(crate) fn bind_lowered_value_to_local(
         emit_root_nanbox_store_for_expr(ctx, v, &g_ref, value);
     }
     super::record_native_arena_owner_assignment(ctx, id, value);
-    if ctx.receiver_descriptors.contains_buffer_view(id)
-        || matches!(
-            value,
-            Expr::BufferAlloc { .. } | Expr::BufferAllocUnsafe(_) | Expr::Uint8ArrayNew(_)
-        )
-    {
-        super::update_buffer_view_for_assignment(ctx, id, value, v);
+    if ctx.receiver_descriptors.contains_buffer_view(id) {
+        super::end_buffer_view_at_assignment(ctx, id);
     }
     super::record_int_facts_for_local_set(ctx, id, value);
     // Soft fallback: drop the store on the floor for missing

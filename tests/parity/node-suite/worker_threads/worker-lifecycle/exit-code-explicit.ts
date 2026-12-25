@@ -2,7 +2,7 @@ import { Worker } from "node:worker_threads";
 
 process.chdir("tests/parity/node-suite/worker_threads/worker-lifecycle");
 
-const worker = new Worker("./exit-codes-worker.cjs", {
+const worker = new Worker("./fixtures/exit-codes-worker.cjs", {
   workerData: "explicit",
 });
 const events: string[] = [];

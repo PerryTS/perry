@@ -12,7 +12,7 @@ async function main() {
   });
   console.log("eval:", evalMessage);
   const fileMessage = await new Promise((resolve) => {
-    const worker = new Worker("./entry-retention-worker.cjs");
+    const worker = new Worker("./fixtures/entry-retention-worker.cjs");
     worker.on("message", resolve);
   });
   console.log("file dynamic import:", fileMessage);

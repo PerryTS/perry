@@ -216,6 +216,10 @@ fn promise_producers_without_a_promise_token_are_detected() {
         detect_for_source(r#"const a: any = Array; a[["from", "Async"].join("")]({ length: 0 });"#);
     assert!(computed.uses_computed_member_keys);
     assert!(detect_for_source("new AsyncDisposableStack().disposeAsync();").uses_promises);
+    assert!(
+        detect_for_source(r#"import { setTimeout as wait } from "node:timers/promises"; wait(1);"#)
+            .uses_promises
+    );
 }
 
 #[test]
@@ -929,18 +933,18 @@ fn mathc4_pair_features_equal_the_final_hir() {
     set.namespace_pairs = true;
     perry_hir::set_patched_builtins(std::sync::Arc::new(set));
     for source in [
-        include_str!("../../../../../../../tests/parity/language/math/test_gap_ns_verdict_k_after.ts"),
-        include_str!("../../../../../../../tests/parity/language/math/test_gap_ns_verdict_k_chain.ts"),
-        include_str!("../../../../../../../tests/parity/language/math/test_gap_ns_verdict_k_defprop.ts"),
-        include_str!("../../../../../../../tests/parity/language/math/test_gap_ns_verdict_k_globalkey.ts"),
-        include_str!("../../../../../../../tests/parity/language/math/test_gap_ns_verdict_k_global.ts"),
-        include_str!("../../../../../../../tests/parity/language/math/test_gap_ns_verdict_k_local.ts"),
-        include_str!("../../../../../../../tests/parity/language/math/test_gap_ns_verdict_k_nowrite.ts"),
-        include_str!("../../../../../../../tests/parity/language/math/test_gap_ns_verdict_r_alias.ts"),
-        include_str!("../../../../../../../tests/parity/language/math/test_gap_ns_verdict_r_assign.ts"),
-        include_str!("../../../../../../../tests/parity/language/math/test_gap_ns_verdict_r_computed.ts"),
-        include_str!("../../../../../../../tests/parity/language/math/test_gap_ns_verdict_r_escape_alias.ts"),
-        include_str!("../../../../../../../tests/parity/language/math/test_gap_ns_verdict_r_escape.ts"),
+        include_str!("../../../../../../../tests/parity/language/math/ns-verdict-k-after.ts"),
+        include_str!("../../../../../../../tests/parity/language/math/ns-verdict-k-chain.ts"),
+        include_str!("../../../../../../../tests/parity/language/math/ns-verdict-k-defprop.ts"),
+        include_str!("../../../../../../../tests/parity/language/math/ns-verdict-k-globalkey.ts"),
+        include_str!("../../../../../../../tests/parity/language/math/ns-verdict-k-global.ts"),
+        include_str!("../../../../../../../tests/parity/language/math/ns-verdict-k-local.ts"),
+        include_str!("../../../../../../../tests/parity/language/math/ns-verdict-k-nowrite.ts"),
+        include_str!("../../../../../../../tests/parity/language/math/ns-verdict-r-alias.ts"),
+        include_str!("../../../../../../../tests/parity/language/math/ns-verdict-r-assign.ts"),
+        include_str!("../../../../../../../tests/parity/language/math/ns-verdict-r-computed.ts"),
+        include_str!("../../../../../../../tests/parity/language/math/ns-verdict-r-escape-alias.ts"),
+        include_str!("../../../../../../../tests/parity/language/math/ns-verdict-r-escape.ts"),
         "console.log(globalThis.JSON.parse(process.argv[2] ?? \"1\"), Reflect.ownKeys(new Proxy({}, {})), Math.cos(0));",
     ] {
         let ast = perry_parser::parse_typescript(source, "entry.ts").expect("parse");

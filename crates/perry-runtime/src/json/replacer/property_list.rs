@@ -220,16 +220,11 @@ pub(crate) unsafe fn stringify_array_with_array_replacer(
         buf.push_str("null");
         return;
     }
-    if STRINGIFY_STACK.with(|s| s.borrow().contains(&(ptr as usize))) {
-        let msg = "Converting circular structure to JSON";
-        let msg_ptr = js_string_from_bytes(msg.as_ptr(), msg.len() as u32);
-        crate::exception::throw_core(crate::error::CoreError::type_error(msg_ptr));
-    }
-    STRINGIFY_STACK.with(|s| s.borrow_mut().push(ptr as usize));
+    super::super::open_array(ptr as usize);
 
     let scope = crate::gc::RuntimeHandleScope::new();
-    let array = scope.root_raw_const_ptr(ptr as *const crate::ArrayHeader);
-    let len = array.with_const_ptr(|arr: *const crate::ArrayHeader| (*arr).length);
+    let array = crate::array::RootedIterArray::new(&scope, ptr as *const crate::ArrayHeader);
+    let len = (*array.arr()).length;
     if len == 0 {
         buf.push_str("[]");
         STRINGIFY_STACK.with(|s| s.borrow_mut().pop());
@@ -247,21 +242,12 @@ pub(crate) unsafe fn stringify_array_with_array_replacer(
                 buf.push_str(indent);
             }
         }
-        // A nested value can grow this array, so read each element from the
-        // live header instead of one pointer captured before the first one.
-        let elem = array.with_const_ptr(|arr: *const crate::ArrayHeader| {
-            let arr = crate::array::clean_arr_ptr(arr);
-            *(crate::array::array_elements_ptr(arr) as *const f64).add(i as usize)
-        });
-        // TAG_HOLE: a sparse hole surfaces to `toJSON` as `undefined`.
-        let elem = if elem.to_bits() == crate::value::TAG_HOLE {
-            f64::from_bits(TAG_UNDEFINED)
-        } else {
-            elem
-        };
+        // A nested value can change this array, so each element is read from
+        // the array as it is now.
+        let scope = crate::gc::RuntimeHandleScope::new();
         // Root before the index key allocates, then run `toJSON` on the element
         // with its stringified index, as the function-replacer walk does.
-        let elem = scope.root_nanbox_f64(elem);
+        let elem = scope.root_nanbox_f64(array.get(i));
         let index = i.to_string();
         let index_ptr = js_string_from_bytes(index.as_ptr(), index.len() as u32);
         let elem = scope.root_nanbox_f64(super::apply_to_json_keyed(
@@ -301,27 +287,20 @@ pub(crate) unsafe fn extract_string_array(ptr: *const u8) -> Vec<Vec<u8>> {
     // is exactly as susceptible to the GC_FLAG_FORWARDED array-growth stub as
     // any other array pointer in this file — resolve before the header read.
     let scope = crate::gc::RuntimeHandleScope::new();
-    let array = scope.root_raw_const_ptr(crate::array::clean_arr_ptr(
-        ptr as *const crate::ArrayHeader,
-    ));
-    if array.with_const_ptr(|arr: *const crate::ArrayHeader| arr.is_null()) {
+    let arr = crate::array::clean_arr_ptr(ptr as *const crate::ArrayHeader);
+    if arr.is_null() {
         return Vec::new();
     }
+    let array = crate::array::RootedIterArray::new(&scope, arr);
     // The initial length bounds the walk even if user code grows the array.
-    let len = array.with_const_ptr(|arr: *const crate::ArrayHeader| (*arr).length);
+    let len = (*arr).length;
     // Coerce in array order before deduplicating: wrapper conversion can run
     // user code even when its resulting name already appears in the list.
     let mut keys = Vec::new();
     for i in 0..len {
-        // That user code can grow the array into a new allocation, so resolve
-        // the live header and its elements for each element instead of reusing
-        // one pointer captured before the first coercion.
-        let element = array.with_const_ptr(|arr: *const crate::ArrayHeader| {
-            let arr = crate::array::clean_arr_ptr(arr);
-            let elements = crate::array::array_elements_ptr(arr) as *const f64;
-            *elements.add(i as usize)
-        });
-        if let Some(key) = json_property_list_key(element) {
+        // That user code can change the array, so each element is read from
+        // the array as it is now.
+        if let Some(key) = json_property_list_key(array.get(i)) {
             keys.push(key);
         }
     }

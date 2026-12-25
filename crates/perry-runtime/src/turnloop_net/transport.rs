@@ -1237,6 +1237,22 @@ pub unsafe fn queued_bytes(core: *mut TransportCore, link: OwnerLink) -> usize {
     bind(core, link, "").map_or(0, |(c, _)| total_queued(c))
 }
 
+/// Whether the kernel holds data, an end or a failure of this connection that
+/// the loop has not read. `false` while it connects, and on Windows, where the
+/// read the loop has posted takes them before they can be seen.
+///
+/// # Safety
+/// See [`bind`].
+pub unsafe fn has_pending_read(core: *mut TransportCore, link: OwnerLink) -> bool {
+    let Ok((c, _)) = bind(core, link, "") else {
+        return false;
+    };
+    let Some(entry) = c.entry.as_ref().filter(|e| !e.connecting && !e.closing) else {
+        return false;
+    };
+    with_driver(|driver| super::write_queue::unread(driver, entry.handle)).unwrap_or(false)
+}
+
 /// The local endpoint (`server.address()`, `socket.localAddress`).
 ///
 /// # Safety

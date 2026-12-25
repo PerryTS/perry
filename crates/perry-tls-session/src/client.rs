@@ -18,34 +18,31 @@
 //!   builder.
 //! * **Certificate revocation lists.** `WebPkiServerVerifier` owns a CRL list,
 //!   and its builder parses CRLs. No caller here accepts a CRL, so the client
-//!   verifies with [`WebPkiVerifier`]: exactly the steps `WebPkiServerVerifier`
-//!   takes when its CRL list is empty.
+//!   verifies with [`NodeVerifier`], which trusts what Node trusts.
 //!
-//! What the client negotiates and checks does not change: the same suites in the
-//! same order, key-exchange groups, protocol versions, roots, signature
-//! algorithms, hostname check, ALPN and SNI. The tests pin every copied part to
+//! What the client negotiates is the same: suites in the same order,
+//! key-exchange groups, protocol versions, roots, ALPN and SNI. The signature
+//! algorithms are ring's and the ECDSA ones it lacks. The tests pin every copied part to
 //! ring's provider, so a rustls upgrade that changes one fails them.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use turnloop_tls::rustls::{
     self,
-    client::{
-        danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
-        verify_server_cert_signed_by_trust_anchor, verify_server_name,
-    },
+    client::danger::ServerCertVerifier,
     crypto::{
         ring::{cipher_suite, DEFAULT_KX_GROUPS},
         CipherSuiteCommon, CryptoProvider, GetRandomFailed, KeyProvider, SecureRandom,
         WebPkiSupportedAlgorithms,
     },
-    pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer, ServerName, UnixTime},
-    server::ParsedCertificate,
+    pki_types::PrivateKeyDer,
     sign::SigningKey,
-    DigitallySignedStruct, Error, RootCertStore, SignatureScheme, SupportedCipherSuite,
-    Tls13CipherSuite,
+    Error, RootCertStore, SignatureScheme, SupportedCipherSuite, Tls13CipherSuite,
 };
 use webpki::ring as alg;
+
+use crate::nist;
+use crate::verify::{permissive::AcceptAnyChain, NodeVerifier};
 
 /// ring's TLS 1.3 suite `suite`, for TLS over TCP: the same common values,
 /// HKDF and AEAD, without the QUIC key builder.
@@ -86,13 +83,19 @@ static CIPHER_SUITES: [SupportedCipherSuite; 9] = [
 ];
 
 /// ring's signature verification algorithms, as ring's provider names them
-/// (rustls keeps that value private to `rustls::crypto::ring`).
-static SIGNATURE_ALGORITHMS: WebPkiSupportedAlgorithms = WebPkiSupportedAlgorithms {
+/// (rustls keeps that value private to `rustls::crypto::ring`), and those of
+/// [`nist`], which OpenSSL has beside them.
+pub(crate) static SIGNATURE_ALGORITHMS: WebPkiSupportedAlgorithms = WebPkiSupportedAlgorithms {
     all: &[
         alg::ECDSA_P256_SHA256,
         alg::ECDSA_P256_SHA384,
         alg::ECDSA_P384_SHA256,
         alg::ECDSA_P384_SHA384,
+        nist::P256_SHA512,
+        nist::P384_SHA512,
+        nist::P521_SHA256,
+        nist::P521_SHA384,
+        nist::P521_SHA512,
         alg::ED25519,
         alg::RSA_PSS_2048_8192_SHA256_LEGACY_KEY,
         alg::RSA_PSS_2048_8192_SHA384_LEGACY_KEY,
@@ -104,14 +107,27 @@ static SIGNATURE_ALGORITHMS: WebPkiSupportedAlgorithms = WebPkiSupportedAlgorith
         alg::RSA_PKCS1_2048_8192_SHA384_ABSENT_PARAMS,
         alg::RSA_PKCS1_2048_8192_SHA512_ABSENT_PARAMS,
     ],
+    // TLS 1.3 takes only the first algorithm of a scheme, whose curve it names.
     mapping: &[
         (
             SignatureScheme::ECDSA_NISTP384_SHA384,
-            &[alg::ECDSA_P384_SHA384, alg::ECDSA_P256_SHA384],
+            &[
+                alg::ECDSA_P384_SHA384,
+                alg::ECDSA_P256_SHA384,
+                nist::P521_SHA384,
+            ],
         ),
         (
             SignatureScheme::ECDSA_NISTP256_SHA256,
-            &[alg::ECDSA_P256_SHA256, alg::ECDSA_P384_SHA256],
+            &[
+                alg::ECDSA_P256_SHA256,
+                alg::ECDSA_P384_SHA256,
+                nist::P521_SHA256,
+            ],
+        ),
+        (
+            SignatureScheme::ECDSA_NISTP521_SHA512,
+            &[nist::P521_SHA512, nist::P384_SHA512, nist::P256_SHA512],
         ),
         (SignatureScheme::ED25519, &[alg::ED25519]),
         (
@@ -186,125 +202,93 @@ pub fn secure_random(out: &mut [u8]) -> Result<(), GetRandomFailed> {
     SystemRandom.fill(out)
 }
 
-/// Server certificate verification against `roots`: the chain, its validity
-/// at `now`, and the server name. What `WebPkiServerVerifier` does with no
-/// CRLs, which is the only way any client here configures it.
-#[derive(Debug)]
-pub struct WebPkiVerifier {
-    roots: Arc<RootCertStore>,
-    algorithms: WebPkiSupportedAlgorithms,
-}
-
-impl WebPkiVerifier {
-    pub fn new(roots: impl Into<Arc<RootCertStore>>, provider: &CryptoProvider) -> Self {
-        Self {
-            roots: roots.into(),
-            algorithms: provider.signature_verification_algorithms,
-        }
-    }
-}
-
-impl ServerCertVerifier for WebPkiVerifier {
-    fn verify_server_cert(
-        &self,
-        end_entity: &CertificateDer<'_>,
-        intermediates: &[CertificateDer<'_>],
-        server_name: &ServerName<'_>,
-        _ocsp_response: &[u8],
-        now: UnixTime,
-    ) -> Result<ServerCertVerified, Error> {
-        let cert = ParsedCertificate::try_from(end_entity)?;
-        verify_server_cert_signed_by_trust_anchor(
-            &cert,
-            &self.roots,
-            intermediates,
-            now,
-            self.algorithms.all,
-        )?;
-        verify_server_name(&cert, server_name)?;
-        Ok(ServerCertVerified::assertion())
-    }
-
-    fn verify_tls12_signature(
-        &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        dss: &DigitallySignedStruct,
-    ) -> Result<HandshakeSignatureValid, Error> {
-        rustls::crypto::verify_tls12_signature(message, cert, dss, &self.algorithms)
-    }
-
-    fn verify_tls13_signature(
-        &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        dss: &DigitallySignedStruct,
-    ) -> Result<HandshakeSignatureValid, Error> {
-        rustls::crypto::verify_tls13_signature(message, cert, dss, &self.algorithms)
-    }
-
-    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        self.algorithms.supported_schemes()
-    }
-}
-
-/// `rejectUnauthorized: false`: no trust or name validation, but the peer
-/// still proves possession of its key (turnloop-tls's behaviour, unchanged).
-#[derive(Debug)]
-struct Unverified {
-    algorithms: WebPkiSupportedAlgorithms,
-}
-
-impl ServerCertVerifier for Unverified {
-    fn verify_server_cert(
-        &self,
-        _: &CertificateDer<'_>,
-        _: &[CertificateDer<'_>],
-        _: &ServerName<'_>,
-        _: &[u8],
-        _: UnixTime,
-    ) -> Result<ServerCertVerified, Error> {
-        Ok(ServerCertVerified::assertion())
-    }
-
-    fn verify_tls12_signature(
-        &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        dss: &DigitallySignedStruct,
-    ) -> Result<HandshakeSignatureValid, Error> {
-        rustls::crypto::verify_tls12_signature(message, cert, dss, &self.algorithms)
-    }
-
-    fn verify_tls13_signature(
-        &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        dss: &DigitallySignedStruct,
-    ) -> Result<HandshakeSignatureValid, Error> {
-        rustls::crypto::verify_tls13_signature(message, cert, dss, &self.algorithms)
-    }
-
-    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        self.algorithms.supported_schemes()
-    }
-}
-
-/// The Mozilla roots plus every certificate in `extra_ca_pem`.
-pub fn default_roots(extra_ca_pem: &[u8]) -> Result<RootCertStore, Error> {
-    let mut roots = RootCertStore::empty();
-    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    for cert in CertificateDer::pem_slice_iter(extra_ca_pem) {
-        roots.add(cert.map_err(|e| Error::General(e.to_string()))?)?;
-    }
-    Ok(roots)
-}
-
 /// `turnloop_tls::ClientConfig::new(options, unix_seconds)`, built from
 /// [`client_provider`] (unless `options.provider` names one) and
-/// [`WebPkiVerifier`]. Same roots, protocol versions, ALPN, SNI and
-/// `reject_unauthorized` handling.
+/// [`NodeVerifier`]. Same roots, protocol versions, ALPN and SNI.
 pub fn client_config(
+    mut options: turnloop_tls::ClientOptions,
+    unix_seconds: u64,
+) -> Result<turnloop_tls::ClientConfig, Error> {
+    let mut roots = RootCertStore::empty();
+    // A `ca` replaces the extra certificates too.
+    let mut extra = Vec::new();
+    match options.ca.take() {
+        Some(ca) => {
+            for cert in ca {
+                roots.add(cert)?;
+            }
+        }
+        None => {
+            roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+            extra.push(std::mem::take(&mut options.extra_ca_pem));
+        }
+    }
+    config_with(
+        NodeVerifier::new(roots.into(), &extra, false),
+        options,
+        unix_seconds,
+    )
+}
+
+/// [`client_config`] that trusts the certificates of `pem` alone, an empty text
+/// nothing: what `tls.setDefaultCACertificates` asks for.
+pub fn client_config_trusting(
+    pem: Vec<u8>,
+    options: turnloop_tls::ClientOptions,
+    unix_seconds: u64,
+) -> Result<turnloop_tls::ClientConfig, Error> {
+    let verifier = NodeVerifier::new(RootCertStore::empty().into(), &[pem], false);
+    config_with(verifier, options, unix_seconds)
+}
+
+/// The one configuration of every connection of a client such as `fetch`. It is
+/// built again each time `tls.setDefaultCACertificates` replaces the roots.
+pub struct SharedConfig(Mutex<Option<(u64, Result<turnloop_tls::ClientConfig, String>)>>);
+
+impl SharedConfig {
+    #[allow(clippy::new_without_default, reason = "only statics hold one")]
+    pub const fn new() -> Self {
+        Self(Mutex::new(None))
+    }
+
+    /// `replaced` is `perry_ffi::replaced_default_ca`. `environment` gives the
+    /// extra PEM texts to trust, and whether to refuse an unauthorized server.
+    pub fn get<'a>(
+        &self,
+        alpn: &[&[u8]],
+        replaced: impl FnOnce(Option<u64>) -> Option<(u64, Vec<u8>)>,
+        environment: impl FnOnce() -> (&'a [Vec<u8>], bool),
+    ) -> Result<turnloop_tls::ClientConfig, String> {
+        let mut built = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let known = built.as_ref().map(|(version, _)| *version);
+        let replaced = replaced(known);
+        let version = replaced.as_ref().map_or(0, |(version, _)| *version);
+        if let Some((_, config)) = built.as_ref().filter(|(it, _)| *it == version) {
+            return config.clone();
+        }
+        let (extra, reject_unauthorized) = environment();
+        let options = turnloop_tls::ClientOptions {
+            alpn: alpn.iter().map(|name| name.to_vec()).collect(),
+            ca: None,
+            extra_ca_pem: extra.join(&b'\n'),
+            reject_unauthorized,
+            enable_sni: true,
+            provider: None,
+        };
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |now| now.as_secs());
+        let config = match replaced {
+            Some((_, pem)) => client_config_trusting(pem, options, now),
+            None => client_config(options, now),
+        }
+        .map_err(|e| e.to_string());
+        built.insert((version, config)).1.clone()
+    }
+}
+
+fn config_with(
+    verifier: NodeVerifier,
     options: turnloop_tls::ClientOptions,
     unix_seconds: u64,
 ) -> Result<turnloop_tls::ClientConfig, Error> {
@@ -313,22 +297,10 @@ pub fn client_config(
         None => Arc::new(client_provider()),
     };
     let time = turnloop_tls::HostTime::new(unix_seconds);
-    let roots = match options.ca {
-        Some(ca) => {
-            let mut roots = RootCertStore::empty();
-            for cert in ca {
-                roots.add(cert)?;
-            }
-            roots
-        }
-        None => default_roots(&options.extra_ca_pem)?,
-    };
     let verifier: Arc<dyn ServerCertVerifier> = if options.reject_unauthorized {
-        Arc::new(WebPkiVerifier::new(roots, &provider))
+        Arc::new(verifier)
     } else {
-        Arc::new(Unverified {
-            algorithms: provider.signature_verification_algorithms,
-        })
+        Arc::new(AcceptAnyChain)
     };
     let mut config = rustls::ClientConfig::builder_with_details(provider, time.time_provider())
         .with_safe_default_protocol_versions()?

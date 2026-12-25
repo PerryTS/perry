@@ -363,6 +363,10 @@ pub enum SerializedValue {
     /// only when a FileHandle can actually exist.
     DetachedFileHandle,
 
+    /// A `KeyObject` or `CryptoKey`. The reader makes a key of its own from the
+    /// copy; own properties do not cross, as in Node.
+    Key(crate::key_object::KeyCopy),
+
     /// An array slot that holds no value (`[1, , 3]`). Only appears as an
     /// element of `Array`.
     Hole,
@@ -464,7 +468,7 @@ pub use clone_write::{
 pub(crate) use transfer_list::structured_clone_transfer_sequence;
 pub use transfer_list::{js_worker_transfer_sequence, worker_data_transfer_sequence};
 
-pub(crate) use crate::thread_hook_slots::fs_thread_codec;
+pub(crate) use crate::thread_hook_slots::{fs_thread_codec, key_thread_codec};
 
 /// Human-readable name for a GC object type that cannot cross a thread
 /// boundary. Used only to build the TypeError message (#6185).

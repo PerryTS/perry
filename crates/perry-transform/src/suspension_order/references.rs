@@ -4,7 +4,7 @@
 
 use perry_hir::stable_hash::same_expr_structure;
 use perry_hir::types::{LocalId, Type};
-use perry_hir::{CompareOp, Expr, Module, Stmt, WithSetFallback};
+use perry_hir::{CompareOp, Expr, ImportSpecifier, Module, ModuleKind, Stmt, WithSetFallback};
 use std::cell::RefCell;
 use std::collections::HashSet;
 
@@ -15,6 +15,8 @@ struct ModuleNames {
     reassigned: HashSet<LocalId>,
     /// Properties defined with a getter, so reading one can run code.
     accessors: HashSet<String>,
+    /// Names imported from a compiled module, which may assign them again.
+    imported: HashSet<String>,
 }
 
 thread_local! {
@@ -28,6 +30,16 @@ pub(crate) fn scan_module(module: &Module) {
         names
             .accessors
             .extend(class.getters.iter().map(|(name, _)| name.clone()));
+    }
+    for import in &module.imports {
+        if import.is_native || import.module_kind != ModuleKind::NativeCompiled {
+            continue;
+        }
+        for specifier in &import.specifiers {
+            if let ImportSpecifier::Named { local, .. } = specifier {
+                names.imported.insert(local.clone());
+            }
+        }
     }
     perry_hir::walker::module_for_each_expr(module, &mut |expr| match expr {
         Expr::LocalSet(id, _) | Expr::Update { id, .. } => {
@@ -266,6 +278,7 @@ fn is_static_path(expr: &Expr) -> bool {
         | Expr::StaticMethodCall { .. }
         | Expr::SuperMethodCall { .. }
         | Expr::NativeMethodCall { .. } => false,
+        Expr::ExternFuncRef { name, .. } => !NAMES.with(|n| n.borrow().imported.contains(name)),
         _ => {
             let mut leaf = true;
             perry_hir::walker::walk_expr_children(expr, &mut |_| leaf = false);
@@ -325,6 +338,14 @@ mod tests {
         }
     }
 
+    fn extern_ref(name: &str) -> Expr {
+        Expr::ExternFuncRef {
+            name: name.to_string(),
+            param_types: Vec::new(),
+            return_type: Type::Any,
+        }
+    }
+
     fn store(target: Expr, key: Expr, value: Expr) -> Expr {
         Expr::PutValueSet {
             receiver: Box::new(target.clone()),
@@ -342,6 +363,7 @@ mod tests {
         let names = ModuleNames {
             reassigned: reassigned.iter().copied().collect(),
             accessors: accessors.iter().map(|name| name.to_string()).collect(),
+            imported: HashSet::from(["live".to_string()]),
         };
         NAMES.with(|n| *n.borrow_mut() = names);
     }
@@ -395,6 +417,8 @@ mod tests {
             (Expr::This, false),
             (member(Expr::This, "items"), true),
             (member(Expr::GlobalThisExpr, "console"), false),
+            (extern_ref("live"), true),
+            (extern_ref("js_helper"), false),
             (call(Expr::FuncRef(1), Vec::new()), true),
         ] {
             let text = format!("{object:?}");

@@ -17,7 +17,7 @@ pub(in crate::gc) fn gc_bump_malloc_trigger_with_snapshot(
     // window's parse size, with two regimes:
     //
     //   * Tiny parses (<= 1 MB of arena growth) — the
-    //     `test_memory_json_churn` shape: 5 k iters × ~13 KB per
+    //     `language/json/memory-json-churn` shape: 5 k iters × ~13 KB per
     //     parse into a fragmented arena, where a small parse can still
     //     force one fresh 1 MB block while GC is suppressed. Allow
     //     repeated bumps here, but clamp them to the collector's

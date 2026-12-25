@@ -459,8 +459,7 @@ extern "C" fn buffer_constructor_thunk(
     let buf = if value_js.is_undefined() || value_js.is_null() {
         crate::buffer::js_buffer_alloc(0, 0)
     } else if value_js.is_number() {
-        let size = value as i32;
-        crate::buffer::js_buffer_alloc_unsafe(size)
+        crate::buffer::js_buffer_alloc(crate::buffer::js_buffer_validate_size(value), 0)
     } else {
         let second = crate::value::JSValue::from_bits(encoding_or_offset.to_bits());
         let third = crate::value::JSValue::from_bits(length.to_bits());
@@ -1022,6 +1021,14 @@ fn attach_assert_prototype(constructor_value: f64) {
 }
 
 fn attach_crypto_key_object_shape(closure_addr: usize, constructor_value: f64) {
+    // The export and a key that is made first both attach it. A program can
+    // delete `from`, but not `prototype`.
+    let prototype = crate::closure::closure_get_dynamic_prop(closure_addr, "prototype");
+    if prototype.to_bits() != crate::value::TAG_UNDEFINED {
+        return;
+    }
+    // Raw locals stay stable across the allocating installs below.
+    let _no_move = crate::gc::GcSuppressScope::new();
     let from_value = bound_native_callable_export_value("crypto.KeyObject", "from");
     crate::closure::closure_set_dynamic_prop(closure_addr, "from", from_value);
     super::set_builtin_property_attrs(
@@ -1030,7 +1037,7 @@ fn attach_crypto_key_object_shape(closure_addr: usize, constructor_value: f64) {
         super::PropertyAttrs::new(true, false, true),
     );
 
-    let proto = crate::realm_decl! { birth js_object_alloc(0, 0); realm { "node:crypto.KeyObject.prototype", members = { constructor; }; } };
+    let proto = crate::realm_decl! { birth js_object_alloc(0, 0); realm { "node:crypto.KeyObject.prototype", members = { constructor; type = accessor(get = "node:crypto.KeyObject.prototype.type.<get>"); toCryptoKey; equals; [Symbol.toStringTag] = "KeyObject"; }; } };
     if proto.is_null() {
         return;
     }
@@ -1044,6 +1051,8 @@ fn attach_crypto_key_object_shape(closure_addr: usize, constructor_value: f64) {
         constructor.to_string(),
         super::PropertyAttrs::new(true, false, true),
     );
+
+    crate::key_object::install_base_prototype(proto);
 
     let proto_value = crate::value::js_nanbox_pointer(proto as i64);
     crate::closure::closure_set_dynamic_prop(closure_addr, "prototype", proto_value);
@@ -1225,8 +1234,8 @@ fn util_inspect_highlight_regexp_value() -> f64 {
     function
 }
 
-/// shortcut: returns the source unstyled, as every Perry inspect is uncolored;
-/// colorize the groups if `colors: true` output lands.
+/// shortcut: returns the source unstyled, so `colors: true` leaves a RegExp
+/// uncoloured; colour its groups if a program relies on that output.
 extern "C" fn util_inspect_highlight_regexp(
     _closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
@@ -1389,7 +1398,13 @@ extern "C" fn tls_prototype_method_thunk(
         drop(args);
         let _args = scope.root_arg_cells(cells.cells());
         let handle = crate::value::js_nanbox_get_pointer(receiver.get_nanbox_f64());
-        dispatch(handle, name_ptr, name_len, cells.as_ptr(), cells.len())
+        crate::object::class_handles::handle_method_result(dispatch(
+            handle,
+            name_ptr,
+            name_len,
+            cells.as_ptr(),
+            cells.len(),
+        ))
     }
 }
 

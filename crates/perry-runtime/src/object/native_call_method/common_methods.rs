@@ -49,6 +49,16 @@ pub(super) unsafe fn dispatch_common(
         // the runtime bind helper; non-closure receivers fall back to the
         // prior conservative behavior of returning the receiver unchanged.
         "bind" | "call" | "apply" => {
+            // A class object reads the method off its chain first: a class it
+            // extends may hold a static of that name (ECMA-262 13.3.6.1).
+            if crate::object::class_registry::is_class_object_value(object) {
+                return super::function_shape::class_object_function_method_call(
+                    object,
+                    method_name,
+                    args_ptr,
+                    args_len,
+                );
+            }
             if let Some(result) =
                 dispatch_function_proto_method(object, method_name, args_ptr, args_len)
             {
@@ -81,11 +91,15 @@ pub(super) unsafe fn dispatch_common(
         // `Object.getPrototypeOf` state. Primitive/nullish receivers or
         // arguments are never a match.
         "isPrototypeOf" => {
-            let arg = if args_len >= 1 && !args_ptr.is_null() {
-                *args_ptr
-            } else {
-                f64::from_bits(crate::value::TAG_UNDEFINED)
-            };
+            // Read off the receiver like `hasOwnProperty` above.
+            if let Some(called) =
+                call_ordinary_receiver_inherited_method(object_handle, method_name, arg_handles)
+            {
+                return called;
+            }
+            let undef = f64::from_bits(crate::value::TAG_UNDEFINED);
+            let arg = refreshed_args().first().copied().unwrap_or(undef);
+            let object = object_handle.get_nanbox_f64();
             return Some(f64::from_bits(
                 JSValue::bool(js_object_is_prototype_of_value(object, arg)).bits(),
             ));
@@ -93,17 +107,19 @@ pub(super) unsafe fn dispatch_common(
 
         // Annex B §B.2.2 Object.prototype accessor helpers.
         "__defineGetter__" | "__defineSetter__" => {
+            // Read off the receiver like any method (13.3.6.1, GetV 7.3.2): an
+            // ordinary object's chain decides. One that ends in `null`
+            // (`Object.create(null)`) has none, a TypeError.
+            if let Some(called) =
+                call_ordinary_receiver_inherited_method(object_handle, method_name, arg_handles)
+            {
+                return called;
+            }
+            let args = refreshed_args();
+            let object = object_handle.get_nanbox_f64();
             let undef = f64::from_bits(crate::value::TAG_UNDEFINED);
-            let key = if args_len >= 1 && !args_ptr.is_null() {
-                *args_ptr
-            } else {
-                undef
-            };
-            let func = if args_len >= 2 && !args_ptr.is_null() {
-                *args_ptr.add(1)
-            } else {
-                undef
-            };
+            let key = args.first().copied().unwrap_or(undef);
+            let func = args.get(1).copied().unwrap_or(undef);
             return Some(if method_name == "__defineGetter__" {
                 super::js_object_define_getter(object, key, func)
             } else {
@@ -111,12 +127,18 @@ pub(super) unsafe fn dispatch_common(
             });
         }
         "__lookupGetter__" | "__lookupSetter__" => {
+            // Read off the receiver like any method (13.3.6.1, GetV 7.3.2): an
+            // ordinary object's chain decides. One that ends in `null`
+            // (`Object.create(null)`) has none, a TypeError.
+            if let Some(called) =
+                call_ordinary_receiver_inherited_method(object_handle, method_name, arg_handles)
+            {
+                return called;
+            }
+            let args = refreshed_args();
+            let object = object_handle.get_nanbox_f64();
             let undef = f64::from_bits(crate::value::TAG_UNDEFINED);
-            let key = if args_len >= 1 && !args_ptr.is_null() {
-                *args_ptr
-            } else {
-                undef
-            };
+            let key = args.first().copied().unwrap_or(undef);
             return Some(if method_name == "__lookupGetter__" {
                 super::js_object_lookup_getter(object, key)
             } else {

@@ -1548,6 +1548,8 @@ fn elision_for(
                     min_len: o.min_len,
                     exact_len: o.exact_len,
                     fixed_len: o.fixed_len,
+                    // Of this module; `module_options` keeps it for the entry.
+                    entry_born: o.birth_module.as_deref() == Some(path),
                     allocations: o.allocations.clone(),
                     named: o.named,
                 },
@@ -1910,6 +1912,7 @@ fn elision_for(
                     declared: f.declared,
                     reserved: f.reserved,
                     adds_past_hole: f.adds_past_hole,
+                    cedes_slot: f.cedes_slot,
                     rep: facts_rep(f.rep),
                     rest: f.rest,
                 })

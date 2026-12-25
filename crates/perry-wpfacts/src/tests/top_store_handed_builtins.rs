@@ -306,7 +306,7 @@ fn solves_within_budget(src: &str) {
 #[test]
 fn function_receiver_bind_shape_still_solves() {
     solves_within_budget(include_str!(
-        "../../../../tests/parity/language/function/test_gap_function_receiver_bind_shape.ts"
+        "../../../../tests/parity/language/function/function-receiver-bind-shape.ts"
     ));
 }
 
@@ -315,6 +315,6 @@ fn function_receiver_bind_shape_still_solves() {
 #[test]
 fn array_proto_iterator_replaced_still_solves() {
     solves_within_budget(include_str!(
-        "../../../../tests/parity/language/array/test_gap_array_proto_iterator_replaced_7542.ts"
+        "../../../../tests/parity/language/array/array-proto-iterator-replaced.ts"
     ));
 }

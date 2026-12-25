@@ -318,10 +318,6 @@ pub(super) fn lower_for_of_stmt(
                             item_hir_type.clone(),
                             ident.id.span,
                         );
-                        if var_decl.kind == ast::VarDeclKind::Const {
-                            // `for (const x of …) { x = 1; }` → TypeError.
-                            ctx.mark_local_immutable(id);
-                        }
                         vec![(name, id)]
                     }
                     ast::Pat::Array(arr_pat) => {
@@ -386,6 +382,8 @@ pub(super) fn lower_for_of_stmt(
         ast::ForHead::Pat(_) => Vec::new(),
         _ => return Err(anyhow!("Unsupported for-of left-hand side")),
     };
+    // `for (const x of …) { x = 1; }` → TypeError.
+    ctx.mark_head_immutable(&for_of_stmt.left, &var_ids);
 
     // `for (<expr-or-pattern> of …)` heads: resolve the target
     // before the body (see lower/stmt_loops.rs).

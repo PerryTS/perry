@@ -135,7 +135,7 @@ pub(crate) fn fetch_failed_bits(reason: f64) -> u64 {
 /// How a request the turnloop engine refused to build rejects.
 ///
 /// Each arm below is Node's answer for the same input, measured rather than
-/// inferred; `test_gap_fetch_refused_requests.ts` pins them.
+/// inferred; `node-suite/fetch/fetch-refused-requests.ts` pins them.
 pub(crate) enum Rejection {
     /// `TypeError: fetch failed` with a cause.
     Failure(FetchFailure),

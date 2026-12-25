@@ -402,7 +402,7 @@ pub(crate) fn is_fs_filehandle_value(value: f64) -> bool {
 /// `string_value(options)` in `mkdir_mode_from_options` read a `StringHeader` off the
 /// OPTIONS OBJECT: `byte_len` at +4 aliases the ShapeId (`0x8000_0000` and up), a 2 GB
 /// `from_utf8_lossy` that segfaults every `fs.mkdirSync(dir, { recursive: true })`
-/// (`test_gap_fs_fd_2749` and both `fs_errprop` gap tests). A
+/// (`node-suite/fs/fs-fd` and both `fs_errprop` gap tests). A
 /// pointer read must be preceded by the tag that says what it points at.
 #[inline]
 fn extract_string_ptr(value: f64) -> *const StringHeader {
@@ -603,9 +603,6 @@ pub extern "C" fn js_fs_write_file_sync(path_value: f64, content_value: f64) -> 
 }
 
 fn js_string_value(value: f64) -> Option<String> {
-    if crate::string::asymmetric_key_meta(value).is_some() {
-        return None;
-    }
     unsafe {
         let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
         let (ptr, len) = crate::string::str_bytes_from_jsvalue(value, &mut scratch)?;
@@ -635,7 +632,10 @@ pub(crate) fn read_file_encoding(options_value: f64) -> Option<String> {
         } else if let Some(text) = js_string_value(f64::from_bits(enc.bits())) {
             Some(text)
         } else {
-            let key = crate::string::key_object_inspected(f64::from_bits(enc.bits()));
+            let encoding = f64::from_bits(enc.bits());
+            let key = crate::builtins::is_key(encoding)
+                .then(|| js_string_value(crate::builtins::key_as_text(encoding)))
+                .flatten();
             let received = key.map_or(String::new(), |key| format!(". Received {key}"));
             validate::throw_type_error_with_code(
                 &format!("The argument 'encoding' is invalid encoding{received}"),
@@ -770,6 +770,7 @@ pub(crate) unsafe fn js_fs_append_file_result(
 ) -> Result<(), crate::error::CoreError> {
     validate::validate_path_or_fd("path", path_value, "write");
     let options_value = validate::validate_string_or_object_options("options", options_value);
+    validate::refuse_key_data(content_value);
 
     if let Some(fd) = numeric_fd_value(path_value) {
         let content_bytes = bytes_from_value(content_value);
@@ -1518,9 +1519,6 @@ pub(crate) unsafe fn decode_path_value_named(path_value: f64, arg_name: &str) ->
 }
 
 fn string_value(value: f64) -> Option<String> {
-    if crate::string::asymmetric_key_meta(value).is_some() {
-        return None;
-    }
     // Both string representations (heap `STRING_TAG` and inline
     // `SHORT_STRING_TAG`); `None` for anything that is not a string.
     let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
@@ -2284,5 +2282,5 @@ mod sso_tests_1781 {
 }
 
 mod roots;
-pub(crate) use roots::install_roots;
 pub(crate) use roots::{install_handle_roots, install_stream_roots, install_watcher_roots};
+pub(crate) use roots::{install_roots, register_roots};

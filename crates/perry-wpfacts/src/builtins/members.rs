@@ -629,19 +629,22 @@ pub(super) fn locked_read(fam: Family, what: Option<&str>, name: &str) -> bool {
 /// at run time (`image`: the realm image gives `holder` the key)? It asks
 /// the runtime's own decision (`perry_abi::lock::refuses`): replacing an
 /// image member is refused, adding a key is refused on the add-locked
-/// prototypes (an index on `Array.prototype` too), `constructor` is exempt.
+/// prototypes (an index on `Array.prototype`, a `return` on the Map, Set and
+/// String iterator prototypes too), `constructor` is exempt.
 /// A refused store throws a TypeError and writes nothing, so a read the
 /// store would change is final ([`locked_read`]), and a store into ⊤ (which
 /// may be the holder) writes nothing there. Where the runtime admits the
 /// store the caller keeps the write.
 pub(crate) fn store_admitted(holder: LockHolder, name: &str, image: bool) -> bool {
-    use perry_abi::lock::{refuses, LockKey, LockMutation};
+    use perry_abi::lock::{read_by_close, refuses, LockKey, LockMutation};
     let (key, mutation) = if name == "constructor" {
         (LockKey::Constructor, LockMutation::Replace)
     } else if image {
         (LockKey::Image, LockMutation::Replace)
     } else if name == crate::model::NUM_KEY {
         (LockKey::Index, LockMutation::Add)
+    } else if read_by_close(name) {
+        (LockKey::Close, LockMutation::Add)
     } else {
         (LockKey::Absent, LockMutation::Add)
     };
@@ -689,7 +692,8 @@ pub(crate) const ASYNC_FROM_SYNC_ITERATOR: &str = "AsyncFromSyncIterator";
 /// `BuiltinProto`). Its realm-table name and its
 /// lock holder (`perry_abi::lock`), for `builtins::locked_chain_read` and
 /// `builtins::native_locked`: a read of an image member there is final, an
-/// absent key is not.
+/// absent key is not (but `return` on the three iterator prototypes:
+/// `LockHolder::close_locked`).
 pub(crate) fn image_locked_prototype(what: &str) -> Option<(&'static str, LockHolder)> {
     use perry_abi::BuiltinProto as P;
     match what {
@@ -1055,6 +1059,39 @@ pub(crate) fn realm_chain_find(
             None => return RealmFind::Unstated,
         }
     }
+}
+
+/// The string key under which a lookup on the chain of `born` finds the
+/// function a lookup of `name` finds there: the realm declares both
+/// properties as one reference, one function object under two keys (Web IDL
+/// 3.7.9: the `@@iterator` property of a pair iterable's interface
+/// prototype object holds the function object of its `entries` property).
+/// `None`: `name` finds no declared function on the chain, or no string key
+/// of the chain finds the same one.
+pub(crate) fn realm_chain_same_function(
+    born: &'static perry_hir::realm_manifest::RealmEntry,
+    name: &str,
+) -> Option<&'static str> {
+    let RealmFind::Own(found, _) = realm_chain_find(born, name) else {
+        return None;
+    };
+    let RealmOwnValue::Reference(function) = found.value else {
+        return None;
+    };
+    let mut at = Some(born);
+    while let Some(e) = at {
+        for p in e.own.iter() {
+            if p.symbol || p.value != RealmOwnValue::Reference(function) {
+                continue;
+            }
+            // The first link that declares the key is the one a lookup reads.
+            if matches!(realm_chain_find(born, p.key), RealmFind::Own(q, _) if std::ptr::eq(q, p)) {
+                return Some(p.key);
+            }
+        }
+        at = e.proto.and_then(realm_entry);
+    }
+    None
 }
 
 /// Is the member a chain lookup found `Object.prototype`'s, with no link below
@@ -1623,11 +1660,23 @@ pub(super) fn is_host(ns: BuiltinNs) -> bool {
 /// regexp's), and a constructor that owns `@@species` owns a getter without
 /// a setter, which an ordinary store does not change. Operand protocols, a
 /// pattern's symbol methods and the formatter's hook are loads and calls on
-/// the value, which read what the program stored there.
+/// the value, which read what the program stored there. `*` is every key.
 pub(super) fn realm_read_statics(ns: BuiltinNs) -> &'static [&'static str] {
     match ns {
         BuiltinNs::Error | BuiltinNs::AggregateError => &["prepareStackTrace", "stackTraceLimit"],
         BuiltinNs::Promise => &["resolve"],
+        // `util.inspect` reads any entry, and calls a style that is a function.
+        BuiltinNs::Module("node:sys.inspect.styles" | "node:sys.inspect.colors") => &["*"],
+        // The two codes of a colour: it reads both and converts them to strings.
+        BuiltinNs::Module(name) if name.starts_with("node:sys.inspect.colors.") => &["*"],
+        _ => &[],
+    }
+}
+
+/// [`realm_read_statics`] of the native function value `identity`.
+pub(super) fn realm_read_members(identity: &str) -> &'static [&'static str] {
+    match identity {
+        "node:sys.inspect" => &["styles", "colors"],
         _ => &[],
     }
 }
@@ -2032,12 +2081,6 @@ pub(super) fn ns_own_member(ns: BuiltinNs, name: &str) -> bool {
         .members
         .and_then(|own| own.find(name))
         .is_some()
-}
-
-/// The own keys of namespace `ns` when its statics are described, spelled
-/// as atoms are (`@@__perry_wk_species`); `None`: undescribed.
-pub(super) fn ns_own_keys(ns: BuiltinNs) -> Option<Vec<String>> {
-    ns_statics(ns).members.map(Own::keys)
 }
 
 fn described_member(description: NsStatics, name: &str) -> Option<Option<Mem>> {

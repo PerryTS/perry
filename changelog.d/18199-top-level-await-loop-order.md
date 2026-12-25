@@ -1,0 +1,1 @@
+- While a program waits in a top-level `await`, an `http` request made in a timer callback emits `socket` before its socket connects, so a `connect` listener added there always runs. A top-level `await` and the rest of the program now share one event-loop turn.

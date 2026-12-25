@@ -328,6 +328,13 @@ pub fn listen_tcp(
 pub fn socket_link(owner: f64) -> Result<OwnerLink, PayloadMiss> {
     socket::transport_link(owner)
 }
+pub use crate::payload_server::report_connections;
+
+/// `getConnections(callback)` of a net.Server; returns it.
+pub fn get_connections(owner: f64, callback: f64) -> f64 {
+    crate::payload_server::get_connections(owner, callback)
+}
+
 pub fn server_link(owner: f64) -> Result<OwnerLink, PayloadMiss> {
     p::server_link(owner)
 }
@@ -599,6 +606,13 @@ pub fn queued_bytes(owner: f64) -> usize {
             .map_or(0, |core| tl::link_queued_bytes(&mut *core, link))
     }
 }
+/// Whether the peer sent something, or ended, that nobody has read yet.
+pub fn has_pending_read(owner: f64) -> bool {
+    unsafe {
+        transport_window(owner)
+            .is_ok_and(|w| tl::link_has_pending_read(&mut (*w.payload).core, w.link))
+    }
+}
 /// Callback-free physical transport facts; wrappers keep their own JS state.
 pub(crate) unsafe fn transport_window(
     owner: f64,
@@ -686,6 +700,11 @@ pub fn write(owner: f64, bytes: &[u8], user: u64) -> Result<usize, tl::NetError>
 /// the socket closes first.
 pub fn write_callback(owner: f64, callback: f64) -> u64 {
     socket::write_callback(owner, callback)
+}
+/// Whether a write submitted now has another one ahead of it: bytes on their way
+/// to the socket, or a callback that has not run.
+pub fn writes_ahead(owner: f64) -> bool {
+    queued_bytes(owner) != 0 || socket::owes_callback(owner)
 }
 /// End the write side on the protocol layer's behalf. This is `socket.end()` as
 /// far as the Socket is concerned (Node ends an HTTP connection with

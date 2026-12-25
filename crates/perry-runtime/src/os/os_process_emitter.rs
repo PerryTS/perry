@@ -363,25 +363,54 @@ fn listener_array(event_bits: i64, raw: bool) -> *mut ArrayHeader {
     arr
 }
 
-pub(crate) fn emit_process_event(event: &str, args: &[f64]) -> bool {
-    let listeners = PROCESS_EMITTER.with(|emitter| {
+/// Take a `once` listener out of the list, right before it runs. `false`: a
+/// nested emit of the same event has already run it.
+fn claim_once_listener(event: &str, raw_wrapper: *const crate::closure::ClosureHeader) -> bool {
+    let target = crate::closure::js_closure_get_capture_f64(raw_wrapper, 0);
+    if !crate::value::JSValue::from_bits(target.to_bits()).is_pointer() {
+        return false;
+    }
+    crate::closure::js_closure_set_capture_f64(
+        raw_wrapper as *mut crate::closure::ClosureHeader,
+        0,
+        f64::from_bits(crate::value::TAG_UNDEFINED),
+    );
+    PROCESS_EMITTER.with(|emitter| {
         let mut emitter = emitter.borrow_mut();
-        let Some(listeners) = emitter.events.get_mut(event) else {
-            return Vec::new();
-        };
-        let snapshot = listeners.clone();
-        if snapshot.iter().any(|listener| listener.once) {
-            listeners.retain(|listener| !listener.once);
+        if let Some(listeners) = emitter.events.get_mut(event) {
+            listeners.retain(|listener| listener.raw_wrapper != raw_wrapper);
         }
         emitter.prune_event_if_empty(event);
-        snapshot
     });
+    true
+}
+
+pub(crate) fn emit_process_event(event: &str, args: &[f64]) -> bool {
+    emit_process_event_from(event, args, false) == Some(true)
+}
+
+extern "C" fn next_turn(
+    _closure: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+) -> f64 {
+    f64::from_bits(crate::value::TAG_UNDEFINED)
+}
+
+/// Emit `event` and report whether it had a listener.
+///
+/// `by_host`: an event of the process itself. A listener's throw is then an
+/// uncaught exception, and `None` is returned; out of a program's own `emit` it
+/// reaches the caller.
+pub(crate) fn emit_process_event_from(event: &str, args: &[f64], by_host: bool) -> Option<bool> {
+    let listeners = PROCESS_EMITTER
+        .with(|emitter| emitter.borrow().events.get(event).cloned())
+        .unwrap_or_default();
 
     if listeners.is_empty() {
         if event == "error" {
             throw_unhandled_error_event(args);
         }
-        return false;
+        return Some(false);
     }
 
     // A listener can collect: the ones after it are called at their current
@@ -390,20 +419,39 @@ pub(crate) fn emit_process_event(event: &str, args: &[f64]) -> bool {
     let args = scope.root_args(args);
     let callbacks: Vec<_> = listeners
         .iter()
-        .map(|listener| scope.root_raw_const_ptr(listener.callback))
+        .map(|listener| {
+            let wrapper = scope.root_raw_const_ptr(listener.raw_wrapper);
+            (scope.root_raw_const_ptr(listener.callback), wrapper)
+        })
         .collect();
-    for callback in &callbacks {
+    for ((callback, wrapper), listener) in callbacks.iter().zip(&listeners) {
+        if listener.once && !wrapper.with_const_ptr(|wrapper| claim_once_listener(event, wrapper)) {
+            continue;
+        }
         let args = args.to_vec();
-        callback.with_const_ptr(|callback: *const crate::closure::ClosureHeader| unsafe {
-            crate::closure::js_closure_call_array(
-                callback as i64,
-                crate::closure::plain_call_receiver(),
-                args.as_ptr(),
-                args.len() as i64,
-            )
-        });
+        let call = || {
+            callback.with_const_ptr(|callback: *const crate::closure::ClosureHeader| unsafe {
+                crate::closure::js_closure_call_array(
+                    callback as i64,
+                    crate::closure::plain_call_receiver(),
+                    args.as_ptr(),
+                    args.len() as i64,
+                )
+            })
+        };
+        if !by_host {
+            call();
+        } else if crate::exception::run_host_callback(call).is_none() {
+            if event == "beforeExit" {
+                // Node runs one more turn of the loop after a handled error,
+                // and 'beforeExit' again behind it.
+                let turn = crate::closure::js_closure_alloc(crate::fn_info!(next_turn, 0), 0);
+                crate::timer::schedule_native_immediate(turn as i64, &[], "Immediate");
+            }
+            return None;
+        }
     }
-    true
+    Some(true)
 }
 
 /// process.on(event, listener) — register an event listener.
@@ -534,7 +582,7 @@ pub extern "C" fn js_process_signal_drain() -> i32 {
         let name = js_string_from_bytes(event.as_ptr(), event.len() as u32);
         let name = crate::value::js_nanbox_string(name as i64);
         let number = f64::from(super::signal::process_signal_number(event));
-        if emit_process_event(event, &[name, number]) {
+        if emit_process_event_from(event, &[name, number], true) != Some(false) {
             count += 1;
         }
         sync_process_signal_listener(event);

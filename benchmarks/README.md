@@ -257,9 +257,7 @@ deserialization (Rust) and to SIMD-accelerated parsing (simdjson),
 and still carries a ~2.5-3× RSS overhead vs its own pre-regression
 baseline**. The `PERRY_JSON_TAPE=0` escape hatch trades the lazy-
 tape fast path for direct-parser performance on iterate-heavy
-workloads. Closing the gap to simdjson's parse-throughput ceiling
-is tracked in
-[`docs/json-typed-parse-plan.md`](../docs/json-typed-parse-plan.md).
+workloads.
 
 ### Compute microbenches (idiomatic flags)
 
@@ -457,7 +455,7 @@ RSS regression filed as [#745](https://github.com/PerryTS/perry/issues/745)
 and partially fixed in v0.5.900; see the JSON table above.
 
 The trade-off was deliberate: gen-GC's wins on long-running and
-allocation-heavy workloads (`test_memory_json_churn` 115 → 91 MB
+allocation-heavy workloads (`language/json/memory-json-churn` 115 → 91 MB
 in v0.5.237) outweigh the small compute-bench regressions, and
 the escape hatch is right there. Listed here unapologetically
 because the point of this page is to be defensible.
@@ -608,7 +606,7 @@ correctness is verifiable.
 
 | Language | Library | Why this one |
 |---|---|---|
-| Perry | built-in `JSON.parse` / `JSON.stringify` (with optional [lazy tape](../docs/json-typed-parse-plan.md)) | Standard JS API, no library to choose |
+| Perry | built-in `JSON.parse` / `JSON.stringify` (with optional lazy tape) | Standard JS API, no library to choose |
 | Bun / Node | built-in `JSON.parse` / `JSON.stringify` | Standard JS API |
 | Go | `encoding/json` | Standard library; what every Go project starts with |
 | Rust | `serde_json` (1.0) | The de facto standard; ~ubiquitous in the Rust ecosystem |
@@ -634,17 +632,14 @@ the comparison is honest in both directions.
   loss — it pays the tape build cost without amortizing the
   materialize-on-demand savings. On parse-then-`.length`-or-
   stringify workloads (which this bench is), lazy tape wins
-  decisively. See [`audit-lazy-json.md`](../docs/audit-lazy-json.md)
-  for the access-pattern matrix.
+  decisively.
 - **Rust's RSS lead is fundamental.** Rust's serde_json
   deserializes into typed structs (Vec<Item> with stack-laid-out
   fields). Perry, Bun, Node parse into dynamic heap objects (one
   alloc per value). The 8× RSS gap (11 MB Rust vs 85 MB Perry) is
   the cost of dynamic typing — it can't be closed without giving up
   TypeScript's `any` semantics. The fix is to teach Perry's parser
-  about typed targets at compile time; tracked as
-  [`json-typed-parse-plan.md`](../docs/json-typed-parse-plan.md)
-  (Step 2 partially done; more in flight).
+  about typed targets at compile time.
 - **Go's `optimized` ≈ idiomatic.** `-ldflags="-s -w" -trimpath`
   strips debug info; no measurable perf delta. Included so the
   table doesn't look like Go was unfairly held back.
@@ -676,8 +671,7 @@ the comparison is honest in both directions.
   in this table on purpose** — cherry-picking weak C++ libraries
   is exactly what this disclaimers section is supposed to prevent.
   When a future commit closes the simdjson gap on parse-throughput
-  for typed inputs, that result will land here as well; tracked
-  in `docs/json-typed-parse-plan.md`.
+  for typed inputs, that result will land here as well.
   *Footnote on simdjson's stringify*: simdjson 4.x doesn't ship a
   built-in stringify primitive. Our `bench_simdjson.cpp` uses
   `simdjson::ondemand` for parse and `doc.raw_json()` (a
@@ -799,16 +793,16 @@ All numbers from the most recent run on this commit (M1 Max, macOS
 
 | Test | What it catches | RSS limit | default | mark-sweep | gen-gc+wb |
 |---|---|---:|---:|---:|---:|
-| `test_memory_long_lived_loop.ts` | Block-pinning, PARSE_KEY_CACHE leak, tenuring-trap regressions | 100 MB | 54 MB | 54 MB | 54 MB |
-| `test_memory_json_churn.ts` | Sparse-cache leak, materialized-tree retention, tape-buffer leak | 200 MB | 91 MB | 91 MB | 91 MB |
-| `test_memory_string_churn.ts` | SSO-fast-path-miss alloc, heap-string GC loss | 100 MB | 48 MB | 48 MB | 48 MB |
-| `test_memory_closure_churn.ts` | Box leak, closure-env retention, shadow-stack slot leak | 50 MB | 13 MB | 13 MB | 13 MB |
-| `test_gc_aggressive_forced.ts` | Conservative-scanner misses, parse-suppressed interleaving, write-barrier mid-mutation | 50 MB | 9 MB | 9 MB | 9 MB |
-| `test_gc_deep_recursion.ts` | Stack-scan correctness during deep recursion | 30 MB | 6 MB | 6 MB | 6 MB |
+| `language/object/memory-long-lived-loop.ts` | Block-pinning, PARSE_KEY_CACHE leak, tenuring-trap regressions | 100 MB | 54 MB | 54 MB | 54 MB |
+| `language/json/memory-json-churn.ts` | Sparse-cache leak, materialized-tree retention, tape-buffer leak | 200 MB | 91 MB | 91 MB | 91 MB |
+| `language/string/memory-string-churn.ts` | SSO-fast-path-miss alloc, heap-string GC loss | 100 MB | 48 MB | 48 MB | 48 MB |
+| `language/function/memory-closure-churn.ts` | Box leak, closure-env retention, shadow-stack slot leak | 50 MB | 13 MB | 13 MB | 13 MB |
+| `language/object/gc-aggressive-forced.ts` | Conservative-scanner misses, parse-suppressed interleaving, write-barrier mid-mutation | 50 MB | 9 MB | 9 MB | 9 MB |
+| `language/function/gc-deep-recursion.ts` | Stack-scan correctness during deep recursion | 30 MB | 6 MB | 6 MB | 6 MB |
 
 All 18 cells (6 tests × 3 modes) PASS on this commit.
 
-`test_memory_json_churn` dropped from 115 MB → **91 MB** when the
+`language/json/memory-json-churn` dropped from 115 MB → **91 MB** when the
 generational-GC default flipped to ON in v0.5.237 (-21%).
 
 ### bench_json_roundtrip RSS history
@@ -905,8 +899,7 @@ Where Perry actually wins, and a one-line "why" per item.
   the lazy JSON tape (v0.5.204+): parse builds a 12-byte-per-value
   tape instead of materializing a tree; stringify on an unmutated
   parse memcpy's the original blob — same fast-path trick simdjson
-  uses with `raw_json()`. See
-  [`json-typed-parse-plan.md`](../docs/json-typed-parse-plan.md).
+  uses with `raw_json()`.
   On parse-and-iterate (TL;DR §B), Perry doesn't lead — simdjson
   at 24 ms and Rust serde_json at 182 ms both beat Perry's 425 ms,
   and Perry's lazy tape pays overhead it can't amortize when every
@@ -940,7 +933,7 @@ Where Perry actually wins, and a one-line "why" per item.
 - **Object allocation in tight loops** (`object_create`, 1M iters) —
   ties native (0 ms). Working set fits in one arena block; GC never
   fires; the inline bump allocator is ~5 instructions per `new`.
-- **Generational GC defaults that adapt** (`test_memory_json_churn`
+- **Generational GC defaults that adapt** (`language/json/memory-json-churn`
   dropped 115 → 91 MB just from flipping the default) — the
   Bartlett-style mostly-copying generational implementation
   (v0.5.234-237) catches sustained-allocation workloads that pure
@@ -960,22 +953,16 @@ The ones we already know about and what's tracked:
   Step 1 done in v0.5.200.
 - **GC pause is stop-the-world.** No concurrent marking. On
   `bench_gc_pressure`, this is 1-2 ms per cycle. On a multi-GB heap
-  it would be much more. Tracked as a follow-up in
-  [`generational-gc-plan.md`](../docs/generational-gc-plan.md)'s
-  "Other parked items" section.
+  it would be much more.
 - **No old-generation compaction.** V8, JSC, HotSpot all compact
   old-gen; Perry doesn't. Fragmentation eventually accumulates;
   tracked as a follow-up.
 - **Shadow stack is opt-in for the tracer's precision win.** The
   conservative C-stack scan still runs unconditionally because
-  shrinking it requires platform-specific FP-chain walking; deferred
-  with rationale in
-  [`generational-gc-plan.md`](../docs/generational-gc-plan.md)
-  §"Deferred follow-ups".
+  shrinking it requires platform-specific FP-chain walking.
 - **TypeScript parity gaps.** 28-test gap-test suite, 18 currently
   passing. Known categorical gaps (lookbehind regex, `console.dir`
-  formatting, lone surrogate handling) tracked at
-  [`typescript-parity-gaps.md`](../docs/typescript-parity-gaps.md).
+  formatting, lone surrogate handling).
 - **No JIT.** Compiled code is fixed at build time. JS-engine JIT
   warmup gives V8/JSC a long-tail advantage on iteration-heavy code
   that Perry can't match.
@@ -1032,21 +1019,8 @@ RSS per cell. Wired into CI via `.github/workflows/test.yml`.
 
 ## 7. Design / implementation references
 
-- [`docs/generational-gc-plan.md`](../docs/generational-gc-plan.md) —
-  the GC architecture: phases A-D, write barriers, evacuation,
-  conservative pinning, plus the academic + industry lineage
-  appendix (Bartlett 1988, Ungar 1984, Cheney 1970, etc.).
-- [`docs/json-typed-parse-plan.md`](../docs/json-typed-parse-plan.md) —
-  the JSON pipeline design: tape format, lazy materialization,
-  typed-parse plan.
-- [`docs/audit-lazy-json.md`](../docs/audit-lazy-json.md) — external
-  reviewer reference for the lazy-parse correctness guarantees +
-  access-pattern matrix.
-- [`docs/memory-perf-roadmap.md`](../docs/memory-perf-roadmap.md) —
-  RSS optimization roadmap (tier 1: NaN-boxing, tier 2: SSO, tier 3:
-  generational GC).
-- [`docs/sso-migration-plan.md`](../docs/sso-migration-plan.md) —
-  Small String Optimization rollout sequencing.
+- [Garbage collector](../docs/src/internals/garbage-collector.md) — current
+  architecture and operations.
 - [`benchmarks/polyglot/METHODOLOGY.md`](polyglot/METHODOLOGY.md) —
   per-microbenchmark explanation, compiler versions, why each cell
   is the number it is.

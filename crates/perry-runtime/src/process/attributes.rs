@@ -207,7 +207,7 @@ fn parse_umask_mask(mask: f64) -> u32 {
     };
     let jv = JSValue::from_bits(mask.to_bits());
 
-    if jv.is_any_string() && crate::string::asymmetric_key_meta(mask).is_none() {
+    if jv.is_any_string() {
         let s = read_js_string_lossy(mask);
         // Node parses the string with radix 8 (`parseInt(str, 8)`) but only
         // after asserting the whole string is octal digits — leading/trailing

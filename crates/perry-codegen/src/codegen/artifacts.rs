@@ -117,7 +117,7 @@ pub(super) fn emit_module_artifacts(
         }
     }
 
-    let module_reassigned_locals = crate::collectors::reassigned_locals_in_module(hir);
+    let module_rebinds = crate::collectors::spec_abi_sites::module_rebinds(hir);
     // #9071 follow-up: module-wide GUARD-FREE closure bindings. #7170 R1's
     // `single_binding_closure_locals` is the strong fact: exactly one `Let`,
     // never written at any depth in any body, never rebound by a parameter or
@@ -250,7 +250,7 @@ pub(super) fn emit_module_artifacts(
                 module_prefix,
                 module_boxed_vars,
                 module_receiver_types,
-                &module_reassigned_locals,
+                &module_rebinds,
                 &immutable_closure_bindings,
                 closure_rest_params,
                 cross_module,
@@ -278,7 +278,7 @@ pub(super) fn emit_module_artifacts(
                     module_prefix,
                     module_boxed_vars,
                     module_receiver_types,
-                    &module_reassigned_locals,
+                    &module_rebinds,
                     &immutable_closure_bindings,
                     closure_rest_params,
                     cross_module,
@@ -307,7 +307,7 @@ pub(super) fn emit_module_artifacts(
                     module_prefix,
                     module_boxed_vars,
                     module_receiver_types,
-                    &module_reassigned_locals,
+                    &module_rebinds,
                     &immutable_closure_bindings,
                     closure_rest_params,
                     cross_module,

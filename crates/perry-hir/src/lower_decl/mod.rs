@@ -39,7 +39,7 @@ pub(crate) use block::{
     collect_var_binding_names_from_stmt, compute_prealloc_for_hoisted_closures,
     direct_lexical_idents, early_reached_decls, enter_class_rename_scope,
     enter_forward_class_scope, exit_class_rename_scope, exit_forward_class_scope, hidden_name,
-    is_hidden_pending_binding, lower_block_stmt, lower_block_stmt_scoped, lower_fn_body_block_stmt,
+    is_hidden_pending_binding, lower_block_stmt_scoped, lower_fn_body_block_stmt,
     lower_stmts_using_aware, pre_register_forward_captured_lets, rebind_nested_forward_scope_lets,
     register_switch_case_tdz_lets, take_forward_class_binding,
     with_pending_forward_class_bindings_hidden,
@@ -52,9 +52,7 @@ pub(crate) use class_captures::{
     append_new_args_in_declaring_body, synthesize_class_captures, CaptureDefinition,
 };
 pub(crate) use class_computed::fresh_class_static_init_order;
-pub(crate) use class_computed::{
-    class_computed_member_registration_expr, prepare_ordered_class_computed_names,
-};
+pub(crate) use class_computed::prepare_ordered_class_computed_names;
 pub(crate) use class_decl::{
     annotate_cjs_class_ref, fresh_class_decl_self_binding, guard_shared_first_capture_snapshot,
     guard_shared_first_new, guard_shared_first_static_call, guard_shared_first_static_get,
@@ -89,7 +87,7 @@ pub(crate) use private_members::{
     lower_private_setter,
 };
 pub(crate) use static_init::{
-    build_interleaved_static_init_stmts, build_interleaved_static_init_stmts_after_computed_names,
+    build_interleaved_static_init_stmts_after_computed_names,
     computed_field_key_initializers_with_order,
 };
 pub(crate) use switch_stmt::lower_switch_stmt;

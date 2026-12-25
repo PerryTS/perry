@@ -26,7 +26,9 @@ fn src(subject: &str, body: &str) -> String {
 
 const BODY: &str = "const n = v[k]; this[k] = n;";
 
-/// The classes the read of `key` sees.
+/// The values the read of `key` sees: the classes, and `number` for the
+/// `0` that `M`'s field is born with (`m.a` keeps it when no iteration
+/// stores to it).
 fn read_classes(pf: &ProgramFacts, key: &str) -> Vec<String> {
     let mut v: Vec<String> = pf
         .sites
@@ -43,8 +45,8 @@ fn read_classes(pf: &ProgramFacts, key: &str) -> Vec<String> {
 #[test]
 fn for_in_over_birth_keys_runs_per_key() {
     let pf = facts(&src("m.set({ a: new A(), b: new B() });", BODY));
-    assert_eq!(read_classes(&pf, "p"), vec!["A"]);
-    assert_eq!(read_classes(&pf, "q"), vec!["B"]);
+    assert_eq!(read_classes(&pf, "p"), vec!["A", "number"]);
+    assert_eq!(read_classes(&pf, "q"), vec!["B", "number"]);
 }
 
 #[test]
@@ -53,8 +55,8 @@ fn for_in_over_keys_written_after_birth_runs_per_key() {
         "const o: any = {}; o.a = new A(); o.b = new B(); m.set(o);",
         BODY,
     ));
-    assert_eq!(read_classes(&pf, "p"), vec!["A"]);
-    assert_eq!(read_classes(&pf, "q"), vec!["B"]);
+    assert_eq!(read_classes(&pf, "p"), vec!["A", "number"]);
+    assert_eq!(read_classes(&pf, "q"), vec!["B", "number"]);
 }
 
 #[test]
@@ -103,6 +105,6 @@ fn for_in_over_undefined_or_null_runs_no_iteration() {
         "const o: any = {}; o.a = new A(); o.b = new B(); m.set(o); m.set(undefined); m.set(null);",
         BODY,
     ));
-    assert_eq!(read_classes(&pf, "p"), vec!["A"]);
-    assert_eq!(read_classes(&pf, "q"), vec!["B"]);
+    assert_eq!(read_classes(&pf, "p"), vec!["A", "number"]);
+    assert_eq!(read_classes(&pf, "q"), vec!["B", "number"]);
 }

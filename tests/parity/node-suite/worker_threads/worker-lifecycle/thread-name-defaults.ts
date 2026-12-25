@@ -13,7 +13,7 @@ const cases: Array<[string, boolean, any]> = [
 
 async function run(label: string, includeName: boolean, name: any) {
   const options = includeName ? { name } : {};
-  const worker = new Worker("./thread-metadata-worker.cjs", options);
+  const worker = new Worker("./fixtures/thread-metadata-worker.cjs", options);
 
   const message = await new Promise<any>((resolve, reject) => {
     worker.once("message", resolve);

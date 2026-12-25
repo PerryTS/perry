@@ -507,6 +507,53 @@ pub(crate) fn class_object_has_prototype_property(key: &[u8]) -> bool {
     key == b"prototype"
 }
 
+/// Has the class object `obj` no answer of its own for `key`? `false` for an
+/// own property (one holding `undefined` included), a private name, and
+/// `prototype`, which every class owns.
+pub(super) unsafe fn class_object_lacks_own(
+    obj: *const ObjectHeader,
+    key: *const crate::StringHeader,
+) -> bool {
+    let name = std::slice::from_raw_parts(
+        (key as *const u8).add(std::mem::size_of::<crate::StringHeader>()),
+        (*key).byte_len as usize,
+    );
+    !name.starts_with(b"#")
+        && !class_object_has_prototype_property(name)
+        && !super::super::own_key_present(obj as *mut ObjectHeader, key)
+}
+
+/// The read of `key` on the class object `obj` past its own properties, when
+/// its evaluation has no heritage and nothing replaced its `[[Prototype]]`:
+/// `%Function.prototype%` answers (ECMA-262 15.7.14 step 8), `undefined`
+/// included. The template's instance surface is on `C.prototype`, never on
+/// the class. `None`: the class inherits from something else, or the key may
+/// still be answered by the class object itself (an own property holding
+/// `undefined`, a private name, `prototype`).
+pub(super) unsafe fn base_class_object_inherited_get(
+    obj: *const ObjectHeader,
+    key: *const crate::StringHeader,
+) -> Option<JSValue> {
+    let class_id = (*obj).class_id;
+    // `extends null` evaluated to no parent (15.7.14 step 8.e).
+    let null_heritage = super::super::class_registry::class_object_pinned_parent(obj)
+        .is_some_and(|parent| parent.to_bits() == crate::value::TAG_NULL);
+    let has_heritage = !null_heritage
+        && (super::super::get_parent_class_id(class_id).is_some_and(|parent| parent != 0)
+            || super::super::class_registry::class_parent_closure(class_id).is_some()
+            || super::super::class_registry::stashed_dynamic_parent_value(class_id).is_some());
+    if has_heritage
+        || super::super::prototype_chain::object_static_prototype(obj as usize).is_some()
+        || !class_object_lacks_own(obj, key)
+    {
+        return None;
+    }
+    Some(
+        super::accessors::class_object_function_prototype_value(obj, key)
+            .unwrap_or_else(JSValue::undefined),
+    )
+}
+
 /// `Function.prototype.toString` of a class object: the class's source text,
 /// as for the class's function object (`class_ref_to_string`). Every
 /// evaluation of a class shares its source, so the template id names it.

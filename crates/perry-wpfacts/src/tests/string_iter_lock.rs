@@ -3,9 +3,9 @@
 //! `%StringIteratorPrototype%` (22.1.5.1). The runtime seals that prototype
 //! as it does the Map/Set iterator prototypes (`builtin_proto.rs`
 //! `STRING_ITERATOR_FAMILY`): its image member `next` is final, adds stay
-//! open. A store of `next` into an unknown value never replaces the `next`
+//! open but for `return` (`LockHolder::close_locked`). A store of `next` into an unknown value never replaces the `next`
 //! the iteration protocol (or the program) calls on a string iterator; a
-//! `return` the store may add there is what `IteratorClose` would call.
+//! `return` it would add there, which `IteratorClose` would call, is refused.
 
 use super::*;
 
@@ -82,7 +82,7 @@ fn an_argument_given_to_a_string_iterator_next_reaches_no_one() {
     assert!(proven(&v), "{r:?} {v:?}");
 }
 
-/// `return` is absent on `%StringIteratorPrototype%`, which takes adds; a
+/// `return` is absent on `%StringIteratorPrototype%`, which refuses it; a
 /// store of `return` into an unknown value adds none there
 /// (P-N1 (owner 2026-11-23): a value the analysis does not model is never a built-in prototype), so `IteratorClose` on the `break` calls no stored
 /// function and `it.box` stays the `Svc`.
@@ -144,6 +144,63 @@ fn a_value_the_program_resumes_a_generator_with_reaches_its_body() {
         "const h: any = new Function(process.argv[4]); \
          function* gen() { const w = yield 1; h(w); } \
          const it = gen(); const o = new Svc(); it.next(); it.next(o); console.log(g(o));",
+    );
+    assert!(!proven(&v), "{r:?} {v:?}");
+}
+
+/// The runtime refuses a `return` on the Map, Set and String iterator
+/// prototypes and takes any other new member; the solver's two questions (is
+/// a read final, can a store succeed) give the same answer from the same
+/// decision (`perry_abi::lock::refuses`). `%RegExpStringIteratorPrototype%`
+/// takes a `return` too.
+#[test]
+fn the_solver_and_the_runtime_agree_on_an_added_return() {
+    use crate::builtins::{lock_key, members};
+    use perry_abi::lock::{final_on, refuses, LockKey, LockMutation};
+    for (what, locked) in [
+        (members::MAP_ITERATOR, true),
+        (members::SET_ITERATOR, true),
+        (members::STRING_ITERATOR, true),
+        (members::REGEXP_STRING_ITERATOR, false),
+    ] {
+        let (holder, lock) = members::image_locked_prototype(what).expect("a locked prototype");
+        let entry = members::realm_entry(holder).expect("a declared prototype");
+        for (name, is_final) in [("return", locked), ("extra", false)] {
+            assert!(!entry.own.iter().any(|o| o.key == name), "{holder}.{name}");
+            let key = lock_key(lock, holder, name, false);
+            assert_eq!(key == LockKey::Close, name == "return");
+            assert_eq!(refuses(lock, key, LockMutation::Add), is_final, "{holder}");
+            assert_eq!(final_on(lock, key), is_final, "{holder}.{name}");
+            assert_eq!(members::store_admitted(lock, name, false), !is_final);
+        }
+    }
+}
+
+/// Control: a `return` written on the string iterator itself is an own key:
+/// `IteratorClose` calls it on the `break`, and it changes `it.box`.
+#[test]
+fn a_return_written_on_a_string_iterator_itself_is_called() {
+    let (r, v) = receivers(
+        "\"z\"",
+        "const it: any = s[Symbol.iterator](); it.box = new Svc(); \
+         it.return = function (this: any) { this.box = u; return {}; }; \
+         for (const c of { [Symbol.iterator]: () => it }) { console.log(c); break; } \
+         console.log(g(it.box));",
+    );
+    assert!(!proven(&v), "{r:?} {v:?}");
+}
+
+/// Control: so is one on a prototype the program gives the iterator, below
+/// `%StringIteratorPrototype%`.
+#[test]
+fn a_return_on_a_string_iterators_new_prototype_is_called() {
+    let (r, v) = receivers(
+        "\"z\"",
+        "const it: any = s[Symbol.iterator](); it.box = new Svc(); \
+         const p: any = Object.create(Object.getPrototypeOf(it)); \
+         p.return = function (this: any) { this.box = u; return {}; }; Object.setPrototypeOf(it, p); \
+         for (const c of { [Symbol.iterator]: () => it }) { console.log(c); break; } \
+         console.log(g(it.box));",
     );
     assert!(!proven(&v), "{r:?} {v:?}");
 }

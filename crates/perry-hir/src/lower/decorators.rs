@@ -135,7 +135,7 @@ fn append_property_decorator_init(
     // runtime metadata store folds prototype targets onto the class key (see
     // `proxy/metadata.rs::normalize_target_bits`), so the historical
     // `getMetadata(..., Class, prop)` reads locked in by
-    // test_decorators_legacy_property_metadata.ts keep resolving too.
+    // typescript/decorators/decorators-legacy-property-metadata.ts keep resolving too.
     let target = member_decorator_target(class, is_static);
     out.push(Stmt::Expr(Expr::ReflectDefineMetadata {
         key: Box::new(Expr::String("design:type".to_string())),

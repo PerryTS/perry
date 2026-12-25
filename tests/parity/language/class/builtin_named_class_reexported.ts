@@ -1,6 +1,6 @@
 // The same names through a re-export, under a new name, and declared in place.
-import { Date, Map, TextDecoder } from "./_helpers/builtin_named_classes_barrel.ts";
-import { URL as RegExp, Date as Error } from "./_helpers/builtin_named_classes.ts";
+import { Date, Map, TextDecoder } from "./fixtures/builtin_named_classes_barrel.ts";
+import { URL as RegExp, Date as Error } from "./fixtures/builtin_named_classes.ts";
 const d = new Date();
 const u: Error = new Error();
 console.log(d.getTime(), d.toISOString(), d.toLocaleString(), u.toISOString(), u.getTime());

@@ -1,0 +1,37 @@
+{
+  "name": "@perryts/native",
+  "version": "0.1.0",
+  "description": "Structs, contiguous arrays, arenas and explicit free for TypeScript. Runs in Node.js, Bun and Perry.",
+  "type": "module",
+  "exports": {
+    ".": {
+      "perry": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": ["dist/*.js", "dist/*.d.ts", "src", "README.md", "LICENSE"],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test:node": "node test/suite.ts",
+    "test:bun": "bun test/suite.ts",
+    "test:perry": "perry compile test/suite.ts -o dist/suite && ./dist/suite",
+    "prepublishOnly": "npm run build && npm run typecheck && npm run test:node"
+  },
+  "engines": { "node": ">=20" },
+  "sideEffects": false,
+  "publishConfig": { "access": "public" },
+  "keywords": ["perry", "native", "struct", "arena", "memory", "typescript"],
+  "author": "Perry Contributors",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/PerryTS/perry.git",
+    "directory": "packages/perry-native"
+  },
+  "homepage": "https://github.com/PerryTS/perry/tree/main/packages/perry-native#readme",
+  "bugs": { "url": "https://github.com/PerryTS/perry/issues" },
+  "devDependencies": { "typescript": "^5.9.0" }
+}

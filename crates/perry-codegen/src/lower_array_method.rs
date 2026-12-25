@@ -143,6 +143,10 @@ fn emit_mutator_with_writeback(
         // Non-local receiver (property chain): nothing to write back.
         return Ok(call(ctx));
     };
+    if crate::expr::ta_resolve::is_resolved(ctx, *array_id) {
+        // A typed array that keeps its storage: the call returns the receiver.
+        return Ok(call(ctx));
+    }
     rooting::with_rooted_group(ctx, 1, |ctx, group| {
         let receiver = group.adopt_emitted(ctx, rooting::Repr::Boxed, recv_box, true);
         let new_box = call(ctx);

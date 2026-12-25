@@ -304,7 +304,12 @@ fn generator_without_outer_references_stays_captureless() {
          function* read(value = 1) { yield value; } class C {} return read; } }",
     );
     let body = main_body(&module);
-    assert!(body.contains("FuncRef("), "{body}");
+    // The block binds the name, so the generator is a closure, made anew in
+    // each iteration, and it captures nothing.
+    assert!(
+        body.contains(",captures:[],mutable_captures:[],") && body.contains("is_generator:true"),
+        "{body}"
+    );
 }
 
 /// `Holder` holds a closure that was created while the class definition was

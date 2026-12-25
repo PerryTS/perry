@@ -2,6 +2,7 @@
 //! The rustls configs are cached per option identity in `client_turnloop::tls`.
 
 use super::*;
+use crate::request_agent;
 use std::hash::{Hash, Hasher};
 
 /// `maxCachedSessions` as a limit; a value that is no number sets none.
@@ -97,12 +98,31 @@ pub(crate) fn set_tls_session_authorized(handle: Handle, key: &str, authorized: 
     }
 }
 
+/// Read again from `agent`, whose pool is `handle`, what the program may have
+/// set on its `options` since it was made.
+pub(crate) unsafe fn refresh_tls_defaults(agent: f64, handle: Handle) {
+    let scope = perry_ffi::TransientRootScope::enter();
+    let agent = scope.root_nanbox(agent);
+    unsafe {
+        let reject = request_agent::has_options(agent.get())
+            .then(|| crate::tls_client::reject_unauthorized(connect::get(agent.get(), b"options")));
+        if let Some(agent) = get_handle_mut::<AgentHandle>(handle) {
+            agent.tls_defaults.reject_unauthorized = reject.flatten();
+        }
+    }
+}
+
 pub(crate) fn merge_tls_defaults(handle: Handle, request: &mut crate::tls_client::TlsOptions) {
     if let Some(defaults) =
         get_handle_mut::<AgentHandle>(handle).map(|agent| agent.tls_defaults.clone())
     {
         crate::tls_client::merge_defaults(&defaults, request);
     }
+}
+
+/// Whether the agent's own `ca` replaces that of its requests.
+pub(crate) fn has_ca(handle: Handle) -> bool {
+    get_handle::<AgentHandle>(handle).is_some_and(|agent| agent.tls_defaults.context.ca.is_some())
 }
 
 pub(crate) fn invalidate_tls_sessions_for_server_port(port: u16) {

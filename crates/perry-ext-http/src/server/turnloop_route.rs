@@ -46,6 +46,9 @@ pub(crate) enum RootedConnection {
     Closed,
 }
 impl RootedConnection {
+    pub(crate) fn is_h2(&self) -> bool {
+        matches!(self, Self::H2Session(_))
+    }
     fn socket(&self) -> Option<&RootedSocket> {
         match self {
             Self::Socket { owner } if owner.is_current() => Some(owner),
@@ -164,11 +167,23 @@ pub(crate) fn omits_body(conn: &RootedConnection, seq: u64) -> bool {
 /// A streaming `res.write(chunk)`: accepted with Node's backpressure answer,
 /// or `None` when the transport no longer owns the response.
 pub(crate) fn send_body(conn: &RootedConnection, seq: u64, bytes: &[u8]) -> Option<bool> {
+    send_body_notified(conn, seq, bytes, None)
+}
+
+/// [`send_body`] with the callback contract of [`send_response_notified`].
+pub(crate) fn send_body_notified(
+    conn: &RootedConnection,
+    seq: u64,
+    bytes: &[u8],
+    notify: Option<&mut dyn FnMut() -> f64>,
+) -> Option<bool> {
     if let Some(h2) = conn.h2() {
         crate::server::turnloop_h2::h2_send_body(h2, seq as u32, bytes)
     } else {
         conn.socket()
-            .filter(|socket| crate::server::turnloop_serve::send_body(socket, seq, bytes))
+            .filter(|socket| {
+                crate::server::turnloop_serve::send_body_notified(socket, seq, bytes, notify)
+            })
             .map(|_| writable_below_watermark(conn, seq))
     }
 }

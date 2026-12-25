@@ -907,8 +907,8 @@ fn get_field_by_name_past_data_probe(
                     // is the GC-type probe at `js_object_get_field_by_name + 664`
                     // (`ldurb w8, [x22, #-0x8]`), reached after the plausibility
                     // checks pass because a retired from-space address still looks
-                    // like a heap pointer. `test_gap_field_lane_semantics` and
-                    // `test_gap_put_value_plan_cache` under from-space quarantine.
+                    // like a heap pointer. `language/class/field-lane-semantics` and
+                    // `language/object/put-value-plan-cache` under from-space quarantine.
                     //
                     // Scoped to this arm, which is gated on the key being exactly
                     // `"size"` — this is not the general property-read fast lane and
@@ -1071,9 +1071,6 @@ fn get_field_by_name_past_data_probe(
                     let key_len = (*key).byte_len as usize;
                     let key_bytes = std::slice::from_raw_parts(key_ptr, key_len);
                     let ta = addr as *const crate::typedarray_hook_slots::TypedArrayHeader;
-                    if let Some(value) = crypto_key_property_value(addr, key_bytes) {
-                        return value;
-                    }
                     if let Some(value) =
                         crate::typedarray_props::typed_array_get_own_property_value(ta, key)
                     {
@@ -1281,17 +1278,10 @@ fn get_field_by_name_past_data_probe(
                     }
                 }
             }
-            // #4363 regression fix: a secret-key Uint8Array (KeyObject backing
-            // buffer) exposes `type` / `symmetricKeySize` / `asymmetricKey*`
-            // through the KeyObject metadata block later in this function. The
-            // typed-array own-property fallback must not shadow those with
-            // `undefined` — fall through for a secret-key buffer so the metadata
-            // block resolves them. Plain typed arrays keep the `undefined` result.
-            if !crate::buffer::is_secret_key(addr) {
-                return JSValue::undefined();
-            }
+            return JSValue::undefined();
         }
     } else if read_kind == NamedReadKind::Class {
+        let (mut obj, mut key) = (obj, key);
         // #6438: precedence for a per-evaluation class object is
         //   own  ->  THIS object's pinned parent  ->  generic tail.
         //
@@ -1366,10 +1356,23 @@ fn get_field_by_name_past_data_probe(
                     }
                 }
                 if want != b"name" && want != b"prototype" {
-                    if let Some(parent) =
-                        crate::object::class_registry::class_object_pinned_parent(obj)
+                    // The recorded `[[Prototype]]` is the heritage until
+                    // `Object.setPrototypeOf` replaces it.
+                    let recorded = match crate::object::shapes::object_prototype_word(obj) {
+                        0 => None,
+                        word => Some(f64::from_bits(word)),
+                    };
+                    if let Some(parent) = recorded
+                        .or_else(|| crate::object::class_registry::class_object_pinned_parent(obj))
                     {
                         let pbits = parent.to_bits();
+                        // A `[[Prototype]]` replaced with `null` ends the chain.
+                        if recorded.is_some()
+                            && pbits == crate::value::TAG_NULL
+                            && super::class_object_props::class_object_lacks_own(obj, key)
+                        {
+                            return JSValue::undefined();
+                        }
                         if (pbits >> 48) == 0x7FFD {
                             let praw = (pbits & 0x0000_FFFF_FFFF_FFFF) as *mut ObjectHeader;
                             if praw as usize != obj as usize
@@ -1393,6 +1396,9 @@ fn get_field_by_name_past_data_probe(
                                         receiver,
                                     )
                                     .map(|value| scope.root_nanbox_f64(value));
+                                let object_h = scope.root_nanbox_f64(receiver);
+                                let key_h =
+                                    scope.root_nanbox_f64(crate::value::nanbox_string_key(key));
                                 let v = js_object_get_field_by_name(praw, key);
                                 crate::object::field_get_set::accessor_receiver_override_end(
                                     prev.map(|handle| handle.get_nanbox_f64()),
@@ -1400,9 +1406,26 @@ fn get_field_by_name_past_data_probe(
                                 if !v.is_undefined() {
                                     return v;
                                 }
+                                // The read may have run a getter and collected.
+                                obj = crate::value::js_nanbox_get_pointer(object_h.get_nanbox_f64())
+                                    as *const ObjectHeader;
+                                key = crate::value::js_nanbox_get_pointer(key_h.get_nanbox_f64())
+                                    as *const crate::StringHeader;
+                                // That object's own chain is the rest of this
+                                // one (ECMA-262 10.1.8.1 step 3): what it does
+                                // not hold is absent. The template's instance
+                                // members are on `C.prototype`.
+                                if super::class_object_props::class_object_lacks_own(obj, key) {
+                                    return JSValue::undefined();
+                                }
                             }
                         }
                     }
+                }
+                if let Some(v) =
+                    super::class_object_props::base_class_object_inherited_get(obj, key)
+                {
+                    return v;
                 }
             }
         }

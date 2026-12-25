@@ -1642,12 +1642,8 @@ fn js_object_keys_shape(obj: *const ObjectHeader) -> *mut ArrayHeader {
                 Some(b) => b,
                 None => continue,
             };
-            let key_str = match std::str::from_utf8(name_bytes) {
-                Ok(s) => s,
-                Err(_) => continue,
-            };
             if (hide_private && is_internal_runtime_key_bytes(name_bytes))
-                || (hide_wasi_state && key_str.starts_with("__wasi"))
+                || (hide_wasi_state && name_bytes.starts_with(b"__wasi"))
             {
                 continue;
             }
@@ -1657,7 +1653,7 @@ fn js_object_keys_shape(obj: *const ObjectHeader) -> *mut ArrayHeader {
                 // public name. Its effective own descriptor is the last
                 // declaration's, so retain the by-name resolution there.
                 let non_enumerable = if hide_private {
-                    get_property_attrs(obj as usize, key_str)
+                    super::super::get_property_attrs_bytes(obj as usize, name_bytes)
                         .is_some_and(|attrs| !attrs.enumerable())
                 } else {
                     super::super::key_attrs::keys_entry(keys, pos(j))
@@ -1779,6 +1775,7 @@ pub(crate) fn is_internal_runtime_key_bytes(b: &[u8]) -> bool {
         || b == crate::object::parent_static::CLASS_OBJECT_PARENT_KEY.as_bytes()
         || b == b"__perry_ctor_caps"
         || b == crate::native_payload::JS_STATE_KEY
+        || b == crate::node_submodules::blob::BLOB_CONTENTS_KEY
         || is_class_capture_key(b)
         || b.starts_with(b"__perry_computed_field_key_")
         || b == b"#<perry:class-evaluation-prototype>"
@@ -1825,11 +1822,7 @@ pub(crate) unsafe fn descriptor_marks_non_enumerable(
         Some(b) => b,
         None => return false,
     };
-    let key_str = match std::str::from_utf8(bytes) {
-        Ok(s) => s,
-        Err(_) => return false,
-    };
-    get_property_attrs(obj as usize, key_str)
+    super::super::get_property_attrs_bytes(obj as usize, bytes)
         .map(|attrs| !attrs.enumerable())
         .unwrap_or(false)
 }

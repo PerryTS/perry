@@ -1,4 +1,4 @@
-// Producer module for test_gap_cross_module_class_shape_identity.ts.
+// Producer module for language/class/cross-module-class-shape-identity.ts.
 // Node6 has number, pointer and string fields, so its defining module mints a
 // typed ShapeId; instances allocated by the importer must share that identity.
 export class Node6 {

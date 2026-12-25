@@ -28,6 +28,97 @@ fn placement_capacity_and_native_output_copies() {
     }
 }
 
+/// Compiled code takes the place of a typed array's bytes from its length
+/// (`codegen_abi::typed_array_born_out_of_line`): the allocator decides the
+/// same for every kind, on both sides of the cutoff and through each
+/// constructor that gives an array a length known at compile time.
+#[test]
+fn the_place_of_a_new_typed_array_follows_from_its_length() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    crate::gc::register_runtime_handle_root_scanner_for_tests();
+    let cutoff = crate::codegen_abi::BYTES_INLINE_MAX as u32;
+    for kind in 0..12u8 {
+        let cell = crate::byte_cell_support::type_for_kind(kind);
+        let shift = crate::codegen_abi::BYTES_ELEMENT_SHIFT[(cell & 0x1f) as usize];
+        let most = cutoff >> shift;
+        for (len, native) in [
+            (1, false),
+            (most, false),
+            (most + 1, true),
+            (2 * most, true),
+        ] {
+            let place = |cell_ptr: usize| unsafe {
+                let header = (cell_ptr - crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader;
+                assert_eq!((*header).obj_type, cell, "kind {kind}");
+                (*header)._reserved & crate::codegen_abi::BYTES_OUT_OF_LINE != 0
+            };
+            let rule = crate::codegen_abi::typed_array_born_out_of_line(cell, len);
+            assert_eq!(rule, native, "rule: kind {kind} length {len}");
+            let made = crate::byte_cell_support::typed_array_alloc(kind, len) as usize;
+            assert_eq!(place(made), native, "alloc: kind {kind} length {len}");
+            let made = crate::typedarray::js_typed_array_new_empty(kind.into(), len as i32);
+            assert_eq!(
+                place(made as usize),
+                native,
+                "new: kind {kind} length {len}"
+            );
+            let made = crate::typedarray::js_typed_array_new(kind.into(), len.into());
+            assert_eq!(
+                place(made as usize),
+                native,
+                "value: kind {kind} length {len}"
+            );
+            // `true` is an element of every kind, also of the two BigInt ones.
+            let one = f64::from_bits(crate::value::TAG_TRUE);
+            let list = crate::array::js_array_from_f64(vec![one; len as usize].as_ptr(), len);
+            let made = crate::typedarray::js_typed_array_new_from_array(kind.into(), list);
+            assert_eq!(
+                place(made as usize),
+                native,
+                "list: kind {kind} length {len}"
+            );
+        }
+    }
+}
+
+/// The constructors of `Uint8Array` that do not go through the typed-array
+/// ones decide the same.
+#[test]
+fn the_place_of_a_new_uint8_array_follows_from_its_length() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    crate::gc::register_runtime_handle_root_scanner_for_tests();
+    let cell = crate::gc::GC_TYPE_BUFFER_UINT8ARRAY;
+    let cutoff = crate::codegen_abi::BYTES_INLINE_MAX as u32;
+    for (len, native) in [(1, false), (cutoff, false), (cutoff + 1, true)] {
+        assert_eq!(
+            crate::codegen_abi::typed_array_born_out_of_line(cell, len),
+            native
+        );
+        let place = |made: *mut super::super::BufferHeader| unsafe {
+            let header = (made as usize - crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader;
+            assert_eq!((*header).obj_type, cell);
+            (*header)._reserved & crate::codegen_abi::BYTES_OUT_OF_LINE != 0
+        };
+        let list = || crate::array::js_array_from_f64(vec![1.0; len as usize].as_ptr(), len);
+        let boxed = |list| crate::value::js_nanbox_pointer(list as i64);
+        use super::super::from::{
+            js_uint8array_alloc, js_uint8array_from_array, js_uint8array_new,
+        };
+        assert_eq!(
+            place(js_uint8array_alloc(len as i32)),
+            native,
+            "alloc {len}"
+        );
+        assert_eq!(place(js_uint8array_new(len.into())), native, "new {len}");
+        assert_eq!(place(js_uint8array_new(boxed(list()))), native, "of {len}");
+        assert_eq!(
+            place(js_uint8array_from_array(list())),
+            native,
+            "list {len}"
+        );
+    }
+}
+
 #[test]
 fn large_concat_uses_native_store_and_preserves_buffer_identity() {
     let Some(_isolated) = crate::test_support::isolated_process_guard() else {

@@ -357,8 +357,16 @@ impl<'a> Gen<'a> {
     /// `await using` calls both keys: GetDisposeMethod takes
     /// `[Symbol.asyncDispose]`, and `[Symbol.dispose]` only where that is
     /// absent; a key the resource does not hold calls nothing.
+    ///
+    /// `x.__perry_using_check__(isAsync)` at the declaration
+    /// (CreateDisposableResource) is the runtime's own validation, which no
+    /// object has a method for: it returns undefined or throws.
     pub(crate) fn using_disposal(&mut self, recv: NodeId, property: &str, ret: NodeId) {
         let keys: &[&str] = match property {
+            "__perry_using_check__" => {
+                self.m.add_prim(ret, crate::model::prim::UNDEF);
+                return;
+            }
             "__perry_dispose__" => &["@@__perry_wk_dispose"],
             "__perry_async_dispose__" => &["@@__perry_wk_asyncDispose", "@@__perry_wk_dispose"],
             _ => return,

@@ -363,7 +363,8 @@ impl Drop for SuperNewTargetScope<'_> {
 }
 
 /// GC mutable-root scanner for the dispatch-binding cells: `new.target`, the
-/// construct callee, the one-shot static-`this` override and the static private-owner stack. Each
+/// construct callee, the one-shot static-`this` override, the static private-owner stack and
+/// the receivers being joined. Each
 /// holds a NaN-boxed heap value (a constructor, a receiver) for the duration
 /// of a call, in plain thread-local storage the collector cannot see, so it
 /// marks them and rewrites them when a moving collection relocates the value
@@ -399,6 +400,7 @@ pub fn scan_dispatch_binding_roots_mut(visitor: &mut crate::gc::RuntimeRootVisit
             visitor.visit_nanbox_u64_slot(&mut entry.this_bits);
         }
     });
+    crate::array::join_receivers::scan_join_receivers_mut(visitor);
 }
 
 /// One active derived-constructor activation: its `super()` binding cell, the

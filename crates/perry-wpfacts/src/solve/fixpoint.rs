@@ -279,6 +279,7 @@ impl Model {
                     && !self.settle_has_prop()
                     && !crate::builtins::settle_native_given(self)
                     && !self.settle_deleted_keys()
+                    && !self.settle_birth_steps()
                 {
                     break;
                 }

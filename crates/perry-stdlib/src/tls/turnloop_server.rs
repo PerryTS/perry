@@ -47,8 +47,8 @@ use perry_runtime::turnloop_net as tl;
 use perry_tls_session::TlsSession;
 
 use super::{
-    liveness, next_tls_handle_id, push_tls_event, servers, sockets, tls_server_connection_finished,
-    tls_server_connection_started, PendingTlsEvent, TlsSocketState,
+    flow::Flow, liveness, next_tls_handle_id, push_tls_event, servers, sockets,
+    tls_server_connection_finished, tls_server_connection_started, PendingTlsEvent, TlsSocketState,
 };
 
 /// This module's completion-sink slot. perry-ext-net owns 0, perry-ext-http
@@ -117,8 +117,19 @@ struct Conn {
     allow_half_open: bool,
     local_addr: Option<SocketAddr>,
     peer_addr: Option<SocketAddr>,
+    /// The peer sent its `close_notify`: `'end'` is queued.
+    read_ended: bool,
+    /// The listeners of `'end'` ran.
+    end_heard: bool,
+    /// The newest write the session took, the newest it had bytes for, and the
+    /// newest that was sent.
+    taken: u64,
+    submitted: u64,
+    sent: u64,
     /// `close_notify` has been queued and the write side shut down.
     write_closed: bool,
+    /// That shutdown completed, after everything written before it.
+    write_done: bool,
     /// Close the handle once the write-side shutdown completes, so a queued
     /// `close_notify` or alert is not cancelled by the close.
     close_after_shutdown: bool,
@@ -316,7 +327,13 @@ fn on_accept(server_id: i64, socket_id: i64) {
                 allow_half_open,
                 local_addr,
                 peer_addr,
+                read_ended: false,
+                end_heard: false,
+                taken: 0,
+                submitted: 0,
+                sent: 0,
                 write_closed: false,
+                write_done: false,
                 close_after_shutdown: false,
             },
         )
@@ -362,9 +379,23 @@ fn pump_and_flush(socket_id: i64, conn: &mut Conn) {
         {
             return;
         }
-        // A failed submission is also reported by the handle's own error or
-        // close completion, which is where the socket is torn down.
-        let _ = tl::write(tl_id(socket_id), bytes, 0);
+        // Nothing after bytes the peer never gets can be sent either.
+        match tl::write(tl_id(socket_id), bytes, conn.taken) {
+            Ok(_) => conn.submitted = conn.taken,
+            Err(error) => fail(socket_id, conn, os_error_text(&error)),
+        }
+    } else if conn.sent == conn.submitted && conn.sent < conn.taken {
+        wrote(socket_id, conn, conn.taken);
+    }
+}
+
+/// Everything up to the write `id` was sent, and so was an empty one after it.
+fn wrote(socket_id: i64, conn: &mut Conn, id: u64) {
+    let id = if id == conn.submitted { conn.taken } else { id };
+    if id > conn.sent {
+        conn.sent = id;
+        conn.submitted = conn.submitted.max(id);
+        push_tls_event(PendingTlsEvent::SocketWrote(socket_id, id));
     }
 }
 
@@ -429,8 +460,11 @@ fn handshake_failed_record(
             peer_certificate: Vec::new(),
             peer_issuers: PeerIssuers::default(),
             own_certificate: Vec::new(),
+            cipher: None,
             server_handle: Some(server_id),
             choice: None,
+            flow: Flow::default(),
+            quiet: false,
         },
     );
     let hung_up = failure.message == "socket hang up";
@@ -464,6 +498,7 @@ fn close_gracefully(socket_id: i64, conn: &mut Conn) {
 /// `server.close()` can observe the count reaching zero in between.
 fn finish(socket_id: i64, conn: &mut Conn) {
     conn.phase = Phase::Ended;
+    liveness::set_quiet(socket_id, false);
     tls_server_connection_finished(conn.server_id);
     close_soon(socket_id);
 }
@@ -506,18 +541,39 @@ fn fail(socket_id: i64, conn: &mut Conn, message: String) {
     }
 }
 
-/// The peer's `close_notify` (or, for a peer that never sends one, the TCP
-/// FIN): answer it, then `'end'` and `'close'`.
+/// The peer's `close_notify`: `'end'`. The write side stays open for what the
+/// listeners answer; [`after_end`] closes it once they ran.
 fn clean_eof(socket_id: i64, conn: &mut Conn) {
-    if !conn.write_closed {
-        // Reply to the peer's close_notify before dropping TCP; otherwise the
-        // client intermittently sees UnexpectedEof.
-        conn.session.close_notify();
-        pump_and_flush(socket_id, conn);
+    if !std::mem::replace(&mut conn.read_ended, true) {
+        push_tls_event(PendingTlsEvent::SocketEnd(socket_id));
+        close_when_done(socket_id, conn);
     }
-    push_tls_event(PendingTlsEvent::SocketEnd(socket_id));
-    finish(socket_id, conn);
-    close_gracefully(socket_id, conn);
+}
+
+/// `'close'` once the program heard the peer's end and everything written has
+/// been sent.
+fn close_when_done(socket_id: i64, conn: &mut Conn) {
+    if conn.phase != Phase::Open || !conn.read_ended || !conn.write_done {
+        return;
+    }
+    if conn.end_heard {
+        finish(socket_id, conn);
+        let _ = tl::close(tl_id(socket_id));
+    } else {
+        liveness::set_quiet(socket_id, true);
+        let _ = tl::set_ref(tl_id(socket_id), false);
+    }
+}
+
+/// `close_notify`, then the shutdown of the write side.
+fn close_write_side(socket_id: i64, conn: &mut Conn) {
+    conn.session.close_notify();
+    pump_and_flush(socket_id, conn);
+    conn.write_closed = true;
+    if tl::shutdown(tl_id(socket_id), 0).is_err() {
+        conn.write_done = true;
+        close_when_done(socket_id, conn);
+    }
 }
 
 /// The handshake just completed: register the socket and announce it, or
@@ -540,6 +596,7 @@ fn established(socket_id: i64, conn: &mut Conn) {
         Some(rustls::ProtocolVersion::TLSv1_3) => Some("TLSv1.3".to_string()),
         _ => None,
     };
+    let cipher = session.cipher();
     let alpn_protocol = session
         .alpn_protocol()
         .map(|value| String::from_utf8_lossy(value).into_owned());
@@ -569,8 +626,11 @@ fn established(socket_id: i64, conn: &mut Conn) {
                 peer_certificate,
                 peer_issuers,
                 own_certificate,
+                cipher,
                 server_handle: Some(conn.server_id),
                 choice: None,
+                flow: Flow::default(),
+                quiet: false,
             },
         );
     }
@@ -624,14 +684,15 @@ fn on_eof(socket_id: i64, conn: &mut Conn) {
 
 // ── JS-side commands ────────────────────────────────────────────────────────
 
-/// `socket.write(data)`.
-pub(super) fn write(socket_id: i64, bytes: Vec<u8>) {
+/// `socket.write(data)`, the write `id` of this socket.
+pub(super) fn write(socket_id: i64, bytes: Vec<u8>, id: u64) {
     on_loop(move || {
         with_conn(socket_id, |conn| {
             if conn.phase != Phase::Open || conn.write_closed {
                 return;
             }
             conn.session.write(&bytes);
+            conn.taken = id;
             pump_and_flush(socket_id, conn);
             if let Some(message) = failure_message(conn) {
                 fail(socket_id, conn, message);
@@ -651,10 +712,31 @@ pub(super) fn end(socket_id: i64, bytes: Option<Vec<u8>>) {
             if let Some(bytes) = bytes {
                 conn.session.write(&bytes);
             }
-            conn.session.close_notify();
-            pump_and_flush(socket_id, conn);
-            conn.write_closed = true;
-            let _ = tl::shutdown(tl_id(socket_id), 0);
+            close_write_side(socket_id, conn);
+        });
+    });
+}
+
+/// Read from the connection, or leave what the peer sends in the kernel.
+pub(super) fn read(socket_id: i64, on: bool) {
+    on_loop(move || {
+        if on {
+            let _ = tl::read_start(tl_id(socket_id));
+        } else {
+            tl::read_stop(tl_id(socket_id));
+        }
+    });
+}
+
+/// The listeners of `'end'` ran: end the write side, unless `allowHalfOpen`.
+pub(super) fn after_end(socket_id: i64) {
+    on_loop(move || {
+        with_conn(socket_id, |conn| {
+            conn.end_heard = true;
+            if conn.phase == Phase::Open && !conn.write_closed && !conn.allow_half_open {
+                close_write_side(socket_id, conn);
+            }
+            close_when_done(socket_id, conn);
         });
     });
 }
@@ -723,11 +805,19 @@ extern "C" fn sink(completion: *const tl::NetCompletion) {
         tl::NET_EOF => {
             with_conn(handle, |conn| on_eof(handle, conn));
         }
+        tl::NET_WROTE => {
+            with_conn(handle, |conn| wrote(handle, conn, c.user));
+        }
         tl::NET_SHUTDOWN => {
             with_conn(handle, |conn| {
+                conn.write_done = true;
+                if conn.phase == Phase::Open {
+                    push_tls_event(PendingTlsEvent::SocketFinish(handle));
+                }
                 if conn.close_after_shutdown {
                     let _ = tl::close(c.id);
                 }
+                close_when_done(handle, conn);
             });
         }
         tl::NET_ERROR => {

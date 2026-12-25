@@ -5,8 +5,8 @@
 //! trailers are the protocol crate's, not ours.
 //!
 //! Three Node behaviours the encoder cannot express on its own, all handled
-//! here. They were found by P5 against Node 26.5.1 and are reported upstream
-//! (`docs/turnloop/p5-report.md`, "turnloop gaps found"); this module is that
+//! here. They were found by P5 against Node 26.5.1 and are reported upstream;
+//! this module is that
 //! work, lifted out of `perry-ext-http` so a second binding does not have to
 //! rediscover any of them:
 //!

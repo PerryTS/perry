@@ -124,6 +124,12 @@ pub fn validate_class_element_early_errors(class: &ast::Class, class_name: &str)
                     );
                 }
             }
+            ast::ClassMember::AutoAccessor(_) => {
+                bail!(
+                    "class `{class_name}`: `accessor` fields (the decorators proposal) are \
+                     not supported; write a getter and a setter over a private field",
+                );
+            }
             _ => {}
         }
     }

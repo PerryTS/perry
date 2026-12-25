@@ -52,7 +52,7 @@ fn view_cell(value: f64) -> Option<usize> {
     let base = ty & !crate::codegen_abi::BYTES_TYPE_VIEW;
     let buffer_itself = base == crate::gc::GC_TYPE_BUFFER_ARRAY_BUFFER
         || base == crate::gc::GC_TYPE_BUFFER_SHARED_ARRAY_BUFFER;
-    (!buffer_itself && !super::is_key_cell(addr)).then_some(addr)
+    (!buffer_itself).then_some(addr)
 }
 
 /// Whether `view` is a view over a SharedArrayBuffer.
@@ -83,7 +83,7 @@ fn refuses_detach(owner: usize) -> bool {
 
 /// Detach the live, detachable buffer `source` names and return a fresh
 /// ArrayBuffer that holds its bytes, of the same byteLength and maxByteLength.
-fn transfer_bytes(source: &crate::gc::RuntimeHandle<'_>) -> *mut BufferHeader {
+pub(super) fn transfer_bytes(source: &crate::gc::RuntimeHandle<'_>) -> *mut BufferHeader {
     // Neither cell moves (old arena); `source` only keeps the bytes alive
     // while the copy's destination allocates.
     let owner =

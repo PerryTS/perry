@@ -4,11 +4,12 @@ use super::payload_transport::{self as p, TlsLayer, TlsWrite};
 use super::{payload_events as events, payload_io as io, payload_socket as socket};
 use perry_ffi::native_payload::OwnerLink;
 use perry_ffi::turnloop_net as tl;
-use perry_ffi::{JsValue, TransientRootScope};
+use perry_ffi::{JsThis, JsValue, RawClosureHeader, TransientRootScope};
 use std::collections::VecDeque;
 
 unsafe extern "C" {
     fn js_is_truthy(value: f64) -> i32;
+    fn js_queue_next_tick(callback: i64);
 }
 
 impl p::TlsSessionOps for crate::turnloop_tls::TlsSession {
@@ -38,6 +39,9 @@ impl p::TlsSessionOps for crate::turnloop_tls::TlsSession {
     }
     fn failure(&self) -> Option<&str> {
         Self::failure(self)
+    }
+    fn other_host(&self) -> Option<crate::turnloop_tls::OtherHost> {
+        Self::other_host(self)
     }
     fn handshake_facts(
         &self,
@@ -390,7 +394,8 @@ pub(crate) unsafe fn write_proven(
                 layer.pending.push_back(TlsWrite {
                     user,
                     plain_len: bytes.len(),
-                    mark: None,
+                    // No record comes of an empty write: it is done with the last one.
+                    mark: bytes.is_empty().then_some(layer.cipher_written),
                 });
                 layer.drive
             } else if fields.direct_tls.is_some() {
@@ -404,9 +409,50 @@ pub(crate) unsafe fn write_proven(
                 return tl::link_write(&mut payload.core, link, bytes, user);
             }
         };
-        drive(owner);
+        let scope = TransientRootScope::enter();
+        let owner = scope.root_nanbox(owner);
+        drive(owner.get());
+        if bytes.is_empty() {
+            retire_acked_later(owner.get(), link);
+        }
         Ok(queued(link))
     }
+}
+
+/// An empty write behind bytes that all left gets no transport ack of its own.
+/// Its callback runs on the next tick, never inside `write()`.
+fn retire_acked_later(owner: f64, link: OwnerLink) {
+    // SAFETY: the projection ends before the allocation below.
+    let done = unsafe {
+        p::socket_ptr(link)
+            .ok()
+            .and_then(|payload| (*payload).ext.tls.as_ref())
+            .is_some_and(|layer| {
+                let first = layer.pending.front().and_then(|write| write.mark);
+                first.is_some_and(|mark| mark <= layer.cipher_acked)
+            })
+    };
+    if !done {
+        return;
+    }
+    let scope = TransientRootScope::enter();
+    let owner = scope.root_nanbox(owner);
+    let info = perry_ffi::js_function_info!(retire_tick, 0; with_flags(perry_ffi::FN_BUILTIN));
+    let tick = perry_ffi::alloc_closure(info, 1);
+    // SAFETY: the fresh closure has one capture slot; nothing allocates before it is filled.
+    unsafe {
+        perry_ffi::set_closure_capture_f64(tick, 0, owner.get());
+        js_queue_next_tick(tick as i64);
+    }
+}
+
+unsafe extern "C" fn retire_tick(closure: *const RawClosureHeader, _: JsThis) -> f64 {
+    // SAFETY: the closure was allocated with one capture slot.
+    let owner = unsafe { perry_ffi::closure_capture_f64(closure, 0) };
+    if socket::transport_link(owner).is_ok() {
+        wrote(owner, 0);
+    }
+    p::undefined()
 }
 
 pub(crate) fn shutdown(owner: f64, user: u64) -> Result<(), tl::NetError> {
@@ -554,32 +600,31 @@ pub(crate) fn wrote(owner: f64, len: usize) {
     let Some(snapshot) = io::snapshot(link) else {
         return;
     };
-    let done = unsafe {
-        p::socket_ptr(link).ok().and_then(|payload| {
-            let layer = (*payload).ext.tls.as_mut()?;
-            layer.cipher_acked = layer.cipher_acked.saturating_add(len as u64);
-            let mut done = Vec::new();
-            while layer
-                .pending
-                .front()
-                .is_some_and(|write| write.mark.is_some_and(|mark| mark <= layer.cipher_acked))
-            {
-                // The successful front predicate and pop share one exclusive
-                // borrow with no callback or queue mutation between them.
-                let write = layer
+    let mut acked = len as u64;
+    // One at a time: a callback can add an empty write that is already done.
+    while io::matches(link, &snapshot) {
+        let done = unsafe {
+            p::socket_ptr(link).ok().and_then(|payload| {
+                let layer = (*payload).ext.tls.as_mut()?;
+                layer.cipher_acked = layer
+                    .cipher_acked
+                    .saturating_add(std::mem::take(&mut acked));
+                let acked = layer.cipher_acked;
+                layer
                     .pending
-                    .pop_front()
-                    .expect("observed TLS pending front");
-                done.push((write.user, write.plain_len));
-            }
-            Some(done)
-        })
-    };
-    for (user, plain_len) in done.unwrap_or_default() {
-        if !io::matches(link, &snapshot) {
+                    .pop_front_if(|write| write.mark.is_some_and(|mark| mark <= acked))
+            })
+        };
+        let Some(write) = done else {
             return;
-        }
-        io::wrote(owner.get(), user, plain_len, queued(link), false);
+        };
+        io::wrote(
+            owner.get(),
+            write.user,
+            write.plain_len,
+            queued(link),
+            false,
+        );
     }
 }
 
@@ -905,8 +950,14 @@ fn fail(owner: f64, message: &str, closing: bool) {
     let error = if closing {
         p::undefined()
     } else {
-        let (code, text) = crate::turnloop_tls::node_failure(message);
-        socket::error(code, &text)
+        // SAFETY: the payload is read before anything allocates.
+        let other_host = unsafe { p::socket_ptr(socket::link(owner.get())) }
+            .ok()
+            .and_then(|payload| unsafe { (*payload).ext.tls.as_ref() }?.session.other_host());
+        other_host.and_then(|it| it.error()).unwrap_or_else(|| {
+            let (code, text) = crate::turnloop_tls::node_failure(message);
+            socket::error(code, &text)
+        })
     };
     socket::destroy(owner.get(), error);
 }

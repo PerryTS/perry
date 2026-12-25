@@ -309,10 +309,38 @@ pub(crate) unsafe fn dispatch_native_module_method(
     args_ptr: *const f64,
     args_len: usize,
 ) -> f64 {
-    use super::native_module::global_hooks;
-    match global_hooks::DISPATCH.get() {
+    super::class_handles::handle_method_result(run_native_module_method(
+        obj,
+        method_name,
+        args_ptr,
+        args_len,
+    ))
+}
+
+/// [`dispatch_native_module_method`] that answers `HANDLE_METHOD_NOT_RUN` when
+/// no arm ran the name.
+pub(crate) unsafe fn run_native_module_method(
+    obj: *const ObjectHeader,
+    method_name: &str,
+    args_ptr: *const f64,
+    args_len: usize,
+) -> f64 {
+    match super::native_module::global_hooks::DISPATCH.get() {
         Some(dispatch) => dispatch(obj, method_name, args_ptr, args_len),
-        None => global_hooks::undefined(),
+        None => NOT_RUN,
+    }
+}
+
+/// What a dispatch function answers for a name it has no arm for.
+const NOT_RUN: f64 = f64::from_bits(perry_abi::HANDLE_METHOD_NOT_RUN);
+
+/// The `result` of a dispatcher that takes every name of its module and gives
+/// `undefined` for one it does not know: that answer does not say a method ran.
+fn forwarded(result: f64) -> f64 {
+    if result.to_bits() == crate::value::TAG_UNDEFINED {
+        NOT_RUN
+    } else {
+        result
     }
 }
 
@@ -385,7 +413,12 @@ pub(crate) unsafe fn installed_dispatch(
         {
             let dispatch: unsafe extern "C" fn(*const u8, usize, *const f64, usize) -> f64 =
                 std::mem::transmute(global_crypto_dispatcher(module_name));
-            dispatch(method_name.as_ptr(), method_name.len(), args_ptr, args_len)
+            forwarded(dispatch(
+                method_name.as_ptr(),
+                method_name.len(),
+                args_ptr,
+                args_len,
+            ))
         }
         // No bucket and no registry export: answering `undefined` hid a missing
         // implementation behind a call that appeared to succeed.
@@ -457,7 +490,7 @@ pub(crate) unsafe fn call_bound_native_export(
             args_len: args.len(),
             assert_skip_prototype: false,
         };
-        dispatch(&ctx, text(4), method)
+        super::class_handles::handle_method_result(dispatch(&ctx, text(4), method))
     })
 }
 

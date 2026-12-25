@@ -39,6 +39,7 @@ pub extern "C" fn js_response_body_convert(value: f64) -> f64 {
         || data_body_id(value).is_some()
         || is_url_search_params(value)
         || crate::streams::is_readable_stream(crate::streams::RsRef::from_value(value))
+        || perry_runtime::node_submodules::blob::is_object_blob(value)
         || perry_runtime::bun_compat::is_bun_file(value)
         || unsafe { crate::streams::has_async_iterator(rooted.get_nanbox_f64()) };
     if kept {
@@ -102,6 +103,10 @@ pub extern "C" fn js_response_body_init_ptr(value: f64) -> i64 {
     if jsval.is_undefined() || jsval.is_null() {
         return 0;
     }
+    if let Some(text) = perry_runtime::validators::key_string(value) {
+        set_pending_fetch_body_content_type(Some(BODY_CONTENT_TYPE_TEXT_PLAIN.into()));
+        return js_string_from_bytes(text.as_ptr(), text.len() as u32) as i64;
+    }
     if jsval.is_any_string() {
         set_pending_fetch_body_content_type(Some(BODY_CONTENT_TYPE_TEXT_PLAIN.into()));
         return js_get_string_pointer_unified(value);
@@ -140,6 +145,19 @@ pub extern "C" fn js_response_body_init_ptr(value: f64) -> i64 {
         return 0;
     }
     if jsval.is_pointer() {
+        // A blob of `fs.openAsBlob`: the file's bytes now, and the blob's type.
+        let blob = rooted.get_nanbox_f64();
+        match perry_runtime::node_submodules::blob::object_blob_contents(blob) {
+            Some(Ok((bytes, content_type))) => {
+                set_pending_fetch_body_bytes(Some(bytes));
+                set_pending_fetch_body_content_type(
+                    (!content_type.is_empty()).then(|| content_type.into()),
+                );
+                return 0;
+            }
+            Some(Err(error)) => perry_runtime::exception::throw_open(error),
+            None => {}
+        }
         // `new Response(Bun.file(path))`: the file's bytes, typed by its
         // extension as Bun types them. A BunFile is a plain object.
         if let Some(file) = perry_runtime::bun_compat::bun_file_body(rooted.get_nanbox_f64()) {
@@ -494,6 +512,9 @@ pub fn dispatch_request_method(req_id: usize, method: &str, _args: &[f64]) -> Op
 #[doc(hidden)]
 pub fn dispatch_response_property(resp_id: usize, prop: &str) -> Option<f64> {
     if prop == "bodyUsed" {
+        // Another kind of handle has no `bodyUsed`: a Blob and a FormData are
+        // asked after this one.
+        FETCH_RESPONSES.lock().unwrap().get(&resp_id)?;
         return Some(tagged_bool(response_body_is_used(resp_id)));
     }
     let _fetch_roots = lifecycle::pin_handles(&[handle_to_f64(resp_id)]);
@@ -686,9 +707,7 @@ pub fn dispatch_form_data_method(form_id: usize, method: &str, args: &[f64]) -> 
             "get" => Some(js_form_data_get(form_f64, arg(0))),
             "getAll" => Some(js_form_data_get_all(form_f64, arg(0))),
             "has" => Some(js_form_data_has(form_f64, arg(0))),
-            "entries" | "Symbol.iterator" | "@@iterator" => Some(
-                perry_runtime::array::array_values_iter(js_form_data_entries(form_f64)),
-            ),
+            "entries" | "Symbol.iterator" | "@@iterator" => Some(js_form_data_entries(form_f64)),
             "keys" => Some(js_form_data_keys(form_f64)),
             "values" => Some(js_form_data_values(form_f64)),
             "forEach" => {
@@ -725,6 +744,9 @@ pub fn dispatch_blob_method(blob_id: usize, method: &str, args: &[f64]) -> Optio
     let args = scope.root_nanbox_f64_slice(args);
     let callee =
         perry_runtime::object::fetch_handle_property(blob_id, interface, method.as_bytes());
+    if callee.is_undefined() {
+        return None;
+    }
     let args = perry_runtime::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&args);
     Some(unsafe {
         perry_runtime::closure::js_native_call_value(

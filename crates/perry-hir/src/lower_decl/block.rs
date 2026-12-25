@@ -34,10 +34,6 @@ pub(crate) use var_names::{
     collect_var_binding_names_from_pat, collect_var_binding_names_from_stmt,
 };
 
-pub fn lower_block_stmt(ctx: &mut LoweringContext, block: &ast::BlockStmt) -> Result<Vec<Stmt>> {
-    lower_block_contents(ctx, &block.stmts)
-}
-
 fn lower_block_contents(ctx: &mut LoweringContext, stmts: &[ast::Stmt]) -> Result<Vec<Stmt>> {
     let interfaces = enter_interface_scope(ctx, stmts)?;
     let tdz_boxes = rebind_nested_forward_scope_lets(ctx, stmts);
@@ -81,7 +77,7 @@ fn lower_block_contents(ctx: &mut LoweringContext, stmts: &[ast::Stmt]) -> Resul
 /// a loop must allocate NEW cells on every entry, both to restart the TDZ and
 /// to leave callbacks from previous iterations attached to their original cells.
 ///
-/// Called from [`lower_block_stmt`] (every `{}`-shaped scope: block, `try` /
+/// Called from [`lower_block_stmt_scoped`] (every `{}`-shaped scope: block, `try` /
 /// `catch` / `finally`, block-bodied `if` / loop / labeled bodies) and from
 /// the two switch-case lowering arms (`lower/stmt.rs`, `lower_decl/
 /// body_stmt.rs`), whose case statement-lists share the switch's block scope
@@ -849,7 +845,6 @@ fn lower_fn_body_block_stmt_inner(
     // Mirrors the function-expression twin (`lower_fn_expr`), including the
     // refresh-before-EVERY-return placement.
     {
-        let mut re_regs: Vec<Stmt> = Vec::new();
         let mut re_reg_capsets: Vec<(Stmt, std::collections::HashSet<crate::types::LocalId>)> =
             Vec::new();
         for stmt in stmts {
@@ -891,8 +886,7 @@ fn lower_fn_body_block_stmt_inner(
                                 captures,
                             }),
                         );
-                        re_reg_capsets.push((re_reg.clone(), captured.iter().copied().collect()));
-                        re_regs.push(re_reg);
+                        re_reg_capsets.push((re_reg, captured.iter().copied().collect()));
                     }
                 }
             }
@@ -911,18 +905,10 @@ fn lower_fn_body_block_stmt_inner(
         let class_expr_entries = ctx
             .body_class_expr_captures
             .split_off(body_class_expr_captures_mark);
-        if !re_regs.is_empty() {
-            // Audit P0-B: the decl-site snapshot is authoritative at
-            // construct time, so keep it TRACKING same-body assignments —
-            // refresh after every statement that assigns a captured local
-            // (else `let x=1; class C{..x..}; x=2; new C()` reads 1 and the
-            // capture write-back resets x to 1).
-            crate::lower::expr_function::insert_class_capture_refresh_after_assignments(
+        if !re_reg_capsets.is_empty() {
+            crate::lower::expr_function::insert_class_declaration_refreshes(
                 &mut body,
                 &re_reg_capsets,
-            );
-            crate::lower::expr_function::insert_class_capture_refresh_before_returns(
-                &mut body, &re_regs,
             );
             crate::lower::class_capture_scope::prune_out_of_scope_capture_refreshes(&mut body);
         }
@@ -1287,7 +1273,7 @@ pub fn lower_block_stmt_scoped(
 ) -> Result<Vec<Stmt>> {
     let interfaces = enter_interface_scope(ctx, &block.stmts)?;
     let mark = ctx.push_block_scope();
-    // #9466: this path does not route through `lower_block_stmt`, so bracket
+    // #9466: this path does not route through `lower_block_contents`, so bracket
     // block-scoped class disambiguation here.
     let saved_class_renames = enter_class_rename_scope(ctx, &block.stmts);
     let saved_forward_classes = enter_forward_class_scope(ctx, &block.stmts);

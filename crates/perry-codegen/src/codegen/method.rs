@@ -75,10 +75,10 @@ fn publish_lowered_fn_artifacts(llmod: &mut LlModule, artifacts: LoweredFnArtifa
         llmod.declare_function(&name, ret, &params);
     }
     for ic_name in artifacts.ic_globals {
-        llmod.add_raw_global(crate::expr::inline_cache_global_definition(&ic_name));
+        llmod.add_site_global(crate::expr::inline_cache_global_definition(&ic_name));
     }
     for raw in artifacts.typed_parse_rodata {
-        llmod.add_raw_global(raw);
+        llmod.add_site_global(raw);
     }
 }
 
@@ -849,11 +849,13 @@ pub(super) fn compile_method(
         loop_pushed_arrays: &cross_module.loop_pushed_arrays,
         pushed_array_birth: 0,
         non_escaping_read_of: None,
+        non_escaping_import: None,
         closure_rest_params,
         local_closure_func_ids: HashMap::new(),
         guard_free_closure_bindings: std::collections::HashSet::new(),
         local_closure_param_counts: HashMap::new(),
         resolved_plain_callback_targets: HashMap::new(),
+        entry_callee_slots: HashMap::new(),
         resolved_versioned_loop_callback_targets: HashMap::new(),
         trusted_box_captures: false,
         fixed_generator_state: false,
@@ -951,6 +953,7 @@ pub(super) fn compile_method(
         nopoll_private: None,
         nopoll_resumed_init: None,
         ta_held: Default::default(),
+        ta_resolves: Default::default(),
         ta_hold_regions: Vec::new(),
         ta_int_cmp_off: false,
         nopoll_live: Default::default(),
@@ -1813,8 +1816,8 @@ pub(super) fn compile_method(
     // shared `<class>_constructor` symbol instead of inlining. Without this,
     // `class A extends Array { constructor() {} }; new A()` constructs
     // silently instead of throwing. The predicate combination matches the
-    // inline path verbatim (closure-`super()` without a direct `this` use
-    // suppresses; a value-bearing `return` takes the return-override path).
+    // inline path verbatim (closure-`super()` suppresses; a value-bearing
+    // `return` takes the return-override path).
     // Refs class/subclass/builtin-objects/*/super-must-be-called.
     let ctor_no_super_throw = is_constructor_method
         && (class.extends.is_some()
@@ -1823,8 +1826,7 @@ pub(super) fn compile_method(
             || class.extends_expr.is_some())
         && class.constructor.as_ref().is_some_and(|ctor| {
             !crate::lower_call::ctor_body_calls_super(&ctor.body)
-                && !(crate::lower_call::ctor_body_closure_calls_super(&ctor.body)
-                    && !crate::lower_call::ctor_body_uses_this(&ctor.body))
+                && !crate::lower_call::ctor_body_closure_calls_super(&ctor.body)
                 && !crate::lower_call::ctor_body_has_value_return(&ctor.body)
         });
     // Standalone constructor symbols use the same internal completion slot as
@@ -1915,6 +1917,11 @@ pub(super) fn compile_method(
             ctx.block().br(&target.after_label);
         }
         ctx.current_block = *after_idx;
+        if target.is_derived {
+            let raw = ctx.block().load(DOUBLE, &target.result_slot);
+            let binding = ctx.super_called_stack.last().cloned();
+            crate::lower_call::check_derived_completion(&mut ctx, class, binding, &raw);
+        }
         crate::verify_facts::life_measure::ctor_return(&mut ctx, &target.result_slot)?;
     }
 
@@ -1966,6 +1973,7 @@ pub(super) fn compile_method(
     crate::expr::agent_ptr::finish_activation(&mut ctx);
     crate::expr::stack_guard::finish_stack_guard(&mut ctx, stack_guard_site);
     crate::expr::ta_hold::prove_regions(&mut ctx)?;
+    crate::expr::ta_resolve::prove_uses(&mut ctx)?;
     let artifacts = take_lowered_fn_artifacts(&mut ctx);
     drop(ctx);
 

@@ -2525,6 +2525,16 @@ pub struct Model {
     /// every followed call taken as a leak (`CtorPhase::same_birth`, or that
     /// phase itself), the same whichever method the call runs.
     pub rule_m_free: crate::pts::FxHashSet<TmplId>,
+    /// Rule R-RECV-CHAIN: per class `Q`, the keys its constructor creates by
+    /// a plain store and the method names it reads while `this` is
+    /// unobserved (`CtorPhase::plain_adds`, `method_reads`): steps that run
+    /// no code only while no prototype of the constructed object's chain
+    /// holds an accessor under the key (`Model::birth_step_hit`).
+    pub birth_steps: FxHashMap<TmplId, Vec<Atom>>,
+    /// Negative controls `PERRY_FACTS_SABOTAGE=recvchain-gen` (1: the test
+    /// against the accessors class bodies declare is skipped) and
+    /// `recvchain-solved` (2: the test against the solved prototypes is).
+    pub recv_chain_sabotage: u8,
     /// RULEM2: the classes whose own birth keys were taken with the parent
     /// chain leaking `this` (`Gen::compute_birth_keys`, `parent_chain_leaks`):
     /// none of them is definite or an inert key.
@@ -3159,6 +3169,13 @@ pub struct Model {
     /// no "written by unknown code" seed yet; the first HARD mark of another
     /// kind gives it (`mark_hard_as`).
     pub hard_unseeded: crate::pts::FxHashSet<Tok>,
+    /// Tokens HARD through a define under a computed key whose values the
+    /// solver names (`Model::mark_hard_any_define`): no "written by unknown
+    /// code" seed yet, as `hard_unseeded`, but any key may be an accessor or
+    /// have other attributes, so no claim of `hard_unseeded` holds.
+    pub hard_any_define: crate::pts::FxHashSet<Tok>,
+    /// The (`DefineAny::id`, receiver) pairs marked so.
+    pub any_define_marked: crate::pts::FxHashSet<((NodeId, NodeId), Tok)>,
     pub escaped: FxHashMap<Tok, u32>,
     /// `escaped` as a bitset by token (the hot membership test).
     pub esc_bits: Vec<u64>,
@@ -3860,6 +3877,8 @@ pub struct Model {
     /// literal nodes it was constructed from, whose iteration must stay the
     /// intrinsic one.
     pub ta_birth_len: FxHashMap<TmplId, (i64, Vec<NodeId>)>,
+    /// The module whose code gives birth to such a template.
+    pub ta_birth_module: FxHashMap<TmplId, u32>,
     /// Typed-array tokens whose length node was born fixed under rule
     /// TA-LEN; `settle_ta_len` widens one once the rule stops holding.
     pub ta_len_watch: Vec<Tok>,
@@ -4486,6 +4505,12 @@ pub struct Model {
     /// `registerHooks` call is reached.
     pub import_hook_url: NodeId,
     pub cjs_main: NodeId,
+    /// `syncBuiltinESMExports` may run (`builtins::esm_sync_may_run`): a
+    /// node module's namespace then also reads what its `default` export
+    /// holds. Per namespace token read so far, the node that holds that
+    /// export from then on (empty before).
+    pub esm_sync_runs: bool,
+    pub esm_synced_exports: FxHashMap<Tok, NodeId>,
     /// The keys of `process` the realm declares as host arrays of strings
     /// (`argv`, `execArgv`) or a host object of strings (`env`): per key,
     /// what the property holds (the one array / object the runtime makes,
@@ -4592,7 +4617,9 @@ pub struct Model {
     /// GLOBK3: the holder node of a computed-key define's old path (E5
     /// HARD), by `DefineAny::id`: two defines under one key node (one local
     /// key) each install their own descriptor.
-    pub define_any_old: crate::pts::FxHashMap<(NodeId, NodeId), NodeId>,
+    /// The second node holds the receivers whose HARD mark writes every
+    /// field.
+    pub define_any_old: crate::pts::FxHashMap<(NodeId, NodeId), (NodeId, NodeId)>,
     /// PROCON4: the receiver node of a computed-key data define on a host
     /// object whose own properties the realm declares, by `DefineAny::id`.
     /// One per key: `Some(key)` for each String constant of a key of

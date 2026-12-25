@@ -223,8 +223,8 @@ one-time arguments:
   their combinations, and *each representation flag OFF x evacuation* — byte-exact against the
   pinned Node oracle. Wired into the `gc-stress` CI job: the `PR_ARMS` subset gates every PR, the
   full arm list runs on push and on the nightly schedule.
-- **A NEW REPRESENTATION MUST REGISTER ITS GAP FILE** in `tests/parity/gc_repsel_corpus.txt`. The
-  script fails when a `test_gap_repsel_*` / `test_gap_specabi_*` file exists that is not registered.
+- **A NEW REPRESENTATION PUTS ITS CASE IN A `representation/` FOLDER** of its subject under
+  `tests/parity/`; the matrix runs every case in those folders and in `gc/` ones.
   This is the GC-side counterpart of the single-decoder refactor #6910 established for mark/rewrite:
   adding a representation teaches all the paths at once, or CI says so.
 - **Liveness is part of the result.** Setting a GC env var does not prove the GC did anything. The
@@ -232,7 +232,7 @@ one-time arguments:
   collections and every GC arm against it is inert (#6942, #6946, #6950). The harness therefore
   asserts liveness from the collector's own `PERRY_GC_TRACE` / `PERRY_GC_DIAG` output and reports an
   output-matching cell under an inert arm as **UNVERIFIED**, never green.
-  `tests/parity/language/object/test_gap_repsel_gc_stress.ts` is the corpus member built to be live: it holds each
+  `tests/parity/language/object/representation/gc-stress.ts` is the corpus member built to be live: it holds each
   representation's local across escaping allocation churn heavy enough to reach the collector. A new
   representation should extend *that* file as well as adding its own, or its GC arms stay inert.
   **Since #7255 liveness is also a GATE, not only a label**: an arm that satisfied its declared
@@ -384,8 +384,8 @@ is not load-luck.
   protocol above, byte-exact.
 - **Loop-kernel test:** the minimal typed mixer (`slot.ts`) post-`-O3` hot loop is `phi i32` with
   **zero** `fptosi`/`sitofp`.
-- **Exactness harness:** the existing byte-for-byte gap corpus (`tests/fixtures/programs/test_gap_*.ts`, ~410
-  programs, `./scripts/run_gap_tests.sh` against the pinned Node) plus the conformance-smoke
+- **Exactness harness:** the existing byte-for-byte gap corpus (`tests/parity/language/`,
+  `scripts/parity.py run language` against the pinned Node) plus the conformance-smoke
   shards — **zero new failures at every phase**. Polymorphic/dynamic programs must show unchanged
   representations (spot-checked via `--trace llvm`).
 

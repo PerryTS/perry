@@ -79,8 +79,11 @@ pub struct FactsField {
     pub reserved: bool,
     /// R-HOLES-TRAIL (wpfacts `FieldFacts::adds_past_hole`): an earlier
     /// birth key may be absent when this key is added, so a store keeps the
-    /// checked route, which orders the add. A read keeps the slot.
+    /// checked route, which orders the add. A read keeps the slot of a family.
     pub adds_past_hole: bool,
+    /// The key may be absent when a later one is added, which then takes the
+    /// slot in an object without a family layout (wpfacts `FieldFacts::cedes_slot`).
+    pub cedes_slot: bool,
     /// The field holds only these bodies of this module (FVA): a call
     /// through it is a call of them. Empty when it may hold anything else.
     pub fns: Vec<FactsBody>,
@@ -134,6 +137,12 @@ pub struct FactsIndexedOwner {
     /// R-TA-INBOUNDS (wpfacts `IndexedOwner::fixed_len`, rule TA-LEN): every
     /// value of the binding keeps at least this length for its whole life.
     pub fixed_len: Option<u32>,
+    /// With `fixed_len`: every value is born by the code of the program's
+    /// entry module (wpfacts `IndexedOwner::birth_module`), and no module
+    /// imports the entry, so that code runs at run time only. Another
+    /// module's may run while the program is compiled (`codegen::cteval`),
+    /// and its values then come from an image.
+    pub entry_born: bool,
     pub allocations: Vec<String>,
     /// R-SEAL-NAME (wpfacts `IndexedOwner::named`): a value was written under
     /// a name its chain does not declare; a store under a primitive key may

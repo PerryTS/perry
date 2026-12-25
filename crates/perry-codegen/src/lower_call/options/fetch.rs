@@ -159,9 +159,7 @@ fn lower_fetch_native_method_unguarded(
             "delete" => ("js_headers_delete", 1, true),
             "forEach" => ("js_headers_for_each", 2, true),
             "getSetCookie" => ("js_headers_get_set_cookie", 0, false),
-            // `keys()` / `values()` / `entries()` return arrays sorted by
-            // header name (WHATWG Fetch); the arrays are themselves
-            // iterable (refs #576).
+            // Iterators in header name order (WHATWG Fetch).
             "keys" => ("js_headers_keys", 0, false),
             "values" => ("js_headers_values", 0, false),
             "entries" => ("js_headers_entries", 0, false),
@@ -184,12 +182,17 @@ fn lower_fetch_native_method_unguarded(
 
     // ── Request property getters ──
     if module == "Request" {
-        let h_value = lower_expr(ctx, recv)?;
-        let h_handle = ctx
-            .block()
-            .call(DOUBLE, "js_fetch_unwrap_handle", &[(DOUBLE, &h_value)]);
+        // Evaluated by the arm that takes the method: `None` for any other
+        // name must leave the receiver to the lowering that takes over.
+        let receiver = |ctx: &mut FnCtx<'_>| -> Result<String> {
+            let value = lower_expr(ctx, recv)?;
+            Ok(ctx
+                .block()
+                .call(DOUBLE, "js_fetch_unwrap_handle", &[(DOUBLE, &value)]))
+        };
         match method {
             "url" => {
+                let h_handle = receiver(ctx)?;
                 let str_ptr = ctx
                     .block()
                     .call(I64, "js_request_get_url", &[(DOUBLE, &h_handle)]);
@@ -197,6 +200,7 @@ fn lower_fetch_native_method_unguarded(
                 return Ok(Some(nanbox_string_inline(blk, &str_ptr)));
             }
             "method" => {
+                let h_handle = receiver(ctx)?;
                 let str_ptr =
                     ctx.block()
                         .call(I64, "js_request_get_method", &[(DOUBLE, &h_handle)]);
@@ -204,6 +208,7 @@ fn lower_fetch_native_method_unguarded(
                 return Ok(Some(nanbox_string_inline(blk, &str_ptr)));
             }
             "destination" => {
+                let h_handle = receiver(ctx)?;
                 let str_ptr =
                     ctx.block()
                         .call(I64, "js_request_get_destination", &[(DOUBLE, &h_handle)]);
@@ -211,6 +216,7 @@ fn lower_fetch_native_method_unguarded(
                 return Ok(Some(nanbox_string_inline(blk, &str_ptr)));
             }
             "referrer" => {
+                let h_handle = receiver(ctx)?;
                 let str_ptr =
                     ctx.block()
                         .call(I64, "js_request_get_referrer", &[(DOUBLE, &h_handle)]);
@@ -218,6 +224,7 @@ fn lower_fetch_native_method_unguarded(
                 return Ok(Some(nanbox_string_inline(blk, &str_ptr)));
             }
             "referrerPolicy" => {
+                let h_handle = receiver(ctx)?;
                 let str_ptr = ctx.block().call(
                     I64,
                     "js_request_get_referrer_policy",
@@ -227,6 +234,7 @@ fn lower_fetch_native_method_unguarded(
                 return Ok(Some(nanbox_string_inline(blk, &str_ptr)));
             }
             "mode" => {
+                let h_handle = receiver(ctx)?;
                 let str_ptr = ctx
                     .block()
                     .call(I64, "js_request_get_mode", &[(DOUBLE, &h_handle)]);
@@ -234,6 +242,7 @@ fn lower_fetch_native_method_unguarded(
                 return Ok(Some(nanbox_string_inline(blk, &str_ptr)));
             }
             "credentials" => {
+                let h_handle = receiver(ctx)?;
                 let str_ptr =
                     ctx.block()
                         .call(I64, "js_request_get_credentials", &[(DOUBLE, &h_handle)]);
@@ -241,6 +250,7 @@ fn lower_fetch_native_method_unguarded(
                 return Ok(Some(nanbox_string_inline(blk, &str_ptr)));
             }
             "cache" => {
+                let h_handle = receiver(ctx)?;
                 let str_ptr = ctx
                     .block()
                     .call(I64, "js_request_get_cache", &[(DOUBLE, &h_handle)]);
@@ -248,6 +258,7 @@ fn lower_fetch_native_method_unguarded(
                 return Ok(Some(nanbox_string_inline(blk, &str_ptr)));
             }
             "redirect" => {
+                let h_handle = receiver(ctx)?;
                 let str_ptr =
                     ctx.block()
                         .call(I64, "js_request_get_redirect", &[(DOUBLE, &h_handle)]);
@@ -255,6 +266,7 @@ fn lower_fetch_native_method_unguarded(
                 return Ok(Some(nanbox_string_inline(blk, &str_ptr)));
             }
             "integrity" => {
+                let h_handle = receiver(ctx)?;
                 let str_ptr =
                     ctx.block()
                         .call(I64, "js_request_get_integrity", &[(DOUBLE, &h_handle)]);
@@ -262,12 +274,14 @@ fn lower_fetch_native_method_unguarded(
                 return Ok(Some(nanbox_string_inline(blk, &str_ptr)));
             }
             "keepalive" => {
+                let h_handle = receiver(ctx)?;
                 let out =
                     ctx.block()
                         .call(DOUBLE, "js_request_get_keepalive", &[(DOUBLE, &h_handle)]);
                 return Ok(Some(out));
             }
             "duplex" => {
+                let h_handle = receiver(ctx)?;
                 let str_ptr =
                     ctx.block()
                         .call(I64, "js_request_get_duplex", &[(DOUBLE, &h_handle)]);
@@ -275,18 +289,21 @@ fn lower_fetch_native_method_unguarded(
                 return Ok(Some(nanbox_string_inline(blk, &str_ptr)));
             }
             "signal" => {
+                let h_handle = receiver(ctx)?;
                 let out = ctx
                     .block()
                     .call(DOUBLE, "js_request_get_signal", &[(DOUBLE, &h_handle)]);
                 return Ok(Some(out));
             }
             "body" => {
+                let h_handle = receiver(ctx)?;
                 let val = ctx
                     .block()
                     .call(DOUBLE, "js_request_get_body", &[(DOUBLE, &h_handle)]);
                 return Ok(Some(val));
             }
             "bodyUsed" => {
+                let h_handle = receiver(ctx)?;
                 let out = ctx
                     .block()
                     .call(DOUBLE, "js_request_body_used", &[(DOUBLE, &h_handle)]);
@@ -298,6 +315,7 @@ fn lower_fetch_native_method_unguarded(
             // surfaced as a number and `req.headers.get(...)` threw
             // "(number).get is not a function", crashing every Hono adapter.
             "headers" => {
+                let h_handle = receiver(ctx)?;
                 let out =
                     ctx.block()
                         .call(DOUBLE, "js_request_get_headers", &[(DOUBLE, &h_handle)]);
@@ -308,36 +326,43 @@ fn lower_fetch_native_method_unguarded(
             // `.arrayBuffer()` path (each returns a Promise pointer NaN-boxed
             // as POINTER_TAG).
             "text" => {
+                let h_handle = receiver(ctx)?;
                 let blk = ctx.block();
                 let promise = blk.call(I64, "js_request_text", &[(DOUBLE, &h_handle)]);
                 return Ok(Some(nanbox_pointer_inline(blk, &promise)));
             }
             "json" => {
+                let h_handle = receiver(ctx)?;
                 let blk = ctx.block();
                 let promise = blk.call(I64, "js_request_json", &[(DOUBLE, &h_handle)]);
                 return Ok(Some(nanbox_pointer_inline(blk, &promise)));
             }
             "arrayBuffer" => {
+                let h_handle = receiver(ctx)?;
                 let blk = ctx.block();
                 let promise = blk.call(I64, "js_request_array_buffer", &[(DOUBLE, &h_handle)]);
                 return Ok(Some(nanbox_pointer_inline(blk, &promise)));
             }
             "blob" => {
+                let h_handle = receiver(ctx)?;
                 let blk = ctx.block();
                 let promise = blk.call(I64, "js_request_blob", &[(DOUBLE, &h_handle)]);
                 return Ok(Some(nanbox_pointer_inline(blk, &promise)));
             }
             "bytes" => {
+                let h_handle = receiver(ctx)?;
                 let blk = ctx.block();
                 let promise = blk.call(I64, "js_request_bytes", &[(DOUBLE, &h_handle)]);
                 return Ok(Some(nanbox_pointer_inline(blk, &promise)));
             }
             "formData" => {
+                let h_handle = receiver(ctx)?;
                 let blk = ctx.block();
                 let promise = blk.call(I64, "js_request_form_data", &[(DOUBLE, &h_handle)]);
                 return Ok(Some(nanbox_pointer_inline(blk, &promise)));
             }
             "clone" => {
+                let h_handle = receiver(ctx)?;
                 let out = ctx
                     .block()
                     .call(DOUBLE, "js_request_clone", &[(DOUBLE, &h_handle)]);
@@ -355,22 +380,30 @@ fn lower_fetch_native_method_unguarded(
         // DOUBLE without any fptosi/bitcast conversion. May also be a chained
         // result from `.headers` / `.clone()` — those cases are recognised at
         // the Call callsite in lower_call.
-        let recv_value = lower_expr(ctx, recv)?;
-        let recv_handle =
-            ctx.block()
-                .call(DOUBLE, "js_fetch_unwrap_handle", &[(DOUBLE, &recv_value)]);
+        // Evaluated by the arm that takes the method: `None` for any other
+        // name must leave the receiver to the lowering that takes over.
+        let receiver = |ctx: &mut FnCtx<'_>| -> Result<(String, String)> {
+            let value = lower_expr(ctx, recv)?;
+            let handle = ctx
+                .block()
+                .call(DOUBLE, "js_fetch_unwrap_handle", &[(DOUBLE, &value)]);
+            Ok((value, handle))
+        };
         match method {
             "text" => {
+                let (_, recv_handle) = receiver(ctx)?;
                 let blk = ctx.block();
                 let promise = blk.call(I64, "js_fetch_response_text", &[(DOUBLE, &recv_handle)]);
                 return Ok(Some(nanbox_pointer_inline(blk, &promise)));
             }
             "json" => {
+                let (_, recv_handle) = receiver(ctx)?;
                 let blk = ctx.block();
                 let promise = blk.call(I64, "js_fetch_response_json", &[(DOUBLE, &recv_handle)]);
                 return Ok(Some(nanbox_pointer_inline(blk, &promise)));
             }
             "status" => {
+                let (_, recv_handle) = receiver(ctx)?;
                 let blk = ctx.block();
                 let status = blk.call(
                     DOUBLE,
@@ -380,6 +413,7 @@ fn lower_fetch_native_method_unguarded(
                 return Ok(Some(status));
             }
             "statusText" => {
+                let (_, recv_handle) = receiver(ctx)?;
                 let blk = ctx.block();
                 let str_ptr = blk.call(
                     I64,
@@ -389,6 +423,7 @@ fn lower_fetch_native_method_unguarded(
                 return Ok(Some(nanbox_string_inline(blk, &str_ptr)));
             }
             "ok" => {
+                let (_, recv_handle) = receiver(ctx)?;
                 // js_fetch_response_ok returns 1.0 or 0.0 as f64. Map to
                 // TAG_TRUE/TAG_FALSE so console.log prints "true"/"false".
                 let blk = ctx.block();
@@ -404,16 +439,19 @@ fn lower_fetch_native_method_unguarded(
                 return Ok(Some(blk.bitcast_i64_to_double(&tagged)));
             }
             "type" => {
+                let (_, recv_handle) = receiver(ctx)?;
                 let blk = ctx.block();
                 let str_ptr = blk.call(I64, "js_fetch_response_type", &[(DOUBLE, &recv_handle)]);
                 return Ok(Some(nanbox_string_inline(blk, &str_ptr)));
             }
             "url" => {
+                let (_, recv_handle) = receiver(ctx)?;
                 let blk = ctx.block();
                 let str_ptr = blk.call(I64, "js_fetch_response_url", &[(DOUBLE, &recv_handle)]);
                 return Ok(Some(nanbox_string_inline(blk, &str_ptr)));
             }
             "redirected" => {
+                let (_, recv_handle) = receiver(ctx)?;
                 let out = ctx.block().call(
                     DOUBLE,
                     "js_fetch_response_redirected",
@@ -422,24 +460,28 @@ fn lower_fetch_native_method_unguarded(
                 return Ok(Some(out));
             }
             "bodyUsed" => {
+                let (_, recv_handle) = receiver(ctx)?;
                 let out =
                     ctx.block()
                         .call(DOUBLE, "js_response_body_used", &[(DOUBLE, &recv_handle)]);
                 return Ok(Some(out));
             }
             "headers" => {
+                let (_, recv_handle) = receiver(ctx)?;
                 let out =
                     ctx.block()
                         .call(DOUBLE, "js_response_get_headers", &[(DOUBLE, &recv_handle)]);
                 return Ok(Some(out));
             }
             "clone" => {
+                let (_, recv_handle) = receiver(ctx)?;
                 let out = ctx
                     .block()
                     .call(DOUBLE, "js_response_clone", &[(DOUBLE, &recv_handle)]);
                 return Ok(Some(out));
             }
             "textStream" => {
+                let (recv_value, recv_handle) = receiver(ctx)?;
                 // `textStream` takes no arguments, but their side effects still
                 // run, with the receiver rooted across them.
                 let out = with_rooted_group(ctx, 1, |ctx, roots| {
@@ -458,21 +500,25 @@ fn lower_fetch_native_method_unguarded(
                 return Ok(Some(out));
             }
             "arrayBuffer" => {
+                let (_, recv_handle) = receiver(ctx)?;
                 let blk = ctx.block();
                 let promise = blk.call(I64, "js_response_array_buffer", &[(DOUBLE, &recv_handle)]);
                 return Ok(Some(nanbox_pointer_inline(blk, &promise)));
             }
             "blob" => {
+                let (_, recv_handle) = receiver(ctx)?;
                 let blk = ctx.block();
                 let promise = blk.call(I64, "js_response_blob", &[(DOUBLE, &recv_handle)]);
                 return Ok(Some(nanbox_pointer_inline(blk, &promise)));
             }
             "bytes" => {
+                let (_, recv_handle) = receiver(ctx)?;
                 let blk = ctx.block();
                 let promise = blk.call(I64, "js_response_bytes", &[(DOUBLE, &recv_handle)]);
                 return Ok(Some(nanbox_pointer_inline(blk, &promise)));
             }
             "formData" => {
+                let (_, recv_handle) = receiver(ctx)?;
                 let blk = ctx.block();
                 let promise = blk.call(I64, "js_response_form_data", &[(DOUBLE, &recv_handle)]);
                 return Ok(Some(nanbox_pointer_inline(blk, &promise)));
@@ -481,6 +527,7 @@ fn lower_fetch_native_method_unguarded(
             // buffered body bytes. Property access lowers as a zero-arg
             // method call here, same as response.headers above.
             "body" => {
+                let (_, recv_handle) = receiver(ctx)?;
                 let h = ctx
                     .block()
                     .call(DOUBLE, "js_response_body", &[(DOUBLE, &recv_handle)]);
@@ -491,9 +538,12 @@ fn lower_fetch_native_method_unguarded(
     }
 
     if module == "FormData" {
-        let handle = lower_expr(ctx, recv)?;
+        // Evaluated by the arm that takes the method: `None` for any other
+        // name must leave the receiver to the lowering that takes over.
+        let receiver = |ctx: &mut FnCtx<'_>| lower_expr(ctx, recv);
         match method {
             "append" | "set" => {
+                let handle = receiver(ctx)?;
                 let (arg_values, arg_group) =
                     crate::lower_call::lower_call_args_rooted(ctx, &args[..args.len().min(3)])?;
                 let name = if !args.is_empty() {
@@ -531,6 +581,7 @@ fn lower_fetch_native_method_unguarded(
                 return Ok(result);
             }
             "delete" | "get" | "has" | "getAll" => {
+                let handle = receiver(ctx)?;
                 // The name reaches the runtime boxed: its ToString (a
                 // `toString()` of an object is program code) runs there.
                 let name = if args.is_empty() {
@@ -550,24 +601,28 @@ fn lower_fetch_native_method_unguarded(
                 return Ok(Some(value));
             }
             "entries" => {
+                let handle = receiver(ctx)?;
                 let arr = ctx
                     .block()
                     .call(DOUBLE, "js_form_data_entries", &[(DOUBLE, &handle)]);
                 return Ok(Some(arr));
             }
             "keys" => {
+                let handle = receiver(ctx)?;
                 let arr = ctx
                     .block()
                     .call(DOUBLE, "js_form_data_keys", &[(DOUBLE, &handle)]);
                 return Ok(Some(arr));
             }
             "values" => {
+                let handle = receiver(ctx)?;
                 let arr = ctx
                     .block()
                     .call(DOUBLE, "js_form_data_values", &[(DOUBLE, &handle)]);
                 return Ok(Some(arr));
             }
             "forEach" => {
+                let handle = receiver(ctx)?;
                 // `form.forEach(callback, thisArg)`: the runtime calls the
                 // callback with `thisArg` as `this`; a missing callback throws.
                 let (arg_values, arg_group) =
@@ -610,7 +665,10 @@ fn lower_fetch_native_method_unguarded(
         let lowered = match method {
             "getReader" | "cancel" => args.len().min(1),
             "pipeTo" | "pipeThrough" => args.len().min(2),
-            _ => 0,
+            "tee" | "locked" => 0,
+            // Before the receiver is emitted: the lowering that takes over
+            // evaluates it.
+            _ => return Ok(None),
         };
         let (recv_handle_raw, arg_values, arg_group) =
             crate::lower_call::lower_operands_rooted(ctx, recv, &args[..lowered])?;
@@ -749,7 +807,10 @@ fn lower_fetch_native_method_unguarded(
         // `read(view)` / `cancel(reason)` lowers after it.
         let lowered = match method {
             "read" | "cancel" => args.len().min(1),
-            _ => 0,
+            "releaseLock" | "closed" => 0,
+            // Before the receiver is emitted: the lowering that takes over
+            // evaluates it.
+            _ => return Ok(None),
         };
         let (recv_handle, arg_values, arg_group) =
             crate::lower_call::lower_operands_rooted(ctx, recv, &args[..lowered])?;
@@ -800,15 +861,17 @@ fn lower_fetch_native_method_unguarded(
     }
 
     if module == "writable_stream" {
-        let recv_handle_raw = lower_expr(ctx, recv)?;
-        // Issue #562: subclass instances unwrap to a numeric handle.
-        let recv_handle = ctx.block().call(
-            DOUBLE,
-            "js_stream_unwrap_handle",
-            &[(DOUBLE, &recv_handle_raw)],
-        );
+        // Evaluated by the arm that takes the method: `None` for any other
+        // name must leave the receiver to the lowering that takes over.
+        let receiver = |ctx: &mut FnCtx<'_>| -> Result<String> {
+            let value = lower_expr(ctx, recv)?;
+            Ok(ctx
+                .block()
+                .call(DOUBLE, "js_stream_unwrap_handle", &[(DOUBLE, &value)]))
+        };
         match method {
             "getWriter" => {
+                let recv_handle = receiver(ctx)?;
                 let h = ctx.block().call(
                     DOUBLE,
                     "js_writable_stream_get_writer",
@@ -817,6 +880,7 @@ fn lower_fetch_native_method_unguarded(
                 return Ok(Some(h));
             }
             "abort" => {
+                let recv_handle = receiver(ctx)?;
                 let reason = if !args.is_empty() {
                     lower_expr(ctx, &args[0])?
                 } else {
@@ -831,11 +895,13 @@ fn lower_fetch_native_method_unguarded(
                 return Ok(Some(nanbox_pointer_inline(blk, &promise)));
             }
             "close" => {
+                let recv_handle = receiver(ctx)?;
                 let blk = ctx.block();
                 let promise = blk.call(I64, "js_writable_stream_close", &[(DOUBLE, &recv_handle)]);
                 return Ok(Some(nanbox_pointer_inline(blk, &promise)));
             }
             "locked" => {
+                let recv_handle = receiver(ctx)?;
                 let v = ctx.block().call(
                     DOUBLE,
                     "js_writable_stream_locked",
@@ -848,9 +914,12 @@ fn lower_fetch_native_method_unguarded(
     }
 
     if module == "writable_stream_writer" {
-        let recv_handle = lower_expr(ctx, recv)?;
+        // Evaluated by the arm that takes the method: `None` for any other
+        // name must leave the receiver to the lowering that takes over.
+        let receiver = |ctx: &mut FnCtx<'_>| lower_expr(ctx, recv);
         match method {
             "write" => {
+                let recv_handle = receiver(ctx)?;
                 let chunk = if !args.is_empty() {
                     lower_expr(ctx, &args[0])?
                 } else {
@@ -865,11 +934,13 @@ fn lower_fetch_native_method_unguarded(
                 return Ok(Some(nanbox_pointer_inline(blk, &promise)));
             }
             "close" => {
+                let recv_handle = receiver(ctx)?;
                 let blk = ctx.block();
                 let promise = blk.call(I64, "js_writer_close", &[(DOUBLE, &recv_handle)]);
                 return Ok(Some(nanbox_pointer_inline(blk, &promise)));
             }
             "abort" => {
+                let recv_handle = receiver(ctx)?;
                 let reason = if !args.is_empty() {
                     lower_expr(ctx, &args[0])?
                 } else {
@@ -884,22 +955,26 @@ fn lower_fetch_native_method_unguarded(
                 return Ok(Some(nanbox_pointer_inline(blk, &promise)));
             }
             "releaseLock" => {
+                let recv_handle = receiver(ctx)?;
                 let v =
                     ctx.block()
                         .call(DOUBLE, "js_writer_release_lock", &[(DOUBLE, &recv_handle)]);
                 return Ok(Some(v));
             }
             "closed" => {
+                let recv_handle = receiver(ctx)?;
                 let blk = ctx.block();
                 let promise = blk.call(I64, "js_writer_closed", &[(DOUBLE, &recv_handle)]);
                 return Ok(Some(nanbox_pointer_inline(blk, &promise)));
             }
             "ready" => {
+                let recv_handle = receiver(ctx)?;
                 let blk = ctx.block();
                 let promise = blk.call(I64, "js_writer_ready", &[(DOUBLE, &recv_handle)]);
                 return Ok(Some(nanbox_pointer_inline(blk, &promise)));
             }
             "desiredSize" => {
+                let recv_handle = receiver(ctx)?;
                 let v =
                     ctx.block()
                         .call(DOUBLE, "js_writer_desired_size", &[(DOUBLE, &recv_handle)]);
@@ -910,15 +985,17 @@ fn lower_fetch_native_method_unguarded(
     }
 
     if module == "transform_stream" {
-        let recv_handle_raw = lower_expr(ctx, recv)?;
-        // Issue #562: subclass instances unwrap to a numeric handle.
-        let recv_handle = ctx.block().call(
-            DOUBLE,
-            "js_stream_unwrap_handle",
-            &[(DOUBLE, &recv_handle_raw)],
-        );
+        // Evaluated by the arm that takes the method: `None` for any other
+        // name must leave the receiver to the lowering that takes over.
+        let receiver = |ctx: &mut FnCtx<'_>| -> Result<String> {
+            let value = lower_expr(ctx, recv)?;
+            Ok(ctx
+                .block()
+                .call(DOUBLE, "js_stream_unwrap_handle", &[(DOUBLE, &value)]))
+        };
         match method {
             "readable" => {
+                let recv_handle = receiver(ctx)?;
                 let v = ctx.block().call(
                     DOUBLE,
                     "js_transform_stream_readable",
@@ -927,6 +1004,7 @@ fn lower_fetch_native_method_unguarded(
                 return Ok(Some(v));
             }
             "writable" => {
+                let recv_handle = receiver(ctx)?;
                 let v = ctx.block().call(
                     DOUBLE,
                     "js_transform_stream_writable",

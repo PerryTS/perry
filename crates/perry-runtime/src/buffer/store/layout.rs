@@ -23,15 +23,14 @@ pub(crate) fn buffer_payload_size(capacity: usize) -> usize {
 // The type byte is born with the cell, travels with it across threads, and dies with it,
 // so it needs no address-keyed side table, latch, death prune, thread-exit hook or ABA
 // argument.
-use crate::fast_hash::{new_ptr_hash_map, PtrHashMap};
 use crate::gc::{
     is_buffer_family_type, is_uint8array_buffer_type, GcHeader, GC_HEADER_SIZE,
     GC_TYPE_BUFFER_ARRAY_BUFFER, GC_TYPE_BUFFER_CRYPTO_KEY, GC_TYPE_BUFFER_DATA_VIEW,
     GC_TYPE_BUFFER_SECRET_KEY, GC_TYPE_BUFFER_SHARED_ARRAY_BUFFER,
 };
 use std::cell::RefCell;
-use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
+#[cfg(test)]
+use std::sync::OnceLock;
 
 crate::perry_thread_local! {
     /// Native backing bytes owned by this thread's ArrayBuffer-family cells
@@ -325,83 +324,6 @@ pub(crate) fn header_is_owned(addr: usize) -> bool {
         || crate::shared_sab::is_shared_sab(addr)
 }
 
-static EXTERNAL_CRYPTO_KEY_META_REGISTRY: OnceLock<Mutex<HashMap<usize, CryptoKeyMeta>>> =
-    OnceLock::new();
-
-/// Test probe (#11547): is `addr` in the PROCESS-GLOBAL external CryptoKey
-/// metadata registry (`EXTERNAL_CRYPTO_KEY_META_REGISTRY`)?
-///
-/// Unlike `crypto_key_meta`, which reads the cell's brand and this thread's
-/// table first, it touches neither the cell nor a thread-local, so a
-/// thread-exit range hook may call it from a TLS destructor. Plain lock, no
-/// allocation.
-#[doc(hidden)]
-pub fn external_registries_hold_for_test(addr: usize) -> bool {
-    use std::sync::PoisonError;
-    EXTERNAL_CRYPTO_KEY_META_REGISTRY.get().is_some_and(|m| {
-        m.lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .contains_key(&addr)
-    })
-}
-
-fn external_crypto_keys() -> &'static Mutex<HashMap<usize, CryptoKeyMeta>> {
-    crate::once_init::get_or_init(&EXTERNAL_CRYPTO_KEY_META_REGISTRY, || {
-        Mutex::new(HashMap::new())
-    })
-}
-
-/// Called by the GC's buffer sweep when a CryptoKey-flagged `BufferHeader`
-/// dies, so perry-stdlib can drop the matching entry from its own
-/// `addr -> CryptoKeyMaterial` map. Registered by
-/// `js_set_crypto_key_death_hook` at startup; stays null when stdlib isn't
-/// linked. Must not allocate — it runs inside the sweep.
-pub type CryptoKeyDeathHookFn = extern "C" fn(usize);
-static CRYPTO_KEY_DEATH_HOOK: std::sync::atomic::AtomicPtr<()> =
-    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
-
-/// Install the dead-CryptoKey callback (called by perry-stdlib at startup —
-/// this crate can't call into perry-stdlib, which depends on it). Same
-/// contract as the `js_set_native_*_dispatch` family in `value::handle`.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_set_crypto_key_death_hook(func: CryptoKeyDeathHookFn) {
-    CRYPTO_KEY_DEATH_HOOK.store(func as *mut (), std::sync::atomic::Ordering::SeqCst);
-}
-
-fn notify_crypto_key_death(addr: usize) {
-    let ptr = CRYPTO_KEY_DEATH_HOOK.load(std::sync::atomic::Ordering::SeqCst);
-    if ptr.is_null() {
-        return;
-    }
-    let hook: CryptoKeyDeathHookFn = unsafe { std::mem::transmute(ptr) };
-    hook(addr);
-}
-
-pub type CryptoKeyMeta = (u8, u8, u8, bool, u32, u32);
-
-// Attributes of a branded cell, keyed by its (non-moving) address. These are
-// not brands: each one is consulted only after the cell's type byte says it can
-// have the attribute, and each entry is dropped by the cell's finalize hook
-// (`finalize_collected_dead_buffer`).
-crate::perry_thread_local! {
-    /// Metadata of `GC_TYPE_BUFFER_CRYPTO_KEY` cells. Numeric to keep
-    /// perry-runtime independent from perry-stdlib enums:
-    /// algo: 1 HMAC, 2 AES-GCM, 3 AES-KW, 4 AES-CBC, 5 AES-CTR, 6 HKDF,
-    ///       7 PBKDF2, 8 ECDSA, 9 ECDH, 10 Ed25519, 11 X25519,
-    ///       12 RSASSA-PKCS1-v1_5, 13 RSA-OAEP, 14 RSA-PSS,
-    ///       15 ECDSA P-384, 16 ECDH P-384, 17 ECDSA P-521,
-    ///       18 ECDH P-521, 19 Argon2d, 20 Argon2i, 21 Argon2id,
-    ///       22 ChaCha20-Poly1305, 23 KMAC128, 24 KMAC256, 25 AES-OCB,
-    ///       26 X448, 27 Ed448, 30 ML-KEM-512, 31 ML-KEM-768,
-    ///       32 ML-KEM-1024, 33 ML-DSA-44, 34 ML-DSA-65, 35 ML-DSA-87
-    /// hash: 1 SHA-1, 2 SHA-256, 3 SHA-384, 4 SHA-512
-    /// kind: 1 secret, 2 private, 3 public
-    /// extractable: WebCrypto CryptoKey.extractable
-    /// usages: bitset matching WebCrypto usage names
-    static CRYPTO_KEY_META_REGISTRY: RefCell<PtrHashMap<usize, CryptoKeyMeta>> =
-        RefCell::new(new_ptr_hash_map());
-}
-
 #[inline]
 pub fn is_array_buffer(addr: usize) -> bool {
     buffer_family_type(addr) == Some(GC_TYPE_BUFFER_ARRAY_BUFFER)
@@ -493,157 +415,7 @@ pub(crate) fn is_owned_byte_cell(addr: usize) -> bool {
     byte_cell_type(addr).is_some()
 }
 
-/// Forget process-wide facts about addresses inside arena blocks a dying
-/// thread is giving back (#11463): the emitted-code byte admission cache and
-/// the external CryptoKey metadata, both of which outlive the thread's TLS.
-fn release_external_buffer_registries_in_freed_ranges(
-    freed: &crate::arena::thread_exit::FreedRanges,
-) {
-    use std::sync::PoisonError;
-    if let Some(map) = EXTERNAL_CRYPTO_KEY_META_REGISTRY.get() {
-        map.lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .retain(|&addr, _| !freed.contains(addr));
-    }
-}
-
-fn register_thread_exit_hook() {
-    static REGISTER: std::sync::Once = std::sync::Once::new();
-    REGISTER.call_once(|| {
-        crate::arena::thread_exit::register_thread_exit_range_hook(
-            release_external_buffer_registries_in_freed_ranges,
-        )
-    });
-}
-
-#[inline]
-pub fn is_secret_key(addr: usize) -> bool {
-    buffer_family_type(addr) == Some(GC_TYPE_BUFFER_SECRET_KEY)
-}
-
-/// A KeyObject or CryptoKey kept in a byte cell. Its methods are answered by
-/// name; no prototype chain is modeled for it.
-pub fn is_key_cell(addr: usize) -> bool {
-    matches!(
-        buffer_family_type(addr),
-        Some(GC_TYPE_BUFFER_SECRET_KEY | GC_TYPE_BUFFER_CRYPTO_KEY)
-    )
-}
-
-pub fn set_crypto_key_meta(addr: usize, algo: u8, hash: u8, kind: u8) {
-    set_crypto_key_meta_with_flags(
-        addr,
-        algo,
-        hash,
-        kind,
-        true,
-        default_crypto_key_usages(algo, kind),
-        0,
-    );
-}
-
-pub fn set_crypto_key_meta_with_flags(
-    addr: usize,
-    algo: u8,
-    hash: u8,
-    kind: u8,
-    extractable: bool,
-    usages: u32,
-    bit_length: u32,
-) {
-    if buffer_family_type(addr) != Some(GC_TYPE_BUFFER_CRYPTO_KEY) {
-        return;
-    }
-    CRYPTO_KEY_META_REGISTRY.with(|r| {
-        r.borrow_mut()
-            .insert(addr, (algo, hash, kind, extractable, usages, bit_length));
-    });
-}
-
-/// Attach metadata to a CryptoKey born by perry-stdlib's WebCrypto, possibly
-/// on another thread. The brand is already final; the metadata also goes to the
-/// process-global table because the creating thread's table is not the
-/// reader's.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_buffer_set_crypto_key_meta_external(
-    addr: usize,
-    algo: u8,
-    hash: u8,
-    kind: u8,
-    extractable: u8,
-    usages: u32,
-    bit_length: u32,
-) {
-    register_thread_exit_hook();
-    if buffer_family_type(addr) != Some(GC_TYPE_BUFFER_CRYPTO_KEY) {
-        return;
-    }
-    let meta = (algo, hash, kind, extractable != 0, usages, bit_length);
-    CRYPTO_KEY_META_REGISTRY.with(|r| {
-        r.borrow_mut().insert(addr, meta);
-    });
-    if let Ok(mut r) = external_crypto_keys().lock() {
-        r.insert(addr, meta);
-    }
-}
-
-/// Test probe: does this thread's CryptoKey metadata table hold `addr`,
-/// regardless of the cell's brand?
-#[cfg(test)]
-pub(crate) fn test_crypto_key_meta_registered(addr: usize) -> bool {
-    CRYPTO_KEY_META_REGISTRY.with(|r| r.borrow().contains_key(&addr))
-}
-
-/// The CryptoKey metadata of `addr`, or `None` when `addr` is not a CryptoKey.
-/// The brand decides; the tables are read only for a real CryptoKey.
-pub fn crypto_key_meta(addr: usize) -> Option<CryptoKeyMeta> {
-    if buffer_family_type(addr) != Some(GC_TYPE_BUFFER_CRYPTO_KEY) {
-        return None;
-    }
-    CRYPTO_KEY_META_REGISTRY
-        .with(|r| r.borrow().get(&addr).copied())
-        .or_else(|| {
-            external_crypto_keys()
-                .lock()
-                .ok()
-                .and_then(|r| r.get(&addr).copied())
-        })
-}
-
-fn default_crypto_key_usages(algo: u8, kind: u8) -> u32 {
-    const ENCRYPT: u32 = 1 << 0;
-    const DECRYPT: u32 = 1 << 1;
-    const SIGN: u32 = 1 << 2;
-    const VERIFY: u32 = 1 << 3;
-    const DERIVE_KEY: u32 = 1 << 4;
-    const DERIVE_BITS: u32 = 1 << 5;
-    const WRAP_KEY: u32 = 1 << 6;
-    const UNWRAP_KEY: u32 = 1 << 7;
-    const ENCAPSULATE_BITS: u32 = 1 << 8;
-    const DECAPSULATE_BITS: u32 = 1 << 9;
-    const ENCAPSULATE_KEY: u32 = 1 << 10;
-    const DECAPSULATE_KEY: u32 = 1 << 11;
-
-    match (algo, kind) {
-        (1, 1) => SIGN | VERIFY,
-        (23 | 24, 1) => SIGN | VERIFY,
-        (2 | 4 | 5 | 22 | 25, 1) => ENCRYPT | DECRYPT | WRAP_KEY | UNWRAP_KEY,
-        (3, 1) => WRAP_KEY | UNWRAP_KEY,
-        (6 | 7 | 19 | 20 | 21, 1) => DERIVE_KEY | DERIVE_BITS,
-        (8 | 10 | 12 | 14 | 15 | 17 | 27 | 33..=35, 2) => SIGN,
-        (8 | 10 | 12 | 14 | 15 | 17 | 27 | 33..=35, 3) => VERIFY,
-        (9 | 11 | 16 | 18 | 26, 2) => DERIVE_KEY | DERIVE_BITS,
-        (13, 2) => DECRYPT | UNWRAP_KEY,
-        (13, 3) => ENCRYPT | WRAP_KEY,
-        (30..=32, 2) => DECAPSULATE_BITS | DECAPSULATE_KEY,
-        (30..=32, 3) => ENCAPSULATE_BITS | ENCAPSULATE_KEY,
-        _ => 0,
-    }
-}
-
-/// Is `addr` Uint8Array-backed storage whose JS value is not a Node
-/// `Buffer` — a plain `Uint8Array`, or a secret `KeyObject`'s / `CryptoKey`'s
-/// key bytes? Reached from `typedarray_props::typed_array_owner_kind` for every
+/// Is `addr` the storage of a plain `Uint8Array`, not of a Node `Buffer`? Reached from `typedarray_props::typed_array_owner_kind` for every
 /// untyped element access: one header load and a compare.
 #[inline]
 pub fn is_uint8array_buffer(addr: usize) -> bool {
@@ -706,9 +478,19 @@ pub fn buffer_alloc(capacity: u32) -> *mut BufferHeader {
     ptr
 }
 
+/// The one birth of a byte cell in this process's heap. The cell stays at the
+/// returned address (`codegen_abi::BYTE_CELLS_MOVE`): it is not young.
+pub(crate) fn alloc_cell(payload: usize, brand: u8) -> *mut u8 {
+    let ptr = crate::arena::arena_alloc_gc_old(payload, 8, brand);
+    debug_assert!(
+        !crate::arena::pointer_in_nursery(ptr as usize),
+        "a byte cell is born where a minor collection could move it"
+    );
+    ptr
+}
+
 pub(crate) fn alloc_inline(brand: u8, capacity: u32, length: u32) -> *mut BufferHeader {
-    let ptr = crate::arena::arena_alloc_gc_old(buffer_payload_size(capacity as usize), 8, brand)
-        as *mut BufferHeader;
+    let ptr = alloc_cell(buffer_payload_size(capacity as usize), brand) as *mut BufferHeader;
     unsafe {
         (*ptr).length = length;
         (*ptr).capacity = capacity;
@@ -747,8 +529,7 @@ pub(crate) fn alloc_foreign(brand: u8, data: *mut u8, length: u32) -> *mut Buffe
         "BufferHeader::capacity (foreign span)",
         length,
     );
-    let ptr = crate::arena::arena_alloc_gc_old(std::mem::size_of::<ForeignBuffer>(), 8, brand)
-        as *mut ForeignBuffer;
+    let ptr = alloc_cell(std::mem::size_of::<ForeignBuffer>(), brand) as *mut ForeignBuffer;
     unsafe {
         let gc = (ptr as *mut u8).sub(crate::gc::GC_HEADER_SIZE) as *mut crate::gc::GcHeader;
         (*gc)._reserved |= crate::gc::GC_BUFFER_FOREIGN_DATA;
@@ -981,22 +762,6 @@ pub(crate) fn finalize_collected_dead_buffer(addr: usize) {
         unsafe { drop((*(addr as *mut ForeignBuffer)).native_detach_key.take()) };
     }
     enqueue_foreign_finalizer(addr);
-    CRYPTO_KEY_META_REGISTRY.with(|r| {
-        r.borrow_mut().remove(&addr);
-    });
-    // `js_buffer_set_crypto_key_meta_external` also writes the process-global
-    // metadata map.
-    if let Some(keys) = EXTERNAL_CRYPTO_KEY_META_REGISTRY.get() {
-        if let Ok(mut r) = keys.lock() {
-            r.remove(&addr);
-        }
-    }
-    // perry-stdlib keeps its own `addr -> CryptoKeyMaterial` map (the primary
-    // one `lookup_crypto_key` consults; the runtime table above is only its
-    // fallback), and this crate cannot call into perry-stdlib. Notify it
-    // through the hook it installs at startup. The callback only removes a
-    // HashMap entry — no allocation, so it is safe to run inside the sweep.
-    notify_crypto_key_death(addr);
 }
 
 /// Get the canonical data pointer for a buffer or shared view.

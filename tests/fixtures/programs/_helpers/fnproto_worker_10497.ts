@@ -1,4 +1,4 @@
-// Worker half of test_gap_10497_dispatch_function_prototype_mutation.ts.
+// Worker half of language/function/dispatch-function-prototype-mutation.ts.
 // A worker is its own realm: the main thread's Function.prototype mutations
 // must NOT be visible here, and this realm's own mutations must dispatch.
 import { parentPort } from 'node:worker_threads';

@@ -21,6 +21,9 @@ use crate::types::DOUBLE;
 /// here is a dispatch table; each module's `lower(ctx, expr)` contains the
 /// original arm bodies verbatim.
 pub(crate) fn lower_expr(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
+    if let Some(hidden) = super::ta_resolve::sabotaged_read(ctx, expr) {
+        return Ok(hidden);
+    }
     // Hoisted byte-access proofs are dirtied by every executed call at the
     // call-emission choke point and revalidated at their next use; no
     // expression boundary refreshes them.
@@ -61,6 +64,7 @@ pub(crate) fn lower_expr(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
 }
 
 fn lower_expr_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
+    crate::lower_call::check_stored_this(ctx, expr);
     // #7590: TAKE the "this expression's value is discarded" flag before doing
     // anything else. `lower_stmt` set it for the statement's own expression;
     // taking it here means every operand lowered below reads `false`, so a
@@ -157,17 +161,19 @@ fn lower_expr_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         Expr::Binary { .. } => super::binary::lower(ctx, expr),
         Expr::Unary { .. } => super::unary::lower(ctx, expr),
         Expr::Compare { left, right, .. } => {
-            match super::literals_vars::compare_operand_read(ctx, left, right) {
-                Some(id) => super::literals_vars::with_non_escaping_read(ctx, id, |ctx| {
-                    super::compare::lower(ctx, expr)
-                }),
-                None => super::compare::lower(ctx, expr),
-            }
+            super::literals_vars::with_compare_operand_read(ctx, left, right, |ctx| {
+                super::compare::lower(ctx, expr)
+            })
         }
         Expr::Object(..) | Expr::Array(..) | Expr::ArraySpread(..) => {
             super::objects_arrays_lit::lower(ctx, expr)
         }
-        Expr::IndexGet { .. } => super::index_get::lower(ctx, expr),
+        Expr::IndexGet { object, index, .. } => super::literals_vars::with_character_read(
+            ctx,
+            object,
+            std::slice::from_ref(index),
+            |ctx| super::index_get::lower(ctx, expr),
+        ),
         // A split region's output read lowers as the element read it is.
         Expr::RegionOut { object, index } => super::index_get::lower(
             ctx,
@@ -217,6 +223,11 @@ fn lower_expr_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 ctx.non_escaping_read_of = saved;
                 result
             }
+            Expr::ExternFuncRef { name, .. } if property == "length" => {
+                super::literals_vars::with_non_escaping_import(ctx, name, |ctx| {
+                    super::property_get::lower(ctx, expr)
+                })
+            }
             _ => {
                 // Object model step 3 (§3.6): inherited data through a known
                 // prototype is a read of the known holder.
@@ -242,7 +253,7 @@ fn lower_expr_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 super::property_get::lower(ctx, expr)
             }
         },
-        Expr::Conditional { .. } => super::conditional::lower(ctx, expr),
+        Expr::Conditional { .. } => super::conditional::lower(ctx, expr, value_discarded),
         Expr::ArrayPush { .. } | Expr::ArrayPushSpread { .. } => {
             super::array_push::lower(ctx, expr, value_discarded)
         }
@@ -329,7 +340,9 @@ fn lower_expr_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         | Expr::RegExpDynamic { .. }
         | Expr::ObjectSpread { .. }
         | Expr::ObjectAssign { .. }
-        | Expr::SetNewFromArray(..) => super::logical_collections::lower(ctx, expr),
+        | Expr::SetNewFromArray(..) => {
+            super::logical_collections::lower(ctx, expr, value_discarded)
+        }
         Expr::StaticMethodCall { .. } => super::static_method::lower(ctx, expr),
         Expr::ClassMethodHome { .. }
         | Expr::SuperMethodCall { .. }
@@ -381,7 +394,9 @@ fn lower_expr_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         | Expr::JsonIsRawJson(..)
         | Expr::JsonParseTyped { .. }
         | Expr::JsonParseReviver { .. }
-        | Expr::JsonParseWithReviver(..) => super::instance_misc1::lower(ctx, expr),
+        | Expr::JsonParseWithReviver(..) => {
+            super::instance_misc1::lower(ctx, expr, value_discarded)
+        }
         Expr::DateNew(..)
         | Expr::BoxedPrimitiveNew { .. }
         | Expr::ArrayFind { .. }
@@ -741,6 +756,13 @@ fn lower_expr_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         | Expr::SetSize(..)
         | Expr::FsWriteFileSync(..)
         | Expr::FsAppendFileSync(..) => super::bigint_set::lower(ctx, expr),
+        Expr::Call { .. } | Expr::RegionCall { .. }
+            if let Some((string, operands)) = super::literals_vars::character_read(expr) =>
+        {
+            super::literals_vars::with_character_read(ctx, string, operands, |ctx| {
+                super::calls::lower(ctx, expr)
+            })
+        }
         Expr::NativeMethodCall { .. } | Expr::Call { .. } | Expr::RegionCall { .. } => {
             super::calls::lower(ctx, expr)
         }

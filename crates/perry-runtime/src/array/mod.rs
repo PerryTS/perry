@@ -23,7 +23,9 @@ pub(crate) use element_kind::{
 };
 mod element_shape;
 mod exotic_snapshot;
-pub(crate) use exotic_snapshot::{array_for_each_own_element, array_for_each_own_element_at};
+pub(crate) use exotic_snapshot::{
+    array_for_each_own_element, array_for_each_own_element_at, array_for_each_own_slot_at,
+};
 mod fill_birth;
 pub use fill_birth::js_array_fill_birth;
 mod fill_extend;
@@ -67,6 +69,8 @@ mod host_born_tests;
 mod indexing_support;
 mod is_array;
 mod iter_methods;
+mod rooted_iter;
+pub(crate) use rooted_iter::RootedIterArray;
 mod iter_object;
 mod iterator;
 #[cfg(feature = "native-host-objects")]
@@ -80,6 +84,7 @@ mod callback_element_tests;
 #[cfg(test)]
 mod growth_in_place_tests;
 mod join;
+pub(crate) mod join_receivers;
 mod jsvalue_api;
 /// Own named (non-index) properties stored with the array (#10166 brief 4).
 pub(crate) mod named_props;

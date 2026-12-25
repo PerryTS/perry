@@ -11,14 +11,13 @@ pub unsafe extern "C" fn js_tls_socket_get_protocol(handle: i64) -> f64 {
             .map(|protocol| nanbox_str(&protocol))
             .unwrap_or_else(|| f64::from_bits(JSValue::null().bits()));
     }
-    if let Some(socket) = sockets().lock().unwrap().get(&handle) {
-        return socket
-            .protocol
-            .as_ref()
-            .map(|protocol| nanbox_str(protocol))
-            .unwrap_or_else(|| f64::from_bits(JSValue::null().bits()));
+    let find = |socket: &TlsSocketState| socket.protocol.clone();
+    let protocol = sockets().lock().unwrap().get(&handle).map(find);
+    match protocol {
+        Some(Some(protocol)) => nanbox_str(&protocol),
+        Some(None) => f64::from_bits(JSValue::null().bits()),
+        None => undefined(),
     }
-    undefined()
 }
 
 #[unsafe(no_mangle)]
@@ -26,9 +25,20 @@ pub unsafe extern "C" fn js_tls_socket_get_cipher(handle: i64) -> f64 {
     if !is_tls_socket_handle(handle) {
         return undefined();
     }
-    json_value_from_str(
-        "{\"name\":\"TLS_AES_256_GCM_SHA384\",\"standardName\":\"TLS_AES_256_GCM_SHA384\",\"version\":\"TLSv1.3\"}",
-    )
+    let negotiated = match perry_runtime::tls::tls_client_metadata(handle) {
+        Some(client) => client.cipher.zip(client.protocol),
+        None => {
+            let sockets = sockets().lock().unwrap();
+            let socket = sockets.get(&handle);
+            socket.and_then(|it| it.cipher.clone().zip(it.protocol.clone()))
+        }
+    };
+    let Some(((name, standard), version)) = negotiated else {
+        return undefined();
+    };
+    json_value_from_str(&format!(
+        "{{\"name\":\"{name}\",\"standardName\":\"{standard}\",\"version\":\"{version}\"}}"
+    ))
 }
 
 #[unsafe(no_mangle)]

@@ -318,6 +318,7 @@ ohos-napi = []
 dyn-eval = ["dep:perry-parser", "dep:perry-diagnostics", "dep:swc_ecma_visit"]
 
 [dependencies]
+zeroize = { version = "1.9", default-features = false, features = ["alloc"] }
 # Replacement/search metadata stays inline until it outgrows the operation stack.
 smallvec = { version = "1.15", optional = true }
 num-bigint = "0.5.1"
@@ -550,7 +551,7 @@ encoding_rs = "0.8"
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 notify.workspace = true
 
-# turnloop P0 (docs/turnloop/p0-report.md): each native JS agent's event-loop
+# turnloop P0: each native JS agent's event-loop
 # wait driver (`event_pump/agent_loop.rs`). Native blocking hosts only; the web
 # and WASI targets keep their existing host integration until their backends
 # are wired per agent (P3/P4).

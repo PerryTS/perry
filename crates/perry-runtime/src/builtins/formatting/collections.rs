@@ -8,16 +8,16 @@
 //! parent for `format_jsvalue` and the circular-reference bookkeeping via
 //! `super::`.
 
+use super::colors::{special, styled, uncoloured};
 use super::value_repr::more_items_label;
 use super::{format_jsvalue, inspect_settings, InspectSettings};
 use crate::string::StringHeader;
-use crate::value::JSValue;
 
 /// Format a single Map key/value or Set element the way Node's `util.inspect`
 /// does *inside* a container: strings are quoted and escaped, everything else
 /// uses the normal `format_jsvalue` rendering.
 fn format_member(value: f64, depth: usize) -> String {
-    if JSValue::from_bits(value.to_bits()).is_any_string() {
+    if crate::validators::is_string(value) {
         let text = super::jsvalue_string_content(value).unwrap_or_default();
         super::array_layout::inspect_string_value(&text, depth + 1)
     } else {
@@ -35,7 +35,7 @@ fn wrap(label: &str, count: usize, parts: &[String]) -> String {
     let inner = parts.join(", ");
     let settings = inspect_settings();
     let fits = settings.break_length == InspectSettings::ONE_LINE
-        || (count <= 6 && inner.len() + label.len() + 8 <= settings.break_length - 4);
+        || (count <= 6 && uncoloured(&inner).len() + label.len() + 8 <= settings.break_length - 4);
     let use_multiline = !settings.compact || !fits;
     if !use_multiline {
         format!("{}({}) {{ {} }}", label, count, inner)
@@ -58,7 +58,7 @@ pub(super) unsafe fn format_map(map: *const crate::map::MapHeader, depth: usize)
         return "Map(0) {}".to_string();
     }
     if depth > inspect_settings().depth {
-        return "[Map]".to_string();
+        return special("[Map]");
     }
     let size = (*map).size as usize;
     if size == 0 || (*map).entries.is_null() {
@@ -115,7 +115,7 @@ pub(super) unsafe fn format_set(set: *const crate::set::SetHeader, depth: usize)
         return "Set(0) {}".to_string();
     }
     if depth > inspect_settings().depth {
-        return "[Set]".to_string();
+        return special("[Set]");
     }
     let size = (*set).size as usize;
     if size == 0 || (*set).elements.is_null() {
@@ -221,7 +221,7 @@ pub(super) unsafe fn format_regexp(re: *const crate::regex::RegExpHeader) -> Str
     } else {
         source
     };
-    format!("/{}/{}", source, flags)
+    styled(format!("/{}/{}", source, flags), "regexp")
 }
 
 #[cfg(test)]

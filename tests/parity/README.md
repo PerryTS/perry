@@ -10,8 +10,9 @@ A new program case goes under the subject whose behavior it observes:
 `node-suite/<module>/` for one Node core module, `language/<area>/` for
 JavaScript semantics, `typescript/<feature>/` for TypeScript-only syntax,
 `perry/<api>/` for Perry-only APIs and `npm/<package>/` for a compiled package
-(`docs/src/testing/test-structure.md`). `tests/fixtures/programs/test_gap_*` takes no new
-files; `lint` refuses one.
+(`docs/src/testing/test-structure.md`). `tests/fixtures/programs/` takes no new
+files; `lint` refuses one. A name says what the case checks: the folder already
+says which suite it is in, and nothing selects a case by its name.
 
 Each subject tree is discovered recursively. Runnable formats are `.ts`,
 `.cts`, `.mts` and `test_*.cjs`; each must be independently runnable. Keep the
@@ -32,13 +33,13 @@ testing symlink layout, or running multiple compiler/GC configurations.
 
 ## Snapshots
 
-The `gap-suite` job of `test.yml` runs every `test_gap_*` case in `tests/fixtures/programs/`
-and all subject trees in every core PR tier in `fast` mode through
-`scripts/parity.py run --suite all --filter test_gap_ --mode fast`, judged by
-`snapshots/linux-fast/<subject>.json`. Keep the `test_gap_` basename when
-moving a case into its subject so it stays in this universal lane. The `full` tier's `parity` job runs
-every case of `tests/fixtures/programs/` and `node-suite/` in auto-optimize mode, judged by
-`snapshots/linux-auto/` — see `docs/src/testing/ci-tiers.md` and
+A pull request runs the subjects it owns: `parity-scoped` runs the cases it
+changes and the subjects its source maps to (`scripts/test_owners.py`) in auto
+mode, judged by `snapshots/linux-auto/<subject>.json`, and `gap-suite` runs
+`language/` and `typescript/` in fast mode, judged by `snapshots/linux-fast/`,
+when the change can reach every compiled program. Every sweep runs all folders
+but `node-suite/` in fast mode, and the `full` tier's `parity` job runs every
+case in auto mode. See `docs/src/testing/ci-tiers.md` and
 `docs/src/testing/test-structure.md`.
 
 A snapshot lists every case that is **not passing**. A case absent from it is
@@ -47,13 +48,13 @@ is a listed case that starts passing. That second direction is the whole
 reason the file exists: a one-directional list keeps a fixed test's entry
 forever and decays into orphans nobody can revalidate (#797).
 
-Never hand-edit statuses. Re-baseline from CI (Linux, `fast` mode) as
-`docs/src/testing/ci-tiers.md` "Re-baselining the gap snapshot" describes, or
+Never hand-edit statuses. Re-baseline from CI (Linux) as
+`docs/src/testing/ci-tiers.md` "Re-baselining the snapshots" describes, or
 locally against your own build:
 
 ```bash
 npm ci --ignore-scripts --no-audit --no-fund
-python3 scripts/parity.py run --suite all --filter test_gap_ --mode fast --update
+python3 scripts/parity.py run language typescript --mode fast --update
 ```
 
 The runner refuses to run unless `node --version` exactly matches

@@ -79,7 +79,9 @@ pub mod agent_post;
 pub mod pool;
 
 mod tls_environment;
-pub use tls_environment::{node_tls_client_environment, NodeTlsClientEnvironment};
+pub use tls_environment::{
+    node_tls_client_environment, replaced_default_ca, NodeTlsClientEnvironment,
+};
 
 mod types;
 pub use types::{
@@ -416,8 +418,8 @@ mod tests {
 
 /// Class ids shared by runtime and binding crates.
 pub use perry_abi::{
-    native_class_ids, RECEIVER_HANDLE_FLOOR, UI_STATE_ID_BAND_END, UI_STATE_ID_BAND_START,
-    UI_WINDOW_ID_BAND_END, UI_WINDOW_ID_BAND_START,
+    native_class_ids, HANDLE_METHOD_NOT_RUN, RECEIVER_HANDLE_FLOOR, UI_STATE_ID_BAND_END,
+    UI_STATE_ID_BAND_START, UI_WINDOW_ID_BAND_END, UI_WINDOW_ID_BAND_START,
 };
 
 mod native_handle_record;

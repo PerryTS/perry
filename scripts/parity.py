@@ -6,9 +6,11 @@
                   [--report PATH] [--unpinned-oracle]
     parity.py accept REPORT [REPORT ...] [--mode fast|auto|web|web-legacy] [--platform P]
 
-Runnable formats are .ts, .cts, .mts and test_*.cjs in every root. Keep the
-extension to preserve Node's module mode; case ids omit TS-family suffixes
-but retain .cjs. Subject fixtures are excluded from discovery.
+Under tests/parity/<root>/ every .ts, .cts, .mts, .js, .mjs and .cjs program
+outside a fixtures/ or node_modules/ directory is a case, whatever its name.
+The extension selects Node's module mode; case ids omit TS-family suffixes and
+retain the others. tests/fixtures/programs/ takes no new cases and keeps its
+rule: top-level .ts, .cts, .mts and test_*.cjs.
 
 A SELECTOR is a subject (`test-files`, or `<root>/<subject>` under tests/parity/
 for a root in SUBJECT_ROOTS), a whole root, or a path to a case file or a
@@ -71,14 +73,6 @@ COMPILE_TIMEOUT = 300
 TOOLCHAIN_TIMEOUT = 900
 MAX_OUTPUT_LINES = 50000
 
-SKIP_TESTS = {
-    "test_timer", "test_date", "test_math", "test_require", "test_enum",
-    "test_decorators", "test_crypto", "test_fs", "test_path", "test_integration_app",
-    "test_tls_connect", "test_issue58_object_string", "test_issue63_arr",
-    "test_issue63_escape",
-}
-# These two pin the no-auto HTTP pump link even when the mode is auto.
-FORCE_NO_AUTO = {"test_gap_11174_http_runtime_defaults", "test_gap_11301_namespace_member_values"}
 EXT_ROUTED = re.compile(
     r"""(from|import|require\()\s*\(?["'](node:)?(http|https|http2|net|ws|zlib|events)["']""")
 WASM = re.compile(r"WebAssembly|\.wasm\b")
@@ -108,8 +102,8 @@ def runs_serially(cid: str, text: str) -> bool:
     return bool(SERIAL_IMPORT.search(text))
 
 
-def auto_optimizes(cid: str, mode: str) -> bool:
-    return mode == "auto" and cid.rsplit("/", 1)[-1] not in FORCE_NO_AUTO
+def auto_optimizes(hdr: dict, mode: str) -> bool:
+    return mode == "auto" and "PERRY_NO_AUTO_OPTIMIZE" not in hdr["env"]
 
 
 def compile_budget(text: str, auto: bool) -> int:
@@ -136,6 +130,7 @@ class HarnessError(Exception):
 
 # Directories under tests/parity/ whose second path level is a subject.
 SUBJECT_ROOTS = ("node-suite", "language", "typescript", "perry", "npm")
+NOT_CASES = {"fixtures", "node_modules"}
 
 
 def suite_dirs(root: Path) -> tuple[Path, Path]:
@@ -148,14 +143,13 @@ def subject_root(root: Path, path: Path) -> Path | None:
 
 
 def is_case(root: Path, path: Path) -> bool:
-    runnable = path.suffix in (".ts", ".cts", ".mts") or (
-        path.suffix == ".cjs" and path.name.startswith("test_"))
-    if not runnable:
-        return False
+    typescript = path.suffix in (".ts", ".cts", ".mts")
     if path.parent == suite_dirs(root)[0]:
-        return True
+        return typescript or (path.suffix == ".cjs" and path.name.startswith("test_"))
+    if not typescript and path.suffix not in (".js", ".mjs", ".cjs"):
+        return False
     base = subject_root(root, path)
-    return base is not None and "fixtures" not in path.relative_to(base).parts
+    return base is not None and not NOT_CASES.intersection(path.relative_to(base).parts)
 
 
 def case_id(root: Path, path: Path) -> str:
@@ -231,10 +225,10 @@ def parse_headers(text: str) -> dict:
 
 
 def expected_for(root: Path, cid: str) -> tuple[Path | None, int]:
-    """Expected output and exit, looked up by case id, then by basename."""
+    """Expected output and exit, looked up by case id."""
     def lookup(kind):
-        keys = dict.fromkeys((cid, cid.rsplit("/", 1)[-1]))
-        return next((p for k in keys if (p := root / "tests/parity" / kind / f"{k}.txt").is_file()), None)
+        path = root / "tests/parity" / kind / f"{cid}.txt"
+        return path if path.is_file() else None
 
     output, code = lookup("expected"), lookup("expected-exit")
     if output is None:
@@ -348,14 +342,14 @@ def process_budget(jobs: int = 1) -> list[str]:
 def compile_case(ctx: dict, cid: str, path: Path, text: str, hdr: dict, source: Path,
                  compile_cmd: list[str], work: Path) -> tuple[list[str] | None, str, str]:
     """Compile into `work`; the program command on success, else None and the verdict."""
-    root, mode, name = ctx["root"], ctx["mode"], re.sub(r"\.(m|c)?ts$", "", path.name)
+    root, mode = ctx["root"], ctx["mode"]
     # `work` is new for every case, so a cached link has no output to match.
     env = {**os.environ, "PERRY_NO_LINK_CACHE": "1", **hdr["env"]}
     env.pop("PERRY_NO_AUTO_OPTIMIZE", None)
-    if name.startswith("test_parity_") or cid.startswith("node-suite/"):
+    if cid.startswith("node-suite/"):
         env["PERRY_ALLOW_UNIMPLEMENTED"] = "1"
     web = mode in ("web", "web-legacy")
-    auto = auto_optimizes(cid, mode)
+    auto = auto_optimizes(hdr, mode)
     if not auto:
         env["PERRY_NO_AUTO_OPTIMIZE"] = "1"
     flags, target = [], ["--target", mode] if web else []
@@ -390,10 +384,10 @@ def precompile(ctx: dict, cid: str, path: Path) -> tuple | None:
     """Compile a case ahead of its run; `run_case` takes the result as `built`."""
     text = path.read_text(encoding="utf-8", errors="replace")
     hdr = parse_headers(text)
-    if hdr["skip"] or re.sub(r"\.(m|c)?ts$", "", path.name) in SKIP_TESTS:
+    if hdr["skip"]:
         return None
     work = Path(tempfile.mkdtemp(dir=ctx["scratch"]))
-    compile_cmd = ["compile"] if path.suffix == ".cjs" else []
+    compile_cmd = ["compile"] if path.suffix in (".js", ".mjs", ".cjs") else []
     return work, path, compile_case(ctx, cid, path, text, hdr, path, compile_cmd, work)
 
 
@@ -420,12 +414,9 @@ def run_case(ctx: dict, cid: str, path: Path, built: tuple | None = None,
              keep: bool = False) -> tuple[str, str]:
     root, mode = ctx["root"], ctx["mode"]
     text = path.read_text(encoding="utf-8", errors="replace")
-    name = re.sub(r"\.(m|c)?ts$", "", path.name)
     hdr = parse_headers(text)
     if hdr["skip"]:
         return "skipped", hdr["skip"]
-    if name in SKIP_TESTS:
-        return "skipped", "suite skip list"
     work = built[0] if built else Path(tempfile.mkdtemp(dir=ctx["scratch"]))
     try:
         limits = [sys.executable, "-B", str(SCRIPTS / "parity_fixture_limits.py")]
@@ -434,14 +425,14 @@ def run_case(ctx: dict, cid: str, path: Path, built: tuple | None = None,
             raise HarnessError(f"{cid}: invalid parity-rlimit-as-mb header")
         base = dict(os.environ)
         node_env = {**base, "FORCE_COLOR": "0", "NO_COLOR": "1", "NODE_DISABLE_COLORS": "1"}
-        source, compile_cmd = path, ["compile"] if path.suffix == ".cjs" else []
+        source, compile_cmd = path, ["compile"] if path.suffix in (".js", ".mjs", ".cjs") else []
         node_cmd = [ctx["node"], "--experimental-strip-types", *hdr["node_argv"]]
         node_exit = run([*node_cmd, str(source), *hdr["argv"]], hdr["timeout"], root, node_env, work / "node")
         # A failed import-free globals script retries as CommonJS: the repo's
         # `"type": "module"` makes a plain `.ts` strict-mode ESM for both runtimes.
         if (node_exit != 0 and cid.startswith("node-suite/globals/") and path.suffix == ".ts"
                 and not re.search(r"^\s*(import|export)[\s{]", text, re.M)):
-            source, compile_cmd = work / f"{name}.cts", ["compile"]
+            source, compile_cmd = work / f"{path.stem}.cts", ["compile"]
             shutil.copy(path, source)
             node_exit = run([*node_cmd, str(source), *hdr["argv"]], hdr["timeout"], root, node_env,
                             work / "node")

@@ -76,6 +76,17 @@ fn snapshot_events() -> Vec<String> {
         .lock()
         .unwrap()
         .iter()
+        .filter(|event| {
+            matches!(event, PendingTlsEvent::SocketFlow(_, flow::Tick::End))
+                || !matches!(
+                    event,
+                    PendingTlsEvent::SocketFlow(..)
+                        | PendingTlsEvent::SocketEnd(_)
+                        | PendingTlsEvent::SocketWrote(..)
+                        | PendingTlsEvent::SocketFinish(_)
+                        | PendingTlsEvent::SocketLateWrite(_)
+                )
+        })
         .map(|event| match event {
             PendingTlsEvent::ServerListening(_) => "listening".to_string(),
             PendingTlsEvent::ServerSecureConnection(_, socket) => format!("secure:{socket}"),
@@ -90,18 +101,30 @@ fn snapshot_events() -> Vec<String> {
             PendingTlsEvent::SocketData(_, bytes) => {
                 format!("data:{}", String::from_utf8_lossy(bytes))
             }
-            PendingTlsEvent::SocketEnd(_) => "end".to_string(),
+            // The turn that `'end'` is heard in.
+            PendingTlsEvent::SocketFlow(..) => "end".to_string(),
             PendingTlsEvent::SocketClose(_) => "close".to_string(),
             PendingTlsEvent::SocketGone(_) => "gone".to_string(),
             PendingTlsEvent::SocketError(_, message) => format!("error:{message}"),
+            _ => unreachable!(),
         })
         .collect()
 }
 
 /// Turn the loop and deliver events until `done` says so, recording every
-/// event seen. `react` may submit work (a write) in response to one.
+/// event seen. `react` may submit work (a write) in response to one. Every
+/// socket reads from the start.
 fn drive_until(
     seen: &mut Vec<String>,
+    react: impl FnMut(&str),
+    done: impl FnMut(&[String]) -> bool,
+) {
+    drive(seen, true, react, done);
+}
+
+fn drive(
+    seen: &mut Vec<String>,
+    reads: bool,
     mut react: impl FnMut(&str),
     mut done: impl FnMut(&[String]) -> bool,
 ) {
@@ -118,6 +141,14 @@ fn drive_until(
         perry_runtime::timer::js_event_loop_check_phase();
         std::thread::sleep(Duration::from_millis(1));
         let batch = snapshot_events();
+        for id in batch
+            .iter()
+            .filter_map(|event| event.strip_prefix("secure:"))
+        {
+            if reads {
+                flow::resume(id.parse().unwrap());
+            }
+        }
         // SAFETY: this test thread is the pump; no user closures are installed.
         unsafe {
             js_tls_process_pending();
@@ -134,10 +165,19 @@ fn listening_server() -> (i64, u16) {
 }
 
 fn listening_server_with(tls: Arc<ServerTls>) -> (i64, u16) {
+    listening_server_half_open(tls, false)
+}
+
+fn listening_server_half_open(tls: Arc<ServerTls>, allow_half_open: bool) -> (i64, u16) {
     let undefined = TAG_UNDEFINED_BITS as i64;
     // SAFETY: undefined options/callbacks are valid API arguments.
     let server = unsafe { js_tls_create_server(undefined, undefined) };
-    servers().lock().unwrap().get_mut(&server).unwrap().tls = tls;
+    {
+        let mut servers = servers().lock().unwrap();
+        let state = servers.get_mut(&server).unwrap();
+        state.tls = tls;
+        state.allow_half_open = allow_half_open;
+    }
     // SAFETY: as above; `server` came from `js_tls_create_server`.
     unsafe { js_tls_server_listen(server, 0.0, undefined, undefined) };
     let port = servers().lock().unwrap().get(&server).unwrap().bound_port;
@@ -203,7 +243,11 @@ fn handshake_data_both_ways_and_close_notify_end_then_close() {
                 socket_id = Some(id.parse::<i64>().unwrap());
             }
             if event == "data:hello" {
-                turnloop_server::write(socket_id.expect("data before secure"), b"world".to_vec());
+                turnloop_server::write(
+                    socket_id.expect("data before secure"),
+                    b"world".to_vec(),
+                    1,
+                );
             }
         },
         |seen| seen.iter().any(|e| e == "close"),
@@ -222,6 +266,93 @@ fn handshake_data_both_ways_and_close_notify_end_then_close() {
             "close".to_string(),
         ]
     );
+    close_server(server);
+}
+
+/// The client ends first and keeps its TCP connection open to the last.
+#[test]
+fn the_write_side_outlives_the_clients_end() {
+    let _owner = own_the_loop_and_the_tls_event_queue();
+    for allow_half_open in [false, true] {
+        let (server, port) = listening_server_half_open(server_tls(), allow_half_open);
+        let (closed, wait) = std::sync::mpsc::channel::<()>();
+        let client = std::thread::spawn(move || {
+            let tcp = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+            let name = ServerName::try_from("localhost").unwrap();
+            let conn = rustls::ClientConnection::new(client_config(true), name).unwrap();
+            let mut tls = rustls::StreamOwned::new(conn, tcp);
+            tls.write_all(b"hello").unwrap();
+            tls.conn.send_close_notify();
+            tls.flush().unwrap();
+            let mut answer = Vec::new();
+            tls.read_to_end(&mut answer).unwrap();
+            let _ = wait.recv_timeout(Duration::from_secs(20));
+            answer
+        });
+        let mut seen = Vec::new();
+        let mut socket_id = 0;
+        drive_until(
+            &mut seen,
+            |event| {
+                if let Some(id) = event.strip_prefix("secure:") {
+                    socket_id = id.parse().unwrap();
+                }
+                // `react` runs after the listeners of `'end'` would have.
+                if event == "end" {
+                    turnloop_server::end(socket_id, Some(vec![b'y'; 1_000_000]));
+                }
+            },
+            |seen| seen.iter().any(|event| event == "close"),
+        );
+        closed.send(()).unwrap();
+        let expected = if allow_half_open { 1_000_000 } else { 0 };
+        assert_eq!(client.join().unwrap().len(), expected);
+        assert_eq!(seen[2..], ["data:hello", "end", "close"]);
+        close_server(server);
+    }
+}
+
+/// What a socket nobody reads from keeps is bounded, and all of it arrives once
+/// the program reads.
+#[test]
+fn an_unread_socket_leaves_the_rest_to_the_kernel() {
+    const SENT: usize = 16 * 1024 * 1024;
+    let _owner = own_the_loop_and_the_tls_event_queue();
+    let (server, port) = listening_server();
+    let sent = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let all_sent = sent.clone();
+    let client = std::thread::spawn(move || {
+        let tcp = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let name = ServerName::try_from("localhost").unwrap();
+        let conn = rustls::ClientConnection::new(client_config(true), name).unwrap();
+        let mut tls = rustls::StreamOwned::new(conn, tcp);
+        tls.write_all(&vec![b'x'; SENT]).unwrap();
+        tls.conn.send_close_notify();
+        tls.flush().unwrap();
+        all_sent.store(true, std::sync::atomic::Ordering::Release);
+        let _ = tls.read_to_end(&mut Vec::new());
+    });
+    let mut seen = Vec::new();
+    let settled = Instant::now() + Duration::from_millis(500);
+    drive(&mut seen, false, |_| {}, |_| Instant::now() > settled);
+    let id = seen.iter().find_map(|event| event.strip_prefix("secure:"));
+    let id: i64 = id.expect("no connection").parse().unwrap();
+    let held = flow::property(id, "readableLength").unwrap() as usize;
+    assert!((64 * 1024..1024 * 1024).contains(&held), "held {held}");
+    assert!(!sent.load(std::sync::atomic::Ordering::Acquire));
+    let received = |seen: &[String]| -> usize {
+        let data = seen.iter().filter_map(|event| event.strip_prefix("data:"));
+        data.map(str::len).sum()
+    };
+    flow::resume(id);
+    drive(
+        &mut seen,
+        false,
+        |_| {},
+        |seen| seen.iter().any(|e| e == "close"),
+    );
+    assert_eq!(received(&seen), SENT);
+    client.join().unwrap();
     close_server(server);
 }
 
@@ -436,6 +567,47 @@ fn a_client_that_ends_mid_handshake_hung_up() {
             .any(|e| e == "tls-client-error:ECONNRESET:socket hang up"),
         "{seen:?}"
     );
+    close_server(server);
+    assert_nothing_is_kept();
+}
+
+/// Bytes the loop refuses fail the connection: a later write must not report
+/// them as sent.
+#[test]
+fn a_write_the_loop_refuses_fails_the_connection() {
+    let _owner = own_the_loop_and_the_tls_event_queue();
+    let (server, port) = listening_server();
+    let client = std::thread::spawn(move || {
+        let mut tcp = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let name = ServerName::try_from("localhost").unwrap();
+        let mut tls = rustls::ClientConnection::new(client_config(true), name).unwrap();
+        while tls.is_handshaking() {
+            tls.complete_io(&mut tcp).unwrap();
+        }
+        let _ = tcp.read_to_end(&mut Vec::new());
+    });
+    let mut seen = Vec::new();
+    let mut sent = false;
+    drive_until(
+        &mut seen,
+        |event| {
+            if let Some(id) = event.strip_prefix("secure:") {
+                let id = id.parse().unwrap();
+                // A closing handle takes no write.
+                perry_runtime::turnloop_net::close(turnloop_server::tl_id(id)).unwrap();
+                turnloop_server::write(id, b"lost".to_vec(), 1);
+                let pending = pending_events().lock().unwrap();
+                sent = pending
+                    .iter()
+                    .any(|event| matches!(event, PendingTlsEvent::SocketWrote(..)));
+            }
+        },
+        |seen| seen.iter().any(|e| e == "close"),
+    );
+    assert!(!sent, "the write was reported as sent");
+    let errors = seen.iter().filter(|e| e.starts_with("error:")).count();
+    assert_eq!(errors, 1, "{seen:?}");
+    client.join().unwrap();
     close_server(server);
     assert_nothing_is_kept();
 }

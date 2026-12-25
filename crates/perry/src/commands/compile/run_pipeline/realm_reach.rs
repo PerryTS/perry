@@ -14,6 +14,13 @@ pub(super) fn close(
         );
     }
     realm_reach.program_signals(&ctx.patched_builtins);
+    // The AST scan follows a loader within one file. One used as a value may
+    // load any builtin from anywhere.
+    if ctx.loads_builtins_by_value {
+        realm_reach
+            .top
+            .insert(perry_hir::realm_reach::RealmTop::DynamicModule);
+    }
     // Test-only input of the realm-diff gate (DESIGN §3.2, "The R-restricted
     // realm-diff gate"; scripts/realm_diff_gate.py): R becomes exactly the
     // file's names with top dropped, so the dumper, which reflects over

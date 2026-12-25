@@ -4,7 +4,7 @@ process.chdir("tests/parity/node-suite/worker_threads/worker-lifecycle");
 
 function run(label: string, options?: { workerData?: any }): Promise<void> {
   return new Promise((resolve) => {
-    const worker = new Worker("./default-data-worker.cjs", options);
+    const worker = new Worker("./fixtures/default-data-worker.cjs", options);
     worker.on("message", (message: any) => {
       console.log(
         `${label}:`,

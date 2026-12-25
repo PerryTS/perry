@@ -9,7 +9,7 @@
 
 # #6951 is FIXED: the argument accumulator of a variadic call is now a precise
 # root (`js_gc_temp_root_*`, `gc/roots/temp_roots.rs`), so the two
-# `test_gap_repsel_gc_stress` cells that were triaged here -- `cons_scan_off`
+# `language/object/representation/gc-stress` cells that were triaged here -- `cons_scan_off`
 # and `cons_scan_off_force` -- are green and are now hard gates. `cons_scan_off`
 # is in the PR arm set, so it is the arm that will catch the next unrooted
 # temporary. Do not re-triage it without a new issue number and a reason.
@@ -49,16 +49,16 @@
 # collector-touching PR.
 #
 # DELETE ALL TEN when #7248 is fixed.
-test_gap_gc_assign_string_source_rooting | evac_minor           | #7248 -- stale `js_eq` left operand in the test's own assertion (was mis-attributed to #7217/js_object_assign_one). `bad char 1 count 1`, 10/10. Clean on the safepoint route (loop_polls) and on the shipped default.
-test_gap_gc_assign_string_source_rooting | force_evac           | #7248 -- same allocation-point window, with force-evacuate on top.
-test_gap_gc_assign_string_source_rooting | force_verify         | #7248 -- same allocation-point window, force + verify.
-test_gap_gc_assign_string_source_rooting | rep_i32_off          | #7248 -- %E% allocation-point window; the repsel knob is not the discriminator.
-test_gap_gc_assign_string_source_rooting | rep_str_off          | #7248 -- %E% allocation-point window. Green on the first sweep and red on the third, same binary and idle host: sampled, not fixed.
-test_gap_gc_assign_string_source_rooting | rep_str_static_off   | #7248 -- %E% allocation-point window; see rep_i32_off.
-test_gap_gc_assign_string_source_rooting | rep_ptr_shape_off    | #7248 -- %E% allocation-point window; see rep_i32_off.
-test_gap_gc_assign_string_source_rooting | rep_ptr_numarray_off | #7248 -- %E% allocation-point window; see rep_i32_off.
-test_gap_gc_assign_string_source_rooting | rep_spec_abi_off     | #7248 -- %E% allocation-point window; see rep_i32_off.
-test_gap_gc_assign_string_source_rooting | rep_int_valued_off   | #7248 -- %E% allocation-point window; see rep_i32_off.
+language/string/gc/assign-string-source-rooting | evac_minor           | #7248 -- stale `js_eq` left operand in the test's own assertion (was mis-attributed to #7217/js_object_assign_one). `bad char 1 count 1`, 10/10. Clean on the safepoint route (loop_polls) and on the shipped default.
+language/string/gc/assign-string-source-rooting | force_evac           | #7248 -- same allocation-point window, with force-evacuate on top.
+language/string/gc/assign-string-source-rooting | force_verify         | #7248 -- same allocation-point window, force + verify.
+language/string/gc/assign-string-source-rooting | rep_i32_off          | #7248 -- %E% allocation-point window; the repsel knob is not the discriminator.
+language/string/gc/assign-string-source-rooting | rep_str_off          | #7248 -- %E% allocation-point window. Green on the first sweep and red on the third, same binary and idle host: sampled, not fixed.
+language/string/gc/assign-string-source-rooting | rep_str_static_off   | #7248 -- %E% allocation-point window; see rep_i32_off.
+language/string/gc/assign-string-source-rooting | rep_ptr_shape_off    | #7248 -- %E% allocation-point window; see rep_i32_off.
+language/string/gc/assign-string-source-rooting | rep_ptr_numarray_off | #7248 -- %E% allocation-point window; see rep_i32_off.
+language/string/gc/assign-string-source-rooting | rep_spec_abi_off     | #7248 -- %E% allocation-point window; see rep_i32_off.
+language/string/gc/assign-string-source-rooting | rep_int_valued_off   | #7248 -- %E% allocation-point window; see rep_i32_off.
 # --- The regexp receiver on the ALLOCATION-POINT arms (#7247) ----------------
 # RETARGETED FROM #7217. #7217 is fixed (the lazy `globalThis` bootstrap now runs
 # in a no-move window) and this file is UNCHANGED by it:
@@ -84,13 +84,13 @@ test_gap_gc_assign_string_source_rooting | rep_int_valued_off   | #7248 -- %E% a
 # .github/workflows/gc-moving-witnesses.yml runs on every collector-touching PR.
 #
 # DELETE ALL TEN when #7247 is fixed.
-test_gap_gc_regexp_receiver_rooting | evac_minor           | #7247 -- `&str` borrowed into a movable StringHeader across js_regexp_new's body. The #7227 fix is verified on the safepoint route (loop_polls, 8/8) and not claimed here. exit=139, deterministic 10/10.
-test_gap_gc_regexp_receiver_rooting | force_evac           | #7247 -- same allocation-point window, with force-evacuate on top.
-test_gap_gc_regexp_receiver_rooting | force_verify         | #7247 -- same allocation-point window, force + verify.
-test_gap_gc_regexp_receiver_rooting | rep_i32_off          | #7247 -- %E% allocation-point window; the repsel knob is not the discriminator (identical evidence on all ten).
-test_gap_gc_regexp_receiver_rooting | rep_str_off          | #7247 -- %E% allocation-point window; see rep_i32_off.
-test_gap_gc_regexp_receiver_rooting | rep_str_static_off   | #7247 -- %E% allocation-point window; see rep_i32_off.
-test_gap_gc_regexp_receiver_rooting | rep_ptr_shape_off    | #7247 -- %E% allocation-point window; see rep_i32_off.
-test_gap_gc_regexp_receiver_rooting | rep_ptr_numarray_off | #7247 -- %E% allocation-point window; see rep_i32_off.
-test_gap_gc_regexp_receiver_rooting | rep_spec_abi_off     | #7247 -- %E% allocation-point window; see rep_i32_off.
-test_gap_gc_regexp_receiver_rooting | rep_int_valued_off   | #7247 -- %E% allocation-point window; see rep_i32_off.
+language/regex/gc/regexp-receiver-rooting | evac_minor           | #7247 -- `&str` borrowed into a movable StringHeader across js_regexp_new's body. The #7227 fix is verified on the safepoint route (loop_polls, 8/8) and not claimed here. exit=139, deterministic 10/10.
+language/regex/gc/regexp-receiver-rooting | force_evac           | #7247 -- same allocation-point window, with force-evacuate on top.
+language/regex/gc/regexp-receiver-rooting | force_verify         | #7247 -- same allocation-point window, force + verify.
+language/regex/gc/regexp-receiver-rooting | rep_i32_off          | #7247 -- %E% allocation-point window; the repsel knob is not the discriminator (identical evidence on all ten).
+language/regex/gc/regexp-receiver-rooting | rep_str_off          | #7247 -- %E% allocation-point window; see rep_i32_off.
+language/regex/gc/regexp-receiver-rooting | rep_str_static_off   | #7247 -- %E% allocation-point window; see rep_i32_off.
+language/regex/gc/regexp-receiver-rooting | rep_ptr_shape_off    | #7247 -- %E% allocation-point window; see rep_i32_off.
+language/regex/gc/regexp-receiver-rooting | rep_ptr_numarray_off | #7247 -- %E% allocation-point window; see rep_i32_off.
+language/regex/gc/regexp-receiver-rooting | rep_spec_abi_off     | #7247 -- %E% allocation-point window; see rep_i32_off.
+language/regex/gc/regexp-receiver-rooting | rep_int_valued_off   | #7247 -- %E% allocation-point window; see rep_i32_off.

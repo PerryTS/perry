@@ -34,35 +34,9 @@ pub extern "C" fn js_object_is(a: f64, b: f64) -> f64 {
         return f64::from_bits(TAG_FALSE);
     }
 
-    // For strings, do content comparison. #1781: accept inline SSO short
-    // strings on either side. Two SSO operands with equal content already
-    // match via the bit-pattern fallback below, but a mixed SSO/heap pair
-    // (same content, different representation — e.g. a JSON-parsed value vs
-    // a heap literal) would not. Materialize via the unified decoder so the
-    // comparison is representation-independent.
-    if a_jsval.is_any_string() && b_jsval.is_any_string() {
-        let result = crate::string::js_string_equals(
-            crate::value::js_get_string_pointer_unified(f64::from_bits(a_bits))
-                as *const crate::StringHeader,
-            crate::value::js_get_string_pointer_unified(f64::from_bits(b_bits))
-                as *const crate::StringHeader,
-        );
-        if result != 0 {
-            return f64::from_bits(TAG_TRUE);
-        }
-        return f64::from_bits(TAG_FALSE);
-    }
-
-    // For everything else, identity: bit-pattern equality, or two names of
-    // one object across array-growth / evacuation forwarding, resolved the
-    // way `===` resolves them (`value::resolve_forwarding`). A binding
-    // refreshed after a grow holds the new head while an alias keeps the stub.
-    if a_bits == b_bits
-        || (a_jsval.is_pointer()
-            && b_jsval.is_pointer()
-            && crate::value::resolve_forwarding((a_bits & crate::value::POINTER_MASK) as usize)
-                == crate::value::resolve_forwarding((b_bits & crate::value::POINTER_MASK) as usize))
-    {
+    // Two numbers are the only pair where SameValue differs from `===`: strings
+    // and BigInts compare by content, everything else by identity.
+    if crate::value::js_jsvalue_equals(a, b) != 0 {
         f64::from_bits(TAG_TRUE)
     } else {
         f64::from_bits(TAG_FALSE)

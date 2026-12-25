@@ -23,10 +23,10 @@ use crate::closure::ClosureHeader;
 pub(crate) fn is_path_like(value: f64) -> bool {
     let jv = JSValue::from_bits(value.to_bits());
     if jv.is_any_string() {
-        return crate::string::asymmetric_key_meta(value).is_none();
+        return true;
     }
     if crate::buffer::js_buffer_is_buffer(value.to_bits() as i64) == 1 {
-        return !crate::buffer::is_key_cell(crate::value::addr_class::object_ref_addr(value));
+        return true;
     }
     if jv.is_pointer() {
         let obj = jv.as_pointer::<crate::object::ObjectHeader>();
@@ -111,10 +111,10 @@ pub(crate) unsafe fn validate_file_url_path_object(obj: *const crate::object::Ob
 fn validate_path_like_value(_arg_name: &str, value: f64) -> bool {
     let jv = JSValue::from_bits(value.to_bits());
     if jv.is_any_string() {
-        return crate::string::asymmetric_key_meta(value).is_none();
+        return true;
     }
     if crate::buffer::js_buffer_is_buffer(value.to_bits() as i64) == 1 {
-        return !crate::buffer::is_key_cell(crate::value::addr_class::object_ref_addr(value));
+        return true;
     }
     if !jv.is_pointer() {
         return false;
@@ -381,6 +381,18 @@ pub(crate) fn validate_string_or_object_options(arg_name: &str, value: f64) -> f
         ),
         value,
     );
+}
+
+/// Refuses a KeyObject or CryptoKey as the `data` of `writeFile` and
+/// `appendFile`, which would write its text or bytes.
+pub(crate) fn refuse_key_data(data: f64) {
+    if crate::validators::is_key(data) {
+        crate::validators::throw_invalid_arg_type(
+            "data",
+            "of type string or an instance of Buffer, TypedArray, or DataView",
+            data,
+        );
+    }
 }
 
 /// Validate fs options parameters that accept only an options object. Node

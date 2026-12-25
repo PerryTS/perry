@@ -75,6 +75,21 @@ impl LoweringContext {
         self.immutable_locals.insert(id);
     }
 
+    /// The bindings of a loop head `left`: a `const` head is immutable in the
+    /// body, whatever its pattern.
+    pub(crate) fn mark_head_immutable(
+        &mut self,
+        left: &swc_ecma_ast::ForHead,
+        bindings: &[(String, LocalId)],
+    ) {
+        if matches!(left, swc_ecma_ast::ForHead::VarDecl(decl)
+            if decl.kind == swc_ecma_ast::VarDeclKind::Const)
+        {
+            self.immutable_locals
+                .extend(bindings.iter().map(|(_, id)| *id));
+        }
+    }
+
     /// `id` is the cell of a `let` or `const` that code before its declaration
     /// can reach: seeded with the dead-zone sentinel, and a `const` from the
     /// start, so a closure lowered before the declaration cannot assign it.
@@ -260,7 +275,7 @@ impl LoweringContext {
     /// inherits every enclosing body's aliases, so a name-keyed guard would register a
     /// NESTED body's class under the OUTER body's key.
     /// Keying on the declared identifier's offset gives one alias per
-    /// scope, so a scope scanned twice (a function body: Phase-1.5, then `lower_block_stmt`)
+    /// scope, so a scope scanned twice (a function body: Phase-1.5, then `lower_block_stmt_scoped`)
     /// mints exactly once — while letting each nested scope mint its own.
     pub(crate) fn mint_class_rename(
         &mut self,
@@ -276,7 +291,9 @@ impl LoweringContext {
         // is known to codegen by its binding name, so a scoped class kept
         // under that plain name took the import's constructor, fields and
         // methods (and the import took the scoped class's layout).
+        // A use of the name outside of the class's scope found the class too.
         if self.lookup_class(name).is_none()
+            && !self.class_decls_named_outside.contains(&declaration)
             && !self.names_import(name)
             && !super::expr_new_builtins::is_reified_global_builtin_constructor(name)
         {

@@ -1,6 +1,7 @@
 //! Main-thread TLS event delivery and active-handle accounting.
 
 use super::*;
+use perry_runtime::promise::microtasks::run_poll_callback_checkpoint;
 
 pub fn record_tls_client_handle(handle: i64) {
     if handle <= 0 {
@@ -39,41 +40,51 @@ pub unsafe extern "C" fn js_tls_process_pending() -> i32 {
     for event in events.drain(..) {
         match event {
             PendingTlsEvent::ServerListening(id) => {
-                emit(id, &"listening".into(), &[]);
+                notify(id, &"listening".into(), &[]);
             }
             PendingTlsEvent::ServerSecureConnection(server_id, socket_id) => {
                 for name in ["secureConnection", "connection"] {
-                    emit(server_id, &name.into(), &[nanbox_handle(socket_id)]);
+                    notify(server_id, &name.into(), &[nanbox_handle(socket_id)]);
                 }
             }
             PendingTlsEvent::ServerClose(server_id) => {
-                emit(server_id, &"close".into(), &[]);
+                notify(server_id, &"close".into(), &[]);
                 if let Some(server) = servers().lock().unwrap().remove(&server_id) {
                     liveness::step(liveness::server_keeps_alive(&server), false);
                 }
                 clear_listeners(server_id);
             }
             PendingTlsEvent::ServerError(id, msg) | PendingTlsEvent::SocketError(id, msg) => {
-                emit(id, &"error".into(), &[build_error_object(&msg)]);
+                notify(id, &"error".into(), &[build_error_object(&msg)]);
             }
             PendingTlsEvent::ServerTlsClientError(server_id, socket_id, msg, code) => {
                 let err = build_error_object_with_code(&msg, code.as_deref());
-                emit(
+                notify(
                     server_id,
                     &"tlsClientError".into(),
                     &[err, nanbox_handle(socket_id)],
                 );
             }
             PendingTlsEvent::SocketData(id, bytes) => {
-                emit(id, &"data".into(), &[buffer_from_bytes(&bytes)]);
+                flow::on_data(id, bytes);
             }
             PendingTlsEvent::SocketEnd(id) => {
-                emit(id, &"end".into(), &[]);
+                flow::on_end(id);
             }
+            PendingTlsEvent::SocketFlow(id, tick) => flow::on_tick(id, tick),
+            PendingTlsEvent::SocketWrote(id, write) => flow::on_wrote(id, write),
+            PendingTlsEvent::SocketFinish(id) => flow::on_finish(id),
+            PendingTlsEvent::SocketLateWrite(id) => flow::on_late_write(id),
             event @ (PendingTlsEvent::SocketClose(socket_id)
             | PendingTlsEvent::SocketGone(socket_id)) => {
                 if matches!(event, PendingTlsEvent::SocketClose(_)) {
-                    emit(socket_id, &"close".into(), &[]);
+                    flow::on_close(socket_id);
+                    notify(socket_id, &"close".into(), &[]);
+                    run_poll_callback_checkpoint();
+                }
+                if flow::owes_callbacks(socket_id) {
+                    push_tls_event(PendingTlsEvent::SocketGone(socket_id));
+                    continue;
                 }
                 if let Some(socket) = sockets().lock().unwrap().remove(&socket_id) {
                     liveness::step(liveness::socket_keeps_alive(&socket), false);
@@ -81,6 +92,9 @@ pub unsafe extern "C" fn js_tls_process_pending() -> i32 {
                 clear_listeners(socket_id);
             }
         }
+        // Each event is a callback of its own: its ticks and microtasks run
+        // before the next one, as in Node.
+        run_poll_callback_checkpoint();
     }
     count
 }

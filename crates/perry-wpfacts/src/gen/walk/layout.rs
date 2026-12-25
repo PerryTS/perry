@@ -23,6 +23,14 @@ impl<'a> Gen<'a> {
             reserved = self.m.tmpls[p as usize].reserved.clone();
             inert_definite = self.m.tmpls[p as usize].inert_definite.clone();
             inert_reads = self.m.tmpls[p as usize].inert_reads.clone();
+            if let Some(kept) = self.door_prefix(tm) {
+                for &a in definite.iter().filter(|a| !kept.contains(a)) {
+                    push_unique(&mut reserved, a);
+                }
+                definite.retain(|a| kept.contains(a));
+                inert_definite.clear();
+                inert_reads.clear();
+            }
         }
         if let Some((_, np)) = self.m.tmpls[tm as usize].native_parent.clone() {
             // Keys the native parent constructor defines (summary, E21).
@@ -187,6 +195,18 @@ impl<'a> Gen<'a> {
             for k in &ph.assigned_order {
                 let a = self.m.atom(k);
                 push_unique(&mut keys, a);
+            }
+            // R-RECV-CHAIN: the steps the solved prototypes are asked about.
+            let steps: Vec<Atom> = ph
+                .plain_adds
+                .iter()
+                .chain(&ph.method_reads)
+                .map(|k| self.m.atom(k))
+                .collect();
+            if steps.is_empty() {
+                self.m.birth_steps.remove(&tm);
+            } else {
+                self.m.birth_steps.insert(tm, steps);
             }
             if !parent_leaks && !parent_disordered {
                 for k in &ph.definite {
@@ -560,6 +580,13 @@ impl<'a> Gen<'a> {
             .collect();
         todo.sort_by_key(|&tm| (depth(&self.m, tm), tm));
         for tm in todo {
+            // R-RECV-CHAIN: the classes above `tm` hold their final phases
+            // here (parents first), so `tm`'s leak is asked of them.
+            if self.override_leaks(&by_tm, &[tm]).is_empty() {
+                self.m_override_leaks.remove(&tm);
+            } else {
+                self.m_override_leaks.insert(tm);
+            }
             if self.parent_chain_leaks(tm) {
                 continue;
             }
@@ -721,21 +748,124 @@ impl<'a> Gen<'a> {
         for &c in tms {
             let mut seen: Vec<TmplId> = vec![c];
             let mut cur = self.m.tmpls[c as usize].parent;
-            while let Some(p) = cur {
-                if let Some(ph) = self.ctor_phase.get(&p) {
-                    if ph.m_calls.iter().chain(&ph.s_calls).any(|k| {
+            let mut leak = self.birth_door(c, c);
+            while let (false, Some(p)) = (leak, cur) {
+                leak = self.ctor_phase.get(&p).is_some_and(|ph| {
+                    ph.m_calls.iter().chain(&ph.s_calls).any(|k| {
                         seen.iter()
                             .any(|s| by_tm.get(s).is_some_and(|(_, sc)| defines(sc, k)))
-                    }) {
-                        leaks.insert(c);
-                        break;
-                    }
-                }
+                    })
+                }) || self.birth_door(c, p);
                 seen.push(p);
                 cur = self.m.tmpls[p as usize].parent;
             }
+            if leak {
+                leaks.insert(c);
+            }
         }
         leaks
+    }
+
+    /// Rule R-RECV-CHAIN (doors 1 and 2, the accessors class bodies
+    /// declare). A step of the constructor of `q` (`c` or a class above it)
+    /// that the walk took as running no code, taken for an instance of `c`:
+    /// a store that creates key `k` (`CtorPhase::plain_adds`) is a [[Set]]
+    /// that walks from `c`'s prototype (ECMA-262 10.1.9.2
+    /// OrdinarySetWithOwnDescriptor: the object has no own `k`, so step 2
+    /// asks its [[GetPrototypeOf]]), and a read of a method name
+    /// (`CtorPhase::method_reads`) a [[Get]] that does (10.1.8.1
+    /// OrdinaryGet). The nearest prototype of `c`'s chain that holds `k`
+    /// decides: an accessor there is called with the object (10.1.9.2 step
+    /// 7, 10.1.8.1 step 8), so `c`'s instance is observed at that step; a
+    /// method there is a data property, which runs nothing. Asked per
+    /// (class, key): a class whose chain declares no such accessor loses
+    /// nothing. CLOSED-WORLD PREMISE (owner 2026-11-14): every class is in
+    /// the program; an accessor installed at run time is the solve's
+    /// (`Model::birth_step_hit`).
+    fn birth_door(&self, c: TmplId, q: TmplId) -> bool {
+        if self.m.recv_chain_sabotage == 1 {
+            return false;
+        }
+        self.ctor_phase.get(&q).is_some_and(|ph| {
+            ph.plain_adds
+                .iter()
+                .chain(&ph.method_reads)
+                .any(|k| self.door_at(c, k))
+        })
+    }
+
+    /// The nearest prototype of `c`'s chain that holds `k` holds an accessor.
+    fn door_at(&self, c: TmplId, k: &str) -> bool {
+        let mut cur = Some(c);
+        while let Some(x) = cur {
+            if let Some(xc) = self.class_of(x) {
+                if xc.proto_getters().any(|(n, _)| n == k)
+                    || xc.proto_setters().any(|(n, _)| n == k)
+                {
+                    return true;
+                }
+                if xc.methods.iter().any(|m| m.name == k) {
+                    return false;
+                }
+            }
+            cur = self.m.tmpls[x as usize].parent;
+        }
+        false
+    }
+
+    /// R-RECV-CHAIN: the parent chain's keys an instance of `tm` holds for
+    /// sure when the constructor of a class above `tm` has a step that
+    /// meets an accessor of `tm`'s chain (`birth_door`); `None`: no such
+    /// step. The class nearest the root with one, `q`, runs first of them
+    /// (13.3.7.1 SuperCall: the parent's constructor, then the rest): the
+    /// keys of the classes above `q` exist by then, and of `q`'s own the
+    /// keys stored on every path before each such step
+    /// (`CtorPhase::step_before`). Every key a constructor from `q` down
+    /// stores later can be read `undefined` by the accessor's body.
+    fn door_prefix(&mut self, tm: TmplId) -> Option<Vec<Atom>> {
+        let mut chain = Vec::new();
+        let mut cur = self.m.tmpls[tm as usize].parent;
+        while let Some(q) = cur {
+            chain.push(q);
+            cur = self.m.tmpls[q as usize].parent;
+        }
+        let q = chain.into_iter().rev().find(|&q| self.birth_door(tm, q))?;
+        let ph = &self.ctor_phase[&q];
+        let mut before: Option<std::collections::BTreeSet<String>> = None;
+        for k in ph.plain_adds.iter().chain(&ph.method_reads) {
+            if !self.door_at(tm, k) {
+                continue;
+            }
+            let b = ph.step_before.get(k).cloned().unwrap_or_default();
+            before = Some(match before {
+                None => b,
+                Some(x) => x.intersection(&b).cloned().collect(),
+            });
+        }
+        let mut kept = self.m.tmpls[q as usize]
+            .parent
+            .map_or_else(Vec::new, |p| self.m.tmpls[p as usize].definite.clone());
+        for k in before.unwrap_or_default() {
+            if !k.starts_with('#') {
+                let a = self.m.atom(&k);
+                push_unique(&mut kept, a);
+            }
+        }
+        Some(kept)
+    }
+
+    /// The override leaks over the phases as they stand now
+    /// (`ctor_phase_present` rewalks them after `settle_rule_m`).
+    pub(super) fn refresh_override_leaks(&mut self, modules: &[(&str, &'a Module)]) {
+        let mut by_tm: FxHashMap<TmplId, (usize, &'a Class)> = FxHashMap::default();
+        for mi in 0..modules.len() {
+            for c in self.classes_of(mi) {
+                by_tm.insert(self.mods[mi].classes[&c.name], (mi, c));
+            }
+        }
+        let mut tms: Vec<TmplId> = by_tm.keys().copied().collect();
+        tms.sort_unstable();
+        self.m_override_leaks = self.override_leaks(&by_tm, &tms);
     }
 
     pub(super) fn parent_chain_leaks(&self, tm: TmplId) -> bool {
@@ -813,6 +943,9 @@ impl<'a> Gen<'a> {
             self.m_override_leaks.extend(leaks);
             let only: Vec<TmplId> = redo.iter().map(|&(tm, _)| tm).collect();
             self.ctor_phase_present(&modules, Some(&only));
+            // R-RECV-CHAIN: again over the phases the rewalk left.
+            let leaks = self.override_leaks(&by_tm, &tms);
+            self.m_override_leaks.extend(leaks);
             for &tm in &only {
                 let leaks = self.parent_chain_leaks(tm);
                 if let Some(ph) = self.ctor_phase.get_mut(&tm) {

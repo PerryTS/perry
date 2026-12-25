@@ -172,10 +172,8 @@ pub(crate) fn throw_invalid_arg_value_inspected(name: &str, reason: &str, value:
     crate::exception::throw_core(message.with_mut_ptr(crate::error::CoreError::type_error))
 }
 
-/// Whether `value` is a string to a program. An asymmetric KeyObject is a marked
-/// string that holds its key, and is an object to one.
-fn is_string(value: f64) -> bool {
-    jv(value).is_any_string() && crate::string::asymmetric_key_meta(value).is_none()
+pub(crate) fn is_string(value: f64) -> bool {
+    jv(value).is_any_string()
 }
 
 /// node `validateString(value, name)`.
@@ -285,36 +283,38 @@ pub fn validate_object(value: f64, name: &str) {
 /// True when `value` is a `Buffer`, `TypedArray`, or `DataView` — the
 /// acceptance set of node's `validateBuffer` / `isArrayBufferView`.
 pub fn is_buffer_like(value: f64) -> bool {
-    let raw = (value.to_bits() & 0x0000_FFFF_FFFF_FFFF) as usize;
-    if crate::buffer::js_buffer_is_buffer(value.to_bits() as i64) == 1 {
-        return !crate::buffer::is_any_array_buffer(raw);
-    }
-    raw >= 0x1000 && crate::typedarray_hook_slots::lookup_typed_array_kind(raw).is_some()
+    crate::buffer::object_address(value).is_some_and(|addr| {
+        if crate::buffer::is_registered_buffer(addr) {
+            !crate::buffer::is_any_array_buffer(addr)
+        } else {
+            crate::typedarray_hook_slots::lookup_typed_array_kind(addr).is_some()
+        }
+    })
 }
 
-/// The `type` of a KeyObject or CryptoKey; `None` for any other value. Both
-/// share the storage of strings and buffers, and are neither to a program.
+/// The `type` of a KeyObject or CryptoKey; `None` for any other value.
 fn key_type(value: f64) -> Option<&'static str> {
-    if let Some((kind, _)) = crate::string::asymmetric_key_meta(value) {
-        return Some(if kind == 1 { "public" } else { "private" });
-    }
-    if !jv(value).is_pointer() {
-        return None;
-    }
-    let addr = jv(value).as_pointer::<u8>() as usize;
-    if crate::buffer::is_secret_key(addr) {
-        return Some("secret");
-    }
-    crate::buffer::crypto_key_meta(addr).map(|meta| match meta.2 {
+    let kind = |meta: crate::crypto_key::CryptoKeyMeta| match meta.kind {
         2 => "private",
         3 => "public",
         _ => "secret",
-    })
+    };
+    crate::key_object::key_type(value)
+        .or_else(|| crate::crypto_key::crypto_key_meta(value).map(kind))
 }
 
 /// Whether `value` is a KeyObject or CryptoKey.
 pub fn is_key(value: f64) -> bool {
     key_type(value).is_some()
+}
+
+/// `String(value)` of a KeyObject or CryptoKey, for a body that takes the
+/// string of any object. `None` for any other value.
+pub fn key_string(value: f64) -> Option<&'static str> {
+    if crate::crypto_key::crypto_key_meta(value).is_some() {
+        return Some("[object CryptoKey]");
+    }
+    is_key(value).then_some("[object KeyObject]")
 }
 
 /// Refuse a KeyObject or CryptoKey as the chunk of a stream of bytes. A
@@ -402,11 +402,13 @@ pub unsafe extern "C" fn js_runtime_validate_crypto_key_arg(
     name_ptr: *const u8,
     name_len: u32,
 ) {
-    if let Some(kind @ ("public" | "private")) = key_type(value) {
-        throw_type_error_with_code(
+    match key_type(value) {
+        Some("secret") => return,
+        Some(kind) => throw_type_error_with_code(
             &format!("Invalid key object type {kind}, expected secret."),
             "ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE",
-        );
+        ),
+        None => {}
     }
     let v = jv(value);
     if v.is_any_string() || is_buffer_like(value) {
@@ -414,8 +416,7 @@ pub unsafe extern "C" fn js_runtime_validate_crypto_key_arg(
     }
     // A registered ArrayBuffer (without the DataView bit) is also acceptable
     // key material.
-    let raw = (value.to_bits() & 0x0000_FFFF_FFFF_FFFF) as usize;
-    if raw >= 0x1000 && crate::buffer::is_any_array_buffer(raw) {
+    if crate::buffer::object_address(value).is_some_and(crate::buffer::is_any_array_buffer) {
         return;
     }
     let name = read_arg_name(name_ptr, name_len, "key");

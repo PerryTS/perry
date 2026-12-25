@@ -7,13 +7,17 @@ use rustls::client::danger::ServerCertVerifier;
 
 use perry_ffi::JsValue;
 
+use super::algorithms::Algorithms;
+use super::identity::{certified_keys, ClientKeys, Identity};
+use crate::server_tls::{throw_option_error, OptionError};
+
 /// The options that a `secureContext` decides alone when a connection has one.
 #[derive(Clone, Debug, Default, Eq, Hash, PartialEq)]
 pub struct ClientContext {
     /// PEM texts; `None` trusts the default roots.
     pub ca: Option<Vec<Vec<u8>>>,
-    pub cert: Vec<u8>,
-    pub key: Vec<u8>,
+    pub identity: Identity,
+    pub algorithms: Algorithms,
     /// Bit 0 is TLS 1.2 and bit 1 TLS 1.3; zero allows both, `TLS_VERSIONS_NONE` neither.
     pub version_mask: i32,
     pub allow_partial_trust_chain: Option<bool>,
@@ -22,6 +26,40 @@ pub struct ClientContext {
 unsafe extern "C" {
     fn js_is_truthy(value: f64) -> i32;
     fn js_tls_create_secure_context(options: f64) -> f64;
+    fn js_tls_defaults_are_changed() -> i32;
+    fn js_runtime_describe_received(value: f64) -> f64;
+}
+
+fn unsupported(option: &str) -> ! {
+    throw_option_error((
+        "ERR_FEATURE_UNAVAILABLE_ON_PLATFORM",
+        format!("Perry does not support the \"{option}\" option of a TLS client"),
+    ))
+}
+
+/// A `pskCallback` throws: without it the server could not be told to use one.
+unsafe fn refuse_psk(options: f64) {
+    // SAFETY: the value is described before the next allocation.
+    unsafe {
+        let Some(callback) = crate::get_object_value_field(options, "pskCallback") else {
+            return;
+        };
+        if js_is_truthy(callback) == 0 {
+            return;
+        }
+        if crate::payload_socket::is_callback(callback) {
+            unsupported("pskCallback");
+        }
+        let received = crate::jsvalue_to_owned_string(js_runtime_describe_received(callback));
+        perry_ffi::throw_with_code(
+            &format!(
+                "The \"pskCallback\" argument must be of type function. Received {}",
+                received.unwrap_or_default()
+            ),
+            "ERR_INVALID_ARG_TYPE",
+            perry_ffi::ErrorKind::TypeError,
+        );
+    }
 }
 
 impl ClientContext {
@@ -36,6 +74,7 @@ impl ClientContext {
         let options = scope.root_nanbox(options);
         // SAFETY: every value read is used before the next allocation.
         unsafe {
+            refuse_psk(options.get());
             let context = match Self::given(options.get()) {
                 Some(context) => context,
                 None => js_tls_create_secure_context(options.get()),
@@ -52,22 +91,60 @@ impl ClientContext {
                 );
             }
             let field = |name| perry_ffi::runtime_get(context.get(), name);
-            let bytes = |name| super::value_bytes(field(name)).unwrap_or_default();
+            // Without its list a revoked certificate would pass.
+            if !super::is_empty_material(field(b"crl")) {
+                unsupported("crl");
+            }
+            let identity = Identity::read(context.get()).and_then(|identity| {
+                certified_keys(&identity.cert, &identity.key)?;
+                Ok(identity)
+            });
             let partial = field(b"allowPartialTrustChain");
             let partial = (partial.to_bits() != JsValue::UNDEFINED.bits())
                 .then(|| js_is_truthy(partial) != 0);
             Self {
                 ca: super::trusted_ca(Some(field(b"ca"))),
-                cert: bytes(b"cert"),
-                key: bytes(b"key"),
+                identity: identity.unwrap_or_else(|error| throw_option_error(error)),
+                algorithms: Algorithms::read(context.get()),
                 version_mask: super::context_versions(context.get(), "_server_method"),
                 allow_partial_trust_chain: partial,
             }
         }
     }
 
+    /// The context of an `https` request that names no certificate: only a
+    /// `ca`, or a default that the program changed, needs a SecureContext. The
+    /// `ca` of an agent replaces it, so with `agent_ca` nothing reads it.
+    ///
+    /// # Safety
+    /// `options` is a live JS value, or what stands for no options.
+    pub unsafe fn of_request(options: f64, agent_ca: bool) -> Self {
+        let given = JsValue::from_bits(options.to_bits()).is_pointer();
+        let scope = perry_ffi::TransientRootScope::enter();
+        let options = scope.root_nanbox(match given {
+            true => options,
+            false => f64::from_bits(JsValue::UNDEFINED.bits()),
+        });
+        // SAFETY: each value read is used before the next allocation.
+        unsafe {
+            let field = |name| crate::get_object_value_field(options.get(), name);
+            let ca = given && !agent_ca && field("ca").is_some_and(|ca| js_is_truthy(ca) != 0);
+            if ca || js_tls_defaults_are_changed() != 0 {
+                return Self::read(options.get());
+            }
+            let partial = given.then(|| field("allowPartialTrustChain")).flatten();
+            Self {
+                version_mask: Self::default_versions(),
+                allow_partial_trust_chain: partial
+                    .filter(|it| it.to_bits() != JsValue::UNDEFINED.bits())
+                    .map(|it| js_is_truthy(it) != 0),
+                ..Self::default()
+            }
+        }
+    }
+
     /// The versions of a client that names none.
-    pub fn default_versions() -> i32 {
+    fn default_versions() -> i32 {
         let undefined = f64::from_bits(JsValue::UNDEFINED.bits());
         // SAFETY: undefined is a live JS value.
         unsafe { super::context_versions(undefined, "_server_method") }
@@ -94,34 +171,25 @@ impl ClientContext {
         if versions.is_empty() {
             return Err("ERR_SSL_NO_PROTOCOLS_AVAILABLE: no protocols available".into());
         }
-        let provider = rustls::crypto::ring::default_provider();
-        let builder = rustls::ClientConfig::builder_with_provider(provider.into())
+        let provider = self.algorithms.provider(&versions);
+        let mut config = rustls::ClientConfig::builder_with_provider(provider.into())
             .with_protocol_versions(&versions)
-            .map_err(|error| format!("tls protocol versions: {error}"))?
+            .map_err(|_| "ERR_SSL_NO_CIPHERS_AVAILABLE: no ciphers available")?
             .dangerous()
-            .with_custom_certificate_verifier(verifier);
-        match self.identity() {
-            Some((certs, key)) => builder
-                .with_client_auth_cert(certs, key)
-                .map_err(|error| format!("tls client certificate: {error}")),
-            None => Ok(builder.with_no_client_auth()),
+            .with_custom_certificate_verifier(self.algorithms.limit_verifier(verifier))
+            .with_no_client_auth();
+        let failed = |(code, text): OptionError| format!("{code}: {text}");
+        let (keys, _) = certified_keys(&self.identity.cert, &self.identity.key).map_err(failed)?;
+        if !keys.is_empty() {
+            let keys = ClientKeys(self.algorithms.limit_keys(keys));
+            config.client_auth_cert_resolver = Arc::new(keys);
         }
+        Ok(config)
     }
 
-    fn identity(
-        &self,
-    ) -> Option<(
-        Vec<rustls::pki_types::CertificateDer<'static>>,
-        rustls::pki_types::PrivateKeyDer<'static>,
-    )> {
-        let certs: Vec<_> = rustls_pemfile::certs(&mut self.cert.as_slice())
-            .flatten()
-            .collect();
-        if certs.is_empty() {
-            return None;
-        }
-        let key = rustls_pemfile::private_key(&mut self.key.as_slice());
-        Some((certs, key.ok().flatten()?))
+    /// The PEM text of the certificate a server can ask for.
+    pub fn certificate_pem(&self) -> &[u8] {
+        self.identity.cert.last().map_or(&[], Vec::as_slice)
     }
 }
 
@@ -151,17 +219,21 @@ mod tests {
         let scope = perry_ffi::TransientRootScope::enter();
         let context =
             |options: f64| scope.root_nanbox(unsafe { js_tls_create_secure_context(options) });
-        let pem = "-----BEGIN CERTIFICATE-----";
+        let pem =
+            include_str!("../../../../tests/parity/node-suite/tls/fixtures/localhost-cert.pem");
+        let key =
+            include_str!("../../../../tests/parity/node-suite/tls/fixtures/localhost-key.pem");
         let yes = f64::from_bits(JsValue::TRUE.bits());
         let connection = |context: f64| {
             let context = scope.root_nanbox(context);
             let ca = scope.root_nanbox(text(pem));
+            let key = scope.root_nanbox(text(key));
             let version = scope.root_nanbox(text("TLSv1.2"));
             unsafe {
                 ClientContext::read(object(&[
                     (b"ca", ca.get()),
                     (b"cert", ca.get()),
-                    (b"key", ca.get()),
+                    (b"key", key.get()),
                     (b"maxVersion", version.get()),
                     (b"allowPartialTrustChain", yes),
                     (b"secureContext", context.get()),
@@ -170,10 +242,14 @@ mod tests {
         };
         let own = ClientContext {
             ca: Some(vec![pem.into()]),
-            cert: pem.into(),
-            key: pem.into(),
+            identity: Identity {
+                cert: vec![pem.into()],
+                key: vec![key.into()],
+                ..Identity::default()
+            },
             version_mask: 0b01,
             allow_partial_trust_chain: Some(true),
+            ..ClientContext::default()
         };
         let both = ClientContext {
             version_mask: 0b11,

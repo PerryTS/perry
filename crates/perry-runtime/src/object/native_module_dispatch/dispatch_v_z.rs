@@ -110,7 +110,7 @@ pub(crate) unsafe fn nm_dispatch_v8(ctx: &NmCtx, module_name: &str, method_name:
                     "ERR_NOT_BUILDING_SNAPSHOT",
                 )
             }
-            _ => f64::from_bits(JSValue::undefined().bits()),
+            _ => NOT_RUN,
         },
 
         // #3139: `v8.promiseHooks` namespace. Hook registrars install real
@@ -122,9 +122,9 @@ pub(crate) unsafe fn nm_dispatch_v8(ctx: &NmCtx, module_name: &str, method_name:
             "onAfter" => crate::v8::js_v8_promise_hooks_on_after(arg(0)),
             "onSettled" => crate::v8::js_v8_promise_hooks_on_settled(arg(0)),
             "createHook" => crate::v8::js_v8_promise_hooks_create_hook(arg(0)),
-            _ => f64::from_bits(JSValue::undefined().bits()),
+            _ => NOT_RUN,
         },
-        _ => f64::from_bits(JSValue::undefined().bits()),
+        _ => NOT_RUN,
     }
 }
 
@@ -164,9 +164,14 @@ pub(crate) unsafe fn nm_dispatch_vm(ctx: &NmCtx, module_name: &str, method_name:
         typed_kind
     );
     match (module_name, method_name) {
-        ("vm", m) => crate::node_vm::dispatch_vm_method(m, arg(0), arg(1), arg(2)),
+        ("vm", m) => forwarded(crate::node_vm::dispatch_vm_method(
+            m,
+            arg(0),
+            arg(1),
+            arg(2),
+        )),
         // ── tty module ──
-        _ => f64::from_bits(JSValue::undefined().bits()),
+        _ => NOT_RUN,
     }
 }
 
@@ -209,7 +214,7 @@ pub(crate) unsafe fn nm_dispatch_wasi(ctx: &NmCtx, module_name: &str, method_nam
         ("wasi", "WASI") => crate::wasi_hook_slots::js_wasi_constructor_call(arg(0)),
 
         // ── net module legacy/internal helpers ──
-        _ => f64::from_bits(JSValue::undefined().bits()),
+        _ => NOT_RUN,
     }
 }
 
@@ -253,13 +258,18 @@ pub(crate) unsafe fn nm_dispatch_zlib(ctx: &NmCtx, module_name: &str, method_nam
             let ptr =
                 crate::value::JS_NATIVE_ZLIB_DISPATCH.load(std::sync::atomic::Ordering::SeqCst);
             if ptr.is_null() {
-                f64::from_bits(JSValue::undefined().bits())
+                NOT_RUN
             } else {
                 let dispatch: unsafe extern "C" fn(*const u8, usize, *const f64, usize) -> f64 =
                     std::mem::transmute(ptr);
-                dispatch(method_name.as_ptr(), method_name.len(), args_ptr, args_len)
+                forwarded(dispatch(
+                    method_name.as_ptr(),
+                    method_name.len(),
+                    args_ptr,
+                    args_len,
+                ))
             }
         }
-        _ => f64::from_bits(JSValue::undefined().bits()),
+        _ => NOT_RUN,
     }
 }

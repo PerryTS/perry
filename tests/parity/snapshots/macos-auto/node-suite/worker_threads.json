@@ -162,13 +162,6 @@
       "category": "untriaged",
       "reason": ""
     },
-    "node-suite/worker_threads/worker-lifecycle/exit-listener-error": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
     "node-suite/worker_threads/worker-lifecycle/file-url-unicode": {
       "status": "parity_fail",
       "issue": null,

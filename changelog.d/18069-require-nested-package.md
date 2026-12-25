@@ -1,0 +1,1 @@
+Fixed `require("pkg")` in a CommonJS module when the package is installed beside that module but not on the way up from the project root, and has separate `import` and `require` entries: it loaded the `import` entry. A required package with an ES module `index.ts` beside its CommonJS `index.js` no longer fails to link.

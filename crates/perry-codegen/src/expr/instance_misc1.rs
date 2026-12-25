@@ -344,7 +344,7 @@ fn path_resolve_operands<'e>(expr: &'e Expr, operands: &mut Vec<&'e Expr>) {
     operands.extend(last);
 }
 
-pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
+pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> Result<String> {
     match expr {
         Expr::WithGet {
             object,
@@ -1055,8 +1055,8 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             let mut last = double_literal(0.0);
             for (i, e) in exprs.iter().enumerate() {
                 // Every operand but the last is evaluated for its effect only
-                // (`FnCtx::discard_this_expr`).
-                ctx.discard_this_expr = i + 1 < exprs.len();
+                // (`FnCtx::discard_this_expr`); the last is the list's value.
+                ctx.discard_this_expr = value_discarded || i + 1 < exprs.len();
                 last = lower_expr(ctx, e)?;
             }
             Ok(last)

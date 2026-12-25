@@ -187,7 +187,7 @@ pub(crate) const WK_ASYNC_ITERATOR: &str = "@@__perry_wk_asyncIterator";
 
 /// The values a builtin iterator yields, held in its `#elems` field: an
 /// all-keys read (`iterate`) sees them, a named read (`it.next`) does not.
-fn iter_elems(m: &mut Model, it: Tok) -> NodeId {
+pub(in crate::builtins) fn iter_elems(m: &mut Model, it: Tok) -> NodeId {
     let a = m.atom("#elems");
     m.field(it, a)
 }
@@ -300,6 +300,15 @@ fn async_from_sync(m: &Model, t: Tok) -> bool {
     ))
 }
 
+/// Is `t` a builtin iterator whose kind the model does not know
+/// (`members::ANY_ITERATOR`): an iterator helper, or one that may be one?
+fn any_iterator(m: &Model, t: Tok) -> bool {
+    matches!(&m.toks[t as usize], TokKind::Obj(tm, _) if matches!(
+        &m.tmpls[*tm as usize].kind,
+        TmplKind::BObj { what, .. } if *what == members::ANY_ITERATOR
+    ))
+}
+
 /// What a step of builtin iterator `t` returns for iterator result `r`: `r`
 /// itself, or for a CreateAsyncFromSyncIterator wrapper a promise settled
 /// with it (27.1.6.4 AsyncFromSyncIteratorContinue).
@@ -357,6 +366,22 @@ pub(in crate::builtins) fn iterator_method(
             m.add_prim(d, prim::BOOL);
             let step = settles_to(m, t, call, r);
             ret_tok(m, call, step);
+        }
+        // %IteratorHelperPrototype%.return (ECMA-262 27.1.2.1.2): whether the
+        // helper has started or is done, the result is
+        // CreateIteratorResultObject(undefined, true). The close of the
+        // underlying iterator is modelled where the helper is made
+        // (`gen_members::pulled`, `iterate`). The other builtin iterators
+        // have no `return`, and none has a `throw`: the call throws.
+        Some("return") if any_iterator(m, t) => {
+            let r = site_tmpl(m, call, "IterResult");
+            let va = m.atom("value");
+            let v = m.field(r, va);
+            m.add_prim(v, prim::UNDEF);
+            let da = m.atom("done");
+            let d = m.field(r, da);
+            m.add_prim(d, prim::BOOL);
+            ret_tok(m, call, r);
         }
         Some("return" | "throw") => {}
         Some("toArray") => {

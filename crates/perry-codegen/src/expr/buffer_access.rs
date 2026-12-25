@@ -946,16 +946,17 @@ pub(crate) fn lower_typed_array_store(
         return Ok(None);
     }
 
-    let Some(proof) = lower_buffer_access_proof(ctx, array_expr, index_expr, spec)? else {
-        return Ok(None);
-    };
-    let expected = match proof.view.elem {
+    // Decided before the index is evaluated.
+    let expected = match view.elem {
         BufferElem::I8 | BufferElem::U8 | BufferElem::I16 | BufferElem::U16 | BufferElem::I32 => {
             ExpectedNativeRep::I32
         }
         BufferElem::U32 => ExpectedNativeRep::U32,
         BufferElem::F32 | BufferElem::F64 => ExpectedNativeRep::F64,
         BufferElem::U8Clamped => return Ok(None),
+    };
+    let Some(proof) = lower_buffer_access_proof(ctx, array_expr, index_expr, spec)? else {
+        return Ok(None);
     };
     // #7640 section E: do not derive `data_ptr` / `elem_ptr` until after the
     // RHS has been evaluated. A numeric RHS can still be a call, and a raw

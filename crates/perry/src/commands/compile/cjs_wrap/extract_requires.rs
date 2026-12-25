@@ -33,30 +33,61 @@ pub fn extract_require_specifiers(source: &str) -> Vec<String> {
     specs
 }
 
-/// The string literals that calls with one argument pass in a source that uses
-/// `createRequire`: `createRequire(url)("node:http")` and `req("http")` through
-/// a function it returned, whatever its name. Any other call with one literal
-/// is in the list too, so a caller keeps only the names it knows.
-pub fn extract_create_require_specifiers(source: &str) -> Vec<String> {
-    if !source.contains("createRequire") {
+/// The quoted names of Node builtins without the `node:` prefix in a source that
+/// uses `getBuiltinModule`: its id is a run-time string, which can come from a
+/// constant or a list. An unrelated literal is in the list too.
+pub fn extract_builtin_name_literals(source: &str) -> Vec<String> {
+    if !source.contains("getBuiltinModule") {
         return Vec::new();
     }
-    let re =
-        perry_perex::tooling::Regex::new(r#"[A-Za-z0-9_$)\]]\s*\(\s*['"]([^'"]+)['"]\s*,?\s*\)"#)
-            .unwrap();
+    let re = perry_perex::tooling::Regex::new(r#"['"`]([a-z0-9_/]+)['"`]"#).unwrap();
+    re.captures_iter(source)
+        .filter_map(|cap| cap.get(1))
+        .map(|name| name.as_str())
+        .filter(|name| {
+            perry_hir::is_node_builtin_module(name) && !perry_hir::is_bare_prefix_only_builtin(name)
+        })
+        .map(str::to_string)
+        .collect()
+}
+
+/// The string literals that calls with one argument pass in a source that uses
+/// `createRequire` or `getBuiltinModule`: `createRequire(url)("node:http")`,
+/// `req("http")` through a function it returned, whatever its name, and
+/// `process.getBuiltinModule("crypto")`. Any other call with one literal is in
+/// the list too, so a caller keeps only the names it knows.
+pub fn extract_loader_call_specifiers(source: &str) -> Vec<String> {
+    if !["createRequire", "getBuiltinModule"]
+        .iter()
+        .any(|loader| source.contains(loader))
+    {
+        return Vec::new();
+    }
+    // The callee is not part of the match: it may end with the parenthesis of
+    // the call before, as in `createRequire("file:///x.js")("fs")`.
+    let re = perry_perex::tooling::Regex::new(r#"\(\s*['"]([^'"]+)['"]\s*,?\s*\)"#).unwrap();
     let masked = super::detect::strip_comments_and_strings(source);
     let mut specs = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for cap in re.captures_iter(source) {
         let (Some(call), Some(spec)) = (cap.get(0), cap.get(1)) else {
             continue;
         };
-        // In a comment or a string, the mask has blanked the callee.
-        if masked.as_bytes()[call.start()] != source.as_bytes()[call.start()] {
+        // In a comment or a string, the mask has blanked the parenthesis. This
+        // comes first: the callee is then found without a walk over the blanks.
+        // A point before it is the end of `?.`.
+        if masked.as_bytes()[call.start()] != b'(' {
             continue;
         }
-        let spec = spec.as_str().to_string();
-        if !specs.contains(&spec) {
-            specs.push(spec);
+        let before = masked.as_bytes()[..call.start()].trim_ascii_end();
+        if !before
+            .last()
+            .is_some_and(|c| c.is_ascii_alphanumeric() || b"_$)].".contains(c))
+        {
+            continue;
+        }
+        if seen.insert(spec.as_str()) {
+            specs.push(spec.as_str().to_string());
         }
     }
     specs

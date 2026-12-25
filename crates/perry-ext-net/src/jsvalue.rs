@@ -190,14 +190,42 @@ pub(crate) unsafe fn encoding_tag_or_throw(encoding: f64) -> i32 {
     }
 }
 
+/// Refuses a KeyObject or CryptoKey as a chunk. It is stored as a string or a
+/// buffer, so the socket would send its key.
+unsafe fn refuse_key(chunk: f64) {
+    unsafe extern "C" {
+        fn js_util_types_is_key_object(value: f64) -> f64;
+        fn js_util_types_is_crypto_key(value: f64) -> f64;
+        fn js_runtime_describe_received(value: f64) -> f64;
+    }
+    unsafe {
+        if js_is_truthy(js_util_types_is_key_object(chunk)) == 0
+            && js_is_truthy(js_util_types_is_crypto_key(chunk)) == 0
+        {
+            return;
+        }
+        let received = jsvalue_to_owned_string(js_runtime_describe_received(chunk));
+        perry_ffi::throw_with_code(
+            &format!(
+                "The \"chunk\" argument must be of type string or an instance of Buffer, \
+                 TypedArray, or DataView. Received {}",
+                received.unwrap_or_default()
+            ),
+            "ERR_INVALID_ARG_TYPE",
+            perry_ffi::ErrorKind::TypeError,
+        );
+    }
+}
+
 /// Socket-only outbound conversion. Keep the legacy extractor unchanged for
 /// Bun, options and certificate consumers. Validate encoding even for binary
 /// chunks, but only strings pass through the canonical Buffer decoder.
-pub(crate) unsafe fn jsvalue_to_encoded_socket_bytes(value: f64, encoding: f64) -> Option<Vec<u8>> {
+pub unsafe fn jsvalue_to_encoded_socket_bytes(value: f64, encoding: f64) -> Option<Vec<u8>> {
     unsafe {
         let scope = perry_ffi::TransientRootScope::enter();
         let value = scope.root_nanbox(value);
         let encoding = scope.root_nanbox(encoding);
+        refuse_key(value.get());
         let tag = encoding_tag_or_throw(encoding.get());
         if !JsValue::from_bits(value.get().to_bits()).is_any_string() {
             return jsvalue_to_socket_bytes(value.get());
@@ -326,8 +354,7 @@ pub(crate) unsafe fn get_object_number_field(obj_f64: f64, field_name: &str) -> 
 }
 
 /// Read a boolean option off a NaN-boxed JS object. Accepts real
-/// booleans plus numbers (`rejectUnauthorized: 0` shows up in npm
-/// code). `None` when the field is absent/undefined/null. #4971.
+/// booleans plus numbers. `None` when the field is absent/undefined/null. #4971.
 pub(crate) unsafe fn get_object_bool_field(obj_f64: f64, field_name: &str) -> Option<bool> {
     unsafe {
         if !is_nanboxed_pointer(obj_f64) {

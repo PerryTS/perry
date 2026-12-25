@@ -470,7 +470,7 @@ pub(super) fn compile_closure(
     // Reassignments from every executable body in the module. Captured locals
     // inherit module-wide receiver types, so their invalidation scope must be
     // module-wide too.
-    module_reassigned_locals: &HashSet<u32>,
+    module_rebinds: &crate::collectors::spec_abi_sites::ModuleRebinds,
     // Module-wide `immutable binding -> (closure func_id, param count)` facts;
     // already filtered by the reassignment oracle at the collection site.
     immutable_closure_bindings: &HashMap<u32, (u32, usize, bool)>,
@@ -1152,7 +1152,7 @@ pub(super) fn compile_closure(
 
     let mut reassigned_locals: HashSet<u32> = closure_relevant_ids
         .iter()
-        .filter(|id| module_reassigned_locals.contains(id))
+        .filter(|id| module_rebinds.writes.contains(id))
         .copied()
         .collect();
     reassigned_locals.extend(crate::collectors::reassigned_locals(body));
@@ -1529,11 +1529,13 @@ pub(super) fn compile_closure(
         loop_pushed_arrays: &cross_module.loop_pushed_arrays,
         pushed_array_birth: 0,
         non_escaping_read_of: None,
+        non_escaping_import: None,
         closure_rest_params,
         local_closure_func_ids: HashMap::new(),
         guard_free_closure_bindings: std::collections::HashSet::new(),
         local_closure_param_counts: HashMap::new(),
         resolved_plain_callback_targets: HashMap::new(),
+        entry_callee_slots: HashMap::new(),
         resolved_versioned_loop_callback_targets: HashMap::new(),
         trusted_box_captures,
         fixed_generator_state,
@@ -1631,6 +1633,7 @@ pub(super) fn compile_closure(
         nopoll_private: None,
         nopoll_resumed_init: None,
         ta_held: Default::default(),
+        ta_resolves: Default::default(),
         ta_hold_regions: Vec::new(),
         ta_int_cmp_off: false,
         nopoll_live: Default::default(),
@@ -1866,7 +1869,7 @@ pub(super) fn compile_closure(
             &mut ctx,
             body,
             &param_ids,
-            Some(module_reassigned_locals),
+            Some(module_rebinds),
             true,
         )?;
     }
@@ -1940,6 +1943,7 @@ pub(super) fn compile_closure(
     crate::expr::agent_ptr::finish_activation(&mut ctx);
     crate::expr::stack_guard::finish_stack_guard(&mut ctx, stack_guard_site);
     crate::expr::ta_hold::prove_regions(&mut ctx)?;
+    crate::expr::ta_resolve::prove_uses(&mut ctx)?;
     let ic_globals = std::mem::take(&mut ctx.ic_globals);
     let typed_parse_rodata = std::mem::take(&mut ctx.typed_parse_rodata);
     let ic_end = ctx.ic_site_counter;
@@ -1964,10 +1968,10 @@ pub(super) fn compile_closure(
         llmod.declare_function(&name, ret, &params);
     }
     for ic_name in &ic_globals {
-        llmod.add_raw_global(crate::expr::inline_cache_global_definition(ic_name));
+        llmod.add_site_global(crate::expr::inline_cache_global_definition(ic_name));
     }
     for raw in &typed_parse_rodata {
-        llmod.add_raw_global(raw.clone());
+        llmod.add_site_global(raw.clone());
     }
     // R-CLOSURE-INLINE (B): the ordinary body (its `C$sig` when it has one)
     // is a closed target of every guard-free direct call (`closed_targets`):

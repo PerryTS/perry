@@ -269,6 +269,12 @@ pub extern "C" fn js_immediate_has_pending() -> i32 {
     i32::from(store::check_pending())
 }
 
+/// Whether timers' own check-phase work is queued, socket work left out.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn immediate_queued() -> bool {
+    store::check_pending()
+}
+
 /// The earliest deadline this agent must wake for, as an exact `Instant`.
 ///
 /// turnloop P0 made this the precise park's input (no millisecond truncation);
@@ -851,6 +857,27 @@ fn schedule_callback_timer_inner(
     {
         return mocked(id);
     }
+    schedule_real_callback_timer(
+        callback,
+        delay_ms,
+        args,
+        type_name,
+        class,
+        trigger_async_id,
+        js_handle,
+    )
+}
+
+/// [`schedule_callback_timer_inner`] past `mock.timers`.
+fn schedule_real_callback_timer(
+    callback: i64,
+    delay_ms: u64,
+    args: Vec<f64>,
+    type_name: &str,
+    class: Class,
+    trigger_async_id: Option<u64>,
+    js_handle: Option<CallbackTimerKind>,
+) -> (i64, i64) {
     let origin = ensure_initialized();
 
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -1058,6 +1085,18 @@ pub fn schedule_native_timeout(callback: i64, delay_ms: f64, provider_type: &'st
         Class::Timeout,
         None,
     )
+}
+
+/// The timer of a `node:timers/promises` function: a node `Timeout` of `delay`
+/// milliseconds, or an `Immediate` for `None`. `mock.timers` replaces the
+/// callback forms and leaves this one real.
+pub(crate) fn schedule_promise_callback_timer(callback: i64, delay: Option<f64>) -> i64 {
+    crate::promise::bump(&PROFILE_CALLBACK_TIMER_REGISTRATIONS);
+    let (delay_ms, type_name, class) = match delay {
+        Some(ms) => (normalize_timer_delay(ms), "Timeout", Class::Timeout),
+        None => (0, "Immediate", Class::Immediate),
+    };
+    schedule_real_callback_timer(callback, delay_ms, Vec::new(), type_name, class, None, None).0
 }
 
 /// [`schedule_native_timeout`] for extension crates (an http client request

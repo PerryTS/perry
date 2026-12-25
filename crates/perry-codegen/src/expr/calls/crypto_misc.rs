@@ -107,52 +107,38 @@ pub(crate) fn arm_crypto_random_bytes_async(
     Ok(result)
 }
 
+/// Call `function` with the first `arity` arguments as the program wrote them,
+/// undefined where one is missing. The runtime finds the callback among them:
+/// which argument is a function is known only there.
+fn call_with_positional_args(
+    ctx: &mut FnCtx<'_>,
+    args: &[Expr],
+    arity: usize,
+    function: &str,
+) -> Result<String> {
+    // #11789 sweep: each argument is held across the ones after it.
+    let operands: Vec<&Expr> = args.iter().collect();
+    let (mut values, operand_group) = crate::lower_call::lower_operand_list_rooted(ctx, &operands)?;
+    values.resize(
+        arity,
+        double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)),
+    );
+    let params: Vec<_> = values
+        .iter()
+        .map(|value| (DOUBLE, value.as_str()))
+        .collect();
+    let result = ctx.block().call(DOUBLE, function, &params);
+    operand_group.release(ctx);
+    Ok(result)
+}
+
 /// `crypto.randomFill(buffer[, offset][, size], callback)`.
 pub(crate) fn arm_crypto_random_fill(
     ctx: &mut FnCtx<'_>,
     _callee: &Expr,
     args: &[Expr],
 ) -> Result<String> {
-    let last = args.len() - 1;
-    // #11789 sweep: the buffer, offset and size are each held across the
-    // ones after them and across the callback's evaluation.
-    let mut operands: Vec<&Expr> = vec![&args[0]];
-    if last >= 2 {
-        operands.push(&args[1]);
-    }
-    if last >= 3 {
-        operands.push(&args[2]);
-    }
-    operands.push(&args[last]);
-    let (operand_values, operand_group) =
-        crate::lower_call::lower_operand_list_rooted(ctx, &operands)?;
-    let mut operand_values = operand_values.into_iter();
-    let undef = || double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
-    let buf_box = operand_values.next().expect("buffer operand");
-    let off_box = if last >= 2 {
-        operand_values.next().expect("offset operand")
-    } else {
-        undef()
-    };
-    let sz_box = if last >= 3 {
-        operand_values.next().expect("size operand")
-    } else {
-        undef()
-    };
-    let cb_box = operand_values.next().expect("callback operand");
-    let blk = ctx.block();
-    let result = blk.call(
-        DOUBLE,
-        "js_crypto_random_fill_async",
-        &[
-            (DOUBLE, &buf_box),
-            (DOUBLE, &off_box),
-            (DOUBLE, &sz_box),
-            (DOUBLE, &cb_box),
-        ],
-    );
-    operand_group.release(ctx);
-    Ok(result)
+    call_with_positional_args(ctx, args, 4, "js_crypto_random_fill_async")
 }
 
 /// `crypto.createSign(alg)` / `crypto.createVerify(alg)` (#1364) handle.
@@ -222,49 +208,13 @@ pub(crate) fn arm_crypto_random_uuidv7(
     Ok(nanbox_string_inline(blk, &handle))
 }
 
-/// Phase H crypto: `crypto.randomInt([min,] max[, callback])`.
+/// `crypto.randomInt([min, ]max[, callback])`.
 pub(crate) fn arm_crypto_random_int(
     ctx: &mut FnCtx<'_>,
     _callee: &Expr,
     args: &[Expr],
 ) -> Result<String> {
-    if args.is_empty() {
-        return Ok(double_literal(0.0));
-    }
-    let zero = Expr::Integer(0);
-    let (min_expr, max_expr, callback_expr) = match args.len() {
-        1 => (&zero, &args[0], None),
-        2 => (&args[0], &args[1], None),
-        _ => (&args[0], &args[1], Some(&args[2])),
-    };
-    // #11789 sweep: min and max are each held across the ones after them.
-    let mut operands: Vec<&Expr> = vec![min_expr, max_expr];
-    operands.extend(callback_expr);
-    let (operand_values, operand_group) =
-        crate::lower_call::lower_operand_list_rooted(ctx, &operands)?;
-    let min_box = operand_values[0].clone();
-    let max_box = operand_values[1].clone();
-    let callback_box = operand_values.get(2).cloned();
-    let blk = ctx.block();
-    let result = if let Some(callback_box) = callback_box {
-        blk.call(
-            DOUBLE,
-            "js_crypto_random_int_async",
-            &[
-                (DOUBLE, &min_box),
-                (DOUBLE, &max_box),
-                (DOUBLE, &callback_box),
-            ],
-        )
-    } else {
-        blk.call(
-            DOUBLE,
-            "js_crypto_random_int",
-            &[(DOUBLE, &min_box), (DOUBLE, &max_box)],
-        )
-    };
-    operand_group.release(ctx);
-    Ok(result)
+    call_with_positional_args(ctx, args, 3, "js_crypto_random_int_call")
 }
 
 /// Phase H crypto: `crypto.timingSafeEqual(a, b)`.

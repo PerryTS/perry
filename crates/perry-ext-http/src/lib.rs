@@ -100,6 +100,7 @@ mod request_agent;
 mod request_headers;
 mod request_target;
 use request_headers::headers_from_options;
+use server::response::header_values;
 
 mod client_payloads;
 mod pending_dispatch;
@@ -828,17 +829,28 @@ unsafe fn note_connect_options(handle: Handle, opts_f64: f64) {
 /// Parse the client-side TLS options (#4906) off a request options value
 /// and store them on the freshly-built request handle. A no-op for
 /// string-URL requests / plain http (parse yields the default).
-unsafe fn attach_tls_options(handle: Handle, opts_f64: f64) {
+unsafe fn attach_tls_options(handle: Handle, opts_f64: f64, agent: f64) {
     unsafe {
         let scope = perry_ffi::TransientRootScope::enter();
         let options = scope.root_nanbox(opts_f64);
-        // First: `parse_tls_options` returns a raw address.
-        let version_mask = perry_ext_net::ClientContext::default_versions();
-        let mut tls = tls_client::parse_tls_options(options.get());
-        tls.context.version_mask = version_mask;
+        let agent = scope.root_nanbox(agent);
         let agent_handle =
             with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| req.agent_handle)
                 .unwrap_or(0);
+        let https = with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
+            req.url.starts_with("https://")
+        });
+        let agent_ca = agent::has_ca(agent_handle);
+        let context = match https {
+            Some(true) => perry_ext_net::ClientContext::of_request(options.get(), agent_ca),
+            _ => perry_ext_net::ClientContext::default(),
+        };
+        if https == Some(true) && agent_handle != 0 {
+            agent::refresh_tls_defaults(agent.get(), agent_handle);
+        }
+        // Last: it holds the raw address of `checkServerIdentity`.
+        let mut tls = tls_client::parse_tls_options(options.get());
+        tls.context = context;
         if agent_handle != 0 {
             agent::merge_tls_defaults(agent_handle, &mut tls);
         }
@@ -946,19 +958,24 @@ unsafe fn open_request(
         let options = scope.root_nanbox(options);
         let callback = scope.root_addr(callback);
         ensure_gc_scanner_registered();
+        let url_auth = request_headers::url_auth(url.get(), options.get());
         let url = string_url(url.get());
         let opts = options_of(options.get());
         let method = method_from_options(&opts);
-        let mut headers = headers_from_options(&opts);
+        let mut headers = headers_from_options(&opts, url_auth);
         let scheme = request_agent::default_scheme(module);
         let target = Target::new(url.as_deref(), &opts, scheme);
+        if !header_values::header_value_bytes_valid(target.host.as_bytes()) {
+            header_values::throw_invalid_char("header content", "Host");
+        }
         let from_url = url.is_some();
         let settled = request_agent::settle(options.get(), &target, module, scheme, &mut headers);
         let agent = scope.root_nanbox(settled.agent);
-        // As in Node, a CONNECT's Host names the authority it asks for.
-        if let Some(authority) = target.written.as_ref().filter(|_| method == "CONNECT") {
+        // As in Node, a CONNECT's Host is its `path`, whatever that names.
+        let authority = opts.get("path").and_then(|path| path.as_str());
+        if let Some(authority) = authority.filter(|path| method == "CONNECT" && !path.is_empty()) {
             if !headers.keys().any(|name| name.eq_ignore_ascii_case("host")) {
-                headers.insert("Host".to_string(), authority.clone());
+                headers.insert("Host".to_string(), authority.to_string());
             }
         }
         let url = settled.url;
@@ -979,9 +996,12 @@ unsafe fn open_request(
         request_agent::note(handle, agent.get(), settled.single);
         // Plain HTTP has no use for them, and reading them all is slow.
         if target.scheme == "https" {
-            attach_tls_options(handle, options.get()); // #4906
+            attach_tls_options(handle, options.get(), agent.get()); // #4906
         }
         note_connect_options(handle, options.get());
+        if let Some(req) = get_handle_mut::<ClientRequestHandle>(handle) {
+            req.surface.written_target = target.written;
+        }
         agent::connect::begin(
             handle,
             parsed.as_ref(),
@@ -991,7 +1011,6 @@ unsafe fn open_request(
         );
         if let Some(req) = get_handle_mut::<ClientRequestHandle>(handle) {
             req.surface.parsed_url = parsed;
-            req.surface.written_target = target.written;
         }
         if get {
             js_http_client_request_end(handle, f64::from_bits(TAG_UNDEFINED));
@@ -1579,23 +1598,19 @@ unsafe fn http_on_impl(handle: Handle, event_ptr: *const StringHeader, callback:
     }
 }
 
-/// `req.setHeader(name, value)`.
+/// `req.setHeader(name, value)`; the value is the program's, as raw bits.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_set_header(
     handle: Handle,
     name_ptr: *const StringHeader,
-    value_ptr: *const StringHeader,
+    value_bits: i64,
 ) -> Handle {
     unsafe {
         let name = match read_str(name_ptr) {
             Some(n) => n,
             None => return handle,
         };
-        let value = match read_str(value_ptr) {
-            Some(v) => v,
-            None => return handle,
-        };
-        client_request_surface::set_header(handle, &name, value);
+        client_request_surface::set_header(handle, &name, f64::from_bits(value_bits as u64));
         handle
     }
 }

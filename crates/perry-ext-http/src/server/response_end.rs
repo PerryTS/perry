@@ -424,8 +424,9 @@ impl<'a> EndTail<'a> {
     /// callback of HTTP/2 on its own.
     fn run_queued(&self) -> bool {
         let undefined = f64::from_bits(TAG_UNDEFINED);
+        let null = f64::from_bits(JsValue::NULL.bits());
         for cb in &self.write_cbs {
-            if !call_program(undefined, cb.get(), || []) && !self.is_h2() {
+            if !call_program(undefined, cb.get(), || [null]) && !self.is_h2() {
                 return false;
             }
         }
@@ -776,7 +777,7 @@ fn closure_value(
     })
 }
 
-fn closure_array(
+pub(super) fn closure_array(
     scope: &perry_ffi::TransientRootScope,
     callbacks: &[perry_ffi::TransientRootedAddr],
 ) -> perry_ffi::TransientRootedNanbox {
@@ -798,7 +799,7 @@ fn closure_array(
     }
 }
 
-fn array_addrs(array: f64) -> Vec<i64> {
+pub(super) fn array_addrs(array: f64) -> Vec<i64> {
     let array = JsValue::from_bits(array.to_bits());
     if !array.is_pointer() {
         return Vec::new();

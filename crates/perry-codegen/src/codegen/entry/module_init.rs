@@ -518,11 +518,13 @@ pub(super) fn compile_module_init(
         loop_pushed_arrays: &cross_module.loop_pushed_arrays,
         pushed_array_birth: 0,
         non_escaping_read_of: None,
+        non_escaping_import: None,
         closure_rest_params,
         local_closure_func_ids: HashMap::new(),
         guard_free_closure_bindings: std::collections::HashSet::new(),
         local_closure_param_counts: HashMap::new(),
         resolved_plain_callback_targets: HashMap::new(),
+        entry_callee_slots: HashMap::new(),
         resolved_versioned_loop_callback_targets: HashMap::new(),
         trusted_box_captures: false,
         fixed_generator_state: false,
@@ -616,6 +618,7 @@ pub(super) fn compile_module_init(
         nopoll_private: None,
         nopoll_resumed_init: None,
         ta_held: Default::default(),
+        ta_resolves: Default::default(),
         ta_hold_regions: Vec::new(),
         ta_int_cmp_off: false,
         nopoll_live: Default::default(),
@@ -879,9 +882,6 @@ pub(super) fn compile_module_init(
         "a checked loop copy was left open"
     );
     crate::expr::agent_ptr::finish_activation(&mut ctx);
-    if hir.async_init_function.is_none() {
-        init_static_fields_late(&mut ctx, hir)?;
-    }
     if let Some((attached, label)) = attached {
         if !ctx.block().is_terminated() {
             ctx.block().br(&label);
@@ -948,10 +948,10 @@ pub(super) fn compile_module_init(
     // A dylib's top-level plugin exports live in its entry module, and the
     // three symbols must be defined exactly once per shared library.
     for ic_name in &ic_globals {
-        llmod.add_raw_global(crate::expr::inline_cache_global_definition(ic_name));
+        llmod.add_site_global(crate::expr::inline_cache_global_definition(ic_name));
     }
     for raw in &typed_parse_rodata {
-        llmod.add_raw_global(raw.clone());
+        llmod.add_site_global(raw.clone());
     }
     Ok(())
 }

@@ -81,11 +81,18 @@ pub(super) fn admit_owner(ctx: &mut FnCtx<'_>, id: u32, kind: u8, slow: &str) ->
     };
     // The facts' extents (`min_len`, `exact_len`) are birth lengths. A
     // detach clears the live length to 0 and frees out-of-line bytes, and
-    // the facts do not see every detach route (a `buffer` getter called
-    // through its descriptor, a byte stream). A proven owner is never
-    // resizable, so its birth extents hold exactly while the live length
-    // still reaches the proven minimum: test that once at entry.
+    // these two do not say whether one can happen (`fixed_len` does). A
+    // proven owner is never resizable, so its birth extents hold exactly
+    // while the live length still reaches the proven minimum: test that once
+    // at entry.
+    // R-TA-LEN-CONST: an owner that never loses its birth length needs
+    // neither the test nor the load.
+    let fixed = crate::expr::fixed_owner::of(ctx, id, kind).filter(|_| proven);
+    if let Some(fixed) = fixed {
+        crate::expr::fixed_owner::verify(ctx, &boxed, kind, fixed);
+    }
     let len = match extents {
+        Some(_) if fixed.is_some() => fixed.expect("fixed").len.to_string(),
         Some((min_len, exact_len)) => {
             if verify {
                 // A detach clears the length to 0 (the region's own exit
@@ -135,9 +142,21 @@ pub(super) fn admit_owner(ctx: &mut FnCtx<'_>, id: u32, kind: u8, slow: &str) ->
         }
         None => live,
     };
-    let data = match &shared {
-        Some(address) => crate::expr::typed_element::emit_data_base(ctx.block(), address),
-        None => crate::expr::byte_cell::owner_data(ctx, &raw, &word, "indexed.owner.data"),
+    let resolved = proven
+        .then(|| crate::expr::ta_resolve::slots(ctx, id, kind))
+        .flatten();
+    let data = match (fixed.and_then(|f| f.native), &shared) {
+        // R-TA-RESOLVE-ONCE: known since the binding was made.
+        _ if resolved.is_some() => {
+            let (_, data_slot) = resolved.expect("resolved");
+            ctx.block().load(I64, &data_slot)
+        }
+        (Some(native), _) => {
+            let address = crate::expr::typed_element::owner_address(ctx.block(), &boxed);
+            crate::expr::fixed_owner::data_base(ctx.block(), &address, native)
+        }
+        (None, Some(address)) => crate::expr::typed_element::emit_data_base(ctx.block(), address),
+        (None, None) => crate::expr::byte_cell::owner_data(ctx, &raw, &word, "indexed.owner.data"),
     };
     Storage {
         owner: raw.clone(),

@@ -124,6 +124,7 @@ pub(crate) fn module_with_init(name: &str, init: Vec<Stmt>) -> Module {
     Module {
         native_class_image: None,
         native_module_facts: None,
+        native_mode: None,
         browser_code_type: None,
         native_script_completion_local: None,
         native_function_sources: std::collections::HashMap::new(),
@@ -407,7 +408,7 @@ fn unproven_console_log(args: Vec<Expr>) -> Stmt {
 /// Pre-fix both were `double` SSA registers (not statepoint roots) from the
 /// member read to the call, so a moving minor inside an allocating argument
 /// left the call naming the from-space `console.log` closure: SIGSEGV in
-/// `js_method_call_value` (test_gap_gc_worker_message_clone_rooting on the
+/// `js_method_call_value` (node-suite/worker_threads/gc/worker-message-clone-rooting on the
 /// loop_polls arm). Sabotage: lowering the arguments with the SSA callee and
 /// namespace fails both `assert_rooted_across` clauses below.
 #[test]

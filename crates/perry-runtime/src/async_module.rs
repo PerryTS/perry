@@ -38,7 +38,6 @@ struct AsyncModule {
     capability: f64,
     error: f64,
     body_promise: f64,
-    finish: usize,
     reserved: u64,
 }
 const _: () = {
@@ -80,7 +79,6 @@ pub unsafe extern "C" fn js_async_module_configure(
     visit: i64,
     namespace: i64,
     flags: u64,
-    finish: i64,
 ) {
     let m = addr as *mut AsyncModule;
     if (*m).body != 0 {
@@ -90,7 +88,6 @@ pub unsafe extern "C" fn js_async_module_configure(
     (*m).visit = visit as usize;
     (*m).namespace = namespace as *mut f64;
     (*m).flags = flags;
-    (*m).finish = finish as usize;
     (*m).capability = UNDEFINED;
     (*m).error = UNDEFINED;
     (*m).body_promise = UNDEFINED;
@@ -328,13 +325,6 @@ extern "C" fn fulfilled(c: *const ClosureHeader, _this: JsThis, _value: f64) -> 
         if (*m).status == FAILED {
             return UNDEFINED;
         }
-        if (*m).finish != 0 {
-            let finish = js_bare_body_fn!((*m).finish as *const u8;);
-            if let Err(error) = crate::exception::catch_thrown(|| finish()) {
-                fail(m, error.value());
-                return UNDEFINED;
-            }
-        }
         complete(m);
         let mut available = Vec::new();
         gather(m, &mut available);
@@ -523,29 +513,24 @@ unsafe fn evaluate_entry(addr: i64, reports: bool) -> *mut AsyncModule {
     }
     // Entry evaluation owns the host's startup await. Dependency traversal
     // has finished before the first checkpoint can resume a suspended body.
-    // Each turn is the one the synchronous `await` loop runs (fs_await.rs):
-    // microtasks, the stdlib pump, then the timers, poll and check phases. No
-    // program frame is suspended on the stack here, so the microtasks end in
-    // the generated loop's checkpoint, which reports unhandled rejections. A
-    // callback-style native completion (`fs.readdir(path, cb)`) is delivered
-    // only by the poll phase, so a turn without it never settles the body.
+    // Each turn is the generated loop's own. No program frame is suspended on
+    // the stack here, so its checkpoint may report unhandled rejections.
     // The record's status changes only inside the callbacks this loop runs.
     while !settled(m) {
-        promise::microtasks::js_promise_run_microtasks_event_loop();
-        crate::event_pump::run_stdlib_pump();
-        crate::timer::js_await_loop_tick_timers();
-        if settled(m) {
-            break;
-        }
+        crate::event_pump::js_event_loop_due_phases();
+        // A settled turn still ends with its poll, check and close phases: the
+        // generated loop would run the timers again first.
+        let waits = !settled(m);
         // `perry_has_work` sees timer deadlines but not the check and poll
         // queues; a queued completion callback is live work, as it is for the
         // synchronous `await` loop's liveness test.
-        if crate::event_pump::perry_has_work() == 0
+        if waits
+            && crate::event_pump::perry_has_work() == 0
             && crate::timer::js_callback_timer_has_pending() == 0
         {
             crate::event_pump::js_unsettled_top_level_await_exit();
         }
-        crate::event_pump::js_wait_for_event();
+        crate::event_pump::js_event_loop_poll_phases(i32::from(waits));
     }
     m
 }

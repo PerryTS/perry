@@ -15,10 +15,10 @@ async function main() {
 
   try {
     await wait(
-      new Worker("./constructor-validation-worker.cjs", { env: SHARE_ENV }),
+      new Worker("./fixtures/constructor-validation-worker.cjs", { env: SHARE_ENV }),
     );
     const code = await wait(
-      new Worker("./share-env-founder-a-worker.cjs", {
+      new Worker("./fixtures/share-env-founder-a-worker.cjs", {
         env: { PERRY_FOUNDER_KEY: "from-A" },
       }),
     );

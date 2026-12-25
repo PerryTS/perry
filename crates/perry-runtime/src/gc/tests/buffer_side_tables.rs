@@ -290,6 +290,127 @@ fn test_buffer_headers_are_never_relocated() {
     );
 }
 
+/// Select the page of every cell and run the pass that moves old objects.
+/// Returns how many objects it moved.
+fn evacuate_pages_of(cells: &[usize]) -> usize {
+    let mut pages = crate::fast_hash::new_ptr_hash_set();
+    for &cell in cells {
+        let (header, total) = old_test_header_and_size(cell);
+        for (page, _) in crate::arena::old_object_page_overlaps(header as usize, total) {
+            pages.insert(page);
+        }
+        unsafe { crate::gc::mark_state::set_marked(header) };
+    }
+    let (mut new, mut original) = (Vec::new(), Vec::new());
+    let moved = evacuate_selected_old_pages_collecting(&pages, &mut new, &mut original);
+    release_evacuated_original_forwarding_stubs(&original);
+    clear_marks();
+    moved.old_page_moved_objects as usize
+}
+
+/// `BYTE_CELLS_MOVE`: compiled code keeps the address of a cell, and a pointer
+/// to its elements, across collections. Every kind of cell, inline and with a
+/// native block, is therefore born in the old arena, and neither a copying
+/// minor, a compacting minor, a full collection nor the pass that moves old
+/// objects changes its address or the address of its elements.
+#[test]
+fn byte_cells_stay_where_they_were_born() {
+    for kind in 0..=u8::MAX {
+        if crate::gc::types::is_byte_family_type(kind) {
+            assert_eq!(
+                gc_type_is_movable(kind),
+                crate::codegen_abi::BYTE_CELLS_MOVE,
+                "type {kind:#x}"
+            );
+        }
+    }
+    let _guard = CopyingNurseryTestGuard::new(1);
+    let holder = crate::array::js_array_alloc(64);
+    js_shadow_slot_set(0, ptr_bits(holder as usize));
+    let mut cells = Vec::new();
+    for kind in 0..12u8 {
+        for len in [3, 4 * crate::codegen_abi::BYTES_INLINE_MAX as u32] {
+            cells.push(crate::typedarray::typed_array_alloc(kind, len) as usize);
+            cells.push(crate::typedarray::js_typed_array_new(kind.into(), len.into()) as usize);
+        }
+    }
+    for len in [48, 4 * crate::codegen_abi::BYTES_INLINE_MAX as u32] {
+        let owner = crate::buffer::buffer_alloc(len);
+        cells.push(owner as usize);
+        cells.push(crate::buffer::js_buffer_slice(owner, 8, 40) as usize);
+    }
+    // Every brand, also those without a constructor of their own.
+    for brand in 0..=18u8 {
+        use crate::buffer::store::{store_alloc, Init};
+        let shared = crate::gc::GC_TYPE_BUFFER_SHARED_ARRAY_BUFFER;
+        let brand = crate::codegen_abi::BYTES_TYPE_BASE | brand;
+        if brand != shared {
+            cells.push(store_alloc(brand, 24, Init::Zero) as usize);
+        }
+    }
+    let elements = |cell: usize| {
+        crate::buffer::bytes::no_gc(|_| {
+            crate::buffer::bytes::span(crate::value::js_nanbox_pointer(cell as i64), false)
+                .unwrap()
+                .ptr as usize
+        })
+    };
+    for &cell in &cells {
+        assert!(
+            crate::arena::pointer_in_old_gen(cell),
+            "born outside the old arena"
+        );
+        let holder = (js_shadow_slot_get(0) & POINTER_MASK) as *mut crate::array::ArrayHeader;
+        let holder = crate::array::js_array_push_f64(holder, f64::from_bits(ptr_bits(cell)));
+        js_shadow_slot_set(0, ptr_bits(holder as usize));
+    }
+    let born: Vec<_> = cells.iter().map(|&cell| elements(cell)).collect();
+    let check = |after: &str| {
+        let holder = (js_shadow_slot_get(0) & POINTER_MASK) as *const crate::array::ArrayHeader;
+        for (i, &cell) in cells.iter().enumerate() {
+            let held = crate::array::js_array_get_f64(holder, i as u32).to_bits() & POINTER_MASK;
+            assert_eq!(held as usize, cell, "cell {i} moved in {after}");
+            assert_eq!(
+                elements(cell),
+                born[i],
+                "elements of cell {i} moved in {after}"
+            );
+        }
+    };
+
+    let before = js_shadow_slot_get(0) & POINTER_MASK;
+    let _ = gc_collect_minor();
+    let after = js_shadow_slot_get(0) & POINTER_MASK;
+    assert_ne!(after, before, "the minor must move what can move");
+    check("a copying minor");
+    let _ = gc_collect_compacting_minor(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
+    check("a compacting minor");
+    full_gc();
+    check("a full collection");
+
+    let _heap_change = crate::gc::heap_generation::HeapChange::begin(
+        crate::gc::heap_generation::HeapChangeKind::Compaction,
+    );
+    for &cell in &cells {
+        assert_eq!(evacuate_pages_of(&[cell]), 0);
+    }
+    check("the pass that moves old objects");
+}
+
+/// The control of the test above: the same pass does move an old object.
+#[test]
+fn the_pass_that_leaves_byte_cells_moves_an_old_object() {
+    let _heap_change = crate::gc::heap_generation::HeapChange::begin(
+        crate::gc::heap_generation::HeapChangeKind::Compaction,
+    );
+    let _isolation = copying_nursery_isolation_lock();
+    reset_remembered_set();
+    clear_marks();
+    clear_mark_seeds();
+    let object = crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_OBJECT) as usize;
+    assert!(evacuate_pages_of(&[object]) > 0);
+}
+
 /// A moving nursery collection must preserve a view reachable through a
 /// relocated holder. A subsequent full trace must retain the original backing
 /// and stable .buffer identity with no direct roots to either. Once the holder

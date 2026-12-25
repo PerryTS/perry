@@ -30,6 +30,7 @@ pub(super) fn register(
         exported_object_literals,
         exported_return_shapes,
         exported_var_names,
+        exported_append_names,
         ..
     } = *env;
     let ImportRoutes {
@@ -239,6 +240,9 @@ pub(super) fn register(
         let origin_export_name = resolved_origin_name
             .clone()
             .unwrap_or_else(|| exported_name.clone());
+        if exported_append_names.contains(&(origin_path.clone(), origin_export_name.clone())) {
+            imported_vars.insert(perry_codegen::imported_append_key(local_name));
+        }
         if let Some(capability) =
             exported_object_literals.get(&(origin_path.clone(), origin_export_name.clone()))
         {

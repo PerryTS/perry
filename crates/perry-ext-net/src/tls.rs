@@ -3,6 +3,7 @@
 //! the 2000-line gate. The handshake itself runs over the socket's turnloop
 //! handle (`turnloop_tls_io`).
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use perry_ffi::{js_array_get, js_array_length, ArrayHeader, JsValue};
@@ -30,7 +31,10 @@ impl TlsClientConfigData {
         Self {
             verifier: Some(verifier),
             context: ClientContext {
-                cert: certificate_pem,
+                identity: Identity {
+                    cert: vec![certificate_pem],
+                    ..Identity::default()
+                },
                 ..ClientContext::default()
             },
             ..Self::default()
@@ -42,16 +46,22 @@ impl TlsClientConfigData {
                 + values.iter().map(Vec::capacity).sum::<usize>()
         }
         self.context.ca.as_ref().map_or(0, vectors)
-            + self.context.cert.capacity()
-            + self.context.key.capacity()
+            + vectors(&self.context.identity.cert)
+            + vectors(&self.context.identity.key)
             + vectors(&self.alpn_protocols)
     }
 
-    /// The configuration of a caller with its own ALPN list, such as `http2.connect`.
-    pub(crate) fn for_alpn(alpn_protocols: Vec<Vec<u8>>, context: ClientContext) -> Self {
+    /// The configuration of a caller with its own ALPN list, such as
+    /// `http2.connect`. With `custom_identity` it judges the name itself.
+    pub(crate) fn for_alpn(
+        alpn_protocols: Vec<Vec<u8>>,
+        context: ClientContext,
+        custom_identity: bool,
+    ) -> Self {
         Self {
             alpn_protocols,
             context,
+            custom_identity,
             ..Self::default()
         }
     }
@@ -138,10 +148,13 @@ pub(crate) unsafe fn trusted_ca(option: Option<f64>) -> Option<Vec<Vec<u8>>> {
 pub unsafe fn parse_alpn(value: f64) -> Vec<Vec<u8>> {
     unsafe {
         if is_array(value) {
-            let array = crate::unbox_pointer(value) as *const ArrayHeader;
-            return (0..js_array_length(array))
+            // Reading a short name allocates.
+            let scope = perry_ffi::TransientRootScope::enter();
+            let array = scope.root_nanbox(value);
+            let array = || crate::unbox_pointer(array.get()) as *const ArrayHeader;
+            return (0..js_array_length(array()))
                 .filter_map(|index| {
-                    let item = f64::from_bits(js_array_get(array, index).bits());
+                    let item = f64::from_bits(js_array_get(array(), index).bits());
                     crate::jsvalue_to_socket_bytes(item)
                 })
                 .collect();
@@ -164,6 +177,64 @@ pub unsafe fn parse_alpn(value: f64) -> Vec<Vec<u8>> {
     }
 }
 
+/// An option that Node takes by copying the options: only an own enumerable
+/// property, `undefined` included. It is read once.
+unsafe fn copied_option(options: f64, name: &'static str) -> Option<f64> {
+    unsafe extern "C" {
+        fn js_object_property_is_enumerable(object: f64, key: f64) -> f64;
+    }
+    if !JsValue::from_bits(options.to_bits()).is_pointer() {
+        return None;
+    }
+    let scope = perry_ffi::TransientRootScope::enter();
+    let options = scope.root_nanbox(options);
+    let key = JsValue::from_string_ptr(perry_ffi::alloc_string(name).as_raw());
+    // SAFETY: the caller's options are rooted, and the key is used at once.
+    unsafe {
+        let given = js_object_property_is_enumerable(options.get(), f64::from_bits(key.bits()));
+        (given.to_bits() == JsValue::TRUE.bits())
+            .then(|| perry_ffi::runtime_get(options.get(), name.as_bytes()))
+    }
+}
+
+/// `options.rejectUnauthorized` of a client, for every client that has the
+/// option: `None` when it is not given, else whether an unauthorized server is
+/// refused. As in Node only the literal `false` accepts one.
+///
+/// # Safety
+/// `options` is a live JS value.
+pub unsafe fn reject_unauthorized(options: f64) -> Option<bool> {
+    let value = unsafe { copied_option(options, "rejectUnauthorized") }?;
+    Some(value.to_bits() != JsValue::FALSE.bits())
+}
+
+/// `options.checkServerIdentity` of a client. Throws Node's error for one that
+/// is no function.
+///
+/// # Safety
+/// `options` is a live JS value.
+pub unsafe fn identity_callback(options: f64) -> Option<f64> {
+    unsafe extern "C" {
+        fn js_runtime_describe_received(value: f64) -> f64;
+    }
+    // SAFETY: the value is described before the next allocation.
+    unsafe {
+        let callback = copied_option(options, "checkServerIdentity")?;
+        if !crate::payload_socket::is_callback(callback) {
+            let received = crate::jsvalue_to_owned_string(js_runtime_describe_received(callback));
+            perry_ffi::throw_with_code(
+                &format!(
+                    "The \"options.checkServerIdentity\" property must be of type function. Received {}",
+                    received.unwrap_or_default()
+                ),
+                "ERR_INVALID_ARG_TYPE",
+                perry_ffi::ErrorKind::TypeError,
+            );
+        }
+        Some(callback)
+    }
+}
+
 unsafe fn tls_client_config_data(options: f64) -> TlsClientConfigData {
     let scope = perry_ffi::TransientRootScope::enter();
     let options = scope.root_nanbox(options);
@@ -175,10 +246,12 @@ unsafe fn tls_client_config_data(options: f64) -> TlsClientConfigData {
             context,
             alpn_protocols: option("ALPNProtocols")
                 .map_or_else(Vec::new, |value| parse_alpn(value)),
-            custom_identity: option("checkServerIdentity").is_some_and(|value| {
-                let js = JsValue::from_bits(value.to_bits());
-                !js.is_undefined() && !js.is_null()
-            }),
+            custom_identity: copied_option(options.get(), "checkServerIdentity").is_some_and(
+                |value| {
+                    let js = JsValue::from_bits(value.to_bits());
+                    !js.is_undefined() && !js.is_null()
+                },
+            ),
             ..TlsClientConfigData::default()
         }
     }
@@ -303,18 +376,15 @@ fn preflight_error(code: i32) -> &'static str {
 #[path = "tls/rejection_tests.rs"]
 mod rejection_tests;
 
+mod algorithms;
 mod client_context;
+pub(crate) mod identity;
+pub use algorithms::Algorithms;
 pub use client_context::ClientContext;
-mod node_verifier;
-pub(crate) use node_verifier::node_cause;
-pub use node_verifier::{certificate_common_name, NodeVerifier};
-mod openssl_chain;
-pub(crate) mod permissive;
-pub use permissive::AcceptAnyChain;
-
-fn signature_algorithms() -> rustls::crypto::WebPkiSupportedAlgorithms {
-    rustls::crypto::ring::default_provider().signature_verification_algorithms
-}
+pub use identity::Identity;
+pub use perry_tls_session::verify::permissive::AcceptAnyChain;
+pub use perry_tls_session::verify::{certificate_common_name, NodeVerifier};
+pub(crate) use perry_tls_session::verify::{openssl_chain, permissive};
 
 /// The rustls client configuration Node's options describe. `turnloop_tls_io`
 /// drives its unbuffered session with it directly; splitting it out of the old
@@ -355,16 +425,28 @@ impl TlsClientConfigData {
 /// `ca` option when given, else the system's roots.
 fn node_verifier(data: Option<&TlsClientConfigData>) -> NodeVerifier {
     let skip_hostname = data.is_some_and(|data| data.custom_identity);
-    let (built_in, ca) = trust(data.and_then(|data| data.context.ca.as_deref()));
+    let context = data.map(|data| &data.context);
+    let (built_in, ca) = trust(
+        context.and_then(|context| context.ca.as_deref()),
+        context.map_or(&[], |context| &context.identity.issuers),
+    );
     let partial = data.and_then(|data| data.context.allow_partial_trust_chain);
-    NodeVerifier::new(built_in, ca, skip_hostname).allow_partial_chain(partial == Some(true))
+    NodeVerifier::new(built_in, &ca, skip_hostname).allow_partial_chain(partial == Some(true))
 }
 
-/// The built-in roots and the PEM texts to trust with this `ca`.
-fn trust(ca: Option<&[Vec<u8>]>) -> (Arc<rustls::RootCertStore>, &[Vec<u8>]) {
+/// The built-in roots and the PEM texts to trust with this `ca`, and with the
+/// `issuers` that came in a `pfx`.
+pub(crate) fn trust<'a>(
+    ca: Option<&'a [Vec<u8>]>,
+    issuers: &'a [Vec<u8>],
+) -> (Arc<rustls::RootCertStore>, Cow<'a, [Vec<u8>]>) {
     match ca {
-        Some(ca) => (rustls::RootCertStore::empty().into(), ca),
-        None => (system_root_store(), &[]),
+        Some(ca) if issuers.is_empty() => (rustls::RootCertStore::empty().into(), ca.into()),
+        Some(ca) => (
+            rustls::RootCertStore::empty().into(),
+            [ca, issuers].concat().into(),
+        ),
+        None => (system_root_store(), issuers.into()),
     }
 }
 
@@ -562,7 +644,7 @@ impl HandshakeFacts {
 
 fn own_certificate(data: Option<&TlsClientConfigData>) -> Vec<u8> {
     data.map(|data| {
-        let mut cursor = std::io::Cursor::new(&data.context.cert);
+        let mut cursor = std::io::Cursor::new(data.context.certificate_pem());
         let certificate = rustls_pemfile::certs(&mut cursor)
             .flatten()
             .next()
@@ -620,8 +702,8 @@ pub unsafe extern "C" fn js_tls_connect(arg1: f64, arg2: f64, arg3: f64, arg4: f
             fn js_net_validate_connect_port(value: f64);
         }
         use crate::{
-            get_object_bool_field, get_object_number_field, get_object_string_field,
-            is_nanboxed_pointer, jsvalue_to_owned_string,
+            get_object_number_field, get_object_string_field, is_nanboxed_pointer,
+            jsvalue_to_owned_string,
         };
         use perry_ffi::JsValue;
 
@@ -641,12 +723,6 @@ pub unsafe extern "C" fn js_tls_connect(arg1: f64, arg2: f64, arg3: f64, arg4: f
             }
             jsvalue_to_owned_string(v)
         };
-        // Cert verification only goes off when the caller says so explicitly —
-        // a missing/undefined flag keeps it on.
-        let explicitly_off = |v: f64| -> bool {
-            let j = JsValue::from_bits(v.to_bits());
-            (j.is_bool() && !j.to_bool()) || (j.is_number() && j.to_number() == 0.0)
-        };
 
         let (host, port, servername, verify, callback_arg, metadata_options_arg);
         if let Some(h) = as_string(rooted_args[0].get()) {
@@ -658,7 +734,7 @@ pub unsafe extern "C" fn js_tls_connect(arg1: f64, arg2: f64, arg3: f64, arg4: f
             port = p.to_number() as u16;
             servername = as_string(rooted_args[2].get()).unwrap_or_else(|| h.clone());
             host = h;
-            verify = !explicitly_off(rooted_args[3].get());
+            verify = rooted_args[3].get().to_bits() != JsValue::FALSE.bits();
             callback_arg = None;
             metadata_options_arg = None;
         } else if JsValue::from_bits(rooted_args[0].get().to_bits()).is_number() {
@@ -703,9 +779,7 @@ pub unsafe extern "C" fn js_tls_connect(arg1: f64, arg2: f64, arg3: f64, arg4: f
                 .and_then(|index| get_object_string_field(rooted_args[index].get(), "servername"))
                 .unwrap_or_else(|| host.clone());
             verify = opts_arg
-                .and_then(|index| {
-                    get_object_bool_field(rooted_args[index].get(), "rejectUnauthorized")
-                })
+                .and_then(|index| reject_unauthorized(rooted_args[index].get()))
                 .unwrap_or(true);
             callback_arg = cb_arg;
             metadata_options_arg = opts_arg;
@@ -729,8 +803,7 @@ pub unsafe extern "C" fn js_tls_connect(arg1: f64, arg2: f64, arg3: f64, arg4: f
                         .unwrap_or_else(|| "localhost".to_owned());
                     let servername = get_object_string_field(rooted_args[0].get(), "servername")
                         .unwrap_or_else(|| host.clone());
-                    let verify = get_object_bool_field(rooted_args[0].get(), "rejectUnauthorized")
-                        .unwrap_or(true);
+                    let verify = reject_unauthorized(rooted_args[0].get()).unwrap_or(true);
                     record_start(owner.get(), rooted_args[0].get(), &servername);
                     record_connect_target(owner.get(), &rooted_args);
                     if servername.is_empty() {
@@ -777,8 +850,7 @@ pub unsafe extern "C" fn js_tls_connect(arg1: f64, arg2: f64, arg3: f64, arg4: f
             };
             servername = get_object_string_field(rooted_args[0].get(), "servername")
                 .unwrap_or_else(|| host.clone());
-            verify =
-                get_object_bool_field(rooted_args[0].get(), "rejectUnauthorized").unwrap_or(true);
+            verify = reject_unauthorized(rooted_args[0].get()).unwrap_or(true);
             callback_arg = is_closure(rooted_args[1].get()).then_some(1);
             metadata_options_arg = Some(0);
         } else {
