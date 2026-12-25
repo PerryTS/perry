@@ -238,9 +238,10 @@ pub struct CompileArgs {
 
     /// Output type: executable (default), dylib (shared library plugin),
     /// staticlib (`.a` / `.lib` archive for embedding into a Rust/C/C++ host
-    /// — see #1088), or cdylib (a shared C library made of `"use native"`
+    /// — see #1088), cdylib (a shared C library made of `"use native"`
     /// files only, without the runtime; it exports the functions of the
-    /// entry file). dylib and staticlib both skip embedded-`main` emission
+    /// entry file), or cstaticlib (the same C library as a static archive,
+    /// `lib<name>.a`). dylib and staticlib both skip embedded-`main` emission
     /// and expose `perry_module_init`.
     #[arg(long, default_value = "executable")]
     pub output_type: String,

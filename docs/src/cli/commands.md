@@ -91,7 +91,7 @@ perry main.ts -o app
 |------|-------------|
 | `-o, --output <PATH>` | Output file path, or a directory for [`--target web`](flags.md#the-web-target) |
 | `--target <TARGET>` | Platform target (see [Compiler Flags](flags.md)) |
-| `--output-type <TYPE>` | `executable` (default), `dylib` (plugin) or `cdylib` (C library of native files) |
+| `--output-type <TYPE>` | `executable` (default), `dylib` (plugin), `cdylib` or `cstaticlib` (C library of native files, shared or static) |
 | `--print-hir` | Print HIR intermediate representation |
 | `--emit-intents <PATH>` | Write the [`@tool`](../tools/overview.md) manifest to `PATH` |
 | `--intents-format json\|markdown\|mcp\|swift` | Format of the `--emit-intents` manifest (default `json`) |

@@ -260,15 +260,15 @@ pub(crate) fn write_object(
 }
 
 /// The LLVM triple a C library is compiled for.
-pub(crate) fn library_triple(target: Option<&str>) -> Result<String> {
+pub(crate) fn library_triple(output_type: &str, target: Option<&str>) -> Result<String> {
     let Some(triple) = native_triple(target) else {
         bail!(
-            "--output-type cdylib needs native mode, and there is none for {} yet",
+            "--output-type {output_type} needs native mode, and there is none for {} yet",
             target.unwrap_or("this system")
         );
     };
     if triple.contains("windows") {
-        bail!("--output-type cdylib is not available for Windows yet");
+        bail!("--output-type {output_type} is not available for Windows yet");
     }
     Ok(triple)
 }

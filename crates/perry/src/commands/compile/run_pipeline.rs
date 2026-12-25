@@ -27,6 +27,7 @@ use std::time::Instant;
 
 use crate::OutputFormat;
 
+mod c_archive;
 mod c_library;
 mod codegen_helpers;
 mod cross_module_types;
@@ -245,8 +246,8 @@ fn compile_target(
 
     // A C library is its native files alone: nothing of the regular pipeline
     // below has a part in it.
-    if args.output_type == c_library::OUTPUT_TYPE {
-        return c_library::build(&args, &ctx, format, verbose);
+    if let Some(kind) = c_library::Kind::of(&args.output_type) {
+        return c_library::build(kind, &args, &ctx, format, verbose);
     }
 
     // #15750: needs the whole static import graph, and runs before every
