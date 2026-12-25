@@ -36,12 +36,13 @@ const run = (job: any) =>
   new Promise<string>((resolve) => {
     const worker = new Worker(new URL(import.meta.url), { workerData: job });
     let answer = "no answer";
+    let failure = "";
     worker.on("message", (message) => {
       answer = message;
       if (job.end === "terminate") worker.terminate();
     });
-    worker.on("error", (error: any) => (answer = `error ${error.message}`));
-    worker.on("exit", (code) => resolve(`${answer}, exit ${code}`));
+    worker.on("error", (error: any) => (failure = `, error ${error.message}`));
+    worker.on("exit", (code) => resolve(`${answer}${failure}, exit ${code}`));
   });
 
 if (isMainThread) {
