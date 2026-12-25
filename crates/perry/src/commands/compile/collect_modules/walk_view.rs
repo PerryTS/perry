@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use perry_hir::{Module, ModuleKind, PatchedBuiltins, ProtoCensus};
+use perry_hir::{ModuleKind, PatchedBuiltins, ProtoCensus};
 use perry_transform::inline::ProgramGrowth;
 
 use super::super::foreign_native_census;
@@ -27,7 +27,7 @@ impl<'a> WalkView<'a> {
     }
 
     /// The finished modules.
-    pub(crate) fn modules(&self) -> &'a BTreeMap<PathBuf, Module> {
+    pub(crate) fn modules(&self) -> &'a perry_hir::ModuleMap {
         &self.ctx.native_modules
     }
 

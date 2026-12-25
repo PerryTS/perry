@@ -3,10 +3,7 @@ use perry_hir::analysis::{infer_expr_type, HirTypeEnv};
 use perry_hir::ir::ImportSpecifier;
 use perry_hir::types::Type;
 use perry_hir::{Expr, Function, Module, Stmt};
-use std::{
-    collections::BTreeMap,
-    path::{Path, PathBuf},
-};
+use std::path::Path;
 
 #[derive(Default)]
 pub(super) struct Capabilities {
@@ -17,7 +14,7 @@ pub(super) struct Capabilities {
     pub json_members: bool,
 }
 
-pub(super) fn scan(module: &Module, native_modules: &BTreeMap<PathBuf, Module>) -> Capabilities {
+pub(super) fn scan(module: &Module, native_modules: &perry_hir::ModuleMap) -> Capabilities {
     let open_names: Vec<&str> = module
         .imports
         .iter()
@@ -248,7 +245,7 @@ fn date_receiver(
     object: &Expr,
     types: &HirTypeEnv,
     module: &Module,
-    native_modules: &BTreeMap<PathBuf, Module>,
+    native_modules: &perry_hir::ModuleMap,
 ) -> bool {
     if !api_receiver(object, types, module, native_modules) {
         return false;
@@ -497,7 +494,7 @@ fn api_receiver(
     object: &Expr,
     types: &HirTypeEnv,
     module: &Module,
-    native_modules: &BTreeMap<PathBuf, Module>,
+    native_modules: &perry_hir::ModuleMap,
 ) -> bool {
     // Imported enums still look like external functions here. Their resolved
     // producer already carries the enum declaration used by fix_imported_enums

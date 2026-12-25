@@ -1325,8 +1325,10 @@ pub(super) fn run_post_collect_preflight(
 pub(super) fn run_native_instance_fixups(ctx: &mut CompilationContext) {
     use rayon::prelude::*;
     ctx.native_modules
+        .shared_mut()
         .par_iter_mut()
         .for_each(|(_, hir_module)| {
+            let hir_module = std::sync::Arc::make_mut(hir_module);
             perry_hir::fix_local_native_instances(hir_module);
         });
 
@@ -1374,8 +1376,10 @@ pub(super) fn run_native_instance_fixups(ctx: &mut CompilationContext) {
     let has_native_exports =
         !exported_instances.is_empty() || !exported_func_return_instances.is_empty();
     ctx.native_modules
+        .shared_mut()
         .par_iter_mut()
         .for_each(|(_, hir_module)| {
+            let hir_module = std::sync::Arc::make_mut(hir_module);
             if has_native_exports {
                 perry_hir::fix_cross_module_native_instances(
                     hir_module,

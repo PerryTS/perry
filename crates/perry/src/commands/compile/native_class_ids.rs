@@ -45,7 +45,7 @@ fn is_64_bit_native_triple(triple: &str) -> bool {
 }
 
 fn owned(
-    modules: &BTreeMap<PathBuf, perry_hir::Module>,
+    modules: &perry_hir::ModuleMap,
     start: u32,
     limit: u32,
 ) -> Result<(u32, Vec<serde_json::Value>)> {
@@ -164,7 +164,7 @@ mod tests {
     }
     #[test]
     fn final_owned_ids_cover_shapes_and_class_expressions_and_reject_overlap() {
-        let mut modules = BTreeMap::new();
+        let mut modules = perry_hir::ModuleMap::new();
         modules.insert(
             PathBuf::from("empty.ts"),
             perry_hir::Module::new("empty.ts"),
@@ -203,7 +203,7 @@ mod tests {
         let mut clone = module.classes[0].clone();
         clone.id = 1_091;
         module.classes.push(clone);
-        let mut modules = BTreeMap::from([(PathBuf::from("classes.ts"), module)]);
+        let mut modules = perry_hir::ModuleMap::from([(PathBuf::from("classes.ts"), module)]);
         assert!(owned(&modules, 91, 200).is_err());
         assert_eq!(owned(&modules, 91, 2_000).unwrap().0, 1_092);
         modules.values_mut().next().unwrap().classes[0].id = 0;

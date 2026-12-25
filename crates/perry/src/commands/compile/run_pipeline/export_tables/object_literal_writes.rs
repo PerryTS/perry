@@ -4,7 +4,7 @@
 use super::super::*;
 
 pub(super) fn nominate<'a>(
-    native_modules: &'a BTreeMap<PathBuf, perry_hir::Module>,
+    native_modules: &'a perry_hir::ModuleMap,
     all_module_export_origin_names: &BTreeMap<String, BTreeMap<String, String>>,
     all_module_exports: &BTreeMap<String, BTreeMap<String, String>>,
     exported_object_literals: &mut BTreeMap<

@@ -79,7 +79,7 @@ pub(super) fn sync(ctx: &mut CompilationContext) -> anyhow::Result<()> {
 
 impl InlinePool {
     /// Take in every module of `modules` not here yet.
-    pub(super) fn sync(&mut self, modules: &BTreeMap<PathBuf, Module>) {
+    pub(super) fn sync(&mut self, modules: &perry_hir::ModuleMap) {
         for (path, module) in modules {
             if !self.modules.contains(path.as_path()) {
                 self.add(path, module);
@@ -239,7 +239,7 @@ impl InlinePool {
 
     /// `PERRY_INCR_VERIFY`: the pool against a pool gathered from the modules
     /// as they are now, by key set and content.
-    pub(super) fn verify(&self, modules: &BTreeMap<PathBuf, Module>) -> anyhow::Result<()> {
+    pub(super) fn verify(&self, modules: &perry_hir::ModuleMap) -> anyhow::Result<()> {
         let mut fresh = Self::default();
         fresh.sync(modules);
         if self.describe() != fresh.describe() {

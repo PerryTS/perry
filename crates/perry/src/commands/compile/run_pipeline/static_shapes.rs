@@ -120,6 +120,7 @@ pub(super) fn assign<'a>(
     let module_births: Vec<(&PathBuf, Vec<perry_codegen::ModuleBirth>)> = module_pool
         .install(|| {
             ctx.native_modules
+                .shared()
                 .par_iter()
                 .map(|(path, hir_module)| -> Result<_, String> {
                     let mut opts = prepare_module(path, hir_module, false)?;
