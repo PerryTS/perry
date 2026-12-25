@@ -32,7 +32,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-for tool in git python3 cargo sort grep sed env; do
+for tool in git python3 cargo sort grep sed cut env; do
   command -v "$tool" >/dev/null 2>&1 || { echo "error: required tool not found: $tool" >&2; exit 127; }
 done
 
@@ -65,14 +65,14 @@ if printf '%s\n' "$scope" | grep -qx 'perry-runtime'; then
   run cargo test --lib -p perry-runtime
 fi
 
-rest="$(printf '%s\n' "$scope" | sed '/^perry-runtime$/d' | python3 scripts/ci_test_scope.py --with-tests)"
+plan="$(printf '%s\n' "$scope" | sed '/^perry-runtime$/d' | python3 scripts/ci_test_scope.py --test-plan)"
 echo "Crates with unit tests in scope:"
-printf '%s\n' "$rest"
-while IFS= read -r package; do
+printf '%s\n' "$plan" | cut -f1
+while IFS=$'\t' read -r package targets <&3; do
   [[ -n "$package" ]] || continue
-  if printf '%s\n' "$package" | python3 scripts/ci_test_scope.py --has-lib; then
-    run cargo test --lib --bins -p "$package"
-  else
-    run cargo test --bins -p "$package"
-  fi
-done <<< "$rest"
+  case "$targets" in
+    '--lib --bins') run cargo test --lib --bins -p "$package" ;;
+    '--bins') run cargo test --bins -p "$package" ;;
+    *) echo "error: unexpected test targets for $package: $targets" >&2; exit 1 ;;
+  esac
+done 3<<< "$plan"

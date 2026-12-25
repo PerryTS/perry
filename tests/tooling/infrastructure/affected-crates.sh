@@ -23,8 +23,13 @@ cat >"$TMP/bin/python3" <<'SH'
 set -euo pipefail
 input="$(cat)"
 case " ${*:-} " in
-  *' --with-tests '*) [[ -z "$input" ]] || printf '%s\n' "$input" ;;
-  *' --has-lib '*) [[ "$input" == perry-parser ]] ;;
+  *' --test-plan '*)
+    if [[ "${FAKE_PLAN_FAIL:-0}" == 1 ]]; then exit 7; fi
+    [[ -n "$input" ]] || exit 0
+    [[ "$input" == $'perry\nperry-parser' ]]
+    printf 'perry\t--bins\nperry-parser\t--lib --bins\n'
+    ;;
+  *' --with-tests '*|*' --has-lib '*) echo "unexpected per-crate lookup" >&2; exit 1 ;;
   *)
     grep -qx 'crates/perry-parser/src/with space.rs' <<< "$input"
     grep -qx 'crates/perry-runtime/src/deleted.rs' <<< "$input"
@@ -52,6 +57,12 @@ grep -Fq '+ cargo test --lib -p perry-runtime' "$TMP/dry-run.out"
 grep -Fq '+ cargo test --bins -p perry' "$TMP/dry-run.out"
 grep -Fq '+ cargo test --lib --bins -p perry-parser' "$TMP/dry-run.out"
 [[ ! -e "$TMP/cargo.log" ]]
+
+if PATH="$TMP/bin:/usr/bin:/bin" FAKE_PLAN_FAIL=1 \
+  "$ROOT/scripts/test_affected_crates.sh" --base HEAD --dry-run >"$TMP/failed-plan.out"; then
+  echo "expected a failed test plan to stop the runner" >&2
+  exit 1
+fi
 
 PATH="$TMP/bin:/usr/bin:/bin" FAKE_CARGO_LOG="$TMP/cargo.log" FAKE_RUNTIME_ONLY=1 \
   "$ROOT/scripts/test_affected_crates.sh" --base HEAD --dry-run \

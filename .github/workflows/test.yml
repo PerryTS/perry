@@ -1783,29 +1783,26 @@ jobs:
             # single test binary builds on every core as in the full run above,
             # CARGO_BUILD_JOBS=1 bounds the heavy per-binary runtime link so the
             # runner doesn't OOM.
-            # `--with-tests` drops crates whose `src/` has no unit tests (their
-            # lib test binary would link the runtime for zero tests).
+            # `--test-plan` drops crates without unit tests and picks their
+            # target filters from the same Cargo metadata snapshot.
             # perry-runtime first; it is a lib-only crate, so filter to --lib.
             if printf '%s\n' "$scope" | grep -qx 'perry-runtime'; then
               python3 scripts/runtime_test_batches.py --lib
             fi
             export CARGO_BUILD_JOBS=1
-            rest="$(printf '%s\n' "$scope" | grep -vx 'perry-runtime' \
-              | python3 scripts/ci_test_scope.py --with-tests || true)"
-            echo "Crates with unit tests in scope:"; printf '%s\n' "$rest"
-            for package in $rest; do
-              # `cargo test --lib` errors on a bin-only crate (perry), so pick
-              # the target filter per package: --lib --bins when it has a lib
-              # (lenient if it has no bins), else --bins.
-              if printf '%s\n' "$package" | python3 scripts/ci_test_scope.py --has-lib; then
-                target_filter="--lib --bins"
-              else
-                target_filter="--bins"
-              fi
+            plan="$(printf '%s\n' "$scope" | sed '/^perry-runtime$/d' \
+              | python3 scripts/ci_test_scope.py --test-plan)"
+            echo "Crates with unit tests in scope:"; printf '%s\n' "$plan" | cut -f1
+            while IFS=$'\t' read -r package target_filter <&3; do
+              [[ -n "$package" ]] || continue
+              case "$target_filter" in
+                '--lib --bins'|'--bins') ;;
+                *) echo "::error::unexpected test targets for $package: $target_filter"; exit 1 ;;
+              esac
               echo "::group::cargo test $target_filter -p $package"
               cargo test $target_filter -p "$package"
               echo "::endgroup::"
-            done
+            done 3<<< "$plan"
           fi
 
       # #8113 — the perry-ffi <-> perry-runtime ABI mirror, which had NEVER
