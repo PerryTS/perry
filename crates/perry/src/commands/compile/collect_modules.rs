@@ -177,6 +177,20 @@ fn cjs_support_path(ctx: &mut ModuleWalk<'_>) -> PathBuf {
     path
 }
 
+/// The name of the module at `canonical`.
+///
+/// It includes sibling/linked dependency directories, before lowering too: a
+/// basename fallback makes external a/index.js and b/index.js share
+/// tagged-template site IDs (and capture salts). Renaming the modules after
+/// discovery cannot repair identities already embedded in HIR. Relative paths
+/// keep those identities independent of the checkout.
+pub(super) fn module_name(project_root: &Path, canonical: &Path) -> String {
+    super::asset_manifest::relative_path(project_root, canonical)
+        .unwrap_or_else(|| canonical.to_owned())
+        .to_string_lossy()
+        .into_owned()
+}
+
 fn collect_module_one(
     entry_path: &PathBuf,
     canonical: PathBuf,
@@ -591,15 +605,7 @@ fn collect_module_one(
         .unwrap_or("input.ts");
     let parse_filename = canonical.to_str().unwrap_or(filename);
 
-    // Include sibling/linked dependency directories before lowering, too.
-    // A basename fallback makes external a/index.js and b/index.js share
-    // tagged-template site IDs (and capture salts). Renaming the modules
-    // after discovery cannot repair identities already embedded in HIR.
-    // Relative paths keep those identities independent of the checkout.
-    let module_name = super::asset_manifest::relative_path(ctx.config.project_root, &canonical)
-        .unwrap_or_else(|| canonical.clone())
-        .to_string_lossy()
-        .into_owned();
+    let module_name = module_name(ctx.config.project_root, &canonical);
 
     // Parse via the optional in-memory cache (only populated by `perry dev`).
     // On a cache hit, we reuse the AST from the previous rebuild — the single
@@ -911,11 +917,12 @@ fn collect_module_one(
     } else {
         Some(ctx.config.cross_module_class_accessors)
     };
-    let lower_result = perry_hir::lower_module_full_with_browser_context(
+    let given = ctx.class_ids.given();
+    let lower_result = perry_hir::lower_module_full_with_class_ids(
         solid_module.as_ref().unwrap_or(ast_module),
         &module_name,
         &source_file_path,
-        ctx.next_class_id,
+        &ctx.class_ids,
         resolved_types,
         imported_class_fields,
         imported_class_accessors,
@@ -960,9 +967,10 @@ fn collect_module_one(
     // resolve the span into a `file:line:col` + snippet diagnostic now,
     // matching what `perry check` prints, instead of letting the bare
     // locationless message propagate to the top-level error sink.
-    let (mut hir_module, new_next_class_id) = match lower_result {
+    let mut hir_module = match lower_result {
         Ok(v) => v,
         Err(e) => {
+            ctx.class_ids.take_back(given);
             if let Some(rendered) = crate::commands::lower_diagnostic::render_compile_lower_error(
                 &e,
                 &source_file_path,
@@ -982,7 +990,6 @@ fn collect_module_one(
         }
     }
     super::cjs_wrap::capability_values::refine(&mut hir_module);
-    ctx.next_class_id = new_next_class_id;
 
     // #9599: Bun platform mode is a real global mode, not merely a direct-call
     // syntax rewrite. Seed `globalThis.Bun` before every module initializer so

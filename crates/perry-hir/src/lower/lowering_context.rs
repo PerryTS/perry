@@ -150,8 +150,8 @@ pub struct LoweringContext {
     pub(crate) next_global_id: GlobalId,
     /// Counter for generating unique function IDs
     pub(crate) next_func_id: FuncId,
-    /// Counter for generating unique class IDs
-    pub(crate) next_class_id: ClassId,
+    /// The program's class numbering, for this module's classes
+    pub(crate) class_ids: crate::ModuleClassIds,
     /// Counter for generating unique enum IDs
     pub(crate) next_enum_id: EnumId,
     /// Counter for generating unique interface IDs

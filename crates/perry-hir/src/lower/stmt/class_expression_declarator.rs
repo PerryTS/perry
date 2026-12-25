@@ -72,7 +72,7 @@ pub(super) fn lower_class_value_binding(
         // Allocate the class id under the outer binding, so that
         // `lower_class_from_ast` picks up the same id. The inner name is not
         // registered: it would leak out of the class body.
-        let class_id = ctx.fresh_class();
+        let class_id = ctx.fresh_class(bind_name);
         ctx.register_class(bind_name.to_string(), class_id);
         // The bind-name local holds ITS OWN class (see
         // inferred_class_bindings).

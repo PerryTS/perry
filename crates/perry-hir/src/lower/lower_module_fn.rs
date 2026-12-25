@@ -629,6 +629,41 @@ pub fn lower_module_full_with_browser_context(
     assign_class_fields: bool,
     browser_code_type: Option<crate::BrowserCodeType>,
 ) -> Result<(Module, ClassId)> {
+    let class_ids = crate::ClassIds::sequential(start_class_id);
+    let module = lower_module_full_with_class_ids(
+        ast_module,
+        name,
+        source_file_path,
+        &class_ids,
+        resolved_types,
+        imported_class_fields,
+        imported_class_accessors,
+        is_entry_module,
+        is_external_module,
+        platform_globals,
+        assign_class_fields,
+        browser_code_type,
+    )?;
+    Ok((module, class_ids.next_sequential()))
+}
+
+/// Lower one module of a program, whose classes take their ids from the
+/// program's numbering.
+#[allow(clippy::too_many_arguments)]
+pub fn lower_module_full_with_class_ids(
+    ast_module: &ast::Module,
+    name: &str,
+    source_file_path: &str,
+    class_ids: &crate::ClassIds,
+    resolved_types: Option<std::collections::HashMap<u32, Type>>,
+    imported_class_fields: Option<&crate::ImportedClassFields>,
+    imported_class_accessors: Option<&crate::ImportedClassAccessors>,
+    is_entry_module: bool,
+    is_external_module: bool,
+    platform_globals: &[&str],
+    assign_class_fields: bool,
+    browser_code_type: Option<crate::BrowserCodeType>,
+) -> Result<Module> {
     let native_mode = crate::native_mode::check_module(ast_module, source_file_path)?;
     let _destruct_names = crate::lower_patterns::DestructNumbering::begin();
     crate::patched_builtins::begin_direct_calls(source_file_path);
@@ -683,8 +718,7 @@ pub fn lower_module_full_with_browser_context(
     // #7177: salt on the module NAME (checkout-invariant), not the absolute
     // source path, so the same source compiled from two directories emits the
     // same `__perry_cap_*` symbols.
-    let mut ctx =
-        LoweringContext::with_class_id_start_salted(source_file_path, name, start_class_id);
+    let mut ctx = LoweringContext::with_class_ids_salted(source_file_path, name, class_ids);
     ctx.platform_globals
         .extend(platform_globals.iter().map(|name| (*name).to_string()));
     // Static imports are hoisted. Register `perry/native` type and value
@@ -1338,7 +1372,7 @@ pub fn lower_module_full_with_browser_context(
             }
             ctx.module_class_decl_names.insert(name.clone());
             if ctx.lookup_class(&name).is_none() {
-                let id = ctx.fresh_class();
+                let id = ctx.fresh_class(&name);
                 ctx.register_class(name.clone(), id);
             }
             // Collect static field/method names
@@ -1849,5 +1883,5 @@ pub fn lower_module_full_with_browser_context(
     module.local_source_spans = std::mem::take(&mut ctx.local_source_spans);
     module.module_lexical_ids = ctx.module_lexical_ids.clone();
 
-    Ok((module, ctx.next_class_id))
+    Ok(module)
 }

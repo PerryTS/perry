@@ -123,7 +123,7 @@ pub(super) fn bundle_extensions_into_ctx(
     args: &CompileArgs,
     ctx: &mut CompilationContext,
     visited: &mut HashSet<PathBuf>,
-    next_class_id: &mut perry_hir::ClassId,
+    class_ids: &perry_hir::ClassIds,
     skip_transforms: bool,
     progress: &VerboseProgress,
     mut parse_cache: Option<&mut ParseCache>,
@@ -149,7 +149,7 @@ pub(super) fn bundle_extensions_into_ctx(
             visited,
             format,
             args.target.as_deref(),
-            next_class_id,
+            class_ids,
             skip_transforms,
             progress,
             parse_cache.as_deref_mut(),
@@ -220,7 +220,7 @@ pub(super) fn rerun_collect_with_class_field_types(
     args: &CompileArgs,
     ctx: &mut CompilationContext,
     visited: &mut HashSet<PathBuf>,
-    next_class_id: &mut perry_hir::ClassId,
+    class_ids: &perry_hir::ClassIds,
     skip_transforms: bool,
     progress: &VerboseProgress,
     mut parse_cache: Option<&mut ParseCache>,
@@ -374,14 +374,18 @@ pub(super) fn rerun_collect_with_class_field_types(
     ctx.uses_worker_threads = false;
     ctx.worker_url_entries.clear();
     visited.clear();
-    *next_class_id = args.native_class_id_start.unwrap_or(1);
+    ctx.class_ids = match class_ids.plan(super::class_numbering::forced_band()?) {
+        Some(named) => named,
+        None => super::class_numbering::sequential(args),
+    };
+    let class_ids = &ctx.class_ids.clone();
     collect_modules_with_sources(
         &args.input,
         ctx,
         visited,
         format,
         args.target.as_deref(),
-        next_class_id,
+        class_ids,
         skip_transforms,
         progress,
         parse_cache.as_deref_mut(),
@@ -396,7 +400,7 @@ pub(super) fn rerun_collect_with_class_field_types(
                 visited,
                 format,
                 args.target.as_deref(),
-                next_class_id,
+                class_ids,
                 skip_transforms,
                 progress,
                 parse_cache.as_deref_mut(),
@@ -1398,7 +1402,10 @@ pub(super) fn run_native_instance_fixups(ctx: &mut CompilationContext) {
             // since the first local-fix in Pass A above.
             perry_hir::fix_local_native_instances(hir_module);
         });
-    perry_hir::monomorphize_modules(ctx.native_modules.iter_mut().map(|(_, module)| module));
+    perry_hir::monomorphize_program(
+        ctx.native_modules.iter_mut().map(|(_, module)| module),
+        &ctx.class_ids,
+    );
 }
 
 /// --- HarmonyOS Phase 2: harvest perry/ui App({body: ...}) into ArkUI ---

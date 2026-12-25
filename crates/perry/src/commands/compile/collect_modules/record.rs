@@ -20,11 +20,10 @@
 use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::{Debug, Write as _};
-use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
-use perry_hir::{ClassId, Module};
+use perry_hir::{ClassIds, Module, TakenClassIds};
 use perry_parser::reads::{
     self, digest_of, digest_of_text, each, Answer, Answers, Ask, Digest, Entry, Question,
 };
@@ -54,8 +53,8 @@ pub(crate) struct ModuleRecord {
     settings: Digest,
     /// Every question the work asked, with its answer.
     log: Vec<Entry>,
-    /// The class ids it gave out, from the first one it could take.
-    class_ids: Range<ClassId>,
+    /// What it took from the program's class numbering.
+    class_ids: TakenClassIds,
     /// All it added to the program, without the module itself.
     contribution: Contribution,
     /// The module it lowered, or finished and shared with the program.
@@ -94,7 +93,7 @@ impl ModuleRecord {
         ctx: &CompilationContext,
         files: &mut Answers,
         settings: Option<&Digest>,
-        next_class_id: ClassId,
+        class_ids: &ClassIds,
         same_input: impl FnOnce(&Outcome) -> bool,
     ) -> Option<String> {
         let Some(outcome) = self.outcome.as_ref().filter(|_| self.repeatable) else {
@@ -106,7 +105,7 @@ impl ModuleRecord {
         if !same_input(outcome) {
             return Some("another input".to_owned());
         }
-        if !self.class_ids.is_empty() && self.class_ids.start != next_class_id {
+        if !class_ids.gives_again(&self.class_ids) {
             return Some("class ids".to_owned());
         }
         let mut moved = None;
@@ -130,13 +129,12 @@ impl ModuleRecord {
     }
 
     /// Fold what the stage left into the program, as [`absorb`] did.
-    fn repeat(&mut self, ctx: &mut CompilationContext, next_class_id: &mut ClassId) {
+    fn repeat(&mut self, ctx: &mut CompilationContext, class_ids: &ClassIds) {
         reads::tell_again(&self.log);
         self.told = reads::take_told();
-        if self.class_ids.is_empty() {
-            self.class_ids = *next_class_id..*next_class_id;
-        }
-        *next_class_id = self.class_ids.end;
+        let given = class_ids.given();
+        class_ids.take_again(&self.class_ids);
+        self.class_ids = class_ids.taken_since(given);
         if self.contribution.has_lowered() {
             // Later modules ask whether what is installed changed.
             let linked = foreign_native_census::links_foreign_native_code(ctx);
@@ -269,7 +267,7 @@ impl WalkRecords {
         ctx: &CompilationContext,
         stage: Stage,
         path: &Path,
-        next_class_id: ClassId,
+        class_ids: &ClassIds,
         same_input: impl FnOnce(&Outcome) -> bool,
     ) -> Option<ModuleRecord> {
         let key = (self.walks.len(), stage, path.to_owned());
@@ -279,7 +277,7 @@ impl WalkRecords {
                 ctx,
                 &mut self.files,
                 self.walks.last(),
-                next_class_id,
+                class_ids,
                 same_input,
             ),
         };
@@ -341,7 +339,7 @@ pub(super) fn absorb(
     of: Option<(Stage, &Path)>,
     log: Vec<Entry>,
     mut out: Contribution,
-    class_ids: Range<ClassId>,
+    class_ids: TakenClassIds,
     repeatable: bool,
 ) {
     let Some((stage, path)) = of else {
@@ -386,13 +384,13 @@ pub(super) fn enter_again(
     ctx: &mut CompilationContext,
     asked_as: &Path,
     canonical: &Path,
-    next_class_id: &mut ClassId,
+    class_ids: &ClassIds,
 ) -> Option<ModuleDiscovery> {
     let mut records = ctx.walk_records.take()?;
     let same_input = |outcome: &Outcome| matches!(outcome, Outcome::Entered { asked_as: then, .. } if then == asked_as);
-    let record = records.take_over(ctx, Stage::Enter, canonical, *next_class_id, same_input);
+    let record = records.take_over(ctx, Stage::Enter, canonical, class_ids, same_input);
     let discovery = record.and_then(|mut record| {
-        record.repeat(ctx, next_class_id);
+        record.repeat(ctx, class_ids);
         let discovery = match &record.outcome {
             Some(Outcome::Entered {
                 children,
@@ -456,17 +454,17 @@ pub(super) fn entered(
 pub(super) fn finish_again(
     ctx: &mut CompilationContext,
     prepared: &PreparedModule,
-    next_class_id: &mut ClassId,
+    class_ids: &ClassIds,
 ) -> bool {
     let Some(mut records) = ctx.walk_records.take() else {
         return false;
     };
     let same_input = |outcome: &Outcome| matches!(outcome, Outcome::Finished { lowered } if Arc::ptr_eq(lowered, &prepared.hir_module));
     let path = &prepared.canonical;
-    let record = records.take_over(ctx, Stage::Finish, path, *next_class_id, same_input);
+    let record = records.take_over(ctx, Stage::Finish, path, class_ids, same_input);
     let again = record.is_some();
     if let Some(mut record) = record {
-        record.repeat(ctx, next_class_id);
+        record.repeat(ctx, class_ids);
         records.push(record);
     }
     ctx.walk_records = Some(records);
@@ -828,7 +826,7 @@ mod tests {
             &mut HashSet::new(),
             OutputFormat::Text,
             None,
-            &mut 1,
+            &perry_hir::ClassIds::sequential(1),
             false,
             &VerboseProgress::new(OutputFormat::Text, 0),
             None,

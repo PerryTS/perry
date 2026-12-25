@@ -15,7 +15,7 @@ pub(crate) fn collect_modules(
     visited: &mut HashSet<PathBuf>,
     format: OutputFormat,
     target: Option<&str>,
-    next_class_id: &mut perry_hir::ClassId,
+    class_ids: &perry_hir::ClassIds,
     skip_transforms: bool,
     progress: &VerboseProgress,
     parse_cache: Option<&mut ParseCache>,
@@ -26,7 +26,7 @@ pub(crate) fn collect_modules(
         visited,
         format,
         target,
-        next_class_id,
+        class_ids,
         skip_transforms,
         progress,
         parse_cache,
@@ -48,7 +48,7 @@ pub(crate) fn collect_modules_with_sources(
     visited: &mut HashSet<PathBuf>,
     format: OutputFormat,
     target: Option<&str>,
-    next_class_id: &mut perry_hir::ClassId,
+    class_ids: &perry_hir::ClassIds,
     skip_transforms: bool,
     progress: &VerboseProgress,
     parse_cache: Option<&mut ParseCache>,
@@ -68,7 +68,7 @@ pub(crate) fn collect_modules_with_sources(
             visited,
             format,
             target,
-            next_class_id,
+            class_ids,
             skip_transforms,
             progress,
             parse_cache,
@@ -95,7 +95,7 @@ pub(crate) fn collect_modules_with_sources(
             visited,
             format,
             target,
-            next_class_id,
+            class_ids,
             skip_transforms,
             progress,
             parse_cache,
@@ -115,7 +115,7 @@ fn walk_modules(
     visited: &mut HashSet<PathBuf>,
     format: OutputFormat,
     target: Option<&str>,
-    next_class_id: &mut perry_hir::ClassId,
+    class_ids: &perry_hir::ClassIds,
     skip_transforms: bool,
     progress: &VerboseProgress,
     mut parse_cache: Option<&mut ParseCache>,
@@ -188,13 +188,13 @@ fn walk_modules(
                     if !skip_transforms {
                         inline_pool::sync(ctx)?;
                     }
-                    if !record::finish_again(ctx, &prepared, next_class_id) {
+                    if !record::finish_again(ctx, &prepared, class_ids) {
                         let lowered = ctx.walk_records.is_some().then(|| {
                             // Kept for the module's record.
                             std::sync::Arc::clone(&prepared.hir_module)
                         });
                         let of = Some((Stage::Finish, canonical.as_path()));
-                        ModuleWalk::run_counting(ctx, of, next_class_id, |unit| {
+                        ModuleWalk::run_counting(ctx, of, class_ids, |unit| {
                             collect_module_finish(
                                 prepared,
                                 unit,
@@ -240,10 +240,10 @@ fn walk_modules(
 
             // A failed module's writes count too: the walk goes on after a
             // worker URL entry that does not compile.
-            let again = record::enter_again(ctx, &next_path, &canonical, next_class_id);
+            let again = record::enter_again(ctx, &next_path, &canonical, class_ids);
             let discovered = again.map(Ok).unwrap_or_else(|| {
                 let of = Some((Stage::Enter, canonical.as_path()));
-                let mut discovered = ModuleWalk::run_counting(ctx, of, next_class_id, |unit| {
+                let mut discovered = ModuleWalk::run_counting(ctx, of, class_ids, |unit| {
                     collect_module_one(
                         &next_path,
                         canonical.clone(),

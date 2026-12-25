@@ -331,7 +331,7 @@ export async function ui() {
         .unwrap();
 
         let mut visited = HashSet::new();
-        let mut next_class_id: perry_hir::ClassId = 1;
+        let class_ids = perry_hir::ClassIds::sequential(1);
         let progress = VerboseProgress::new(OutputFormat::Json, 0);
         super::super::collect_modules(
             &entry,
@@ -339,7 +339,7 @@ export async function ui() {
             &mut visited,
             OutputFormat::Json,
             None,
-            &mut next_class_id,
+            &class_ids,
             false,
             &progress,
             None,

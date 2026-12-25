@@ -227,9 +227,9 @@ pub(super) fn assign<'a>(
             .collect()
     };
     // R-CLASS-DECL-IMAGE: every compiled class below 2^16 has a declaration
-    // constant its module defines; the program table names them all, and an
-    // id two modules define is an error naming both (two definitions of the
-    // hidden `__perry_class_decl_{cid}` would not link). A catalog-only image
+    // constant its module defines; the program table names them all. An id two
+    // modules define is an error naming both, in the band or past it (two
+    // definitions of the hidden `__perry_class_decl_{cid}` would not link). A catalog-only image
     // keeps the registration call (it has no program table of its own).
     let (class_decls, surfaced_classes) = if dynamic_layouts {
         (Vec::new(), Vec::new())
@@ -237,7 +237,7 @@ pub(super) fn assign<'a>(
         let mut definer: std::collections::BTreeMap<u32, (&std::path::Path, bool)> =
             std::collections::BTreeMap::new();
         for (path, hir) in &ctx.native_modules {
-            for class in hir.classes.iter().filter(|c| c.id != 0 && c.id < 1 << 16) {
+            for class in hir.classes.iter().filter(|c| c.id != 0) {
                 let surfaced = perry_codegen::layout_ordinals::declaration_surfaced(class);
                 if let Some((other, _)) = definer.insert(class.id, (path.as_path(), surfaced)) {
                     return Err(anyhow!(
@@ -249,6 +249,7 @@ pub(super) fn assign<'a>(
                 }
             }
         }
+        definer.retain(|id, _| *id < 1 << 16);
         let surfaced = definer
             .iter()
             .filter(|(_, (_, s))| *s)

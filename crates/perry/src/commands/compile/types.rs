@@ -1639,6 +1639,8 @@ pub struct CompilationContext {
     pub expression_defines: BTreeMap<String, String>,
     pub parsed_defines: perry_parser::defines::Defines,
     pub resolve_inputs: BTreeSet<PathBuf>,
+    /// The program's class numbering.
+    pub(crate) class_ids: perry_hir::ClassIds,
     /// What each module read and left behind, when the program is recorded.
     pub(crate) walk_records: Option<Box<super::collect_modules::record::WalkRecords>>,
     /// Where the build notes the LLVM units of each module, when they are
@@ -1992,6 +1994,7 @@ impl CompilationContext {
             expression_defines: BTreeMap::new(),
             parsed_defines: perry_parser::defines::Defines::default(),
             resolve_inputs: BTreeSet::new(),
+            class_ids: perry_hir::ClassIds::sequential(1),
             walk_records: None,
             unit_names: None,
             cjs_wrap_debug_sources: HashMap::new(),
