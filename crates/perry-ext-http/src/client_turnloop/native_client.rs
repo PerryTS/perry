@@ -543,7 +543,7 @@ fn run(socket: &RootedSocket, effects: Vec<Effect>) {
                     );
                 }
             }
-            Effect::Ready(request) => crate::client_stream::flush(request),
+            Effect::Ready(request) => crate::client_stream::ready(request),
             Effect::InstallTls(plan) => {
                 arm_identity_check(socket, &plan);
                 let scope = TransientRootScope::enter();

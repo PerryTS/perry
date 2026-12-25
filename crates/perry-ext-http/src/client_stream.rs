@@ -663,6 +663,17 @@ pub(crate) fn open(handle: Handle) {
     flush(handle);
 }
 
+/// The connection is ready for the request. The transport says so outside any
+/// context, and the callbacks of what goes out now belong to the request.
+pub(crate) fn ready(handle: Handle) {
+    let async_id = request_of(handle).map_or(0, |request| request.async_id);
+    unsafe {
+        js_async_hooks_provider_enter(async_id);
+        flush(handle);
+        js_async_hooks_provider_leave(async_id);
+    }
+}
+
 /// Write what waits to the socket of the request, once it is connected.
 pub(crate) fn flush(handle: Handle) {
     if !client_turnloop::available() {

@@ -392,6 +392,7 @@ fn initialize_open_state(owner: f64, state: f64) {
     }
     for key in [
         "closeError",
+        provider::WRITE,
         "server",
         "serverGroup",
         "parser",
@@ -1204,12 +1205,16 @@ pub(crate) fn write(owner: f64, chunk: f64, encoding: f64, callback: f64) -> f64
     };
     // SAFETY: The preceding successful projection proves this payload is live; this access ends
     // before allocation or JS, and TLS results require a fresh generation check.
-    let below = unsafe {
+    let (below, waits) = unsafe {
         let fields = &mut (*payload).ext;
         let below = fields.queued < HIGH_WATER_MARK;
         fields.need_drain |= !below;
-        below
+        let heard = user != 0 || !below;
+        (below, heard && !corked && fields.queued != 0)
     };
+    if waits {
+        provider::wrote_in_part(owner.get());
+    }
     f64::from_bits(JsValue::from_bool(below).bits())
 }
 
@@ -1282,11 +1287,17 @@ fn flush_cork(owner: f64) {
     match result {
         // SAFETY: The retained link belongs to this agent; projection checks family/open lifecycle,
         // and field/core access ends before allocation or JS.
-        Ok(queued) => unsafe {
-            if let Ok(payload) = p::socket_ptr(socket) {
-                (*payload).ext.queued = queued;
+        Ok(queued) => {
+            let need_drain = unsafe {
+                p::socket_ptr(socket).is_ok_and(|payload| {
+                    (*payload).ext.queued = queued;
+                    (*payload).ext.need_drain
+                })
+            };
+            if queued != 0 && (user != 0 || need_drain) {
+                provider::wrote_in_part(owner.get());
             }
-        },
+        }
         Err(failure) => {
             let error = error(&failure.code, &failure.message());
             destroy(owner.get(), error);

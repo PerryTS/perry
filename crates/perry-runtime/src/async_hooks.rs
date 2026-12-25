@@ -1115,13 +1115,24 @@ fn init_resource_metadata(
         };
     }
     let _publication = crate::gc::GcSuppressScope::new();
-    let context = if execution_async_id_u64() == 0 && trigger_async_id != 0 {
-        resource_state::get(trigger_async_id)
-            .map(|meta| unsafe { (*meta).context.clone() })
-            .unwrap_or_else(crate::async_context::capture_context)
-    } else {
-        crate::async_context::capture_context()
+    let trigger = resource_state::get(trigger_async_id)
+        .filter(|_| execution_async_id_u64() == 0 && trigger_async_id != 0);
+    let context = match trigger {
+        Some(meta) => unsafe { (*meta).context.clone() },
+        None => crate::async_context::capture_context(),
     };
+    init_metadata_in(context, type_name, resource, trigger_async_id, owner)
+}
+
+/// Make the metadata of a resource whose callbacks run in `context`. The caller
+/// keeps the collector away from both.
+fn init_metadata_in(
+    context: crate::async_context::AsyncContextSnapshot,
+    type_name: &str,
+    resource: f64,
+    trigger_async_id: u64,
+    owner: resource_state::Owner,
+) -> AsyncResourceIds {
     let serial = next_async_id();
     AsyncResourceIds {
         async_id: resource_state::new(

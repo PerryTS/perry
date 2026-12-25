@@ -45,13 +45,16 @@ pub unsafe extern "C" fn js_async_hooks_owned_provider_new(
     ) {
         return super::TAG_UNDEFINED_F64;
     }
-    let ids = super::init_resource_metadata(
-        name,
-        owner.get_nanbox_f64(),
-        true,
-        trigger,
-        super::resource_state::Owner::Resource,
-    );
+    let kind = super::resource_state::Owner::Resource;
+    let ids = if matches!(name, "WRITEWRAP" | "SHUTDOWNWRAP") {
+        // A request belongs to the code that makes it, which has no execution
+        // id after an `await`. Only a handle inherits from its trigger then.
+        let _publication = crate::gc::GcSuppressScope::new();
+        let context = crate::async_context::capture_context();
+        super::init_metadata_in(context, name, owner.get_nanbox_f64(), trigger, kind)
+    } else {
+        super::init_resource_metadata(name, owner.get_nanbox_f64(), true, trigger, kind)
+    };
     let raw = crate::value::js_nanbox_get_pointer(owner.get_nanbox_f64());
     if let Some(payload) = super::resource_payload(raw) {
         payload.ids = ids;
