@@ -133,7 +133,7 @@ fn emit_fill_with_writeback(
 
 /// [`emit_fill_with_writeback`] for any mutator `call` that returns the
 /// receiver's (possibly new) head, boxed: `push` and the mutators below.
-fn emit_mutator_with_writeback(
+pub(crate) fn emit_mutator_with_writeback(
     ctx: &mut FnCtx<'_>,
     object: &Expr,
     recv_box: &str,
@@ -171,7 +171,7 @@ fn emit_mutator_with_writeback(
 
 /// The length of the array head `array_box`, the value `push` and `unshift`
 /// return.
-fn emit_new_length(ctx: &mut FnCtx<'_>, array_box: &str) -> String {
+pub(crate) fn emit_new_length(ctx: &mut FnCtx<'_>, array_box: &str) -> String {
     let handle = unbox_to_i64(ctx.block(), array_box);
     let len = crate::expr::array_length::emit_array_length_i32(ctx, &handle);
     ctx.block().uitofp(I32, &len, DOUBLE)
@@ -1060,12 +1060,11 @@ fn lower_array_arms(
                 // a corner case that doesn't fire on queue-shrink usage.
                 emit_mutator_with_writeback(ctx, object, recv_box, |ctx| {
                     let blk = ctx.block();
-                    let recv_handle = unbox_to_i64(blk, recv_box);
                     deleted_handle = blk.call(
                         I64,
                         "js_array_splice_values",
                         &[
-                            (I64, &recv_handle),
+                            (DOUBLE, recv_box),
                             (DOUBLE, &start_d),
                             (DOUBLE, &count_d),
                             (PTR, &items_ptr),
