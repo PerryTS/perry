@@ -1653,6 +1653,8 @@ pub struct CompilationContext {
     /// What the copies of loop helpers added to the modules so far
     /// (`perry_transform::inline::set_program_growth`).
     pub loop_copy_growth: perry_transform::inline::ProgramGrowth,
+    /// The exports each finished module assigns again (`assigned_imports`).
+    pub assigned_exports: HashMap<PathBuf, Option<HashSet<String>>>,
     /// Worker threads that prepare module sources ahead of the module walk.
     /// `None` sizes them from the available parallelism; `Some(0)` prepares
     /// every module on the walk thread. Output is the same either way.
@@ -1976,6 +1978,7 @@ impl CompilationContext {
             inline_functions: true,
             copied_frames_named: true,
             loop_copy_growth: Default::default(),
+            assigned_exports: HashMap::new(),
             source_prep_workers: None,
         }
     }

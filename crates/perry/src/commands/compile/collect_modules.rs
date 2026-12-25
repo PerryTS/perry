@@ -29,6 +29,7 @@ use super::{
     CompilationContext, JsModule, ParseCache,
 };
 
+mod assigned_imports;
 mod binding_faithfulness;
 mod crypto_ns;
 mod discovery;
