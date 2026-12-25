@@ -107,7 +107,8 @@ impl LlModule {
             self.add_outlined_helper(f);
         }
         for (name, mut line) in output.declarations {
-            if self.declared_names.insert(name.clone()) {
+            if !self.is_declared(&name) {
+                self.declared_names.insert(name.clone());
                 reloc.text(&mut line);
                 self.declarations.push((name, line));
             }

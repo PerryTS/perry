@@ -28,6 +28,11 @@ unsafe extern "C" {
 
     /// Called when the UIWindowScene connects. Native libraries implement this
     /// to create their window, Metal view, and wgpu surface.
+    ///
+    /// Also called once with a null scene from `didFinishLaunching`. On iOS the
+    /// Info.plist names `PerrySceneDelegate` as scene delegate, so the library
+    /// must ignore that call and wait for the scene. tvOS bundles have no scene
+    /// manifest; there the null call is the one that creates the window.
     fn perry_scene_will_connect(scene: *const c_void);
 }
 
@@ -112,15 +117,14 @@ fn register_fallback_scene_delegate() {
     }
 }
 
-/// App delegate — calls perry_scene_will_connect to create the window.
-/// We pass the scene as null; the native lib creates the window without a scene.
+/// App delegate — calls perry_scene_will_connect with a null scene, from which
+/// the native lib creates the window of an app without a scene manifest.
 unsafe extern "C" fn did_finish_launching(
     _this: *mut c_void,
     _sel: *const c_void,
     _app: *const c_void,
     _opts: *const c_void,
 ) -> bool {
-    // Create window directly from didFinishLaunching (no scene lifecycle)
     perry_scene_will_connect(std::ptr::null());
     true
 }

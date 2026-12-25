@@ -2,6 +2,7 @@ use perry_hir::types::{FuncId, LocalId};
 use perry_hir::walker::{walk_expr_children, walk_expr_children_mut};
 use perry_hir::{Class, Expr, Function, ImportSpecifier, Module, Stmt};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::sync::Arc;
 
 use super::*;
 
@@ -185,6 +186,8 @@ pub fn gather_cross_module_functions(module: &Module) -> HashMap<String, Functio
         .map(|(_, id)| *id)
         .collect();
 
+    // One copy of the module's tables, and none for a module without a candidate.
+    let mut tables = None;
     let mut out = HashMap::new();
     for (exported_name, root_id) in &module.exported_functions {
         let mut visiting = HashSet::new();
@@ -245,13 +248,20 @@ pub fn gather_cross_module_functions(module: &Module) -> HashMap<String, Functio
             (&a.origin, &a.imported, &a.local).cmp(&(&b.origin, &b.imported, &b.local))
         });
         required.dedup();
+        let (kinds, sources, texts) = tables.get_or_insert_with(|| {
+            (
+                Arc::new(module.native_function_kinds.clone()),
+                Arc::new(module.native_function_sources.clone()),
+                Arc::new(module.closure_source_text.clone()),
+            )
+        });
         out.insert(
             exported_name.clone(),
             FunctionCandidate {
                 source_module: module.name.clone(),
-                native_function_kinds: module.native_function_kinds.clone(),
-                native_function_sources: module.native_function_sources.clone(),
-                source_texts: module.closure_source_text.clone(),
+                native_function_kinds: Arc::clone(kinds),
+                native_function_sources: Arc::clone(sources),
+                source_texts: Arc::clone(texts),
                 root_id: *root_id,
                 functions: graph,
                 required_extern_imports: required,
@@ -577,7 +587,7 @@ fn walk_stmts(stmts: &[Stmt], visit: &mut impl FnMut(&Expr)) {
 /// source-module ID.
 pub(crate) fn localize_cross_module_functions(
     module: &mut Module,
-    candidates: &HashMap<(String, String), FunctionCandidate>,
+    candidates: &dyn FunctionCandidates,
 ) {
     if candidates.is_empty() {
         return;
@@ -606,7 +616,7 @@ pub(crate) fn localize_cross_module_functions(
                         .entry((ImportOrigin::new(&import.source, path), imported.clone()))
                         .or_insert_with(|| local.clone());
                     let key = (path.clone(), imported.clone());
-                    if candidates.contains_key(&key) {
+                    if candidates.candidate(&key).is_some() {
                         aliases_by_candidate
                             .entry(key.clone())
                             .or_default()
@@ -637,7 +647,7 @@ pub(crate) fn localize_cross_module_functions(
     let mut pending_imports: BTreeMap<ImportOrigin, BTreeSet<(String, String)>> = BTreeMap::new();
     let mut alias_counter = 0usize;
     while let Some(key) = queue.pop_front() {
-        let Some(candidate) = candidates.get(&key) else {
+        let Some(candidate) = candidates.candidate(&key) else {
             continue;
         };
         for required in &candidate.required_extern_imports {
@@ -667,7 +677,7 @@ pub(crate) fn localize_cross_module_functions(
                 required.origin.resolved_path.clone(),
                 required.imported.clone(),
             );
-            if candidates.contains_key(&dependency_key)
+            if candidates.candidate(&dependency_key).is_some()
                 && selected.len() < MAX_LOCALIZED_FUNCTION_ROOTS
             {
                 aliases_by_candidate
@@ -736,7 +746,7 @@ pub(crate) fn localize_cross_module_functions(
     let mut localized_texts = Vec::new();
 
     for key in selected {
-        let Some(candidate) = candidates.get(&key) else {
+        let Some(candidate) = candidates.candidate(&key) else {
             continue;
         };
         let mut func_id_remap = HashMap::new();
@@ -1521,9 +1531,12 @@ mod native_lineage_tests {
         };
         let candidate = FunctionCandidate {
             source_module: "source.mjs".into(),
-            native_function_sources: HashMap::from([(1, source(1)), (2, source(2))]),
-            native_function_kinds: HashMap::from([(1, 0), (2, 1)]),
-            source_texts: HashMap::new(),
+            native_function_sources: std::sync::Arc::new(HashMap::from([
+                (1, source(1)),
+                (2, source(2)),
+            ])),
+            native_function_kinds: std::sync::Arc::new(HashMap::from([(1, 0), (2, 1)])),
+            source_texts: Default::default(),
             root_id: 1,
             functions: vec![root],
             required_extern_imports: vec![],

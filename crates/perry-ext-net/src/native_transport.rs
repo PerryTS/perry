@@ -333,6 +333,16 @@ pub fn listen_tcp(
 ) -> Result<tl::Endpoint, tl::NetError> {
     crate::payload_server::listen_tcp(owner, host, port, backlog, reuse_port, no_delay, tls_config)
 }
+
+/// Listen on a Unix socket or a Windows named pipe.
+pub fn listen_pipe(
+    owner: f64,
+    path: &str,
+    backlog: u32,
+    tls_config: Option<std::sync::Arc<crate::ServerTls>>,
+) -> Result<(), tl::NetError> {
+    crate::payload_server::listen_pipe(owner, path, backlog, tls_config)
+}
 pub fn socket_link(owner: f64) -> Result<OwnerLink, PayloadMiss> {
     socket::transport_link(owner)
 }
@@ -815,7 +825,7 @@ pub fn tls_installed(owner: f64) -> bool {
 /// The error message of a client whose peer ended before the handshake was done.
 pub use crate::payload_tls::ENDED_BEFORE_SECURE;
 pub fn receive_tls(owner: f64, bytes: &[u8]) {
-    crate::payload_tls::receive(owner, bytes);
+    crate::payload_tls::receive(owner, bytes, false);
 }
 
 /// The Socket a completion of `link` is for: the `TLSSocket` that wraps the

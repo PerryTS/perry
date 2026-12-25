@@ -238,8 +238,8 @@ pub(crate) use native_record::{array_kind_fact, effect_fact, raw_f64_layout_fact
 pub(crate) use object_literal::lower_object_literal;
 pub(crate) use pod_record::{
     copy_pod_local, lower_and_store_initial_pod_field, lower_pod_local_reassignment,
-    materialize_pod_local, materialize_pod_value_copy, try_lower_pod_field_get,
-    try_lower_pod_field_set,
+    materialize_pod_local, materialize_pod_value_copy, new_materialized_slot,
+    sync_assigned_pod_global, try_lower_pod_field_get, try_lower_pod_field_set,
 };
 pub(crate) use proven_view_access::{
     index_is_exact_i32_shape, is_proven_u32_view_read, local_is_proven_int_store_view,
@@ -273,12 +273,12 @@ pub(crate) use write_barrier::{
     emit_jsvalue_slot_store_pointer_tested_known, emit_jsvalue_slot_store_value_tested,
     emit_layout_note_slot_on_block, emit_may_carry_heap_pointer_check,
     emit_root_nanbox_store_for_expr, emit_root_nanbox_store_on_block,
-    emit_scalar_aware_store_gated_on_pointerness, emit_write_barrier,
-    emit_write_barrier_birth_slots_generation_tested, emit_write_barrier_slot_generation_tested,
-    emit_write_barrier_slot_on_block, emit_write_barrier_slot_value_and_generation_tested,
-    lower_array_super_init, lower_event_emitter_async_resource_subclass_init,
-    lower_event_emitter_subclass_init, lower_node_stream_super_init, lower_stream_super_init,
-    SlotStore, StoredValue, EVENT_EMITTER_INIT_KEYS,
+    emit_scalar_aware_store_gated_on_pointerness, emit_write_barrier_birth_slots_generation_tested,
+    emit_write_barrier_slot_generation_tested, emit_write_barrier_slot_on_block,
+    emit_write_barrier_slot_value_and_generation_tested, lower_array_super_init,
+    lower_event_emitter_async_resource_subclass_init, lower_event_emitter_subclass_init,
+    lower_node_stream_super_init, lower_stream_super_init, SlotStore, StoredValue,
+    EVENT_EMITTER_INIT_KEYS,
 };
 
 // Issue #1098 phase 3: the `FnCtx` definition stays in this trunk, but its
@@ -3664,6 +3664,7 @@ mod index_set_packed_loop;
 mod index_set_rep;
 mod index_set_typed_array;
 mod instance_misc1;
+pub(crate) mod member_base;
 mod member_update;
 pub(crate) mod proto_key_guard;
 mod typed_array_rmw;

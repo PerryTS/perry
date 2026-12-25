@@ -321,6 +321,19 @@ pub enum NativeAbiType {
     /// Opaque native handle with runtime ownership, nullability, and thread
     /// validation metadata.
     Handle(NativeHandleAbi),
+    /// An object of a native file, held by regular code. The same address gives
+    /// the same handle while that handle is alive. A manifest has no spelling
+    /// for it.
+    NativeObject(NativeHandleAbi),
+    /// A typed array of one class for the length of a call, as two slots: the
+    /// address of its first element and an `i32` with its `u32` length. Native
+    /// files use it; a manifest has no spelling for it. Param-only.
+    NumberArray {
+        /// The runtime's number for the class (`KIND_*`).
+        kind: u8,
+        /// `null` lowers to `(NULL, 0)` instead of throwing.
+        nullable: bool,
+    },
     /// Opaque native promise boundary handle with completion metadata.
     Promise(NativePromiseAbi),
     /// Pointer to a verifier-backed C-layout POD record.
@@ -477,6 +490,8 @@ impl NativeAbiType {
             Self::Bytes => "bytes",
             Self::OptionalF64 => "f64?",
             Self::Handle(_) => "handle",
+            Self::NativeObject(_) => "native_object",
+            Self::NumberArray { .. } => "number_array",
             Self::Promise(_) => "promise",
             Self::Pod(_) => "pod",
             Self::PodAndCount(_) => "pod+count",
@@ -506,7 +521,10 @@ impl NativeAbiType {
     pub fn abi_slot_count(&self) -> usize {
         match self {
             Self::Void => 0,
-            Self::BufferAndLen { .. } | Self::Bytes | Self::PodAndCount(_) => 2,
+            Self::BufferAndLen { .. }
+            | Self::Bytes
+            | Self::PodAndCount(_)
+            | Self::NumberArray { .. } => 2,
             _ => 1,
         }
     }
@@ -514,7 +532,7 @@ impl NativeAbiType {
     /// Return the optional handle type metadata attached to `handle<T>`.
     pub fn handle_type(&self) -> Option<&str> {
         match self {
-            Self::Handle(abi) => abi.type_name.as_deref(),
+            Self::Handle(abi) | Self::NativeObject(abi) => abi.type_name.as_deref(),
             _ => None,
         }
     }
@@ -522,7 +540,7 @@ impl NativeAbiType {
     /// Return the native handle runtime ABI contract.
     pub fn handle_abi(&self) -> Option<&NativeHandleAbi> {
         match self {
-            Self::Handle(abi) => Some(abi),
+            Self::Handle(abi) | Self::NativeObject(abi) => Some(abi),
             _ => None,
         }
     }
@@ -598,6 +616,7 @@ impl NativeAbiType {
         !matches!(
             self,
             Self::BufferAndLen { .. }
+                | Self::NumberArray { .. }
                 | Self::OptionalF64
                 | Self::Pod(_)
                 | Self::PodAndCount(_)
@@ -615,12 +634,15 @@ impl NativeAbiType {
             Self::BigU64 | Self::BigI64 => "bigint",
             Self::Void => "void",
             Self::Promise(_) => "Promise<any>",
-            Self::Handle(_) | Self::Ptr | Self::JsValue | Self::Json => "any",
+            Self::Handle(_) | Self::NativeObject(_) | Self::Ptr | Self::JsValue | Self::Json => {
+                "any"
+            }
             Self::Pod(_) => "object",
             Self::PodAndCount(_) => "PerryPodView<any>",
             Self::BufferAndLen { nullable: false } => "ArrayBuffer | ArrayBufferView",
             Self::BufferAndLen { nullable: true } => "ArrayBuffer | ArrayBufferView | null",
             Self::Bytes => "ArrayBuffer | ArrayBufferView",
+            Self::NumberArray { .. } => "ArrayBufferView",
             Self::OptionalF64 => "number | undefined",
             Self::I8
             | Self::I16
@@ -661,6 +683,13 @@ impl fmt::Display for NativeAbiType {
             // Distinct from the strict spelling: the object cache keys native
             // signatures by this text, and the two lower to different guards.
             Self::BufferAndLen { nullable: true } => f.write_str("buffer+len?"),
+            Self::NumberArray { kind, nullable } => {
+                write!(
+                    f,
+                    "number_array<{kind}>{}",
+                    if *nullable { "?" } else { "" }
+                )
+            }
             Self::Pod(pod) => write!(f, "{pod}"),
             Self::PodAndCount(pod) => {
                 if let Some(name) = pod.name.as_deref() {

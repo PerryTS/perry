@@ -73,6 +73,20 @@ keys and EC keys on the same curve.
 **Compatibility limits:** `diffieHellman` does not take X448 or `dh` keys. On
 WASI, primes come from a slower pure Rust search.
 
+### Private keys in PEM text
+
+`crypto.createPrivateKey`, and every call that takes a private key, reads the
+first private key of a text. Certificates, parameters and other text can stand
+before and after it. The base64 lines can have any length; after an empty line
+in the block they must have 64 characters, as in Node. A text without a private
+key throws `ERR_OSSL_UNSUPPORTED`.
+
+**Compatibility limits:** DSA, DH, Ed448, X448 and SLH-DSA keys, RSA keys with
+more than two primes, and EC keys on curves other than P-256, P-384, P-521 and
+secp256k1 or with explicit parameters can be imported and exported as `pkcs8`,
+but not used: every other use throws. Their `asymmetricKeyDetails` is empty.
+Keys encrypted with `Proc-Type` and `DEK-Info` are not read.
+
 ### Ed25519 and X25519 JWK keys
 
 `crypto.createPrivateKey` and `crypto.createPublicKey` import an OKP JWK

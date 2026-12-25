@@ -27,10 +27,12 @@ mod classes;
 pub use classes::*;
 mod jsvalue;
 pub use jsvalue::jsvalue_to_encoded_socket_bytes;
+pub mod listen_args;
 pub mod native_transport;
 mod payload_callbacks;
 mod payload_closed;
 mod payload_delivery;
+pub use payload_delivery::push_after_eof;
 mod payload_events;
 mod payload_io;
 mod payload_lookup;
@@ -48,6 +50,10 @@ mod payload_socket;
 mod payload_tests;
 mod payload_tls;
 mod payload_transport;
+mod payload_unshift;
+pub use payload_unshift::{
+    socket_unshift_bytes, unshift_after_end, unshift_bytes, unshift_refused,
+};
 #[cfg(test)]
 mod test_async_shims;
 use crate::tls::TlsClientConfigData;

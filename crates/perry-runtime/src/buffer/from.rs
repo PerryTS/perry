@@ -1054,7 +1054,15 @@ pub extern "C" fn js_buffer_alloc_fill_value(
     unsafe {
         super::store::set_length(buf as usize, size);
     }
-    js_buffer_fill_value_range(buf, fill_value.get_nanbox_f64(), 0, i32::MAX, encoding)
+    unsafe { fill_value_range(buf, fill_value.get_nanbox_f64(), 0, i32::MAX, encoding) }
+}
+
+/// The buffer cell a receiver word names (a pointer value or a raw address), or
+/// `None` when it names no byte buffer.
+#[inline]
+pub(super) fn buffer_receiver(buf: *mut BufferHeader) -> Option<*mut BufferHeader> {
+    let addr = crate::value::addr_class::receiver_addr(buf as u64);
+    super::is_registered_buffer(addr).then_some(addr as *mut BufferHeader)
 }
 
 /// Fill an existing buffer with a byte value. Returns the same buffer pointer.
@@ -1073,19 +1081,20 @@ pub extern "C" fn js_buffer_fill_range(
     start: i32,
     end: i32,
 ) -> *mut BufferHeader {
-    if buf.is_null() || (buf as u64) < 0x1000 {
-        return buf;
+    match buffer_receiver(buf) {
+        Some(buf) => unsafe { fill_byte_range(buf, value, start, end) },
+        None => buf,
     }
-    // Strip NaN-boxing tags if present
-    let buf = {
-        let bits = buf as u64;
-        let top16 = (bits >> 48) as u16;
-        if top16 >= 0x7FF8 {
-            (bits & 0x0000_FFFF_FFFF_FFFF) as *mut BufferHeader
-        } else {
-            buf
-        }
-    };
+}
+
+/// # Safety
+/// `buf` is a byte cell.
+unsafe fn fill_byte_range(
+    buf: *mut BufferHeader,
+    value: i32,
+    start: i32,
+    end: i32,
+) -> *mut BufferHeader {
     unsafe {
         let len = super::store::validated_length(buf as usize);
         let start = if start < 0 {
@@ -1119,18 +1128,23 @@ pub extern "C" fn js_buffer_fill_value_range(
     end: i32,
     encoding: i32,
 ) -> *mut BufferHeader {
-    if buf.is_null() || (buf as u64) < 0x1000 {
-        return buf;
+    match buffer_receiver(buf) {
+        Some(buf) => unsafe { fill_value_range(buf, fill_value, start, end, encoding) },
+        None => buf,
     }
-    let buf = {
-        let bits = buf as u64;
-        let top16 = (bits >> 48) as u16;
-        if top16 >= 0x7FF8 {
-            (bits & 0x0000_FFFF_FFFF_FFFF) as *mut BufferHeader
-        } else {
-            buf
-        }
-    };
+}
+
+/// [`js_buffer_fill_value_range`] of a receiver the caller has classified.
+///
+/// # Safety
+/// `buf` is a byte cell.
+pub(crate) unsafe fn fill_value_range(
+    buf: *mut BufferHeader,
+    fill_value: f64,
+    start: i32,
+    end: i32,
+    encoding: i32,
+) -> *mut BufferHeader {
     let value = crate::JSValue::from_bits(fill_value.to_bits());
     // Node repeats encoded strings and the raw byte window of a view.
     // Everything else goes through ToNumber once, before borrowing the
@@ -1158,7 +1172,7 @@ pub extern "C" fn js_buffer_fill_value_range(
         let target = handles.root_raw_mut_ptr(buf);
         let number = crate::builtins::js_number_coerce(fill_value);
         let bits = crate::value::dyn_to_int32(number);
-        return target.with_mut_ptr(|buf| js_buffer_fill_range(buf, bits, start, end));
+        return target.with_mut_ptr(|buf| unsafe { fill_byte_range(buf, bits, start, end) });
     };
     if source.is_empty() {
         if start < end && unsafe { super::store::validated_length(buf as usize) } != 0 {

@@ -580,6 +580,22 @@ pub enum Cons {
     /// call's own `spread-args` List (template `tm`, `SpreadPosArgs`): what
     /// reaches the node from elsewhere binds the join. Per token (monotone).
     SpreadForeign { tm: TmplId, dst: NodeId },
+    /// Rule R-SPREAD-REST (`solve/rest_spread.rs`), on the rest node of a
+    /// run bound by a call whose one spread is its last argument: index `j`
+    /// of each rest array of the node holds what the call's argument
+    /// position `n + j` holds, as a named parameter does under rule
+    /// SPREAD-POS: of the tokens at `src` their read under the constant
+    /// index `j + d` (`d` = the run's named parameters minus the call's
+    /// plain arguments), and all of `joined` and `foreign` (values no
+    /// position is known for). Indices below `-d` are plain arguments.
+    /// `region`: the throw region of the positional reads.
+    RestSpread {
+        src: NodeId,
+        joined: NodeId,
+        foreign: NodeId,
+        d: i32,
+        region: NodeId,
+    },
     /// R9READ6 rule T6: a local `x` where `typeof x === s` held, `s`
     /// "string", "number", "boolean" or "undefined": only its primitives
     /// of `mask` (the one type with that typeof result, ECMA-262 13.5.3)
@@ -1372,6 +1388,16 @@ pub enum Cons {
         start: NodeId,
         end: NodeId,
     },
+    /// Rule R-STR-FINITE (i): the node is the receiver or the key of an
+    /// index read `recv[key]` whose receiver may be a String (10.4.3.5
+    /// StringGetOwnProperty): `dst` holds the code unit of every constant
+    /// at the one constant index (`Model::str_at`); any one-unit String or
+    /// `undefined` otherwise.
+    StrAt {
+        dst: NodeId,
+        recv: NodeId,
+        key: NodeId,
+    },
     /// Rule M7: the node is the pattern operand of the `new RegExp(P)` that
     /// made `tok` (`Model::regexp_pattern`).
     RegExpPattern { tok: Tok },
@@ -1577,6 +1603,7 @@ impl Cons {
                 | Cons::StrReplace { .. }
                 | Cons::StrIndex { .. }
                 | Cons::StrSubstring { .. }
+                | Cons::StrAt { .. }
                 | Cons::Falsy { .. }
                 | Cons::ClassReplace { .. }
                 | Cons::RegExpPattern { .. }
@@ -1606,6 +1633,20 @@ impl Cons {
                 | Cons::NotUndefined { .. }
                 | Cons::PrimEqual { .. }
                 | Cons::PrimNoneOf { .. }
+        )
+    }
+
+    /// Rule R-KEY-OBJECT: the rules attached to a computed key's node whose
+    /// tokens are key values ToPropertyKey converts (ECMA-262 7.1.19).
+    pub fn converts_key(&self) -> bool {
+        matches!(
+            self,
+            Cons::IdxKey { .. }
+                | Cons::IdxOwnKey { .. }
+                | Cons::IdxKeyCall { .. }
+                | Cons::StoreIndexed { .. }
+                | Cons::DefineAnyKey { .. }
+                | Cons::DeleteKeyed { .. }
         )
     }
 
@@ -1659,6 +1700,7 @@ impl Cons {
                 | Cons::DeclaredArm { .. }
                 | Cons::StrIndex { .. }
                 | Cons::StrSubstring { .. }
+                | Cons::StrAt { .. }
                 | Cons::LenPermuted { .. }
                 | Cons::CopyLen { .. }
                 | Cons::ElemUndef { .. }
@@ -1758,6 +1800,7 @@ impl Cons {
             Cons::SpreadPosSrc { .. } => "spreadpossrc",
             Cons::EventsPart { .. } => "eventspart",
             Cons::SpreadForeign { .. } => "spreadforeign",
+            Cons::RestSpread { .. } => "restspread",
             Cons::TypeIs { .. } => "typeis",
             Cons::NotBuffer { .. } => "notbuffer",
             Cons::CallableValues { .. } => "callablevalues",
@@ -1860,6 +1903,7 @@ impl Cons {
             Cons::StrReplace { .. } => "strreplace",
             Cons::StrIndex { .. } => "strindex",
             Cons::StrSubstring { .. } => "strsubstring",
+            Cons::StrAt { .. } => "strat",
             Cons::ClassReplace { .. } => "classreplace",
             Cons::RegExpPattern { .. } => "regexppattern",
             Cons::ViewedBuffer { .. } => "viewedbuffer",
@@ -1960,6 +2004,7 @@ impl Cons {
             | Cons::Super { .. }
             | Cons::StrIndex { .. }
             | Cons::StrSubstring { .. }
+            | Cons::StrAt { .. }
             | Cons::StrReplace { .. }
             | Cons::ClassReplace { .. }
             | Cons::Captures { .. }
@@ -1972,6 +2017,7 @@ impl Cons {
             // prototypes, holder accessors or ⊤; a literal's birth field; ENUM3's
             // any-key value watch, PXENUMV).
             Cons::InterpRuns { .. }
+            | Cons::RestSpread { .. }
             | Cons::Identity { .. }
             | Cons::MapKeyed { .. }
             | Cons::Detached

@@ -185,9 +185,10 @@ pub(super) fn emit_close_listeners(session_handle: i64) {
 }
 
 pub(crate) fn has_pending_h2_events() -> bool {
+    let agent = perry_ffi::agent_post::current_agent();
     H2_PENDING_EVENTS
         .lock()
-        .map(|q| !q.is_empty())
+        .map(|q| q.iter().any(|(owner, _)| *owner == agent))
         .unwrap_or(false)
 }
 
@@ -198,6 +199,17 @@ pub(crate) fn has_active_h2_clients() -> bool {
     crate::server::server::activity::has_active_servers()
 }
 
+/// Take this agent's events that `select` picks out of the shared queue.
+fn own_events(
+    pending: &mut Vec<(u64, Http2PendingEvent)>,
+    mut select: impl FnMut(&Http2PendingEvent) -> bool,
+) -> impl Iterator<Item = Http2PendingEvent> {
+    let agent = perry_ffi::agent_post::current_agent();
+    pending
+        .extract_if(.., move |(owner, event)| *owner == agent && select(event))
+        .map(|(_, event)| event)
+}
+
 pub(crate) fn process_pending_h2_events() -> i32 {
     // Drain into the SCANNED thread-local (super::H2_DRAINED_EVENTS), not a
     // bare local: every event dispatched below can run arbitrary JS and
@@ -205,7 +217,7 @@ pub(crate) fn process_pending_h2_events() -> i32 {
     // visible to scan_h2_pending_event_roots until their turn.
     let count = {
         let drained: Vec<Http2PendingEvent> = match H2_PENDING_EVENTS.lock() {
-            Ok(mut q) => q.drain(..).collect(),
+            Ok(mut q) => own_events(&mut q, |_| true).collect(),
             Err(_) => return 0,
         };
         let n = drained.len() as i32;
@@ -236,12 +248,12 @@ fn process_session_h2_events(session_handle: i64) {
 /// Move the events of `session_handle` to the front of the scanned queue and
 /// count them. A listener the pump called can close the session while its later
 /// events wait there, ahead of those still pending.
-fn session_events_first(session_handle: i64, pending: &mut Vec<Http2PendingEvent>) -> usize {
+fn session_events_first(session_handle: i64, pending: &mut Vec<(u64, Http2PendingEvent)>) -> usize {
     let own = |event: &Http2PendingEvent| event_session(event) == Some(session_handle);
     super::H2_DRAINED_EVENTS.with(|d| {
         let mut d = d.borrow_mut();
         let (mut first, rest): (VecDeque<_>, VecDeque<_>) = d.drain(..).partition(own);
-        first.extend(pending.extract_if(.., |event| own(event)));
+        first.extend(own_events(pending, own));
         let count = first.len();
         first.extend(rest);
         *d = first;
@@ -599,7 +611,7 @@ mod tests {
             d.clear();
             d.extend([event(other, "other"), event(closing, "drained")]);
         });
-        let mut pending = vec![event(other, "waiting"), event(closing, "pending")];
+        let mut pending = vec![(0, event(other, "waiting")), (0, event(closing, "pending"))];
 
         assert_eq!(session_events_first(closing, &mut pending), 2);
         assert_eq!(pending.len(), 1);

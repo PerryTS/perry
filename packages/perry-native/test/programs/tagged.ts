@@ -1,10 +1,25 @@
+"use native"
 import { addressOf, free, fromAddress, type u32, type u64 } from "@perryts/native"
 
 // A page reference: the address of a loaded page, or a page number with the
 // lowest bit set.
-export class Page {
+class Page {
   id: u32 = 0
   lsn: u64 = 0n
+}
+
+export function load(id: u32): Page {
+  const page = new Page()
+  page.id = id
+  return page
+}
+
+export function pageAt(ref: u64): Page {
+  return fromAddress(Page, ref)
+}
+
+export function release(page: Page): void {
+  free(page)
 }
 
 export function loaded(page: Page): u64 {

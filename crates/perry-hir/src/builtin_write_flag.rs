@@ -21,21 +21,10 @@ static DIRECT_MEMBERS: std::sync::Mutex<String> = std::sync::Mutex::new(String::
 
 /// The members the finished program calls directly
 /// ([`crate::patched_builtins::direct_members`]), set once every module is
-/// lowered. `main` hands them to the runtime guard; an object-cache input of
+/// lowered, and again when the solve stops at its limit. `main` hands them to the runtime guard; an object-cache input of
 /// the entry module.
 pub fn set_direct_members(members: String) {
     *DIRECT_MEMBERS.lock().unwrap() = members;
-}
-
-/// Members (`holder.member`, one a line) of the namespace pairs that took their
-/// intrinsic without a verdict (`namespace_pairs::take_intrinsic_arms`), after
-/// [`set_direct_members`].
-pub fn add_direct_members(bound: std::collections::BTreeSet<String>) {
-    let mut members = DIRECT_MEMBERS.lock().unwrap();
-    let mut all: std::collections::BTreeSet<String> =
-        members.split_inclusive('\n').map(String::from).collect();
-    all.extend(bound);
-    *members = all.into_iter().collect();
 }
 
 /// The members `main` arms the guard with; none when the guard is off.

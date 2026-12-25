@@ -158,7 +158,9 @@ A program can open the connections itself, as in Node:
 - An `options.agent` that is no `http.Agent` needs an `addRequest(req, options)`,
   which answers with `req.onSocket(socket)`. Without one the request throws
   `ERR_INVALID_ARG_TYPE`.
-- `options.createConnection` serves a request that names no agent.
+- `options.createConnection` serves a request that names no agent. In the options
+  it gets, `path` is the one of the socket: `socketPath`, or `undefined` for a
+  TCP connection. The path of the request is not there.
 - An Agent's own options win over the request's, as in Node: `lookup`, `family`,
   `host`, `port` and `socketPath` decide where it connects, and an `https.Agent`'s
   `key`, `cert`, `pfx`, `secureContext`, TLS versions, `ciphers`, `sigalgs` and
@@ -334,6 +336,27 @@ server's. So do not rely on `SNICallback` to refuse clients.
 Driven through `hyper-util`'s `auto::Builder`, so an HTTP/1.1 client
 (curl without `--http2`) and an HTTP/2 client (curl with `--http2`)
 hit the same handler over the same port.
+
+### `server.listen()` of `tls` and `http2` servers
+
+`tls.createServer()` and `http2.createSecureServer()` servers take the arguments
+Node takes: `listen(port, host, backlog, callback)`, `listen(path)`, and an
+options object with `port`, `host`, `path`, `backlog`, `exclusive`, `reusePort`
+and `signal`. A failed bind gives `'error'` with Node's `code`, `errno`,
+`syscall`, `address` and `port`, and `close()` removes the socket file of a path.
+
+Not supported: `ipv6Only`, and listening on a descriptor or another server's
+handle, which throws.
+
+Two differences from Node are deliberate:
+
+- An `http2` server also takes its host from `listen({ port, hostname })`, and
+  from a string after another argument, as in `listen({ port }, host)`. A `tls`
+  server takes the last form too. Node ignores them and listens on every
+  address.
+- `close()` of a server on a path removes only the socket file that the server
+  created. Node removes whatever file has that name then, also after
+  `process.chdir()` or when another program replaced it.
 
 ### `http2.connect(url)` and `session.request(headers)`
 

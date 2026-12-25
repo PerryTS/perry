@@ -366,7 +366,7 @@ pub(crate) mod tests {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         events
             .iter()
-            .filter_map(|event| match event {
+            .filter_map(|(_, event)| match event {
                 Http2PendingEvent::ClientError {
                     session_handle: h,
                     message,
@@ -501,7 +501,7 @@ pub(crate) mod tests {
         let events = H2_PENDING_EVENTS
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        assert!(!events.iter().any(|event| matches!(
+        assert!(!events.iter().any(|(_, event)| matches!(
             event,
             Http2PendingEvent::ClientClose { session_handle, .. } if *session_handle == handle
         )));
@@ -582,7 +582,7 @@ pub(crate) mod tests {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let queued: Vec<(String, Option<String>)> = events
             .iter()
-            .filter_map(|event| match event {
+            .filter_map(|(_, event)| match event {
                 Http2PendingEvent::ClientError {
                     session_handle: h,
                     message,

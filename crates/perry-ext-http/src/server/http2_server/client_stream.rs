@@ -74,6 +74,7 @@ pub(super) fn open(session_handle: i64, args: &[f64]) -> f64 {
 
 fn create(session_handle: i64, method: String) -> i64 {
     let stream = register_handle(Http2StreamHandle {
+        owner_agent: perry_ffi::agent_post::current_agent(),
         session_handle,
         id: 0,
         pending: true,

@@ -86,12 +86,12 @@ use worker_pump::start_stdin_reader;
 
 use worker_options::{WorkerOptions, WorkerResourceLimits};
 use worker_surface::{
-    empty_object, js_worker_threads_worker_off, js_worker_threads_worker_on,
-    js_worker_threads_worker_once, js_worker_threads_worker_post_message,
-    js_worker_threads_worker_ref, js_worker_threads_worker_reload,
-    js_worker_threads_worker_terminate, js_worker_threads_worker_unref, worker_id_from_receiver,
-    worker_object, worker_profile_handle, worker_readable_stream_object,
-    worker_resource_limits_object,
+    empty_object, js_worker_threads_is_worker, js_worker_threads_worker_off,
+    js_worker_threads_worker_on, js_worker_threads_worker_once,
+    js_worker_threads_worker_post_message, js_worker_threads_worker_ref,
+    js_worker_threads_worker_reload, js_worker_threads_worker_terminate,
+    js_worker_threads_worker_unref, worker_id_from_receiver, worker_object, worker_profile_handle,
+    worker_readable_stream_object, worker_resource_limits_object,
 };
 
 // JSON functions are in perry-stdlib/src/framework/json.rs (behind http-server feature).
@@ -773,6 +773,10 @@ unsafe extern "C" {
 /// The microtask/nextTick queues are `perry_thread_local!` either way, so
 /// draining those is confined to this worker.
 fn pump_worker_microtasks() {
+    // One turn of the loop runs its timers and immediates once, as Node does:
+    // an immediate that queues the next one leaves the poll, and with it this
+    // worker's sockets and messages, a turn in between.
+    let mut timers_ran = false;
     // Bounded so a job queue that re-arms itself cannot wedge the worker here.
     for _ in 0..4096 {
         // This worker's own events first (its child processes, ptys, fs
@@ -784,7 +788,9 @@ fn pump_worker_microtasks() {
         // (see the spawn body), this fires only timers whose closures live in
         // this worker's arena. That is what lets `await` of a timer — or of
         // anything a timer ultimately resolves — resume inside a worker.
-        ran += perry_runtime::timer::js_await_loop_tick_timers();
+        if !std::mem::replace(&mut timers_ran, true) {
+            ran += perry_runtime::timer::js_await_loop_tick_timers();
+        }
         // This worker's native completions (#11433 tags each with its owner
         // agent, so this settles only promises in this worker's heap): a
         // fetch's response lands here once a turn of the worker's own loop
@@ -1558,6 +1564,8 @@ fn worker_new_started(
                                 // timers and native completions still keep this agent alive.
                                 if CURRENT_WORKER_CLOSE_REQUESTED.with(Cell::get)
                                     || perry_runtime::event_pump::perry_has_work() == 0
+                                        && perry_runtime::timer::js_callback_timer_has_pending()
+                                            == 0
                                 {
                                     break 'reload;
                                 }
@@ -1766,6 +1774,8 @@ static KEEP_WT_WORKER_REMOVE_EVENT_LISTENER: extern "C" fn(i64, f64, i64) -> f64
 static KEEP_WT_WORKER_TERMINATE: extern "C" fn(i64) -> f64 = js_worker_threads_worker_terminate;
 #[used(compiler)]
 static KEEP_WT_WORKER_RELOAD: extern "C" fn(i64) -> f64 = js_worker_threads_worker_reload;
+#[used(compiler)]
+static KEEP_WT_IS_WORKER: extern "C" fn(f64) -> i32 = js_worker_threads_is_worker;
 #[used(compiler)]
 static KEEP_WT_WORKER_REF: extern "C" fn(i64) -> f64 = js_worker_threads_worker_ref;
 #[used(compiler)]

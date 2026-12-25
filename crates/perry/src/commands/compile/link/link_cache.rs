@@ -42,6 +42,9 @@ const LINK_ENV_VARS: &[&str] = &[
 pub(in crate::commands::compile) struct LinkCacheStatus {
     pub(super) linked: bool,
     state: Option<LinkCacheState>,
+    /// `PERRY_INCR_VERIFY`: this link could have been skipped; the hash of the
+    /// executable it must produce again.
+    must_equal: Option<String>,
 }
 
 impl LinkCacheStatus {
@@ -49,6 +52,7 @@ impl LinkCacheStatus {
         Self {
             linked: true,
             state,
+            must_equal: None,
         }
     }
 
@@ -56,7 +60,20 @@ impl LinkCacheStatus {
         Self {
             linked: false,
             state: Some(state),
+            must_equal: None,
         }
+    }
+
+    /// `PERRY_INCR_VERIFY`: the finished executable of a link that could have
+    /// been skipped is the one that was there.
+    pub(in crate::commands::compile) fn check_relinked(&self, exe: &Path) -> anyhow::Result<()> {
+        if let Some(expected) = &self.must_equal {
+            let (hash, _) = hash_file_with_size(exe)?;
+            if hash != *expected {
+                anyhow::bail!("internal error: relinking equal inputs changed the executable");
+            }
+        }
+        Ok(())
     }
 
     pub(in crate::commands::compile) fn stats(&self) -> LinkCacheStats {
@@ -106,7 +123,8 @@ struct SearchDir {
 struct LinkFingerprintContext<'a> {
     cwd: PathBuf,
     exe_path: &'a Path,
-    object_identities: std::collections::HashSet<String>,
+    /// The link's objects: absolute path -> place among them.
+    object_identities: std::collections::HashMap<String, usize>,
     stats: LinkCacheInputStats,
     lib_dirs: Vec<SearchDir>,
     framework_dirs: Vec<SearchDir>,
@@ -182,6 +200,12 @@ pub(super) fn prepare_link_cache_status(
         return LinkCacheStatus::linked(Some(state));
     };
     if manifest.output_hash == output_hash && manifest.output_size == output_size {
+        if super::super::incr_verify::enabled() {
+            return LinkCacheStatus {
+                must_equal: Some(output_hash),
+                ..LinkCacheStatus::linked(Some(state))
+            };
+        }
         LinkCacheStatus::skipped(state)
     } else {
         LinkCacheStatus::linked(Some(state))
@@ -199,7 +223,7 @@ fn compute_link_cache_state(
     let cwd = command_cwd(cmd);
     let output_identity = absolute_output_identity_from(exe_path, &cwd);
     let mut hasher = Sha256::new();
-    feed_hash_field(&mut hasher, "schema", "perry-link-cache-v2");
+    feed_hash_field(&mut hasher, "schema", "perry-link-cache-v3");
     feed_hash_field(&mut hasher, "target", target.unwrap_or("native"));
     feed_hash_field(&mut hasher, "output", &output_identity);
 
@@ -209,19 +233,19 @@ fn compute_link_cache_state(
         feed_file_fingerprint_from(&mut hasher, "perry", &exe, &cwd)?;
     }
 
+    // An object is its place on the line and its content. Its path is not an
+    // input: every compile stages the objects it writes in a directory of its
+    // own (`object_staging`), and the linker reads no name from it.
     let mut stats = LinkCacheInputStats::default();
     for (idx, obj_path) in obj_paths.iter().enumerate() {
         feed_hash_field(&mut hasher, "object-index", &idx.to_string());
         if let Some(fingerprint) = trusted_object_fingerprint(obj_path, obj_fingerprints.get(idx)) {
-            feed_hash_field(
-                &mut hasher,
-                "object-file",
-                &absolute_path_identity_from(obj_path, &cwd),
-            );
             feed_hash_field(&mut hasher, "object-fingerprint", fingerprint);
             stats.object_fingerprints_used += 1;
         } else {
-            feed_file_fingerprint_from(&mut hasher, "object-file", obj_path, &cwd)?;
+            let (hash, size) = hash_file_with_size(obj_path).ok()?;
+            feed_hash_field(&mut hasher, "object-size", &size.to_string());
+            feed_hash_field(&mut hasher, "object-sha256", &hash);
             stats.object_files_hashed += 1;
         }
     }
@@ -231,7 +255,8 @@ fn compute_link_cache_state(
         exe_path,
         object_identities: obj_paths
             .iter()
-            .map(|path| absolute_path_identity_from(path, &cwd))
+            .enumerate()
+            .map(|(idx, path)| (absolute_path_identity_from(path, &cwd), idx))
             .collect(),
         stats,
         lib_dirs: library_path_search_dirs(cmd, &cwd),
@@ -437,8 +462,8 @@ fn feed_explicit_file_arg(
         return Some(());
     }
     let candidate_identity = absolute_path_identity_from(&candidate, &ctx.cwd);
-    if ctx.object_identities.contains(&candidate_identity) {
-        feed_hash_field(hasher, role, &candidate_identity);
+    if let Some(idx) = ctx.object_identities.get(&candidate_identity) {
+        feed_hash_field(hasher, role, &format!("<object {idx}>"));
         return Some(());
     }
     if candidate.is_file() {
@@ -711,11 +736,39 @@ fn feed_file_fingerprint_from(
     cwd: &Path,
 ) -> Option<()> {
     let identity = absolute_path_identity_from(path, cwd);
-    let (hash, size) = hash_file_with_size(path).ok()?;
+    let digest = input_file_digest(path)?;
     feed_hash_field(hasher, role, &identity);
-    feed_hash_field(hasher, "file-size", &size.to_string());
-    feed_hash_field(hasher, "file-sha256", &hash);
+    feed_hash_field(hasher, "file-content", &digest);
     Some(())
+}
+
+/// The content digest of a file the link reads and no build step writes while
+/// the compiler runs (an archive), read once per process: again only when its
+/// size or modification time changed.
+pub(in crate::commands::compile) fn input_file_digest(path: &Path) -> Option<String> {
+    type Known = std::collections::HashMap<PathBuf, (u64, std::time::SystemTime, String)>;
+    static KNOWN: std::sync::Mutex<Option<Known>> = std::sync::Mutex::new(None);
+    let meta = fs::metadata(path).ok()?;
+    let archive = path
+        .extension()
+        .is_some_and(|ext| ext == "a" || ext == "lib");
+    let stamp = meta.modified().ok().filter(|_| archive);
+    if let Some(modified) = stamp {
+        let known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((size, at, digest)) = known.as_ref().and_then(|known| known.get(path)) {
+            if *size == meta.len() && *at == modified {
+                return Some(digest.clone());
+            }
+        }
+    }
+    let (hash, size) = hash_file_with_size(path).ok()?;
+    let digest = format!("{size}:{hash}");
+    if let Some(modified) = stamp {
+        let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = (meta.len(), modified, digest.clone());
+        known.get_or_insert_default().insert(path.into(), entry);
+    }
+    Some(digest)
 }
 
 fn hash_file_with_size(path: &Path) -> std::io::Result<(String, u64)> {
@@ -914,6 +967,48 @@ mod tests {
         assert!(status.stats().linked);
         assert!(!status.stats().skipped);
         status.stats()
+    }
+
+    /// Every compile stages its objects in a directory of its own.
+    #[test]
+    fn an_object_is_its_place_and_content_not_its_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path();
+        let output = project.join("app");
+        fs::write(&output, b"binary-v1").unwrap();
+        let staged = |stage: &str, contents: [&[u8]; 2]| {
+            let stage = project.join(stage);
+            fs::create_dir_all(&stage).unwrap();
+            let paths = vec![stage.join("a.o"), stage.join("b.o")];
+            for (path, content) in paths.iter().zip(contents) {
+                fs::write(path, content).unwrap();
+            }
+            let mut cmd = fake_link_command(project, &paths[0], &output);
+            cmd.arg(&paths[1]);
+            (cmd, paths)
+        };
+        let (cmd, paths) = staged("objs-1", [b"one", b"two"]);
+        write_manifest_for(project, &cmd, &output, &paths);
+        let (cmd, paths) = staged("objs-2", [b"one", b"two"]);
+        let stats = assert_skips(project, &cmd, &output, &paths);
+        assert_eq!(stats.object_files_hashed, 2);
+        let (cmd, paths) = staged("objs-3", [b"two", b"one"]);
+        assert_links(project, &cmd, &output, &paths);
+        let (cmd, paths) = staged("objs-4", [b"one", b"2wo"]);
+        assert_links(project, &cmd, &output, &paths);
+    }
+
+    #[test]
+    fn a_relink_that_must_equal_the_old_output_is_checked() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = dir.path().join("app");
+        fs::write(&output, b"binary-v1").unwrap();
+        let mut status = LinkCacheStatus::linked(None);
+        status.check_relinked(&output).unwrap();
+        status.must_equal = Some(hash_file_with_size(&output).unwrap().0);
+        status.check_relinked(&output).unwrap();
+        fs::write(&output, b"binary-v2").unwrap();
+        assert!(status.check_relinked(&output).is_err());
     }
 
     #[test]

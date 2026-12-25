@@ -273,6 +273,7 @@ fn classify(m: &Model, n: NodeId, c: &Cons, ruled: &mut Ruled) -> Use {
         // calling, constructing or defining on a Number throws or does
         // nothing with it.
         Cons::Store { .. }
+        | Cons::RestSpread { .. }
         | Cons::BirthField { .. }
         | Cons::Spread { .. }
         | Cons::SpreadFrom { .. }
@@ -331,6 +332,7 @@ fn classify(m: &Model, n: NodeId, c: &Cons, ruled: &mut Ruled) -> Use {
         | Cons::StrReplace { .. }
         | Cons::StrIndex { .. }
         | Cons::StrSubstring { .. }
+        | Cons::StrAt { .. }
         | Cons::ClassReplace { .. }
         | Cons::RegExpPattern { .. }
         | Cons::ViewedBuffer { .. }

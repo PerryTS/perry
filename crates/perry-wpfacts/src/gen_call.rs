@@ -235,8 +235,9 @@ impl<'a> Gen<'a> {
                 let o = self.expr(fx, proxy);
                 let a = self.m.atom(s);
                 let (call, ret) = self.new_call(ThisArg::Node(o), args, spread);
+                let at = self.callee_gate(fx, o);
                 self.m.cons(
-                    o,
+                    at,
                     Cons::MCall {
                         key: Key::Named(a),
                         call,
@@ -256,8 +257,9 @@ impl<'a> Gen<'a> {
                 let (call, ret) = self.new_call(ThisArg::Node(o), args, spread);
                 match self.read_key(fx.module, key) {
                     Key::Named(a) => {
+                        let at = self.callee_gate(fx, o);
                         self.m.cons(
-                            o,
+                            at,
                             Cons::MCall {
                                 key: Key::Named(a),
                                 call,
@@ -266,8 +268,9 @@ impl<'a> Gen<'a> {
                     }
                     Key::Any(_) => {
                         let shape = self.key_shape(fx.module, key);
+                        let at = self.callee_gate(fx, o);
                         self.m.cons(
-                            o,
+                            at,
                             Cons::IdxMCall {
                                 idx: i,
                                 call,
@@ -402,8 +405,9 @@ impl<'a> Gen<'a> {
                     Some(callee) => self.m.cons(callee, Cons::Call { call }),
                     None => {
                         self.m.named_calls.insert(call, (a, o));
+                        let at = self.callee_gate(fx, o);
                         self.m.cons(
-                            o,
+                            at,
                             Cons::MCall {
                                 key: Key::Named(a),
                                 call,
@@ -427,8 +431,9 @@ impl<'a> Gen<'a> {
                 }
                 match self.read_key(fx.module, index) {
                     Key::Named(a) => {
+                        let at = self.callee_gate(fx, o);
                         self.m.cons(
-                            o,
+                            at,
                             Cons::MCall {
                                 key: Key::Named(a),
                                 call,
@@ -440,8 +445,9 @@ impl<'a> Gen<'a> {
                     // it may name (`Cons::IdxMCall`).
                     Key::Any(_) => {
                         let shape = self.key_shape(fx.module, index);
+                        let at = self.callee_gate(fx, o);
                         self.m.cons(
-                            o,
+                            at,
                             Cons::IdxMCall {
                                 idx: i,
                                 call,
@@ -464,6 +470,7 @@ impl<'a> Gen<'a> {
             {
                 let t = self.m.tok(TokKind::Builtin(BuiltinNs::GlobalThis));
                 let recv = self.tok_node(t);
+                let recv = self.callee_gate(fx, recv);
                 let key = self.m.atom(name);
                 self.mcall(recv, Key::Named(key), args, spread)
             }
@@ -942,7 +949,8 @@ impl<'a> Gen<'a> {
         match callee {
             Some(c) => {
                 let (call, ret) = self.new_call(ThisArg::Undef, args, spread);
-                self.m.cons(c, Cons::New { call });
+                let at = self.callee_gate(fx, c);
+                self.m.cons(at, Cons::New { call });
                 ret
             }
             None => self.new_builtin(fx, name, args, spread),
@@ -974,14 +982,14 @@ impl<'a> Gen<'a> {
     /// `new Name(...)` of a name that is not a program class: a builtin.
     pub(crate) fn new_builtin(
         &mut self,
-        _fx: &Fx,
+        fx: &Fx,
         name: &str,
         args: Vec<NodeId>,
         spread: Vec<NodeId>,
     ) -> NodeId {
         if let Some((n, offset)) = self.dv_buf_arg.take() {
             if name == "DataView" && args.first() == Some(&n) && spread.is_empty() {
-                crate::dv_watch::watch(&mut self.m, n, _fx.module, offset);
+                crate::dv_watch::watch(&mut self.m, n, fx.module, offset);
             }
         }
         // `new Array(k)` of an integer literal: the length its birth has,
@@ -1038,6 +1046,7 @@ impl<'a> Gen<'a> {
         let mark = self.m.tok(TokKind::Builtin(BuiltinNs::Other));
         self.m.add_tok(h, mark);
         let name = self.m.atom(name);
+        let h = self.callee_gate(fx, h);
         self.m.cons(h, Cons::NewNamed { name, call });
         ret
     }
@@ -1180,6 +1189,7 @@ impl<'a> Gen<'a> {
         let (call, ret) = self.new_call(ThisArg::Node(fx.this), args, spread);
         let a = self.m.atom(method);
         let homes = self.super_homes(fx);
+        let homes = self.callee_gate(fx, homes);
         self.super_access(homes, fx.this, Key::Named(a), ChainAct::Call(call));
         ret
     }
@@ -1803,8 +1813,9 @@ impl<'a> Gen<'a> {
         let a = self.m.atom(member);
         let (call, ret) = self.new_call(ThisArg::Node(recv), args, spread);
         self.m.named_calls.insert(call, (a, recv));
+        let at = self.callee_gate(fx, recv);
         self.m.cons(
-            recv,
+            at,
             Cons::MCall {
                 key: Key::Named(a),
                 call,

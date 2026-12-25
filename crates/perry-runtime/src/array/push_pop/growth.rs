@@ -216,8 +216,11 @@ impl Drop for GrowInPlaceTestGuard {
 /// before) now covers indices whose elements still live in its named layout.
 /// A read below `capacity` is a slot read and never consults that layout, so
 /// every such element moves into its slot here; otherwise it would read as a
-/// hole from now on. An index with an accessor or with attributes stays where
-/// it is: the descriptor path answers for it before any slot is read.
+/// hole from now on. An index with an accessor stays where it is: the
+/// descriptor path answers for it before any slot is read, and its slot only
+/// says that the element is there. Attributes of a data
+/// element stay with its key in the named layout, as for an element that was in
+/// the store when it was defined; only its value moves.
 ///
 /// Returns the live head (the removals from the named layout are rooted).
 ///
@@ -226,7 +229,10 @@ impl Drop for GrowInPlaceTestGuard {
 /// `[0, capacity)` are initialized.
 #[cold]
 #[inline(never)]
-pub(super) unsafe fn adopt_sparse_indices(arr: *mut ArrayHeader) -> *mut ArrayHeader {
+pub(super) unsafe fn adopt_sparse_indices(
+    arr: *mut ArrayHeader,
+    old_capacity: u32,
+) -> *mut ArrayHeader {
     let covered = (*arr).capacity.min((*arr).length);
     let mut adopted: Vec<u32> = crate::array::named_props::array_named_property_names(arr, false)
         .into_iter()
@@ -244,20 +250,42 @@ pub(super) unsafe fn adopt_sparse_indices(arr: *mut ArrayHeader) -> *mut ArrayHe
     for index in adopted {
         let key = index.to_string();
         let arr = head.with_mut_ptr::<ArrayHeader, _>(|head_ptr| head_ptr);
-        if descriptors
-            && (crate::object::get_accessor_descriptor(arr as usize, &key).is_some()
-                || crate::object::get_property_attrs(arr as usize, &key).is_some())
-        {
-            continue;
-        }
+        let attrs = if descriptors {
+            // The key of an element that was in the store already carries only
+            // its attributes: its value is the slot's.
+            if index < old_capacity {
+                continue;
+            }
+            if crate::object::get_accessor_descriptor(arr as usize, &key).is_some() {
+                // The slot of an accessor holds `undefined`, as for one defined
+                // inside the store: a hole is not listed as an own key.
+                crate::array::note_array_slot(arr, index as usize, crate::value::TAG_UNDEFINED);
+                continue;
+            }
+            crate::object::get_property_attrs(arr as usize, &key)
+                .filter(|attrs| !(attrs.writable() && attrs.enumerable() && attrs.configurable()))
+        } else {
+            None
+        };
         let Some(value) = crate::array::named_props::array_named_property_get_by_name(arr, &key)
         else {
             continue;
         };
         crate::array::note_array_slot(arr, index as usize, value.to_bits());
+        if attrs.is_some() {
+            // A key that is not configurable is not deleted.
+            head.with_mut_ptr::<ArrayHeader, _>(|head_ptr| {
+                crate::object::clear_property_attrs(head_ptr as usize, &key)
+            });
+        }
         head.with_mut_ptr::<ArrayHeader, _>(|head_ptr| {
             crate::array::named_props::array_named_property_delete_by_name(head_ptr, &key)
         });
+        if let Some(attrs) = attrs {
+            head.with_mut_ptr::<ArrayHeader, _>(|head_ptr| {
+                crate::object::set_property_attrs(head_ptr as usize, key, attrs)
+            });
+        }
     }
     head.with_mut_ptr::<ArrayHeader, _>(|head_ptr| head_ptr)
 }

@@ -135,6 +135,28 @@ fn rebuild_short_circuit_spine(frames: Vec<SpineFrame>, live: Expr) -> Expr {
         })
 }
 
+/// `delete o?.a.b`: delete the member at the live end of the chain. A chain
+/// that stopped has nothing to delete, and the operator gives `true`.
+pub(crate) fn lower_optional_delete(
+    ctx: &mut LoweringContext,
+    chain: &ast::OptChainExpr,
+) -> Result<Expr> {
+    let mut value = lower_opt_chain_expr(ctx, chain)?;
+    let mut bindings = Vec::new();
+    while let Expr::ScopedTemp { id, value: v, body } = value {
+        bindings.push((id, *v));
+        value = *body;
+    }
+    let (live, mut frames) = split_short_circuit_spine(value);
+    for frame in &mut frames {
+        if let SpineFrame::Guard(_, stopped, _) = frame {
+            **stopped = Expr::Bool(true);
+        }
+    }
+    let deleted = rebuild_short_circuit_spine(frames, Expr::Delete(Box::new(live)));
+    Ok(bind_bases(deleted, bindings))
+}
+
 fn bind_bases(mut body: Expr, bindings: Vec<(LocalId, Expr)>) -> Expr {
     for (id, value) in bindings.into_iter().rev() {
         body = Expr::ScopedTemp {

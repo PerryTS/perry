@@ -68,6 +68,79 @@ pub(super) fn pull(stream: f64) -> bool {
     true
 }
 
+/// A `read()` on a paused stream took a chunk. node's `read()` calls `_read`
+/// for the next one, whose arrival is the next 'readable'. Here the buffer of
+/// an array source already holds every item, so the event is queued directly.
+pub(super) fn chunk_taken(stream: f64) {
+    if !constructors::reads_a_source(stream)
+        || readable_is_flowing(stream)
+        || stream_hidden_ended(stream)
+        || stream_destroyed(stream)
+    {
+        return;
+    }
+    if get_hidden_value(stream, READABLE_SOURCE_ITERATOR_KEY).is_none() {
+        queue_readable_event(stream);
+        return;
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    let tick = js_closure_alloc(crate::fn_info!(pull_for_listener, 0), 1);
+    js_closure_set_capture_f64(tick, 0, stream.get_nanbox_f64());
+    crate::builtins::js_queue_next_tick(tick as i64);
+}
+
+/// Whether only 'readable' listeners read this `from()` stream. node's
+/// `resume()` leaves such a stream out of flowing mode: a drain would take the
+/// chunks before the listener reads them.
+pub(super) fn read_by_listener(stream: f64) -> bool {
+    if !constructors::reads_a_source(stream) {
+        return false;
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    let listeners = |event: &'static [u8]| {
+        let event = literal_string_value(event);
+        stream_listener_count_for_event(stream.get_nanbox_f64(), event)
+    };
+    listeners(b"readable") > 0
+        && listeners(b"data") == 0
+        && crate::array::js_array_length(raw_ptr_from_value(pipe_destinations(
+            stream.get_nanbox_f64(),
+        )) as *const crate::array::ArrayHeader)
+            == 0
+}
+
+/// Whether the stream itself takes the items of its source, so that a direct
+/// `next()` on the source would take one from its other readers. A Duplex
+/// always does.
+pub(super) fn pulls_by_itself(stream: f64) -> bool {
+    has_writable_side(stream)
+        || readable_is_flowing(stream)
+        || has_truthy_hidden(
+            stream,
+            readable_from_promises::hidden_readable_from_promise_pending_key(),
+        )
+}
+
+/// Without a 'readable' listener nothing is pulled: `for await` after a first
+/// `read()` calls the source's `next()` itself, and a pull would take its item.
+extern "C" fn pull_for_listener(
+    closure: *const ClosureHeader,
+    _this: crate::closure::JsThis,
+) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(js_closure_get_capture_f64(closure, 0));
+    let event = literal_string_value(b"readable");
+    if stream_listener_count_for_event(stream.get_nanbox_f64(), event) > 0
+        && !readable_is_flowing(stream.get_nanbox_f64())
+        && !readable_chunks_nonempty(stream.get_nanbox_f64())
+    {
+        invoke_read_once(stream.get_nanbox_f64());
+    }
+    f64::from_bits(TAG_UNDEFINED)
+}
+
 extern "C" fn next_fulfilled(
     closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
@@ -100,6 +173,7 @@ extern "C" fn next_fulfilled(
         destroy_stream(stream.get_nanbox_f64(), box_pointer(error.cast()));
         return f64::from_bits(TAG_UNDEFINED);
     };
+    read_more::note_push(stream.get_nanbox_f64());
     if done {
         mark_stream_ended(stream.get_nanbox_f64());
     } else {
@@ -125,10 +199,16 @@ extern "C" fn next_fulfilled(
             chunks.with_const_ptr(box_pointer),
         );
     }
+    let flowing = readable_is_flowing(stream.get_nanbox_f64());
+    if done && !flowing {
+        queue_readable_event(stream.get_nanbox_f64());
+    }
     if done && !readable_chunks_nonempty(stream.get_nanbox_f64()) {
         schedule_readable_end(stream.get_nanbox_f64());
-    } else if readable_is_flowing(stream.get_nanbox_f64()) {
+    } else if flowing {
         schedule_readable_from_drain(stream.get_nanbox_f64());
+    } else {
+        schedule_readable_event(stream.get_nanbox_f64());
     }
     f64::from_bits(TAG_UNDEFINED)
 }

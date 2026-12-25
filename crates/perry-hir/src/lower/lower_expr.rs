@@ -39,7 +39,8 @@ pub(crate) use arm_bin::lower_bin_expr;
 pub(crate) use arm_class::lower_class_expr;
 pub(crate) use arm_ident::{class_binding_read, lower_ident_expr};
 pub(crate) use arm_optchain::{
-    lower_chain_reference_call, lower_opt_chain_expr, parenthesized_chain_member,
+    lower_chain_reference_call, lower_opt_chain_expr, lower_optional_delete,
+    parenthesized_chain_member,
 };
 pub(crate) use arm_unary::lower_unary_expr;
 pub(crate) use assignment::lower_expr_assignment;

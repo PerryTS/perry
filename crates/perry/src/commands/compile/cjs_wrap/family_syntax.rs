@@ -238,7 +238,7 @@ impl Visit for Scan {
 
     fn visit_unary_expr(&mut self, u: &ast::UnaryExpr) {
         if u.op == ast::UnaryOp::Delete {
-            if let ast::Expr::Member(m) = u.arg.as_ref() {
+            if let Some(m) = perry_hir::patched_builtins::member_of(&u.arg) {
                 self.write_member(m);
             }
         }

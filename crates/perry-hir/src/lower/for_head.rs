@@ -28,6 +28,8 @@ pub(crate) enum ForHeadBinding {
     /// `for (x …)` / `for ((x) …)` where `x` resolves to an existing
     /// binding — plain assignment each iteration (the binding leaks).
     AssignLocal { name: String, id: LocalId },
+    /// `for (x …)` inside `with`, whose object may have the name.
+    AssignInWith { name: String },
     /// `for (x.y …)` / `for (x[k] …)` — member store each iteration.
     AssignMember { member: ast::MemberExpr },
     /// `for ([a, b] …)` with pre-existing targets — destructuring
@@ -87,21 +89,9 @@ pub(crate) fn predefine_for_head(
             }
         }
         ast::ForHead::Pat(pat) => match pat.as_ref() {
-            ast::Pat::Ident(ident) => {
-                let name = ident.id.sym.to_string();
-                let id = ctx
-                    .lookup_local(&name)
-                    .unwrap_or_else(|| ctx.define_sloppy_implicit_global(name.clone()));
-                Ok(ForHeadBinding::AssignLocal { name, id })
-            }
+            ast::Pat::Ident(ident) => Ok(assign_ident(ctx, ident.id.sym.to_string())),
             ast::Pat::Expr(expr) => match unwrap_parens_expr(expr) {
-                ast::Expr::Ident(ident) => {
-                    let name = ident.sym.to_string();
-                    let id = ctx
-                        .lookup_local(&name)
-                        .unwrap_or_else(|| ctx.define_sloppy_implicit_global(name.clone()));
-                    Ok(ForHeadBinding::AssignLocal { name, id })
-                }
+                ast::Expr::Ident(ident) => Ok(assign_ident(ctx, ident.sym.to_string())),
                 ast::Expr::Member(member) => Ok(ForHeadBinding::AssignMember {
                     member: member.clone(),
                 }),
@@ -123,6 +113,16 @@ pub(crate) fn predefine_for_head(
         },
         _ => Err(anyhow!("Unsupported for-in/for-of left-hand side")),
     }
+}
+
+fn assign_ident(ctx: &mut LoweringContext, name: String) -> ForHeadBinding {
+    if !ctx.active_with_envs_for_ident(&name).is_empty() {
+        return ForHeadBinding::AssignInWith { name };
+    }
+    let id = ctx
+        .lookup_local(&name)
+        .unwrap_or_else(|| ctx.define_sloppy_implicit_global(name.clone()));
+    ForHeadBinding::AssignLocal { name, id }
 }
 
 /// Phase B: build the per-iteration statements that bind/assign `source`
@@ -175,6 +175,9 @@ pub(crate) fn for_head_binding_stmts(
             let source = ctx.guard_store(*id, name, source, 0);
             Ok(vec![Stmt::Expr(Expr::LocalSet(*id, Box::new(source)))])
         }
+        ForHeadBinding::AssignInWith { name } => Ok(vec![Stmt::Expr(
+            super::expr_assign::lower_ident_assignment(ctx, name.clone(), Box::new(source), 0)?,
+        )]),
         ForHeadBinding::AssignMember { member } => {
             let object = Box::new(lower_expr(ctx, &member.obj)?);
             let assign = match &member.prop {

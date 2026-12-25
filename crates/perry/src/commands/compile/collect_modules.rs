@@ -29,6 +29,7 @@ use super::{
     CompilationContext, JsModule, ParseCache,
 };
 
+mod assigned_imports;
 mod binding_faithfulness;
 mod crypto_ns;
 mod discovery;
@@ -38,6 +39,7 @@ pub(super) mod feature_detect;
 mod import_helpers;
 mod import_meta_require;
 mod import_meta_resolve;
+pub(crate) mod inline_pool;
 #[cfg(test)]
 mod inline_tests;
 mod json_module;

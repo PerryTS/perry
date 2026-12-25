@@ -355,6 +355,13 @@ def net_connect_roundtrip(run: Run) -> None:
     assert run.serve_once(b"pong") == b"ping"
 
 
+@case("net_unref", net=True, peer="listen", dns=["localhost=127.0.0.1,delay=150"],
+      stdout="flushed 4\nfinished\n", stats=attempts(1))
+def net_unref(run: Run) -> None:
+    run.expect("finished")
+    assert run.serve_once() == b"ping"
+
+
 @case("net_destroy_resolving", net=True, peer="listen", dns=["slow.test=127.0.0.1,delay=300"],
       stdout="first closed true literal connected true\ngot pong after the lookup's deadline\nliteral closed\n",
       stats=lambda s: (attempts(1)(s),

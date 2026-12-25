@@ -258,6 +258,8 @@ fn pod_init_value_roundtrips_exact(rep: &NativeRep, value: &Expr) -> bool {
             }) || literal_f64(value)
                 .is_some_and(|n| uint_roundtrips_exact(n, 18_446_744_073_709_551_616.0))
         }
+        NativeRep::BigU64 => literal_bigint(value).is_some_and(|n| u64::try_from(n).is_ok()),
+        NativeRep::BigI64 => literal_bigint(value).is_some_and(|n| i64::try_from(n).is_ok()),
         NativeRep::F64 => matches!(value, Expr::Integer(_) | Expr::Number(_)),
         NativeRep::F32 => literal_f64(value).is_some_and(f32_roundtrips_exact),
         _ => false,
@@ -287,14 +289,21 @@ fn checked_native_scalar_conversion_matches(rep: &NativeRep, value: &Expr) -> bo
             | (NativeRep::U8, "u8")
             | (NativeRep::U16, "u16")
             | (NativeRep::I32, "i32")
-            | (NativeRep::I64, "i64")
+            | (NativeRep::BigI64, "i64")
             | (NativeRep::U32, "u32")
-            | (NativeRep::U64, "u64")
+            | (NativeRep::BigU64, "u64")
             | (NativeRep::USize, "usize")
             | (NativeRep::ISize, "isize")
             | (NativeRep::F32, "f32")
             | (NativeRep::F64, "f64")
     )
+}
+
+fn literal_bigint(value: &Expr) -> Option<i128> {
+    match value {
+        Expr::BigInt(digits) => digits.parse().ok(),
+        _ => None,
+    }
 }
 
 fn literal_i64(value: &Expr) -> Option<i64> {
@@ -344,6 +353,8 @@ pub(crate) fn llvm_type_for_native_rep(rep: &NativeRep) -> Option<&'static str> 
         NativeRep::I16 | NativeRep::U16 => crate::types::I16,
         NativeRep::I64
         | NativeRep::U64
+        | NativeRep::BigI64
+        | NativeRep::BigU64
         | NativeRep::USize
         | NativeRep::ISize
         | NativeRep::HandleId => I64,
@@ -362,6 +373,8 @@ pub(crate) fn expected_rep_for_native_rep(rep: &NativeRep) -> Option<ExpectedNat
         NativeRep::I64 => ExpectedNativeRep::I64,
         NativeRep::U32 => ExpectedNativeRep::U32,
         NativeRep::U64 => ExpectedNativeRep::U64,
+        NativeRep::BigU64 => ExpectedNativeRep::BigU64,
+        NativeRep::BigI64 => ExpectedNativeRep::BigI64,
         NativeRep::USize => ExpectedNativeRep::USize,
         NativeRep::ISize => ExpectedNativeRep::ISize,
         NativeRep::F64 => ExpectedNativeRep::F64,
@@ -449,6 +462,8 @@ pub(crate) fn scalar_size_align(rep: &NativeRep) -> Option<(u32, u32)> {
         NativeRep::I32 | NativeRep::U32 | NativeRep::F32 | NativeRep::BufferLen => (4, 4),
         NativeRep::I64
         | NativeRep::U64
+        | NativeRep::BigI64
+        | NativeRep::BigU64
         | NativeRep::USize
         | NativeRep::ISize
         | NativeRep::F64
@@ -625,7 +640,14 @@ fn compute_layout_id_from_layout(layout: &PodLayoutManifest) -> String {
     for field in &layout.fields {
         mix(&mut h, field.name.as_bytes());
         mix(&mut h, b":");
-        mix(&mut h, field.native_rep.name().as_bytes());
+        // A `bigint` field has the same bytes as the number field of its width,
+        // and a native library declares both as `u64` or `i64`.
+        let rep = match field.native_rep {
+            NativeRep::BigU64 => NativeRep::U64.name(),
+            NativeRep::BigI64 => NativeRep::I64.name(),
+            ref rep => rep.name(),
+        };
+        mix(&mut h, rep.as_bytes());
         mix(&mut h, b"@");
         mix(&mut h, &field.offset.to_le_bytes());
         mix(&mut h, b"/");
@@ -777,6 +799,8 @@ fn field_native_rep(ctx: &FnCtx<'_>, ty: &Type, depth: u8) -> Result<NativeRep, 
             "PerryU16" => Ok(NativeRep::U16),
             "PerryU32" => Ok(NativeRep::U32),
             "PerryU64" => Ok(NativeRep::U64),
+            "PerryBigU64" => Ok(NativeRep::BigU64),
+            "PerryBigI64" => Ok(NativeRep::BigI64),
             "PerryUSize" => Ok(NativeRep::USize),
             "PerryISize" => Ok(NativeRep::ISize),
             "PerryF32" => Ok(NativeRep::F32),

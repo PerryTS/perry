@@ -76,7 +76,7 @@ fn snapshot_events() -> Vec<String> {
         .lock()
         .unwrap()
         .iter()
-        .filter(|event| {
+        .filter(|(_, event)| {
             matches!(event, PendingTlsEvent::SocketFlow(_, flow::Tick::End))
                 || !matches!(
                     event,
@@ -87,7 +87,7 @@ fn snapshot_events() -> Vec<String> {
                         | PendingTlsEvent::SocketLateWrite(_)
                 )
         })
-        .map(|event| match event {
+        .map(|(_, event)| match event {
             PendingTlsEvent::ServerListening(_) => "listening".to_string(),
             PendingTlsEvent::ServerSecureConnection(_, socket) => format!("secure:{socket}"),
             PendingTlsEvent::ServerClose(_) => "server-close".to_string(),
@@ -179,7 +179,7 @@ fn listening_server_half_open(tls: Arc<ServerTls>, allow_half_open: bool) -> (i6
         state.allow_half_open = allow_half_open;
     }
     // SAFETY: as above; `server` came from `js_tls_create_server`.
-    unsafe { js_tls_server_listen(server, 0.0, undefined, undefined) };
+    unsafe { listen_server(server, &[0.0]) };
     let port = servers().lock().unwrap().get(&server).unwrap().bound_port;
     assert_ne!(
         port, 0,
@@ -599,7 +599,7 @@ fn a_write_the_loop_refuses_fails_the_connection() {
                 let pending = pending_events().lock().unwrap();
                 sent = pending
                     .iter()
-                    .any(|event| matches!(event, PendingTlsEvent::SocketWrote(..)));
+                    .any(|(_, event)| matches!(event, PendingTlsEvent::SocketWrote(..)));
             }
         },
         |seen| seen.iter().any(|e| e == "close"),

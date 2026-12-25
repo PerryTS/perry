@@ -28,6 +28,12 @@
 //! the tick at which a `'message'` event fires, the AsyncLocalStorage context it restores
 //! and the order of datagrams within a socket are the same on both paths.
 //!
+//! # Agents
+//!
+//! The registry and the queue are shared by every agent of the process, so each
+//! socket and datagram names the agent that bound the socket. Only that agent
+//! delivers its datagrams, scans its values and is kept alive by it.
+//!
 //! # GC
 //!
 //! [`scan_roots_mut`] roots the socket object and the bind-time async context,
@@ -37,12 +43,13 @@
 //! datagram bytes themselves are never JS memory — they are copied out of
 //! turnloop's pooled lease inside dispatch, into the same `Vec<u8>` the thread path pushes.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::net::{SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use crate::agent::{current_agent, AgentId, PRIMARY_AGENT};
 use crate::turnloop_proc::{Owner, StreamEvent};
 
 /// Poll cadence for the fallback recv loop. Only the thread path uses it.
@@ -59,6 +66,7 @@ struct PendingSend {
 }
 
 struct LiveSocket {
+    owner: AgentId,
     /// NaN-boxed dgram Socket object — a GC root (see [`scan_roots_mut`]).
     socket_bits: u64,
     /// The socket as Perry keeps it. On the turnloop path this is the
@@ -80,6 +88,7 @@ struct LiveSocket {
 }
 
 struct Datagram {
+    owner: AgentId,
     id: u64,
     data: Vec<u8>,
     src: SocketAddr,
@@ -88,10 +97,11 @@ struct Datagram {
 static LIVE: Mutex<Option<HashMap<u64, LiveSocket>>> = Mutex::new(None);
 static QUEUE: Mutex<Vec<Datagram>> = Mutex::new(Vec::new());
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
-/// Number of bound + `ref`'d sockets — lock-free fast path for [`has_active`].
-static REFED_COUNT: AtomicU64 = AtomicU64::new(0);
-/// Number of registered sockets (any ref state) — fast path for [`pump`] /
-/// [`scan_roots_mut`].
+/// Number of bound + `ref`'d sockets per agent; an agent without one has no
+/// entry. Taken last, after the registry's lock.
+static REFED: Mutex<BTreeMap<AgentId, u64>> = Mutex::new(BTreeMap::new());
+/// Number of registered sockets (any ref state) — fast path for [`pump`],
+/// [`has_active`] and [`scan_roots_mut`].
 static LIVE_COUNT: AtomicU64 = AtomicU64::new(0);
 /// Sockets currently receiving on turnloop rather than on a thread. The
 /// "subject ran" counter: a dgram assertion about turnloop is only worth
@@ -108,6 +118,33 @@ fn queue_lock() -> std::sync::MutexGuard<'static, Vec<Datagram>> {
     QUEUE.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Count one of `owner`'s sockets as holding its loop open, or no longer.
+fn step_refed(owner: AgentId, refed: bool) {
+    let mut counts = REFED.lock().unwrap_or_else(PoisonError::into_inner);
+    if refed {
+        *counts.entry(owner).or_default() += 1;
+        return;
+    }
+    let count = counts.get(&owner).copied().unwrap_or(0);
+    debug_assert!(count > 0, "dgram ref count underflow");
+    if count > 1 {
+        counts.insert(owner, count - 1);
+    } else {
+        counts.remove(&owner);
+    }
+}
+
+/// Settle the counters for a socket that just left the registry.
+fn uncount(ls: &LiveSocket) {
+    LIVE_COUNT.fetch_sub(1, Ordering::SeqCst);
+    if ls.refed {
+        step_refed(ls.owner, false);
+    }
+    if ls.proc_id.is_some() {
+        TURNLOOP_COUNT.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 /// Register a freshly-bound socket: assign an id, adopt a duplicate of its
 /// descriptor onto this agent's loop (falling back to a reader thread when
 /// there is no loop), and return the id — which `dgram.rs` stashes on the JS
@@ -117,6 +154,7 @@ pub(crate) fn register(socket_bits: u64, udp: Arc<UdpSocket>) -> u64 {
     let id = NEXT_ID.fetch_add(1, Ordering::SeqCst);
     let closing = Arc::new(AtomicBool::new(false));
     let context = crate::async_context::capture_context();
+    let owner = current_agent();
 
     let proc_id = adopt_on_loop(id, &udp);
     let recv_thread = if proc_id.is_some() {
@@ -124,7 +162,7 @@ pub(crate) fn register(socket_bits: u64, udp: Arc<UdpSocket>) -> u64 {
     } else {
         // No loop on this thread: keep the pre-P2 transport verbatim.
         let _ = udp.set_read_timeout(Some(RECV_POLL));
-        Some(spawn_recv(id, udp.clone(), closing.clone()))
+        Some(spawn_recv(owner, id, udp.clone(), closing.clone()))
     };
 
     // #11541: registered before the first insert (this is the only one)
@@ -134,12 +172,14 @@ pub(crate) fn register(socket_bits: u64, udp: Arc<UdpSocket>) -> u64 {
         crate::arena::thread_exit::register_thread_exit_range_hook(
             release_dgram_sockets_in_freed_ranges,
         );
+        crate::agent::register_retire_hook(release_retired_agent);
     });
     {
         let mut guard = live_lock();
         guard.get_or_insert_with(HashMap::new).insert(
             id,
             LiveSocket {
+                owner,
                 socket_bits,
                 udp: udp.clone(),
                 proc_id,
@@ -153,7 +193,7 @@ pub(crate) fn register(socket_bits: u64, udp: Arc<UdpSocket>) -> u64 {
         );
     }
     LIVE_COUNT.fetch_add(1, Ordering::SeqCst);
-    REFED_COUNT.fetch_add(1, Ordering::SeqCst);
+    step_refed(owner, true);
     if proc_id.is_some() {
         TURNLOOP_COUNT.fetch_add(1, Ordering::SeqCst);
     }
@@ -196,6 +236,7 @@ fn adopt_on_loop(id: u64, udp: &UdpSocket) -> Option<u64> {
 }
 
 fn spawn_recv(
+    owner: AgentId,
     id: u64,
     udp: Arc<UdpSocket>,
     closing: Arc<AtomicBool>,
@@ -209,11 +250,16 @@ fn spawn_recv(
             match udp.recv_from(&mut buf) {
                 Ok((n, src)) => {
                     queue_lock().push(Datagram {
+                        owner,
                         id,
                         data: buf[..n].to_vec(),
                         src,
                     });
-                    crate::event_pump::js_notify_main_thread();
+                    if owner == PRIMARY_AGENT {
+                        crate::event_pump::js_notify_main_thread();
+                    } else {
+                        crate::event_pump::notify_agent_work(owner);
+                    }
                 }
                 Err(err) => match err.kind() {
                     // Read-timeout tick: loop back and recheck `closing`.
@@ -249,6 +295,7 @@ pub(crate) fn on_completion(id: u64, event: StreamEvent) {
                 return;
             }
             queue_lock().push(Datagram {
+                owner: current_agent(),
                 id,
                 data: bytes,
                 src: from,
@@ -438,10 +485,7 @@ pub(crate) fn unregister(id: u64) {
         if let Some(thread) = ls.recv_thread.take() {
             let _ = thread.join();
         }
-        LIVE_COUNT.fetch_sub(1, Ordering::SeqCst);
-        if ls.refed {
-            REFED_COUNT.fetch_sub(1, Ordering::SeqCst);
-        }
+        uncount(&ls);
     }
 }
 
@@ -464,7 +508,7 @@ fn release_refcount(id: u64) {
     if let Some(ls) = guard.as_mut().and_then(|map| map.get_mut(&id)) {
         if ls.refed {
             ls.refed = false;
-            REFED_COUNT.fetch_sub(1, Ordering::SeqCst);
+            step_refed(ls.owner, false);
         }
     }
 }
@@ -478,13 +522,7 @@ fn drop_entry(id: u64) {
         guard.as_mut().and_then(|map| map.remove(&id))
     };
     if let Some(ls) = removed {
-        LIVE_COUNT.fetch_sub(1, Ordering::SeqCst);
-        if ls.refed {
-            REFED_COUNT.fetch_sub(1, Ordering::SeqCst);
-        }
-        if ls.proc_id.is_some() {
-            TURNLOOP_COUNT.fetch_sub(1, Ordering::SeqCst);
-        }
+        uncount(&ls);
     }
 }
 
@@ -511,11 +549,7 @@ pub(crate) fn set_refed(id: u64, refed: bool) {
         };
         if ls.refed != refed {
             ls.refed = refed;
-            if refed {
-                REFED_COUNT.fetch_add(1, Ordering::SeqCst);
-            } else {
-                REFED_COUNT.fetch_sub(1, Ordering::SeqCst);
-            }
+            step_refed(ls.owner, refed);
         }
         ls.proc_id
     };
@@ -524,7 +558,7 @@ pub(crate) fn set_refed(id: u64, refed: bool) {
     }
 }
 
-/// Drain queued datagrams and deliver each as a `'message'` event. Driven from
+/// Drain this agent's queued datagrams and deliver each as a `'message'` event. Driven from
 /// `js_run_stdlib_pump` every event-loop tick.
 pub(crate) fn pump() {
     if LIVE_COUNT.load(Ordering::Relaxed) == 0 {
@@ -534,7 +568,10 @@ pub(crate) fn pump() {
     // caller that drives this pump without parking must not spin against a
     // queue nothing can fill (see `turnloop_proc::drain_pending`).
     crate::turnloop_proc::drain_pending();
-    let datagrams = std::mem::take(&mut *queue_lock());
+    let agent = current_agent();
+    let datagrams: Vec<Datagram> = queue_lock()
+        .extract_if(.., |datagram| datagram.owner == agent)
+        .collect();
     for datagram in datagrams {
         // The socket may have been closed between recv and pump; skip if gone.
         let live = {
@@ -566,8 +603,8 @@ pub(crate) fn pump() {
 /// context and pending send callbacks, and [`scan_roots_mut`] roots all of
 /// them — so an entry that outlives its thread would have every later
 /// collection mark (and rewrite) memory another thread's arena may already
-/// have reused, [`pump`] would emit `'message'` on it, and [`REFED_COUNT`]
-/// would keep the process's event loop alive forever. Values never cross
+/// have reused, [`pump`] would emit `'message'` on it, and [`REFED`]
+/// would count it forever. Values never cross
 /// threads, so an entry naming the dead heap anywhere is wholly the dead
 /// thread's, and the whole record goes.
 ///
@@ -603,19 +640,31 @@ pub(crate) fn release_dgram_sockets_in_freed_ranges(
             .collect();
         dead.iter().filter_map(|id| map.remove(id)).collect()
     };
-    for mut ls in removed {
-        LIVE_COUNT.fetch_sub(1, Ordering::SeqCst);
-        if ls.refed {
-            REFED_COUNT.fetch_sub(1, Ordering::SeqCst);
-        }
-        if ls.proc_id.is_some() {
-            TURNLOOP_COUNT.fetch_sub(1, Ordering::SeqCst);
-        }
-        if ls.recv_thread.take().is_some() {
-            ls.closing.store(true, Ordering::Release);
-            wake_receiver(&ls.udp);
-        }
+    removed.into_iter().for_each(release);
+}
+
+/// Let go of a socket whose thread is ending.
+fn release(mut ls: LiveSocket) {
+    uncount(&ls);
+    if ls.recv_thread.take().is_some() {
+        ls.closing.store(true, Ordering::Release);
+        wake_receiver(&ls.udp);
     }
+}
+
+/// Retire hook: the agent's loop has closed its sockets, and no other agent may
+/// deliver what they had received.
+fn release_retired_agent(agent: AgentId) {
+    let removed: Vec<LiveSocket> = live_lock()
+        .as_mut()
+        .map(|map| {
+            map.extract_if(|_, ls| ls.owner == agent)
+                .map(|e| e.1)
+                .collect()
+        })
+        .unwrap_or_default();
+    removed.into_iter().for_each(release);
+    queue_lock().retain(|datagram| datagram.owner != agent);
 }
 
 /// Test probe (#11471): is socket `id` still registered?
@@ -626,21 +675,26 @@ pub fn live_socket_registered_for_test(id: u64) -> bool {
         .is_some_and(|map| map.contains_key(&id))
 }
 
-/// Whether any bound + `ref`'d socket should keep the event loop alive — OR'd
+/// Whether a bound + `ref`'d socket of this agent should keep its event loop alive — OR'd
 /// into `js_stdlib_has_active_handles`.
 pub(crate) fn has_active() -> bool {
-    REFED_COUNT.load(Ordering::Relaxed) > 0
+    LIVE_COUNT.load(Ordering::Relaxed) != 0
+        && REFED
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains_key(&current_agent())
 }
 
-/// GC mutable-root scanner: keep every live socket object, its bind-time async
-/// context and every in-flight send callback reachable across collections, and
-/// rewrite the stored pointers on evacuation.
+/// GC mutable-root scanner: keep this agent's live socket objects, their bind-time
+/// async contexts and in-flight send callbacks reachable across collections, and
+/// rewrite the stored pointers on evacuation. Every agent visits its own.
 pub(crate) fn scan_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
     if LIVE_COUNT.load(Ordering::Relaxed) == 0 {
         return;
     }
     if let Some(map) = live_lock().as_mut() {
-        for ls in map.values_mut() {
+        let agent = current_agent();
+        for ls in map.values_mut().filter(|ls| ls.owner == agent) {
             visitor.visit_nanbox_u64_slot(&mut ls.socket_bits);
             crate::async_context::scan_snapshot_roots_mut(&mut ls.context, visitor);
             for pending in ls.sends.values_mut() {
@@ -652,5 +706,79 @@ pub(crate) fn scan_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
                 }
             }
         }
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod agent_tests {
+    //! Two agents with sockets in the shared registry.
+    use super::*;
+    use crate::agent::{enter_agent_for_test, enter_worker_agent, retire_agent};
+
+    fn scanned(agent: AgentId) -> Vec<u64> {
+        enter_agent_for_test(agent);
+        let mut found = Vec::new();
+        let mut record = |value: f64| found.push(value.to_bits());
+        scan_roots_mut(&mut crate::gc::RuntimeRootVisitor::for_copy(&mut record));
+        found.retain(|bits| (0x7FFD_0000_0000_1000..=0x7FFD_0000_0000_9000).contains(bits));
+        found
+    }
+
+    /// A closing socket that has received a datagram, so delivering it runs no JS.
+    fn socket(agent: AgentId, bits: u64) -> u64 {
+        enter_agent_for_test(agent);
+        let udp = Arc::new(UdpSocket::bind("127.0.0.1:0").unwrap());
+        let src = udp.local_addr().unwrap();
+        let id = register(bits, udp);
+        mark_closing(id);
+        queue_lock().push(Datagram {
+            owner: agent,
+            id,
+            data: Vec::new(),
+            src,
+        });
+        id
+    }
+
+    fn queued(id: u64) -> usize {
+        queue_lock().iter().filter(|d| d.id == id).count()
+    }
+
+    #[test]
+    fn each_agent_has_its_own_datagrams_roots_and_keep_alive() {
+        std::thread::spawn(|| {
+            let [a, b, idle] = std::array::from_fn(|_| enter_worker_agent());
+            let (first, second) = (0x7FFD_0000_0000_1000, 0x7FFD_0000_0000_2000);
+            let (of_a, of_b) = (socket(a, first), socket(b, second));
+
+            assert_eq!(scanned(a), [first]);
+            assert_eq!(scanned(b), [second]);
+            assert!(scanned(idle).is_empty());
+
+            enter_agent_for_test(idle);
+            assert!(!has_active());
+            pump();
+            assert_eq!((queued(of_a), queued(of_b)), (1, 1));
+
+            enter_agent_for_test(a);
+            assert!(has_active());
+            pump();
+            assert_eq!((queued(of_a), queued(of_b)), (0, 1));
+            set_refed(of_a, false);
+            assert!(!has_active());
+
+            retire_agent(a);
+            assert!(!live_socket_registered_for_test(of_a));
+            assert!(live_socket_registered_for_test(of_b));
+            enter_agent_for_test(b);
+            assert!(has_active());
+
+            retire_agent(b);
+            assert!(!live_socket_registered_for_test(of_b));
+            assert_eq!(queued(of_b), 0);
+            assert!(!has_active());
+        })
+        .join()
+        .unwrap();
     }
 }

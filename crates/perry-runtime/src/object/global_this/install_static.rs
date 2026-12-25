@@ -42,16 +42,7 @@ extern "C" fn abort_signal_any_thunk(
     _this: crate::closure::JsThis,
     signals: f64,
 ) -> f64 {
-    let is_array = crate::array::js_array_is_array(signals).to_bits() == 0x7FFC_0000_0000_0004;
-    let array = if is_array {
-        crate::value::js_nanbox_get_pointer(signals) as *mut crate::array::ArrayHeader
-    } else {
-        std::ptr::null_mut()
-    };
-    if array.is_null() {
-        crate::validators::throw_invalid_arg_type("signals", "Array", signals);
-    }
-    let signal = crate::event_target_hook_slots::js_abort_signal_any(array);
+    let signal = crate::event_target_hook_slots::js_abort_signal_any(signals);
     crate::value::js_nanbox_pointer(signal as i64)
 }
 

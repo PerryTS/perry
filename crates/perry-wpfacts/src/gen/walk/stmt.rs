@@ -702,6 +702,8 @@ impl<'a> Gen<'a> {
             }
             Stmt::Throw(e) => {
                 let v = self.expr(fx, e);
+                // DEADARM-CALL (ECMA-262 14.14): thrown once the arm can run.
+                let v = self.callee_gate(fx, v);
                 let r = self.region();
                 self.m.edge(v, r);
             }

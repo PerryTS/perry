@@ -24,6 +24,12 @@ pub(crate) fn process_exit_event_emitted() -> bool {
         .peek()
         .map_or_else(|| EXIT_SEQUENCE_RAN.with(|ran| ran.get()), |run| run())
 }
+static REARM_PROCESS_EXIT_EVENT: Hook<fn()> = Hook::empty();
+pub(crate) fn rearm_process_exit_event() {
+    if let Some(rearm) = REARM_PROCESS_EXIT_EVENT.get() {
+        rearm();
+    }
+}
 static EMIT_PROCESS_EVENT: Hook<fn(&str, &[f64], bool) -> Option<bool>> = Hook::empty();
 pub(crate) fn emit_process_event(event: &str, args: &[f64]) -> bool {
     EMIT_PROCESS_EVENT
@@ -66,6 +72,14 @@ fn report_uncaught(error: f64, source: UncaughtSource) {
     if !take_uncaught_exception(error.get_nanbox_f64(), source) {
         crate::exception::exit_on_uncaught(error.get_nanbox_f64());
     }
+}
+static UNHANDLED_REJECTION_ERROR: Hook<fn(f64) -> f64> = Hook::empty();
+/// See `os_process_emitter::unhandled_rejection_error`. A program without
+/// process listeners has nobody to show the error to.
+pub(crate) fn unhandled_rejection_error(reason: f64) -> f64 {
+    UNHANDLED_REJECTION_ERROR
+        .get()
+        .map_or_else(|| reason, |run| run(reason))
 }
 static ENABLE_PROCESS_STDIN_KEYPRESS_EVENTS: Hook<fn(i64) -> ()> = Hook::empty();
 pub(crate) fn enable_process_stdin_keypress_events(callback: i64) -> () {
@@ -346,11 +360,13 @@ pub(crate) fn install() {
     crate::perry_install_once!({
         crate::os::os_process_emitter::install_exit_tls_resolver();
         PROCESS_EXIT_EVENT_EMITTED.set(crate::os::os_process_emitter::process_exit_event_emitted);
+        REARM_PROCESS_EXIT_EVENT.set(crate::os::os_process_emitter::rearm_process_exit_event);
         crate::os::os_process_emitter::install_process_signal_sync();
         ADD_INTERNAL_PROCESS_LISTENER
             .set(crate::os::os_process_emitter::add_internal_process_listener);
         EMIT_PROCESS_EVENT.set(crate::os::os_process_emitter::emit_process_event_from);
         TAKE_UNCAUGHT_EXCEPTION.set(crate::os::os_process_emitter::take_uncaught_exception);
+        UNHANDLED_REJECTION_ERROR.set(crate::os::os_process_emitter::unhandled_rejection_error);
         JS_PROCESS_ADD_LISTENER.set(crate::os::os_process_emitter::js_process_add_listener);
         JS_PROCESS_EMIT.set(crate::os::os_process_emitter::js_process_emit);
         JS_PROCESS_EMIT_EXIT.set(crate::os::os_process_emitter::js_process_emit_exit);

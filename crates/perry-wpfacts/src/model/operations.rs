@@ -734,6 +734,16 @@ impl Model {
         }
     }
 
+    /// D2: `n` belongs to a body that was activated and waits for
+    /// `wake_activated` (`Act::woken`): the edges it made while it was inert
+    /// are not registered yet.
+    #[inline]
+    pub fn awaits_wake(&self, n: NodeId) -> bool {
+        self.act
+            .as_ref()
+            .is_some_and(|a| !a.woken.is_empty() && a.woken.contains(&self.node_fn[n as usize]))
+    }
+
     /// D2: generation attaches a rule of an inert body to `holder`, a node
     /// that body does not own: it is set aside (`Act::foreign`).
     #[inline]

@@ -1160,8 +1160,7 @@ fn cold_helpers_are_declared_and_the_switch_parses() {
 
 /// Every declaration `m` holds, whether or not its text refers to it.
 fn declarations(m: &LlModule) -> String {
-    m.declarations
-        .iter()
+    m.declaration_lines()
         .map(|(_, line)| format!("{line}\n"))
         .collect()
 }

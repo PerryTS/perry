@@ -1,0 +1,1 @@
+A `pod` record that is declared in a loop inside a function and used as an object has its own object in every round. Assigning a record to a `pod` variable copies it, as a declaration does: a value that does not fit the type throws a `TypeError`, and a path that does not assign keeps its values.

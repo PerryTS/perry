@@ -400,7 +400,20 @@ pub(super) fn lower_call(ctx: &mut LoweringContext, call: &ast::CallExpr) -> Res
         Some(guard) => guard.wrap(fast),
         None => fast,
     });
-    if let (Some(named), Ok(lowered)) = (named, &result) {
+    if let (Some(mut named), Ok(lowered)) = (named, &result) {
+        // A namespace pair is noted as one: which of its arms the call takes
+        // is not decided yet (`namespace_pairs`).
+        let lowered = match lowered {
+            Expr::Conditional {
+                condition,
+                else_expr,
+                ..
+            } if matches!(**condition, Expr::NamespacePatched(_)) => {
+                named.paired = true;
+                &**else_expr
+            }
+            lowered => lowered,
+        };
         if !patched_builtin_call::reads_member(lowered, &named, call.args.len()) {
             crate::patched_builtins::note_direct_call(&ctx.source_file_path, named);
         }

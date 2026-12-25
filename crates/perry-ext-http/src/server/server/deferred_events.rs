@@ -38,8 +38,9 @@ pub(crate) fn queue_deferred_listening_emit(s: &mut HttpServer) {
 /// before/after `listen()`) and into `deferred_listen_cbs`, which the pump
 /// uses to remove it again after the emit fires. Both are scanned and
 /// rewritten by `scan_http_server_roots`, so the closure is rooted from here
-/// on; `queue_deferred_listening_emit` arms the emit once the bind succeeds,
-/// `withdraw_listen_callbacks` undoes this when it fails.
+/// on; `queue_deferred_listening_emit` arms the emit once the bind succeeds.
+/// When it fails, `keep_listen_callbacks` leaves them to the next `listen()`
+/// and `withdraw_listen_callbacks` drops them.
 pub(crate) fn register_listen_callback(s: &mut HttpServer, callback: i64) {
     let was_active = server_is_active(s);
     if callback != 0 {
@@ -48,13 +49,21 @@ pub(crate) fn register_listen_callback(s: &mut HttpServer, callback: i64) {
             .or_default()
             .push(callback);
         s.deferred_listen_cbs.push(callback);
+        s.listen_failed = false;
     }
     s.finish_activity_change(was_active);
 }
 
-/// Undo `register_listen_callback` for a posted `listen()` whose bind failed:
-/// Node never runs the callback of a failed listen, and a callback left in
-/// `deferred_listen_cbs` would keep the event loop alive forever.
+/// The callbacks of a `listen()` that did not listen are, as in Node, still
+/// once-listeners of `'listening'`. Waiting for another `listen()` does not
+/// keep the loop alive.
+pub(crate) fn keep_listen_callbacks(s: &mut HttpServer) {
+    let was_active = server_is_active(s);
+    s.listen_failed = true;
+    s.finish_activity_change(was_active);
+}
+
+/// Undo `register_listen_callback` for a `listen()` that did not listen.
 pub(crate) fn withdraw_listen_callbacks(s: &mut HttpServer) {
     let was_active = server_is_active(s);
     let once = std::mem::take(&mut s.deferred_listen_cbs);
@@ -92,6 +101,12 @@ pub(crate) fn queue_deferred_close_emit(s: &mut HttpServer) {
 pub(crate) fn close_server(server_handle: i64, callback: i64) {
     let _ = super::with_base_server_mut(server_handle, |s| {
         s.set_listening(false);
+        // Node emits `'listening'` only while the listener is still there.
+        let was_active = server_is_active(s);
+        s.pending_listening_emit = false;
+        s.finish_activity_change(was_active);
+        keep_listen_callbacks(s);
+        s.closes = s.closes.wrapping_add(1);
         s.connections_checking_interval_destroyed = true;
         register_close_callback(s, callback);
     });
@@ -238,7 +253,7 @@ pub(super) fn server_is_active(s: &HttpServer) -> bool {
     // #4903 — a queued `'listening'` emit / listen callback must keep the
     // loop alive until the pump fires it, even if `close()` already ran.
     if s.pending_listening_emit
-        || !s.deferred_listen_cbs.is_empty()
+        || (!s.deferred_listen_cbs.is_empty() && !s.listen_failed)
         || s.pending_close_emit
         || s.pending_error_emit.is_some()
         || !s.pending_client_errors.is_empty()
@@ -268,8 +283,8 @@ pub struct ListenError {
     pub syscall: String,
     /// Node's `err.address` — the host that was being bound.
     pub address: String,
-    /// Node's `err.port`.
-    pub port: u16,
+    /// Node's `err.port`, -1 for a path.
+    pub port: i32,
 }
 
 struct DeferredErrorCall {
@@ -294,7 +309,7 @@ unsafe extern "C" fn call_deferred_error_callbacks(data: *mut std::ffi::c_void) 
             failed.errno,
             &failed.syscall,
             &failed.address,
-            i32::from(failed.port),
+            failed.port,
         ));
         if callbacks.is_empty() {
             perry_ext_net::native_transport::uncaught(error.get());
@@ -321,7 +336,7 @@ pub(crate) fn queue_deferred_error_emit(s: &mut HttpServer, err: ListenError) {
 pub(crate) fn queue_listen_error_parts(
     server_handle: i64,
     address: &str,
-    port: u16,
+    port: impl Into<i32>,
     code: &str,
     errno: i32,
     syscall: &str,
@@ -341,7 +356,7 @@ pub(crate) fn queue_listen_error_parts(
             syscall.to_string()
         },
         address: address.to_string(),
-        port,
+        port: port.into(),
     };
     if let Some(s) = get_handle_mut::<HttpServer>(server_handle) {
         queue_deferred_error_emit(s, err);
@@ -408,7 +423,7 @@ mod listen_error_tests {
             errno: -98,
             syscall: "listen".to_string(),
             address: address.to_string(),
-            port,
+            port: port.into(),
         }
     }
 
@@ -428,6 +443,13 @@ mod listen_error_tests {
         );
         assert_eq!(server.listeners["listening"], vec![11, 22]);
         assert!(server_is_active(&server));
+
+        keep_listen_callbacks(&mut server);
+        assert_eq!(server.listeners["listening"], vec![11, 22]);
+        assert!(
+            !server_is_active(&server),
+            "nothing is owed until a listen()"
+        );
 
         withdraw_listen_callbacks(&mut server);
         assert!(server.deferred_listen_cbs.is_empty());

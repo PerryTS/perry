@@ -17,6 +17,9 @@ pub(super) fn read_stream_with_size_arg(stream: f64, size: f64) -> f64 {
     let chunk = scope.root_nanbox_f64(read_stream_with_size_arg_inner(stream, size));
     // A native codec can resume after the buffer drops below the mark.
     super::write_state::readable_maybe_read_more(s.get_nanbox_f64());
+    if chunk.get_nanbox_u64() != TAG_NULL {
+        super::readable_from_iterator::chunk_taken(s.get_nanbox_f64());
+    }
     chunk.get_nanbox_f64()
 }
 
@@ -29,7 +32,12 @@ fn read_stream_with_size_arg_inner(stream: f64, size: f64) -> f64 {
     if size.is_nan() {
         return read_stream_default_size(stream);
     }
-    read_stream_exact_size(stream, size.trunc())
+    let size = size.trunc();
+    // node's `howMuchToRead`: in object mode any size takes one chunk.
+    if size > 0.0 && readable_object_mode(stream) {
+        return read_stream_default_size(stream);
+    }
+    read_stream_exact_size(stream, size)
 }
 
 pub(super) fn read_stream_default_size(stream: f64) -> f64 {

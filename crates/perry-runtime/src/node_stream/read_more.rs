@@ -242,3 +242,42 @@ extern "C" fn flow_tick(c: *const ClosureHeader, _: crate::closure::JsThis) -> f
     }
     f64::from_bits(TAG_UNDEFINED)
 }
+
+pub(super) fn schedule_readable_event(stream: f64) {
+    if get_hidden_value(stream, hidden_buffered_key()).unwrap_or(0.0) <= 0.0
+        || !readable_chunks_nonempty(stream)
+    {
+        return;
+    }
+    queue_readable_event(stream);
+}
+
+pub(super) fn queue_readable_event(stream: f64) {
+    if has_truthy_hidden(stream, hidden_readable_scheduled_key()) {
+        return;
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    let event = literal_string_value(b"readable");
+    if stream_listener_count_for_event(stream.get_nanbox_f64(), event) == 0 {
+        return;
+    }
+    set_hidden_value(
+        stream.get_nanbox_f64(),
+        hidden_readable_scheduled_key(),
+        f64::from_bits(TAG_TRUE),
+    );
+    // node's `emitReadable`: the event fires from the next-tick queue, ahead
+    // of promise jobs and in order with the stream's other ticks.
+    let closure = js_closure_alloc(crate::fn_info!(ns_readable_event_microtask, 0), 1);
+    js_closure_set_capture_ptr(closure, 0, stream.get_nanbox_u64() as i64);
+    crate::builtins::js_queue_next_tick(closure as i64);
+}
+
+pub(super) fn cancel_readable_event(stream: f64) {
+    set_hidden_value(
+        stream,
+        hidden_readable_scheduled_key(),
+        f64::from_bits(TAG_FALSE),
+    );
+}

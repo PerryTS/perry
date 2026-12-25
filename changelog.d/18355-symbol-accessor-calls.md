@@ -1,0 +1,1 @@
+Compiling a program with `ioredis` or `iovalkey` ends again. The whole-program analysis ran a getter under an unknown Symbol once per read, and a getter that reads a Symbol of its own object made new reads without end.

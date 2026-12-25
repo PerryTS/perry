@@ -710,6 +710,24 @@ pub(crate) fn image_locked_prototype(what: &str) -> Option<(&'static str, LockHo
     }
 }
 
+/// Rule R-BORN-ITER: the iterator kind whose intrinsic prototype is `proto`
+/// (`image_locked_prototype` read backwards, and `%ArrayIteratorPrototype%`),
+/// `None` when `proto` is no builtin iterator prototype the solver has a kind
+/// for.
+pub(crate) fn iterator_kind_of_prototype(proto: &str) -> Option<&'static str> {
+    if proto == "%ArrayIteratorPrototype%" {
+        return Some(ARRAY_ITERATOR);
+    }
+    [
+        MAP_ITERATOR,
+        SET_ITERATOR,
+        STRING_ITERATOR,
+        REGEXP_STRING_ITERATOR,
+    ]
+    .into_iter()
+    .find(|k| image_locked_prototype(k).is_some_and(|(p, _)| p == proto))
+}
+
 /// The iterator kind a collection of kind `what` (`Map`/`Set`) gives.
 pub(super) fn collection_iterator(what: &str) -> &'static str {
     match what {
@@ -1001,7 +1019,8 @@ pub(super) fn declared_value_member(what: &str, name: &str) -> bool {
                         | V::Boolean
                         | V::Number
                         | V::String
-                        | V::Symbol,
+                        | V::Symbol
+                        | V::Primitive,
                     ..
                 },
                 _

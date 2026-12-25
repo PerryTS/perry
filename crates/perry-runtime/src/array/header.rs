@@ -454,17 +454,8 @@ pub(crate) fn clean_arr_ptr(arr: *const ArrayHeader) -> *const ArrayHeader {
 #[cold]
 #[inline(never)]
 fn clean_arr_ptr_resolve(arr: *const ArrayHeader) -> *const ArrayHeader {
-    let bits = arr as u64;
-    let top16 = bits >> 48;
-    let cleaned = if top16 >= 0x7FF8 {
-        if top16 == 0x7FFC || (bits & 0x0000_FFFF_FFFF_FFFF) == 0 {
-            return std::ptr::null();
-        }
-        let cleaned_bits = bits & 0x0000_FFFF_FFFF_FFFF;
-        cleaned_bits as *const ArrayHeader
-    } else {
-        arr
-    };
+    // Null for a value of any other tag: its payload names no array.
+    let cleaned = crate::value::addr_class::receiver_addr(arr as u64) as *const ArrayHeader;
     // Preserve the permissive window needed by registered Buffer/TypedArray
     // receivers, but centralize its platform policy in addr_class. Actual GC
     // header reads below require allocator ownership as well.
@@ -697,7 +688,7 @@ pub(crate) fn buffer_receiver_as_uint8_typed_array(
 /// `buffer::is_registered_buffer`) or a `clean_arr_ptr` round trip.
 #[inline]
 pub(crate) fn array_receiver_addr(arr: *mut ArrayHeader) -> usize {
-    crate::typedarray_hook_slots::strip_nanbox(arr as u64)
+    crate::value::addr_class::receiver_addr(arr as u64)
 }
 
 /// #5135: detect a Proxy id arriving where an `ArrayHeader` pointer is
@@ -709,14 +700,9 @@ pub(crate) fn array_receiver_addr(arr: *mut ArrayHeader) -> usize {
 /// re-boxed (`POINTER_TAG`) proxy value when `arr` is a *registered* proxy.
 #[inline]
 pub(crate) fn array_ptr_as_proxy(arr: *const ArrayHeader) -> Option<f64> {
-    let bits = arr as u64;
-    let raw = if (bits >> 48) >= 0x7FF8 {
-        bits & 0x0000_FFFF_FFFF_FFFF
-    } else {
-        bits
-    };
-    if crate::value::addr_class::is_proxy_cell(raw as usize) {
-        return Some(f64::from_bits(crate::value::POINTER_TAG | raw));
+    let raw = crate::value::addr_class::receiver_addr(arr as u64);
+    if crate::value::addr_class::is_proxy_cell(raw) {
+        return Some(f64::from_bits(crate::value::POINTER_TAG | raw as u64));
     }
     None
 }

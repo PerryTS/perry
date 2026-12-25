@@ -27,6 +27,7 @@ pub(super) struct ModuleOptionsEnv<'a> {
     pub(super) class_proven_this_tower_methods: &'a HashMap<usize, Vec<String>>,
     pub(super) compiled_features: &'a Vec<String>,
     pub(super) ctx: &'a CompilationContext,
+    pub(super) edges: super::super::resolve::edges::Edges<'a>,
     pub(super) deferred_namespace_export_targets: &'a HashMap<(String, String), PathBuf>,
     pub(super) deferred_readiness: &'a HashMap<PathBuf, Vec<String>>,
     pub(super) disable_buffer_fast_path: bool,

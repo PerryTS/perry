@@ -384,7 +384,8 @@ impl<'a> Gen<'a> {
                     // the constructor's declaration says (`construct`).
                     let callee = self.tok_node(ctor);
                     let (call, ret) = self.new_call(ThisArg::Undef, a, vec![]);
-                    self.m.cons(callee, Cons::New { call });
+                    let at = self.callee_gate(fx, callee);
+                    self.m.cons(at, Cons::New { call });
                     ret
                 } else if let Some(t) = object
                     .is_none()
@@ -397,7 +398,8 @@ impl<'a> Gen<'a> {
                     // through the namespace member runs.
                     let callee = self.tok_node(t);
                     let (call, ret) = self.new_call(ThisArg::Undef, a, vec![]);
-                    self.m.cons(callee, Cons::Call { call });
+                    let at = self.callee_gate(fx, callee);
+                    self.m.cons(at, Cons::Call { call });
                     ret
                 } else if let Some((recv, t)) = o.zip(
                     args.is_empty()
@@ -412,7 +414,8 @@ impl<'a> Gen<'a> {
                     // receiver reaches what that names, no unknown code.
                     let callee = self.tok_node(t);
                     let (call, ret) = self.new_call(ThisArg::Node(recv), vec![], vec![]);
-                    self.m.cons(callee, Cons::Call { call });
+                    let at = self.callee_gate(fx, callee);
+                    self.m.cons(at, Cons::Call { call });
                     ret
                 } else if let Some((recv, t)) = o.zip(
                     object
@@ -429,7 +432,8 @@ impl<'a> Gen<'a> {
                     // the receiver as `this`.
                     let callee = self.tok_node(t);
                     let (call, ret) = self.new_call(ThisArg::Node(recv), a, vec![]);
-                    self.m.cons(callee, Cons::Call { call });
+                    let at = self.callee_gate(fx, callee);
+                    self.m.cons(at, Cons::Call { call });
                     ret
                 } else {
                     if module == "vm" || module == "node:vm" {
@@ -997,7 +1001,6 @@ impl<'a> Gen<'a> {
             }
             Expr::DateValueOf(..) => self.receiver_method(fx, e, "valueOf"),
             Expr::DateToString(..) => self.receiver_method(fx, e, "toString"),
-            Expr::DateToUTCString(..) => self.receiver_method(fx, e, "toUTCString"),
             // Static Date conversions do not read a receiver. parse
             // ToString's one operand; UTC ToNumber's at most 7 components.
             Expr::DateNow => self.prim_node(prim::NUM),
@@ -1559,6 +1562,7 @@ impl<'a> Gen<'a> {
             | Expr::DateToLocaleString { .. }
             | Expr::DateToLocaleTimeString { .. }
             | Expr::DateToTimeString { .. }
+            | Expr::DateToUTCString { .. }
             | Expr::MapDelete { .. }
             | Expr::MapGet { .. }
             | Expr::MapHas { .. }

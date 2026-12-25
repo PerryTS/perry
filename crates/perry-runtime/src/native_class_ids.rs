@@ -147,6 +147,60 @@ pub(crate) fn is_native_payload_class_id(class_id: u32) -> bool {
         || (NATIVE_PAYLOAD_FIRST..=NATIVE_BACKED_LAST).contains(&class_id)
 }
 
+/// May the native row of `http` or `net` that `key` (a STRING-tagged property
+/// atom) names take a call of it on `value`? The value is a registry id, or a
+/// request, a response or a socket on which no own property and no prototype in
+/// front of the class's own defines the name.
+///
+/// # Safety
+/// `value` is a live value.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_native_transport_is_own(value: f64, key: u64) -> i32 {
+    use crate::object::layout_probe::native_row;
+    use crate::object::runtime_layouts as rl;
+    if crate::value::JSValue::from_bits(value.to_bits()).is_handle() {
+        return 1;
+    }
+    let own = if native_row::class_id(value) == NET_SOCKET {
+        socket_member_is_native(value, key)
+    } else {
+        native_row::reaches_native(value, key, |proto| {
+            matches!(
+                native_row::birth_layout(proto),
+                rl::INCOMING_MESSAGE_PROTOTYPE::WORD | rl::SERVER_RESPONSE_PROTOTYPE::WORD
+            )
+        }) || (crate::native_payload::attached_family_class_id(value) == Some(NET_SOCKET)
+            && socket_member_is_native(value, key))
+    };
+    own.into()
+}
+
+/// Is the member `key` of the socket `value` the runtime's? The TLS rows also
+/// answer names a socket does not have, so an absent one is.
+///
+/// # Safety
+/// As [`js_native_transport_is_own`].
+unsafe fn socket_member_is_native(value: f64, key: u64) -> bool {
+    use crate::object::layout_probe::native_row;
+    let family = crate::native_payload::adopted_prototype(NET_SOCKET).cast_const();
+    let holder = if native_row::reaches_native(value, key, |proto| proto == family) {
+        crate::value::js_nanbox_pointer(family as i64)
+    } else {
+        value
+    };
+    let member = crate::value::JSValue::from_bits(native_row::member_value(holder, key).to_bits());
+    if !member.is_pointer() {
+        return true;
+    }
+    let closure = member.as_pointer::<crate::closure::ClosureHeader>();
+    crate::closure::is_closure_ptr(closure as usize)
+        && crate::closure::closure_info(closure)
+            .is_some_and(|info| info.flags & crate::closure::FN_BUILTIN != 0)
+}
+#[cfg(feature = "keepalive-anchors")]
+#[used(compiler)]
+static KEEP_TRANSPORT_IS_OWN: unsafe extern "C" fn(f64, u64) -> i32 = js_native_transport_is_own;
+
 /// Every id this module hands out, newest last. Used by the assertions below
 /// and by the uniqueness test.
 const ALL: &[u32] = &[
@@ -251,6 +305,24 @@ const _: () = assert!(NATIVE_BACKED_LAST == ALL[ALL.len() - 1]);
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_object_of_the_program_leaves_the_transport_rows() {
+        let _lock = crate::gc::global_side_table_test_lock();
+        // SAFETY: the bytes are the text of a name.
+        let atom = unsafe { crate::string::property_atom_from_bytes(b"end") };
+        let key = crate::value::JSValue::string_ptr(atom.cast_mut()).bits();
+        let own = |bits| unsafe { js_native_transport_is_own(f64::from_bits(bits), key) };
+        assert_eq!(own(perry_abi::HANDLE_TAG | 7), 1);
+        let object = crate::object::js_object_alloc(0, 0);
+        for other in [
+            crate::value::JSValue::object_ptr(object.cast()).bits(),
+            crate::value::TAG_UNDEFINED,
+            5f64.to_bits(),
+        ] {
+            assert_eq!(own(other), 0);
+        }
+    }
 
     /// Every family that owns a `native_state` word is inside the transfer
     /// guard's range, and the classes that do NOT own one are outside it. The

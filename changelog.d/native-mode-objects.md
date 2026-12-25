@@ -1,0 +1,1 @@
+Native mode: classes in `"use native"` files are structs with fields, methods, getters, setters and static methods, created with `new` and freed with `free`. Native files share classes. Regular code can hold such an object, compare it and pass it back.

@@ -136,6 +136,7 @@ pub(super) fn prune(
         roots.iter().map(|p| p.display().to_string()).collect(),
         !ctx.native_addons.is_empty(),
         super::program_facts::native_externs(&ctx.native_libraries),
+        &ctx.cache_dir,
     ) else {
         return Ok(None);
     };

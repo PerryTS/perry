@@ -128,6 +128,13 @@ impl Model {
             Cons::SpreadPosSrc { dst } => format!("spreadpossrc {n} {dst}"),
             Cons::EventsPart { part, dst } => format!("eventspart {n} {part} {dst}"),
             Cons::SpreadForeign { tm, dst } => format!("spreadforeign {n} {dst} tm={tm}"),
+            Cons::RestSpread {
+                src,
+                joined,
+                foreign,
+                d,
+                ..
+            } => format!("restspread {n} src={src} joined={joined} foreign={foreign} d={d}"),
             Cons::TypeIs { mask, dst } => format!("typeis {n} {mask:#x} {dst}"),
             Cons::NotBuffer { shared, dst } => format!("notbuffer {n} {dst} shared={shared}"),
             Cons::NotRegExp { dst } => format!("notregexp {n} {dst}"),
@@ -302,6 +309,7 @@ impl Model {
             Cons::StrReplace { dst, .. } => format!("strreplace {n} {dst}"),
             Cons::StrIndex { dst, .. } => format!("strindex {n} {dst}"),
             Cons::StrSubstring { dst, .. } => format!("strsubstring {n} {dst}"),
+            Cons::StrAt { dst, .. } => format!("strat {n} {dst}"),
             Cons::ClassReplace { dst, .. } => format!("classreplace {n} {dst}"),
             Cons::RegExpPattern { tok } => format!("regexppattern {n} {tok}"),
             Cons::ViewedBuffer { view, fresh, share } => {

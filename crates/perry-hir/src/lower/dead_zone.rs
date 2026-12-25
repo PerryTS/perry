@@ -346,7 +346,7 @@ impl LoweringContext {
         self.dead_bindings.extend(hidden);
     }
 
-    fn rename_binding(&mut self, id: LocalId, from: &str, to: String) {
+    pub(crate) fn rename_binding(&mut self, id: LocalId, from: &str, to: String) {
         let position = self
             .locals
             .iter_named(from)

@@ -464,7 +464,9 @@ mod pipeline;
 #[path = "node_stream_constructors/web_adapter.rs"]
 mod web_adapter;
 
-pub(crate) use builders::{ensure_lazy_stream, event_emitter_init, init_readable_native};
+pub(crate) use builders::{
+    ensure_lazy_stream, event_emitter_init, init_readable_native, reads_a_source,
+};
 pub use builders::{
     init_transform_in_place, init_writable_payload_in_place,
     js_event_emitter_async_resource_subclass_init, js_event_emitter_subclass_init,
@@ -482,6 +484,7 @@ pub use event_emitter_new::{
     js_event_emitter_object_new,
 };
 pub(crate) use native_birth::init_readable_in_slots;
+pub use native_birth::js_node_stream_is_own_instance;
 
 pub use introspection::{
     js_node_stream_add_abort_signal, js_node_stream_get_default_hwm,

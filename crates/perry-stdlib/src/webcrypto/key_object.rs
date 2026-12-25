@@ -1,5 +1,6 @@
 use super::*;
 
+use crate::crypto::unsupported_key::{unsupported_key_type, ASYM_UNSUPPORTED};
 use crate::crypto::util::{
     ed25519_private_surrogate, ed25519_public_surrogate, key_object, new_key_object,
     parse_ed25519_private_surrogate, parse_ed25519_public_surrogate, parse_rsa_private_key_pem,
@@ -93,19 +94,35 @@ unsafe fn okp_jwk_object(
     string_fields_object(&fields)
 }
 
+/// The `asymmetricKeyType` of a private key that Perry cannot use.
+pub(super) unsafe fn js_webcrypto_key_object_unsupported_type(key: f64) -> f64 {
+    match key_object(key).and_then(|key| unsupported_key_type(&key.text)) {
+        Some(name) => {
+            let name = perry_runtime::js_string_from_bytes(name.as_ptr(), name.len() as u32);
+            f64::from_bits(JSValue::string_ptr(name).bits())
+        }
+        None => f64::from_bits(JSValue::undefined().bits()),
+    }
+}
+
 /// `asymmetricKeyObject.export(options)` for every format but `jwk`.
 pub(super) unsafe fn js_webcrypto_key_object_export_pem(key: f64, options: f64) -> f64 {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let key = scope.root_nanbox_f64(key);
     perry_runtime::validators::validate_object(options, "options");
     let KeyObject {
-        kind, asym_type, ..
+        text,
+        kind,
+        asym_type,
     } = key_object_receiver(key.get_nanbox_f64(), "KeyObject.export");
     let key_type = match asym_type {
         1 => "rsa",
+        ASYM_UNSUPPORTED => unsupported_key_type(&text).unwrap_or_default(),
         ec if crate::crypto::ec_sign::is_ec_asym_type(ec) => "ec",
         _ => "",
     };
+    // A refused option throws, which runs no destructor.
+    drop(text);
     let encoding =
         crate::crypto::key_encoding::parse_key_encoding(options, "options", kind, key_type);
     // Reading the options can move the key.

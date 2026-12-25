@@ -7,6 +7,7 @@ mod bundle;
 mod dylib;
 mod embedded_assets;
 mod failure;
+mod plan;
 mod platform_staging;
 mod reports;
 mod runtime_installs;
@@ -190,16 +191,21 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
     // program's modules and those archives, read before the seed unit: it
     // decides the agent's colouring, so the seed unit emits every image row's
     // colour masks final.
-    let atom_census = if wasi {
-        None
-    } else {
-        static_seeds::begin_atom_census(
+    let link_plan = plan::LinkPlan::new(
+        &ctx,
+        &args,
+        target.as_deref(),
+        object_cache.is_enabled() && !wasi,
+    );
+    let mut atom_census = (!wasi).then(|| {
+        static_seeds::CensusInputs::new(
             &args,
             &obj_paths,
+            &obj_fingerprints,
             program_layout_ordinals.dynamic_layouts,
             &atom_archives,
         )
-    };
+    });
 
     // Design step 4, WRT step 2: the static shape seed unit (see
     // `perry_codegen::stubs::static_shape_seed_ll`), the seed table the
@@ -212,7 +218,8 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
         &program_layouts,
         program_static_seeds,
         &desc_rows,
-        atom_census.as_ref().and_then(|census| census.row_colours()),
+        &link_plan,
+        &mut atom_census,
         &target,
         verbose,
     )?;
@@ -280,9 +287,14 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
     // archive for the host to link as an object (`--no-link` delivers it with
     // the other objects).
     let mut staticlib_atom_image = None;
-    if let Some(atom_image) =
-        static_seeds::write_atom_image(&args, atom_census, &obj_paths, &object_output_dir, &target)?
-    {
+    if let Some(atom_image) = static_seeds::write_atom_image(
+        &args,
+        &link_plan,
+        atom_census,
+        &obj_paths,
+        &object_output_dir,
+        &target,
+    )? {
         obj_cleanup_paths.push(atom_image.clone());
         if args.output_type == "staticlib" && !args.no_link {
             staticlib_atom_image = Some(atom_image);
@@ -297,6 +309,7 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
     // binds lazily (`link::lazy_imports`).
     let lazy_import_candidates = symbol_stubs::generate(
         &ctx,
+        &link_plan,
         format,
         &mut obj_cleanup_paths,
         &mut obj_fingerprints,
@@ -797,7 +810,6 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
     let (result_bundle_id, result_app_dir) = bundle::finish(
         &args,
         &build_cache_stats,
-        &compiled_features,
         &ctx,
         &exe_path,
         format,
@@ -828,6 +840,7 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
     );
 
     if link_cache_status.stats().linked {
+        link_cache_status.check_relinked(&exe_path)?;
         write_link_cache_manifest(&link_cache_status, &exe_path);
     }
 

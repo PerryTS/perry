@@ -424,6 +424,14 @@ pub struct CompileArgs {
     #[arg(long)]
     pub debug_symbols: bool,
 
+    /// Check the memory of files that start with `"use native"` while the
+    /// program runs: it stops at an index outside of an array, a use after
+    /// `free`, a second `free`, a `null` used as an object and a value that
+    /// does not fit its type, and lists what was never freed when it ends. For
+    /// macOS and Linux. The program is slower and never reuses freed memory.
+    #[arg(long)]
+    pub native_debug: bool,
+
     /// Debug build: compile as fast as possible, at the cost of a slower
     /// program. Generated code is not optimized (LLVM `-O0`); the program
     /// behaves as in a normal build. `perry dev` builds this way. This is not
@@ -889,6 +897,8 @@ pub struct CompilationContext {
     /// Files that start with `"use native"`, for `native_files`.
     pub(crate) native_files: super::native_files::NativeFiles,
     pub(crate) reexport_pruner: super::collect_modules::reexport_prune::ReexportPruner,
+    /// The inline candidates of `native_modules` during a module walk.
+    pub(crate) inline_pool: super::collect_modules::inline_pool::InlinePool,
     /// Some module of the program uses worker_threads (imports it, names it in
     /// a string literal, or constructs a Worker). Gates worker entries named
     /// by URL literals (`collect_modules/worker_url.rs`).
@@ -1171,6 +1181,11 @@ pub struct CompilationContext {
     /// `CryptoSha256`/`CryptoMd5` which dispatch to runtime symbols that
     /// live behind the perry-stdlib `crypto` feature.
     pub uses_crypto_builtins: bool,
+    /// Some module may read `crypto` off the global object, and some module
+    /// names a member of it that perry-stdlib implements (`subtle`,
+    /// `randomUUID`). Both together set `uses_crypto_builtins`.
+    pub reads_global_object_crypto: bool,
+    pub names_crypto_library_member: bool,
     /// The program may reach the global `crypto` object by name
     /// (`collect_modules/feature_detect/crypto_names.rs`) or register a loader
     /// hook / resolve a builtin by a run-time name. With the compiled objects'
@@ -1639,6 +1654,8 @@ pub struct CompilationContext {
     /// Gates CJS-wrap source mapping capture for debug symbols and text opt
     /// reports, so the default build never records `cjs_wrap_debug_sources`.
     pub debug_symbols: bool,
+    /// `--native-debug`.
+    pub native_debug: bool,
     /// Off under `--emit-types`: an inlined call no longer reaches its
     /// callee, so the facts the annotations come from would miss its
     /// arguments. The inliner's other passes still run.
@@ -1648,6 +1665,8 @@ pub struct CompilationContext {
     /// What the copies of loop helpers added to the modules so far
     /// (`perry_transform::inline::set_program_growth`).
     pub loop_copy_growth: perry_transform::inline::ProgramGrowth,
+    /// The exports each finished module assigns again (`assigned_imports`).
+    pub assigned_exports: HashMap<PathBuf, Option<HashSet<String>>>,
     /// Worker threads that prepare module sources ahead of the module walk.
     /// `None` sizes them from the available parallelism; `Some(0)` prepares
     /// every module on the walk thread. Output is the same either way.
@@ -1781,6 +1800,7 @@ impl CompilationContext {
             has_build_time_execution: false,
             macro_import_stack: Vec::new(),
             reexport_pruner: Default::default(),
+            inline_pool: Default::default(),
             uses_worker_threads: false,
             uses_thread_codec: false,
             uses_date: false,
@@ -1862,6 +1882,8 @@ impl CompilationContext {
             uses_dynamic_import_options: false,
             uses_fetch: false,
             uses_crypto_builtins: false,
+            reads_global_object_crypto: false,
+            names_crypto_library_member: false,
             crypto_names_open: false,
             uses_zlib_brotli: false,
             uses_zlib_zstd: false,
@@ -1966,9 +1988,11 @@ impl CompilationContext {
             cjs_wrap_debug_sources: HashMap::new(),
             cjs_require_diagnostics: true,
             debug_symbols: false,
+            native_debug: false,
             inline_functions: true,
             copied_frames_named: true,
             loop_copy_growth: Default::default(),
+            assigned_exports: HashMap::new(),
             source_prep_workers: None,
         }
     }

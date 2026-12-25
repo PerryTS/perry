@@ -162,6 +162,8 @@ pub mod alloc_census;
     not(feature = "alloc-census")
 ))]
 mod alloc_tls_tests;
+#[cfg(test)]
+mod receiver_kind_tests;
 /// An embedder's dump of the Rust-heap allocation census (`PERRY_ALLOC_CENSUS`):
 /// under an external GC host, Perry's own GC census (which dumps it) never runs.
 /// Returns 1 when the census is compiled in (it then appends one document if
@@ -294,6 +296,7 @@ pub mod module_require;
 pub mod native_abi;
 pub mod native_arena;
 pub mod native_handle;
+pub mod native_object;
 #[cfg(feature = "native-host-wasm")]
 pub(crate) mod native_wasm_v2;
 #[cfg(all(test, feature = "native-host-wasm"))]
@@ -766,6 +769,11 @@ pub(crate) mod stdlib_pump {
                 func();
             }
         }
+        // #4911: deliver this agent's queued UDP datagrams as `'message'`
+        // events. Lives in perry-runtime so node:dgram works without
+        // perry-stdlib linked. Zero-cost (one relaxed load) when no sockets
+        // are bound.
+        crate::module_hooks::dgram_pump();
     }
 
     // #9591: the has-active counterpart of `RUNTIME_PUMP_FNS` — armed slots
@@ -856,7 +864,7 @@ pub(crate) mod stdlib_pump {
 
     /// Run the per-agent pumps on this thread: a worker's loop calls this to
     /// deliver its own events. That is the runtime reactors (its child
-    /// processes, ptys and fs watchers — each delivers only what this agent
+    /// processes, ptys, fs watchers and UDP sockets — each delivers only what this agent
     /// created) and the per-agent auxiliary pumps (zlib streams, …).
     #[unsafe(no_mangle)]
     pub extern "C" fn js_run_agent_pumps() -> i32 {
@@ -1020,10 +1028,6 @@ pub(crate) mod stdlib_pump {
         // first live handle appears (see `register_runtime_pump`) — a program
         // that never spawns links neither reactor.
         run_runtime_pumps();
-        // #4911: deliver queued UDP datagrams as `'message'` events. Lives in
-        // perry-runtime so node:dgram works without perry-stdlib linked.
-        // Zero-cost (one relaxed load) when no sockets are bound.
-        crate::module_hooks::dgram_pump();
         crate::process::js_process_ipc_drain();
         let f = STDLIB_PUMP_FN.load(Ordering::Acquire);
         if !f.is_null() {

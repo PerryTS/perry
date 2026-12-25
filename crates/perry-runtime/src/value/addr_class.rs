@@ -317,6 +317,18 @@ pub(crate) fn pointer_value_header(bits: u64) -> Option<&'static GcHeader> {
     Some(unsafe { honest_header((bits & crate::value::POINTER_MASK) as usize) })
 }
 
+/// The address a receiver word names: the payload of a `POINTER_TAG` value, or
+/// a raw untagged address. Every other tag, and every other Number, is a value
+/// that names no object: `0`. Says nothing about what lives at the address.
+#[inline(always)]
+pub(crate) fn receiver_addr(bits: u64) -> usize {
+    match bits & crate::value::TAG_MASK {
+        0 => bits as usize,
+        crate::value::POINTER_TAG => (bits & crate::value::POINTER_MASK) as usize,
+        _ => 0,
+    }
+}
+
 /// The GC header of an address that names a GC-headed object by
 /// construction: an honest `POINTER_TAG` payload, or a word a runtime
 /// structure or compiled code allocated itself (a shape's keys array, a

@@ -2,12 +2,15 @@
 //! and their statements.
 
 use anyhow::Result;
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use swc_common::{BytePos, Span};
 
-use super::interface::{Import, Interface};
+use super::class::{self, Members, Source};
+use super::debug::Sites;
 use super::ir::{self, Callee, JumpId, Machine, NativeModule, Scalar, Value};
 use super::number::{self, Kind, Range, Typed};
+use super::sum::Sums;
 use super::{is_memory_package, DeclaredVariables};
 use crate::ir as hir;
 use crate::lower_bail;
@@ -33,115 +36,349 @@ pub(super) enum Global {
 
 pub(super) struct File<'a> {
     typed_variables: &'a DeclaredVariables,
-    types: HashMap<String, Scalar>,
+    pub types: HashMap<String, Scalar>,
+    /// The number of its first class among those of the program.
+    first_class: u32,
+    /// What the memory package calls the functions this file imports from it.
+    pub memory_functions: HashMap<String, String>,
     pub globals: HashMap<LocalId, Global>,
     pub functions: HashMap<FuncId, (Callee, Signature)>,
-    /// Functions and constants of other native files, by their local names.
+    /// Functions and constants of other native files, by the names they have here.
     pub imports: HashMap<String, (Callee, Signature)>,
     pub imported_constants: HashMap<String, Typed>,
+    pub place: Option<&'a dyn Fn(u32) -> String>,
 }
 
-/// The typed form of a native file, or the first thing in it that has none.
-/// `resolve` gives the interface of the native file an import names.
-pub fn lower_module<'i>(
-    module: &hir::Module,
-    resolve: &dyn Fn(&crate::Import) -> Option<&'i Interface>,
-) -> Result<NativeModule> {
+/// A native file of a program.
+pub struct SourceFile<'a> {
+    pub module: &'a hir::Module,
+    /// Names a function of this file in the object file.
+    pub symbol: Box<dyn Fn(&str) -> String + 'a>,
+    /// For each import of the module the native file it names.
+    pub imports: Vec<Option<usize>>,
+    /// In a debug build: names the line of a position, for messages.
+    pub place: Option<Box<dyn Fn(u32) -> String + 'a>>,
+}
+
+/// An error and the file it is in.
+pub type FileError = (usize, anyhow::Error);
+
+/// What all native files of a program share.
+#[derive(Default)]
+pub(super) struct Program {
+    pub structs: Vec<ir::Struct>,
+    pub members: Members,
+    /// For each class: a new object is all zero bytes.
+    pub starts_as_zeros: Vec<bool>,
+    /// Classes whose objects' addresses become numbers, or the other way.
+    pub addressed: RefCell<HashSet<u32>>,
+    pub sites: RefCell<Sites>,
+    globals: Vec<ir::Global>,
+}
+
+/// The files so that each comes after those it imports, except in a cycle.
+fn in_import_order(sources: &[SourceFile<'_>]) -> Vec<usize> {
+    fn visit(at: usize, sources: &[SourceFile<'_>], seen: &mut [bool], order: &mut Vec<usize>) {
+        if std::mem::replace(&mut seen[at], true) {
+            return;
+        }
+        for other in sources[at].imports.iter().flatten() {
+            visit(*other, sources, seen, order);
+        }
+        order.push(at);
+    }
+    let mut order = Vec::new();
+    let mut seen = vec![false; sources.len()];
+    for at in 0..sources.len() {
+        visit(at, sources, &mut seen, &mut order);
+    }
+    order
+}
+
+/// Each name a file imports from another native file: the local name, the
+/// file and the name of the declaration there.
+fn native_imports(sources: &[SourceFile<'_>], at: usize) -> Vec<(String, usize, String)> {
+    let mut names = Vec::new();
+    for (import, from) in sources[at].module.imports.iter().zip(&sources[at].imports) {
+        let Some(from) = *from else { continue };
+        for specifier in &import.specifiers {
+            let ImportSpecifier::Named { imported, local } = specifier else {
+                continue;
+            };
+            let mut exports = super::interface::exports(sources[from].module);
+            if let Some((name, _)) = exports.find(|(_, exported)| exported == imported) {
+                names.push((local.clone(), from, name.to_string()));
+            }
+        }
+    }
+    names
+}
+
+/// The files with every class they can name.
+fn open_files<'a>(
+    sources: &'a [SourceFile<'a>],
+    imports: &[Vec<(String, usize, String)>],
+    no_variables: &'a DeclaredVariables,
+) -> Vec<File<'a>> {
+    let mut files = Vec::new();
+    let mut classes = 0;
+    for source in sources {
+        let mut file = File::new(source.module, no_variables, classes);
+        file.place = source.place.as_deref();
+        files.push(file);
+        classes += source.module.classes.len() as u32;
+    }
+    for (at, names) in imports.iter().enumerate() {
+        for (local, from, name) in names {
+            if let Some(class) = files[*from].class_index(name) {
+                let ty = Scalar::Pointer(class);
+                files[at].types.insert(local.clone(), ty);
+            }
+        }
+    }
+    files
+}
+
+/// A type in a call from regular code.
+#[derive(Debug, Clone, PartialEq)]
+pub enum EntryType {
+    Scalar(Scalar),
+    /// An object of the class of this name in this file.
+    Object {
+        file: usize,
+        class: String,
+        nullable: bool,
+    },
+    /// Numbers of this type, until the function returns.
+    Numbers {
+        element: Scalar,
+        nullable: bool,
+    },
+}
+
+/// A native function that regular code can call.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Entry {
+    pub symbol: String,
+    pub params: Vec<EntryType>,
+    pub result: Option<EntryType>,
+}
+
+/// The functions a program's regular code can call.
+pub fn entries(sources: &[SourceFile<'_>]) -> std::result::Result<Vec<Entry>, FileError> {
     let no_variables = DeclaredVariables::new();
-    let mut file = File::new(module, &no_variables);
-    let imports = file.add_imports(module, resolve);
-    let globals = file.lower_globals(module)?;
-    if let Some(class) = module.classes.first() {
-        lower_bail!(
-            position(module.byte_offset),
-            "native code cannot use the class `{}` yet",
-            class.name
-        );
+    let imports: Vec<_> = (0..sources.len())
+        .map(|at| native_imports(sources, at))
+        .collect();
+    let files = open_files(sources, &imports, &no_variables);
+    let is_nullable = |ty: &Type| matches!(ty, Type::Union(all) if all.contains(&Type::Null));
+    let entry_type = |scalar: Scalar, ty: &Type| match scalar {
+        Scalar::Numbers(element) => EntryType::Numbers {
+            element: *element,
+            nullable: is_nullable(ty),
+        },
+        Scalar::Pointer(class) => {
+            // Files without a class share their first number with the next.
+            let file = files.iter().rposition(|file| file.first_class <= class);
+            let file = file.expect("the file of the class");
+            let index = (class - files[file].first_class) as usize;
+            EntryType::Object {
+                file,
+                class: sources[file].module.classes[index].name.clone(),
+                nullable: is_nullable(ty),
+            }
+        }
+        scalar => EntryType::Scalar(scalar),
+    };
+    let mut entries = Vec::new();
+    for (at, source) in sources.iter().enumerate() {
+        let exported: HashSet<&str> = super::interface::exports(source.module)
+            .map(|(local, _)| local)
+            .collect();
+        for function in &source.module.functions {
+            if !exported.contains(function.name.as_str()) {
+                continue;
+            }
+            let Signature { params, result } =
+                files[at].signature(function).map_err(|error| (at, error))?;
+            let refuse = |message: &str, position_of: u32| {
+                let error = crate::error::LowerError::new(message, position(position_of));
+                Err((at, error.into()))
+            };
+            for (scalar, param) in params.iter().zip(&function.params) {
+                if matches!(scalar, Scalar::Structs(_) | Scalar::Arena) {
+                    return refuse(
+                        "a regular file cannot pass this; pass an object of a native class \
+                         that has it as a field",
+                        param.byte_offset,
+                    );
+                }
+            }
+            if let Some(Scalar::Numbers(_) | Scalar::Structs(_) | Scalar::Arena) = result {
+                return refuse(
+                    "a regular file cannot hold this; return an object of a native class \
+                     that has it as a field",
+                    function.byte_offset,
+                );
+            }
+            entries.push(Entry {
+                symbol: (source.symbol)(&function.name),
+                params: params
+                    .iter()
+                    .zip(&function.params)
+                    .map(|(scalar, param)| entry_type(*scalar, &param.ty))
+                    .collect(),
+                result: result.map(|scalar| entry_type(scalar, &function.return_type)),
+            });
+        }
     }
-    for (index, function) in module.functions.iter().enumerate() {
-        let signature = file.signature(function)?;
-        let callee = Callee::Function(index as u32);
-        file.functions.insert(function.id, (callee, signature));
+    Ok(entries)
+}
+
+/// The typed form of a program's native files, or the first thing in them
+/// that has none.
+pub fn lower_program(sources: &[SourceFile<'_>]) -> std::result::Result<NativeModule, FileError> {
+    let no_variables = DeclaredVariables::new();
+    let imports: Vec<_> = (0..sources.len())
+        .map(|at| native_imports(sources, at))
+        .collect();
+    let mut program = Program::default();
+    let mut files = open_files(sources, &imports, &no_variables);
+    for (at, source) in sources.iter().enumerate() {
+        let structs =
+            super::layout::structs(source.module, &files[at].types).map_err(|error| (at, error))?;
+        program.structs.extend(structs);
+        let classes = source.module.classes.iter();
+        program
+            .starts_as_zeros
+            .extend(classes.map(class::starts_as_zeros));
     }
-    let functions = module
-        .functions
+    let import_constants = |files: &mut Vec<File<'_>>, at: usize| {
+        for (local, from, name) in &imports[at] {
+            if let Some(Global::Constant(value)) = files[*from].global(sources[*from].module, name)
+            {
+                let value = value.clone();
+                files[at].imported_constants.insert(local.clone(), value);
+            }
+        }
+    };
+    for at in in_import_order(sources) {
+        import_constants(&mut files, at);
+        files[at]
+            .lower_globals(sources[at].module, &mut program)
+            .map_err(|error| (at, error))?;
+    }
+    let mut functions = Vec::new();
+    for (at, source) in sources.iter().enumerate() {
+        // In a cycle a constant can come from a file that was not done yet.
+        import_constants(&mut files, at);
+        for function in class::functions(source.module, files[at].first_class, &program.structs) {
+            let mut signature = files[at]
+                .signature(&function.function)
+                .map_err(|error| (at, error))?;
+            let this = function.this.map(Scalar::Pointer);
+            signature.params.splice(0..0, this);
+            let target = (Callee::Function(functions.len() as u32), signature.clone());
+            match &function.member {
+                Some(member) => drop(program.members.insert(member.clone(), target)),
+                None => drop(files[at].functions.insert(function.function.id, target)),
+            }
+            functions.push((at, function, signature));
+        }
+    }
+    for (at, names) in imports.iter().enumerate() {
+        for (local, from, name) in names {
+            let module = sources[*from].module;
+            if let Some(function) = module.functions.iter().find(|f| f.name == *name) {
+                let target = files[*from].functions[&function.id].clone();
+                files[at].imports.insert(local.clone(), target);
+            } else if let Some(Global::Variable(..)) = files[*from].global(module, name) {
+                let error = crate::error::LowerError::new(
+                    format!(
+                        "a native file cannot export `{name}`, which changes; export a \
+                         function that returns it"
+                    ),
+                    position(module.byte_offset),
+                );
+                return Err((*from, error.into()));
+            }
+        }
+    }
+    let functions = functions
         .iter()
-        .map(|function| lower_function(&file, function))
-        .collect::<Result<_>>()?;
+        .map(|(at, function, signature)| {
+            let symbol = (sources[*at].symbol)(&function.function.name);
+            lower_function(&files[*at], &program, function, signature, symbol)
+                .map_err(|error| (*at, error))
+        })
+        .collect::<std::result::Result<_, _>>()?;
+    for class in program.addressed.take() {
+        program.structs[class as usize].is_addressed = true;
+    }
     Ok(NativeModule {
-        globals,
+        sites: (sources.iter())
+            .any(|source| source.place.is_some())
+            .then(|| program.sites.take().names),
+        structs: program.structs,
+        globals: program.globals,
         functions,
-        imports,
     })
 }
 
-fn imported_types(module: &hir::Module) -> HashMap<String, Scalar> {
-    let mut types = HashMap::new();
+/// The types and the functions a file imports from the memory package.
+fn memory_package(module: &hir::Module) -> (HashMap<String, Scalar>, HashMap<String, String>) {
+    let (mut types, mut functions) = (HashMap::new(), HashMap::new());
     for import in &module.imports {
         if !is_memory_package(&import.source) {
             continue;
         }
         for specifier in &import.specifiers {
             if let ImportSpecifier::Named { imported, local } = specifier {
-                if let Some(ty) = Scalar::from_name(imported) {
-                    types.insert(local.clone(), ty);
+                match Scalar::from_name(imported) {
+                    Some(ty) => drop(types.insert(local.clone(), ty)),
+                    // The class comes from the argument, `Structs<T>`.
+                    None if imported == "Structs" => {
+                        types.insert(local.clone(), Scalar::Structs(u32::MAX));
+                    }
+                    None => drop(functions.insert(local.clone(), imported.clone())),
                 }
             }
         }
     }
-    types
+    (types, functions)
 }
 
 impl<'a> File<'a> {
-    pub(super) fn new(module: &'a hir::Module, no_variables: &'a DeclaredVariables) -> Self {
+    pub(super) fn new(
+        module: &'a hir::Module,
+        no_variables: &'a DeclaredVariables,
+        first_class: u32,
+    ) -> Self {
+        let (mut types, memory_functions) = memory_package(module);
+        class::add_types(module, first_class, &mut types);
         File {
             typed_variables: module.native_mode.as_ref().unwrap_or(no_variables),
-            types: imported_types(module),
+            types,
+            first_class,
+            memory_functions,
             globals: HashMap::new(),
             functions: HashMap::new(),
             imports: HashMap::new(),
             imported_constants: HashMap::new(),
+            place: None,
         }
     }
 
-    fn add_imports<'i>(
-        &mut self,
-        module: &hir::Module,
-        resolve: &dyn Fn(&crate::Import) -> Option<&'i Interface>,
-    ) -> Vec<Import> {
-        let mut imports: Vec<Import> = Vec::new();
-        for import in &module.imports {
-            let Some(interface) = resolve(import) else {
-                continue;
-            };
-            for specifier in &import.specifiers {
-                let ImportSpecifier::Named { imported, local } = specifier else {
-                    continue;
-                };
-                if let Some(value) = interface.constants.get(imported) {
-                    self.imported_constants.insert(local.clone(), value.clone());
-                }
-                if let Some(function) = interface.functions.get(imported) {
-                    let callee = Callee::Import(imports.len() as u32);
-                    let signature = Signature {
-                        params: function.params.clone(),
-                        result: function.result,
-                    };
-                    self.imports.insert(local.clone(), (callee, signature));
-                    imports.push(function.clone());
-                }
-            }
-        }
-        imports
+    /// A top-level variable, by its name.
+    pub(super) fn global(&self, module: &hir::Module, name: &str) -> Option<&Global> {
+        module.init.iter().find_map(|stmt| match stmt {
+            hir::Stmt::Let { id, name: own, .. } if own == name => self.globals.get(id),
+            _ => None,
+        })
     }
 
     fn scalar(&self, ty: &Type) -> Option<Scalar> {
-        match ty {
-            Type::Number => Some(Scalar::F64),
-            Type::Boolean => Some(Scalar::Bool),
-            Type::Named(name) => self.types.get(name).copied(),
-            _ => None,
-        }
+        super::layout::scalar(ty, &self.types)
     }
 
     /// The type a variable is declared with in the source.
@@ -176,8 +413,7 @@ impl<'a> File<'a> {
         Ok(Signature { params, result })
     }
 
-    pub(super) fn lower_globals(&mut self, module: &hir::Module) -> Result<Vec<ir::Global>> {
-        let mut globals = Vec::new();
+    fn lower_globals(&mut self, module: &hir::Module, program: &mut Program) -> Result<()> {
         for stmt in &module.init {
             let hir::Stmt::Let {
                 id,
@@ -192,7 +428,7 @@ impl<'a> File<'a> {
                 continue;
             };
             let declared = self.declared(name, ty, *byte_offset);
-            let start = Body::new(self, None, *byte_offset).constant(init)?;
+            let start = Body::new(self, program, None, *byte_offset).constant(init)?;
             if !mutable {
                 self.globals.insert(*id, Global::Constant(start));
                 continue;
@@ -201,40 +437,56 @@ impl<'a> File<'a> {
                 (Some(ty), _) => ty,
                 (None, Kind::Bool) => Scalar::Bool,
                 (None, Kind::Int(_) | Kind::Float) => Scalar::F64,
+                (None, Kind::Object(_) | Kind::Memory(_)) => lower_bail!(
+                    position(*byte_offset),
+                    "declare `{name}` with a type such as `Item | null`"
+                ),
                 (None, Kind::Big(_)) => lower_bail!(
                     position(*byte_offset),
                     "declare `{name}` as `u64` or `i64`; a `bigint` has no fixed size"
                 ),
             };
-            let index = globals.len() as u32;
+            let index = program.globals.len() as u32;
             self.globals.insert(*id, Global::Variable(index, ty));
-            globals.push(ir::Global {
+            program.globals.push(ir::Global {
                 name: name.clone(),
                 ty,
                 start: start.trusted(ty),
             });
         }
-        Ok(globals)
+        Ok(())
     }
 }
 
 /// Passes after which a range that still grows takes its largest form.
 const MAX_PASSES: u32 = 40;
 
-fn lower_function(file: &File<'_>, function: &hir::Function) -> Result<ir::Function> {
-    let (_, signature) = &file.functions[&function.id];
-    let mut body = Body::new(file, signature.result, function.byte_offset);
-    for (param, ty) in function.params.iter().zip(&signature.params) {
+fn lower_function(
+    file: &File<'_>,
+    program: &Program,
+    source: &Source,
+    signature: &Signature,
+    symbol: String,
+) -> Result<ir::Function> {
+    let function = &source.function;
+    let mut body = Body::new(file, program, signature.result, function.byte_offset);
+    body.this = source.this;
+    let own_params = signature.params.iter().skip(source.this.iter().count());
+    for (param, ty) in function.params.iter().zip(own_params) {
         body.declared.insert(param.id, *ty);
         body.kinds.insert(param.id, Kind::of(*ty));
     }
     loop {
         body.start_pass();
+        if source.this.is_some() {
+            body.temp(Machine::Ptr);
+        }
         for param in &function.params {
             body.slot(param.id);
         }
         let mut stmts = Vec::new();
         let falls_through = body.stmts(&function.body, &mut stmts)?;
+        body.finish_sums()?;
         if body.has_changed {
             continue;
         }
@@ -246,7 +498,7 @@ fn lower_function(file: &File<'_>, function: &hir::Function) -> Result<ir::Funct
             );
         }
         return Ok(ir::Function {
-            name: function.name.clone(),
+            symbol,
             is_exported: function.is_exported,
             params: signature.params.clone(),
             result: signature.result,
@@ -256,10 +508,12 @@ fn lower_function(file: &File<'_>, function: &hir::Function) -> Result<ir::Funct
     }
 }
 
-struct Jump {
+pub(super) struct Jump {
     id: JumpId,
     labels: Vec<String>,
-    is_loop: bool,
+    pub is_loop: bool,
+    /// The most rounds of a loop, if known.
+    pub rounds: Option<i128>,
     /// The locals a loop sets.
     assigned: HashSet<LocalId>,
     /// Reached by a plain `break`.
@@ -275,7 +529,10 @@ type Facts = HashMap<LocalId, Range>;
 /// again until no kind grows any more.
 pub(super) struct Body<'a> {
     pub file: &'a File<'a>,
+    pub program: &'a Program,
     result: Option<Scalar>,
+    /// The class of `this`, which is the first local.
+    pub this: Option<u32>,
     pub declared: HashMap<LocalId, Scalar>,
     pub kinds: HashMap<LocalId, Kind>,
     /// Locals set to a value a counter could not reach by itself.
@@ -286,17 +543,30 @@ pub(super) struct Body<'a> {
     pub facts: Facts,
     slots: HashMap<LocalId, ir::LocalId>,
     locals: Vec<Machine>,
-    jumps: Vec<Jump>,
+    pub jumps: Vec<Jump>,
+    pub sums: Sums,
     next_jump: JumpId,
     /// The source position of the last node that had one.
     pub at: u32,
+    /// Locals `using` can release.
+    disposable: HashSet<LocalId>,
+    /// What the open `using` declarations release, the last one first.
+    releases: Vec<Release>,
+}
+
+struct Release {
+    local: LocalId,
+    /// How many jump targets were open at the declaration.
+    depth: usize,
 }
 
 impl<'a> Body<'a> {
-    fn new(file: &'a File<'a>, result: Option<Scalar>, at: u32) -> Self {
+    fn new(file: &'a File<'a>, program: &'a Program, result: Option<Scalar>, at: u32) -> Self {
         Body {
             file,
+            program,
             result,
+            this: None,
             declared: HashMap::new(),
             kinds: HashMap::new(),
             set_far: HashSet::new(),
@@ -306,8 +576,31 @@ impl<'a> Body<'a> {
             slots: HashMap::new(),
             locals: Vec::new(),
             jumps: Vec::new(),
+            sums: Sums::default(),
             next_jump: 0,
             at,
+            disposable: HashSet::new(),
+            releases: Vec::new(),
+        }
+    }
+
+    pub(super) fn name(&self, kind: Kind) -> String {
+        match kind {
+            Kind::Object(Some(class)) => {
+                format!("`{}`", self.program.structs[class as usize].name)
+            }
+            Kind::Memory(Scalar::Structs(class)) => {
+                let class = &self.program.structs[class as usize].name;
+                format!("`Structs<{class}>`")
+            }
+            Kind::Memory(Scalar::Numbers(ty)) => {
+                let array = super::NUMBER_ARRAYS
+                    .iter()
+                    .find(|(_, element)| Scalar::from_name(element) == Some(*ty));
+                format!("`{}`", array.map_or("array", |(array, _)| array))
+            }
+            Kind::Memory(_) => "`Arena`".to_string(),
+            kind => kind.name().to_string(),
         }
     }
 
@@ -317,6 +610,7 @@ impl<'a> Body<'a> {
         self.facts.clear();
         self.slots.clear();
         self.locals.clear();
+        self.sums.start_pass();
         self.next_jump = 0;
     }
 
@@ -327,7 +621,7 @@ impl<'a> Body<'a> {
     /// The value of a top-level variable, known when compiling.
     fn constant(&mut self, init: &hir::Expr) -> Result<Typed> {
         let start = self.expr(init, super::expr::Use::Exact)?;
-        if matches!(start.value, Value::Int(..) | Value::Float(_)) {
+        if matches!(start.value, Value::Int(..) | Value::Float(_) | Value::Null) {
             return Ok(start);
         }
         lower_bail!(
@@ -366,8 +660,8 @@ impl<'a> Body<'a> {
             lower_bail!(
                 self.span(),
                 "this variable holds a {} and a {}; use two variables",
-                old.name(),
-                kind.name()
+                self.name(old),
+                self.name(kind)
             );
         };
         if new == old {
@@ -444,8 +738,20 @@ impl<'a> Body<'a> {
                 byte_offset,
                 ..
             } => {
+                if is_part_of_using(name) {
+                    return Ok(true);
+                }
                 self.at = *byte_offset;
-                if let Some(ty) = self.file.declared(name, ty, *byte_offset) {
+                self.sums.depths.insert(*id, self.jumps.len());
+                if init.as_ref().is_some_and(|init| self.is_disposable(init)) {
+                    self.disposable.insert(*id);
+                }
+                // `a[i * n + j] += x` keeps its index in a variable of its own.
+                let is_index = name.starts_with("__cmpd_key_")
+                    && !self.is_debug()
+                    && init.as_ref().is_some_and(|init| !self.is_big(init));
+                let index = is_index.then_some(Scalar::U32);
+                if let Some(ty) = index.or_else(|| self.file.declared(name, ty, *byte_offset)) {
                     self.declared.insert(*id, ty);
                     self.kinds.insert(*id, Kind::of(ty));
                 }
@@ -473,8 +779,44 @@ impl<'a> Body<'a> {
                         "this `return` does not match the type the function returns"
                     ),
                 };
+                let value = match value {
+                    // The value can come from memory that is released now.
+                    Some(value) if !self.releases.is_empty() => {
+                        let slot = self.temp(value.machine());
+                        let result = ir::Value::Local(slot, value.machine());
+                        out.push(ir::Stmt::Set(slot, value));
+                        Some(result)
+                    }
+                    value => value,
+                };
+                self.release_from(0, out)?;
                 out.push(ir::Stmt::Return(value));
                 Ok(false)
+            }
+            hir::Stmt::If { then_branch, .. } if using_check(then_branch).is_some() => {
+                let id = using_check(then_branch).expect("a declaration");
+                if !self.disposable.contains(&id) {
+                    lower_bail!(
+                        self.span(),
+                        "`using` takes what `alloc` or `arena` returns; release this with `free`"
+                    );
+                }
+                Ok(true)
+            }
+            hir::Stmt::Try {
+                body,
+                finally: Some(finally),
+                ..
+            } if released(finally).is_some() => {
+                let local = released(finally).expect("a declaration");
+                let depth = self.jumps.len();
+                self.releases.push(Release { local, depth });
+                let ends = self.stmts(body, out)?;
+                if ends {
+                    self.release_from(self.releases.len() - 1, out)?;
+                }
+                self.releases.pop();
+                Ok(ends)
             }
             hir::Stmt::If {
                 condition: hir::Expr::Bool(true),
@@ -559,6 +901,7 @@ impl<'a> Body<'a> {
             id,
             labels,
             is_loop,
+            rounds: None,
             assigned: HashSet::new(),
             is_breakable,
             has_break: false,
@@ -577,7 +920,7 @@ impl<'a> Body<'a> {
         is_continue: bool,
         out: &mut Vec<ir::Stmt>,
     ) -> Result<bool> {
-        let target = self.jumps.iter_mut().rev().find(|jump| match label {
+        let target = self.jumps.iter().rposition(|jump| match label {
             Some(label) => jump.labels.contains(label),
             None if is_continue => jump.is_loop,
             None => jump.is_breakable,
@@ -585,6 +928,10 @@ impl<'a> Body<'a> {
         let Some(target) = target else {
             lower_bail!(self.span(), "this jump has no target");
         };
+        let is_left = |release: &Release| release.depth > target;
+        let first = self.releases.iter().position(is_left);
+        self.release_from(first.unwrap_or(self.releases.len()), out)?;
+        let target = &mut self.jumps[target];
         if is_continue {
             target.has_continue = true;
             out.push(ir::Stmt::Continue(target.id));
@@ -593,6 +940,49 @@ impl<'a> Body<'a> {
             out.push(ir::Stmt::Break(target.id));
         }
         Ok(false)
+    }
+
+    /// Releases what the `using` declarations from this one on hold.
+    fn release_from(&mut self, first: usize, out: &mut Vec<ir::Stmt>) -> Result<()> {
+        for index in (first..self.releases.len()).rev() {
+            let id = self.releases[index].local;
+            let Some(kind) = self.kinds.get(&id).copied() else {
+                lower_bail!(self.span(), "`using` needs a value");
+            };
+            let value = Value::Local(self.slot(id), kind.machine());
+            let release = self.release(Typed { value, kind });
+            out.push(ir::Stmt::Do(release));
+        }
+        Ok(())
+    }
+
+    /// Runs a statement for each 64-bit index from `from` up to `to`.
+    pub(super) fn count(
+        &mut self,
+        from: Value,
+        to: Value,
+        out: &mut Vec<ir::Stmt>,
+        body: impl FnOnce(Value) -> ir::Stmt,
+    ) {
+        let slot = self.temp(Machine::I64);
+        let index = Value::Local(slot, Machine::I64);
+        let next = Value::Binary {
+            op: ir::BinaryOp::Add,
+            ty: Machine::I64,
+            nuw: true,
+            nsw: true,
+            left: Box::new(index.clone()),
+            right: Box::new(Value::Int(Machine::I64, 1)),
+        };
+        out.push(ir::Stmt::Set(slot, from));
+        out.push(ir::Stmt::Loop {
+            id: self.next_jump,
+            test: Some(number::compare(ir::Compare::SLt, index.clone(), to)),
+            do_while: false,
+            update: vec![ir::Stmt::Set(slot, next)],
+            body: vec![body(index)],
+        });
+        self.next_jump += 1;
     }
 
     fn block(
@@ -630,10 +1020,17 @@ impl<'a> Body<'a> {
         let test = test.filter(|test| !matches!(test, hir::Expr::Bool(true)));
         let in_body = assigned_in(body, &[]);
         let assigned = assigned_in(body, &[test, update]);
+        let first_round = self.first_round(update);
         self.forget(&assigned);
         let outside = self.facts.clone();
         let id = self.open(labels, true, true);
         self.jumps.last_mut().expect("the loop").assigned = assigned;
+        if let (Some((step, from)), Some(test), false) = (first_round, test, do_while) {
+            if !in_body.contains(&step.0) {
+                let rounds = self.rounds(test, step, from)?;
+                self.jumps.last_mut().expect("the loop").rounds = rounds;
+            }
+        }
         let mut lowered_test = None;
         if let Some(test) = test.filter(|_| !do_while) {
             lowered_test = Some(self.condition(test)?);
@@ -711,6 +1108,43 @@ impl<'a> Body<'a> {
         });
         Ok(ends || has_break || default.is_none())
     }
+}
+
+/// Lowering writes `using` as a `try` statement that keeps a thrown error in
+/// variables with these names. Native code throws nothing.
+fn is_part_of_using(name: &str) -> bool {
+    name.starts_with("__perry_pending_") || name.starts_with("__perry_has_err_")
+}
+
+/// The variable whose method of this name the first statement calls.
+fn method_target(stmts: &[hir::Stmt], method: &str) -> Option<LocalId> {
+    let [hir::Stmt::Expr(hir::Expr::Call { callee, .. })] = stmts else {
+        return None;
+    };
+    match &**callee {
+        hir::Expr::PropertyGet {
+            object, property, ..
+        } if property == method => match **object {
+            hir::Expr::LocalGet(id) => Some(id),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn using_check(stmts: &[hir::Stmt]) -> Option<LocalId> {
+    method_target(stmts, "__perry_using_check__")
+}
+
+/// The variable the end of a `using` block releases.
+fn released(finally: &[hir::Stmt]) -> Option<LocalId> {
+    let [hir::Stmt::Try { body, .. }, ..] = finally else {
+        return None;
+    };
+    let [hir::Stmt::If { then_branch, .. }] = &body[..] else {
+        return None;
+    };
+    method_target(then_branch, "__perry_dispose__")
 }
 
 /// Every local these statements and expressions give a value.

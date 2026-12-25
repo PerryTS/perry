@@ -867,25 +867,15 @@ pub(crate) fn test_map_ptr_index_contains(map: *const MapHeader, key: f64) -> bo
     }
 }
 
-/// Strip NaN-boxing tags from a map pointer (defensive guard).
-/// If the pointer has NaN-boxing tags in the upper 16 bits, strip them.
-/// Returns null for undefined/null NaN-boxing tags.
+/// The address of the receiver word: a pointer value's, or a raw address.
+/// Null for any other value.
 ///
 /// This is *identity* only — it answers "what value did the caller pass?", not
 /// "which `MapHeader` does the operation run on". Use [`clean_map_ptr`] for the
 /// latter; the two differ for a `class X extends Map` instance (#7570).
 #[inline(always)]
 fn map_receiver_identity(map: *const MapHeader) -> *const MapHeader {
-    let bits = map as u64;
-    let top16 = bits >> 48;
-    if top16 >= 0x7FF8 {
-        if top16 == 0x7FFC || (bits & 0x0000_FFFF_FFFF_FFFF) == 0 {
-            return std::ptr::null();
-        }
-        (bits & 0x0000_FFFF_FFFF_FFFF) as *const MapHeader
-    } else {
-        map
-    }
+    crate::value::addr_class::receiver_addr(map as u64) as *const MapHeader
 }
 
 /// Resolve a `Map` receiver to the `MapHeader` the operation must run on.

@@ -116,6 +116,14 @@ fn lower_expr_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
     )? {
         return Ok(value);
     }
+    // The base of a member reference the HIR folded by static type: `undefined`
+    // and `null` throw before the node lowers (`member_base`).
+    if let Some(value) = crate::try_lower!(
+        ctx,
+        super::member_base::try_lower(ctx, expr, value_discarded)
+    )? {
+        return Ok(value);
+    }
     if let Some(value) =
         crate::try_lower!(ctx, super::folded_builtin_override::try_lower(ctx, expr))?
     {

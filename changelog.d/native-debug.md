@@ -1,0 +1,1 @@
+feat(native): `--native-debug` checks files that start with `"use native"` while the program runs. It stops at an index outside of an array, a use after `free`, a second `free`, a `null` used as an object and a value that does not fit its type, names the line, and lists memory that was never freed.

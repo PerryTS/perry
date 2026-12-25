@@ -61,10 +61,13 @@ impl PrivateKeyMaterial {
 
     /// The private key of a key argument. As
     /// [`crypto_key_input_to_private_pem`], it can run getters and throw, and
-    /// it throws for a value that holds no private key.
+    /// it throws for a value that holds no private key that Perry can use.
     pub(super) unsafe fn from_argument(value: f64, arg: KeyArg) -> Self {
-        let key = Self::parse(&crypto_key_input_to_private_pem(value, arg));
-        key.unwrap_or_else(|| throw_key_refusal(UNSUPPORTED_KEY))
+        let key = {
+            let pem = crypto_key_input_to_private_pem(value, arg);
+            Self::parse(&pem).ok_or_else(|| key_refusal(&pem))
+        };
+        key.unwrap_or_else(|refusal| throw_key_refusal(refusal))
     }
 
     pub(super) fn asym_type(&self) -> u8 {

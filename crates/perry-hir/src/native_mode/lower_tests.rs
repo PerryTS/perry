@@ -1,26 +1,48 @@
 use super::ir::{BinaryOp, Machine, NativeModule, Stmt, Value};
-use super::{call_native_object, interface, lower_module};
+use super::{call_native_object, lower_program, native_module, FileError, SourceFile};
 
-const HEADER: &str = "\"use native\"\nimport { type u8, type i32, type u32, type u64, type i64 } from \"@perryts/native\"\n";
+const HEADER: &str = "\"use native\"\nimport { addressOf, alloc, arena, free, fromAddress, u8, type i32, u32, u64, type i64, type Arena, type Structs } from \"@perryts/native\"\n";
 
-fn hir(body: &str) -> crate::Module {
+pub(super) fn hir(body: &str) -> crate::Module {
     let source = format!("{HEADER}{body}");
     let module = perry_parser::parse_typescript(&source, "a.ts").expect("the source parses");
     crate::lower_module(&module, "a", "a.ts").expect("the file is native")
 }
 
-fn lower(body: &str) -> NativeModule {
-    lower_module(&hir(body), &|_| None).unwrap_or_else(|error| panic!("{body}\n{error}"))
+/// Lowers native files that import each other by name.
+pub(super) fn lower_files(files: &[(&str, &str)]) -> Result<NativeModule, FileError> {
+    let modules: Vec<crate::Module> = files
+        .iter()
+        .map(|(_, body)| native_module(&hir(body)))
+        .collect();
+    let file_of = |import: &crate::Import| {
+        let name = import.source.strip_prefix("./")?;
+        files.iter().position(|(file, _)| *file == name)
+    };
+    let sources: Vec<SourceFile> = modules
+        .iter()
+        .zip(files)
+        .map(|(module, (file, _))| SourceFile {
+            module,
+            symbol: Box::new(move |name| format!("{file}:{name}")),
+            imports: module.imports.iter().map(file_of).collect(),
+            place: None,
+        })
+        .collect();
+    lower_program(&sources)
 }
 
-fn refuses(body: &str, needle: &str) {
-    let error = lower_module(&hir(body), &|_| None)
-        .expect_err(body)
-        .to_string();
+pub(super) fn lower(body: &str) -> NativeModule {
+    lower_files(&[("a.ts", body)]).unwrap_or_else(|(_, error)| panic!("{body}\n{error}"))
+}
+
+pub(super) fn refuses(body: &str, needle: &str) {
+    let (_, error) = lower_files(&[("a.ts", body)]).expect_err(body);
+    let error = error.to_string();
     assert!(error.contains(needle), "{body}\nmessage: {error}");
 }
 
-fn text(body: &str) -> String {
+pub(super) fn text(body: &str) -> String {
     format!("{:?}", lower(body).functions)
 }
 
@@ -136,28 +158,63 @@ fn refuses_what_has_no_machine_type() {
 
 #[test]
 fn a_native_file_calls_native_functions_only() {
-    let caller = hir("import { twice, LIMIT, other } from \"./b.ts\"
-        export function f(a: u32): u32 { return a < LIMIT ? twice(a) : other(a) }");
-    let error = lower_module(&caller, &|_| None).expect_err("no native file");
+    let caller = "import { twice, LIMIT, other } from \"./b.ts\"
+        export function f(a: u32): u32 { return a < LIMIT ? twice(a) : other(a) }";
+    let (file, error) = lower_files(&[("a.ts", caller)]).expect_err("no native file");
+    assert_eq!(file, 0);
     assert!(error.to_string().contains("native file"), "{error}");
 
-    let callee = hir("const LIMIT = 9
+    let callee = "const LIMIT = 9
         function double(a: u32): u32 { return (a << 1) >>> 0 }
-        export { LIMIT, double as twice, double as other }");
-    let interface = interface(&callee, &|name| format!("b_{name}")).expect("an interface");
-    let resolve = |import: &crate::Import| (import.source == "./b.ts").then_some(&interface);
-    let module = lower_module(&caller, &resolve).expect("both files are native");
-    assert!(module
-        .imports
-        .iter()
-        .all(|import| import.symbol == "b_double"));
-    assert_eq!(module.imports.len(), 2);
+        export { LIMIT, double as twice, double as other }";
+    let module = lower_files(&[("a.ts", caller), ("b.ts", callee)]).expect("both are native");
+    let symbols: Vec<&str> = module.functions.iter().map(|f| f.symbol.as_str()).collect();
+    assert_eq!(symbols, ["a.ts:f", "b.ts:double"]);
+    let text = format!("{:?}", module.functions[0].body);
+    assert_eq!(text.matches("Call(Function(1)").count(), 2, "{text}");
 }
 
 #[test]
-fn a_variable_that_changes_is_not_exported() {
-    let module = hir("export let calls: u32 = 0");
-    let error = interface(&module, &|name| name.to_string()).expect_err("it changes");
+fn constants_and_variables_of_several_files_stay_apart() {
+    let module = lower_files(&[
+        (
+            "a.ts",
+            "import { B } from \"./b.ts\"
+            export const A = B + 1
+            let calls: u32 = 1
+            export function f(): u32 { calls++; return calls + A }",
+        ),
+        (
+            "b.ts",
+            "import { C } from \"./c.ts\"
+            export const B = C * 2
+            let calls: u32 = 2
+            export function g(): u32 { calls++; return calls }",
+        ),
+        ("c.ts", "export const C = 21"),
+    ])
+    .expect("the files are native");
+    assert_eq!(module.globals.len(), 2);
+    let text = |index: usize| format!("{:?}", module.functions[index].body);
+    assert!(text(0).contains("43"), "{}", text(0));
+    let (first, second) = (text(0), text(1));
+    assert_ne!(
+        first.contains("SetGlobal(0"),
+        second.contains("SetGlobal(0")
+    );
+}
+
+#[test]
+fn a_variable_that_changes_is_not_imported() {
+    let files = [
+        (
+            "a.ts",
+            "import { calls } from \"./b.ts\"\nexport function f(): u32 { return calls }",
+        ),
+        ("b.ts", "export let calls: u32 = 0"),
+    ];
+    let (file, error) = lower_files(&files).expect_err("it changes");
+    assert_eq!(file, 1);
     assert!(error.to_string().contains("export a function"), "{error}");
 }
 
@@ -166,9 +223,7 @@ fn regular_code_gets_only_calls_of_the_exported_functions() {
     let mut module = hir("function inner(a: u32): u32 { return a }
         export function f(a: u32, b: u64): u64 { inner(a); return b }
         export function g(): void {}");
-    let entries = call_native_object(&mut module, &|name| format!("native_{name}")).unwrap();
-    let symbols: Vec<&str> = entries.iter().map(|entry| entry.symbol.as_str()).collect();
-    assert_eq!(symbols, ["native_f", "native_g"]);
+    call_native_object(&mut module, &|name| format!("native_{name}")).unwrap();
     assert_eq!(module.functions.len(), 2);
     for function in &module.functions {
         assert_eq!(function.body.len(), 1);
@@ -183,6 +238,47 @@ fn a_global_needs_no_check_that_it_has_a_value() {
         let calls: u32 = 0
         export function count(): u32 { calls++; return calls }");
     assert!(format!("{:?}", module.functions).contains("js_tdz_check_binding"));
-    let native = super::native_module(&module);
-    lower_module(&native, &|_| None).expect("no check is left");
+    let native = native_module(&module);
+    assert!(!format!("{:?}", native.functions).contains("js_tdz_check_binding"));
+}
+
+#[test]
+fn a_sum_that_stays_exact_is_an_integer() {
+    let text = text(
+        "export function filter(col: Uint32Array, count: u32): u32 {
+           let last: u32 = 0
+           for (let i = 0; i < count; i++) {
+             let sum = 0
+             for (let j = 0; j < 1024; j++) { const v = col[i * 1024 + j]; if (v > 2048) sum += v }
+             last ^= sum
+           }
+           return last
+         }
+         export function bytes(a: Uint8Array): number {
+           let sum = 0
+           for (const byte of a) sum += byte
+           for (let i = a.length - 1; i >= 0; i -= 2) sum -= a[i]
+           return sum
+         }",
+    );
+    assert!(!text.contains("FAdd") && !text.contains("FSub"), "{text}");
+}
+
+#[test]
+fn a_sum_that_can_round_is_a_double() {
+    for body in [
+        // 2^32 rounds of up to 2^32 each.
+        "let s = 0; for (const x of a) s += x; return s",
+        "let s = 0; for (let i = 0; i < 9; i++) { s = s * 3 + 1; s += n } return s",
+        "let s = 0; while (a[3]) s += a[0]; return s",
+        // The body moves the counter back.
+        "let s = 0; for (let i = 0; i < 9; i++) { s += n; if (a[1]) i = 0 } return s",
+        // The declaration is outside of a loop without a limit.
+        "let s = 0; while (a[2]) for (let i = 0; i < 9; i++) s += n; return s",
+    ] {
+        let text = text(&format!(
+            "export function f(a: Uint32Array, n: u32): number {{ {body} }}"
+        ));
+        assert!(text.contains("FAdd"), "{body}\n{text}");
+    }
 }

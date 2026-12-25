@@ -352,6 +352,7 @@ pub(super) fn prune_dead_owner_side_tables_post_trace(
     fan_out(
         &|addr| probe.owner_is_dead(addr, None),
         /* young_only = */ !full_trace,
+        malloc_swept,
         None,
     );
     // #6182: drop dead weak-target HOLDERS (WeakRef / FinalizationRegistry /
@@ -391,6 +392,7 @@ pub(super) fn prune_dead_owner_side_tables_copied_minor(
                 || malloc.malloc_owner_is_dead(addr)
         },
         /* young_only = */ true,
+        malloc_swept,
         diag.then_some(&mut detail),
     );
     if diag {
@@ -411,6 +413,7 @@ pub(super) fn prune_dead_owner_side_tables_leaf_service() {
                 .is_some_and(|h| unsafe { !crate::gc::mark_state::is_marked_or_pinned(h) })
         },
         /* young_only = */ true,
+        /* malloc_swept = */ false,
         None,
     );
 }
@@ -421,6 +424,9 @@ pub(super) fn prune_dead_owner_side_tables_leaf_service() {
 pub(super) enum DeadKeyOwner {
     /// Any registered GC type.
     Any,
+    /// `gc_malloc` cells only, which die in a malloc sweep and nowhere else.
+    /// A collection without one skips the table.
+    Malloc,
 }
 
 /// One address-keyed side table whose dead keys this pass drops.
@@ -546,6 +552,15 @@ pub(super) const DEAD_KEY_PRUNES: &[DeadKeyPrune] = &[
         full_only: false,
         young_prune: None,
     },
+    // The handle of each native object regular code holds, weakly, so that one
+    // object has one handle.
+    DeadKeyPrune {
+        table: "HANDLES (native object -> handle)",
+        owner: DeadKeyOwner::Malloc,
+        prune: crate::native_object::prune_dead_handles,
+        full_only: false,
+        young_prune: None,
+    },
     DeadKeyPrune {
         table: "SERIALIZERS / DESERIALIZERS (owning instance, v8.Serializer refs)",
         owner: DeadKeyOwner::Any,
@@ -555,7 +570,12 @@ pub(super) const DEAD_KEY_PRUNES: &[DeadKeyPrune] = &[
     },
 ];
 
-fn fan_out(is_dead_owner: &dyn Fn(usize) -> bool, young_only: bool, mut diag: Option<&mut String>) {
+fn fan_out(
+    is_dead_owner: &dyn Fn(usize) -> bool,
+    young_only: bool,
+    malloc_swept: bool,
+    mut diag: Option<&mut String>,
+) {
     // Interned key pointers cached in the store-plan cache may die in this
     // collection — flush every cached verdict. Pointer identity only: the
     // entries pruned below all belong to objects that are DEAD, so no live
@@ -570,7 +590,8 @@ fn fan_out(is_dead_owner: &dyn Fn(usize) -> bool, young_only: bool, mut diag: Op
             continue;
         }
         let is_dead: &dyn Fn(usize) -> bool = match entry.owner {
-            DeadKeyOwner::Any => is_dead_owner,
+            DeadKeyOwner::Malloc if !malloc_swept => continue,
+            DeadKeyOwner::Any | DeadKeyOwner::Malloc => is_dead_owner,
         };
         let start = diag.as_ref().map(|_| std::time::Instant::now());
         match entry.young_prune {
@@ -600,7 +621,7 @@ pub(super) unsafe fn prune_dead_owner_side_tables_host_post_trace(
     crate::object::shapes::prune_uncarried_shape_descriptors_after_full_trace();
     crate::object::shapes::rotate_old_carrier_epoch_after_full_trace();
     crate::string::prune_property_atoms(&|addr| dead(addr, Some(GC_TYPE_STRING)));
-    fan_out(&|addr| dead(addr, None), false, None);
+    fan_out(&|addr| dead(addr, None), false, true, None);
     crate::weakref::prune_dead_weak_holders(&|addr| dead(addr, Some(GC_TYPE_OBJECT)));
 }
 
