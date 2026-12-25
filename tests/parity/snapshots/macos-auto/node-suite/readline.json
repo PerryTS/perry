@@ -400,20 +400,6 @@
       "category": "untriaged",
       "reason": ""
     },
-    "node-suite/readline/streams/carriage-return": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
-    "node-suite/readline/streams/crlf-chunk-boundary": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
     "node-suite/readline/streams/input-error-event": {
       "status": "parity_fail",
       "issue": null,
@@ -429,13 +415,6 @@
       "reason": ""
     },
     "node-suite/readline/streams/unicode-separators": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
-    "node-suite/readline/streams/unterminated-final-line": {
       "status": "parity_fail",
       "issue": null,
       "added": "2026-12-23",

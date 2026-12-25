@@ -893,12 +893,18 @@ fn close_custom_interface(handle: i64) {
         // replays the buffered lines and close below. This compensates for
         // Perry's native-call checkpoint draining Readable.from microtasks
         // between adjacent JS statements (#6764).
-        READLINE_INTERFACES.with(|interfaces| {
-            if let Some(slot) = interfaces.borrow_mut().get_mut(handle as usize) {
-                *slot = None;
-            }
-        });
+        release_interface(handle);
     }
+}
+
+/// Frees the slot of a closed interface, unless its async iterator still has
+/// lines to hand out: those come before `{ done: true }`.
+fn release_interface(handle: i64) {
+    READLINE_INTERFACES.with(|interfaces| {
+        if let Some(slot) = interfaces.borrow_mut().get_mut(handle as usize) {
+            slot.take_if(|state| !state.async_iter_active || state.buffered_lines.is_empty());
+        }
+    });
 }
 
 fn append_custom_input(handle: i64, chunk: f64) {
@@ -907,7 +913,7 @@ fn append_custom_input(handle: i64, chunk: f64) {
     // line delivery (which may resolve a Promise and run JS) doesn't re-enter a
     // held `with_interface_mut` borrow.
     let mut lines: Vec<String> = Vec::new();
-    let async_iter = with_interface_mut(handle, |state| {
+    let _ = with_interface_mut(handle, |state| {
         state.pending.push_str(&text);
         while let Some(pos) = state.pending.find('\n') {
             let mut line: String = state.pending.drain(..=pos).collect();
@@ -919,10 +925,14 @@ fn append_custom_input(handle: i64, chunk: f64) {
             }
             lines.push(line);
         }
-        state.async_iter_active
-    })
-    .unwrap_or(false);
-    if async_iter {
+    });
+    deliver_custom_lines(handle, lines, true);
+}
+
+/// Give `lines` to the async iterator, or to a waiting question if they can
+/// answer one (`answers`), or to the `'line'` listener.
+fn deliver_custom_lines(handle: i64, lines: Vec<String>, answers: bool) {
+    if with_interface(handle, |state| state.async_iter_active).unwrap_or(false) {
         for line in lines {
             deliver_async_iter_line(handle, line);
         }
@@ -934,7 +944,12 @@ fn append_custom_input(handle: i64, chunk: f64) {
         for line in lines {
             let cb = with_interface_mut(handle, |state| {
                 state.line.clear();
-                state.question_callback.take().or(state.line_callback)
+                let question = if answers {
+                    state.question_callback.take()
+                } else {
+                    None
+                };
+                question.or(state.line_callback)
             })
             .flatten();
             if let Some(cb_i64) = cb {
@@ -1193,6 +1208,30 @@ extern "C" fn custom_input_data(
     undefined()
 }
 
+/// The input ended: the text after the last newline is lines too, as in Node.
+/// A `\r` ends one like any other. What no `\r` ends goes to the `'line'`
+/// listener only: it does not answer a question.
+extern "C" fn custom_input_end(
+    closure: *const ClosureHeader,
+    _this: perry_runtime::closure::JsThis,
+) -> f64 {
+    let handle = js_closure_get_capture_f64(closure, 0) as i64;
+    let rest = with_interface_mut(handle, |state| std::mem::take(&mut state.pending));
+    let rest = rest.unwrap_or_default();
+    let open = || with_interface(handle, |state| !state.closed).unwrap_or(false);
+    let (ended, tail) = rest.rsplit_once('\r').unzip();
+    if let Some(ended) = ended.filter(|_| open()) {
+        let ended = ended.split('\r').map(str::to_owned).collect();
+        deliver_custom_lines(handle, ended, true);
+    }
+    let tail = tail.unwrap_or(&rest);
+    if !tail.is_empty() && open() {
+        deliver_custom_lines(handle, vec![tail.to_owned()], false);
+    }
+    close_custom_interface(handle);
+    undefined()
+}
+
 extern "C" fn custom_input_close(
     closure: *const ClosureHeader,
     _this: perry_runtime::closure::JsThis,
@@ -1230,6 +1269,13 @@ fn attach_custom_input(handle: i64, input: f64) {
     js_closure_set_capture_f64(close, 0, handle as f64);
     let close_handle =
         scope.root_nanbox_f64(f64::from_bits(JSValue::pointer(close as *const u8).bits()));
+    let end = js_closure_alloc(
+        perry_runtime::fn_info!(custom_input_end, 0; with_declared(0)),
+        1,
+    );
+    js_closure_set_capture_f64(end, 0, handle as f64);
+    let end_handle =
+        scope.root_nanbox_f64(f64::from_bits(JSValue::pointer(end as *const u8).bits()));
     let data_event = scope.root_nanbox_f64(boxed_str(b"data"));
     let end_event = scope.root_nanbox_f64(boxed_str(b"end"));
     let close_event = scope.root_nanbox_f64(boxed_str(b"close"));
@@ -1243,7 +1289,7 @@ fn attach_custom_input(handle: i64, input: f64) {
             let on_handle = scope.root_nanbox_f64(on);
             for (event, cb) in [
                 (data_event, data_handle),
-                (end_event, close_handle),
+                (end_event, end_handle),
                 (close_event, close_handle),
             ] {
                 // Each `.on` call runs JS and may GC — rebuild the argument
@@ -1263,7 +1309,7 @@ fn attach_custom_input(handle: i64, input: f64) {
     }
     for (event, cb) in [
         (data_event, data_handle),
-        (end_event, close_handle),
+        (end_event, end_handle),
         (close_event, close_handle),
     ] {
         // Recompute the raw stream pointer per call: the previous `.on`
@@ -1489,11 +1535,7 @@ pub extern "C" fn js_readline_on(
                     perry_runtime::closure::plain_call_receiver(),
                 );
             }
-            READLINE_INTERFACES.with(|interfaces| {
-                if let Some(slot) = interfaces.borrow_mut().get_mut(handle as usize) {
-                    *slot = None;
-                }
-            });
+            release_interface(handle);
         }
         return undefined();
     }

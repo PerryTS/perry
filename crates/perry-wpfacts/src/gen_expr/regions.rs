@@ -79,7 +79,33 @@ impl<'a> Gen<'a> {
                 dst: g,
             },
         );
+        self.m.gate_src.insert(
+            g,
+            crate::model::GateSrc {
+                from: n,
+                live: Some(l),
+            },
+        );
         g
+    }
+
+    /// DEADARM-CALL (ECMA-262 14.6.2, 7.3.14 Call, 7.3.15 Construct, 14.14):
+    /// the callee or receiver `n` a call or a `new` in an `if` arm runs on,
+    /// or the value a `throw` there completes with: nothing until the arm
+    /// can run. A read of a local or of `this` is that gate already; a name
+    /// the source fixes (a function, a class, a namespace, a builtin) is
+    /// not. Only the constraint moves to the gate: the site keeps `n`.
+    ///
+    /// Not for a direct call of a program function (`f()`, a private
+    /// method, `Reflect.apply(f, ..)`): the caller's summary holds the
+    /// callee's own effects (`summary/compose.rs`), found by the function
+    /// the callee node holds. Such a call counts as run, as it did.
+    pub(crate) fn callee_gate(&mut self, fx: &Fx, n: NodeId) -> NodeId {
+        let gated = fx.live.is_some() && self.m.gate_src.get(&n).is_some_and(|s| s.live == fx.live);
+        if gated || self.dead_arm_call_sabotage {
+            return n;
+        }
+        self.live_gate(fx, n)
     }
 
     /// DEADARM: the `live` node of an `if` arm whose test node is `t` and
@@ -162,6 +188,13 @@ impl<'a> Gen<'a> {
                 test,
                 from: n,
                 dst: g,
+            },
+        );
+        self.m.gate_src.insert(
+            g,
+            crate::model::GateSrc {
+                from: n,
+                live: None,
             },
         );
         g

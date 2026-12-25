@@ -1879,44 +1879,6 @@
    "why": "Function-local debug-print rate limiter at streams.rs:1244 (PERRY_JSON_PATH=1); fetch_add counter only. | (second declaration) Function-local debug-print rate limiter at streams.rs:1782 (PERRY_JSON_PATH=1); fetch_add counter only. | (second declaration) Function-local debug-print rate limiter at streams.rs:1864 (PERRY_JSON_PATH=1); fetch_add counter only. | (second declaration) Function-local debug-print rate limiter at streams.rs:1968 (PERRY_JSON_PATH=1); fetch_add counter only. | (second declaration) Function-local debug-print rate limiter at streams.rs:2013 (PERRY_JSON_PATH=1); fetch_add counter only."
   },
   {
-   "file": "crates/perry-runtime/src/async_hooks.rs",
-   "names": [
-    "TOP_LEVEL_RESOURCE"
-   ],
-   "verdict": "thread_exit_invalidated",
-   "why": "Lazily cached JS object allocated on the first caller's thread; compare-exchanged to empty at thread exit if it names freed memory.",
-   "hook": "release_async_hooks_in_freed_ranges",
-   "hook_file": "crates/perry-runtime/src/async_hooks/thread_exit.rs"
-  },
-  {
-   "file": "crates/perry-runtime/src/async_hooks.rs",
-   "names": [
-    "HOOKS"
-   ],
-   "verdict": "thread_exit_invalidated",
-   "why": "createHook records hold raw closure pointers; a dead record is disabled and its callbacks nulled at thread exit, with the active counts adjusted.",
-   "hook": "release_async_hooks_in_freed_ranges",
-   "hook_file": "crates/perry-runtime/src/async_hooks/thread_exit.rs"
-  },
-  {
-   "file": "crates/perry-runtime/src/async_hooks.rs",
-   "names": [
-    "GC_DESTROY_QUEUE"
-   ],
-   "verdict": "no_heap_address",
-   "why": "VecDeque<u64> of async ids queued by enqueue_gc_destroy (async_hooks.rs:1118); ids come from the process-global NEXT_ASYNC_ID counter, not addresses."
-  },
-  {
-   "file": "crates/perry-runtime/src/async_hooks.rs",
-   "names": [
-    "ASYNC_WRAP_PROVIDERS"
-   ],
-   "verdict": "thread_exit_invalidated",
-   "why": "Lazily cached providers object allocated on the first caller's thread; compare-exchanged to empty at thread exit if it names freed memory.",
-   "hook": "release_async_hooks_in_freed_ranges",
-   "hook_file": "crates/perry-runtime/src/async_hooks/thread_exit.rs"
-  },
-  {
    "file": "crates/perry-runtime/src/buffer/store/layout.rs",
    "names": [
     "EXTERNAL_CRYPTO_KEY_META_REGISTRY"
@@ -2134,15 +2096,6 @@
    ],
    "verdict": "no_heap_address",
    "why": "Stores the address of the fn process_stdio_value (process.rs:761-764); code address."
-  },
-  {
-   "file": "crates/perry-runtime/src/timer/mock.rs",
-   "names": [
-    "MOCK_TIMERS"
-   ],
-   "verdict": "thread_exit_invalidated",
-   "why": "Mock-timer callbacks and args (raw closure pointers, JS values) from any thread while mocking is on; entries naming freed memory are dropped at thread exit.",
-   "hook": "release_mock_timers_in_freed_ranges"
   },
   {
    "file": "crates/perry-runtime/src/typed_feedback.rs",
@@ -3088,15 +3041,6 @@
    "why": "Never-dropped Arc<ClassImageTables> plus owner ThreadId; the tables are class-id-keyed metadata (vtables, fn-pointer hooks such as has_instance/to_string_tag stored as func_ptr code addresses, names, lengths, parent edges) owned by Rust allocations, not the GC arena."
   },
   {
-   "file": "crates/perry-runtime/src/v8.rs",
-   "names": [
-    "PROMISE_HOOKS"
-   ],
-   "verdict": "thread_exit_invalidated",
-   "why": "v8.promiseHooks records hold raw closure pointers from any thread; a record with a freed callback is disabled at thread exit (kept in place, its stop function indexes it).",
-   "hook": "release_promise_hooks_in_freed_ranges"
-  },
-  {
    "file": "crates/perry-runtime/src/symbol.rs",
    "names": [
     "SYMBOL_REGISTRY"
@@ -3432,30 +3376,6 @@
    ],
    "verdict": "no_heap_address",
    "why": "TLS server handle id (i64 from the stdlib handle registry) -> queue of original SNI servername Strings (record_original_servername at tls.rs:1215, taken at tls/turnloop_server.rs:295); Rust-owned."
-  },
-  {
-   "file": "crates/perry-runtime/src/async_hooks.rs",
-   "names": [
-    "HOOKS_ACTIVE"
-   ],
-   "verdict": "no_heap_address",
-   "why": "Count of enabled createHook records, adjusted by enable/disable and by the thread-exit hook; a count, never an address."
-  },
-  {
-   "file": "crates/perry-runtime/src/async_hooks.rs",
-   "names": [
-    "PROMISE_HOOKS_ACTIVE"
-   ],
-   "verdict": "no_heap_address",
-   "why": "Count of enabled hooks with promise callbacks, adjusted by enable/disable and the thread-exit hook; a count."
-  },
-  {
-   "file": "crates/perry-runtime/src/v8.rs",
-   "names": [
-    "PROMISE_HOOKS_ACTIVE"
-   ],
-   "verdict": "no_heap_address",
-   "why": "Count of enabled v8.promiseHooks records, adjusted by enable/disable and the thread-exit hook; a count."
   },
   {
    "file": "crates/perry-stdlib/src/common/handle.rs",

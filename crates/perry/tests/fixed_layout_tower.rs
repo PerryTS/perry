@@ -140,7 +140,7 @@ fn clone_calls(ir: &str) -> usize {
 
 #[test]
 fn a_fixed_layout_drops_the_recheck_of_a_proven_dispatch() {
-    let built = build_and_run("test_gap_cls5_fixed_layout_tower.ts");
+    let built = build_and_run("language/class/cls5-fixed-layout-tower.ts");
     assert_eq!(built.perry_stdout, built.node_stdout);
     assert!(
         clone_calls(&built.ir) > 0,
@@ -155,7 +155,7 @@ fn a_fixed_layout_drops_the_recheck_of_a_proven_dispatch() {
 
 #[test]
 fn a_stable_but_unfixed_layout_keeps_the_recheck() {
-    let built = build_and_run("test_gap_cls5_fixed_layout_conditional.ts");
+    let built = build_and_run("language/class/cls5-fixed-layout-conditional.ts");
     assert_eq!(built.perry_stdout, built.node_stdout);
     assert!(
         recheck_diamonds(&built.ir) > 0,
@@ -165,6 +165,6 @@ fn a_stable_but_unfixed_layout_keeps_the_recheck() {
 
 #[test]
 fn layouts_changed_after_construction_stay_correct() {
-    let built = build_and_run("test_gap_cls5_fixed_layout_mutation.ts");
+    let built = build_and_run("language/class/cls5-fixed-layout-mutation.ts");
     assert_eq!(built.perry_stdout, built.node_stdout);
 }

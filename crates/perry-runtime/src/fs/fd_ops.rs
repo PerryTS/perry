@@ -540,17 +540,13 @@ pub extern "C" fn js_fs_write_string_sync_options(
     }
 }
 
-pub(crate) fn write_string_sync_inner(fd: i32, data_value: f64, position_value: f64) -> f64 {
-    write_string_sync_result(fd, data_value, position_value).unwrap_or(0.0)
-}
-
 pub(crate) fn write_string_sync_result(
     fd: i32,
     data_value: f64,
     position_value: f64,
 ) -> Result<f64, std::io::Error> {
     let bytes = bytes_from_value(data_value);
-    let position = position_arg(position_value);
+    let position = write_position_arg(position_value);
     FD_REGISTRY.with(|r| {
         let mut reg = r.borrow_mut();
         let Some(file) = reg.get_mut(&fd) else {
@@ -613,7 +609,7 @@ pub(crate) fn write_buffer_sync_result(
     // NaN-boxed values, which plain f64 arithmetic reads as 0 bytes.
     let offset = number_arg(offset_value).unwrap_or(0.0).max(0.0) as usize;
     let length = number_arg(length_value).map_or(usize::MAX, |length| length.max(0.0) as usize);
-    let position = position_arg(position_value);
+    let position = write_position_arg(position_value);
     let buf = buffer_ptr_from_value(buffer_value);
     if buf.is_null() {
         return Ok(0.0);
@@ -672,7 +668,9 @@ pub(crate) fn validate_read_buffer(value: f64) {
 
 /// What is written must be a string or a view.
 pub(crate) fn validate_write_data(value: f64) {
-    if !is_view(value) && !crate::value::JSValue::from_bits(value.to_bits()).is_any_string() {
+    let is_bytes =
+        is_view(value) || crate::value::JSValue::from_bits(value.to_bits()).is_any_string();
+    if !is_bytes || crate::validators::is_key(value) {
         crate::validators::throw_invalid_arg_type(
             "buffer",
             "of type string or an instance of Buffer, TypedArray, or DataView",
@@ -698,14 +696,15 @@ fn write_view_sync(
     let scope = crate::gc::RuntimeHandleScope::new();
     let data = scope.root_nanbox_f64(data);
     let third = JSValue::from_bits(offset_or_options.to_bits());
-    // shortcut: a function offset is read as options; node rejects it in validateInteger.
-    let is_options = third.is_null() || third.is_pointer();
+    let is_options = third.is_null()
+        || (third.is_pointer() && !crate::object::value_is_callable(offset_or_options));
     let (offset, length, position) = if is_options {
         let options = scope.root_nanbox_f64(offset_or_options);
         let field = |name: &[u8]| unsafe {
             options_field_value(options.get_nanbox_f64(), name).map(|v| f64::from_bits(v.bits()))
         };
-        let offset = scope.root_nanbox_f64(field(b"offset").unwrap_or(0.0));
+        let offset = field(b"offset").filter(|v| !JSValue::from_bits(v.to_bits()).is_undefined());
+        let offset = scope.root_nanbox_f64(offset.unwrap_or(0.0));
         let length = match field(b"length") {
             Some(length) => length,
             None => {
@@ -808,6 +807,14 @@ fn position_arg(value: f64) -> Option<u64> {
     };
     number
         .filter(|position| position.is_finite() && *position >= 0.0)
+        .map(|position| position as u64)
+}
+
+/// Where a write goes: Node writes at the file's own position for a bigint and
+/// for a number that is no integer, too.
+fn write_position_arg(value: f64) -> Option<u64> {
+    number_arg(value)
+        .filter(|position| position.fract() == 0.0 && *position >= 0.0)
         .map(|position| position as u64)
 }
 
@@ -975,11 +982,7 @@ pub extern "C" fn js_fs_writev_sync(fd_value: f64, buffers_value: f64, position_
 }
 
 pub(crate) fn writev_sync_inner(fd: i32, buffers_value: f64, position_value: f64) -> f64 {
-    let position = if position_value.is_finite() && position_value >= 0.0 {
-        Some(position_value as u64)
-    } else {
-        None
-    };
+    let position = write_position_arg(position_value);
     let buffers = array_ptr_from_value(buffers_value);
     if buffers.is_null() {
         return 0.0;

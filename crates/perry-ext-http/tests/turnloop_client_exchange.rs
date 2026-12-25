@@ -22,7 +22,7 @@
 //!
 //! * **the transport's own counters** moved — `completed_total()` for a
 //!   response decoded to its end, `reused_total()` for a pooled connection,
-//!   `tls_handshakes_total()` for a handshake, `timed_out_total()` for a
+//!   `tls_handshakes_total()` for a handshake, `deferred_fired_total()` for a
 //!   deadline. An exchange that errored also drops the in-flight guard, so
 //!   "the loop went quiet" alone would not distinguish success from failure;
 //! * **the server's view** — a plain `std::net::TcpListener` (or a rustls
@@ -235,6 +235,17 @@ fn dispatch_tls(
     unsafe {
         perry_ext_http::js_http_client_request_end(request, body);
     }
+    starts(accepted)
+}
+/// Whether one exchange starts after `accepted` others: a request dials when it
+/// gets its socket, a turn after `end()`.
+fn starts(accepted: u64) -> bool {
+    for _ in 0..50 {
+        if client_turnloop::accepted_total() != accepted {
+            break;
+        }
+        turn();
+    }
     client_turnloop::accepted_total() == accepted + 1
 }
 unsafe extern "C" fn supplied_connection(
@@ -267,6 +278,8 @@ fn turn() {
     unsafe {
         perry_ext_http::js_http_process_pending();
     }
+    // A write completes, and an Agent gets its socket back, in a tick.
+    perry_runtime::promise::js_promise_run_microtasks();
     std::thread::sleep(Duration::from_millis(1));
 }
 
@@ -362,7 +375,7 @@ fn every_client_shape_is_carried_end_to_end_on_turnloop() {
     a_cleartext_get_is_carried_and_a_307_is_not_followed();
     a_post_body_and_an_explicit_host_reach_the_wire();
     an_agent_with_keep_alive_reuses_one_connection();
-    a_deadline_tears_down_an_exchange_the_server_never_answers();
+    a_timeout_leaves_the_exchange_to_the_program();
     a_te_trailers_response_is_decoded_to_its_end();
     an_https_request_handshakes_with_the_callers_ca();
     a_create_connection_socket_is_read_when_net_says_it_is_ready();
@@ -544,35 +557,32 @@ fn an_agent_with_keep_alive_reuses_one_connection() {
     settle();
 }
 
-fn a_deadline_tears_down_an_exchange_the_server_never_answers() {
+fn a_timeout_leaves_the_exchange_to_the_program() {
     let listener = TcpListener::bind("127.0.0.1:0").expect("an ephemeral port");
     let port = listener.local_addr().expect("a bound address").port();
     let server = std::thread::spawn(move || {
         let (mut stream, _) = listener.accept().expect("one connection");
         let _ = read_request(&mut stream);
-        // Never answer; return once the client gives up and closes.
-        let mut rest = Vec::new();
-        let _ = stream.read_to_end(&mut rest);
+        std::thread::sleep(Duration::from_millis(400));
+        let _ = stream
+            .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok");
     });
 
-    // The request's own timer and the transport's deadline race.
-    let timed_out = || client_turnloop::timed_out_total() + client_turnloop::deferred_fired_total();
-    let timed_out_before = timed_out();
+    let timed_out_before = client_turnloop::deferred_fired_total();
     let completed_before = client_turnloop::completed_total();
-    let url = format!("http://127.0.0.1:{port}/silent");
-    let started = Instant::now();
+    let url = format!("http://127.0.0.1:{port}/late");
     assert!(dispatch("GET", &url, &no_headers(), &[], Some(150), 0));
-    drive("deadline");
+    drive("timeout");
     assert!(
-        timed_out() > timed_out_before,
-        "the deadline, not anything else, must have ended the exchange"
+        client_turnloop::deferred_fired_total() > timed_out_before,
+        "the timeout must have run while the server was silent"
     );
-    assert_eq!(client_turnloop::completed_total(), completed_before);
-    assert!(started.elapsed() >= Duration::from_millis(150));
-    join(
-        server,
-        "the server sees the connection close after the deadline",
+    assert_eq!(
+        client_turnloop::completed_total(),
+        completed_before + 1,
+        "as in Node, a timeout only tells: the late answer still counts"
     );
+    join(server, "server");
     settle();
 }
 
@@ -604,8 +614,8 @@ fn a_te_trailers_response_is_decoded_to_its_end() {
     settle();
     assert!(head.contains("TE: trailers\r\n"), "{head}");
     assert!(
-        head.ends_with("Connection: close\r\n\r\n"),
-        "the trailers shape keeps its bypass's close framing, got:\n{head}"
+        head.ends_with("Connection: keep-alive\r\n\r\n"),
+        "`TE: trailers` changes nothing about the connection, got:\n{head}"
     );
 }
 
@@ -734,6 +744,7 @@ fn a_create_connection_socket_is_read_when_net_says_it_is_ready() {
         );
     }
     let completed_before = client_turnloop::raw_completed_total();
+    let accepted = client_turnloop::accepted_total();
     let url = format!("http://127.0.0.1:{port}/over-socket");
     let options = scope.root_nanbox(request_options(
         "GET",
@@ -752,6 +763,7 @@ fn a_create_connection_socket_is_read_when_net_says_it_is_ready() {
     unsafe {
         perry_ext_http::js_http_client_request_end(request, undefined());
     }
+    assert!(starts(accepted));
     drive("createConnection");
     assert_eq!(
         client_turnloop::raw_completed_total(),
@@ -770,18 +782,20 @@ fn a_create_connection_socket_is_read_when_net_says_it_is_ready() {
 /// An unended request's timeout is an ordinary JS Timeout. Drive the same
 /// timers phase as the compiled event loop, in addition to transport I/O.
 fn a_deferred_event_fires_from_a_loop_deadline() {
+    // A request dials before its `end()`, so somebody has to listen.
+    let listener = TcpListener::bind("127.0.0.1:0").expect("an ephemeral port");
+    let port = listener.local_addr().expect("a bound address").port();
     let fired_before = client_turnloop::deferred_fired_total();
     let started = Instant::now();
     let options = request_options(
         "GET",
-        "http://127.0.0.1:9/unended",
+        &format!("http://127.0.0.1:{port}/unended"),
         &no_headers(),
-        None,
+        Some(40),
         0,
         Vec::new(),
     );
-    let request = unsafe { perry_ext_http::js_http_request(options, 0) };
-    client_turnloop::schedule_timeout_for_test(request, 40);
+    unsafe { perry_ext_http::js_http_request(options, 0) };
     let deadline = Instant::now() + Duration::from_secs(10);
     while client_turnloop::deferred_fired_total() == fired_before {
         turn();

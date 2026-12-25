@@ -298,15 +298,11 @@ pub extern "C" fn js_abort_signal_add_listener(
         .get()
         .map_or_else(|| (), |run| run(signal, event_type, listener))
 }
-static JS_ABORT_SIGNAL_ANY: Hook<
-    extern "C" fn(*mut crate::array::ArrayHeader) -> *mut ObjectHeader,
-> = Hook::empty();
-pub(crate) extern "C" fn js_abort_signal_any(
-    signals_arr: *mut crate::array::ArrayHeader,
-) -> *mut ObjectHeader {
+static JS_ABORT_SIGNAL_ANY: Hook<extern "C" fn(f64) -> *mut ObjectHeader> = Hook::empty();
+pub(crate) extern "C" fn js_abort_signal_any(signals: f64) -> *mut ObjectHeader {
     JS_ABORT_SIGNAL_ANY
         .get()
-        .map_or_else(|| std::ptr::null_mut(), |run| run(signals_arr))
+        .map_or_else(|| std::ptr::null_mut(), |run| run(signals))
 }
 static JS_ABORT_SIGNAL_REASON: Hook<extern "C" fn(*mut ObjectHeader) -> f64> = Hook::empty();
 /// An aborted signal's `reason` (`undefined` before it aborts).

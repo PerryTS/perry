@@ -9,7 +9,7 @@ use super::pool::{List, Rooted};
 use super::*;
 use crate::server::call_catching;
 use crate::{
-    client_payloads, client_turnloop, continue_client, is_string_value, push_event, request_agent,
+    client_payloads, client_turnloop, is_string_value, push_event, request_agent,
     ClientRequestHandle, PendingHttpEvent,
 };
 use perry_ext_net::native_transport as net;
@@ -197,6 +197,15 @@ type Method = (&'static [u8], fn(f64, f64) -> bool);
 
 const GET_NAME: Method = (b"getName", |value, _| is_code(value, proto_get_name as _));
 const EMIT: Method = (b"emit", is_emit);
+const REUSE_SOCKET: Method = (b"reuseSocket", |value, _| {
+    is_code(value, proto_reuse_socket as _)
+});
+const KEEP_SOCKET_ALIVE: Method = (b"keepSocketAlive", |value, _| {
+    is_code(value, proto_keep_socket_alive as _)
+});
+const REMOVE_SOCKET: Method = (b"removeSocket", |value, _| {
+    is_code(value, proto_remove_socket as _)
+});
 
 pub(super) fn is_emit(value: f64, emitter: f64) -> bool {
     unsafe { js_is_emitter_emit(value, emitter) != 0 }
@@ -220,10 +229,10 @@ unsafe fn inherits(agent: &Rooted, methods: &[Method]) -> bool {
     }
 }
 
-/// Whether the program can see neither an `emit` of `agent` nor the key it
-/// gets from `getName`.
-pub(super) unsafe fn emits_unseen(agent: &Rooted) -> bool {
-    unsafe { inherits(agent, &[EMIT, GET_NAME]) }
+/// Whether the program can see nothing of what `agent` does with a socket that
+/// is free: every method that takes part is Perry's.
+pub(super) unsafe fn frees_unseen(agent: &Rooted) -> bool {
+    unsafe { inherits(agent, &[EMIT, GET_NAME, KEEP_SOCKET_ALIVE, REMOVE_SOCKET]) }
 }
 
 fn is_code(value: f64, code: *const u8) -> bool {
@@ -268,9 +277,15 @@ pub(crate) unsafe fn check_agent(agent: f64) {
 }
 
 unsafe fn check_method(agent: f64, none: bool) {
-    if !none && !is_function(unsafe { get(agent, b"addRequest") }) {
+    let scope = TransientRootScope::enter();
+    let agent = scope.root_nanbox(agent);
+    if !none && !is_function(unsafe { get(agent.get(), b"addRequest") }) {
         perry_ffi::throw_with_code(
-            "The \"options.agent\" property must be one of Agent-like Object, undefined, or false.",
+            &format!(
+                "The \"options.agent\" property must be one of Agent-like Object, undefined, or \
+                 false. Received {}",
+                crate::client_incoming_emitter::describe_received(agent.get())
+            ),
             "ERR_INVALID_ARG_TYPE",
             ErrorKind::TypeError,
         );
@@ -295,6 +310,7 @@ unsafe fn dials(agent: &Rooted, options: &Rooted, secure: bool) -> bool {
     unsafe {
         let own = scope.root_nanbox(get(agent.get(), b"options"));
         !names(own.get(), &AGENT_DIAL)
+            && !truthy(runtime_get(options.get(), b"socketPath"))
             && !(secure && names(options.get(), &TLS_DIAL))
             && HOOKS
                 .iter()
@@ -396,12 +412,8 @@ unsafe fn merged(agent: f64, request: Handle, options: f64) -> f64 {
         }
         let name = JsValue::from_bits(runtime_get(record.get(), b"servername").to_bits());
         if name.to_owned_string().is_none() {
-            let explicit = get_handle::<ClientRequestHandle>(request).and_then(|req| {
-                req.headers
-                    .iter()
-                    .find(|(name, _)| name.eq_ignore_ascii_case("host"))
-                    .map(|(_, value)| value.clone())
-            });
+            let explicit =
+                get_handle::<ClientRequestHandle>(request).and_then(|req| req.headers.text("host"));
             let host = explicit.or_else(|| read_string_field(record.get(), "host"));
             let name = host.and_then(|host| crate::tls_servername_from_host_header(&host));
             let name = scope.root_nanbox(string_value(name.as_deref().unwrap_or("")));
@@ -437,18 +449,28 @@ unsafe fn names_alone(agent: &Rooted, request: Handle, stock: bool) -> bool {
     }
 }
 
-/// The options an Agent's methods get: a copy of the program's, with the host
-/// and port the request goes to and what its URL says.
+/// The options of a request: a copy of the program's, which reads each own
+/// enumerable property once and no other, as Node does.
+pub(crate) fn own_options(options: f64) -> f64 {
+    match JsValue::from_bits(options.to_bits()).is_pointer() {
+        // `request_options` adds two fields or more.
+        true => unsafe { js_object_spread_fresh_leading(undefined(), options, 2) },
+        false => options,
+    }
+}
+
+/// The options an Agent's methods get: `options`, which come from
+/// [`own_options`], with the host and port the request goes to and what its URL
+/// says.
 unsafe fn request_options(url: Option<&url::Url>, agent: f64, options: f64, from_url: bool) -> f64 {
     let scope = TransientRootScope::enter();
     let agent = scope.root_nanbox(agent);
     let options = scope.root_nanbox(options);
     let given = JsValue::from_bits(options.get().to_bits()).is_pointer();
-    let record = scope.root_nanbox(if given {
-        unsafe { js_object_spread_fresh_leading(undefined(), options.get(), 2) }
-    } else {
-        empty_object_f64()
-    });
+    let record = match given {
+        true => options,
+        false => scope.root_nanbox(empty_object_f64()),
+    };
     unsafe {
         if given {
             if truthy(runtime_get(record.get(), b"signal")) {
@@ -465,10 +487,13 @@ unsafe fn request_options(url: Option<&url::Url>, agent: f64, options: f64, from
         let host = client_turnloop::dial_host(url).unwrap_or_default();
         if from_url {
             set(b"hostname", &host);
-            set(
-                b"path",
-                &url[url::Position::BeforePath..url::Position::AfterQuery],
-            );
+            // The program's own path stays as it was written.
+            if !truthy(runtime_get(record.get(), b"path")) {
+                set(
+                    b"path",
+                    &url[url::Position::BeforePath..url::Position::AfterQuery],
+                );
+            }
         }
         if from_url || request_agent::derives_protocol(&agent) {
             set(b"protocol", &format!("{}:", url.scheme()));
@@ -496,6 +521,13 @@ pub(crate) unsafe fn begin(
     unsafe {
         let options = scope.root_nanbox(request_options(url, agent.get(), options, from_url));
         if crate::is_nullish(agent.get()) {
+            // The request's path is no path of a socket.
+            let path = scope.root_nanbox(runtime_get(options.get(), b"socketPath"));
+            if truthy(path.get()) {
+                runtime_set(options.get(), b"path", path.get());
+            } else if truthy(runtime_get(options.get(), b"path")) {
+                runtime_set(options.get(), b"path", undefined());
+            }
             let callback =
                 scope.root_nanbox(once(socket_callback(request_value(request), undefined())));
             let result = call_catching(|| {
@@ -526,6 +558,7 @@ pub(crate) unsafe fn begin(
                             is_code(value, proto_create_socket as _)
                         }),
                         GET_NAME,
+                        REUSE_SOCKET,
                     ],
                 );
             let req = request_value(request);
@@ -651,20 +684,9 @@ pub(crate) unsafe fn settle(request: Handle, socket: f64, error: f64) {
     req.socket_handle = socket_address(socket.get());
     req.socket_snapshot = snapshot;
     req.agent_active = owned;
-    let ended = req.ended;
     push_event(PendingHttpEvent::Socket {
         request_handle: request,
     });
-    if completed {
-        return;
-    }
-    unsafe {
-        if ended {
-            crate::dispatch_waiting(request);
-        } else {
-            continue_client::defer_arm(request);
-        }
-    }
 }
 
 /// Close the program's socket of a request that ends before using it.
@@ -885,26 +907,23 @@ unsafe fn add_request(agent: &Rooted, req: &Rooted, own: &Rooted, stock: bool) {
             .to_owned_string()
             .as_deref()
             == Some("fifo");
+        let mut unseen = stock;
         while let Some(socket) = pool::take(agent, List::Free, &key, fifo) {
             let socket = scope.root_nanbox(socket);
-            if request != 0
-                && !client_turnloop::usable(
-                    request,
-                    socket.get(),
-                    options.as_ref().unwrap_or(own).get(),
-                )
+            if net::has_pending_read(socket.get())
+                || request != 0
+                    && !client_turnloop::usable(
+                        request,
+                        socket.get(),
+                        options.as_ref().unwrap_or(own).get(),
+                    )
             {
+                // It can run the program, which can replace `reuseSocket`.
                 call_method(socket.get(), "destroy", &[]);
+                unseen = false;
                 continue;
             }
-            if stock
-                && inherits(
-                    agent,
-                    &[(b"reuseSocket", |value, _| {
-                        is_code(value, proto_reuse_socket as _)
-                    })],
-                )
-            {
+            if unseen {
                 reuse_socket(socket.get(), req.get());
             } else {
                 call_method(agent.get(), "reuseSocket", &[socket.get(), req.get()]);
@@ -914,8 +933,8 @@ unsafe fn add_request(agent: &Rooted, req: &Rooted, own: &Rooted, stock: bool) {
             return;
         }
         let open = pool::len(agent, List::Free, &key) + pool::len(agent, List::Sockets, &key);
-        if open < pool::setting(agent, b"maxSockets")
-            && pool::setting(agent, b"totalSocketCount") < pool::setting(agent, b"maxTotalSockets")
+        if open < pool::limit_of(agent, b"maxSockets")
+            && pool::setting(agent, b"totalSocketCount") < pool::limit_of(agent, b"maxTotalSockets")
         {
             let callback = scope.root_nanbox(socket_callback(req.get(), agent.get()));
             let options = options.as_ref().unwrap_or(own);
@@ -1049,9 +1068,9 @@ unsafe fn remove_socket(agent: &Rooted, socket: &Rooted, options: &Rooted, key: 
     let scope = TransientRootScope::enter();
     unsafe {
         let writable = truthy(runtime_get(socket.get(), b"writable"));
-        pool::remove(agent, List::Sockets, &key, socket.get());
+        pool::remove_listed(agent, List::Sockets, &key, socket.get());
         if !writable {
-            pool::remove(agent, List::Free, &key, socket.get());
+            pool::remove_listed(agent, List::Free, &key, socket.get());
         }
         let mut next = pool::first(agent, List::Requests, key).map(|req| (req, options.get()));
         if next.is_none() {
@@ -1235,7 +1254,7 @@ unsafe extern "C" fn on_socket_free(
     unsafe { socket_free(&agent, &socket, &options, false) }
 }
 
-/// What the listener does. `stock` is whether `getName` is the built-in one.
+/// What the listener does. `stock` is what [`frees_unseen`] says.
 pub(super) unsafe fn socket_free(
     agent: &Rooted,
     socket: &Rooted,
@@ -1260,8 +1279,9 @@ pub(super) unsafe fn socket_free(
             let request = request_of(next);
             let queued =
                 get_handle::<ClientRequestHandle>(request).map_or(0, |req| req.queued_options_bits);
-            if request != 0
-                && !client_turnloop::usable(request, socket.get(), f64::from_bits(queued))
+            if net::has_pending_read(socket.get())
+                || request != 0
+                    && !client_turnloop::usable(request, socket.get(), f64::from_bits(queued))
             {
                 // Its close opens another one for the request.
                 return destroy();
@@ -1277,23 +1297,11 @@ pub(super) unsafe fn socket_free(
         {
             return destroy();
         }
-        let stock = stock
-            && inherits(
-                agent,
-                &[
-                    (b"keepSocketAlive", |value, _| {
-                        is_code(value, proto_keep_socket_alive as _)
-                    }),
-                    (b"removeSocket", |value, _| {
-                        is_code(value, proto_remove_socket as _)
-                    }),
-                ],
-            );
         let free = pool::len(agent, List::Free, &key);
         let open = free + pool::len(agent, List::Sockets, &key);
-        if pool::setting(agent, b"totalSocketCount") > pool::setting(agent, b"maxTotalSockets")
-            || open > pool::setting(agent, b"maxSockets")
-            || free >= pool::setting(agent, b"maxFreeSockets")
+        if pool::setting(agent, b"totalSocketCount") > pool::limit_of(agent, b"maxTotalSockets")
+            || open > pool::limit_of(agent, b"maxSockets")
+            || free >= pool::limit_of(agent, b"maxFreeSockets")
             || !(if stock {
                 keep_socket_alive(agent, socket)
             } else {

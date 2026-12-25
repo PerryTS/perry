@@ -156,7 +156,7 @@ macro_rules! form_iterator {
     ($name:ident, $list:path) => {
         extern "C" fn $name(_: *const ClosureHeader, this: JsThis) -> f64 {
             let form = checked_receiver(this, form_data_contains_handle);
-            perry_runtime::array::array_values_iter($list(form))
+            $list(form)
         }
     };
 }
@@ -187,7 +187,7 @@ pub(crate) fn install_prototype(interface: &str, proto: *mut perry_runtime::Obje
             ("bytes", perry_runtime::fn_info!(#[realm(Request.prototype.bytes)] export crate::fetch::prototypes::request_bytes, 0; with_declared(0), with_flags(perry_runtime::closure::FN_BUILTIN)), 0),
         ]),
         "Response" => define_all(proto, &[
-            ("clone", perry_runtime::fn_info!(#[realm(Response.prototype.clone, effects = { stores(fresh); returns(fresh(Response.prototype, slots = {bodyError: islot(this, bodyError)})) })] export crate::fetch::prototypes::response_clone, 0; with_declared(0), with_flags(perry_runtime::closure::FN_BUILTIN)), 0),
+            ("clone", perry_runtime::fn_info!(#[realm(Response.prototype.clone, effects = { stores(fresh); returns(fresh(Response.prototype, slots = {body: islot(this, body), bodyError: islot(this, bodyError)})) })] export crate::fetch::prototypes::response_clone, 0; with_declared(0), with_flags(perry_runtime::closure::FN_BUILTIN)), 0),
             ("blob", perry_runtime::fn_info!(#[realm(Response.prototype.blob, effects = { stores(fresh); returns(promise(fresh(Blob.prototype), reject = fresh(TypeError.prototype) | fresh(DOMException.prototype) | islot(this, bodyError))) })] export crate::fetch::prototypes::response_blob, 0; with_declared(0), with_flags(perry_runtime::closure::FN_BUILTIN)), 0),
             ("arrayBuffer", perry_runtime::fn_info!(#[realm(Response.prototype.arrayBuffer, effects = { stores(fresh); returns(promise(fresh(ArrayBuffer.prototype), reject = fresh(TypeError.prototype) | fresh(DOMException.prototype) | islot(this, bodyError))) })] export crate::fetch::prototypes::response_array_buffer, 0; with_declared(0), with_flags(perry_runtime::closure::FN_BUILTIN)), 0),
             ("text", perry_runtime::fn_info!(#[realm(Response.prototype.text, effects = { stores(fresh); returns(promise(prim(str), reject = fresh(TypeError.prototype) | fresh(DOMException.prototype) | islot(this, bodyError))) })] export crate::fetch::prototypes::response_text, 0; with_declared(0), with_flags(perry_runtime::closure::FN_BUILTIN)), 0),
@@ -204,11 +204,11 @@ pub(crate) fn install_prototype(interface: &str, proto: *mut perry_runtime::Obje
             ("getAll", perry_runtime::fn_info!(#[realm(FormData.prototype.getAll, effects = { coerce(arg(0), ToPrimitive); stores(fresh); returns(fresh(Array.prototype, elems = [prim(str) | islot(this, entries) | fresh(File.prototype)])) })] export native_args crate::fetch::prototypes::form_get_all, 1; with_declared(1), with_flags(perry_runtime::closure::FN_BUILTIN)), 1),
             ("has", perry_runtime::fn_info!(#[realm(FormData.prototype.has, effects = { coerce(arg(0), ToPrimitive); stores(fresh); returns(prim(bool)) })] export native_args crate::fetch::prototypes::form_has, 1; with_declared(1), with_flags(perry_runtime::closure::FN_BUILTIN)), 1),
             ("set", perry_runtime::fn_info!(#[realm(FormData.prototype.set, effects = { coerce(arg(0), ToPrimitive); coerce(arg(1), ToPrimitive); coerce(arg(2), ToPrimitive); stores(arg(1) -> islot(this, entries)); stores(fresh); returns(prim(undefined)) })] export native_args crate::fetch::prototypes::form_set, 2; with_declared(2), with_flags(perry_runtime::closure::FN_BUILTIN)), 2),
-            ("keys", perry_runtime::fn_info!(#[realm(FormData.prototype.keys)] export crate::fetch::prototypes::form_keys, 0; with_declared(0), with_flags(perry_runtime::closure::FN_BUILTIN)), 0),
-            ("values", perry_runtime::fn_info!(#[realm(FormData.prototype.values)] export crate::fetch::prototypes::form_values, 0; with_declared(0), with_flags(perry_runtime::closure::FN_BUILTIN)), 0),
+            ("keys", perry_runtime::fn_info!(#[realm(FormData.prototype.keys, effects = { stores(fresh); returns(fresh("%ArrayIteratorPrototype%", elems = [prim(str)])) })] export crate::fetch::prototypes::form_keys, 0; with_declared(0), with_flags(perry_runtime::closure::FN_BUILTIN)), 0),
+            ("values", perry_runtime::fn_info!(#[realm(FormData.prototype.values, effects = { stores(fresh); returns(fresh("%ArrayIteratorPrototype%", elems = [prim(str) | islot(this, entries) | fresh(File.prototype)])) })] export crate::fetch::prototypes::form_values, 0; with_declared(0), with_flags(perry_runtime::closure::FN_BUILTIN)), 0),
             ]);
             // WebIDL: `[Symbol.iterator]` is the same function as `entries`.
-            let entries = headers::define(proto, "entries", perry_runtime::fn_info!(#[realm(FormData.prototype.entries)] export crate::fetch::prototypes::form_entries, 0; with_declared(0), with_flags(perry_runtime::closure::FN_BUILTIN)), 0);
+            let entries = headers::define(proto, "entries", perry_runtime::fn_info!(#[realm(FormData.prototype.entries, effects = { stores(fresh); returns(fresh("%ArrayIteratorPrototype%", elems = [array(prim(str), prim(str) | islot(this, entries) | fresh(File.prototype))])) })] export crate::fetch::prototypes::form_entries, 0; with_declared(0), with_flags(perry_runtime::closure::FN_BUILTIN)), 0);
             define_all(proto, &[
             ("forEach", perry_runtime::fn_info!(#[realm(FormData.prototype.forEach, effects = { calls(arg(0), this = arg(1), args = [prim(str) | islot(this, entries) | fresh(File.prototype), prim(str), this]); stores(fresh); returns(prim(undefined)) })] export native_args crate::fetch::prototypes::form_for_each, 1; with_declared(1), with_flags(perry_runtime::closure::FN_BUILTIN)), 1),
             ]);

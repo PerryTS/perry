@@ -1049,6 +1049,32 @@ pub(crate) fn function_start_for(pc: u64) -> Option<u64> {
     image_function_start(image, pc)
 }
 
+/// Where the function that starts at `start` ends, from the same tables; on
+/// Mach-O from the linker's list of functions. `None` when neither knows it.
+#[cfg(any(
+    target_vendor = "apple",
+    all(target_os = "linux", target_arch = "aarch64")
+))]
+pub(crate) fn function_end_for(start: usize) -> Option<usize> {
+    #[cfg(target_vendor = "apple")]
+    return crate::macho_function_end::function_end(start);
+    #[cfg(not(target_vendor = "apple"))]
+    {
+        let walker = locked_walker()?;
+        let image = walker.image_for(start as u64)?;
+        let table = image.image.hdr.as_ref()?.table()?;
+        let fde = table
+            .fde_for_address(
+                &image.eh_frame,
+                &image.bases,
+                start as u64,
+                EhFrame::cie_from_offset,
+            )
+            .ok()?;
+        (fde.initial_address() == start as u64).then(|| start + fde.len() as usize)
+    }
+}
+
 fn image_function_start(image: &WalkerImage, pc: u64) -> Option<u64> {
     #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
     if let Some(start) = trace::direct_function_start(&image.image, pc) {

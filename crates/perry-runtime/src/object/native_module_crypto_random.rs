@@ -1,4 +1,3 @@
-use crate::value::value_addr;
 use crate::JSValue;
 
 fn number_arg(value: f64, name: &str) -> Option<f64> {
@@ -53,7 +52,7 @@ fn range(total: usize, offset_bits: f64, size_bits: f64) -> (usize, usize) {
 
 fn invalid_buf(value: f64) -> ! {
     let message = format!(
-        "The \"buf\" argument must be an instance of Buffer, TypedArray, DataView, or ArrayBuffer. Received {}",
+        "The \"buf\" argument must be an instance of ArrayBuffer or ArrayBufferView. Received {}",
         crate::fs::validate::describe_received(value)
     );
     crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE")
@@ -62,7 +61,7 @@ fn invalid_buf(value: f64) -> ! {
 pub(super) unsafe fn random_fill_sync(target: f64, offset_bits: f64, size_bits: f64) -> f64 {
     use rand::Rng;
 
-    let addr = value_addr(target);
+    let addr = crate::buffer::object_address(target).unwrap_or_else(|| invalid_buf(target));
     let elem_size = if let Some(kind) = crate::typedarray_hook_slots::lookup_typed_array_kind(addr)
     {
         crate::typedarray_hook_slots::elem_size_for_kind(kind).max(1)
@@ -193,7 +192,13 @@ pub unsafe fn random_bytes_async(size: f64, callback_bits: f64) -> f64 {
     if crate::closure::is_closure_ptr(cb_ptr as usize) {
         let err = f64::from_bits(JSValue::null().bits());
         let args = [err, value];
-        crate::timer::schedule_native_callback(cb_ptr, &args, "RANDOMBYTESREQUEST");
+        // Node makes no request for zero bytes.
+        let schedule = if size == 0.0 {
+            crate::timer::schedule_native_callback
+        } else {
+            crate::timer::schedule_native_job_callback
+        };
+        schedule(cb_ptr, &args, "RANDOMBYTESREQUEST");
     }
     f64::from_bits(JSValue::undefined().bits())
 }
@@ -203,9 +208,10 @@ pub unsafe fn random_bytes_async(size: f64, callback_bits: f64) -> f64 {
 // non-number's TypeError message describes it, `describe_received`); the
 // bytes are a fresh Buffer. One argument returns that Buffer; with a second
 // the call returns undefined and, when the second is a function, calls it
-// later with `(null, buffer)` and `this` undefined
-// (`schedule_native_callback`). It keeps nothing of the program's.
-crate::realm_decl! { "node:crypto.randomBytes", effects = { coerce(arg(0), ShallowInspect); calls(arg(1), this = prim(undefined), args = [prim(null), fresh(Buffer.prototype)]); stores(fresh); returns(prim(undefined) | fresh(Buffer.prototype)) } }
+// later with `(null, buffer)`. `this` is node's `RandomBytesJob` there
+// (`schedule_native_job_callback`), an object declared `unknown`. It keeps
+// nothing of the program's.
+crate::realm_decl! { "node:crypto.randomBytes", effects = { coerce(arg(0), ShallowInspect); calls(arg(1), this = unknown, args = [prim(null), fresh(Buffer.prototype)]); stores(fresh); returns(prim(undefined) | fresh(Buffer.prototype)) } }
 pub unsafe fn random_bytes_call(size: f64, callback_bits: f64, args_len: usize) -> f64 {
     if args_len >= 2 {
         return random_bytes_async(size, callback_bits);
@@ -250,4 +256,34 @@ pub(crate) unsafe fn create_hash_call(args_ptr: *const f64, args_len: usize) -> 
 crate::realm_decl! { "node:crypto.createHmac", effects = { coerce(arg(0), ShallowInspect); coerce(arg(1), ShallowInspect); reads(field(arg(2), encoding)); stores(fresh); returns(fresh("node:crypto.Hmac.prototype", fields = {_options: arg(2)})) } }
 pub(crate) unsafe fn create_hmac_call(args_ptr: *const f64, args_len: usize) -> f64 {
     stdlib_crypto_call("createHmac", args_ptr, args_len)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::exception::catch_js_throw;
+
+    #[test]
+    fn random_bytes_go_into_buffers_only() {
+        let _guard = crate::gc::global_side_table_test_lock();
+        let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+        use crate::buffer::bytes::{new_bytes, Brand, Init};
+        let (buffer, _pin) = new_bytes(Brand::Buffer, 8, Init::Zero);
+        let number = f64::from_bits(0x4010 << 48 | buffer.to_bits() & crate::value::POINTER_MASK);
+        let short = f64::from_bits(JSValue::try_short_string(b"x").unwrap().bits());
+        for value in [number, short, 1e300, undefined] {
+            assert!(
+                catch_js_throw(|| unsafe { random_fill_sync(value, undefined, undefined) })
+                    .is_err()
+            );
+            assert!(catch_js_throw(|| unsafe {
+                super::super::native_module_crypto_key_object::key_object_from(value)
+            })
+            .is_err());
+        }
+        let bytes = crate::buffer::bytes::no_gc(|scope| {
+            crate::buffer::bytes::bytes(buffer, scope).map(<[u8]>::to_vec)
+        });
+        assert_eq!(bytes.ok(), Some(vec![0; 8]));
+    }
 }

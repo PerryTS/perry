@@ -471,6 +471,9 @@ pub(super) fn lower(
         )
     };
     let receiver = lower_expr(ctx, object)?;
+    if !proven {
+        crate::expr::member_base::test_before_observing_args(ctx, &receiver, property, args);
+    }
     let emit = |ctx: &mut FnCtx<'_>| -> Result<String> {
         if proven {
             let recv = match rooting::materialized_receiver_reread(ctx, key) {

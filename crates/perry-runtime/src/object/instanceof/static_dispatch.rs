@@ -602,8 +602,7 @@ fn native_instanceof(
         };
     }
     if class_id == CLASS_ID_CRYPTO_KEY {
-        let addr = value_addr(value);
-        return if addr != 0 && crate::buffer::crypto_key_meta(addr).is_some() {
+        return if crate::crypto_key::crypto_key_meta(value).is_some() {
             true_val
         } else {
             false_val

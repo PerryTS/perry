@@ -219,6 +219,7 @@ pub(crate) fn class(e: &Expr) -> Op {
         | Expr::DateToLocaleString { .. }
         | Expr::DateToLocaleTimeString { .. }
         | Expr::DateToTimeString { .. }
+        | Expr::DateToUTCString { .. }
         | Expr::MapDelete { .. }
         | Expr::MapGet { .. }
         | Expr::MapHas { .. }
@@ -513,7 +514,6 @@ pub(crate) fn class(e: &Expr) -> Op {
         | Expr::BufferToString { .. }
         | Expr::BufferWrite { .. }
         | Expr::DateToString { .. }
-        | Expr::DateToUTCString { .. }
         | Expr::DateValueOf { .. }
         | Expr::ErrorMessage { .. }
         | Expr::FinalizationRegistryRegister { .. }

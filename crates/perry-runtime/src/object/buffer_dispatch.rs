@@ -4,7 +4,6 @@
 //! logic changes.
 
 use super::*;
-use perry_base64::Engine as _;
 
 fn throw_buffer_type_error_with_code(message: &'static str, code: &'static str) -> ! {
     let msg = crate::string::js_string_from_bytes(message.as_ptr(), message.len() as u32);
@@ -98,9 +97,6 @@ fn buffer_write_encoding_tag(encoding: f64) -> i32 {
 
 /// The text of a rejected encoding.
 pub(crate) fn encoding_name(value: f64) -> String {
-    if let Some(text) = crate::string::key_object_inspected(value) {
-        return text.to_string();
-    }
     crate::fs::validate::read_js_string_pub(value)
 }
 
@@ -300,21 +296,6 @@ macro_rules! buffer_method_names {
         pub fn is_buffer_method_name(name: &str) -> bool {
             matches!(name, $($name)|+)
         }
-
-        /// The matched name as a `'static` string: the literal out of this
-        /// list, never a borrow of `name`.
-        ///
-        /// `js_class_method_bind` captures the name *pointer* into the bound
-        /// closure and `dispatch_bound_method` re-reads it at CALL time, so a
-        /// caller that hands it bytes the caller owns gives the closure a
-        /// pointer that outlives them. Codegen satisfies that contract with
-        /// per-module rodata globals; runtime callers satisfy it with this.
-        pub fn buffer_method_name_static(name: &str) -> Option<&'static str> {
-            match name {
-                $($name => Some($name),)+
-                _ => None,
-            }
-        }
     };
 }
 
@@ -327,8 +308,6 @@ buffer_method_names!(
     "copy",
     "write",
     "toJSON",
-    "export",
-    "toCryptoKey",
     "fill",
     "equals",
     "compare",
@@ -488,121 +467,6 @@ fn fixed_slice_write_encoding(method_name: &str) -> Option<i32> {
     })
 }
 
-pub(super) unsafe fn buffer_secret_export_format(bits: f64) -> Option<String> {
-    let options = JSValue::from_bits(bits.to_bits());
-    if !options.is_pointer() {
-        return None;
-    }
-    let obj = options.as_pointer::<ObjectHeader>();
-    if (obj as usize) < 0x1000 {
-        return None;
-    }
-    let key = crate::string::js_string_from_bytes(b"format".as_ptr(), 6);
-    let val = js_object_get_field_by_name(obj, key);
-    // Heap or inline SSO string (#11519): `"pem"`/`"der"`/`"jwk"` built at
-    // runtime are short enough to be SSO.
-    crate::string::with_string_value_bytes(f64::from_bits(val.bits()), |bytes| {
-        String::from_utf8_lossy(bytes).to_ascii_lowercase()
-    })
-}
-
-unsafe fn secret_key_jwk_object(buf_ptr: *mut crate::buffer::BufferHeader) -> f64 {
-    let encoded = crate::buffer::bytes::no_gc(|scope| {
-        let bytes =
-            crate::buffer::bytes::bytes(crate::value::js_nanbox_pointer(buf_ptr as i64), scope)
-                .expect("live secret key");
-        perry_base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
-    });
-    let obj = js_object_alloc(0, 2);
-    let kty_key = crate::string::js_string_from_bytes(b"kty".as_ptr(), 3);
-    let kty_val = crate::string::js_string_from_bytes(b"oct".as_ptr(), 3);
-    js_object_set_field_by_name(
-        obj,
-        kty_key,
-        f64::from_bits(JSValue::string_ptr(kty_val).bits()),
-    );
-    let k_key = crate::string::js_string_from_bytes(b"k".as_ptr(), 1);
-    let k_val = crate::string::js_string_from_bytes(encoded.as_ptr(), encoded.len() as u32);
-    js_object_set_field_by_name(
-        obj,
-        k_key,
-        f64::from_bits(JSValue::string_ptr(k_val).bits()),
-    );
-    f64::from_bits(JSValue::pointer(obj as *mut u8).bits())
-}
-
-unsafe fn js_string_from_value(bits: f64) -> Option<String> {
-    // Heap or inline SSO string (#11519).
-    crate::string::with_string_value_bytes(bits, |bytes| {
-        std::str::from_utf8(bytes).ok().map(str::to_string)
-    })
-    .flatten()
-}
-
-unsafe fn object_field_string_value(obj_bits: f64, name: &[u8]) -> Option<String> {
-    let raw = obj_bits.to_bits();
-    if (raw >> 48) as u16 != 0x7FFD {
-        return None;
-    }
-    let obj = (raw & 0x0000_FFFF_FFFF_FFFF) as *const ObjectHeader;
-    if (obj as usize) < 0x1000 {
-        return None;
-    }
-    let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
-    let val = js_object_get_field_by_name(obj, key);
-    js_string_from_value(f64::from_bits(val.bits()))
-}
-
-unsafe fn secret_to_crypto_key(addr: usize, algorithm_bits: f64) -> f64 {
-    let name = js_string_from_value(algorithm_bits)
-        .or_else(|| object_field_string_value(algorithm_bits, b"name"))
-        .unwrap_or_default();
-    let upper = name.to_ascii_uppercase();
-    let algo_id = match upper.as_str() {
-        "HMAC" => 1,
-        "AES-GCM" => 2,
-        "AES-KW" => 3,
-        "AES-CBC" => 4,
-        "AES-CTR" => 5,
-        "HKDF" => 6,
-        "PBKDF2" => 7,
-        "CHACHA20-POLY1305" => 15,
-        "KMAC128" => 23,
-        "KMAC256" => 24,
-        "AES-OCB" => 25,
-        _ => return f64::from_bits(JSValue::undefined().bits()),
-    };
-    let hash_name = object_field_string_value(algorithm_bits, b"hash")
-        .or_else(|| {
-            let raw = algorithm_bits.to_bits();
-            if (raw >> 48) as u16 != 0x7FFD {
-                return None;
-            }
-            let obj = (raw & 0x0000_FFFF_FFFF_FFFF) as *const ObjectHeader;
-            let key = crate::string::js_string_from_bytes(b"hash".as_ptr(), 4);
-            let hash_val = js_object_get_field_by_name(obj, key);
-            object_field_string_value(f64::from_bits(hash_val.bits()), b"name")
-        })
-        .unwrap_or_else(|| "SHA-256".to_string());
-    let hash_id = match hash_name.to_ascii_uppercase().replace('-', "").as_str() {
-        "SHA1" => 1,
-        "SHA256" => 2,
-        "SHA384" => 3,
-        "SHA512" => 4,
-        _ => 2,
-    };
-    // `keyObject.toCryptoKey()` returns a NEW CryptoKey (node: `ko !== ck`),
-    // and the KeyObject keeps being one. A buffer's flavor is its GC type
-    // (#10694), so the key bytes go into a fresh cell carrying the CryptoKey
-    // brand rather than re-branding the KeyObject's own cell.
-    let input = crate::value::js_nanbox_pointer(addr as i64);
-    let value = crate::buffer::bytes::copy_value(crate::buffer::bytes::Brand::CryptoKey, input)
-        .expect("live key bytes");
-    let out = JSValue::from_bits(value.to_bits()).as_pointer::<crate::buffer::BufferHeader>();
-    crate::buffer::set_crypto_key_meta(out as usize, algo_id, hash_id, 1);
-    f64::from_bits(JSValue::pointer(out as *mut u8).bits())
-}
-
 /// `toString(encoding, start, end)` on a Node Buffer: the one decode both
 /// the method call (`buf.toString(..)`, [`dispatch_buffer_method`]) and the
 /// `Buffer.prototype.toString` member
@@ -655,7 +519,7 @@ pub(crate) unsafe fn buffer_to_string_call(
         let name = scope.root_nanbox_f64(name);
         if crate::buffer::js_buffer_is_encoding(name.get_nanbox_f64()) == 0 {
             throw_unknown_encoding(string(crate::builtins::js_template_string_coerce(
-                args.at(0),
+                crate::builtins::key_as_text(args.at(0)),
             )));
         }
         js_encoding_tag_from_value(name.get_nanbox_f64())
@@ -1127,10 +991,6 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
             method_name.as_ptr(),
             method_name.len(),
         ),
-        "toString" if crate::buffer::is_secret_key(addr) => {
-            let s = crate::string::js_string_from_bytes(b"[object KeyObject]".as_ptr(), 18);
-            f64::from_bits(JSValue::string_ptr(s).bits())
-        }
         // A plain `Uint8Array` inherits `%TypedArray%.prototype.toString`
         // (the element join, arguments ignored); only `Buffer.prototype`
         // overrides it with the encoding-aware decode below.
@@ -1299,20 +1159,6 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
             let str_ptr = buffer_dispatch_string_ptr(args.at(0));
             crate::buffer::js_buffer_write_len(buf_ptr, str_ptr, offset, max_len, enc) as f64
         }
-        "export" if crate::buffer::is_secret_key(addr) => {
-            let format = args.first().and_then(|v| buffer_secret_export_format(v));
-            if matches!(format.as_deref(), Some("jwk")) {
-                return secret_key_jwk_object(buf_ptr);
-            }
-            crate::buffer::bytes::copy_value(
-                crate::buffer::bytes::Brand::Buffer,
-                crate::value::js_nanbox_pointer(addr as i64),
-            )
-            .expect("live key bytes")
-        }
-        "toCryptoKey" if crate::buffer::is_secret_key(addr) && !args.is_empty() => {
-            secret_to_crypto_key(addr, args.at(0))
-        }
         "fill" => {
             let value = args
                 .first()
@@ -1376,28 +1222,6 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
                 enc,
             );
             f64::from_bits(JSValue::pointer(result as *mut u8).bits())
-        }
-        // A secret KeyObject is a buffer cell, but its `equals` is
-        // `KeyObject.prototype.equals`, not `Buffer.prototype.equals`.
-        "equals" if crate::buffer::is_secret_key(addr) => {
-            let other = args
-                .first()
-                .unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED));
-            let other_addr = crate::value::addr_class::object_ref_addr(other);
-            if other_addr != 0 && crate::buffer::is_secret_key(other_addr) {
-                return i32_bool(crate::buffer::js_buffer_equals(
-                    buf_ptr,
-                    other_addr as *const crate::buffer::BufferHeader,
-                ));
-            }
-            if crate::string::asymmetric_key_meta(other).is_none() {
-                crate::validators::throw_invalid_arg_type(
-                    "otherKeyObject",
-                    "an instance of KeyObject",
-                    other,
-                );
-            }
-            i32_bool(0)
         }
         "equals" => {
             validate_buffer_target(

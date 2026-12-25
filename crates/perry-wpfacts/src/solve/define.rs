@@ -44,6 +44,19 @@ impl Model {
     /// after the read, or never): a superset, which a definition reads as
     /// "may be absent" (`define_all`).
     fn exact_keys(&self, t: Tok, late: Option<&Late>) -> Option<MapKeys> {
+        self.exact_keys_if(t, late, |m, a| m.accessor_atoms.contains(&a))
+    }
+
+    /// [`Self::exact_keys`], where a birth key counts when `named` holds of
+    /// it. Only a map whose keys are defined on another object needs them in
+    /// `Model::accessor_atoms`; the keys of a descriptor are read, never
+    /// defined.
+    fn exact_keys_if(
+        &self,
+        t: Tok,
+        late: Option<&Late>,
+        named: impl Fn(&Self, Atom) -> bool,
+    ) -> Option<MapKeys> {
         let TokKind::Obj(tm, _) = self.toks[t as usize] else {
             return None;
         };
@@ -109,7 +122,7 @@ impl Model {
             .chain(&tpl.accessor_keys)
             .chain(methods)
         {
-            if self.atoms[a as usize] == "__proto__" || !self.accessor_atoms.contains(&a) {
+            if self.atoms[a as usize] == "__proto__" || !named(self, a) {
                 return None;
             }
             if !keys.contains(&a) {
@@ -162,7 +175,7 @@ impl Model {
     /// within get/set/enumerable/configurable and name a getter or a setter
     /// (no value, no writable), with no own getter.
     fn accessor_desc(&self, d: Tok, late: Option<&Late>) -> bool {
-        let Some(MapKeys { keys, .. }) = self.exact_keys(d, late) else {
+        let Some(MapKeys { keys, .. }) = self.exact_keys_if(d, late, |_, _| true) else {
             return false;
         };
         let TokKind::Obj(tm, _) = self.toks[d as usize] else {
@@ -785,48 +798,60 @@ impl Model {
         }
     }
 
+    /// Access `act` on `origin` runs the holder's getter `get` or setter `set`.
+    ///
+    /// Rule R-ACC-RECV, as for a named accessor (`acc_sub`): one call per
+    /// (holder, receiver layout), which each access joins with edges. A call
+    /// per access has no end: a getter that is `Object.prototype.toString`
+    /// reads `@@toStringTag` of its receiver, a new access of this holder.
     fn call_symbol_accessor(&mut self, origin: Tok, act: ChainAct, (get, set): (NodeId, NodeId)) {
-        let (callee, args, ret, region) = match act {
+        let (setter, region) = match act {
             ChainAct::Lookup { dst, setter } => {
                 self.edge(if setter { set } else { get }, dst);
                 return;
             }
-            ChainAct::Load(dst, region) => (get, vec![], dst, region),
-            ChainAct::Call(call) => {
-                let dst = self.node_l("global-symbol-get-callee");
-                self.bind_via(dst, call, origin);
-                (get, vec![], dst, self.calls[call as usize].region)
-            }
+            ChainAct::Load(_, region) => (false, region),
+            ChainAct::Call(call) => (false, self.calls[call as usize].region),
             ChainAct::Store(src, region) => {
                 if !self.nodes[set as usize].pts.is_empty() {
                     self.store_live(src);
                 }
-                (
-                    set,
-                    vec![src],
-                    self.node_l("global-symbol-set-result"),
-                    region,
-                )
+                (true, region)
             }
         };
-        let call = self.calls.len() as CallId;
-        // Rule R-FRESH-ROOT: the origin's birth call is the call's program site.
-        let site = self.tok_call_site(call, origin);
-        self.calls.push(CallSite {
-            first_arg_fixed: false,
-            spread_pos: None,
-            this: ThisArg::Tok(origin),
-            args,
-            spread: vec![],
-            arg_list: crate::model::ArgList::Complete,
-            ordered_spreads: Vec::new(),
-            ret,
-            site,
-            region,
-            fwd_of: None,
-        });
-        self.why_mint(call, Some(origin), u32::MAX);
-        self.cons(callee, Cons::Call { call });
+        let callee = if setter { set } else { get };
+        let key = (callee, self.acc_lay(origin));
+        let (call, this, made) = match self.symbol_calls.get(&key) {
+            Some(&(call, this)) => (call, this, false),
+            None => {
+                let this = self.node_l("symbol-accessor-this");
+                let args = match setter {
+                    true => vec![self.node_l("symbol-accessor-arg")],
+                    false => vec![],
+                };
+                let ret = self.node_l("symbol-accessor-ret");
+                let raise = self.node_l("symbol-accessor-raise");
+                let call = self.acc_call(this, args, ret, raise);
+                // Rule R-FRESH-ROOT: the birth call of the layout's first
+                // origin is the call's program site.
+                self.calls[call as usize].site = self.tok_call_site(call, origin);
+                self.symbol_calls.insert(key, (call, this));
+                (call, this, true)
+            }
+        };
+        self.add_tok(this, origin);
+        let c = &self.calls[call as usize];
+        let (ret, raise, arg) = (c.ret, c.region, c.args.first().copied());
+        self.edge(raise, region);
+        match act {
+            ChainAct::Load(dst, _) => self.edge(ret, dst),
+            ChainAct::Call(call) => self.bind_via(ret, call, origin),
+            ChainAct::Store(src, _) => self.edge(src, arg.expect("a setter's argument")),
+            ChainAct::Lookup { .. } => unreachable!("a descriptor query runs no accessor"),
+        }
+        if made {
+            self.cons(callee, Cons::Call { call });
+        }
     }
 
     /// What a call of `get` with `this` = the objects of node `this` returns
@@ -1054,20 +1079,47 @@ impl Model {
             }
             return;
         }
-        if let Some(&h) = self.define_any_old.get(&d.id()) {
-            self.add_tok(h, t);
-            return;
+        // On an ordinary object of the program the define writes what the
+        // descriptor names, under any key: the store and the accessors
+        // below, and `undefined` for an accessor without `get` (10.1.8.1
+        // step 6). The rule runs again as `get` and `set` grow.
+        let named = self.ordinary_symbol_holder(t) && !self.is_marker(t);
+        if named {
+            if self.any_define_marked.insert((d.id(), t)) {
+                self.mark_hard_any_define(t, d.reason);
+            }
+            if self.nodes[d.get as usize].prim & prim::UNDEF != 0 || self.may_hold_callable(d.set) {
+                let any = self.any_key_node(t);
+                self.add_prim(any, prim::UNDEF);
+            }
         }
-        let h = self.node_l("define-any-holder");
-        self.define_any_old.insert(d.id(), h);
+        let (h, hard) = match self.define_any_old.get(&d.id()) {
+            Some(&hs) => hs,
+            None => {
+                let h = self.node_l("define-any-holder");
+                let hard = self.node_l("define-any-hard");
+                self.define_any_old.insert(d.id(), (h, hard));
+                self.cons(
+                    hard,
+                    Cons::Hard {
+                        kind: Hard::E5DefineProperty,
+                        reason: d.reason,
+                    },
+                );
+                self.define_any_installs(d, h);
+                (h, hard)
+            }
+        };
+        if !named {
+            self.add_tok(hard, t);
+        }
         self.add_tok(h, t);
-        self.cons(
-            h,
-            Cons::Hard {
-                kind: Hard::E5DefineProperty,
-                reason: d.reason,
-            },
-        );
+    }
+
+    /// The writes of a computed-key define on its receivers `h`: the
+    /// descriptor's value under any key, its get / set under the
+    /// computed-key star.
+    fn define_any_installs(&mut self, d: DefineAny, h: NodeId) {
         if !d.accessor {
             self.cons(
                 h,

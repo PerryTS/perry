@@ -280,6 +280,8 @@ struct Entry {
     connecting: bool,
     /// `close` was submitted; the entry survives until its `Closed` arrives.
     closing: bool,
+    /// The listener receives accepted connections from the cluster primary.
+    channel: bool,
     /// The peer's EOF was read; its delivery may still be parked.
     eof: bool,
     referenced: bool,
@@ -307,6 +309,7 @@ impl Entry {
             posted: false,
             connecting: false,
             closing: false,
+            channel: false,
             eof: false,
             referenced: true,
             #[cfg(windows)]
@@ -562,6 +565,8 @@ pub fn accept_start(id: i64) -> NetResult<()> {
             if entry.accept_op.is_some() {
                 return Ok(());
             }
+            #[cfg(unix)]
+            transport::accept_retry::reserve_descriptor();
             let op = driver
                 .accept_start(entry.handle, token(OP_ACCEPT, id))
                 .map_err(|e| map_error(e, "accept"))?;
@@ -852,6 +857,19 @@ pub fn read_start(id: i64) -> NetResult<()> {
     .unwrap_or_else(|| Err(no_loop()))
 }
 
+/// Stop reading until [`read_start`]. What the stopped read already produced is
+/// still delivered.
+pub fn read_stop(id: i64) {
+    with_driver(|driver| {
+        NET.with(|net| {
+            let mut net = net.borrow_mut();
+            if let Some(op) = net.entries.get_mut(&id).and_then(|e| e.read_op.take()) {
+                driver.stop(op);
+            }
+        })
+    });
+}
+
 /// Read one pooled buffer. The caller explicitly rearms after consuming it,
 /// so downstream backpressure leaves the socket unread without closing it.
 pub fn read_once(id: i64) -> NetResult<()> {
@@ -953,6 +971,12 @@ pub fn close(id: i64) -> NetResult<()> {
             if !attempt && !transport::tearing_down() {
                 closing::queue_id(id, entry.subsystem, entry.handle);
             }
+            // The deadline of a listener waits to accept again.
+            let retry = entry.listener.then(|| net.timers.remove(&id)).flatten();
+            if let Some(retry) = retry {
+                census::note_submit(OP_TIMER);
+                let _ = driver.close(retry.handle, token(OP_TIMER, id));
+            }
             Ok(())
         })
     })
@@ -1027,7 +1051,7 @@ pub(crate) fn dispatch(completion: Completion) {
     let Completion {
         result,
         terminal,
-        op: _op,
+        op,
         handle,
         ..
     } = completion;
@@ -1040,8 +1064,14 @@ pub(crate) fn dispatch(completion: Completion) {
         let fired = matches!(result, OpResult::Timer);
         let subsystem = NET.with(|net| {
             let mut net = net.borrow_mut();
-            let subsystem = net.timers.get(&id).map(|t| t.subsystem);
-            if fired {
+            // An expiry the loop had taken when its deadline was cancelled is
+            // not the one of the deadline that has the id now.
+            let subsystem = net
+                .timers
+                .get(&id)
+                .filter(|t| handle.is_none_or(|h| h == t.handle))
+                .map(|t| t.subsystem);
+            if fired && subsystem.is_some() {
                 // A one-shot expiry is terminal: drop the record so a later
                 // `timer_arm` for the same id creates a fresh handle.
                 net.timers.remove(&id);
@@ -1049,6 +1079,10 @@ pub(crate) fn dispatch(completion: Completion) {
             subsystem
         });
         if let (true, Some(subsystem)) = (fired, subsystem) {
+            if transport::accept_retry::is_listener(id) {
+                transport::accept_retry::resume_id(id, subsystem);
+                return;
+            }
             sink::emit(subsystem, NetCompletion::timer(id));
         }
         return;
@@ -1091,7 +1125,7 @@ pub(crate) fn dispatch(completion: Completion) {
             net.borrow()
                 .entries
                 .get(&id)
-                .is_some_and(|entry| !entry.closing && entry.pipe_drain == _op)
+                .is_some_and(|entry| !entry.closing && entry.pipe_drain == op)
         });
         if !live {
             return;
@@ -1178,7 +1212,7 @@ pub(crate) fn dispatch(completion: Completion) {
         }
         OpResult::Read { n, lease } => {
             if terminal {
-                clear_op(id, op_class);
+                clear_op(id, op_class, op);
             }
             #[cfg(windows)]
             with_driver(|driver| {
@@ -1273,6 +1307,10 @@ pub(crate) fn dispatch(completion: Completion) {
                 closing::queue_closed(closing::Owner::Id(id), subsystem, handle, false);
             }
         }
+        OpResult::Err(err) if op_class == OP_ACCEPT => {
+            let err = map_error(err, "accept");
+            transport::accept_retry::accept_failed_id(id, subsystem, err, terminal);
+        }
         OpResult::Err(err) => {
             let users: Vec<u64> = if op_class == OP_WRITE || op_class == OP_SHUTDOWN {
                 NET.with(|net| write_queue::retire(&mut net.borrow_mut(), id, op_class))
@@ -1284,7 +1322,7 @@ pub(crate) fn dispatch(completion: Completion) {
             };
             let queued = queued_bytes(id);
             if terminal {
-                clear_op(id, op_class);
+                clear_op(id, op_class, op);
             }
             let mapped = map_error(err, syscall_for(op_class));
             if op_class == OP_CONNECT && connect_failed(id, mapped) {
@@ -1294,7 +1332,7 @@ pub(crate) fn dispatch(completion: Completion) {
             write_queue::report_error(subsystem, id, &users, queued, mapped, terminal);
         }
         OpResult::Cancelled | OpResult::Stopped => {
-            clear_op(id, op_class);
+            clear_op(id, op_class, op);
             // A cancelled write's bytes never left; drop its accounting so a
             // socket that is closing does not report a permanently non-empty
             // write buffer to `writableLength`.
@@ -1431,13 +1469,14 @@ fn connect_failed(id: i64, err: NodeError) -> bool {
     true
 }
 
-fn clear_op(id: i64, op_class: u64) {
+/// A restarted read's operation survives the stopped one's last completion.
+fn clear_op(id: i64, op_class: u64, op: Option<OpId>) {
     NET.with(|net| {
         let mut net = net.borrow_mut();
         if let Some(entry) = net.entries.get_mut(&id) {
             match op_class {
                 OP_ACCEPT => entry.accept_op = None,
-                OP_READ => entry.read_op = None,
+                OP_READ if entry.read_op == op => entry.read_op = None,
                 _ => {}
             }
         }

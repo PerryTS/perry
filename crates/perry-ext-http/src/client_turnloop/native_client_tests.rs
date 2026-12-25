@@ -1,7 +1,6 @@
 //! Real client bytes above ordinary Socket cells, including public request
 //! factories and exact capability witnesses on their existing app records.
 use super::*;
-use crate::client_turnloop::Mode;
 use perry_ffi::{JsThis, RawClosureHeader};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -57,68 +56,32 @@ fn drive_until(mut done: impl FnMut() -> bool) {
         perry_runtime::promise::js_promise_run_microtasks();
     }
 }
-fn request(owner: f64, mode: Mode, port: u16, secure: bool, callback: i64) -> Outbound {
+fn request(owner: f64, upgrade: bool, port: u16, secure: bool, callback: i64) -> Outbound {
     let url = format!(
         "{}://127.0.0.1:{port}/client",
         if secure { "https" } else { "http" }
     );
+    let raw_headers = upgrade.then(|| {
+        vec![
+            ("Connection".into(), "Upgrade".into()),
+            ("Upgrade".into(), "raw".into()),
+        ]
+    });
+    let listener = crate::ClientEventListener::persistent(callback);
     let request = perry_ffi::register_handle(ClientRequestHandle {
-        owner_agent: perry_ffi::agent_post::current_agent(),
-        surface: crate::client_request_surface::ClientRequestSurfaceState::default(),
-        async_id: 0,
-        method: "GET".into(),
-        url: url.clone(),
-        headers: HashMap::new(),
-        body: Vec::new(),
-        response_callback: if mode == Mode::Upgrade { 0 } else { callback },
-        response_raw_wrapper: 0,
-        listeners: if mode == Mode::Upgrade {
-            HashMap::from([(
-                "upgrade".into(),
-                vec![crate::ClientEventListener {
-                    callback,
-                    raw_wrapper: 0,
-                    once: false,
-                }],
-            )])
-        } else {
-            HashMap::new()
-        },
-        timeout_ms: None,
-        ended: true,
-        flushed_early: false,
-        pending_write_callbacks: Vec::new(),
-        undrained: 0,
-        need_drain: false,
-        written_queued: false,
-        end_callback: 0,
-        completed: false,
-        timeout_fired: false,
-        close_emitted: false,
-        agent_handle: 0,
+        response_callback: if upgrade { 0 } else { callback },
+        listeners: HashMap::from_iter(upgrade.then(|| ("upgrade".into(), vec![listener]))),
+        out: crate::client_stream::Outgoing::new(raw_headers, false),
         agent_key: format!("127.0.0.1:{port}:"),
         connection: crate::agent::Connection::Native,
-        pool_agent_bits: 0,
-        agent_active: false,
-        socket_due: false,
-        answered: false,
-        close_due: false,
-        reused_socket: false,
         socket_handle: raw(owner),
-        socket_snapshot: None,
-        abort_signal_bits: 0,
-        abort_listener_bits: 0,
-        connect_options_bits: 0,
-        queued_options_bits: 0,
-        queued_options_merged: false,
-        tls: crate::tls_client::TlsOptions::default(),
-        program_error_bits: 0,
-        incoming_handle: 0,
-        expects_continue: false,
-        continue_body_pending: false,
-        agent_false: false,
-        agent_bits: 0,
+        ..ClientRequestHandle::new("GET".into(), url.clone())
     });
+    unsafe { crate::js_http_client_request_end(request, undefined()) };
+    perry_ffi::get_handle_mut::<ClientRequestHandle>(request)
+        .unwrap()
+        .out
+        .dispatched = true;
     crate::ensure_gc_scanner_registered();
     let options = crate::tls_client::TlsOptions {
         context: perry_ext_net::ClientContext {
@@ -131,18 +94,8 @@ fn request(owner: f64, mode: Mode, port: u16, secure: bool, callback: i64) -> Ou
         request_handle: request,
         method: "GET".into(),
         url: url::Url::parse(&url).unwrap(),
-        target: None,
-        headers: if mode == Mode::Upgrade {
-            HashMap::from([
-                ("Connection".into(), "Upgrade".into()),
-                ("Upgrade".into(), "raw".into()),
-            ])
-        } else {
-            HashMap::new()
-        },
-        body: Vec::new(),
+        written: false,
         timeout_ms: None,
-        mode,
         reuse: false,
         program: false,
         key: PoolKey {
@@ -173,10 +126,6 @@ unsafe extern "C" fn response(closure: *const RawClosureHeader, _: JsThis, value
             incoming.socket_handle,
             raw(perry_ffi::closure_capture_f64(closure, 0))
         );
-        assert_eq!(
-            incoming.trailers.get("x-end").map(String::as_str),
-            Some("yes")
-        );
         RESPONSE.with(|seen| seen.set(true));
         undefined()
     }
@@ -203,7 +152,11 @@ fn fragmented_response(public_factory: bool) {
                 .unwrap();
             let head = read_head(&mut stream);
             assert!(head.starts_with(b"GET /client HTTP/1.1\r\n"));
-            assert!(head.ends_with(b"Connection: close\r\n\r\n"));
+            let connection: &[u8] = match public_factory {
+                true => b"Connection: keep-alive\r\n\r\n",
+                false => b"Connection: close\r\n\r\n",
+            };
+            assert!(head.ends_with(connection));
             for bytes in [
                 b"HTTP/1.1 200 OK\r\nTransfer-Encod".as_slice(),
                 b"ing: chunked\r\n\r\n7\r\npay",
@@ -227,7 +180,10 @@ fn fragmented_response(public_factory: bool) {
                 .bits(),
             ));
             let request = unsafe { crate::js_http_request(url.get(), callback.get()) };
-            crate::client_request_surface::set_header(request, "TE", "trailers".into());
+            let text = scope.root_nanbox(f64::from_bits(
+                JsValue::from_string_ptr(perry_ffi::alloc_string("trailers").as_raw()).bits(),
+            ));
+            crate::client_request_surface::set_header(request, "TE", text.get());
             let socket = scope.root_nanbox(boxed(
                 perry_ffi::get_handle::<ClientRequestHandle>(request)
                     .unwrap()
@@ -241,7 +197,6 @@ fn fragmented_response(public_factory: bool) {
                 );
                 crate::js_http_client_request_end(request, undefined());
             }
-            assert_eq!(super::super::accepted_total(), accepted + 1);
             socket
         } else {
             let socket = scope.root_nanbox(net::new_socket(SUBSYSTEM, undefined()));
@@ -252,12 +207,20 @@ fn fragmented_response(public_factory: bool) {
                     socket.get(),
                 );
             }
-            let out = request(socket.get(), Mode::Trailers, port, false, callback.get());
+            let out = request(socket.get(), false, port, false, callback.get());
             start_on_socket(socket.get(), out).unwrap();
             socket
         };
         let cell = net::socket_link(socket.get()).unwrap();
-        drive_until(|| RESPONSE.with(Cell::get));
+        let trailer = || {
+            perry_ffi::get_handle::<crate::IncomingMessageHandle>(INCOMING.with(Cell::get))
+                .and_then(|incoming| incoming.trailers.get("x-end").cloned())
+        };
+        drive_until(|| RESPONSE.with(Cell::get) && trailer().is_some());
+        assert_eq!(trailer().as_deref(), Some("yes"));
+        if public_factory {
+            assert_eq!(super::super::accepted_total(), accepted + 1);
+        }
         // No consumer is attached, so the handed-over body stays buffered.
         assert_eq!(
             perry_ffi::get_handle::<crate::IncomingMessageHandle>(INCOMING.with(Cell::get))
@@ -267,10 +230,10 @@ fn fragmented_response(public_factory: bool) {
         );
         assert_eq!(net::socket_link(socket.get()).unwrap(), cell);
         assert_eq!(super::super::completed_total(), completed + 1);
-        assert_eq!(
-            np::lifecycle(net::own_get(net::state(socket.get()), PARSER_EDGE), &PARSER),
-            Ok(np::Lifecycle::Closed)
-        );
+        drive_until(|| {
+            np::lifecycle(net::own_get(net::state(socket.get()), PARSER_EDGE), &PARSER)
+                == Ok(np::Lifecycle::Closed)
+        });
         assert_eq!(crate::js_ext_http_client_inflight(), 0);
         peer.join().unwrap();
         perry_runtime::agent::retire_agent(agent);
@@ -421,7 +384,7 @@ fn n8_https_client_upgrade_preserves_socket_cell_tls_read_head_and_tail() {
         let scope = TransientRootScope::enter(); let socket = scope.root_nanbox(net::new_socket(SUBSYSTEM, undefined())); let holder = scope.root_nanbox(f64::from_bits(perry_ffi::alloc_object().bits()));
         let callback = scope.root_addr(perry_ffi::alloc_closure(perry_ffi::js_function_info!(upgrade, 3; with_flags(perry_ffi::FN_BUILTIN)), 2) as i64);
         unsafe { perry_ffi::set_closure_capture_f64(callback.get() as *mut RawClosureHeader, 0, socket.get()); perry_ffi::set_closure_capture_f64(callback.get() as *mut RawClosureHeader, 1, holder.get()); }
-        let out = request(socket.get(), Mode::Upgrade, port, true, callback.get()); let handshakes = super::super::tls_handshakes_total(); start_on_socket(socket.get(), out).unwrap();
+        let out = request(socket.get(), true, port, true, callback.get()); let handshakes = super::super::tls_handshakes_total(); start_on_socket(socket.get(), out).unwrap();
         drive_until(|| super::super::tls_handshakes_total() == handshakes + 1 && net::queued_bytes(socket.get()) == 0 && !write_owed(socket.get()));
         let (cell, read, handle, route, refs) = diagnostics(socket.get()); assert_eq!(route, SUBSYSTEM); assert_ne!(read, "None"); net::own_set(holder.get(), "cell", cell as f64); net::own_set(holder.get(), "refs", refs as f64);
         for (key, text) in [("read", read), ("handle", handle)] { let text = scope.root_nanbox(f64::from_bits(JsValue::from_string_ptr(perry_ffi::alloc_string(&text).as_raw()).bits())); net::own_set(holder.get(), key, text.get()); }
@@ -460,7 +423,7 @@ fn a_parked_socket_expires_on_its_unreferenced_deadline() {
             0,
         ) as i64);
         net::once(owner.get(), "close", boxed(close.get()));
-        let mut out = request(owner.get(), Mode::Normal, port, false, 0);
+        let mut out = request(owner.get(), false, port, false, 0);
         out.reuse = true;
         // The time an Agent gives its idle sockets, and what its listener does.
         let expired = scope.root_addr(perry_ffi::alloc_closure(
@@ -513,7 +476,7 @@ fn delayed_agent_cleanup_preserves_a_reopened_socket_capability() {
         net::adopted(owner.get());
         let old = net::snapshot(owner.get()).unwrap();
         let agent = unsafe { crate::agent::js_http_agent_new(undefined()) };
-        let out = request(owner.get(), Mode::Normal, port, false, 0);
+        let out = request(owner.get(), false, port, false, 0);
         let request = out.request_handle;
         let req = perry_ffi::get_handle_mut::<ClientRequestHandle>(request).unwrap();
         req.agent_handle = agent;
@@ -567,7 +530,7 @@ fn an_idle_socket_serves_only_the_identity_it_was_opened_for() {
         let worker = perry_runtime::agent::enter_worker_agent();
         let scope = TransientRootScope::enter();
         let owner = scope.root_nanbox(net::new_socket(net::ROUTE, undefined()));
-        let out = request(owner.get(), Mode::Normal, 9, true, 0);
+        let out = request(owner.get(), false, 9, true, 0);
         let opener = out.request_handle;
         let own_check = |on: bool| {
             let req = perry_ffi::get_handle_mut::<ClientRequestHandle>(opener).unwrap();

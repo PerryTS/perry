@@ -3,6 +3,20 @@
 
 use super::*;
 
+/// Guard the calls bound to a built-in member: a store key that became a
+/// constant after the builtin-write scan and names such a member stays a
+/// run-time key, and `main` arms the runtime with the members. Again after a
+/// solve that stopped at its limit, whose namespace pairs bound more calls.
+pub(super) fn guard_bound_members(ctx: &mut CompilationContext) {
+    let unnamed = perry_hir::patched_builtins::unnamed_bound_members(&ctx.patched_builtins);
+    for hir_module in ctx.native_modules.values_mut() {
+        perry_transform::static_write_keys::run(hir_module, &unnamed);
+    }
+    perry_hir::builtin_write_flag::set_direct_members(perry_hir::patched_builtins::direct_members(
+        &ctx.patched_builtins,
+    ));
+}
+
 pub(super) fn run(
     args: &CompileArgs,
     ctx: &mut CompilationContext,
@@ -52,13 +66,7 @@ pub(super) fn run(
     }
     // The last fold is done: a store key that became a constant after the
     // builtin-write scan keeps its run-time check (`builtin_write_guard`).
-    let unnamed = perry_hir::patched_builtins::unnamed_bound_members(&ctx.patched_builtins);
-    for hir_module in ctx.native_modules.values_mut() {
-        perry_transform::static_write_keys::run(hir_module, &unnamed);
-    }
-    perry_hir::builtin_write_flag::set_direct_members(perry_hir::patched_builtins::direct_members(
-        &ctx.patched_builtins,
-    ));
+    guard_bound_members(ctx);
 
     // `--source-root-target @entry`: every baked module path, folded or not,
     // reaches the program with the run-time install root put in. After the

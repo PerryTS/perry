@@ -146,13 +146,64 @@ pub(crate) fn finally_abrupt_condition(
     }
 }
 
+/// Leave the generator from state `at` with the value in `value_id`, through
+/// the finallys that enclose the state.
+///
+/// Only the finallys whose interval holds `at` are routed to: listing the
+/// others would make the transformed function grow with the square of its
+/// `finally` count.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_return_resume_stmts(
+    value_id: LocalId,
+    at: u32,
+    pending: &[PendingCompletion],
+    done_id: LocalId,
+    state_id: LocalId,
+    finallys: &[FinallyRoute],
+    hoisted_ids: &std::collections::HashSet<LocalId>,
+    fn_offset: u32,
+) -> Vec<Stmt> {
+    let finallys: Vec<FinallyRoute> = finallys
+        .iter()
+        .filter(|r| {
+            let upper = r.protected_end_state.max(r.post_finally_state);
+            r.protected_start_state <= at && at <= upper
+        })
+        .cloned()
+        .collect();
+    let mut fallback = build_finally_run_stmts(&finallys, state_id, true, hoisted_ids);
+    fallback.push(Stmt::Expr(Expr::LocalSet(
+        done_id,
+        Box::new(Expr::Bool(true)),
+    )));
+    fallback.push(Stmt::Return(
+        Some(make_iter_result(Expr::LocalGet(value_id), true)),
+        fn_offset,
+    ));
+    build_abrupt_routing(
+        &[],
+        &finallys,
+        state_id,
+        pending,
+        &Expr::LocalGet(value_id),
+        false,
+        2.0,
+        true,
+        true,
+        hoisted_ids,
+        fallback,
+    )
+}
+
 /// #4438 B2-finally: the re-raise appended to a yielding finally's
 /// completion-check state. After the finally runs, a pending throw is re-thrown
 /// (and re-routed by the dispatch wrapper to an enclosing handler, or propagated
 /// when unhandled) and a pending return completes the generator with its value.
 /// On the normal path (`kind == 0`) both checks are skipped.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_completion_resume_stmts(
     route: &FinallyRoute,
+    check: u32,
     pending: &[PendingCompletion],
     done_id: LocalId,
     state_id: LocalId,
@@ -164,37 +215,20 @@ pub(crate) fn build_completion_resume_stmts(
     // Finishing an awaited close still has to unwind enclosing finalizers.
     // Returning here directly would skip, for example, MongoDB's outer
     // command cleanup after the inner event iterator's return has settled.
-    let mut return_fallback = vec![Stmt::Expr(Expr::LocalSet(
+    let mut resume_return = vec![Stmt::Expr(Expr::LocalSet(
         own.kind,
         Box::new(Expr::Number(0.0)),
     ))];
-    return_fallback.extend(build_finally_run_stmts(
-        finallys,
-        state_id,
-        true,
-        hoisted_ids,
-    ));
-    return_fallback.push(Stmt::Expr(Expr::LocalSet(
+    resume_return.extend(build_return_resume_stmts(
+        own.value,
+        check,
+        pending,
         done_id,
-        Box::new(Expr::Bool(true)),
-    )));
-    return_fallback.push(Stmt::Return(
-        Some(make_iter_result(Expr::LocalGet(own.value), true)),
+        state_id,
+        finallys,
+        hoisted_ids,
         fn_offset,
     ));
-    let resume_return = build_abrupt_routing(
-        &[],
-        finallys,
-        state_id,
-        pending,
-        &Expr::LocalGet(own.value),
-        false,
-        2.0,
-        true,
-        true,
-        hoisted_ids,
-        return_fallback,
-    );
     vec![
         Stmt::If {
             condition: Expr::Compare {
@@ -269,9 +303,17 @@ pub(crate) fn build_abrupt_routing(
 
     let mut chain = fallback;
     for (seq, kind, idx) in routes.iter().rev() {
+        let interval = if *kind == 0 {
+            let route = &catches[*idx];
+            (route.protected_start_state, route.protected_end_state)
+        } else {
+            let route = &finallys[*idx];
+            (route.protected_start_state, route.protected_end_state)
+        };
         let mut then_branch = build_finally_run_stmts_inner_to(
             finallys,
             *seq,
+            interval,
             state_id,
             inclusive_lower,
             pending_kind == 2.0,
@@ -393,6 +435,7 @@ pub(crate) fn build_dispatch_catch_handler(
     fallback.extend(build_finally_run_stmts_inner_to(
         finallys,
         u32::MAX,
+        (0, u32::MAX),
         state_id,
         true,
         false,
@@ -431,6 +474,7 @@ pub(crate) fn build_finally_run_stmts(
     build_finally_run_stmts_inner_to(
         finallys,
         u32::MAX,
+        (0, u32::MAX),
         state_id,
         false,
         closing_return,
@@ -442,17 +486,27 @@ pub(crate) fn build_finally_run_stmts(
 /// order `seq`: only the finallys nested inside that handler's try (pushed
 /// before it) run. `inclusive_lower` matches the routing mode: `true` when the
 /// throw is executing during dispatch (it may sit in a try's first state),
-/// `false` when injected while suspended at a yield/await.
+/// `false` when injected while suspended at a yield/await. `interval` is the
+/// first and last state that handler protects: a finally that shares no state
+/// with it belongs to a `try` beside the handler's, not inside it.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_finally_run_stmts_inner_to(
     finallys: &[FinallyRoute],
     seq: u32,
+    interval: (u32, u32),
     state_id: LocalId,
     inclusive_lower: bool,
     closing_return: bool,
     hoisted_ids: &std::collections::HashSet<LocalId>,
 ) -> Vec<Stmt> {
     let mut out = Vec::new();
-    for route in finallys.iter().filter(|r| !r.linearized && r.seq < seq) {
+    let shares_a_state = |r: &FinallyRoute| {
+        r.protected_start_state <= interval.1 && interval.0 <= r.post_finally_state
+    };
+    for route in finallys
+        .iter()
+        .filter(|r| !r.linearized && r.seq < seq && shares_a_state(r))
+    {
         let mut body = route.body.clone();
         rewrite_hoisted_lets_in_stmts(&mut body, hoisted_ids);
         rewrite_catch_returns_to_iter_result(&mut body);
@@ -500,61 +554,8 @@ pub(crate) fn finally_route_condition(
     }
 }
 
-/// `result === null || (typeof result !== "object" && typeof result !== "function")`
-/// — `Type(result) is not Object`. Used to enforce the spec requirement that a
-/// delegated `return()`/`next()` result be an Object.
-fn not_object_condition(result: Expr, byte_offset: u32) -> Expr {
-    Expr::Logical {
-        byte_offset,
-        op: LogicalOp::Or,
-        left: Box::new(Expr::Compare {
-            byte_offset,
-            op: CompareOp::Eq,
-            left: Box::new(result.clone()),
-            right: Box::new(Expr::Null),
-        }),
-        right: Box::new(Expr::Logical {
-            byte_offset,
-            op: LogicalOp::And,
-            left: Box::new(Expr::Compare {
-                byte_offset,
-                op: CompareOp::Ne,
-                left: Box::new(Expr::TypeOf(Box::new(result.clone()))),
-                right: Box::new(Expr::String("object".to_string())),
-            }),
-            right: Box::new(Expr::Compare {
-                byte_offset,
-                op: CompareOp::Ne,
-                left: Box::new(Expr::TypeOf(Box::new(result))),
-                right: Box::new(Expr::String("function".to_string())),
-            }),
-        }),
-    }
-}
-
-/// Build the `gen.return(v)` forwarding routes for a generator's `.return`
-/// closure. When the generator is suspended inside a `yield *` delegation
-/// (`state` within a recorded [`DelegationRoute`] interval), `return(v)` must
-/// forward to the delegated iterator's `return` method rather than completing
-/// the outer generator directly — spec `yield *` step 6.c:
-///
-/// ```text
-///   return = GetMethod(iterator, "return")
-///   if return is undefined -> return Completion(received)   // complete with v
-///   innerResult = ? Await(? Call(return, iterator, «v»))
-///   if Type(innerResult) is not Object -> throw a TypeError
-///   if IteratorComplete(innerResult) -> return Completion{return, IteratorValue} // complete
-///   else -> AsyncGeneratorYield(IteratorValue(innerResult))   // re-yield, stay suspended
-/// ```
-///
-/// Each route emits an `if (state in interval) { ... }`; at most one matches and
-/// it always returns, so control only falls through to the generic completion
-/// path when not suspended in a `yield *`. The thrown `TypeError` and the
-/// returned iter-results are caught / promise-wrapped by
-/// `wrap_generator_resume_body`. Sync completion falls through to the outer finally.
-#[allow(clippy::too_many_arguments)]
 fn sync_delegate_call(route: &DelegationRoute, name: &str, value: LocalId) -> Expr {
-    route.await_result(Expr::Call {
+    Expr::Call {
         byte_end: 0,
         callee: Box::new(Expr::ExternFuncRef {
             name: name.to_string(),
@@ -565,14 +566,92 @@ fn sync_delegate_call(route: &DelegationRoute, name: &str, value: LocalId) -> Ex
         type_args: vec![],
         byte_offset: route.byte_offset,
         callee_text: None,
-    })
+    }
 }
 
+fn delegate_result_get(id: LocalId, property: &str, byte_offset: u32) -> Expr {
+    Expr::PropertyGet {
+        byte_end: 0,
+        byte_offset,
+        object: Box::new(Expr::LocalGet(id)),
+        property: property.to_string(),
+    }
+}
+
+/// The generator is suspended inside this `yield *`.
+fn suspended_in(route: &DelegationRoute, state_id: LocalId) -> Expr {
+    let bound = |op, state: u32| {
+        Box::new(Expr::Compare {
+            byte_offset: route.byte_offset,
+            op,
+            left: Box::new(Expr::LocalGet(state_id)),
+            right: Box::new(Expr::Number(state as f64)),
+        })
+    };
+    Expr::Logical {
+        byte_offset: route.byte_offset,
+        op: LogicalOp::And,
+        left: bound(CompareOp::Gt, route.suspend_state_lo),
+        right: bound(CompareOp::Le, route.suspend_state_hi),
+    }
+}
+
+/// An error of the inner iterator happens at the `yield *`: hand it to the
+/// enclosing `catch` or `finally`, or run the pending finallys and throw it.
+#[allow(clippy::too_many_arguments)]
+fn handle_delegate_error(
+    route: &DelegationRoute,
+    body: Vec<Stmt>,
+    error_id: LocalId,
+    error_name: &str,
+    after: Option<Stmt>,
+    catches: &[CatchRoute],
+    finallys: &[FinallyRoute],
+    state_id: LocalId,
+    pending: &[PendingCompletion],
+    hoisted_ids: &std::collections::HashSet<LocalId>,
+) -> Stmt {
+    let mut fallback = build_finally_run_stmts(finallys, state_id, false, hoisted_ids);
+    fallback.push(Stmt::Throw(Expr::LocalGet(error_id)));
+    let mut on_error = build_abrupt_routing(
+        catches,
+        finallys,
+        state_id,
+        pending,
+        &Expr::LocalGet(error_id),
+        true,
+        1.0,
+        false,
+        false,
+        hoisted_ids,
+        fallback,
+    );
+    on_error.extend(after);
+    Stmt::Try {
+        byte_offset: route.byte_offset,
+        body,
+        catch: Some(CatchClause {
+            param: Some((error_id, error_name.to_string())),
+            body: on_error,
+        }),
+        finally: None,
+        forof_completion: None,
+    }
+}
+
+/// Build the `gen.return(v)` forwarding routes for a sync generator's
+/// `.return` closure. While the generator is suspended inside a `yield *`
+/// (`state` within a recorded [`DelegationRoute`] interval), `return(v)` goes
+/// to the delegated iterator's `return` method (spec `yield *` step 6.c). A
+/// missing method and a finished inner result fall through to the completion
+/// of the outer generator, which runs its enclosing finallys; an unfinished
+/// result is returned as it is. An async generator does this in the states of
+/// its delegation loop (`async_delegate`).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_yield_star_return_routes(
     delegations: &[DelegationRoute],
     state_id: LocalId,
     return_param_id: LocalId,
-    done_id: LocalId,
     next_local_id: &mut u32,
     catches: &[CatchRoute],
     finallys: &[FinallyRoute],
@@ -582,69 +661,7 @@ pub(crate) fn build_yield_star_return_routes(
 ) -> Vec<Stmt> {
     let mut out = Vec::with_capacity(delegations.len());
     for route in delegations {
-        let m_id = alloc_local(next_local_id); // captured `return` method
-        let r_id = alloc_local(next_local_id); // awaited inner result
-
-        let in_interval = Expr::Logical {
-            byte_offset: route.byte_offset,
-            op: LogicalOp::And,
-            left: Box::new(Expr::Compare {
-                byte_offset: route.byte_offset,
-                op: CompareOp::Gt,
-                left: Box::new(Expr::LocalGet(state_id)),
-                right: Box::new(Expr::Number(route.suspend_state_lo as f64)),
-            }),
-            right: Box::new(Expr::Compare {
-                byte_offset: route.byte_offset,
-                op: CompareOp::Le,
-                left: Box::new(Expr::LocalGet(state_id)),
-                right: Box::new(Expr::Number(route.suspend_state_hi as f64)),
-            }),
-        };
-
-        // let __m = iterator.return;
-        let read_method = Stmt::Let {
-            lexical: false,
-            byte_offset: 0, /*HPOS*/
-            id: m_id,
-            name: "__yield_star_ret_m".to_string(),
-            ty: Type::Any,
-            mutable: false,
-            init: Some(Expr::PropertyGet {
-                byte_end: 0,
-                byte_offset: route.byte_offset,
-                object: Box::new(Expr::LocalGet(route.iter_id)),
-                property: "return".to_string(),
-            }),
-        };
-        // if (__m === undefined || __m === null) { done = true; return {v, true}; }
-        let mut no_method = Stmt::If {
-            condition: Expr::Logical {
-                byte_offset: route.byte_offset,
-                op: LogicalOp::Or,
-                left: Box::new(Expr::Compare {
-                    byte_offset: route.byte_offset,
-                    op: CompareOp::Eq,
-                    left: Box::new(Expr::LocalGet(m_id)),
-                    right: Box::new(Expr::Undefined),
-                }),
-                right: Box::new(Expr::Compare {
-                    byte_offset: route.byte_offset,
-                    op: CompareOp::Eq,
-                    left: Box::new(Expr::LocalGet(m_id)),
-                    right: Box::new(Expr::Null),
-                }),
-            },
-            then_branch: vec![
-                Stmt::Expr(Expr::LocalSet(done_id, Box::new(Expr::Bool(true)))),
-                Stmt::Return(
-                    Some(make_iter_result(Expr::LocalGet(return_param_id), true)),
-                    route.byte_offset,
-                ),
-            ],
-            else_branch: None,
-        };
-        // let __r = await __m.call(iterator, v);
+        let r_id = alloc_local(next_local_id);
         let call_ret = Stmt::Let {
             lexical: false,
             byte_offset: 0, /*HPOS*/
@@ -652,147 +669,55 @@ pub(crate) fn build_yield_star_return_routes(
             name: "__yield_star_ret_r".to_string(),
             ty: Type::Any,
             mutable: false,
-            init: Some(if route.is_async {
-                route.invoke_method(m_id, vec![Expr::LocalGet(return_param_id)])
-            } else {
-                Expr::Undefined
-            }),
+            init: Some(sync_delegate_call(
+                route,
+                "js_iterator_delegate_return",
+                return_param_id,
+            )),
         };
-        // if (Type(__r) is not Object) throw new TypeError(...);
-        let obj_check = Stmt::If {
-            condition: not_object_condition(Expr::LocalGet(r_id), route.byte_offset),
-            then_branch: vec![Stmt::Throw(Expr::TypeErrorNew(
-                Box::new(Expr::String("Iterator result is not an object".to_string())),
-                route.byte_offset,
+        // if (r.done) v = r.value; else return r;
+        let dispatch_done = Stmt::If {
+            condition: delegate_result_get(r_id, "done", route.byte_offset),
+            then_branch: vec![Stmt::Expr(Expr::LocalSet(
+                return_param_id,
+                Box::new(delegate_result_get(r_id, "value", route.byte_offset)),
             ))],
-            else_branch: None,
-        };
-        // if (__r.done) { done = true; return {__r.value, true}; }
-        // else            return {__r.value, false};   // re-yield, generator not done
-        let mut dispatch_done = Stmt::If {
-            condition: Expr::PropertyGet {
-                byte_end: 0,
-                byte_offset: route.byte_offset,
-                object: Box::new(Expr::LocalGet(r_id)),
-                property: "done".to_string(),
-            },
-            then_branch: vec![
-                Stmt::Expr(Expr::LocalSet(done_id, Box::new(Expr::Bool(true)))),
-                Stmt::Return(
-                    Some(make_iter_result(
-                        Expr::PropertyGet {
-                            byte_end: 0,
-                            byte_offset: route.byte_offset,
-                            object: Box::new(Expr::LocalGet(r_id)),
-                            property: "value".to_string(),
-                        },
-                        true,
-                    )),
-                    route.byte_offset,
-                ),
-            ],
             else_branch: Some(vec![Stmt::Return(
-                Some(make_iter_result(
-                    Expr::PropertyGet {
-                        byte_end: 0,
-                        byte_offset: route.byte_offset,
-                        object: Box::new(Expr::LocalGet(r_id)),
-                        property: "value".to_string(),
-                    },
-                    false,
-                )),
+                Some(Expr::LocalGet(r_id)),
                 route.byte_offset,
             )]),
         };
-
-        let protocol = if route.is_async {
-            vec![read_method, no_method, call_ret, obj_check, dispatch_done]
+        let has_method = Stmt::If {
+            condition: Expr::Compare {
+                byte_offset: route.byte_offset,
+                op: CompareOp::Eq,
+                left: Box::new(Expr::LocalGet(r_id)),
+                right: Box::new(Expr::Undefined),
+            },
+            then_branch: vec![],
+            else_branch: Some(vec![dispatch_done]),
+        };
+        let protocol = vec![call_ret, has_method];
+        let protocol = if catches.is_empty() && finallys.is_empty() {
+            // The generator's existing resume handler completes on errors.
+            protocol
         } else {
-            // A completed delegation is a return completion of the outer
-            // generator too: run its enclosing finally through the shared path.
-            if let Stmt::If { else_branch, .. } = &mut dispatch_done {
-                // GeneratorYield returns an unfinished inner result unchanged.
-                *else_branch = Some(vec![Stmt::Return(
-                    Some(Expr::LocalGet(r_id)),
-                    route.byte_offset,
-                )]);
-            }
-            if let Stmt::If { then_branch, .. } = &mut dispatch_done {
-                *then_branch = vec![Stmt::Expr(Expr::LocalSet(
-                    return_param_id,
-                    Box::new(Expr::PropertyGet {
-                        byte_end: 0,
-                        byte_offset: route.byte_offset,
-                        object: Box::new(Expr::LocalGet(r_id)),
-                        property: "value".to_string(),
-                    }),
-                ))];
-            }
-            let call_ret = Stmt::Let {
-                lexical: false,
-                byte_offset: 0, /*HPOS*/
-                id: r_id,
-                name: "__yield_star_ret_r".to_string(),
-                ty: Type::Any,
-                mutable: false,
-                init: Some(sync_delegate_call(
-                    route,
-                    "js_iterator_delegate_return",
-                    return_param_id,
-                )),
-            };
-            if let Stmt::If {
-                condition,
-                then_branch,
-                else_branch,
-            } = &mut no_method
-            {
-                *condition = Expr::Compare {
-                    byte_offset: route.byte_offset,
-                    op: CompareOp::Eq,
-                    left: Box::new(Expr::LocalGet(r_id)),
-                    right: Box::new(Expr::Undefined),
-                };
-                then_branch.clear();
-                *else_branch = Some(vec![dispatch_done]);
-            }
-            if catches.is_empty() && finallys.is_empty() {
-                // The generator's existing resume handler completes on errors.
-                vec![call_ret, no_method]
-            } else {
-                let error_id = alloc_local(next_local_id);
-                let mut fallback = build_finally_run_stmts(finallys, state_id, false, hoisted_ids);
-                fallback.push(Stmt::Throw(Expr::LocalGet(error_id)));
-                let mut on_error = build_abrupt_routing(
-                    catches,
-                    finallys,
-                    state_id,
-                    pending,
-                    &Expr::LocalGet(error_id),
-                    true,
-                    1.0,
-                    false,
-                    false,
-                    hoisted_ids,
-                    fallback,
-                );
-                if let Some(id) = return_threw_id {
-                    on_error.push(Stmt::Expr(Expr::LocalSet(id, Box::new(Expr::Bool(true)))));
-                }
-                vec![Stmt::Try {
-                    byte_offset: route.byte_offset,
-                    body: vec![call_ret, no_method],
-                    catch: Some(CatchClause {
-                        param: Some((error_id, "__yield_star_return_e".to_string())),
-                        body: on_error,
-                    }),
-                    finally: None,
-                    forof_completion: None,
-                }]
-            }
+            vec![handle_delegate_error(
+                route,
+                protocol,
+                alloc_local(next_local_id),
+                "__yield_star_return_e",
+                return_threw_id
+                    .map(|id| Stmt::Expr(Expr::LocalSet(id, Box::new(Expr::Bool(true))))),
+                catches,
+                finallys,
+                state_id,
+                pending,
+                hoisted_ids,
+            )]
         };
         out.push(Stmt::If {
-            condition: in_interval,
+            condition: suspended_in(route, state_id),
             then_branch: protocol,
             else_branch: None,
         });
@@ -800,41 +725,10 @@ pub(crate) fn build_yield_star_return_routes(
     out
 }
 
-/// Build the `gen.throw(e)` forwarding routes for a generator's `.throw`
-/// closure. When the generator is suspended inside a `yield *` delegation
-/// (`state` within a recorded [`DelegationRoute`] interval), `throw(e)` must
-/// forward to the delegated iterator's `throw` method rather than routing the
-/// error into the outer generator's own catch handlers — spec `yield *` step 6.b:
-///
-/// ```text
-///   throw = GetMethod(iterator, "throw")
-///   if throw is undefined ->                         // close inner, then TypeError
-///       AsyncIteratorClose(iterator, normal); throw a TypeError
-///   innerResult = ? Await(? Call(throw, iterator, «e»))
-///   if Type(innerResult) is not Object -> throw a TypeError
-///   if IteratorComplete(innerResult) -> resume the outer body after the `yield *`
-///                                       with IteratorValue(innerResult)
-///   else -> AsyncGeneratorYield(IteratorValue(innerResult))   // re-yield, stay suspended
-/// ```
-///
-/// Unlike `return`, the *done* case does NOT complete the outer generator — it
-/// resumes execution after the `yield *` (which may yield again or run to
-/// completion). Both the done (resume) and not-done (re-yield) cases are handled
-/// uniformly: the awaited inner result is stored into the delegation's
-/// `result_id`, the state is set to the drive loop's condition state
-/// (`resume_state`), and control falls through to the caller's single shared
-/// state dispatcher. The condition state reads `result.done` and either exits
-/// the delegation (continuing the outer body) or re-yields `result.value`.
-///
-/// An abrupt completion *of the delegation protocol itself* — `iterator.throw`
-/// rejecting, a non-object inner result, or the `throw`-undefined TypeError —
-/// occurs at the `yield *` site, so an outer `try/catch` around the delegation
-/// must be able to handle it (spec `?`/`ReturnIfAbrupt` semantics). The protocol
-/// work is therefore wrapped in a generated `try/catch` whose handler routes the
-/// caught error into the matching outer catch's linearized states (via
-/// [`build_abrupt_routing`], then re-driving the dispatch loop, so a `yield`
-/// inside that catch suspends) or, when no catch matches, runs pending
-/// non-yielding finallys and re-throws to reject the generator.
+/// Build the `gen.throw(e)` forwarding routes for a sync generator's `.throw`
+/// closure: while suspended inside a `yield *`, the error goes to the
+/// delegated iterator's `throw` method (spec `yield *` step 6.b). A finished
+/// inner result continues the outer body after the `yield *`, unlike `return`.
 ///
 /// The routes form one mutually-exclusive if/else chain around `fallback`.
 /// Successful delegation and catch-routing paths fall through to the one state
@@ -853,176 +747,21 @@ pub(crate) fn build_yield_star_throw_routes(
     next_local_id: &mut u32,
     fallback: Vec<Stmt>,
 ) -> Vec<Stmt> {
-    let mut branches = Vec::with_capacity(delegations.len());
-    for route in delegations {
-        let m_id = alloc_local(next_local_id); // captured `throw` method
-        let ret_m_id = alloc_local(next_local_id); // `return` method (close path)
-        let ic_id = alloc_local(next_local_id); // awaited inner-close result
-        let de_id = alloc_local(next_local_id); // caught delegation-protocol error
-
-        let in_interval = Expr::Logical {
-            byte_offset: route.byte_offset,
-            op: LogicalOp::And,
-            left: Box::new(Expr::Compare {
-                byte_offset: route.byte_offset,
-                op: CompareOp::Gt,
-                left: Box::new(Expr::LocalGet(state_id)),
-                right: Box::new(Expr::Number(route.suspend_state_lo as f64)),
-            }),
-            right: Box::new(Expr::Compare {
-                byte_offset: route.byte_offset,
-                op: CompareOp::Le,
-                left: Box::new(Expr::LocalGet(state_id)),
-                right: Box::new(Expr::Number(route.suspend_state_hi as f64)),
-            }),
-        };
-
-        // let __m = iterator.throw;
-        let read_method = Stmt::Let {
-            lexical: false,
-            byte_offset: 0, /*HPOS*/
-            id: m_id,
-            name: "__yield_star_throw_m".to_string(),
-            ty: Type::Any,
-            mutable: false,
-            init: Some(Expr::PropertyGet {
-                byte_end: 0,
-                byte_offset: route.byte_offset,
-                object: Box::new(Expr::LocalGet(route.iter_id)),
-                property: "throw".to_string(),
-            }),
-        };
-
-        // Spec step 6.b.iii: `throw` undefined ⇒ AsyncIteratorClose the inner
-        // iterator (give it a chance to run `return`) and then throw a TypeError.
-        //   let __ret = iterator.return;
-        //   if (__ret !== undefined && __ret !== null) {
-        //       let __ic = await __ret.call(iterator);
-        //       if (Type(__ic) is not Object) throw new TypeError(...);
-        //   }
-        //   throw new TypeError("The iterator does not provide a 'throw' method");
-        let read_return = Stmt::Let {
-            lexical: false,
-            byte_offset: 0, /*HPOS*/
-            id: ret_m_id,
-            name: "__yield_star_close_m".to_string(),
-            ty: Type::Any,
-            mutable: false,
-            init: Some(Expr::PropertyGet {
-                byte_end: 0,
-                byte_offset: route.byte_offset,
-                object: Box::new(Expr::LocalGet(route.iter_id)),
-                property: "return".to_string(),
-            }),
-        };
-        let close_inner = Stmt::If {
-            condition: Expr::Logical {
-                byte_offset: route.byte_offset,
-                op: LogicalOp::And,
-                left: Box::new(Expr::Compare {
-                    byte_offset: route.byte_offset,
-                    op: CompareOp::Ne,
-                    left: Box::new(Expr::LocalGet(ret_m_id)),
-                    right: Box::new(Expr::Undefined),
-                }),
-                right: Box::new(Expr::Compare {
-                    byte_offset: route.byte_offset,
-                    op: CompareOp::Ne,
-                    left: Box::new(Expr::LocalGet(ret_m_id)),
-                    right: Box::new(Expr::Null),
-                }),
-            },
-            then_branch: vec![
-                Stmt::Let {
-                    lexical: false,
-                    byte_offset: 0, /*HPOS*/
-                    id: ic_id,
-                    name: "__yield_star_close_r".to_string(),
-                    ty: Type::Any,
-                    mutable: false,
-                    init: Some(if route.is_async {
-                        route.invoke_method(ret_m_id, vec![])
-                    } else {
-                        Expr::Undefined
-                    }),
-                },
-                Stmt::If {
-                    condition: not_object_condition(Expr::LocalGet(ic_id), route.byte_offset),
-                    then_branch: vec![Stmt::Throw(Expr::TypeErrorNew(
-                        Box::new(Expr::String("Iterator result is not an object".to_string())),
-                        route.byte_offset,
-                    ))],
-                    else_branch: None,
-                },
-            ],
-            else_branch: None,
-        };
-        let no_method = Stmt::If {
-            condition: Expr::Logical {
-                byte_offset: route.byte_offset,
-                op: LogicalOp::Or,
-                left: Box::new(Expr::Compare {
-                    byte_offset: route.byte_offset,
-                    op: CompareOp::Eq,
-                    left: Box::new(Expr::LocalGet(m_id)),
-                    right: Box::new(Expr::Undefined),
-                }),
-                right: Box::new(Expr::Compare {
-                    byte_offset: route.byte_offset,
-                    op: CompareOp::Eq,
-                    left: Box::new(Expr::LocalGet(m_id)),
-                    right: Box::new(Expr::Null),
-                }),
-            },
-            then_branch: vec![
-                read_return,
-                close_inner,
-                Stmt::Throw(Expr::TypeErrorNew(
-                    Box::new(Expr::String(
-                        "The iterator does not provide a 'throw' method".to_string(),
-                    )),
-                    route.byte_offset,
-                )),
-            ],
-            else_branch: None,
-        };
-
-        // __del_result = await __m.call(iterator, e);
-        let call_throw = Stmt::Expr(Expr::LocalSet(
-            route.result_id,
-            Box::new(if route.is_async {
-                route.invoke_method(m_id, vec![Expr::LocalGet(throw_param_id)])
-            } else {
-                Expr::Undefined
-            }),
-        ));
-
-        // if (Type(__del_result) is not Object) throw new TypeError(...);
-        let obj_check = Stmt::If {
-            condition: not_object_condition(Expr::LocalGet(route.result_id), route.byte_offset),
-            then_branch: vec![Stmt::Throw(Expr::TypeErrorNew(
-                Box::new(Expr::String("Iterator result is not an object".to_string())),
-                route.byte_offset,
-            ))],
-            else_branch: None,
-        };
-
-        // On success, re-drive the dispatch loop from the drive loop's condition
-        // state: it reads `__del_result.done` and either exits the loop (resuming
-        // the outer body past the `yield *`) or re-yields `__del_result.value`.
-        let set_state = if route.is_async {
+    let mut out = fallback;
+    for route in delegations.iter().rev() {
+        let protocol = vec![
             Stmt::Expr(Expr::LocalSet(
-                state_id,
-                Box::new(Expr::Number(route.resume_state as f64)),
-            ))
-        } else {
+                route.result_id,
+                Box::new(sync_delegate_call(
+                    route,
+                    "js_iterator_delegate_throw",
+                    throw_param_id,
+                )),
+            )),
+            // The drive loop now holds an inner result object.
+            Stmt::Expr(Expr::LocalSet(route.kind_id, Box::new(Expr::Number(2.0)))),
             Stmt::If {
-                condition: Expr::PropertyGet {
-                    byte_end: 0,
-                    byte_offset: route.byte_offset,
-                    object: Box::new(Expr::LocalGet(route.result_id)),
-                    property: "done".to_string(),
-                },
+                condition: delegate_result_get(route.result_id, "done", route.byte_offset),
                 // IteratorComplete was read once above: continue after the
                 // drive loop instead of testing the result a second time.
                 then_branch: vec![Stmt::Expr(Expr::LocalSet(
@@ -1035,80 +774,27 @@ pub(crate) fn build_yield_star_throw_routes(
                     Some(Expr::LocalGet(route.result_id)),
                     route.byte_offset,
                 )]),
-            }
-        };
-
-        // Wrap the protocol work so an abrupt completion at the `yield *` site
-        // (inner `throw` rejection / non-object result / `throw`-undefined
-        // TypeError) routes into the enclosing `try`'s catch states instead of
-        // escaping straight to the generator-level rejection. `state` is still
-        // the delegation suspend state here (set_state runs last, only on the
-        // success path), so it falls inside the outer try's protected interval.
-        // When no catch matches, run pending non-yielding finallys and re-throw
-        // — identical to `build_async_throw_body`'s own async fallback. Routing
-        // an abrupt completion *into* a YIELDING finally needs the
-        // pending-completion re-raise machinery that is gated `!is_async_generator`
-        // (an async yielding finally never re-raises the pending throw, so routing
-        // there would swallow the error). That async-wide limitation is out of
-        // scope here; matching the existing async fallback keeps the error
-        // propagating rather than being silently dropped.
-        let mut fallback = build_finally_run_stmts(finallys, state_id, false, hoisted_ids);
-        fallback.push(Stmt::Throw(Expr::LocalGet(de_id)));
-        let route_to_outer_catch = build_abrupt_routing(
-            catches,
-            if route.is_async { &[] } else { finallys },
-            state_id,
-            pending,
-            &Expr::LocalGet(de_id),
-            true,
-            1.0,
-            false,
-            false,
-            hoisted_ids,
-            fallback,
-        );
-        let protocol_body = if route.is_async {
-            vec![read_method, no_method, call_throw, obj_check, set_state]
+            },
+        ];
+        let protocol = if catches.is_empty() && finallys.is_empty() {
+            protocol
         } else {
-            let mut body = vec![Stmt::Expr(Expr::LocalSet(
-                route.result_id,
-                Box::new(sync_delegate_call(
-                    route,
-                    "js_iterator_delegate_throw",
-                    throw_param_id,
-                )),
-            ))];
-            // The drive loop now holds an inner result object.
-            body.extend(
-                route
-                    .kind_id
-                    .map(|kind| Stmt::Expr(Expr::LocalSet(kind, Box::new(Expr::Number(2.0))))),
-            );
-            body.push(set_state);
-            body
+            vec![handle_delegate_error(
+                route,
+                protocol,
+                alloc_local(next_local_id),
+                "__yield_star_throw_e",
+                None,
+                catches,
+                finallys,
+                state_id,
+                pending,
+                hoisted_ids,
+            )]
         };
-        if !route.is_async && catches.is_empty() && finallys.is_empty() {
-            branches.push((in_interval, protocol_body));
-            continue;
-        }
-        let protocol = Stmt::Try {
-            byte_offset: route.byte_offset,
-            body: protocol_body,
-            catch: Some(CatchClause {
-                param: Some((de_id, "__yield_star_throw_e".to_string())),
-                body: route_to_outer_catch,
-            }),
-            finally: None,
-            forof_completion: None,
-        };
-        branches.push((in_interval, vec![protocol]));
-    }
-
-    let mut out = fallback;
-    for (condition, then_branch) in branches.into_iter().rev() {
         out = vec![Stmt::If {
-            condition,
-            then_branch,
+            condition: suspended_in(route, state_id),
+            then_branch: protocol,
             else_branch: Some(out),
         }];
     }
@@ -1123,20 +809,17 @@ mod sync_delegation_result_tests {
     fn unfinished_return_and_throw_results_are_preserved() {
         let route = DelegationRoute {
             byte_offset: 0,
-            is_async: false,
             suspend_state_lo: 0,
             suspend_state_hi: 4,
             iter_id: 1,
             result_id: 2,
-            kind_id: Some(8),
-            resume_state: 1,
+            kind_id: 8,
         };
         let mut next_local_id = 10;
         let routes = build_yield_star_return_routes(
             std::slice::from_ref(&route),
             3,
             4,
-            5,
             &mut next_local_id,
             &[],
             &[],
@@ -1209,13 +892,11 @@ mod sync_delegation_result_tests {
     fn sync_protocol_calls_do_not_get_the_call_property() {
         let route = DelegationRoute {
             byte_offset: 0,
-            is_async: false,
             suspend_state_lo: 0,
             suspend_state_hi: 4,
             iter_id: 1,
             result_id: 2,
-            kind_id: Some(8),
-            resume_state: 1,
+            kind_id: 8,
         };
         for name in ["js_iterator_delegate_return", "js_iterator_delegate_throw"] {
             let call = sync_delegate_call(&route, name, 10);

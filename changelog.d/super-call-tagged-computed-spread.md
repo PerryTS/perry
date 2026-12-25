@@ -1,0 +1,1 @@
+super.m`...` runs with the current `this`, and `super[k](...xs)` in a class passes every element of `xs`. Before, the tagged form had no receiver (a TypeError on the first use of `this`), and the computed form dropped the spread.

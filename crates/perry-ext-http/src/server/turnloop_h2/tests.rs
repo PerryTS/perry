@@ -1,7 +1,7 @@
 //! Unit tests for the parts of the HTTP/2 binding that have no transport.
 //!
-//! The transport itself is covered by h2spec against a real Perry server
-//! (`docs/turnloop/http2b-report.md`); what is tested here is the arithmetic
+//! The transport itself is covered by h2spec against a real Perry
+//! server; what is tested here is the arithmetic
 //! and the header translation, because both have failure modes that a passing
 //! h2spec run would not distinguish from a passing one.
 

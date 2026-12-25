@@ -837,7 +837,7 @@ extern "C" fn webassembly_module_exports_thunk(
     match engine() {
         Some(engine) => (engine.module_exports)(module),
         None => super::super::object_ops::throw_object_type_error(
-            b"WebAssembly.Module.exports(): argument must be a WebAssembly.Module",
+            b"WebAssembly.Module.exports(): Argument 0 must be a WebAssembly.Module",
         ),
     }
 }
@@ -850,7 +850,7 @@ extern "C" fn webassembly_module_imports_thunk(
     match engine() {
         Some(engine) => (engine.module_imports)(module),
         None => super::super::object_ops::throw_object_type_error(
-            b"WebAssembly.Module.imports(): argument must be a WebAssembly.Module",
+            b"WebAssembly.Module.imports(): Argument 0 must be a WebAssembly.Module",
         ),
     }
 }
@@ -864,7 +864,7 @@ extern "C" fn webassembly_module_custom_sections_thunk(
     match engine() {
         Some(engine) => (engine.module_custom_sections)(module, name),
         None => super::super::object_ops::throw_object_type_error(
-            b"WebAssembly.Module.customSections(): argument must be a WebAssembly.Module",
+            b"WebAssembly.Module.customSections(): Argument 0 must be a WebAssembly.Module",
         ),
     }
 }
@@ -1320,7 +1320,7 @@ fn install_webassembly_object_property(
 // Unit tests (#6558). Only the non-throwing arms are exercised here — the
 // `js_throw` paths longjmp and are covered by the e2e/parity fixtures
 // (`tests/parity/node-suite/globals/webassembly-*.ts`,
-// `tests/parity/language/webassembly/test_parity_webassembly_graceful_fail_default.ts`).
+// `tests/parity/language/webassembly/webassembly-graceful-fail-default.ts`).
 // ────────────────────────────────────────────────────────────────────────
 
 #[cfg(test)]

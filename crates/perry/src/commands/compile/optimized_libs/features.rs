@@ -548,7 +548,16 @@ pub(crate) fn auto_optimized_cross_features(
         || ctx.native_module_imports.iter().any(|m| {
             matches!(
                 m.as_str(),
-                "perf_hooks" | "crypto" | "worker_threads" | "undici" | "bun" | "perry/thread"
+                // `req.signal` of the http modules is an AbortSignal.
+                "http"
+                    | "https"
+                    | "http2"
+                    | "perf_hooks"
+                    | "crypto"
+                    | "worker_threads"
+                    | "undici"
+                    | "bun"
+                    | "perry/thread"
             )
         })
     {

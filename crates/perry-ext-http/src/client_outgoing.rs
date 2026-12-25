@@ -9,14 +9,8 @@
 
 use super::*;
 
-/// Node's default `highWaterMark` for an HTTP `OutgoingMessage`.
-/// `req.write()` returns `false` once this many bytes were written since the
-/// last `'drain'`.
-pub(crate) const DEFAULT_HIGH_WATER_MARK: usize = 64 * 1024;
-
 unsafe extern "C" {
     fn js_value_is_closure(value_bits: i64) -> i32;
-    fn js_buffer_is_buffer(ptr: i64) -> i32;
 }
 
 /// Return the closure pointer carried by `value_bits` if it is a real
@@ -43,36 +37,8 @@ pub(crate) fn pick_trailing_callback(arg2: i64, arg3: i64) -> i64 {
     }
 }
 
-/// String / Buffer chunk → body bytes. Buffers must be probed first: a
-/// Buffer is POINTER_TAG just like some heap strings, and
-/// `extract_string_value` would misread its `BufferHeader` as a
-/// `StringHeader` (the same layout confusion as #1124).
-pub(crate) unsafe fn chunk_to_bytes(value: f64) -> Option<Vec<u8>> {
-    unsafe {
-        let bits = value.to_bits();
-        if bits == TAG_UNDEFINED || bits == TAG_NULL {
-            return None;
-        }
-        if bits >> 48 == 0x7FFD {
-            let raw = (bits & PTR_MASK) as i64;
-            if js_buffer_is_buffer(raw) != 0 {
-                return perry_ffi::bytes::no_gc(|scope| {
-                    perry_ffi::read_buffer_bytes(raw as *const perry_ffi::BufferHeader, scope)
-                        .map(|b| b.to_vec())
-                });
-            }
-        }
-        extract_string_value(value).map(String::into_bytes)
-    }
-}
-
-/// `req.write(chunk[, encoding][, callback])` — the full Node surface
-/// routed from the static native dispatch table. Returns a NaN-boxed boolean:
-/// `false` once the high-water mark is reached, else `true`.
-///
-/// The body is sent at `end()` and held here until then, so a written chunk is
-/// taken over at once. A producer that waits for its callback or for `'drain'`
-/// before it writes on gets both from the next `PendingHttpEvent::Written`.
+/// `req.write(chunk[, encoding][, callback])`, routed from the static native
+/// dispatch table. Answers a NaN-boxed boolean.
 ///
 /// # Safety
 ///
@@ -84,41 +50,16 @@ pub unsafe extern "C" fn js_http_client_request_write_full(
     arg2: i64,
     arg3: i64,
 ) -> f64 {
-    unsafe {
-        let callback = pick_trailing_callback(arg2, arg3);
-        let bytes = chunk_to_bytes(chunk);
-        let mut below_hwm = true;
-        let mut announce = false;
-        with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
-            if !req.ended {
-                if let Some(b) = &bytes {
-                    req.body.extend_from_slice(b);
-                    req.undrained += b.len();
-                }
-                if callback != 0 {
-                    req.pending_write_callbacks.push(callback);
-                }
-                below_hwm = req.undrained < DEFAULT_HIGH_WATER_MARK;
-                req.need_drain |= !below_hwm;
-                announce = (callback != 0 || !below_hwm) && !req.written_queued;
-                req.written_queued |= announce;
-            }
-        });
-        if announce {
-            push_event(PendingHttpEvent::Written {
-                request_handle: handle,
-            });
-        }
-        f64::from_bits(if below_hwm { TAG_TRUE } else { TAG_FALSE })
-    }
+    let callback = pick_trailing_callback(arg2, arg3);
+    let encoding = f64::from_bits(arg2 as u64);
+    let below = client_stream::write(handle, chunk, encoding, callback);
+    f64::from_bits(if below { TAG_TRUE } else { TAG_FALSE })
 }
 
 /// `req.end([chunk][, encoding][, callback])` — the full Node surface
 /// routed from the static native dispatch table. Handles the `end(cb)`
 /// form (callback in the first slot) as well as
-/// `end(chunk[, encoding][, callback])`. The queued write callbacks, the
-/// `'finish'` listeners and the end callback fire on the next drain via
-/// `PendingHttpEvent::Flushed` (queued by `client_request_end_impl`).
+/// `end(chunk[, encoding][, callback])`.
 ///
 /// # Safety
 ///
@@ -130,29 +71,14 @@ pub unsafe extern "C" fn js_http_client_request_end_full(
     arg2: i64,
     arg3: i64,
 ) -> Handle {
-    unsafe {
-        let first_cb = callback_from_bits(chunk.to_bits() as i64);
-        let (real_chunk, callback) = if first_cb != 0 {
-            (f64::from_bits(TAG_UNDEFINED), first_cb)
-        } else {
-            (chunk, pick_trailing_callback(arg2, arg3))
-        };
-        if let Some(b) = chunk_to_bytes(real_chunk) {
-            with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
-                if !req.ended {
-                    req.body.extend_from_slice(&b);
-                }
-            });
-        }
-        if callback != 0 {
-            with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
-                if !req.ended {
-                    req.end_callback = callback;
-                }
-            });
-        }
-        client_request_end_impl(handle, f64::from_bits(TAG_UNDEFINED))
+    let first_cb = callback_from_bits(chunk.to_bits() as i64);
+    if first_cb != 0 {
+        client_stream::end(handle, f64::from_bits(TAG_UNDEFINED), chunk, first_cb);
+    } else {
+        let callback = pick_trailing_callback(arg2, arg3);
+        client_stream::end(handle, chunk, f64::from_bits(arg2 as u64), callback);
     }
+    handle
 }
 
 /// `req.setTimeout(msecs[, callback])` — the full Node surface. The
@@ -192,12 +118,8 @@ pub unsafe extern "C" fn js_http_set_timeout_full(
     }
 }
 
-/// Arm a one-shot timer that pushes `PendingHttpEvent::Timeout` after
-/// `ms` milliseconds. The drain dedupes (`timeout_fired`) and suppresses
-/// stale timers (`completed`), so over-arming is harmless — rescheduled
-/// `setTimeout` calls and the per-dispatch transport deadline can all
-/// race the same request safely. The timer is a deadline on the agent's
-/// turnloop loop (`client_turnloop::arm_request_timeout`).
+/// Arm a one-shot timer that pushes `PendingHttpEvent::Timeout` once the socket
+/// was quiet for `ms` milliseconds. An older one stands down.
 pub(crate) fn arm_client_timeout(request_handle: Handle, ms: u64) {
     crate::client_turnloop::arm_request_timeout(request_handle, ms);
 }

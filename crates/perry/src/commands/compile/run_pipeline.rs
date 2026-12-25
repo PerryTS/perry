@@ -334,6 +334,7 @@ fn compile_target(
         exported_classes,
         class_canonical_path,
         exported_var_names,
+        exported_append_names,
         exported_func_param_counts,
         exported_func_has_rest,
         exported_func_synthetic_arguments,
@@ -429,7 +430,8 @@ fn compile_target(
         Vec::new()
     };
 
-    let ffi_functions = codegen_inputs::ffi_functions(&ctx);
+    let mut ffi_functions = codegen_inputs::ffi_functions(&ctx);
+    ffi_functions.extend(super::native_files::signatures(&ctx)?);
 
     // #1110 (follow-up): every loaded `perry.nativeLibrary` static
     // archive carries unresolved references to `perry_ffi_promise_new`
@@ -680,6 +682,7 @@ fn compile_target(
         class_proven_this_tower_methods: &class_proven_this_tower_methods,
         compiled_features: &compiled_features,
         ctx: &ctx,
+        edges: super::resolve::edges::Edges::new(&ctx),
         deferred_namespace_export_targets: &deferred_namespace_export_targets,
         deferred_readiness: &deferred_readiness,
         disable_buffer_fast_path,
@@ -696,6 +699,7 @@ fn compile_target(
         exported_object_literals: &exported_object_literals,
         exported_return_shapes: &exported_return_shapes,
         exported_var_names: &exported_var_names,
+        exported_append_names: &exported_append_names,
         ffi_functions: &ffi_functions,
         gc_effects: &gc_effects,
         i18n_snapshot: &i18n_snapshot,
@@ -824,12 +828,22 @@ fn compile_target(
         },
         args.output_type == "executable",
     )?;
+    // Finished LLVM units by the content of their IR, for the module jobs and
+    // for the units the link stage compiles on this thread.
+    let unit_store = cache_enabled
+        .then(|| super::object_cache::unit_store_identity(perry_version))
+        .flatten()
+        .map(|identity| {
+            perry_codegen::unit_cache::UnitStore::open(&ctx.cache_dir, cache_target_dir, identity)
+        });
+    let _unit_store = perry_codegen::unit_cache::enter(unit_store.clone());
     // A CTEVAL build compiles every module: the candidate set comes from
-    // each module's codegen, which a cached object would skip.
+    // each module's codegen, which a cached object would skip. So does a build
+    // that checks the unit store.
     let object_cache = ObjectCache::new(
         &ctx.cache_dir,
         cache_target_dir,
-        cache_enabled && cteval.is_none(),
+        cache_enabled && cteval.is_none() && !perry_codegen::unit_cache::check_requested(),
     );
     let mut source_need = super::source_need::start(need, &dropped_source, source_need_seconds)?;
     // fninfer (decision 140): per-function inferred signatures over the
@@ -934,7 +948,6 @@ fn compile_target(
     release_freed_heap();
     let module_job_env = module_job::ModuleJobEnv {
         args: &args,
-        cache_target_dir,
         codegen_modules_completed: &codegen_modules_completed,
         codegen_modules_started: &codegen_modules_started,
         codegen_progress_enabled,
@@ -949,6 +962,7 @@ fn compile_target(
         progress: &progress,
         total_codegen_modules,
         typed_feedback: &typed_feedback,
+        unit_store: &unit_store,
     };
     let compile_module_job = |path: &PathBuf,
                               owned_hir: perry_hir::Module,
@@ -997,6 +1011,20 @@ fn compile_target(
         &parse_cache,
         verbose,
     )?;
+    if let Some(store) = &unit_store {
+        store.trim();
+        let (reused, compiled) = store.counts();
+        if std::env::var("PERRY_DEV_VERBOSE").as_deref() == Ok("1") && reused + compiled > 0 {
+            eprintln!("  • LLVM units: {reused} reused, {compiled} compiled");
+        }
+    }
+
+    if let Some(path) =
+        super::native_files::write_object(&ctx, target.as_deref(), &object_output_dir)?
+    {
+        obj_cleanup_paths.push(path.clone());
+        obj_paths.push(path);
+    }
 
     if let Some(ui) = web_ui {
         *ui = ctx.needs_ui;

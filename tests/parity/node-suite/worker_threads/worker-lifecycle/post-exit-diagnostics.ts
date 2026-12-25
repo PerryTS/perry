@@ -12,7 +12,7 @@ async function outcome(fn: () => Promise<any>): Promise<string> {
 }
 
 async function main() {
-  const worker = new Worker("./natural-exit-worker.cjs");
+  const worker = new Worker("./fixtures/natural-exit-worker.cjs");
   const code = await new Promise<number>((resolve) =>
     worker.once("exit", resolve)
   );

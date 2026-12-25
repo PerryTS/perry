@@ -10,7 +10,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io::{self, BufRead, Write};
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, LazyLock, Mutex};
 
@@ -86,12 +86,12 @@ use worker_pump::start_stdin_reader;
 
 use worker_options::{WorkerOptions, WorkerResourceLimits};
 use worker_surface::{
-    empty_object, js_worker_threads_worker_off, js_worker_threads_worker_on,
-    js_worker_threads_worker_once, js_worker_threads_worker_post_message,
-    js_worker_threads_worker_ref, js_worker_threads_worker_reload,
-    js_worker_threads_worker_terminate, js_worker_threads_worker_unref, worker_id_from_receiver,
-    worker_object, worker_profile_handle, worker_readable_stream_object,
-    worker_resource_limits_object,
+    empty_object, js_worker_threads_is_worker, js_worker_threads_worker_off,
+    js_worker_threads_worker_on, js_worker_threads_worker_once,
+    js_worker_threads_worker_post_message, js_worker_threads_worker_ref,
+    js_worker_threads_worker_reload, js_worker_threads_worker_terminate,
+    js_worker_threads_worker_unref, worker_id_from_receiver, worker_object, worker_profile_handle,
+    worker_readable_stream_object, worker_resource_limits_object,
 };
 
 // JSON functions are in perry-stdlib/src/framework/json.rs (behind http-server feature).
@@ -388,6 +388,8 @@ struct WorkerListener {
     /// which receive a `MessageEvent` wrapper instead of the raw payload that
     /// the Node-style `on`/`once` listeners receive.
     web_event: bool,
+    /// Set as a `once` listener runs, so that a nested emit does not repeat it.
+    fired: Arc<AtomicBool>,
 }
 
 enum WorkerEvent {
@@ -512,6 +514,7 @@ pub(crate) mod thread_exit_probe {
                 callback_bits,
                 once: false,
                 web_event: false,
+                fired: Arc::default(),
             }],
         );
         let mut record = WorkerRecord {
@@ -1025,6 +1028,7 @@ fn worker_add_listener(
                 callback_bits,
                 once,
                 web_event,
+                fired: Arc::default(),
             });
     }
     js_undefined()
@@ -1762,6 +1766,8 @@ static KEEP_WT_WORKER_REMOVE_EVENT_LISTENER: extern "C" fn(i64, f64, i64) -> f64
 static KEEP_WT_WORKER_TERMINATE: extern "C" fn(i64) -> f64 = js_worker_threads_worker_terminate;
 #[used(compiler)]
 static KEEP_WT_WORKER_RELOAD: extern "C" fn(i64) -> f64 = js_worker_threads_worker_reload;
+#[used(compiler)]
+static KEEP_WT_IS_WORKER: extern "C" fn(f64) -> i32 = js_worker_threads_is_worker;
 #[used(compiler)]
 static KEEP_WT_WORKER_REF: extern "C" fn(i64) -> f64 = js_worker_threads_worker_ref;
 #[used(compiler)]

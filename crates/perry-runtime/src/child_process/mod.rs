@@ -28,6 +28,7 @@ pub(crate) mod v8_serde;
 mod sync_run;
 // #3079: setup-time command/file/args validation (`ERR_INVALID_ARG_TYPE`).
 mod validate;
+pub(crate) use validate::cp_validate_command;
 pub use validate::{
     js_child_process_validate_args, js_child_process_validate_command,
     js_child_process_validate_fork_module, js_child_process_validate_options,
@@ -46,7 +47,7 @@ pub(crate) use v8_serde::{
     v8_class_serializer_transfer_array_buffer, v8_class_serializer_write_double,
     v8_class_serializer_write_header, v8_class_serializer_write_raw_bytes,
     v8_class_serializer_write_uint32, v8_class_serializer_write_uint64,
-    v8_class_serializer_write_value, v8_deserialize, v8_serialize,
+    v8_class_serializer_write_value, v8_deserialize, v8_serialize, v8_serialize_or_throw,
 };
 
 use std::process::Command;
@@ -132,17 +133,17 @@ pub(crate) use options::cp_resolve_program_path;
 #[cfg(not(unix))]
 pub(crate) use options::cp_stdio_js_value;
 pub(crate) use options::{
-    cp_abort_signal_is_aborted, cp_apply_argv0, cp_apply_detached, cp_apply_live_stdio,
-    cp_apply_options, cp_build_command, cp_command_for_program, cp_read_abort_signal,
-    cp_read_stdio, cp_spawnargs_argv0, cp_stdio_from_fd, cp_stdio_stream_fd, CpStdio,
+    cp_apply_argv0, cp_apply_detached, cp_apply_live_stdio, cp_apply_options, cp_build_command,
+    cp_command_for_program, cp_read_abort_signal, cp_read_stdio, cp_spawnargs_argv0,
+    cp_stdio_from_fd, cp_stdio_stream_fd, CpStdio,
 };
 
 // output.rs — output encoding, error shape, exit decoding.
 pub(crate) use output::{
     cp_abort_error, cp_box_output, cp_box_run_output, cp_decode_status, cp_errno_number,
-    cp_exec_callback_args, cp_exec_callback_output_bytes, cp_file_cmd_display, cp_io_error_code,
-    cp_make_error, cp_make_launch_error, cp_output_array, cp_read_output_mode, cp_sync_error,
-    cp_sync_settle, cp_try_box_output, CpErrField, CpExit, CpOutput, CpSyncThrow,
+    cp_exec_callback_error, cp_file_cmd_display, cp_io_error_code, cp_make_error,
+    cp_make_launch_error, cp_output_array, cp_read_output_mode, cp_sync_error, cp_sync_settle,
+    cp_try_box_output, CpErrField, CpExit, CpOutput, CpSyncThrow,
 };
 
 // exec.rs — exec / execFile / spawnSync / execSync FFI + promisify wrappers.

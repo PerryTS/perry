@@ -26,9 +26,15 @@ Supported on `ServerResponse`: `.statusCode` (get/set),
 `.statusMessage` (set), `.setHeader/.getHeader/.removeHeader/.hasHeader/
 .getHeaders/.getHeaderNames`, `.headersSent`, `.writableEnded`,
 `.writableFinished`, `.writeHead(status, msg?, headers?)`,
-`.write(chunk)`, `.end(chunk?)`, `.flushHeaders()`,
+`.write(chunk, encoding?, callback?)`, `.end(chunk?)`, `.flushHeaders()`,
 `.on('finish'|'close', cb)`. Auto Content-Length on `.end()` when no
 `Transfer-Encoding` was set.
+
+A header, trailer or early hint with a character that HTTP does not allow, such
+as a line break, throws `ERR_INVALID_CHAR` or `ERR_INVALID_HTTP_TOKEN`; a bad
+`link` hint throws `ERR_INVALID_ARG_VALUE`. A `statusMessage` is checked when the
+head is written. On a client request, `options.headers` and `setHeader()` check
+the same way.
 
 `createServer({ ServerResponse: MyResponse }, handler)` constructs each HTTP/1
 response from that class. The `IncomingMessage` option is not supported yet.
@@ -36,6 +42,19 @@ response from that class. The `IncomingMessage` option is not supported yet.
 `server.on('clientError', (error, socket) => …)` receives parse failures
 (`HPE_*`), `ERR_HTTP_REQUEST_TIMEOUT` and socket errors, and owns the socket.
 Without a listener the server answers 400, 408 or 431 and closes.
+
+### Client requests (`http.request`)
+
+A request opens its connection when it is created. Its head and what each
+`write()` gives leave as Node sends them: one chunk per `write()`, one for all
+that a `cork()` holds, and a `Content-Length` when `end(chunk)` is the whole
+body. The body is never kept once the socket has it, so `write()` returning
+`false`, `'drain'`, `writableLength` and the callback of a `write()` pace a large
+upload. `req` also has `appendHeader`, `setHeaders`, `addTrailers`,
+`clearTimeout`, `setNoDelay`, `setSocketKeepAlive`, `headersSent`,
+`writableCorked`, `writableNeedDrain` and `writableFinished`, and emits
+`'continue'`, `'information'`, `'finish'` and `'drain'`. `'timeout'` only tells
+that the socket was quiet for that long; the program decides what ends.
 
 ### Client responses (`http.get` / `http.request`)
 
@@ -49,13 +68,12 @@ and EventEmitter members as callable methods and as property reads (`typeof`,
 `destroy`. Listeners run with `this` set to the response, `emit('error')` with
 no listener throws, and `unpipe` emits `'unpipe'` on each destination. A fresh
 response lists Node's internal `'end'` listener (`listenerCount('end')` is 1).
+`for await` reads the body, `iterator({ destroyOnReturn })` included, and a
+response that is cut throws `ECONNRESET` there.
 
 Two members are absent (`typeof` reads `undefined`):
 
-- `res.setTimeout(ms[, cb])`. In Node it arms the socket's idle timer. On a
-  Perry client socket that timer is the exchange's deadline, and expiry ends
-  the exchange and discards the rest of the body, so `res.socket.setTimeout`
-  has the same effect.
+- `res.setTimeout(ms[, cb])`: use `req.setTimeout` or `res.socket.setTimeout`.
 - `res.wrap(stream)`. It would feed a second, old-style source into a response
   whose body already comes from its socket.
 
@@ -124,29 +142,31 @@ A program can open the connections itself, as in Node:
   `agent.removeAllListeners("free")` takes it off. When a socket closes, the
   Agent's `removeSocket` runs. A socket serves the next request only after the
   program read the response before it.
+- On WASI, before reusing a socket the Agent checks for unread data, an
+  end of stream or a socket error. If any is pending, it discards the socket.
 - A request that takes a kept socket just as the server closes it fails with
   `ECONNRESET`; it is not sent again. `req.reusedSocket` tells the program that
   it may retry.
-- Perry differs in when it dials: when the request has something to send, not
-  when it is created. `globalAgent`'s `options.timeout` does not make a request
-  emit `'timeout'`.
+- Perry differs in one thing here: `globalAgent`'s `options.timeout` does not make
+  a request emit `'timeout'`.
 - An object that inherits from an Agent (`Object.create(agent)`), at any depth, is
   an Agent and shares its pool.
-- An Agent's `options.timeout` is a deadline of each of its requests: when it
-  passes, the request emits `'timeout'` and ends. It applies to a request whose
-  Agent opens the socket itself, too. Node only watches the socket, so there the
-  request can still be answered, and a `createConnection` that leaves `timeout`
-  out of `net.connect` turns it off.
+- An Agent's `options.timeout` is the one of each of its requests, also where a
+  `createConnection` leaves it out of `net.connect`, which in Node turns it off.
 - `agent: false` runs the request on a new Agent of `globalAgent`'s class, so
   what the program did to that class applies there too.
 - An `options.agent` that is no `http.Agent` needs an `addRequest(req, options)`,
   which answers with `req.onSocket(socket)`. Without one the request throws
   `ERR_INVALID_ARG_TYPE`.
-- `options.createConnection` serves a request that names no agent.
+- `options.createConnection` serves a request that names no agent. In the options
+  it gets, `path` is the one of the socket: `socketPath`, or `undefined` for a
+  TCP connection. The path of the request is not there.
 - An Agent's own options win over the request's, as in Node: `lookup`, `family`,
   `host`, `port` and `socketPath` decide where it connects, and an `https.Agent`'s
   `key`, `cert`, `pfx`, `secureContext`, TLS versions, `ciphers`, `sigalgs` and
   `ecdhCurve` are the ones it offers.
+  `agent.options.rejectUnauthorized` counts as it is when a request is made; a
+  `ca` or `checkServerIdentity` set after the Agent was made does not.
 
 Such a request runs only on the socket it is given. A thrown error, an error
 passed to the callback or no answer at all never makes Perry connect by itself.
@@ -174,9 +194,12 @@ refuse a server's certificate as Node does, and a refusal has Node's `err.code`:
 - The host is compared with the DNS names of the certificate, or with its Common
   Name when it lists none. One `*` may stand for part of the first label, when at
   least two labels follow it. A `checkServerIdentity` function replaces this
-  comparison, and is called only for a trusted chain. `http2.connect` does not
-  call it: it always makes the comparison above, so a pin in that option has no
-  effect there.
+  comparison, and is called only for a trusted chain. `http2.connect` calls it
+  before any request leaves.
+- Only `rejectUnauthorized: false` accepts a server that Node would refuse; any
+  other value, such as `0`, checks it.
+- `fetch` and `WebSocket` trust what `tls.setDefaultCACertificates()` sets, from
+  the next connection on.
 - With `rejectUnauthorized: false` the connection opens and
   `socket.authorizationError` holds the code. A certificate that cannot be read
   ends the connection all the same.
@@ -189,8 +212,8 @@ refuse a server's certificate as Node does, and a refusal has Node's `err.code`:
   `tls.DEFAULT_MAX_VERSION` limit the versions. A client left without TLS 1.2 and
   1.3 fails with `ERR_SSL_NO_PROTOCOLS_AVAILABLE`.
 - `tls.setDefaultCACertificates()`, `tls.DEFAULT_CIPHERS` and
-  `tls.DEFAULT_ECDH_CURVE` count for `https` requests too. They do not reach
-  `fetch` and `WebSocket`.
+  `tls.DEFAULT_ECDH_CURVE` count for `https` requests too. The last two do not
+  reach `fetch` and `WebSocket`.
 
 `fetch` and `WebSocket` judge a certificate by the same rules. They trust
 Mozilla's roots and those of `NODE_EXTRA_CA_CERTS`.
@@ -207,12 +230,12 @@ These options choose the algorithms, with OpenSSL's names and errors:
 | --- | --- |
 | `ciphers`, TLS 1.3 | `TLS_AES_256_GCM_SHA384`, `TLS_CHACHA20_POLY1305_SHA256`, `TLS_AES_128_GCM_SHA256` |
 | `ciphers`, TLS 1.2 | `ECDHE-ECDSA-` and `ECDHE-RSA-` with `AES256-GCM-SHA384`, `AES128-GCM-SHA256` and `CHACHA20-POLY1305` |
-| `sigalgs` | RSA PKCS#1 and RSA-PSS with SHA-256, SHA-384 or SHA-512, ECDSA with P-256 or P-384, Ed25519 |
+| `sigalgs` | RSA PKCS#1 and RSA-PSS with SHA-256, SHA-384 or SHA-512, ECDSA with P-256, P-384 or P-521 (no server key can be P-521), Ed25519 |
 | `ecdhCurve` | X25519, P-256 and P-384 |
 | `secureOptions` | `SSL_OP_NO_TLSv1_2` and `SSL_OP_NO_TLSv1_3`; nothing else in it changes what a client accepts |
 
-Anything else OpenSSL has, such as CBC and DHE ciphers, SHA-1 signatures, P-521
-and ML-KEM, is left out of a list as if the server did not support it. A list with
+Anything else OpenSSL has, such as CBC and DHE ciphers, SHA-1 signatures, the
+P-521 curve and ML-KEM, is left out of a list as if the server did not support it. A list with
 nothing left throws. So does a security level above 2 (`@SECLEVEL=3`).
 
 A client with a `crl`, a `pskCallback`, a `clientCertEngine` or a
@@ -229,7 +252,9 @@ are the operating system's, so a chain can end in a root that Node's own list
 does not have; pin the server's or an intermediate's `fingerprint256` rather than
 the last certificate when `ca` is not set.
 
-Not supported: certificates with a P-521 or Ed448 key are never authorized.
+Not supported: a peer whose certificate has an Ed448 key is refused, even with
+`rejectUnauthorized: false`. Perry cannot check that it holds the key, so its
+certificate could be a copy of another server's.
 
 ### Client certificates a server accepts
 

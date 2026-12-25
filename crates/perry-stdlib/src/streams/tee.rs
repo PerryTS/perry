@@ -269,7 +269,7 @@ pub(super) unsafe fn tee_schedule_pull_demand(source: usize) {
     // pipeline: `sourceReader.read()` can consume its first chunk immediately,
     // so Node pays only the queued fanout/reaction cycle. Sending that case
     // through `tee_demand_hop` added a third observable promise generation
-    // (test_gap_stream_tee_tick_parity: first delivery after t2 instead of
+    // (node-suite/stream/stream-tee-tick-parity: first delivery after t2 instead of
     // Node's t1). Keep the extra cold-start hop only for an empty source whose
     // producer still has to run; that is the Flight cadence #6657 calibrated.
     let has_buffered_chunk = rs_rec(RsRef(source))

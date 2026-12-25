@@ -96,39 +96,33 @@ pub(super) fn try_reflect_statics(
                     }));
                 }
                 "construct" => {
-                    // Special case: `Reflect.construct(ClassName, [args...])`
-                    // where ClassName is a known class — fold to a direct
-                    // `new ClassName(...args)` expression.
-                    //
-                    // #2768: only fold the two-argument form. With an
-                    // explicit `newTarget` (3rd arg) the result's prototype
-                    // comes from `newTarget` and `newTarget` must be
-                    // validated as a constructor — a plain `new ClassName`
-                    // would silently drop both. Fall through to
-                    // `ReflectConstruct` (runtime `js_reflect_construct`,
-                    // which runs `js_new_function_construct_with_new_target`
-                    // and the non-constructor `newTarget` TypeError check).
-                    if call.args.len() == 2 {
-                        if let ast::Expr::Ident(cls_ident) = call.args[0].expr.as_ref() {
-                            let cls_name = cls_ident.sym.to_string();
-                            if ctx.lookup_class(&cls_name).is_some() {
-                                if let ast::Expr::Array(arr_lit) = call.args[1].expr.as_ref() {
-                                    let new_args: Vec<Expr> = arr_lit
-                                        .elems
-                                        .iter()
-                                        .filter_map(|e| e.as_ref())
-                                        .map(|e| lower_expr(ctx, &e.expr))
-                                        .collect::<Result<Vec<_>>>()?;
-                                    return Ok(Ok(Expr::New {
-                                        byte_end: 0,
-                                        class_name: cls_name,
-                                        args: new_args,
-                                        type_args: vec![],
-                                        byte_offset: call.span.lo.0,
-                                        cap_args_appended: 0,
-                                    }));
-                                }
-                            }
+                    // `Reflect.construct(C, [a, b])` of a class is `new C(a, b)`,
+                    // lowered as that: the class value the name holds now, not
+                    // the declaration. #2768: a `newTarget` has its own check
+                    // and prototype, a spread no position, and a hole is the
+                    // argument `undefined`; those take the runtime call.
+                    if let [target, list] = call.args.as_slice() {
+                        let class = matches!(target.expr.as_ref(), ast::Expr::Ident(name)
+                            if ctx.lookup_class(name.sym.as_ref()).is_some());
+                        let plain = match list.expr.as_ref() {
+                            ast::Expr::Array(list) if class => list
+                                .elems
+                                .iter()
+                                .map(|e| e.clone().filter(|e| e.spread.is_none()))
+                                .collect::<Option<Vec<_>>>(),
+                            _ => None,
+                        };
+                        if let Some(args) = plain {
+                            let construct = ast::NewExpr {
+                                span: call.span,
+                                ctxt: call.ctxt,
+                                callee: target.expr.clone(),
+                                args: Some(args),
+                                type_args: None,
+                            };
+                            return Ok(Ok(super::super::super::expr_new::lower_new(
+                                ctx, &construct,
+                            )?));
                         }
                     }
                     let mut it = args.into_iter();

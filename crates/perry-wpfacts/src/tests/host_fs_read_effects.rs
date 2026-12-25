@@ -110,10 +110,11 @@ fn stored_prototype_to_string_is_seen() {
     assert!(s.top || !s.receivers.is_empty(), "{}", pf.dump_text());
 }
 
-/// Named control: the runtime dispatch returns 0 for a nullish receiver
-/// (node throws a TypeError): the result may be a number.
+/// A call on a nullish receiver throws a TypeError before it runs anything
+/// (ECMA-262 13.3.6.1, 7.3.2 GetV): the call that returns gives what
+/// `Buffer.prototype.toString` gives, a string and nothing else.
 #[test]
-fn nullish_receiver_result_may_be_a_number() {
+fn nullish_receiver_throws_and_adds_no_value() {
     let pf = facts(
         r#"
         function g1(v: any) { return v.q1; }
@@ -137,7 +138,7 @@ fn nullish_receiver_result_may_be_a_number() {
     for k in ["q1", "q2"] {
         let s = site(&pf, k);
         assert!(
-            s.top || s.receiver_prims & prim::NUM != 0,
+            !s.top && s.receiver_prims == prim::STR,
             "{k}\n{}",
             pf.dump_text()
         );

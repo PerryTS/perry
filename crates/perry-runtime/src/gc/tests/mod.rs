@@ -93,6 +93,7 @@ mod mark_bits;
 mod mark_slot_hoists;
 mod minor_fixed_cost;
 mod native_birth_satb;
+mod native_object_handles;
 mod native_payload;
 mod native_payload_buffer;
 mod native_payload_callbacks;

@@ -63,6 +63,7 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_COUNTED_WHILE",
     "PERRY_CTEVAL",
     "PERRY_CTEVAL_NO_GATE",
+    "PERRY_DEBUG_ASM_MAP",
     "PERRY_DEBUG_INIT",
     "PERRY_DEBUG_SYMBOLS",
     "PERRY_DEFINITE_INIT",
@@ -696,6 +697,10 @@ const COMPILE_ENV_EXCLUSIONS: &[(&str, &str)] = &[
         "Controls cache storage or reuse policy; identical compile inputs emit identical bytes.",
     ),
     (
+        "PERRY_CHECK_UNIT_CACHE",
+        "Compiles every LLVM unit and compares it with the unit store; the emitted bytes are the same.",
+    ),
+    (
         "PERRY_CLASS_CAPTURE_DIAG",
         "Prints lowering diagnostics; no emitted instructions depend on the report.",
     ),
@@ -734,6 +739,10 @@ const COMPILE_ENV_EXCLUSIONS: &[(&str, &str)] = &[
     (
         "PERRY_COLLECT_ONLY",
         "Stops before object emission; the build-cache probe rejects diagnostic/no-link modes.",
+    ),
+    (
+        "PERRY_DEBUG_BUILD",
+        "Resolved into `PERRY_LL_OPT_LEVEL` and `PERRY_FACTS_MAX_WORK` before the keys are computed; those variables key both caches.",
     ),
     (
         "PERRY_DEBUG_CJS_WRAP",
@@ -840,6 +849,10 @@ const COMPILE_ENV_EXCLUSIONS: &[(&str, &str)] = &[
         "Diagnostics/analysis-only output of the program-facts pass; emitted code does not depend on it.",
     ),
     (
+        "PERRY_FACTS_TEST_ORDER",
+        "Read only by perry-wpfacts unit tests to run every solve in one worklist order; the compiler never reads it.",
+    ),
+    (
         "PERRY_FACTS_WEBS_MISS",
         "Prints each def-use web site the webs pass missed to stderr; the count and the webs it builds are the same either way.",
     ),
@@ -914,6 +927,10 @@ const COMPILE_ENV_EXCLUSIONS: &[(&str, &str)] = &[
     (
         "PERRY_HARMONYOS_SIGN_ALG",
         "Used by standalone CLI/update/publish commands, outside the compile pipeline.",
+    ),
+    (
+        "PERRY_INCR_VERIFY",
+        "Recomputes reused results beside their reuse and stops the compile on a difference; the output is the same.",
     ),
     (
         "PERRY_INLINE_DEBUG",
@@ -1148,6 +1165,10 @@ const COMPILE_ENV_EXCLUSIONS: &[(&str, &str)] = &[
         "Prints lowering diagnostics; no emitted instructions depend on the report.",
     ),
     (
+        "PERRY_UNIT_CACHE_MAX_MB",
+        "Bounds the size of the unit store; an evicted unit is compiled again to the same bytes.",
+    ),
+    (
         "PERRY_UPDATE_MODE",
         "Used by standalone CLI/update/publish commands, outside the compile pipeline.",
     ),
@@ -1186,6 +1207,22 @@ const COMPILE_ENV_EXCLUSIONS: &[(&str, &str)] = &[
     (
         "PERRY_REST_DIAG",
         "Prints the at-rest element lowering form per site to stderr; no emitted instructions depend on the report.",
+    ),
+    (
+        "PERRY_DIRECT_OBJECT_PAIRS",
+        "Read only by an ignored perry-codegen unit test: the two object directories it compares; the compiler never reads it.",
+    ),
+    (
+        "PERRY_DIRECT_OBJECT_TARGET",
+        "Read only by an ignored perry-codegen unit test: the target of the PERRY_DIRECT_OBJECT_UNITS units; the compiler never reads it.",
+    ),
+    (
+        "PERRY_DIRECT_OBJECT_UNITS",
+        "Read only by an ignored perry-codegen unit test: the directory of kept units it emits; the compiler never reads it.",
+    ),
+    (
+        "PERRY_TEST_DEBUG_UNIT_CHILD",
+        "Marks the re-executed child process of a perry-codegen unit test; the compiler never reads it.",
     ),
     (
         "PERRY_TEST_IR_OUT",

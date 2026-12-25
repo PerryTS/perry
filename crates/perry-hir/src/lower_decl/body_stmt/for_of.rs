@@ -10,6 +10,10 @@ pub(super) fn lower_for_of_stmt(
     stmt: &ast::Stmt,
     for_of_stmt: &ast::ForOfStmt,
 ) -> Result<Vec<Stmt>> {
+    if ctx.is_native_file {
+        let counted = ast::Stmt::For(crate::native_mode::counted_for_of(for_of_stmt));
+        return lower_body_stmt(ctx, &counted);
+    }
     let mut result = Vec::new();
     // `for (… of m.values()/keys()/entries())` on a statically-proven
     // Map/Set is the direct-collection loop written another way; see
@@ -318,10 +322,6 @@ pub(super) fn lower_for_of_stmt(
                             item_hir_type.clone(),
                             ident.id.span,
                         );
-                        if var_decl.kind == ast::VarDeclKind::Const {
-                            // `for (const x of …) { x = 1; }` → TypeError.
-                            ctx.mark_local_immutable(id);
-                        }
                         vec![(name, id)]
                     }
                     ast::Pat::Array(arr_pat) => {
@@ -386,6 +386,8 @@ pub(super) fn lower_for_of_stmt(
         ast::ForHead::Pat(_) => Vec::new(),
         _ => return Err(anyhow!("Unsupported for-of left-hand side")),
     };
+    // `for (const x of …) { x = 1; }` → TypeError.
+    ctx.mark_head_immutable(&for_of_stmt.left, &var_ids);
 
     // `for (<expr-or-pattern> of …)` heads: resolve the target
     // before the body (see lower/stmt_loops.rs).

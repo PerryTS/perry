@@ -1,0 +1,1 @@
+An error thrown by a microtask or a `process.nextTick` callback is reported when it is thrown, as in Node; it waited for the rest of the queue. After a `nextTick` callback throws, the callbacks left run after the next callback of the event loop. An error thrown by an `exit` listener reaches the `uncaughtException` listeners, and the process leaves with Node's status.

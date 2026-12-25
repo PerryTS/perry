@@ -18,7 +18,7 @@ tests"), and its own `if:` listed `push`, `pull_request` and
 that same file calls "the only backstop for integration-suite regressions a
 scoped PR run can't see", the job was **skipped**: twelve consecutive nightly
 runs, `skipped` every time. Between tags, nothing ran the matrix on `main`.
-`test_gap_repsel_p4a3_ptr_numarray` was consequently red on ten arms for over a
+`language/array/representation/p4a3-ptr-numarray` was consequently red on ten arms for over a
 week with no CI event to say so.
 
 WHAT "MAIN-LINE" MEANS HERE, AND WHY TAGS DO NOT COUNT
@@ -69,7 +69,7 @@ GATES = [
     (
         ".github/workflows/gc-moving-witnesses.yml",
         "gc-moving-witnesses",
-        "the test_gap_gc_* stale-root reproducers, run under "
+        "the stale-root reproducers in gc/ folders, run under "
         "PERRY_GC_MOVING_LOOP_POLLS=1 (the only arm in which they can fail)",
     ),
     (

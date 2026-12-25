@@ -51,8 +51,8 @@ pub use ffi::{
 
 // Listener storage / emit (used by trunk SOCKET_METHODS thunks + FFI siblings).
 pub(crate) use listeners::{
-    add_listener, emit_event, emit_event_value, event_names_impl, listener_snapshot,
-    remove_listener,
+    add_listener, emit_event, emit_event_then, emit_event_value, event_names_impl,
+    listener_snapshot, remove_listener,
 };
 
 // Networking helpers + `dgram_emit_message` (the latter is called from
@@ -684,12 +684,19 @@ pub(crate) fn throw_bad_socket_type(value: f64) -> ! {
     crate::fs::validate::throw_type_error_with_code(&message, "ERR_SOCKET_BAD_TYPE")
 }
 
-pub(crate) fn throw_invalid_message(value: f64) -> ! {
-    let message = format!(
-        "The \"msg\" argument must be an instance of Buffer, TypedArray, DataView, or a string. Received {}",
-        crate::fs::validate::describe_received(value)
-    );
-    crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE")
+/// `send` names a wrong list; `sendto` takes no list and does not.
+pub(crate) fn throw_invalid_message(value: f64, takes_list: bool) -> ! {
+    let list =
+        takes_list && crate::array::js_array_is_array(value).to_bits() == crate::value::TAG_TRUE;
+    crate::validators::throw_invalid_arg_type(
+        if list {
+            "buffer list arguments"
+        } else {
+            "buffer"
+        },
+        "of type string or an instance of Buffer, TypedArray, or DataView",
+        value,
+    )
 }
 
 pub(crate) fn throw_invalid_listener(value: f64) -> ! {

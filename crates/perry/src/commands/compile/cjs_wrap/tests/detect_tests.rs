@@ -356,6 +356,7 @@ fn a_top_level_return_is_commonjs_unless_declared_esm() {
     for source in [
         "var q = 1; if (q) return;",
         "for (const x of [1]) { try { return x; } finally {} }",
+        "var q = 1; if (q) /'/.test('y'); return;",
     ] {
         assert!(
             is_commonjs_file(source, &plain.path().join("a.js")),

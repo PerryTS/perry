@@ -65,25 +65,18 @@ pub(super) const HTTP_SERVER_ROWS: &[NativeModSig] = &[
         has_receiver: true,
         method: "pause",
         class_filter: Some("IncomingMessage"),
-        // #4975: `Readable.pause()` returns `this` — use the self-returning
-        // wrapper + NR_PTR so `res.pause().on(...)` chains instead of
-        // yielding `undefined`/a raw number.
         runtime: "js_node_http_im_pause_self",
         args: &[],
-        ret: NR_GCPTR,
+        ret: NR_REFERENCE,
     },
     NativeModSig {
         module: "http",
         has_receiver: true,
         method: "resume",
         class_filter: Some("IncomingMessage"),
-        // #4975: `Readable.resume()` returns `this` so the canonical
-        // `res.resume().on('end', …)` body-drain chain keeps flowing
-        // (test-http-write-head-2). Was NR_VOID → the chain hit
-        // `(number|undefined).on`.
         runtime: "js_node_http_im_resume_self",
         args: &[],
-        ret: NR_GCPTR,
+        ret: NR_REFERENCE,
     },
     NativeModSig {
         module: "http",
@@ -110,7 +103,7 @@ pub(super) const HTTP_SERVER_ROWS: &[NativeModSig] = &[
         class_filter: Some("IncomingMessage"),
         runtime: "js_http_incoming_message_set_encoding",
         args: &[NA_STR],
-        ret: NR_GCPTR,
+        ret: NR_REFERENCE,
     },
     NativeModSig {
         module: "http",
@@ -119,7 +112,7 @@ pub(super) const HTTP_SERVER_ROWS: &[NativeModSig] = &[
         class_filter: Some("IncomingMessage"),
         runtime: "js_node_http_im_set_timeout",
         args: &[NA_F64, NA_PTR],
-        ret: NR_GCPTR,
+        ret: NR_REFERENCE,
     },
     // ServerResponse instance methods
     NativeModSig {
@@ -132,7 +125,7 @@ pub(super) const HTTP_SERVER_ROWS: &[NativeModSig] = &[
         // (e.g. Set-Cookie) are detected and emitted as one wire line per
         // element instead of a single comma-joined / JSON-stringified line.
         args: &[NA_STR, NA_F64],
-        ret: NR_GCPTR,
+        ret: NR_REFERENCE,
     },
     NativeModSig {
         module: "http",
@@ -186,7 +179,7 @@ pub(super) const HTTP_SERVER_ROWS: &[NativeModSig] = &[
         class_filter: Some("ServerResponse"),
         runtime: "js_node_http_res_append_header",
         args: &[NA_STR, NA_F64],
-        ret: NR_GCPTR,
+        ret: NR_REFERENCE,
     },
     NativeModSig {
         module: "http",
@@ -195,7 +188,7 @@ pub(super) const HTTP_SERVER_ROWS: &[NativeModSig] = &[
         class_filter: Some("ServerResponse"),
         runtime: "js_node_http_res_set_headers",
         args: &[NA_F64],
-        ret: NR_GCPTR,
+        ret: NR_REFERENCE,
     },
     NativeModSig {
         module: "http",
@@ -209,7 +202,7 @@ pub(super) const HTTP_SERVER_ROWS: &[NativeModSig] = &[
         // serialize the headers object. `NA_STR` would coerce a headers *object* to
         // `"[object Object]"` and silently drop every header passed via `writeHead`.
         args: &[NA_F64, NA_JSV, NA_JSV],
-        ret: NR_GCPTR,
+        ret: NR_REFERENCE,
     },
     NativeModSig {
         module: "http",
@@ -280,7 +273,7 @@ pub(super) const HTTP_SERVER_ROWS: &[NativeModSig] = &[
         class_filter: Some("ServerResponse"),
         runtime: "js_node_http_res_set_timeout",
         args: &[NA_F64, NA_PTR],
-        ret: NR_GCPTR,
+        ret: NR_REFERENCE,
     },
     NativeModSig {
         module: "http",

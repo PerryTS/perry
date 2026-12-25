@@ -270,6 +270,9 @@ pub(crate) fn message_bytes(value: f64) -> Option<Vec<u8>> {
 }
 
 fn message_bytes_inner(value: f64, allow_list: bool) -> Option<Vec<u8>> {
+    if crate::validators::is_key(value) {
+        return None;
+    }
     if let Some(text) = string_to_rust(value) {
         return Some(text.into_bytes());
     }

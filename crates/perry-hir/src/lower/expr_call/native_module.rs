@@ -9,7 +9,7 @@ use super::reflect_args::{take_reflect_ktp_args, take_reflect_kvtp_args, take_re
 use crate::ir::*;
 use crate::types::Type;
 
-use super::super::{is_generator_call_expr, lower_expr, LoweringContext};
+use super::super::{is_generator_call_expr, LoweringContext};
 use super::os::user_info_expr_for_call;
 
 mod buffer_statics;
@@ -404,7 +404,13 @@ pub(in crate::lower) fn written_node_member_callee(
     fn roots_native_module(e: &Expr) -> bool {
         match e {
             Expr::NativeModuleRef(_) => true,
-            Expr::PropertyGet { object, .. } => roots_native_module(object),
+            // `(process as any).cwd()` reads the global by its name.
+            Expr::PropertyGet {
+                object, property, ..
+            } => {
+                roots_native_module(object)
+                    || property == "process" && matches!(object.as_ref(), Expr::GlobalGet(_))
+            }
             _ => false,
         }
     }

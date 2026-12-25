@@ -243,7 +243,7 @@ extern "C" fn dispose(
         if get(record, payload::MATERIALIZED) == 0.0 {
             set(fields, STATE, DISPOSED);
             cleanup::unregister(frame.owner.get_nanbox_f64(), resource.get_nanbox_f64());
-            payload::destroy(frame.owner.get_nanbox_f64(), id);
+            payload::destroy_payload(frame.owner.get_nanbox_f64(), id);
             return undefined();
         }
         let lifetime = get(fields, LIFETIME);

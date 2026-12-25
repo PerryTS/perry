@@ -1,4 +1,4 @@
-// Helper for test_gap_cross_module_arguments.ts (#1816): an exported function
+// Helper for language/function/cross-module-arguments.ts (#1816): an exported function
 // that references `arguments` (→ synthetic-arguments rest param).
 export function variadicSum(): number {
   let total = 0;

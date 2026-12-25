@@ -1,5 +1,6 @@
 use super::transform::{
-    decode_utf8_lossy_prefix, new_native_transform, split_utf8_prefix, web_compression_codec,
+    decode_utf8_lossy_prefix, encode_text_chunk, new_native_transform, split_utf8_prefix,
+    web_compression_codec,
 };
 use super::*;
 
@@ -363,6 +364,43 @@ fn lossy_decode_keeps_an_incomplete_tail_behind_an_invalid_byte() {
     let mut truncated = vec![b'a', 0xe2, 0x82];
     assert_eq!(decode_utf8_lossy_prefix(&mut truncated, true), "a\u{FFFD}");
     assert!(truncated.is_empty());
+}
+
+/// WTF-8 text in chunks: a pair split over two is one character, and every
+/// surrogate left alone one U+FFFD.
+#[test]
+fn text_encoder_keeps_a_high_surrogate_for_the_next_chunk() {
+    const HIGH: &[u8] = b"\xED\xA0\xBD";
+    const LOW: &[u8] = b"\xED\xB8\x80";
+    let encode = |chunks: &[&[u8]]| {
+        let mut high = None;
+        let encoded = chunks
+            .iter()
+            .map(|chunk| encode_text_chunk(&mut high, chunk));
+        let text: Vec<String> = encoded.map(|out| String::from_utf8(out).unwrap()).collect();
+        (text.join("|"), high)
+    };
+    let high = Some(0xD83D);
+    for (chunks, text, left) in [
+        (
+            &[&[b"a", HIGH].concat()[..], &[LOW, b"b"].concat()] as &[&[u8]],
+            "a|\u{1F600}b",
+            None,
+        ),
+        (&[HIGH, b"", LOW], "||\u{1F600}", None),
+        (&[HIGH, HIGH, LOW], "|\u{FFFD}|\u{1F600}", None),
+        (&[HIGH, b"b"], "|\u{FFFD}b", None),
+        (&[LOW, HIGH], "\u{FFFD}|", high),
+        (&[HIGH, &[LOW, HIGH].concat()], "|\u{1F600}", high),
+        (
+            &[&[b"x", LOW, HIGH, b"y"].concat()],
+            "x\u{FFFD}\u{FFFD}y",
+            None,
+        ),
+        (&["\u{D55C}\u{1F600}".as_bytes()], "\u{D55C}\u{1F600}", None),
+    ] {
+        assert_eq!(encode(chunks), (text.to_string(), left), "{chunks:?}");
+    }
 }
 
 #[test]
@@ -1199,8 +1237,9 @@ extern "C" fn to_string_writing_inner(
 fn text_encoder_nested_write_during_coercion_is_encoded() {
     let _serial = serial_guard();
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
-    let handle =
-        scope.root_nanbox_f64(unsafe { new_native_transform(NativeTransformKind::TextEncoder) });
+    let handle = scope.root_nanbox_f64(unsafe {
+        new_native_transform(NativeTransformKind::TextEncoder { high: None })
+    });
     let readable_id = stream_id(unsafe { js_transform_stream_readable(handle.get_nanbox_f64()) });
     let writable_id = stream_id(unsafe { js_transform_stream_writable(handle.get_nanbox_f64()) });
     let to_string = scope.root_raw_mut_ptr(js_closure_alloc(
@@ -1328,6 +1367,63 @@ fn answered_byob_request_cannot_answer_the_next_read() {
         assert_eq!(state::byob_request_stream(first), 0);
         assert_eq!(state::byob_request_stream(second), id);
         assert_eq!(byob::byob_request_view(first).to_bits(), TAG_NULL);
+    }
+}
+
+/// `byobRequest` offers a buffer for a default read of a stream with an
+/// `autoAllocateChunkSize`, and the bytes the source puts there are the read.
+#[test]
+fn a_default_read_takes_the_bytes_of_an_auto_allocated_buffer() {
+    let _serial = serial_guard();
+    unsafe {
+        let id = alloc_readable_with_type(0, 0, 0, 0.0, true);
+        with_rs(RsRef(id), |s| s.auto_allocate = 4.0);
+        let ctrl = objects::slot(state::object_at(id).unwrap(), objects::rs::CONTROLLER);
+        let request = || js_readable_stream_controller_byob_request(ctrl);
+        // No read waits: no buffer.
+        assert_eq!(request().to_bits(), TAG_NULL);
+        let reader = js_readable_stream_get_reader(stream_value(id));
+        let read = js_reader_read(reader);
+        let offered = request();
+        assert_eq!(offered.to_bits(), request().to_bits());
+        let view = byob::byob_request_view(offered);
+        assert_eq!(byob::chunk_byte_length(view.to_bits()), 4.0);
+        assert!(!byob::has_pending(id));
+        byob::byob_request_respond(offered, 1.0);
+        assert_eq!(js_promise_state(read), 1);
+        assert_eq!(state::byob_request_stream(offered), 0);
+        // The chunk of an `enqueue` is the read, and ends the request.
+        let read = js_reader_read(reader);
+        let offered = request();
+        let chunk = f64::from_bits(alloc_uint8array_from_bytes(&[1, 2, 3, 4, 5]));
+        js_readable_stream_controller_enqueue(ctrl, chunk);
+        assert_eq!(js_promise_state(read), 1);
+        assert_eq!(state::byob_request_stream(offered), 0);
+        assert_eq!(request().to_bits(), TAG_NULL);
+    }
+}
+
+/// No buffer has 2**40 bytes: `releaseLock()` and `close()` go on without one,
+/// and the waiting read settles.
+#[test]
+fn an_auto_allocated_buffer_that_cannot_be_made_stops_no_release_or_close() {
+    let _serial = serial_guard();
+    unsafe {
+        let id = alloc_readable_with_type(0, 0, 0, 0.0, true);
+        with_rs(RsRef(id), |s| s.auto_allocate = 1_099_511_627_776.0);
+        let ctrl = objects::slot(state::object_at(id).unwrap(), objects::rs::CONTROLLER);
+        let reader = js_readable_stream_get_reader(stream_value(id));
+        let read = js_reader_read(reader);
+        js_reader_release_lock(reader);
+        assert_eq!(js_promise_state(read), 2);
+        assert!(with_rs(RsRef(id), |s| s.reader_handle().is_none()).unwrap());
+        assert_eq!(
+            js_readable_stream_controller_byob_request(ctrl).to_bits(),
+            TAG_NULL
+        );
+        let read = js_reader_read(js_readable_stream_get_reader(stream_value(id)));
+        controller::program_controller_close(ctrl);
+        assert_eq!(js_promise_state(read), 1);
     }
 }
 

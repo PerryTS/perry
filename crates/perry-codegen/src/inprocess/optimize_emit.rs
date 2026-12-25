@@ -28,6 +28,23 @@ pub(crate) fn emulated_tls(effective_target: &str) -> bool {
     effective_target.contains("ohos")
 }
 
+/// `-O0` picks the instruction selector that compiles fastest: FastISel.
+/// It is LLVM's `-O0` default on x86-64; on AArch64 the default is GlobalISel,
+/// which takes longer. Set on this machine only, not through the process-wide
+/// option parse, so units at other levels keep their selector.
+///
+/// Only this backend needs it. The external `clang` path carries no such
+/// flag: it is taken by platforms without native statepoints, and clang's own
+/// `-O0` choice is correct there, only slower on AArch64.
+fn select_with_fast_isel(tm: &TargetMachine) {
+    use llvm_sys::target_machine::{LLVMSetTargetMachineFastISel, LLVMSetTargetMachineGlobalISel};
+    // SAFETY: `tm` owns a live target machine; both calls set a field of it.
+    unsafe {
+        LLVMSetTargetMachineGlobalISel(tm.as_mut_ptr(), 0);
+        LLVMSetTargetMachineFastISel(tm.as_mut_ptr(), 1);
+    }
+}
+
 pub(super) fn optimize_and_emit(
     module: &inkwell::module::Module<'_>,
     effective_target: &str,
@@ -49,9 +66,18 @@ pub(super) fn optimize_and_emit(
     global_init(mllvm);
     announce();
 
-    module
-        .verify()
-        .map_err(|e| anyhow!("LLVM verifier rejected module:\n{}", e.to_string()))?;
+    // A debug build (`-O0`) is compiled for the time to the first run. It
+    // leaves out what changes only the speed or size of the code, and checks
+    // the module once, as it goes to the backend: that run rejects what the
+    // two before it would, unless a pass in between already failed on it. A
+    // compiler built with assertions keeps all three.
+    let fast_compile = opt == '0';
+    let verify_once = fast_compile && native_roots && !cfg!(debug_assertions);
+    if !verify_once {
+        module
+            .verify()
+            .map_err(|e| anyhow!("LLVM verifier rejected module:\n{}", e.to_string()))?;
+    }
 
     let triple = TargetTriple::create(effective_target);
     let target = Target::from_triple(&triple)
@@ -104,6 +130,9 @@ pub(super) fn optimize_and_emit(
             CodeModel::Default,
         )
         .ok_or_else(|| anyhow!("failed to create TargetMachine for `{effective_target}`"))?;
+    if opt == '0' {
+        select_with_fast_isel(&tm);
+    }
     #[cfg(feature = "target-wasi")]
     if effective_target.starts_with("wasm32") {
         unsafe extern "C" {
@@ -141,7 +170,10 @@ pub(super) fn optimize_and_emit(
     super::set_gc_data_layout(module, &tm);
     super::coff::coalesce_helpers(module, effective_target);
     // Before the statepoint rewrite hides the callees (see `cold_paths`).
-    super::cold_paths::apply(module);
+    // Branch weights: they move blocks and spills, never what runs.
+    if !fast_compile {
+        super::cold_paths::apply(module);
+    }
 
     // RS4GC must run BEFORE the optimization pipeline, and — critically — in
     // this process, against this LLVM.
@@ -235,14 +267,16 @@ pub(super) fn optimize_and_emit(
         // `opt` path — whose verifier aborts with the broken instruction —
         // the in-process pipeline would feed the broken module straight to
         // ISel, where it dies as a bare SIGBUS with no diagnostic.
-        module.verify().map_err(|e| {
-            anyhow!(
-                "in-process rewrite-statepoints-for-gc produced a module the \
-                 verifier rejects (this is a Perry codegen bug — the input \
-                 shape must be exempted or fixed):\n{}",
-                e.to_string()
-            )
-        })?;
+        if !verify_once {
+            module.verify().map_err(|e| {
+                anyhow!(
+                    "in-process rewrite-statepoints-for-gc produced a module the \
+                     verifier rejects (this is a Perry codegen bug — the input \
+                     shape must be exempted or fixed):\n{}",
+                    e.to_string()
+                )
+            })?;
+        }
         // The rewrite has placed every relocation; the root boxes go back to
         // plain casts before the optimizer sees them (`root_box`). A box that
         // is left (an `invoke`) is reported: an error in debug builds, a
@@ -286,14 +320,20 @@ pub(super) fn optimize_and_emit(
     if let Some(stats) = stats.as_deref_mut() {
         stats.optimize_secs = optimize_started.elapsed().as_secs_f64();
     }
-    super::equivalent_shape_bodies::apply(module);
-    // After every pass that rewrites branches: the slow arms' weights.
-    super::cold_paths::reassert(module);
+    if !fast_compile {
+        // Folds a per-shape body into its identical twin; without it both
+        // stay, each complete under its own name.
+        super::equivalent_shape_bodies::apply(module);
+        // After every pass that rewrites branches: the slow arms' weights.
+        super::cold_paths::reassert(module);
+    }
     if wasm32 {
         super::tail_calls::return_in_place(module);
     }
     if native_roots {
-        // After the optimizer, which is what shows the last constants.
+        // After the optimizer, which is what shows the last constants. At
+        // every level: a landing pad that reads a constant's relocation reads
+        // a register no one wrote.
         super::constant_relocates::fold(module);
         native_homes::publish(module)?;
         module
@@ -356,10 +396,17 @@ pub(super) fn optimize_and_emit(
             .map(copy_emission_bytes)
             .map_err(|e| anyhow!("{kind:?} emission failed:\n{}", e.to_string()))
     };
-    let mut piece = emit(&tm, module)?;
+    // A debug build writes the object and its compact map in one emission
+    // (`direct_object`); the chain table goes to the rewrite with it.
+    let direct = emit_asm && opt == '0' && super::direct_object::applies(effective_target);
+    let mut piece = if direct {
+        super::direct_object::emit(&tm, module, effective_target, &inline_chains)?
+    } else {
+        emit(&tm, module)?
+    };
     // The chain table rides on the assembly to the compact-map rewrite
     // (`gc_map::INLINE_CHAIN_LINE`), which removes it.
-    if !inline_chains.is_empty() {
+    if !direct && !inline_chains.is_empty() {
         if piece.last().is_some_and(|b| *b != b'\n') {
             piece.push(b'\n');
         }

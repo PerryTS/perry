@@ -323,21 +323,13 @@ pub(super) unsafe fn dispatch_pointer_with_replacer(
             // Follow the forwarding chain — as `clean_arr_ptr` does for every hot
             // accessor and as the plain-JSON path (`json/stringify.rs`) already
             // does — so the CURRENT grown array is serialized instead of the
-            // defunct stub. Without this, the raw read produced a garbage length
-            // that only the 10M cap below (emit "null") kept from SIGBUS-ing,
-            // silently dropping the real data.
+            // defunct stub.
             let ptr = crate::array::clean_arr_ptr(ptr as *const crate::ArrayHeader) as *const u8;
             if ptr.is_null() {
                 buf.push_str("null");
                 return;
             }
-            let len = (*(ptr as *const crate::ArrayHeader)).length;
-            if len > 10_000_000 {
-                // Defensive backstop for a genuinely mis-classified pointer.
-                buf.push_str("null");
-            } else {
-                stringify_array_with_replacer_pretty(ptr, replacer, buf, indent, depth)
-            }
+            stringify_array_with_replacer_pretty(ptr, replacer, buf, indent, depth)
         }
         crate::gc_object_type_pat!() => {
             if is_object_pointer(ptr) {
@@ -677,12 +669,7 @@ pub(crate) unsafe fn stringify_array_with_replacer_pretty(
         return;
     }
     // Circular-reference detection.
-    if STRINGIFY_STACK.with(|s| s.borrow().contains(&(ptr as usize))) {
-        let msg = "Converting circular structure to JSON";
-        let msg_ptr = js_string_from_bytes(msg.as_ptr(), msg.len() as u32);
-        crate::exception::throw_core(crate::error::CoreError::type_error(msg_ptr));
-    }
-    STRINGIFY_STACK.with(|s| s.borrow_mut().push(ptr as usize));
+    super::open_array(ptr as usize);
 
     // GC-safety (#gscmaster ~10-render crash): the replacer / toJSON callbacks
     // run arbitrary JS, which allocates — a minor GC mid-loop can PROMOTE
@@ -1472,6 +1459,7 @@ pub(crate) unsafe fn stringify_array_pretty(
         buf.push_str("[]");
         return;
     }
+    super::open_array(ptr as usize);
 
     // Each element's `toJSON` lookup and walk can run user code that collects:
     // the array is read through its root, element by element.
@@ -1522,6 +1510,7 @@ pub(crate) unsafe fn stringify_array_pretty(
         buf.push_str(indent);
     }
     buf.push(']');
+    STRINGIFY_STACK.with(|s| s.borrow_mut().pop());
 }
 
 #[path = "replacer/property_list.rs"]

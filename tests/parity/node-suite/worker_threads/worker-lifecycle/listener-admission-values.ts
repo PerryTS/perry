@@ -1,7 +1,7 @@
 import { MessageChannel, Worker } from "node:worker_threads";
 
 process.chdir("tests/parity/node-suite/worker_threads/worker-lifecycle");
-const worker = new Worker("./eventemitter-worker.cjs");
+const worker = new Worker("./fixtures/eventemitter-worker.cjs");
 const events: string[] = [];
 
 function outcome(label: string, fn: () => void) {

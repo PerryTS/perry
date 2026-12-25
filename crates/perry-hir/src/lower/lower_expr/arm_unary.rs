@@ -104,8 +104,14 @@ pub(crate) fn lower_unary_expr(ctx: &mut LoweringContext, unary: &ast::UnaryExpr
                 if bound && with_envs.is_empty() {
                     return Ok(Expr::String("string".to_string()));
                 }
+                // Behind a `with` object only the type of the binding counts.
+                let outer = if bound {
+                    Expr::String(String::new())
+                } else {
+                    global
+                };
                 return Ok(Expr::TypeOf(Box::new(super::helpers::wrap_with_gets(
-                    n, global, with_envs,
+                    n, outer, with_envs,
                 ))));
             }
         }
@@ -136,29 +142,6 @@ pub(crate) fn lower_unary_expr(ctx: &mut LoweringContext, unary: &ast::UnaryExpr
                 if let ast::MemberProp::Ident(prop_ident) = &member.prop {
                     let obj_name = obj_ident.sym.as_ref();
                     let prop_name = prop_ident.sym.as_ref();
-                    let is_process_object = ctx.lookup_local(obj_name).is_none()
-                        && (obj_name == "process"
-                            || matches!(
-                                ctx.lookup_builtin_module_alias(obj_name),
-                                Some("process" | "node:process")
-                            )
-                            || matches!(
-                                ctx.lookup_native_module(obj_name),
-                                Some((
-                                    "process"
-                                        | "node:process"
-                                        | "process.namespace"
-                                        | "node:process.namespace"
-                                        | "process.default"
-                                        | "node:process.default",
-                                    None
-                                ))
-                            ));
-                    // `loadEnvFile` has no value export yet: the call form
-                    // lowers directly and a value read gives `undefined`.
-                    if is_process_object && prop_name == "loadEnvFile" {
-                        return Ok(Expr::String("function".to_string()));
-                    }
                     // `readline.Interface` is a native handle whose
                     // value-read members lower as zero-arg native
                     // calls. For shape probes, fold `typeof` at the
@@ -349,6 +332,19 @@ pub(crate) fn lower_unary_expr(ctx: &mut LoweringContext, unary: &ast::UnaryExpr
             }
         }
     }
+    if unary.op == ast::UnaryOp::Delete {
+        // 13.5.1.1: a private name cannot be deleted, inside a chain or not.
+        if crate::patched_builtins::member_of(&unary.arg)
+            .is_some_and(|member| matches!(member.prop, ast::MemberProp::PrivateName(_)))
+        {
+            crate::lower_bail!(unary.span, "Private fields can not be deleted");
+        }
+        if let ast::Expr::OptChain(chain) = crate::patched_builtins::peel(&unary.arg) {
+            if matches!(&*chain.base, ast::OptChainBase::Member(_)) {
+                return lower_optional_delete(ctx, chain);
+            }
+        }
+    }
     let uses_fetch = ctx.uses_fetch;
     let operand = Box::new(lower_expr(ctx, &unary.arg)?);
     match unary.op {
@@ -410,10 +406,7 @@ pub(crate) fn lower_unary_expr(ctx: &mut LoweringContext, unary: &ast::UnaryExpr
             // which `delete` rejects). Peel parens to catch
             // `delete (super.x)`. Args of a computed super key are
             // evaluated first for side effects.
-            let mut del_arg = unary.arg.as_ref();
-            while let ast::Expr::Paren(p) = del_arg {
-                del_arg = p.expr.as_ref();
-            }
+            let del_arg = crate::lower::expr_call::unwrap_call_callee_ts_wrappers(&unary.arg);
             if let ast::Expr::SuperProp(super_prop) = del_arg {
                 let throw = throw_reference_error_expr("js_throw_reference_error_super_delete");
                 if let ast::SuperProp::Computed(computed) = &super_prop.prop {

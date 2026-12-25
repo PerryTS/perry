@@ -1,4 +1,4 @@
-// Helper for test_import_name_collision.ts. The class the consumer actually
+// Helper for language/class/import-name-collision.ts. The class the consumer actually
 // imports: an ordinary instance method, reached through a constructor callback
 // so the call cannot be resolved statically.
 export class Shared {

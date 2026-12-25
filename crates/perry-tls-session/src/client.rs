@@ -20,12 +20,12 @@
 //!   and its builder parses CRLs. No caller here accepts a CRL, so the client
 //!   verifies with [`NodeVerifier`], which trusts what Node trusts.
 //!
-//! What the client negotiates does not change: the same suites in the
-//! same order, key-exchange groups, protocol versions, roots, signature
-//! algorithms, ALPN and SNI. The tests pin every copied part to
+//! What the client negotiates is the same: suites in the same order,
+//! key-exchange groups, protocol versions, roots, ALPN and SNI. The signature
+//! algorithms are ring's and the ECDSA ones it lacks. The tests pin every copied part to
 //! ring's provider, so a rustls upgrade that changes one fails them.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use turnloop_tls::rustls::{
     self,
@@ -41,6 +41,7 @@ use turnloop_tls::rustls::{
 };
 use webpki::ring as alg;
 
+use crate::nist;
 use crate::verify::{permissive::AcceptAnyChain, NodeVerifier};
 
 /// ring's TLS 1.3 suite `suite`, for TLS over TCP: the same common values,
@@ -82,13 +83,19 @@ static CIPHER_SUITES: [SupportedCipherSuite; 9] = [
 ];
 
 /// ring's signature verification algorithms, as ring's provider names them
-/// (rustls keeps that value private to `rustls::crypto::ring`).
+/// (rustls keeps that value private to `rustls::crypto::ring`), and those of
+/// [`nist`], which OpenSSL has beside them.
 pub(crate) static SIGNATURE_ALGORITHMS: WebPkiSupportedAlgorithms = WebPkiSupportedAlgorithms {
     all: &[
         alg::ECDSA_P256_SHA256,
         alg::ECDSA_P256_SHA384,
         alg::ECDSA_P384_SHA256,
         alg::ECDSA_P384_SHA384,
+        nist::P256_SHA512,
+        nist::P384_SHA512,
+        nist::P521_SHA256,
+        nist::P521_SHA384,
+        nist::P521_SHA512,
         alg::ED25519,
         alg::RSA_PSS_2048_8192_SHA256_LEGACY_KEY,
         alg::RSA_PSS_2048_8192_SHA384_LEGACY_KEY,
@@ -100,14 +107,27 @@ pub(crate) static SIGNATURE_ALGORITHMS: WebPkiSupportedAlgorithms = WebPkiSuppor
         alg::RSA_PKCS1_2048_8192_SHA384_ABSENT_PARAMS,
         alg::RSA_PKCS1_2048_8192_SHA512_ABSENT_PARAMS,
     ],
+    // TLS 1.3 takes only the first algorithm of a scheme, whose curve it names.
     mapping: &[
         (
             SignatureScheme::ECDSA_NISTP384_SHA384,
-            &[alg::ECDSA_P384_SHA384, alg::ECDSA_P256_SHA384],
+            &[
+                alg::ECDSA_P384_SHA384,
+                alg::ECDSA_P256_SHA384,
+                nist::P521_SHA384,
+            ],
         ),
         (
             SignatureScheme::ECDSA_NISTP256_SHA256,
-            &[alg::ECDSA_P256_SHA256, alg::ECDSA_P384_SHA256],
+            &[
+                alg::ECDSA_P256_SHA256,
+                alg::ECDSA_P384_SHA256,
+                nist::P521_SHA256,
+            ],
+        ),
+        (
+            SignatureScheme::ECDSA_NISTP521_SHA512,
+            &[nist::P521_SHA512, nist::P384_SHA512, nist::P256_SHA512],
         ),
         (SignatureScheme::ED25519, &[alg::ED25519]),
         (
@@ -186,6 +206,89 @@ pub fn secure_random(out: &mut [u8]) -> Result<(), GetRandomFailed> {
 /// [`client_provider`] (unless `options.provider` names one) and
 /// [`NodeVerifier`]. Same roots, protocol versions, ALPN and SNI.
 pub fn client_config(
+    mut options: turnloop_tls::ClientOptions,
+    unix_seconds: u64,
+) -> Result<turnloop_tls::ClientConfig, Error> {
+    let mut roots = RootCertStore::empty();
+    // A `ca` replaces the extra certificates too.
+    let mut extra = Vec::new();
+    match options.ca.take() {
+        Some(ca) => {
+            for cert in ca {
+                roots.add(cert)?;
+            }
+        }
+        None => {
+            roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+            extra.push(std::mem::take(&mut options.extra_ca_pem));
+        }
+    }
+    config_with(
+        NodeVerifier::new(roots.into(), &extra, false),
+        options,
+        unix_seconds,
+    )
+}
+
+/// [`client_config`] that trusts the certificates of `pem` alone, an empty text
+/// nothing: what `tls.setDefaultCACertificates` asks for.
+pub fn client_config_trusting(
+    pem: Vec<u8>,
+    options: turnloop_tls::ClientOptions,
+    unix_seconds: u64,
+) -> Result<turnloop_tls::ClientConfig, Error> {
+    let verifier = NodeVerifier::new(RootCertStore::empty().into(), &[pem], false);
+    config_with(verifier, options, unix_seconds)
+}
+
+/// The one configuration of every connection of a client such as `fetch`. It is
+/// built again each time `tls.setDefaultCACertificates` replaces the roots.
+pub struct SharedConfig(Mutex<Option<(u64, Result<turnloop_tls::ClientConfig, String>)>>);
+
+impl SharedConfig {
+    #[allow(clippy::new_without_default, reason = "only statics hold one")]
+    pub const fn new() -> Self {
+        Self(Mutex::new(None))
+    }
+
+    /// `replaced` is `perry_ffi::replaced_default_ca`. `environment` gives the
+    /// extra PEM texts to trust, and whether to refuse an unauthorized server.
+    pub fn get<'a>(
+        &self,
+        alpn: &[&[u8]],
+        replaced: impl FnOnce(Option<u64>) -> Option<(u64, Vec<u8>)>,
+        environment: impl FnOnce() -> (&'a [Vec<u8>], bool),
+    ) -> Result<turnloop_tls::ClientConfig, String> {
+        let mut built = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let known = built.as_ref().map(|(version, _)| *version);
+        let replaced = replaced(known);
+        let version = replaced.as_ref().map_or(0, |(version, _)| *version);
+        if let Some((_, config)) = built.as_ref().filter(|(it, _)| *it == version) {
+            return config.clone();
+        }
+        let (extra, reject_unauthorized) = environment();
+        let options = turnloop_tls::ClientOptions {
+            alpn: alpn.iter().map(|name| name.to_vec()).collect(),
+            ca: None,
+            extra_ca_pem: extra.join(&b'\n'),
+            reject_unauthorized,
+            enable_sni: true,
+            provider: None,
+        };
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |now| now.as_secs());
+        let config = match replaced {
+            Some((_, pem)) => client_config_trusting(pem, options, now),
+            None => client_config(options, now),
+        }
+        .map_err(|e| e.to_string());
+        built.insert((version, config)).1.clone()
+    }
+}
+
+fn config_with(
+    verifier: NodeVerifier,
     options: turnloop_tls::ClientOptions,
     unix_seconds: u64,
 ) -> Result<turnloop_tls::ClientConfig, Error> {
@@ -195,21 +298,7 @@ pub fn client_config(
     };
     let time = turnloop_tls::HostTime::new(unix_seconds);
     let verifier: Arc<dyn ServerCertVerifier> = if options.reject_unauthorized {
-        let mut roots = RootCertStore::empty();
-        // A `ca` replaces the extra certificates too.
-        let mut extra = Vec::new();
-        match options.ca {
-            Some(ca) => {
-                for cert in ca {
-                    roots.add(cert)?;
-                }
-            }
-            None => {
-                roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-                extra.push(options.extra_ca_pem);
-            }
-        }
-        Arc::new(NodeVerifier::new(roots.into(), &extra, false))
+        Arc::new(verifier)
     } else {
         Arc::new(AcceptAnyChain)
     };

@@ -84,6 +84,7 @@ mod callback_element_tests;
 #[cfg(test)]
 mod growth_in_place_tests;
 mod join;
+pub(crate) mod join_receivers;
 mod jsvalue_api;
 /// Own named (non-index) properties stored with the array (#10166 brief 4).
 pub(crate) mod named_props;
@@ -437,14 +438,16 @@ pub(crate) use self::header::{
     store_array_slot_resolved, typed_array_receiver, value_bits_to_number, NumericArrayLayout,
     MIN_ARRAY_CAPACITY,
 };
+#[cfg(test)]
+pub(crate) use self::named_props::array_has_sparse_index_properties_resolved;
 pub(crate) use self::named_props::{
-    array_has_named_properties_resolved, array_has_sparse_index_properties_resolved,
-    array_named_property_delete, array_named_property_delete_by_name,
-    array_named_property_enumeration_names, array_named_property_get,
-    array_named_property_get_by_name, array_named_property_has, array_named_property_names,
-    array_named_property_set, array_property_bag, array_property_bag_ensure,
-    array_property_bag_resolved, array_prototype_property_bag_ensure, carry_key_attrs_reserve,
-    ensure_key_attrs_slot, key_attrs_reserve, key_attrs_slot, store_key_attrs_word,
+    array_has_named_properties_resolved, array_named_property_delete,
+    array_named_property_delete_by_name, array_named_property_enumeration_names,
+    array_named_property_get, array_named_property_get_by_name, array_named_property_has,
+    array_named_property_names, array_named_property_set, array_property_bag,
+    array_property_bag_ensure, array_property_bag_resolved, array_prototype_property_bag_ensure,
+    carry_key_attrs_reserve, ensure_key_attrs_slot, key_attrs_reserve, key_attrs_slot,
+    store_key_attrs_word,
 };
 
 // Sole caller is the regex-engine-gated `regex::perex_results`, so the helpers

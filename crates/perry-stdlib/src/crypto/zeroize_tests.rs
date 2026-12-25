@@ -29,9 +29,14 @@ fn derived_pbkdf2_key_is_cleared_on_drop() {
 #[test]
 fn private_key_text_is_cleared_on_drop() {
     let _: unsafe fn(f64, KeyArg) -> Zeroizing<String> = crypto_key_input_to_private_pem;
-    let text = secret_utf8(b"-----BEGIN PRIVATE KEY-----".to_vec()).unwrap();
+    let text = secret_text(b"-----BEGIN PRIVATE KEY-----".to_vec());
     cleared_on_drop(&text);
-    assert!(secret_utf8(vec![0xff, 0xfe]).is_none());
+    // Bytes that are no UTF-8 are replaced in place.
+    let bytes = b"\xef\xbb\xbfcaf\xe9\n".to_vec();
+    let address = bytes.as_ptr();
+    let text = secret_text(bytes);
+    assert_eq!(text.as_str(), "\u{FEFF}caf?\n");
+    assert_eq!(text.as_ptr(), address);
 }
 
 #[test]
@@ -39,4 +44,23 @@ fn post_quantum_private_der_and_shared_keys_are_cleared_on_drop() {
     let _: fn(&str) -> Option<(PqAlgorithm, Zeroizing<Vec<u8>>)> = pq_private_key_from_pem;
     let _: fn(PqAlgorithm, &[u8]) -> Option<(Vec<u8>, Zeroizing<Vec<u8>>)> = pq_encapsulate;
     let _: fn(PqAlgorithm, &[u8], &[u8]) -> Option<Zeroizing<Vec<u8>>> = pq_decapsulate;
+}
+
+/// A throw skips destructors, so [`with_key`] drops the key itself.
+#[test]
+fn a_copied_key_drops_when_the_work_throws() {
+    struct Key<'a>(&'a std::cell::Cell<u32>);
+    impl Drop for Key<'_> {
+        fn drop(&mut self) {
+            self.0.set(self.0.get() + 1);
+        }
+    }
+    let drops = std::cell::Cell::new(0);
+    assert_eq!(with_key(Key(&drops), |key| key.0.get()), 0);
+    assert_eq!(drops.get(), 1);
+    let thrown = perry_runtime::exception::catch_js_throw(|| {
+        with_key(Key(&drops), |_| throw_key_refusal(UNSUPPORTED_KEY))
+    });
+    assert!(thrown.is_err());
+    assert_eq!(drops.get(), 2);
 }

@@ -1,0 +1,1 @@
+feat(native): files that start with `"use native"` compile to machine code that never calls the runtime, without setting `PERRY_NATIVE_MODE`. A `--target` name such as `linux` or `ios` works for them too. For WebAssembly and 32-bit targets they are compiled as regular TypeScript, with a note.

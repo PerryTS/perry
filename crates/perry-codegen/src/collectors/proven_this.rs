@@ -96,7 +96,7 @@
 //! by construction, may have happened in a module this one never looked at.
 //!
 //! Confirmed empirically, not just by proof-reading:
-//! `tests/parity/language/object/test_issue_7143_delete_barrier_cross_module.ts` (+
+//! `tests/parity/language/object/delete-barrier-cross-module.ts` (+
 //! `tests/fixtures/programs/fixtures/issue_7143_pkg/shared.ts`) is exactly this shape — a
 //! `delete` in the importing module, then a call back into the declaring
 //! module on the mutated instance — and the emitted `--trace llvm` IR shows
@@ -889,12 +889,13 @@ mod tests {
         // Naming + emission + the two proven call sites. `string_pool.rs`
         // and `class_declarations.rs` are deliberately ABSENT: a class's
         // declaration must only ever hold the public symbol.
-        let allowed: [&str; 14] = [
+        let allowed: [&str; 15] = [
             "collectors/proven_this.rs",                         // this test
             "expr/family_guard_tests.rs",                        // tower precondition IR assertions
             "inprocess/equivalent_shape_bodies.rs",              // exact direct-capability aliasing
             "inprocess/loop_alignment.rs",                       // alias alignment IR fixture only
             "inprocess/inline_frames_tests.rs",                  // inline-chain IR fixtures only
+            "inprocess/direct_object_tests.rs",                  // inline-chain IR fixture only
             "gc_map_tests.rs", // COFF stack-map assembly fixture only
             "collectors/proven_this_routing_tests.rs", // routing IR ratchet
             "codegen/guarded_undefined_method_tests.rs", // wrapper IR assertions

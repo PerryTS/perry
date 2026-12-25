@@ -1,0 +1,1 @@
+fix(compile): `events.once`, `on`, `listenerCount`, `getEventListeners` and the other helpers of `node:events` work when only a name computed at run time loads the module (`process.getBuiltinModule(name)`, `createRequire(url)(name)`, `import(name)`). They gave `undefined`, as they did for a constant name without the `node:` prefix (`process.getBuiltinModule("events")`).

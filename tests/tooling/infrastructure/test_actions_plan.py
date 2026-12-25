@@ -41,13 +41,13 @@ class PathPatternTests(unittest.TestCase):
 
 
 class CategoryRoutingTests(unittest.TestCase):
-    def test_workflow_contract_has_40_owned_modules_and_six_parents(self):
+    def test_workflow_contract_has_41_owned_modules_and_seven_parents(self):
         categories = CATALOG["categories"]
-        self.assertEqual(len(categories), 10)
-        self.assertEqual(len({category['entrypoint'] for category in categories.values()}), 6)
+        self.assertEqual(len(categories), 11)
+        self.assertEqual(len({category['entrypoint'] for category in categories.values()}), 7)
         files = [module["file"] for c in categories.values() for module in c["modules"]]
-        self.assertEqual(len(files), 40)
-        self.assertEqual(len(set(files)), 40)
+        self.assertEqual(len(files), 41)
+        self.assertEqual(len(set(files)), 41)
 
     def test_windows_parity_snapshots_is_an_isolated_manual_suite(self):
         result = select("ci", "workflow_dispatch", {}, suite="windows-parity-snapshots", catalog=CATALOG)
@@ -318,6 +318,14 @@ class CategoryRoutingTests(unittest.TestCase):
             self.assertIn(key, savers, f"{job} restores {key}, which no job saves")
             self.assertEqual(signature, savers[key][0][1], f"{job} cannot hit {key} saved by {savers[key][0][0]}")
 
+    def test_every_dated_nightly_is_the_pinned_toolchain(self):
+        root = Path(__file__).resolve().parents[3]
+        pinned = re.search(r'^channel = "(.+)"', (root / "rust-toolchain.toml").read_text(), re.M)[1]
+        used = {(path.name, date) for path in (root / ".github/workflows").glob("*.yml")
+                for date in re.findall(r"nightly-\d{4}-\d\d-\d\d", path.read_text())}
+        self.assertTrue(used)
+        self.assertEqual({(name, date) for name, date in used if date != pinned}, set())
+
     def test_rust_cache_key_carries_the_weekly_epoch(self):
         # cache-on-failure can save a near-empty entry that rust-cache never
         # replaces; the epoch in the key bounds its life to a week.
@@ -504,6 +512,9 @@ class CategoryRoutingTests(unittest.TestCase):
         hono = selected("release-hono-server", "push", {"ref": "refs/tags/hono-server-v1.2.3"},
                         "refs/tags/hono-server-v1.2.3")
         self.assertEqual(hono, ["release-hono-server"])
+        native = selected("release-native", "push", {"ref": "refs/tags/perry-native-v1.2.3"},
+                          "refs/tags/perry-native-v1.2.3")
+        self.assertEqual(native, ["release-native"])
 
     def test_pr_paths_route_only_relevant_modules(self):
         event = {"action": "opened", "pull_request": {"base": {"ref": "main"}}}

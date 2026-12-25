@@ -23,6 +23,27 @@ fn never_number(e: &Expr) -> bool {
 }
 
 impl<'a> Gen<'a> {
+    /// The captures a `new` passes to its class, where the constructor's
+    /// parameters do not take them by position: a class with a capture
+    /// environment reads them there (its constructor writes them into it),
+    /// and a constructor with a rest parameter (every default derived one)
+    /// has them after it. For `new (class { .. })()` that is their only way
+    /// in: the class has no declaration that registers its captures.
+    fn publish_captures(&mut self, mi: u32, class_name: &str, forwards: &[NodeId]) {
+        let ctor = self.mods[mi as usize]
+            .classes
+            .get(class_name)
+            .and_then(|&tm| self.m.tmpls[tm as usize].ctor)
+            .map(|f| &self.m.funcs[f as usize]);
+        if !ctor.is_some_and(|f| !f.captures.is_empty() || f.rest.is_some()) {
+            return;
+        }
+        for (i, &value) in forwards.iter().enumerate() {
+            let slot = self.class_env(mi, class_name, i);
+            self.m.edge(value, slot);
+        }
+    }
+
     /// `new`, its literal chunks and `new.target`.
     pub(in crate::gen_expr) fn expr_construct(&mut self, fx: &Fx, e: &Expr) -> NodeId {
         match e {
@@ -52,6 +73,7 @@ impl<'a> Gen<'a> {
                         }
                     })
                     .collect();
+                self.publish_captures(fx.module, class_name, &a[caps..]);
                 let x = if chunked {
                     self.chunk_objects.pop()
                 } else {
@@ -131,7 +153,8 @@ impl<'a> Gen<'a> {
                 self.new_callees_at.push((fx.module, *byte_offset, c));
                 let a = self.evaluate_all(fx, args);
                 let (call, ret) = self.new_call(ThisArg::Undef, a, vec![]);
-                self.m.cons(c, Cons::New { call });
+                let at = self.callee_gate(fx, c);
+                self.m.cons(at, Cons::New { call });
                 ret
             }
             Expr::NewDynamicSpread { callee, args, .. } => {
@@ -139,7 +162,8 @@ impl<'a> Gen<'a> {
                 self.new_callees_at.push((fx.module, 0, c));
                 let (a, s) = self.call_args(fx, args);
                 let (call, ret) = self.new_call(ThisArg::Undef, a, s);
-                self.m.cons(c, Cons::New { call });
+                let at = self.callee_gate(fx, c);
+                self.m.cons(at, Cons::New { call });
                 ret
             }
             Expr::NewTarget => self.new_target_value(fx),

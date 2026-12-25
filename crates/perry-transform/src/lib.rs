@@ -51,6 +51,7 @@ pub use inline::{
     gather_cross_module_methods_with_extern_imports, inline_functions, FunctionCandidate,
     MethodCandidate, RequiredExternImport,
 };
+pub use suspension_order::{assigned_exports, set_imported_names, ImportedName};
 pub use unroll::unroll_static_loops;
 
 /// Post-inline HIR cleanups, in the one order that works for both.

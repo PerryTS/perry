@@ -90,6 +90,9 @@ pub enum BrowserCodeType {
 /// A complete HIR module (corresponds to one TypeScript file)
 #[derive(Debug, Clone)]
 pub struct Module {
+    /// Set for a file that starts with `"use native"`: the variables it
+    /// declares with a type.
+    pub native_mode: Option<crate::native_mode::DeclaredVariables>,
     /// Optional compiler-owned image interval (start, exclusive limit, actual used end).
     /// Installed after transforms and hashed because it changes immutable output metadata.
     pub native_class_image: Option<(u32, u32, u32)>,
@@ -470,6 +473,7 @@ impl Module {
         Self {
             native_class_image: None,
             native_module_facts: None,
+            native_mode: None,
             browser_code_type: None,
             native_script_completion_local: None,
             native_function_sources: std::collections::HashMap::new(),

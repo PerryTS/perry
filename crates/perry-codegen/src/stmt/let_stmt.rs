@@ -55,9 +55,15 @@ pub(crate) fn lower_let(
         return Ok(());
     }
     // DYNP E13: a for-in desugar's keys binding; its begin call then takes a
-    // bound slot, read by the desugar's `let __n = __keys.length`.
+    // bound slot, read by the desugar's `let __n = __keys.length`. The keys in
+    // place are read with the offset and mask of this activation's slots, so a
+    // loop that a suspension splits (its keys are a capture of the resumed
+    // body) takes a snapshot instead.
     if let Some(perry_hir::Expr::ForInKeys(recv)) = init {
-        if let (perry_hir::Expr::LocalGet(recv), true) = (recv.as_ref(), immutable) {
+        if let (perry_hir::Expr::LocalGet(recv), true) = (
+            recv.as_ref(),
+            immutable && !ctx.closure_captures.contains_key(&id),
+        ) {
             ctx.for_in_keys_locals.insert(id, *recv);
         }
     }
@@ -597,12 +603,7 @@ pub(crate) fn lower_let(
                         let data_slot = ctx
                             .func
                             .alloca_entry_bytes_aligned(layout.size, layout.alignment);
-                        let materialized_slot = ctx.func.alloca_entry(DOUBLE);
-                        let undef = crate::nanbox::double_literal(f64::from_bits(
-                            crate::nanbox::TAG_UNDEFINED,
-                        ));
-                        ctx.func
-                            .entry_allocas_push_store(DOUBLE, &undef, &materialized_slot);
+                        let materialized_slot = crate::expr::new_materialized_slot(ctx);
                         ctx.local_types.insert(id, refined_ty.clone());
                         ctx.locals.insert(id, materialized_slot.clone());
 
@@ -1683,8 +1684,14 @@ pub(crate) fn lower_let(
                     );
                     shadow
                 } else {
+                    // The initializer is emitted: lowering it here would
+                    // evaluate it again.
                     ctx.i1_local_slots.remove(&id);
-                    let v = lower_expr_with_expected_type(ctx, init_expr, Some(&refined_ty))?;
+                    let v = crate::native_value::materialize_js_value(
+                        ctx,
+                        lowered,
+                        crate::native_value::MaterializationReason::RuntimeApi,
+                    );
                     let v = crate::codegen::facts_number_locals::accept_let_value(
                         ctx, id, init_expr, v,
                     );

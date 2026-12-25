@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 
 const SOURCE: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../tests/parity/node-suite/process/test_issue_10895_stdin_pipe_stall.ts"
+    "/../../tests/parity/node-suite/process/stdin-pipe-stall.ts"
 ));
 
 const TOTAL_BYTES: usize = 8 * 1024 * 1024;

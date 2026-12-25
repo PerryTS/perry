@@ -370,58 +370,6 @@ pub(crate) const STRING_FLAG_JSON_ESCAPE_FREE: u32 = 1 << 1;
 /// No header size or payload ABI changes, and no second validity authority.
 pub(crate) const STRING_FLAG_WTF8_VALIDATED: u32 = 1 << 2;
 
-/// Bits 5..7 of `flags`: this string is an asymmetric `KeyObject`, 1 public or
-/// 2 private (0 = an ordinary string). Bits 7..11 hold its key type. The brand
-/// lives in the cell so it moves and dies with it; no producer copies it to
-/// another string. `perry-codegen` tests these bits for `typeof x === "string"`
-/// (`STRING_FLAG_KEY_OBJECT_KIND`).
-const KEY_OBJECT_KIND_SHIFT: u32 = 5;
-const KEY_OBJECT_TYPE_SHIFT: u32 = 7;
-const KEY_OBJECT_KIND_MASK: u32 = 0b11 << KEY_OBJECT_KIND_SHIFT;
-const KEY_OBJECT_TYPE_MASK: u32 = 0b1111 << KEY_OBJECT_TYPE_SHIFT;
-
-/// Brand `s` as an asymmetric `KeyObject`. `kind`: 1 public, 2 private.
-/// `asym_type`: 1 rsa, 2 ec (P-256), 3 ed25519, 4 x25519, 5 ec (P-384),
-/// 6 ec (P-521), 7/8/9 ML-KEM-512/768/1024, 10/11/12 ML-DSA-44/65/87,
-/// 13 ec (secp256k1).
-///
-/// # Safety
-/// `s` is a live heap string this caller just allocated.
-pub unsafe fn mark_as_asymmetric_key(s: *mut StringHeader, kind: u8, asym_type: u8) {
-    debug_assert!(matches!(kind, 1 | 2) && asym_type < 16);
-    (*s).flags |=
-        ((kind as u32) << KEY_OBJECT_KIND_SHIFT) | ((asym_type as u32) << KEY_OBJECT_TYPE_SHIFT);
-}
-
-/// The `(kind, asym_type)` of an asymmetric `KeyObject` value, as
-/// [`mark_as_asymmetric_key`] wrote them; `None` for every other value.
-#[inline]
-pub fn asymmetric_key_meta(value: f64) -> Option<(u8, u8)> {
-    let value = crate::value::JSValue::from_bits(value.to_bits());
-    let s = value.is_string().then(|| value.as_string_ptr())?;
-    if !is_valid_string_ptr(s) {
-        return None;
-    }
-    let flags = unsafe { (*s).flags };
-    let kind = (flags & KEY_OBJECT_KIND_MASK) >> KEY_OBJECT_KIND_SHIFT;
-    (kind != 0).then(|| {
-        let asym_type = (flags & KEY_OBJECT_TYPE_MASK) >> KEY_OBJECT_TYPE_SHIFT;
-        (kind as u8, asym_type as u8)
-    })
-}
-
-/// What an asymmetric `KeyObject` prints as in an error message. Its string holds
-/// the key itself, which no message may contain.
-pub fn key_object_inspected(value: f64) -> Option<&'static str> {
-    asymmetric_key_meta(value).map(|(kind, _)| {
-        if kind == 1 {
-            "PublicKeyObject [KeyObject] {}"
-        } else {
-            "PrivateKeyObject [KeyObject] {}"
-        }
-    })
-}
-
 /// Complete a successful checked regex binding's header proof. Legacy byte
 /// producers may have counted WTF-8 without deriving the surrogate flag; the
 /// newly shared proof must certify that flag too before permitting `&str`.
@@ -455,6 +403,19 @@ pub static PERRY_EMPTY_STRING: StringHeader = StringHeader {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_get_empty_string() -> *const StringHeader {
     &PERRY_EMPTY_STRING as *const StringHeader
+}
+
+/// Whether the address `addr` of a native argument, as `js_ffi_arg_ptr` returns
+/// it, is that of a string.
+///
+/// # Safety
+/// `addr` comes from a reference or a string, not from a number, and is not
+/// that of a buffer: a small one has no header.
+pub unsafe fn is_string_argument(addr: usize) -> bool {
+    addr == js_get_empty_string() as usize
+        || !crate::value::addr_class::is_handle_band(addr)
+            && unsafe { (*crate::gc::header_from_trusted_user_ptr(addr as *const u8)).obj_type }
+                == crate::gc::GC_TYPE_STRING
 }
 
 /// Check if a pointer is valid (not null and not a small invalid value from bad NaN-unboxing).
@@ -613,8 +574,7 @@ pub(crate) fn intern_ascii_literal(bytes: &[u8]) -> *const StringHeader {
 /// Only strings created by `js_string_append` get refcount=1. When a string pointer is
 /// copied to another variable, codegen calls `js_string_addref_if_heap_string` to set refcount=0 (shared).
 ///
-/// `flags`: STRING_FLAG_HAS_LONE_SURROGATES (=1) marks WTF-8 strings with lone surrogates;
-/// bits 5..11 brand an asymmetric `KeyObject` ([`mark_as_asymmetric_key`]).
+/// `flags`: STRING_FLAG_HAS_LONE_SURROGATES (=1) marks WTF-8 strings with lone surrogates.
 #[repr(C)]
 pub struct StringHeader {
     /// Length in UTF-16 code units (JS `.length` semantics). At offset 0 for inline codegen.

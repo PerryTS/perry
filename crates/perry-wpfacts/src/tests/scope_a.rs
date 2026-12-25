@@ -126,10 +126,14 @@ fn f_promise_members_proven() {
 }
 
 #[test]
-fn f_thenable_not_proven() {
+fn f_thenable_names_no_one_member() {
     let src = "function main() { const p: any = process.argv.length > 5 ? Promise.resolve(1) \
         : { then(f: any) { return f(1); } }; return p.then((x: number) => x + 1); }\nmain();";
-    none(src, "then", true);
+    // Promise.prototype.then for the Promise, the literal's own method for the
+    // literal: decided per kind of receiver at run time, never one member.
+    let pf = one(src);
+    let v = verdicts(&pf, "then", true);
+    assert_eq!(v, [Verdict::PerKind], "{}", pf.dump_text());
 }
 
 #[test]

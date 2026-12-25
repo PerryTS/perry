@@ -164,10 +164,23 @@ pub(super) fn compose(
                                 let lits = (0..sg.params.len().saturating_sub(args.fixed as usize))
                                     .map(|k| m.index_literal(k as u32))
                                     .collect::<Vec<_>>();
-                                SpreadPos { args, lits }
+                                let rest = (sg.rest != NO_NODE
+                                    && !has_arguments
+                                    && m.rest_spread_applies(&args, sg.params.len()))
+                                .then(|| {
+                                    let any = crate::solve::rest_spread_any_off(m);
+                                    let site = (!any).then(|| {
+                                        let site = m.anon_store_site();
+                                        m.rest_spread_sites.insert(site);
+                                        site
+                                    });
+                                    (site, sg.params.len() as i32 - args.fixed as i32)
+                                });
+                                SpreadPos { args, lits, rest }
                             });
                     let call = &s.calls[*ci].1;
-                    let slot_keys: Vec<Key> = match call.spread.is_empty() && exact {
+                    let rest_pos = spread_pos.as_ref().is_some_and(|p| p.rest.is_some());
+                    let slot_keys: Vec<Key> = match (call.spread.is_empty() && exact) || rest_pos {
                         true => (first..call.args.len().max(first))
                             .map(|i| {
                                 Key::Named(m.internal_atom(&format!("[[Index{}]]", i - first)))
@@ -218,6 +231,11 @@ pub(super) fn compose(
 pub(super) struct SpreadPos {
     args: crate::model::SpreadPosArgs,
     lits: Vec<NodeId>,
+    /// Rule R-SPREAD-REST (`Model::rest_spread_bind`): the spread binds the
+    /// callee's rest array by position: the site of the store into its
+    /// elements (`Model::rest_spread_sites`; none under the negative
+    /// control) and `d`, the named parameters minus the plain arguments.
+    rest: Option<(Option<SiteId>, i32)>,
 }
 
 /// Copy `g`'s summary into `s` over fresh slots and wire call `ci`'s
@@ -358,7 +376,15 @@ pub(super) fn expand(
                 region: call.region,
             },
         ));
-        if let Some((r, key, site, _)) = rest {
+        // Rule R-SPREAD-REST: a positional spread's values enter the
+        // elements by the store that moves none.
+        let rest_pos = spread_pos.and_then(|p| p.rest);
+        let elems_site = match (rest, rest_pos) {
+            (Some((.., site, _)), None) => Some(site),
+            (Some(_), Some((site, _))) => site,
+            (None, _) => None,
+        };
+        if let (Some((r, key, ..)), Some(site)) = (rest, elems_site) {
             s.cons.push((
                 r,
                 Cons::Store {
@@ -401,6 +427,20 @@ pub(super) fn expand(
             },
         ));
         let (joined, src) = (sp_pos.args.joined, sp_pos.args.src);
+        // Rule R-SPREAD-REST: the rest array's index slots take the
+        // spread's positions (`solve/rest_spread.rs`).
+        if let (Some((r, ..)), Some((_, d))) = (rest, rest_pos) {
+            s.cons.push((
+                r,
+                Cons::RestSpread {
+                    src,
+                    joined,
+                    foreign: other_elems,
+                    d,
+                    region: call.region,
+                },
+            ));
+        }
         for (i, ds) in dsts.iter().enumerate() {
             if caps.get(i).copied().flatten().is_some() {
                 continue;

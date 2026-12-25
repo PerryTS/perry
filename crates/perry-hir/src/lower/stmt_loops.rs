@@ -722,26 +722,7 @@ pub(super) fn lower_stmt_for_of_inner(
         false
     };
 
-    // Detect whether the called generator was an `async function*`.
-    // Async generators always return `Promise<{value, done}>` from
-    // `.next()`, so the iterator-protocol loop must `await` each
-    // call before reading `.value` / `.done`. Either the user
-    // wrote `for await (...)` (SWC `is_await`) or the callee was
-    // declared async — both must trigger awaiting.
-    let callee_is_async_gen = if let ast::Expr::Call(call) = &*for_of_stmt.right {
-        if let ast::Callee::Expr(callee_expr) = &call.callee {
-            if let ast::Expr::Ident(ident) = &**callee_expr {
-                ctx.async_generator_func_names.contains(ident.sym.as_ref())
-            } else {
-                false
-            }
-        } else {
-            false
-        }
-    } else {
-        false
-    };
-    let needs_await = for_of_stmt.is_await || callee_is_async_gen;
+    let needs_await = for_of_stmt.is_await;
 
     let is_timer_promises_interval_call = for_of_stmt.is_await
         && if let ast::Expr::Call(call) = &*for_of_stmt.right {
@@ -853,12 +834,10 @@ pub(super) fn lower_stmt_for_of_inner(
                 method: "iterator".to_string(),
                 args: vec![],
             }
-        } else if for_of_stmt.is_await && is_generator_call && !callee_is_async_gen {
-            // A sync generator used by `for await` must be adapted through
-            // CreateAsyncFromSyncIterator. Awaiting only its raw `next()`
-            // result does not await `result.value`, and therefore neither
-            // preserves a rejected yielded promise nor closes the generator.
-            Expr::GetAsyncIterator(Box::new(iter_expr))
+        } else if is_generator_call {
+            // `for await` adapts a sync generator with CreateAsyncFromSyncIterator,
+            // which awaits each yielded value and closes the generator.
+            iterator_of_call(ctx, iter_expr, for_of_stmt.is_await)
         } else {
             iter_expr
         };
@@ -961,6 +940,7 @@ pub(super) fn lower_stmt_for_of_inner(
             Some(ast::Pat::Ident(ident)) => {
                 let name = ident.id.sym.to_string();
                 let id = ctx.define_head_binding(head_is_var, &name, Type::Any, ident.id.span);
+                ctx.mark_head_immutable(&for_of_stmt.left, &[(name.clone(), id)]);
                 body_stmts.push(Stmt::Let {
                     lexical: false,
                     byte_offset: for_of_stmt.span.lo.0,
@@ -976,6 +956,7 @@ pub(super) fn lower_stmt_for_of_inner(
                 // reference them, then emit destructuring assignments.
                 let mut var_ids = Vec::new();
                 crate::lower::collect_head_pattern_leaves(ctx, pat, head_is_var, &mut var_ids);
+                ctx.mark_head_immutable(&for_of_stmt.left, &var_ids);
                 let mut var_idx = 0usize;
                 emit_for_of_pattern_binding(
                     ctx,
@@ -1079,33 +1060,8 @@ pub(super) fn lower_stmt_for_of_inner(
     // for (const ch of "hello") — each iteration yields a 1-char string via str[i].
     let is_string_iter = is_ast_string_expr(ctx, &for_of_stmt.right);
 
-    // `for (const [k, v] of h)` where h is a Headers handle: WHATWG
-    // Fetch spec says iteration of a Headers object yields `[key,
-    // value]` pairs sorted by key. Without this rewrite, for-of falls
-    // through to the generic array path and reads `.length` on the
-    // raw handle (returns 0 → silent empty loop). Refs #576.
-    let is_headers_iter = match &*for_of_stmt.right {
-        ast::Expr::Ident(ident) => matches!(
-            ctx.lookup_native_instance(ident.sym.as_ref()),
-            Some((_, "Headers"))
-        ),
-        _ => false,
-    };
-
     // Lower the iterable expression (the array)
     let arr_expr = lower_expr(ctx, &for_of_stmt.right)?;
-    let arr_expr = if is_headers_iter {
-        Expr::NativeMethodCall {
-            byte_offset: for_of_stmt.span.lo.0,
-            module: "Headers".to_string(),
-            class_name: Some("Headers".to_string()),
-            object: Some(Box::new(arr_expr)),
-            method: "entries".to_string(),
-            args: vec![],
-        }
-    } else {
-        arr_expr
-    };
 
     // Issue #302: resolve iterable type from either local var or
     // class instance field (`this.someMap`), plus #311's plain object
@@ -1193,14 +1149,14 @@ pub(super) fn lower_stmt_for_of_inner(
     //
     // We deliberately DON'T wrap the statically-resolved kinds handled
     // above (Map/Set/typed-array via their own paths, strings via
-    // code-point materialization, Headers via its entries rewrite) nor proven arrays — those keep their existing fast paths.
+    // code-point materialization) nor proven arrays: those keep their
+    // existing fast paths.
     let proven_array = match &iterable_type {
         Some(Type::Array(_)) => true,
         Some(Type::Generic { base, .. }) => base == "Array",
         _ => false,
     };
     let needs_runtime_iterator = !is_string_iter
-        && !is_headers_iter
         && !is_iterable_map
         && !is_iterable_set
         && !is_iterable_typed_array
@@ -1400,10 +1356,6 @@ pub(super) fn lower_stmt_for_of_inner(
                             elem_type.clone(),
                             ident.id.span,
                         );
-                        if var_decl.kind == ast::VarDeclKind::Const {
-                            // `for (const x of …) { x = 1; }` → TypeError.
-                            ctx.mark_local_immutable(id);
-                        }
                         vec![(name, id)]
                     }
                     ast::Pat::Array(arr_pat) => {
@@ -1469,6 +1421,8 @@ pub(super) fn lower_stmt_for_of_inner(
         ast::ForHead::Pat(_) => Vec::new(),
         _ => return Err(anyhow!("Unsupported for-of left-hand side")),
     };
+    // `for (const x of …) { x = 1; }` → TypeError.
+    ctx.mark_head_immutable(&for_of_stmt.left, &var_ids);
 
     // `for (<expr-or-pattern> of …)` heads (bare ident, member expr,
     // destructuring assignment): resolve the target before the body so any

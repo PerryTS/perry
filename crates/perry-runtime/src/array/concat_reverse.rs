@@ -612,11 +612,10 @@ pub extern "C" fn js_array_fill(arr: *mut ArrayHeader, value: f64) -> *mut Array
 ///
 /// The store is grown to `end` when that stays dense: the range starts within
 /// the indexed-store gap limit of the store's end, or covers at least as many
-/// slots as the gap it leaves, and no index property already sits past the
-/// store (reads below `capacity` skip the named table, so growing over one would
-/// hide it). Otherwise, and when growth is refused (sealed, frozen, not
-/// extensible), each index goes through the ordinary extending store, which
-/// keeps its sparse and integrity rules.
+/// slots as the gap it leaves. An index property past the store moves into its
+/// slot when the growth covers it. Otherwise, and when growth is refused
+/// (sealed, frozen, not extensible), each index goes through the ordinary
+/// extending store, which keeps its sparse and integrity rules.
 ///
 /// # Safety
 /// `arr` is a live, forwarding-resolved array and `start <= end <= length`.
@@ -634,9 +633,7 @@ unsafe fn fill_slots(
         let value_handle = scope.root_nanbox_f64(value);
         let capacity = (*arr).capacity as usize;
         let gap = start.saturating_sub(capacity);
-        if (gap <= super::indexing_support::DENSE_ARRAY_GAP_LIMIT as usize || end - start >= gap)
-            && !super::named_props::array_has_sparse_index_properties_resolved(arr)
-        {
+        if gap <= super::indexing_support::DENSE_ARRAY_GAP_LIMIT as usize || end - start >= gap {
             arr = clean_arr_ptr_mut(js_array_grow(arr, end as u32));
         }
         if end > (*arr).capacity as usize {

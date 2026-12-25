@@ -22,6 +22,7 @@
 //! and have no sound empty form, so an omitted one routes through the normal
 //! lowering helper (defined error) rather than fabricating a struct.
 
+use crate::lower_call::extern_func::lower_number_array_param;
 use anyhow::Result;
 use perry_api_manifest::NativeAbiType;
 use perry_hir::Expr;
@@ -89,6 +90,18 @@ pub(super) fn pad_omitted_native_params(
                     arg_types,
                 )
             }
+            NativeAbiType::NumberArray { .. } => {
+                let undefined = double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
+                lower_number_array_param(
+                    ctx,
+                    descriptor,
+                    *idx,
+                    abi_slot_index,
+                    &undefined,
+                    lowered,
+                    arg_types,
+                )
+            }
             // `String` and `Json` both occupy a single `*const StringHeader`
             // slot; a null header decodes to `None`/empty in the wrapper
             // (`read_string`/serde null-check), the right "absent" value.
@@ -120,10 +133,13 @@ pub(super) fn pad_omitted_native_params(
             | NativeAbiType::I64String
             | NativeAbiType::U64
             | NativeAbiType::USize
+            | NativeAbiType::BigU64
+            | NativeAbiType::BigI64
             | NativeAbiType::ISize
             | NativeAbiType::Ptr
             | NativeAbiType::HandleId
             | NativeAbiType::Handle(_)
+            | NativeAbiType::NativeObject(_)
             | NativeAbiType::Promise(_) => {
                 lowered.push("0".to_string());
                 arg_types.push(I64);

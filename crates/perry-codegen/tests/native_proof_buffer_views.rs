@@ -2018,8 +2018,9 @@ fn bounded_buffer_read_modify_write_keeps_inline_byte_store() {
     for (copy, label, access) in [
         (&ir[fast_at..slow_at], "bufacc.inbounds.", " = load i8, "),
         (&ir[fast_at..slow_at], "bufacc.inbounds.", "  store i8 "),
-        (&ir[slow_at..], "u8c.getv.load.", " = load i8, "),
-        (&ir[slow_at..], "u8c.set.store.", "  store i8 "),
+        // The backing store may be shared, so these are `unordered`.
+        (&ir[slow_at..], "u8c.getv.load.", " = load atomic i8, "),
+        (&ir[slow_at..], "u8c.set.store.", "  store atomic i8 "),
     ] {
         let block = copy
             .split("\n\n")

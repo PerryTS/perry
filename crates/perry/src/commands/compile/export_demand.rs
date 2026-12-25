@@ -63,10 +63,10 @@ pub(super) fn visit(
     let state = &mut ctx.export_demand;
     match &state.plan {
         None => {
-            state.summaries.insert(
-                canonical.to_path_buf(),
-                summary::summarize(module, cjs_wrapped),
-            );
+            let mut summary = summary::summarize(module, cjs_wrapped);
+            summary.prunable &=
+                !perry_hir::native_mode::is_native(module, &canonical.to_string_lossy());
+            state.summaries.insert(canonical.to_path_buf(), summary);
             None
         }
         Some(plan) => {

@@ -862,7 +862,10 @@ pub fn init_transform_in_place(stream: f64, opts: f64) {
 
 /// First stream use of a LazyTransform. The ordinary stream flags are the
 /// initialization proof; there is no extra latch or native state machine.
+/// Every stream method and accessor starts here, so a replaced
+/// `_readableState` is followed here too.
 pub(crate) fn ensure_lazy_stream(stream: f64) -> f64 {
+    follow_replaced_state(stream);
     if !crate::node_stream::native_hooks::hooks_of(stream).is_some_and(|hooks| hooks.lazy)
         || get_hidden_value(stream, hidden_readable_flag_key()).is_some()
     {

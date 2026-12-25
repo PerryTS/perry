@@ -2,8 +2,6 @@
 //! `ClientRequest` constructor takes from it: the protocol it accepts and the
 //! port it defaults to.
 
-use std::collections::HashMap;
-
 use super::*;
 use crate::agent::AgentHandle;
 
@@ -26,7 +24,7 @@ unsafe extern "C-unwind" {
     fn js_new_function_construct(function: f64, args: *const f64, args_len: usize) -> f64;
 }
 
-fn option(options: f64, name: &'static str) -> f64 {
+pub(crate) fn option(options: f64, name: &'static str) -> f64 {
     if is_string_value(options) {
         return f64::from_bits(TAG_UNDEFINED);
     }
@@ -49,13 +47,12 @@ unsafe fn global_agent(module: &str) -> f64 {
     }
 }
 
-/// The value `req.agent` holds: `options.agent`, or the module's current
+/// The value `req.agent` holds: `agent`, which is `options.agent`, or the module's current
 /// `globalAgent` unless the request brings its own `createConnection`.
 /// `agent: false` is a new Agent of the class `globalAgent` has, so what the
 /// program did to that class applies to it.
-unsafe fn resolve(options: &perry_ffi::TransientRootedNanbox, module: &str) -> f64 {
+unsafe fn resolve(agent: f64, options: &perry_ffi::TransientRootedNanbox, module: &str) -> f64 {
     unsafe {
-        let agent = option(options.get(), "agent");
         if agent.to_bits() == JsValue::FALSE.bits() {
             let class = perry_ffi::runtime_get(global_agent(module), b"constructor");
             return js_new_function_construct(class, std::ptr::null(), 0);
@@ -73,6 +70,8 @@ pub(crate) struct Settled {
     /// The agent serves this request alone and keeps no socket.
     pub(crate) single: bool,
     pub(crate) url: String,
+    /// The host the `Host` header names.
+    pub(crate) host: String,
 }
 
 /// Resolve the request's agent, check that it speaks the target's protocol and
@@ -82,13 +81,13 @@ pub(crate) unsafe fn settle(
     target: &Target,
     module: &'static str,
     scheme: &str,
-    headers: &mut HashMap<String, String>,
 ) -> Settled {
     let scope = perry_ffi::TransientRootScope::enter();
     let options = scope.root_nanbox(options);
     unsafe {
-        let agent = scope.root_nanbox(resolve(&options, module));
-        let single = option(options.get(), "agent").to_bits() == JsValue::FALSE.bits()
+        let given = scope.root_nanbox(option(options.get(), "agent"));
+        let agent = scope.root_nanbox(resolve(given.get(), &options, module));
+        let single = given.get().to_bits() == JsValue::FALSE.bits()
             && js_is_truthy(agent::connect::get(agent.get(), b"keepAlive")) == 0;
         agent::connect::check_agent(agent.get());
         let speaks = agent_protocol(agent.get());
@@ -98,15 +97,16 @@ pub(crate) unsafe fn settle(
         {
             None
         } else {
-            let own = !is_nullish(option(options.get(), "agent"));
+            let own = !is_nullish(given.get());
             check_protocol(speaks, target, own, scheme);
             default_port(&agent, &options)
         };
-        let url = settle_port(target, default, headers);
+        let (url, host) = settle_port(target, default);
         Settled {
             agent: agent.get(),
             single,
             url,
+            host,
         }
     }
 }
@@ -161,14 +161,21 @@ pub(crate) unsafe fn pool(agent: f64, scheme: &str) -> Handle {
     unsafe {
         if scheme == "https"
             && JsValue::from_bits(agent.get().to_bits()).is_pointer()
-            && (native(agent.get()) != 0
-                || global_agent("https").to_bits() == agent.get().to_bits())
+            && has_options(agent.get())
         {
             let limit = agent::connect::get(agent.get(), b"maxCachedSessions");
             agent::set_max_cached_sessions(handle, limit);
         }
     }
     handle
+}
+
+/// Whether an https request takes the options of this agent: Perry's own
+/// `globalAgent` is an object without a native agent.
+pub(crate) unsafe fn has_options(agent: f64) -> bool {
+    let scope = perry_ffi::TransientRootScope::enter();
+    let agent = scope.root_nanbox(agent);
+    native(agent.get()) != 0 || unsafe { global_agent("https") }.to_bits() == agent.get().to_bits()
 }
 
 /// `agent.protocol` as Node prints it, `None` when it is falsy.
@@ -252,28 +259,22 @@ unsafe fn default_port(
     }
 }
 
-/// The URL with its port. Node's Host header leaves out the default port and
-/// the transport's leaves out the scheme's, so where they differ it is set here.
-fn settle_port(
-    target: &Target,
-    default: Option<u16>,
-    headers: &mut HashMap<String, String>,
-) -> String {
+/// The URL with its port, and the `Host` header, which leaves out the default
+/// port of the agent rather than that of the scheme.
+fn settle_port(target: &Target, default: Option<u16>) -> (String, String) {
     let scheme_port = if target.scheme == "https" { 443 } else { 80 };
     let port = target
         .port
         .clone()
         .or_else(|| Some(default?.to_string()).filter(|_| default != Some(scheme_port)));
-    if let Some(default) = default.filter(|default| *default != scheme_port) {
-        let is = |other: u16| port.as_deref().and_then(|port| port.parse().ok()) == Some(other);
-        let explicit = headers.keys().any(|name| name.eq_ignore_ascii_case("host"));
-        if !explicit && is(default) {
-            headers.insert("Host".to_string(), target.host.clone());
-        } else if !explicit && is(scheme_port) {
-            headers.insert("Host".to_string(), format!("{}:{scheme_port}", target.host));
-        }
+    let used = port
+        .as_deref()
+        .map_or(Some(scheme_port), |port| port.parse().ok());
+    let mut host = target.authority();
+    if let Some(used) = used.filter(|used| *used != default.unwrap_or(scheme_port)) {
+        host = format!("{host}:{used}");
     }
-    target.url(port.as_deref())
+    (target.url(port.as_deref()), host)
 }
 
 /// Record `req.agent` on the new request.
@@ -307,26 +308,28 @@ mod tests {
     #[test]
     fn the_host_header_leaves_out_only_the_default_port() {
         let settled = |options: serde_json::Value, default| {
-            let mut headers = HashMap::new();
-            let target = Target::new(None, &options, "http");
-            let url = settle_port(&target, default, &mut headers);
-            (url, headers.remove("Host"))
+            settle_port(&Target::new(None, &options, "http"), default)
         };
         let explicit = serde_json::json!({"host": "h", "port": 80});
         let absent = serde_json::json!({"host": "h"});
+        let is = |url: &str, host: &str| (url.to_string(), host.to_string());
         assert_eq!(
             settled(explicit.clone(), Some(8080)),
-            ("http://h:80/".into(), Some("h:80".into()))
+            is("http://h:80/", "h:80")
         );
         assert_eq!(
             settled(absent.clone(), Some(8080)),
-            ("http://h:8080/".into(), Some("h".into()))
+            is("http://h:8080/", "h")
         );
         assert_eq!(
             settled(serde_json::json!({"host": "h", "port": 8080}), Some(8080)),
-            ("http://h:8080/".into(), Some("h".into()))
+            is("http://h:8080/", "h")
         );
-        assert_eq!(settled(explicit, Some(80)), ("http://h:80/".into(), None));
-        assert_eq!(settled(absent, None), ("http://h/".into(), None));
+        assert_eq!(settled(explicit, Some(80)), is("http://h:80/", "h"));
+        assert_eq!(settled(absent, None), is("http://h/", "h"));
+        assert_eq!(
+            settled(serde_json::json!({"host": "::1", "port": 81}), Some(80)),
+            is("http://[::1]:81/", "[::1]:81")
+        );
     }
 }

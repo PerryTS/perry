@@ -180,7 +180,7 @@ impl EcdhError {
 
 /// `value` in the words of Node's `util.format("%s", value)`.
 unsafe fn format_argument(value: f64) -> String {
-    if perry_runtime::string::asymmetric_key_meta(value).is_some() {
+    if perry_runtime::key_object::asymmetric_key_meta(value).is_some() {
         return super::mac::inspected(value);
     }
     let text = if JSValue::from_bits(value.to_bits()).is_any_string() {
@@ -519,7 +519,7 @@ pub unsafe fn dispatch_verify(handle: i64, method: &str, args: &[f64]) -> f64 {
             let options = KeyOptions::read(&key);
             let key = PublicKeyMaterial::from_argument(key.get_nanbox_f64(), KeyArg::PUBLIC);
             let signature = signature.get_nanbox_f64();
-            if !is_byte_source(signature) {
+            if !is_byte_source(signature) || perry_runtime::validators::is_key(signature) {
                 drop(key);
                 throw_not_bytes(signature, "signature");
             }

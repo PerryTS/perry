@@ -64,6 +64,9 @@ pub(super) struct RequireSites {
     /// Names the module body declares as a function, in any block, or in more
     /// than one `var` ([`BodyVars`]).
     pub(super) redeclared: HashSet<String>,
+    /// The identifiers of a source that has a `\u` escape, which can hide a
+    /// name from a search of the text. Empty for any other source.
+    pub(super) escaped_names: Vec<String>,
 }
 
 fn analyze(
@@ -86,6 +89,7 @@ fn analyze(
             destructured_calls: Vec::new(),
             dead: HashSet::new(),
             redeclared: HashSet::new(),
+            escaped_names: Vec::new(),
         };
     };
     let mut visitor = Requires::default();
@@ -151,6 +155,22 @@ fn analyze(
             .collect(),
         dead,
         redeclared: BodyVars::redeclared(&module),
+        escaped_names: if source.contains("\\u") {
+            let mut names = Names::default();
+            module.visit_with(&mut names);
+            names.0
+        } else {
+            Vec::new()
+        },
+    }
+}
+
+#[derive(Default)]
+struct Names(Vec<String>);
+
+impl Visit for Names {
+    fn visit_ident(&mut self, id: &ast::Ident) {
+        self.0.push(id.sym.to_string());
     }
 }
 

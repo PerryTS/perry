@@ -24,9 +24,6 @@ pub(crate) const ARRAY_BUFFER_KEY: &str = "#<perry:array-buffer>";
 pub(crate) const VIEW_OWNER_KEY: &str = "#<perry:view-owner>";
 pub(crate) const PIN_OVERFLOW_KEY: &str = "#<perry:pin-overflow>";
 pub(crate) const PROTOTYPE_KEY: &str = "#<perry:prototype>";
-/// Marks the ArrayBuffer a `WebAssembly.Memory` publishes: only the memory
-/// itself may detach it.
-pub(crate) const WASM_MEMORY_KEY: &str = "#<perry:wasm-memory>";
 
 const _: () = assert!(std::mem::size_of::<BufferHeader>() == crate::codegen_abi::BYTES_STORE);
 const _: () = assert!(std::mem::offset_of!(BufferHeader, link) == crate::codegen_abi::BYTES_LINK);
@@ -607,6 +604,26 @@ pub(crate) unsafe fn sabotage_inline_copy(value: f64, input: &[u8]) {
 pub(crate) fn store_alloc(brand: u8, len: u32, init: Init<'_>) -> *mut BufferHeader {
     crate::family_never::byte_cell_birth();
     store_alloc_cell(brand, len, init)
+}
+
+/// Only the memory may detach this ArrayBuffer. This is independent of
+/// Node's `markAsUntransferable`, which JavaScript can query.
+const WASM_MEMORY: u16 = 1 << 6;
+
+pub(crate) fn wasm_memory_buffer(data: *mut u8, len: u32) -> *mut BufferHeader {
+    let buffer = store_alloc(
+        crate::gc::GC_TYPE_BUFFER_ARRAY_BUFFER,
+        len,
+        Init::Foreign(data),
+    );
+    assert!(!buffer.is_null(), "a foreign ArrayBuffer cell");
+    unsafe { (*header(buffer as usize))._reserved |= WASM_MEMORY };
+    buffer
+}
+
+pub(crate) fn is_wasm_memory_buffer(addr: usize) -> bool {
+    layout::byte_cell_type(addr) == Some(crate::gc::GC_TYPE_BUFFER_ARRAY_BUFFER)
+        && unsafe { (*header(addr))._reserved & WASM_MEMORY != 0 }
 }
 
 /// A zeroed typed-array cell that is a private workspace of the runtime and

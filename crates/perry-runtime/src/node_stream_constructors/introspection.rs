@@ -22,6 +22,7 @@ use crate::value::JSValue;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_is_disturbed(stream: f64) -> f64 {
+    follow_replaced_state(stream);
     // Node: `readableDidRead || readableAborted` (#11212).
     if get_hidden_value(stream, hidden_disturbed_key())
         .is_some_and(|v| crate::value::js_is_truthy(v) != 0)
@@ -35,6 +36,7 @@ pub extern "C" fn js_node_stream_is_disturbed(stream: f64) -> f64 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_is_errored(stream: f64) -> f64 {
+    follow_replaced_state(stream);
     // node asks `errorEmitted` first: false until the 'error' event ran.
     if readable_hidden_error(stream).is_some() {
         f64::from_bits(TAG_TRUE)
@@ -50,6 +52,7 @@ pub extern "C" fn js_node_stream_is_errored(stream: f64) -> f64 {
 /// flag at construction and the ended/errored bits as methods run.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_is_readable(stream: f64) -> f64 {
+    follow_replaced_state(stream);
     if get_hidden_value(stream, hidden_readable_flag_key()).is_none() {
         return f64::from_bits(TAG_NULL);
     }

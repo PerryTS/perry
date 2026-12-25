@@ -280,6 +280,18 @@ fn rewrite_root_access(
     None
 }
 
+/// The operation of a trimmed instruction line, without the result it defines:
+/// one look at the head of the line for a question the text passes ask about
+/// every line several times.
+fn operation(trimmed: &str) -> &str {
+    if trimmed.starts_with('%') {
+        if let Some((_, operation)) = trimmed.split_once('=') {
+            return operation.trim_start();
+        }
+    }
+    trimmed
+}
+
 /// Compute a conservative set of active logical shadow slots before each IR
 /// line. Joins use union ("active on any incoming path"), so a stale local can
 /// be retained but a live root cannot be omitted.
@@ -325,9 +337,10 @@ fn lower_roots_for_rs4gc(
         }
 
         // Fail closed: any other appearance of a root alloca name.
-        if line
-            .split(|c: char| !is_local_name_char(c))
-            .any(|tok| roots.contains(tok))
+        if !roots.is_empty()
+            && line
+                .split(|c: char| !is_local_name_char(c))
+                .any(|tok| tok.starts_with('%') && roots.contains(tok))
         {
             return None;
         }
@@ -335,10 +348,8 @@ fn lower_roots_for_rs4gc(
         // Audited non-collecting callees become RS4GC leaf calls: the pass
         // will not treat them as safepoints, transferring the call-effect
         // table wholesale. AllocNoReentry keeps its contract gating.
-        let is_call = trimmed.starts_with("call ")
-            || trimmed.contains(" = call ")
-            || trimmed.starts_with("tail call ")
-            || trimmed.contains(" = tail call ");
+        let operation = operation(trimmed);
+        let is_call = operation.starts_with("call ") || operation.starts_with("tail call ");
         // Inline asm must be marked leaf explicitly: RS4GC otherwise rewrites
         // it into a statepoint whose callee is the asm value, which the
         // verifier rejects outright ("Cannot take the address of an inline
@@ -346,19 +357,13 @@ fn lower_roots_for_rs4gc(
         // emit zero-instruction asm barriers.
         // A slow arm's call says `cold` after its argument list
         // (`LlBlock::push_inst`); it is the same call for the leaf mark.
-        let bare = crate::gc_call_effects::before_cold_site(trimmed);
-        if is_call && bare.ends_with(')') && trimmed.contains(" asm ") {
-            out.push_str(line.trim_end());
-            out.push_str(" \"gc-leaf-function\"\n");
-            continue;
-        }
-        if is_call && bare.ends_with(')') && !trimmed.contains(" asm ") {
-            if let Some(callee) = direct_callee_name(line) {
-                if audited_leaf_callee(gc, callee) {
-                    out.push_str(line.trim_end());
-                    out.push_str(" \"gc-leaf-function\"\n");
-                    continue;
-                }
+        if is_call && crate::gc_call_effects::before_cold_site(trimmed).ends_with(')') {
+            let leaf = trimmed.contains(" asm ")
+                || direct_callee_name(line).is_some_and(|callee| audited_leaf_callee(gc, callee));
+            if leaf {
+                out.push_str(line.trim_end());
+                out.push_str(" \"gc-leaf-function\"\n");
+                continue;
             }
         }
         if let Some(marked) = leaf_marked_invoke(gc, line) {
@@ -404,7 +409,7 @@ fn audited_leaf_callee(gc: &crate::gc_call_effects::GcEffects, callee: &str) -> 
 fn leaf_marked_invoke(gc: &crate::gc_call_effects::GcEffects, line: &str) -> Option<String> {
     let line = line.trim_end();
     let trimmed = line.trim_start();
-    if !(trimmed.starts_with("invoke ") || trimmed.contains(" = invoke ")) {
+    if !operation(trimmed).starts_with("invoke ") {
         return None;
     }
     let (head, edges) = line.split_at(line.rfind(" to label %")?);
@@ -829,7 +834,7 @@ entry:
         // — but they do not by themselves discriminate, because the fold this
         // guards against happens in the `-Os` pipeline that runs after the
         // rewrite, not inside it. The end-to-end discriminator is
-        // `tests/parity/language/object/test_gap_9499_rooted_key_across_closure_alloc.ts`.
+        // `tests/parity/language/object/rooted-key-across-closure-alloc.ts`.
         assert!(
             lowered.contains("asm \"\", \"=r,0\""),
             "every root reload must be laundered:\n{lowered}"

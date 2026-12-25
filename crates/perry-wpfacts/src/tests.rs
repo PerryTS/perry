@@ -12,6 +12,7 @@ mod act_closed;
 mod activation_paths;
 mod als1;
 mod annexb_accessors;
+mod annexb_define_rule;
 mod annexb_known_accessor;
 mod annexb_method_value;
 mod annexb_own_accessor;
@@ -66,6 +67,7 @@ mod body_identity;
 mod body_packets;
 mod bool_field_guard;
 mod booleans;
+mod born_iter;
 mod bound_call_memo;
 mod bound_class;
 mod bound_in_summary;
@@ -94,6 +96,7 @@ mod callback_origin;
 mod callback_this_arg;
 mod called_param_runs;
 mod callee_effect_reads;
+mod callee_site;
 mod captured;
 mod chw2_date_statics;
 mod chw4_has_instance;
@@ -122,6 +125,7 @@ mod const_key_read;
 mod const_key_set_store;
 mod const_numbers;
 mod constructed_functions;
+mod copy_edge;
 mod copy_len;
 mod core_error_own;
 mod create_exact;
@@ -135,6 +139,7 @@ mod ctor_returns_object;
 mod data_define_named;
 mod dce_reach;
 mod dead_arm;
+mod dead_arm_call;
 mod dead_copies;
 mod dead_dynamic_import;
 mod dead_fn;
@@ -331,6 +336,7 @@ mod native_fs;
 mod native_given_proto;
 mod native_given_runtime;
 mod native_member;
+mod native_parent_static;
 mod native_proto;
 mod native_regexp_proto;
 mod native_target_accessor;
@@ -345,6 +351,7 @@ mod node_v8_serde_prototype;
 mod not_error;
 mod not_instance;
 mod null_proto_box_key;
+mod null_this;
 mod num_key;
 mod numeric_key_names;
 mod numkey;
@@ -452,6 +459,7 @@ mod regexp_chain_methods;
 mod regexp_exec;
 mod registry_prefix_runs;
 mod replaceable_member;
+mod replacer_tail;
 mod req_names;
 mod require_literal_runs;
 mod respget1;
@@ -465,6 +473,7 @@ mod rest_instances;
 mod rest_per_call_site;
 mod rest_positions;
 mod rest_shift;
+mod rest_spread;
 mod root4162;
 mod runtime_errors;
 mod runtime_helpers;
@@ -509,7 +518,9 @@ mod summary;
 mod super_async_home;
 mod super_heritage;
 mod super_home_proto;
+mod super_homes;
 mod super_key;
+mod super_native_callee;
 mod super_spread;
 mod switch_const_runs;
 mod switch_mask_union;
@@ -520,6 +531,7 @@ mod ta_birth_prim;
 mod ta_elements;
 mod ta_key_miss;
 mod ta_kind_read;
+mod ta_owner_attached;
 mod ta_protos;
 mod ta_views;
 mod tdz_seed;
@@ -690,10 +702,17 @@ fn member_read_keeps_the_typeerror_arm() {
     assert_eq!(objects_of(&all), vec!["t.ts:A".to_string()], "{all:?}");
 }
 
+/// The template of the class written as `name`. The class of a block or function
+/// can be registered under `name$<number>`.
 fn tmpl<'a>(pf: &'a ProgramFacts, name: &str) -> &'a crate::TemplateFacts {
+    let written = format!(":{name}");
+    let is_number = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
     pf.templates
         .iter()
-        .find(|t| t.display.ends_with(&format!(":{name}")))
+        .find(|t| match t.display.rsplit_once('$') {
+            Some((class, number)) if is_number(number) => class.ends_with(&written),
+            _ => t.display.ends_with(&written),
+        })
         .unwrap_or_else(|| panic!("template {name} in\n{}", pf.dump_text()))
 }
 
@@ -1992,6 +2011,7 @@ mod host_performance_intl;
 mod host_stream_effects;
 mod http_layout_birth;
 mod http_server_object;
+mod module_esm_sync;
 mod native_fs_effects;
 mod native_fs_watch;
 mod native_module_ref;
@@ -2025,6 +2045,7 @@ mod animoom5;
 mod any_key_builtin_method;
 mod arguments_iterator;
 mod arr_absent;
+mod async_step_self_call;
 mod atomics_wait_decl;
 mod b1_conv;
 mod birth1;
@@ -2098,6 +2119,7 @@ mod hostval3;
 mod in1;
 mod key2;
 mod key_inherit;
+mod key_object;
 mod key_sym_ns;
 mod key_sym_read;
 mod keysym;
@@ -2194,14 +2216,18 @@ mod rb8;
 mod realm_ctor_value_new;
 mod realmval;
 mod received_text;
+mod recv_chain;
 mod refold1;
 mod regexp_statics;
 mod require_resolve_decl;
+/// Rule R-REST-OWN: a rest binding store writes the fresh array only.
+mod rest_own;
 mod rootkey;
 mod rulem1;
 mod run_births;
 mod runtime_held;
 mod scope_a;
+mod search_params_own_iterator;
 mod siteb1;
 mod siteb4;
 mod siteb5;
@@ -2230,12 +2256,14 @@ mod spread_projections;
 mod spread_proto_define;
 mod static_field_self_new;
 mod static_species_accessor;
+mod str_finite;
 mod subset_memo;
 mod substr1;
 mod super_ctor;
 mod switch_total;
 mod sym_define;
 mod sym_id;
+mod symbol_accessor_self_read;
 mod symfor_call;
 mod symglob1;
 mod symkey1;

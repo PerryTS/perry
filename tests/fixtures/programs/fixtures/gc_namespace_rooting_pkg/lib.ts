@@ -1,4 +1,4 @@
-// Companion module for test_gap_gc_namespace_and_computed_dispatch_rooting.ts
+// Companion module for language/object/gc/namespace-and-computed-dispatch-rooting.ts
 // (#7210 section 2). `import * as ns from "./lib"` in the entry module
 // forces `codegen/helpers.rs`'s `emit_namespace_populator` to run at this
 // module's init, staging every export below (a plain var, a function, a

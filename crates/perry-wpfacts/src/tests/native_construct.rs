@@ -5,9 +5,9 @@
 //! (ArraySpeciesCreate, 10.4.2.3). Only a program constructor is constructed
 //! this way: the realm's `%Array%` is the built-in's own array. `Array.from`
 //! of a program object with no `@@iterator` reads it as an array-like
-//! (23.1.2.1 step 5). CXCHK0 gap witnesses test_gap_7541,
-//! test_gap_array_from_roots_across_mapfn, test_gap_packed_loop_cached_receiver,
-//! test_gap_rest_bundle_and_map_fill, test_gap_array_holey_copy.
+//! (23.1.2.1 step 5). CXCHK0 gap witnesses language/array/array-subclass-inherited-statics,
+//! language/array/array-from-roots-across-mapfn, language/array/packed-loop-cached-receiver,
+//! language/function/rest-bundle-and-map-fill, language/array/array-holey-copy.
 
 use super::*;
 

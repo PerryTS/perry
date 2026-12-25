@@ -113,11 +113,20 @@ pub(crate) fn dynamic_value_class_id(value: f64) -> u32 {
 /// VALUE stash below applies the same rejection (`is_self_heritage_value`).
 #[unsafe(no_mangle)]
 pub extern "C" fn js_register_class_parent_dynamic(class_id: u32, parent_value: f64) {
+    // A re-entered body can evaluate the declaration before its first
+    // evaluation does: a prototype built then links to that call's parent.
+    let stale_link = !super::super::class_value::class_value_is_first_evaluation(class_id)
+        && stashed_dynamic_parent_value(class_id)
+            .is_some_and(|parent| parent.to_bits() != parent_value.to_bits())
+        && !class_decl_prototype_object(class_id).is_null();
     register_class_parent_dynamic(class_id, parent_value, true);
     // ClassDefinitionEvaluation fixes the instance prototype edge now,
     // before a later assignment can replace the superclass's prototype.
     // Store that edge on the existing prototype object, not a second table.
     class_decl_prototype_value(class_id);
+    if stale_link {
+        super::state::relink_decl_prototype(class_id);
+    }
 }
 
 /// ClassDefinitionEvaluation of `class C extends N` (N a global name the
@@ -474,6 +483,21 @@ pub(crate) unsafe fn class_object_define_members(
 /// statics on a class object.
 pub(crate) fn class_object_pinned_parent(obj: *const crate::object::ObjectHeader) -> Option<f64> {
     class_object_own_field_bytes(obj, CLASS_OBJECT_PARENT_KEY.as_bytes())
+}
+
+/// The `[[Prototype]]` a class object was created with: the class its
+/// evaluation extends, else `%Function.prototype%` (ECMA-262 15.7.14 step 8:
+/// a class without heritage, and one that extends `null`, is a function
+/// object of the realm). A later `Object.setPrototypeOf` is not asked here.
+pub(crate) fn class_object_birth_prototype(obj: *const crate::object::ObjectHeader) -> f64 {
+    class_object_pinned_parent(obj)
+        .filter(|parent| {
+            !matches!(
+                parent.to_bits(),
+                crate::value::TAG_NULL | crate::value::TAG_UNDEFINED
+            )
+        })
+        .unwrap_or_else(|| crate::object::class_value::base_function_prototype(Some(obj as usize)))
 }
 
 /// OWN-ONLY field read on a class object: scans the keys array directly and

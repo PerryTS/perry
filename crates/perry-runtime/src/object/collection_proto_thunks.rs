@@ -459,7 +459,7 @@ fn string_header_owned(sp: *const crate::string::StringHeader) -> String {
 /// `Name: message`. node prints a function receiver's SOURCE — perry keeps no
 /// source, so the native-code form is the closest stable rendering.
 /// Unclassifiable heap values fall back to `#<Object>`.
-fn render_incompatible_receiver(bits: u64) -> String {
+pub(crate) fn render_incompatible_receiver(bits: u64) -> String {
     use crate::value::JSValue;
     let value = f64::from_bits(bits);
     let jv = JSValue::from_bits(bits);
@@ -490,6 +490,18 @@ fn render_incompatible_receiver(bits: u64) -> String {
     }
     if crate::regex::regexp_data_of(crate::value::js_nanbox_pointer((ptr) as i64)).is_some() {
         return "[object RegExp]".to_string();
+    }
+    if let Some(kind) = crate::typedarray_hook_slots::lookup_typed_array_kind(ptr) {
+        // `%TypedArray%.prototype.toString` is Array's, so the tag is printed.
+        let name = crate::typedarray_hook_slots::name_for_kind(kind);
+        return format!("[object {name}]");
+    }
+    if crate::buffer::is_registered_buffer(ptr) {
+        return if crate::buffer::is_non_indexed_buffer_view(ptr) {
+            format!("#<{}>", crate::object::view_kind_name(ptr))
+        } else {
+            "[object Uint8Array]".to_string()
+        };
     }
     // Heap-header classification — only a real heap pointer above the
     // synthetic handle band may be dereferenced (mirrors `as_real_array`).
@@ -529,13 +541,32 @@ fn render_incompatible_receiver(bits: u64) -> String {
                 let key = crate::string::js_string_from_bytes(b"toString".as_ptr(), 8);
                 let obj = crate::value::JSValue::from_bits(handle.get_nanbox_f64().to_bits())
                     .as_pointer::<u8>() as *mut ObjectHeader;
-                if unsafe { super::own_data_field_by_name(obj, key) }.is_some() {
+                // V8 compares the function: `Object.prototype.toString` put back
+                // on an object or a class is no override.
+                let overrides = |value: u64| {
+                    let value = JSValue::from_bits(value);
+                    !value.is_pointer()
+                        || crate::closure::get_valid_func_ptr(value.as_pointer())
+                            != super::global_this::object_prototype_to_string_thunk as *const u8
+                };
+                let own = unsafe { super::own_data_field_by_name(obj, key) };
+                if own.is_some_and(|value| overrides(value.bits())) {
                     return "[object Object]".to_string();
                 }
                 let cid = unsafe { (*obj).class_id };
                 if cid != 0 {
                     if let Some(name) = crate::object::class_name_for_id(cid) {
                         if !name.is_empty() {
+                            let mut classes = std::iter::successors(Some(cid), |&id| {
+                                get_parent_class_id(id)
+                                    .filter(|&parent| parent != 0 && parent != id)
+                            });
+                            let inherited = classes.find_map(|id| {
+                                super::native_module::class_own_data_value(id, b"toString")
+                            });
+                            if own.is_none() && inherited.is_some_and(overrides) {
+                                return "[object Object]".to_string();
+                            }
                             return format!("#<{name}>");
                         }
                     }

@@ -58,28 +58,6 @@ fn thread_exit_releases_the_threads_tls_server_listener_and_once_entries() {
 
 #[cfg(feature = "crypto")]
 #[test]
-fn thread_exit_releases_the_threads_crypto_key_entries() {
-    unsafe extern "C" {
-        fn perry_test_11471_register_crypto_key() -> usize;
-        fn perry_test_11471_crypto_key_registered(buf_addr: usize) -> bool;
-    }
-    let (addr, present) = std::thread::spawn(|| unsafe {
-        let addr = perry_test_11471_register_crypto_key();
-        (addr, perry_test_11471_crypto_key_registered(addr))
-    })
-    .join()
-    .unwrap();
-    assert!(
-        present,
-        "the CryptoKey entry must exist while its thread lives"
-    );
-    assert!(
-        !unsafe { perry_test_11471_crypto_key_registered(addr) },
-        "a dead thread's CryptoKey entry outlived its Buffer"
-    );
-}
-
-#[test]
 fn thread_exit_releases_the_threads_worker_records() {
     use crate::worker_threads::thread_exit_probe as wt;
     let (worker_id, present) = std::thread::spawn(|| {

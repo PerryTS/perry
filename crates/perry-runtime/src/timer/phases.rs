@@ -188,6 +188,12 @@ pub(crate) fn run_check_phase() -> i32 {
         run_callback_entry(entry);
         fired += 1;
     }
+    // Each callback ends in a checkpoint, so one that is still held was held by
+    // this phase: its turn is in the next one, behind the immediates queued
+    // before the error.
+    if fired == 0 {
+        crate::promise::microtasks::run_held_checkpoint();
+    }
     // #input: dispatch buffered keyboard input on `process.stdin` at the same
     // safe event-loop point the callback phase always used. The reader thread
     // notifies on each keypress; this is a cheap empty-buffer check otherwise.
@@ -231,6 +237,7 @@ fn run_callback_entry(entry: Entry) {
         class,
         callback,
         js_handle,
+        job_receiver,
         args,
         mut context,
         async_id,
@@ -260,7 +267,7 @@ fn run_callback_entry(entry: Entry) {
     );
 
     enter_timer_callback_dispatch();
-    call_timer_callback_entry(&scope, id, callback, &args, &js_handle);
+    call_timer_callback_entry(&scope, id, callback, &args, &js_handle, job_receiver);
     // Node runs a microtask checkpoint after EACH macrotask callback, so a
     // `queueMicrotask`/`Promise.then` queued inside this callback runs before
     // the next timer fires.

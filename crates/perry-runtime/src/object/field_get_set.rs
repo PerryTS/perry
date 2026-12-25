@@ -243,6 +243,12 @@ pub(crate) fn is_fetch_subclass_body_method(name: &[u8]) -> bool {
     )
 }
 
+pub(crate) const CLASS_ID_BOXED_NUMBER: u32 = 0xFFFF_00D0;
+pub(crate) const CLASS_ID_BOXED_STRING: u32 = 0xFFFF_00D1;
+pub(crate) const CLASS_ID_BOXED_BOOLEAN: u32 = 0xFFFF_00D2;
+pub(crate) const CLASS_ID_BOXED_BIGINT: u32 = 0xFFFF_00D3;
+pub(crate) const CLASS_ID_BOXED_SYMBOL: u32 = 0xFFFF_00D4;
+
 // ── Topical sub-modules (issue #1103: keep every file < 2000 lines) ──
 mod accessors;
 pub(crate) use accessors::scan_accessor_receiver_override_root_mut;
@@ -262,7 +268,6 @@ pub(crate) use class_object_template::{
     evaluation_instance_layout, record_instance_link, set_static_method_home, static_method_value,
     template_instance, InternalKey, TemplateCell, TemplateInstance, CLASS_TEMPLATE_KEY,
 };
-mod crypto_key;
 pub(crate) mod entries_shape;
 pub(crate) mod enumeration;
 mod exotic_named_read;
@@ -358,10 +363,6 @@ pub(crate) use class_object_props::{
     class_object_prototype_value, class_object_registry_serves_static, class_object_source_text,
     define_class_object_own_properties,
 };
-pub(crate) use crypto_key::{
-    asymmetric_key_string_property, crypto_key_property_value, CLASS_ID_BOXED_BIGINT,
-    CLASS_ID_BOXED_BOOLEAN, CLASS_ID_BOXED_NUMBER, CLASS_ID_BOXED_STRING, CLASS_ID_BOXED_SYMBOL,
-};
 pub(crate) use enumeration::{
     canonical_array_index, canonical_array_index_bytes, ecma_own_key_order,
     instance_private_key_hidden, is_internal_runtime_key, is_internal_runtime_key_bytes,
@@ -443,36 +444,25 @@ mod buffer_ic_miss_tests {
         std::slice::from_raw_parts(data, (*ptr).byte_len as usize).to_vec()
     }
 
-    unsafe fn secret_buffer(len: usize) -> *mut crate::buffer::BufferHeader {
-        let buf =
-            crate::buffer::store::alloc_test(crate::gc::GC_TYPE_BUFFER_SECRET_KEY, len as u32);
-        crate::buffer::store::set_length(buf as usize, len as u32);
-
-        buf
-    }
-
     #[test]
-    fn secret_key_buffer_metadata_survives_ic_miss_for_aes_sizes() {
+    fn secret_key_members_survive_ic_miss_for_aes_sizes() {
+        let _lock = crate::gc::global_side_table_test_lock();
         unsafe {
             for len in [16usize, 24, 32] {
-                let buf = secret_buffer(len);
-                let ty = crate::object::field_get_set::get_field_miss(
-                    buf as *const ObjectHeader,
-                    key(b"type"),
-                );
-                assert_eq!(string_value_bytes(ty), b"secret");
-
-                let size = crate::object::field_get_set::get_field_miss(
-                    buf as *const ObjectHeader,
-                    key(b"symmetricKeySize"),
-                );
-                assert_eq!(size, len as f64);
-
-                let raw = dispatch_buffer_method(buf as usize, "export", std::ptr::null(), 0);
-                let raw_addr = (raw.to_bits() & 0x0000_FFFF_FFFF_FFFF) as *const ObjectHeader;
-                let raw_len =
-                    crate::object::field_get_set::get_field_miss(raw_addr, key(b"length"));
-                assert_eq!(raw_len, len as f64);
+                let scope = crate::gc::RuntimeHandleScope::new();
+                let secret = scope.root_nanbox_f64(crate::key_object::new_secret_key(
+                    zeroize::Zeroizing::new(vec![7; len]),
+                ));
+                let member = |name: &[u8]| {
+                    let name = key(name);
+                    let secret = secret.get_nanbox_f64().to_bits() & crate::value::POINTER_MASK;
+                    crate::object::field_get_set::get_field_miss(
+                        secret as *const ObjectHeader,
+                        name,
+                    )
+                };
+                assert_eq!(string_value_bytes(member(b"type")), b"secret");
+                assert_eq!(member(b"symmetricKeySize"), len as f64);
             }
         }
     }

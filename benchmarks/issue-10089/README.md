@@ -99,7 +99,7 @@ when changing checkouts.
 
 ## Semantic and GC validation
 
-`test_gap_10089_dataview_setter_fast_path.ts` covers both byte orders and all
+`language/data-view/dataview-setter-fast-path.ts` covers both byte orders and all
 numeric kinds, byte-level endianness, out-of-range and negative offsets,
 ToNumber strings/objects/abrupt completion, BigInt/Number type errors,
 ToBigInt-before-bounds ordering, detach during coercion, BigInt round trips, and

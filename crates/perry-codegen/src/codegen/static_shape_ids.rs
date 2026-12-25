@@ -23,6 +23,7 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Arc;
 
 use crate::runtime_abi::{SHAPE_ID_BASE, STATIC_SHAPE_ID_COUNT};
 
@@ -497,6 +498,53 @@ pub(crate) fn class_birth(
     }
 }
 
+/// The program's completed contents with their ids, as one module sees them.
+/// Never changed once installed: a new set is a new `Arc`, so what is derived
+/// from a set can be kept beside it (`layout_desc::methods`).
+#[derive(Default)]
+pub(crate) struct FinalIds {
+    ids: HashMap<BirthShape, u32>,
+    /// Class id -> its prototype content, from the first question on.
+    prototypes: std::sync::OnceLock<HashMap<u32, (u32, BirthShape)>>,
+}
+
+impl std::ops::Deref for FinalIds {
+    type Target = HashMap<BirthShape, u32>;
+    fn deref(&self) -> &Self::Target {
+        &self.ids
+    }
+}
+
+impl FromIterator<(BirthShape, u32)> for FinalIds {
+    fn from_iter<I: IntoIterator<Item = (BirthShape, u32)>>(ids: I) -> Self {
+        Self {
+            ids: ids.into_iter().collect(),
+            prototypes: Default::default(),
+        }
+    }
+}
+
+impl FinalIds {
+    fn prototype(&self, cid: u32) -> Option<(u32, BirthShape)> {
+        self.prototypes
+            .get_or_init(|| {
+                let mut out = HashMap::new();
+                for (shape, id) in &self.ids {
+                    if let BirthProto::Prototype(c, _) = shape.proto {
+                        out.entry(c).or_insert_with(|| (*id, shape.clone()));
+                    }
+                }
+                out
+            })
+            .get(&cid)
+            .cloned()
+    }
+}
+
+pub(crate) fn final_ids() -> Arc<FinalIds> {
+    MODULE_FINAL_IDS.with(|m| m.borrow().clone())
+}
+
 thread_local! {
     /// This module's own classes by keys global: the class each global was
     /// reserved for (`lower_module`). Compiler-internal; nothing of it is
@@ -510,7 +558,7 @@ thread_local! {
     /// structure). Set by `compile_module` for every module (empty when the
     /// driver assigned none).
     static MODULE_CONTENT_IDS: RefCell<HashMap<BirthShape, u32>> = RefCell::new(HashMap::new());
-    static MODULE_FINAL_IDS: RefCell<HashMap<BirthShape, u32>> = RefCell::new(HashMap::new());
+    static MODULE_FINAL_IDS: RefCell<Arc<FinalIds>> = RefCell::new(Default::default());
     /// Final records named by this module's finalizers or class-registration
     /// mints, including class prototypes that cannot use startup literal seeds.
     static MODULE_FINAL_USES: RefCell<BTreeMap<u32, BirthShape>> = RefCell::new(BTreeMap::new());
@@ -565,11 +613,13 @@ pub(crate) fn set_module_static_ids(
     };
     MODULE_CONTENT_IDS.with(|m| *m.borrow_mut() = assigned.iter().cloned().collect());
     MODULE_FINAL_IDS.with(|m| {
-        *m.borrow_mut() = assigned
-            .iter()
-            .filter(|(shape, _)| shape.is_completed())
-            .cloned()
-            .collect()
+        *m.borrow_mut() = Arc::new(
+            assigned
+                .iter()
+                .filter(|(shape, _)| shape.is_completed())
+                .cloned()
+                .collect(),
+        )
     });
     MODULE_STATIC_IDS.with(|m| *m.borrow_mut() = map);
     MODULE_PROGRAM_IDS.with(|m| *m.borrow_mut() = program.clone());
@@ -605,7 +655,7 @@ pub(crate) fn has_static_final_shapes() -> bool {
 }
 
 pub(crate) fn disable_static_final_shapes() {
-    MODULE_FINAL_IDS.with(|m| m.borrow_mut().clear());
+    MODULE_FINAL_IDS.with(|m| *m.borrow_mut() = Default::default());
 }
 
 /// The birth content of this module's class keys global `keys_global`, when
@@ -1097,12 +1147,7 @@ mod tests;
 
 /// A prototype candidate from the program-wide completed content set.
 pub(crate) fn static_prototype_identity(cid: u32) -> Option<(u32, BirthShape)> {
-    MODULE_FINAL_IDS.with(|m| {
-        m.borrow().iter().find_map(|(shape, id)| {
-            matches!(shape.proto, BirthProto::Prototype(c, _) if c == cid)
-                .then(|| (*id, shape.clone()))
-        })
-    })
+    MODULE_FINAL_IDS.with(|m| m.borrow().prototype(cid))
 }
 
 /// This module's static prototype contents (`BirthProto::Prototype`), by
@@ -1131,7 +1176,7 @@ pub(crate) fn static_prototype_layout(cid: u32) -> Option<(u32, BirthShape)> {
 pub(crate) struct CallableState {
     module_content_ids: HashMap<BirthShape, u32>,
     module_keys_class_ids: HashMap<String, u32>,
-    module_final_ids: HashMap<BirthShape, u32>,
+    module_final_ids: Arc<FinalIds>,
     module_static_ids: HashMap<String, (u32, BirthShape)>,
     module_program_ids: ProgramClassShapeIds,
 }

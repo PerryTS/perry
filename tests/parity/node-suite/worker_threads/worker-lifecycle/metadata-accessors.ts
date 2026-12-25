@@ -1,7 +1,7 @@
 import { Worker } from "node:worker_threads";
 
 process.chdir("tests/parity/node-suite/worker_threads/worker-lifecycle");
-const worker = new Worker("./thread-metadata-worker.cjs", {
+const worker = new Worker("./fixtures/thread-metadata-worker.cjs", {
   name: "metadata",
   resourceLimits: { stackSizeMb: 2 },
 });

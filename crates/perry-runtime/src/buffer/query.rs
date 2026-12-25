@@ -72,6 +72,12 @@ fn buffer_addr_from_raw(ptr: i64) -> Option<usize> {
     super::header::byte_word_address(ptr as u64)
 }
 
+/// The address that `value` holds, if it is an object; a number or a string
+/// holds none.
+pub fn object_address(value: f64) -> Option<usize> {
+    super::header::byte_word_address(value.to_bits())
+}
+
 /// Check whether a value uses Perry's shared BufferHeader storage.
 ///
 /// Native consumers intentionally accept Buffer-backed Uint8Arrays and other

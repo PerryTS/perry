@@ -35,7 +35,7 @@
 //! `PERRY_UNBOXED_CLASS_FIELDS=sabotage` is the test-only negative control:
 //! it treats every call as unable to collect, i.e. it reuses reloads ACROSS
 //! safepoints, which is exactly the stale-pointer bug the analysis exists to
-//! prevent. `test-parity/language/class/test_class_field_loop_gc_pressure.ts`
+//! prevent. `test-parity/language/class/class-field-loop-gc-pressure.ts`
 //! must fail under it.
 
 use std::collections::HashMap;
@@ -159,15 +159,11 @@ fn stored_rs4o(defs: &HashMap<&str, &str>, line: &str) -> Option<String> {
 /// Could executing `line` reach a safepoint?
 fn may_collect(line: &str) -> bool {
     let t = line.trim();
-    let is_call = t.starts_with("call ")
-        || t.starts_with("tail call ")
-        || t.starts_with("musttail call ")
-        || t.starts_with("notail call ")
-        || t.contains(" = call ")
-        || t.contains(" = tail call ")
-        || t.contains(" = musttail call ")
-        || t.contains(" = notail call ");
-    let is_invoke = t.starts_with("invoke ") || t.contains(" = invoke ");
+    let operation = super::operation(t);
+    let is_call = ["call ", "tail call ", "musttail call ", "notail call "]
+        .iter()
+        .any(|call| operation.starts_with(call));
+    let is_invoke = operation.starts_with("invoke ");
     if !is_call && !is_invoke {
         return false;
     }

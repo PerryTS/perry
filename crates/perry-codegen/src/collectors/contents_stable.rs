@@ -581,6 +581,21 @@ impl Scan {
                     }
                 }
             }
+            // A spread method call hands its receiver over as well.
+            Expr::CallSpread { callee, args, .. } => {
+                match callee.as_ref() {
+                    Expr::PropertyGet { object, .. } => self.expr(object, Use::Value),
+                    Expr::IndexGet { object, index, .. }
+                    | Expr::RegionOut { object, index, .. } => {
+                        self.expr(object, Use::Value);
+                        self.expr(index, Use::Consume);
+                    }
+                    other => self.expr(other, Use::Value),
+                }
+                for perry_hir::CallArg::Expr(arg) | perry_hir::CallArg::Spread(arg) in args {
+                    self.expr(arg, Use::Value);
+                }
+            }
             Expr::Binary { left, right, .. } | Expr::Compare { left, right, .. } => {
                 self.expr(left, Use::Consume);
                 self.expr(right, Use::Consume);

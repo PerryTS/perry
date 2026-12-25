@@ -19,7 +19,6 @@ test_*
 !test_*.ts
 
 # Example projects (large node_modules)
-example-code/
 private-example-code/
 
 # Documentation

@@ -92,7 +92,9 @@ pub(super) fn emit(llmod: &mut LlModule, entry: &StringEntry) -> String {
         "@{name} = weak_odr constant {ty} {{ i8 {GC_TYPE_STRING}, i8 {gc_flags}, i16 {STRING_IMAGE_MARKER}, i32 {}, i32 {units}, i32 {}, i32 {}, i32 0, i32 {flags}, [{n} x i8] {}, i64 {} }}, section \"{section}\", align 8",
         (28 + n + 7) / 8 * 8 + 8, entry.byte_len, entry.byte_len, entry.escaped_ir, crate::nanbox::i64_literal(entry.dispatch_hash)
     ));
-    if (1..=KEY_MAX_BYTE_LEN).contains(&entry.byte_len) && flags & HAS_LONE_SURROGATES == 0 {
+    // A name with a lone surrogate too: its flags call it an atom, so the
+    // runtime stores it as a key without asking the table for it.
+    if (1..=KEY_MAX_BYTE_LEN).contains(&entry.byte_len) {
         key_record(llmod, &name, entry);
     }
     pointer(entry)
@@ -101,8 +103,6 @@ pub(super) fn emit(llmod: &mut LlModule, entry: &StringEntry) -> String {
 /// The longest spelling the runtime keeps in its atom table
 /// (perry-runtime `string::INTERN_MAX_BYTE_LEN`).
 pub(crate) const KEY_MAX_BYTE_LEN: usize = 64;
-/// perry-runtime `string::STRING_FLAG_HAS_LONE_SURROGATES`.
-const HAS_LONE_SURROGATES: u32 = 1;
 
 /// An image string's flags name it THE atom of its spelling, so the agent's
 /// atom table holds it from birth, before a host that runs first can create
@@ -238,14 +238,16 @@ mod tests {
             let mut module = LlModule::new(target);
             let empty = pool.intern("");
             let surrogate = pool.intern_wtf8(&[0xed, 0xa0, 0x80]);
-            for id in [short, short, long, empty, surrogate] {
+            for id in [short, short, long, empty, surrogate, surrogate] {
                 emit(&mut module, pool.entry(id));
             }
             let ir = module.to_ir();
             let key = |id| format!("@perry_key_{} = weak_odr", &name(pool.entry(id))[20..]);
-            assert_eq!(ir.matches(&key(short)).count(), 1, "{target}: {ir}");
+            for named in [short, surrogate] {
+                assert_eq!(ir.matches(&key(named)).count(), 1, "{target}: {ir}");
+            }
             assert!(ir.contains(&format!("section \"{section}\"")), "{target}");
-            for excluded in [long, empty, surrogate] {
+            for excluded in [long, empty] {
                 assert!(!ir.contains(&key(excluded)), "{target}");
             }
         }

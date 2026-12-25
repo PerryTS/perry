@@ -2,7 +2,7 @@ import { Worker } from "node:worker_threads";
 
 process.chdir("tests/parity/node-suite/worker_threads/worker-lifecycle");
 
-const worker = new Worker("./post-transfer-worker.cjs");
+const worker = new Worker("./fixtures/post-transfer-worker.cjs");
 const buffer = new ArrayBuffer(4);
 const view = new Uint8Array(buffer);
 view.set([2, 4, 6, 8]);

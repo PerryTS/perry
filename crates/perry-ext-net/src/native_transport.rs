@@ -216,6 +216,14 @@ impl NativeIo<'_> {
     pub fn can_write_without_js(&self) -> bool {
         self.payload.ext.tls.is_none()
     }
+    /// The logical socket's state record.
+    pub fn state(&self) -> f64 {
+        self.state
+    }
+    /// The bytes of the writes that completed.
+    pub fn bytes_written(&self) -> u64 {
+        self.payload.ext.bytes_written
+    }
     pub fn write(&mut self, bytes: &[u8], user: u64) -> Result<usize, tl::NetError> {
         assert!(self.can_write_without_js());
         // This is the same submission routine used by Socket.write and TLS.
@@ -606,6 +614,20 @@ pub fn queued_bytes(owner: f64) -> usize {
             .map_or(0, |core| tl::link_queued_bytes(&mut *core, link))
     }
 }
+/// What was written and the socket did not take yet, as the program wrote it.
+pub fn pending_bytes(owner: f64) -> usize {
+    match crate::payload_tls::queued(socket::link(owner)) {
+        0 => queued_bytes(owner),
+        plain => plain,
+    }
+}
+/// Whether the peer sent something, or ended, that nobody has read yet.
+pub fn has_pending_read(owner: f64) -> bool {
+    unsafe {
+        transport_window(owner)
+            .is_ok_and(|w| tl::link_has_pending_read(&mut (*w.payload).core, w.link))
+    }
+}
 /// Callback-free physical transport facts; wrappers keep their own JS state.
 pub(crate) unsafe fn transport_window(
     owner: f64,
@@ -693,6 +715,11 @@ pub fn write(owner: f64, bytes: &[u8], user: u64) -> Result<usize, tl::NetError>
 /// the socket closes first.
 pub fn write_callback(owner: f64, callback: f64) -> u64 {
     socket::write_callback(owner, callback)
+}
+/// Whether a write submitted now has another one ahead of it: bytes on their way
+/// to the socket, or a callback that has not run.
+pub fn writes_ahead(owner: f64) -> bool {
+    queued_bytes(owner) != 0 || socket::owes_callback(owner)
 }
 /// End the write side on the protocol layer's behalf. This is `socket.end()` as
 /// far as the Socket is concerned (Node ends an HTTP connection with
@@ -788,7 +815,7 @@ pub fn tls_installed(owner: f64) -> bool {
 /// The error message of a client whose peer ended before the handshake was done.
 pub use crate::payload_tls::ENDED_BEFORE_SECURE;
 pub fn receive_tls(owner: f64, bytes: &[u8]) {
-    crate::payload_tls::receive(owner, bytes);
+    crate::payload_tls::receive(owner, bytes, false);
 }
 
 /// The Socket a completion of `link` is for: the `TLSSocket` that wraps the

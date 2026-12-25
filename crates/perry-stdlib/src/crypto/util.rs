@@ -2,6 +2,7 @@ use super::ec_sign::{parse_ec_public_key_pem, EcPublicKey, EcSigningKey};
 use super::ecdh_curve::{throw_invalid_curve, EcdhCurve};
 use super::key_encoding::{der_input_pem, der_labels, throw_invalid};
 use super::key_material::{PrivateKeyMaterial, PublicKeyMaterial};
+use super::unsupported_key::key_refusal;
 pub(super) use crate::common::handle::{get_handle_mut, Handle};
 pub(super) use aes::{Aes128, Aes192, Aes256};
 pub(super) use cbc::{
@@ -18,7 +19,6 @@ pub(super) use ecb::cipher::{
 pub(super) use hkdf::Hkdf;
 pub(super) use md5::{Digest as Md5Digest, Md5};
 pub(super) use num_bigint::BigUint as RsaBigUint;
-pub(super) use p256::ecdsa::SigningKey as P256EcdsaSigningKey;
 pub(super) use p256::elliptic_curve::sec1::ToSec1Point;
 pub(super) use perry_base64::Engine as _;
 pub(super) use perry_runtime::{
@@ -40,6 +40,7 @@ pub(super) use sha1::Sha1;
 pub(super) use sha2::{Digest as Sha256Digest, Sha224, Sha256, Sha384, Sha512, Sha512_256};
 // SHAKE128/256 moved out of `sha3`'s root into the separate `shake` crate
 // as of sha3 0.12 (RustCrypto/hashes#869).
+use perry_runtime::key_object::AsymmetricKey;
 pub(super) use shake::{ExtendableOutput, Shake128, Shake256, XofReader};
 pub(crate) use zeroize::Zeroizing;
 
@@ -56,35 +57,51 @@ pub(super) unsafe fn string_from_header(ptr: *const StringHeader) -> Option<Vec<
 }
 
 /// Copy a byte value through the scoped API, or read a crypto string argument
-/// as it is stored: a caller that knows its encoding decodes it.
+/// as it is stored: a caller that knows its encoding decodes it. Any other
+/// value throws, as an empty copy would be used like the bytes of an argument.
 pub(super) unsafe fn bytes_from_ptr(ptr: i64) -> Vec<u8> {
-    argument_from_ptr(ptr, <[u8]>::to_vec)
+    argument_from_ptr(ptr, "data", <[u8]>::to_vec)
+}
+
+/// [`bytes_from_ptr`] of an argument that names something: empty when it is
+/// absent, which its caller refuses like any unknown name.
+pub(super) unsafe fn name_bytes_from_ptr(ptr: i64) -> Vec<u8> {
+    if is_absent(ptr) {
+        return Vec::new();
+    }
+    argument_from_ptr(ptr, "name", <[u8]>::to_vec)
+}
+
+/// Whether the argument `ptr` is `null`, `undefined` or no reference at all.
+pub(super) fn is_absent(ptr: i64) -> bool {
+    (ptr as usize) < 0x1000
 }
 
 /// [`bytes_from_ptr`] for an argument without an encoding: a string is UTF-8,
 /// where a lone surrogate is U+FFFD.
 pub(super) unsafe fn utf8_bytes_from_ptr(ptr: i64) -> Vec<u8> {
-    argument_from_ptr(ptr, |text| {
+    argument_from_ptr(ptr, "data", |text| {
         decode_string_bytes_with_tag(text, EncodingTag::Utf8)
     })
 }
 
-unsafe fn argument_from_ptr(ptr: i64, read_text: impl FnOnce(&[u8]) -> Vec<u8>) -> Vec<u8> {
+unsafe fn argument_from_ptr(
+    ptr: i64,
+    name: &str,
+    read_text: impl FnOnce(&[u8]) -> Vec<u8>,
+) -> Vec<u8> {
     let addr = ptr as usize;
-    if addr < 0x1000 {
-        return Vec::new();
+    if is_absent(ptr) {
+        throw_not_bytes(f64::from_bits(JSValue::undefined().bits()), name);
     }
+    let value = f64::from_bits(JSValue::pointer(addr as *const u8).bits());
     if perry_runtime::buffer::is_registered_buffer(addr)
         || perry_runtime::typedarray_hook_slots::lookup_typed_array_kind(addr).is_some()
     {
         let data = perry_runtime::buffer::bytes::no_gc(|scope| {
-            perry_runtime::buffer::bytes::bytes(
-                f64::from_bits(JSValue::pointer(addr as *const u8).bits()),
-                scope,
-            )
-            .map(<[u8]>::to_vec)
-            .unwrap_or_default()
-        });
+            perry_runtime::buffer::bytes::bytes(value, scope).map(<[u8]>::to_vec)
+        })
+        .unwrap_or_else(|_| throw_not_bytes(value, name));
         #[cfg(test)]
         let data = if b2c_sabotage("crypto_borrow") && !data.is_empty() {
             let mut data = data;
@@ -95,8 +112,9 @@ unsafe fn argument_from_ptr(ptr: i64, read_text: impl FnOnce(&[u8]) -> Vec<u8>) 
         };
         return data;
     }
-    // Fall back to StringHeader layout — the common case for literal
-    // strings passed to crypto functions.
+    if !perry_runtime::string::is_string_argument(addr) {
+        throw_not_bytes(value, name);
+    }
     let hdr = ptr as *const StringHeader;
     let len = (*hdr).byte_len as usize;
     let data = (hdr as *const u8).add(std::mem::size_of::<StringHeader>());
@@ -106,7 +124,43 @@ unsafe fn argument_from_ptr(ptr: i64, read_text: impl FnOnce(&[u8]) -> Vec<u8>) 
 /// [`utf8_bytes_from_ptr`] for an argument that carries key material: the native
 /// copy is cleared when it drops.
 pub(super) unsafe fn secret_bytes_from_ptr(ptr: i64) -> Zeroizing<Vec<u8>> {
-    Zeroizing::new(utf8_bytes_from_ptr(ptr))
+    if !is_absent(ptr) {
+        let value = JSValue::pointer(ptr as *const u8).bits();
+        if let Some(key) = secret_key_material(f64::from_bits(value)) {
+            return key;
+        }
+    }
+    Zeroizing::new(argument_from_ptr(ptr, "key", |text| {
+        decode_string_bytes_with_tag(text, EncodingTag::Utf8)
+    }))
+}
+
+/// The bytes of a secret `KeyObject` or `CryptoKey`; `None` for any other value.
+fn secret_key_material(value: f64) -> Option<Zeroizing<Vec<u8>>> {
+    const SECRET: u8 = 1;
+    perry_runtime::key_object::secret_key_bytes(value).or_else(|| {
+        perry_runtime::crypto_key::crypto_key_meta(value)
+            .filter(|meta| meta.kind == SECRET)
+            .and_then(|_| perry_runtime::crypto_key::crypto_key(value))
+            .map(|key| key.bytes)
+    })
+}
+
+/// Runs `work` on a copied key, and drops the key also when `work` throws: a
+/// throw skips destructors.
+pub(crate) fn with_key<K, R>(key: K, work: impl FnOnce(&K) -> R) -> R {
+    use perry_runtime::exception::{catch_thrown, rethrow_caught};
+    let result = catch_thrown(|| work(&key));
+    drop(key);
+    result.unwrap_or_else(|thrown| rethrow_caught(thrown))
+}
+
+/// [`encoded_argument_bytes`] of an argument that may be a secret key.
+pub(super) unsafe fn key_argument_bytes(
+    value: f64,
+    tag: Option<EncodingTag>,
+) -> Zeroizing<Vec<u8>> {
+    secret_key_material(value).unwrap_or_else(|| encoded_argument_bytes(value, tag))
 }
 
 /// Allocate a new Buffer, copy `bytes` into it, return the registered pointer.
@@ -130,7 +184,7 @@ pub(super) unsafe fn alloc_buffer_from_slice(
     .cast_mut()
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RsaDigestKind {
     Sha1,
     Sha224,
@@ -413,24 +467,6 @@ pub(super) fn rsa_public_key_to_pem(public_key: &RsaPublicKey) -> Option<String>
         .map(|pem| pem.to_string())
 }
 
-pub(crate) fn parse_p256_signing_key_pem(pem: &str) -> Option<P256EcdsaSigningKey> {
-    use p256::pkcs8::DecodePrivateKey;
-
-    P256EcdsaSigningKey::from_pkcs8_pem(pem).ok()
-}
-
-pub(crate) fn parse_p256_verifying_key_pem(pem: &str) -> Option<p256::ecdsa::VerifyingKey> {
-    use p256::pkcs8::{DecodePrivateKey, DecodePublicKey};
-
-    p256::ecdsa::VerifyingKey::from_public_key_pem(pem)
-        .ok()
-        .or_else(|| {
-            P256EcdsaSigningKey::from_pkcs8_pem(pem)
-                .ok()
-                .map(|key| *key.verifying_key())
-        })
-}
-
 pub(crate) use crate::webcrypto::pq::{
     pq_decapsulate, pq_encapsulate, pq_private_key_from_pem, pq_public_key_from_pem, pq_public_pem,
     pq_sign, pq_verify, PqAlgorithm,
@@ -488,6 +524,7 @@ pub(super) fn curve25519_surrogate_from_pem(pem: &str) -> Option<(String, bool)>
     const ED25519: pkcs8::ObjectIdentifier = pkcs8::ObjectIdentifier::new_unwrap("1.3.101.112");
     const X25519: pkcs8::ObjectIdentifier = pkcs8::ObjectIdentifier::new_unwrap("1.3.101.110");
     let (label, der) = pkcs8::der::pem::decode_vec(pem.trim().as_bytes()).ok()?;
+    let der = Zeroizing::new(der);
     match label {
         "PRIVATE KEY" => {
             let info = pkcs8::PrivateKeyInfoRef::from_der(&der).ok()?;
@@ -701,10 +738,12 @@ pub(super) unsafe fn encoded_argument_bytes(
     value: f64,
     tag: Option<EncodingTag>,
 ) -> Zeroizing<Vec<u8>> {
-    let bytes = Zeroizing::new(bytes_from_ptr(perry_runtime::value::js_ffi_arg_ptr(value)));
+    let Some(text) = js_string_bytes(value.to_bits()).map(Zeroizing::new) else {
+        return Zeroizing::new(argument_bytes(value));
+    };
     match tag {
-        Some(tag) => Zeroizing::new(decode_string_bytes_with_tag(&bytes, tag)),
-        None => bytes,
+        Some(tag) => Zeroizing::new(decode_string_bytes_with_tag(&text, tag)),
+        None => text,
     }
 }
 
@@ -760,16 +799,42 @@ pub(super) fn nanbox_str(ptr: *mut StringHeader) -> f64 {
     f64::from_bits(0x7FFF_0000_0000_0000u64 | (ptr as u64 & 0x0000_FFFF_FFFF_FFFF))
 }
 
-pub(super) unsafe fn mark_keyobject_string(ptr: *mut StringHeader, kind: KeyKind, asym_type: u8) {
-    if ptr.is_null() {
-        return;
-    }
-    let kind_id = match kind {
-        KeyKind::Public => 1,
-        KeyKind::Private => 2,
-    };
+/// An asymmetric KeyObject of the key `text`, the PEM or surrogate of a key of
+/// type `asym_type`; 0 is a type Perry cannot use. The only place that makes one.
+pub(crate) fn new_key_object(text: &str, kind: KeyKind, asym_type: u8) -> f64 {
     crate::crypto::install_at_birth();
-    perry_runtime::string::mark_as_asymmetric_key(ptr, kind_id, asym_type);
+    perry_runtime::key_object::new_key_object(AsymmetricKey {
+        text: Zeroizing::new(text.to_owned()),
+        private: matches!(kind, KeyKind::Private),
+        asym_type,
+    })
+}
+
+/// What an asymmetric KeyObject holds.
+pub(crate) struct KeyObject {
+    pub(crate) text: Zeroizing<String>,
+    pub(crate) kind: KeyKind,
+    pub(crate) asym_type: u8,
+}
+
+/// The key of an asymmetric KeyObject, `None` for every other value. The only
+/// place that reads one.
+pub(crate) fn key_object(value: f64) -> Option<KeyObject> {
+    let AsymmetricKey {
+        text,
+        private,
+        asym_type,
+    } = perry_runtime::key_object::asymmetric_key(value)?;
+    let kind = if private {
+        KeyKind::Private
+    } else {
+        KeyKind::Public
+    };
+    Some(KeyObject {
+        text,
+        kind,
+        asym_type,
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -791,27 +856,25 @@ pub(super) unsafe fn string_from_jsvalue(bits: u64) -> Option<String> {
 }
 
 /// The stored bytes of a string that names something, such as an encoding.
-/// `None` for an asymmetric KeyObject, which is an object to a program: its text
-/// is its key, and an error message repeats a name.
 pub(super) unsafe fn name_bytes(value: f64) -> Option<Vec<u8>> {
-    if perry_runtime::string::asymmetric_key_meta(value).is_some() {
-        return None;
-    }
     js_string_bytes(value.to_bits())
 }
 
 /// The bytes of a string argument `name` that arrives as a pointer. A KeyObject
 /// or a buffer is refused.
 pub(super) unsafe fn name_argument(ptr: i64, name: &str) -> Vec<u8> {
-    if ptr as usize >= 0x1000 {
-        let value = if perry_runtime::buffer::is_registered_buffer(ptr as usize) {
+    let addr = ptr as usize;
+    if !is_absent(ptr) {
+        let value = if perry_runtime::buffer::is_registered_buffer(addr)
+            || !perry_runtime::string::is_string_argument(addr)
+        {
             JSValue::pointer(ptr as *const u8)
         } else {
             JSValue::string_ptr(ptr as *mut StringHeader)
         };
         perry_runtime::validators::validate_string(f64::from_bits(value.bits()), name);
     }
-    bytes_from_ptr(ptr)
+    name_bytes_from_ptr(ptr)
 }
 
 /// The stored bytes of a string value: UTF-8, except that a lone surrogate
@@ -892,7 +955,12 @@ pub(super) unsafe fn object_field_string(obj_bits: u64, name: &[u8]) -> Option<S
 pub(super) unsafe fn bytes_from_value_bits(bits: u64) -> Option<Vec<u8>> {
     match js_string_bytes(bits).map(Zeroizing::new) {
         Some(text) => Some(decode_string_bytes_with_tag(&text, EncodingTag::Utf8)),
-        None => super::mac::buffer_source_bytes(f64::from_bits(bits)),
+        None => {
+            let value = f64::from_bits(bits);
+            perry_runtime::key_object::secret_key_bytes(value)
+                .map(|key| key.to_vec())
+                .or_else(|| super::mac::buffer_source_bytes(value))
+        }
     }
 }
 
@@ -900,6 +968,7 @@ pub(super) unsafe fn bytes_from_value_bits(bits: u64) -> Option<Vec<u8>> {
 pub(super) unsafe fn is_byte_source(value: f64) -> bool {
     let js = JSValue::from_bits(value.to_bits());
     js.is_any_string()
+        || perry_runtime::key_object::is_secret_key(value)
         || js.is_pointer()
             && perry_runtime::buffer::bytes::no_gc(|scope| {
                 perry_runtime::buffer::bytes::bytes(value, scope).is_ok()
@@ -922,9 +991,10 @@ pub(super) unsafe fn check_bytes_argument(value: f64, name: &str) {
     }
 }
 
-/// [`bytes_from_value_bits`] of a checked argument.
+/// [`bytes_from_value_bits`] of a checked argument; one that was not checked
+/// throws here.
 pub(super) unsafe fn argument_bytes(value: f64) -> Vec<u8> {
-    bytes_from_value_bits(value.to_bits()).unwrap_or_default()
+    bytes_from_value_bits(value.to_bits()).unwrap_or_else(|| throw_not_bytes(value, "data"))
 }
 
 pub(crate) fn b64u_decode_uint(s: &str) -> Option<RsaBigUint> {
@@ -1218,12 +1288,25 @@ fn ec_jwk_pem(
     pem.map(Zeroizing::new).ok_or(INVALID_EC_JWK)
 }
 
-/// Owned UTF-8 text of secret bytes; invalid UTF-8 is cleared before it drops.
-pub(super) fn secret_utf8(bytes: Vec<u8>) -> Option<Zeroizing<String>> {
-    String::from_utf8(bytes)
-        .map_err(|error| Zeroizing::new(error.into_bytes()))
-        .ok()
-        .map(Zeroizing::new)
+/// The text of a key file. In bytes that are no UTF-8, such as a Latin-1 name
+/// before the key, `?` stands for each byte that is not ASCII; no key has one.
+/// The bytes are changed in place, so that no copy of a key is left.
+pub(super) fn secret_text(bytes: Vec<u8>) -> Zeroizing<String> {
+    let text = String::from_utf8(bytes).unwrap_or_else(|error| {
+        let mut bytes = error.into_bytes();
+        let start = if bytes.starts_with(b"\xef\xbb\xbf") {
+            3
+        } else {
+            0
+        };
+        for byte in &mut bytes[start..] {
+            if !byte.is_ascii() {
+                *byte = b'?';
+            }
+        }
+        String::from_utf8(bytes).unwrap_or_default()
+    });
+    Zeroizing::new(text)
 }
 
 /// The Curve25519 surrogate PEM of an Ed25519/X25519 key, or `pem` itself.
@@ -1385,6 +1468,14 @@ pub(super) const BAD_DECRYPT: KeyRefusal = (
     "error:1C800064:Provider routines::bad decrypt",
     "ERR_OSSL_BAD_DECRYPT",
 );
+const PEM_WITHOUT_CIPHER: KeyRefusal = (
+    "error:04800069:PEM routines::not dek info",
+    "ERR_OSSL_PEM_NOT_DEK_INFO",
+);
+const PEM_WITH_OTHER_HEADERS: KeyRefusal = (
+    "error:0480006B:PEM routines::not proc type",
+    "ERR_OSSL_PEM_NOT_PROC_TYPE",
+);
 const PEM_WITHOUT_PASSPHRASE: KeyRefusal = (
     "error:07880109:common libcrypto routines::interrupted or cancelled",
     "ERR_OSSL_CRYPTO_INTERRUPTED_OR_CANCELLED",
@@ -1394,14 +1485,96 @@ pub(super) fn throw_key_refusal((message, code): KeyRefusal) -> ! {
     perry_runtime::fs::validate::throw_error_with_code(message, code)
 }
 
-/// The text of a PEM key, decrypted when it is encrypted.
+/// The first private key block of `text` whose content is a SEQUENCE, as every
+/// kind of private key is, encoded again. OpenSSL reads a key between other
+/// blocks and text, and base64 in lines of any length; the parsers want one
+/// clean block. `Ok(None)` when there is no such block, as for a surrogate.
+fn private_key_block(
+    text: &str,
+    has_passphrase: bool,
+) -> Result<Option<Zeroizing<String>>, KeyRefusal> {
+    let mut lines = text.strip_prefix('\u{FEFF}').unwrap_or(text).lines();
+    while let Some(line) = lines.next() {
+        let label = pem_line_label(line, "-----BEGIN ");
+        let Some(label) = label.filter(|label| label.ends_with(PRIVATE_KEY_LABEL)) else {
+            continue;
+        };
+        let block = lines.clone().take_while(|line| !line.starts_with("-----"));
+        let end = lines.nth(block.clone().count());
+        if end.and_then(|line| pem_line_label(line, "-----END ")) != Some(label) {
+            return Err(UNSUPPORTED_KEY);
+        }
+        let headers = block.clone().take_while(|line| !line.trim().is_empty());
+        let has = |name| headers.clone().any(|line| line.starts_with(name));
+        // The key of a block that Perry cannot decrypt: a later key is another.
+        match (has("Proc-Type:"), has("DEK-Info:")) {
+            (false, _) => {}
+            (true, false) => return Err(PEM_WITHOUT_CIPHER),
+            (true, true) if has_passphrase => return Err(UNSUPPORTED_KEY),
+            (true, true) => return Err(PEM_WITHOUT_PASSPHRASE),
+        }
+        if let Some(der) = pem_block_der(block)? {
+            let pem = pkcs8::der::pem::encode_string(label, pkcs8::der::pem::LineEnding::LF, &der);
+            return Ok(pem.ok().map(Zeroizing::new));
+        }
+    }
+    Ok(None)
+}
+
+/// The label of the first or last line of a PEM block.
+fn pem_line_label<'a>(line: &'a str, prefix: &str) -> Option<&'a str> {
+    let label = line
+        .trim_end()
+        .strip_prefix(prefix)?
+        .strip_suffix("-----")?;
+    (!label.contains("-----")).then_some(label)
+}
+
+/// The DER of the lines between the first and the last of a PEM block. Headers
+/// end at an empty line; the lines after it have 64 characters, and only the
+/// last can have fewer. As OpenSSL, it refuses a block with more than 10
+/// characters of headers once its base64 is read, so no later block is used.
+fn pem_block_der<'a>(
+    block: impl Iterator<Item = &'a str> + Clone,
+) -> Result<Option<Zeroizing<Vec<u8>>>, KeyRefusal> {
+    let headers = block.clone().position(|line| line.trim().is_empty());
+    let data = block.clone().skip(headers.map_or(0, |headers| headers + 1));
+    let mut base64 = Zeroizing::new(String::with_capacity(data.clone().map(str::len).sum()));
+    let mut width = 64;
+    for line in data {
+        let after_full_line = width == 64;
+        width = line.trim_end().len();
+        if width == 0 || (headers.is_some() && (!after_full_line || width > 64)) {
+            return Ok(None);
+        }
+        base64.extend(line.split_ascii_whitespace());
+    }
+    // Also wiped when the end of the text is no base64.
+    let mut der = Zeroizing::new(Vec::new());
+    let decoded = perry_base64::engine::general_purpose::STANDARD
+        .decode_vec(base64.as_bytes(), &mut der)
+        .is_ok_and(|()| !der.is_empty());
+    let headers = block.take(headers.unwrap_or(0));
+    if decoded && headers.map(|line| line.trim_end().len() + 1).sum::<usize>() > 10 {
+        return Err(PEM_WITH_OTHER_HEADERS);
+    }
+    Ok((decoded && der.first() == Some(&0x30)).then_some(der))
+}
+
+/// The text of a PEM key, decrypted when it is encrypted. Of a `private` key,
+/// only its block.
 fn open_pem(
     text: Vec<u8>,
     passphrase: Option<Zeroizing<Vec<u8>>>,
+    private: bool,
 ) -> Result<Option<Zeroizing<String>>, KeyRefusal> {
-    let Some(pem) = secret_utf8(text) else {
-        return Ok(None);
+    let pem = secret_text(text);
+    let block = if private {
+        private_key_block(&pem, passphrase.is_some())?
+    } else {
+        None
     };
+    let pem = block.unwrap_or(pem);
     if !pem.contains(ENCRYPTED_PRIVATE_KEY_LABEL) {
         return Ok(Some(pem));
     }
@@ -1413,11 +1586,9 @@ fn open_pem(
 /// Refuses a KeyObject of a kind the argument does not take: a secret one, or a
 /// public one where a private key is needed.
 unsafe fn check_key_object(value: f64, private: bool) {
-    let js = JSValue::from_bits(value.to_bits());
-    let secret =
-        js.is_pointer() && perry_runtime::buffer::is_secret_key(js.as_pointer::<u8>() as usize);
+    let secret = perry_runtime::key_object::is_secret_key(value);
     let public = matches!(
-        perry_runtime::string::asymmetric_key_meta(value),
+        perry_runtime::key_object::asymmetric_key_meta(value),
         Some((1, _))
     );
     let message = match (secret, private) {
@@ -1450,9 +1621,12 @@ pub(super) unsafe fn key_input_pem_after(
     check: impl FnOnce(),
 ) -> Zeroizing<String> {
     check_key_object(value, private);
-    let pem = if is_byte_source(value) {
+    let pem = if perry_runtime::key_object::asymmetric_key_meta(value).is_some() {
         check();
-        open_pem(argument_bytes(value), None)
+        Ok(key_object(value).map(|key| key.text))
+    } else if is_byte_source(value) {
+        check();
+        open_pem(argument_bytes(value), None, private)
     } else {
         key_options_pem(value, arg, private, check)
     };
@@ -1480,36 +1654,50 @@ unsafe fn key_options_pem(
         scope.root_nanbox_f64(f64::from_bits(option.bits()))
     };
     let key = read(b"key");
+    let encoding = read(b"encoding");
     let format = read(b"format");
+    let given = key.get_nanbox_f64();
+    if perry_runtime::key_object::asymmetric_key_meta(given).is_some() {
+        // Its encoding options are not read, as in node.
+        check_key_object(given, private);
+        check();
+        return Ok(key_object(key.get_nanbox_f64()).map(|key| key.text));
+    }
     let format = string_from_jsvalue(format.get_nanbox_f64().to_bits());
     let is_jwk = format
         .as_ref()
         .is_some_and(|f| f.eq_ignore_ascii_case("jwk"));
     let is_der = format.is_some_and(|format| format == "der");
     if is_jwk {
-        let key = key.get_nanbox_f64();
-        perry_runtime::validators::validate_object(key, &format!("{}.key", arg.name));
+        check_key_object(key.get_nanbox_f64(), private);
+        let name = format!("{}.key", arg.name);
+        perry_runtime::validators::validate_object(key.get_nanbox_f64(), &name);
         check();
-        return Ok(jwk_pem(key, private));
+        return Ok(jwk_pem(key.get_nanbox_f64(), private));
     }
     let key_type = read(b"type");
-    let passphrase = read(b"passphrase").get_nanbox_f64();
-    let key = key.get_nanbox_f64();
-    check_key_object(key, private);
-    if !is_byte_source(key) {
-        arg.refuse(".key", key);
+    let passphrase = read(b"passphrase");
+    check_key_object(key.get_nanbox_f64(), private);
+    if !is_byte_source(key.get_nanbox_f64()) {
+        arg.refuse(".key", key.get_nanbox_f64());
     }
-    if !JSValue::from_bits(passphrase.to_bits()).is_undefined() && !is_byte_source(passphrase) {
-        throw_invalid(&format!("{}.passphrase", arg.name), passphrase);
+    let key_encoding = string_encoding(key.get_nanbox_f64(), encoding.get_nanbox_f64());
+    let option = passphrase.get_nanbox_f64();
+    let has_passphrase = !JSValue::from_bits(option.to_bits()).is_undefined();
+    if has_passphrase && !is_byte_source(option) {
+        throw_invalid(&format!("{}.passphrase", arg.name), option);
     }
+    let passphrase_encoding = string_encoding(option, encoding.get_nanbox_f64());
     let der_labels = is_der.then(|| der_labels(key_type.get_nanbox_f64(), private, arg));
+    // `check` can run getters, which can move both.
     check();
-    let bytes = argument_bytes(key);
-    let passphrase = bytes_from_value_bits(passphrase.to_bits()).map(Zeroizing::new);
+    let mut bytes = encoded_argument_bytes(key.get_nanbox_f64(), key_encoding);
+    let passphrase = has_passphrase
+        .then(|| encoded_argument_bytes(passphrase.get_nanbox_f64(), passphrase_encoding));
     if let Some(labels) = der_labels {
-        return Ok(der_input_pem(Zeroizing::new(bytes), labels, passphrase));
+        return Ok(der_input_pem(bytes, labels, passphrase));
     }
-    open_pem(bytes, passphrase)
+    open_pem(std::mem::take(&mut *bytes), passphrase, private)
 }
 
 /// The PEM or surrogate of a private key argument. It can run getters and
@@ -1524,9 +1712,9 @@ pub(super) unsafe fn crypto_key_input_to_private_pem(value: f64, arg: KeyArg) ->
 pub(super) unsafe fn crypto_key_input_to_public_pem(value: f64, arg: KeyArg) -> String {
     let public = {
         let pem = key_input_pem(value, arg, false);
-        public_pem_from_text(&pem)
+        public_pem_from_text(&pem).ok_or_else(|| key_refusal(&pem))
     };
-    public.unwrap_or_else(|| throw_key_refusal(UNSUPPORTED_KEY))
+    public.unwrap_or_else(|refusal| throw_key_refusal(refusal))
 }
 
 /// The public key of a public or private key's text.
@@ -1677,38 +1865,6 @@ pub(super) fn verify_rsa_pss_data(
         RsaDigestKind::Sha384 => verify::<RsaSha384>(public_key, data, signature, salt_len),
         RsaDigestKind::Sha512 => verify::<RsaSha512>(public_key, data, signature, salt_len),
     }
-}
-
-pub(super) fn rsa_public_unpad_pkcs1_type1(
-    public_key: &RsaPublicKey,
-    encrypted: &[u8],
-) -> Option<Vec<u8>> {
-    let sig = RsaBigUint::from_bytes_be(encrypted);
-    let n = rsa_n(public_key);
-    if sig >= n || encrypted.len() != public_key.size() {
-        return None;
-    }
-    let m = sig.modpow(&rsa_e(public_key), &n);
-    let mut em = m.to_bytes_be();
-    if em.len() > public_key.size() {
-        return None;
-    }
-    if em.len() < public_key.size() {
-        let mut padded = vec![0u8; public_key.size() - em.len()];
-        padded.extend_from_slice(&em);
-        em = padded;
-    }
-    if em.len() < 11 || em[0] != 0 || em[1] != 1 {
-        return None;
-    }
-    let mut idx = 2;
-    while idx < em.len() && em[idx] == 0xff {
-        idx += 1;
-    }
-    if idx < 10 || idx >= em.len() || em[idx] != 0 {
-        return None;
-    }
-    Some(em[idx + 1..].to_vec())
 }
 
 pub(crate) unsafe fn string_array(items: &[&str]) -> *mut perry_runtime::array::ArrayHeader {

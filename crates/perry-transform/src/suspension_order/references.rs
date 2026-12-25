@@ -4,9 +4,24 @@
 
 use perry_hir::stable_hash::same_expr_structure;
 use perry_hir::types::{LocalId, Type};
-use perry_hir::{CompareOp, Expr, Module, Stmt, WithSetFallback};
+use perry_hir::{
+    ArrayElement, CallArg, CompareOp, Expr, ImportSpecifier, Module, ModuleKind, Stmt,
+};
+use perry_hir::{Export, WithSetFallback};
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+
+/// What an import names, and what its module assigns again after declaring it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ImportedName {
+    Binding {
+        assigned: bool,
+    },
+    /// The assigned exports of the module; `None` when they are not known.
+    Namespace {
+        assigned: Option<HashSet<String>>,
+    },
+}
 
 /// What the module says about names a later read could see changed.
 #[derive(Default)]
@@ -15,10 +30,145 @@ struct ModuleNames {
     reassigned: HashSet<LocalId>,
     /// Properties defined with a getter, so reading one can run code.
     accessors: HashSet<String>,
+    /// Names imported from a compiled module.
+    imported: HashMap<String, ImportedName>,
+    /// Temps that hold the namespace object of an import.
+    namespace_temps: HashMap<LocalId, String>,
+}
+
+impl ModuleNames {
+    /// The assigned exports of the namespace `expr` names.
+    fn namespace(&self, expr: &Expr) -> Option<&Option<HashSet<String>>> {
+        let name = match expr {
+            Expr::ExternFuncRef { name, .. } => name,
+            Expr::LocalGet(id) => self.namespace_temps.get(id)?,
+            _ => return None,
+        };
+        match self.imported.get(name)? {
+            ImportedName::Namespace { assigned } => Some(assigned),
+            ImportedName::Binding { .. } => None,
+        }
+    }
+
+    /// Whether `expr` reads an import binding, by its name or as a member of a
+    /// namespace, that its module can assign meanwhile.
+    fn assigned_import(&self, expr: &Expr) -> bool {
+        match expr {
+            Expr::ExternFuncRef { name, .. } => matches!(
+                self.imported.get(name),
+                Some(ImportedName::Binding { assigned: true })
+            ),
+            Expr::PropertyGet {
+                object, property, ..
+            } => self.namespace(object).is_some_and(|assigned| {
+                assigned
+                    .as_ref()
+                    .is_none_or(|names| names.contains(property))
+            }),
+            Expr::IndexGet { object, .. } => self
+                .namespace(object)
+                .is_some_and(|assigned| assigned.as_ref().is_none_or(|names| !names.is_empty())),
+            _ => false,
+        }
+    }
+}
+
+fn assigned_import(expr: &Expr) -> bool {
+    NAMES.with(|names| names.borrow().assigned_import(expr))
 }
 
 thread_local! {
     static NAMES: RefCell<ModuleNames> = RefCell::new(ModuleNames::default());
+    static IMPORTED: RefCell<HashMap<String, ImportedName>> = RefCell::new(HashMap::new());
+}
+
+/// Set what the imports of the next module name, by local name. The driver
+/// knows it: the exporting modules are other modules. An import left out counts
+/// as assigned.
+pub fn set_imported_names(names: HashMap<String, ImportedName>) {
+    IMPORTED.with(|imported| *imported.borrow_mut() = names);
+}
+
+/// The exported names of `module` whose own binding it assigns after declaring
+/// it.
+pub fn assigned_exports(module: &Module) -> HashSet<String> {
+    let mut exported: HashMap<LocalId, Vec<&str>> = HashMap::new();
+    let mut assigned = HashSet::new();
+    for_each_var(&module.init, false, &mut |id, name, nested| {
+        // `var x = 1; var x = 2`, or a `var` that a loop or a branch runs.
+        if nested || exported.contains_key(&id) {
+            let names = exported_as(module, name);
+            assigned.extend(names.map(|name| name.to_string()));
+        }
+        exported
+            .entry(id)
+            .or_insert_with(|| exported_as(module, name).collect());
+    });
+    exported.retain(|_, names| !names.is_empty());
+    if !exported.is_empty() {
+        perry_hir::walker::module_for_each_expr(module, &mut |expr| {
+            let names = written_local(expr).and_then(|id| exported.get(&id));
+            assigned.extend(names.into_iter().flatten().map(|name| name.to_string()));
+        });
+    }
+    assigned
+}
+
+/// The names `module` exports its own binding `name` under.
+fn exported_as<'a>(module: &'a Module, name: &'a str) -> impl Iterator<Item = &'a str> {
+    module
+        .exports
+        .iter()
+        .filter_map(move |export| match export {
+            Export::Named { local, exported } if local == name => Some(exported.as_str()),
+            _ => None,
+        })
+}
+
+/// Each declaration in `stmts` that can be a binding of the module: all at the
+/// top level, and the `var`s of nested statements.
+fn for_each_var<'a>(
+    stmts: impl IntoIterator<Item = &'a Stmt>,
+    nested: bool,
+    f: &mut dyn FnMut(LocalId, &'a str, bool),
+) {
+    for stmt in stmts {
+        if let Stmt::Let {
+            id, name, lexical, ..
+        } = stmt
+        {
+            if !nested || !lexical {
+                f(*id, name, nested);
+            }
+        }
+        perry_hir::walker::stmt_for_each_child(stmt, &mut |child| for_each_var([child], true, f));
+    }
+}
+
+/// The local `expr` writes.
+fn written_local(expr: &Expr) -> Option<LocalId> {
+    match expr {
+        Expr::LocalSet(id, _)
+        | Expr::Update { id, .. }
+        | Expr::WithSet {
+            fallback: WithSetFallback::Local(id) | WithSetFallback::SloppyImplicit(id),
+            ..
+        } => Some(*id),
+        _ => None,
+    }
+}
+
+/// `value`, bound to the temp `id`, may be a namespace: `ns.f?.(x)` calls
+/// through the temp.
+pub(super) fn bind_temp(id: LocalId, value: &Expr) {
+    if let Expr::ExternFuncRef { name, .. } = value {
+        NAMES.with(|names| {
+            let mut names = names.borrow_mut();
+            if names.namespace(value).is_some() {
+                names.namespace_temps.insert(id, name.clone());
+            }
+        });
+    }
 }
 
 /// Record `module`'s names for the pass that is about to hoist its suspensions.
@@ -29,15 +179,28 @@ pub(crate) fn scan_module(module: &Module) {
             .accessors
             .extend(class.getters.iter().map(|(name, _)| name.clone()));
     }
-    perry_hir::walker::module_for_each_expr(module, &mut |expr| match expr {
-        Expr::LocalSet(id, _) | Expr::Update { id, .. } => {
-            names.reassigned.insert(*id);
+    for import in &module.imports {
+        if import.is_native || import.module_kind != ModuleKind::NativeCompiled {
+            continue;
         }
-        Expr::WithSet {
-            fallback: WithSetFallback::Local(id) | WithSetFallback::SloppyImplicit(id),
-            ..
-        } => {
-            names.reassigned.insert(*id);
+        for specifier in &import.specifiers {
+            let (local, unknown) = match specifier {
+                ImportSpecifier::Named { local, .. } | ImportSpecifier::Default { local } => {
+                    (local, ImportedName::Binding { assigned: true })
+                }
+                ImportSpecifier::Namespace { local } => {
+                    (local, ImportedName::Namespace { assigned: None })
+                }
+            };
+            let known = IMPORTED.with(|imported| imported.borrow().get(local).cloned());
+            names
+                .imported
+                .insert(local.clone(), known.unwrap_or(unknown));
+        }
+    }
+    perry_hir::walker::module_for_each_expr(module, &mut |expr| match expr {
+        write if written_local(write).is_some() => {
+            names.reassigned.extend(written_local(write));
         }
         Expr::ObjectDefineProperty(_, key, descriptor) if may_have_getter(module, descriptor) => {
             names.accessors.extend(string_of(key));
@@ -139,13 +302,14 @@ impl Hoist<'_> {
     }
 
     /// `object.name(...args)` read `object.name` before `args` when `name` has
-    /// a getter, and call the value it gave with `object` as `this`: nothing is
-    /// read off the function, which may be a Proxy or have a `call` of its own.
+    /// a getter or is an `assigned` export of a namespace, and call the value
+    /// it gave with `object` as `this`: nothing is read off the function, which
+    /// may be a Proxy or have a `call` of its own.
     /// A value that is no function is called as it is, for the TypeError.
     /// A member of a global or a module (`console.log`) stays a call by name:
     /// codegen knows it by its spelling, and it may have no value to read.
-    fn call_getter(&mut self, call: &mut Expr) {
-        let Expr::Call { callee, args, .. } = call else {
+    fn call_member(&mut self, call: &mut Expr, assigned: bool) {
+        let (Expr::Call { callee, .. } | Expr::CallSpread { callee, .. }) = &*call else {
             return;
         };
         let has_getter = NAMES.with(|names| match callee.as_ref() {
@@ -155,9 +319,10 @@ impl Hoist<'_> {
         });
         let object = match callee.as_ref() {
             Expr::PropertyGet { object, .. } | Expr::IndexGet { object, .. }
-                if has_getter
-                    && !matches!(object.as_ref(), Expr::PrivateGuard { .. })
-                    && (super::is_fixed(object) || !is_static_path(object)) =>
+                if assigned
+                    || has_getter
+                        && !matches!(object.as_ref(), Expr::PrivateGuard { .. })
+                        && (super::is_fixed(object) || !is_static_path(object)) =>
             {
                 object.as_ref().clone()
             }
@@ -165,15 +330,31 @@ impl Hoist<'_> {
         };
         let mut method = callee.as_ref().clone();
         self.to_temp(&mut method);
-        for arg in args.iter_mut() {
-            if !matches!(arg, Expr::Undefined | Expr::Null | Expr::Bool(_))
-                && !matches!(arg, Expr::Number(_) | Expr::Integer(_) | Expr::String(_))
-            {
-                self.to_temp(arg);
+        let values = match call {
+            Expr::Call { callee, args, .. } => {
+                **callee = method.clone();
+                for arg in args.iter_mut() {
+                    if !matches!(arg, Expr::Undefined | Expr::Null | Expr::Bool(_))
+                        && !matches!(arg, Expr::Number(_) | Expr::Integer(_) | Expr::String(_))
+                    {
+                        self.to_temp(arg);
+                    }
+                }
+                Expr::Array(args.clone(), None)
             }
-        }
-        let values = Expr::Array(args.clone(), None);
-        **callee = method.clone();
+            Expr::CallSpread { callee, args, .. } => {
+                **callee = method.clone();
+                let elements = std::mem::take(args).into_iter().map(|arg| match arg {
+                    CallArg::Expr(value) => ArrayElement::Expr(value),
+                    CallArg::Spread(value) => ArrayElement::Spread(value),
+                });
+                let mut values = Expr::ArraySpread(elements.collect());
+                self.to_temp(&mut values);
+                args.push(CallArg::Spread(values.clone()));
+                values
+            }
+            _ => unreachable!("matched above"),
+        };
         let refused = std::mem::replace(call, Expr::Undefined);
         *call = Expr::Conditional {
             byte_offset: 0,
@@ -192,8 +373,71 @@ impl Hoist<'_> {
         };
     }
 
+    /// `new Name(...)` and `Name.method(...)` name an imported class by its
+    /// spelling. When its module assigns the binding, call the value instead.
+    fn class_by_value(&mut self, expr: &mut Expr) {
+        let (class, args) = match expr {
+            Expr::New {
+                class_name,
+                args,
+                cap_args_appended: 0,
+                ..
+            }
+            | Expr::StaticMethodCall {
+                class_name, args, ..
+            } => (class_name, args),
+            _ => return,
+        };
+        let mut callee = Expr::ExternFuncRef {
+            name: class.clone(),
+            param_types: Vec::new(),
+            return_type: Type::Any,
+        };
+        if !args.iter().any(self.suspends) || !assigned_import(&callee) {
+            return;
+        }
+        self.to_temp(&mut callee);
+        *expr = match std::mem::replace(expr, Expr::Undefined) {
+            Expr::New {
+                class_name,
+                args,
+                byte_offset,
+                byte_end,
+                ..
+            } => Expr::NewDynamic {
+                callee: Box::new(callee),
+                args,
+                byte_offset,
+                byte_end,
+                callee_text: Some(class_name.into()),
+                cjs_class_ref: None,
+            },
+            Expr::StaticMethodCall {
+                method_name,
+                args,
+                byte_offset,
+                callee_text,
+                ..
+            } => Expr::Call {
+                callee: Box::new(Expr::PropertyGet {
+                    object: Box::new(callee),
+                    property: method_name,
+                    byte_offset,
+                    byte_end: 0,
+                }),
+                args,
+                type_args: Vec::new(),
+                byte_offset,
+                byte_end: 0,
+                callee_text,
+            },
+            _ => unreachable!("matched above"),
+        };
+    }
+
     /// Move the parts of `expr`'s reference ahead of the operand that suspends.
     pub(super) fn settle(&mut self, expr: &mut Expr) {
+        self.class_by_value(expr);
         match expr {
             Expr::PutValueSet {
                 target,
@@ -225,19 +469,27 @@ impl Hoist<'_> {
                 self.part(callee);
             }
             Expr::Call { callee, args, .. } if args.iter().any(self.suspends) => {
+                let assigned = assigned_import(callee);
                 self.callee(callee);
-                self.call_getter(expr);
+                self.call_member(expr, assigned);
             }
-            Expr::CallSpread { callee, args, .. }
-                if args.iter().any(|arg| {
-                    let (perry_hir::CallArg::Expr(arg) | perry_hir::CallArg::Spread(arg)) = arg;
-                    (self.suspends)(arg)
-                }) =>
-            {
+            Expr::NewDynamicSpread { callee, args, .. } if self.any_suspends(args) => {
+                self.part(callee);
+            }
+            Expr::CallSpread { callee, args, .. } if self.any_suspends(args) => {
+                let assigned = assigned_import(callee);
                 self.callee(callee);
+                self.call_member(expr, assigned);
             }
             _ => {}
         }
+    }
+
+    fn any_suspends(&self, args: &[CallArg]) -> bool {
+        args.iter().any(|arg| {
+            let (CallArg::Expr(arg) | CallArg::Spread(arg)) = arg;
+            (self.suspends)(arg)
+        })
     }
 
     fn callee(&mut self, callee: &mut Expr) {
@@ -247,16 +499,20 @@ impl Hoist<'_> {
                 self.part(object);
                 self.key(index);
             }
-            Expr::LocalGet(_) => self.part(callee),
+            Expr::LocalGet(_) | Expr::ExternFuncRef { .. } => self.part(callee),
             _ => {}
         }
     }
 }
 
 /// `console`, `Object`, `process.stdout`, `ns.inner`: a leaf that is no local
-/// and no receiver, or a property path from one.
+/// and no receiver, or a property path from one. Of an import, only a binding
+/// that its module never assigns, not the members of its value.
 fn is_static_path(expr: &Expr) -> bool {
     match expr {
+        Expr::PropertyGet { object, .. } if NAMES.with(|n| imports(&n.borrow(), object)) => {
+            NAMES.with(|n| n.borrow().namespace(object).is_some()) && !assigned_import(expr)
+        }
         Expr::PropertyGet { object, .. } => is_static_path(object),
         Expr::LocalGet(_)
         | Expr::This
@@ -266,11 +522,21 @@ fn is_static_path(expr: &Expr) -> bool {
         | Expr::StaticMethodCall { .. }
         | Expr::SuperMethodCall { .. }
         | Expr::NativeMethodCall { .. } => false,
+        Expr::ExternFuncRef { .. } => !assigned_import(expr),
         _ => {
             let mut leaf = true;
             perry_hir::walker::walk_expr_children(expr, &mut |_| leaf = false);
             leaf
         }
+    }
+}
+
+/// Whether `expr` is an import or a member path from one.
+fn imports(names: &ModuleNames, expr: &Expr) -> bool {
+    match expr {
+        Expr::PropertyGet { object, .. } => imports(names, object),
+        Expr::ExternFuncRef { name, .. } => names.imported.contains_key(name),
+        _ => false,
     }
 }
 
@@ -325,6 +591,14 @@ mod tests {
         }
     }
 
+    fn extern_ref(name: &str) -> Expr {
+        Expr::ExternFuncRef {
+            name: name.to_string(),
+            param_types: Vec::new(),
+            return_type: Type::Any,
+        }
+    }
+
     fn store(target: Expr, key: Expr, value: Expr) -> Expr {
         Expr::PutValueSet {
             receiver: Box::new(target.clone()),
@@ -338,10 +612,26 @@ mod tests {
         }
     }
 
+    /// A module that assigns its export `live`.
+    fn namespace() -> ImportedName {
+        ImportedName::Namespace {
+            assigned: Some(HashSet::from(["live".to_string()])),
+        }
+    }
+
     fn with_names(reassigned: &[LocalId], accessors: &[&str]) {
         let names = ModuleNames {
             reassigned: reassigned.iter().copied().collect(),
             accessors: accessors.iter().map(|name| name.to_string()).collect(),
+            imported: HashMap::from([
+                ("live".to_string(), ImportedName::Binding { assigned: true }),
+                (
+                    "fixed".to_string(),
+                    ImportedName::Binding { assigned: false },
+                ),
+                ("ns".to_string(), namespace()),
+            ]),
+            namespace_temps: HashMap::new(),
         };
         NAMES.with(|n| *n.borrow_mut() = names);
     }
@@ -395,6 +685,14 @@ mod tests {
             (Expr::This, false),
             (member(Expr::This, "items"), true),
             (member(Expr::GlobalThisExpr, "console"), false),
+            (extern_ref("live"), true),
+            (extern_ref("fixed"), false),
+            (member(extern_ref("fixed"), "items"), true),
+            (extern_ref("ns"), false),
+            (member(extern_ref("ns"), "live"), true),
+            (member(extern_ref("ns"), "box"), false),
+            (member(member(extern_ref("ns"), "box"), "items"), true),
+            (extern_ref("js_helper"), false),
             (call(Expr::FuncRef(1), Vec::new()), true),
         ] {
             let text = format!("{object:?}");
@@ -403,6 +701,68 @@ mod tests {
         }
         let mut sync = call(member(Expr::LocalGet(7), "run"), vec![Expr::Integer(1)]);
         assert!(settle(&mut sync).is_empty());
+    }
+
+    /// Only an import that its module assigns loses its call by name.
+    #[test]
+    fn an_assigned_import_is_called_by_the_value_it_had() {
+        with_names(&[], &[]);
+        bind_temp(50, &extern_ref("ns"));
+        for (callee, moves) in [
+            (extern_ref("live"), true),
+            (extern_ref("fixed"), false),
+            (member(extern_ref("ns"), "live"), true),
+            (member(extern_ref("ns"), "fixed"), false),
+            (member(Expr::LocalGet(50), "live"), true),
+        ] {
+            let text = format!("{callee:?}");
+            let mut expr = call(callee, vec![awaited()]);
+            assert_eq!(!settle(&mut expr).is_empty(), moves, "{text}");
+        }
+        for (class_name, moves) in [("live", true), ("fixed", false)] {
+            let mut new = Expr::New {
+                class_name: class_name.to_string(),
+                args: vec![awaited()],
+                type_args: Vec::new(),
+                byte_offset: 0,
+                cap_args_appended: 0,
+                byte_end: 0,
+            };
+            assert_eq!(settle(&mut new).len(), usize::from(moves));
+            assert_eq!(matches!(new, Expr::NewDynamic { .. }), moves);
+        }
+    }
+
+    #[test]
+    fn an_export_is_assigned_when_its_binding_is_written_again() {
+        let declare = |id, name: &str, lexical| Stmt::Let {
+            lexical,
+            byte_offset: 0,
+            id,
+            name: name.to_string(),
+            ty: Type::Any,
+            mutable: true,
+            init: None,
+        };
+        let mut module = Module::new("t");
+        for (id, name) in [(1, "a"), (2, "b"), (3, "twice"), (4, "branch")] {
+            module.init.push(declare(id, name, false));
+            module.exports.push(Export::Named {
+                local: name.to_string(),
+                exported: format!("{name}2"),
+            });
+        }
+        let write = Expr::LocalSet(2, Box::new(Expr::Integer(1)));
+        module.init.push(Stmt::Expr(write));
+        module.init.push(declare(3, "twice", false));
+        module.init.push(Stmt::If {
+            condition: Expr::Bool(true),
+            // The other `a` belongs to the block.
+            then_branch: vec![declare(4, "branch", false), declare(5, "a", true)],
+            else_branch: None,
+        });
+        let names = ["b2", "twice2", "branch2"].map(str::to_string);
+        assert_eq!(assigned_exports(&module), HashSet::from(names));
     }
 
     #[test]

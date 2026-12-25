@@ -43,7 +43,7 @@ pub(crate) enum EcPublicKey {
 
 /// Whether `pem` is a SEC1 key that names no curve: every curve of its width
 /// would accept the scalar.
-pub(super) fn is_sec1_without_curve(pem: &str) -> bool {
+fn is_sec1_without_curve(pem: &str) -> bool {
     use p256::pkcs8::der::{asn1::OctetStringRef, pem::decode_vec, Decode, Reader, SliceReader};
     let Ok(("EC PRIVATE KEY", der)) = decode_vec(pem.as_bytes()) else {
         return false;

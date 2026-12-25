@@ -208,6 +208,8 @@ pub(crate) struct ClientTls {
     pub(crate) verify: bool,
     /// What the secure context of the options decides.
     pub(crate) context: perry_ext_net::ClientContext,
+    /// The program's `checkServerIdentity` judges the name instead.
+    pub(crate) custom_identity: bool,
 }
 
 pub(crate) struct H2Conn {
@@ -277,7 +279,7 @@ pub(crate) struct H2Conn {
     ///
     /// `http2.connect()` returns a session object synchronously and Node lets
     /// `settings()` / `ping()` / `goaway()` be called on it immediately — which
-    /// is what `test_gap_gc_http2_pending_event_callback_rooting.ts` does on its
+    /// is what `node-suite/http2/gc/http2-pending-event-callback-rooting.ts` does on its
     /// first tick. Writing such a frame straight to a socket that has not
     /// finished connecting puts it on the wire **before the client preface**,
     /// and the peer answers a connection error.
@@ -685,6 +687,7 @@ fn on_connect(id: i64) {
                 tls.verify,
                 client_alpn(),
                 tls.context,
+                tls.custom_identity,
             );
             let output = with_owned(id, |conn| {
                 let mut session = session?;
@@ -793,7 +796,15 @@ fn on_data(id: i64, bytes: &[u8]) {
         // ALPN handoff that kept only `conn.input` would lose the request that
         // decided the handoff. Measured: `curl --http1.1` against
         // `createSecureServer({ allowHTTP1: true })` hung, every time.
-        if !finish_handshake(id, &text) {
+        let peer = with_owned(id, |conn| {
+            let peer = conn.tls_session.as_ref()?.peer_to_judge()?;
+            conn.handshaking = false;
+            Some((conn.session_handle, peer))
+        });
+        if let Some((session, peer)) = peer.flatten() {
+            // Without a core what arrives meanwhile waits in the input.
+            crate::server::http2_server::queue_turnloop_identity(session, peer);
+        } else if !finish_handshake(id, &text) {
             return;
         }
     }
@@ -858,6 +869,15 @@ fn finish_handshake(id: i64, _pending: &[u8]) -> bool {
             false
         }
         None => false,
+    }
+}
+
+/// `checkServerIdentity` took the server: the handshake counts as done.
+pub(crate) fn accept_server(id: i64) {
+    if peek(id, |conn| conn.core.is_none() && !conn.closing) == Some(true)
+        && finish_handshake(id, &[])
+    {
+        feed(id, &[]);
     }
 }
 
@@ -1453,7 +1473,10 @@ fn fail_tls(id: impl Into<Target>, failure: &str) {
             (conn.session_handle, tls.and_then(|tls| tls.other_host()))
         });
         let (session, other_host) = found.unwrap_or_default();
-        cancel_pending_requests(id, &perry_ext_net::turnloop_tls::node_failure(failure).1);
+        cancel_requests(
+            id,
+            Some(&perry_ext_net::turnloop_tls::node_failure(failure).1),
+        );
         crate::server::http2_server::queue_turnloop_session_tls_error(session, failure, other_host);
     }
     destroy_connection(id);
@@ -1461,7 +1484,7 @@ fn fail_tls(id: impl Into<Target>, failure: &str) {
 
 /// The transport failed before these requests opened. Each is cancelled, and
 /// that stream's `'error'` comes before the session's, as in Node.
-fn cancel_pending_requests(id: Target, cause: &str) {
+pub(crate) fn cancel_requests(id: impl Into<Target>, cause: Option<&str>) {
     with_owned(id, |conn| stream::cancel_all_pending(conn, cause));
 }
 
@@ -1479,9 +1502,13 @@ pub(super) fn on_error(id: impl Into<Target>, code: Option<&str>, syscall: Optio
             Target::Client(client) if syscall == "connect" => connect_target(client),
             _ => None,
         };
-        cancel_pending_requests(
+        cancel_requests(
             id,
-            &perry_ext_net::socket_error_message(syscall, code, target.as_ref()),
+            Some(&perry_ext_net::socket_error_message(
+                syscall,
+                code,
+                target.as_ref(),
+            )),
         );
         crate::server::http2_server::queue_turnloop_session_error(session, syscall, code, target);
     }

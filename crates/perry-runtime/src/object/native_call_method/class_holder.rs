@@ -49,6 +49,34 @@ pub(crate) struct MethodKey<'a> {
     pub(crate) callee_text: *const std::ffi::c_char,
 }
 
+/// A method name that a collection cannot move or free ([`MethodKey::keep`]).
+pub(crate) enum KeptName<'n> {
+    Static(&'n str),
+    Copied(crate::string::OwnedStringBytes),
+}
+
+impl<'n> KeptName<'n> {
+    #[inline]
+    pub(crate) fn new(name: &'n str, is_static: bool) -> Self {
+        if is_static {
+            KeptName::Static(name)
+        } else {
+            KeptName::Copied(crate::string::OwnedStringBytes::copy_from_slice(
+                name.as_bytes(),
+            ))
+        }
+    }
+
+    #[inline]
+    pub(crate) fn as_str(&self) -> &str {
+        match self {
+            KeptName::Static(name) => name,
+            // SAFETY: the bytes were copied from a `str`.
+            KeptName::Copied(bytes) => unsafe { std::str::from_utf8_unchecked(bytes.as_bytes()) },
+        }
+    }
+}
+
 impl<'a> MethodKey<'a> {
     #[inline]
     pub(crate) fn bytes(bytes: &'a [u8]) -> Self {
@@ -70,6 +98,15 @@ impl<'a> MethodKey<'a> {
             return None;
         }
         std::ffi::CStr::from_ptr(self.callee_text).to_str().ok()
+    }
+
+    /// `name`, the text of this key, for a use after code that may collect: a
+    /// name read from a heap string is copied, a descriptor's static bytes
+    /// (the key has a hash) are not.
+    #[inline]
+    pub(crate) fn keep<'n>(&self, name: &'n str) -> KeptName<'n> {
+        let is_static = self.hash.is_some() && name.as_ptr() == self.bytes.as_ptr();
+        KeptName::new(name, is_static)
     }
 
     /// The name as text: the proven `text`, else the bytes validated.

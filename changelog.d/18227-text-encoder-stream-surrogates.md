@@ -1,0 +1,1 @@
+`TextEncoderStream` encodes a character whose surrogate pair is split over two chunks, and writes one replacement character for a surrogate without its pair (it wrote three). An empty chunk makes no output, as in Node.

@@ -52,8 +52,8 @@ pub(crate) use crypto_misc::{
 };
 pub(crate) use fs::{arm_fs, arm_fs_promises};
 pub(crate) use helpers::{
-    emit_call_location_at, emit_validate_crypto_key_arg, emit_validate_integer_arg,
-    emit_validate_string_arg, hash_input_is_buffer,
+    emit_call_location_at, emit_validate_crypto_key_arg, emit_validate_string_arg,
+    hash_input_is_buffer,
 };
 
 pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
@@ -237,10 +237,6 @@ fn lower_call_expr(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             arm_crypto_diffie_hellman_ctor(ctx, callee.as_ref(), args)
         }
 
-        // Minimal KeyObject-compatible input path:
-        // `createPrivateKey(pem)` returns the PEM surrogate directly, while
-        // `createPublicKey(privateOrPublicPem)` derives a public PEM string.
-        // The asymmetric native helpers accept these PEM surrogates as keys.
         Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. }
             if matches!(
                 callee.as_ref(),
@@ -616,9 +612,7 @@ fn lower_call_expr(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         }
 
         // `crypto.createSecretKey(key, encoding?)` — JWT signing key for
-        // HS* algorithms. Native-side this returns a Uint8Array-marked
-        // BufferHeader; the bridge then materializes a real v8::Uint8Array
-        // when the value crosses into a V8-fallback module (jose). See
+        // HS* algorithms, as a secret KeyObject. See
         // `js_crypto_create_secret_key` for the encoding handling.
         Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. }
             if matches!(
@@ -633,8 +627,7 @@ fn lower_call_expr(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         }
 
         // `crypto.generateKeySync("aes"|"hmac", { length })` — returns a
-        // secret KeyObject-shaped BufferHeader, matching createSecretKey's
-        // property/export/equality surface.
+        // secret KeyObject, as createSecretKey does.
         Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. }
             if matches!(
                 callee.as_ref(),

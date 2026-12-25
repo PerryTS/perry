@@ -553,6 +553,9 @@ pub struct Gen<'a> {
     /// handle-free hash call is read as a member of the `crypto` namespace
     /// again (rule CHAIN-IS-CALL off; `gen_call.rs`).
     pub chain_call_sabotage: bool,
+    /// Sabotage `deadarmcall`: an arm's calls, constructs and throws are
+    /// not gated (the negative control of `Gen::callee_gate`).
+    pub dead_arm_call_sabotage: bool,
     /// Negative control `nativeexport`: an import of a body-less extern
     /// binds nothing (the pre-NATRET1 empty callee), `link_exports`.
     pub native_export_sabotage: bool,
@@ -764,10 +767,11 @@ pub struct Gen<'a> {
     /// DECISIONS 149b: the receiver-rooted stores (`rooted.rs`), by
     /// expression address.
     pub rooted_stores: std::collections::BTreeMap<usize, bool>,
-    /// Locals holding a class method's lexical home (`ClassMethodHome`):
-    /// (module, local) → the class. `super` through such a home starts at
-    /// the home's prototypes, exactly like `SuperPropertyGet`.
-    pub class_homes: FxHashMap<(u32, u32), TmplId>,
+    /// Locals (module, local) bound to the home object of a class element:
+    /// `ClassMethodHome`, or the class of a static element. `super` through
+    /// such a home starts at the home's prototypes, exactly like
+    /// `SuperPropertyGet`.
+    pub class_homes: crate::pts::FxHashSet<(u32, u32)>,
     /// The unpublished object of each enclosing chunked literal birth
     /// (`Expr::LiteralChunks`), innermost last: what its chunk calls'
     /// `Expr::LiteralChunkObject` arguments pass.
@@ -1242,6 +1246,7 @@ impl<'a> Gen<'a> {
             default_ns_sabotage: false,
             dynimport_sabotage: false,
             chain_call_sabotage: false,
+            dead_arm_call_sabotage: false,
             native_export_sabotage: false,
             ns_var_early_sabotage: false,
             ext_result_sabotage: false,
@@ -1306,7 +1311,7 @@ impl<'a> Gen<'a> {
             iife_birth: FxHashMap::default(),
             fn_phase: FxHashMap::default(),
             rooted_stores: Default::default(),
-            class_homes: FxHashMap::default(),
+            class_homes: crate::pts::FxHashSet::default(),
             chunk_objects: Vec::new(),
             cell_locals: Default::default(),
             lit_births: FxHashMap::default(),
@@ -1729,6 +1734,7 @@ impl<'a> Gen<'a> {
         // DEADFN15 C3 (c): `this` and the parameters but the rest one.
         self.m.rest_front_watch(this, fx);
         let entry = narrow::entry_params(params, body);
+        let rebound = narrow::rebound_lists(params, body);
         for (pi, p) in params.iter().enumerate() {
             let n = self.local(mi, p.id);
             if self.m.prov.is_some() {
@@ -1760,10 +1766,26 @@ impl<'a> Gen<'a> {
                     }
                 };
                 let at = self.m.tok(TokKind::Obj(arr, NO_CTX));
-                self.m.add_tok(n, at);
+                // Rule R-REST-OWN (ECMA-262 10.2.11, 8.6.3
+                // BindingRestElement): a call writes its arguments into the
+                // object it makes and only then binds the local to it. A
+                // local the body assigns holds other objects as well, so the
+                // calls write to a node of the made object alone.
+                let made = match rebound.contains(&p.id) {
+                    true => {
+                        let made = self
+                            .m
+                            .node_named("rest-made", || format!("rest-made({name})"));
+                        self.m.own(made);
+                        self.m.edge(made, n);
+                        made
+                    }
+                    false => n,
+                };
+                self.m.add_tok(made, at);
                 let fa = self.m.field_any(at);
                 if let Some(ao) = &p.arguments_object {
-                    arguments = Some((n, ao.strict));
+                    arguments = Some((made, ao.strict));
                     self.m.edge(args_all, fa);
                     // Its own `length` is the argument count until code
                     // stores another value; sloppy `callee` is the function
@@ -1789,7 +1811,7 @@ impl<'a> Gen<'a> {
                     }
                 }
                 if p.is_rest {
-                    rest = Some(n);
+                    rest = Some(made);
                 }
             } else if rest.is_some() && params.iter().all(|q| q.arguments_object.is_none()) {
                 // A parameter after a rest parameter is a capture slot the

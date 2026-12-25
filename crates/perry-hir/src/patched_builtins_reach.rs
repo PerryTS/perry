@@ -60,7 +60,8 @@ fn builtin_name(name: &str) -> bool {
     is_builtin_namespace(name) || is_global_function(name)
 }
 
-pub(super) fn member_of(e: &ast::Expr) -> Option<&ast::MemberExpr> {
+/// The member `e` names, plain or at the end of an optional chain.
+pub fn member_of(e: &ast::Expr) -> Option<&ast::MemberExpr> {
     match peel(e) {
         ast::Expr::Member(m) => Some(m),
         ast::Expr::OptChain(c) => match &*c.base {

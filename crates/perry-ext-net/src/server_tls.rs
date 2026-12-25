@@ -39,6 +39,8 @@ pub struct ServerOptions {
     pub cert: Vec<Vec<u8>>,
     /// PEM texts; `None` trusts the default roots.
     pub ca: Option<Vec<Vec<u8>>>,
+    /// PEM texts of a `pfx`, trusted as well.
+    pub issuers: Vec<Vec<u8>>,
     /// Bit 0 is TLS 1.2 and bit 1 TLS 1.3; zero allows both, `TLS_VERSIONS_NONE` neither.
     pub version_mask: i32,
     pub request_cert: bool,
@@ -181,7 +183,7 @@ impl ServerOptions {
         unsafe {
             let context = scope.root_nanbox(js_tls_secure_context_fields(context));
             let field = |name| perry_ffi::runtime_get(context.get(), name);
-            let Identity { key, cert } =
+            let Identity { key, cert, issuers } =
                 Identity::read(context.get()).unwrap_or_else(|error| throw_option_error(error));
             let number = |name| {
                 let value = perry_ffi::JsValue::from_bits(field(name).to_bits());
@@ -192,6 +194,7 @@ impl ServerOptions {
             Self {
                 key,
                 cert,
+                issuers,
                 algorithms: Algorithms::read(context.get()),
                 client_cipher_order: secure_options & CIPHER_SERVER_PREFERENCE == 0,
                 no_tickets: secure_options & NO_TICKET != 0,
@@ -472,8 +475,8 @@ impl Context {
             algorithms,
             tickets,
             clients: options.request_cert.then(|| {
-                let (built_in, ca) = tls::trust(options.ca.as_deref());
-                Arc::new(NodeVerifier::of_clients(built_in, ca))
+                let (built_in, ca) = tls::trust(options.ca.as_deref(), &options.issuers);
+                Arc::new(NodeVerifier::of_clients(built_in, &ca))
             }),
             config: Arc::new(config),
         })

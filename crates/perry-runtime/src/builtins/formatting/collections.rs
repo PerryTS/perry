@@ -12,13 +12,12 @@ use super::colors::{special, styled, uncoloured};
 use super::value_repr::more_items_label;
 use super::{format_jsvalue, inspect_settings, InspectSettings};
 use crate::string::StringHeader;
-use crate::value::JSValue;
 
 /// Format a single Map key/value or Set element the way Node's `util.inspect`
 /// does *inside* a container: strings are quoted and escaped, everything else
 /// uses the normal `format_jsvalue` rendering.
 fn format_member(value: f64, depth: usize) -> String {
-    if JSValue::from_bits(value.to_bits()).is_any_string() {
+    if crate::validators::is_string(value) {
         let text = super::jsvalue_string_content(value).unwrap_or_default();
         super::array_layout::inspect_string_value(&text, depth + 1)
     } else {

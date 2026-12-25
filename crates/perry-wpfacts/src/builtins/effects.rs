@@ -836,7 +836,8 @@ pub(crate) fn interpretable(effects: &[RealmEffect]) -> bool {
                         "Array.prototype"
                         | "perry-realm:Array.prototype"
                         | "Set.prototype"
-                        | "perry-realm:Set.prototype",
+                        | "perry-realm:Set.prototype"
+                        | "%ArrayIteratorPrototype%",
                         _,
                         true,
                     ) => elems.iter().all(operand),
@@ -1808,6 +1809,29 @@ impl Run {
             }
             Cow::Owned(_) => "builtin",
         };
+        // Rule R-BORN-ITER: an object made with a builtin iterator prototype
+        // IS that iterator, the one the solver's own model of the method
+        // makes (`iter_over`), whatever receiver the declaration ran on: its
+        // methods are the exact ones (`collections::iterator_method`). It
+        // yields what the declaration names (`elems`); the code points of a
+        // String Iterator are Strings (ECMA-262 22.1.3.36 step 3,
+        // 22.1.5.1). Another kind whose values the declaration does not name
+        // stays the opaque object of its prototype.
+        let iter = match fields.is_empty() && !m.born_iter_sabotage {
+            true => {
+                let p = proto.strip_prefix("perry-realm:").unwrap_or(proto);
+                members::iterator_kind_of_prototype(p)
+                    .filter(|&k| k == members::STRING_ITERATOR || !elems.is_empty())
+            }
+            false => None,
+        };
+        let what = match iter {
+            Some(kind) => {
+                own = false;
+                kind
+            }
+            None => what,
+        };
         // The call's result (`returns`) is born in the result's context
         // (rule SINKBIRTH, `site_tmpl_result`).
         let out = match result {
@@ -1820,7 +1844,16 @@ impl Run {
             let f = super::viewed_buffer(m, out);
             m.add_tok(f, pool);
         }
-        if !elems.is_empty() {
+        if let Some(kind) = iter {
+            let yields = super::collections::iter_elems(m, out);
+            if kind == members::STRING_ITERATOR {
+                m.add_prim(yields, prim::STR);
+            }
+            for e in elems {
+                let v = self.operand(m, e);
+                m.edge(v, yields);
+            }
+        } else if !elems.is_empty() {
             let ofa = m.field_any(out);
             for e in elems {
                 let v = self.operand(m, e);
@@ -2229,7 +2262,11 @@ pub(crate) fn internal_atom(m: &mut Model, name: &str) -> Atom {
 fn fresh_field_atom(m: &mut Model, f: &RealmFreshField) -> Atom {
     match f.data().and_then(|d| d.unique_symbol) {
         Some(i) => m.runtime_symbol_atom(i),
-        None => m.atom(f.key()),
+        // `"@@name"`: the well-known symbol, spelled as in a member's name.
+        None => match f.key().strip_prefix("@@") {
+            Some(name) => m.atom(&format!("{}{name}", super::WK_PREFIX)),
+            None => m.atom(f.key()),
+        },
     }
 }
 

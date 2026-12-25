@@ -1,4 +1,4 @@
-// Helper for test_gap_cross_module_fetch_subclass_super.ts — the
+// Helper for node-suite/fetch/cross-module-fetch-subclass-super.ts — the
 // next/dist/server/web NextRequest shape: a class extending the NATIVE
 // `Request`, storing symbol-keyed internal state in its constructor and
 // exposing it through getters. Lives in its own module so the subclass's

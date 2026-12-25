@@ -66,21 +66,22 @@ unsafe fn event_target_ptr(value: f64) -> Option<*mut ObjectHeader> {
     }
 }
 
-/// node's emitter test for its helpers: an object whose `on` is callable (a
-/// `net.Socket` handle answers through the handle dispatch).
+/// node's emitter test for its helpers: an object or a native handle (a client
+/// request or response, an Agent) whose `on` is callable.
 unsafe fn event_helper_target(value: f64) -> Option<EventHelperTarget> {
     if let Some(target) = event_target_ptr(value) {
         return Some(EventHelperTarget::EventTarget(target));
     }
     let jsval = JSValue::from_bits(value.to_bits());
-    if !jsval.is_pointer() {
+    if !jsval.is_pointer() && !jsval.is_handle() {
         return None;
     }
     let addr = (value.to_bits() & POINTER_MASK_BITS) as i64;
-    if !perry_runtime::value::addr_class::is_above_handle_band(addr as usize) {
-        let is_socket = perry_runtime::object::net_socket_handle_probe()
+    let is_socket = !perry_runtime::value::addr_class::is_above_handle_band(addr as usize)
+        && perry_runtime::object::net_socket_handle_probe()
             .is_some_and(|probe| unsafe { probe(addr) });
-        return is_socket.then_some(EventHelperTarget::Emitter(value));
+    if is_socket {
+        return Some(EventHelperTarget::Emitter(value));
     }
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let value = scope.root_nanbox_f64(value);

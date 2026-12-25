@@ -330,9 +330,6 @@ pub(crate) fn get_field_by_name_object_tail(
                 let key_ptr = (key as *const u8).add(std::mem::size_of::<crate::StringHeader>());
                 let key_len = (*key).byte_len as usize;
                 let key_bytes = std::slice::from_raw_parts(key_ptr, key_len);
-                if let Some(value) = crypto_key_property_value(obj as usize, key_bytes) {
-                    return value;
-                }
                 if crate::buffer::is_non_indexed_buffer_view(obj as usize) {
                     return super::buffer_own_prop::view_get(obj, key);
                 }
@@ -346,10 +343,6 @@ pub(crate) fn get_field_by_name_object_tail(
                     return v;
                 }
                 if key_bytes == b"constructor" {
-                    if crate::buffer::crypto_key_meta(obj as usize).is_some() {
-                        let ctor = super::super::builtin_constructor_value("CryptoKey");
-                        return JSValue::from_bits(ctor.to_bits());
-                    }
                     if crate::buffer::is_uint8array_buffer(obj as usize) {
                         let ctor = super::super::builtin_constructor_value("Uint8Array");
                         return JSValue::from_bits(ctor.to_bits());
@@ -357,19 +350,6 @@ pub(crate) fn get_field_by_name_object_tail(
                     // A Node `Buffer` inherits `constructor` from its actual
                     // [[Prototype]], so `buf.constructor === Buffer`.
                     return buffer_inherited_field(obj, key);
-                }
-                if crate::buffer::is_secret_key(obj as usize) {
-                    if key_bytes == b"type" {
-                        let s = crate::string::js_string_from_bytes(b"secret".as_ptr(), 6);
-                        return JSValue::from_bits(JSValue::string_ptr(s).bits());
-                    }
-                    if key_bytes == b"symmetricKeySize" {
-                        let b = obj as *const crate::buffer::BufferHeader;
-                        return JSValue::number(crate::buffer::js_buffer_length(b) as f64);
-                    }
-                    if key_bytes == b"asymmetricKeyType" || key_bytes == b"asymmetricKeyDetails" {
-                        return JSValue::undefined();
-                    }
                 }
                 if key_bytes == b"buffer" || key_bytes == b"parent" {
                     let alias = crate::buffer::buffer_backing_array_buffer(obj as usize);
@@ -385,9 +365,7 @@ pub(crate) fn get_field_by_name_object_tail(
                 // inherited: a byte view's read walks its real [[Prototype]]
                 // chain, so `typeof buf.readUInt8` is `"function"` on a Buffer
                 // and the value is the prototype's own function.
-                if !crate::buffer::is_key_cell(obj as usize) {
-                    return buffer_inherited_field(obj, key);
-                }
+                return buffer_inherited_field(obj, key);
             }
             return JSValue::undefined();
         }
@@ -952,6 +930,10 @@ pub(crate) fn get_field_by_name_object_tail(
                 // An own accessor replaces the stored constructor data slot.
                 // Let the ordinary getter path below run before synthesis.
                 && get_accessor_descriptor(obj as usize, "constructor").is_none()
+                // A class object is no instance of its template: it inherits
+                // `constructor` from the class it extends, or from
+                // `%Function.prototype%`.
+                && !super::super::is_class_object_ptr(obj as *const u8)
             {
                 if let Some(v) = super::class_object_props::instance_constructor_value(obj, key) {
                     return v;

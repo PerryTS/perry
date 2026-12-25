@@ -38,6 +38,7 @@ pub(crate) fn fire_upgrade_listeners(
     socket: f64,
     head_data: Vec<u8>,
 ) -> bool {
+    super::request_payload::complete(im_handle);
     let name = perry_ffi::get_handle::<crate::server::request::IncomingMessage>(im_handle)
         .map_or("upgrade", |request| event_of(&request.method));
     if super::server::object::state(server_handle).is_some() {

@@ -23,6 +23,7 @@ use crate::types::LlvmType;
 mod inline_copies;
 mod linkage;
 mod native_records;
+mod runtime_table;
 mod spooled_text;
 mod unit_graph;
 mod unit_locality;
@@ -65,11 +66,19 @@ pub struct LlModule {
     /// Per-compile module-state ownership, copied from CompileOptions.
     pub(crate) program_has_worker: bool,
     pub target_triple: String,
-    declarations: Vec<(String, String)>, // (name, full "declare …" line)
+    /// The runtime's functions, declared for every module (`runtime_table`).
+    runtime_declarations: Arc<runtime_table::RuntimeDeclarations>,
+    /// What this module declares besides: (name, full "declare …" line).
+    declarations: Vec<(String, String)>,
     declared_names: HashSet<String>,
     functions: Vec<LlFunction>,
     defined_names: HashSet<String>,
     globals: Vec<String>,
+    /// How many of `globals`, from the first, `external_names` accounts for.
+    externals_seen: usize,
+    /// Names some line of `globals` may declare `external`: every such name
+    /// among the first `externals_seen` lines, and possibly names since defined.
+    external_names: HashSet<String>,
     /// Globals whose same-named definitions own one linker COMDAT.
     comdat_globals: HashSet<String>,
     /// Globals no code references that the link must keep (`@llvm.used`):
@@ -108,6 +117,10 @@ pub struct LlModule {
     /// Module-wide counter for inline cache globals (`perry_ic_N`).
     /// Must be unique across all functions in the module.
     pub ic_counter: u32,
+    /// Names of the site globals a callable worker defined
+    /// ([`Self::add_site_global`]). Their numbers count from the worker's
+    /// zero; the merge moves them behind the owning module's.
+    site_globals: Vec<String>,
     /// The module's one numbered-metadata id counter (`!0 = !{}` is fixed;
     /// ids start at 1). Every numbered node the module emits takes its id
     /// from here: buffer alias scopes (three ids each, see
@@ -160,8 +173,10 @@ pub(crate) const MODULE_SOURCE_NAME: &str = "perry_module";
 
 impl LlModule {
     pub(crate) fn declaration_lines(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.declarations
+        self.runtime_declarations
+            .lines
             .iter()
+            .chain(&self.declarations)
             .map(|(name, line)| (name.as_str(), line.as_str()))
     }
 
@@ -201,6 +216,9 @@ impl LlModule {
             target_triple: target_triple.into(),
             program_has_worker: false,
             declarations: Vec::new(),
+            runtime_declarations: Default::default(),
+            externals_seen: 0,
+            external_names: HashSet::new(),
             declared_names: HashSet::new(),
             functions: Vec::new(),
             defined_names: HashSet::new(),
@@ -214,6 +232,7 @@ impl LlModule {
             metadata_lines: Vec::new(),
             module_asm: Vec::new(),
             ic_counter: 0,
+            site_globals: Vec::new(),
             next_metadata_id: 1,
             buffer_alias_scopes: Vec::new(),
             native_rep_records: Vec::new(),
@@ -405,7 +424,7 @@ impl LlModule {
         return_type: LlvmType,
         param_types: &[LlvmType],
     ) {
-        if self.declared_names.contains(name) {
+        if self.is_declared(name) {
             return;
         }
         self.declared_names.insert(name.to_string());
@@ -436,7 +455,8 @@ impl LlModule {
         } else {
             "perry_eh_personality"
         };
-        if self.declared_names.insert(name.to_string()) {
+        if !self.is_declared(name) {
+            self.declared_names.insert(name.to_string());
             self.declarations
                 .push((name.to_string(), format!("declare i32 @{name}(...)")));
         }
@@ -457,7 +477,7 @@ impl LlModule {
         param_types: &[LlvmType],
         ret_attrs: &str,
     ) {
-        if self.declared_names.contains(name) {
+        if self.is_declared(name) {
             return;
         }
         self.declared_names.insert(name.to_string());
@@ -473,7 +493,7 @@ impl LlModule {
     }
 
     pub fn is_declared(&self, name: &str) -> bool {
-        self.declared_names.contains(name)
+        self.declared_names.contains(name) || self.runtime_declarations.position(name).is_some()
     }
 
     /// Define (add) a function. Returns a mutable reference for block
@@ -1027,6 +1047,21 @@ impl LlModule {
         self.globals.push(line);
     }
 
+    /// Define a global a lowered function owns: one whose name carries a
+    /// number of `FnCtx::ic_site_counter` as its last digit run (a role may
+    /// follow it). Everything `FnCtx::ic_globals` and
+    /// `FnCtx::typed_parse_rodata` hold comes through here, so a callable
+    /// worker's merge knows each such name from its definition, whatever the
+    /// name's family is.
+    pub(crate) fn add_site_global(&mut self, line: String) {
+        if self.callable_worker {
+            let name = global_symbol_name(&line).expect("a site global is a definition");
+            self.site_globals
+                .push(name.trim_start_matches('@').to_string());
+        }
+        self.globals.push(line);
+    }
+
     /// Give the global `name`, defined earlier with a zero initializer
     /// (`... global <ty> 0`), the constant `init` instead. Its linkage, TLS
     /// form and type stay as defined. Panics when no such definition exists:
@@ -1055,7 +1090,33 @@ impl LlModule {
     /// globals print in this order, and an assembler resolves a linked-to
     /// (SHF_LINK_ORDER) symbol only once its definition has been seen.
     pub(crate) fn insert_raw_global(&mut self, mark: usize, line: String) {
+        // Behind the accounted lines the insertion moves nothing it counts.
+        if mark < self.externals_seen {
+            self.note_external(&line);
+            self.externals_seen += 1;
+        }
         self.globals.insert(mark, line);
+    }
+
+    fn note_external(&mut self, line: &str) {
+        if let Some((name, _)) = line
+            .strip_prefix('@')
+            .and_then(|rest| rest.split_once(" = external "))
+        {
+            self.external_names.insert(name.to_string());
+        }
+    }
+
+    /// `false` only when no line of `globals` declares `name` as `external`.
+    /// Lines are appended in many places and looked at once, here.
+    fn may_be_declared_external(&mut self, name: &str) -> bool {
+        for i in self.externals_seen..self.globals.len() {
+            let line = std::mem::take(&mut self.globals[i]);
+            self.note_external(&line);
+            self.globals[i] = line;
+        }
+        self.externals_seen = self.globals.len();
+        self.external_names.contains(name)
     }
 
     /// Declare an external global once: every key that names the same
@@ -1068,7 +1129,9 @@ impl LlModule {
             self.coalesced_definitions
                 .contains_key(name.trim_start_matches('@'))
         });
-        if !defined && !self.globals.iter().any(|existing| *existing == line) {
+        let known = global_symbol_name(&line)
+            .is_some_and(|name| self.may_be_declared_external(name.trim_start_matches('@')));
+        if !defined && !(known && self.globals.iter().any(|existing| *existing == line)) {
             self.globals.push(line);
         }
     }
@@ -1134,13 +1197,17 @@ impl LlModule {
         }
         self.coalesced_definitions
             .insert(name.to_string(), line.clone());
-        let declaration = format!("@{name} = external ");
-        let before = self.globals[..mark]
-            .iter()
-            .filter(|existing| existing.starts_with(&declaration))
-            .count();
-        self.globals
-            .retain(|existing| !existing.starts_with(&declaration));
+        let mut before = 0;
+        if self.may_be_declared_external(name) {
+            let declaration = format!("@{name} = external ");
+            before = self.globals[..mark]
+                .iter()
+                .filter(|existing| existing.starts_with(&declaration))
+                .count();
+            self.globals
+                .retain(|existing| !existing.starts_with(&declaration));
+            self.externals_seen = self.globals.len();
+        }
         if !self.target_triple.contains("apple") {
             if leader == name {
                 self.comdat_globals.insert(format!("@{name}"));
@@ -1354,8 +1421,8 @@ impl LlModule {
         ir.push('\n');
         let funcs = self.deduped_function_refs();
         let defined: HashSet<&str> = funcs.iter().map(|f| f.name.as_str()).collect();
-        for (name, decl) in &self.declarations {
-            if defined.contains(name.as_str()) {
+        for (name, decl) in self.declaration_lines() {
+            if defined.contains(name) {
                 continue;
             }
             ir.push_str(decl);
@@ -1439,10 +1506,28 @@ impl LlModule {
     fn referenced_declares(&self, referenced: &HashSet<String>, funcs: &[&LlFunction]) -> String {
         let defined: HashSet<&str> = funcs.iter().map(|f| f.name.as_str()).collect();
         let mut declares = String::new();
-        for (name, decl) in &self.declarations {
-            if !defined.contains(name.as_str()) && referenced.contains(&format!("@{name}")) {
+        let mut push = |name: &str, decl: &str| {
+            if !defined.contains(name) {
                 declares.push_str(decl);
                 declares.push('\n');
+            }
+        };
+        // The runtime's in table order, found from the names the text holds.
+        let mut runtime: Vec<usize> = referenced
+            .iter()
+            .filter_map(|symbol| {
+                self.runtime_declarations
+                    .position(symbol.strip_prefix('@')?)
+            })
+            .collect();
+        runtime.sort_unstable();
+        for i in runtime {
+            let (name, decl) = &self.runtime_declarations.lines[i];
+            push(name, decl);
+        }
+        for (name, decl) in &self.declarations {
+            if referenced.contains(&format!("@{name}")) {
+                push(name, decl);
             }
         }
         declares
@@ -1657,7 +1742,8 @@ impl LlModule {
         // can contain an earlier, less precise signature; the definition is what
         // the whole-module renderer and LLVM see, so split units must agree with
         // it too. Deduped by name so no unit emits a duplicate declaration.
-        // BTreeMap keeps unit output deterministic.
+        // BTreeMap keeps unit output deterministic. The runtime's own table is
+        // consulted after this map, so an entry here replaces its line.
         let mut decl_by_name: BTreeMap<String, String> = BTreeMap::new();
         for (name, decl) in &self.declarations {
             decl_by_name.insert(name.clone(), decl.clone());
@@ -1694,6 +1780,8 @@ impl LlModule {
             };
             if let Some(slot) = decl_by_name.get_mut(name) {
                 *slot = decl;
+            } else if self.runtime_declarations.position(name).is_some() {
+                decl_by_name.insert(name.to_string(), decl);
             }
         }
 
@@ -2034,7 +2122,8 @@ impl LlModule {
             // emits, so the closure computed above feeds this filter too.
             // `collect_symbol_refs` yields `@name`; `decl_by_name` is keyed on
             // the bare name, so strip the sigil or nothing ever matches.
-            let mut needed: HashSet<&str> = bucket_refs[bi]
+            // Sorted: the declarations print by name.
+            let mut needed: BTreeSet<&str> = bucket_refs[bi]
                 .iter()
                 .map(|nm| nm.trim_start_matches('@'))
                 .collect();
@@ -2059,10 +2148,15 @@ impl LlModule {
                     needed.insert(nm.trim_start_matches('@'));
                 }
             }
-            for (name, decl) in &decl_by_name {
-                if defined.contains(name.as_str())
-                    || !needed.contains(name.as_str())
-                    || global_index.contains_key(format!("@{name}").as_str())
+            for name in needed {
+                let Some(decl) = decl_by_name
+                    .get(name)
+                    .map(String::as_str)
+                    .or_else(|| self.runtime_declarations.line(name))
+                else {
+                    continue;
+                };
+                if defined.contains(name) || global_index.contains_key(format!("@{name}").as_str())
                 {
                     continue;
                 }

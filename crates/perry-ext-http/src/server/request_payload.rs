@@ -39,6 +39,7 @@ unsafe extern "C" {
     fn js_node_http_incoming_message_abort_signal(this: f64);
     fn js_node_http_incoming_message_init(this: f64, socket: f64);
     fn js_node_http_incoming_message_dump_unread(this: f64);
+    fn js_run_native_callback_checkpoint() -> i32;
     fn js_node_http_incoming_message_parser_fields(
         this: f64,
         raw_headers: f64,
@@ -384,6 +385,19 @@ pub(crate) fn takes_body(handle: i64) -> bool {
     is_request(handle) && unsafe { state(handle) }.is_some_and(|im| im.data_emitted)
 }
 /// node's `parserOnBody` / `parserOnMessageComplete` on a heap request:
+/// The message of a request that takes its connection over: no body follows.
+pub(crate) fn complete(handle: i64) {
+    if is_request(handle) {
+        unsafe {
+            js_node_http_incoming_message_set_complete(super::request::handle_to_pointer_f64(
+                handle,
+            ))
+        };
+    } else if let Some(im) = perry_ffi::get_handle_mut::<IncomingMessage>(handle) {
+        im.complete = true;
+    }
+}
+
 /// `push(bytes)` when there are any, then on `end` `complete = true` and
 /// `push(null)`. Returns whether the stream wants more (its buffer is below
 /// the high-water mark once the microtasks the push queued have run), which
@@ -420,7 +434,14 @@ pub(crate) fn push_body(
         // `kOnMessageComplete`), and each callback ends with the tick and
         // microtask drain: what the handler scheduled (`resume_` -> `read(0)`
         // -> `_read`) runs on the buffered body before the message completes.
-        unsafe { super::types::js_promise_run_microtasks() };
+        // A tick that throws, such as the one a `'data'` listener of a body
+        // that came with its head runs in, fails the callback like the push.
+        if unsafe { js_run_native_callback_checkpoint() } != 0 {
+            if let Some(id) = connection {
+                super::turnloop_serve::callback_threw(id, super::turnloop_serve::BODY_THREW);
+            }
+            return true;
+        }
     }
     if end {
         unsafe {

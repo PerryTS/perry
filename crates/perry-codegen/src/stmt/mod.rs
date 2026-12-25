@@ -527,6 +527,7 @@ pub(crate) fn lower_stmt(ctx: &mut FnCtx<'_>, stmt: &Stmt) -> Result<()> {
         Stmt::Expr(expr) => crate::expr::starts_nonnegative(ctx, expr),
         _ => None,
     };
+    crate::codegen::helpers::forget_entry_callees(ctx, stmt);
     let lowered = lower_stmt_family(ctx, stmt);
     if let Some(id) = starts {
         crate::expr::start_nonnegative(ctx, id);

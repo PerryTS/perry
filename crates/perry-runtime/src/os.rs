@@ -1704,6 +1704,29 @@ mod tests {
         crate::process::js_process_exit_code_set(saved);
     }
 
+    /// An uncaught error of an `exit` listener keeps the status of the exit
+    /// under way; one before any exit leaves with 1.
+    #[test]
+    fn a_fatal_exit_keeps_the_status_of_an_exit_under_way() {
+        let saved = crate::process::js_process_exit_code_get();
+        let undefined = f64::from_bits(crate::value::JSValue::undefined().bits());
+        for (code, under_way, status) in [
+            (undefined, false, 1),
+            (5.0, false, 1),
+            (undefined, true, 1),
+            (5.0, true, 5),
+        ] {
+            crate::os::os_process_emitter::reset_process_exit_event_emitted_for_test();
+            crate::process::js_process_exit_code_set(code);
+            if under_way {
+                crate::os::js_process_emit_exit(0.0);
+            }
+            assert_eq!(crate::process::run_fatal_exit_sequence(1), status);
+        }
+        crate::os::os_process_emitter::reset_process_exit_event_emitted_for_test();
+        crate::process::js_process_exit_code_set(saved);
+    }
+
     /// The guard is what stops an `exit` listener that calls `process.exit()`
     /// — or throws — from re-running the listeners that already ran.
     #[test]

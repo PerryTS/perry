@@ -32,10 +32,24 @@ pub(crate) fn is_commonjs_wrap(module: &ast::Module) -> bool {
         let ast::ModuleItem::ModuleDecl(ast::ModuleDecl::Import(import)) = item else {
             return false;
         };
+        let source = import.src.value.to_string_lossy();
+        let source = source.strip_prefix("node:").unwrap_or(&source);
         import.specifiers.iter().any(|specifier| {
-            matches!(specifier, ast::ImportSpecifier::Named(named)
-                if matches!(named.local.sym.as_ref(),
-                    "__perry_cjs_cache" | "__perry_cjs_create_require" | "__perry_cjs_strict_require"))
+            let ast::ImportSpecifier::Named(named) = specifier else {
+                return false;
+            };
+            let Some(ast::ModuleExportName::Ident(imported)) = &named.imported else {
+                return false;
+            };
+            matches!(
+                (source, imported.sym.as_ref(), named.local.sym.as_ref()),
+                ("perry:cjs", "cache", "__perry_cjs_cache")
+                    | (
+                        "module",
+                        "createRequire",
+                        "__perry_cjs_create_require" | "__perry_cjs_strict_require"
+                    )
+            )
         })
     })
 }
@@ -190,6 +204,9 @@ mod tests {
         let run_time = ["at run time", "at run time"];
         assert_eq!(typeof_results("", reads, "module.mjs"), run_time);
         assert_eq!(typeof_results("export {};", reads, "module.ts"), run_time);
+        // The alias alone, on another import, makes no wrapper.
+        let alias = "import { basename as __perry_cjs_cache } from 'node:path';";
+        assert_eq!(typeof_results(alias, reads, "module.mjs"), run_time);
         for shadowed in [
             "function f(__dirname) { r = typeof __dirname; }",
             "function f() { r = typeof __filename; var __filename; }",

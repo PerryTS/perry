@@ -696,29 +696,29 @@ fn nanbox_array_pointer(arr: *mut perry_runtime::ArrayHeader) -> f64 {
     f64::from_bits(bits)
 }
 
-/// `headers.keys()` — the sorted names, as an (iterable) array (refs #576).
+/// `headers.keys()`: an iterator over the sorted names.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_headers_keys(handle: f64) -> f64 {
-    string_array(
+    perry_runtime::array::array_values_iter(string_array(
         snapshot_sorted(handle)
             .into_iter()
             .map(|(k, _)| k)
             .collect(),
-    )
+    ))
 }
 
-/// `headers.values()` — the values in name order. See `js_headers_keys`.
+/// `headers.values()`: an iterator over the values in name order.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_headers_values(handle: f64) -> f64 {
-    string_array(
+    perry_runtime::array::array_values_iter(string_array(
         snapshot_sorted(handle)
             .into_iter()
             .map(|(_, v)| v)
             .collect(),
-    )
+    ))
 }
 
-/// Sorted entry snapshot for the native array path and the prototype iterator.
+/// `headers.entries()`: an iterator over the sorted `[name, value]` pairs.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_headers_entries(handle: f64) -> f64 {
     let entries = snapshot_sorted(handle);
@@ -749,7 +749,7 @@ pub extern "C" fn js_headers_entries(handle: f64) -> f64 {
         );
         arr_handle.set_raw_mut_ptr(arr);
     }
-    nanbox_array_pointer(arr_handle.get_raw_mut_ptr())
+    perry_runtime::array::array_values_iter(nanbox_array_pointer(arr_handle.get_raw_mut_ptr()))
 }
 
 // ----------------- Headers.prototype members -----------------
@@ -788,7 +788,7 @@ extern "C" fn proto_values(_: *const ClosureHeader, this: JsThis) -> f64 {
     unsafe { js_headers_values(receiver(this)) }
 }
 extern "C" fn proto_entries(_: *const ClosureHeader, this: JsThis) -> f64 {
-    perry_runtime::array::array_values_iter(unsafe { js_headers_entries(receiver(this)) })
+    unsafe { js_headers_entries(receiver(this)) }
 }
 extern "C" fn proto_for_each(
     _: *const ClosureHeader,
@@ -826,11 +826,11 @@ pub(crate) extern "C" fn install_headers_prototype(proto: *mut perry_runtime::Ob
     define(proto, "has", perry_runtime::fn_info!(#[realm(Headers.prototype.has, effects = { coerce(arg(0), ToPrimitive); stores(fresh); returns(prim(bool)) })] export crate::fetch::headers::proto_has, 1; with_declared(1)), 1);
     define(proto, "set", perry_runtime::fn_info!(#[realm(Headers.prototype.set, effects = { coerce(arg(0), ToPrimitive); coerce(arg(1), ToPrimitive); stores(fresh); returns(prim(undefined)) })] export crate::fetch::headers::proto_set, 2; with_declared(2)), 2);
     define(proto, "getSetCookie", perry_runtime::fn_info!(#[realm(Headers.prototype.getSetCookie, effects = { stores(fresh); returns(fresh(Array.prototype, elems = [prim(str)])) })] export crate::fetch::headers::proto_get_set_cookie, 0; with_declared(0)), 0);
-    define(proto, "keys", perry_runtime::fn_info!(#[realm(Headers.prototype.keys)] export crate::fetch::headers::proto_keys, 0; with_declared(0)), 0);
-    define(proto, "values", perry_runtime::fn_info!(#[realm(Headers.prototype.values)] export crate::fetch::headers::proto_values, 0; with_declared(0)), 0);
+    define(proto, "keys", perry_runtime::fn_info!(#[realm(Headers.prototype.keys, effects = { stores(fresh); returns(fresh("%ArrayIteratorPrototype%", elems = [prim(str)])) })] export crate::fetch::headers::proto_keys, 0; with_declared(0)), 0);
+    define(proto, "values", perry_runtime::fn_info!(#[realm(Headers.prototype.values, effects = { stores(fresh); returns(fresh("%ArrayIteratorPrototype%", elems = [prim(str)])) })] export crate::fetch::headers::proto_values, 0; with_declared(0)), 0);
     // WHATWG aliases `[Symbol.iterator]` to the very same function as
     // `entries`; axios requires that own prototype member.
-    let entries = define(proto, "entries", perry_runtime::fn_info!(#[realm(Headers.prototype.entries)] export crate::fetch::headers::proto_entries, 0; with_declared(0)), 0);
+    let entries = define(proto, "entries", perry_runtime::fn_info!(#[realm(Headers.prototype.entries, effects = { stores(fresh); returns(fresh("%ArrayIteratorPrototype%", elems = [array(prim(str), prim(str))])) })] export crate::fetch::headers::proto_entries, 0; with_declared(0)), 0);
     define(proto, "forEach", perry_runtime::fn_info!(#[realm(Headers.prototype.forEach, effects = { calls(arg(0), this = arg(1), args = [prim(str), prim(str), this]); stores(fresh); returns(prim(undefined)) })] export crate::fetch::headers::proto_for_each, 2; with_declared(1)), 1);
     define_iterator(proto, entries);
 }

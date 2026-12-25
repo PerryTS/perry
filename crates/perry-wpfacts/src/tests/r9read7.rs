@@ -116,13 +116,19 @@ fn r9read7_a3_typed_proto_written() {
     );
 }
 
-// KEEP b1 (instance TypeError arm): an unknown computed store onto the
-// instance may give it `slice`: instance_absent refuses.
+// b1: an unknown computed store onto the instance may give it `slice`: the
+// instance's call runs what was stored or throws, the Array's its intrinsic.
 #[test]
 fn r9read7_b1_instance_computed_store() {
-    not_proven(
-        &s("v[process.argv[2] ?? \"q\"] = function () { return 0; };"),
-        "slice",
+    let pf = facts(&s(
+        "v[process.argv[2] ?? \"q\"] = function () { return 0; };",
+    ));
+    // The Array's intrinsic, or what the store gave the instance: one of a
+    // closed set per kind of receiver, never one member for the site.
+    let v = reads(&pf, "slice");
+    assert!(
+        !v.is_empty() && v.iter().all(|x| x.starts_with("PerKind")),
+        "{v:?}"
     );
 }
 

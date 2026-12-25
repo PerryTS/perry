@@ -78,11 +78,12 @@ pub use widget::{
 
 // ---- decl.rs ----
 pub use decl::{
-    is_cjs_record_export, ArgumentsObjectMeta, Class, ClassComputedMember, ClassComputedMemberKind,
-    ClassField, ClassFieldOrigin, Decorator, Enum, EnumMember, EnumValue, Export, Function, Global,
-    Import, ImportSpecifier, Interface, InterfaceMethod, InterfaceProperty, Param, TypeAlias,
-    TypeAugmentation, TypeExport, WebStreamBase, ARRAY_PATTERN_PARAM_PREFIX, CJS_RECORD_EXPORT,
-    DECLARED_KEYS_CLASS_PREFIX, DECLARED_KEYS_OBJECT_CLASS_PREFIX, OBJECT_PATTERN_PARAM_PREFIX,
+    is_cjs_record_export, native_parent_holder, ArgumentsObjectMeta, Class, ClassComputedMember,
+    ClassComputedMemberKind, ClassField, ClassFieldOrigin, Decorator, Enum, EnumMember, EnumValue,
+    Export, Function, Global, Import, ImportSpecifier, Interface, InterfaceMethod,
+    InterfaceProperty, Param, TypeAlias, TypeAugmentation, TypeExport, WebStreamBase,
+    ARRAY_PATTERN_PARAM_PREFIX, CJS_RECORD_EXPORT, DECLARED_KEYS_CLASS_PREFIX,
+    DECLARED_KEYS_OBJECT_CLASS_PREFIX, OBJECT_PATTERN_PARAM_PREFIX,
 };
 
 // ---- stmt.rs ----

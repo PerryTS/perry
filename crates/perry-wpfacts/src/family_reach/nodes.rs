@@ -31,6 +31,8 @@ pub(crate) enum Node {
 #[rustfmt::skip]
 pub(crate) fn class(e: &Expr) -> Node {
     match e {
+        // The write of a `with` body whose name a variable also has.
+        Expr::ExternFuncRef { name, .. } if name == "js_with_env_set" => Node::All("with"),
         Expr::Undefined { .. } | Expr::Null { .. } | Expr::Bool { .. } | Expr::Number { .. }
         | Expr::Integer { .. } | Expr::String { .. } | Expr::WtfString { .. }
         | Expr::I18nString { .. } | Expr::LocalGet { .. } | Expr::LocalSet { .. }

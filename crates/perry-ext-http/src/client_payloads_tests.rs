@@ -15,7 +15,7 @@ fn collect() {
 
 /// Each test runs on its own mutator: the GC, its roots and the parked set
 /// are per-thread.
-fn on_mutator(f: impl FnOnce() + Send + 'static) {
+pub(crate) fn on_mutator(f: impl FnOnce() + Send + 'static) {
     let _serial = crate::tests::GC_TEST_LOCK
         .lock()
         .unwrap_or_else(|p| p.into_inner());
@@ -36,50 +36,12 @@ extern "C" fn noop_listener(_: *const RawClosureHeader, _: perry_ffi::JsThis) ->
 /// every `req.on('x', () => req...)` creates.
 pub(crate) fn request(closed: bool) -> Handle {
     let request = register_handle(ClientRequestHandle {
-        surface: client_request_surface::ClientRequestSurfaceState::default(),
-        owner_agent: perry_ffi::agent_post::current_agent(),
-        async_id: 0,
-        method: "GET".to_string(),
-        url: "http://localhost/".to_string(),
-        headers: HashMap::new(),
-        body: Vec::new(),
-        response_callback: 0,
-        response_raw_wrapper: 0,
-        listeners: HashMap::new(),
-        timeout_ms: None,
         ended: true,
-        flushed_early: false,
-        pending_write_callbacks: Vec::new(),
-        undrained: 0,
-        need_drain: false,
-        written_queued: false,
-        end_callback: 0,
         completed: closed,
-        timeout_fired: false,
         close_emitted: closed,
-        agent_handle: 0,
         agent_key: "localhost::".to_string(),
         connection: crate::agent::Connection::Native,
-        pool_agent_bits: 0,
-        agent_active: false,
-        socket_due: false,
-        answered: false,
-        close_due: false,
-        reused_socket: false,
-        socket_handle: 0,
-        socket_snapshot: None,
-        abort_signal_bits: 0,
-        abort_listener_bits: 0,
-        connect_options_bits: 0,
-        queued_options_bits: 0,
-        queued_options_merged: false,
-        tls: crate::tls_client::TlsOptions::default(),
-        program_error_bits: 0,
-        incoming_handle: 0,
-        expects_continue: false,
-        continue_body_pending: false,
-        agent_false: false,
-        agent_bits: 0,
+        ..ClientRequestHandle::new("GET".to_string(), "http://localhost/".to_string())
     });
     let listener = perry_ffi::alloc_closure(perry_ffi::js_function_info!(noop_listener, 0), 1);
     unsafe {
@@ -219,6 +181,7 @@ fn a_queued_event_names_its_parked_request() {
         client_payloads::park_client_exchange(req);
         push_event(PendingHttpEvent::ResponseEnd {
             request_handle: req,
+            trailers: Vec::new(),
         });
         collect();
         collect();
@@ -352,10 +315,10 @@ fn a_request_the_program_connects_never_dials() {
             });
             let before = client_turnloop::accepted_total();
             unsafe {
-                dispatch_waiting(request);
+                dispatch_request(request);
                 if let Some(error) = error {
                     crate::agent::connect::settle(request, undefined, error);
-                    dispatch_waiting(request);
+                    dispatch_request(request);
                 }
             }
             assert_eq!(client_turnloop::accepted_total(), before);
@@ -374,24 +337,39 @@ fn a_request_the_program_connects_never_dials() {
     });
 }
 
+fn options(fields: &[(&str, f64)]) -> f64 {
+    let fields: Vec<_> = fields
+        .iter()
+        .map(|(name, value)| (*name, perry_ffi::JsValue::from_bits(value.to_bits())))
+        .collect();
+    f64::from_bits(perry_ffi::alloc_null_proto_object(&fields).bits())
+}
+
+fn text(value: &str) -> f64 {
+    let text = perry_ffi::alloc_string(value);
+    f64::from_bits(perry_ffi::JsValue::from_string_ptr(text.as_raw()).bits())
+}
+
 #[test]
-fn a_flushed_head_keeps_the_body_owed_until_end() {
+fn the_programs_headers_keep_their_order_and_win_over_nodes_own() {
     on_mutator(|| {
-        let request = request(false);
-        with_handle_mut::<ClientRequestHandle, _, _>(request, |req| {
-            req.headers.insert("Expect".into(), "100-continue".into());
-            req.connection = crate::agent::Connection::Ready;
-            req.flushed_early = true;
-        });
-        let state = || {
-            with_handle_mut::<ClientRequestHandle, _, _>(request, |req| {
-                (req.ended, req.continue_body_pending, req.flushed_early)
-            })
-        };
-        unsafe { dispatch_waiting(request) };
-        assert_eq!(state(), Some((false, true, false)));
-        unsafe { client_request_end_impl(request, f64::from_bits(UNDEFINED)) };
-        assert_eq!(state(), Some((true, false, false)));
+        let scope = perry_ffi::TransientRootScope::enter();
+        let headers = scope.root_nanbox(options(&[
+            ("X-B", text("1")),
+            ("host", text("")),
+            ("authorization", text("own")),
+        ]));
+        let options = scope.root_nanbox(options(&[("headers", headers.get())]));
+        let mut given = request_headers::Given::read(&scope, options.get());
+        given.add(&scope, "Host", "h:1");
+        given.add(&scope, "Authorization", &request_headers::basic("foo:bar"));
+        given.add(&scope, "X-A", "2");
+        let headers = given.headers();
+        let names: Vec<_> = headers.names().collect();
+        assert_eq!(names, ["X-B", "Host", "authorization", "X-A"]);
+        assert_eq!(headers.text("HOST").as_deref(), Some("h:1"));
+        assert_eq!(headers.text("Authorization").as_deref(), Some("own"));
+        assert_eq!(request_headers::basic("foo:bar"), "Basic Zm9vOmJhcg==");
     });
 }
 
@@ -427,5 +405,48 @@ fn a_late_answer_closes_only_a_socket_nobody_has() {
             settle(later, socket.get(), undefined);
         }
         assert!(destroyed());
+    });
+}
+
+/// `toString` of an object that is `a` the first time and holds a line break after.
+extern "C" fn changing_text(_: *const RawClosureHeader, _: perry_ffi::JsThis) -> f64 {
+    static CALLS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let first = CALLS
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        .is_multiple_of(2);
+    let text = perry_ffi::alloc_string(if first { "a" } else { "a\r\nX-B: 1" });
+    f64::from_bits(perry_ffi::JsValue::from_string_ptr(text.as_raw()).bits())
+}
+
+#[test]
+fn a_header_value_is_checked_in_the_text_that_is_sent() {
+    on_mutator(|| {
+        let scope = RuntimeHandleScope::new();
+        let object = scope.root_raw_mut_ptr(perry_runtime::object::js_object_alloc(0, 0));
+        let method = perry_ffi::alloc_closure(perry_ffi::js_function_info!(changing_text, 0), 0);
+        let method = scope.root_nanbox_f64(f64::from_bits(
+            perry_ffi::JsValue::from_object_ptr(method).bits(),
+        ));
+        let key = perry_ffi::alloc_string("toString").as_raw();
+        perry_runtime::object::js_object_set_field_by_name(
+            object.get_raw_mut_ptr(),
+            key as *const _,
+            method.get_nanbox_f64(),
+        );
+        let object = scope.root_nanbox_f64(f64::from_bits(
+            perry_ffi::JsValue::from_object_ptr(
+                object.get_raw_mut_ptr::<perry_runtime::object::ObjectHeader>(),
+            )
+            .bits(),
+        ));
+        let request = request(false);
+        let refused = perry_ffi::catch_throw(|| {
+            client_request_surface::set_header(request, "X-A", object.get_nanbox_f64());
+            client_stream::render_head(request, None);
+            f64::from_bits(UNDEFINED)
+        });
+        assert!(refused.is_err());
+        let request = get_handle::<ClientRequestHandle>(request).unwrap();
+        assert!(!request.out.rendered());
     });
 }

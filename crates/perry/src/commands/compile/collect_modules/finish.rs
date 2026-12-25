@@ -3,6 +3,7 @@
 //! Split out of `collect_modules.rs` (2000-line-per-file cap). Pure
 //! relocation of `collect_module_finish`.
 
+use super::inline_pool::InlinePool;
 use super::*;
 
 #[path = "split_size.rs"]
@@ -22,6 +23,7 @@ pub(crate) fn collect_module_finish(
         module_name,
         mut hir_module,
     } = prepared;
+    super::super::native_files::collect(&canonical, &mut hir_module, ctx, target)?;
     // A wrapped module's cache key, in finish (evaluation) order.
     if hir_module
         .imports
@@ -62,10 +64,6 @@ pub(crate) fn collect_module_finish(
             collected: Some(ctx.native_modules.len() + ctx.js_modules.len()),
             ..Default::default()
         });
-        let mut extra_methods: std::collections::HashMap<(String, String), MethodCandidate> =
-            std::collections::HashMap::new();
-        let mut extra_functions: std::collections::HashMap<(String, String), FunctionCandidate> =
-            std::collections::HashMap::new();
         if std::env::var("PERRY_INLINE_DEBUG").is_ok() {
             eprintln!(
                 "[INLINE-DRIVER] processing {}: prior modules={:?}",
@@ -86,128 +84,20 @@ pub(crate) fn collect_module_finish(
                 MAX_CROSS_MODULE_INLINE_PRIOR_MODULES
             );
         }
+        let mut pool = std::mem::take(&mut ctx.inline_pool);
         if enable_cross_module_inline {
-            for (prior_path, prior_module) in &ctx.native_modules {
-                // The strict harvester rejects ExternFuncRef-using methods.
-                // The loose variant records each required extern name;
-                // `inline_functions` imports a name into the destination only
-                // when a call site there actually inlined a body that reads
-                // it (#11244) -- each such import is a module-init edge.
-                // First-write-wins on key collision (rare — issue #309 cycle
-                // breaker). Strict-harvest entries are functionally equivalent
-                // when colliding with the loose variant (same body), so
-                // either ordering is correct.
-                for (k, v) in gather_cross_module_methods_with_extern_imports(prior_module) {
-                    extra_methods.entry(k).or_insert(v);
-                }
-                for (k, v) in gather_cross_module_methods(prior_module) {
-                    extra_methods.entry(k).or_insert(v);
-                }
-                let source_path = prior_path.to_string_lossy().into_owned();
-                for (exported, candidate) in gather_cross_module_functions(prior_module) {
-                    extra_functions
-                        .entry((source_path.clone(), exported))
-                        .or_insert(candidate);
-                }
-            }
-
-            // Publish candidates through ordinary re-export barrels. A HIR
-            // ReExport/ExportAll edge is not also an Import entry, so resolve
-            // its source with the compile driver's canonical resolver (the
-            // same path identity used by module collection and codegen).
-            // A bounded fixpoint mirrors ESM's transitive named/export-star
-            // surface without weakening identity matching to a bare name.
-            let reexport_surfaces: Vec<_> = ctx
-                .native_modules
-                .iter()
-                .map(|(path, module)| {
-                    (
-                        path.clone(),
-                        path.to_string_lossy().into_owned(),
-                        module.exports.clone(),
-                    )
-                })
-                .collect();
-            for _ in 0..=reexport_surfaces.len() {
-                let mut additions = Vec::new();
-                for (prior_path, barrel_path, exports) in &reexport_surfaces {
-                    for export in exports {
-                        match export {
-                            perry_hir::Export::ReExport {
-                                source,
-                                imported,
-                                exported,
-                            } => {
-                                let Some((resolved, perry_hir::ModuleKind::NativeCompiled)) =
-                                    cached_resolve_import(source, prior_path, ctx)
-                                else {
-                                    continue;
-                                };
-                                let resolved = resolved.to_string_lossy().into_owned();
-                                if let Some(candidate) =
-                                    extra_functions.get(&(resolved, imported.clone()))
-                                {
-                                    additions.push((
-                                        (barrel_path.clone(), exported.clone()),
-                                        candidate.clone(),
-                                    ));
-                                }
-                            }
-                            perry_hir::Export::ExportAll { source } => {
-                                let Some((resolved, perry_hir::ModuleKind::NativeCompiled)) =
-                                    cached_resolve_import(source, prior_path, ctx)
-                                else {
-                                    continue;
-                                };
-                                let resolved = resolved.to_string_lossy().into_owned();
-                                for ((candidate_path, exported), candidate) in &extra_functions {
-                                    if candidate_path == &resolved && exported != "default" {
-                                        additions.push((
-                                            (barrel_path.clone(), exported.clone()),
-                                            candidate.clone(),
-                                        ));
-                                    }
-                                }
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-                let mut changed = false;
-                for (key, candidate) in additions {
-                    if let std::collections::hash_map::Entry::Vacant(entry) =
-                        extra_functions.entry(key)
-                    {
-                        entry.insert(candidate);
-                        changed = true;
-                    }
-                }
-                if !changed {
-                    break;
-                }
+            pool.sync(&ctx.native_modules);
+            if super::super::incr_verify::enabled() {
+                pool.verify(&ctx.native_modules)?;
             }
         }
-        // Cross-module field-type info: `(class_name, field_name) ->
-        // field_class_name`. Lets the inliner's `resolve_receiver_class`
-        // walk a chain like `world.commandBuffer.set(...)` — without it,
-        // the receiver match bails at the first PropertyGet and the call
-        // stays a runtime dispatch. Built from every prior module's
-        // class.fields where the type is `Named(...)`.
-        let mut extra_class_fields: std::collections::HashMap<(String, String), String> =
-            std::collections::HashMap::new();
-        if enable_cross_module_inline {
-            for prior_module in ctx.native_modules.values() {
-                for class in &prior_module.classes {
-                    for f in &class.fields {
-                        if let perry_hir::types::Type::Named(field_class) = &f.ty {
-                            extra_class_fields
-                                .entry((class.name.clone(), f.name.clone()))
-                                .or_insert_with(|| field_class.clone());
-                        }
-                    }
-                }
-            }
-        }
+        let no_candidates = InlinePool::default();
+        let candidates = if enable_cross_module_inline {
+            &pool
+        } else {
+            &no_candidates
+        };
+        let extra_functions = candidates.surface(ctx);
         // Cross-module anon-shape classes. Names are content-addressed
         // (FNV-1a hash of the canonical shape key), so dedup-by-name across
         // modules is correct: any two modules that synthesized a class for
@@ -253,14 +143,15 @@ pub(crate) fn collect_module_finish(
         perry_transform::inline::set_program_growth(ctx.loop_copy_growth);
         perry_transform::inline::inline_functions_with_class_ids(
             &mut hir_module,
-            &extra_methods,
+            candidates.methods(),
             &extra_functions,
-            &extra_class_fields,
+            candidates.class_fields(),
             &extra_anon_classes,
             next_class_id,
             ctx.inline_functions,
         );
         ctx.loop_copy_growth = perry_transform::inline::program_growth();
+        ctx.inline_pool = pool;
         // Post-inline HIR cleanups, in ONE call because they share their
         // ordering constraint — `perry_transform::post_inline_cleanups`:
         // static-trip-count for-loop unroll, then redundant property-read
@@ -322,6 +213,7 @@ pub(crate) fn collect_module_finish(
             collected: Some(ctx.native_modules.len() + ctx.js_modules.len()),
             ..Default::default()
         });
+        assigned_imports::settle(ctx, &canonical, &hir_module);
         perry_transform::lower_async_module_body(&mut hir_module);
         transform_async_to_generator(&mut hir_module);
         // #8595: outline an oversized module-entry body into per-chunk
@@ -371,6 +263,7 @@ pub(crate) fn collect_module_finish(
         // The web target compiles to wasm, which has no `yield`: its generators
         // become the same state machines, with `finally` bodies inlined first.
         inline_finally_into_returns(&mut hir_module);
+        assigned_imports::settle(ctx, &canonical, &hir_module);
         perry_transform::transform_generators_without_private_frames(&mut hir_module);
     }
 

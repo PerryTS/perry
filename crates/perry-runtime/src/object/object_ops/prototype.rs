@@ -295,6 +295,7 @@ fn http_client_handle_prototype(handle: u64) -> Option<f64> {
         1 => ("http", "Agent"),
         2 => ("https", "Agent"),
         3 => ("http", "ClientRequest"),
+        4 => ("http", "IncomingMessage"),
         _ => return None,
     };
     if let Some(bits) = crate::object::prototype_chain::object_static_prototype(handle as usize) {
@@ -875,17 +876,7 @@ pub(crate) fn get_prototype_of_resolved(obj_value: f64) -> f64 {
                 // of its template. Its [[Prototype]] is the evaluated parent;
                 // `.prototype` is a separate object with a separate chain.
                 if super::super::class_registry::is_class_object_ptr(obj as *const u8) {
-                    if let Some(parent) =
-                        super::super::class_registry::class_object_pinned_parent(obj)
-                    {
-                        if !matches!(
-                            parent.to_bits(),
-                            crate::value::TAG_NULL | crate::value::TAG_UNDEFINED
-                        ) {
-                            return parent;
-                        }
-                    }
-                    return function_prototype_or_null();
+                    return super::super::class_registry::class_object_birth_prototype(obj);
                 }
                 // Arguments' private header identity describes their tail,
                 // never a constructor prototype. Explicit links were handled

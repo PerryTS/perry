@@ -1,5 +1,5 @@
 // Program classes named like builtins, imported: no builtin runs in their place.
-import { Map, Set, Promise, Date, URLSearchParams, URL, RegExp, WeakRef, TextDecoder, TextEncoder, Error } from "./_helpers/builtin_named_classes.ts";
+import { Map, Set, Promise, Date, URLSearchParams, URL, RegExp, WeakRef, TextDecoder, TextEncoder, Error } from "./fixtures/builtin_named_classes.ts";
 const p = (n: string, f: () => any) => { try { console.log(n, f()); } catch (e: any) { console.log(n, "threw", String(e)); } };
 class Holder { d: Date = new Date(); m: Map<string, number> = new Map<string, number>(); s: Set<number> = new Set<number>(); u: URL = new URL(); q = new URLSearchParams(); r = new RegExp(); t = new TextDecoder(); }
 const mk = (): Date => new Date();

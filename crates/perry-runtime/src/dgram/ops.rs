@@ -201,12 +201,12 @@ pub(crate) fn bind_impl(socket: f64, args: &[f64]) -> f64 {
     };
     match bind_result {
         Ok(()) => {
-            emit_event(socket, "listening", &[]);
-            if let Some(callback) = callback_from_args(args) {
+            let callback = callback_from_args(args);
+            emit_event_then(socket, "listening", callback, |callback, socket| {
                 crate::async_hook_slots::run_resource_scope(socket_async_ids(socket), || {
-                    call_function(callback, socket, &[]);
+                    crate::exception::run_host_callback(|| call_function(callback, socket, &[]));
                 });
-            }
+            });
         }
         Err(error) => {
             set_hidden_value(socket, KEY_BIND_ATTEMPTED, bool_value(true));
@@ -250,13 +250,13 @@ pub(crate) fn close_impl(socket: f64, args: &[f64]) -> f64 {
     set_hidden_value(socket, KEY_BOUND, bool_value(false));
     set_hidden_value(socket, KEY_CONNECTED, bool_value(false));
     set_hidden_value(socket, KEY_CLOSED, bool_value(true));
-    emit_event(socket, "close", &[]);
-    if let Some(callback) = callback_from_args(args) {
-        // The UDPWRAP represents the socket lifetime. Node does not enter the
-        // socket's execution scope merely to invoke the optional close()
-        // completion callback (event listeners have their own dispatch path).
-        call_function(callback, socket, &[]);
-    }
+    // The UDPWRAP represents the socket lifetime. Node does not enter the
+    // socket's execution scope merely to invoke the optional close()
+    // completion callback (event listeners have their own dispatch path).
+    let callback = callback_from_args(args);
+    emit_event_then(socket, "close", callback, |callback, socket| {
+        crate::exception::run_host_callback(|| call_function(callback, socket, &[]));
+    });
     crate::async_hook_slots::destroy(async_ids.async_id);
     socket
 }
@@ -297,10 +297,10 @@ pub(crate) fn connect_impl(socket: f64, args: &[f64]) -> f64 {
     );
     set_hidden_value(socket, KEY_REMOTE_PORT, port as f64);
     set_hidden_value(socket, KEY_CONNECTED, bool_value(true));
-    emit_event(socket, "connect", &[]);
-    if let Some(callback) = callback_from_args(args) {
-        call_function(callback, socket, &[]);
-    }
+    let callback = callback_from_args(args);
+    emit_event_then(socket, "connect", callback, |callback, socket| {
+        crate::exception::run_host_callback(|| call_function(callback, socket, &[]));
+    });
     undefined_value()
 }
 
@@ -399,7 +399,7 @@ pub(crate) fn send_impl(socket: f64, args: &[f64]) -> f64 {
 pub(crate) fn sendto_impl(socket: f64, args: &[f64]) -> f64 {
     let message = args.first().copied().unwrap_or_else(undefined_value);
     if message_bytes(message).is_none() {
-        throw_invalid_arg_type("msg", "Buffer, TypedArray, DataView, or string", message);
+        throw_invalid_message(message, false);
     }
     for (index, name) in [(1, "offset"), (2, "length")] {
         let value = args.get(index).copied().unwrap_or_else(undefined_value);
@@ -448,7 +448,7 @@ fn send_uses_offset_length(socket: f64, args: &[f64]) -> bool {
 
 fn send_message(socket: f64, args: &[f64]) -> (f64, usize, Vec<u8>) {
     let value = args.first().copied().unwrap_or_else(undefined_value);
-    let mut bytes = message_bytes(value).unwrap_or_else(|| throw_invalid_message(value));
+    let mut bytes = message_bytes(value).unwrap_or_else(|| throw_invalid_message(value, true));
     if send_uses_offset_length(socket, args) {
         let offset_value = args.get(1).copied().unwrap_or_else(undefined_value);
         let length_value = args.get(2).copied().unwrap_or_else(undefined_value);

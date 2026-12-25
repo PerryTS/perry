@@ -1,0 +1,1 @@
+`transfer()` and `transferToFixedLength()` throw `TypeError` on a `WebAssembly.Memory` buffer. Transfer lists in `structuredClone()` and `postMessage()` reject it with `DataCloneError`, leaving the memory and its views intact.

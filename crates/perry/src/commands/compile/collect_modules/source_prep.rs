@@ -31,8 +31,8 @@ use std::sync::{Arc, Condvar, Mutex};
 use anyhow::{anyhow, Result};
 
 use super::super::cjs_wrap::{
-    dead_branches::BranchDefines, extract_create_require_specifiers, extract_require_specifiers,
-    is_commonjs_file, wrap_commonjs_with_addon_paths,
+    dead_branches::BranchDefines, extract_builtin_name_literals, extract_loader_call_specifiers,
+    extract_require_specifiers, is_commonjs_file, wrap_commonjs_with_addon_paths,
 };
 use super::super::package_wildcard::{PackageWildcard, RequirePackages};
 use super::super::{
@@ -259,8 +259,9 @@ pub(super) struct PreparedSource {
     /// `getBuiltinModule` sites that need the stdlib, in source order
     /// (`node:` stripped).
     pub(super) stdlib_modules: Vec<String>,
-    /// The literals of calls that can be a `createRequire()` function's.
-    pub(super) create_require_specifiers: Vec<String>,
+    /// The literals that can name a builtin to load: an argument of a
+    /// `createRequire()` function, any builtin's name beside `getBuiltinModule`.
+    pub(super) loader_call_specifiers: Vec<String>,
     /// Lines before the original body in the wrapped source, for debug
     /// locations (`--debug-symbols` on a wrapped module only).
     pub(super) debug_prefix_line_count: Option<u32>,
@@ -329,7 +330,8 @@ pub(super) fn prepare_from_raw(
             == Some("cjs");
     // Before the wrap, whose own text uses `createRequire` and names every
     // builtin module.
-    let create_require_specifiers = extract_create_require_specifiers(&raw_source);
+    let mut loader_call_specifiers = extract_loader_call_specifiers(&raw_source);
+    loader_call_specifiers.extend(extract_builtin_name_literals(&raw_source));
     let was_cjs_wrapped = !perry_hir::NATIVE_FRONTEND_HOST
         && class.wrap_eligible
         && (is_cjs_entry || is_commonjs_file(&raw_source, canonical));
@@ -417,7 +419,7 @@ pub(super) fn prepare_from_raw(
     let mut stdlib_modules = Vec::new();
     for spec in extract_require_specifiers(&source)
         .into_iter()
-        .chain(create_require_specifiers.iter().cloned())
+        .chain(loader_call_specifiers.iter().cloned())
     {
         if perry_hir::requires_stdlib(&spec) {
             stdlib_modules.push(spec.strip_prefix("node:").unwrap_or(&spec).to_string());
@@ -426,7 +428,8 @@ pub(super) fn prepare_from_raw(
     // #11616: the same for `process.getBuiltinModule(id)` — a module asked for
     // by name was never imported, so auto-optimize stripped it and its methods
     // returned `undefined`. The id is a runtime string; take every quoted
-    // `node:` literal in a module that mentions `getBuiltinModule`.
+    // `node:` literal in a module that mentions `getBuiltinModule`. The names
+    // without the prefix are in the list above.
     if source.contains("getBuiltinModule") {
         for spec in node_specifier_literals(&source) {
             if perry_hir::requires_stdlib(spec) {
@@ -451,7 +454,7 @@ pub(super) fn prepare_from_raw(
         computed_require_warnings,
         wrap_dump,
         stdlib_modules,
-        create_require_specifiers,
+        loader_call_specifiers,
         debug_prefix_line_count,
     })
 }

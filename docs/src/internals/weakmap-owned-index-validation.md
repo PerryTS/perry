@@ -292,7 +292,7 @@ All six previously Node-matching weak-area files still match. The new
 72-line behavior matrix matches Node on fix both normally and under
 `PERRY_GC_STRESS_SEED=7 PERRY_GC_STRESS_RATE=1 PERRY_GC_TRACE=1`:
 57 actual copying minors move **38,421 objects**. The existing
-`test_issue_2656_weakref_finalization_gc.ts` differs from Node on both arms;
+`node-suite/globals/weakref-finalization-gc.ts` differs from Node on both arms;
 it is not a newly matching file or a newly introduced mismatch.
 
 `cargo fmt --all -- --check` and Node-version consistency pass.

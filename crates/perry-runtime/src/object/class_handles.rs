@@ -8,6 +8,8 @@ use std::sync::Mutex;
 /// Function pointer type for dispatching method calls on handle-based objects.
 /// Handle-based objects use small integer IDs (1, 2, 3...) instead of real heap pointers.
 /// This is registered by perry-stdlib to dispatch to Fastify, etc.
+/// The result is no JS value when it is `HANDLE_METHOD_NOT_RUN`: a caller that
+/// does not ask passes it through [`handle_method_result`].
 pub type HandleMethodDispatchFn = unsafe extern "C" fn(
     handle: i64,
     method_name_ptr: *const u8,
@@ -96,7 +98,8 @@ pub type FetchHandleKindProbeFn = unsafe extern "C" fn(id: usize) -> u8;
 /// pointer-tagged small integer handles, not heap objects with class ids.
 pub type NetSocketHandleProbeFn = unsafe extern "C" fn(handle: i64) -> bool;
 /// Classify perry-ext-http's client-side registry handles. Returns 0 = none,
-/// 1 = `http.Agent`, 2 = `https.Agent`, 3 = `http.ClientRequest`.
+/// 1 = `http.Agent`, 2 = `https.Agent`, 3 = `http.ClientRequest`, 4 = a client's
+/// `http.IncomingMessage`.
 pub type HttpClientHandleKindProbeFn = unsafe extern "C" fn(handle: i64) -> u8;
 /// Classify stdlib TLS handles for `instanceof tls.Server` / `TLSSocket`.
 /// Returns 0 = not TLS, 1 = Server, 2 = TLSSocket.
@@ -335,7 +338,7 @@ unsafe extern "C" fn composite_handle_method_dispatch(
 
     let p = HANDLE_METHOD_DISPATCH_PTR.load(Ordering::Acquire);
     if p.is_null() {
-        f64::from_bits(TAG_UNDEFINED)
+        f64::from_bits(perry_abi::HANDLE_METHOD_NOT_RUN)
     } else {
         let f = std::mem::transmute::<*mut (), HandleMethodDispatchFn>(p);
         f(handle, method_name_ptr, method_name_len, args_ptr, args_len)
@@ -389,6 +392,22 @@ unsafe extern "C" fn composite_handle_property_set_dispatch(
     if !p.is_null() {
         let f = std::mem::transmute::<*mut (), HandlePropertySetDispatchFn>(p);
         f(handle, property_name_ptr, property_name_len, value);
+    }
+}
+
+/// Did the dispatcher that gave `result` run no method?
+#[inline]
+pub(crate) fn is_handle_method_not_run(result: f64) -> bool {
+    result.to_bits() == perry_abi::HANDLE_METHOD_NOT_RUN
+}
+
+/// A dispatcher's `result` as a JS value: `undefined` when it ran no method.
+#[inline]
+pub(crate) fn handle_method_result(result: f64) -> f64 {
+    if is_handle_method_not_run(result) {
+        f64::from_bits(TAG_UNDEFINED)
+    } else {
+        result
     }
 }
 
@@ -489,6 +508,35 @@ pub fn handle_prototype_dispatch() -> Option<HandlePrototypeDispatchFn> {
     } else {
         Some(unsafe { std::mem::transmute::<*mut (), HandlePrototypeDispatchFn>(p) })
     }
+}
+
+/// Is a name no method of a native handle? `probe(handle, name)` answers for
+/// the kinds whose complete method list it knows, and `0` for any other.
+pub type HandleMethodMissingFn = unsafe extern "C" fn(i64, *const u8, usize) -> i32;
+static HANDLE_METHOD_MISSING_PTR: AtomicPtr<()> = AtomicPtr::new(ptr::null_mut());
+
+/// Register the stdlib's [`HandleMethodMissingFn`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_register_handle_method_missing_probe(f: HandleMethodMissingFn) {
+    HANDLE_METHOD_MISSING_PTR.store(f as *mut (), Ordering::Release);
+}
+
+/// Does the registered probe say `handle` has no method `name`, and does the
+/// name read as undefined? The probe knows the stdlib's members only; the read
+/// asks the extension crates too, as `handle.name` does. An own property was
+/// set by the call itself (a `forEach` callback that assigns `form.forEach`):
+/// one from before the call would have been called. `false` when it cannot tell.
+pub(crate) unsafe fn handle_lacks_method(handle: i64, name: &str) -> bool {
+    let p = HANDLE_METHOD_MISSING_PTR.load(Ordering::Acquire);
+    if p.is_null() {
+        return false;
+    }
+    let probe = std::mem::transmute::<*mut (), HandleMethodMissingFn>(p);
+    probe(handle, name.as_ptr(), name.len()) != 0
+        && super::handle_expando::handle_own_property_get(handle, name.as_ptr(), name.len())
+            .is_none()
+        && handle_property_dispatch()
+            .is_none_or(|read| read(handle, name.as_ptr(), name.len()).to_bits() == TAG_UNDEFINED)
 }
 
 /// Register a function to handle method calls on handle-based objects.

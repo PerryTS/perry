@@ -33,63 +33,53 @@ fn set_field(obj: *mut ObjectHeader, name: &str, value: f64) {
     perry_runtime::js_object_set_field_by_name(obj, key, value);
 }
 
+/// `createHook` and `v8.promiseHooks` observe their own realm only: while
+/// another thread's hooks are enabled, this thread has none, and the lazily
+/// made singletons are objects of the thread that asks.
 #[test]
-fn thread_exit_disables_the_threads_v8_promise_hooks() {
-    let (callback, live) = std::thread::spawn(|| {
+fn hooks_and_singletons_belong_to_the_thread_that_made_them() {
+    use perry_runtime::{async_hooks, v8};
+    perry_runtime::feature_hooks::js_runtime_install_async_hooks();
+    let singletons = || {
+        (
+            async_hooks::js_async_hooks_execution_async_resource().to_bits(),
+            async_hooks::js_async_hooks_async_wrap_providers().to_bits(),
+        )
+    };
+    let (enabled_tx, enabled_rx) = std::sync::mpsc::channel();
+    let (checked_tx, checked_rx) = std::sync::mpsc::channel::<()>();
+    let other = std::thread::spawn(move || {
+        perry_runtime::feature_hooks::js_runtime_install_async_hooks();
         let scope = RuntimeHandleScope::new();
         let closure = scope.root_raw_mut_ptr(perry_runtime::closure::js_closure_alloc(
             perry_runtime::fn_info!(thunk1, 1),
             0,
         ));
-        let addr = || closure.get_raw_mut_ptr::<ClosureHeader>() as usize;
-        let _stop =
-            perry_runtime::v8::js_v8_promise_hooks_on_settled(pointer_value(addr() as *const u8));
-        let live = perry_runtime::v8::promise_hook_callback_registered_for_test(addr());
-        (addr(), live)
-    })
-    .join()
-    .unwrap();
-    assert!(live, "the hook must be registered while its thread lives");
-    assert!(
-        !perry_runtime::v8::promise_hook_callback_registered_for_test(callback),
-        "a dead thread's v8.promiseHooks callback outlived its heap"
-    );
-}
-
-#[test]
-fn thread_exit_disables_the_threads_async_hooks_create_hook_record() {
-    let (callback, live) = std::thread::spawn(|| {
-        let scope = RuntimeHandleScope::new();
-        let closure = scope.root_raw_mut_ptr(perry_runtime::closure::js_closure_alloc(
-            perry_runtime::fn_info!(thunk1, 1),
-            0,
-        ));
+        let callback = || pointer_value(closure.get_raw_mut_ptr::<ClosureHeader>() as *const u8);
+        let _stop = v8::js_v8_promise_hooks_on_settled(callback());
         let options = scope.root_raw_mut_ptr(perry_runtime::js_object_alloc(0, 1));
-        let addr = || closure.get_raw_mut_ptr::<ClosureHeader>() as usize;
         set_field(
             options.get_raw_mut_ptr::<ObjectHeader>(),
             "init",
-            pointer_value(addr() as *const u8),
+            callback(),
         );
-        let _hook = perry_runtime::async_hooks::js_async_hooks_create_hook(pointer_value(
+        let hook = async_hooks::js_async_hooks_create_hook(pointer_value(
             options.get_raw_mut_ptr::<ObjectHeader>() as *const u8,
         ));
-        perry_runtime::async_hooks::js_async_hook_enable(
-            perry_runtime::value::js_nanbox_get_pointer(_hook),
-        );
-        let live = perry_runtime::async_hooks::hook_callback_registered_for_test(addr());
-        (addr(), live)
-    })
-    .join()
-    .unwrap();
-    assert!(
-        live,
-        "the createHook record must exist while its thread lives"
-    );
-    assert!(
-        !perry_runtime::async_hooks::hook_callback_registered_for_test(callback),
-        "a dead thread's createHook callback outlived its heap"
-    );
+        async_hooks::js_async_hook_enable(perry_runtime::value::js_nanbox_get_pointer(hook));
+        let own = async_hooks::hooks_active() && v8::promise_hooks_active();
+        enabled_tx.send((own, singletons())).unwrap();
+        checked_rx.recv().unwrap();
+    });
+    let (own, theirs) = enabled_rx.recv().unwrap();
+    let seen_here = async_hooks::hooks_active() || v8::promise_hooks_active();
+    let ours = singletons();
+    checked_tx.send(()).unwrap();
+    other.join().unwrap();
+    assert!(own, "the hooks are active on the thread that enabled them");
+    assert!(!seen_here, "another thread's hook is active on this one");
+    assert_ne!(ours.0, theirs.0, "executionAsyncResource() was shared");
+    assert_ne!(ours.1, theirs.1, "asyncWrapProviders was shared");
 }
 
 #[test]
@@ -123,33 +113,6 @@ fn thread_exit_releases_the_threads_async_hooks_resources() {
     assert!(
         !perry_runtime::async_hooks::resource_tracked_for_test(async_id),
         "a dead thread's async resource outlived its heap"
-    );
-}
-
-#[test]
-fn thread_exit_clears_the_async_hooks_singletons_it_allocated() {
-    let (top, providers, live) = std::thread::spawn(|| {
-        perry_runtime::feature_hooks::js_runtime_install_async_hooks();
-        perry_runtime::async_hooks::clear_cached_singletons_for_test();
-        let top = perry_runtime::async_hooks::js_async_hooks_execution_async_resource().to_bits();
-        let providers = perry_runtime::async_hooks::js_async_hooks_async_wrap_providers().to_bits();
-        let cached = perry_runtime::async_hooks::cached_singletons_for_test();
-        (top, providers, cached == (top, providers))
-    })
-    .join()
-    .unwrap();
-    assert!(
-        live,
-        "the singletons must be cached while their thread lives"
-    );
-    let (top_after, providers_after) = perry_runtime::async_hooks::cached_singletons_for_test();
-    assert_ne!(
-        top_after, top,
-        "a dead thread's executionAsyncResource() object stayed cached"
-    );
-    assert_ne!(
-        providers_after, providers,
-        "a dead thread's asyncWrapProviders object stayed cached"
     );
 }
 

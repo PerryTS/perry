@@ -102,8 +102,8 @@ pub(crate) fn internal_https_peer_certificate_cn_for_url(url: &str) -> Option<St
 /// in which case the caller keeps using the pooled default client.
 #[derive(Clone, Default, Debug, Eq, Hash, PartialEq)]
 pub(crate) struct TlsOptions {
-    /// `options.rejectUnauthorized`. `None` = unset (Node defaults to
-    /// `true` for https).
+    /// `options.rejectUnauthorized`. `None` = no such option, so that
+    /// `NODE_TLS_REJECT_UNAUTHORIZED` decides.
     pub(crate) reject_unauthorized: Option<bool>,
     /// What the secure context decides. A request that names a version, a
     /// certificate or a context connects through `tls.connect`, unless a proxy
@@ -135,7 +135,7 @@ impl TlsOptions {
     /// disables verification process-wide).
     pub(crate) fn needs_custom_client(&self) -> bool {
         let environment = perry_ffi::node_tls_client_environment();
-        self.reject_unauthorized == Some(false)
+        self.accept_invalid_certs()
             || self.check_server_identity_callback != 0
             || self.servername.is_some()
             || self.context.ca.is_some()
@@ -144,18 +144,19 @@ impl TlsOptions {
             || !self.context.identity.cert.is_empty()
             || self.context.algorithms != Default::default()
             || !matches!(self.context.version_mask, 0 | 0b11)
-            || environment.accepts_invalid_certificates()
             || !environment.ca_pems().is_empty()
     }
 
     /// Resolve whether the cert chain should be accepted without
-    /// verification. True when `rejectUnauthorized:false`, when
+    /// verification. `rejectUnauthorized` decides, and without the option
     /// `NODE_TLS_REJECT_UNAUTHORIZED=0`. A `checkServerIdentity` callback
     /// replaces only hostname verification; the certificate chain must still
     /// validate.
     pub(crate) fn accept_invalid_certs(&self) -> bool {
-        self.reject_unauthorized == Some(false)
-            || perry_ffi::node_tls_client_environment().accepts_invalid_certificates()
+        self.reject_unauthorized.map_or_else(
+            || perry_ffi::node_tls_client_environment().accepts_invalid_certificates(),
+            |reject| !reject,
+        )
     }
 
     /// The rustls client config these options describe.
@@ -187,26 +188,51 @@ impl TlsOptions {
     /// The verifier a rejecting request with these options runs.
     pub(crate) fn node_verifier(&self) -> NodeVerifier {
         let skip_hostname = self.check_server_identity_callback != 0;
+        let issuers = &self.context.identity.issuers;
         if let Some(ca) = &self.context.ca {
-            return NodeVerifier::new(rustls::RootCertStore::empty().into(), ca, skip_hostname)
+            let ca = [&ca[..], issuers].concat();
+            return NodeVerifier::new(rustls::RootCertStore::empty().into(), &ca, skip_hostname)
                 .allow_partial_chain(self.context.allow_partial_trust_chain == Some(true));
         }
         let public = webpki_roots::TLS_SERVER_ROOTS.iter().cloned();
         let environment = perry_ffi::node_tls_client_environment();
         NodeVerifier::new(
             std::sync::Arc::new(public.collect()),
-            environment.ca_pems(),
+            &[environment.ca_pems(), issuers].concat(),
             skip_hostname,
         )
         .allow_partial_chain(self.context.allow_partial_trust_chain == Some(true))
     }
 }
 
+/// `options.rejectUnauthorized`; `undefined` counts too. Node copies the
+/// options, so only an own enumerable property is one.
+pub(crate) unsafe fn reject_unauthorized(options: f64) -> Option<bool> {
+    unsafe extern "C" {
+        fn js_object_property_is_enumerable(object: f64, key: f64) -> f64;
+    }
+    let scope = perry_ffi::TransientRootScope::enter();
+    let options = scope.root_nanbox(options);
+    if !perry_ffi::JsValue::from_bits(options.get().to_bits()).is_pointer() {
+        return None;
+    }
+    let field = "rejectUnauthorized";
+    let name = perry_ffi::alloc_string(field).as_raw();
+    let name = perry_ffi::JsValue::from_string_ptr(name);
+    let name = scope.root_nanbox(f64::from_bits(name.bits()));
+    let copied = unsafe { js_object_property_is_enumerable(options.get(), name.get()) };
+    if copied.to_bits() != perry_ffi::JsValue::TRUE.bits() {
+        return None;
+    }
+    let options = perry_ffi::JsValue::from_bits(options.get().to_bits());
+    let value = perry_ffi::object_field_by_name(options, field);
+    Some(value.bits() != perry_ffi::JsValue::FALSE.bits())
+}
+
 /// Parse the client TLS options off a NaN-boxed request options object.
-/// `ca` / `rejectUnauthorized` survive the JSON round-trip used by
-/// [`super::parse_options_object`]; `checkServerIdentity` is a function
-/// (dropped by JSON), so its presence is probed directly off the
-/// NaN-boxed object.
+/// `ca` survives the JSON round-trip used by [`super::parse_options_object`].
+/// `rejectUnauthorized` may be `undefined` and `checkServerIdentity` is a
+/// function, which JSON drops: both are read off the NaN-boxed object.
 ///
 /// # Safety
 /// `opts_f64` must be a valid NaN-boxed JS value (any value is accepted;
@@ -216,11 +242,9 @@ pub(crate) unsafe fn parse_tls_options(opts_f64: f64) -> TlsOptions {
         let mut tls = TlsOptions::default();
         let scope = perry_ffi::TransientRootScope::enter();
         let options = scope.root_nanbox(opts_f64);
+        tls.reject_unauthorized = reject_unauthorized(options.get());
 
         if let Some(opts) = super::parse_options_object(options.get()) {
-            if let Some(b) = opts.get("rejectUnauthorized").and_then(|v| v.as_bool()) {
-                tls.reject_unauthorized = Some(b);
-            }
             tls.context.ca = opts.get("ca").and_then(explicit_ca);
             tls.context.allow_partial_trust_chain =
                 opts.get("allowPartialTrustChain").map(is_truthy);
@@ -489,6 +513,12 @@ mod tests {
                 assert!(environment.accepts_invalid_certificates());
                 assert!(defaults.needs_custom_client());
                 assert!(defaults.accept_invalid_certs());
+                let verified = TlsOptions {
+                    reject_unauthorized: Some(true),
+                    ..TlsOptions::default()
+                };
+                assert!(!verified.accept_invalid_certs());
+                assert!(!verified.needs_custom_client());
                 return;
             }
             "ssl_ca" | "extra_ca" => {

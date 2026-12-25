@@ -342,4 +342,118 @@ impl Model {
         // on the receivers of class `tm` (`keys_unsure`, `spread_sure`).
         self.flush_shadowed_classes(&[tm]);
     }
+
+    /// Rule R-RECV-CHAIN (door 3), against the prototypes as the solve has
+    /// them. A constructor on `tm`'s chain creates key `k` by a plain store
+    /// or reads its method `k` while `this` is unobserved
+    /// (`Model::birth_steps`), which runs no code only while the [[Set]]
+    /// (ECMA-262 10.1.9.2 OrdinarySetWithOwnDescriptor) or [[Get]] (10.1.8.1
+    /// OrdinaryGet) of an instance of `tm` meets no accessor: both walk the
+    /// instance's own chain and call the accessor they find with the
+    /// instance. The chain is every prototype a lookup on an instance may
+    /// reach (`proto_node`, from the instance and from the class
+    /// prototypes); an accessor there under `k`, or under a key the solve
+    /// does not know (a computed one, the numeric class for a numeric `k`),
+    /// is the answer. One a class body on the chain declares is not asked
+    /// again: generation took it (`Gen::birth_door`).
+    pub(crate) fn birth_step_hit(&self, tm: TmplId) -> Option<Atom> {
+        if self.birth_steps.is_empty()
+            || self.recv_chain_sabotage == 2
+            || !matches!(self.tmpls[tm as usize].kind, TmplKind::Class { .. })
+        {
+            return None;
+        }
+        let mut chain: Vec<TmplId> = Vec::new();
+        let mut cur = Some(tm);
+        while let Some(q) = cur {
+            if chain.contains(&q) {
+                break;
+            }
+            chain.push(q);
+            cur = self.tmpls[q as usize].parent;
+        }
+        let steps: Vec<Atom> = chain
+            .iter()
+            .filter_map(|q| self.birth_steps.get(q))
+            .flatten()
+            .copied()
+            .collect();
+        if steps.is_empty() {
+            return None;
+        }
+        let mut seen: Vec<Tok> = Vec::new();
+        let mut stack: Vec<Tok> = self.tmpl_toks(tm);
+        for q in &chain {
+            if let Some(&p) = self.tok_index.get(&TokKind::Proto(*q)) {
+                if !seen.contains(&p) {
+                    seen.push(p);
+                    stack.push(p);
+                }
+            }
+        }
+        while let Some(t) = stack.pop() {
+            let Some(&pn) = self.proto_node.get(&t) else {
+                continue;
+            };
+            for p in self.nodes[pn as usize].pts.to_sorted() {
+                if !seen.contains(&p) {
+                    seen.push(p);
+                    stack.push(p);
+                }
+            }
+        }
+        for p in seen {
+            let Some(keys) = self.accessor_keys.get(&p) else {
+                continue;
+            };
+            let declared = match self.toks.get(p as usize) {
+                Some(TokKind::Proto(x)) if chain.contains(x) => Some(*x),
+                _ => None,
+            };
+            for &a in keys {
+                let name = &self.atoms[a as usize];
+                let unknown = name == crate::STAR_KEY
+                    || name == NUM_KEY
+                        && steps
+                            .iter()
+                            .any(|&s| crate::solve::numeric_key(&self.atoms[s as usize]));
+                if unknown {
+                    return Some(a);
+                }
+                if steps.contains(&a)
+                    && !declared.is_some_and(|x| self.tmpls[x as usize].accessor_keys.contains(&a))
+                {
+                    return Some(a);
+                }
+            }
+        }
+        None
+    }
+
+    /// Once the worklist is empty: the classes a solved accessor reaches at
+    /// a construction step (`birth_step_hit`). Their instances can be
+    /// observed before the keys construction stores exist: no key of theirs
+    /// is sure (`keys_unsure`, as after a laid-out delete), each layout
+    /// key's field holds `undefined`, and the reads filed as present are
+    /// flushed. True when that made new work.
+    pub(crate) fn settle_birth_steps(&mut self) -> bool {
+        if self.birth_steps.is_empty() || self.recv_chain_sabotage == 2 {
+            return false;
+        }
+        let hit: Vec<TmplId> = (0..self.tmpls.len() as TmplId)
+            .filter(|tm| !self.keys_unsure.contains(tm) && self.birth_step_hit(*tm).is_some())
+            .collect();
+        for &tm in &hit {
+            self.keys_unsure.insert(tm);
+            let keys = self.tmpls[tm as usize].birth_keys.clone();
+            for t in self.tmpl_toks(tm) {
+                for &a in &keys {
+                    let f = self.field(t, a);
+                    self.add_prim(f, prim::UNDEF);
+                }
+            }
+            self.flush_present_reads(tm);
+        }
+        !self.wl.is_empty()
+    }
 }

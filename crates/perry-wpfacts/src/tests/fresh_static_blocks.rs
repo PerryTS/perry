@@ -1,8 +1,8 @@
 //! A class expression evaluated in a function body is a fresh class object
 //! per evaluation (`Expr::ClassExprFresh`): each evaluation runs the
 //! template's static blocks with `this` that object (codegen calls the
-//! block function directly). SOUND4: test_gap_11154_inline_class_self_binding,
-//! test_parity_private_env_plain_fn, test_gap_class_expr_fresh_static_blocks_this.
+//! block function directly). SOUND4: language/class/inline-class-self-binding,
+//! language/class/private-env-plain-fn, language/class/class-expr-fresh-static-blocks-this.
 use super::*;
 
 /// The ids of the static block functions of every class of `src`, and the

@@ -271,8 +271,8 @@ pub fn arena_alloc_gc_longlived(size: usize, align: usize, obj_type: u8) -> *mut
     unsafe { raw.add(GC_HEADER_SIZE) }
 }
 
-/// Allocate from the old-generation arena (gen-GC Phase B per
-/// `docs/generational-gc-plan.md`). Reserved for objects PROMOTED
+/// Allocate from the old-generation arena (gen-GC Phase B).
+/// Reserved for objects PROMOTED
 /// from the nursery (= the general `ARENA`) by Phase C's minor GC.
 /// No caller in Phase B — the promotion path lands in Phase C.
 /// Same layout as `arena_alloc_gc` so every walker/tracer/sweep

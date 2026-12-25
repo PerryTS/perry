@@ -245,12 +245,14 @@ impl MutableRootScannerList {
         out
     }
 
-    /// Every present entry, table part then dynamic part: for order-free
-    /// questions (membership, any-of), two plain slice walks.
+    /// Every present entry, dynamic part then table part: for order-free
+    /// questions (membership, any-of), two plain slice walks. A scanner that
+    /// is registered again is a dynamic entry, so it is found first.
     pub(super) fn entries_unordered(&self) -> impl Iterator<Item = &MutableRootScannerEntry> + '_ {
-        self.table[..self.runtime_len]
+        self.dynamic
             .iter()
-            .chain(self.dynamic.iter().map(|(_, entry)| entry))
+            .map(|(_, entry)| entry)
+            .chain(&self.table[..self.runtime_len])
     }
 
     /// Entry `index` of the merged list. Linear in the dynamic entries only.
@@ -584,6 +586,25 @@ pub(crate) fn gc_register_mutable_root_scanner_named_once(
     if !exists {
         gc_register_named_mutable_root_scanner(name, scanner);
     }
+}
+
+/// Leave this thread without a mutable root scanner. Only for a thread of its
+/// own that ends with the test.
+#[cfg(test)]
+pub(crate) fn drop_mutable_root_scanners_for_test() {
+    MUTABLE_ROOT_SCANNERS.with(|scanners| *scanners.borrow_mut() = MutableRootScannerList::new());
+}
+
+/// The names of the scanners registered on this thread.
+#[cfg(test)]
+pub(crate) fn mutable_root_scanner_names_for_test() -> Vec<&'static str> {
+    MUTABLE_ROOT_SCANNERS.with(|scanners| {
+        scanners
+            .borrow()
+            .entries_unordered()
+            .map(|entry| entry.name)
+            .collect()
+    })
 }
 
 pub(super) fn gc_register_mutable_root_scanner_with_source(

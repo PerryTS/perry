@@ -164,3 +164,154 @@ fn activation_past_the_budget_keeps_dynamic_imports_and_finishes() {
         assert_eq!(run(dir.path(), exe), "42\n");
     }
 }
+
+/// Programs that replace a built-in through a value of its holder, or may:
+/// `(name, source, the output of Node)`.
+const REPLACED: &[(&str, &str, &str)] = &[
+    (
+        "each_way_to_store",
+        r#"const h: any = { N: Number }; h.N.isInteger = () => "alias";
+function param(o: any) { o.from = () => "param"; } param(Array);
+function assign(o: any) { Object.assign(o, { abs: () => "assign" }); } assign(Math);
+function define(o: any) { Object.defineProperty(o, "stringify", { value: () => "define", configurable: true }); } define(JSON);
+function reflect(o: any) { Reflect.set(o, "keys", () => "reflect"); } reflect(Object);
+class P { t: any; constructor(t: any) { this.t = t; } set(f: any) { this.t.floor = f; } } new P(Math).set(() => "field");
+const out: any[] = [Number.isInteger(1), Array.from([1]), Math.abs(-1), JSON.stringify([1]), Object.keys({ a: 1 }), Math.floor(1.5)];
+for (const o of out) console.log(o);"#,
+        "alias\nparam\nassign\ndefine\nreflect\nfield\n",
+    ),
+    (
+        "before_after_restored",
+        r#"function put(o: any, f: any) { const old = o.max; o.max = f; return old; }
+const n = () => Math.max(1, 2);
+console.log(n()); const old = put(Math, () => 7); console.log(n()); put(Math, old); console.log(n());"#,
+        "2\n7\n2\n",
+    ),
+    (
+        "handed_on_never_written",
+        r#"function read(o: any) { return typeof o.min; }
+console.log(read(Math), Math.min(3, 2), Math.max(3, 2), Object.keys({ a: 1 }).length);"#,
+        "function 2 3 1\n",
+    ),
+    (
+        "computed_method",
+        r#"const k = "run"; class C { [k + process.argv.length]() { return Math.min(4, 5); } }
+function patch(o: any) { o.min = () => 9; } patch(Math);
+console.log((new C() as any)["run" + process.argv.length]());"#,
+        "9\n",
+    ),
+    (
+        "global_run_time_key",
+        r#"const k = process.argv.length > 0 ? ["Ma", "th"].join("") : "x";
+console.log(Math.max(1, 2)); (globalThis as any)[k] = { max: () => "mine" }; console.log(Math.max(1, 2) as any);"#,
+        "2\nmine\n",
+    ),
+    (
+        "global_function",
+        r#"function patch(o: any) { o.parseInt = () => 5; } patch(globalThis); console.log(parseInt("7"));"#,
+        "5\n",
+    ),
+];
+
+/// With no facts the builtin-write scan decides each direct built-in call: a
+/// stopped analysis uses a replacement the program made, and builds the binary
+/// the pass off builds.
+#[test]
+fn past_the_budget_a_replaced_builtin_is_called() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, source, want) in REPLACED {
+        std::fs::write(dir.path().join("main.ts"), source).unwrap();
+        // The switch of the run-time guard changes what the scan records.
+        let switch = Some(("PERRY_ALLOW_COMPUTED_BUILTIN_WRITES", "1"));
+        let guard_off = ["each_way_to_store", "global_run_time_key"].contains(name);
+        for allow in [None, switch].into_iter().take(1 + usize::from(guard_off)) {
+            for (exe, var) in [
+                ("full", None),
+                ("cut", Some(("PERRY_FACTS_MAX_WORK", "1"))),
+                ("off", Some(("PERRY_PROGRAM_FACTS", "0"))),
+            ] {
+                let env: Vec<_> = var.into_iter().chain(allow).collect();
+                let out = compile(dir.path(), exe, &env, &[]);
+                let err = String::from_utf8_lossy(&out.stderr);
+                assert!(out.status.success(), "{name} {exe}: {err}");
+                assert_eq!(
+                    err.contains("stopped the whole-program analysis"),
+                    exe == "cut",
+                    "{name} {exe}: {err}"
+                );
+                assert_eq!(run(dir.path(), exe), *want, "{name} {exe} {allow:?}");
+            }
+            let bytes = |n: &str| std::fs::read(dir.path().join(n)).unwrap();
+            assert!(
+                bytes("cut") == bytes("off"),
+                "{name} {allow:?}: a stopped analysis must build the facts-off binary"
+            );
+        }
+    }
+}
+
+/// A store under a run-time key that a direct call would ignore is refused
+/// after a stopped analysis as with the pass off, also when the key becomes a
+/// constant only after the scan (an inlined parameter).
+#[test]
+fn past_the_budget_a_run_time_key_store_is_guarded() {
+    let dir = tempfile::tempdir().unwrap();
+    for source in [
+        r#"function patch(o: any, k: string) { o[k] = () => "mine"; }
+try { patch(Array, process.argv.length > 0 ? "isArray" : "x"); console.log("stored"); } catch (e: any) { console.log(e.name); }
+console.log(Array.isArray([]) as any);"#,
+        r#"function patch(o: any, k: string) { o[k] = () => "mine"; }
+try { patch(Array, "isArray"); console.log("stored"); } catch (e: any) { console.log(e.name); }
+console.log(Array.isArray([]) as any);"#,
+    ] {
+        std::fs::write(dir.path().join("main.ts"), source).unwrap();
+        for (exe, var) in [
+            ("cut", ("PERRY_FACTS_MAX_WORK", "1")),
+            ("off", ("PERRY_PROGRAM_FACTS", "0")),
+        ] {
+            let out = compile(dir.path(), exe, &[var], &[]);
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let got = run(dir.path(), exe);
+            assert!(
+                ["TypeError\ntrue\n", "stored\nmine\n"].contains(&got.as_str()),
+                "{exe}: {got}"
+            );
+        }
+        let bytes = |n: &str| std::fs::read(dir.path().join(n)).unwrap();
+        assert!(bytes("cut") == bytes("off"), "{source}");
+    }
+}
+
+/// A debug build past a budget is the debug build with the pass off, and an
+/// explicit budget wins over the debug build's own.
+#[test]
+fn a_debug_build_past_the_budget_is_the_facts_off_build() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("main.ts"), MAIN_TS).unwrap();
+    let build = |exe: &str, env: &[(&str, &str)], args: &[&str]| {
+        let args: Vec<&str> = [&["--debug"], args].concat();
+        let out = compile(dir.path(), exe, env, &args);
+        let err = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "{exe}: {err}");
+        assert_eq!(run(dir.path(), exe), "333300\n");
+        (std::fs::read(dir.path().join(exe)).unwrap(), err)
+    };
+    let (own, own_err) = build("own", &[], &[]);
+    let (unlimited, _) = build("unlimited", &[], &["--facts-budget", "unlimited"]);
+    let (cut, cut_err) = build("cut", &[("PERRY_FACTS_MAX_WORK", "1")], &[]);
+    let (off, off_err) = build("off", &[("PERRY_FACTS_MODE", "off")], &[]);
+    assert!(
+        own == unlimited,
+        "a small program is under the debug budget"
+    );
+    assert!(cut == off, "past the budget: the facts-off build");
+    assert!(own != off, "the program must observe its facts");
+    for err in [&own_err, &off_err] {
+        assert!(!err.contains("the whole-program analysis"), "{err}");
+    }
+    assert!(cut_err.contains("work budget of 1 units"), "{cut_err}");
+}

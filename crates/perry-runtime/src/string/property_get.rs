@@ -44,11 +44,9 @@ pub(crate) fn string_property_get_canonical(value: f64, key: f64) -> f64 {
                 unsafe { (*receiver.as_string_ptr()).utf16_len as f64 }
             };
         }
-        if let Some(value) =
-            unsafe { crate::object::field_get_set::asymmetric_key_string_property(value, name) }
-        {
-            return f64::from_bits(value.bits());
-        }
+        // Past the string's own characters, a getter added to
+        // `String.prototype` keeps `value` as its `this`.
+        crate::string::addref_heap_string_bits(value.to_bits());
         std::str::from_utf8(name)
             .ok()
             .and_then(canonical_string_index)

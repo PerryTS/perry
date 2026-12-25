@@ -9,11 +9,13 @@
 
 mod crypto_names;
 mod global_object;
+mod module_loads;
 mod module_scans;
 mod native_constants;
 mod process_ipc;
 mod regex_members;
 mod regex_unicode;
+mod run_time_loads;
 mod text_gates;
 mod usage;
 
@@ -26,10 +28,10 @@ use super::crypto_ns::module_uses_global_crypto_namespace;
 use crate::commands::compile::CompilationContext;
 use module_scans::{
     imports_fs_promises_glob, module_any_expr, module_names_process_report,
-    module_reads_process_by_value, module_registers_computed_process_event,
-    module_uses_bigint_typed_array, module_uses_global_math, module_uses_json_format,
-    module_uses_process_object, module_uses_webassembly_namespace, performance_now_calls,
-    stmts_any_expr,
+    module_reads_crypto_of_global_object, module_reads_process_by_value,
+    module_registers_computed_process_event, module_uses_bigint_typed_array,
+    module_uses_global_math, module_uses_json_format, module_uses_process_object,
+    module_uses_webassembly_namespace, performance_now_calls, stmts_any_expr,
 };
 use text_gates::{
     debug_hir_uses_bun_serve, debug_hir_uses_get_builtin_module, debug_hir_uses_regex,
@@ -53,7 +55,15 @@ mod computed_members;
 /// module again, so the selected features are those of the final HIR.
 pub(crate) fn detect_program_optional_feature_usage(ctx: &mut CompilationContext) {
     let modules = std::mem::take(&mut ctx.native_modules);
-    for module in modules.values() {
+    for (path, module) in &modules {
+        // A native-browser program links no perry-stdlib.
+        if ctx.possible_events_loads.contains(path)
+            && ctx.native_browser_code_type.is_none()
+            && run_time_loads::has_loader(module)
+        {
+            ctx.needs_stdlib = true;
+            ctx.native_module_imports.insert("events".to_string());
+        }
         let view = intrinsic_view(module);
         let module = view.as_ref().unwrap_or(module);
         let computed = computed_members::scan(module, &modules);
@@ -106,6 +116,10 @@ pub(crate) fn detect_kept_generic_calls(
     ctx.native_modules = modules;
 }
 
+/// The runtime-only modules that hand a program Dates it need not name: a
+/// `Stats`, a deserialized value. `native_module_imports` never lists them.
+const DATE_MODULES: &[&str] = &["fs", "fs/promises", "v8"];
+
 /// The modules that hand a program Buffers it need not name.
 const BYTE_MODULES: &[&str] = &[
     "buffer",
@@ -146,6 +160,18 @@ const BYTE_MODULES: &[&str] = &[
     // tty.ReadStream reads.
     "tty",
 ];
+
+/// The modules this one re-exports whole (`export * [as ns] from "node:fs"`),
+/// without `node:`. A re-export of single names is an import too; these are not.
+fn star_exports(hir_module: &perry_hir::Module) -> impl Iterator<Item = &str> {
+    hir_module.exports.iter().filter_map(|export| match export {
+        perry_hir::Export::ExportAll { source }
+        | perry_hir::Export::NamespaceReExport { source, .. } => {
+            Some(source.strip_prefix("node:").unwrap_or(source))
+        }
+        _ => None,
+    })
+}
 
 fn imports_create_require(hir_module: &perry_hir::Module) -> bool {
     hir_module.imports.iter().any(|import| {
@@ -237,9 +263,15 @@ fn detect_optional_feature_usage_with_capabilities(
         "DynamicImport",
         "AsyncDisposableStack",
         "disposeAsync",
+        "timers/promises",
     ]
     .iter()
-    .any(|name| hir_debug.contains(name));
+    .any(|name| hir_debug.contains(name))
+        // A named import lowers to a bare `ExternFuncRef`: no module name.
+        || hir_module
+            .imports
+            .iter()
+            .any(|import| import.source.ends_with("/promises"));
     ctx.uses_iterators |= [
         "is_generator: true",
         "ArrayEntries",
@@ -290,6 +322,24 @@ fn detect_optional_feature_usage_with_capabilities(
     ]
     .iter()
     .any(|name| hir_debug.contains(name));
+    let loads_module = |modules: &[&str]| {
+        hir_module.imports.iter().any(|import| {
+            !import.type_only
+                && modules.contains(
+                    &import
+                        .source
+                        .strip_prefix("node:")
+                        .unwrap_or(&import.source),
+                )
+        })
+        || star_exports(hir_module).any(|source| modules.contains(&source))
+        // `createRequire(..)("child_process")` names the module in the call.
+        || (imports_create_require(hir_module)
+            && modules.iter().any(|name| {
+                hir_debug.contains(&format!("String(\"{name}\")"))
+                    || hir_debug.contains(&format!("String(\"node:{name}\")"))
+            }))
+    };
     ctx.uses_typedarray |= global_object::may_escape(hir_module)
         || [
             "TypedArray",
@@ -316,21 +366,7 @@ fn detect_optional_feature_usage_with_capabilities(
         ]
         .iter()
         .any(|name| hir_debug.contains(name))
-        || hir_module.imports.iter().any(|import| {
-            !import.type_only
-                && BYTE_MODULES.contains(
-                    &import
-                        .source
-                        .strip_prefix("node:")
-                        .unwrap_or(&import.source),
-                )
-        })
-        // `createRequire(..)("child_process")` names the module in the call.
-        || (imports_create_require(hir_module)
-            && BYTE_MODULES.iter().any(|name| {
-                hir_debug.contains(&format!("String(\"{name}\")"))
-                    || hir_debug.contains(&format!("String(\"node:{name}\")"))
-            }));
+        || loads_module(BYTE_MODULES);
     ctx.uses_event_target |= global_object::may_escape(hir_module)
         || [
             "Event",
@@ -339,6 +375,7 @@ fn detect_optional_feature_usage_with_capabilities(
             "DOMException",
             "AbortSignal",
             "AbortController",
+            "transferableAbortController",
             "MessageEvent",
             "CloseEvent",
             "ProgressEvent",
@@ -440,7 +477,8 @@ fn detect_optional_feature_usage_with_capabilities(
             .windows(5)
             .any(|w| &w[..4] == b"Date" && w[4].is_ascii_uppercase());
     ctx.uses_date_named |= date_named;
-    ctx.uses_date |= global_object::may_escape(hir_module) || date_named;
+    ctx.uses_date |=
+        global_object::may_escape(hir_module) || date_named || loads_module(DATE_MODULES);
     ctx.uses_turnloop |= hir_debug.contains(r#""perry/thread""#);
     ctx.uses_thread_codec |= global_object::may_escape(hir_module)
         || performance_beyond_now
@@ -459,6 +497,7 @@ fn detect_optional_feature_usage_with_capabilities(
         .any(|name| hir_debug.contains(name));
     ctx.uses_json_format |= module_uses_json_format(hir_module);
     ctx.uses_dynamic_native_constants |= native_constants::may_escape(hir_module);
+    ctx.loads_builtins_by_value |= module_loads::by_value(hir_module);
     // A global object used as a value reaches every global by a runtime key
     // (`globalThis[k]`), so every namespace and web member table the realm
     // holds must be complete: the same reach as a dynamic-code site. Without
@@ -549,7 +588,14 @@ fn detect_optional_feature_usage_with_capabilities(
         ctx.uses_json_engine = true;
     }
 
-    // Web Streams constructors, FileHandle.readableWebStream and the streams of
+    for module in star_exports(hir_module) {
+        if perry_hir::is_node_builtin_module(module) && perry_hir::requires_stdlib(module) {
+            ctx.needs_stdlib = true;
+            ctx.native_module_imports.insert(module.to_string());
+        }
+    }
+
+    // Web Streams constructors, `toWeb`, FileHandle.readableWebStream and the streams of
     // openAsBlob's and getAssetAsBlob's blobs call the stdlib factories. Select them when an API is named, including extracted
     // methods and uses in class/function bodies, rather than for every
     // fs/promises import. The FileHandle reaches the factory through its slot.
@@ -560,6 +606,7 @@ fn detect_optional_feature_usage_with_capabilities(
             "TextEncoderStream",
             "TextDecoderStream",
             "readableWebStream",
+            "\"toWeb\"",
             "openAsBlob",
             "getAssetAsBlob",
         ]
@@ -636,6 +683,15 @@ fn detect_optional_feature_usage_with_capabilities(
     // a structured walk because it is an ordinary `PropertyGet`.
     {
         let uses_global_crypto_namespace = module_uses_global_crypto_namespace(hir_module);
+        // The runtime answers `getRandomValues` on the global object itself.
+        // Packages read `globalThis.crypto` for that alone, so the read needs
+        // the library only in a program that names a member living there. The
+        // two may be in different modules: both facts are the program's.
+        ctx.reads_global_object_crypto |= module_reads_crypto_of_global_object(hir_module);
+        ctx.names_crypto_library_member |=
+            hir_debug.contains("\"subtle\"") || hir_debug.contains("\"randomUUID\"");
+        let reaches_crypto_library =
+            ctx.reads_global_object_crypto && ctx.names_crypto_library_member;
         if globals_are_perrys
             && (hir_debug.contains("CryptoRandomBytes")
             || hir_debug.contains("CryptoRandomUUID")
@@ -660,7 +716,8 @@ fn detect_optional_feature_usage_with_capabilities(
             // WebCrypto singleton. Its `randomUUID` property dispatches
             // through perry-stdlib's crypto bridge when called via a
             // runtime property read rather than the direct HIR variant.
-            || uses_global_crypto_namespace)
+            || uses_global_crypto_namespace
+            || reaches_crypto_library)
         {
             ctx.needs_stdlib = true;
             ctx.uses_crypto_builtins = true;

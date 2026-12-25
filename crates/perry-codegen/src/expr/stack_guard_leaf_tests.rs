@@ -86,6 +86,16 @@ fn a_leaf_drops_its_check_and_a_recursive_body_keeps_it() {
         "a call to user code keeps the check:\n{}",
         body_of(&ir, "outer")
     );
+    // The check bounds recursion only if no call in last position reuses the
+    // frame it measured.
+    for (name, kept) in [("leaf", false), ("rec", true), ("outer", true)] {
+        let define = body_of(&ir, name).lines().next().unwrap_or_default();
+        assert_eq!(
+            define.contains("\"disable-tail-calls\"=\"true\""),
+            kept,
+            "a body keeps its frame exactly when it keeps its check: {define}"
+        );
+    }
 }
 
 /// A body whose only user call sits on one branch checks in front of that

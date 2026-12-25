@@ -102,7 +102,14 @@ impl std::error::Error for DecodeError {}
 
 pub trait Engine {
     fn encode(&self, input: impl AsRef<[u8]>) -> String;
-    fn decode(&self, input: impl AsRef<[u8]>) -> Result<Vec<u8>, DecodeError>;
+    fn decode(&self, input: impl AsRef<[u8]>) -> Result<Vec<u8>, DecodeError> {
+        let mut out = Vec::new();
+        self.decode_vec(input, &mut out)?;
+        Ok(out)
+    }
+    /// Appends to `out`, which grows once, before the first byte. After an error
+    /// it holds the bytes decoded so far: the caller can wipe a secret.
+    fn decode_vec(&self, input: impl AsRef<[u8]>, out: &mut Vec<u8>) -> Result<(), DecodeError>;
 }
 impl Engine for engine::general_purpose::GeneralPurpose {
     fn encode(&self, input: impl AsRef<[u8]>) -> String {
@@ -127,7 +134,7 @@ impl Engine for engine::general_purpose::GeneralPurpose {
         }
         out
     }
-    fn decode(&self, input: impl AsRef<[u8]>) -> Result<Vec<u8>, DecodeError> {
+    fn decode_vec(&self, input: impl AsRef<[u8]>, out: &mut Vec<u8>) -> Result<(), DecodeError> {
         use engine::DecodePaddingMode::*;
         let input = input.as_ref();
         let end = input.iter().position(|&b| b == b'=').unwrap_or(input.len());
@@ -145,7 +152,7 @@ impl Engine for engine::general_purpose::GeneralPurpose {
             Indifferent if padding > required => return Err(DecodeError::InvalidPadding),
             _ => {}
         }
-        let mut out = Vec::with_capacity(end / 4 * 3 + 2);
+        out.reserve(end / 4 * 3 + 2);
         let mut bits = 0u32;
         let mut count = 0;
         for (i, &b) in input[..end].iter().enumerate() {
@@ -167,7 +174,7 @@ impl Engine for engine::general_purpose::GeneralPurpose {
         if count > 0 && bits & ((1 << count) - 1) != 0 {
             return Err(DecodeError::InvalidLastSymbol(end - 1, input[end - 1]));
         }
-        Ok(out)
+        Ok(())
     }
 }
 #[cfg(test)]
@@ -195,6 +202,12 @@ mod tests {
         }
         assert_eq!(URL_SAFE_NO_PAD.encode([251, 255]), "-_8");
         assert_eq!(URL_SAFE_NO_PAD.decode("-_8").unwrap(), [251, 255]);
+    }
+    #[test]
+    fn decode_vec_leaves_a_partial_result_to_the_caller() {
+        let mut out = Vec::new();
+        assert!(STANDARD.decode_vec("Zm9vYmFy!A==", &mut out).is_err());
+        assert_eq!(out, b"foobar");
     }
     #[test]
     fn reject_noncanonical_security_inputs() {

@@ -12,6 +12,7 @@ use perry_hir::ir::*;
 use perry_hir::types::{FuncId, LocalId, Type};
 use perry_hir::walker::module_for_each_code_root_mut;
 
+mod async_delegate;
 mod async_frame;
 mod box_release;
 mod break_continue;
@@ -29,6 +30,7 @@ mod rewrite_returns;
 // Explicit named re-exports so siblings can reach each other via
 // `use super::*;`. Globs don't propagate transitively, so spell every
 // cross-module symbol here.
+pub(crate) use async_delegate::AsyncDelegation;
 pub(crate) use box_release::build_box_release_stmts;
 pub(crate) use break_continue::{
     body_contains_yield, collect_hoisted_decl_facts, collect_hoisted_vars,

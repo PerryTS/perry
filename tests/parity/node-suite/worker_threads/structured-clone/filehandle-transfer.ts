@@ -2,7 +2,7 @@ import { open } from "node:fs/promises";
 import { MessageChannel } from "node:worker_threads";
 
 const fixture =
-  "tests/parity/node-suite/worker_threads/worker-lifecycle/process-env-option-worker.cjs";
+  "tests/parity/node-suite/worker_threads/worker-lifecycle/fixtures/process-env-option-worker.cjs";
 
 async function main() {
   const handle = await open(fixture, "r");

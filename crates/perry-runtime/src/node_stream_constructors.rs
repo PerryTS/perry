@@ -268,6 +268,7 @@ pub(super) fn init_readable_state(
         f64::from_bits(TAG_NULL)
     });
     let pipes = scope.root_nanbox_f64(box_pointer(crate::array::js_array_alloc(0).cast()));
+    let buffer = scope.root_nanbox_f64(box_pointer(crate::array::js_array_alloc(0).cast()));
     let bool_value = |on| f64::from_bits(if on { TAG_TRUE } else { TAG_FALSE });
     super::state_record::initialize_slots(
         stream.get_nanbox_f64(),
@@ -289,6 +290,7 @@ pub(super) fn init_readable_state(
             (StateData::ReadableBuffered, 0.0),
             (StateData::ReadableHwm, hwm),
             (StateData::Pipes, pipes.get_nanbox_f64()),
+            (StateData::ReadableChunks, buffer.get_nanbox_f64()),
         ],
     );
     install_readable_state_view(stream.get_nanbox_f64());
@@ -477,6 +479,7 @@ pub use event_emitter_new::{
     js_event_emitter_object_new,
 };
 pub(crate) use native_birth::init_readable_in_slots;
+pub use native_birth::js_node_stream_is_own_instance;
 
 pub use introspection::{
     js_node_stream_add_abort_signal, js_node_stream_get_default_hwm,

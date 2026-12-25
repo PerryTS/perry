@@ -1,0 +1,76 @@
+name: Publish to npm / @perryts/native
+
+# Independent release path for packages/perry-native (@perryts/native).
+#
+# Trigger: push a `perry-native-v<version>` tag whose version matches
+# packages/perry-native/package.json (e.g. `perry-native-v0.1.1`). There is no
+# manual trigger: a version is published only from its tag.
+on:
+  push:
+    tags:
+      - "perry-native-v*"
+
+permissions:
+  contents: read
+  id-token: write # REQUIRED for OIDC Trusted Publisher + npm --provenance
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/perry-native
+    steps:
+      - name: Checkout repository (inline git)
+        shell: bash
+        env:
+          CHECKOUT_REF: ${{ github.sha }}
+          CHECKOUT_DEPTH: "1"
+          CHECKOUT_TOKEN: ${{ github.token }}
+          CHECKOUT_PERSIST_CREDENTIALS: "false"
+        run: |
+          set -euo pipefail
+          git init
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$CHECKOUT_TOKEN" | base64 | tr -d '\n')"
+          if [[ "$CHECKOUT_DEPTH" == "0" ]]; then
+            git -c http.https://github.com/.extraheader="$auth_header" fetch --force --tags origin
+            git checkout --force --detach "$CHECKOUT_REF"
+          else
+            git -c http.https://github.com/.extraheader="$auth_header" fetch --no-tags --force --depth "$CHECKOUT_DEPTH" origin "$CHECKOUT_REF"
+            git checkout --force --detach FETCH_HEAD
+          fi
+          if [[ "$CHECKOUT_PERSIST_CREDENTIALS" == "true" ]]; then
+            git config http.https://github.com/.extraheader "$auth_header"
+          fi
+      - uses: ./.github/actions/perry/actions/setup-node # v7
+        with:
+          node-version: "26"
+
+      - name: Upgrade npm (OIDC Trusted Publisher requires >= 11.5.1)
+        run: |
+          soak_days="$(sed -nE 's/^export const SOAK_DAYS = ([0-9]+)$/\1/p' "$GITHUB_WORKSPACE/scripts/soak/constants.mts")"
+          [[ -n "$soak_days" ]] || { echo "::error::SOAK_DAYS is missing"; exit 1; }
+          npm install -g npm@latest --min-release-age="$soak_days"
+
+      # Guard against a mislabeled release: the tag's version must equal the
+      # version in package.json.
+      - name: Verify tag matches package version
+        run: |
+          TAG_VERSION="${GITHUB_REF_NAME#perry-native-v}"
+          PKG_VERSION="$(node -p "require('./package.json').version")"
+          if [ "$TAG_VERSION" != "$PKG_VERSION" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME implies $TAG_VERSION but package.json is $PKG_VERSION"
+            exit 1
+          fi
+          echo "Publishing @perryts/native@$PKG_VERSION"
+
+      - name: Install TypeScript for the build
+        run: npm ci
+
+      # `prepublishOnly` builds, checks the types and runs the suite in Node.
+      # `access: public` is set in package.json publishConfig, so no --access
+      # flag is needed. --provenance attaches the signed build attestation
+      # (visible on the npm package page).
+      - name: Publish to npm (provenance via OIDC)
+        run: npm publish --provenance

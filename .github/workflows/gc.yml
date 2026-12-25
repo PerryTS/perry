@@ -370,7 +370,7 @@ jobs:
           # The filter exists only to spare docs-only PRs a compiler build. If
           # the listing is empty or the API failed, `set -e` already aborted, so
           # the job cannot silently fall through to "not relevant".
-          if grep -qE '^(crates/|scripts/gc_repsel_matrix\.sh$|scripts/gc_matrix_fixture_env(_test)?\.py$|tests/fixtures/programs/test_gap_gc_|tests/parity/gc_repsel_|Cargo\.(toml|lock)$|\.node-version$|\.github/workflows/(gc-moving-witnesses|gc)\.yml$|scripts/(actions_catalog\.json|actions_plan\.py|check_actions_topology\.py|test_actions_plan\.py)$)' changed.txt; then
+          if grep -qE '^(crates/|scripts/gc_repsel_matrix\.sh$|scripts/gc_matrix_fixture_env(_test)?\.py$|scripts/gc_corpus_sources\.py$|tests/parity/.*/gc/|tests/parity/gc_repsel_|Cargo\.(toml|lock)$|\.node-version$|\.github/workflows/(gc-moving-witnesses|gc)\.yml$|scripts/(actions_catalog\.json|actions_plan\.py|check_actions_topology\.py|test_actions_plan\.py)$)' changed.txt; then
             echo "run=true" >> "$GITHUB_OUTPUT"
             echo "Change touches collector-relevant paths; running the witnesses."
           else
@@ -423,7 +423,7 @@ jobs:
           ./scripts/gc_repsel_matrix.sh \
             --no-build \
             --arms loop_polls \
-            --filter test_gap_gc_ \
+            --filter /gc/ \
             --json gc-moving-witnesses.json
       - name: Assert the witnesses actually ran under a moving collector
         if: always() && steps.relevance.outputs.run == 'true'
@@ -443,22 +443,7 @@ jobs:
                        % (arms,))
 
           cells = report.get("cells", [])
-          seen = {c["test"] for c in cells}
-          sys.path.insert(0, "scripts")
-          from gc_corpus_sources import resolve_patterns
-          on_disk = {name for name, _ in resolve_patterns(
-              os.getcwd(), ["test_gap_gc_*.ts"], require_each=False)}
-
           problems = []
-
-          unregistered = sorted(on_disk - seen)
-          for name in unregistered:
-              problems.append(
-                  "%s exists but was not run: register it in "
-                  "tests/parity/gc_repsel_corpus.txt. The matrix only "
-                  "auto-detects the test_gap_repsel_*/test_gap_specabi_* "
-                  "prefixes, so a test_gap_gc_* witness that is not registered "
-                  "is silently dark (#6925 is the precedent)." % name)
 
           for c in sorted(cells, key=lambda c: c["test"]):
               name, result, ev = c["test"], c["result"], c.get("evidence", "")
@@ -1328,7 +1313,7 @@ jobs:
           #
           # ★ RE-VERIFIED AT #7664's SECOND PASS: the 8 above was already stale
           # by the time this ran. A fresh corpus read 9, not 8 — a static-method
-          # receiver hazard in `test_gap_static_method_value_name_collision`
+          # receiver hazard in `language/class/static-method-value-name-collision`
           # (added after the "8" snapshot, by the #7689/#7691 fix that armed a
           # receiver-sensitive static `this`) had joined the population without
           # anyone lowering — er, RAISING — the budget to match. That in itself
@@ -1370,13 +1355,13 @@ jobs:
           #
           # The remaining 5 were real, and split two ways:
           #
-          #   3  unrooted:global. `test_gap_arraybuffer_transfer::main` (2,
+          #   3  unrooted:global. `language/array-buffer/arraybuffer-transfer::main` (2,
           #      `new DataView`/`new Uint8Array` reading a module-global
           #      receiver, then holding it across a sibling `{ valueOf() {...} }`
           #      argument's allocation) — fixed upstream by #7719, which covers
           #      the identical shape across all 30 `lower_call/builtin.rs` ctor
-          #      arms via a shared `RootedGroup`. `test_gap_static_method_value_
-          #      name_collision::main` (1, `(Lexer as any).lex(...)`'s receiver
+          #      arms via a shared `RootedGroup`. `static-method-value-name-
+          #      collision::main` (1, `(Lexer as any).lex(...)`'s receiver
           #      held across arg-bundling that always allocates for a rest
           #      param) — fixed here, in
           #      `lower_call/property_get/static_dispatch.rs`, the same
@@ -1388,13 +1373,13 @@ jobs:
           #      the `ptr addrspace(1)` tracked domain), its generic "read a
           #      captured value" call sites never re-enter it into either that
           #      domain or a temp root.
-          #      `test_gap_class_expr_dynamic_parent_ctor::__closure_21`: a
+          #      `language/class/class-expr-dynamic-parent-ctor::__closure_21`: a
           #      captured dynamic-parent-class reference read at the top of the
           #      synthesized implicit ctor closure, used ~60 lines later as
           #      `js_new_function_construct`'s callee, across
           #      `js_object_alloc_class_inline_keys` AND the class's own user
           #      constructor.
-          #      `test_gap_computed_key_method_nested_this::__closure_9`: a
+          #      `language/class/computed-key-method-nested-this::__closure_9`: a
           #      captured numeric local read, then `total + x`-style `fadd`
           #      after `js_number_coerce` (which can run a user
           #      `Symbol.toPrimitive`) intervenes. NOT reloadable the way a
@@ -1732,7 +1717,7 @@ jobs:
           # method-call lowering resolves to, not just the Ptr<Shape>
           # collectors themselves — #6984's defect lived in
           # lower_call/scalar_method.rs, three files away from ptr_shape.rs.
-          if grep -qE '^(crates/|scripts/gc_repsel_matrix\.sh$|tests/fixtures/programs/test_gap_repsel_|tests/parity/gc_repsel_|Cargo\.(toml|lock)$|\.node-version$|\.github/workflows/(gc-ptr-shape-off-witness|gc)\.yml$|scripts/(actions_catalog\.json|actions_plan\.py|check_actions_topology\.py|test_actions_plan\.py)$)' changed.txt; then
+          if grep -qE '^(crates/|scripts/gc_repsel_matrix\.sh$|scripts/gc_corpus_sources\.py$|tests/parity/.*/representation/|tests/parity/gc_repsel_|Cargo\.(toml|lock)$|\.node-version$|\.github/workflows/(gc-ptr-shape-off-witness|gc)\.yml$|scripts/(actions_catalog\.json|actions_plan\.py|check_actions_topology\.py|test_actions_plan\.py)$)' changed.txt; then
             echo "run=true" >> "$GITHUB_OUTPUT"
             echo "Change touches representation-selection-relevant paths; running the witness."
           else
@@ -1782,7 +1767,7 @@ jobs:
           ./scripts/gc_repsel_matrix.sh \
             --no-build \
             --arms rep_ptr_shape_off \
-            --filter test_gap_repsel_ \
+            --filter /representation/ \
             --json gc-ptr-shape-off-witness.json
       - name: Upload the witness report
         if: always() && steps.relevance.outputs.run == 'true'

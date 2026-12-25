@@ -258,35 +258,52 @@ impl NamedStateKey {
                 .filter(|&bits| bits != crate::value::TAG_HOLE)
                 .map(f64::from_bits);
         }
-        let shape = crate::object::shapes::object_shape_descriptor(obj)?;
-        let keys = shape.keys as usize as *const crate::array::ArrayHeader;
-        let slot = match crate::object::layout_desc::family_own_key_hashed(
-            obj,
-            self.bytes,
-            Some(self.hash),
-        ) {
-            Some(found) => found?.1,
-            None => {
-                match crate::stream_hooks::instance_layout_slot(obj, self.bytes, Some(self.hash)) {
-                    Some(found) => found?,
-                    None => {
-                        let position = crate::object::keys_find_property_slot_by_bytes(
-                            shape.keys_view(),
-                            shape.logical_key_count,
-                            self.bytes,
-                        )?;
-                        if crate::object::key_attrs::key_is_accessor_at(keys, position) {
-                            return None;
-                        }
-                        crate::object::key_attrs::key_storage_slot(keys, position)
-                    }
-                }
-            }
-        };
+        let slot = self.own_layout_slot(obj)?;
         let live = crate::object::object_live_slot_count(obj);
         // A slot holding the hole is an absent optional key (`key_view`).
         let bits = crate::object::object_field_at_with_live(obj, slot, live).bits();
         (bits != crate::value::TAG_HOLE).then_some(f64::from_bits(bits))
+    }
+
+    /// The inline slot of this own data key in the layout of `obj`, an object
+    /// without an overflow.
+    pub(crate) unsafe fn own_inline_slot(self, obj: *mut ObjectHeader) -> Option<u32> {
+        self.own_layout_slot(obj)
+            .filter(|&slot| slot < crate::object::object_live_slot_count(obj))
+    }
+
+    unsafe fn own_layout_slot(self, obj: *mut ObjectHeader) -> Option<u32> {
+        let shape = crate::object::shapes::object_shape_descriptor(obj)?;
+        let keys = shape.keys as usize as *const crate::array::ArrayHeader;
+        Some(
+            match crate::object::layout_desc::family_own_key_hashed(
+                obj,
+                self.bytes,
+                Some(self.hash),
+            ) {
+                Some(found) => found?.1,
+                None => {
+                    match crate::stream_hooks::instance_layout_slot(
+                        obj,
+                        self.bytes,
+                        Some(self.hash),
+                    ) {
+                        Some(found) => found?,
+                        None => {
+                            let position = crate::object::keys_find_property_slot_by_bytes(
+                                shape.keys_view(),
+                                shape.logical_key_count,
+                                self.bytes,
+                            )?;
+                            if crate::object::key_attrs::key_is_accessor_at(keys, position) {
+                                return None;
+                            }
+                            crate::object::key_attrs::key_storage_slot(keys, position)
+                        }
+                    }
+                }
+            },
+        )
     }
 }
 

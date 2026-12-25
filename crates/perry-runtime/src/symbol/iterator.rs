@@ -271,12 +271,14 @@ pub(crate) fn get_iterator_or_throw(val_f64: f64, missing: fn(f64) -> !) -> f64 
     // A URLSearchParams whose method is the builtin one: what it would return.
     {
         let jsv = crate::value::JSValue::from_bits(val_h.get_nanbox_u64());
-        let params = jsv.as_pointer::<crate::object::ObjectHeader>();
-        if jsv.is_pointer() && crate::url_hooks::url_search_params_iterates_by_default(params) {
-            return crate::url_hooks::url_search_params_iterator(
-                params as *mut crate::object::ObjectHeader,
-                crate::url_hooks::USP_ITER_ENTRIES,
-            );
+        if jsv.is_pointer() {
+            let params = jsv.as_pointer::<crate::object::ObjectHeader>();
+            if crate::url_hooks::url_search_params_iterates_by_default(params) {
+                return crate::url_hooks::url_search_params_iterator(
+                    params as *mut crate::object::ObjectHeader,
+                    crate::url_hooks::USP_ITER_ENTRIES,
+                );
+            }
         }
     }
     // An arguments object is born with an own `@@iterator`,

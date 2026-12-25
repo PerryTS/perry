@@ -7,7 +7,7 @@
 //! `Stmt::Let` — cannot see them, and nothing bound them. A collection landing
 //! between the store and the read swept the value out from under the alloca.
 //!
-//! The end-to-end proof is `tests/parity/language/object/test_gap_repsel_scalar_replaced_locals.ts`
+//! The end-to-end proof is `tests/parity/language/object/representation/scalar-replaced-locals.ts`
 //! on the `cons_scan_off` arm of `scripts/gc_repsel_matrix.sh` — the only
 //! configuration where the bug is observable, because every automatic
 //! collection otherwise forces a conservative native-stack scan that pins the
@@ -139,6 +139,7 @@ fn module_with_init(name: &str, init: Vec<Stmt>) -> Module {
     Module {
         native_class_image: None,
         native_module_facts: None,
+        native_mode: None,
         browser_code_type: None,
         native_script_completion_local: None,
         native_function_sources: std::collections::HashMap::new(),

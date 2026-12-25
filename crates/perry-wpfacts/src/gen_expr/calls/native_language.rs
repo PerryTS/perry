@@ -54,8 +54,9 @@ impl<'a> Gen<'a> {
             match g.read_key(mi, key) {
                 Key::Named(a) => {
                     g.m.named_calls.insert(call, (a, o));
+                    let at = g.callee_gate(fx, o);
                     g.m.cons(
-                        o,
+                        at,
                         Cons::MCall {
                             key: Key::Named(a),
                             call,
@@ -64,8 +65,9 @@ impl<'a> Gen<'a> {
                 }
                 Key::Any(_) => {
                     let shape = g.key_shape(mi, key);
+                    let at = g.callee_gate(fx, o);
                     g.m.cons(
-                        o,
+                        at,
                         Cons::IdxMCall {
                             idx: i,
                             call,

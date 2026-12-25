@@ -7,7 +7,7 @@
 //! `(&[u8] in, &mut Vec<u8> out)`. That is exactly what makes it usable from
 //! *both* of Perry's transports — a turnloop handle id and a tokio stream —
 //! and it is why the WebSocket handshake never needed an owned stream in the
-//! first place (see `docs/turnloop/ws-report.md`). What it does **not** give
+//! first place. What it does **not** give
 //! you is a loop, and its `Received` type has two zero cases that a naive one
 //! is wrong about.
 //!

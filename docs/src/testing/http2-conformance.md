@@ -1,6 +1,6 @@
 # `node:http2` conformance fixtures
 
-Fourteen gap fixtures under `tests/parity/node-suite/http2/test_gap_http2_*.ts`, plus the shared
+Fourteen cases under `tests/parity/node-suite/http2/`, plus the shared
 wire codec `tests/fixtures/programs/_helpers/h2_wire.ts`, that pin what Perry's `node:http2`
 has to do — measured against **Node 26.5.1**, the `.node-version` pin, never
 against Perry's current output.
@@ -86,7 +86,7 @@ of them contradict the RFC-derived folklore outright — see *Corrections* below
 Each row is a behaviour, with Node's **actual** output beside it. The fixture
 column names the file that pins it.
 
-### SETTINGS on the wire — `test_gap_http2_wire_server_settings.ts`
+### SETTINGS on the wire — `node-suite/http2/http2-wire-server-settings.ts`
 
 | behaviour | Node 26.5.1 |
 |---|---|
@@ -98,7 +98,7 @@ column names the file that pins it.
 | record order | **ascending identifier**, the same order `getPackedSettings` uses |
 | connection-level WINDOW\_UPDATE at handshake | none is sent |
 
-### SETTINGS acknowledgement ordering — `test_gap_http2_wire_settings_ack.ts`
+### SETTINGS acknowledgement ordering — `node-suite/http2/http2-wire-settings-ack.ts`
 
 This is the fixture the simulation cannot survive. A raw peer that ACKs only
 when told to exposes the entire state machine:
@@ -138,7 +138,7 @@ callback: err=null iws=32768 mcs=9 durationIsNumber=true durationPositive=true
   `maxHeaderListSize: 4294967295` for unspecified keys — note this differs from
   `getDefaultSettings()`, which reports `65535` for the header-list keys.
 
-### PING — `test_gap_http2_wire_server_ping.ts`, `test_gap_http2_wire_client_ping.ts`
+### PING — `node-suite/http2/http2-wire-server-ping.ts`, `node-suite/http2/http2-wire-client-ping.ts`
 
 | behaviour | Node 26.5.1 |
 |---|---|
@@ -153,7 +153,7 @@ callback: err=null iws=32768 mcs=9 durationIsNumber=true durationPositive=true
 | a string payload | `TypeError ERR_INVALID_ARG_TYPE: The "payload" argument must be an instance of Buffer, TypedArray, or DataView` |
 | an **unsolicited** `PING\|ACK` | protocol error: `GOAWAY stream=0 last=0 code=2` and the connection is torn down |
 
-### GOAWAY, sending — `test_gap_http2_wire_goaway_send.ts`
+### GOAWAY, sending — `node-suite/http2/http2-wire-goaway-send.ts`
 
 ```
 goaway():                                     GOAWAY stream=0 last=0 code=0 opaque=""
@@ -186,7 +186,7 @@ share one connection in the fixture.
 `goaway(0, 0, "bye")` throws `TypeError ERR_INVALID_ARG_TYPE: The "opaqueData"
 argument must be an instance of Buffer, TypedArray, or DataView`.
 
-### GOAWAY, receiving — `test_gap_http2_wire_goaway_recv.ts`
+### GOAWAY, receiving — `node-suite/http2/http2-wire-goaway-recv.ts`
 
 | frame received | `'goaway'` args | session after |
 |---|---|---|
@@ -202,7 +202,7 @@ zero-length Buffer. Perry's pump always builds a Buffer.
 `rstCode: 2`, `stream.id` is `undefined`, and it emits
 `ERR_HTTP2_INVALID_SESSION: The session has been destroyed`.
 
-### GOAWAY on the server, and the stream that follows — `test_gap_http2_wire_goaway_server.ts`
+### GOAWAY on the server, and the stream that follows — `node-suite/http2/http2-wire-goaway-server.ts`
 
 ```
 server session.goaway(NO_ERROR, 1, 'draining'):
@@ -223,7 +223,7 @@ A *client* GOAWAY arriving while a stream is open fires the server session's
 `'goaway'` (`code=0 last=0 data="bye"`), is answered with the server's own
 `GOAWAY last=1 code=0`, and does **not** tear the connection down.
 
-### maxConcurrentStreams and REFUSED\_STREAM — `test_gap_http2_wire_refused_stream.ts`
+### maxConcurrentStreams and REFUSED\_STREAM — `node-suite/http2/http2-wire-refused-stream.ts`
 
 The limit has two regimes, and this is the part no reimplementation guesses:
 
@@ -240,7 +240,7 @@ later stream id is accepted normally.
 A client stream RST'd by its peer closes with that `rstCode` (`8` for CANCEL)
 while its **siblings keep working** and the session stays up.
 
-### Flow control — `test_gap_http2_wire_flow_control.ts`
+### Flow control — `node-suite/http2/http2-wire-flow-control.ts`
 
 ```
 initialWindowSize=1000 -> dataBytes: 1000 dataFrames: 1
@@ -256,7 +256,7 @@ leaves the transfer pinned at the connection default of 65535. On the receiving
 side, `stream.pause()` stops the body at **0 bytes** and `resume()` delivers
 every one of 300000 with no loss and no duplication.
 
-### Protocol-error mapping — `test_gap_http2_wire_frame_errors.ts`
+### Protocol-error mapping — `node-suite/http2/http2-wire-frame-errors.ts`
 
 | injected frame | GOAWAY |
 |---|---|
@@ -279,7 +279,7 @@ In every failing case the API surface is identical:
 (`NGHTTP2_ERR_PROTO`), followed by `'close'`. **No `'frameError'` is emitted on
 the receiving side** — `'frameError'` is a send-side event.
 
-### close() vs destroy() — `test_gap_http2_wire_session_lifecycle.ts`
+### close() vs destroy() — `node-suite/http2/http2-wire-session-lifecycle.ts`
 
 | call | wire | `closed` | `destroyed` | events |
 |---|---|---|---|---|
@@ -290,7 +290,7 @@ the receiving side** — `'frameError'` is a send-side event.
 
 `closed` is not a superset of `destroyed`.
 
-### ALPN and TLS — `test_gap_http2_alpn_secure.ts`
+### ALPN and TLS — `node-suite/http2/http2-alpn-secure.ts`
 
 | server | client offers | result |
 |---|---|---|
@@ -309,7 +309,7 @@ The certificate and key are the repo's existing
 SAN `DNS:localhost` + `IP:127.0.0.1`, valid to 2036), inlined so the fixture is
 self-contained.
 
-### Streams end to end — `test_gap_http2_e2e_streams.ts`
+### Streams end to end — `node-suite/http2/http2-e2e-streams.ts`
 
 Both ends are the implementation under test here, so this is the **regression
 floor** the transport lane must not break while it replaces the control
@@ -332,7 +332,7 @@ surface.
   guard. A barrier built on `once` would have made every fixture in this set
   fail for the wrong reason.
 
-### Session isolation — `test_gap_http2_session_isolation.ts`
+### Session isolation — `node-suite/http2/http2-session-isolation.ts`
 
 Two servers, one client each, one process. Every control frame lands on exactly
 one session and nowhere else:
@@ -413,28 +413,26 @@ Ordered by how much of the fixture set each unlocks.
 
 | fixture | oracle-verified | notes |
 |---|---|---|
-| `test_gap_http2_wire_server_settings.ts` | yes | |
-| `test_gap_http2_wire_server_ping.ts` | yes | |
-| `test_gap_http2_wire_client_ping.ts` | yes | |
-| `test_gap_http2_wire_settings_ack.ts` | yes | |
-| `test_gap_http2_wire_goaway_send.ts` | yes | |
-| `test_gap_http2_wire_goaway_recv.ts` | yes | |
-| `test_gap_http2_wire_goaway_server.ts` | yes | |
-| `test_gap_http2_wire_refused_stream.ts` | yes | |
-| `test_gap_http2_wire_flow_control.ts` | yes | |
-| `test_gap_http2_wire_frame_errors.ts` | yes | |
-| `test_gap_http2_wire_session_lifecycle.ts` | yes | |
-| `test_gap_http2_alpn_secure.ts` | yes | |
-| `test_gap_http2_e2e_streams.ts` | yes | both ends are the implementation — a regression floor, not a wire test |
-| `test_gap_http2_session_isolation.ts` | yes | single process, no raw socket, still defeats the loopback shim |
+| `node-suite/http2/http2-wire-server-settings.ts` | yes | |
+| `node-suite/http2/http2-wire-server-ping.ts` | yes | |
+| `node-suite/http2/http2-wire-client-ping.ts` | yes | |
+| `node-suite/http2/http2-wire-settings-ack.ts` | yes | |
+| `node-suite/http2/http2-wire-goaway-send.ts` | yes | |
+| `node-suite/http2/http2-wire-goaway-recv.ts` | yes | |
+| `node-suite/http2/http2-wire-goaway-server.ts` | yes | |
+| `node-suite/http2/http2-wire-refused-stream.ts` | yes | |
+| `node-suite/http2/http2-wire-flow-control.ts` | yes | |
+| `node-suite/http2/http2-wire-frame-errors.ts` | yes | |
+| `node-suite/http2/http2-wire-session-lifecycle.ts` | yes | |
+| `node-suite/http2/http2-alpn-secure.ts` | yes | |
+| `node-suite/http2/http2-e2e-streams.ts` | yes | both ends are the implementation — a regression floor, not a wire test |
+| `node-suite/http2/http2-session-isolation.ts` | yes | single process, no raw socket, still defeats the loopback shim |
 
 All fourteen are oracle-verified: run against Node 26.5.1 three times on Linux
 and once on macOS, byte-identical every time.
 
 **All fourteen fail against Perry today**, which is the intended state — the
-set was written to fail and to flip when the transport lands. The per-fixture
-divergence, and what it says about the current implementation, is in
-`docs/turnloop/h2c-report.md`. Their statuses are recorded in
+set was written to fail and to flip when the transport lands. Their statuses are recorded in
 `tests/parity/snapshots/linux-fast/test-files.json`, so a fixture that starts
 passing fails the gap gate until the snapshot diff is committed; the fixture set therefore cannot
 silently stop being the acceptance criterion.
@@ -444,7 +442,7 @@ silently stop being the acceptance criterion.
 * **`push_promise` / server push.** Node still implements it; no fixture here.
 * **`respondWithFile` / `respondWithFD`.** Not exercised.
 * **CONNECT and the extended CONNECT protocol** (`enableConnectProtocol`, RFC
-  8441). The setting's *encoding* is covered by `test_gap_http2_settings.ts`;
+  8441). The setting's *encoding* is covered by `node-suite/http2/http2-settings.ts`;
   its behaviour is not.
 * **HPACK decoding.** By design — see above. Response header *content* is
   checked through the Node/Perry client in `_e2e_streams`, not off the wire.

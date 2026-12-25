@@ -146,7 +146,7 @@ fn a_direct_call_whose_callee_returns_a_number_is_a_number_call() {
 #[test]
 fn a_body_that_may_complete_returns_undefined() {
     // `probe` returns `this.#p` or, when the read throws, completes after
-    // the catch: its result may be `undefined` (vf: test_gap_11791).
+    // the catch: its result may be `undefined` (language/class/private-error-texts).
     let src = "class D {\n\
                  #p = 3;\n\
                  probe() { try { return this.#p; } catch (e) { console.log(e); } }\n\

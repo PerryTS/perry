@@ -319,6 +319,7 @@ extern "C" fn ns_readable_event_microtask(
         return f64::from_bits(TAG_UNDEFINED);
     }
     let stream = f64::from_bits(js_closure_get_capture_ptr(closure, 0) as u64);
+    follow_replaced_state(stream);
     if !has_truthy_hidden(stream, hidden_readable_scheduled_key()) {
         return f64::from_bits(TAG_UNDEFINED);
     }
@@ -327,6 +328,14 @@ extern "C" fn ns_readable_event_microtask(
         hidden_readable_scheduled_key(),
         f64::from_bits(TAG_FALSE),
     );
+    if read_more::read_failed(stream) {
+        return f64::from_bits(TAG_UNDEFINED);
+    }
+    // node's `emitReadable_`: a destroyed stream emits nothing. After 'end' the
+    // automatic destroy can come before this tick, which node's never does.
+    if stream_destroyed(stream) && !has_truthy_hidden(stream, hidden_end_emitted_key()) {
+        return f64::from_bits(TAG_UNDEFINED);
+    }
     let _ = emit_stream_event(stream, literal_string_value(b"readable"), &[]);
     f64::from_bits(TAG_UNDEFINED)
 }
@@ -339,6 +348,7 @@ extern "C" fn ns_readable_end_microtask(
         return f64::from_bits(TAG_UNDEFINED);
     }
     let stream = f64::from_bits(js_closure_get_capture_ptr(closure, 0) as u64);
+    follow_replaced_state(stream);
     set_hidden_value(
         stream,
         hidden_end_scheduled_key(),
@@ -361,12 +371,20 @@ extern "C" fn ns_readable_resume_tick(
     let scope = crate::gc::RuntimeHandleScope::new();
     let stream =
         scope.root_nanbox_f64(f64::from_bits(js_closure_get_capture_ptr(closure, 0) as u64));
+    follow_replaced_state(stream.get_nanbox_f64());
     set_hidden_value(
         stream.get_nanbox_f64(),
         hidden_readable_resume_scheduled_key(),
         f64::from_bits(TAG_FALSE),
     );
-    if stream_destroyed(stream.get_nanbox_f64()) {
+    if read_more::has_rest(stream.get_nanbox_f64()) {
+        let _ = emit_stream_event(
+            stream.get_nanbox_f64(),
+            literal_string_value(b"resume"),
+            &[],
+        );
+        read_more::hand_out_rest(stream.get_nanbox_f64());
+    } else if hands_out_nothing(stream.get_nanbox_f64()) {
         // An unread request ends, and is destroyed for it, before a `resume()`
         // of the 'finish' listener gets here: 'resume' is still due before
         // 'close', paused again or not, and nothing is left to read or deliver.
@@ -392,6 +410,7 @@ extern "C" fn ns_readable_resume_tick(
             &[],
         );
         flush_pending_readable_chunks(stream.get_nanbox_f64());
+        read_more::hand_out_rest(stream.get_nanbox_f64());
         schedule_readable_from_drain(stream.get_nanbox_f64());
         if !hook
             || (readable_is_flowing(stream.get_nanbox_f64())
@@ -502,9 +521,11 @@ extern "C" fn ns_writable_finish_microtask(
     // `finish`, unless a `_final` (a Transform always has one) completed.
     let errored =
         destroyed || (!stream_auto_destroy_enabled(stream) && errored_value(stream).is_some());
-    let cancelled = errored
-        && !is_transform_stream(stream)
-        && !has_truthy_hidden(stream, hidden_writable_final_invoked_key());
+    // One before `_final` completed cancels it for them too.
+    let cancelled = js_closure_get_capture_ptr(closure, 2) != 0
+        || errored
+            && !is_transform_stream(stream)
+            && !has_truthy_hidden(stream, hidden_writable_final_invoked_key());
     if cancelled {
         if is_callable_value(callback) {
             let scope = crate::gc::RuntimeHandleScope::new();
@@ -750,7 +771,9 @@ fn push_chunk(stream: f64, chunk: f64) -> f64 {
     let answered = note_push(stream);
     let jsval = JSValue::from_bits(chunk.to_bits());
     if jsval.is_null() || jsval.is_undefined() {
-        flush_readable_decoder(stream);
+        if !read_more::read_failed(stream) {
+            flush_readable_decoder(stream);
+        }
         // node's `onEofChunk`: `state.ended` only. The stream stays
         // `readable` until `'end'` is emitted, and `'end'` waits for a
         // reader: a stream nobody has asked for data (`flowing` still null,
@@ -783,7 +806,14 @@ fn push_chunk(stream: f64, chunk: f64) -> f64 {
         schedule_readable_end(stream);
         return f64::from_bits(TAG_FALSE);
     }
+    // node's `readableAddChunk` drops a chunk of an errored stream.
+    if read_more::read_failed(stream) {
+        return f64::from_bits(TAG_FALSE);
+    }
     if has_truthy_hidden(stream, hidden_ended_key()) {
+        if readable_object_mode(stream) || chunk_byte_len(chunk) > 0 {
+            proto_methods::push_after_eof(stream);
+        }
         return f64::from_bits(TAG_FALSE);
     }
     let Some(chunk) = decode_readable_chunk_for_encoding(stream, chunk) else {
@@ -815,7 +845,6 @@ fn append_readable_output_chunk(stream: f64, chunk: f64) -> f64 {
     };
     let prev = get_hidden_value(stream, hidden_buffered_key()).unwrap_or(0.0);
     let total = prev + added;
-    set_hidden_value(stream, hidden_buffered_key(), total);
     set_hidden_value(stream, StateData::ReadableBuffered, total);
     if added > 0.0 {
         push_readable_buffered_chunk(stream, chunk);
@@ -1012,6 +1041,7 @@ extern "C" fn ns_push1(
     chunk: f64,
 ) -> f64 {
     let stream = readable_push_receiver(this, closure);
+    follow_replaced_state(stream);
     if get_hidden_value(stream, hidden_readable_flag_key()).is_some() {
         return push_chunk(stream, chunk);
     }
@@ -1051,6 +1081,9 @@ fn unshift_chunk(stream: f64, chunk: f64) -> f64 {
     if jsval.is_null() || jsval.is_undefined() {
         return push_chunk(stream, chunk);
     }
+    if read_more::read_failed(stream) {
+        return f64::from_bits(TAG_FALSE);
+    }
     if has_truthy_hidden(stream, hidden_end_emitted_key()) {
         destroy_stream(stream, readable_unshift_after_end_error());
         return f64::from_bits(TAG_FALSE);
@@ -1058,7 +1091,6 @@ fn unshift_chunk(stream: f64, chunk: f64) -> f64 {
     let added = chunk_byte_len(chunk) as f64;
     let prev = get_hidden_value(stream, hidden_buffered_key()).unwrap_or(0.0);
     let total = prev + added;
-    set_hidden_value(stream, hidden_buffered_key(), total);
     set_hidden_value(stream, StateData::ReadableBuffered, total);
     if added > 0.0 {
         unshift_readable_buffered_chunk(stream, chunk);
@@ -1187,7 +1219,12 @@ fn install_pipe_destination_listeners(src: f64, dest: f64) {
     }
 }
 
+/// A destroyed source never resumes, and its `pause()` does nothing: each chunk
+/// it still hands out to a full destination would add one more listener.
 fn add_pipe_drain_listener(src: f64, dest: f64) {
+    if stream_destroyed(src) {
+        return;
+    }
     let scope = crate::gc::RuntimeHandleScope::new();
     let src = scope.root_nanbox_f64(src);
     let dest = scope.root_nanbox_f64(dest);
@@ -1686,7 +1723,9 @@ fn stream_value_from_handle(stream_handle: i64) -> f64 {
         f64::from_bits(TAG_UNDEFINED)
     } else {
         // A stream handle may be an id: the unknown-word constructor routes it.
-        crate::value::js_nanbox_pointer(stream_handle)
+        let stream = crate::value::js_nanbox_pointer(stream_handle);
+        follow_replaced_state(stream);
+        stream
     }
 }
 
@@ -2148,7 +2187,6 @@ pub(super) fn bound_method(stream: f64, name: &'static [u8]) -> f64 {
 
 /// The bytes of a stream chunk (Buffer, typed array or string), for runtime
 /// consumers outside node:stream (child_process exec output).
-#[cfg(unix)]
 pub(crate) fn chunk_bytes(value: f64, out: &mut Vec<u8>) {
     append_chunk_bytes(value, out, 0);
 }
