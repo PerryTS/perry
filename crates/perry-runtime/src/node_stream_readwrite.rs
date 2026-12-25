@@ -785,8 +785,11 @@ pub(super) fn pipe_stream_to_destination(stream: f64, dest: f64, end_dest: bool)
         &[stream.get_nanbox_f64()],
     );
     set_readable_flowing(stream.get_nanbox_f64(), f64::from_bits(TAG_TRUE));
-    // node's flow starts on the next tick, behind a 'close' that is queued.
-    if has_truthy_hidden(stream.get_nanbox_f64(), Slot::CloseScheduled) {
+    // node's flow starts on the next tick, behind a 'close' that is queued. A
+    // state that has ended does not flow: below, its `dest` ends.
+    if has_truthy_hidden(stream.get_nanbox_f64(), Slot::CloseScheduled)
+        && !has_truthy_hidden(stream.get_nanbox_f64(), hidden_end_emitted_key())
+    {
         schedule_readable_resume(stream.get_nanbox_f64());
         return dest.get_nanbox_f64();
     }

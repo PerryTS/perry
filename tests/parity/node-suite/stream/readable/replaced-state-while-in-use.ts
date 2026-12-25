@@ -202,3 +202,16 @@ for (const kind of ["Duplex", "PassThrough"]) for (const event of ["close", "err
   }));
   console.log(`${kind}, ${event} ${how}: ${lines.join("; ")}`);
 }
+
+// pipe() of a state that ended elsewhere, before the queued 'close', ends its destination.
+for (const kind of ["Duplex", "PassThrough"]) {
+  const ended = source("z", null).resume();
+  await settle();
+  const stream: any = kinds[kind as "Duplex"]();
+  stream.destroy();
+  stream._readableState = ended._readableState;
+  let text = "";
+  readers.pipe(stream, (part) => { text += part; });
+  await settle();
+  console.log(`${kind}, pipe of an ended state: ${text}`);
+}
