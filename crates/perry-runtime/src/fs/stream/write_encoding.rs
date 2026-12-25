@@ -17,11 +17,8 @@ pub(super) fn chunk_bytes(id: usize, chunk: f64, encoding: f64) -> Vec<u8> {
             registry.get(&id).map_or(0, |state| state.default_encoding)
         })
     };
-    if tag == 0 {
-        bytes_from_value(chunk)
-    } else {
-        bytes_from_string_value(chunk, tag)
-    }
+    // Also for utf8: the bytes of the string itself can hold a lone surrogate.
+    bytes_from_string_value(chunk, tag)
 }
 
 pub(super) extern "C" fn write_stream_set_default_encoding_impl(

@@ -39,6 +39,14 @@ await written({}, (stream) => {
 });
 await written({ encoding: "latin1" }, (stream) => stream.end("é"));
 await written("hex", (stream) => stream.end("6b65"));
+// A lone surrogate is U+FFFD in utf8.
+await written({}, (stream) => {
+  stream.write("a\ud83d");
+  stream.write("\ude00", "utf8");
+  stream.setDefaultEncoding("utf8");
+  stream.end("\ud83d");
+});
+await written({ encoding: "utf8" }, (stream) => stream.end("a\ud83d", "utf8"));
 attempt("option", () => fs.createWriteStream(file, { encoding: "nope" as any }));
 fs.rmSync(dir, { recursive: true });
 
