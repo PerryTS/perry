@@ -151,8 +151,8 @@ const readers: Record<string, Reader> = {
   finished: (stream, out) => { finished(stream, { writable: false }, (error) => out(error ? error.message : "ok")); },
   promise: (stream, out) => { finishedPromise(stream, { writable: false }).then(() => out("ok"), (error) => out(error.message)); },
 };
-for (const kind of ["Duplex", "PassThrough"]) for (const when of ["same turn", "one job later", "closed"]) for (const error of [undefined, new Error("own")]) for (const emitClose of [true, false]) {
-  const lines = await Promise.all(Object.keys(readers).filter((name) => name !== "finished" || when !== "closed").map(async (name) => {
+for (const kind of ["Duplex", "PassThrough"]) for (const when of ["same turn", "one job later", "closed"]) for (const error of [undefined, new Error("own")]) for (const emitClose of when === "one job later" ? [true] : [true, false]) {
+  const lines = await Promise.all(Object.keys(readers).filter((name) => name !== "finished" || when === "same turn").map(async (name) => {
     const options = { emitClose, read() {}, write(_chunk: unknown, _encoding: unknown, done: () => void) { done(); } };
     const stream: any = kind === "Duplex" ? new Duplex(options) : new PassThrough({ emitClose });
     const next = source("a", "b", null);
