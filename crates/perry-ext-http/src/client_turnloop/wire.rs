@@ -30,6 +30,8 @@ pub(crate) struct HeadOf<'a> {
     pub(crate) lines: &'a [(String, String)],
     /// The size of a body that is known as a whole.
     pub(crate) length: Option<usize>,
+    /// Whether the head announces a body, where the program decides it.
+    pub(crate) announces_body: Option<bool>,
     /// The Agent keeps connections.
     pub(crate) keeps: bool,
     /// The implicit fields the program took out.
@@ -83,11 +85,11 @@ pub(crate) fn render(of: HeadOf<'_>) -> Option<Head> {
         }
     }
     // Node announces no body of these methods; what is written goes out raw.
-    let bodiless = matches!(
+    let announces_body = of.announces_body.unwrap_or(!matches!(
         of.method,
         "GET" | "HEAD" | "DELETE" | "OPTIONS" | "TRACE" | "CONNECT"
-    );
-    if !length && !encoding && !bodiless {
+    ));
+    if !length && !encoding && announces_body {
         match of.length {
             Some(length) if !trailer && !of.removed.length => {
                 out.push_str(&format!("Content-Length: {length}\r\n"));
@@ -224,6 +226,7 @@ mod tests {
             target: "/p?q=1",
             lines: &lines,
             length,
+            announces_body: None,
             keeps: true,
             removed: Removed::default(),
         })

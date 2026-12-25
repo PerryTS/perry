@@ -41,6 +41,8 @@ pub(crate) struct Outgoing {
     rendered: bool,
     /// The rendered head, until the socket takes it.
     head: Vec<u8>,
+    /// `req._header`: the same bytes, which stay.
+    head_text: Vec<u8>,
     /// The head goes out even if no body byte follows.
     due: bool,
     chunked: bool,
@@ -250,10 +252,33 @@ pub(crate) fn check_open_head(handle: Handle, call: &str) {
     }
 }
 
+/// `req._header`: the text of the head, once it is rendered.
+pub(crate) fn head_text(handle: Handle) -> Option<String> {
+    let request = request_of(handle).filter(|request| request.out.rendered)?;
+    Some(
+        request
+            .out
+            .head_text
+            .iter()
+            .map(|byte| *byte as char)
+            .collect(),
+    )
+}
+
+/// `req.useChunkedEncodingByDefault` where the program set it: whether a body is
+/// announced. Otherwise the method says so.
+fn announces_body(handle: Handle) -> Option<bool> {
+    let own = perry_ffi::native_handle_props(handle).filter(|bag| *bag != 0)?;
+    let name = b"useChunkedEncodingByDefault";
+    let value = unsafe { perry_ffi::runtime_get(f64::from_bits(own), name) };
+    (value.to_bits() != TAG_UNDEFINED).then(|| server::response_payload::truthy(value))
+}
+
 /// Node's `_storeHeader`. `length` is the size of a body that is known as a
 /// whole. An `Expect` head leaves at once.
 pub(crate) fn render_head(handle: Handle, length: Option<usize>) {
     let lines = head_lines(handle);
+    let announces_body = announces_body(handle);
     let Some(request) = request_of(handle) else {
         return;
     };
@@ -265,6 +290,7 @@ pub(crate) fn render_head(handle: Handle, length: Option<usize>) {
         target: &request_target::path(request),
         lines: &lines,
         length,
+        announces_body,
         keeps,
         removed: std::mem::take(&mut request.out.removed),
     });
@@ -280,6 +306,7 @@ pub(crate) fn render_head(handle: Handle, length: Option<usize>) {
     out.chunked = head.chunked;
     out.upgrade = head.upgrade;
     out.closes = head.closes;
+    out.head_text = head.bytes.clone();
     out.head = head.bytes;
     if head.expects {
         out.due = true;

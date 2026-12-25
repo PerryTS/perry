@@ -213,6 +213,7 @@ fn is_client_request_property(name: &str) -> bool {
                 | "writableLength"
                 | "writableCorked"
                 | "headersSent"
+                | "_header"
                 | "socket"
                 | "connection"
                 | "constructor"

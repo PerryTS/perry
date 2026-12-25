@@ -292,10 +292,15 @@ fn set_headers(handle: Handle, headers: f64) {
             perry_ffi::ErrorKind::TypeError,
         );
     }
-    for index in 0..header_values::array_len(entries.get()) {
-        let pair = scope.root_nanbox(header_values::array_get(entries.get(), index));
-        let name = header_values::string(header_values::array_get(pair.get(), 0));
-        set_header(handle, &name, header_values::array_get(pair.get(), 1));
+    // Node sets the cookies after every other field.
+    for cookies in [false, true] {
+        for index in 0..header_values::array_len(entries.get()) {
+            let pair = scope.root_nanbox(header_values::array_get(entries.get(), index));
+            let name = header_values::string(header_values::array_get(pair.get(), 0));
+            if (name == "set-cookie") == cookies {
+                set_header(handle, &name, header_values::array_get(pair.get(), 1));
+            }
+        }
     }
 }
 
@@ -760,6 +765,10 @@ fn dispatch_property(handle: Handle, property: &str) -> Option<f64> {
         "writableHighWaterMark" => client_stream::HIGH_WATER_MARK as f64,
         "writableNeedDrain" => state_bool(handle, "writableNeedDrain"),
         "headersSent" => state_bool(handle, "headersSent"),
+        "_header" => client_stream::head_text(handle)
+            .map_or(f64::from_bits(JsValue::NULL.bits()), |text| {
+                string_value(&text)
+            }),
         "writableLength" => client_stream::writable_length(handle) as f64,
         "writableCorked" => {
             get_handle::<ClientRequestHandle>(handle).map_or(0.0, |req| req.out.corked() as f64)

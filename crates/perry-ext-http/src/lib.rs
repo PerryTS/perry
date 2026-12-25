@@ -953,8 +953,8 @@ unsafe fn open_request(
     unsafe {
         let scope = perry_ffi::TransientRootScope::enter();
         let url = scope.root_nanbox(url);
-        let options = scope.root_nanbox(options);
         let callback = scope.root_addr(callback);
+        let options = scope.root_nanbox(agent::connect::own_options(options));
         ensure_gc_scanner_registered();
         let url_auth = request_headers::url_auth(url.get(), options.get());
         let url = string_url(url.get());
@@ -1054,9 +1054,13 @@ unsafe fn open_request(
     }
 }
 
-/// Issue #769 — one argument that is either a URL string or an options object.
+/// Issue #769 — one argument that is a URL, as text or as a `URL`, or an
+/// options object.
 unsafe fn request_common(arg: f64, callback: i64, module: &'static str, get: bool) -> Handle {
-    unsafe { open_request(arg, arg, callback, module, get) }
+    let scope = perry_ffi::TransientRootScope::enter();
+    let callback = scope.root_addr(callback);
+    let arg = client_overload::href_or_self(arg);
+    unsafe { open_request(arg, arg, callback.get(), module, get) }
 }
 
 #[unsafe(no_mangle)]

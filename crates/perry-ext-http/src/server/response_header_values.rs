@@ -71,6 +71,8 @@ unsafe extern "C" {
     fn js_util_inspect(value: f64, options: f64) -> f64;
     fn js_object_keys_value(value: f64) -> *mut ArrayHeader;
     fn js_jsvalue_to_string(value: f64) -> *mut StringHeader;
+    /// `${value}`, which throws for a Symbol.
+    fn js_template_string_coerce(value: f64) -> *mut StringHeader;
     fn js_array_pop_f64(arr: *mut ArrayHeader) -> f64;
 }
 fn boxed<T>(p: *mut T) -> f64 {
@@ -630,7 +632,17 @@ pub(crate) fn raw_fields(fields: f64) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for i in 0..form.len(fields.get()) {
         let (name, value) = form.get(&scope, &fields, i);
-        validate(&name, value.get());
+        // Each item is a field of its own, but for the cookies, which are joined.
+        let list = is_array(value.get())
+            && !(name.eq_ignore_ascii_case("cookie") && array_len(value.get()) > 1);
+        if list {
+            check_name("Header name", &name);
+            for i in 0..array_len(value.get()) {
+                validate(&name, array_get(value.get(), i));
+            }
+        } else {
+            validate(&name, value.get());
+        }
         render_value(&name, value.get(), &mut out);
     }
     check_lines(&out);
@@ -821,7 +833,8 @@ fn is_valid(value: f64) -> bool {
             unsafe { perry_ffi::JsString::from_raw(v.as_string_ptr() as *mut StringHeader) };
         perry_ffi::read_bytes(handle).is_some_and(header_value_bytes_valid)
     } else {
-        header_value_bytes_valid(string(value).as_bytes())
+        let text = unsafe { read_string_header(js_template_string_coerce(value)) };
+        header_value_bytes_valid(text.unwrap_or_default().as_bytes())
     }
 }
 

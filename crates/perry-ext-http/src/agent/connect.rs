@@ -448,18 +448,28 @@ unsafe fn names_alone(agent: &Rooted, request: Handle, stock: bool) -> bool {
     }
 }
 
-/// The options an Agent's methods get: a copy of the program's, with the host
-/// and port the request goes to and what its URL says.
+/// The options of a request: a copy of the program's, which reads each own
+/// enumerable property once and no other, as Node does.
+pub(crate) fn own_options(options: f64) -> f64 {
+    match JsValue::from_bits(options.to_bits()).is_pointer() {
+        // `request_options` adds two fields or more.
+        true => unsafe { js_object_spread_fresh_leading(undefined(), options, 2) },
+        false => options,
+    }
+}
+
+/// The options an Agent's methods get: `options`, which come from
+/// [`own_options`], with the host and port the request goes to and what its URL
+/// says.
 unsafe fn request_options(url: Option<&url::Url>, agent: f64, options: f64, from_url: bool) -> f64 {
     let scope = TransientRootScope::enter();
     let agent = scope.root_nanbox(agent);
     let options = scope.root_nanbox(options);
     let given = JsValue::from_bits(options.get().to_bits()).is_pointer();
-    let record = scope.root_nanbox(if given {
-        unsafe { js_object_spread_fresh_leading(undefined(), options.get(), 2) }
-    } else {
-        empty_object_f64()
-    });
+    let record = match given {
+        true => options,
+        false => scope.root_nanbox(empty_object_f64()),
+    };
     unsafe {
         if given {
             if truthy(runtime_get(record.get(), b"signal")) {
