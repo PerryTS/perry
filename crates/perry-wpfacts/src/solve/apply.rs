@@ -208,6 +208,7 @@ impl Model {
             | Cons::ViewedBuffer { .. }
             | Cons::StrReplace { .. }
             | Cons::TextOp { .. }
+            | Cons::StrSplit { .. }
             | Cons::StrIndex { .. }
             | Cons::StrSubstring { .. }
             | Cons::StrAt { .. }

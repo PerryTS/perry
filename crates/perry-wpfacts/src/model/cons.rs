@@ -1467,6 +1467,15 @@ pub enum Cons {
         search: NodeId,
         repl: NodeId,
     },
+    /// Rule R-SPLIT-CONST: the node is the receiver or the separator
+    /// (`NO_NODE`: absent) of `String.prototype.split` (22.1.3.23): `dst`,
+    /// the element slot of the result Array, holds the pieces of constants
+    /// (`Model::split_strs`).
+    StrSplit {
+        dst: NodeId,
+        recv: NodeId,
+        sep: NodeId,
+    },
     /// Rule M9: the node is the replacement (or the pattern or flags
     /// operand, or an own `exec`/flag field) of a `RegExp.prototype
     /// [@@replace]` call on `tok` (22.2.6.11): `dst` holds a String, an
@@ -1709,6 +1718,7 @@ impl Cons {
                 | Cons::ConsoleFormat { .. }
                 | Cons::Captures { .. }
                 | Cons::StrReplace { .. }
+                | Cons::StrSplit { .. }
                 | Cons::StrIndex { .. }
                 | Cons::StrSubstring { .. }
                 | Cons::StrAt { .. }
@@ -2011,6 +2021,7 @@ impl Cons {
             Cons::Captures { .. } => "captures",
             Cons::ObjTagProbe { .. } => "objtagprobe",
             Cons::StrReplace { .. } => "strreplace",
+            Cons::StrSplit { .. } => "strsplit",
             Cons::StrIndex { .. } => "strindex",
             Cons::StrSubstring { .. } => "strsubstring",
             Cons::StrAt { .. } => "strat",
@@ -2117,6 +2128,7 @@ impl Cons {
             | Cons::StrSubstring { .. }
             | Cons::StrAt { .. }
             | Cons::StrReplace { .. }
+            | Cons::StrSplit { .. }
             | Cons::ClassReplace { .. }
             | Cons::Captures { .. }
             | Cons::ArgInto { .. }
