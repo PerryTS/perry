@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use rustls::pki_types::{CertificateDer, ServerName};
+use rustls::pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer, ServerName};
 use rustls::server::ProducesTickets;
 use rustls::{ClientConfig, ClientConnection, HandshakeKind, ServerConnection};
 
@@ -21,7 +21,7 @@ fn fixture(name: &str) -> Vec<u8> {
 fn chain(names: &[&str]) -> Vec<CertificateDer<'static>> {
     let pem = names.iter().flat_map(|name| fixture(name));
     let pem: Vec<u8> = pem.collect();
-    rustls_pemfile::certs(&mut pem.as_slice())
+    CertificateDer::pem_slice_iter(&pem)
         .map(Result::unwrap)
         .collect()
 }
@@ -55,10 +55,8 @@ fn client(names: &[&str], version: &'static rustls::SupportedProtocolVersion) ->
     Arc::new(if names.is_empty() {
         builder.with_no_client_auth()
     } else {
-        let key = rustls_pemfile::private_key(&mut fixture("localhost-key").as_slice());
-        builder
-            .with_client_auth_cert(chain(names), key.unwrap().unwrap())
-            .unwrap()
+        let key = PrivateKeyDer::from_pem_slice(&fixture("localhost-key")).unwrap();
+        builder.with_client_auth_cert(chain(names), key).unwrap()
     })
 }
 

@@ -620,13 +620,11 @@ fn a_te_trailers_response_is_decoded_to_its_end() {
 }
 
 fn an_https_request_handshakes_with_the_callers_ca() {
-    let certs: Vec<rustls::pki_types::CertificateDer<'static>> =
-        rustls_pemfile::certs(&mut std::io::Cursor::new(CERT_PEM))
-            .collect::<Result<_, _>>()
-            .expect("the fixture certificate parses");
-    let key = rustls_pemfile::private_key(&mut std::io::Cursor::new(KEY_PEM))
-        .expect("the fixture key parses")
-        .expect("the fixture has a key");
+    use rustls::pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer};
+    let certs: Vec<CertificateDer<'static>> = CertificateDer::pem_slice_iter(CERT_PEM)
+        .collect::<Result<_, _>>()
+        .expect("the fixture certificate parses");
+    let key = PrivateKeyDer::from_pem_slice(KEY_PEM).expect("the fixture has a key");
     let config = Arc::new(
         rustls::ServerConfig::builder_with_provider(Arc::new(
             rustls::crypto::ring::default_provider(),

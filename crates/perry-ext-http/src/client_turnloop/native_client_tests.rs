@@ -372,7 +372,7 @@ fn n8_https_client_upgrade_preserves_socket_cell_tls_read_head_and_tail() {
     std::thread::spawn(|| {
         crate::test_runtime::install();
         let agent = perry_runtime::agent::enter_worker_agent(); UPGRADE.with(|seen| seen.set(false)); CLOSED.with(|seen| seen.set(false)); TAIL.with(|tail| tail.borrow_mut().clear());
-        let certs = rustls_pemfile::certs(&mut std::io::Cursor::new(CERT)).collect::<Result<Vec<_>, _>>().unwrap(); let key = rustls_pemfile::private_key(&mut std::io::Cursor::new(KEY)).unwrap().unwrap();
+        use rustls::pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer}; let certs = CertificateDer::pem_slice_iter(CERT).collect::<Result<Vec<_>, _>>().unwrap(); let key = PrivateKeyDer::from_pem_slice(KEY).unwrap();
         let config = std::sync::Arc::new(rustls::ServerConfig::builder_with_provider(std::sync::Arc::new(rustls::crypto::ring::default_provider())).with_safe_default_protocol_versions().unwrap().with_no_client_auth().with_single_cert(certs, key).unwrap());
         let listener = TcpListener::bind("127.0.0.1:0").unwrap(); let port = listener.local_addr().unwrap().port(); let (go, ready) = std::sync::mpsc::channel();
         let peer = std::thread::spawn(move || {

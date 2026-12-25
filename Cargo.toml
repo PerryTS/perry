@@ -594,7 +594,6 @@ http = "1"
 # `ring::default_provider`, which fails `-D warnings` in every TLS crate, and
 # puts P-384 ahead of X25519 in ring's default key exchange groups.
 rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "ring"] }
-rustls-pemfile = "2"
 socket2 = "0.6"
 # url 2.5.9 (Cargo.lock) fixes RUSTSEC-2026-0592 in 2.5.8. Published
 # 2026-11-20T23:03Z, inside the 7-day soak; locked once with the owner-approved
