@@ -5378,6 +5378,8 @@ jobs:
     permissions:
       contents: read
     needs: plan
+    outputs:
+      kit_attempt: ${{ steps.kit_upload.outcome == 'success' && github.run_attempt || '' }}
     if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs.wasi_execution
     runs-on: ubuntu-latest
     timeout-minutes: 120
@@ -5420,7 +5422,7 @@ jobs:
       with:
         node-version-file: .node-version
     - name: Build perry with the WASI target
-      run: cargo build --locked --profile perry-dev -p perry --features target-wasi
+      run: &p1_compiler cargo build --locked --profile perry-dev -p perry --features target-wasi
     - name: Install the WASI toolchain
       shell: bash
       run: |
@@ -5432,7 +5434,7 @@ jobs:
     - name: Build the bundled runtime for wasm32-wasip1 and check its imports
       id: p1_runtime
       shell: bash
-      run: |
+      run: &p1_runtime |
         python scripts/wasi_imports_check.py --self-test
         archive="$(python scripts/wasi_build_runtime.py wasm32-wasip1 | sed -n 's/^WASI archive: //p' | tail -n 1)"
         # The archive carries the opt-in perry_net and perry_host imports in their
@@ -5470,10 +5472,11 @@ jobs:
       if: ${{ !cancelled() }}
       env:
         ARCHIVE: ${{ steps.p1_runtime.outputs.archive }}
-      run: |
+      run: &p1_stage |
         mkdir -p target/web-runtime-kit
         cp target/perry-dev/perry "$ARCHIVE" target/web-runtime-kit/
     - name: Hand the compiler and wasip1 archive to web and host tests
+      id: kit_upload
       if: ${{ !cancelled() && steps.kit_stage.outcome == 'success' }}
       uses: ./.github/actions/perry/actions/upload-artifact
       with:
@@ -5489,7 +5492,10 @@ jobs:
     permissions:
       contents: read
     needs: [plan, wasi-execution-p1]
-    if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs.wasi_execution
+    # A failed evidence upload does not invalidate a successfully published kit.
+    if: >-
+      !cancelled() && needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs.wasi_execution &&
+      needs.wasi-execution-p1.outputs.kit_attempt != ''
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
@@ -5519,27 +5525,46 @@ jobs:
         if [[ "$CHECKOUT_PERSIST_CREDENTIALS" == "true" ]]; then
           git config http.https://github.com/.extraheader "$auth_header"
         fi
-    - name: Install Rust toolchain with the WASI targets
-      run: rustup toolchain install nightly-2026-11-15 --profile minimal --target wasm32-wasip2 --target wasm32-wasip1
+    - name: Install Rust toolchain
+      run: rustup toolchain install nightly-2026-11-15 --profile minimal
     - uses: ./.github/actions/setup-llvm23
     - uses: ./.github/actions/perry-rust-cache
       with:
         key: wasi-p1-host
         workspaces: tests/integration/wasi/p1-host
         save: "true"
-    - name: Install the WASI toolchain
+    - name: Install the WASI SDK for linking
       shell: bash
       run: |
-        toolchain_env="$(./scripts/wasi_toolchain.sh "$RUNNER_TEMP/wasi")"
+        toolchain_env="$(./scripts/wasi_toolchain.sh "$RUNNER_TEMP/wasi" --sdk-only)"
         eval "$toolchain_env"
-        for key in WASI_SDK_PATH WASMTIME CC_wasm32_wasip2 AR_wasm32_wasip2 CFLAGS_wasm32_wasip2 CC_wasm32_wasip1 AR_wasm32_wasip1 CFLAGS_wasm32_wasip1 CC_SHELL_ESCAPED_FLAGS; do
+        for key in WASI_SDK_PATH CC_wasm32_wasip1 AR_wasm32_wasip1 CFLAGS_wasm32_wasip1 CC_SHELL_ESCAPED_FLAGS; do
           printf '%s=%s\n' "$key" "${!key}" >> "$GITHUB_ENV"
         done
     - name: Fetch the compiler and wasip1 archive
+      if: needs.wasi-execution-p1.outputs.kit_attempt == github.run_attempt
       uses: ./.github/actions/perry/actions/download-artifact
       with:
         name: web-runtime-kit-${{ github.sha }}
         path: target/web-runtime-kit
+    # A host-only retry can outlive the one-day kit. Reuse the producer recipes
+    # rather than ignoring an artifact download or validation failure.
+    - name: Install the preview 1 target for a local rebuild
+      if: needs.wasi-execution-p1.outputs.kit_attempt != github.run_attempt
+      run: rustup target add wasm32-wasip1
+    - name: Rebuild the compiler for a host-only retry
+      if: needs.wasi-execution-p1.outputs.kit_attempt != github.run_attempt
+      run: *p1_compiler
+    - name: Rebuild and verify the preview 1 runtime
+      id: p1_runtime
+      if: needs.wasi-execution-p1.outputs.kit_attempt != github.run_attempt
+      shell: bash
+      run: *p1_runtime
+    - name: Stage the rebuilt kit
+      if: needs.wasi-execution-p1.outputs.kit_attempt != github.run_attempt
+      env:
+        ARCHIVE: ${{ steps.p1_runtime.outputs.archive }}
+      run: *p1_stage
     - name: wasip1 programs under the reference preview 1 host
       shell: bash
       run: |
