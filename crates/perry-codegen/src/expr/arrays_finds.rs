@@ -1643,30 +1643,32 @@ pub(crate) fn lower(
         // header pointer for writeback purposes; we still need that to
         // update the local/capture/global slot, but the call's *value* is
         // the array length read from the new header.
+        //
+        // `arr` is evaluated before the argument, which may assign the
+        // variable: the call works on the array read first (held in a root
+        // across the argument), and the head goes back to the variable only
+        // while that still holds this array.
         Expr::ArrayUnshift { array_id, value } => {
-            let rooted_temp_1 = Expr::LocalGet(*array_id);
-            let rooted_operands: [&perry_hir::Expr; 2] = [value, &rooted_temp_1];
-            let (rooted_values, rooted_group) =
-                crate::lower_call::lower_operand_list_rooted(ctx, &rooted_operands)?;
-            let v = rooted_values[0].clone();
-            let arr_box = rooted_values[1].clone();
-            let blk = ctx.block();
-            let arr_handle = unbox_to_i64(blk, &arr_box);
-            let new_handle = blk.call(
-                I64,
-                "js_array_unshift_f64",
-                &[(I64, &arr_handle), (DOUBLE, &v)],
-            );
-            let new_box = nanbox_pointer_inline(blk, &new_handle);
-            // Write back the (possibly reallocated) head to the receiver's
-            // storage. #6229: a boxed var goes through the shared boxed-aware writeback, since its
-            // slot holds a box pointer, not the array.
-            crate::lower_array_method::emit_grow_mutator_writeback(ctx, *array_id, &new_box)?;
-            let len_i32 = crate::expr::array_length::emit_array_length_i32(ctx, &new_handle);
-            let len_f64 = ctx.block().uitofp(I32, &len_i32, DOUBLE);
-            let rooted_result = len_f64;
-            rooted_group.release(ctx);
-            Ok(rooted_result)
+            let receiver = Expr::LocalGet(*array_id);
+            rooting::with_operands_rooted(ctx, &[&receiver, value], |ctx, vals| {
+                let new_box = crate::lower_array_method::emit_mutator_with_writeback(
+                    ctx,
+                    &receiver,
+                    &vals[0],
+                    |ctx| {
+                        let blk = ctx.block();
+                        // The whole value: the runtime takes its kind.
+                        let recv = blk.bitcast_double_to_i64(&vals[0]);
+                        let new_handle = blk.call(
+                            I64,
+                            "js_array_unshift_f64",
+                            &[(I64, &recv), (DOUBLE, &vals[1])],
+                        );
+                        nanbox_pointer_inline(blk, &new_handle)
+                    },
+                )?;
+                Ok(crate::lower_array_method::emit_new_length(ctx, &new_box))
+            })
         }
 
         // -------- arr.entries() / .keys() / .values() --------

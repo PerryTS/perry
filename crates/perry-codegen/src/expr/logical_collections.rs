@@ -932,8 +932,9 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
         Expr::ArrayShift(array_id) => {
             let arr_box = lower_expr(ctx, &Expr::LocalGet(*array_id))?;
             let blk = ctx.block();
-            let arr_handle = unbox_to_i64(blk, &arr_box);
-            Ok(blk.call(DOUBLE, "js_array_shift_f64", &[(I64, &arr_handle)]))
+            // The whole value: the runtime takes its kind.
+            let recv = blk.bitcast_double_to_i64(&arr_box);
+            Ok(blk.call(DOUBLE, "js_array_shift_f64", &[(I64, &recv)]))
         }
 
         // -------- new Set() / new Set(arr) --------
