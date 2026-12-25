@@ -144,6 +144,7 @@ mod runtime_roots;
 mod satb_droppers;
 mod satb_log;
 mod satb_nonpointer_store;
+mod satb_numeric_loop_guard;
 mod satb_young_root;
 mod scan_fallback;
 mod schedule;

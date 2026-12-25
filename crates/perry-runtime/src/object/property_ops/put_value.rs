@@ -1074,6 +1074,12 @@ fn trace_object_array_numeric_write_stage<T>(value: Option<T>, reason: &'static 
 /// receiver, key, or layout state that could require ordinary `[[Set]]`
 /// semantics. The fixed array is stack-only; no descriptor allocation is
 /// introduced on the preflight path.
+///
+/// Refuses while a cycle marks, because the licensed stores write no snapshot
+/// log. A target can still hold a reference after the peeled first round: a key
+/// from a table may name another property in a later round, and a setter may
+/// define the property on its receiver. Neither this scan nor the raw loop
+/// allocates, so no cycle starts before the last store.
 fn object_array_numeric_write_slots(
     array: f64,
     keys: &[f64],
@@ -1087,6 +1093,10 @@ fn object_array_numeric_write_slots(
     if keys.is_empty() || keys.len() > 4 || crate::typed_feedback::typed_feedback_trace_requested()
     {
         trace_object_array_numeric_write_rejection("disabled gate or invalid field/count bound");
+        return None;
+    }
+    if crate::gc::satb_marking() {
+        trace_object_array_numeric_write_rejection("a cycle marks");
         return None;
     }
 
