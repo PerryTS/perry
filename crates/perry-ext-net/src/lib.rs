@@ -48,6 +48,10 @@ mod payload_socket;
 mod payload_tests;
 mod payload_tls;
 mod payload_transport;
+mod payload_unshift;
+pub use payload_unshift::{
+    socket_unshift_bytes, unshift_after_end, unshift_bytes, unshift_refused,
+};
 #[cfg(test)]
 mod test_async_shims;
 use crate::tls::TlsClientConfigData;

@@ -427,6 +427,58 @@ unsafe fn read(handle: i64, size: f64) -> f64 {
     chunk.get_nanbox_f64()
 }
 
+/// `socket.unshift(chunk[, encoding])`, Node's `readableAddChunkUnshiftByteMode`.
+unsafe fn unshift(handle: i64, chunk: f64, encoding: f64) -> f64 {
+    if chunk.to_bits() == null().to_bits() {
+        return boolean(false);
+    }
+    let scope = RuntimeHandleScope::new();
+    let chunk = scope.root_nanbox_f64(chunk);
+    let bytes = perry_ext_net::socket_unshift_bytes(chunk.get_nanbox_f64(), encoding);
+    let Some(bytes) = bytes else {
+        let error = perry_ext_net::unshift_refused(chunk.get_nanbox_f64());
+        destroy(handle, error);
+        return boolean(false);
+    };
+    let mut now = false;
+    let room = with_flow(handle, |flow| {
+        if !bytes.is_empty() {
+            if flow.end_emitted {
+                return None;
+            }
+            if flow.destroyed {
+                return Some(false);
+            }
+            now = flow.flowing == Some(true) && flow.held.is_empty();
+            if !now {
+                let taken = std::mem::take(&mut flow.taken);
+                if let Some(first) = flow.held.front_mut() {
+                    first.drain(..taken);
+                }
+                flow.held_len += bytes.len();
+                flow.held.push_front(bytes.clone());
+                if flow.need_readable {
+                    flow.emit_readable(handle);
+                }
+            }
+        }
+        Some(!flow.read_ended && !flow.full())
+    });
+    match room {
+        Some(None) => {
+            destroy(handle, perry_ext_net::unshift_after_end());
+        }
+        Some(Some(room)) => {
+            if now {
+                emit(handle, &"data".into(), &[buffer_from_bytes(&bytes)]);
+            }
+            return boolean(room);
+        }
+        None => {}
+    }
+    boolean(false)
+}
+
 // ── Writing ─────────────────────────────────────────────────────────────────
 
 fn chunk_bytes(chunk: f64, encoding: f64) -> Vec<u8> {
@@ -611,6 +663,7 @@ pub(super) fn method_name(method: &str) -> Option<&'static [u8]> {
         "resume" => Some(b"resume"),
         "isPaused" => Some(b"isPaused"),
         "read" => Some(b"read"),
+        "unshift" => Some(b"unshift"),
         _ => None,
     }
 }
@@ -622,6 +675,11 @@ pub(super) unsafe fn dispatch(handle: i64, method: &str, args: &[f64]) -> f64 {
         "end" => end(handle, args),
         "destroy" => destroy(handle, first),
         "read" => read(handle, first),
+        "unshift" => unshift(
+            handle,
+            first,
+            args.get(1).copied().unwrap_or_else(undefined),
+        ),
         "isPaused" => {
             let paused = |f: &mut Flow| f.paused == Some(true) || f.flowing == Some(false);
             boolean(with_flow(handle, paused) == Some(true))

@@ -280,6 +280,8 @@ struct Entry {
     connecting: bool,
     /// `close` was submitted; the entry survives until its `Closed` arrives.
     closing: bool,
+    /// The listener receives accepted connections from the cluster primary.
+    channel: bool,
     /// The peer's EOF was read; its delivery may still be parked.
     eof: bool,
     referenced: bool,
@@ -307,6 +309,7 @@ impl Entry {
             posted: false,
             connecting: false,
             closing: false,
+            channel: false,
             eof: false,
             referenced: true,
             #[cfg(windows)]
@@ -562,6 +565,8 @@ pub fn accept_start(id: i64) -> NetResult<()> {
             if entry.accept_op.is_some() {
                 return Ok(());
             }
+            #[cfg(unix)]
+            transport::accept_retry::reserve_descriptor();
             let op = driver
                 .accept_start(entry.handle, token(OP_ACCEPT, id))
                 .map_err(|e| map_error(e, "accept"))?;
@@ -1062,6 +1067,10 @@ pub(crate) fn dispatch(completion: Completion) {
             subsystem
         });
         if let (true, Some(subsystem)) = (fired, subsystem) {
+            if transport::accept_retry::is_listener(id) {
+                transport::accept_retry::resume_id(id, subsystem);
+                return;
+            }
             sink::emit(subsystem, NetCompletion::timer(id));
         }
         return;
@@ -1285,6 +1294,10 @@ pub(crate) fn dispatch(completion: Completion) {
                 // A `Closed` no close queued still belongs to the phase.
                 closing::queue_closed(closing::Owner::Id(id), subsystem, handle, false);
             }
+        }
+        OpResult::Err(err) if op_class == OP_ACCEPT => {
+            let err = map_error(err, "accept");
+            transport::accept_retry::accept_failed_id(id, subsystem, err, terminal);
         }
         OpResult::Err(err) => {
             let users: Vec<u64> = if op_class == OP_WRITE || op_class == OP_SHUTDOWN {

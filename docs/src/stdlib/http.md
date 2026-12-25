@@ -158,7 +158,9 @@ A program can open the connections itself, as in Node:
 - An `options.agent` that is no `http.Agent` needs an `addRequest(req, options)`,
   which answers with `req.onSocket(socket)`. Without one the request throws
   `ERR_INVALID_ARG_TYPE`.
-- `options.createConnection` serves a request that names no agent.
+- `options.createConnection` serves a request that names no agent. In the options
+  it gets, `path` is the one of the socket: `socketPath`, or `undefined` for a
+  TCP connection. The path of the request is not there.
 - An Agent's own options win over the request's, as in Node: `lookup`, `family`,
   `host`, `port` and `socketPath` decide where it connects, and an `https.Agent`'s
   `key`, `cert`, `pfx`, `secureContext`, TLS versions, `ciphers`, `sigalgs` and

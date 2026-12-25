@@ -186,6 +186,30 @@ fn tokens_round_trip_operation_class_and_id() {
     }
 }
 
+/// A connection whose accept fails is lost alone.
+#[cfg(unix)]
+#[test]
+fn a_failed_accept_leaves_a_listener_with_an_id_accepting() {
+    let _fixture = Fixture::start();
+    let (server, local) = listen_local();
+    for _ in 0..20 {
+        let client =
+            socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None).unwrap();
+        client.connect(&local.into()).unwrap();
+        client.set_linger(Some(std::time::Duration::ZERO)).unwrap();
+    }
+    let last = std::net::TcpStream::connect(local).unwrap();
+    let last = last.local_addr().unwrap().port();
+    let arrived = |events: &[Event]| {
+        events
+            .iter()
+            .filter(|e| e.kind == NET_ACCEPT && e.id == server)
+            .any(|e| super::peer_addr(e.conn).is_some_and(|peer| peer.port() == last))
+    };
+    assert!(pump_until(arrived), "the last connection must arrive");
+    assert!(events().iter().all(|e| e.kind != NET_ERROR));
+}
+
 #[test]
 fn a_full_loopback_exchange_moves_real_bytes_both_ways() {
     let _fixture = Fixture::start();
