@@ -38,6 +38,7 @@ use super::CompilationContext;
 #[cfg(test)]
 use super::{NativeBackend, NativeLibraryManifest};
 
+pub(in crate::commands::compile) mod edges;
 mod native_library;
 mod solid;
 pub(super) use solid::resolve_import_with_context;

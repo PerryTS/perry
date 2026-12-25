@@ -5139,6 +5139,7 @@ dependencies = [
  "llvm-sys",
  "log",
  "memchr",
+ "object 0.41.1",
  "perry-abi",
  "perry-api-manifest",
  "perry-codegen",

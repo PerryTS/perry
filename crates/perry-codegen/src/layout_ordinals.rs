@@ -78,6 +78,37 @@ pub struct ProgramLayoutOrdinals {
     /// `--native-dynamic-layouts` images (`--native-layout-worker-rows`), and
     /// how many of them lie in its family block. Zero for every other plan.
     pub reserved: WorkerReservation,
+    /// [`Self::cache_key`], computed on the first call.
+    pub key: PlanKey,
+}
+
+/// The digest of the plan it sits in. Not part of the plan's value: a copy
+/// starts without one, so a copy that is then changed gets its own.
+#[derive(Default)]
+pub struct PlanKey(std::sync::OnceLock<String>);
+
+impl Clone for PlanKey {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl PartialEq for PlanKey {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for PlanKey {}
+
+impl std::hash::Hash for PlanKey {
+    fn hash<H: std::hash::Hasher>(&self, _: &mut H) {}
+}
+
+impl std::fmt::Debug for PlanKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PlanKey")
+    }
 }
 
 /// What an application image sets aside, in its own row space, for the images
@@ -201,6 +232,7 @@ impl ProgramLayoutOrdinals {
             surfaced_classes: Vec::new(),
             dynamic_layouts: false,
             reserved: WorkerReservation::default(),
+            key: PlanKey::default(),
         })
     }
 
@@ -397,13 +429,37 @@ impl ProgramLayoutOrdinals {
             .then_some(word)
     }
 
-    /// Exact stable cache input, including full keys (not just content hashes),
-    /// header bounds, ABI version and the entire native catalog.
+    /// The plan as a cache input: the SHA-256 of its full content (every key,
+    /// not just content hashes, the header bounds and the entire native
+    /// catalog) under the ABI version. Every module of a program asks for the
+    /// one shared plan's, so it is computed once ([`PlanKey`]).
     pub fn cache_key(&self) -> String {
-        format!(
-            "layout-word-v{}:{self:?}",
-            perry_abi::LAYOUT_WORD_ABI_VERSION
-        )
+        static VERIFY: std::sync::LazyLock<bool> =
+            std::sync::LazyLock::new(|| std::env::var("PERRY_INCR_VERIFY").as_deref() == Ok("1"));
+        let key = self.key.0.get_or_init(|| self.digest());
+        if *VERIFY {
+            assert_eq!(*key, self.digest(), "the layout plan changed after its key");
+        }
+        key.clone()
+    }
+
+    fn digest(&self) -> String {
+        use sha2::Digest;
+        struct Sink(sha2::Sha256);
+        impl std::fmt::Write for Sink {
+            fn write_str(&mut self, text: &str) -> std::fmt::Result {
+                self.0.update(text.as_bytes());
+                Ok(())
+            }
+        }
+        let mut sink = Sink(sha2::Sha256::new());
+        std::fmt::Write::write_fmt(&mut sink, format_args!("{self:?}"))
+            .expect("hashing cannot fail");
+        let mut key = format!("layout-word-v{}:", perry_abi::LAYOUT_WORD_ABI_VERSION);
+        for byte in sink.0.finalize() {
+            key.push_str(&format!("{byte:02x}"));
+        }
+        key
     }
 
     /// The `PerryLayoutImageV1` initializer; [`Self::seed_table`] is its
@@ -829,6 +885,22 @@ mod tests {
         let mut changed = p.clone();
         changed.entries[1].proto_kind = 1;
         assert_ne!(p.cache_key(), changed.cache_key());
+    }
+
+    #[test]
+    fn a_copy_of_a_plan_gets_a_key_of_its_own() {
+        let a = input("a", LayoutRole::OtherStatic, 0);
+        let p = ProgramLayoutOrdinals::assign([], [a]).unwrap();
+        let key = p.cache_key();
+        assert_eq!(p.cache_key(), key);
+        let mut copy = p.clone();
+        assert_eq!(copy, p);
+        assert_eq!(copy.cache_key(), key);
+        let mut changed = p.clone();
+        changed.class_rows.push(7);
+        assert_ne!(changed.cache_key(), key);
+        copy = changed.clone();
+        assert_eq!(copy.cache_key(), changed.cache_key());
     }
 
     #[test]

@@ -229,6 +229,19 @@ pub fn map_cons(
         SpreadPosSrc { dst } => SpreadPosSrc { dst: n(dst) },
         EventsPart { part, dst } => EventsPart { part, dst: n(dst) },
         SpreadForeign { tm, dst } => SpreadForeign { tm, dst: n(dst) },
+        RestSpread {
+            src,
+            joined,
+            foreign,
+            d,
+            region,
+        } => RestSpread {
+            src: n(src),
+            joined: n(joined),
+            foreign: n(foreign),
+            d,
+            region: n(region),
+        },
         TypeIs { mask, dst } => TypeIs { mask, dst: n(dst) },
         ProtoObjects { dst } => ProtoObjects { dst: n(dst) },
         NotRegExp { dst } => NotRegExp { dst: n(dst) },
@@ -794,6 +807,11 @@ pub fn map_cons(
             start: if start == NO_NODE { NO_NODE } else { n(start) },
             end: if end == NO_NODE { NO_NODE } else { n(end) },
         },
+        StrAt { dst, recv, key } => StrAt {
+            dst: n(dst),
+            recv: n(recv),
+            key: n(key),
+        },
         ClassReplace { dst, tok, repl } => ClassReplace {
             dst: n(dst),
             tok,
@@ -1014,6 +1032,7 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | SpreadPosSrc { .. }
             | EventsPart { .. }
             | SpreadForeign { .. }
+            | RestSpread { .. }
             | TypeIs { .. }
             | Objects { .. }
             | TypeofObject { .. }
@@ -1081,6 +1100,7 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | StrReplace { .. }
             | StrIndex { .. }
             | StrSubstring { .. }
+            | StrAt { .. }
             | ClassReplace { .. }
             | RegExpPattern { .. }
             | ViewedBuffer { .. }
@@ -1123,6 +1143,7 @@ pub(super) fn read_dst(c: &Cons) -> Option<NodeId> {
         | StrReplace { dst, .. }
         | StrIndex { dst, .. }
         | StrSubstring { dst, .. }
+        | StrAt { dst, .. }
         | ClassReplace { dst, .. }
         | IterNext { dst }
         | FromArrayLike { dst }

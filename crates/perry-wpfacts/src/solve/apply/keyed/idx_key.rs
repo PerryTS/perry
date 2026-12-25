@@ -108,11 +108,20 @@ impl Model {
                         .insert((n, TOP, dst, crate::model::IDX_PRIM_NUM | recv))
                 {
                     // A String's index is one of its characters (10.4.3.5).
+                    // Rule R-STR-FINITE (i): where the receiver's node is
+                    // known (`str_at_keys`) `Cons::StrAt` gives them, and
+                    // the chain read of an index past them.
+                    let recv = match self.str_at_keys.contains(&(n, dst)) {
+                        true => recv & !prim::STR,
+                        false => recv,
+                    };
                     if recv & prim::STR != 0 {
                         self.add_prim(dst, prim::STR | prim::UNDEF);
                     }
-                    let num = self.atom(crate::model::NUM_KEY);
-                    self.with_b(|m| builtins::prim_load(m, recv, Key::Named(num), dst));
+                    if recv != 0 {
+                        let num = self.atom(crate::model::NUM_KEY);
+                        self.with_b(|m| builtins::prim_load(m, recv, Key::Named(num), dst));
+                    }
                 }
                 for (bit, keys) in [
                     (prim::BOOL, &["true", "false"][..]),

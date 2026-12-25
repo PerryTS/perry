@@ -285,3 +285,33 @@ console.log(Array.isArray([]) as any);"#,
         assert!(bytes("cut") == bytes("off"), "{source}");
     }
 }
+
+/// A debug build past a budget is the debug build with the pass off, and an
+/// explicit budget wins over the debug build's own.
+#[test]
+fn a_debug_build_past_the_budget_is_the_facts_off_build() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("main.ts"), MAIN_TS).unwrap();
+    let build = |exe: &str, env: &[(&str, &str)], args: &[&str]| {
+        let args: Vec<&str> = [&["--debug"], args].concat();
+        let out = compile(dir.path(), exe, env, &args);
+        let err = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "{exe}: {err}");
+        assert_eq!(run(dir.path(), exe), "333300\n");
+        (std::fs::read(dir.path().join(exe)).unwrap(), err)
+    };
+    let (own, own_err) = build("own", &[], &[]);
+    let (unlimited, _) = build("unlimited", &[], &["--facts-budget", "unlimited"]);
+    let (cut, cut_err) = build("cut", &[("PERRY_FACTS_MAX_WORK", "1")], &[]);
+    let (off, off_err) = build("off", &[("PERRY_FACTS_MODE", "off")], &[]);
+    assert!(
+        own == unlimited,
+        "a small program is under the debug budget"
+    );
+    assert!(cut == off, "past the budget: the facts-off build");
+    assert!(own != off, "the program must observe its facts");
+    for err in [&own_err, &off_err] {
+        assert!(!err.contains("the whole-program analysis"), "{err}");
+    }
+    assert!(cut_err.contains("work budget of 1 units"), "{cut_err}");
+}

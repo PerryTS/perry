@@ -193,7 +193,7 @@ pub(super) fn collect(
                 perry_hir::Export::Named { .. } => None,
             };
             if let Some(src) = src {
-                if let Some((resolved_path, _)) = resolve_import_with_context(&src, path, &ctx) {
+                if let Some((resolved_path, _)) = env.edges.resolve(&src, path) {
                     if let Some(src_mod) = ctx.native_modules.get(&resolved_path) {
                         push_dep(&mut deps, &mut seen, sanitize_name(&src_mod.name));
                     }

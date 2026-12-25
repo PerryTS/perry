@@ -152,6 +152,8 @@ impl Model {
                 start,
                 end,
             } => self.str_substring(dst, recv, start, end),
+            // Rule R-STR-FINITE (i): an index read of String constants.
+            Cons::StrAt { dst, recv, key } => self.str_at(dst, recv, key),
             // Rule M9: RegExp.prototype[@@replace] of a global one-class
             // pattern.
             Cons::ClassReplace { dst, tok, repl } => {
