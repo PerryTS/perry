@@ -65,11 +65,7 @@ use crate::types::{DOUBLE, I32, I64, PTR};
 /// but a boxed async/closure local is read through its box cell and never
 /// observes that forwarding, so without this write-back a growing `unshift`
 /// inside an async fn left the variable reading `undefined` (#6229).
-pub(crate) fn emit_grow_mutator_writeback(
-    ctx: &mut FnCtx<'_>,
-    array_id: u32,
-    new_box: &str,
-) -> Result<()> {
+fn emit_grow_mutator_writeback(ctx: &mut FnCtx<'_>, array_id: u32, new_box: &str) -> Result<()> {
     if crate::scope_env::access::write_back_boxed_local(ctx, array_id, new_box)? {
         return Ok(());
     }
@@ -133,7 +129,7 @@ fn emit_fill_with_writeback(
 
 /// [`emit_fill_with_writeback`] for any mutator `call` that returns the
 /// receiver's (possibly new) head, boxed: `push` and the mutators below.
-fn emit_mutator_with_writeback(
+pub(crate) fn emit_mutator_with_writeback(
     ctx: &mut FnCtx<'_>,
     object: &Expr,
     recv_box: &str,
@@ -171,7 +167,7 @@ fn emit_mutator_with_writeback(
 
 /// The length of the array head `array_box`, the value `push` and `unshift`
 /// return.
-fn emit_new_length(ctx: &mut FnCtx<'_>, array_box: &str) -> String {
+pub(crate) fn emit_new_length(ctx: &mut FnCtx<'_>, array_box: &str) -> String {
     let handle = unbox_to_i64(ctx.block(), array_box);
     let len = crate::expr::array_length::emit_array_length_i32(ctx, &handle);
     ctx.block().uitofp(I32, &len, DOUBLE)
@@ -1060,12 +1056,11 @@ fn lower_array_arms(
                 // a corner case that doesn't fire on queue-shrink usage.
                 emit_mutator_with_writeback(ctx, object, recv_box, |ctx| {
                     let blk = ctx.block();
-                    let recv_handle = unbox_to_i64(blk, recv_box);
                     deleted_handle = blk.call(
                         I64,
                         "js_array_splice_values",
                         &[
-                            (I64, &recv_handle),
+                            (DOUBLE, recv_box),
                             (DOUBLE, &start_d),
                             (DOUBLE, &count_d),
                             (PTR, &items_ptr),

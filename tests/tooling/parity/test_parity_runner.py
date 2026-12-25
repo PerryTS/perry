@@ -377,6 +377,43 @@ class Verdicts(Repo):
         self.assertEqual(self.run_cli()[0], 2)
 
 
+class CappedOutput(Repo):
+    def test_only_the_prefix_is_kept_but_the_whole_output_is_counted(self):
+        path = self.root / "output"
+        with mock.patch.object(parity, "MAX_OUTPUT_LINES", 2), \
+                mock.patch.object(Path, "read_bytes", side_effect=AssertionError("unbounded read")):
+            for raw, expected in [
+                (b"", ""), (b"\x00", ""), (b"a\r\n\xff\x00", "a\r\n\ufffd"),
+                (b"a\n\n\0", "a\n"),
+                (b"a\nb\nc\nd", "a\nb\nTRUNCATED at 2 lines (total: 4)"),
+                (b"a\nb\nc\n", "a\nb\nTRUNCATED at 2 lines (total: 3)"),
+            ]:
+                path.write_bytes(raw)
+                self.assertEqual(parity.read_capped(path), expected)
+
+    def test_failed_native_compile_reads_its_diagnostics_once(self):
+        write(self.root / "tests/fixtures/programs/a.ts", "// perry-compile-fail\n")
+        with mock.patch.object(parity, "read_capped", wraps=parity.read_capped) as read:
+            code, data = self.run_cli()
+        self.assertEqual((code, self.statuses(data)), (1, {"a": "compile_fail"}))
+        self.assertEqual(sum(call.args[0].name == "compile" for call in read.call_args_list), 1)
+
+    def test_js_runtime_retry_reports_the_second_failure(self):
+        source = write(self.root / "a.ts")
+        ctx = {"root": self.root, "mode": "fast", "perry": "perry"}
+
+        def fail(cmd, timeout, root, env, log):
+            write(log, "second failure" if "--enable-js-runtime" in cmd else "perry-jsruntime")
+            return 1
+
+        with mock.patch.object(parity, "run", fail):
+            _, status, detail = parity.compile_case(ctx, "a", source, "", parity.parse_headers(""),
+                                                    source, [], self.root)
+        self.assertEqual(status, "compile_fail")
+        self.assertIn("second failure", detail)
+        self.assertNotIn("perry-jsruntime", detail)
+
+
 class RunTimeout(Repo):
     def test_a_case_that_asks_for_more_time_gets_it(self):
         programs = self.root / "tests/fixtures/programs"
@@ -630,6 +667,35 @@ class Lanes(unittest.TestCase):
         self.assertFalse(parity.auto_optimizes(pinned, "auto"))
         for mode in ("fast", "web", "web-legacy"):
             self.assertFalse(parity.auto_optimizes(plain, mode), mode)
+
+
+class AutoWarmup(Repo):
+    def test_warmups_are_real_cases_including_serial_cases(self):
+        root = self.root / "tests/parity"
+        write(root / "language/a/skip.ts", "// parity-skip: unsupported\n")
+        write(root / "language/a/x.ts", "// parity-env: A=1\n")
+        write(root / "language/a/y.ts")
+        write(root / "node-suite/http/a.cjs")
+        write(root / "node-suite/http/b.ts")
+        write(root / "language/b/pinned.ts", "// parity-env: PERRY_NO_AUTO_OPTIMIZE=1\n")
+        with mock.patch.object(parity, "run", wraps=parity.run) as run:
+            code, data = self.run_cli("--mode", "auto", "--update")
+        self.assertEqual(code, 0)
+        self.assertEqual(data["summary"]["parity_pass"], 5)
+        self.assertEqual(self.statuses(data)["language/a/skip"], "skipped")
+        calls = [c.args for c in run.call_args_list if c.args[0][0] == os.environ["PERRY_BIN"]]
+        self.assertEqual([Path(c[0][-3]).name for c in calls[:2]], ["x.ts", "a.cjs"])
+        self.assertEqual(calls[0][3]["A"], "1")
+        self.assertEqual(calls[1][0][1], "compile")
+        self.assertCountEqual([Path(c[0][-3]).name for c in calls],
+                              ["x.ts", "y.ts", "a.cjs", "b.ts", "pinned.ts"])
+
+    def test_serial_warmup_compile_failure_is_retried_and_reported(self):
+        write(self.root / "tests/parity/node-suite/http/a.ts", "// perry-compile-fail\n")
+        with mock.patch.object(parity, "run", wraps=parity.run) as run:
+            code, data = self.run_cli("--mode", "auto")
+        self.assertEqual((code, self.statuses(data)), (1, {"node-suite/http/a": "compile_fail"}))
+        self.assertEqual(sum(c.args[0][0] == os.environ["PERRY_BIN"] for c in run.call_args_list), 2)
 
 
 class SerialLane(Repo):
@@ -894,7 +960,8 @@ class Companions(unittest.TestCase):
                 cases.append((name, files / f"{name}.ts"))
             with mock.patch.object(parity.subprocess, "Popen") as popen, \
                     mock.patch.object(parity.socket, "create_connection"):
-                parity.start_companions(Path(tmp), cases)
+                *_, needed = parity.plan_cases(cases, "fast")
+                parity.start_companions(Path(tmp), needed)
             return [Path(call.args[0][1]).name for call in popen.call_args_list]
 
     def test_a_case_naming_the_echo_port_gets_the_echo_server(self):
@@ -904,6 +971,21 @@ class Companions(unittest.TestCase):
 
     def test_a_case_naming_no_port_starts_nothing(self):
         self.assertEqual(self.started({"test_gap_x": "console.log(1);"}), [])
+
+    def test_bare_companion_ports_are_not_fixed_port_bindings(self):
+        self.assertEqual(self.started({"a": "const p = 17892;", "b": "1178910"}),
+                         ["test_net_upgrade_tls_server.py"])
+
+    def test_scheduling_reads_each_source_once_across_both_lanes(self):
+        a, b = mock.Mock(spec=Path), mock.Mock(spec=Path)
+        a.read_text.return_value = "const p = 17891;"
+        b.read_text.return_value = 'import "node:timers"; listen(18993); bind(17892);'
+        parallel, serial, _, ports, needed = parity.plan_cases([("a", a), ("b", b)], "auto")
+        self.assertEqual((parallel, serial), ([("a", a)], [("b", b)]))
+        self.assertEqual(ports, {"a": [], "b": ["17892", "18993"]})
+        self.assertEqual(needed, {17891, 17892})
+        a.read_text.assert_called_once()
+        b.read_text.assert_called_once()
 
 
 class CompileBudget(unittest.TestCase):

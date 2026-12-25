@@ -194,11 +194,34 @@ impl<'a> Gen<'a> {
         dst
     }
 
+    /// `GetIterator(v)`; `noted`: the source is kept for the rules that read
+    /// through it (`Model::get_iterator_src`).
+    pub(crate) fn get_iterator_node(&mut self, mi: u32, v: NodeId, noted: bool) -> NodeId {
+        // The iterator yields what iterating `v` yields (holes
+        // included, `Model::hole` of `v`), and nothing else.
+        let (it, returned) = self.iterate_closed_with_iterator(v);
+        let (tm, out) = self.new_dense_arr_tmpl(mi, "iterator", &[it]);
+        if noted {
+            self.m.get_iterator_src.insert(tm, v);
+        }
+        // R-ITER-SELF (`Cons::IterSelf`): the iterator is what `v`'s
+        // `@@iterator` returned (`iterate_with` calls it), and `v`
+        // itself only where that read may find no function (the
+        // runtime then steps `v`, `js_get_iterator`). A record's
+        // payload (`arrayRecordPayload`) is that iterator too: its
+        // steps read `next` off it (`Cons::IterNext`).
+        let own = self.tmp("get-iterator-self");
+        self.m.cons(v, crate::model::Cons::IterSelf { dst: own });
+        self.m.edge(own, out);
+        self.m.edge(returned, out);
+        out
+    }
+
     /// Rule RP2: what the protocol arm of a guarded iterator record sees of
     /// `v` (`Cons::RecordEntry`).
-    pub(crate) fn record_entry(&mut self, v: NodeId) -> NodeId {
+    pub(crate) fn record_entry(&mut self, v: NodeId, of: RecordOf) -> NodeId {
         let dst = self.tmp("recordentry");
-        self.m.cons(v, Cons::RecordEntry { dst });
+        self.m.cons(v, Cons::RecordEntry { dst, of });
         dst
     }
 }

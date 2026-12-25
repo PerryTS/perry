@@ -63,6 +63,18 @@ pub(super) fn default_output_path(
     }
 }
 
+/// The file of a C library (`--output-type cdylib`) when no `-o` was given:
+/// the name a C compiler looks for with `-l<stem>`.
+pub(super) fn c_library_path(target: Option<&str>, stem: &str) -> PathBuf {
+    if is_windows_target(target) {
+        PathBuf::from(format!("{stem}.dll"))
+    } else if is_apple_target(target) {
+        PathBuf::from(format!("lib{stem}.dylib"))
+    } else {
+        PathBuf::from(format!("lib{stem}.so"))
+    }
+}
+
 /// `--target macos` or any embedded-Apple target, or a native build on a
 /// macOS host — the platforms whose shared-library convention is `.dylib`.
 fn is_apple_target(target: Option<&str>) -> bool {
@@ -110,6 +122,24 @@ mod tests {
     #[test]
     fn wearos_defaults_to_shared_library() {
         assert_eq!(exe(Some("wearos"), "app"), PathBuf::from("libapp.so"));
+    }
+
+    #[test]
+    fn a_c_library_has_the_name_a_c_compiler_looks_for() {
+        use super::c_library_path;
+        let path = |target| c_library_path(Some(target), "calc");
+        assert_eq!(path("macos"), PathBuf::from("libcalc.dylib"));
+        assert_eq!(path("ios"), PathBuf::from("libcalc.dylib"));
+        assert_eq!(path("linux"), PathBuf::from("libcalc.so"));
+        assert_eq!(path("android"), PathBuf::from("libcalc.so"));
+        assert_eq!(path("windows"), PathBuf::from("calc.dll"));
+        let here = match cfg!(target_os = "macos") {
+            true => "libcalc.dylib",
+            false => "libcalc.so",
+        };
+        if !cfg!(windows) {
+            assert_eq!(c_library_path(None, "calc"), PathBuf::from(here));
+        }
     }
 
     #[test]

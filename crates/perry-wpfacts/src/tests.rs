@@ -116,6 +116,7 @@ mod clsenv1;
 mod code_unit_lanes;
 mod collection_read;
 mod collection_this;
+mod collection_walk;
 mod computed_delete_absent;
 pub(crate) mod computed_key_members;
 mod computed_method_key;

@@ -1,6 +1,9 @@
 use super::for_await::lower_runtime_for_await_iterator_body;
 use super::*;
-use crate::lower::{lazy_or_index_elem, wrap_lazy_for_of_body_close_on_throw};
+use crate::lower::{
+    collection_item_type, lazy_or_index_elem, wrap_lazy_for_of_body_close_on_throw, CollectionView,
+    CollectionWalk,
+};
 
 mod iterator_protocol;
 
@@ -19,6 +22,7 @@ pub(super) fn lower_for_of_stmt(
     // Map/Set is the direct-collection loop written another way; see
     // `for_head::rewrite_collection_view_for_of`.
     let view_rewrite = crate::lower::rewrite_collection_view_for_of(ctx, for_of_stmt);
+    let view = CollectionView::of(for_of_stmt, view_rewrite.is_some());
     let for_of_stmt = view_rewrite.as_ref().unwrap_or(for_of_stmt);
     // A short array literal: a counted loop over its elements
     // (`lower::for_of_guard`).
@@ -71,11 +75,12 @@ pub(super) fn lower_for_of_stmt(
     // entry reads themselves retain enough information to infer K/V.
     // Mirrors the module-init lowerer in `lower/stmt_loops.rs`,
     // including its narrowed `Map<K, V> | undefined` support.
+    let item_types = |of: &[Type]| of.iter().map(|t| collection_item_type(ctx, t)).collect();
     let map_type_args: Option<Vec<Type>> = if is_iterable_map {
         match &iterable_type {
-            Some(Type::Generic { base, type_args }) if base == "Map" => Some(type_args.clone()),
+            Some(Type::Generic { base, type_args }) if base == "Map" => Some(item_types(type_args)),
             Some(Type::Union(variants)) => variants.iter().find_map(|variant| match variant {
-                Type::Generic { base, type_args } if base == "Map" => Some(type_args.clone()),
+                Type::Generic { base, type_args } if base == "Map" => Some(item_types(type_args)),
                 _ => None,
             }),
             _ => None,
@@ -86,8 +91,8 @@ pub(super) fn lower_for_of_stmt(
     // The head shapes the index fast path accepts — and why the
     // single-ident one is a correctness fix, not just a faster route —
     // live in `for_head::map_index_fast_path_head`.
-    let map_kv_fastpath = is_iterable_map
-        && crate::lower::map_index_fast_path_head(&for_of_stmt.left, !for_of_stmt.is_await);
+    let map_kv_fastpath =
+        is_iterable_map && crate::lower::map_index_fast_path_head(&for_of_stmt.left);
     // Fast path: `for (const x of setExpr)` reads elements directly
     // via `SetValueAt` (→ `js_set_value_at`) instead of materializing
     // the buffer with `js_set_to_array`.
@@ -99,14 +104,6 @@ pub(super) fn lower_for_of_stmt(
         Some(Type::Union(variants)) => variants.iter().any(type_contains_set),
         _ => false,
     };
-    let set_fastpath = is_iterable_set
-        && match &for_of_stmt.left {
-            ast::ForHead::VarDecl(var_decl) => match var_decl.decls.first() {
-                Some(decl) => matches!(&decl.name, ast::Pat::Ident(_)),
-                None => false,
-            },
-            _ => false,
-        };
     // If the iterable is a Map or Set, wrap in MapEntries / SetValues
     // to materialize it as an array for the index-based loop.
     // Fast-path Map+[k,v] / Set+ident iterables stay unwrapped — the
@@ -141,7 +138,7 @@ pub(super) fn lower_for_of_stmt(
         && !is_iterable_set
         && !is_iterable_typed_array
         && !proven_array;
-    if for_of_stmt.is_await && needs_runtime_iterator {
+    if for_of_stmt.is_await && (needs_runtime_iterator || is_iterable_map || is_iterable_set) {
         // `lower_runtime_for_await_iterator_body` opens and closes its
         // own block scope, so the one pushed above (`for_scope_mark`)
         // must be popped before this early return — otherwise it leaks
@@ -155,17 +152,9 @@ pub(super) fn lower_for_of_stmt(
     // Ordinary arrays are a representation of the same synchronous record.
     let use_lazy_iter = needs_runtime_iterator || (proven_array && !for_of_stmt.is_await);
     let arr_expr = if is_iterable_map {
-        if map_kv_fastpath {
-            arr_expr
-        } else {
-            Expr::MapEntries(Box::new(arr_expr))
-        }
+        arr_expr
     } else if is_iterable_set {
-        if set_fastpath {
-            arr_expr
-        } else {
-            Expr::SetValues(Box::new(arr_expr))
-        }
+        arr_expr
     } else if is_iterable_typed_array {
         // A real typed array LIVE (body writes like `ta[1] = 64` are
         // observed mid-loop), any other value drained by its iterator.
@@ -205,7 +194,7 @@ pub(super) fn lower_for_of_stmt(
                 Some(type_args[0].clone())
             }
             Some(Type::Generic { base, type_args }) if base == "Set" && !type_args.is_empty() => {
-                Some(type_args[0].clone())
+                Some(collection_item_type(ctx, &type_args[0]))
             }
             _ => None,
         });
@@ -213,7 +202,7 @@ pub(super) fn lower_for_of_stmt(
     // `__m.size` resolves through `is_map_expr` to `js_map_size`.
     let holder_type = if is_string_iter && !use_lazy_iter {
         Type::Array(Box::new(Type::String))
-    } else if map_kv_fastpath {
+    } else if is_iterable_map {
         Type::Generic {
             base: "Map".to_string(),
             type_args: vec![
@@ -229,7 +218,7 @@ pub(super) fn lower_for_of_stmt(
                     .unwrap_or(Type::Any),
             ],
         }
-    } else if set_fastpath {
+    } else if is_iterable_set {
         // Holder typed as Set so `__s.size` resolves through
         // `is_set_expr` to `js_set_size` instead of `.length`.
         if let Some(Type::Generic { base, type_args }) = iterable_type.clone() {
@@ -299,6 +288,19 @@ pub(super) fn lower_for_of_stmt(
         ty: holder_type.clone(),
         mutable: false,
         init: Some(arr_expr),
+    });
+    // A source annotated Map or Set: one loop over the collection's own
+    // entries or, when the value iterates otherwise, over its iterator.
+    let walk = (is_iterable_map || is_iterable_set).then(|| {
+        CollectionWalk::new(
+            ctx,
+            arr_id,
+            idx_id,
+            !is_iterable_map,
+            view,
+            &mut result,
+            for_of_stmt.span.lo.0,
+        )
     });
 
     // IMPORTANT: Define iteration variables BEFORE lowering the body
@@ -406,7 +408,7 @@ pub(super) fn lower_for_of_stmt(
 
     // Build binding statements using pre-defined variable IDs
     // IteratorValue errors do not close; binding errors do.
-    let binding_value = if use_lazy_iter
+    let binding_value = if (use_lazy_iter || walk.is_some())
         && match &for_of_stmt.left {
             ast::ForHead::VarDecl(decl) => decl
                 .decls
@@ -462,16 +464,7 @@ pub(super) fn lower_for_of_stmt(
                 match &decl.name {
                     ast::Pat::Ident(_) => {
                         let (name, id) = var_ids[0].clone();
-                        let init = if set_fastpath {
-                            Expr::SetValueAt {
-                                set: Box::new(Expr::LocalGet(arr_id)),
-                                idx: Box::new(Expr::LocalGet(idx_id)),
-                            }
-                        } else if map_kv_fastpath {
-                            crate::lower::map_entry_pair(arr_id, idx_id)
-                        } else {
-                            item_expr
-                        };
+                        let init = walk.as_ref().map_or(item_expr, |w| w.item());
                         vec![Stmt::Let {
                             lexical: false,
                             byte_offset: stmt.span().lo.0,
@@ -483,55 +476,21 @@ pub(super) fn lower_for_of_stmt(
                         }]
                     }
                     ast::Pat::Array(arr_pat) => {
-                        if map_kv_fastpath {
-                            // Map [k, v] / [k] / [, v] fast path: read
-                            // each requested entry slot directly. No
-                            // `__item` Array materialization. Skipped
-                            // slots emit no binding.
-                            let mut stmts: Vec<Stmt> = Vec::new();
-                            let mut var_idx = 0;
-                            for (slot, elem) in arr_pat.elems.iter().enumerate() {
-                                let Some(ast::Pat::Ident(_)) = elem else {
-                                    continue;
-                                };
-                                let (name, id) = var_ids[var_idx].clone();
-                                var_idx += 1;
-                                let (ty, init) = if slot == 0 {
-                                    (
-                                        map_type_args
-                                            .as_ref()
-                                            .and_then(|types| types.first())
-                                            .cloned()
-                                            .unwrap_or(Type::Any),
-                                        Expr::MapEntryKeyAt {
-                                            map: Box::new(Expr::LocalGet(arr_id)),
-                                            idx: Box::new(Expr::LocalGet(idx_id)),
-                                        },
-                                    )
-                                } else {
-                                    (
-                                        map_type_args
-                                            .as_ref()
-                                            .and_then(|types| types.get(1))
-                                            .cloned()
-                                            .unwrap_or(Type::Any),
-                                        Expr::MapEntryValueAt {
-                                            map: Box::new(Expr::LocalGet(arr_id)),
-                                            idx: Box::new(Expr::LocalGet(idx_id)),
-                                        },
-                                    )
-                                };
-                                stmts.push(Stmt::Let {
-                                    lexical: false,
-                                    byte_offset: stmt.span().lo.0,
-                                    id,
-                                    name,
-                                    ty,
-                                    mutable: ctx.var_hoisted_ids.contains(&id),
-                                    init: Some(init),
-                                });
-                            }
-                            stmts
+                        if let (true, Some(walk)) = (map_kv_fastpath, &walk) {
+                            // Map [k, v] / [k] / [, v]: each bound slot is
+                            // read from the entry; no pair is made.
+                            let bound = arr_pat.elems.iter().enumerate();
+                            let bound = bound.filter(|(_, elem)| elem.is_some());
+                            let slots = bound.zip(&var_ids).map(|((slot, _), (name, id))| {
+                                let ty = map_type_args
+                                    .as_ref()
+                                    .and_then(|types| types.get(slot))
+                                    .cloned()
+                                    .unwrap_or(Type::Any);
+                                (slot, name.clone(), *id, ty)
+                            });
+                            let slots = slots.collect();
+                            walk.entry_bindings(ctx, arr_pat.elems.len(), slots)
                         } else {
                             // Shared pattern-binding emitter — handles
                             // defaults, rest elements, and nested
@@ -642,6 +601,25 @@ pub(super) fn lower_for_of_stmt(
         ctx.pop_block_scope(for_scope_mark);
         return Ok(result);
     }
+    if let Some(walk) = walk {
+        let mut body = Vec::new();
+        if let Some(id) = binding_value.filter(|_| !map_kv_fastpath) {
+            body.push(Stmt::Let {
+                lexical: false,
+                byte_offset: for_of_stmt.span.lo.0,
+                id,
+                name: format!("__forof_value_{id}"),
+                ty: item_hir_type,
+                mutable: ctx.var_hoisted_ids.contains(&id),
+                init: Some(walk.item()),
+            });
+        }
+        body.extend(binding_stmts);
+        body.append(&mut loop_body);
+        result.extend(walk.drive(ctx, body));
+        ctx.pop_block_scope(for_scope_mark);
+        return Ok(result);
+    }
     // Prepend the binding statements to the loop body
     for (i, stmt) in binding_stmts.into_iter().enumerate() {
         loop_body.insert(i, stmt);
@@ -650,31 +628,16 @@ pub(super) fn lower_for_of_stmt(
     // Map/Set fast path re-derives the cursor each iteration so a mid-loop
     // `delete` (which compacts the entries array) can't skip an entry
     // (#6075). Array/String/iterator paths keep `idx < length`.
-    let condition = if map_kv_fastpath || set_fastpath {
-        let (init_lets, cond, prefix) = crate::lower::map_set_delete_safe_for_of(
-            ctx,
-            arr_id,
-            idx_id,
-            set_fastpath,
-            for_of_stmt.span.lo.0,
-        );
-        result.extend(init_lets);
-        let mut body = prefix;
-        body.append(&mut loop_body);
-        loop_body = body;
-        cond
-    } else {
-        Expr::Compare {
+    let condition = Expr::Compare {
+        byte_offset: for_of_stmt.span.lo.0,
+        op: CompareOp::Lt,
+        left: Box::new(Expr::LocalGet(idx_id)),
+        right: Box::new(Expr::PropertyGet {
+            byte_end: 0,
             byte_offset: for_of_stmt.span.lo.0,
-            op: CompareOp::Lt,
-            left: Box::new(Expr::LocalGet(idx_id)),
-            right: Box::new(Expr::PropertyGet {
-                byte_end: 0,
-                byte_offset: for_of_stmt.span.lo.0,
-                object: Box::new(Expr::LocalGet(arr_id)),
-                property: "length".to_string(),
-            }),
-        }
+            object: Box::new(Expr::LocalGet(arr_id)),
+            property: "length".to_string(),
+        }),
     };
     // Create the for loop
     //

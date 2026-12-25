@@ -389,35 +389,6 @@ pub(crate) fn is_fs_filehandle_value(value: f64) -> bool {
     object_class_id(value) == Some(CLASS_ID_FS_FILEHANDLE)
 }
 
-/// Extract a heap string pointer from a NaN-boxed f64 value.
-///
-/// Returns a pointer ONLY for a `STRING_TAG` value; null for everything else,
-/// including `SHORT_STRING_TAG` (its payload is inline bytes, not a pointer —
-/// callers that want those go through `str_bytes_from_jsvalue`) and every
-/// non-string NaN-box.
-///
-/// # Why the tag test is load-bearing (#8122)
-///
-/// Accepting ANY non-finite value with a plausible payload would let
-/// `string_value(options)` in `mkdir_mode_from_options` read a `StringHeader` off the
-/// OPTIONS OBJECT: `byte_len` at +4 aliases the ShapeId (`0x8000_0000` and up), a 2 GB
-/// `from_utf8_lossy` that segfaults every `fs.mkdirSync(dir, { recursive: true })`
-/// (`node-suite/fs/fs-fd` and both `fs_errprop` gap tests). A
-/// pointer read must be preceded by the tag that says what it points at.
-#[inline]
-fn extract_string_ptr(value: f64) -> *const StringHeader {
-    let bits = value.to_bits();
-    if bits & crate::value::TAG_MASK != crate::value::STRING_TAG {
-        return std::ptr::null();
-    }
-    let ptr = (bits & POINTER_MASK) as usize;
-    if ptr < 0x1000 {
-        std::ptr::null()
-    } else {
-        ptr as *const StringHeader
-    }
-}
-
 fn numeric_fd_value(value: f64) -> Option<i32> {
     if value.is_finite() && value >= 0.0 && value <= i32::MAX as f64 {
         Some(value as i32)

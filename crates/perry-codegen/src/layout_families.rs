@@ -45,6 +45,7 @@ use perry_hir::{Class, ClassFieldOrigin, Expr, Module as HirModule, Stmt};
 
 #[path = "layout_families/literal.rs"]
 mod literal;
+pub(crate) use late::ReceiverGroups;
 pub use literal::FactsLate;
 
 /// One key of a family layout. Only a [`FamilyKey::Name`] is a property: it
@@ -288,6 +289,7 @@ pub struct ProgramLayouts {
     /// Creation-split layouts over all families, and their slots.
     pub variant_total: u32,
     pub variant_slot_total: u32,
+    key_owners: KeyOwnersOnce,
 }
 
 impl ProgramLayouts {
@@ -2192,8 +2194,19 @@ fn layouts_of(
 }
 
 /// Compile-time candidates only; each emitted read checks its current shape.
-pub(crate) fn receiver_candidates(hir: &HirModule, layouts: &ProgramLayouts) -> BTreeMap<u32, u32> {
-    late::receiver_candidates(hir, layouts)
+pub(crate) fn receiver_groups(hir: &HirModule, layouts: &ProgramLayouts) -> ReceiverGroups {
+    ReceiverGroups::of(hir, layouts)
+}
+
+/// The owners of every family's constructor keys, collected at the first
+/// question. A copy of the layouts can be changed, so it collects its own.
+#[derive(Debug, Default)]
+struct KeyOwnersOnce(std::sync::OnceLock<late::KeyOwners>);
+
+impl Clone for KeyOwnersOnce {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
 }
 
 /// The program's families and colouring over every module's final HIR.
@@ -2483,11 +2496,41 @@ impl ProgramLayouts {
         families.values().filter(|f| descends(f.class_id)).collect()
     }
 
+    /// The one literal family a local may hold objects of, given the property
+    /// keys used through it and the classes it is known to be created from.
+    pub(crate) fn literal_family_of(
+        &self,
+        keys: &BTreeSet<String>,
+        classes: &BTreeSet<u32>,
+    ) -> Option<u32> {
+        let found = self.find_literal_family(keys, classes);
+        crate::read_log::note(
+            || Query::LiteralFamily {
+                keys: keys.clone(),
+                classes: classes.clone(),
+            },
+            || hash_of(&found),
+        );
+        found
+    }
+
+    fn find_literal_family(&self, keys: &BTreeSet<String>, classes: &BTreeSet<u32>) -> Option<u32> {
+        let families = self.families.unnoted();
+        self.key_owners
+            .0
+            .get_or_init(|| late::KeyOwners::of_layouts(families.values()))
+            .only_family(keys, classes)
+            .filter(|class| self.literal_families.unnoted_contains(class))
+    }
+
     /// The layouts' answer to a question a module noted
     /// ([`crate::read_log`]); `None`: not a question to them.
     pub(crate) fn answer(&self, query: &Query) -> Option<u64> {
         if let Query::Descending(class_id) = query {
             return Some(hash_of(&self.find_descending(*class_id)));
+        }
+        if let Query::LiteralFamily { keys, classes } = query {
+            return Some(hash_of(&self.find_literal_family(keys, classes)));
         }
         self.families
             .answer(query, id_key)

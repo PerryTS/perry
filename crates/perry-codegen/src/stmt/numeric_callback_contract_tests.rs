@@ -1,5 +1,4 @@
 use crate::codegen::{ElisionFacts, FactsBody, ProgramFactsView};
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 fn compile(body: &str, facts: bool) -> String {

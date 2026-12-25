@@ -319,3 +319,222 @@ fn method_map_destructuring_preserves_key_and_value_types() {
         "typed commands.some should use the specialized ArraySome HIR"
     );
 }
+
+/// A type annotation is no proof: every collection loop asks the value once
+/// whether its entries may be read by index, and steps its iterator
+/// otherwise, in one loop with one copy of the body.
+#[test]
+fn a_collection_loop_steps_an_own_iterator_in_the_same_loop() {
+    let heads = [
+        "const x",
+        "const [x]",
+        "const [, x]",
+        "const [[x]]",
+        "const { x }",
+        "let x",
+    ];
+    let loops = heads.iter().flat_map(|h| {
+        let body = "{ console.log(\"body\", x); }";
+        [
+            map_src(&format!("for ({h} of m) {body}")),
+            set_src(&format!("for ({h} of s) {body}")),
+        ]
+    });
+    for src in loops {
+        for src in [src.clone(), format!("function f() {{ {src} }} f();")] {
+            let hir = format!("{:?}", lower(&src));
+            for (what, times) in [
+                ("\"collectionWalkIterator\"", 1),
+                ("name: \"__walk_next_", 1),
+                ("\"body\"", 1),
+            ] {
+                assert_eq!(hir.matches(what).count(), times, "{what} in:\n{src}");
+            }
+            assert!(
+                !hir.contains("MapEntries") && !hir.contains("SetValues"),
+                "a snapshot in:\n{src}"
+            );
+        }
+    }
+}
+
+/// A loop the facts prove is the index loop alone: no question, no iterator,
+/// no close wrapper, and a Map's pair is a plain array literal. `check` keeps
+/// the question as an assertion; an unproven loop is left as it is.
+#[test]
+fn a_proven_collection_loop_is_the_index_loop() {
+    let heads = [
+        "const x",
+        "const [x]",
+        "const [, x]",
+        "const [[x]]",
+        "const { x }",
+    ];
+    let bodies = [
+        "{ console.log(x); }",
+        "{ if (x) break; if (!x) continue; console.log(x); }",
+    ];
+    for (head, body) in heads.iter().flat_map(|h| bodies.map(|b| (h, b))) {
+        for src in [
+            map_src(&format!("for ({head} of m) {body}")),
+            set_src(&format!("for ({head} of s) {body}")),
+            map_src(&format!(
+                "function f() {{ outer: for ({head} of m) {{ for (;;) {{ if (x) continue outer; return x; }} }} }} f();"
+            )),
+            map_src(&format!("const f = () => {{ for ({head} of m) {body} }}; f();")),
+        ] {
+            let asked = lower(&src);
+            let text = format!("{asked:?}");
+            assert!(text.contains("\"collectionWalkIterator\""), "{src}");
+            let offsets = (1..=src.len() as u32 + 1).collect::<std::collections::BTreeSet<_>>();
+
+            let mut other = lower(&src);
+            let none = std::collections::BTreeSet::from([u32::MAX]);
+            assert_eq!(
+                crate::collection_walk::take_index_walks(&mut other, &none, false),
+                0
+            );
+            let other = format!("{other:?}");
+            assert_eq!(other.matches("\"collectionWalkIterator\"").count(), 1);
+
+            let mut proven = lower(&src);
+            assert_eq!(
+                crate::collection_walk::take_index_walks(&mut proven, &offsets, false),
+                1,
+                "{src}"
+            );
+            let hir = format!("{proven:?}");
+            // An array pattern over an item steps that item's iterator.
+            let nested = head.contains("[[") || (src.contains("Set") && head.contains('['));
+            let protocol = ["iteratorStep", "iteratorClose", "Try {"];
+            let gone = ["collectionWalk", "arrayRecordForValue", "__walk_"];
+            for gone in gone.iter().chain(protocol.iter().filter(|_| !nested)) {
+                assert!(!hir.contains(gone), "{gone} in:\n{src}\n{hir}");
+            }
+            assert!(hir.contains("cursor_next"), "{src}");
+
+            let mut checked = lower(&src);
+            crate::collection_walk::take_index_walks(&mut checked, &offsets, true);
+            let hir = format!("{checked:?}");
+            assert_eq!(hir.matches("\"collectionWalkProven\"").count(), 1, "{src}");
+            assert!(!hir.contains("__walk_"), "{src}");
+        }
+    }
+}
+
+/// `for (const e of m)` that only reads `e[0]` and `e[1]` makes no pair in
+/// the collection's arm. Any other use of `e` keeps it: `e` itself, a method
+/// call on it, a write, a closure that outlives the step.
+#[test]
+fn an_entry_read_by_slot_makes_no_pair() {
+    let pair = |body: &str| {
+        let src = map_src(&format!("for (const e of m) {{ {body} }}"));
+        let mut module = lower(&src);
+        let split = crate::collection_walk::read_pairs_by_slot(&mut module, |_| 90_000);
+        let hir = format!("{module:?}");
+        assert!(hir.contains("\"collectionWalkIterator\""), "{src}");
+        assert_eq!(split, hir.contains("__walk_slot_") as usize, "{src}");
+        (hir.contains("Array([MapEntryKeyAt"), hir)
+    };
+    for body in [
+        "console.log(e[0] + e[1]);",
+        "if (e[0]) { while (e[1]) console.log(e[1]); }",
+        "m.delete(e[0]); console.log(e[1].x, e[1].y());",
+    ] {
+        let (made, hir) = pair(body);
+        assert!(!made, "{body}\n{hir}");
+    }
+    // Both slots, or both names of a `[k, v]` head, under one test.
+    let joined = |head: &str, body: &str| {
+        let mut module = lower(&map_src(&format!("for (const {head} of m) {{ {body} }}")));
+        crate::collection_walk::read_pairs_by_slot(&mut module, |_| 90_000);
+        let hir = format!("{module:?}");
+        assert_eq!(hir.matches("MapEntryValueAt").count(), 1, "{hir}");
+        let value = hir.find("MapEntryValueAt").expect("a value read");
+        value < hir.find("MapEntryKeyAt").expect("a key read")
+    };
+    assert!(joined("e", "console.log(e[0], e[1]);"));
+    assert!(joined("[k, v]", "console.log(k, v);"));
+    assert!(!joined("e", "console.log(e);"));
+    let (_, one) = pair("console.log(e[1]);");
+    assert!(!one.contains("MapEntryKeyAt"), "{one}");
+    for body in [
+        "console.log(e);",
+        "console.log(e[0], e.length);",
+        "console.log(e[0], e[2]);",
+        "console.log((e as any)[0]());",
+        "console.log(delete (e as any)[0]);",
+        "e[0] = 1 as any; console.log(e[0]);",
+        "setTimeout(() => console.log(e[0]), 1);",
+        "function late() { return e[0]; } console.log(late, e[1]);",
+        "console.log(m.size);",
+    ] {
+        let (made, hir) = pair(body);
+        assert!(made, "{body}\n{hir}");
+    }
+}
+
+/// The iterator of a loop that keeps its question may bring any value: its
+/// bindings, and the locals typed by them, lose the types codegen would use
+/// without asking the value. A type that is only a hint stays, and so do all
+/// types of a proven loop.
+#[test]
+fn an_asked_loops_bindings_have_no_trusted_type() {
+    const DECL: &str = "const s: Set<number[]> = new Set<number[]>();\n\
+        const d: Map<string, Date> = new Map<string, Date>();\n\
+        const n: Set<number> = new Set<number>();\n";
+    fn types(list: &[Stmt], name: &str, out: &mut Vec<Type>) {
+        for s in list {
+            match s {
+                Stmt::Let { name: n, ty, .. } if n == name => out.push(ty.clone()),
+                Stmt::For { body, .. } => types(body, name, out),
+                Stmt::Try { body, .. } => types(body, name, out),
+                Stmt::If { then_branch, .. } => types(then_branch, name, out),
+                _ => {}
+            }
+        }
+    }
+    for (src, name, loses) in [
+        ("for (const x of s) { x[0] = 7; }", "x", true),
+        ("for (const x of s) { const y = x; y[0] = 7; }", "y", true),
+        (
+            "for (const x of s) { const y = x ?? [1]; y[0] = 7; }",
+            "y",
+            true,
+        ),
+        (
+            "for (const [k, x] of d) { console.log(k, x.getTime()); }",
+            "x",
+            true,
+        ),
+        ("for (const [k, x] of d) { console.log(k, x); }", "k", false),
+        ("for (const x of n) { console.log(x + 1); }", "x", false),
+        (
+            "for (const x of s) { const y = [1, 2]; y[0] = x[0]; }",
+            "y",
+            false,
+        ),
+    ] {
+        let src = format!("{DECL}{src}");
+        let of = |module: &Module| {
+            let mut out = Vec::new();
+            types(&module.init, name, &mut out);
+            assert_eq!(out.len(), 1, "{src}\n{module:?}");
+            out.remove(0)
+        };
+        let mut asked = lower(&src);
+        let typed = of(&asked);
+        assert_ne!(typed, Type::Any, "{src}");
+        crate::collection_walk::untrust_items(&mut asked);
+        assert_eq!(of(&asked) == Type::Any, loses, "{src}");
+        assert!(loses || of(&asked) == typed, "{src}");
+        assert!(!format!("{asked:?}").contains("DateGetTime"), "{src}");
+
+        let mut proven = lower(&src);
+        let offsets = (1..=src.len() as u32 + 1).collect();
+        crate::collection_walk::take_index_walks(&mut proven, &offsets, false);
+        let before = format!("{proven:?}");
+        assert_eq!(crate::collection_walk::untrust_items(&mut proven), 0);
+        assert_eq!(format!("{proven:?}"), before, "{src}");
+    }
+}

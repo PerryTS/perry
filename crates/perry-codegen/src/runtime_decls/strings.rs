@@ -1549,7 +1549,7 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     module.declare_function(
         "js_array_splice_values",
         I64,
-        &[I64, DOUBLE, DOUBLE, PTR, I32, PTR],
+        &[DOUBLE, DOUBLE, DOUBLE, PTR, I32, PTR],
     );
     module.declare_function("js_parse_int", DOUBLE, &[I64, DOUBLE]);
     module.declare_function("js_parse_int_value", DOUBLE, &[DOUBLE, DOUBLE]);

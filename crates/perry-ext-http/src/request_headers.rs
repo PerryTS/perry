@@ -166,6 +166,9 @@ pub(crate) fn basic(auth: &str) -> String {
 unsafe extern "C-unwind" {
     /// `decodeURIComponent`: throws a URIError for a malformed escape.
     fn js_decode_uri_component(value: f64) -> i64;
+}
+
+unsafe extern "C" {
     fn js_object_has_own(object: f64, key: f64) -> f64;
 }
 

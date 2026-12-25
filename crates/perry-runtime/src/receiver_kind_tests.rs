@@ -149,3 +149,105 @@ fn the_store_sites_give_a_primitive_no_property() {
     let data = unsafe { std::slice::from_raw_parts(crate::string::string_data(text), 13) };
     assert_eq!(data, b"a longer text");
 }
+
+/// Words of other kinds that share their low bits with the object at `addr`:
+/// the tagged ones, and Numbers.
+fn other_words(addr: usize) -> Vec<u64> {
+    let mut words: Vec<u64> = OTHER_TAGS.iter().map(|tag| tag | addr as u64).collect();
+    for number in [1.5f64, -2.5, 1e300] {
+        let high = number.to_bits() & !crate::value::POINTER_MASK;
+        words.push(high | addr as u64);
+    }
+    words
+}
+
+fn numbers(values: &[f64]) -> *mut crate::array::ArrayHeader {
+    values
+        .iter()
+        .fold(crate::array::js_array_alloc(8), |arr, v| {
+            crate::array::js_array_push_f64(arr, *v)
+        })
+}
+
+fn read(arr: *const crate::array::ArrayHeader) -> Vec<f64> {
+    (0..crate::array::js_array_length(arr))
+        .map(|i| crate::array::js_array_get_f64(arr, i))
+        .collect()
+}
+
+/// Every array method compiled code hands the receiver's whole value.
+fn call_each(word: u64) {
+    use crate::array::*;
+    let arr = word as *mut ArrayHeader;
+    js_array_shift_f64(arr);
+    js_array_unshift_f64(arr, 9.0);
+    js_array_copy_within(arr, 0.0, 1.0, 0, 0.0);
+    let mut head = std::ptr::null_mut();
+    js_array_splice_values(
+        f64::from_bits(word),
+        0.0,
+        1.0,
+        std::ptr::null(),
+        0,
+        &mut head,
+    );
+}
+
+#[test]
+fn array_methods_take_no_other_kind() {
+    let arr = numbers(&[3.0, 1.0, 2.0]);
+    for word in other_words(arr as usize) {
+        call_each(word);
+        assert_eq!(read(arr), [3.0, 1.0, 2.0], "{word:#x}");
+    }
+}
+
+/// The same for an array-like object, which these methods do change when it is
+/// the receiver.
+#[test]
+fn array_methods_change_an_array_like_object_only_as_itself() {
+    use crate::object::{js_object_get_field_by_name_f64, js_object_set_field_by_name};
+    let key = |name: &[u8]| crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
+    let object = crate::object::js_object_alloc(0, 0);
+    js_object_set_field_by_name(object, key(b"length"), 2.0);
+    js_object_set_field_by_name(object, key(b"0"), 7.0);
+    js_object_set_field_by_name(object, key(b"1"), 6.0);
+    let field = |name: &[u8]| js_object_get_field_by_name_f64(object, key(name));
+    for word in other_words(object as usize) {
+        call_each(word);
+        assert_eq!(
+            [field(b"length"), field(b"0"), field(b"1")],
+            [2.0, 7.0, 6.0],
+            "{word:#x}"
+        );
+    }
+    let word = (POINTER_TAG | object as u64) as *mut crate::array::ArrayHeader;
+    assert_eq!(crate::array::js_array_shift_f64(word), 7.0);
+    assert_eq!([field(b"length"), field(b"0")], [1.0, 6.0]);
+    crate::array::js_array_unshift_f64(word, 9.0);
+    assert_eq!(
+        [field(b"length"), field(b"0"), field(b"1")],
+        [2.0, 9.0, 6.0]
+    );
+}
+
+/// An array is the receiver as a tagged value and as a raw address.
+#[test]
+fn array_methods_take_an_array_as_a_value_and_as_an_address() {
+    use crate::array::*;
+    for tag in [POINTER_TAG, 0] {
+        let arr = numbers(&[3.0, 1.0, 2.0]);
+        let word = (tag | arr as u64) as *mut ArrayHeader;
+        assert_eq!(js_array_shift_f64(word), 3.0);
+        js_array_unshift_f64(word, 9.0);
+        assert_eq!(read(arr), [9.0, 1.0, 2.0]);
+        js_array_copy_within(word, 0.0, 1.0, 0, 0.0);
+        assert_eq!(read(arr), [1.0, 2.0, 2.0]);
+    }
+    // `js_array_splice_values` takes the value only.
+    let arr = numbers(&[1.0, 2.0, 2.0]);
+    let mut head = std::ptr::null_mut();
+    let recv = f64::from_bits(POINTER_TAG | arr as u64);
+    let removed = js_array_splice_values(recv, 0.0, 1.0, std::ptr::null(), 0, &mut head);
+    assert_eq!((read(removed), read(head)), (vec![1.0], vec![2.0, 2.0]));
+}

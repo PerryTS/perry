@@ -69,6 +69,12 @@ pub enum Query {
     Value(u8),
     /// The families whose parent chain reaches a class.
     Descending(u32),
+    /// The one literal family of the objects with these property keys, or
+    /// created from these classes.
+    LiteralFamily {
+        keys: BTreeSet<String>,
+        classes: BTreeSet<u32>,
+    },
     /// The classes the program facts give an I32 lane at a key.
     RestLanes(String),
     /// Whether the program's reach leaves a body of the module out.
@@ -221,7 +227,9 @@ pub fn changed_read<'a>(
                 .answer(query)
                 .or_else(|| crate::proto_constants::answer(query))
                 .or_else(|| opts.program_layouts.answer(query))
-                .or_else(|| opts.program_facts.answer(query));
+                .or_else(|| opts.program_facts.answer(query))
+                .or_else(|| opts.performance_now_is_clock.answer_noted(query))
+                .or_else(|| opts.process_stdio_unlinked.answer_noted(query));
             now != Some(*answer)
         })
         .map(|(query, _)| query)
@@ -483,6 +491,10 @@ impl<K: Ord + Hash + AsRowKey, const TABLE: u8> KeySet<K, TABLE> {
         Q: Ord + AsRowKey + ?Sized,
     {
         self.own.contains(key) || self.table.contains_key(key)
+    }
+    /// Whether the store has the key, for an answer that it notes itself.
+    pub(crate) fn unnoted_contains(&self, key: &K) -> bool {
+        self.table.unnoted().contains_key(key)
     }
     pub fn iter(&self) -> impl Iterator<Item = &K> {
         self.table.all().keys().chain(&self.own)

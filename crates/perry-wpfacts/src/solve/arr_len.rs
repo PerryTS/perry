@@ -613,7 +613,7 @@ impl Model {
                     .pts
                     .to_sorted()
                     .into_iter()
-                    .any(|v| !self.record_entry_holds(v))
+                    .any(|v| !self.record_entry_holds(v, crate::model::RecordOf::Array))
             {
                 return None;
             }

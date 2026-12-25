@@ -29,7 +29,7 @@ pub(super) fn lower_files(files: &[(&str, &str)]) -> Result<NativeModule, FileEr
             place: None,
         })
         .collect();
-    lower_program(&sources)
+    lower_program(&sources, None)
 }
 
 pub(super) fn lower(body: &str) -> NativeModule {

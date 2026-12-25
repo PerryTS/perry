@@ -58,11 +58,13 @@ function readHost() {
     glibcVersionRuntime: undefined,
     osRelease: null,
   };
+  if (host.platform !== "linux") return host;
   try {
     const header = process.report && process.report.getReport().header;
     if (header && "glibcVersionRuntime" in header) {
       host.hasGlibcField = true;
       host.glibcVersionRuntime = header.glibcVersionRuntime;
+      return host;
     }
   } catch (_) {
     /* process.report unavailable — fall back to /etc/os-release below. */
@@ -70,7 +72,7 @@ function readHost() {
   try {
     host.osRelease = require("fs").readFileSync("/etc/os-release", "utf8");
   } catch (_) {
-    /* not Linux, or no os-release — leave null. */
+    /* No os-release — leave null. */
   }
   return host;
 }

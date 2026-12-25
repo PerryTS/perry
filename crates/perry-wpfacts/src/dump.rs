@@ -240,6 +240,15 @@ pub fn dump_text(pf: &ProgramFacts) -> String {
             ));
         }
     }
+    for (mi, bindings) in pf.bindings.iter().enumerate() {
+        let proven = bindings.collection_walks.iter().map(|at| (at, 1));
+        let open = bindings.collection_walks_open.iter().map(|at| (at, 0));
+        for (at, index) in proven.chain(open) {
+            out.push_str(&format!(
+                "# collection_walk module={mi} at={at} index={index}\n"
+            ));
+        }
+    }
     // Rule R-SWITCH-TOTAL: each body whose `undefined` result the values
     // of its `switch` discriminant decide.
     for (mi, bindings) in pf.bindings.iter().enumerate() {

@@ -123,7 +123,7 @@ impl Model {
             Cons::Falsy { dst } => format!("falsy {n} {dst}"),
             Cons::NotUndefined { dst } => format!("notundefined {n} {dst}"),
             Cons::NotNull { dst } => format!("notnull {n} {dst}"),
-            Cons::RecordEntry { dst } => format!("recordentry {n} {dst}"),
+            Cons::RecordEntry { dst, of } => format!("recordentry {n} {of:?} {dst}"),
             Cons::ArrayRecordEntry { dst } => format!("arrayrecordentry {n} {dst}"),
             Cons::SpreadOther { dst } => format!("spreadother {n} {dst}"),
             Cons::SpreadPosSrc { dst } => format!("spreadpossrc {n} {dst}"),

@@ -234,7 +234,7 @@ pub fn map_cons(
         Falsy { dst } => Falsy { dst: n(dst) },
         NotUndefined { dst } => NotUndefined { dst: n(dst) },
         NotNull { dst } => NotNull { dst: n(dst) },
-        RecordEntry { dst } => RecordEntry { dst: n(dst) },
+        RecordEntry { dst, of } => RecordEntry { dst: n(dst), of },
         ArrayRecordEntry { dst } => ArrayRecordEntry { dst: n(dst) },
         SpreadOther { dst } => SpreadOther { dst: n(dst) },
         SpreadPosSrc { dst } => SpreadPosSrc { dst: n(dst) },

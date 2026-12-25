@@ -6,10 +6,11 @@ use super::types::CompilationContext;
 use anyhow::{anyhow, bail, Context, Result};
 use object::{Object, ObjectSymbol};
 use perry_api_manifest::{NativeAbiType, NativeHandleAbi, NativeHandleThreadAffinity};
-use perry_hir::native_mode::{self, ir::Scalar, EntryType, SourceFile};
+use perry_hir::native_mode::{self, ir::Scalar, EntryType, Library, SourceFile};
 use perry_parser::reads;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use swc_common::{BytePos, Span};
 
 pub(crate) type NativeFiles = BTreeMap<PathBuf, NativeFile>;
 
@@ -208,6 +209,28 @@ pub(crate) fn signatures(
         .collect())
 }
 
+/// The object of the native files, and the names of the functions it has for
+/// C code if it is a `library`.
+fn compile(
+    ctx: &CompilationContext,
+    target: Option<&str>,
+    library: Option<&Library<'_>>,
+) -> Result<(Vec<u8>, Vec<String>)> {
+    let triple = native_triple(target).context("native files for a system without native mode")?;
+    if ctx.native_debug && triple.contains("windows") {
+        bail!("--native-debug is not available for Windows yet");
+    }
+    let module = native_mode::lower_program(&sources(ctx), library)
+        .map_err(|error| located_in(ctx, error))?;
+    let ir = perry_codegen::native_mode::emit(&module, &triple);
+    let object =
+        perry_codegen::linker::compile_native_mode_object(ir, target.and(Some(triple.as_str())))
+            .context("compiling the native files")?;
+    check_symbols(&object, ctx.native_debug)?;
+    let c_functions = module.functions.into_iter().filter(|f| f.is_c_function);
+    Ok((object, c_functions.map(|f| f.symbol).collect()))
+}
+
 /// Compiles the native files and returns their object file, if there are any.
 pub(crate) fn write_object(
     ctx: &CompilationContext,
@@ -217,21 +240,101 @@ pub(crate) fn write_object(
     if ctx.native_files.is_empty() {
         return Ok(None);
     }
-    let triple = native_triple(target).context("native files for a system without native mode")?;
-    if ctx.native_debug && triple.contains("windows") {
-        bail!("--native-debug is not available for Windows yet");
-    }
-    let module =
-        native_mode::lower_program(&sources(ctx)).map_err(|error| located_in(ctx, error))?;
-    let ir = perry_codegen::native_mode::emit(&module, &triple);
-    let object =
-        perry_codegen::linker::compile_native_mode_object(ir, target.and(Some(triple.as_str())))
-            .context("compiling the native files")?;
-    check_symbols(&object, ctx.native_debug)?;
+    let (object, _) = compile(ctx, target, None)?;
     let path = directory.join("perry_native_files.o");
     std::fs::write(&path, object).with_context(|| format!("writing {}", path.display()))?;
     reads::note_written(&path);
     Ok(Some(path))
+}
+
+/// The LLVM triple a C library is compiled for.
+pub(crate) fn library_triple(target: Option<&str>) -> Result<String> {
+    let Some(triple) = native_triple(target) else {
+        bail!(
+            "--output-type cdylib needs native mode, and there is none for {} yet",
+            target.unwrap_or("this system")
+        );
+    };
+    if triple.contains("windows") {
+        bail!("--output-type cdylib is not available for Windows yet");
+    }
+    Ok(triple)
+}
+
+/// An error at the place where `file` imports `source`.
+fn at_import(message: String, file: &Path, source: &str) -> anyhow::Error {
+    let text = reads::read_to_string(file).unwrap_or_default();
+    let quoted = [format!("\"{source}\""), format!("'{source}'")];
+    let Some(at) = quoted.iter().find_map(|quoted| text.find(quoted)) else {
+        return anyhow!("{}: {message}", file.display());
+    };
+    // The parser counts bytes from 1.
+    let at = BytePos(at as u32 + 1);
+    let error = perry_hir::error::LowerError::new(message, Span::new(at, at + BytePos(1)));
+    located(error.into(), file)
+}
+
+/// A C library has no runtime, so all of its code is in native files.
+fn only_native_files(ctx: &CompilationContext, entry: &Path) -> Result<()> {
+    if !ctx.native_files.contains_key(entry) {
+        bail!(
+            "{} does not start with \"use native\"; a C library is made of native files only",
+            entry.display()
+        );
+    }
+    for (path, file) in &ctx.native_files {
+        for import in &file.module.imports {
+            let is_type = import.type_only || import.runtime_erased;
+            if is_type || native_mode::is_memory_package(&import.source) {
+                continue;
+            }
+            let imported = import.resolved_path.as_deref().map(Path::new);
+            if imported.is_some_and(|imported| ctx.native_files.contains_key(imported)) {
+                continue;
+            }
+            let name = |path: &Path| match path.file_name() {
+                Some(name) => name.to_string_lossy().into_owned(),
+                None => path.display().to_string(),
+            };
+            let message = format!(
+                "`{}`, which {} imports, is not a native file; a C library is made of native \
+                 files only",
+                imported.map_or(import.source.clone(), name),
+                name(path),
+            );
+            return Err(at_import(message, path, &import.source));
+        }
+    }
+    Ok(())
+}
+
+/// Why no function of a C library can have this name, if something else has it.
+fn taken(name: &str) -> Option<&'static str> {
+    if C_FUNCTIONS.contains(&name) || DEBUG_FUNCTIONS.contains(&name) {
+        Some("a function of the C library")
+    } else if name == "main" {
+        Some("the function a program starts with")
+    } else if name.starts_with("perry_native_") {
+        Some("a name the functions inside the library have")
+    } else {
+        None
+    }
+}
+
+/// The object file of the C library with this entry file, and the functions
+/// it exports.
+pub(crate) fn library_object(
+    ctx: &CompilationContext,
+    target: Option<&str>,
+    entry: &Path,
+) -> Result<(Vec<u8>, Vec<String>)> {
+    only_native_files(ctx, entry)?;
+    let entry = ctx.native_files.keys().position(|path| path == entry);
+    let library = Library {
+        entry: entry.context("the entry file of the library")?,
+        taken: &taken,
+    };
+    compile(ctx, target, Some(&library))
 }
 
 /// What the C library or the compiler's own library may provide. LLVM makes

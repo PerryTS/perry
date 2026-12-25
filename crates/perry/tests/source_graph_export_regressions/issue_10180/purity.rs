@@ -135,6 +135,45 @@ fn mixed_forwarding_barrels_prune_unused_siblings_and_keep_bare_dependencies() {
 }
 
 #[test]
+fn repeated_bare_import_follows_demand_for_the_forwarded_binding() {
+    let dir = fixture(Some(false.into()));
+    let root = dir.path();
+    write(
+        root,
+        "node_modules/fixture/index.js",
+        "import { used } from './used.js';
+         import { unused } from './unused.js';
+         import './shared.js';
+         import { toolkit } from './toolkit.js';
+         export { used, unused, toolkit as default };",
+    );
+    write(
+        root,
+        "node_modules/fixture/shared.js",
+        "import { unused } from './unused.js'; export const shared = { unused };",
+    );
+    write(
+        root,
+        "node_modules/fixture/toolkit.js",
+        "import { shared } from './shared.js'; export const toolkit = shared;",
+    );
+    let (paths, _) = compile(root, false, true);
+    assert!(!contains(&paths, "/fixture/shared.js"));
+    assert!(!contains(&paths, "/fixture/unused.js"));
+    assert!(!contains(&paths, "/fixture/toolkit.js"));
+
+    write(
+        root,
+        "main.ts",
+        "import toolkit from 'fixture'; console.log(toolkit.unused);",
+    );
+    let (paths, output) = compile(root, false, false);
+    assert!(contains(&paths, "/fixture/shared.js"));
+    assert_eq!(output, "99\n");
+    assert_eq!(output, node_output(root));
+}
+
+#[test]
 fn mixed_forwarding_barrels_preserve_the_entry_into_a_cycle() {
     for contract in [None, Some(false.into())] {
         let dir = fixture(contract);

@@ -1556,7 +1556,6 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
                 let out_slot = ctx.func.alloca_entry(I64);
                 let blk = ctx.block();
                 blk.store(I64, "0", &out_slot);
-                let arr_handle = unbox_to_i64(blk, &arr_box);
                 // The runtime converts both operands (clamped: `fptosi` of an
                 // infinite index is poison, test262 splice/S15.4.4.12_A2.1_T3),
                 // with the array, the count and the items rooted.
@@ -1565,28 +1564,32 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
                 // when there are none).
                 let (items_ptr, items_count_str) = lower_js_args_array(ctx, &item_vals);
 
-                // Note: js_array_splice's return value is the DELETED
-                // array; the modified-in-place arr is written to *out_arr.
-                let deleted_handle = ctx.block().call(
-                    I64,
-                    "js_array_splice_values",
-                    &[
-                        (I64, &arr_handle),
-                        (DOUBLE, &start_d),
-                        (DOUBLE, &count_d),
-                        (PTR, &items_ptr),
-                        (I32, &items_count_str),
-                        (PTR, &out_slot),
-                    ],
-                );
-                // Read the modified array from the out slot and write it
-                // back to the source local.
-                let modified_handle = ctx.block().load(I64, &out_slot);
-                let modified_box = nanbox_pointer_inline(ctx.block(), &modified_handle);
-                crate::lower_array_method::emit_grow_mutator_writeback(
+                // The call returns the DELETED elements and reports the array's
+                // head in *out_arr. An operand or its `valueOf` may have
+                // assigned the variable, so the head goes back to it only
+                // while it still holds the array the call worked on.
+                let mut deleted_handle = String::new();
+                crate::lower_array_method::emit_mutator_with_writeback(
                     ctx,
-                    *array_id,
-                    &modified_box,
+                    &array_get,
+                    &arr_box,
+                    |ctx| {
+                        let blk = ctx.block();
+                        deleted_handle = blk.call(
+                            I64,
+                            "js_array_splice_values",
+                            &[
+                                (DOUBLE, &arr_box),
+                                (DOUBLE, &start_d),
+                                (DOUBLE, &count_d),
+                                (PTR, &items_ptr),
+                                (I32, &items_count_str),
+                                (PTR, &out_slot),
+                            ],
+                        );
+                        let modified_handle = blk.load(I64, &out_slot);
+                        nanbox_pointer_inline(blk, &modified_handle)
+                    },
                 )?;
                 // Return the deleted array (NaN-boxed) as the splice
                 // expression's value.

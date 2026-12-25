@@ -73,6 +73,12 @@ COUNT_CODE_AWK='
         n = depth = quoted = escaped = 0
         raw = ""
         while ((getline line < path) > 0) {
+            # Outside a multiline token, only a slash or double quote can
+            # change how the rest of the line or the next line is counted.
+            if (!depth && !quoted && raw == "" && line !~ /[\/"]/) {
+                if (line ~ /[^[:space:]]/) n++
+                continue
+            }
             code = 0
             for (i = 1; i <= length(line); i++) {
                 c = substr(line, i, 1)
@@ -132,11 +138,26 @@ verdict() {
     if [ "$1" -gt "$3" ]; then echo over; else echo within; fi
 }
 
-asserted_for() {
-    printf '%s\n' "$ALLOWLIST" | awk -F'\t' -v p="$1" '
-        $0 ~ /^[[:space:]]*#/ { next }
-        NF >= 2 && $1 == p   { print $2; exit }
-    '
+# Physical lines bound code lines, including a final line without a newline.
+# Exemptions need an exact count even when the file shrinks below the cap.
+candidate_counts() {
+    awk -F'\t' -v thr="$1" "$COUNT_CODE_AWK"'
+        FILENAME != "-" {
+            if (NF >= 2 && $0 !~ /^[[:space:]]*#/ && !($1 in asserted)) asserted[$1] = $2
+            next
+        }
+        {
+            path = $0
+            if (!(path in asserted)) {
+                n = 0
+                while ((status = (getline line < path)) > 0 && ++n <= thr) {}
+                close(path)
+                if (status < 0) { print "cannot read " path > "/dev/stderr"; exit 1 }
+                if (n <= thr) next
+            }
+            printf "%s\t%d\t%s\n", path, count_code(path), asserted[path]
+        }
+    ' <(printf '%s\n' "$2") -
 }
 
 case "${1:-}" in
@@ -173,6 +194,23 @@ case "${1:-}" in
     counted="$(code_lines "$fixture")"
     if [ "$counted" != "1" ]; then
         echo "::error::self-test: block comments counted $counted lines, expected 1" >&2
+        fail=1
+    fi
+    printf 'let text = r#"\n   \n"#;\n/*\nnot code\n*/\n' > "$fixture"
+    if [ "$(printf '%s\n' "$fixture" | candidate_counts 2 "")" != "$fixture"$'\t3\t' ]; then
+        echo "::error::self-test: fast path lost multiline lexer state" >&2
+        fail=1
+    fi
+    printf 'one\ntwo\nthree' > "$fixture"
+    if [ "$(printf '%s\n' "$fixture" | candidate_counts 3 "")" != "" ] ||
+       [ "$(printf '%s\n' "$fixture" | candidate_counts 2 "")" != "$fixture"$'\t3\t' ] ||
+       [ "$(printf '%s\n' "$fixture" | candidate_counts 4 "$fixture"$'\t5')" != "$fixture"$'\t3\t5' ]; then
+        echo "::error::self-test: candidate scan lost a final line or skipped a shrinking exemption" >&2
+        fail=1
+    fi
+    duplicate="$(printf '%s\t3\n%s\t5\n' "$fixture" "$fixture")"
+    if [ "$(printf '%s\n' "$fixture" | candidate_counts 2 "$duplicate")" != "$fixture"$'\t3\t3' ]; then
+        echo "::error::self-test: the first allowlist row must win" >&2
         fail=1
     fi
     rm -f "$fixture"
@@ -216,6 +254,7 @@ case "${1:-}" in
 esac
 
 tracked="$(mktemp)"
+trap 'rm -f "$tracked"' EXIT
 git ls-files '*.rs' > "$tracked"
 
 offenders=""
@@ -225,10 +264,13 @@ count_offenders=0
 count_stale=0
 count_dangling=0
 
-while IFS= read -r f; do
-    [ -f "$f" ] || continue
-    actual="$(code_lines "$f")"
-    asserted="$(asserted_for "$f")"
+counts="$(
+    while IFS= read -r f; do
+        if [ -f "$f" ]; then printf '%s\n' "$f"; fi
+    done < "$tracked" | candidate_counts "$THRESHOLD" "$ALLOWLIST"
+)"
+while IFS=$'\t' read -r f actual asserted; do
+    [ -n "$f" ] || continue
     case "$(verdict "$actual" "$asserted" "$THRESHOLD")" in
     over)
         offenders+="$(printf '%7d  %s\n' "$actual" "$f")"$'\n'
@@ -239,7 +281,7 @@ while IFS= read -r f; do
         count_stale=$((count_stale + 1))
         ;;
     esac
-done < <(git ls-files '*.rs')
+done <<< "$counts"
 
 # An exemption for a path that no longer exists is an exemption nobody reviews.
 while IFS=$'\t' read -r path asserted; do
@@ -249,7 +291,6 @@ while IFS=$'\t' read -r path asserted; do
         count_dangling=$((count_dangling + 1))
     fi
 done <<< "$ALLOWLIST"
-rm -f "$tracked"
 
 failed=0
 

@@ -15,6 +15,7 @@
 const assert = require("assert");
 const fs = require("fs");
 const path = require("path");
+const vm = require("vm");
 const { execFileSync } = require("child_process");
 const {
   PLATFORM_PACKAGES,
@@ -34,6 +35,43 @@ function check(name, fn) {
     failures++;
     console.log(`  FAIL ${name}\n       ${err.message}`);
   }
+}
+
+console.log("\nhost probes");
+const source = fs.readFileSync(require.resolve("../bin/detect.cjs"), "utf8");
+for (const [platform, header, probes, reason] of [
+  ["darwin", {}, [], "native"],
+  ["win32", {}, [], "native"],
+  ["linux", { glibcVersionRuntime: "2.30" }, ["report"], "glibc-too-old"],
+  ["linux", { glibcVersionRuntime: "" }, ["report"], "musl"],
+  ["linux", {}, ["report", "/etc/os-release"], "musl"],
+  ["linux", null, ["report", "/etc/os-release"], "musl"],
+]) {
+  check(`${platform} header ${JSON.stringify(header)} → ${reason}`, () => {
+    const calls = [];
+    const report = {
+      getReport() {
+        calls.push("report");
+        if (!header) throw new Error("report unavailable");
+        return { header };
+      },
+    };
+    const fakeFs = {
+      readFileSync(file) {
+        calls.push(file);
+        return "ID=alpine";
+      },
+    };
+    const sandbox = {
+      module: {},
+      process: { platform, arch: "x64", report },
+      require: (name) => name === "fs" ? fakeFs : undefined,
+    };
+    vm.runInNewContext(source, sandbox);
+    const host = sandbox.module.exports.readHost();
+    assert.deepStrictEqual(calls, probes);
+    assert.strictEqual(detectPlatform(host).reason, reason);
+  });
 }
 
 // A glibc host: Node reports the runtime glibc version in the report header.

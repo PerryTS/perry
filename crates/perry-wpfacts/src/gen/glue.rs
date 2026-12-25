@@ -316,6 +316,7 @@ impl<'a> Gen<'a> {
         object: Option<NodeId>,
         args: Vec<NodeId>,
         source_args: &[Expr],
+        byte_offset: u32,
     ) -> NodeId {
         let arg = |i: usize| args.get(i).copied();
         match method {
@@ -331,6 +332,52 @@ impl<'a> Gen<'a> {
                     }
                 }
                 self.prim_node(prim::BOOL)
+            }
+            // The entry of a for-of over a source annotated Map or Set
+            // (`js_collection_walk_iterator`): `undefined` for that
+            // collection with its intrinsic iteration, which the rest of the
+            // loop reads by index; for any other value the iterator of it,
+            // or of the result of the view the loop calls (`view`).
+            "collectionWalkIterator" => {
+                let (Some(v), Some(Expr::Bool(set)), Some(Expr::Integer(view))) =
+                    (arg(0), source_args.get(1), source_args.get(2))
+                else {
+                    return self
+                        .m
+                        .top_val("collectionWalkIterator without its constants");
+                };
+                let of = if *set { RecordOf::Set } else { RecordOf::Map };
+                self.m
+                    .collection_walks
+                    .push((fx.module, byte_offset, v, of));
+                let mut v = self.record_entry(v, of);
+                let called = match view {
+                    0 => None,
+                    1 => Some("entries"),
+                    2 => Some("keys"),
+                    _ => Some("values"),
+                };
+                if let Some(name) = called {
+                    let key = Key::Named(self.m.atom(name));
+                    v = self.mcall(v, key, vec![], vec![]);
+                }
+                let it = self.get_iterator_node(fx.module, v, true);
+                let out = self.tmp("collection-walk");
+                self.m.edge(it, out);
+                self.m.add_prim(out, prim::UNDEF);
+                out
+            }
+            // The first `count` values of an iterator's item, `undefined`
+            // past its end, in a fresh Array (`js_collection_walk_entry`).
+            "collectionWalkEntry" => {
+                let (Some(item), Some(Expr::Integer(count))) = (arg(0), source_args.get(1)) else {
+                    return self.m.top_val("collectionWalkEntry without its count");
+                };
+                let all = self.iterate_closed(item);
+                let slot = self.tmp("walk-entry");
+                self.m.edge(all, slot);
+                self.m.add_prim(slot, prim::UNDEF);
+                self.new_dense_arr_from(fx.module, "walk-entry", &vec![slot; *count as usize])
             }
             "arrayRecordCloseAbsent"
             | "arrayRecordForBound"
@@ -454,7 +501,7 @@ impl<'a> Gen<'a> {
                 // the array arm for.
                 let it = match source_args.first() {
                     Some(Expr::LocalGet(p)) if self.record_locals.contains(&(fx.module, *p)) => {
-                        self.record_entry(it)
+                        self.record_entry(it, RecordOf::Array)
                     }
                     _ => it,
                 };

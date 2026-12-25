@@ -33,6 +33,17 @@
 //! Once one of them fails, `settle_record_entry` passes the token
 //! (monotone: a released token stays released).
 //!
+//! The same filter serves a for-of over a source annotated `Map` or `Set`
+//! (perry-hir `collection_walk`): `collectionWalkIterator(c, ..)` answers
+//! `undefined`, and the loop reads the entries itself, for a genuine
+//! collection of that kind whose own and inherited `@@iterator` is the
+//! intrinsic one (`js_collection_walk_iterator`). A token born by the builtin
+//! constructor with `born_iteration` is one. No other condition is needed:
+//! the runtime refuses every write that would change the `@@iterator` of
+//! `%Map.prototype%` / `%Set.prototype%`, or `next` / `return` on the
+//! chain of their iterators (a write of an unknown key can only add another
+//! member).
+//!
 //! Rule RP2-false: the array arm (`arrayRecordNeedsIterator(s)` false) sees
 //! `s` only as a value the runtime answers false for
 //! (`Cons::ArrayRecordEntry`). `array_record_enter` answers false only for
@@ -44,27 +55,36 @@ use crate::model::*;
 
 impl Model {
     /// Does the protocol arm of a guarded record never see `t` now?
-    pub(crate) fn record_entry_holds(&self, t: Tok) -> bool {
+    pub(crate) fn record_entry_holds(&self, t: Tok, of: RecordOf) -> bool {
         if t == TOP {
             return false;
         }
         let TokKind::Obj(tm, _) = self.toks[t as usize] else {
             return false;
         };
-        if !self.ordinary_arrays.contains(&tm) {
-            return false;
-        }
-        self.iterates_intrinsically(t)
+        let is = |name| matches!(self.tmpls[tm as usize].kind, TmplKind::BObj { what, .. } if what == name);
+        let born = match of {
+            RecordOf::Array => {
+                return self.ordinary_arrays.contains(&tm) && self.iterates_intrinsically(t);
+            }
+            RecordOf::Map => is("Map"),
+            RecordOf::Set => is("Set"),
+        };
+        born && self.born_iteration(t)
+    }
+
+    /// `born_iteration`, and no write may change the `@@iterator` a builtin
+    /// prototype gives or `%ArrayIteratorPrototype%`'s `next` / `return`
+    /// (`Model::array_proto_iteration_writes`).
+    pub(crate) fn iterates_intrinsically(&self, t: Tok) -> bool {
+        self.born_iteration(t) && self.array_proto_iteration_writes() == (None, None)
     }
 
     /// `t` (an object token) is in no code outside the program (not escaped,
     /// not HARD), has no own `@@iterator` (an `arguments` object: none but
     /// the `%Array.prototype.values%` it is born with, 10.4.4.6 step 7,
-    /// 10.4.4.7 step 20), keeps the chain it was born with,
-    /// and no write may change the `@@iterator` a builtin prototype gives or
-    /// `%ArrayIteratorPrototype%`'s `next` / `return`
-    /// (`Model::array_proto_iteration_writes`).
-    pub(crate) fn iterates_intrinsically(&self, t: Tok) -> bool {
+    /// 10.4.4.7 step 20) and keeps the chain it was born with.
+    fn born_iteration(&self, t: Tok) -> bool {
         if self.is_escaped(t) || self.hard.contains_key(&t) {
             return false;
         }
@@ -89,11 +109,10 @@ impl Model {
         {
             return false;
         }
-        let born_chain = self.proto_node.get(&t).is_none_or(|&pn| {
+        self.proto_node.get(&t).is_none_or(|&pn| {
             let nd = &self.nodes[pn as usize];
             nd.prim == 0 && nd.pts.to_sorted().iter().all(|&p| self.collapsed_end(t, p))
-        });
-        born_chain && self.array_proto_iteration_writes() == (None, None)
+        })
     }
 
     /// Once the worklist is empty: pass every held token that no longer
@@ -104,9 +123,9 @@ impl Model {
         }
         let held = std::mem::take(&mut self.record_entry_held);
         let mut kept = Vec::with_capacity(held.len());
-        for (t, dst) in held {
-            if self.record_entry_holds(t) {
-                kept.push((t, dst));
+        for (t, dst, of) in held {
+            if self.record_entry_holds(t, of) {
+                kept.push((t, dst, of));
             } else {
                 self.add_tok(dst, t);
             }

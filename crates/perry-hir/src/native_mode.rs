@@ -11,12 +11,14 @@ mod expr;
 mod interface;
 pub mod ir;
 mod layout;
+mod library;
 mod memory;
 mod number;
 mod sum;
 
 pub use body::{entries, lower_program, Entry, EntryType, FileError, SourceFile};
 pub use interface::{call_native_object, native_module};
+pub use library::Library;
 
 use anyhow::Result;
 use std::collections::HashSet;
@@ -41,7 +43,7 @@ mod lower_tests;
 mod tests;
 
 /// The npm name and the compiler's own name of the memory package.
-fn is_memory_package(source: &str) -> bool {
+pub fn is_memory_package(source: &str) -> bool {
     matches!(source, "@perryts/native" | "perry/native")
 }
 

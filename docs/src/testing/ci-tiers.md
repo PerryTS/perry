@@ -152,8 +152,13 @@ without adding Rust setup to docs-only PRs.
 `parity-scoped` runs the program cases a PR owns, in auto mode against
 `tests/parity/snapshots/linux-auto/`: each changed case, the subject of each
 changed snapshot, and the subjects that `scripts/test_owners.py`
-maps the changed source to. With nothing selected the job ends after computing
-the selection.
+maps the changed source to. It downloads the compiler and both runtime variants
+from the parallel gap builds, which run even when no gap shard is selected.
+Auto mode selects features from prebuilt archives. A partial rerun that did
+not rerun both producers rebuilds both variants locally: GitHub retains job
+outputs across attempts, but the artifacts expire after one day. Normal runs
+and full reruns skip local build setup and the Cargo cache. A failed download
+remains an error. With no owned cases the job ends after selection.
 
 A compiled source no row owns (the compiler, the heap, the object model) selects
 `language/` and `typescript/` for `gap-suite` instead
@@ -411,8 +416,8 @@ After a consolidation lands, Repository automatically deletes completed runs who
 ### Required WASI command and component execution
 
 The `wasi_execution` plan entry joins the core PR, sweep and full tiers and
-starts five Linux jobs in parallel, so the gate waits for the longest of them
-rather than their sum:
+starts five Linux jobs in parallel. The preview 1 build feeds a sixth job
+that runs alongside the browser and documentation checks:
 
 - `wasi-native` runs the `target-wasi` codegen and link-argument unit tests.
 - `wasi-component-units` runs the component-model unit tests
@@ -421,17 +426,23 @@ rather than their sum:
   runtime, checks the IR ABI, then runs all six smoke cases, twenty acceptance
   cases and ten pinned-Node comparisons.
 - `wasi-execution-p1` builds the same compiler and a wasm32-wasip1 runtime,
-  checks its imports, then runs the preview 1 smoke, acceptance and gap suites
-  and the preview 1 host suite.
+  checks its imports, runs the preview 1 smoke, acceptance and gap suites,
+  and uploads the compiler and archive as one kit.
+- `wasi-p1-host` runs the guest cases with the reference host and the SDK
+  linker (`scripts/wasi_toolchain.sh DEST --sdk-only`), not the Wasmtime CLI.
+  It runs whenever the kit upload succeeds, even if a separate evidence upload
+  failed. The gate still requires both jobs to pass. If a rerun omits the
+  producer, the host reuses its build and import-check commands locally
+  rather than relying on a kit that expires after one day.
 - `wasi-components` builds matching native component tools and instrumented
   runtimes and runs both component harnesses: native hosting, Perry-authored
   guests, resource lifetimes, forced moving GC and direct Rust/Perry
   composition.
 
 Per-case logs, component phase verdicts, source revision and artifacts are
-retained (`wasi-required-<sha>`, `wasi-required-p1-<sha>` and
+retained (`wasi-required-<sha>`, `wasi-required-p1-<sha>`, `wasi-required-p1-host-<sha>` and
 `wasi-components-<sha>`). The required
 `pr-gate` rejects a skipped or missing planned WASI job as well as failures and
-cancellation, for each of the five. Docs-only PRs skip this build. The wider Windows/macOS matrix
+cancellation, for each of the six. Docs-only PRs skip this build. The wider Windows/macOS matrix
 remains in the extended suite. Native component execution is currently
 qualified on Linux.

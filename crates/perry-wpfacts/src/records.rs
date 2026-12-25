@@ -431,7 +431,6 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
         | Cons::EnumKeyAny { .. }
         | Cons::DeleteEnumWhen { .. }
         | Cons::OwnValues { .. }
-        | Cons::JsonOwn { .. }
         | Cons::OwnKeys { .. }
         | Cons::OwnNames { .. }
         | Cons::OwnDescs { .. }

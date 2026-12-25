@@ -1963,6 +1963,25 @@ pub(crate) fn trunc_locals(
         .unwrap_or_default()
 }
 
+/// The for-of loops of module `path` over a source annotated `Map` or `Set`
+/// (source offsets) that walk the collection by index
+/// (`perry_wpfacts` `collection_walks`). Empty under the same conditions as
+/// [`namespace_pair_proven`].
+pub(crate) fn index_walks(
+    pf: &Option<Arc<perry_wpfacts::ProgramFacts>>,
+    path: &Path,
+) -> BTreeSet<u32> {
+    let Some(pf) = pf else {
+        return BTreeSet::new();
+    };
+    if !elide_enabled() || pf.stats.aborted {
+        return BTreeSet::new();
+    }
+    pf.bindings_for(&path.display().to_string())
+        .map(|mb| mb.collection_walks.iter().copied().collect())
+        .unwrap_or_default()
+}
+
 /// Every import name the facts prove to be one `const` of another module is
 /// read as that module's global (`perry_hir::imported_globals`).
 pub(crate) fn link_imported_consts(

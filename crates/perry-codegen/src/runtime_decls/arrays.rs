@@ -456,6 +456,8 @@ pub fn declare_phase_b_arrays(module: &mut LlModule) {
     // Returns a NaN-boxed array JSValue.
     module.declare_function("js_for_of_to_array", DOUBLE, &[DOUBLE]);
     module.declare_function("js_typed_array_for_of_admits", DOUBLE, &[DOUBLE]);
+    module.declare_function("js_collection_walk_iterator", DOUBLE, &[DOUBLE, I32, I32]);
+    module.declare_function("js_collection_walk_entry", DOUBLE, &[DOUBLE, I32]);
 
     declare_phase_b_objects(module);
 }

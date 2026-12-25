@@ -982,8 +982,7 @@ pub extern "C" fn js_array_push_f64(arr: *mut ArrayHeader, value: f64) -> *mut A
             return arr;
         }
         if let Some(recv) = crate::array::subclass::array_object_receiver(arr) {
-            crate::array::subclass::array_object_method(recv, "push", &[value]);
-            return arr;
+            return array_like_method(arr, recv, "push", &[value]);
         }
         return js_array_alloc(0);
     }
@@ -1353,13 +1352,11 @@ fn push_array_spec_path(arr: *mut ArrayHeader, value: f64) -> *mut ArrayHeader {
     if !next.is_null() {
         arr_handle.set_raw_mut_ptr(next);
     }
-    unsafe {
-        let current = clean_arr_ptr_mut(arr_handle.get_raw_mut_ptr::<ArrayHeader>());
-        arr_handle.set_raw_mut_ptr(current);
-        // An inherited setter above can change either integrity condition.
-        if array_is_frozen(current) {
-            push_guard(current, 1);
-        }
+    let current = clean_arr_ptr_mut(arr_handle.get_raw_mut_ptr::<ArrayHeader>());
+    arr_handle.set_raw_mut_ptr(current);
+    // An inherited setter can freeze the array.
+    if array_is_frozen(current) {
+        push_guard(current, 1);
     }
     finish_spec_length(&arr_handle, length + 1)
 }
@@ -2050,13 +2047,14 @@ pub extern "C" fn js_array_delete(arr: *mut ArrayHeader, index: u32) -> i32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_array_shift_f64(arr: *mut ArrayHeader) -> f64 {
     const TAG_UNDEFINED_F64: f64 = f64::from_bits(0x7FFC_0000_0000_0001u64);
-    // Borrowed array-like receiver — see `js_array_pop_f64`.
-    if let Some(recv) = crate::array::plain_object_value(arr) {
-        return crate::array::generic_object_shift(recv);
-    }
-    let arr = clean_arr_ptr_mut(arr);
+    let recv = arr;
+    let arr = clean_arr_ptr_mut(recv);
     if arr.is_null() {
-        return TAG_UNDEFINED_F64;
+        // Borrowed array-like receiver — see `js_array_pop_f64`.
+        return match crate::array::subclass::array_object_receiver(object_word(recv)) {
+            Some(recv) => crate::array::generic_object_shift(recv),
+            None => TAG_UNDEFINED_F64,
+        };
     }
     unsafe {
         let length = (*arr).length;
@@ -2354,13 +2352,38 @@ pub extern "C" fn js_array_unshift_variadic(
 /// #7574 arm of [`js_array_push_f64`]; the fresh empty array returned here
 /// before replaced the binding and dropped the call.
 fn unshift_non_array_receiver(recv: *mut ArrayHeader, items: &[f64]) -> *mut ArrayHeader {
-    match crate::array::subclass::array_object_receiver(recv) {
-        Some(obj) => {
-            crate::array::subclass::array_object_method(obj, "unshift", items);
-            recv
-        }
+    match crate::array::subclass::array_object_receiver(object_word(recv)) {
+        Some(obj) => array_like_method(recv, obj, "unshift", items),
         None => js_array_alloc(0),
     }
+}
+
+/// Run a growing method on the array-like object `obj` and return `recv`, the
+/// same receiver as the caller passed it. Accessors on the receiver may
+/// collect, so it is returned from its root; `recv` is a tagged value or a raw
+/// address, and each is rooted as what it is.
+#[cold]
+#[inline(never)]
+fn array_like_method(
+    recv: *mut ArrayHeader,
+    obj: f64,
+    method: &str,
+    items: &[f64],
+) -> *mut ArrayHeader {
+    let scope = gc::RuntimeHandleScope::new();
+    let run = || crate::array::subclass::array_object_method(obj, method, items);
+    if recv as u64 & !value::POINTER_MASK == 0 {
+        scope.root_raw_mut_ptr(recv).across_mut(run).1
+    } else {
+        let receiver = scope.root_nanbox_f64(f64::from_bits(recv as u64));
+        receiver.across_nanbox(run).1.to_bits() as *mut ArrayHeader
+    }
+}
+
+/// The receiver word of the array-like arms: null for a value whose kind is no
+/// object.
+fn object_word(recv: *mut ArrayHeader) -> *const ArrayHeader {
+    crate::array::array_receiver_addr(recv) as *const ArrayHeader
 }
 
 fn unshift_array_spec_path(arr: *mut ArrayHeader, items: &[f64]) -> *mut ArrayHeader {
@@ -2397,13 +2420,11 @@ fn unshift_array_spec_path(arr: *mut ArrayHeader, items: &[f64]) -> *mut ArrayHe
         shift_array_spec_set(&arr_handle, index as u32, value);
     }
 
-    unsafe {
-        let current = clean_arr_ptr_mut(arr_handle.get_raw_mut_ptr::<ArrayHeader>());
-        arr_handle.set_raw_mut_ptr(current);
-        // Getters/setters in the indexed moves may have changed this state.
-        if array_is_frozen(current) {
-            throw_frozen_array_mutation();
-        }
+    let current = clean_arr_ptr_mut(arr_handle.get_raw_mut_ptr::<ArrayHeader>());
+    arr_handle.set_raw_mut_ptr(current);
+    // Getters/setters in the indexed moves may have changed this state.
+    if array_is_frozen(current) {
+        throw_frozen_array_mutation();
     }
     finish_spec_length(&arr_handle, new_length)
 }

@@ -55,6 +55,7 @@ import argparse
 import re
 import sys
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Callable, Iterable
 
@@ -80,6 +81,16 @@ class MissingRegistry(Exception):
 # proves the fixture is well-formed, not that the gate works. This runs the real
 # mechanism definitions over the real registries with one file added.
 # ---------------------------------------------------------------------------
+@dataclass
+class _Snapshot:
+    """Disk facts shared by the virtual overlays of a single scan."""
+
+    globs: dict[str, set[str]] = field(default_factory=dict)
+    exists: dict[str, bool] = field(default_factory=dict)
+    contents: dict[str, str] = field(default_factory=dict)
+    modules: dict[str, set[str]] = field(default_factory=dict)
+
+
 class Tree:
     def __init__(
         self,
@@ -87,27 +98,35 @@ class Tree:
         added: Iterable[str] = (),
         removed: Iterable[str] = (),
         overrides: dict[str, str] | None = None,
+        *,
+        snapshot: _Snapshot | None = None,
     ) -> None:
         self.root = root
         self.added = set(added)
         self.removed = set(removed)
         self.overrides = dict(overrides or {})
+        self._snapshot = snapshot or _Snapshot()
 
     def glob(self, pattern: str) -> list[str]:
-        hits = {
-            p.relative_to(self.root).as_posix()
-            for p in self.root.glob(pattern)
-            if p.is_file()
-        }
-        hits |= {a for a in self.added if _fnmatch_path(a, pattern)}
-        return sorted(hits - self.removed)
+        globs = self._snapshot.globs
+        if pattern not in globs:
+            globs[pattern] = {
+                p.relative_to(self.root).as_posix()
+                for p in self.root.glob(pattern)
+                if p.is_file()
+            }
+        added = {a for a in self.added if _fnmatch_path(a, pattern)}
+        return sorted((globs[pattern] | added) - self.removed)
 
     def exists(self, rel: str) -> bool:
         if rel in self.removed:
             return False
         if rel in self.added or rel in self.overrides:
             return True
-        return (self.root / rel).is_file()
+        exists = self._snapshot.exists
+        if rel not in exists:
+            exists[rel] = (self.root / rel).is_file()
+        return exists[rel]
 
     def read(self, rel: str) -> str:
         if rel in self.overrides:
@@ -116,10 +135,21 @@ class Tree:
             raise MissingRegistry(rel)
         if rel in self.added:
             return ""
-        path = self.root / rel
-        if not path.is_file():
-            raise MissingRegistry(rel)
-        return path.read_text(encoding="utf-8", errors="ignore")
+        contents = self._snapshot.contents
+        if rel not in contents:
+            if not self.exists(rel):
+                raise MissingRegistry(rel)
+            contents[rel] = (self.root / rel).read_text(encoding="utf-8", errors="ignore")
+        return contents[rel]
+
+    def declares(self, text: str, stem: str) -> bool:
+        # An overlay can replace a registry without changing its path.
+        if not re.fullmatch(r"\w+", stem):
+            return re.search(_MOD_RE % re.escape(stem), text, re.M) is not None
+        modules = self._snapshot.modules
+        if text not in modules:
+            modules[text] = set(_MOD_NAMES.findall(text))
+        return stem in modules[text]
 
 
 def _fnmatch_path(path: str, pattern: str) -> bool:
@@ -170,6 +200,7 @@ def _read_toml_paths(tree: Tree, rel: str, key: str) -> set[str]:
 
 
 _MOD_RE = r"^[^\S\n]*(?:pub(?:\([^)]*\))?[^\S\n]+)?mod[^\S\n]+%s[^\S\n]*[;{]"
+_MOD_NAMES = re.compile(_MOD_RE % r"(\w+)", re.M)
 
 
 def _rust_module_is_declared(
@@ -189,14 +220,13 @@ def _rust_module_is_declared(
     `resolve/tests.rs`, two levels above. A checker that stopped at the
     immediate parent would report a live test as dark — and a false positive on
     a gate like this one gets the gate disabled, so the walk goes all the way up
-    to the crate root. It is still only a couple of file reads per candidate.
+    to the crate root.
     """
     if rel in seen:
         return False
     seen = seen | {rel}
     path = Path(rel)
     stem = path.stem
-    decl = re.compile(_MOD_RE % re.escape(stem), re.M)
     # crates/<crate>/… — stop at the crate directory.
     parts = path.parts
     floor = 2 if len(parts) > 2 and parts[0] == "crates" else 0
@@ -207,7 +237,7 @@ def _rust_module_is_declared(
             if not tree.exists(cand) or cand == rel:
                 continue
             text = tree.read(cand)
-            if decl.search(text):
+            if tree.declares(text, stem):
                 return True
             # `#[path = "…"]` can point at this file under any module name.
             for target in re.findall(r'#\[path\s*=\s*"([^"]+)"\]', text):
@@ -219,10 +249,13 @@ def _rust_module_is_declared(
     for source in tree.glob((path.parent / "*.rs").as_posix()):
         if source == rel:
             continue
+        text = tree.read(source)
+        if "#[path" not in text:
+            continue
         targets = re.findall(
             r'^\s*#\[path\s*=\s*"([^"]+)"\]\s*'
             r'(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*;',
-            tree.read(source), re.M,
+            text, re.M,
         )
         if any((Path(source).parent / target).as_posix() == rel for target in targets):
             if _rust_module_is_declared(tree, source, seen):
@@ -423,8 +456,8 @@ def evaluate(tree: Tree, m: Mechanism, exclusions: dict[str, str] | None = None)
         paths = [
             p
             for p in paths
-            if not (len(Path(p).parts) == 4 and Path(p).parts[2] == "tests")
-            and Path(p).name != "mod.rs"
+            if not (p.count("/") == 3 and p.split("/")[2] == "tests")
+            and not p.endswith("/mod.rs")
         ]
     res.n_candidates = len(paths)
 
@@ -528,6 +561,9 @@ _PLANT = {
 
 
 def _self_test(root: Path) -> int:
+    import tempfile
+    from unittest.mock import patch
+
     failures: list[str] = []
     cases = 0
 
@@ -537,6 +573,25 @@ def _self_test(root: Path) -> int:
         if not cond:
             failures.append("%s%s" % (name, (": " + detail) if detail else ""))
 
+    with tempfile.TemporaryDirectory() as tmp:
+        fixture = Path(tmp)
+        registry = fixture / "suite.rs"
+        registry.write_text("mod first;\npub(crate) mod second;\n", encoding="utf-8")
+        snapshot = _Snapshot()
+        tree = Tree(fixture, snapshot=snapshot)
+        with patch.object(Path, "read_text", autospec=True, side_effect=Path.read_text) as read:
+            for name in ("first", "second"):
+                check(f"find declaration for {name}", _rust_module_is_declared(tree, f"suite/{name}.rs"))
+            check("read a shared Rust registry once", read.call_count == 1)
+        overlay = Tree(fixture, overrides={"suite.rs": "mod first;"}, snapshot=snapshot)
+        check("a replaced registry hides the removed declaration",
+              not _rust_module_is_declared(overlay, "suite/second.rs"))
+        check("an override does not poison the disk view",
+              _rust_module_is_declared(tree, "suite/second.rs"))
+        registry.write_text("mod first;\n", encoding="utf-8")
+        check("a new scan sees disk edits", not _rust_module_is_declared(Tree(fixture), "suite/second.rs"))
+
+    view = partial(Tree, root, snapshot=_Snapshot())
     for m in MECHANISMS:
         planted = _PLANT[m.id]
         if (root / planted).exists():
@@ -547,11 +602,11 @@ def _self_test(root: Path) -> int:
             continue
 
         # 1. green on the real tree.
-        clean = evaluate(Tree(root), m)
+        clean = evaluate(view(), m)
         check("%s clean" % m.id, not clean.problems, "; ".join(clean.problems))
 
         # 2. ★ RED with one unregistered file planted — the whole point.
-        red = evaluate(Tree(root, added=[planted]), m)
+        red = evaluate(view(added=[planted]), m)
         check(
             "%s goes red on a planted dark file" % m.id,
             any("DARK TEST %s" % planted in p for p in red.problems),
@@ -569,7 +624,7 @@ def _self_test(root: Path) -> int:
         #     `_rust_module_is_declared` and never subtracted `exclusions`, so
         #     an excluded Rust file stayed reported as dark.
         excused = evaluate(
-            Tree(root, added=[planted]), m, exclusions={m.key(planted): "self-test"}
+            view(added=[planted]), m, exclusions={m.key(planted): "self-test"}
         )
         check(
             "%s excluding the planted file clears it" % m.id,
@@ -579,15 +634,15 @@ def _self_test(root: Path) -> int:
 
         # 3. green again once it is gone — proves step 2 was the plant and not
         #    some ambient breakage.
-        again = evaluate(Tree(root), m)
+        again = evaluate(view(), m)
         check("%s green again" % m.id, not again.problems, "; ".join(again.problems))
 
         # 4. ★ an empty/shrunken candidate set FAILS. This is the hazard-4 arm:
         #    without it, a stale glob makes every future run vacuously green.
         all_paths: list[str] = []
         for pattern in m.candidates:
-            all_paths.extend(Tree(root).glob(pattern))
-        empty = evaluate(Tree(root, removed=all_paths), m)
+            all_paths.extend(view().glob(pattern))
+        empty = evaluate(view(removed=all_paths), m)
         check(
             "%s fails on a collapsed candidate set" % m.id,
             any("candidate set COLLAPSED" in p for p in empty.problems),
@@ -596,7 +651,7 @@ def _self_test(root: Path) -> int:
 
         # 5. a stale exclusion fails.
         stale = evaluate(
-            Tree(root), m, exclusions={"no/such/file.ts": "deliberately bogus"}
+            view(), m, exclusions={"no/such/file.ts": "deliberately bogus"}
         )
         check(
             "%s fails on a stale exclusion" % m.id,
@@ -606,10 +661,10 @@ def _self_test(root: Path) -> int:
 
         # 6. a registry entry pointing at nothing fails.
         if m.check_reverse:
-            body = Tree(root).read(m.registry)
+            body = view().read(m.registry)
             keyname = "source" if m.id == "compiler-output-workloads" else "path"
             body += '\n%s = "no/such/registered/file.ts"\n' % keyname
-            rotted = evaluate(Tree(root, overrides={m.registry: body}), m)
+            rotted = evaluate(view(overrides={m.registry: body}), m)
             check(
                 "%s fails on a rotted registry entry" % m.id,
                 any("ROTTED ENTRY" in p for p in rotted.problems),
@@ -619,7 +674,7 @@ def _self_test(root: Path) -> int:
         # 6b. a missing registry file (deleted or renamed) FAILS by name,
         #     instead of an unhandled FileNotFoundError crashing the script.
         if m.id != "rust-test-modules":
-            missing = evaluate(Tree(root, removed=[m.registry]), m)
+            missing = evaluate(view(removed=[m.registry]), m)
             check(
                 "%s fails on a missing registry file" % m.id,
                 any("MISSING REGISTRY" in p for p in missing.problems),
@@ -639,7 +694,7 @@ def _self_test(root: Path) -> int:
     if (root / inline).is_file():
         check(
             "a `mod` in an inline block two levels up still counts",
-            _rust_module_is_declared(Tree(root), inline),
+            _rust_module_is_declared(view(), inline),
         )
     else:
         failures.append(
@@ -651,14 +706,14 @@ def _self_test(root: Path) -> int:
     owner = "crates/perry-runtime/src/gc/tests/rooted_define_property.rs"
     declaration = '#[path = "rooted_array_accessors.rs"]\nmod array_rebind;'
     check("sibling path-attributed module is live",
-          _rust_module_is_declared(Tree(root), aliased))
+          _rust_module_is_declared(view(), aliased))
     check("removing its actual declaration makes the alias dark",
-          not _rust_module_is_declared(Tree(root, overrides={
-              owner: Tree(root).read(owner).replace(declaration, "")
+          not _rust_module_is_declared(view(overrides={
+              owner: view().read(owner).replace(declaration, "")
           }), aliased))
     a = "crates/perry-runtime/src/gc/tests/selftest_alias_a.rs"
     b = "crates/perry-runtime/src/gc/tests/selftest_alias_b.rs"
-    cycle = Tree(root, added=[a, b], overrides={
+    cycle = view(added=[a, b], overrides={
         a: '#[path = "selftest_alias_b.rs"]\nmod child;',
         b: '#[path = "selftest_alias_a.rs"]\nmod child;',
     })

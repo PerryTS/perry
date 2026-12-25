@@ -8,6 +8,7 @@
 #   wasi-sdk   clang + wasm-ld + the wasm32-wasip2 sysroot: compiles the
 #              runtime's C for WASI and links `perry compile --target wasi`.
 #   wasmtime   the WASI host the smoke test runs programs under.
+# Pass --sdk-only after the destination when the caller supplies its own host.
 #
 # Versions are adopted only once they are older than the repo's soak window
 # (scripts/soak/constants.mts): wasi-sdk 34 was published 2026-08-25 and
@@ -17,6 +18,11 @@
 # https://github.com/bytecodealliance/wasmtime/releases/tag/v48.0.0
 
 set -euo pipefail
+
+if [[ $# -gt 2 || ( $# == 2 && $2 != --sdk-only ) ]]; then
+  echo "usage: scripts/wasi_toolchain.sh [DEST [--sdk-only]]" >&2
+  exit 2
+fi
 
 DEST="$(mkdir -p "${1:-.cache/wasi}" && cd "${1:-.cache/wasi}" && pwd)"
 
@@ -74,15 +80,19 @@ fetch "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-$WASI_
   "$WASI_SDK_SHA256" "$sdk.tar.gz"
 [[ -x "$DEST/$sdk/bin/clang" ]] || tar -xzf "$DEST/$sdk.tar.gz" -C "$DEST"
 
-wt="wasmtime-v$WASMTIME_VERSION-$wt_platform"
-fetch "https://github.com/bytecodealliance/wasmtime/releases/download/v$WASMTIME_VERSION/$wt.tar.xz" \
-  "$WASMTIME_SHA256" "$wt.tar.xz"
-[[ -x "$DEST/$wt/wasmtime" ]] || tar -xJf "$DEST/$wt.tar.xz" -C "$DEST"
+if [[ "${2:-}" != --sdk-only ]]; then
+  wt="wasmtime-v$WASMTIME_VERSION-$wt_platform"
+  fetch "https://github.com/bytecodealliance/wasmtime/releases/download/v$WASMTIME_VERSION/$wt.tar.xz" \
+    "$WASMTIME_SHA256" "$wt.tar.xz"
+  [[ -x "$DEST/$wt/wasmtime" ]] || tar -xJf "$DEST/$wt.tar.xz" -C "$DEST"
+fi
 
 # This output is evaluated by bash callers; quote paths including spaces,
 # apostrophes and shell metacharacters without changing their values.
 printf 'export WASI_SDK_PATH=%q\n' "$DEST/$sdk"
-printf 'export WASMTIME=%q\n' "$DEST/$wt/wasmtime"
+if [[ "${2:-}" != --sdk-only ]]; then
+  printf 'export WASMTIME=%q\n' "$DEST/$wt/wasmtime"
+fi
 printf 'export CC_wasm32_wasip2=%q\n' "$DEST/$sdk/bin/clang"
 printf 'export AR_wasm32_wasip2=%q\n' "$DEST/$sdk/bin/llvm-ar"
 printf -v wasi_sysroot_flag '%q' "--sysroot=$DEST/$sdk/share/wasi-sysroot"

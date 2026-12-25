@@ -989,18 +989,13 @@ jobs:
         if: ${{ !cancelled() }}
         run: python3 scripts/gc_evacuation_liveness_assert.py --self-test
 
-      # The wasm32 ABI table (crates/perry-codegen/src/wasm32/runtime_abi.tsv) is
-      # derived from the runtime's extern signatures. Checked only in the
-      # path-filtered, non-required wasi-check workflow, it went stale four times on
-      # 2026-09-27 alone and turned wasi-check red on every PR. Text-only (~30 s, no build):
-      # a PR that changes a runtime signature regenerates the table itself
-      # (`python3 scripts/runtime_abi_check.py --emit-wasm-abi`).
+      # Both checks read the same extern signatures. The wasm32 table must
+      # stay current even on PRs that do not trigger the WASI workflow.
       - name: Native runtime ABI consistency
         if: ${{ !cancelled() }}
         run: |
           python3 scripts/runtime_abi_check.py --self-test
-          python3 scripts/runtime_abi_check.py --check-native
-          python3 scripts/runtime_abi_check.py --check-wasm-abi
+          python3 scripts/runtime_abi_check.py --check-wasm-abi --check-native
 
       # Node is a correctness input (see CLAUDE.md "TypeScript Parity Status"):
       # an oracle that cannot run a gap test drops it from the gate instead of
@@ -1068,8 +1063,7 @@ jobs:
       - name: Raw-handle debt ratchet
         if: ${{ !cancelled() }}
         run: |
-          python3 scripts/raw_handle_debt.py --self-test
-          python3 scripts/raw_handle_debt.py
+          python3 scripts/raw_handle_debt.py --self-test --check
 
       # #10654. A recursive HIR Expr walker whose catch-all skips children
       # compiles unchanged when a variant is added and then misses it. Lists
@@ -1790,22 +1784,19 @@ jobs:
               python3 scripts/runtime_test_batches.py --lib
             fi
             export CARGO_BUILD_JOBS=1
-            rest="$(printf '%s\n' "$scope" | grep -vx 'perry-runtime' \
-              | python3 scripts/ci_test_scope.py --with-tests || true)"
+            rest="$(printf '%s\n' "$scope" | sed '/^perry-runtime$/d' \
+              | python3 scripts/ci_test_scope.py --with-tests --targets)"
             echo "Crates with unit tests in scope:"; printf '%s\n' "$rest"
-            for package in $rest; do
-              # `cargo test --lib` errors on a bin-only crate (perry), so pick
-              # the target filter per package: --lib --bins when it has a lib
-              # (lenient if it has no bins), else --bins.
-              if printf '%s\n' "$package" | python3 scripts/ci_test_scope.py --has-lib; then
-                target_filter="--lib --bins"
-              else
-                target_filter="--bins"
-              fi
-              echo "::group::cargo test $target_filter -p $package"
-              cargo test $target_filter -p "$package"
+            while read -r package targets; do
+              [[ -n "$package" ]] || continue
+              echo "::group::cargo test $targets -p $package"
+              case "$targets" in
+                '--lib --bins') cargo test --lib --bins -p "$package" ;;
+                '--bins') cargo test --bins -p "$package" ;;
+                *) echo "::error::unexpected targets for $package: $targets"; exit 1 ;;
+              esac </dev/null # A test reading stdin must not consume the next package.
               echo "::endgroup::"
-            done
+            done <<< "$rest"
           fi
 
       # #8113 — the perry-ffi <-> perry-runtime ABI mirror, which had NEVER
@@ -3237,6 +3228,8 @@ jobs:
     needs: plan
     if: fromJSON(needs.plan.outputs.plan).jobs.gap_suite
     runs-on: ubuntu-latest
+    outputs:
+      attempt: ${{ github.run_attempt }}
     steps:
       - name: Checkout repository (inline git)
         shell: bash
@@ -3301,6 +3294,8 @@ jobs:
     runs-on: ubuntu-latest
     # A hang bound well above a cold build of the instrumented graph.
     timeout-minutes: 60
+    outputs:
+      attempt: ${{ github.run_attempt }}
     steps:
       - name: Checkout repository (inline git)
         shell: bash
@@ -3650,7 +3645,7 @@ jobs:
   # parity-scoped: the program cases this PR's diff owns (scripts/test_owners.py),
   # in auto mode against tests/parity/snapshots/linux-auto/. PR tier only.
   parity-scoped:
-    needs: plan
+    needs: [plan, gap-suite-build, gap-suite-build-instr]
     if: fromJSON(needs.plan.outputs.plan).jobs.parity_scoped
     runs-on: ubuntu-latest
     timeout-minutes: 300
@@ -3680,6 +3675,8 @@ jobs:
       - name: Select the program cases this PR owns
         id: scope
         env:
+          FAST_ATTEMPT: ${{ needs.gap-suite-build.outputs.attempt }}
+          INSTR_ATTEMPT: ${{ needs.gap-suite-build-instr.outputs.attempt }}
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -3691,9 +3688,17 @@ jobs:
             --expected-head "$PR_HEAD_SHA" | python3 scripts/test_owners.py)"
           printf '%s\n' "${selectors:-(none)}"
           { echo 'selectors<<PERRY_EOF'; printf '%s\n' "$selectors"; echo 'PERRY_EOF'; } >> "$GITHUB_OUTPUT"
-      # Two release target dirs (plain + instr) overflow a runner's free disk.
+          # A job-only retry can outlive the one-day artifacts. Never mix a
+          # fresh build with an older one or mask a failed download.
+          if [[ -n "$selectors" ]]; then
+            if [[ "$FAST_ATTEMPT" == "$GITHUB_RUN_ATTEMPT" && "$INSTR_ATTEMPT" == "$GITHUB_RUN_ATTEMPT" ]]; then
+              echo "build_source=artifact" >> "$GITHUB_OUTPUT"
+            else
+              echo "build_source=local" >> "$GITHUB_OUTPUT"
+            fi
+          fi
       - name: Free up disk space (Linux)
-        if: steps.scope.outputs.selectors != ''
+        if: steps.scope.outputs.build_source == 'local'
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
       - name: Install Rust toolchain
         if: steps.scope.outputs.selectors != ''
@@ -3701,7 +3706,7 @@ jobs:
       - uses: ./.github/actions/setup-llvm23
         if: steps.scope.outputs.selectors != ''
       - uses: ./.github/actions/perry-rust-cache
-        if: steps.scope.outputs.selectors != ''
+        if: steps.scope.outputs.build_source == 'local'
         with:
           key: gap-suite-build
       - name: Setup Node.js
@@ -3712,12 +3717,27 @@ jobs:
       - name: Install the npm packages the oracle imports
         if: steps.scope.outputs.selectors != ''
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Build compiler + runtime archives
-        if: steps.scope.outputs.selectors != ''
+      - name: Rebuild both variants on a partial retry
+        if: steps.scope.outputs.build_source == 'local'
         run: |
           cargo build-perry --release
-          scripts/gc_call_effects/sidecars.sh target/release
-          scripts/build_instr_runtime.sh
+          # Staging the instrumented archives generates sidecars for both variants.
+          PERRY_INSTR_BUILD_ONLY=0 scripts/build_instr_runtime.sh
+      - name: Download the shared fast-mode build
+        if: steps.scope.outputs.build_source == 'artifact'
+        uses: ./.github/actions/perry/actions/download-artifact # v8
+        with:
+          name: gap-suite-fast-build
+          path: target/release
+      - name: Download the instrumented build
+        if: steps.scope.outputs.build_source == 'artifact'
+        uses: ./.github/actions/perry/actions/download-artifact # v8
+        with:
+          name: gap-suite-instr-build
+          path: target/release
+      - name: Ensure the downloaded compiler is executable
+        if: steps.scope.outputs.build_source == 'artifact'
+        run: chmod +x target/release/perry
       - name: Run the selected cases (auto mode)
         if: steps.scope.outputs.selectors != ''
         env:
@@ -5176,8 +5196,8 @@ jobs:
   # ---------------------------------------------------------------------------
   # The `wasi_execution` plan entry starts five parallel WASI jobs (wasi-native,
   # wasi-component-units, wasi-execution, wasi-execution-p1, wasi-components) so
-  # the PR gate waits for the
-  # longest one, not their sum; `gate` requires each planned one. Each keeps
+  # the PR gate waits for the longest path, not their sum. The preview 1 kit
+  # also feeds wasi-p1-host. `gate` requires each planned job. Each keeps
   # its own rust-cache key: they compile different units, and one shared key
   # would hold whichever job saved first.
   wasi-native:
@@ -5369,6 +5389,8 @@ jobs:
     permissions:
       contents: read
     needs: plan
+    outputs:
+      kit_attempt: ${{ steps.kit_upload.outcome == 'success' && github.run_attempt || '' }}
     if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs.wasi_execution
     runs-on: ubuntu-latest
     timeout-minutes: 120
@@ -5411,7 +5433,7 @@ jobs:
       with:
         node-version-file: .node-version
     - name: Build perry with the WASI target
-      run: cargo build --locked --profile perry-dev -p perry --features target-wasi
+      run: &p1_compiler cargo build --locked --profile perry-dev -p perry --features target-wasi
     - name: Install the WASI toolchain
       shell: bash
       run: |
@@ -5423,7 +5445,7 @@ jobs:
     - name: Build the bundled runtime for wasm32-wasip1 and check its imports
       id: p1_runtime
       shell: bash
-      run: |
+      run: &p1_runtime |
         python scripts/wasi_imports_check.py --self-test
         archive="$(python scripts/wasi_build_runtime.py wasm32-wasip1 | sed -n 's/^WASI archive: //p' | tail -n 1)"
         # The archive carries the opt-in perry_net and perry_host imports in their
@@ -5448,17 +5470,6 @@ jobs:
         grep -q '^ok stdin ' target/wasi-validation/p1-acceptance.log
         grep -q '^ok stdin_busy_loop ' target/wasi-validation/p1-acceptance.log
         python scripts/wasi_run.py "$compiler" --flavour p1 --suite gap --output target/wasi-validation/p1-gap --keep-intermediates
-    - name: wasip1 programs under the reference preview 1 host
-      shell: bash
-      run: |
-        manifest=tests/integration/wasi/p1-host/Cargo.toml
-        cargo build --locked --manifest-path "$manifest"
-        cargo test --locked --manifest-path "$manifest" 2>&1 | tee target/wasi-validation/p1-host-unit.log
-        ran=$(awk '/^test result: ok\./ { n += $4 } END { print n + 0 }' target/wasi-validation/p1-host-unit.log)
-        test "$ran" -ge 22 || { echo "the host crate ran $ran tests, expected at least 22"; exit 1; }
-        python tests/integration/wasi/p1-host/suite.py target/perry-dev/perry \
-          --host tests/integration/wasi/p1-host/target/debug/perry-p1-host \
-          --output target/wasi-validation/p1-host --min-cases 26
     - name: Retain WASI preview 1 execution evidence
       uses: ./.github/actions/perry/actions/upload-artifact
       with:
@@ -5466,16 +5477,17 @@ jobs:
         retention-days: '7'
         path: target/wasi-validation/
       if: always()
-    # Last on purpose: a failure here cannot skip any suite above.
-    - name: Stage the compiler and wasip1 archive for web-runtime-browser
+    # Stage last so an upload failure cannot skip the preview 1 command suites.
+    - name: Stage the compiler and wasip1 archive for web and host tests
       id: kit_stage
       if: ${{ !cancelled() }}
       env:
         ARCHIVE: ${{ steps.p1_runtime.outputs.archive }}
-      run: |
+      run: &p1_stage |
         mkdir -p target/web-runtime-kit
         cp target/perry-dev/perry "$ARCHIVE" target/web-runtime-kit/
-    - name: Hand the compiler and wasip1 archive to web-runtime-browser
+    - name: Hand the compiler and wasip1 archive to web and host tests
+      id: kit_upload
       if: ${{ !cancelled() && steps.kit_stage.outcome == 'success' }}
       uses: ./.github/actions/perry/actions/upload-artifact
       with:
@@ -5483,6 +5495,109 @@ jobs:
         retention-days: '1'
         path: target/web-runtime-kit/
         if-no-files-found: error
+
+  # Once the preview 1 kit exists, the reference host and the two web jobs
+  # can consume it independently. None needs the other runners' test results.
+  wasi-p1-host:
+    name: wasi-p1-host
+    permissions:
+      contents: read
+    needs: [plan, wasi-execution-p1]
+    # A failed evidence upload does not invalidate a successfully published kit.
+    if: >-
+      !cancelled() && needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs.wasi_execution &&
+      needs.wasi-execution-p1.outputs.kit_attempt != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      # One rustc job per vCPU of the standard Linux runner.
+      CARGO_BUILD_JOBS: '4'
+      CARGO_INCREMENTAL: '0'
+    steps:
+    - name: Checkout repository (inline git)
+      shell: bash
+      env:
+        CHECKOUT_REF: ${{ github.sha }}
+        CHECKOUT_DEPTH: '1'
+        CHECKOUT_TOKEN: ${{ github.token }}
+        CHECKOUT_PERSIST_CREDENTIALS: 'false'
+      run: |
+        set -euo pipefail
+        git init
+        git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+        auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$CHECKOUT_TOKEN" | base64 | tr -d '\n')"
+        if [[ "$CHECKOUT_DEPTH" == "0" ]]; then
+          git -c http.https://github.com/.extraheader="$auth_header" fetch --force --tags origin
+          git checkout --force --detach "$CHECKOUT_REF"
+        else
+          git -c http.https://github.com/.extraheader="$auth_header" fetch --no-tags --force --depth "$CHECKOUT_DEPTH" origin "$CHECKOUT_REF"
+          git checkout --force --detach FETCH_HEAD
+        fi
+        if [[ "$CHECKOUT_PERSIST_CREDENTIALS" == "true" ]]; then
+          git config http.https://github.com/.extraheader "$auth_header"
+        fi
+    - name: Install Rust toolchain
+      run: rustup toolchain install nightly-2026-11-15 --profile minimal
+    - uses: ./.github/actions/setup-llvm23
+    - uses: ./.github/actions/perry-rust-cache
+      with:
+        key: wasi-p1-host
+        workspaces: tests/integration/wasi/p1-host
+        save: "true"
+    - name: Install the WASI SDK for linking
+      shell: bash
+      run: |
+        toolchain_env="$(./scripts/wasi_toolchain.sh "$RUNNER_TEMP/wasi" --sdk-only)"
+        eval "$toolchain_env"
+        for key in WASI_SDK_PATH CC_wasm32_wasip1 AR_wasm32_wasip1 CFLAGS_wasm32_wasip1 CC_SHELL_ESCAPED_FLAGS; do
+          printf '%s=%s\n' "$key" "${!key}" >> "$GITHUB_ENV"
+        done
+    - name: Fetch the compiler and wasip1 archive
+      if: needs.wasi-execution-p1.outputs.kit_attempt == github.run_attempt
+      uses: ./.github/actions/perry/actions/download-artifact
+      with:
+        name: web-runtime-kit-${{ github.sha }}
+        path: target/web-runtime-kit
+    # A host-only retry can outlive the one-day kit. Reuse the producer recipes
+    # rather than ignoring an artifact download or validation failure.
+    - name: Install the preview 1 target for a local rebuild
+      if: needs.wasi-execution-p1.outputs.kit_attempt != github.run_attempt
+      run: rustup target add wasm32-wasip1
+    - name: Rebuild the compiler for a host-only retry
+      if: needs.wasi-execution-p1.outputs.kit_attempt != github.run_attempt
+      run: *p1_compiler
+    - name: Rebuild and verify the preview 1 runtime
+      id: p1_runtime
+      if: needs.wasi-execution-p1.outputs.kit_attempt != github.run_attempt
+      shell: bash
+      run: *p1_runtime
+    - name: Stage the rebuilt kit
+      if: needs.wasi-execution-p1.outputs.kit_attempt != github.run_attempt
+      env:
+        ARCHIVE: ${{ steps.p1_runtime.outputs.archive }}
+      run: *p1_stage
+    - name: wasip1 programs under the reference preview 1 host
+      shell: bash
+      run: |
+        mkdir -p target/wasi-validation
+        chmod +x target/web-runtime-kit/perry
+        test -s target/web-runtime-kit/libperry_runtime.a
+        manifest=tests/integration/wasi/p1-host/Cargo.toml
+        cargo build --locked --manifest-path "$manifest"
+        cargo test --locked --manifest-path "$manifest" 2>&1 | tee target/wasi-validation/p1-host-unit.log
+        ran=$(awk '/^test result: ok\./ { n += $4 } END { print n + 0 }' target/wasi-validation/p1-host-unit.log)
+        test "$ran" -ge 22 || { echo "the host crate ran $ran tests, expected at least 22"; exit 1; }
+        export PERRY_RUNTIME_DIR="$PWD/target/web-runtime-kit"
+        python tests/integration/wasi/p1-host/suite.py target/web-runtime-kit/perry \
+          --host tests/integration/wasi/p1-host/target/debug/perry-p1-host \
+          --output target/wasi-validation/p1-host --min-cases 26
+    - name: Retain WASI preview 1 host evidence
+      uses: ./.github/actions/perry/actions/upload-artifact
+      with:
+        name: wasi-required-p1-host-${{ github.sha }}
+        retention-days: '7'
+        path: target/wasi-validation/
+      if: always()
 
   # tests/web-runtime/ in Chromium and WebKit, against what wasi-execution-p1
   # built. A needs entry of the gate: when the plan selects it, anything but
@@ -5807,6 +5922,7 @@ jobs:
       - wasi-component-units
       - wasi-execution
       - wasi-execution-p1
+      - wasi-p1-host
       - wasi-components
       - web-runtime-browser
       - web-doc-examples
@@ -5837,8 +5953,14 @@ jobs:
             echo "::error::the mandatory no-Tokio gate did not pass ($tokio_result)."
             exit 1
           fi
+          parity_planned="$(echo "$NEEDS" | jq -r '.plan.outputs.plan | fromjson | .jobs.parity_scoped')"
+          parity_result="$(echo "$NEEDS" | jq -r '.["parity-scoped"].result')"
+          if [ "$parity_planned" = "true" ] && [ "$parity_result" != "success" ]; then
+            echo "::error::planned parity-scoped did not pass ($parity_result)."
+            exit 1
+          fi
           wasi_planned="$(echo "$NEEDS" | jq -r '.plan.outputs.plan | fromjson | .jobs.wasi_execution')"
-          for wasi_job in wasi-native wasi-component-units wasi-execution wasi-execution-p1 wasi-components; do
+          for wasi_job in wasi-native wasi-component-units wasi-execution wasi-execution-p1 wasi-p1-host wasi-components; do
             wasi_result="$(echo "$NEEDS" | jq -r --arg j "$wasi_job" '.[$j].result')"
             if [ "$wasi_planned" = "true" ] && [ "$wasi_result" != "success" ]; then
               echo "::error::planned $wasi_job did not pass ($wasi_result)."

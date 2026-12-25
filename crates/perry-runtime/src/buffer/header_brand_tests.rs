@@ -3,7 +3,7 @@
 //! needs that a table lookup did not.
 
 use super::header::*;
-use crate::gc::{GC_TYPE_BUFFER, GC_TYPE_BUFFER_UINT8ARRAY};
+use crate::gc::GC_TYPE_BUFFER_UINT8ARRAY;
 
 fn brand(addr: usize) -> Option<u8> {
     buffer_family_type(addr)

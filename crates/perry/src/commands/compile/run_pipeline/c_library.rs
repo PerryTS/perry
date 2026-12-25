@@ -1,0 +1,248 @@
+//! `--output-type cdylib`: a shared C library made of the program's native
+//! files and nothing else. There is no runtime in it, so C code only has to
+//! load it.
+
+use super::*;
+use object::{Object, ObjectSymbol};
+
+pub(super) const OUTPUT_TYPE: &str = "cdylib";
+
+/// Refuses a system that a library cannot be made for, before anything is
+/// compiled.
+pub(super) fn check_target(output_type: &str, target: Option<&str>) -> Result<()> {
+    if output_type == OUTPUT_TYPE {
+        native_files::library_triple(target)?;
+    }
+    Ok(())
+}
+
+/// Whether the C compiler of this system links a library for `triple`.
+fn links_here(triple: &str) -> bool {
+    if triple.contains("-apple-") {
+        return cfg!(target_os = "macos");
+    }
+    let is_linux = triple.contains("-linux-") && !triple.contains("android");
+    is_linux && cfg!(target_os = "linux") && triple.starts_with(std::env::consts::ARCH)
+}
+
+/// The linker's list of the names C code may see.
+fn export_list(names: &[String], is_apple: bool) -> String {
+    if is_apple {
+        return names.iter().map(|name| format!("_{name}\n")).collect();
+    }
+    let names: String = names.iter().map(|name| format!(" {name};")).collect();
+    format!("{{ global:{names} local: *; }};\n")
+}
+
+/// The command that links `object` into the library `output`. The library
+/// names itself by its file name, so a program finds it wherever it is put.
+/// A symbol that nothing defines fails the link.
+fn link_command(
+    triple: &str,
+    target: Option<&str>,
+    object: &Path,
+    list: &Path,
+    output: &Path,
+) -> Result<Command> {
+    let name = output.file_name().context("the library needs a name")?;
+    let mut command = Command::new("cc");
+    if triple.contains("-apple-") {
+        command.arg("-dynamiclib");
+        if let Some((sdk, triple)) = target.and_then(apple_dylib_cross_target) {
+            let sysroot = apple_sdk_sysroot(sdk)?;
+            command.arg("-target").arg(triple);
+            command.arg("-isysroot").arg(sysroot);
+        } else if target.is_some() {
+            command.arg("-target").arg(triple);
+        }
+        command.arg(object);
+        let mut install_name = std::ffi::OsString::from("@rpath/");
+        install_name.push(name);
+        command.arg("-install_name").arg(install_name);
+        command.arg("-exported_symbols_list").arg(list);
+    } else {
+        command.arg("-shared").arg(object);
+        command.args(["-Xlinker", "-soname", "-Xlinker"]).arg(name);
+        let mut script = std::ffi::OsString::from("--version-script=");
+        script.push(list);
+        command.arg("-Xlinker").arg(script);
+        // The math functions are in a library of their own, which is only
+        // named when the code calls one.
+        command.args(["-Wl,-z,defs", "-Wl,--as-needed", "-lm"]);
+    }
+    // The names of the functions inside are of no use to a caller.
+    command.arg("-Wl,-x");
+    command.args(link::extra_link_args());
+    command.arg("-o").arg(output);
+    Ok(command)
+}
+
+/// The names the finished library exports, as C spells them.
+fn exported_names(library: &Path) -> Result<Vec<String>> {
+    let bytes = fs::read(library).with_context(|| format!("reading {}", library.display()))?;
+    let file = object::File::parse(&*bytes)?;
+    let mut names = Vec::new();
+    if file.format() == object::BinaryFormat::MachO {
+        for export in file.exports()? {
+            let export = export?;
+            let object::read::NameOrOrdinal::Name(name) = export.name() else {
+                bail!("the library has an export without a name; this is an error in Perry");
+            };
+            let name = String::from_utf8_lossy(name);
+            names.push(name.strip_prefix('_').unwrap_or(&name).to_string());
+        }
+    } else {
+        let symbols = file.dynamic_symbols();
+        for symbol in symbols.filter(|symbol| symbol.is_definition() && symbol.is_global()) {
+            names.push(symbol.name()?.to_string());
+        }
+    }
+    names.sort();
+    Ok(names)
+}
+
+/// The library exports the functions of its entry file and nothing else.
+fn check_exports(library: &Path, functions: &[String]) -> Result<()> {
+    let exported = exported_names(library)?;
+    let mut functions = functions.to_vec();
+    functions.sort();
+    if let Some(name) = exported.iter().find(|name| !functions.contains(name)) {
+        bail!("the library exports `{name}`, which is no function of its entry file; this is an error in Perry");
+    }
+    if let Some(name) = functions.iter().find(|name| !exported.contains(name)) {
+        bail!("the library does not export `{name}`; this is an error in Perry");
+    }
+    Ok(())
+}
+
+pub(super) fn build(
+    args: &CompileArgs,
+    ctx: &CompilationContext,
+    format: OutputFormat,
+    verbose: u8,
+) -> Result<CompileResult> {
+    let target = args.target.as_deref();
+    let triple = native_files::library_triple(target)?;
+    let entry = args.input.canonicalize()?;
+    let (object, functions) = native_files::library_object(ctx, target, &entry)?;
+    let stem = args.input.file_stem().and_then(|stem| stem.to_str());
+    let stem = crate::commands::sanitize::sanitize_for_linker_argv(stem.unwrap_or("output"));
+    let result = |output_path: PathBuf| CompileResult {
+        output_path,
+        target: target.unwrap_or("native").to_string(),
+        bundle_id: None,
+        is_dylib: true,
+        codegen_cache_stats: None,
+    };
+    if args.no_link {
+        let output = args.output.clone();
+        let output = output.unwrap_or_else(|| PathBuf::from(format!("{stem}.o")));
+        fs::write(&output, object).with_context(|| format!("writing {}", output.display()))?;
+        if let OutputFormat::Text = format {
+            println!("Wrote object file: {}", output.display());
+        }
+        return Ok(result(output));
+    }
+    if !links_here(&triple) {
+        bail!(
+            "--output-type cdylib cannot link a library for {} on this system; with --no-link \
+             it writes the object file",
+            target.unwrap_or(&triple)
+        );
+    }
+    let output = args.output.clone();
+    let output = output.unwrap_or_else(|| output_path::c_library_path(target, &stem));
+    let directory = tempfile::tempdir().context("a directory for the object file")?;
+    let object_path = directory.path().join("perry_native_files.o");
+    fs::write(&object_path, object).context("writing the object file")?;
+    let list = directory.path().join("exports");
+    fs::write(&list, export_list(&functions, triple.contains("-apple-")))
+        .context("writing the list of exports")?;
+    let mut command = link_command(&triple, target, &object_path, &list, &output)?;
+    let status = tool_output::run_internal_tool(&mut command, verbose)?;
+    if !status.success() {
+        bail!("Linking the library failed");
+    }
+    check_exports(&output, &functions)?;
+    if args.keep_intermediates {
+        let kept = directory.keep();
+        eprintln!("Kept the object file in {}", kept.display());
+    }
+    match format {
+        OutputFormat::Text => println!("Wrote shared library: {}", output.display()),
+        OutputFormat::Json => println!("{{\"output\": \"{}\"}}", output.display()),
+    }
+    Ok(result(output))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn arguments(command: &Command) -> Vec<String> {
+        let arguments = command.get_args();
+        arguments
+            .map(|argument| argument.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    #[test]
+    fn an_elf_library_names_itself_and_allows_no_missing_symbol() {
+        let (object, list) = (Path::new("a.o"), Path::new("list"));
+        let output = Path::new("out/libcalc.so");
+        let triple = "x86_64-unknown-linux-gnu";
+        let command = link_command(triple, None, object, list, output).expect("a command");
+        let arguments = arguments(&command).join(" ");
+        assert!(arguments.starts_with("-shared a.o -Xlinker -soname -Xlinker libcalc.so "));
+        assert!(arguments.contains(" -Xlinker --version-script=list "));
+        assert!(arguments.contains(" -Wl,-z,defs "));
+        assert!(arguments.ends_with(" -o out/libcalc.so"));
+        // The library for math comes after the object that needs it.
+        assert!(arguments.find("a.o") < arguments.find("-lm"));
+        assert!(!arguments.contains("perry"));
+    }
+
+    #[test]
+    fn an_apple_library_names_itself_and_allows_no_missing_symbol() {
+        let (object, list) = (Path::new("a.o"), Path::new("list"));
+        let output = Path::new("out/libcalc.dylib");
+        let triple = "arm64-apple-macosx";
+        let command = link_command(triple, None, object, list, output).expect("a command");
+        let arguments = arguments(&command).join(" ");
+        assert!(arguments.starts_with("-dynamiclib a.o -install_name @rpath/libcalc.dylib "));
+        assert!(arguments.contains(" -exported_symbols_list list "));
+        assert!(!arguments.contains("dynamic_lookup"));
+        assert!(!arguments.contains("perry"));
+    }
+
+    #[test]
+    fn the_export_list_names_each_function() {
+        let names = ["add".to_string(), "sub".to_string()];
+        assert_eq!(export_list(&names, true), "_add\n_sub\n");
+        assert_eq!(
+            export_list(&names, false),
+            "{ global: add; sub; local: *; };\n"
+        );
+    }
+
+    #[test]
+    fn a_library_links_for_its_own_system_only() {
+        assert!(links_here(&perry_codegen::linker::host_triple()));
+        assert!(!links_here("aarch64-linux-android"));
+        assert!(!links_here("x86_64-pc-windows-msvc"));
+        assert!(!links_here("riscv64-unknown-linux-gnu"));
+    }
+
+    #[test]
+    fn a_web_page_and_windows_have_no_library() {
+        assert!(check_target(OUTPUT_TYPE, None).is_ok());
+        for (target, message) in [
+            ("web", "needs native mode"),
+            ("windows", "not available for Windows yet"),
+        ] {
+            let error = check_target(OUTPUT_TYPE, Some(target)).expect_err(target);
+            assert!(error.to_string().contains(message), "{error}");
+            assert!(check_target("executable", Some(target)).is_ok());
+        }
+    }
+}

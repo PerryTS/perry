@@ -6,7 +6,6 @@ use crate::closure::{
     js_closure_alloc, js_closure_get_capture_f64, js_closure_get_capture_ptr,
     js_closure_set_capture_f64, js_closure_set_capture_ptr, ClosureHeader,
 };
-use crate::object::js_object_set_field_by_name;
 use crate::value::JSValue;
 
 pub(super) extern "C" fn ns_undefined0(
@@ -1407,6 +1406,7 @@ pub(super) extern "C" fn ns_iter_drop(
 #[cfg(test)]
 mod take_tests {
     use super::*;
+    use crate::object::js_object_set_field_by_name;
 
     static SOURCE_NEXT_INFO: crate::closure::JsFunctionInfo = crate::closure::JsFunctionInfo::of(
         source_next as crate::codegen_abi::JsBody0<ClosureHeader>,

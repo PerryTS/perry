@@ -263,11 +263,17 @@ def run(cmd, timeout, cwd, env, out_path) -> int:
 
 
 def read_capped(path: Path) -> str:
-    lines = path.read_bytes().decode("utf-8", "replace").replace("\x00", "").split("\n")
-    if lines and lines[-1] == "":
-        lines.pop()
-    if len(lines) > MAX_OUTPUT_LINES:
-        lines = lines[:MAX_OUTPUT_LINES] + [f"TRUNCATED at {MAX_OUTPUT_LINES} lines (total: {len(lines)})"]
+    lines, total = [], 0
+    with path.open("rb") as stream:
+        for raw in stream:
+            # An unterminated tail of NULs vanishes before the line count.
+            if not raw.strip(b"\x00"):
+                break
+            total += 1
+            if total <= MAX_OUTPUT_LINES:
+                lines.append(raw.removesuffix(b"\n").decode("utf-8", "replace").replace("\x00", ""))
+    if total > MAX_OUTPUT_LINES:
+        lines.append(f"TRUNCATED at {MAX_OUTPUT_LINES} lines (total: {total})")
     return "\n".join(lines)
 
 
@@ -368,11 +374,15 @@ def compile_case(ctx: dict, cid: str, path: Path, text: str, hdr: dict, source: 
         program = [str(output)]
     compile_line = [ctx["perry"], *compile_cmd, *flags, str(source), *target, "-o", str(output)]
     code = run(compile_line, budget, root, env, work / "compile")
-    if code != 0 and not web and "perry-jsruntime" in read_capped(work / "compile"):
-        compile_line.insert(-3, "--enable-js-runtime")
-        code = run(compile_line, budget, root, env, work / "compile")
     if code != 0:
-        tail = "".join(f"\n       {line}" for line in read_capped(work / "compile").splitlines()[-3:])
+        diagnostics = read_capped(work / "compile")
+        if not web and "perry-jsruntime" in diagnostics:
+            compile_line.insert(-3, "--enable-js-runtime")
+            code = run(compile_line, budget, root, env, work / "compile")
+            if code != 0:
+                diagnostics = read_capped(work / "compile")
+    if code != 0:
+        tail = "".join(f"\n       {line}" for line in diagnostics.splitlines()[-3:])
         # A compiler that dies or hangs is a crash, which no snapshot accepts.
         if abnormal(code):
             return None, "crash", f"compiler exit {code}" + tail
@@ -614,11 +624,30 @@ def check_toolchain(root: Path, mode: str, cases) -> tuple[str, Path]:
     return str(perry), runtime
 
 
-def start_companions(root: Path, cases) -> list[subprocess.Popen]:
-    texts = [path.read_text(encoding="utf-8", errors="replace") for _, path in cases]
+def plan_cases(cases, mode):
+    """Keep the scheduling facts, not a copy of the entire corpus."""
+    parallel, serial, warm, ports, companions = [], [], {}, {}, set()
+    # Packages compiled from source take longest, so each lane starts with them.
+    for cid, path in sorted(cases, key=lambda c: not c[0].startswith("npm/")):
+        text = path.read_text(encoding="utf-8", errors="replace")
+        lane = serial if runs_serially(cid, text) else parallel
+        lane.append((cid, path))
+        # A stable lock order prevents two cases with common ports deadlocking.
+        ports[cid] = sorted(set(FIXED_PORT.findall(text)))
+        for port in COMPANIONS:
+            if port not in companions and re.search(r"\b%d\b" % port, text):
+                companions.add(port)
+        if mode == "auto" and (subject := subject_of(cid)) not in warm:
+            hdr = parse_headers(text)
+            if not hdr["skip"] and auto_optimizes(hdr, mode):
+                warm[subject] = (cid, path)
+    return parallel, serial, warm, ports, companions
+
+
+def start_companions(root: Path, needed: set[int]) -> list[subprocess.Popen]:
     procs = []
     for port, (script, args) in COMPANIONS.items():
-        if not any(re.search(r"\b%d\b" % port, text) for text in texts):
+        if port not in needed:
             continue
         procs.append(subprocess.Popen([sys.executable, str(root / "tests/fixtures/programs" / script), *args],
                                       cwd=root))
@@ -674,30 +703,13 @@ def cmd_run(args, root: Path) -> int:
                            + ". Output is compared byte for byte; pass --unpinned-oracle to explore.")
     perry, _ = check_toolchain(root, args.mode, cases)
     ctx = {"root": root, "mode": args.mode, "perry": perry, "node": node, "jobs": args.jobs}
-    if args.mode == "auto":
-        # Concurrent first compiles of one subject would each rebuild the same
-        # feature-stripped runtime; one serial compile per subject warms it.
-        warm = {}
-        for cid, path in cases:
-            warm.setdefault(subject_of(cid), path)
-        for path in warm.values():
-            with tempfile.TemporaryDirectory(prefix="perry-parity-warm-") as td:
-                run([perry, str(path), "-o", str(Path(td) / f"o{EXE}")], TOOLCHAIN_TIMEOUT, root,
-                    dict(os.environ), Path(td) / "log")
-    texts = {cid: path.read_text(encoding="utf-8", errors="replace") for cid, path in cases}
-    # Packages compiled from source take longest, so each lane starts with them
-    # and no worker is left alone with one at the end.
-    ordered = sorted(cases, key=lambda c: not c[0].startswith("npm/"))
-    serial = [c for c in ordered if runs_serially(c[0], texts[c[0]])]
-    parallel = [c for c in ordered if c not in serial]
+    parallel, serial, warm, ports, needed = plan_cases(cases, args.mode)
     # A case of the serial lane shares the machine first. The verdict its snapshot
     # expects stands; any other one may be a neighbour's doing, so it runs again alone.
     snapshots = {subject: load_snapshot(snapshot_path(root, plat, args.mode, subject))
                  for subject in {subject_of(cid) for cid, _ in serial}}
     expected = {cid: snapshots[subject_of(cid)].get(cid, {}).get("status", "pass")
                 for cid, _ in serial}
-    # Sorted, so that two cases with two common ports cannot wait for each other.
-    ports = {cid: sorted(set(FIXED_PORT.findall(text))) for cid, text in texts.items()}
     locks = {port: threading.Lock() for named in ports.values() for port in named}
     ctx["ports"] = {cid: [locks[port] for port in named] for cid, named in ports.items()}
     repeated, held = {}, {}
@@ -712,27 +724,39 @@ def cmd_run(args, root: Path) -> int:
         print(f"[{done}/{len(cases)}] {status.upper():12} {cid}" + (f" ({detail})" if detail else ""),
               flush=True)
 
-    companions = start_companions(root, cases)
+    def record_shared(cid, result):
+        (status, detail), built = result
+        if status in ("skipped", expected[cid]):
+            record(cid, status, detail)
+        else:
+            repeated[cid] = status, detail
+        # A failed compile is repeated too: the machine may have run out of memory or time.
+        if cid in repeated and built and built[2][0] and len(held) < batch:
+            held[cid] = built
+        elif built:
+            shutil.rmtree(built[0], ignore_errors=True)
+
+    companions = start_companions(root, needed)
     try:
         # Leaving the directory removes the builds a failed or interrupted run still holds.
         with tempfile.TemporaryDirectory(prefix="perry-parity-", ignore_cleanup_errors=True) as scratch, \
                 CasePool(max_workers=args.jobs) as pool:
             ctx["scratch"] = scratch
-            futures = {pool.submit(run_apart, ctx, cid, path): cid for cid, path in parallel}
+            # Concurrent first compiles can rebuild the same feature-stripped runtime.
+            # Warm it with a real case before the pool starts, keeping its verdict.
+            for cid, path in warm.values():
+                if cid in expected:
+                    record_shared(cid, run_shared(ctx, cid, path))
+                else:
+                    record(cid, *run_apart(ctx, cid, path))
+            futures = {pool.submit(run_apart, ctx, cid, path): cid for cid, path in parallel
+                       if cid not in results}
             for future in as_completed(futures):
                 record(futures[future], *future.result())
-            futures = {pool.submit(run_shared, ctx, cid, path): cid for cid, path in serial}
+            futures = {pool.submit(run_shared, ctx, cid, path): cid for cid, path in serial
+                       if cid not in results and cid not in repeated}
             for future in as_completed(futures):
-                cid, ((status, detail), built) = futures[future], future.result()
-                if status in ("skipped", expected[cid]):
-                    record(cid, status, detail)
-                else:
-                    repeated[cid] = status, detail
-                # A failed compile is repeated too: the machine may have run out of memory or time.
-                if cid in repeated and built and built[2][0] and len(held) < batch:
-                    held[cid] = built
-                elif built:
-                    shutil.rmtree(built[0], ignore_errors=True)
+                record_shared(futures[future], future.result())
             # Held builds go first, so they and a batch's new ones stay within one batch.
             serial = sorted((c for c in serial if c[0] not in results), key=lambda c: c[0] not in held)
             # A whole batch compiles before any of its cases runs, so a serial

@@ -258,12 +258,13 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 ("0".to_string(), "0.0".to_string())
             };
             let blk = ctx.block();
-            let arr_handle = unbox_to_i64(blk, &arr_box);
+            // The whole value: the runtime takes its kind.
+            let recv = blk.bitcast_double_to_i64(&arr_box);
             let result = blk.call(
                 I64,
                 "js_array_copy_within",
                 &[
-                    (I64, &arr_handle),
+                    (I64, &recv),
                     (DOUBLE, &target_d),
                     (DOUBLE, &start_d),
                     (I32, &has_end_str),

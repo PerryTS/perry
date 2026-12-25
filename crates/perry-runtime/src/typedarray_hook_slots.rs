@@ -6,8 +6,8 @@ pub(crate) use crate::byte_cell_support::test_typed_array_registry_probe_count;
 pub(crate) use crate::byte_cell_support::{
     arena_payload_has_gc_type, classify_element_read_receiver, data_ptr_mut, element_kind,
     element_length, invalidate_caches_in_range, jsvalue_to_f64, jsvalue_to_uint8, owning_u32_addr,
-    strip_nanbox, throw_range_error, throw_type_error, type_for_kind,
-    typed_array_has_shared_backing, ElementReadReceiver, TypedArrayCell,
+    throw_range_error, throw_type_error, type_for_kind, typed_array_has_shared_backing,
+    ElementReadReceiver, TypedArrayCell,
 };
 pub use crate::byte_cell_support::{
     class_id_for_kind, clean_ta_ptr, elem_size_for_kind, is_offheap_sidetable_alloc, kind_for_name,

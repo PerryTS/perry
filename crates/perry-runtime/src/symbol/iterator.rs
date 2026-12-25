@@ -233,6 +233,89 @@ pub extern "C" fn js_get_iterator(val_f64: f64) -> f64 {
     get_iterator_or_throw(val_f64, throw_value_not_iterable)
 }
 
+/// The entry of a `for-of` over a value annotated `Map` or `Set` (HIR
+/// `lower::collection_walk`): `undefined` when the loop may read the entries of
+/// that collection itself, because it is one and its iteration is the
+/// intrinsic one; otherwise the iterator the loop steps, `GetIterator(value)`
+/// (ECMA-262 7.4.3), which throws for a value that is not iterable.
+///
+/// `view` names what the loop iterates: 0 the collection, 1 / 2 / 3 the result
+/// of its `entries()` / `keys()` / `values()` (`rewrite_collection_view_for_of`).
+/// Those do not read `@@iterator`: any collection of the kind is walked.
+#[unsafe(no_mangle)]
+pub extern "C-unwind" fn js_collection_walk_iterator(value: f64, is_set: i32, view: i32) -> f64 {
+    use crate::object::map_set_subclass::{walked_by_index, CollectionKind};
+    let kind = if is_set != 0 {
+        CollectionKind::Set
+    } else {
+        CollectionKind::Map
+    };
+    if walked_by_index(value, kind, view != 0) {
+        return f64::from_bits(crate::value::TAG_UNDEFINED);
+    }
+    let source = match view {
+        0 => value,
+        1 => call_view(value, b"entries"),
+        2 => call_view(value, b"keys"),
+        _ => call_view(value, b"values"),
+    };
+    js_get_iterator(source)
+}
+
+fn call_view(value: f64, name: &'static [u8]) -> f64 {
+    unsafe {
+        crate::object::js_native_call_method(
+            value,
+            name.as_ptr() as *const i8,
+            name.len(),
+            std::ptr::null(),
+            0,
+        )
+    }
+}
+
+/// The first `count` values of `item` as an Array of that length: what an
+/// array pattern of `count` identifiers binds (ECMA-262 8.6.2
+/// BindingInitialization of an ArrayBindingPattern). An exhausted iterator
+/// leaves the rest `undefined`; one that is not exhausted is closed.
+#[unsafe(no_mangle)]
+pub extern "C-unwind" fn js_collection_walk_entry(item: f64, count: i32) -> f64 {
+    let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let iter = scope.root_nanbox_f64(js_get_iterator(item));
+    let next = scope.root_nanbox_f64(crate::collection_iter::iterator_next_method(
+        iter.get_nanbox_f64(),
+    ));
+    let pulled = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(
+        crate::array::js_array_alloc(count as u32) as i64,
+    ));
+    let mut open = true;
+    for _ in 0..count {
+        let value = if open {
+            crate::collection_iter::iterator_next_value(
+                iter.get_nanbox_f64(),
+                next.get_nanbox_f64(),
+            )
+        } else {
+            None
+        };
+        open = value.is_some();
+        let array = crate::value::js_nanbox_get_pointer(pulled.get_nanbox_f64());
+        let array = crate::array::js_array_push_f64(
+            array as *mut crate::array::ArrayHeader,
+            value.unwrap_or(undefined),
+        );
+        pulled.set_nanbox_f64(crate::value::js_nanbox_pointer(array as i64));
+    }
+    if open {
+        crate::array::js_iterator_close_if_not_done(
+            iter.get_nanbox_f64(),
+            f64::from_bits(crate::value::TAG_FALSE),
+        );
+    }
+    pulled.get_nanbox_f64()
+}
+
 /// Consumers differ in how they describe a missing method. Probing for it
 /// before GetIterator would run a getter or Proxy trap twice.
 pub(crate) fn get_iterator_or_throw(val_f64: f64, missing: fn(f64) -> !) -> f64 {

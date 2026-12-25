@@ -332,11 +332,11 @@ impl Model {
             }
             // Rule RP2: an ordinary Array the runtime takes the array arm
             // for is held back (`solve/record_entry.rs`).
-            Cons::RecordEntry { dst } => {
+            Cons::RecordEntry { dst, of } => {
                 for &t in toks {
-                    if self.record_entry_holds(t) {
-                        if !self.record_entry_held.contains(&(t, dst)) {
-                            self.record_entry_held.push((t, dst));
+                    if self.record_entry_holds(t, of) {
+                        if !self.record_entry_held.contains(&(t, dst, of)) {
+                            self.record_entry_held.push((t, dst, of));
                         }
                     } else {
                         self.add_tok(dst, t);

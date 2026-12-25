@@ -36,7 +36,8 @@ pub extern "C" fn js_array_splice(
         // (and `clean_arr_ptr` may NULL it out, silently no-op'ing); run the
         // generic spec engine on the object instead. Probe the RAW pointer
         // BEFORE the array-plausibility clean.
-        if let Some(recv) = crate::array::non_array_object_receiver(arr) {
+        let word = array_receiver_addr(arr) as *mut ArrayHeader;
+        if let Some(recv) = crate::array::non_array_object_receiver(word) {
             let mut args: Vec<f64> = vec![
                 start as f64,
                 if delete_count == i32::MAX {
@@ -52,7 +53,7 @@ pub extern "C" fn js_array_splice(
             }
             // Accessors on the receiver may collect: report it from its root (#15217).
             let scope = crate::gc::RuntimeHandleScope::new();
-            let receiver = scope.root_raw_mut_ptr(arr);
+            let receiver = scope.root_raw_mut_ptr(word);
             let (removed, receiver) = receiver
                 .across_mut(|| crate::array::object_splice(recv, args.as_ptr(), args.len()));
             let removed_ptr = crate::value::js_nanbox_get_pointer(removed) as *mut ArrayHeader;
@@ -555,10 +556,12 @@ pub extern "C" fn js_array_splice_delete_count(value: f64) -> i32 {
 /// [`js_array_splice`] after ToIntegerOrInfinity of both operands. One call,
 /// so the array, the second operand and the items are in roots while an
 /// operand's `valueOf` runs; converted one by one in the caller, they were
-/// plain register values across it.
+/// plain register values across it. `recv` is the receiver's whole value
+/// and must be tagged: it is rooted as a value, and a raw address would not be
+/// followed there.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_array_splice_values(
-    arr: *mut ArrayHeader,
+    recv: f64,
     start: f64,
     delete_count: f64,
     items: *const f64,
@@ -566,14 +569,15 @@ pub extern "C" fn js_array_splice_values(
     out_arr: *mut *mut ArrayHeader,
 ) -> *mut ArrayHeader {
     let scope = crate::gc::RuntimeHandleScope::new();
-    let receiver = scope.root_raw_mut_ptr(arr);
+    let receiver = scope.root_nanbox_f64(recv);
+    let receiver_word = || receiver.get_nanbox_f64().to_bits() as usize as *mut ArrayHeader;
     let operands = scope.root_args(&[start, delete_count]);
     let items = unsafe { scope.root_args_raw(items, items_count as usize) };
     // 23.1.3.31 step 2: an Array's length is read before an object operand's
     // `valueOf` can change it. Resolving a lazy array can collect: the receiver
     // and the operands are rooted above.
     let before = if operand_is_object(start) || operand_is_object(delete_count) {
-        let live = receiver.with_mut_ptr(clean_arr_ptr_mut);
+        let live = clean_arr_ptr_mut(receiver_word());
         (!live.is_null()).then(|| unsafe { (*live).length })
     } else {
         None
@@ -582,29 +586,27 @@ pub extern "C" fn js_array_splice_values(
     let delete_count = array_slice_value_to_index(operands.at(1));
     let items = items.to_vec();
     if let Some(len) = before {
-        let live = receiver.with_mut_ptr(clean_arr_ptr_mut);
+        let live = clean_arr_ptr_mut(receiver_word());
         if !live.is_null() && unsafe { (*live).length } != len {
-            receiver.set_raw_mut_ptr(live);
+            let receiver = scope.root_raw_mut_ptr(live);
             return unsafe {
                 splice_changed_length(&receiver, len, start, delete_count, &items, out_arr)
             };
         }
     }
-    receiver.with_mut_ptr::<ArrayHeader, _>(|arr| {
-        let items_ptr = if items.is_empty() {
-            std::ptr::null()
-        } else {
-            items.as_ptr()
-        };
-        js_array_splice(
-            arr,
-            start,
-            delete_count,
-            items_ptr,
-            items.len() as u32,
-            out_arr,
-        )
-    })
+    let items_ptr = if items.is_empty() {
+        std::ptr::null()
+    } else {
+        items.as_ptr()
+    };
+    js_array_splice(
+        receiver_word(),
+        start,
+        delete_count,
+        items_ptr,
+        items.len() as u32,
+        out_arr,
+    )
 }
 
 /// `splice` of an Array whose operand conversion changed its length: the spec
