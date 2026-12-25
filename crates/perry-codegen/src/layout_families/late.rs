@@ -1261,13 +1261,6 @@ mod tests {
         v.iter().map(|s| s.to_string()).collect()
     }
 
-    fn group(keys: &[&str]) -> Group {
-        Group {
-            keys: set(keys),
-            ..Default::default()
-        }
-    }
-
     #[test]
     fn a_shared_common_name_does_not_pull_in_another_family() {
         // Node, Type, Symbol and Token constructor keys (tsc's shapes).
