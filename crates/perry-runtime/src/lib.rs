@@ -162,6 +162,8 @@ pub mod alloc_census;
     not(feature = "alloc-census")
 ))]
 mod alloc_tls_tests;
+#[cfg(test)]
+mod receiver_kind_tests;
 /// An embedder's dump of the Rust-heap allocation census (`PERRY_ALLOC_CENSUS`):
 /// under an external GC host, Perry's own GC census (which dumps it) never runs.
 /// Returns 1 when the census is compiled in (it then appends one document if

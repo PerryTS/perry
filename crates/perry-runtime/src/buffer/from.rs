@@ -1057,6 +1057,14 @@ pub extern "C" fn js_buffer_alloc_fill_value(
     js_buffer_fill_value_range(buf, fill_value.get_nanbox_f64(), 0, i32::MAX, encoding)
 }
 
+/// The buffer cell a receiver word names (a pointer value or a raw address), or
+/// `None` when it names no byte buffer.
+#[inline]
+pub(super) fn buffer_receiver(buf: *mut BufferHeader) -> Option<*mut BufferHeader> {
+    let addr = crate::value::addr_class::receiver_addr(buf as u64);
+    super::is_registered_buffer(addr).then_some(addr as *mut BufferHeader)
+}
+
 /// Fill an existing buffer with a byte value. Returns the same buffer pointer.
 /// Implements Uint8Array.prototype.fill(value)
 #[unsafe(no_mangle)]
@@ -1073,18 +1081,8 @@ pub extern "C" fn js_buffer_fill_range(
     start: i32,
     end: i32,
 ) -> *mut BufferHeader {
-    if buf.is_null() || (buf as u64) < 0x1000 {
+    let Some(buf) = buffer_receiver(buf) else {
         return buf;
-    }
-    // Strip NaN-boxing tags if present
-    let buf = {
-        let bits = buf as u64;
-        let top16 = (bits >> 48) as u16;
-        if top16 >= 0x7FF8 {
-            (bits & 0x0000_FFFF_FFFF_FFFF) as *mut BufferHeader
-        } else {
-            buf
-        }
     };
     unsafe {
         let len = super::store::validated_length(buf as usize);
@@ -1119,17 +1117,8 @@ pub extern "C" fn js_buffer_fill_value_range(
     end: i32,
     encoding: i32,
 ) -> *mut BufferHeader {
-    if buf.is_null() || (buf as u64) < 0x1000 {
+    let Some(buf) = buffer_receiver(buf) else {
         return buf;
-    }
-    let buf = {
-        let bits = buf as u64;
-        let top16 = (bits >> 48) as u16;
-        if top16 >= 0x7FF8 {
-            (bits & 0x0000_FFFF_FFFF_FFFF) as *mut BufferHeader
-        } else {
-            buf
-        }
     };
     let value = crate::JSValue::from_bits(fill_value.to_bits());
     // Node repeats encoded strings and the raw byte window of a view.

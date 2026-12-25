@@ -336,27 +336,8 @@ pub extern "C" fn js_buffer_set_from(
     source: *const BufferHeader,
     offset: i32,
 ) {
-    if target.is_null() || source.is_null() {
-        return;
-    }
-    // Strip NaN-boxing tags
-    let target = {
-        let bits = target as u64;
-        if (bits >> 48) >= 0x7FF8 {
-            (bits & 0x0000_FFFF_FFFF_FFFF) as *mut BufferHeader
-        } else {
-            target
-        }
-    };
-    let source = {
-        let bits = source as u64;
-        if (bits >> 48) >= 0x7FF8 {
-            (bits & 0x0000_FFFF_FFFF_FFFF) as *const BufferHeader
-        } else {
-            source
-        }
-    };
-    if target.is_null() || source.is_null() {
+    let source = crate::value::addr_class::receiver_addr(source as u64);
+    if source == 0 {
         return;
     }
     let source_value = f64::from_bits(crate::value::JSValue::pointer(source as *const u8).bits());
@@ -372,21 +353,9 @@ pub extern "C" fn js_buffer_set_from_value(
     source_value: f64,
     offset_value: f64,
 ) -> f64 {
-    if target.is_null() {
+    let Some(target) = super::from::buffer_receiver(target) else {
         return f64::from_bits(crate::value::TAG_UNDEFINED);
-    }
-
-    let target = {
-        let bits = target as u64;
-        if (bits >> 48) >= 0x7FF8 {
-            (bits & crate::value::POINTER_MASK) as *mut BufferHeader
-        } else {
-            target
-        }
     };
-    if target.is_null() {
-        return f64::from_bits(crate::value::TAG_UNDEFINED);
-    }
 
     let roots = crate::gc::RuntimeHandleScope::new();
     let target_root = roots.root_raw_mut_ptr(target);

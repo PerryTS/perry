@@ -18,8 +18,6 @@
 //! here never observes a detached backing store; the detached-buffer test262
 //! cases remain out of scope.
 
-use crate::value::value_addr;
-
 /// Outcome of the TypedArray exotic `[[DefineOwnProperty]]` check.
 pub(crate) enum TypedArrayDefineOutcome {
     /// Receiver isn't a TypedArray, or the key isn't a canonical numeric index
@@ -35,10 +33,12 @@ pub(crate) enum TypedArrayDefineOutcome {
 /// `is_uint8_buffer` distinguishes the `BufferHeader`-backed `Uint8Array`
 /// representation from the `TypedArrayHeader`-backed kinds.
 fn typed_array_view_info(value: f64) -> Option<(usize, bool, u32)> {
-    let addr = value_addr(value);
-    if addr < 0x1000 {
+    // Only a pointer names a view.
+    let value = crate::JSValue::from_bits(value.to_bits());
+    if !value.is_pointer() {
         return None;
     }
+    let addr = value.as_pointer::<u8>() as usize;
     if crate::buffer::is_uint8_view_buffer(addr) {
         let len = crate::buffer::js_buffer_length(addr as *const crate::buffer::BufferHeader);
         return Some((addr, true, len.max(0) as u32));
