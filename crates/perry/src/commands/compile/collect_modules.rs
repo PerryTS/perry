@@ -29,6 +29,7 @@ use super::{
     CompilationContext, JsModule, ParseCache,
 };
 
+mod assigned_imports;
 mod binding_faithfulness;
 mod crypto_ns;
 mod discovery;
@@ -38,6 +39,7 @@ pub(super) mod feature_detect;
 mod import_helpers;
 mod import_meta_require;
 mod import_meta_resolve;
+pub(crate) mod inline_pool;
 #[cfg(test)]
 mod inline_tests;
 mod json_module;
@@ -508,7 +510,7 @@ fn collect_module_one(
         computed_require_warnings,
         wrap_dump,
         stdlib_modules,
-        create_require_specifiers,
+        loader_call_specifiers,
         debug_prefix_line_count,
     } = prepared?;
     if is_in_compiled_pkg && !ctx.aot_discovered_modules.contains(&canonical) {
@@ -540,7 +542,7 @@ fn collect_module_one(
     };
     ctx.uses_dns |= super::cjs_wrap::extract_require_specifiers(&source)
         .iter()
-        .chain(&create_require_specifiers)
+        .chain(&loader_call_specifiers)
         .any(|spec| is_dns(spec));
     if source.contains("getBuiltinModule") {
         ctx.uses_dns |= node_specifier_literals(&source)

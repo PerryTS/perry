@@ -1976,6 +1976,9 @@ unsafe fn own_method_by_bytes(recv: f64, key_bits: u64) -> f64 {
     )
 }
 
+#[path = "layout_probe/native_row.rs"]
+pub(crate) mod native_row;
+
 #[path = "layout_probe/has.rs"]
 mod has;
 pub(crate) use has::family_in_chain;

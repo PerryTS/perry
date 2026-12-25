@@ -710,6 +710,7 @@ pub fn lower_module_full_with_browser_context(
     ctx.is_entry_module = is_entry_module;
     ctx.is_external_module = is_external_module;
     ctx.assign_class_fields = assign_class_fields;
+    ctx.is_native_file = native_mode.is_some();
     ctx.browser_code_type = browser_code_type;
     if browser_code_type == Some(crate::BrowserCodeType::Script) {
         ctx.saw_global_this_expr = true;
@@ -1836,6 +1837,7 @@ pub fn lower_module_full_with_browser_context(
     );
 
     super::module_decl::static_import_bindings::prune_unused_named_cells(&mut module);
+    super::module_decl::static_import_bindings::init_replaced_default_cells(&mut module);
     if let Some(id) = module.native_script_completion_local {
         // The script completion stands at the script it completes.
         let byte_offset = module.byte_offset;

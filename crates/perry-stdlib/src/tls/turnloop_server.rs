@@ -43,6 +43,7 @@ use std::sync::Arc;
 
 use perry_ext_net::{Accepted, PeerIssuers, ServerTls};
 use perry_ffi::agent_post::{self, AgentJob};
+use perry_runtime::agent::current_agent;
 use perry_runtime::turnloop_net as tl;
 use perry_tls_session::TlsSession;
 
@@ -445,6 +446,7 @@ fn handshake_failed_record(
     sockets().lock().unwrap().insert(
         socket_id,
         TlsSocketState {
+            owner: current_agent(),
             live_transport: false,
             local_addr,
             peer_addr,
@@ -607,10 +609,11 @@ fn established(socket_id: i64, conn: &mut Conn) {
     {
         let mut registry = sockets().lock().unwrap();
         // A server-side socket with a live transport keeps the loop alive.
-        liveness::step(false, true);
+        liveness::step(current_agent(), false, true);
         registry.insert(
             socket_id,
             TlsSocketState {
+                owner: current_agent(),
                 live_transport: true,
                 local_addr: conn.local_addr,
                 peer_addr: conn.peer_addr,
@@ -733,6 +736,8 @@ pub(super) fn after_end(socket_id: i64) {
     on_loop(move || {
         with_conn(socket_id, |conn| {
             conn.end_heard = true;
+            // `unshift(null)` ends the readable side before the peer does.
+            conn.read_ended = true;
             if conn.phase == Phase::Open && !conn.write_closed && !conn.allow_half_open {
                 close_write_side(socket_id, conn);
             }

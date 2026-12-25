@@ -207,15 +207,16 @@ console.log(n);
 /// contract admits no other receiver, so per unit stays unproven, weaker
 /// than whole and never stronger.
 #[test]
-fn g7_a_getter_on_a_foreign_receiver_is_weaker_than_whole() {
+fn g7_a_getter_on_a_foreign_receiver_gives_its_own_result() {
     let b = r#"import { lib } from "./a";
 const o = Object.create(lib);
 let n = 0;
 for (let i = 0; i < 100; i++) n += o.item.kind;
 console.log(n);
 "#;
-    let (w, u) = verdicts(&[("a", FRESH), ("b", b)], "kind", false);
-    assert!(unproven(&u), "per unit: {u:?} (whole {w:?})");
+    // The getter runs with `this` = `o` (ECMA-262 10.1.8.1 step 7) and gives
+    // the literal it makes, whatever `this.base` is: `kind` is its slot.
+    positive(&[("a", FRESH), ("b", b)], "kind", false);
 }
 
 fn modules(mods: &[(&str, &str)], per_unit: bool) -> ProgramFacts {

@@ -104,8 +104,14 @@ pub(crate) fn lower_unary_expr(ctx: &mut LoweringContext, unary: &ast::UnaryExpr
                 if bound && with_envs.is_empty() {
                     return Ok(Expr::String("string".to_string()));
                 }
+                // Behind a `with` object only the type of the binding counts.
+                let outer = if bound {
+                    Expr::String(String::new())
+                } else {
+                    global
+                };
                 return Ok(Expr::TypeOf(Box::new(super::helpers::wrap_with_gets(
-                    n, global, with_envs,
+                    n, outer, with_envs,
                 ))));
             }
         }
@@ -323,6 +329,19 @@ pub(crate) fn lower_unary_expr(ctx: &mut LoweringContext, unary: &ast::UnaryExpr
                 // a literal avoids a spurious ReferenceError from the
                 // operand-evaluation path.
                 return Ok(Expr::Bool(true));
+            }
+        }
+    }
+    if unary.op == ast::UnaryOp::Delete {
+        // 13.5.1.1: a private name cannot be deleted, inside a chain or not.
+        if crate::patched_builtins::member_of(&unary.arg)
+            .is_some_and(|member| matches!(member.prop, ast::MemberProp::PrivateName(_)))
+        {
+            crate::lower_bail!(unary.span, "Private fields can not be deleted");
+        }
+        if let ast::Expr::OptChain(chain) = crate::patched_builtins::peel(&unary.arg) {
+            if matches!(&*chain.base, ast::OptChainBase::Member(_)) {
+                return lower_optional_delete(ctx, chain);
             }
         }
     }

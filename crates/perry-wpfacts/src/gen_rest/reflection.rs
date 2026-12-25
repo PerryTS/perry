@@ -158,7 +158,8 @@ impl<'a> Gen<'a> {
                 let c = self.expr(fx, proxy);
                 let a = self.evaluate_all(fx, args);
                 let (call, ret) = self.new_call(ThisArg::Undef, a, vec![]);
-                self.m.cons(c, Cons::New { call });
+                let at = self.callee_gate(fx, c);
+                self.m.cons(at, Cons::New { call });
                 ret
             }
             Expr::ProxyRevocable { target, handler } => {

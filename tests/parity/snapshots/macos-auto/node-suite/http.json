@@ -8,20 +8,6 @@
       "category": "untriaged",
       "reason": ""
     },
-    "node-suite/http/client-request/flush-headers-state": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
-    "node-suite/http/client-request/header-operations": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
     "node-suite/http/exports/descriptors": {
       "status": "parity_fail",
       "issue": null,
@@ -114,13 +100,6 @@
       "reason": ""
     },
     "node-suite/http/server-response/write-head-validation": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
-    "node-suite/http/server/construction": {
       "status": "parity_fail",
       "issue": null,
       "added": "2026-12-23",

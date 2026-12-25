@@ -373,7 +373,7 @@ unsafe fn rsa_public_arguments(
     match public_pem_from_text(&pem).and_then(|pem| PublicKeyMaterial::parse(&pem)) {
         Some(PublicKeyMaterial::Rsa(key)) => Ok((key, buffer, options)),
         Some(_) => Err(NOT_FOR_THIS_KEY),
-        None => Err(UNSUPPORTED_KEY),
+        None => Err(key_refusal(&pem)),
     }
 }
 
@@ -384,10 +384,11 @@ unsafe fn rsa_private_arguments(
 ) -> Result<(RsaPrivateKey, Zeroizing<Vec<u8>>, RsaOptions), KeyRefusal> {
     let arg = KeyArg::PRIVATE.named("privateKey");
     let (pem, buffer, options) = rsa_arguments(key, buffer, arg, true, padding);
-    match PrivateKeyMaterial::parse(&private_pem_or_surrogate(pem)) {
+    let pem = private_pem_or_surrogate(pem);
+    match PrivateKeyMaterial::parse(&pem) {
         Some(PrivateKeyMaterial::Rsa(key)) => Ok((key, buffer, options)),
         Some(_) => Err(NOT_FOR_THIS_KEY),
-        None => Err(UNSUPPORTED_KEY),
+        None => Err(key_refusal(&pem)),
     }
 }
 
@@ -483,9 +484,7 @@ pub unsafe extern "C" fn js_crypto_create_public_key(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_crypto_create_private_key_value(
-    key_bits: f64,
-) -> *mut StringHeader {
+pub unsafe extern "C-unwind" fn js_crypto_create_private_key_value(key_bits: f64) -> f64 {
     let pem = crypto_key_input_to_private_pem(key_bits, KeyArg::CREATE_PRIVATE);
     let pem = match curve25519_surrogate_from_pem(&pem) {
         Some((surrogate, true)) => Zeroizing::new(surrogate),
@@ -501,26 +500,24 @@ pub unsafe extern "C-unwind" fn js_crypto_create_private_key_value(
     // does NOT produce a key with `type === undefined`. jsonwebtoken's sign()
     // relies on this — it `try { createPrivateKey(secret) } catch { createSecretKey(...) }`,
     // so a string HMAC secret must make createPrivateKey throw to reach the
-    // createSecretKey fallback. Accept only inputs we can classify as a real
-    // private key, or that carry a PEM `-----BEGIN ... PRIVATE KEY-----` header
-    // (covers encrypted / DER-in-PEM forms the surrogate parsers may not cover);
-    // reject everything else.
-    let unusable = !pem.contains("PRIVATE KEY") || is_sec1_without_curve(&pem);
-    if asym_type.is_none() && unusable {
-        // The text may be a secret of another kind.
-        drop(pem);
-        throw_key_refusal(UNSUPPORTED_KEY);
-    }
-    match asym_type {
-        Some(asym_type) => new_key_object(&pem, KeyKind::Private, asym_type),
-        None => js_string_from_bytes(pem.as_ptr(), pem.len() as u32),
-    }
+    // createSecretKey fallback. So must a PEM header around no key. A key of a
+    // type Perry cannot use is still a private key.
+    let (pem, asym_type) = match asym_type {
+        Some(asym_type) => (pem, asym_type),
+        None => match unsupported_private_key(&pem) {
+            Some(key) => (key, ASYM_UNSUPPORTED),
+            None => {
+                // The text may be a secret of another kind.
+                drop(pem);
+                throw_key_refusal(UNSUPPORTED_KEY)
+            }
+        },
+    };
+    new_key_object(&pem, KeyKind::Private, asym_type)
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_crypto_create_public_key_value(
-    key_bits: f64,
-) -> *mut StringHeader {
+pub unsafe extern "C-unwind" fn js_crypto_create_public_key_value(key_bits: f64) -> f64 {
     let pem = crypto_key_input_to_public_pem(key_bits, KeyArg::PUBLIC);
     let asym_type = classify_public_key_surrogate(&pem);
     // Mirror `createPrivateKey`: Node throws on non-key material rather than
@@ -533,10 +530,7 @@ pub unsafe extern "C-unwind" fn js_crypto_create_public_key_value(
     if asym_type.is_none() && !pem.contains("PUBLIC KEY") && !pem.contains("PRIVATE KEY") {
         throw_key_refusal(UNSUPPORTED_KEY);
     }
-    match asym_type {
-        Some(asym_type) => new_key_object(&pem, KeyKind::Public, asym_type),
-        None => js_string_from_bytes(pem.as_ptr(), pem.len() as u32),
-    }
+    new_key_object(&pem, KeyKind::Public, asym_type.unwrap_or(0))
 }
 
 /// `crypto.generateKeyPairSync("rsa", options)`.
@@ -668,7 +662,7 @@ unsafe fn generate_key_pair(
     ] {
         let key = match encoding {
             Some(encoding) => encoding.encode(text, kind, asym_type),
-            None => nanbox_str(new_key_object(text, kind, asym_type)),
+            None => new_key_object(text, kind, asym_type),
         };
         set_object_value_field(pair.get_raw_mut_ptr(), name, key);
     }
@@ -709,8 +703,8 @@ fn x25519_dhkem_shared_secret(dh: &[u8; 32], enc: &[u8; 32], recipient: &[u8; 32
 
 /// Why a KEM call failed.
 enum KemError {
-    /// The argument holds no key: thrown by both forms.
-    NoKey,
+    /// The argument holds no key that Perry can use: thrown by both forms.
+    NoKey(KeyRefusal),
     /// node's `ERR_CRYPTO_OPERATION_FAILED`: thrown by the synchronous form and
     /// passed to the callback by the asynchronous one.
     Failed,
@@ -718,7 +712,7 @@ enum KemError {
 
 fn throw_kem_error(error: KemError, operation: &str) -> ! {
     match error {
-        KemError::NoKey => throw_key_refusal(UNSUPPORTED_KEY),
+        KemError::NoKey(refusal) => throw_key_refusal(refusal),
         KemError::Failed => perry_runtime::fs::validate::throw_error_with_code(
             &format!("{operation} failed"),
             "ERR_CRYPTO_OPERATION_FAILED",
@@ -739,7 +733,7 @@ unsafe fn schedule_kem_callback(
     let undefined = f64::from_bits(JSValue::undefined().bits());
     let (err, value) = match outcome {
         Ok(value) => (null, value),
-        Err(error @ KemError::NoKey) => throw_kem_error(error, operation),
+        Err(error @ KemError::NoKey(_)) => throw_kem_error(error, operation),
         Err(KemError::Failed) => {
             let message = format!("{operation} failed");
             let error = perry_runtime::error::js_error_value_with_code(
@@ -845,7 +839,7 @@ unsafe fn decapsulate(
                 .ok_or(KemError::Failed);
         }
         Some(_) => return Err(KemError::Failed),
-        None => return Err(KemError::NoKey),
+        None => return Err(KemError::NoKey(key_refusal(&private_value))),
     };
     let ciphertext: [u8; 32] = ciphertext
         .as_slice()

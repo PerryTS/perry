@@ -133,12 +133,27 @@ pub(crate) fn finish_stack_guard(ctx: &mut FnCtx<'_>, site: Option<GuardSite>) {
                 .any(|inst| inst_may_reenter(inst, &safe))
     });
     if reenters {
+        keep_frames(ctx);
         if std::env::var("PERRY_STACK_GUARD_CALL_SITES").as_deref() != Ok("0") {
             move_check_to_call_sites(ctx, &site, &safe);
         }
         return;
     }
     remove_entry_check(ctx, &site);
+}
+
+/// A body that carries a check keeps its frame until its calls return.
+///
+/// The check bounds recursion only while each activation moves the stack
+/// pointer. LLVM turns a call in last position into a jump (its own loop for
+/// a self call, a sibling call otherwise) when the body has no statepoints,
+/// and `function rec() { n++; rec(); }` then compared the same stack pointer
+/// forever instead of throwing. `--platform bun` asks for exactly those
+/// jumps (`inprocess/tail_calls.rs`) and keeps them.
+fn keep_frames(ctx: &mut FnCtx<'_>) {
+    if !crate::function::program_proper_tail_calls() {
+        ctx.func.disable_tail_calls = true;
+    }
 }
 
 /// Replace the entry check by a branch into the body.
@@ -532,7 +547,9 @@ fn inst_may_reenter(inst: &crate::inst::LlInst, safe: &dyn Fn(&str) -> bool) -> 
 /// to another (`callee`), standing in for the entry check the callee skips.
 pub(crate) fn emit_stack_guard_before_clone_call(ctx: &mut FnCtx<'_>, callee: &str) {
     if ctx.func.is_preserve_none() && ctx.func.reg_counter().callee_preserve_none(callee) {
-        let _ = emit_check(ctx, Arm::RejoinsTheCall);
+        if emit_check(ctx, Arm::RejoinsTheCall).is_some() {
+            keep_frames(ctx);
+        }
     }
 }
 

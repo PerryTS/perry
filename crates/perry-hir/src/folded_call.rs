@@ -261,6 +261,81 @@ pub fn native_receiver_dispatch(module: &str, method: &str) -> bool {
     fs_receiver_dispatch(module, method) || matches!(module, "async_hooks" | "node:async_hooks")
 }
 
+/// The test that a receiver under a native class tag is a value of that class.
+/// The tag follows the variable, not the value it holds: another assignment or
+/// another caller may give an object of the program, which runs its own member.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NativeRowReceiver {
+    /// The class's values are registry ids.
+    Handle,
+    /// The class's values are registry ids or `net` and `http` payload objects.
+    Transport,
+    /// The class's values are the classic stream objects of the runtime.
+    Stream,
+    /// The class's values are the runtime's Worker objects.
+    Worker,
+    /// The class's values are ordinary objects that hold their own methods.
+    Object,
+}
+
+/// The receiver test of the codegen table row that `NativeMethodCall { module,
+/// object: Some(_), method }` selects, for the modules whose rows trust it.
+/// `iterator` is no member of the program: `for await` asks for it.
+pub fn native_row_receiver(
+    module: &str,
+    class: Option<&str>,
+    method: &str,
+) -> Option<NativeRowReceiver> {
+    if method == "iterator" {
+        return None;
+    }
+    Some(match module.strip_prefix("node:").unwrap_or(module) {
+        "http2" | "tls" | "readline" => NativeRowReceiver::Handle,
+        "http" | "https" | "net" => match class {
+            Some("IncomingMessage" | "ServerResponse" | "Socket") => NativeRowReceiver::Transport,
+            _ => NativeRowReceiver::Handle,
+        },
+        "stream" => NativeRowReceiver::Stream,
+        "worker_threads" => NativeRowReceiver::Worker,
+        "dns" | "dns/promises" => NativeRowReceiver::Object,
+        _ => return None,
+    })
+}
+
+/// What the program wrote for a `NativeMethodCall` that has a receiver.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NativeRowMember<'a> {
+    Get(&'a str),
+    Set(&'a str),
+    Call(&'a str),
+}
+
+/// A property read of a native class is lowered to a call without arguments of
+/// its getter's row, and a property write to one of `__set_<name>`.
+pub fn native_row_member<'a>(module: &str, method: &'a str, argc: usize) -> NativeRowMember<'a> {
+    if let Some(name) = method.strip_prefix("__get_") {
+        return NativeRowMember::Get(name);
+    }
+    if let Some(name) = method.strip_prefix("__set_") {
+        return NativeRowMember::Set(name);
+    }
+    let getter = argc == 0
+        && match module.strip_prefix("node:").unwrap_or(module) {
+            "stream" => crate::lower::is_classic_stream_getter_name(method),
+            "readline" => matches!(method, "line" | "terminal"),
+            "http" | "https" => {
+                crate::lower::is_http_incoming_message_runtime_property_name(method)
+                    || crate::lower::is_http_server_response_runtime_property_name(method)
+            }
+            _ => false,
+        };
+    if getter {
+        NativeRowMember::Get(method)
+    } else {
+        NativeRowMember::Call(method)
+    }
+}
+
 /// Is `NativeMethodCall { module, object: None, method }` the HIR's fold of
 /// `new <module>.<method>(..args)`, `new` of the realm constructor
 /// `node:<module>.<method>`? Both lowering sites (`new inspector.Session()`
@@ -754,14 +829,12 @@ pub fn folded_call(expr: &Expr) -> Option<FoldedCall<'_>> {
         // The remaining zero-argument Date folds (#11493). They reach their
         // formatters exactly as the getters above do, and were simply missing
         // from this table: `d.toDateString = () => 1` ran the builtin.
-        //
-        // `Expr::DateToUTCString` is deliberately ABSENT. HIR folds both
-        // `toUTCString` and `toGMTString` into it, so the node does not record
-        // which name the source used, and the guard needs that name twice: to
-        // test which property the receiver owns, and to dispatch it. Guessing
-        // `toUTCString` would make `d.toGMTString()` call an own `toUTCString`,
-        // which is wrong in the other direction. Guarding it needs the fold to
-        // keep its spelling.
+        // `toGMTString` is not folded: a node has one name.
+        Expr::DateToUTCString(date) => FoldedCall {
+            receiver: Receiver::Expr(date),
+            method: "toUTCString",
+            args: Vec::new(),
+        },
         Expr::DateGetTimezoneOffset(date) => FoldedCall {
             receiver: Receiver::Expr(date),
             method: "getTimezoneOffset",
@@ -877,6 +950,121 @@ pub fn folded_call(expr: &Expr) -> Option<FoldedCall<'_>> {
     Some(call)
 }
 
+/// How a folded node uses the member it names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MemberUse {
+    /// `recv.name` or `recv.name(..)`: GetValue of the member reference.
+    Get,
+    /// `recv.name = value`: PutValue of it, after `value` is evaluated.
+    Set,
+}
+
+/// The member reference a node folds away on the word of its receiver's
+/// STATIC type alone.
+pub struct FoldedMember<'a> {
+    pub receiver: Receiver<'a>,
+    /// The member's name in the source.
+    pub name: &'a str,
+    pub access: MemberUse,
+    /// The value a [`MemberUse::Set`] stores.
+    pub value: Option<&'a Expr>,
+}
+
+/// The member reference `recv.name` of a node whose lowering takes the
+/// receiver's static type as given (`d.getTime()` on a `let d = new Date()`,
+/// `u.href`, `sock.address()` as a `NativeMethodCall`).
+///
+/// A static type does not exclude `undefined` and `null`, and GetValue /
+/// PutValue of a member reference start with ToObject of the base value,
+/// which throws a TypeError for both (ECMA-262 6.2.5.5 step 3.a, 6.2.5.6
+/// step 3.a, 7.1.18). For a call that is before the arguments are evaluated
+/// (13.3.6.1). Codegen performs that step for every node named here at one
+/// place (`expr/member_base.rs`).
+///
+/// `None` for a node without a member reference in the source, and for the
+/// rows of [`folded_call`], which name their receiver and method there.
+pub fn folded_member<'a>(expr: &'a Expr) -> Option<FoldedMember<'a>> {
+    let get = |receiver: &'a Expr, name| {
+        Some(FoldedMember {
+            receiver: Receiver::Expr(receiver),
+            name,
+            access: MemberUse::Get,
+            value: None,
+        })
+    };
+    let set = |receiver: &'a Expr, name, value| {
+        Some(FoldedMember {
+            receiver: Receiver::Expr(receiver),
+            name,
+            access: MemberUse::Set,
+            value: Some(value),
+        })
+    };
+    match expr {
+        Expr::NativeMethodCall {
+            module,
+            method,
+            object: Some(object),
+            args,
+            ..
+        } => {
+            // The array folds as above; `readline`'s `iterator` is the
+            // for-await head of an interface, no member of the source; the
+            // `__perry_*` modules are the compiler's own nodes.
+            if module == "array"
+                || module.starts_with("__perry_")
+                || (module == "readline" && method == "iterator")
+            {
+                return None;
+            }
+            // `__set_x` / `__get_x`: the accessor `x` of the native class.
+            if let (Some(name), [value]) = (method.strip_prefix("__set_"), args.as_slice()) {
+                return set(object, name, value);
+            }
+            get(object, method.strip_prefix("__get_").unwrap_or(method))
+        }
+        Expr::DateValueOf(date) => get(date, "valueOf"),
+        Expr::WeakRefDeref(target) => get(target, "deref"),
+        Expr::FinalizationRegistryRegister { registry, .. } => get(registry, "register"),
+        Expr::FinalizationRegistryUnregister { registry, .. } => get(registry, "unregister"),
+        Expr::TextDecoderDecode { decoder, .. } => get(decoder, "decode"),
+        Expr::TextDecoderEncoding(decoder) => get(decoder, "encoding"),
+        Expr::TextDecoderFatal(decoder) => get(decoder, "fatal"),
+        Expr::TextDecoderIgnoreBom(decoder) => get(decoder, "ignoreBOM"),
+        Expr::UrlGetHref(url) => get(url, "href"),
+        Expr::UrlGetPathname(url) => get(url, "pathname"),
+        Expr::UrlGetProtocol(url) => get(url, "protocol"),
+        Expr::UrlGetHost(url) => get(url, "host"),
+        Expr::UrlGetHostname(url) => get(url, "hostname"),
+        Expr::UrlGetPort(url) => get(url, "port"),
+        Expr::UrlGetSearch(url) => get(url, "search"),
+        Expr::UrlGetHash(url) => get(url, "hash"),
+        Expr::UrlGetOrigin(url) => get(url, "origin"),
+        Expr::UrlGetSearchParams(url) => get(url, "searchParams"),
+        Expr::UrlInstanceToString(url) => get(url, "toString"),
+        Expr::UrlInstanceToJSON(url) => get(url, "toJSON"),
+        Expr::UrlSetPathname { url, value } => set(url, "pathname", value),
+        Expr::UrlSetSearch { url, value } => set(url, "search", value),
+        Expr::UrlSetHash { url, value } => set(url, "hash", value),
+        Expr::UrlSetProtocol { url, value } => set(url, "protocol", value),
+        Expr::UrlSetHostname { url, value } => set(url, "hostname", value),
+        Expr::UrlSetPort { url, value } => set(url, "port", value),
+        Expr::UrlSetUsername { url, value } => set(url, "username", value),
+        Expr::UrlSetPassword { url, value } => set(url, "password", value),
+        Expr::UrlSetHref { url, value } => set(url, "href", value),
+        Expr::UrlSearchParamsGet { params, .. } => get(params, "get"),
+        Expr::UrlSearchParamsHas { params, .. } => get(params, "has"),
+        Expr::UrlSearchParamsSet { params, .. } => get(params, "set"),
+        Expr::UrlSearchParamsAppend { params, .. } => get(params, "append"),
+        Expr::UrlSearchParamsDelete { params, .. } => get(params, "delete"),
+        Expr::UrlSearchParamsGetAll { params, .. } => get(params, "getAll"),
+        Expr::UrlSearchParamsToString(params) => get(params, "toString"),
+        Expr::UrlSearchParamsSort(params) => get(params, "sort"),
+        Expr::UrlSearchParamsForEach { params, .. } => get(params, "forEach"),
+        _ => None,
+    }
+}
+
 /// `performance.now()` on the unshadowed global with no arguments: the one
 /// use of `performance` that names only the clock. When no module of the
 /// program reads `performance` any other way and the perf_hooks family is not
@@ -893,11 +1081,48 @@ pub fn global_performance_now(callee: &Expr, args: &[Expr]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{folded_call, native_array_push, Receiver};
+    use super::{folded_call, folded_member, native_array_push, MemberUse, Receiver};
     use crate::Expr;
 
     fn lit(n: f64) -> Expr {
         Expr::Number(n)
+    }
+
+    /// A row that trusts its receiver names the test of it, and the member
+    /// another object runs is the one the program wrote.
+    #[test]
+    fn a_native_row_names_its_receiver_and_its_member() {
+        use super::{native_row_member, native_row_receiver, NativeRowMember, NativeRowReceiver};
+        for (module, class, kind) in [
+            ("http2", None, NativeRowReceiver::Handle),
+            ("node:readline", None, NativeRowReceiver::Handle),
+            ("http", Some("Agent"), NativeRowReceiver::Handle),
+            (
+                "node:https",
+                Some("ServerResponse"),
+                NativeRowReceiver::Transport,
+            ),
+            ("net", Some("Socket"), NativeRowReceiver::Transport),
+        ] {
+            assert_eq!(native_row_receiver(module, class, "x"), Some(kind));
+        }
+        assert_eq!(native_row_receiver("readline", None, "iterator"), None);
+        assert_eq!(native_row_receiver("events", None, "on"), None);
+        for (module, method, argc, member) in [
+            ("http", "end", 0, NativeRowMember::Call("end")),
+            ("http", "statusCode", 0, NativeRowMember::Get("statusCode")),
+            ("http", "__get_method", 0, NativeRowMember::Get("method")),
+            (
+                "http",
+                "__set_statusCode",
+                1,
+                NativeRowMember::Set("statusCode"),
+            ),
+            ("readline", "line", 0, NativeRowMember::Get("line")),
+            ("readline", "line", 1, NativeRowMember::Call("line")),
+        ] {
+            assert_eq!(native_row_member(module, method, argc), member);
+        }
     }
 
     /// Every entry answers the three things the diamond needs, and the method
@@ -1023,6 +1248,7 @@ mod tests {
             (Expr::DateToJSON(date()), "toJSON"),
             (Expr::DateToDateString(date()), "toDateString"),
             (Expr::DateToTimeString(date()), "toTimeString"),
+            (Expr::DateToUTCString(date()), "toUTCString"),
             (Expr::DateToLocaleDateString(date()), "toLocaleDateString"),
             (Expr::DateToLocaleTimeString(date()), "toLocaleTimeString"),
             (Expr::DateToLocaleString(date()), "toLocaleString"),
@@ -1033,13 +1259,30 @@ mod tests {
         }
     }
 
-    /// `DateToUTCString` is both `toUTCString` and `toGMTString`, so the node
-    /// cannot name the property to test. Guarding it under either name would
-    /// dispatch the other spelling to the wrong own method.
+    /// A node folded by its receiver's static type names the member and how it
+    /// is used; the compiler's own nodes and the Array folds name none.
     #[test]
-    fn the_shared_utc_gmt_fold_is_not_guarded() {
-        let node = Expr::DateToUTCString(Box::new(Expr::LocalGet(1)));
-        assert!(folded_call(&node).is_none());
+    fn a_static_type_fold_names_its_member() {
+        let native = |module: &str, method: &str, args: Vec<Expr>| Expr::NativeMethodCall {
+            byte_offset: 0,
+            module: module.to_string(),
+            class_name: None,
+            object: Some(Box::new(Expr::LocalGet(1))),
+            method: method.to_string(),
+            args,
+        };
+        let href = Expr::UrlGetHref(Box::new(Expr::LocalGet(1)));
+        let member = folded_member(&href).expect("a read of `href`");
+        assert_eq!((member.name, member.access), ("href", MemberUse::Get));
+        let call = native("net", "address", Vec::new());
+        let member = folded_member(&call).expect("a call of `address`");
+        assert_eq!((member.name, member.access), ("address", MemberUse::Get));
+        let store = native("http", "__set_maxSockets", vec![lit(1.0)]);
+        let member = folded_member(&store).expect("a store to `maxSockets`");
+        assert_eq!((member.name, member.access), ("maxSockets", MemberUse::Set));
+        assert!(member.value.is_some());
+        assert!(folded_member(&native("readline", "iterator", Vec::new())).is_none());
+        assert!(folded_member(&native("array", "push", Vec::new())).is_none());
     }
 
     /// A node that is not a folded builtin method call is left alone: the

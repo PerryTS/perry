@@ -417,14 +417,15 @@ pub unsafe extern "C" fn js_child_process_validate_command(
 #[unsafe(no_mangle)]
 pub extern "C" fn js_child_process_validate_fork_module(value: f64) -> f64 {
     let js = JSValue::from_bits(value.to_bits());
-    let raw = (value.to_bits() & crate::value::POINTER_MASK) as usize;
-    let is_url = cp_object_ptr(value).is_some_and(crate::object::url_layout::is_url_object_shape);
-    if js.is_any_string()
-        || (raw >= 0x10000
+    // Only a pointer names an object; the word of a number has no address in it.
+    let is_bytes = js.is_pointer() && {
+        let raw = (value.to_bits() & crate::value::POINTER_MASK) as usize;
+        raw >= 0x10000
             && crate::buffer::is_registered_buffer(raw)
-            && !crate::buffer::is_any_array_buffer(raw))
-        || is_url
-    {
+            && !crate::buffer::is_any_array_buffer(raw)
+    };
+    let is_url = cp_object_ptr(value).is_some_and(crate::object::url_layout::is_url_object_shape);
+    if js.is_any_string() || is_bytes || is_url {
         return value;
     }
     let message = format!(
@@ -452,7 +453,8 @@ pub extern "C" fn js_child_process_validate_spawn_args(
     // `fork` (the `allow_null` overload) checks a primitive with node's
     // `validateArray`, whose message names an Array, not an object.
     let js = JSValue::from_bits(value.to_bits());
-    if allow_null != 0 && !js.is_undefined() && !js.is_null() && !js.is_pointer() {
+    let is_object = js.is_pointer() && unsafe { crate::symbol::js_is_symbol(value) } == 0;
+    if allow_null != 0 && !js.is_undefined() && !js.is_null() && !is_object {
         let message = format!(
             "The \"args\" argument must be an instance of Array. Received {}",
             crate::fs::validate::describe_received(value)

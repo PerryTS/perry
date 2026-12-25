@@ -170,6 +170,16 @@ fn hoist_yields_in_expr_full(expr: &mut Expr, next_id: &mut LocalId, hoisted: &m
         // Yields inside a nested closure belong to that (generator) closure.
         return;
     }
+    if crate::suspension_order::lift_scoped_temp(
+        expr,
+        next_id,
+        hoisted,
+        expr_contains_yield,
+        hoist_yields_in_stmt,
+    ) {
+        hoist_yields_in_expr_full(expr, next_id, hoisted);
+        return;
+    }
 
     // Short-circuiting forms: lift before the general walk so the yield ends
     // up inside the conditionally-executed branch instead of running
@@ -247,6 +257,16 @@ fn hoist_yields_avoiding_top_level(
         return;
     }
     if matches!(expr, Expr::Closure { .. }) {
+        return;
+    }
+    if crate::suspension_order::lift_scoped_temp(
+        expr,
+        next_id,
+        hoisted,
+        expr_contains_yield,
+        hoist_yields_in_stmt,
+    ) {
+        hoist_yields_avoiding_top_level(expr, next_id, hoisted);
         return;
     }
     // Short-circuiting forms at statement-operand top level: lift so the yield

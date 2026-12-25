@@ -128,8 +128,16 @@ impl Model {
             .is_some_and(|a| self.funcs[f as usize].rest == Some(a.0));
         let exact = self.calls[c].spread.is_empty() && (!has_arguments || rest_is_args);
         let first = if has_arguments { 0 } else { terms.len() };
-        let rest_fa =
-            (rest != NO_NODE && !exact).then(|| self.binding_rest_input(call, first, None, rest));
+        // Rule R-SPREAD-REST (`solve/rest_spread.rs`): the call's one last
+        // spread binds the rest array by position; its plain arguments
+        // keep their own index.
+        let rest_pos = self.calls[c]
+            .spread_pos
+            .filter(|_| rest != NO_NODE && !shifted && !has_arguments)
+            .filter(|_| self.calls[c].spread.len() == 1)
+            .filter(|sp| self.rest_spread_applies(sp, terms.len()));
+        let rest_fa = (rest != NO_NODE && !exact && rest_pos.is_none())
+            .then(|| self.binding_rest_input(call, first, None, rest));
         let merged = (rest != NO_NODE)
             .then(|| self.rest_template_any(f))
             .flatten();
@@ -180,6 +188,9 @@ impl Model {
             let elems = self.binding_spread(s, self.thrown);
             if let Some(fa) = rest_fa {
                 self.edge(elems, fa);
+            }
+            if let Some(sp) = rest_pos {
+                self.rest_spread_bind(rest, s, elems, sp, terms.len());
             }
             if let Some(m) = merged {
                 self.edge(elems, m);

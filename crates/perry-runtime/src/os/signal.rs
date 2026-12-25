@@ -1103,7 +1103,7 @@ fn signal_names() -> Vec<&'static str> {
 
 fn read_js_string(value: f64) -> Option<String> {
     let jv = JSValue::from_bits(value.to_bits());
-    if !jv.is_any_string() || crate::string::asymmetric_key_meta(value).is_some() {
+    if !jv.is_any_string() {
         return None;
     }
     let ptr = crate::value::js_get_string_pointer_unified(value) as *const StringHeader;
@@ -1138,9 +1138,7 @@ fn is_array_value(jv: JSValue) -> bool {
 }
 
 fn display_value(value: f64) -> String {
-    if let Some(text) = crate::string::key_object_inspected(value) {
-        return text.to_string();
-    }
+    let value = crate::builtins::key_as_text(value);
     if let Some(s) = read_js_string(value) {
         return s;
     }

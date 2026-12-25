@@ -599,6 +599,14 @@ enum Hold {
     Seeded(Option<String>),
 }
 
+/// The control `name` is in `PERRY_FACTS_SABOTAGE`, read as a comma list:
+/// a control whose claim two rules answer switches both off.
+fn sabotage_names(cfg: &FactsConfig, name: &str) -> bool {
+    cfg.sabotage
+        .as_deref()
+        .is_some_and(|s| s.split(',').any(|x| x == name))
+}
+
 /// Generation and the summaries for one analysis of `sorted` (with `act`,
 /// DECISIONS 225: only the bodies that can run are walked; an unfixed set
 /// is the activation pass, which walks each body once it is activated).
@@ -661,6 +669,7 @@ fn generate<'a>(
     g.dynimport_sabotage = cfg.sabotage.as_deref() == Some("dynimport");
     g.import_parent_written_sabotage = cfg.sabotage.as_deref() == Some("importparentwritten");
     g.import_parent_star_sabotage = cfg.sabotage.as_deref() == Some("importparentstar");
+    g.dead_arm_call_sabotage = cfg.sabotage.as_deref() == Some("deadarmcall");
     g.chain_call_sabotage = cfg.sabotage.as_deref() == Some("chaincall");
     g.native_export_sabotage = cfg.sabotage.as_deref() == Some("nativeexport");
     g.ns_var_early_sabotage = cfg.sabotage.as_deref() == Some("nsvarearly");
@@ -706,10 +715,17 @@ fn generate<'a>(
     g.m.arr_len_sabotage = cfg.sabotage.as_deref() == Some("arrlen");
     g.m.seal_name_sabotage = cfg.sabotage.as_deref() == Some("sealname");
     g.m.held_state_sabotage = cfg.sabotage.as_deref() == Some("heldstate");
-    g.m.protodef_sabotage = cfg.sabotage.as_deref() == Some("protodef");
+    g.m.protodef_sabotage = sabotage_names(&cfg, "protodef");
     g.m.work_sabotage = cfg.sabotage.as_deref() == Some("work");
     g.m.sets.stale_id_sabotage = cfg.sabotage.as_deref() == Some("submemo-stale");
     g.m.submemo_marker_sabotage = cfg.sabotage.as_deref() == Some("submemo-marker");
+    g.m.copy_edge_sabotage = match cfg.sabotage.as_deref() {
+        Some("copyedge-foreign") => crate::model::CopyEdgeSabotage::Foreign,
+        Some("copyedge-late") => crate::model::CopyEdgeSabotage::Late,
+        Some("copyedge-woken") => crate::model::CopyEdgeSabotage::Woken,
+        Some("submemo-dropped") => crate::model::CopyEdgeSabotage::Dropped,
+        _ => crate::model::CopyEdgeSabotage::None,
+    };
     g.m.assign_pairs_sabotage = cfg.sabotage.as_deref() == Some("assignpairs");
     g.m.proto_may_sabotage = cfg.sabotage.as_deref() == Some("protomay");
     g.m.assign_key_sabotage = cfg.sabotage.as_deref() == Some("assignkey");
@@ -717,6 +733,14 @@ fn generate<'a>(
     g.m.elem_undef = !cfg.no_elem_undef;
     g.m.elem_undef_sabotage = cfg.sabotage.as_deref() == Some("arrundef");
     g.m.copy_len_sabotage = cfg.sabotage.as_deref() == Some("copylen");
+    g.m.str_finite_sabotage = cfg.sabotage.as_deref() == Some("strfinite");
+    g.m.rest_spread_sabotage = match cfg.sabotage.as_deref() {
+        Some("restspread") => 1,
+        Some("restspread-other") => 2,
+        Some("restspread-any") => 3,
+        Some("restspread-swap") => 4,
+        _ => 0,
+    };
     g.m.numkey_sabotage = cfg.sabotage.as_deref() == Some("numkey");
     g.m.fnproto_noenum_sabotage = match cfg.sabotage.as_deref() {
         Some("fnprotoarrow") => 1,
@@ -767,6 +791,8 @@ fn generate<'a>(
         || std::env::var("PERRY_FACTS_SPAWN").is_ok_and(|v| v == "0");
     g.m.fnbirth_off = cfg.sabotage.as_deref() == Some("fnbirth")
         || std::env::var("PERRY_FACTS_FNBIRTH").is_ok_and(|v| v == "0");
+    g.m.gate_callee_off = cfg.sabotage.as_deref() == Some("gatecallee")
+        || std::env::var("PERRY_FACTS_GATE_CALLEE").is_ok_and(|v| v == "0");
     g.m.argsrun_off = cfg.sabotage.as_deref() == Some("argsrun")
         || std::env::var("PERRY_FACTS_ARGSRUN").is_ok_and(|v| v == "0");
     g.m.argskey_off = cfg.sabotage.as_deref() == Some("argskey")
@@ -786,6 +812,7 @@ fn generate<'a>(
         Some("obsall" | "obsbirth" | "sharedalone")
     ) || std::env::var("PERRY_FACTS_OBS_ALL").is_ok_and(|v| v == "0");
     g.m.mixed_key_sabotage = cfg.sabotage.as_deref() == Some("mixedkey");
+    g.m.key_object_sabotage = cfg.sabotage.as_deref() == Some("keyobject");
     g.m.acc_bfn_sabotage = cfg.sabotage.as_deref() == Some("accbfn");
     g.m.groups_arg_sabotage = cfg.sabotage.as_deref() == Some("groupsarg");
     g.m.args_iterator_sabotage = cfg.sabotage.as_deref() == Some("argsiterator");
@@ -833,6 +860,13 @@ fn generate<'a>(
     g.m.fill_births = fill_births::enabled();
     g.m.push_fills = push_fills::enabled();
     g.m.push_fill_sabotage = cfg.sabotage.as_deref() == Some("restpush");
+    g.m.recv_chain_sabotage = if sabotage_names(&cfg, "recvchain-gen") {
+        1
+    } else if sabotage_names(&cfg, "recvchain-solved") {
+        2
+    } else {
+        0
+    };
     g.m.rest_elem_sabotage = cfg.sabotage.as_deref() == Some("restelem");
     g.m.rest_fields = rest_fields::enabled();
     g.m.key_sign = element_keys::sign_enabled();

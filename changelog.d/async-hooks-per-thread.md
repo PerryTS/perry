@@ -1,0 +1,1 @@
+`node:async_hooks` and `v8.promiseHooks` state is per thread: two `worker_threads` Workers that enable hooks at the same time each see only their own resources and promises, with their own async ids, `executionAsyncResource()` and `asyncWrapProviders` objects. Before, the hook lists were shared by all threads, and a worker also ran the hooks of the other one.

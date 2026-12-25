@@ -201,6 +201,15 @@ impl Model {
                 // 15 uses the builtin tag for a @@toStringTag that is not
                 // a String. The read gives `undefined` beside the inherited
                 // member while the own key is not surely present.
+                // Rule R-KEY-OBJECT (`OBJKEY_PROBE`): hint string calls
+                // `toString` first; only a `toString` that may be no
+                // function lets `valueOf` run (7.1.1.1 step 3), which is
+                // probed from then on (`objkey_probe_value_of`).
+                let for_key = key & crate::model::OBJKEY_PROBE != 0;
+                let key = key & !crate::model::OBJKEY_PROBE;
+                if for_key && key == 1 && prim != 0 {
+                    self.objkey_probe_value_of(t);
+                }
                 let prim_ok = match key {
                     0 => prim::UNDEF | prim::NULL,
                     3 => !prim::STR,
@@ -211,8 +220,10 @@ impl Model {
                     && toks
                         .iter()
                         .all(|&f| (key == 1 || key == 2) && self.object_proto_native(f, name));
-                if !ok {
-                    self.objtag_widen(t);
+                match (ok, for_key) {
+                    (true, _) => {}
+                    (false, true) => self.objkey_widen(t),
+                    (false, false) => self.objtag_widen(t),
                 }
             }
             Cons::CaseMap { dst, upper } => {

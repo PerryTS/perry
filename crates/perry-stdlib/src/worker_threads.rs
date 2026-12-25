@@ -86,12 +86,12 @@ use worker_pump::start_stdin_reader;
 
 use worker_options::{WorkerOptions, WorkerResourceLimits};
 use worker_surface::{
-    empty_object, js_worker_threads_worker_off, js_worker_threads_worker_on,
-    js_worker_threads_worker_once, js_worker_threads_worker_post_message,
-    js_worker_threads_worker_ref, js_worker_threads_worker_reload,
-    js_worker_threads_worker_terminate, js_worker_threads_worker_unref, worker_id_from_receiver,
-    worker_object, worker_profile_handle, worker_readable_stream_object,
-    worker_resource_limits_object,
+    empty_object, js_worker_threads_is_worker, js_worker_threads_worker_off,
+    js_worker_threads_worker_on, js_worker_threads_worker_once,
+    js_worker_threads_worker_post_message, js_worker_threads_worker_ref,
+    js_worker_threads_worker_reload, js_worker_threads_worker_terminate,
+    js_worker_threads_worker_unref, worker_id_from_receiver, worker_object, worker_profile_handle,
+    worker_readable_stream_object, worker_resource_limits_object,
 };
 
 // JSON functions are in perry-stdlib/src/framework/json.rs (behind http-server feature).
@@ -1766,6 +1766,8 @@ static KEEP_WT_WORKER_REMOVE_EVENT_LISTENER: extern "C" fn(i64, f64, i64) -> f64
 static KEEP_WT_WORKER_TERMINATE: extern "C" fn(i64) -> f64 = js_worker_threads_worker_terminate;
 #[used(compiler)]
 static KEEP_WT_WORKER_RELOAD: extern "C" fn(i64) -> f64 = js_worker_threads_worker_reload;
+#[used(compiler)]
+static KEEP_WT_IS_WORKER: extern "C" fn(f64) -> i32 = js_worker_threads_is_worker;
 #[used(compiler)]
 static KEEP_WT_WORKER_REF: extern "C" fn(i64) -> f64 = js_worker_threads_worker_ref;
 #[used(compiler)]

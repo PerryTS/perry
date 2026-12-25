@@ -24,7 +24,8 @@ impl<'a> Gen<'a> {
         }));
         let callee = self.tok_node(t);
         let (call, ret) = self.new_call(ThisArg::Undef, args, vec![]);
-        self.m.cons(callee, Cons::Call { call });
+        let at = self.callee_gate(fx, callee);
+        self.m.cons(at, Cons::Call { call });
         Some(ret)
     }
 

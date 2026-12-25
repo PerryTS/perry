@@ -5,13 +5,18 @@
 //! is refused. It never changes what a file means.
 
 mod body;
+mod class;
+mod debug;
 mod expr;
 mod interface;
 pub mod ir;
+mod layout;
+mod memory;
 mod number;
+mod sum;
 
-pub use body::lower_module;
-pub use interface::{call_native_object, interface, native_module, Import, Interface};
+pub use body::{entries, lower_program, Entry, EntryType, FileError, SourceFile};
+pub use interface::{call_native_object, native_module};
 
 use anyhow::Result;
 use std::collections::HashSet;
@@ -22,6 +27,14 @@ use swc_ecma_visit::{Visit, VisitWith};
 use crate::lower::string_directive_stmt_lit;
 use crate::lower_bail;
 
+#[cfg(test)]
+mod array_tests;
+#[cfg(test)]
+mod class_tests;
+#[cfg(test)]
+mod debug_tests;
+#[cfg(test)]
+mod layout_tests;
 #[cfg(test)]
 mod lower_tests;
 #[cfg(test)]
@@ -88,6 +101,91 @@ pub(crate) fn check_module(module: &ast::Module, path: &str) -> Result<Option<De
         check.module_item(item)?;
     }
     Ok(Some(check.names.typed_variables))
+}
+
+/// `for (const x of array)` as a loop that counts. In a native file it can
+/// only go over an array of numbers or of structs, whose length is fixed.
+pub(crate) fn counted_for_of(repeat: &ast::ForOfStmt) -> ast::ForStmt {
+    let span = repeat.span;
+    let name = |name: &str| ast::Ident::new_no_ctxt(name.into(), span);
+    let read = |name: ast::Ident| Box::new(ast::Expr::Ident(name));
+    let (array, index) = (name("__perry_array"), name("__perry_index"));
+    let variable = |name: ast::Ident, init: Box<ast::Expr>| ast::VarDeclarator {
+        span,
+        name: ast::Pat::Ident(name.into()),
+        init: Some(init),
+        definite: false,
+    };
+    let member = |prop: ast::MemberProp| {
+        Box::new(ast::Expr::Member(ast::MemberExpr {
+            span,
+            obj: read(array.clone()),
+            prop,
+        }))
+    };
+    let element = member(ast::MemberProp::Computed(ast::ComputedPropName {
+        span,
+        expr: read(index.clone()),
+    }));
+    let set_element = match &repeat.left {
+        ast::ForHead::VarDecl(vars) => {
+            let mut vars = vars.clone();
+            if let Some(var) = vars.decls.first_mut() {
+                var.init = Some(element);
+            }
+            ast::Stmt::Decl(ast::Decl::Var(vars))
+        }
+        ast::ForHead::UsingDecl(_) => unreachable!("the check refuses this"),
+        ast::ForHead::Pat(pattern) => {
+            let ast::Pat::Ident(name) = &**pattern else {
+                unreachable!("the check refuses this")
+            };
+            let target = ast::SimpleAssignTarget::Ident(name.clone());
+            ast::Stmt::Expr(ast::ExprStmt {
+                span,
+                expr: Box::new(ast::Expr::Assign(ast::AssignExpr {
+                    span,
+                    op: ast::AssignOp::Assign,
+                    left: ast::AssignTarget::Simple(target),
+                    right: element,
+                })),
+            })
+        }
+    };
+    let zero = ast::Expr::Lit(ast::Lit::Num(0.0.into()));
+    ast::ForStmt {
+        span,
+        init: Some(ast::VarDeclOrExpr::VarDecl(Box::new(ast::VarDecl {
+            span,
+            ctxt: Default::default(),
+            kind: ast::VarDeclKind::Let,
+            declare: false,
+            decls: vec![
+                variable(index.clone(), Box::new(zero)),
+                variable(array.clone(), repeat.right.clone()),
+            ],
+        }))),
+        test: Some(Box::new(ast::Expr::Bin(ast::BinExpr {
+            span,
+            op: ast::BinaryOp::Lt,
+            left: read(index.clone()),
+            right: member(ast::MemberProp::Ident(ast::IdentName::new(
+                "length".into(),
+                span,
+            ))),
+        }))),
+        update: Some(Box::new(ast::Expr::Update(ast::UpdateExpr {
+            span,
+            op: ast::UpdateOp::PlusPlus,
+            prefix: true,
+            arg: read(index),
+        }))),
+        body: Box::new(ast::Stmt::Block(ast::BlockStmt {
+            span,
+            ctxt: Default::default(),
+            stmts: vec![set_element, (*repeat.body).clone()],
+        })),
+    }
 }
 
 /// Every value and type name the file declares or imports, in any scope.
@@ -477,7 +575,10 @@ impl Check {
                 }
                 match &repeat.left {
                     ast::ForHead::VarDecl(vars) => self.declarators(self.variables(vars)?)?,
-                    ast::ForHead::UsingDecl(using) => self.using(using)?,
+                    ast::ForHead::UsingDecl(using) => lower_bail!(
+                        using.span,
+                        "`using` takes what `alloc` or `arena` returns, not an element"
+                    ),
                     ast::ForHead::Pat(pattern) => self.binding(pattern)?,
                 }
                 self.expr(&repeat.right)?;

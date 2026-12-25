@@ -88,7 +88,9 @@ use extract_exports::{
     module_reexport_specs,
 };
 // #8547: the stdlib-link decision needs the literal `require()` specifiers.
-pub(crate) use extract_requires::{extract_create_require_specifiers, extract_require_specifiers};
+pub(crate) use extract_requires::{
+    extract_builtin_name_literals, extract_loader_call_specifiers, extract_require_specifiers,
+};
 use extract_requires::{
     extract_export_star_specs, extract_require_aliases_with_ranges, identifier_is_reassigned,
 };
@@ -98,7 +100,7 @@ use hoist_classes::{
 };
 
 // Public API consumed by `compile.rs` / `collect_modules.rs`.
-pub(super) use detect::{declared_module_format_is_esm, is_commonjs_file};
+pub(super) use detect::{declared_module_format_is_esm, is_commonjs_file, module_syntax_is_esm};
 pub(super) use wrap::static_edge_target;
 #[cfg(test)]
 pub(super) use wrap::wrap_commonjs;

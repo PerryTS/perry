@@ -48,6 +48,8 @@ pub(crate) struct SocketFields {
     pub connect_async_id: u64,
     pub shutdown_async_id: u64,
     pub connecting: bool,
+    /// The last `connect()` named a path.
+    pub pipe: bool,
     pub opened: bool,
     pub read_ended: bool,
     pub read_end_emitted: bool,
@@ -95,7 +97,7 @@ pub(crate) struct TlsLayer {
     pub session: Box<dyn TlsSessionOps>,
     /// Runs the session after a socket event. Set by the install functions,
     /// so the plain socket paths reach the TLS driver only through a layer.
-    pub drive: fn(f64),
+    pub drive: fn(f64, bool),
     pub servername: String,
     pub verify: bool,
     pub config: crate::TlsClientConfigData,

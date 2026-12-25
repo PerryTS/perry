@@ -1,0 +1,1 @@
+A native library that declares `programAccess: "handed"` and calls `catch_throw`, or reads the addresses of an accepted connection, is told that the entry it uses reaches program state. The message said that the entry is not part of the native-library ABI.

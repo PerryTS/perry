@@ -75,17 +75,19 @@ pub(crate) const READ: u8 = 1;
 pub(crate) const WRITE: u8 = 2;
 const STDIN_FD: i32 = 0;
 
+/// Check for data, EOF or an error without consuming it.
+fn read_ready(fd: i32) -> bool {
+    let mut ready = 0;
+    let result = unsafe { perry_wasi_poll(&fd, &READ, 1, 0, &mut ready) };
+    result > 0 && ready != 0
+}
+
 /// Service stdin without waiting: a loop that never parks (a self-rearming
 /// `setImmediate`) must still receive piped input and its EOF, so the ordinary
 /// pump asks fd 0 whether it is readable with a zero-timeout poll. WASI has no
 /// threads, so there is no reader thread to do it (#13953).
 pub(crate) fn poll_stdin() {
-    if !crate::os::wasi_stdin_wanted() {
-        return;
-    }
-    let (kind, mut ready) = (READ, 0u8);
-    let result = unsafe { perry_wasi_poll(&STDIN_FD, &kind, 1, 0, &mut ready) };
-    if result > 0 && ready != 0 {
+    if crate::os::wasi_stdin_wanted() && read_ready(STDIN_FD) {
         crate::os::wasi_stdin_ready();
     }
 }
@@ -215,6 +217,19 @@ impl Handle {
     }
     fn queued(&self) -> usize {
         self.writes.iter().map(|w| w.bytes.len() - w.offset).sum()
+    }
+
+    fn holds_loop(&self) -> bool {
+        // ID-based callers manage their own references, including between one-shot reads.
+        if self.owner.is_none() {
+            return self.referenced;
+        }
+        // Like the native transport, unref() releases the read or listener, but
+        // each request holds the loop. connected_event covers a pending connect too.
+        self.connected_event
+            || !self.writes.is_empty()
+            || self.shutdown.is_some()
+            || (self.referenced && (self.reading || self.listener))
     }
 }
 impl Drop for Handle {
@@ -644,7 +659,7 @@ extern "C" fn has_active() -> i32 {
         i32::from(
             !s.events.is_empty()
                 || !s.closing.is_empty()
-                || s.handles.values().any(|h| h.referenced),
+                || s.handles.values().any(Handle::holds_loop),
         )
     })
 }

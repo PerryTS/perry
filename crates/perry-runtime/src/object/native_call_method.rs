@@ -20,7 +20,7 @@ mod function_shape;
 mod host_method_fallback;
 pub(crate) use compiled_target::compiled_target_call;
 pub(crate) use function_shape::run_function_intrinsic;
-mod handle_methods;
+pub(in crate::object) mod handle_methods;
 mod namespace_override;
 mod object_proto;
 mod own_slot;
@@ -41,6 +41,8 @@ mod dispatch_arg_coercion_tests;
 mod invalid_utf8_method_tests;
 #[cfg(test)]
 mod missing_member_tests;
+#[cfg(test)]
+mod namespace_dispatch_names_tests;
 #[cfg(test)]
 mod probe_dispatch_tests;
 #[cfg(test)]
@@ -728,10 +730,23 @@ unsafe fn member_get_code(recv: f64, name: &[u8]) -> Option<super::method_call::
     if class_holder::is_non_property_member_name(name) {
         return None;
     }
-    if super::native_module::is_module_namespace_value(recv) {
+    if super::native_module::is_module_namespace_value(recv)
+        || is_module_instance_inherited(recv, name)
+    {
         return Some(ReadCode::Chain);
     }
     member_read_code(recv, name)
+}
+
+/// Is this `histogram.toString()`: a name of `Object.prototype` on an instance
+/// that shares the class id of the modules' objects? No module's dispatcher
+/// answers one, and the arms for an ordinary object do not know the receiver.
+unsafe fn is_module_instance_inherited(recv: f64, name: &[u8]) -> bool {
+    crate::value::addr_class::pointer_value_header(recv.to_bits())
+        .is_some_and(|header| crate::gc_type_is_object!(header.obj_type))
+        && (*JSValue::from_bits(recv.to_bits()).as_pointer::<ObjectHeader>()).class_id
+            == crate::object::native_module::NATIVE_MODULE_CLASS_ID
+        && std::str::from_utf8(name).is_ok_and(is_namespace_inherited_method)
 }
 
 /// `<callee> is not a function` for a member call the dispatch tower could not
@@ -753,6 +768,19 @@ fn throw_member_not_a_function(key: &class_holder::MethodKey<'_>, kind: &str, na
         name.as_ptr(),
         name.len(),
     )
+}
+
+/// Is `name` no member of `instance`, a native object that a node module's
+/// dispatcher answers? Asked after the dispatcher ran no method: a member
+/// that an import lacks, or a call with too few arguments, does that too
+/// (#17631). Every name a dispatch table answers for such an object reads as a
+/// member (`namespace_dispatch_names_tests`).
+unsafe fn namespace_lacks_method(instance: f64, name: &str) -> bool {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let instance = scope.root_nanbox_f64(instance);
+    let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
+    let object = JSValue::from_bits(instance.get_nanbox_u64()).as_pointer::<ObjectHeader>();
+    crate::object::js_object_get_field_by_name(object, key).is_undefined()
 }
 
 fn throw_object_to_string_not_function() -> ! {
@@ -856,19 +884,13 @@ pub(crate) unsafe fn object_ptr_from_value(value: f64) -> Option<*mut ObjectHead
     }
 }
 
-/// #wall4: null-safe variant used ONLY by the unknown-native-method fallback in
-/// codegen (`lower_call/native/mod.rs`). The HIR can mis-classify a receiver's
-/// class so an `obj.method()` reaches that fallback; dispatching via
-/// `js_native_call_method` is correct for a REAL receiver (fixes the Next.js
-/// `e.indexOf` mis-typed-as-FormData case where `e` is a real array). But a
-/// genuinely undefined/null receiver must NOT hard-throw "Cannot read
-/// properties of undefined" — the prior `0.0` sentinel let such call sites limp,
-/// and Next's `app-page-turbo.runtime.prod.js` TOP-LEVEL has a nullish-receiver
-/// `.indexOf` that, if it throws, aborts the entire module load (then the
-/// `_not-found` page can't be required → HTTP 500). Returns the SAME `0.0`
-/// sentinel as the old fallback for a nullish receiver (preserving the exact
-/// pre-fix non-crashing behavior — `undefined` instead broke downstream code
-/// that expected a number); otherwise dispatches identically.
+/// The unknown-native-method fallback of codegen (`lower_call/native/`): the
+/// HIR can mis-classify a receiver's class, so an `obj.method()` it read as a
+/// native instance's dispatches here on the receiver's actual value. It differs
+/// from `js_native_call_method` in one thing: a call without arguments may be
+/// a bare member READ (see below). `undefined` and `null` throw the TypeError
+/// of the member read like everywhere else (codegen tests the base before the
+/// arguments, `expr/member_base.rs`).
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_native_call_method_nullsafe(
     object: f64,
@@ -878,9 +900,6 @@ pub unsafe extern "C-unwind" fn js_native_call_method_nullsafe(
     args_len: usize,
 ) -> f64 {
     let v = crate::value::JSValue::from_bits(object.to_bits());
-    if v.is_undefined() || v.is_null() {
-        return 0.0;
-    }
     // Property-read recovery (scoped to this nullsafe entrypoint, which codegen
     // emits ONLY for the native-instance member-access fallback in
     // `lower_call/native/native_instance_branch.rs`). A bare member READ
@@ -1578,6 +1597,9 @@ unsafe fn native_call_method_tower_keyed(
             && crate::object::is_valid_obj_ptr(ns_ptr as *const u8)
             && (*ns_ptr).class_id == crate::object::native_module::NATIVE_MODULE_CLASS_ID
         {
+            // The name can be a heap string's bytes, and the method can collect.
+            let kept = key.keep(method_name);
+            let method_name = kept.as_str();
             // A method the program REPLACED on the instance (`h.record = f` on a
             // histogram) wins over the native one, as every read of it does.
             if let Some(module) = crate::object::native_module::read_native_module_name(ns_ptr) {
@@ -1595,12 +1617,18 @@ unsafe fn native_call_method_tower_keyed(
             // instance).
             let ns_ptr = jsval().as_pointer::<ObjectHeader>();
             let ns_args = refreshed_args();
-            return crate::object::dispatch_native_module_method(
+            let result = crate::object::native_module_dispatch::run_native_module_method(
                 ns_ptr as *const ObjectHeader,
                 method_name,
                 ns_args.as_ptr(),
                 ns_args.len(),
             );
+            if super::class_handles::is_handle_method_not_run(result)
+                && namespace_lacks_method(object(), method_name)
+            {
+                throw_member_not_a_function(&key, "", method_name);
+            }
+            return super::class_handles::handle_method_result(result);
         }
     }
 
@@ -2054,7 +2082,7 @@ unsafe fn native_call_method_tower_keyed(
         &arg_handles,
         object(),
         method_name,
-        key.callee_text,
+        &key,
         args_ptr,
         args_len,
     ) {
@@ -2538,10 +2566,24 @@ unsafe fn native_call_method_tower_keyed(
     // subclass, an inherits-pattern alias): every user-defined layer (own
     // fields, vtable, prototype walk) has missed, so only an inherited
     // built-in reaches here, and it runs on the instance's native backing.
+    // The name can be a heap string's bytes, and the method can collect.
+    let kept = key.keep(method_name);
+    let method_name = kept.as_str();
     {
         let args = refreshed_args();
         if let Some(result) = proto_dispatch::call_on_native_backing(object(), method_name, &args) {
-            return result;
+            if super::class_handles::is_handle_method_not_run(result)
+                && !key.callee_text.is_null()
+                && super::native_this_alias::alias_lacks_method(object(), method_name)
+            {
+                if let Some(result) =
+                    handle_methods::call_inherited_method(object(), method_name, args_ptr, args_len)
+                {
+                    return result;
+                }
+                throw_member_not_a_function(&key, "", method_name);
+            }
+            return super::class_handles::handle_method_result(result);
         }
     }
 

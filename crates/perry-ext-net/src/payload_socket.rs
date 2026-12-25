@@ -555,6 +555,7 @@ pub(crate) fn connect(owner: f64, arg1: f64, arg2: f64, arg3: f64) -> f64 {
         let fields =
             &mut (*p::socket_ptr(socket).unwrap_or_else(super::payload_prototype::throw_miss)).ext;
         fields.connecting = true;
+        fields.pipe = path.is_some();
         fields.host = host.clone();
         fields.port = port as u16;
         fields.wanted = wanted;
@@ -2101,6 +2102,10 @@ unsafe extern "C" fn readable_tick(closure: *const RawClosureHeader, _: JsThis) 
         if buffered {
             events::emit(owner.get(), "readable", &[]);
         }
+        // Node's `emitReadable_` ends in a flow.
+        if p::socket_ptr(socket).is_ok_and(|payload| (*payload).ext.flowing == Some(true)) {
+            flow(owner.get());
+        }
         p::undefined()
     }
 }
@@ -2114,6 +2119,11 @@ pub(crate) fn readable_listener(owner: f64) {
     if let Ok(payload) = unsafe { p::socket_ptr(link(owner)) } {
         unsafe { (*payload).ext.flowing = Some(false) };
     }
+    schedule_readable(owner);
+}
+
+/// Tell the readers, on the next tick, of the bytes that are buffered.
+pub(crate) fn schedule_readable(owner: f64) {
     let scope = TransientRootScope::enter();
     let owner = scope.root_nanbox(owner);
     let job = scope.root_addr(perry_ffi::alloc_closure(

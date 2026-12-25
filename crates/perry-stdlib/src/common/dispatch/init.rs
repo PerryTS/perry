@@ -100,6 +100,9 @@ pub unsafe extern "C" fn js_stdlib_init_dispatch() {
         fn js_register_handle_method_dispatch(
             f: unsafe extern "C" fn(i64, *const u8, usize, *const f64, usize) -> f64,
         );
+        fn js_register_handle_method_missing_probe(
+            f: unsafe extern "C" fn(i64, *const u8, usize) -> i32,
+        );
         fn js_register_handle_property_dispatch(
             f: unsafe extern "C" fn(i64, *const u8, usize) -> f64,
         );
@@ -136,6 +139,7 @@ pub unsafe extern "C" fn js_stdlib_init_dispatch() {
         );
     }
     js_register_handle_method_dispatch(js_handle_method_dispatch);
+    js_register_handle_method_missing_probe(js_handle_method_missing);
     js_register_handle_property_dispatch(js_handle_property_dispatch);
     js_register_handle_property_set_dispatch(js_handle_property_set_dispatch);
     js_register_handle_own_property_names_dispatch(js_handle_own_property_names_dispatch);
@@ -395,11 +399,6 @@ pub(super) unsafe fn install_crypto_registrations() {
     perry_runtime::js_set_native_crypto_dispatch(crate::crypto::js_crypto_native_dispatch);
     #[cfg(feature = "crypto")]
     perry_runtime::js_set_native_webcrypto_dispatch(crate::webcrypto::js_webcrypto_native_dispatch);
-    // Prune the stdlib CryptoKey-material map when the GC sweeps a key's
-    // backing buffer (otherwise it leaks an entry per key and a recycled
-    // address inherits the dead key's material).
-    #[cfg(feature = "crypto")]
-    perry_runtime::buffer::js_set_crypto_key_death_hook(crate::webcrypto::crypto_key_buffer_died);
     PROTOTYPE_CRYPTO.set(prototype_crypto);
 }
 

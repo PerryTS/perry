@@ -115,8 +115,7 @@ pub(super) fn state_local_ids(
         force_persistent.extend(route.forof_completion);
     }
     for route in delegations {
-        force_persistent.extend([route.iter_id, route.result_id]);
-        force_persistent.extend(route.kind_id);
+        force_persistent.extend([route.iter_id, route.result_id, route.kind_id]);
     }
     for state in states {
         let declarations: Vec<_> = collect_hoisted_vars(&state.body)

@@ -71,7 +71,7 @@ impl Model {
                 // (`Cons::IdxKey` with `obj` ⊤, rule NUM-KEY-PRIM). Under
                 // F-A (`enumerable`) the key is an enumerable key of the
                 // ToObject'ed subject (`enum_read_prim`).
-                self.idx_load_prim(idx, prim, shape, enumerable, dst);
+                self.idx_load_prim(idx, prim, shape, enumerable, dst, Some(n));
             }
             Cons::EnumLoad { key, dst } => {
                 for &t in toks {
@@ -253,7 +253,39 @@ impl Model {
         shape: KeyShapeId,
         enumerable: bool,
         dst: NodeId,
+        recv: Option<NodeId>,
     ) {
+        // Rule R-STR-FINITE (i): the index keys of a String receiver read
+        // from node `recv` are answered by `Cons::StrAt` on that node and
+        // on the key (`Model::str_at`), for this result.
+        // A constant key that is no index is none of them.
+        let index_key = self
+            .key_nodes
+            .get(&idx)
+            .is_none_or(|&a| crate::solve::strs::index_string(&self.atoms[a as usize]));
+        let at = match recv {
+            Some(r)
+                if prim & prim::STR != 0
+                    && !enumerable
+                    && index_key
+                    && !self.str_finite_sabotage =>
+            {
+                if self.str_at_done.insert((r, idx, dst)) {
+                    self.str_at_keys.insert((idx, dst));
+                    let k = Cons::StrAt {
+                        dst,
+                        recv: r,
+                        key: idx,
+                    };
+                    self.cons(r, k);
+                    if idx != r {
+                        self.cons(idx, k);
+                    }
+                }
+                true
+            }
+            _ => false,
+        };
         if prim != 0 && enumerable {
             let key = match self.key_nodes.get(&idx) {
                 Some(&a) => Key::Named(a),
@@ -262,7 +294,13 @@ impl Model {
             self.enum_read_prim(idx, prim, key, dst);
         } else if prim != 0 {
             match self.key_nodes.get(&idx) {
-                Some(&a) => self.with_b(|m| builtins::prim_load(m, prim, Key::Named(a), dst)),
+                Some(&a) => {
+                    // A String's own index key is `Cons::StrAt`'s.
+                    let prim = if at { prim & !prim::STR } else { prim };
+                    if prim != 0 {
+                        self.with_b(|m| builtins::prim_load(m, prim, Key::Named(a), dst));
+                    }
+                }
                 None => {
                     let p = prim & !(prim::NULL | prim::UNDEF);
                     if p != 0

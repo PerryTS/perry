@@ -389,7 +389,6 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_METHOD_INLINE_PROBE",
     "PERRY_METHOD_SITE",
     "PERRY_NAN_BRANCH",
-    "PERRY_NATIVE_MODE",
     "PERRY_NOPOLL_DECLARED",
     "PERRY_NO_5951",
     "PERRY_NO_AUTO_OPTIMIZE",
@@ -697,6 +696,10 @@ const COMPILE_ENV_EXCLUSIONS: &[(&str, &str)] = &[
         "Controls cache storage or reuse policy; identical compile inputs emit identical bytes.",
     ),
     (
+        "PERRY_CHECK_UNIT_CACHE",
+        "Compiles every LLVM unit and compares it with the unit store; the emitted bytes are the same.",
+    ),
+    (
         "PERRY_CLASS_CAPTURE_DIAG",
         "Prints lowering diagnostics; no emitted instructions depend on the report.",
     ),
@@ -735,6 +738,10 @@ const COMPILE_ENV_EXCLUSIONS: &[(&str, &str)] = &[
     (
         "PERRY_COLLECT_ONLY",
         "Stops before object emission; the build-cache probe rejects diagnostic/no-link modes.",
+    ),
+    (
+        "PERRY_DEBUG_BUILD",
+        "Resolved into `PERRY_LL_OPT_LEVEL` before the keys are computed; that variable keys both caches.",
     ),
     (
         "PERRY_DEBUG_CJS_WRAP",
@@ -915,6 +922,10 @@ const COMPILE_ENV_EXCLUSIONS: &[(&str, &str)] = &[
     (
         "PERRY_HARMONYOS_SIGN_ALG",
         "Used by standalone CLI/update/publish commands, outside the compile pipeline.",
+    ),
+    (
+        "PERRY_INCR_VERIFY",
+        "Recomputes reused results beside their reuse and stops the compile on a difference; the output is the same.",
     ),
     (
         "PERRY_INLINE_DEBUG",
@@ -1147,6 +1158,10 @@ const COMPILE_ENV_EXCLUSIONS: &[(&str, &str)] = &[
     (
         "PERRY_TYPED_LOCALS_TRACE",
         "Prints lowering diagnostics; no emitted instructions depend on the report.",
+    ),
+    (
+        "PERRY_UNIT_CACHE_MAX_MB",
+        "Bounds the size of the unit store; an evicted unit is compiled again to the same bytes.",
     ),
     (
         "PERRY_UPDATE_MODE",

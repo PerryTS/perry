@@ -36,13 +36,13 @@ fn sorting_and_copying_records_pass_only_the_elements_to_callbacks() {
                 "{operation}\n{}",
                 pf.dump_text()
             );
-            assert_eq!(s.receivers, ["t.ts:Item"], "{operation}");
+            assert_eq!(objects_of(&s.receivers), ["t.ts:Item"], "{operation}");
         }
     }
 }
 
 #[test]
-fn an_actual_builtin_function_element_is_still_a_callback_argument() {
+fn a_builtin_function_element_is_a_callback_argument_beside_the_records() {
     let pf = facts(
         "class Item { rank = 1; }
          function compare(a: any, b: any) { return a.rank - b.rank; }
@@ -50,11 +50,12 @@ fn an_actual_builtin_function_element_is_still_a_callback_argument() {
     );
     let reads: Vec<_> = pf.sites.iter().filter(|s| s.key == "rank").collect();
     assert!(!reads.is_empty(), "{}", pf.dump_text());
-    assert!(
-        reads.iter().all(|s| matches!(s.verdict, Verdict::No(_))),
-        "{}",
-        pf.dump_text()
-    );
+    // `rank` of the function is absent (`undefined`): each receiver gives its
+    // own data property or nothing, and no one slot is named.
+    for s in reads {
+        assert_eq!(s.receivers, ["builtin-fn:Math.abs", "t.ts:Item"]);
+        assert_eq!(s.verdict, Verdict::OwnDataOrAbsent, "{}", pf.dump_text());
+    }
 }
 
 #[test]

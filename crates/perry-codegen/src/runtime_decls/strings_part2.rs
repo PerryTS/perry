@@ -651,8 +651,8 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     module.declare_function("js_crypto_private_encrypt", I64, &[DOUBLE, DOUBLE]);
     module.declare_function("js_crypto_public_decrypt", I64, &[DOUBLE, DOUBLE]);
     module.declare_function("js_crypto_create_public_key", I64, &[I64]);
-    module.declare_function("js_crypto_create_private_key_value", I64, &[DOUBLE]);
-    module.declare_function("js_crypto_create_public_key_value", I64, &[DOUBLE]);
+    module.declare_function("js_crypto_create_private_key_value", DOUBLE, &[DOUBLE]);
+    module.declare_function("js_crypto_create_public_key_value", DOUBLE, &[DOUBLE]);
     module.declare_function("js_crypto_generate_key_pair_sync_rsa", I64, &[DOUBLE]);
     module.declare_function("js_crypto_generate_key_pair_sync_ec_p256", I64, &[DOUBLE]);
     module.declare_function("js_crypto_generate_key_pair_sync_ed25519", I64, &[DOUBLE]);
@@ -700,8 +700,7 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
         DOUBLE,
         &[DOUBLE, DOUBLE, DOUBLE],
     );
-    // `crypto.createSecretKey(key, encoding?)` — returns Uint8Array-marked
-    // BufferHeader of the key bytes (jose accepts Uint8Array for HS*).
+    // `crypto.createSecretKey(key, encoding?)` — returns a secret KeyObject.
     module.declare_function("js_crypto_create_secret_key", I64, &[DOUBLE, DOUBLE]);
     module.declare_function("js_crypto_generate_key_sync", I64, &[I64, DOUBLE]);
     module.declare_function(
@@ -1530,7 +1529,7 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     module.declare_function("js_abort_signal_timeout", I64, &[DOUBLE]);
     // #2582: AbortSignal static helpers + lifecycle.
     module.declare_function("js_abort_signal_abort", I64, &[DOUBLE]);
-    module.declare_function("js_abort_signal_any", I64, &[I64]);
+    module.declare_function("js_abort_signal_any", I64, &[DOUBLE]);
     module.declare_function("js_abort_signal_throw_if_aborted", DOUBLE, &[I64]);
     module.declare_function("js_event_target_new", I64, &[]);
     module.declare_function("js_event_new", I64, &[DOUBLE, DOUBLE, I32]);

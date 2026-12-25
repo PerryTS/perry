@@ -112,6 +112,22 @@ pub struct CtorPhase {
     /// (`Gen::m_override_leaks`). CLOSED-WORLD PREMISE (owner 2026-11-14):
     /// no eval / dynamic code; every accessor definition is in the program.
     pub s_calls: BTreeSet<String>,
+    /// R-RECV-CHAIN: the keys a `this.k = v` creates while `this` is
+    /// unobserved (not own on that path, no setter followed; inside a
+    /// followed method or setter too). That step runs no code only while
+    /// the object's OWN prototype chain holds no accessor under `k`:
+    /// [[Set]] (ECMA-262 10.1.9.2 OrdinarySetWithOwnDescriptor) walks from
+    /// the object's prototype, a subclass's first, and calls the accessor it
+    /// finds with the object (`Gen::override_leak`, `Model::birth_step_hit`).
+    pub plain_adds: BTreeSet<String>,
+    /// R-RECV-CHAIN: the names read as the class's own method while `this`
+    /// is unobserved: no code only while the object's own chain holds no
+    /// accessor under the name before that method (10.1.8.1 OrdinaryGet).
+    pub method_reads: BTreeSet<String>,
+    /// R-RECV-CHAIN: per key of `plain_adds` / `method_reads`, the keys the
+    /// constructor has stored on every path that reaches such a step of
+    /// the key: they exist whatever the step runs.
+    pub step_before: BTreeMap<String, BTreeSet<String>>,
 }
 
 impl CtorPhase {
@@ -950,9 +966,29 @@ impl<'a> W<'a> {
         }
     }
 
+    /// R-RECV-CHAIN: a step under `key` on this path (`CtorPhase::step_before`).
+    fn note_step(&mut self, st: &St, key: &str) {
+        match self.ph.step_before.get_mut(key) {
+            Some(b) => b.retain(|k| st.assigned.contains(k)),
+            None => {
+                self.ph
+                    .step_before
+                    .insert(key.to_string(), st.assigned.clone());
+            }
+        }
+    }
+
     fn store(&mut self, st: &mut St, e: &Expr, key: &str) {
         if !self.ph.assigned_order.iter().any(|k| k == key) {
             self.ph.assigned_order.push(key.to_string());
+        }
+        if st.open
+            && !key.starts_with('#')
+            && !st.assigned.contains(key)
+            && !self.is_present(st, key)
+        {
+            self.ph.plain_adds.insert(key.to_string());
+            self.note_step(st, key);
         }
         self.order_store(st, key);
         if st.open {
@@ -1087,6 +1123,9 @@ impl<'a> W<'a> {
                         } else {
                             self.leak(st);
                         }
+                    } else if st.open {
+                        self.ph.method_reads.insert(property.clone());
+                        self.note_step(st, property);
                     }
                 }
             }
@@ -1170,6 +1209,9 @@ impl<'a> W<'a> {
                     self.read_before.insert(property.clone());
                     if !self.methods.contains(property) {
                         self.leak(st);
+                    } else if st.open {
+                        self.ph.method_reads.insert(property.clone());
+                        self.note_step(st, property);
                     }
                 }
                 self.store(st, e, property);

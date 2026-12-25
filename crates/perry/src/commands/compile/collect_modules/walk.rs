@@ -53,12 +53,13 @@ pub(crate) fn collect_modules_with_sources(
     mut sources: WalkSources,
 ) -> Result<()> {
     sources.start(ctx, target);
+    ctx.inline_pool = Default::default();
     let workers = worker_count(ctx);
     let settings = (workers > 0)
         .then(|| PrepSettings::of(ctx, target, &sources))
         .flatten();
     let Some(settings) = settings else {
-        return walk_modules(
+        let result = walk_modules(
             entry_path,
             ctx,
             visited,
@@ -71,6 +72,8 @@ pub(crate) fn collect_modules_with_sources(
             None,
             &mut sources,
         );
+        ctx.inline_pool = Default::default();
+        return result;
     };
     let prefetch = SourcePrefetch::default();
     let stack_bytes = crate::compiler_stack_bytes();
@@ -97,6 +100,7 @@ pub(crate) fn collect_modules_with_sources(
             &mut sources,
         );
         prefetch.finish();
+        ctx.inline_pool = Default::default();
         result
     })
 }

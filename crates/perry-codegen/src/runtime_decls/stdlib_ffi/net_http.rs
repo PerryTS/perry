@@ -49,6 +49,14 @@ pub(crate) fn declare_net_http(module: &mut LlModule) {
     );
     module.declare_function("js_worker_threads_worker_terminate", DOUBLE, &[I64]);
     module.declare_function("js_worker_threads_worker_ref", DOUBLE, &[I64]);
+    module.declare_function("js_worker_threads_is_worker", I32, &[DOUBLE]);
+    module.declare_function("js_native_transport_is_own", I32, &[DOUBLE, I64]);
+    module.declare_function("js_native_row_member", DOUBLE, &[DOUBLE, I64]);
+    module.declare_function(
+        "js_native_row_member_call",
+        DOUBLE,
+        &[DOUBLE, DOUBLE, PTR, I64, PTR, I64],
+    );
     module.declare_function("js_worker_threads_worker_unref", DOUBLE, &[I64]);
     module.declare_function(
         "js_worker_threads_worker_get_heap_statistics",
@@ -101,11 +109,6 @@ pub(crate) fn declare_net_http(module: &mut LlModule) {
     );
     module.declare_function("js_http_client_request_abort", DOUBLE, &[I64]);
     module.declare_function("js_http_client_request_destroy", I64, &[I64, DOUBLE]);
-    module.declare_function(
-        "js_http_client_request_noop_undefined",
-        DOUBLE,
-        &[I64, DOUBLE, DOUBLE],
-    );
     module.declare_function("js_http_client_request_aborted", DOUBLE, &[I64]);
     module.declare_function("js_http_client_request_destroyed", DOUBLE, &[I64]);
     module.declare_function("js_http_client_request_finished", DOUBLE, &[I64]);

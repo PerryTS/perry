@@ -1,196 +1,146 @@
-//! Request serialization and response status-line metadata.
+//! Request heads and response status-line metadata.
 //!
-//! Requests are serialized here rather than through `turnloop_http`'s
-//! `Encoder`, for two reasons the codec cannot accommodate:
-//!
-//! * **`node:http` is not Fetch.** `client::Request::head` drops a caller's
-//!   `Host` and substitutes the URL authority, refuses URLs with credentials
-//!   and the `CONNECT`/`TRACE`/`TRACK` methods, and `Header::new` lowercases
-//!   every name. Node sends what the caller set, in the caller's case.
-//! * **The three raw-socket bypasses this lane absorbs each had their own
-//!   head** (`TE: trailers`, `Expect: 100-continue`, `Connection: Upgrade`);
-//!   their observable framing — `Connection: close`, a chunked continue body —
-//!   is kept, not re-derived.
+//! Request heads are rendered here rather than through `turnloop_http`'s
+//! `Encoder`: `node:http` is not Fetch. The codec drops a caller's `Host`,
+//! refuses URLs with credentials and the `CONNECT`/`TRACE` methods, and
+//! lowercases every name. Node sends what the caller set, in the caller's case
+//! and order.
 //!
 //! The *response* side stays entirely on the codec (`http1::Decoder`). The
-//! reason phrase, which `http1::Head` does not
-//! carry, is lifted from the status line the decoder just consumed, so
-//! `res.statusMessage` is the server's text, as in Node — not the canonical
-//! phrase reqwest substituted.
+//! reason phrase, which `http1::Head` does not carry, is lifted from the status
+//! line the decoder just consumed.
 
-use std::collections::HashMap;
+use crate::client_stream::Removed;
 
-use super::Mode;
-
-/// How the body follows the head.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Framing {
-    /// Raw bytes after the head: no body, or a `Content-Length` the caller
-    /// set or this module added.
-    Raw,
-    /// `Transfer-Encoding: chunked` — the caller asked for it, or the body is
-    /// not known when the head goes out (`Expect: 100-continue`).
-    Chunked,
+/// A rendered request head, and what it says about the body and the connection.
+pub(crate) struct Head {
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) chunked: bool,
+    /// The request itself asks the server to close.
+    pub(crate) closes: bool,
+    pub(crate) upgrade: bool,
+    /// `Expect`: the head goes out before the body is known.
+    pub(crate) expects: bool,
 }
 
-/// A serialized request head plus how its body must be framed.
-pub(super) struct Serialized {
-    pub(super) head: Vec<u8>,
-    pub(super) framing: Framing,
-    /// The request itself asked the server to close (`Connection: close`,
-    /// sent by the caller or forced by the mode). Such a connection is never
-    /// returned to the pool whatever the response says.
-    pub(super) closes: bool,
+/// What of the program's request a head depends on.
+pub(crate) struct HeadOf<'a> {
+    pub(crate) method: &'a str,
+    pub(crate) target: &'a str,
+    pub(crate) lines: &'a [(String, String)],
+    /// The size of a body that is known as a whole.
+    pub(crate) length: Option<usize>,
+    /// Whether the head announces a body, where the program decides it.
+    pub(crate) announces_body: Option<bool>,
+    /// The Agent keeps connections.
+    pub(crate) keeps: bool,
+    /// The implicit fields the program took out.
+    pub(crate) removed: Removed,
 }
 
-fn has_header(headers: &HashMap<String, String>, name: &str) -> bool {
-    headers.keys().any(|k| k.eq_ignore_ascii_case(name))
+/// `token` as a word of a header value, as Node's `RE_CONN_CLOSE` finds it.
+fn has_word(value: &str, token: &str) -> bool {
+    value
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .any(|word| word.eq_ignore_ascii_case(token))
 }
 
-fn header_token(headers: &HashMap<String, String>, name: &str, token: &str) -> bool {
-    headers.iter().any(|(k, v)| {
-        k.eq_ignore_ascii_case(name)
-            && v.split(',')
-                .any(|part| part.trim().eq_ignore_ascii_case(token))
-    })
-}
-
-/// The request-target: origin-form, or absolute-form through an HTTP proxy.
-pub(super) fn request_target(url: &url::Url, absolute: bool) -> String {
-    if absolute {
-        let mut url = url.clone();
-        url.set_fragment(None);
-        return url.as_str().to_owned();
+/// Node's `_storeHeader`. `None` is a `Trailer` field without a chunked body to
+/// carry the trailers.
+pub(crate) fn render(of: HeadOf<'_>) -> Option<Head> {
+    let mut out = String::with_capacity(256);
+    out.extend([of.method, " ", of.target, " HTTP/1.1\r\n"]);
+    let (mut connection, mut length, mut encoding) = (false, false, false);
+    let mut trailer = false;
+    let mut head = Head {
+        bytes: Vec::new(),
+        chunked: false,
+        closes: false,
+        upgrade: false,
+        expects: false,
+    };
+    for (name, value) in of.lines {
+        out.extend([name.as_str(), ": ", value, "\r\n"]);
+        let is = |known: &str| name.eq_ignore_ascii_case(known);
+        if is("connection") {
+            connection = true;
+            head.closes |= has_word(value, "close");
+            head.upgrade |= has_word(value, "upgrade");
+        } else if is("content-length") {
+            length = true;
+        } else if is("transfer-encoding") {
+            encoding = true;
+            head.chunked |= has_word(value, "chunked");
+        }
+        head.expects |= is("expect");
+        trailer |= is("trailer");
     }
-    let mut target = url.path().to_string();
-    if target.is_empty() {
-        target.push('/');
+    if !connection {
+        head.closes = !of.keeps;
+        if !of.removed.connection {
+            out.push_str(match of.keeps {
+                true => "Connection: keep-alive\r\n",
+                false => "Connection: close\r\n",
+            });
+        }
     }
-    if let Some(query) = url.query() {
-        target.push('?');
-        target.push_str(query);
+    // Node announces no body of these methods; what is written goes out raw.
+    let announces_body = of.announces_body.unwrap_or(!matches!(
+        of.method,
+        "GET" | "HEAD" | "DELETE" | "OPTIONS" | "TRACE" | "CONNECT"
+    ));
+    if !length && !encoding && announces_body {
+        match of.length {
+            Some(length) if !trailer && !of.removed.length => {
+                out.push_str(&format!("Content-Length: {length}\r\n"));
+            }
+            _ if !of.removed.encoding => {
+                out.push_str("Transfer-Encoding: chunked\r\n");
+                head.chunked = true;
+            }
+            // The end of the body is the end of the connection.
+            _ => head.closes = true,
+        }
     }
-    target
+    if trailer && !head.chunked {
+        return None;
+    }
+    out.push_str("\r\n");
+    head.bytes = match out.is_ascii() {
+        true => out.into_bytes(),
+        // A checked field has no character above 0xff.
+        false => out.chars().map(|c| c as u8).collect(),
+    };
+    Some(head)
 }
 
-/// `Host`'s value when the caller did not set one: the URL authority, with the
-/// port only when it is not the scheme default — what reqwest (hyper) and
-/// Node both send.
-pub(super) fn authority(url: &url::Url) -> String {
-    let mut out = url.host_str().unwrap_or("").to_string();
-    if let Some(port) = url.port() {
-        out.push(':');
-        out.push_str(&port.to_string());
+/// What the transport changes in a rendered head: the target an HTTP proxy
+/// needs, and `extra` fields after the program's own.
+pub(super) fn patch_head(head: &[u8], target: Option<&str>, extra: &[(String, String)]) -> Vec<u8> {
+    let line_end = head.windows(2).position(|w| w == b"\r\n").unwrap_or(0);
+    let (line, rest) = head.split_at(line_end);
+    let mut out = Vec::with_capacity(head.len() + 128);
+    match target.zip(line.iter().position(|b| *b == b' ')) {
+        Some((target, space)) => {
+            out.extend_from_slice(&line[..=space]);
+            out.extend_from_slice(target.as_bytes());
+            out.extend_from_slice(b" HTTP/1.1");
+        }
+        None => out.extend_from_slice(line),
     }
+    out.extend_from_slice(&rest[..rest.len() - 2]);
+    for (name, value) in extra {
+        out.extend_from_slice(format!("{name}: {value}\r\n").as_bytes());
+    }
+    out.extend_from_slice(b"\r\n");
     out
 }
 
-/// Serialize a request head.
-///
-/// `extra` are headers this lane adds that the caller did not set (the
-/// in-process HTTPS server's forwarding token, a proxy's
-/// `Proxy-Authorization`); they follow the caller's own.
-pub(super) fn serialize_head(
-    method: &str,
-    target: &str,
-    url: &url::Url,
-    headers: &HashMap<String, String>,
-    extra: &[(String, String)],
-    body_len: usize,
-    mode: Mode,
-) -> Serialized {
-    let mut out = String::with_capacity(256);
-    out.push_str(method);
-    out.push(' ');
-    out.push_str(target);
-    out.push_str(" HTTP/1.1\r\n");
-
-    // Host first, as Node writes it. A caller's own `Host` wins — reqwest sent
-    // it verbatim, and so does Node.
-    let caller_host = headers
-        .iter()
-        .find(|(k, _)| k.eq_ignore_ascii_case("host"))
-        .map(|(_, v)| v.clone());
-    out.push_str("Host: ");
-    out.push_str(&caller_host.unwrap_or_else(|| authority(url)));
-    out.push_str("\r\n");
-
-    // `TE: trailers` and `Expect: 100-continue` read the response to its end
-    // on a connection nobody reuses, so they force `Connection: close` exactly
-    // as their raw-socket bypasses did. An upgrade carries the caller's own
-    // `Connection: Upgrade`.
-    let forces_close = matches!(mode, Mode::Trailers | Mode::Continue);
-    for (name, value) in headers {
-        if name.eq_ignore_ascii_case("host")
-            || (forces_close && name.eq_ignore_ascii_case("connection"))
-        {
-            continue;
-        }
-        out.push_str(name);
-        out.push_str(": ");
-        out.push_str(value);
-        out.push_str("\r\n");
-    }
-    for (name, value) in extra {
-        out.push_str(name);
-        out.push_str(": ");
-        out.push_str(value);
-        out.push_str("\r\n");
-    }
-
-    let caller_length = has_header(headers, "content-length");
-    let caller_chunked = header_token(headers, "transfer-encoding", "chunked");
-    let framing = if caller_length {
-        Framing::Raw
-    } else if caller_chunked {
-        Framing::Chunked
-    } else if mode == Mode::Continue {
-        // The body is withheld until the interim `100 Continue`, so its length
-        // is not known when the head goes out.
-        out.push_str("Transfer-Encoding: chunked\r\n");
-        Framing::Chunked
-    } else {
-        if body_len > 0 {
-            out.push_str(&format!("Content-Length: {body_len}\r\n"));
-        }
-        Framing::Raw
-    };
-
-    let closes = if forces_close {
-        out.push_str("Connection: close\r\n");
-        true
-    } else if mode == Mode::Upgrade || has_header(headers, "connection") {
-        header_token(headers, "connection", "close")
-    } else {
-        // Node's default agent is keep-alive (v19+) and says so explicitly;
-        // servers reading `req.headers.connection` expect it. Unchanged from
-        // the reqwest path.
-        out.push_str("Connection: keep-alive\r\n");
-        false
-    };
-    out.push_str("\r\n");
-    Serialized {
-        head: out.into_bytes(),
-        framing,
-        closes,
-    }
-}
-
-/// Frame a complete body for the wire.
-pub(super) fn frame_body(body: &[u8], framing: Framing) -> Vec<u8> {
-    match framing {
-        Framing::Raw => body.to_vec(),
-        Framing::Chunked => {
-            let mut framed = Vec::with_capacity(body.len() + 16);
-            if !body.is_empty() {
-                framed.extend_from_slice(format!("{:x}\r\n", body.len()).as_bytes());
-                framed.extend_from_slice(body);
-                framed.extend_from_slice(b"\r\n");
-            }
-            framed.extend_from_slice(b"0\r\n\r\n");
-            framed
-        }
-    }
+/// The absolute-form target an HTTP proxy is asked for.
+pub(super) fn absolute_target(url: &url::Url) -> String {
+    let mut url = url.clone();
+    url.set_fragment(None);
+    url.into()
 }
 
 /// The reason phrase of the status line at the start of `head` (the bytes the
@@ -262,133 +212,95 @@ pub(super) fn connect_head(target_host: &str, target_port: u16, proxy: &url::Url
 mod tests {
     use super::*;
 
-    fn headers(pairs: &[(&str, &str)]) -> HashMap<String, String> {
-        pairs
-            .iter()
-            .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
-            .collect()
-    }
-
-    fn text(s: &Serialized) -> String {
-        String::from_utf8(s.head.clone()).unwrap()
-    }
-
     fn url(s: &str) -> url::Url {
         url::Url::parse(s).unwrap()
     }
 
-    #[test]
-    fn a_body_gets_a_content_length_and_the_default_keep_alive() {
-        let u = url("http://example.invalid:8080/p?q=1");
-        let s = serialize_head(
-            "POST",
-            &request_target(&u, false),
-            &u,
-            &headers(&[("Content-Type", "text/plain")]),
-            &[],
-            5,
-            Mode::Normal,
-        );
-        let t = text(&s);
-        assert!(t.starts_with("POST /p?q=1 HTTP/1.1\r\nHost: example.invalid:8080\r\n"));
-        assert!(t.contains("Content-Type: text/plain\r\n"), "{t}");
-        assert!(t.contains("Content-Length: 5\r\n"), "{t}");
-        assert!(t.ends_with("Connection: keep-alive\r\n\r\n"), "{t}");
-        assert_eq!(s.framing, Framing::Raw);
-        assert!(!s.closes);
+    fn head(method: &str, fields: &[(&str, &str)], length: Option<usize>) -> Option<Head> {
+        let lines: Vec<_> = fields
+            .iter()
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .collect();
+        render(HeadOf {
+            method,
+            target: "/p?q=1",
+            lines: &lines,
+            length,
+            announces_body: None,
+            keeps: true,
+            removed: Removed::default(),
+        })
+    }
+
+    fn text(head: Option<Head>) -> String {
+        String::from_utf8(head.unwrap().bytes).unwrap()
     }
 
     #[test]
-    fn a_callers_host_and_header_case_reach_the_wire_verbatim() {
-        let u = url("http://127.0.0.1:1/");
-        let s = serialize_head(
-            "GET",
-            "/",
-            &u,
-            &headers(&[("Host", "vhost.invalid"), ("X-Mixed-Case", "v")]),
-            &[],
-            0,
-            Mode::Normal,
-        );
-        let t = text(&s);
-        assert!(t.contains("Host: vhost.invalid\r\n"), "{t}");
-        assert_eq!(t.matches("Host:").count(), 1, "{t}");
-        assert!(t.contains("X-Mixed-Case: v\r\n"), "{t}");
-        assert!(!t.contains("Content-Length"), "{t}");
-    }
-
-    #[test]
-    fn a_callers_chunked_encoding_frames_the_body_chunked() {
-        let u = url("http://h.invalid/");
-        let s = serialize_head(
-            "PUT",
-            "/",
-            &u,
-            &headers(&[("Transfer-Encoding", "chunked")]),
-            &[],
-            3,
-            Mode::Normal,
-        );
-        assert_eq!(s.framing, Framing::Chunked);
-        assert!(!text(&s).contains("Content-Length"));
+    fn the_framing_follows_the_method_and_what_is_known_of_the_body() {
+        let field = [("X-Mixed-Case", "v")];
+        let start = "POST /p?q=1 HTTP/1.1\r\nX-Mixed-Case: v\r\nConnection: keep-alive\r\n";
         assert_eq!(
-            frame_body(b"abc", Framing::Chunked),
-            b"3\r\nabc\r\n0\r\n\r\n"
+            text(head("POST", &field, Some(5))),
+            format!("{start}Content-Length: 5\r\n\r\n")
         );
-        assert_eq!(frame_body(b"", Framing::Chunked), b"0\r\n\r\n");
+        let streamed = head("POST", &field, None);
+        assert!(streamed
+            .as_ref()
+            .is_some_and(|head| head.chunked && !head.closes));
+        assert_eq!(
+            text(streamed),
+            format!("{start}Transfer-Encoding: chunked\r\n\r\n")
+        );
+        let get = head("GET", &[], Some(5));
+        assert!(get.as_ref().is_some_and(|head| !head.chunked));
+        assert_eq!(
+            text(get),
+            "GET /p?q=1 HTTP/1.1\r\nConnection: keep-alive\r\n\r\n"
+        );
     }
 
     #[test]
-    fn the_bypass_modes_keep_their_close_framing() {
-        let u = url("http://h.invalid/");
-        let trailers = serialize_head(
-            "GET",
-            "/",
-            &u,
-            &headers(&[("TE", "trailers"), ("Connection", "keep-alive")]),
-            &[],
-            0,
-            Mode::Trailers,
+    fn the_programs_own_framing_and_connection_win() {
+        let own = head("PUT", &[("transfer-encoding", "gzip, chunked")], Some(3)).unwrap();
+        assert!(own.chunked);
+        assert!(!text(Some(own)).contains("Content-Length"));
+        let own = head("PUT", &[("Content-Length", "2")], None).unwrap();
+        assert!(!own.chunked);
+        let own = head("GET", &[("Connection", "Upgrade"), ("Expect", "x")], None).unwrap();
+        assert!(own.upgrade && own.expects && !own.closes);
+        assert!(
+            head("GET", &[("connection", "TE, close")], None)
+                .unwrap()
+                .closes
         );
-        let t = text(&trailers);
-        assert!(t.ends_with("Connection: close\r\n\r\n"), "{t}");
-        assert_eq!(t.matches("Connection").count(), 1, "{t}");
-        assert!(trailers.closes);
-
-        let cont = serialize_head(
-            "POST",
-            "/",
-            &u,
-            &headers(&[("Expect", "100-continue")]),
-            &[],
-            0,
-            Mode::Continue,
-        );
-        let t = text(&cont);
-        assert!(t.contains("Transfer-Encoding: chunked\r\n"), "{t}");
-        assert!(t.ends_with("Connection: close\r\n\r\n"), "{t}");
-        assert_eq!(cont.framing, Framing::Chunked);
-
-        let upgrade = serialize_head(
-            "GET",
-            "/",
-            &u,
-            &headers(&[("Connection", "Upgrade"), ("Upgrade", "websocket")]),
-            &[],
-            0,
-            Mode::Upgrade,
-        );
-        let t = text(&upgrade);
-        assert!(t.contains("Connection: Upgrade\r\n"), "{t}");
-        assert!(!t.contains("keep-alive"), "{t}");
-        assert!(!upgrade.closes);
+        assert!(head("GET", &[("Trailer", "x")], None).is_none());
+        assert!(head("POST", &[("Trailer", "x")], Some(0)).unwrap().chunked);
     }
 
     #[test]
-    fn absolute_form_is_used_through_an_http_proxy() {
-        let u = url("http://h.invalid:81/a?b#frag");
-        assert_eq!(request_target(&u, true), "http://h.invalid:81/a?b");
-        assert_eq!(request_target(&u, false), "/a?b");
+    fn a_header_leaves_as_latin1() {
+        let bytes = head("GET", &[("X", "caf\u{e9}")], None).unwrap().bytes;
+        assert!(bytes.windows(6).any(|w| w == b"caf\xe9\r\n"));
+    }
+
+    #[test]
+    fn a_proxied_head_names_the_whole_url() {
+        let target = absolute_target(&url("http://h.invalid:81/a?b#frag"));
+        assert_eq!(target, "http://h.invalid:81/a?b");
+        let extra = [("Proxy-Authorization".to_string(), "x".to_string())];
+        assert_eq!(
+            patch_head(
+                b"GET /a?b HTTP/1.1\r\nHost: h\r\n\r\n",
+                Some(&target),
+                &extra
+            ),
+            b"GET http://h.invalid:81/a?b HTTP/1.1\r\nHost: h\r\nProxy-Authorization: x\r\n\r\n"
+        );
+        assert_eq!(
+            patch_head(b"GET / HTTP/1.1\r\n\r\n", None, &[]),
+            b"GET / HTTP/1.1\r\n\r\n"
+        );
     }
 
     #[test]

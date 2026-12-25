@@ -5,7 +5,8 @@ use super::*;
 /// JS object: a Web Fetch handle (`class X extends Request/Response`, body
 /// methods only), a Temporal cell (`class X extends Temporal.<Type>`), or an
 /// inherits-pattern alias handle (`http.Server.call(this, ...)`). `None` when
-/// `object` has no such backing, so the caller's dispatch proceeds.
+/// `object` has no such backing, so the caller's dispatch proceeds, and
+/// `HANDLE_METHOD_NOT_RUN` when the backing ran no method of that name.
 ///
 /// Reached from the by-name tower after every user-defined layer missed. The
 /// prototype's own function (`Response.prototype.text`) finds the backing from

@@ -295,10 +295,10 @@ impl CensusScanner<'_> {
     }
 
     fn expr_target(&mut self, e: &ast::Expr) {
-        match peel(e) {
-            ast::Expr::Member(m) => self.member_target(m),
-            ast::Expr::SuperProp(s) => self.super_target(s),
-            _ => {}
+        if let ast::Expr::SuperProp(s) = peel(e) {
+            self.super_target(s);
+        } else if let Some(m) = super::member_of(e) {
+            self.member_target(m);
         }
     }
 

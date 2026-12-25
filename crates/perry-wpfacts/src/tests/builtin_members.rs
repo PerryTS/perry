@@ -112,7 +112,9 @@ fn described_members_keep_their_opaque_effects() {
         f.call(tgt, \"k\", new A());
         console.log(new A().a);"
     ));
-    assert!(tmpl(&pf, "A").escape.is_some(), "{}", pf.dump_text());
+    // `tgt` is no Map: the call throws before it stores (ECMA-262 24.1.3.9
+    // step 2, RequireInternalSlot), so nothing holds the new A.
+    assert!(tmpl(&pf, "A").escape.is_none(), "{}", pf.dump_text());
     let pf = facts(&format!(
         "{CLASSES}
         // Date.getTime is described as a native; its model does not accept a B receiver.

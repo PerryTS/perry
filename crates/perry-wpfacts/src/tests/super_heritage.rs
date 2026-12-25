@@ -175,7 +175,12 @@ const NESTED_SELF: &str = r#"
 fn nested_class_static_initializer_runs_at_its_evaluation() {
     let pf = facts(NESTED_SELF);
     assert_eq!(tmpl(&pf, "S").escape, None, "{}", pf.dump_text());
-    let v: Vec<_> = pf.sites.iter().filter(|s| s.key == "v").collect();
+    // The reads; the constructor's own `this.v = v` is a store site.
+    let v: Vec<_> = pf
+        .sites
+        .iter()
+        .filter(|s| s.key == "v" && !s.access.is_store())
+        .collect();
     assert!(
         !v.is_empty() && v.iter().all(|s| s.verdict == Verdict::T0Mono),
         "{}",

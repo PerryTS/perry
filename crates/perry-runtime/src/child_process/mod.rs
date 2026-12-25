@@ -28,6 +28,7 @@ pub(crate) mod v8_serde;
 mod sync_run;
 // #3079: setup-time command/file/args validation (`ERR_INVALID_ARG_TYPE`).
 mod validate;
+pub(crate) use validate::cp_validate_command;
 pub use validate::{
     js_child_process_validate_args, js_child_process_validate_command,
     js_child_process_validate_fork_module, js_child_process_validate_options,
@@ -46,7 +47,7 @@ pub(crate) use v8_serde::{
     v8_class_serializer_transfer_array_buffer, v8_class_serializer_write_double,
     v8_class_serializer_write_header, v8_class_serializer_write_raw_bytes,
     v8_class_serializer_write_uint32, v8_class_serializer_write_uint64,
-    v8_class_serializer_write_value, v8_deserialize, v8_serialize,
+    v8_class_serializer_write_value, v8_deserialize, v8_serialize, v8_serialize_or_throw,
 };
 
 use std::process::Command;

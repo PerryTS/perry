@@ -483,7 +483,13 @@ impl Model {
     /// through a callback a timer calls with the Timer it births as `this`
     /// (undici `timers.js`: `onTick` -> `refreshTimeout` ->
     /// `setTimeout(onTick)`) made a new site, a new Timer and a new receiver
-    /// run per level without end. The chain holds each function at most once, so the runs
+    /// run per level without end. A run keyed by any other receiver (a function
+    /// value: the object of an async generator is its step closure) has no site
+    /// of its own and stands at the site its closure was made at
+    /// (`SumState::ctx_lay`): the walk stopped there too, and a step that
+    /// resumes itself made a new site per run, the generator objects the step
+    /// makes were new closures there, and each of those was a new run: without
+    /// end for a generator that delegates to itself. The chain holds each function at most once, so the runs
     /// are at most the acyclic call paths, times the closures of the
     /// callee at a site; `nested_runs_left` bounds them. (Folding by token
     /// alone let a recursion that reaches every closure of one function run
@@ -505,13 +511,12 @@ impl Model {
         let f = self.tok_fn(ft);
         loop {
             let it = &self.sum.insts[cur as usize];
-            let site = if it.lay & !LAY_MASK == LAY_SITE {
-                it.lay & LAY_MASK
-            } else {
-                match self.lay_birth_site(it.lay) {
-                    Some(s) => s,
-                    None => break,
-                }
+            let made = match self.toks[it.tok as usize] {
+                TokKind::Func(_, c) if c != NO_CTX => self.sum.ctx_lay[c as usize],
+                _ => LAY_NONE,
+            };
+            let Some(site) = self.lay_site(it.lay).or_else(|| self.lay_site(made)) else {
+                break;
             };
             if it.f == f || self.sum.site_fns.contains(&(site, f)) {
                 return Some((0, site));
@@ -528,6 +533,15 @@ impl Model {
         match self.sum.site_fns.contains(&(call, f)) || self.nested_runs_left(f) {
             true => Some((0, call)),
             false => Some((9, t)),
+        }
+    }
+
+    /// The site lexical context `lay` stands at (NESTED-SITE-RUN): its own, or
+    /// that of the run which birthed the object it names.
+    fn lay_site(&self, lay: u32) -> Option<CallId> {
+        match lay & !LAY_MASK {
+            LAY_SITE => Some(lay & LAY_MASK),
+            _ => self.lay_birth_site(lay),
         }
     }
 

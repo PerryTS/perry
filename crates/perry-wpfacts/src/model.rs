@@ -718,7 +718,10 @@ pub struct FuncInfo {
     pub func_id: u32,
     pub name: String,
     pub params: Vec<NodeId>,
-    /// The rest parameter's array node (its elements receive extra args).
+    /// The node of the rest array each call makes (its elements receive the
+    /// extra arguments): the rest parameter's local, or, when the body
+    /// assigns that local, a node of the array alone that feeds it (rule
+    /// R-REST-OWN).
     pub rest: Option<NodeId>,
     pub this: NodeId,
     pub ret: NodeId,
@@ -727,7 +730,8 @@ pub struct FuncInfo {
     /// The body has an `arguments` object, the only reader of `args_all`:
     /// calls feed `args_all` only then (nobody else reads it).
     pub has_arguments: bool,
-    /// The `arguments` object: its local and whether it is unmapped
+    /// The `arguments` object: its node (the local, or as `rest` when
+    /// sloppy code assigns `arguments`) and whether it is unmapped
     /// (strict code, 10.4.4.6 CreateUnmappedArgumentsObject).
     pub arguments: Option<(NodeId, bool)>,
     /// Body-derived own-test predicate: a marker refutes it. Synthetic
@@ -1717,6 +1721,9 @@ pub const WK_HAS_INSTANCE: &str = "@@__perry_wk_hasInstance";
 pub const WK_TO_STRING_TAG: &str = "@@__perry_wk_toStringTag";
 /// The ordered lookups of ToPrimitive followed by Object.prototype.toString.
 /// ObjTagProbe uses each position to interpret its result.
+/// Rule R-KEY-OBJECT: the bit of an `ObjTagProbe` position that says the
+/// probe is ToPropertyKey's (`Model::key_objects`).
+pub(crate) const OBJKEY_PROBE: u8 = 0x10;
 pub(crate) const OBJECT_TAG_KEYS: [&str; 4] =
     [WK_TO_PRIMITIVE, "toString", "valueOf", WK_TO_STRING_TAG];
 /// A class's `[util.inspect.custom]()` as HIR names it (perry-hir
@@ -2412,6 +2419,11 @@ pub struct Model {
     /// guards are control, not data: a guard it holds or fills adds only
     /// its `dst` to a summary slice (`summary::build::slice`).
     pub arm_live: crate::pts::FxHashSet<NodeId>,
+    /// The gate copies of a name's read inside an `if` arm -> the node read
+    /// (`Gen::live_gate`, `Gen::presence_read`). A copy is made after its
+    /// source and nothing else writes it, so following the map ends at the
+    /// ungated node (rule R-GATE-CALLEE).
+    pub gate_src: FxHashMap<NodeId, GateSrc>,
     /// Receiver nodes of the index stores' `Cons::LenIndex` rules.
     pub len_index_stores: crate::pts::FxHashSet<NodeId>,
     /// Receiver node of a `pop` or a generic permutation (`Cons::LenIndex`
@@ -2525,6 +2537,16 @@ pub struct Model {
     /// every followed call taken as a leak (`CtorPhase::same_birth`, or that
     /// phase itself), the same whichever method the call runs.
     pub rule_m_free: crate::pts::FxHashSet<TmplId>,
+    /// Rule R-RECV-CHAIN: per class `Q`, the keys its constructor creates by
+    /// a plain store and the method names it reads while `this` is
+    /// unobserved (`CtorPhase::plain_adds`, `method_reads`): steps that run
+    /// no code only while no prototype of the constructed object's chain
+    /// holds an accessor under the key (`Model::birth_step_hit`).
+    pub birth_steps: FxHashMap<TmplId, Vec<Atom>>,
+    /// Negative controls `PERRY_FACTS_SABOTAGE=recvchain-gen` (1: the test
+    /// against the accessors class bodies declare is skipped) and
+    /// `recvchain-solved` (2: the test against the solved prototypes is).
+    pub recv_chain_sabotage: u8,
     /// RULEM2: the classes whose own birth keys were taken with the parent
     /// chain leaking `this` (`Gen::compute_birth_keys`, `parent_chain_leaks`):
     /// none of them is definite or an inert key.
@@ -2609,6 +2631,26 @@ pub struct Model {
     /// positional token back (`spread_positional`), looked at again in
     /// `settle_spread_other`.
     pub spread_other_held: Vec<(Tok, NodeId)>,
+    /// Rule R-SPREAD-REST: per rest array token, the spread calls that bind
+    /// it by position (`Cons::RestSpread` arrived with the token); every
+    /// index slot of the token, born before or after, is bound to each
+    /// (`Model::rest_spread_slot`).
+    pub(crate) rest_spread_srcs: FxHashMap<Tok, Vec<crate::solve::RestSpreadSrc>>,
+    /// Rule R-SPREAD-REST: the (call binding, index) pairs already bound.
+    pub(crate) rest_spread_bound: crate::pts::FxHashSet<(crate::solve::RestSpreadSrc, u32)>,
+    /// Rule R-SPREAD-REST: the binding stores that put every value a
+    /// positional spread yields into the rest array's elements. Each value
+    /// stands at the index its position gives (the slots take them one by
+    /// one), so the store moves no element: the array stays index-exact.
+    pub(crate) rest_spread_sites: crate::pts::FxHashSet<SiteId>,
+    /// Negative controls of rule R-SPREAD-REST (`PERRY_FACTS_SABOTAGE=`):
+    /// `restspread`: the rule is off (a spread call stores every argument
+    /// at an unknown index of the rest array). `restspread-other`: an index
+    /// takes no value of a spread operand that has no positions (a Set, a
+    /// generator). `restspread-any`: the rest array's elements do not take
+    /// the spread's values. `restspread-swap`: index `j` reads the position
+    /// after its own.
+    pub rest_spread_sabotage: u8,
     /// DEADFN15: the function whose rest parameter makes template `tm`.
     pub rest_owner: std::collections::HashMap<TmplId, FnIdx>,
     /// DEADFN15: the function and loop depth of each source call site.
@@ -2657,6 +2699,17 @@ pub struct Model {
     pub(crate) objtag_probed: crate::pts::FxHashSet<Tok>,
     pub(crate) objtag_watch: crate::pts::FxHashMap<Tok, Vec<NodeId>>,
     pub(crate) objtag_sink: Option<NodeId>,
+    /// Rule R-KEY-OBJECT (`Model::key_objects`): objects whose
+    /// ToPropertyKey may be other than "[object Object]" (`objkey_open`),
+    /// the objects probed, per object of a chain the (key side node,
+    /// key object) pairs that took the name, the side node of each key
+    /// node, and the (key node, object) pairs the side node answers for.
+    pub(crate) objkey_open: crate::pts::FxHashSet<Tok>,
+    pub(crate) objkey_probed: crate::pts::FxHashSet<Tok>,
+    pub(crate) objkey_value_of: crate::pts::FxHashSet<Tok>,
+    pub(crate) objkey_watch: crate::pts::FxHashMap<Tok, Vec<(NodeId, Tok)>>,
+    pub(crate) objkey_node: crate::pts::FxHashMap<NodeId, NodeId>,
+    pub(crate) objkey_done: crate::pts::FxHashSet<(NodeId, Tok)>,
     pub(crate) regexp_pending: crate::pts::FxHashMap<Tok, Vec<(Tok, NodeId)>>,
     pub(crate) regexp_pending_recs: crate::pts::FxHashSet<Tok>,
     /// Rule M8: each regex literal template whose `source` is its pattern
@@ -2682,6 +2735,15 @@ pub struct Model {
     /// token born as a copy of other Arrays' indices, and the length
     /// interval it is born with.
     pub arr_copy_birth: FxHashMap<Tok, Iv>,
+    /// Rule R-STR-FINITE (i) (`Model::str_at`): the (receiver, key, result)
+    /// triples that carry `Cons::StrAt`, and the (key, result) pairs whose
+    /// String receivers it answers for.
+    pub(crate) str_at_done: crate::pts::FxHashSet<(NodeId, NodeId, NodeId)>,
+    pub(crate) str_at_keys: crate::pts::FxHashSet<(NodeId, NodeId)>,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=strfinite`): an index read
+    /// of a String is any one-unit String, a `replace` is exact for one
+    /// constant per operand only (rule R-STR-FINITE off).
+    pub str_finite_sabotage: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=copylen`): a copy is born
     /// one longer than its source (rule COPY-LEN).
     pub copy_len_sabotage: bool,
@@ -2830,6 +2892,11 @@ pub struct Model {
     /// function value without outer terms is one template token
     /// `Func(g, NO_CTX)` for every run of its enclosing body again.
     pub fnbirth_off: bool,
+    /// Negative control (`PERRY_FACTS_GATE_CALLEE=0`, or
+    /// `PERRY_FACTS_SABOTAGE=gatecallee`): rule R-GATE-CALLEE off, a call
+    /// through a DEADARM gate copy of a plain callee holder has one run
+    /// per function token for every caller run again.
+    pub gate_callee_off: bool,
     /// Negative control (`PERRY_FACTS_ARGSRUN=0`, or
     /// `PERRY_FACTS_SABOTAGE=argsrun`): rule R-ARGS-RUN off, the no-context
     /// run's rest array / `arguments` object is the template token again
@@ -2882,6 +2949,9 @@ pub struct Model {
     /// that may be a Number beside String constants reads under the site's
     /// shape (rule MIXED-KEY off).
     pub mixed_key_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=keyobject`): an object key
+    /// is the general key (rule R-KEY-OBJECT off).
+    pub key_object_sabotage: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=accbfn`): `__defineGetter__`
     /// on a builtin function under a computed key installs an any-key
     /// accessor (rule ACC-KEY-BFN off).
@@ -3388,12 +3458,21 @@ pub struct Model {
     pub sets: crate::pts::SetTable,
     /// Set by `add_tokens` when it leaves a delivered token out of the node
     /// (a marker that crossed into the node's own marker, a member that is
-    /// the node's ⊤). A caller that learns a subset pair (rule SUBSET-MEMO)
+    /// the node's ⊤). A caller that learns a subset pair (rule SUBSET-EDGE)
     /// clears it before its delivery.
     pub(crate) left_out: bool,
     /// Negative control (`FactsConfig::sabotage` = `submemo-marker`): rule
     /// SUBSET-MEMO skips a delivery also while a parameter marker is live.
     pub submemo_marker_sabotage: bool,
+    /// Negative controls of the copy edges' invariant (`tests::copy_edge`).
+    pub copy_edge_sabotage: CopyEdgeSabotage,
+    /// Pops of a node whose body waits in `Act::woken` (its edges are not
+    /// registered): none, but under `copyedge-woken`.
+    pub unwoken_pops: u64,
+    /// Test only: runs once after the solve's first instance fill, in the
+    /// place of a fill that activates a body.
+    #[cfg(test)]
+    pub after_fill: Option<Box<dyn FnOnce(&mut Model)>>,
     /// Scratch of `add_tokens`: the members new to the node, in arrival
     /// order, and their lookup set once the list is long.
     pub(crate) fresh: Vec<Tok>,
@@ -4596,6 +4675,9 @@ pub struct Model {
     /// Accesses that can reach that shape, including accesses preceding
     /// installation in worklist order. Replayed on the first install.
     pub symbol_uses: crate::pts::FxHashMap<Tok, crate::pts::FxHashSet<(Tok, ChainAct)>>,
+    /// By (getter or setter node of `symbol_descriptors`, receiver layout):
+    /// the one call that runs it, and that call's receiver node.
+    pub symbol_calls: crate::pts::FxHashMap<(NodeId, u32), (CallId, NodeId)>,
     pub ordinary_def_holders: crate::pts::FxHashMap<((NodeId, NodeId), Tok, Key), NodeId>,
     pub global_sym_def_done: crate::pts::FxHashSet<(NodeId, NodeId)>,
     /// E5 exact key set: per computed-key define on the global object
@@ -5592,6 +5674,36 @@ impl FuncInfo {
     }
 }
 
+/// Negative controls (`FactsConfig::sabotage`): what `Model::rest_was_sent`
+/// takes for granted.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CopyEdgeSabotage {
+    #[default]
+    None,
+    /// `copyedge-foreign`: an edge an inert body set aside counts as
+    /// registered.
+    Foreign,
+    /// `copyedge-late`: a member that arrived after the pop took its delta
+    /// counts as sent.
+    Late,
+    /// `copyedge-woken`: a node of a body activated since the last
+    /// `Model::wake_activated` is popped before its edges are registered.
+    Woken,
+    /// `submemo-dropped`: a target that left a member out earlier counts as
+    /// holding what it was sent (rule SUBSET-EDGE, `Model::subset_learn`).
+    Dropped,
+}
+
+/// The source of a gate copy (`Model::gate_src`).
+#[derive(Clone, Copy, Debug)]
+pub struct GateSrc {
+    /// The node the copy reads.
+    pub from: NodeId,
+    /// The arm's `live` node that opens the gate (`Gen::live_gate`); none if
+    /// the tested value itself does (`Gen::presence_read`).
+    pub live: Option<NodeId>,
+}
+
 /// The order nodes leave the worklist (test-only; FIFO by default).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum WlOrder {
@@ -5603,6 +5715,22 @@ pub enum WlOrder {
 }
 
 impl WlOrder {
+    /// `PERRY_FACTS_TEST_ORDER=fifo|lifo|shuffle:<seed>` (unit tests only):
+    /// every solve of the test binary runs in that order.
+    #[cfg(test)]
+    pub fn test_override() -> Option<WlOrder> {
+        static ORDER: std::sync::OnceLock<Option<WlOrder>> = std::sync::OnceLock::new();
+        *ORDER.get_or_init(
+            || match std::env::var("PERRY_FACTS_TEST_ORDER").as_deref() {
+                Ok("fifo") => Some(WlOrder::Fifo),
+                Ok("lifo") => Some(WlOrder::Lifo),
+                Ok(s) if s.starts_with("shuffle:") => {
+                    Some(WlOrder::Shuffle(s[8..].parse::<u64>().unwrap_or(1).max(1)))
+                }
+                _ => None,
+            },
+        )
+    }
     /// `PERRY_FACTS_ORDER=fifo|lifo|shuffle:<seed>`, read once; unset or
     /// anything else is FIFO.
     pub fn from_env() -> WlOrder {

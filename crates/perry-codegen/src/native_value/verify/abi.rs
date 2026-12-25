@@ -296,6 +296,11 @@ pub(crate) fn valid_runtime_guard_helper(kind: &str, helper: &str) -> bool {
             )
         }
         "handle" => helper == "js_native_handle_unwrap",
+        "native_object" => helper == "js_native_object_address",
+        "number_array" => matches!(
+            helper,
+            "js_native_number_array_data" | "js_native_number_array_length"
+        ),
         "promise" => helper == "js_native_abi_check_promise",
         "pod" => helper == "js_native_abi_check_pod_object",
         "void" => false,

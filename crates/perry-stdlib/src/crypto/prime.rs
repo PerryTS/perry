@@ -185,6 +185,7 @@ fn options_and_callback(options: f64, callback: f64) -> (Option<f64>, f64) {
 fn submit_prime_job<T: Send + 'static>(
     callback: f64,
     request: &'static str,
+    schedule: unsafe fn(f64, f64, f64, &'static str),
     work: impl FnOnce() -> Result<T, KeyRefusal> + Send + 'static,
     value: impl FnOnce(T) -> f64 + 'static,
 ) {
@@ -211,7 +212,7 @@ fn submit_prime_job<T: Send + 'static>(
                 (error, nanbox_undefined())
             }
         };
-        unsafe { schedule_node_style_callback2(callback.get_nanbox_f64(), error, value, request) };
+        unsafe { schedule(callback.get_nanbox_f64(), error, value, request) };
     });
 }
 
@@ -233,6 +234,7 @@ pub unsafe extern "C-unwind" fn js_crypto_generate_prime_async(
     submit_prime_job(
         callback.get_nanbox_f64(),
         "RANDOMPRIMEREQUEST",
+        schedule_plain_callback2,
         move || request.generate(),
         move |prime| unsafe { prime_value(&prime, bigint) },
     );
@@ -255,6 +257,7 @@ pub unsafe extern "C-unwind" fn js_crypto_check_prime_async(
     submit_prime_job(
         callback.get_nanbox_f64(),
         "CHECKPRIMEREQUEST",
+        schedule_node_style_callback2,
         move || Ok(super::dh_math::is_prime(&candidate)),
         js_bool,
     );

@@ -264,6 +264,19 @@ fn array_inference_is_revoked_after_plain_object_assignment() {
 }
 
 #[cfg(not(feature = "native-frontend-host"))]
+/// Each star of a node module makes the compiler link that module.
+#[test]
+fn a_type_only_star_of_a_node_module_exports_nothing() {
+    let stars = |source: &str| {
+        let module = perry_parser::parse_typescript(source, "star.ts").expect("source parses");
+        let hir = super::lower_module(&module, "star", "star.ts").expect("source lowers");
+        hir.exports.len()
+    };
+    assert_eq!(stars("export type * from 'node:http';"), 0);
+    assert_eq!(stars("export type * from 'fs';"), 0);
+    assert_eq!(stars("export * from 'node:http'; export * from 'fs';"), 2);
+}
+
 #[test]
 fn array_iterator_helper_chain_is_not_lowered_as_array_map() {
     let source = "const helper = [1, 2].values().map((x) => x * 2);";

@@ -317,6 +317,25 @@ pub(crate) fn reassigned_locals_in_module(hir: &Module) -> HashSet<u32> {
     scan_whole_module(hir).writes
 }
 
+/// What can change a binding after a closure captured it.
+pub(crate) struct ModuleRebinds {
+    /// [`reassigned_locals_in_module`].
+    pub writes: HashSet<u32>,
+    /// `var` bindings that a closure captures and declares: locals of a
+    /// generator or async state machine. A `var` has one cell for the whole
+    /// activation, so a resume can give the cell a new value while a closure
+    /// that captured it runs; a `let` or `const` gets a new cell each time.
+    pub resumed_vars: HashSet<u32>,
+}
+
+pub(crate) fn module_rebinds(hir: &Module) -> ModuleRebinds {
+    let scan = scan_whole_module(hir);
+    ModuleRebinds {
+        writes: scan.writes,
+        resumed_vars: scan.resumed_vars,
+    }
+}
+
 /// Module-wide: the bindings that are string ACCUMULATORS — written by a
 /// self-append (`x += s`, `x = x + a + b`) AND given a string literal by some
 /// `let` initialiser or assignment (`var out; ... out = ""; ... out += s`).
@@ -622,6 +641,10 @@ struct ModuleScan {
     /// hoisting placeholder that precedes the declaration's own `Let` (both
     /// carry the binding's id, so `let_counts` is 2 for `var f = function(){}`).
     let_hoists: HashMap<u32, u32>,
+    /// [`ModuleRebinds::resumed_vars`].
+    resumed_vars: HashSet<u32>,
+    /// The captures of the closure being walked.
+    closure_captures: Vec<u32>,
     /// Uses of a local in any position other than `x[i]` read/write receiver
     /// or `new TypedArray(x)` constructor-argument. Such a use can't reassign
     /// the binding, but CAN change an array's length (`x.push(...)`,
@@ -866,7 +889,9 @@ fn record_expr_use(e: &Expr, depth: u32, scan: &mut ModuleScan) {
                     record_expr_use(default, depth + 1, scan);
                 }
             }
+            let outer = std::mem::replace(&mut scan.closure_captures, captures.clone());
             walk_stmts(body, depth + 1, scan);
+            scan.closure_captures = outer;
             // Defaults/keys hidden in the closure expr's other children.
             perry_hir::walker::walk_expr_children(e, &mut |c| {
                 // The body statements were walked above; walk_expr_children
@@ -912,11 +937,17 @@ fn walk_stmts(stmts: &[Stmt], depth: u32, scan: &mut ModuleScan) {
 fn walk_stmt(s: &Stmt, depth: u32, scan: &mut ModuleScan) {
     match s {
         Stmt::Let {
-            id, init, mutable, ..
+            id,
+            init,
+            mutable,
+            lexical,
+            ..
         } => {
             *scan.let_counts.entry(*id).or_insert(0) += 1;
             if matches!(init, None | Some(Expr::Undefined)) {
                 *scan.let_hoists.entry(*id).or_insert(0) += 1;
+            } else if *mutable && !*lexical && scan.closure_captures.contains(id) {
+                scan.resumed_vars.insert(*id);
             }
             if depth > 0 {
                 scan.closure_refs.insert(*id);

@@ -250,6 +250,18 @@ pub unsafe fn queued_bytes(core: *mut TransportCore, link: OwnerLink) -> usize {
         .and_then(|c| c.id)
         .map_or(0, super::queued_bytes)
 }
+pub unsafe fn has_pending_read(core: *mut TransportCore, link: OwnerLink) -> bool {
+    let Some(id) = bind(core, link, "read").ok().and_then(|c| c.id) else {
+        return false;
+    };
+    STATE.with(|state| {
+        state
+            .borrow()
+            .handles
+            .get(&id)
+            .is_some_and(|h| !h.listener && !h.connecting && read_ready(h.fd))
+    })
+}
 pub unsafe fn retained_bytes(core: *mut TransportCore, link: OwnerLink) -> usize {
     let Some(id) = bind(core, link, "memory").ok().and_then(|c| c.id) else {
         return 0;

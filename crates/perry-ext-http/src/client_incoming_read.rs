@@ -192,11 +192,32 @@ pub(crate) unsafe fn accept_chunk(incoming: Handle, chunk: &[u8]) -> Option<Vec<
                 }
             })
             .unwrap_or((None, false));
-        if fire_readable {
+        if fire_readable && !more_follows(incoming) {
             signal_readable(incoming);
         }
         deliver
     }
+}
+
+/// Whether the event behind this chunk emits its `'readable'` too. As in Node,
+/// chunks that came together share one, and so does the end of the body while
+/// nothing was read.
+fn more_follows(incoming: Handle) -> bool {
+    let Some((request, read)) = get_handle_mut::<IncomingMessageHandle>(incoming)
+        .map(|im| (im.request_handle, im.read.read_called))
+    else {
+        return false;
+    };
+    HTTP_PENDING_EVENTS.lock().is_ok_and(|queue| {
+        let next = queue
+            .iter()
+            .find(|(_, event)| pending_request_handle(event) == request);
+        match next {
+            Some((_, PendingHttpEvent::ResponseChunk { .. })) => true,
+            Some((_, PendingHttpEvent::ResponseEnd { .. })) => !read,
+            _ => false,
+        }
+    })
 }
 
 unsafe fn signal_readable(incoming: Handle) {
@@ -757,29 +778,7 @@ pub(crate) fn is_paused(handle: Handle) -> f64 {
     bool_value(paused)
 }
 
-/// The bytes `res.unshift(chunk, encoding)` puts back, as Node's
-/// `Buffer.from(chunk, encoding)`; `None` for a value that is neither a string
-/// nor bytes.
-pub(crate) fn unshift_bytes(chunk: f64, encoding: f64) -> Option<Vec<u8>> {
-    unsafe extern "C" {
-        fn js_encoding_tag_from_value(value: f64) -> i32;
-        fn js_buffer_from_value(value: i64, encoding: i32) -> *mut perry_ffi::BufferHeader;
-    }
-    let value = perry_ffi::JsValue::from_bits(chunk.to_bits());
-    if value.is_any_string() {
-        let scope = perry_ffi::TransientRootScope::enter();
-        let chunk = scope.root_nanbox(chunk);
-        let tag = unsafe { js_encoding_tag_from_value(encoding) };
-        let buffer = scope
-            .root_addr(unsafe { js_buffer_from_value(chunk.get().to_bits() as i64, tag) } as i64);
-        return Some(perry_ffi::bytes::no_gc(|guard| {
-            perry_ffi::read_buffer_bytes(buffer.get() as *const perry_ffi::BufferHeader, guard)
-                .unwrap_or(&[])
-                .to_vec()
-        }));
-    }
-    perry_ffi::bytes::no_gc(|scope| perry_ffi::bytes::borrow(value, scope).map(<[u8]>::to_vec))
-}
+pub(crate) use perry_ext_net::unshift_bytes;
 
 /// `res.unshift(chunk[, encoding])`: put `chunk` back in front of the unread
 /// body. A flowing message with nothing buffered hands it to its consumers at
@@ -794,12 +793,7 @@ pub(crate) unsafe fn unshift(handle: Handle, args: &[f64]) -> f64 {
     })
     .unwrap_or((false, true));
     if ended {
-        let error = perry_ffi::error_value_with_code(
-            "stream.unshift() after end event",
-            "ERR_STREAM_UNSHIFT_AFTER_END_EVENT",
-            perry_ffi::ErrorKind::Error,
-        );
-        unsafe { destroy(handle, Some(f64::from_bits(error.bits()))) };
+        unsafe { destroy(handle, Some(perry_ext_net::unshift_after_end())) };
         return bool_value(false);
     }
     if destroyed || chunk.to_bits() == TAG_NULL {
@@ -812,17 +806,8 @@ pub(crate) unsafe fn unshift(handle: Handle, args: &[f64]) -> f64 {
         .get(1)
         .copied()
         .unwrap_or(f64::from_bits(TAG_UNDEFINED));
-    let Some(bytes) = unshift_bytes(chunk, encoding) else {
-        let received = crate::client_incoming_emitter::describe_received(chunk);
-        let error = perry_ffi::error_value_with_code(
-            &format!(
-                "The \"chunk\" argument must be of type string or an instance of Buffer, \
-                 TypedArray, or DataView. Received {received}"
-            ),
-            "ERR_INVALID_ARG_TYPE",
-            perry_ffi::ErrorKind::TypeError,
-        );
-        unsafe { destroy(handle, Some(f64::from_bits(error.bits()))) };
+    let Some(bytes) = perry_ext_net::socket_unshift_bytes(chunk, encoding) else {
+        unsafe { destroy(handle, Some(perry_ext_net::unshift_refused(chunk))) };
         return bool_value(false);
     };
     if bytes.is_empty() {

@@ -6,16 +6,16 @@ use crate::builtins::*;
 /// that is not `%Promise%` (27.2.4.1.1 GetPromiseResolve, 27.2.4.1.2 step
 /// 8.h): the program's own `resolve` runs with `this` = `C`. The item itself
 /// stays in the result, for a `this` that may be `%Promise%` as well.
-fn constructor_resolve(m: &mut Model, call: CallId, p: Tok, item: NodeId, disc: u32) -> NodeId {
-    let Some(this) = super::combinator_this(m, call) else {
+fn constructor_resolve(
+    m: &mut Model,
+    call: CallId,
+    ctor: Option<NodeId>,
+    item: NodeId,
+    disc: u32,
+) -> NodeId {
+    let Some(ctor) = ctor else {
         return item;
     };
-    // One node per result promise, so that a re-run joins the same call.
-    let ctor = {
-        let a = effects::internal_atom(m, "PromiseConstructor");
-        m.field(p, a)
-    };
-    m.edge(this, ctor);
     let next = m.node_l("promise-next");
     m.edge(item, next);
     let resolve = m.atom("resolve");
@@ -85,14 +85,31 @@ pub(super) fn promise_combinator(m: &mut Model, call: CallId, name: &str) {
         let a = effects::internal_atom(m, "PromiseAllItemReason");
         m.field(p, a)
     };
+    // The constructor, when it is not `%Promise%`: one node per result
+    // promise, so that a re-run joins the same calls.
+    let ctor = super::combinator_this(m, call).map(|this| {
+        let a = effects::internal_atom(m, "PromiseConstructor");
+        let ctor = m.field(p, a);
+        m.edge(this, ctor);
+        ctor
+    });
+    // Also for `%Promise%`: a native promise may have a `then` of its own.
+    let element = matches!(name, "all" | "allSettled");
     if let Some(els) = lit {
+        // `C.resolve` is read once, for no items as well (27.2.4.1 step 5).
+        if let (Some(ctor), true) = (ctor, els.is_empty()) {
+            let key = Key::Named(m.atom("resolve"));
+            let dst = m.node_l("promise-resolve-fn");
+            let region = m.thrown;
+            m.cons(ctor, Cons::Load { key, dst, region });
+        }
         for (i, e) in els.into_iter().enumerate() {
             let s = {
                 let a = effects::internal_atom(m, &format!("PromiseAllSettled{i}"));
                 m.field(p, a)
             };
-            let e = constructor_resolve(m, call, p, e, i as u32);
-            adopt_r(m, call, e, s, item_rej);
+            let e = constructor_resolve(m, call, ctor, e, i as u32);
+            adopt_with(m, call, e, s, item_rej, element);
             m.edge(s, settled);
             let slot = m.index_slot(arr, i as u32);
             m.edge(s, slot);
@@ -103,8 +120,8 @@ pub(super) fn promise_combinator(m: &mut Model, call: CallId, name: &str) {
         // throws rejects the result promise, for every combinator.
         let r = promise_reason(m, p);
         let items = collections::iterate_in(m, call, vals, r);
-        let items = constructor_resolve(m, call, p, items, 0);
-        adopt_r(m, call, items, settled, item_rej);
+        let items = constructor_resolve(m, call, ctor, items, 0);
+        adopt_with(m, call, items, settled, item_rej, element);
         m.edge(settled, fa);
     }
     if name == "allSettled" {

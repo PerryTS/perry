@@ -1,0 +1,243 @@
+//! What the link stage works out from its inputs before the linker runs, kept
+//! for the next build of the same output.
+//!
+//! The static shape seed unit, the atom image and the missing-symbol scan are
+//! functions of the link's objects, its archives and a few program tables;
+//! computing them reads every object and archive. One slot per product and
+//! output holds the last result under the digest of everything it was
+//! computed from, and is reused only when that digest is equal: any changed
+//! object, archive, table, option, codegen environment variable or compiler
+//! is another digest. A slot is overwritten, so the store does not grow.
+//!
+//! `PERRY_INCR_VERIFY=1` computes a reused product again and stops the
+//! compile when it differs.
+
+use super::super::*;
+use sha2::{Digest, Sha256};
+
+/// One product's inputs, hashed as they are named.
+pub(super) struct Inputs(Sha256);
+
+impl Inputs {
+    pub(super) fn field(&mut self, name: &str, value: &str) -> &mut Self {
+        for part in [name, value] {
+            self.0.update((part.len() as u64).to_le_bytes());
+            self.0.update(part.as_bytes());
+        }
+        self
+    }
+
+    /// `value`'s `Debug` text, hashed without building it.
+    pub(super) fn debug(&mut self, name: &str, value: &dyn std::fmt::Debug) -> &mut Self {
+        struct Sink(Sha256);
+        impl std::fmt::Write for Sink {
+            fn write_str(&mut self, text: &str) -> std::fmt::Result {
+                self.0.update(text.as_bytes());
+                Ok(())
+            }
+        }
+        let mut sink = Sink(Sha256::new());
+        let written = std::fmt::Write::write_fmt(&mut sink, format_args!("{value:?}"));
+        written.expect("hashing cannot fail");
+        self.field(name, &perry_hex::encode(sink.0.finalize()))
+    }
+
+    /// `paths` by content, in order. False when one cannot be read.
+    pub(super) fn files(&mut self, name: &str, paths: &[PathBuf]) -> bool {
+        self.field(name, &paths.len().to_string());
+        paths.iter().all(|path| {
+            let digest = super::super::super::link::input_file_digest(path);
+            digest.is_some_and(|digest| {
+                self.field(name, &digest);
+                true
+            })
+        })
+    }
+
+    /// The objects at `paths`: by the fingerprint codegen gave one, else by
+    /// content.
+    pub(super) fn objects(&mut self, paths: &[PathBuf], fingerprints: &[Option<String>]) -> bool {
+        self.field("objects", &paths.len().to_string());
+        paths.iter().enumerate().all(|(index, path)| {
+            match fingerprints.get(index).and_then(Option::as_ref) {
+                Some(fingerprint) => {
+                    self.field("object", fingerprint);
+                    true
+                }
+                None => self.files("object-file", std::slice::from_ref(path)),
+            }
+        })
+    }
+}
+
+pub(super) struct LinkPlan {
+    /// `<cache>/link/<target>/<output>`, extended by each product's name;
+    /// `None` when nothing is kept.
+    slots: Option<PathBuf>,
+    inputs: Sha256,
+    verify: bool,
+}
+
+impl LinkPlan {
+    pub(super) fn new(
+        ctx: &CompilationContext,
+        args: &CompileArgs,
+        target: Option<&str>,
+        enabled: bool,
+    ) -> Self {
+        let off = std::env::var("PERRY_NO_LINK_CACHE").as_deref() == Ok("1")
+            || perry_codegen::fallback_diag::enabled();
+        let output = std::env::current_dir()
+            .unwrap_or_default()
+            .join(args.output.as_deref().unwrap_or(&args.input));
+        let slots = (enabled && !off).then(|| {
+            ctx.cache_dir
+                .join("link")
+                .join(target.unwrap_or("native"))
+                .join(format!(
+                    "{:016x}",
+                    object_cache::djb2_hash(output.to_string_lossy().as_bytes())
+                ))
+        });
+        let mut inputs = Inputs(Sha256::new());
+        inputs
+            .field("schema", "perry-link-plan-v1")
+            .field("perry", &format!("{:016x}", object_cache::perry_build_id()))
+            .field("version", env!("CARGO_PKG_VERSION"))
+            .field("target", target.unwrap_or("native"))
+            .field("output-type", &args.output_type)
+            .field("unloadable", &args.unloadable_image.to_string());
+        let seed_verify = "PERRY_SEED_IMAGE_VERIFY";
+        for name in super::super::super::compile_env::COMPILE_ENV_VARS
+            .iter()
+            .copied()
+            .chain([seed_verify])
+            .filter(|name| *name != "PATH")
+        {
+            inputs.debug(name, &std::env::var_os(name));
+        }
+        Self {
+            slots,
+            inputs: inputs.0,
+            verify: super::super::super::incr_verify::enabled(),
+        }
+    }
+
+    /// The product `name`: the slot's bytes when it was made from the inputs
+    /// `feed` names, else `make`'s, kept for the next build. `feed` says
+    /// whether it could name them all.
+    pub(super) fn product(
+        &self,
+        name: &str,
+        feed: impl FnOnce(&mut Inputs) -> bool,
+        make: impl FnOnce() -> Result<Vec<u8>>,
+    ) -> Result<Vec<u8>> {
+        let Some(slots) = &self.slots else {
+            return make();
+        };
+        let mut inputs = Inputs(self.inputs.clone());
+        inputs.field("product", name);
+        if !feed(&mut inputs) {
+            return make();
+        }
+        let key = perry_hex::encode(inputs.0.finalize());
+        let slot = slots.with_extension(name);
+        if let Some(kept) = read_slot(&slot, &key) {
+            if self.verify && make()? != kept {
+                return Err(anyhow!(
+                    "internal error: the kept link product '{name}' differs from a new one"
+                ));
+            }
+            return Ok(kept);
+        }
+        let made = make()?;
+        write_slot(&slot, &key, &made);
+        Ok(made)
+    }
+}
+
+/// `<key> <SHA-256 of the bytes>\n<bytes>`.
+fn read_slot(slot: &Path, key: &str) -> Option<Vec<u8>> {
+    let mut data = fs::read(slot).ok()?;
+    let head = data.iter().position(|b| *b == b'\n')?;
+    let bytes = data.split_off(head + 1);
+    let digest = perry_hex::encode(Sha256::digest(&bytes));
+    (data[..head] == *format!("{key} {digest}").as_bytes()).then_some(bytes)
+}
+
+fn write_slot(slot: &Path, key: &str, bytes: &[u8]) {
+    let Some(dir) = slot.parent() else { return };
+    let digest = perry_hex::encode(Sha256::digest(bytes));
+    let mut data = format!("{key} {digest}\n").into_bytes();
+    data.extend_from_slice(bytes);
+    let tmp = slot.with_extension(format!("{}.tmp", std::process::id()));
+    if fs::create_dir_all(dir).is_ok() && fs::write(&tmp, data).is_ok() {
+        let _ = fs::rename(&tmp, slot);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn plan(dir: &Path, verify: bool) -> LinkPlan {
+        LinkPlan {
+            slots: Some(dir.join("out")),
+            inputs: Sha256::new(),
+            verify,
+        }
+    }
+
+    #[test]
+    fn a_product_is_reused_only_for_the_same_object_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let objects = [dir.path().join("a.o"), dir.path().join("b.o")];
+        fs::write(&objects[0], b"one").unwrap();
+        fs::write(&objects[1], b"two").unwrap();
+        let made = std::cell::Cell::new(0);
+        let build = |objects: &[PathBuf], fingerprints: &[Option<String>]| {
+            let make = || {
+                made.set(made.get() + 1);
+                Ok(vec![made.get()])
+            };
+            plan(dir.path(), false)
+                .product("seeds", |i| i.objects(objects, fingerprints), make)
+                .unwrap()
+        };
+        assert_eq!(build(&objects, &[]), [1]);
+        assert_eq!(build(&objects, &[]), [1]);
+        // Another directory, the same objects.
+        fs::create_dir(dir.path().join("sub")).unwrap();
+        let moved = [dir.path().join("sub/a.o"), dir.path().join("sub/b.o")];
+        fs::write(&moved[0], b"one").unwrap();
+        fs::write(&moved[1], b"two").unwrap();
+        assert_eq!(build(&moved, &[]), [1]);
+        let swapped = [objects[1].clone(), objects[0].clone()];
+        assert_eq!(build(&swapped, &[]), [2]);
+        let named = [Some("cache:1".to_string()), None];
+        assert_eq!(build(&objects, &named), [3]);
+        fs::write(&objects[1], b"2wo").unwrap();
+        assert_eq!(build(&objects, &named), [4]);
+        // An input that cannot be read keeps nothing.
+        let gone = [dir.path().join("gone.o")];
+        assert_eq!(build(&gone, &[]), [5]);
+        assert_eq!(build(&gone, &[]), [6]);
+    }
+
+    #[test]
+    fn a_damaged_slot_is_not_used_and_the_check_finds_a_wrong_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let get = |verify, value: u8| {
+            plan(dir.path(), verify).product("atoms", |_| true, || Ok(vec![value; 4]))
+        };
+        assert_eq!(get(false, 1).unwrap(), [1; 4]);
+        assert_eq!(get(false, 2).unwrap(), [1; 4]);
+        assert_eq!(get(true, 1).unwrap(), [1; 4]);
+        assert!(get(true, 2).is_err());
+        let slot = dir.path().join("out.atoms");
+        let mut data = fs::read(&slot).unwrap();
+        *data.last_mut().unwrap() = 9;
+        fs::write(&slot, data).unwrap();
+        assert_eq!(get(false, 3).unwrap(), [3; 4]);
+    }
+}

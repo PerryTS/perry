@@ -479,6 +479,7 @@ pub use event_emitter_new::{
     js_event_emitter_object_new,
 };
 pub(crate) use native_birth::init_readable_in_slots;
+pub use native_birth::js_node_stream_is_own_instance;
 
 pub use introspection::{
     js_node_stream_add_abort_signal, js_node_stream_get_default_hwm,

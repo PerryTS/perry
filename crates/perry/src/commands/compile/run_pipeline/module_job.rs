@@ -6,7 +6,6 @@ use super::*;
 /// The orchestrator state every module codegen job reads.
 pub(super) struct ModuleJobEnv<'a> {
     pub(super) args: &'a CompileArgs,
-    pub(super) cache_target_dir: &'a str,
     pub(super) codegen_modules_completed: &'a AtomicUsize,
     pub(super) codegen_modules_started: &'a AtomicUsize,
     pub(super) codegen_progress_enabled: bool,
@@ -21,6 +20,7 @@ pub(super) struct ModuleJobEnv<'a> {
     pub(super) progress: &'a VerboseProgress,
     pub(super) total_codegen_modules: usize,
     pub(super) typed_feedback: &'a Option<perry_codegen::typed_feedback_profile::Session>,
+    pub(super) unit_store: &'a Option<perry_codegen::unit_cache::UnitStore>,
 }
 
 pub(super) fn compile_module_job(
@@ -31,7 +31,6 @@ pub(super) fn compile_module_job(
 ) -> Result<NativeObjectArtifact, String> {
     let ModuleJobEnv {
         args,
-        cache_target_dir,
         codegen_modules_completed,
         codegen_modules_started,
         codegen_progress_enabled,
@@ -46,6 +45,7 @@ pub(super) fn compile_module_job(
         progress,
         total_codegen_modules,
         typed_feedback,
+        unit_store,
     } = *env;
     let hir_module = &owned_hir;
     let module_name = hir_module.name.clone();
@@ -245,15 +245,12 @@ pub(super) fn compile_module_job(
         drop(owned_hir);
         result
     } else {
-        let unit_cache_dir = cache_key.map(|key| {
-            ctx.cache_dir
-                .join("codegen-units-v1")
-                .join(cache_target_dir)
-                .join(format!("{key:016x}"))
-        });
-        perry_codegen::unit_cache::with_module_cache(unit_cache_dir, || {
-            perry_codegen::compile_module_owned(owned_hir, opts)
-        })
+        let _store = perry_codegen::unit_cache::enter(
+            unit_store
+                .as_ref()
+                .map(|store| store.for_module(&module_name)),
+        );
+        perry_codegen::compile_module_owned(owned_hir, opts)
     };
     let module_static_seeds = perry_codegen::take_module_static_seeds();
     let object_code = compiled.map_err(|e| {

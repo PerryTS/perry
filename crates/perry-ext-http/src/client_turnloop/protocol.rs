@@ -3,7 +3,7 @@
 //! retirement guards here. The rooted Socket runner performs copied effects
 //! after this borrow ends, using its existing generational handle capability.
 
-use super::{tls, wire, Mode, Outbound, PoolKey};
+use super::{tls, wire, Outbound, PoolKey};
 use crate::PendingHttpEvent;
 use bytes::Bytes;
 use perry_ffi::Handle;
@@ -12,6 +12,8 @@ const MAX_STEPS: usize = 1 << 20;
 
 pub(super) enum Effect {
     Write(Vec<u8>),
+    /// The connection takes the request of the exchange.
+    Ready(Handle),
     InstallTls(tls::TlsPlan),
     Ciphertext(Vec<u8>),
     Close,
@@ -19,8 +21,6 @@ pub(super) enum Effect {
     Push(PendingHttpEvent),
     RetireRequest(Handle),
     Park,
-    /// The time the Agent gave an idle socket ran out.
-    IdleTimeout,
     Upgrade {
         request: Handle,
         status: u16,
@@ -46,17 +46,6 @@ pub(super) enum Phase {
     Closing,
 }
 
-/// The `Expect: 100-continue` body hand-off.
-enum Continue {
-    /// Not a continue exchange, or the body has been dealt with.
-    Done,
-    /// Waiting for the interim `100`; `end()` may already have supplied the
-    /// body.
-    AwaitingInterim(Option<Vec<u8>>),
-    /// The `100` arrived before `end()`: the body goes out when it comes.
-    Released,
-}
-
 struct ResponseHead {
     status: u16,
     reason: String,
@@ -66,18 +55,15 @@ struct ResponseHead {
 
 pub(super) struct Exchange {
     out: Box<Outbound>,
-    framing: wire::Framing,
     /// The request asked the server to close.
     closes: bool,
-    /// The request head has been handed to the socket (or TLS session).
-    sent: bool,
+    /// The request asked for an upgrade.
+    upgrade: bool,
     head: Option<ResponseHead>,
     /// A `ResponseHead` event has been queued (the drain has an
     /// `IncomingMessage` to fail with `'aborted'`).
     head_delivered: bool,
-    buffered: Vec<u8>,
     trailers: Vec<(String, String)>,
-    cont: Continue,
 }
 
 pub(super) struct Conn {
@@ -89,6 +75,11 @@ pub(super) struct Conn {
     decoder: http1::Decoder,
     inbuf: Vec<u8>,
     exchange: Option<Exchange>,
+    /// The request the socket does not have as a whole yet. It can outlast its
+    /// exchange: a server may answer before the body is over.
+    writer: Option<Handle>,
+    /// The connection is free as soon as `writer` is done.
+    parks: bool,
     /// Exchanges this connection has completed.
     served: u32,
     native_tls: bool,
@@ -111,19 +102,6 @@ fn is_connect(out: &Outbound) -> bool {
     out.method == "CONNECT"
 }
 
-fn streams(out: &Outbound) -> bool {
-    if is_connect(out) {
-        return false;
-    }
-    match out.mode {
-        Mode::Normal | Mode::Continue => true,
-        Mode::Trailers => false,
-        // Upgrade is deferred until its complete head is known, including
-        // over TLS: a 101 fires upgrade without an earlier response callback.
-        Mode::Upgrade => false,
-    }
-}
-
 impl Conn {
     pub(super) fn new(out: Outbound, native_tls: bool) -> Self {
         let (peer_host, peer_port) = match &out.proxy {
@@ -141,28 +119,35 @@ impl Conn {
             decoder: new_decoder(),
             inbuf: Vec::new(),
             exchange: None,
+            writer: None,
+            parks: false,
             served: 0,
             native_tls,
         }
         .with_exchange(out)
     }
     fn with_exchange(mut self, out: Outbound) -> Self {
+        self.begin(out);
+        self
+    }
+    fn begin(&mut self, out: Outbound) {
+        self.writer = Some(out.request_handle);
         self.exchange = Some(Exchange {
-            framing: wire::Framing::Raw,
             closes: false,
-            sent: false,
+            upgrade: false,
             head: None,
             head_delivered: false,
-            buffered: Vec::new(),
             trailers: Vec::new(),
-            cont: if out.mode == Mode::Continue {
-                Continue::AwaitingInterim(None)
-            } else {
-                Continue::Done
-            },
             out: Box::new(out),
         });
-        self
+    }
+    /// Whether `request` may write to the socket.
+    pub(super) fn takes(&self, request: Handle) -> bool {
+        self.phase == Phase::Open && self.writer == Some(request)
+    }
+    /// Whether the connection only waits for the rest of `request`.
+    pub(super) fn waits_for(&self, request: Handle) -> bool {
+        self.parks && self.takes(request)
     }
     pub(super) fn peer(&self) -> (&str, u16) {
         (&self.peer_host, self.peer_port)
@@ -187,6 +172,7 @@ impl Conn {
     pub(super) fn idle_for_test(out: Outbound) -> Self {
         let mut conn = Self::new(out, false);
         conn.exchange = None;
+        conn.writer = None;
         conn.phase = Phase::Idle;
         conn
     }
@@ -195,13 +181,13 @@ impl Conn {
         self.key = key;
     }
     pub(super) fn restart(&mut self, out: Outbound) -> Vec<Effect> {
-        self.exchange = Self::new(out, self.native_tls).exchange;
+        self.begin(out);
         self.phase = Phase::Open;
         let mut fx = Vec::new();
         if let Some(ms) = self.exchange.as_ref().and_then(|ex| ex.out.timeout_ms) {
             fx.push(Effect::Deadline(Some(ms)));
         }
-        send_request(self, &mut fx);
+        take_request(self, &mut fx);
         fx
     }
 }
@@ -233,7 +219,7 @@ pub(super) fn on_connect(conn: &mut Conn) -> Vec<Effect> {
     if conn.key.https && !open_tls(conn, &mut fx) {
         return fx;
     }
-    send_request(conn, &mut fx);
+    take_request(conn, &mut fx);
     fx
 }
 
@@ -256,54 +242,51 @@ fn open_tls(conn: &mut Conn, fx: &mut Vec<Effect>) -> bool {
     }
 }
 
-fn send_request(conn: &mut Conn, fx: &mut Vec<Effect>) {
-    let Some(ex) = conn.exchange.as_mut() else {
+fn take_request(conn: &mut Conn, fx: &mut Vec<Effect>) {
+    let Some(ex) = conn.exchange.as_ref() else {
         return;
     };
-    if ex.sent {
-        return;
-    }
     if conn.served > 0 && conn.decoder.reset().is_err() {
         // Only a connection the decoder called reusable is ever parked, so
         // this cannot happen; if it does, a fresh decoder is the safe state.
         conn.decoder = new_decoder();
     }
-    let method = ex.out.method.to_ascii_uppercase();
-    conn.decoder.response_to(&method);
-
-    let out = &ex.out;
-    let absolute = out.proxy.is_some() && !out.key.https;
-    let target = match &out.target {
-        Some(target) => target.clone(),
-        None => wire::request_target(&out.url, absolute),
-    };
-    let mut extra = out.extra.clone();
-    if absolute {
-        if let Some(credentials) = out.proxy.as_ref().and_then(wire::basic_credentials) {
-            extra.push(("Proxy-Authorization".to_string(), credentials));
-        }
-    }
-    let serialized = wire::serialize_head(
-        &out.method,
-        &target,
-        &out.url,
-        &out.headers,
-        &extra,
-        out.body.len(),
-        out.mode,
-    );
-    let mut bytes = serialized.head;
-    if out.mode != Mode::Continue {
-        bytes.extend_from_slice(&wire::frame_body(&out.body, serialized.framing));
-    }
-    ex.framing = serialized.framing;
-    ex.closes = serialized.closes;
-    ex.sent = true;
-    send(conn, bytes, fx);
+    conn.decoder.response_to(&ex.out.method);
+    fx.push(Effect::Ready(ex.out.request_handle));
 }
 
-fn send(_: &mut Conn, bytes: Vec<u8>, fx: &mut Vec<Effect>) {
-    fx.push(Effect::Write(bytes));
+/// The bytes of a rendered head for this connection.
+pub(super) fn send_head(conn: &mut Conn, head: Vec<u8>, upgrade: bool, closes: bool) -> Vec<u8> {
+    let Some(ex) = conn.exchange.as_mut() else {
+        return head;
+    };
+    ex.upgrade = upgrade;
+    ex.closes = closes;
+    let out = &ex.out;
+    let proxy = out.proxy.as_ref().filter(|_| !out.key.https);
+    if proxy.is_none() && out.extra.is_empty() {
+        return head;
+    }
+    let mut extra = out.extra.clone();
+    if let Some(credentials) = proxy.and_then(wire::basic_credentials) {
+        extra.push(("Proxy-Authorization".to_string(), credentials));
+    }
+    let target = proxy
+        .filter(|_| !out.written)
+        .map(|_| wire::absolute_target(&out.url));
+    wire::patch_head(&head, target.as_deref(), &extra)
+}
+
+/// The socket has the whole request.
+pub(super) fn request_sent(conn: &mut Conn, request: Handle) -> Vec<Effect> {
+    let mut fx = Vec::new();
+    if conn.takes(request) {
+        conn.writer = None;
+        if std::mem::take(&mut conn.parks) {
+            park(conn, &mut fx);
+        }
+    }
+    fx
 }
 
 pub(super) fn on_data(conn: &mut Conn, bytes: &[u8]) -> Vec<Effect> {
@@ -363,7 +346,7 @@ fn tunnel_input(conn: &mut Conn, bytes: &[u8], fx: &mut Vec<Effect>) {
                 if !open_tls(conn, fx) {
                     return;
                 }
-                send_request(conn, fx);
+                take_request(conn, fx);
                 if !leftover.is_empty() {
                     fx.push(Effect::Ciphertext(leftover));
                 }
@@ -380,7 +363,7 @@ fn http_input(conn: &mut Conn, bytes: &[u8], fx: &mut Vec<Effect>) {
 
 enum Decoded {
     Head(http1::Head, String),
-    Informational(u16),
+    Informational(http1::Head, String),
     Body(Vec<u8>),
     Trailers(Vec<http1::Header>),
     End,
@@ -416,7 +399,14 @@ fn process(conn: &mut Conn, fx: &mut Vec<Effect>) {
                 let reason = wire::reason_phrase(&conn.inbuf[..consumed]);
                 Decoded::Head(head, reason)
             }
-            Some(http1::Event::Informational(head)) => Decoded::Informational(head.status),
+            Some(http1::Event::Informational(mut head)) => {
+                crate::response_headers::preserve_wire_header_names(
+                    &mut head.headers,
+                    &conn.inbuf[..consumed],
+                );
+                let reason = wire::reason_phrase(&conn.inbuf[..consumed]);
+                Decoded::Informational(head, reason)
+            }
             Some(http1::Event::Body(chunk)) => Decoded::Body(chunk.to_vec()),
             Some(http1::Event::Trailers(trailers)) => Decoded::Trailers(trailers),
             Some(http1::Event::End) => Decoded::End,
@@ -430,14 +420,15 @@ fn process(conn: &mut Conn, fx: &mut Vec<Effect>) {
                     return;
                 }
             }
-            Decoded::Informational(status) => on_informational(conn, status, fx),
-            Decoded::Head(head, reason) => {
+            Decoded::Head(head, reason) | Decoded::Informational(head, reason)
+                if conn.exchange.as_ref().is_some_and(|ex| is_connect(&ex.out)) =>
+            {
                 on_head(conn, head, reason, fx);
-                if conn.exchange.as_ref().is_some_and(|ex| is_connect(&ex.out)) {
-                    on_upgrade(conn, fx);
-                    return;
-                }
+                on_upgrade(conn, fx);
+                return;
             }
+            Decoded::Informational(head, reason) => on_informational(conn, head, reason, fx),
+            Decoded::Head(head, reason) => on_head(conn, head, reason, fx),
             Decoded::Body(chunk) => on_body(conn, chunk, fx),
             Decoded::Trailers(trailers) => {
                 if let Some(ex) = conn.exchange.as_mut() {
@@ -460,70 +451,20 @@ fn process(conn: &mut Conn, fx: &mut Vec<Effect>) {
     }
 }
 
-fn on_informational(conn: &mut Conn, status: u16, fx: &mut Vec<Effect>) {
-    if status != 100 {
-        // `102`/`103` — Node's `'information'`, which neither the reqwest
-        // path nor the bypasses surfaced.
-        return;
-    }
-    let Some(ex) = conn.exchange.as_mut() else {
-        return;
-    };
-    if ex.out.mode != Mode::Continue {
-        return;
-    }
-    let request_handle = ex.out.request_handle;
-    let body = match std::mem::replace(&mut ex.cont, Continue::Done) {
-        Continue::AwaitingInterim(Some(body)) => Some(body),
-        Continue::AwaitingInterim(None) => {
-            ex.cont = Continue::Released;
-            None
-        }
-        other => {
-            ex.cont = other;
-            return;
-        }
-    };
-    fx.push(Effect::Push(PendingHttpEvent::Continue { request_handle }));
-    if let Some(body) = body {
-        let framed = wire::frame_body(&body, ex.framing);
-        send(conn, framed, fx);
+fn on_informational(conn: &mut Conn, head: http1::Head, reason: String, fx: &mut Vec<Effect>) {
+    if let Some(ex) = conn.exchange.as_ref() {
+        fx.push(Effect::Push(PendingHttpEvent::Informational {
+            request_handle: ex.out.request_handle,
+            status: head.status,
+            status_message: reason,
+            headers: fields(&head),
+            http_version: (1, head.version),
+        }));
     }
 }
 
-pub(super) fn continue_body(
-    conn: &mut Conn,
-    request_handle: Handle,
-    body: Vec<u8>,
-    fx: &mut Vec<Effect>,
-) {
-    let Some(ex) = conn.exchange.as_mut() else {
-        return;
-    };
-    if ex.out.request_handle != request_handle || ex.out.mode != Mode::Continue {
-        return;
-    }
-    match std::mem::replace(&mut ex.cont, Continue::Done) {
-        Continue::AwaitingInterim(_) => ex.cont = Continue::AwaitingInterim(Some(body)),
-        Continue::Released => {
-            let framed = wire::frame_body(&body, ex.framing);
-            send(conn, framed, fx);
-        }
-        Continue::Done => {}
-    }
-}
-
-fn on_head(conn: &mut Conn, head: http1::Head, reason: String, fx: &mut Vec<Effect>) {
-    let Some(ex) = conn.exchange.as_mut() else {
-        return;
-    };
-    // A final response without the interim `100`: the server declined to see
-    // the body, which is never sent.
-    if matches!(ex.cont, Continue::AwaitingInterim(_) | Continue::Released) {
-        ex.cont = Continue::Done;
-    }
-    let headers: Vec<(String, String)> = head
-        .headers
+fn fields(head: &http1::Head) -> Vec<(String, String)> {
+    head.headers
         .iter()
         .map(|h| {
             (
@@ -531,9 +472,17 @@ fn on_head(conn: &mut Conn, head: http1::Head, reason: String, fx: &mut Vec<Effe
                 String::from_utf8_lossy(&h.value).into_owned(),
             )
         })
-        .collect();
+        .collect()
+}
+
+fn on_head(conn: &mut Conn, head: http1::Head, reason: String, fx: &mut Vec<Effect>) {
+    let Some(ex) = conn.exchange.as_mut() else {
+        return;
+    };
+    let headers = fields(&head);
     let status = head.status;
-    if streams(&ex.out) {
+    // The complete head of an answer that hands the socket over is known first.
+    if !is_connect(&ex.out) && !(ex.upgrade && status == 101) {
         ex.head_delivered = true;
         fx.push(Effect::Push(PendingHttpEvent::ResponseHead {
             request_handle: ex.out.request_handle,
@@ -553,24 +502,19 @@ fn on_head(conn: &mut Conn, head: http1::Head, reason: String, fx: &mut Vec<Effe
 }
 
 fn on_body(conn: &mut Conn, chunk: Vec<u8>, fx: &mut Vec<Effect>) {
-    let Some(ex) = conn.exchange.as_mut() else {
-        return;
-    };
-    if ex.head_delivered {
+    if let Some(ex) = conn.exchange.as_ref() {
         fx.push(Effect::Push(PendingHttpEvent::ResponseChunk {
             request_handle: ex.out.request_handle,
             chunk: Bytes::from(chunk),
         }));
-    } else {
-        ex.buffered.extend_from_slice(&chunk);
     }
 }
 
 fn on_upgrade(conn: &mut Conn, fx: &mut Vec<Effect>) {
     let requested = conn.exchange.as_ref().is_some_and(|ex| {
-        ex.head.as_ref().is_some_and(|head| {
-            is_connect(&ex.out) || ex.out.mode == Mode::Upgrade && head.status == 101
-        })
+        ex.head
+            .as_ref()
+            .is_some_and(|head| is_connect(&ex.out) || ex.upgrade && head.status == 101)
     });
     if !requested {
         finish(conn, true, fx);
@@ -605,37 +549,28 @@ fn finish(conn: &mut Conn, never_reuse: bool, fx: &mut Vec<Effect>) {
     let Some(ex) = take_exchange(conn, fx) else {
         return;
     };
-    let request_handle = ex.out.request_handle;
-    if ex.head_delivered {
-        fx.push(Effect::Push(PendingHttpEvent::ResponseEnd {
-            request_handle,
-        }));
-    } else {
-        let head = ex.head.as_ref();
-        fx.push(Effect::Push(PendingHttpEvent::Response {
-            request_handle,
-            status: head.map_or(0, |h| h.status),
-            status_message: head.map(|h| h.reason.clone()).unwrap_or_default(),
-            headers: head.map(|h| h.headers.clone()).unwrap_or_default(),
-            trailers: ex.trailers.clone(),
-            body: ex.buffered.clone(),
-            http_version: (1, head.map_or(1, |h| h.version)),
-        }));
-    }
     let reuse = ex.out.reuse
         && !never_reuse
-        && ex.out.mode == Mode::Normal
         && !ex.closes
         && conn.decoder.reusable()
         && conn.inbuf.is_empty();
-    drop(ex);
-    if reuse {
-        conn.phase = Phase::Idle;
-        conn.served = conn.served.saturating_add(1);
-        fx.push(Effect::Park);
-    } else {
+    fx.push(Effect::Push(PendingHttpEvent::ResponseEnd {
+        request_handle: ex.out.request_handle,
+        trailers: ex.trailers,
+    }));
+    if !reuse {
         close(conn, fx);
+    } else if conn.writer.is_some() {
+        conn.parks = true;
+    } else {
+        park(conn, fx);
     }
+}
+
+fn park(conn: &mut Conn, fx: &mut Vec<Effect>) {
+    conn.phase = Phase::Idle;
+    conn.served = conn.served.saturating_add(1);
+    fx.push(Effect::Park);
 }
 
 fn close(conn: &mut Conn, fx: &mut Vec<Effect>) {
@@ -792,21 +727,9 @@ pub(super) fn on_closed(conn: &mut Conn) -> Vec<Effect> {
     conn.phase = Phase::Closing;
     fx
 }
-pub(super) fn on_timer(conn: &mut Conn) -> Vec<Effect> {
-    let mut fx = Vec::new();
-    if conn.phase == Phase::Idle {
-        fx.push(Effect::IdleTimeout);
-    } else if let Some(ex) = take_exchange(conn, &mut fx) {
-        fx.push(Effect::Push(PendingHttpEvent::Timeout {
-            request_handle: ex.out.request_handle,
-        }));
-        close(conn, &mut fx);
-    }
-    fx
-}
 pub(super) fn cancel(conn: &mut Conn, request: Handle) -> Vec<Effect> {
     let mut fx = Vec::new();
-    if conn.request() == Some(request) {
+    if conn.request() == Some(request) || conn.writer == Some(request) {
         drop(take_exchange(conn, &mut fx));
         close(conn, &mut fx);
     }

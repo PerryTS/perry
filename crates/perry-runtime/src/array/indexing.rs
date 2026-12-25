@@ -1738,13 +1738,11 @@ unsafe fn js_array_set_f64_extend_resolved(
                 // A large pre-sized holey array has logical length but only a
                 // small dense prefix. Writes at (or near) that prefix are an
                 // ordinary dense fill, not sparse property creation. Grow
-                // geometrically just as the extending path does. Once a true
-                // far index has entered sparse storage, do not grow across it:
-                // indexed reads below capacity intentionally skip the named-
-                // property table, so covering it would hide the property.
-                if index - capacity <= DENSE_ARRAY_GAP_LIMIT
-                    && !array_has_sparse_index_properties_resolved(arr)
-                {
+                // geometrically just as the extending path does. A far index
+                // already in sparse storage does not stop it: the growth moves
+                // every element it covers into its slot
+                // (`growth::adopt_sparse_indices`).
+                if index - capacity <= DENSE_ARRAY_GAP_LIMIT {
                     let arr = js_array_grow(arr, index + 1);
                     let value = value_handle.get_nanbox_f64();
                     let store_flags = array_object_flags_resolved(arr);
@@ -1769,13 +1767,12 @@ unsafe fn js_array_set_f64_extend_resolved(
         // Need to extend the array
         // The gap is measured from the dense store, not from `length`: a
         // sparse element or a bare `length` store leaves `length` far past
-        // `capacity`, and growing across that span would cover sparse
-        // elements and can exceed `ARRAY_MAX_CAPACITY`.
+        // `capacity`, and growing across that span can exceed
+        // `ARRAY_MAX_CAPACITY`.
         let new_length = index + 1;
         if new_length > (*arr).capacity
             && new_length > MAX_DENSE_ARRAY_GROW_LENGTH
-            && (index - (*arr).capacity > DENSE_ARRAY_GAP_LIMIT
-                || array_has_sparse_index_properties_resolved(arr))
+            && index - (*arr).capacity > DENSE_ARRAY_GAP_LIMIT
         {
             let value = value_handle.get_nanbox_f64();
             return array_sparse_index_property_set(arr, index, value);

@@ -43,6 +43,7 @@ struct Listener {
 }
 
 struct Event {
+    owner: AgentId,
     name: EventName,
     listeners: Vec<Listener>,
 }
@@ -56,9 +57,12 @@ fn listeners() -> &'static Mutex<Listeners> {
     TLS_LISTENERS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-pub(super) fn scan_listeners(visitor: &mut perry_runtime::gc::RuntimeRootVisitor<'_>) {
+pub(super) fn scan_listeners(
+    agent: AgentId,
+    visitor: &mut perry_runtime::gc::RuntimeRootVisitor<'_>,
+) {
     if let Ok(mut all) = listeners().lock() {
-        for event in all.values_mut().flatten() {
+        for event in all.values_mut().flatten().filter(|e| e.owner == agent) {
             if let EventName::Symbol(ptr) = &mut event.name {
                 visitor.visit_i64_slot(ptr);
             }
@@ -67,6 +71,16 @@ pub(super) fn scan_listeners(visitor: &mut perry_runtime::gc::RuntimeRootVisitor
             }
         }
     }
+}
+
+pub(super) fn retire_listeners(agent: AgentId) {
+    listeners()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .retain(|_, events| {
+            events.retain(|event| event.owner != agent);
+            !events.is_empty()
+        });
 }
 
 pub(super) fn release_listeners(freed: &perry_runtime::arena::thread_exit::FreedRanges) {
@@ -124,6 +138,7 @@ pub(super) fn register_listener(
         }
     } else {
         events.push(Event {
+            owner: current_agent(),
             name,
             listeners: vec![listener],
         });

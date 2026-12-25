@@ -7,7 +7,7 @@
 use super::gc_scan::{consume_timer_root_work, TimerRootScanState};
 use super::ref_states::ScheduledTimerId;
 use super::{call_timer_callback, next_timer_id, record_timer_ref_state, CallbackTimerKind};
-use std::sync::Mutex;
+use std::cell::RefCell;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const MOCK_TIMERS_API_DATE: u32 = 1 << 0;
@@ -33,8 +33,6 @@ struct MockCallbackTimer {
     _scheduled: ScheduledTimerId,
 }
 
-unsafe impl Send for MockCallbackTimer {}
-
 struct MockIntervalTimer {
     id: i64,
     callback: i64,
@@ -47,8 +45,6 @@ struct MockIntervalTimer {
     _scheduled: ScheduledTimerId,
 }
 
-unsafe impl Send for MockIntervalTimer {}
-
 struct MockTimersState {
     enabled: bool,
     apis: u32,
@@ -57,13 +53,33 @@ struct MockTimersState {
     intervals: Vec<MockIntervalTimer>,
 }
 
-static MOCK_TIMERS: Mutex<MockTimersState> = Mutex::new(MockTimersState {
-    enabled: false,
-    apis: 0,
-    current_ms: 0.0,
-    callbacks: Vec::new(),
-    intervals: Vec::new(),
-});
+impl MockTimersState {
+    const fn new() -> Self {
+        Self {
+            enabled: false,
+            apis: 0,
+            current_ms: 0.0,
+            callbacks: Vec::new(),
+            intervals: Vec::new(),
+        }
+    }
+}
+
+// Per thread: every Worker is a realm with its own `node:test` and its own
+// clock, and an entry holds a closure and arguments of the thread that
+// scheduled it. No borrow may span an allocation: the root scan borrows too.
+crate::perry_thread_local! {
+    static MOCK_TIMERS: RefCell<MockTimersState> = const { RefCell::new(MockTimersState::new()) };
+}
+
+fn with_state<R>(f: impl FnOnce(&mut MockTimersState) -> R) -> R {
+    MOCK_TIMERS.with(|state| f(&mut state.borrow_mut()))
+}
+
+/// The virtual time, if mocking is on for any of `apis`.
+fn mocked_now_ms(apis: u32) -> Option<f64> {
+    with_state(|state| (state.enabled && (state.apis & apis) != 0).then_some(state.current_ms))
+}
 
 pub(super) fn throw_mock_timer_invalid_state(message: &str) -> ! {
     let msg = crate::string::js_string_from_bytes(message.as_ptr(), message.len() as u32);
@@ -72,7 +88,7 @@ pub(super) fn throw_mock_timer_invalid_state(message: &str) -> ! {
 }
 
 pub(super) fn ensure_mock_timers_enabled() {
-    if !MOCK_TIMERS.lock().unwrap().enabled {
+    if !with_state(|state| state.enabled) {
         throw_mock_timer_invalid_state(
             "Invalid state: You should enable MockTimers first by calling the .enable function",
         );
@@ -87,49 +103,44 @@ pub fn js_mock_timers_real_now_ms() -> f64 {
 }
 
 pub fn js_mock_timers_date_now() -> Option<f64> {
-    let state = MOCK_TIMERS.lock().unwrap();
-    (state.enabled && (state.apis & MOCK_TIMERS_API_DATE) != 0).then_some(state.current_ms)
+    mocked_now_ms(MOCK_TIMERS_API_DATE)
 }
 
 pub fn js_mock_timers_enable(apis: u32, now_ms: f64) {
-    let mut state = MOCK_TIMERS.lock().unwrap();
-    if state.enabled {
+    if with_state(|state| state.enabled) {
         throw_mock_timer_invalid_state("Invalid state: MockTimers is already enabled!");
     }
-    state.enabled = true;
-    state.apis = apis;
-    state.current_ms = now_ms;
-    state.callbacks.clear();
-    state.intervals.clear();
+    replace_state(MockTimersState {
+        enabled: true,
+        apis,
+        current_ms: now_ms,
+        ..MockTimersState::new()
+    });
 }
 
 pub fn js_mock_timers_reset() {
-    let mut state = MOCK_TIMERS.lock().unwrap();
-    state.enabled = false;
-    state.apis = 0;
-    state.current_ms = 0.0;
-    state.callbacks.clear();
-    state.intervals.clear();
+    replace_state(MockTimersState::new());
+}
+
+/// The old entries are dropped after the borrow ends.
+fn replace_state(new: MockTimersState) {
+    drop(MOCK_TIMERS.with(|state| state.replace(new)));
 }
 
 pub fn js_mock_timers_set_time(now_ms: f64) {
     ensure_mock_timers_enabled();
-    MOCK_TIMERS.lock().unwrap().current_ms = now_ms;
+    with_state(|state| state.current_ms = now_ms);
 }
 
 pub fn js_mock_timers_tick(ms: f64) {
     ensure_mock_timers_enabled();
-    let target = {
-        let state = MOCK_TIMERS.lock().unwrap();
-        state.current_ms + ms
-    };
+    let target = with_state(|state| state.current_ms) + ms;
     mock_timers_advance_to(target);
 }
 
 pub fn js_mock_timers_run_all() {
     ensure_mock_timers_enabled();
-    let longest_due = {
-        let state = MOCK_TIMERS.lock().unwrap();
+    let longest_due = with_state(|state| {
         state
             .callbacks
             .iter()
@@ -143,7 +154,7 @@ pub fn js_mock_timers_run_all() {
                     .map(|timer| timer.next_ms),
             )
             .max_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal))
-    };
+    });
     if let Some(target) = longest_due {
         mock_timers_advance_to(target);
     }
@@ -159,11 +170,7 @@ pub(super) fn schedule_mock_callback_timer(
         CallbackTimerKind::Timeout => MOCK_TIMERS_API_SET_TIMEOUT,
         CallbackTimerKind::Immediate => MOCK_TIMERS_API_SET_IMMEDIATE,
     };
-    let mut state = MOCK_TIMERS.lock().unwrap();
-    if !state.enabled || (state.apis & api) == 0 {
-        return None;
-    }
-    register_thread_exit_release();
+    let now_ms = mocked_now_ms(api)?;
     let scope = crate::gc::RuntimeHandleScope::new();
     let callback_handle =
         scope.root_raw_const_ptr(callback as *const crate::closure::ClosureHeader);
@@ -173,14 +180,14 @@ pub(super) fn schedule_mock_callback_timer(
     // onto the queue entry below — a local `let _scheduled` would drop (and
     // retire the id) at the end of THIS function, before the timer ever fires.
     let scheduled = super::ref_states::register_scheduled_timer(id);
-    let due_ms = state.current_ms + delay as f64;
+    let due_ms = now_ms + delay as f64;
     // `capture_context` allocates, and a struct literal evaluates its fields in
     // source order — reading the closure pointer first would leave a stale
     // address in `callback` if the capture moved it. `across_const` pairs the
     // allocating call with the reload.
     let (context, callback) = callback_handle
         .across_const::<crate::closure::ClosureHeader, _>(crate::async_context::capture_context);
-    state.callbacks.push(MockCallbackTimer {
+    let timer = MockCallbackTimer {
         id,
         kind,
         due_ms,
@@ -189,7 +196,8 @@ pub(super) fn schedule_mock_callback_timer(
         context,
         cleared: false,
         _scheduled: scheduled,
-    });
+    };
+    with_state(|state| state.callbacks.push(timer));
     record_timer_ref_state(id, true);
     Some(id)
 }
@@ -199,11 +207,7 @@ pub(super) fn schedule_mock_interval_timer(
     interval: u64,
     args: Vec<f64>,
 ) -> Option<i64> {
-    let mut state = MOCK_TIMERS.lock().unwrap();
-    if !state.enabled || (state.apis & MOCK_TIMERS_API_SET_INTERVAL) == 0 {
-        return None;
-    }
-    register_thread_exit_release();
+    let now_ms = mocked_now_ms(MOCK_TIMERS_API_SET_INTERVAL)?;
     let scope = crate::gc::RuntimeHandleScope::new();
     let callback_handle =
         scope.root_raw_const_ptr(callback as *const crate::closure::ClosureHeader);
@@ -211,12 +215,12 @@ pub(super) fn schedule_mock_interval_timer(
     let id = next_timer_id();
     // #10447: see `schedule_mock_callback_timer` — the guard rides the entry.
     let scheduled = super::ref_states::register_scheduled_timer(id);
-    let next_ms = state.current_ms + interval as f64;
+    let next_ms = now_ms + interval as f64;
     // See `schedule_mock_callback_timer`: the capture allocates, so the closure
     // pointer is reloaded after it rather than read before.
     let (context, callback) = callback_handle
         .across_const::<crate::closure::ClosureHeader, _>(crate::async_context::capture_context);
-    state.intervals.push(MockIntervalTimer {
+    let timer = MockIntervalTimer {
         id,
         callback: callback as i64,
         interval_ms: interval,
@@ -225,15 +229,15 @@ pub(super) fn schedule_mock_interval_timer(
         context,
         cleared: false,
         _scheduled: scheduled,
-    });
+    };
+    with_state(|state| state.intervals.push(timer));
     record_timer_ref_state(id, true);
     Some(id)
 }
 
 pub(super) fn mock_timers_advance_to(target_ms: f64) {
     loop {
-        let action = {
-            let mut state = MOCK_TIMERS.lock().unwrap();
+        let action = with_state(|state| {
             state.callbacks.retain(|timer| !timer.cleared);
             state.intervals.retain(|timer| !timer.cleared);
 
@@ -261,7 +265,7 @@ pub(super) fn mock_timers_advance_to(target_ms: f64) {
 
             let Some((due_ms, _id, is_interval, idx)) = best else {
                 state.current_ms = target_ms;
-                return;
+                return None;
             };
             state.current_ms = due_ms;
             if is_interval {
@@ -294,116 +298,60 @@ pub(super) fn mock_timers_advance_to(target_ms: f64) {
                     Some(timer._scheduled),
                 ))
             }
+        });
+        let Some((id, callback, args, context, _pin)) = action else {
+            return;
         };
-        if let Some((id, callback, args, context, _pin)) = action {
-            call_timer_callback(id, callback, &args, &context);
-            // `_pin` (the one-shot case's `ScheduledTimerId`, moved out of the
-            // popped queue entry above) stays alive across that call and only
-            // retires the id here, after the callback has returned.
-        }
+        call_timer_callback(id, callback, &args, &context);
+        // `_pin` (the one-shot case's `ScheduledTimerId`, moved out of the
+        // popped queue entry above) stays alive across that call and only
+        // retires the id here, after the callback has returned.
     }
 }
 
 pub(super) fn mock_clear_timeout(timer_id: i64) {
-    let mut state = MOCK_TIMERS.lock().unwrap();
-    for timer in state.callbacks.iter_mut() {
-        if timer.id == timer_id && timer.kind == CallbackTimerKind::Timeout {
-            timer.cleared = true;
+    with_state(|state| {
+        for timer in state.callbacks.iter_mut() {
+            if timer.id == timer_id && timer.kind == CallbackTimerKind::Timeout {
+                timer.cleared = true;
+            }
         }
-    }
-    for timer in state.intervals.iter_mut() {
-        if timer.id == timer_id {
-            timer.cleared = true;
+        for timer in state.intervals.iter_mut() {
+            if timer.id == timer_id {
+                timer.cleared = true;
+            }
         }
-    }
-    state.callbacks.retain(|timer| !timer.cleared);
-    state.intervals.retain(|timer| !timer.cleared);
-}
-
-pub(super) fn mock_clear_interval(timer_id: i64) {
-    let mut state = MOCK_TIMERS.lock().unwrap();
-    for timer in state.intervals.iter_mut() {
-        if timer.id == timer_id {
-            timer.cleared = true;
-        }
-    }
-    for timer in state.callbacks.iter_mut() {
-        if timer.id == timer_id && timer.kind == CallbackTimerKind::Timeout {
-            timer.cleared = true;
-        }
-    }
-    state.callbacks.retain(|timer| !timer.cleared);
-    state.intervals.retain(|timer| !timer.cleared);
-}
-
-pub(super) fn mock_clear_immediate(timer_id: i64) {
-    let mut state = MOCK_TIMERS.lock().unwrap();
-    for timer in state.callbacks.iter_mut() {
-        if timer.id == timer_id && timer.kind == CallbackTimerKind::Immediate {
-            timer.cleared = true;
-        }
-    }
-    state.callbacks.retain(|timer| !timer.cleared);
-}
-
-// ── Thread exit (#11471) ────────────────────────────────────────────────────
-
-/// Register [`release_mock_timers_in_freed_ranges`] before the first entry is
-/// queued. `timer::mock` is private to `timer`, so the hook is registered
-/// rather than named in `arena::thread_exit`'s anchor block.
-fn register_thread_exit_release() {
-    static REGISTER: std::sync::Once = std::sync::Once::new();
-    REGISTER.call_once(|| {
-        crate::arena::thread_exit::register_thread_exit_range_hook(
-            release_mock_timers_in_freed_ranges,
-        );
+        state.callbacks.retain(|timer| !timer.cleared);
+        state.intervals.retain(|timer| !timer.cleared);
     });
 }
 
-/// #11471: drop every queued mock timer whose closure or arguments live in an
-/// exiting thread's arena.
-///
-/// `MOCK_TIMERS` is process-global, and while it is enabled ANY thread's
-/// `setTimeout`/`setInterval` lands here, so an entry can hold a worker's raw
-/// closure pointer and NaN-boxed arguments. The agent-timer purge at worker
-/// retirement covers only the real store; left behind here, the next
-/// `mock.timers.tick()`/`runAll()` would call a dead closure and
-/// `scan_mock_timers_step` would mark/rewrite reused memory.
-///
-/// Runs in the exiting thread's TLS destructor (see `arena::thread_exit`):
-/// this table's lock only (poison-tolerant), no thread-locals. The removed
-/// entries are dropped AFTER the lock is released: each carries a
-/// `ScheduledTimerId` whose drop retires the id in the ref-state registry
-/// (its own process-global lock — the same queue → registry order the clear
-/// paths use, but there is no need to nest them here).
-fn release_mock_timers_in_freed_ranges(freed: &crate::arena::thread_exit::FreedRanges) {
-    let (callbacks, intervals) = {
-        let mut state = MOCK_TIMERS
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if state.callbacks.is_empty() && state.intervals.is_empty() {
-            return;
+pub(super) fn mock_clear_interval(timer_id: i64) {
+    with_state(|state| {
+        for timer in state.intervals.iter_mut() {
+            if timer.id == timer_id {
+                timer.cleared = true;
+            }
         }
-        let (dead_callbacks, live_callbacks): (Vec<_>, Vec<_>) =
-            std::mem::take(&mut state.callbacks)
-                .into_iter()
-                .partition(|timer| {
-                    freed.holds_i64(timer.callback)
-                        || timer.args.iter().any(|&arg| freed.holds_value(arg))
-                });
-        state.callbacks = live_callbacks;
-        let (dead_intervals, live_intervals): (Vec<_>, Vec<_>) =
-            std::mem::take(&mut state.intervals)
-                .into_iter()
-                .partition(|timer| {
-                    freed.holds_i64(timer.callback)
-                        || timer.args.iter().any(|&arg| freed.holds_value(arg))
-                });
-        state.intervals = live_intervals;
-        (dead_callbacks, dead_intervals)
-    };
-    drop(callbacks);
-    drop(intervals);
+        for timer in state.callbacks.iter_mut() {
+            if timer.id == timer_id && timer.kind == CallbackTimerKind::Timeout {
+                timer.cleared = true;
+            }
+        }
+        state.callbacks.retain(|timer| !timer.cleared);
+        state.intervals.retain(|timer| !timer.cleared);
+    });
+}
+
+pub(super) fn mock_clear_immediate(timer_id: i64) {
+    with_state(|state| {
+        for timer in state.callbacks.iter_mut() {
+            if timer.id == timer_id && timer.kind == CallbackTimerKind::Immediate {
+                timer.cleared = true;
+            }
+        }
+        state.callbacks.retain(|timer| !timer.cleared);
+    });
 }
 
 // ── GC roots and accounting for the mock tables ─────────────────────────────
@@ -414,68 +362,71 @@ pub(super) fn scan_mock_timers_step(
     remaining: &mut usize,
     intervals: bool,
 ) -> bool {
-    let mut guard = MOCK_TIMERS.lock().unwrap();
-    macro_rules! scan_mock_list {
-        ($list:expr_2021) => {{
-            while state.index < $list.len() {
-                let timer = &mut $list[state.index];
-                if state.slot == 0 {
-                    if !consume_timer_root_work(remaining) {
-                        return false;
-                    }
-                    if !timer.cleared && timer.callback != 0 {
-                        visitor.visit_i64_slot(&mut timer.callback);
-                    }
-                    state.slot = 1;
-                }
-                if state.slot == 1 {
-                    while state.arg_index < timer.args.len() {
+    MOCK_TIMERS.with(|timers| {
+        let mut guard = timers.borrow_mut();
+        macro_rules! scan_mock_list {
+            ($list:expr_2021) => {{
+                while state.index < $list.len() {
+                    let timer = &mut $list[state.index];
+                    if state.slot == 0 {
                         if !consume_timer_root_work(remaining) {
                             return false;
                         }
-                        visitor.visit_nanbox_f64_slot(&mut timer.args[state.arg_index]);
-                        state.arg_index += 1;
+                        if !timer.cleared && timer.callback != 0 {
+                            visitor.visit_i64_slot(&mut timer.callback);
+                        }
+                        state.slot = 1;
                     }
-                    state.slot = 2;
-                    state.arg_index = 0;
-                }
-                if state.slot == 2 {
-                    if !crate::async_context::scan_snapshot_roots_mut_step(
-                        &mut timer.context,
-                        visitor,
-                        &mut state.context_entry,
-                        &mut state.context_store,
-                        remaining,
-                    ) {
-                        return false;
+                    if state.slot == 1 {
+                        while state.arg_index < timer.args.len() {
+                            if !consume_timer_root_work(remaining) {
+                                return false;
+                            }
+                            visitor.visit_nanbox_f64_slot(&mut timer.args[state.arg_index]);
+                            state.arg_index += 1;
+                        }
+                        state.slot = 2;
+                        state.arg_index = 0;
                     }
-                    state.slot = 3;
+                    if state.slot == 2 {
+                        if !crate::async_context::scan_snapshot_roots_mut_step(
+                            &mut timer.context,
+                            visitor,
+                            &mut state.context_entry,
+                            &mut state.context_store,
+                            remaining,
+                        ) {
+                            return false;
+                        }
+                        state.slot = 3;
+                    }
+                    state.index += 1;
+                    state.finish_timer();
                 }
-                state.index += 1;
-                state.finish_timer();
-            }
-        }};
-    }
-    if intervals {
-        scan_mock_list!(guard.intervals)
-    } else {
-        scan_mock_list!(guard.callbacks)
-    }
-    true
+            }};
+        }
+        if intervals {
+            scan_mock_list!(guard.intervals)
+        } else {
+            scan_mock_list!(guard.callbacks)
+        }
+        true
+    })
 }
 
 /// Queued mock `setTimeout`/`setInterval` handles — counted into
 /// `process.getActiveResourcesInfo()` alongside the real store's.
 pub(super) fn mock_timeout_resource_count() -> usize {
-    let state = MOCK_TIMERS.lock().unwrap();
-    state
-        .callbacks
-        .iter()
-        .filter(|timer| !timer.cleared && timer.kind == CallbackTimerKind::Timeout)
-        .count()
-        + state
-            .intervals
+    with_state(|state| {
+        state
+            .callbacks
             .iter()
-            .filter(|timer| !timer.cleared)
+            .filter(|timer| !timer.cleared && timer.kind == CallbackTimerKind::Timeout)
             .count()
+            + state
+                .intervals
+                .iter()
+                .filter(|timer| !timer.cleared)
+                .count()
+    })
 }

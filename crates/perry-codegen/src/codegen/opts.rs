@@ -50,11 +50,12 @@ pub struct AppMetadata {
     pub entry_source_path: Option<String>,
     /// Canonical source path of this module, used by its static stack frame.
     pub module_source_path: Option<String>,
-    /// The module format Node declares for the entry before looking at its
-    /// syntax: `Some(true)` for `.mjs`/`.mts` or a nearest package.json with
-    /// `"type": "module"`, `Some(false)` for `.cjs`/`.cts` or
-    /// `"type": "commonjs"`, `None` when nothing declares one (Node then
-    /// detects the format from module syntax). Set only on the entry module.
+    /// The module format Node gives the entry: `Some(true)` for `.mjs`/`.mts`
+    /// or a nearest package.json with `"type": "module"`, `Some(false)` for
+    /// `.cjs`/`.cts` or `"type": "commonjs"`, else what the source's module
+    /// syntax says, which the HIR no longer shows for `export {}` and
+    /// `import.meta`. `None` when the source is not to be had. Set only on the
+    /// entry module.
     pub entry_declared_esm: Option<bool>,
     /// Install wrappers of the well-known native providers this program links
     /// (`js_ext_net_nm_install`, …; see `NativeRouting::wrapper_install_hooks`).

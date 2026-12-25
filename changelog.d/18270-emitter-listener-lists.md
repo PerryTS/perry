@@ -1,0 +1,1 @@
+`EventEmitter` and streams: `emit` to two or more listeners, adding a second listener, and adding or removing a listener for an event name the emitter has not used read and write the listener list and `_events` directly.

@@ -58,6 +58,7 @@ mod host_config;
 mod i18n_emit;
 mod import_consts;
 mod import_cycles;
+mod incr_verify;
 mod init_order;
 mod layout_bands;
 mod library_search;
@@ -126,6 +127,7 @@ use bootstrap::{
     maybe_init_type_checker, rerun_collect_with_class_field_types, run_native_instance_fixups,
     run_post_collect_preflight,
 };
+pub(crate) use bootstrap::{debug_knob_env, remove_debug_knob_env};
 // HarmonyOS ArkTS harvest only exists when the arkts backend is compiled in.
 #[cfg(feature = "backend-arkts")]
 use bootstrap::harvest_harmonyos_index_ets;

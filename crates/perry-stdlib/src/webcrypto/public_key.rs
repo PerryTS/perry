@@ -5,7 +5,7 @@ use super::*;
 
 /// The `algorithm.name` of an algorithm whose keys come in pairs; `None` for
 /// secret-key algorithms, which have no public half.
-fn key_pair_algorithm_name(algo: KeyAlgo) -> Option<&'static str> {
+pub(super) fn key_pair_algorithm_name(algo: KeyAlgo) -> Option<&'static str> {
     Some(match algo {
         KeyAlgo::RsassaPkcs1 => "RSASSA-PKCS1-v1_5",
         KeyAlgo::RsaOaep => "RSA-OAEP",
@@ -93,9 +93,21 @@ pub(super) fn public_key_material(algo: KeyAlgo, private: &[u8]) -> Option<Vec<u
     }
 }
 
-/// WebIDL `sequence<KeyUsage>` for `getPublicKey`'s second argument: any
-/// iterable object whose elements, as strings, are `KeyUsage` values.
-unsafe fn key_usage_sequence(bits: u64) -> Result<u32, *mut Promise> {
+/// `String(value)`.
+pub(super) unsafe fn js_string(bits: u64) -> String {
+    string_from_jsvalue(bits).unwrap_or_else(|| {
+        let text = perry_runtime::builtins::js_string_coerce(f64::from_bits(bits));
+        crate::common::string_from_header(text).unwrap_or_default()
+    })
+}
+
+/// WebIDL `sequence<KeyUsage>` of the argument messages call `what`: any
+/// iterable object whose elements, as strings, are `KeyUsage` values. An error
+/// is the message and the code of a TypeError.
+pub(super) unsafe fn key_usage_sequence(
+    bits: u64,
+    what: &str,
+) -> Result<u32, (String, &'static str)> {
     let value = f64::from_bits(bits);
     let iterator = if JSValue::from_bits(bits).is_pointer() {
         perry_runtime::symbol::js_get_iterator(value)
@@ -103,8 +115,8 @@ unsafe fn key_usage_sequence(bits: u64) -> Result<u32, *mut Promise> {
         value
     };
     if iterator.to_bits() == bits {
-        return Err(reject_type_error_with_code(
-            "Failed to execute 'getPublicKey' on 'SubtleCrypto': 2nd argument cannot be converted to sequence.",
+        return Err((
+            format!("{what} cannot be converted to sequence."),
             "ERR_INVALID_ARG_TYPE",
         ));
     }
@@ -126,20 +138,18 @@ unsafe fn key_usage_sequence(bits: u64) -> Result<u32, *mut Promise> {
         {
             break;
         }
-        let name = match string_from_jsvalue(item.to_bits()) {
-            Some(name) => name,
-            None => {
-                let text = perry_runtime::builtins::js_string_coerce(item);
-                crate::common::string_from_header(text).unwrap_or_default()
-            }
-        };
+        if perry_runtime::symbol::js_is_symbol(item) != 0 {
+            return Err((
+                format!("{what}[{index}] is a Symbol and cannot be converted to a string."),
+                "ERR_INVALID_ARG_TYPE",
+            ));
+        }
+        let name = js_string(item.to_bits());
         match usage_bit(&name) {
             Some(bit) => usages |= bit,
             None => {
-                return Err(reject_type_error_with_code(
-                    &format!(
-                        "Failed to execute 'getPublicKey' on 'SubtleCrypto': 2nd argument[{index}] '{name}' is not a valid enum value of type KeyUsage."
-                    ),
+                return Err((
+                    format!("{what}[{index}] '{name}' is not a valid enum value of type KeyUsage."),
                     "ERR_INVALID_ARG_VALUE",
                 ));
             }
@@ -167,9 +177,10 @@ pub unsafe extern "C" fn js_webcrypto_get_public_key(
         );
     };
     // The usages' iterator can run program code.
-    let requested = match key_usage_sequence(usages_bits) {
+    let what = "Failed to execute 'getPublicKey' on 'SubtleCrypto': 2nd argument";
+    let requested = match key_usage_sequence(usages_bits, what) {
         Ok(usages) => usages,
-        Err(rejection) => return rejection,
+        Err((message, code)) => return reject_type_error_with_code(&message, code),
     };
     match mat.kind {
         KeyKind::Private => {}
@@ -189,19 +200,15 @@ pub unsafe extern "C" fn js_webcrypto_get_public_key(
             &format!("Unsupported key usage for {name} key"),
         );
     }
-    let private = buffer_payload_copy(strip_ptr(key.get_nanbox_u64()));
+    let private = crypto_key_bytes(key.get_nanbox_u64());
     let Some(public) = public_key_material(mat.algo, &private) else {
         return reject_with_dom_exception("OperationError", "The operation failed");
     };
-    let buf = alloc_crypto_key_from_slice(&public);
-    if buf.is_null() {
-        return reject_with_dom_exception("OperationError", "The operation failed");
-    }
-    register_crypto_key(
-        buf as usize,
+    let key = make_crypto_key(
+        public,
         CryptoKeyMaterial::new(mat.algo, mat.hash, KeyKind::Public, true, requested),
     );
-    resolve_with_bits(JSValue::pointer(buf.cast()).bits())
+    resolve_with_bits(key)
 }
 
 #[cfg(test)]

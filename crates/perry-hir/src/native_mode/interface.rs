@@ -1,73 +1,17 @@
-//! What a native file offers to other files, and how a regular file calls it.
+//! What a native file exports, and how a regular file calls it.
 
 use anyhow::Result;
 use std::collections::{HashMap, HashSet};
 
-use super::body::{position, File, Global, Signature};
+use super::body::{File, Signature};
 use super::ir::Scalar;
-use super::number::Typed;
 use super::DeclaredVariables;
 use crate::ir as hir;
 use crate::types::Type;
-use crate::{lower_bail, Export, Expr, Stmt};
-
-/// The functions and constants a native file exports, by their public names.
-#[derive(Debug, Clone, Default)]
-pub struct Interface {
-    pub(super) functions: HashMap<String, Import>,
-    pub(super) constants: HashMap<String, Typed>,
-}
-
-/// A native function as another file sees it.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Import {
-    pub symbol: String,
-    pub params: Vec<Scalar>,
-    pub result: Option<Scalar>,
-}
-
-/// The interface of a native file. `symbol` names a function in object files.
-pub fn interface(module: &hir::Module, symbol: &dyn Fn(&str) -> String) -> Result<Interface> {
-    let no_variables = DeclaredVariables::new();
-    let mut file = File::new(module, &no_variables);
-    file.lower_globals(module)?;
-    let globals: HashMap<&str, &Global> = module
-        .init
-        .iter()
-        .filter_map(|stmt| match stmt {
-            Stmt::Let { id, name, .. } => Some((name.as_str(), file.globals.get(id)?)),
-            _ => None,
-        })
-        .collect();
-    let mut interface = Interface::default();
-    for (local, exported) in exports(module) {
-        if let Some(function) = module.functions.iter().find(|f| f.name == local) {
-            let Signature { params, result } = file.signature(function)?;
-            let import = Import {
-                symbol: symbol(local),
-                params,
-                result,
-            };
-            interface.functions.insert(exported.to_string(), import);
-        }
-        match globals.get(local) {
-            Some(Global::Constant(value)) => {
-                let value = value.clone();
-                interface.constants.insert(exported.to_string(), value);
-            }
-            Some(Global::Variable(..)) => lower_bail!(
-                position(module.byte_offset),
-                "a native file cannot export `{local}`, which changes; export a function that \
-                 returns it"
-            ),
-            None => {}
-        }
-    }
-    Ok(interface)
-}
+use crate::{Export, Expr, ImportSpecifier, Stmt, TypeExport};
 
 /// The local and the public name of each export.
-fn exports(module: &hir::Module) -> impl Iterator<Item = (&str, &str)> {
+pub(super) fn exports(module: &hir::Module) -> impl Iterator<Item = (&str, &str)> {
     module.exports.iter().filter_map(|export| match export {
         Export::Named { local, exported } => Some((local.as_str(), exported.as_str())),
         _ => None,
@@ -84,37 +28,51 @@ pub fn native_module(module: &hir::Module) -> hir::Module {
 
 /// Turns the module that regular files import into one that only calls the
 /// native object: every exported function converts its arguments, calls the
-/// native symbol and converts the result. Returns those symbols.
-pub fn call_native_object(
-    module: &mut hir::Module,
-    symbol: &dyn Fn(&str) -> String,
-) -> Result<Vec<Import>> {
+/// native symbol and converts the result ([`super::entries`] says how).
+pub fn call_native_object(module: &mut hir::Module, symbol: &dyn Fn(&str) -> String) -> Result<()> {
     let no_variables = DeclaredVariables::new();
-    let file = File::new(module, &no_variables);
+    let mut file = File::new(module, &no_variables, 0);
+    // What a file imports besides numbers and functions is a class.
+    for import in &module.imports {
+        for specifier in &import.specifiers {
+            if let ImportSpecifier::Named { local, .. } = specifier {
+                let class = Scalar::Pointer(u32::MAX);
+                file.types.entry(local.clone()).or_insert(class);
+            }
+        }
+    }
     let exported: HashSet<String> = exports(module)
         .map(|(local, _)| local.to_string())
         .collect();
     let mut signatures = HashMap::new();
     for function in &module.functions {
-        signatures.insert(function.id, file.signature(function)?);
+        let signature = file.signature(function)?;
+        signatures.insert(function.id, signature);
     }
     drop(file);
-    // Only native code calls the others.
+    // To regular code a native class is only a type.
+    let classes: HashSet<String> = module.classes.drain(..).map(|class| class.name).collect();
+    let types = exports(module).filter(|(local, _)| classes.contains(*local));
+    let types: Vec<TypeExport> = types
+        .map(|(_, exported)| TypeExport::Name {
+            exported: exported.to_string(),
+        })
+        .collect();
+    module.type_exports.extend(types);
+    module.exports.retain(|export| match export {
+        Export::Named { local, .. } => !classes.contains(local),
+        _ => true,
+    });
     module.functions.retain(|f| exported.contains(&f.name));
-    let mut imports = Vec::new();
+    keep_imports_of_constants(module);
     for function in &mut module.functions {
-        let Some(Signature { params, result }) = signatures.remove(&function.id) else {
+        let Some(Signature { result, .. }) = signatures.remove(&function.id) else {
             continue;
-        };
-        let import = Import {
-            symbol: symbol(&function.name),
-            params,
-            result,
         };
         let at = function.byte_offset;
         let call = Expr::Call {
             callee: Box::new(Expr::ExternFuncRef {
-                name: import.symbol.clone(),
+                name: symbol(&function.name),
                 param_types: Vec::new(),
                 return_type: result.map_or(Type::Void, js_type),
             }),
@@ -137,15 +95,34 @@ pub fn call_native_object(
         for param in &mut function.params {
             param.ty = Type::Any;
         }
-        imports.push(import);
     }
-    Ok(imports)
+    Ok(())
+}
+
+/// The functions no longer use what the file imports; its constants may.
+fn keep_imports_of_constants(module: &mut hir::Module) {
+    let mut used = HashSet::new();
+    crate::tdz_check::for_each_stmts_expr(&module.init, &mut |expr| {
+        if let Expr::ExternFuncRef { name, .. } = expr {
+            used.insert(name.clone());
+        }
+    });
+    for import in &mut module.imports {
+        import.specifiers.retain(|specifier| match specifier {
+            ImportSpecifier::Named { local, .. } => used.contains(local),
+            _ => true,
+        });
+    }
+    module
+        .imports
+        .retain(|import| !super::is_memory_package(&import.source));
 }
 
 fn js_type(ty: Scalar) -> Type {
     match ty {
         Scalar::Bool => Type::Boolean,
         Scalar::U64 | Scalar::I64 => Type::BigInt,
+        _ if ty.is_reference() => Type::Any,
         _ => Type::Number,
     }
 }

@@ -192,7 +192,13 @@ pub unsafe fn random_bytes_async(size: f64, callback_bits: f64) -> f64 {
     if crate::closure::is_closure_ptr(cb_ptr as usize) {
         let err = f64::from_bits(JSValue::null().bits());
         let args = [err, value];
-        crate::timer::schedule_native_callback(cb_ptr, &args, "RANDOMBYTESREQUEST");
+        // Node makes no request for zero bytes.
+        let schedule = if size == 0.0 {
+            crate::timer::schedule_native_callback
+        } else {
+            crate::timer::schedule_native_job_callback
+        };
+        schedule(cb_ptr, &args, "RANDOMBYTESREQUEST");
     }
     f64::from_bits(JSValue::undefined().bits())
 }
@@ -202,9 +208,10 @@ pub unsafe fn random_bytes_async(size: f64, callback_bits: f64) -> f64 {
 // non-number's TypeError message describes it, `describe_received`); the
 // bytes are a fresh Buffer. One argument returns that Buffer; with a second
 // the call returns undefined and, when the second is a function, calls it
-// later with `(null, buffer)` and `this` undefined
-// (`schedule_native_callback`). It keeps nothing of the program's.
-crate::realm_decl! { "node:crypto.randomBytes", effects = { coerce(arg(0), ShallowInspect); calls(arg(1), this = prim(undefined), args = [prim(null), fresh(Buffer.prototype)]); stores(fresh); returns(prim(undefined) | fresh(Buffer.prototype)) } }
+// later with `(null, buffer)`. `this` is node's `RandomBytesJob` there
+// (`schedule_native_job_callback`), an object declared `unknown`. It keeps
+// nothing of the program's.
+crate::realm_decl! { "node:crypto.randomBytes", effects = { coerce(arg(0), ShallowInspect); calls(arg(1), this = unknown, args = [prim(null), fresh(Buffer.prototype)]); stores(fresh); returns(prim(undefined) | fresh(Buffer.prototype)) } }
 pub unsafe fn random_bytes_call(size: f64, callback_bits: f64, args_len: usize) -> f64 {
     if args_len >= 2 {
         return random_bytes_async(size, callback_bits);

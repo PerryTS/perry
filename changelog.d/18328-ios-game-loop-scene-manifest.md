@@ -1,0 +1,1 @@
+iOS apps built with `--features ios-game-loop` get `UIApplicationSceneManifest` in their Info.plist, so they no longer start to a white screen when built with the iOS 27 SDK. A native library must ignore the call of `perry_scene_will_connect` with a null scene on iOS and create its window when the scene connects; Bloom Engine does so since v0.5.0.

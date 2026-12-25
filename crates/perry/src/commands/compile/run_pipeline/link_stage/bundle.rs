@@ -7,7 +7,6 @@ use super::super::*;
 pub(super) fn finish(
     args: &CompileArgs,
     build_cache_stats: &BuildCacheStats,
-    compiled_features: &Vec<String>,
     ctx: &CompilationContext,
     exe_path: &PathBuf,
     format: OutputFormat,
@@ -52,7 +51,6 @@ pub(super) fn finish(
             &exe_path,
             stem,
             target.as_deref(),
-            &compiled_features,
             i18n_table.as_ref(),
             i18n_config.as_ref(),
             format,

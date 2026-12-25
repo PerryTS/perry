@@ -385,6 +385,19 @@ pub(crate) fn takes_body(handle: i64) -> bool {
     is_request(handle) && unsafe { state(handle) }.is_some_and(|im| im.data_emitted)
 }
 /// node's `parserOnBody` / `parserOnMessageComplete` on a heap request:
+/// The message of a request that takes its connection over: no body follows.
+pub(crate) fn complete(handle: i64) {
+    if is_request(handle) {
+        unsafe {
+            js_node_http_incoming_message_set_complete(super::request::handle_to_pointer_f64(
+                handle,
+            ))
+        };
+    } else if let Some(im) = perry_ffi::get_handle_mut::<IncomingMessage>(handle) {
+        im.complete = true;
+    }
+}
+
 /// `push(bytes)` when there are any, then on `end` `complete = true` and
 /// `push(null)`. Returns whether the stream wants more (its buffer is below
 /// the high-water mark once the microtasks the push queued have run), which

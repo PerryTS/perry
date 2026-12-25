@@ -104,7 +104,7 @@ pub(crate) fn arm_crypto_diffie_hellman_ctor(
     Ok(result)
 }
 
-/// `createPrivateKey(pem)` / `createPublicKey(pem)` PEM surrogate path.
+/// `createPrivateKey(key)` / `createPublicKey(key)`.
 pub(crate) fn arm_crypto_create_key(
     ctx: &mut FnCtx<'_>,
     callee: &Expr,
@@ -125,8 +125,7 @@ pub(crate) fn arm_crypto_create_key(
     } else {
         "js_crypto_create_public_key_value"
     };
-    let pem = blk.call(I64, fname, &[(DOUBLE, &key_box)]);
-    Ok(nanbox_string_inline(blk, &pem))
+    Ok(blk.call(DOUBLE, fname, &[(DOUBLE, &key_box)]))
 }
 
 /// `crypto.generateKeyPair(type, options, callback)` — callback form.

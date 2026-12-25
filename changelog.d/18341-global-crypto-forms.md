@@ -1,0 +1,1 @@
+`const { subtle } = globalThis.crypto`, `globalThis.crypto` in a class body and the other forms of the global crypto object link its implementation, when the program also names `subtle` or `randomUUID`. Before, only the bare name `crypto` did, and `subtle.importKey` was "not supported". A program that only calls `getRandomValues` links nothing new.

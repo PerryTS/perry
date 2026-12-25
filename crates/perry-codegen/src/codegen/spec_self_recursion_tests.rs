@@ -395,7 +395,7 @@ fn derived_recursive_number_argument_re_enters_the_guarded_clone() {
     assert_eq!(
         clone
             .lines()
-            .filter(|l| l.contains("call")
+            .filter(|l| l.contains(" call ")
                 && l.contains("@perry_fn_spec_self_recursion_ts__f$spec_b(double"))
             .count(),
         2,
@@ -404,9 +404,8 @@ fn derived_recursive_number_argument_re_enters_the_guarded_clone() {
     assert_eq!(
         clone
             .lines()
-            .filter(
-                |l| l.contains("call") && l.contains("@perry_fn_spec_self_recursion_ts__f(double")
-            )
+            .filter(|l| l.contains(" call ")
+                && l.contains("@perry_fn_spec_self_recursion_ts__f(double"))
             .count(),
         0,
         "a constructively numeric recursive argument must not re-run the public guard:\n{clone}"

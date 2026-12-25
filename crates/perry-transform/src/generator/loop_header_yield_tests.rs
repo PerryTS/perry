@@ -300,8 +300,8 @@ fn async_generator_header_yield_awaits_its_operand() {
     }
 }
 
-/// Async `yield*`: both delegated pulls (`await next.call(iter, v)`) must be
-/// `StateExit::Await` suspend points. Left as inline `Expr::Await` inside a
+/// Async `yield*`: the inner result (`await next.call(iter, v)`) must be a
+/// `StateExit::Await` suspend point. Left as inline `Expr::Await` inside a
 /// state body they lowered to codegen's busy-wait await, which never settles
 /// under an embedder event loop (the fixture hung in `yield*` delegation).
 #[test]
@@ -334,7 +334,7 @@ fn async_generator_yield_star_pulls_are_await_states() {
         .iter()
         .filter(|s| matches!(s.exit, StateExit::Await { .. }))
         .count();
-    assert_eq!(awaits, 2, "the initial and the in-loop pull each suspend");
+    assert_eq!(awaits, 1, "one state awaits every inner result");
     let inline = format!("{:?}", states.iter().map(|s| &s.body).collect::<Vec<_>>())
         + &format!("{current:?}");
     assert!(

@@ -476,7 +476,10 @@ pub(super) fn for_module(
         entry_source_path: (is_entry && output_type == "executable")
             .then(|| path.to_string_lossy().into_owned()),
         entry_declared_esm: is_entry
-            .then(|| super::cjs_wrap::declared_module_format_is_esm(path))
+            .then(|| {
+                super::cjs_wrap::declared_module_format_is_esm(path)
+                    .or_else(|| super::cjs_wrap::module_syntax_is_esm(path))
+            })
             .flatten(),
         native_provider_installs: if is_entry {
             native_provider_installs.to_vec()

@@ -62,7 +62,11 @@ pub unsafe extern "C" fn js_http_process_pending() -> i32 {
             }
             match ev {
                 PendingHttpEvent::Socket { request_handle } => {
+                    client_stream::assign(request_handle);
+                    // The socket is connecting when the program gets it.
+                    dispatch_request(request_handle);
                     client_events::fire_request_socket_event(request_handle);
+                    client_stream::open(request_handle);
                     // What a listener did to the socket comes before the answer.
                     if js_microtasks_pending() != 0 {
                         js_promise_run_microtasks();
@@ -71,23 +75,6 @@ pub unsafe extern "C" fn js_http_process_pending() -> i32 {
                 PendingHttpEvent::SignalAbort { request_handle } => {
                     client_abort::handle_request_signal_abort(request_handle);
                 }
-                PendingHttpEvent::Response {
-                    request_handle,
-                    status,
-                    status_message,
-                    headers,
-                    trailers,
-                    body,
-                    http_version,
-                } => client_events::handle_response_event(
-                    request_handle,
-                    status,
-                    status_message,
-                    headers,
-                    trailers,
-                    body,
-                    http_version,
-                ),
                 PendingHttpEvent::ResponseHead {
                     request_handle,
                     status,
@@ -122,8 +109,11 @@ pub unsafe extern "C" fn js_http_process_pending() -> i32 {
                     request_handle,
                     chunk,
                 } => client_events::handle_response_chunk_event(request_handle, chunk),
-                PendingHttpEvent::ResponseEnd { request_handle } => {
-                    client_events::handle_response_end_event(request_handle);
+                PendingHttpEvent::ResponseEnd {
+                    request_handle,
+                    trailers,
+                } => {
+                    client_events::handle_response_end_event(request_handle, trailers);
                 }
                 PendingHttpEvent::IncomingDrain { incoming, .. } => {
                     client_incoming_read::handle_drain(incoming);
@@ -165,18 +155,19 @@ pub unsafe extern "C" fn js_http_process_pending() -> i32 {
                 PendingHttpEvent::ResponseDestroyed { request_handle } => {
                     client_events::handle_response_destroyed_event(request_handle);
                 }
-                PendingHttpEvent::Flushed { request_handle } => {
-                    client_events::handle_flushed_event(request_handle);
-                }
-                PendingHttpEvent::Written { request_handle } => {
-                    client_events::handle_written_event(request_handle);
-                }
-                PendingHttpEvent::Continue { request_handle } => {
-                    client_events::fire_request_event_listeners(request_handle, "continue");
-                }
-                PendingHttpEvent::DeferredArmContinue { request_handle } => {
-                    continue_client::arm_expect_continue(request_handle);
-                }
+                PendingHttpEvent::Informational {
+                    request_handle,
+                    status,
+                    status_message,
+                    headers,
+                    http_version,
+                } => client_events::handle_informational_event(
+                    request_handle,
+                    status,
+                    &status_message,
+                    &headers,
+                    http_version,
+                ),
             }
             if async_id != 0 {
                 js_async_hooks_provider_leave(async_id);

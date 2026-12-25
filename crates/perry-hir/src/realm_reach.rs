@@ -817,7 +817,7 @@ impl Visit for Scan<'_> {
             return;
         }
         if expression.op == ast::UnaryOp::Delete {
-            if let ast::Expr::Member(member) = crate::patched_builtins::peel(&expression.arg) {
+            if let Some(member) = crate::patched_builtins::member_of(&expression.arg) {
                 self.member(member, false);
                 return;
             }

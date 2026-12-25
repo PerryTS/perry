@@ -19,6 +19,8 @@ pub(super) enum Use {
     Int32,
     /// Stores it in an integer type, trusted to fit.
     Trusted(Range),
+    /// The same for a factor: where it does not fit, the other one is zero.
+    TrustedFactor(Range),
     /// Keeps the low 64 bits of a bigint.
     Low64,
 }
@@ -45,7 +47,7 @@ impl Use {
 
 fn is_plain(value: &Value) -> bool {
     match value {
-        Value::Int(..) | Value::Float(_) | Value::Local(..) => true,
+        Value::Int(..) | Value::Float(_) | Value::Null | Value::Local(..) => true,
         Value::Cast(_, _, value) => is_plain(value),
         _ => false,
     }
@@ -81,18 +83,26 @@ fn step_of(id: LocalId, value: &Expr) -> Option<i128> {
 impl<'a> Body<'a> {
     /// The value in the memory form of a declared type.
     pub(super) fn typed(&mut self, expr: &Expr, ty: Scalar) -> Result<Value> {
+        if self.is_debug() {
+            let mut before = Vec::new();
+            if let Some(value) = self.checked_value(expr, ty, &mut before)? {
+                let kind = Kind::of(ty);
+                let value = value.trusted(ty);
+                return Ok(Self::after(before, Typed { value, kind }).value);
+            }
+        }
         let value = self.expr(expr, Use::of(ty))?;
         self.fits(&value, Kind::of(ty))?;
         Ok(value.trusted(ty))
     }
 
-    fn fits(&self, value: &Typed, kind: Kind) -> Result<()> {
-        if value.kind.name() != kind.name() {
+    pub(super) fn fits(&self, value: &Typed, kind: Kind) -> Result<()> {
+        if value.kind.join(kind).is_none() {
             lower_bail!(
                 self.span(),
                 "a {} cannot be used as a {} here",
-                value.kind.name(),
-                kind.name()
+                self.name(value.kind),
+                self.name(kind)
             );
         }
         Ok(())
@@ -100,7 +110,7 @@ impl<'a> Body<'a> {
 
     /// The value as something that can be read more than once.
     pub(super) fn keep(&mut self, value: Typed, out: &mut Vec<ir::Stmt>) -> Typed {
-        if matches!(value.value, Value::Int(..) | Value::Float(_)) {
+        if matches!(value.value, Value::Int(..) | Value::Float(_) | Value::Null) {
             return value;
         }
         let ty = value.value.machine();
@@ -123,7 +133,7 @@ impl<'a> Body<'a> {
         (before, left, right)
     }
 
-    fn after(before: Vec<ir::Stmt>, value: Typed) -> Typed {
+    pub(super) fn after(before: Vec<ir::Stmt>, value: Typed) -> Typed {
         if before.is_empty() {
             return value;
         }
@@ -138,7 +148,7 @@ impl<'a> Body<'a> {
     }
 
     /// A value in its memory form, as the arithmetic reads it.
-    fn from_memory(value: Value, ty: Scalar) -> Typed {
+    pub(super) fn from_memory(value: Value, ty: Scalar) -> Typed {
         let value = match ty {
             Scalar::F32 => Value::Cast(Cast::FpExt, Machine::F64, Box::new(value)),
             _ => value,
@@ -149,7 +159,7 @@ impl<'a> Body<'a> {
         }
     }
 
-    fn read(&mut self, id: LocalId) -> Result<Typed> {
+    pub(super) fn read(&mut self, id: LocalId) -> Result<Typed> {
         match self.file.globals.get(&id) {
             Some(Global::Constant(value)) => return Ok(value.clone()),
             Some(Global::Variable(index, ty)) => return Ok(Self::read_global(*index, *ty)),
@@ -181,11 +191,35 @@ impl<'a> Body<'a> {
             Some(Global::Variable(_, ty)) => Some(*ty),
             _ => self.declared.get(&id).copied(),
         };
+        if ty.is_none() {
+            if let Some(sum) = self.add_to(id, value)? {
+                return self.put(id, sum, false, out);
+            }
+        }
+        if let Some(ty) = ty.filter(|_| self.is_debug()) {
+            if let Some(value) = self.checked_value(value, ty, out)? {
+                return self.set(id, value, false, out);
+            }
+        }
         let value = self.expr(value, ty.map_or(Use::Exact, Use::of))?;
         self.set(id, value, false, out)
     }
 
+    /// Sets a variable to a value that does not come from adding to it.
     fn set(
+        &mut self,
+        id: LocalId,
+        value: Typed,
+        is_step: bool,
+        out: &mut Vec<ir::Stmt>,
+    ) -> Result<Typed> {
+        if let Some(range) = value.range() {
+            self.sums.start(id, range);
+        }
+        self.put(id, value, is_step, out)
+    }
+
+    fn put(
         &mut self,
         id: LocalId,
         value: Typed,
@@ -224,34 +258,61 @@ impl<'a> Body<'a> {
         let by = if op == UpdateOp::Increment { 1 } else { -1 };
         let old = self.read(id)?;
         let old = if prefix { old } else { self.keep(old, out) };
-        let new = match old.kind {
-            Kind::Big(_) => {
-                let one = Typed::big_literal(by);
-                match self.declared_type(id) {
-                    Some(_) => self.wrapped(Op::Add, old.clone(), one),
-                    None => self.exact_big(Op::Add, old.clone(), one)?,
-                }
-            }
-            Kind::Bool => lower_bail!(self.span(), "a boolean cannot be counted up or down"),
-            _ if self.is_counter(id) => number::step(old.clone(), by),
-            _ => {
-                let trusted = self.declared_type(id).and_then(|ty| ty.range());
-                let one = Typed::whole(by);
-                trusted
-                    .and_then(|(lo, hi)| {
-                        number::trusted_arithmetic(
-                            Op::Add,
-                            old.clone(),
-                            one.clone(),
-                            Range::new(lo, hi),
-                        )
-                    })
-                    .unwrap_or_else(|| number::arithmetic(Op::Add, old.clone(), one, true))
-            }
-        };
         let is_step = self.is_counter(id);
+        let new = self.stepped_in(old.clone(), by, self.declared_type(id), is_step, out)?;
         let new = self.set(id, new, is_step, out)?;
         Ok(if prefix { new } else { old })
+    }
+
+    /// `old + by`, for a place of the type `declared` that trusts it to fit.
+    pub(super) fn stepped_in(
+        &mut self,
+        old: Typed,
+        by: i128,
+        declared: Option<Scalar>,
+        is_counter: bool,
+        out: &mut Vec<ir::Stmt>,
+    ) -> Result<Typed> {
+        match declared.filter(|_| self.is_debug()) {
+            Some(ty) => {
+                let new = self.stepped(old, by, None, false)?;
+                Ok(self.checked(new, ty, out))
+            }
+            None => self.stepped(old, by, declared, is_counter),
+        }
+    }
+
+    /// `old + by`, for a place of the type `declared`.
+    pub(super) fn stepped(
+        &self,
+        old: Typed,
+        by: i128,
+        declared: Option<Scalar>,
+        is_counter: bool,
+    ) -> Result<Typed> {
+        match old.kind {
+            Kind::Big(_) => {
+                let one = Typed::big_literal(by);
+                match declared {
+                    Some(_) => Ok(self.wrapped(Op::Add, old, one)),
+                    None => self.exact_big(Op::Add, old, one),
+                }
+            }
+            Kind::Bool | Kind::Object(_) | Kind::Memory(_) => lower_bail!(
+                self.span(),
+                "a {} cannot be counted up or down",
+                self.name(old.kind)
+            ),
+            _ if is_counter => Ok(number::step(old, by)),
+            _ => {
+                let one = Typed::whole(by);
+                let trusted = declared.and_then(Scalar::range).and_then(|(lo, hi)| {
+                    let range = Range::new(lo, hi);
+                    number::trusted_arithmetic(Op::Add, old.clone(), one.clone(), range, false)
+                });
+                Ok(trusted.unwrap_or_else(|| number::arithmetic(Op::Add, old, one, true)))
+            }
+        }
     }
 
     fn declared_type(&self, id: LocalId) -> Option<Scalar> {
@@ -275,8 +336,21 @@ impl<'a> Body<'a> {
                     self.effect(expr, out)?;
                 }
             }
-            Expr::Call { .. } => {
-                let (value, _) = self.call(expr)?;
+            expr if self.write_element(expr, false, out)?.is_some() => {}
+            Expr::PropertySet { .. } | Expr::PutValueSet { .. } => {
+                self.write_property(self.store(expr)?, out)?;
+            }
+            Expr::PropertyUpdate { .. } => {
+                self.update_property(expr, false, out)?;
+            }
+            Expr::IndexUpdate { .. } => {
+                self.update_element(expr, false, out)?;
+            }
+            Expr::Call { .. } | Expr::StaticMethodCall { .. } => {
+                let value = match self.memory_call(expr)? {
+                    Some(value) => value.value,
+                    None => self.call(expr)?.0,
+                };
                 out.push(ir::Stmt::Do(value));
             }
             Expr::Void(expr) => self.effect(expr, out)?,
@@ -359,7 +433,7 @@ impl<'a> Body<'a> {
         }
     }
 
-    fn range_of(&mut self, expr: &Expr) -> Result<Option<Range>> {
+    pub(super) fn range_of(&mut self, expr: &Expr) -> Result<Option<Range>> {
         match expr {
             Expr::LocalGet(_)
             | Expr::Integer(_)
@@ -367,13 +441,29 @@ impl<'a> Body<'a> {
             | Expr::BigIntCoerce(_)
             | Expr::NumberCoerce(_)
             | Expr::Binary { .. } => {}
+            Expr::PropertyGet {
+                object, property, ..
+            } if property == "length" => match self.type_of(object) {
+                Some(Scalar::Numbers(_) | Scalar::Structs(_)) => {}
+                _ => return Ok(None),
+            },
             _ => return Ok(None),
         }
         let mut has_effect = false;
         crate::tdz_check::for_each_expr_in(expr, &mut |expr| {
             has_effect |= matches!(
                 expr,
-                Expr::LocalSet(..) | Expr::Update { .. } | Expr::Call { .. }
+                Expr::LocalSet(..)
+                    | Expr::Update { .. }
+                    | Expr::Call { .. }
+                    | Expr::StaticMethodCall { .. }
+                    | Expr::PropertySet { .. }
+                    | Expr::PropertyUpdate { .. }
+                    | Expr::PutValueSet { .. }
+                    | Expr::IndexSet { .. }
+                    | Expr::IndexUpdate { .. }
+                    | Expr::Uint8ArraySet { .. }
+                    | Expr::BufferIndexSet { .. }
             );
         });
         if has_effect {
@@ -422,6 +512,24 @@ impl<'a> Body<'a> {
             _ => (left, right),
         };
         self.fits(&left, right.kind)?;
+        if matches!(left.kind, Kind::Object(_) | Kind::Memory(_)) {
+            let is_array = |value: &Typed| value.value.machine() == Machine::Array;
+            if is_array(&left) && is_array(&right) {
+                lower_bail!(
+                    self.span(),
+                    "an array can only be compared with `null` in native code"
+                );
+            }
+            let op = match order {
+                Order::Eq => Compare::Eq,
+                Order::Ne => Compare::Ne,
+                _ => lower_bail!(
+                    self.span(),
+                    "an object can only be compared with `===` and `!==`"
+                ),
+            };
+            return Ok(number::compare(op, left.address(), right.address()));
+        }
         Ok(number::ordered(order, left, right))
     }
 
@@ -434,6 +542,49 @@ impl<'a> Body<'a> {
                 Ok(value) if Range::new(value, value).fits_64() => Ok(Typed::big_literal(value)),
                 _ => lower_bail!(self.span(), "this bigint needs more than 64 bits"),
             },
+            Expr::Null => Ok(Typed {
+                value: Value::Null,
+                kind: Kind::Object(None),
+            }),
+            Expr::This => self.this(),
+            Expr::New {
+                class_name,
+                args,
+                byte_offset,
+                ..
+            } => self.create(class_name, args, *byte_offset),
+            Expr::PropertyGet {
+                object,
+                property,
+                byte_offset,
+                ..
+            } => self.read_property(object, property, *byte_offset),
+            Expr::IndexGet { .. } | Expr::Uint8ArrayGet { .. } | Expr::BufferIndexGet { .. } => {
+                let value = self.read_element(expr)?;
+                Ok(value.expect("a read of an element"))
+            }
+            Expr::IndexUpdate { .. } => {
+                let mut before = Vec::new();
+                let value = self.update_element(expr, true, &mut before)?;
+                Ok(Self::after(before, value))
+            }
+            Expr::IndexSet { .. }
+            | Expr::Uint8ArraySet { .. }
+            | Expr::BufferIndexSet { .. }
+            | Expr::PropertySet { .. }
+            | Expr::PutValueSet { .. } => {
+                let mut before = Vec::new();
+                if let Some(value) = self.write_element(expr, true, &mut before)? {
+                    return Ok(Self::after(before, value));
+                }
+                let value = self.write_property_value(self.store(expr)?, &mut before)?;
+                Ok(Self::after(before, value))
+            }
+            Expr::PropertyUpdate { .. } => {
+                let mut before = Vec::new();
+                let value = self.update_property(expr, true, &mut before)?;
+                Ok(Self::after(before, value))
+            }
             Expr::LocalGet(id) => self.read(*id),
             Expr::ExternFuncRef { name, .. } => match self.file.imported_constants.get(name) {
                 Some(value) => Ok(value.clone()),
@@ -489,8 +640,9 @@ impl<'a> Body<'a> {
                 let order = order_of(*op);
                 let is_fixed = |body: &Self, expr: &Expr| matches!(expr, Expr::LocalGet(id) if body.is_fixed_in_loop(*id));
                 let (left_is_fixed, right_is_fixed) = (is_fixed(self, left), is_fixed(self, right));
-                let mut left = self.expr(left, Use::NoZeroSign)?;
-                let mut right = self.expr(right, Use::NoZeroSign)?;
+                let left = self.side(left)?;
+                let right = self.side(right)?;
+                let (mut left, mut right) = number::sides(left, right);
                 match (left.kind, right.kind) {
                     (Kind::Int(_), Kind::Float) if right_is_fixed => {
                         right = number::whole_limit(order, right);
@@ -535,10 +687,15 @@ impl<'a> Body<'a> {
                     kind,
                 })
             }
-            Expr::Call { .. } => match self.call(expr)? {
-                (value, Some(ty)) => Ok(Self::from_memory(value, ty)),
-                (_, None) => lower_bail!(self.span(), "this function returns no value"),
-            },
+            Expr::Call { .. } | Expr::StaticMethodCall { .. } => {
+                if let Some(value) = self.memory_call(expr)? {
+                    return Ok(value);
+                }
+                match self.call(expr)? {
+                    (value, Some(ty)) => Ok(Self::from_memory(value, ty)),
+                    (_, None) => lower_bail!(self.span(), "this function returns no value"),
+                }
+            }
             Expr::NativeMethodCall { byte_offset, .. } => {
                 self.at = *byte_offset;
                 match wrapping(expr) {
@@ -565,6 +722,9 @@ impl<'a> Body<'a> {
                         "this number may not be whole; store it in a variable of an integer \
                          type such as `u32` first"
                     ),
+                    (Kind::Object(_) | Kind::Memory(_), _) => {
+                        lower_bail!(self.span(), "an object is not a bigint")
+                    }
                 }
             }
             _ => self.math(expr, usage),
@@ -580,6 +740,9 @@ impl<'a> Body<'a> {
                 Some(value) => Ok(Typed::float(Value::Float(value as f64))),
                 None => Ok(Typed::float(value.to_double())),
             },
+            Kind::Object(_) | Kind::Memory(_) => {
+                lower_bail!(self.span(), "an object is not a number")
+            }
             _ => Ok(value),
         }
     }
@@ -590,8 +753,8 @@ impl<'a> Body<'a> {
             None => lower_bail!(
                 self.span(),
                 "this is a {} on one side and a {} on the other",
-                left.kind.name(),
-                right.kind.name()
+                self.name(left.kind),
+                self.name(right.kind)
             ),
         }
     }
@@ -604,15 +767,15 @@ impl<'a> Body<'a> {
         right: &Expr,
         usage: Use,
     ) -> Result<Typed> {
-        if op == LogicalOp::Coalesce {
+        let before = self.facts.clone();
+        // Whether the left side is zero is decided on its full value.
+        let value = self.expr(left, usage.operand())?;
+        if op == LogicalOp::Coalesce && !matches!(value.kind, Kind::Object(_) | Kind::Memory(_)) {
             lower_bail!(
                 self.span(),
                 "the left side of `??` is never `null`, so this is not needed"
             );
         }
-        let before = self.facts.clone();
-        // Whether the left side is zero is decided on its full value.
-        let value = self.expr(left, usage.operand())?;
         if value.kind == Kind::Bool {
             // The left side is lowered again as a condition; this copy has no
             // place in the output.
@@ -668,10 +831,38 @@ impl<'a> Body<'a> {
     }
 
     /// An operand of number arithmetic.
-    fn number(&mut self, expr: &Expr, usage: Use) -> Result<Typed> {
+    pub(super) fn number(&mut self, expr: &Expr, usage: Use) -> Result<Typed> {
         let value = self.expr(expr, usage)?;
         self.fits(&value, Kind::Float)?;
         Ok(value)
+    }
+
+    /// One side of a comparison: a sum or product of integers stays exact.
+    fn side(&mut self, expr: &Expr) -> Result<Typed> {
+        let Expr::Binary {
+            op,
+            left,
+            right,
+            byte_offset,
+        } = expr
+        else {
+            return self.expr(expr, Use::NoZeroSign);
+        };
+        let op = match op {
+            BinaryOp::Add => Op::Add,
+            BinaryOp::Sub => Op::Sub,
+            BinaryOp::Mul => Op::Mul,
+            _ => return self.expr(expr, Use::NoZeroSign),
+        };
+        if self.is_big(left) || self.is_big(right) {
+            return self.expr(expr, Use::NoZeroSign);
+        }
+        self.at = *byte_offset;
+        let left = self.number(left, Use::NoZeroSign.operand())?;
+        let right = self.number(right, Use::NoZeroSign.operand())?;
+        self.at = *byte_offset;
+        Ok(number::unrounded(op, left.clone(), right.clone())
+            .unwrap_or_else(|| number::arithmetic(op, left, right, false)))
     }
 
     fn binary(&mut self, op: BinaryOp, left: &Expr, right: &Expr, usage: Use) -> Result<Typed> {
@@ -704,11 +895,15 @@ impl<'a> Body<'a> {
                     BinaryOp::Sub => Op::Sub,
                     _ => Op::Mul,
                 };
-                let left = self.number(left, usage.operand())?;
-                let right = self.number(right, usage.operand())?;
-                if let Use::Trusted(range) = usage {
-                    let result = number::trusted_arithmetic(op, left.clone(), right.clone(), range);
-                    if let Some(result) = result {
+                let (left_use, right_use) = self.parts_of_a_trusted_result(op, left, right, usage);
+                let left = self.number(left, left_use)?;
+                let right = self.number(right, right_use)?;
+                if let Use::Trusted(range) | Use::TrustedFactor(range) = usage {
+                    let may_wrap = matches!(usage, Use::TrustedFactor(_));
+                    let (left, right) = (left.clone(), right.clone());
+                    if let Some(result) =
+                        number::trusted_arithmetic(op, left, right, range, may_wrap)
+                    {
                         return Ok(result);
                     }
                 }
@@ -725,6 +920,73 @@ impl<'a> Body<'a> {
                 self.division(false, left, right, usage)
             }
             _ => lower_bail!(self.span(), "`**` is not available in native code yet"),
+        }
+    }
+
+    /// What is known about the operands of a result that is trusted to fit:
+    /// two parts of a sum fit as well when neither is negative.
+    fn parts_of_a_trusted_result(
+        &self,
+        op: Op,
+        left: &Expr,
+        right: &Expr,
+        usage: Use,
+    ) -> (Use, Use) {
+        let otherwise = (usage.operand(), usage.operand());
+        let (range, is_factor) = match usage {
+            Use::Trusted(range) => (range, false),
+            Use::TrustedFactor(range) => (range, true),
+            _ => return otherwise,
+        };
+        if !self.is_natural(left) || !self.is_natural(right) {
+            return otherwise;
+        }
+        let part = match (op, right) {
+            (Op::Add, _) if !is_factor => Use::Trusted(Range::new(0, range.hi)),
+            (Op::Add | Op::Mul, _) => Use::TrustedFactor(Range::new(0, range.hi)),
+            (_, Expr::Integer(by)) => {
+                let range = Range::new(0, range.hi + *by as i128);
+                let part = match is_factor {
+                    true => Use::TrustedFactor(range),
+                    false => Use::Trusted(range),
+                };
+                return (part, usage.operand());
+            }
+            _ => return otherwise,
+        };
+        (part, part)
+    }
+
+    /// Whether an expression is surely a whole number that is not negative.
+    fn is_natural(&self, expr: &Expr) -> bool {
+        match expr {
+            Expr::Integer(value) => *value >= 0,
+            Expr::LocalGet(id) if !self.file.globals.contains_key(id) => {
+                let known = self.facts.get(id).is_some_and(|range| range.lo >= 0);
+                match self.kinds.get(id) {
+                    Some(Kind::Int(range)) => known || range.lo >= 0,
+                    _ => false,
+                }
+            }
+            Expr::Binary {
+                op, left, right, ..
+            } => match op {
+                BinaryOp::UShr => true,
+                BinaryOp::Add | BinaryOp::Mul | BinaryOp::Mod => {
+                    self.is_natural(left) && self.is_natural(right)
+                }
+                BinaryOp::BitAnd => [left, right]
+                    .iter()
+                    .any(|side| matches!(***side, Expr::Integer(mask) if (0..=i64::from(i32::MAX)).contains(&mask))),
+                _ => false,
+            },
+            Expr::PropertyGet {
+                object, property, ..
+            } if property == "length" => matches!(
+                self.type_of(object),
+                Some(Scalar::Numbers(_) | Scalar::Structs(_))
+            ),
+            _ => matches!(self.type_of(expr), Some(Scalar::U8 | Scalar::U16 | Scalar::U32)),
         }
     }
 
@@ -926,7 +1188,14 @@ impl<'a> Body<'a> {
         Ok(Self::after(before, result))
     }
 
-    fn callee(&self, callee: &Expr) -> Option<&'a (Callee, Signature)> {
+    fn store<'e>(&self, expr: &'e Expr) -> Result<(&'e Expr, &'e str, &'e Expr)> {
+        match super::class::store(expr) {
+            Some(parts) => Ok(parts),
+            None => lower_bail!(self.span(), "native code cannot do this yet"),
+        }
+    }
+
+    pub(super) fn callee(&self, callee: &Expr) -> Option<&'a (Callee, Signature)> {
         match callee {
             Expr::FuncRef(id) => self.file.functions.get(id),
             Expr::ExternFuncRef { name, .. } => self.file.imports.get(name),
@@ -934,7 +1203,36 @@ impl<'a> Body<'a> {
         }
     }
 
+    /// A call of a function of the memory package that has a value.
+    fn memory_call(&mut self, expr: &Expr) -> Result<Option<Typed>> {
+        let Expr::Call {
+            callee,
+            args,
+            byte_offset,
+            ..
+        } = expr
+        else {
+            return Ok(None);
+        };
+        self.at = *byte_offset;
+        match self.callee(callee) {
+            Some(_) => Ok(None),
+            None => self.built_in(callee, args),
+        }
+    }
+
     fn call(&mut self, expr: &Expr) -> Result<(Value, Option<Scalar>)> {
+        if let Expr::StaticMethodCall {
+            class_name,
+            method_name,
+            args,
+            byte_offset,
+            ..
+        } = expr
+        {
+            self.at = *byte_offset;
+            return self.call_static(class_name, method_name, args);
+        }
         let Expr::Call {
             callee,
             args,
@@ -945,11 +1243,24 @@ impl<'a> Body<'a> {
             lower_bail!(self.span(), "native code cannot do this yet");
         };
         self.at = *byte_offset;
-        let Some((target, signature)) = self.callee(callee) else {
+        if let Expr::PropertyGet {
+            object, property, ..
+        } = &**callee
+        {
+            return self.call_method(object, property, args);
+        }
+        let Some(target) = self.callee(callee) else {
             if crate::tdz_check::is_dead_zone_callee(callee) {
                 lower_bail!(self.span(), "this uses a variable before it is declared");
             }
             if let Expr::ExternFuncRef { name, .. } = &**callee {
+                match self.file.memory_functions.get(name).map(String::as_str) {
+                    Some("free") => return self.free(args),
+                    Some(_) => {
+                        lower_bail!(self.span(), "`{name}` is not available in native code yet")
+                    }
+                    None => {}
+                }
                 lower_bail!(
                     self.span(),
                     "`{name}` is not a function of a native file, so native code cannot call it"
@@ -957,27 +1268,37 @@ impl<'a> Body<'a> {
             }
             lower_bail!(self.span(), "native code cannot call this yet");
         };
-        if args.len() != signature.params.len() {
+        self.call_with(target, None, args)
+    }
+
+    /// A call of a native function; `this` goes before the arguments.
+    pub(super) fn call_with(
+        &mut self,
+        (target, signature): &(Callee, Signature),
+        this: Option<Value>,
+        args: &[Expr],
+    ) -> Result<(Value, Option<Scalar>)> {
+        let params = &signature.params[this.iter().count()..];
+        if args.len() != params.len() {
             lower_bail!(
                 self.span(),
                 "this function takes {} arguments, not {}",
-                signature.params.len(),
+                params.len(),
                 args.len()
             );
         }
-        let args = args
-            .iter()
-            .zip(&signature.params)
-            .map(|(arg, ty)| self.typed(arg, *ty))
-            .collect::<Result<_>>()?;
+        let mut values: Vec<Value> = this.into_iter().collect();
+        for (arg, ty) in args.iter().zip(params) {
+            values.push(self.typed(arg, *ty)?);
+        }
         let ty = signature.result;
-        Ok((Value::Call(*target, ty.map(Scalar::machine), args), ty))
+        Ok((Value::Call(*target, ty.map(Scalar::machine), values), ty))
     }
 
     // Bigints.
 
     /// Whether an expression gives a bigint.
-    fn is_big(&self, expr: &Expr) -> bool {
+    pub(super) fn is_big(&self, expr: &Expr) -> bool {
         match expr {
             Expr::BigInt(_) | Expr::BigIntCoerce(_) => true,
             Expr::LocalGet(id) | Expr::LocalSet(id, _) | Expr::Update { id, .. } => {
@@ -993,9 +1314,19 @@ impl<'a> Body<'a> {
             Expr::Conditional { else_expr, .. } => self.is_big(else_expr),
             Expr::Sequence(exprs) => exprs.last().is_some_and(|expr| self.is_big(expr)),
             Expr::NativeMethodCall { .. } => wrapping(expr).is_some(),
-            Expr::Call { callee, .. } => self.callee(callee).is_some_and(|(_, signature)| {
-                matches!(signature.result, Some(Scalar::U64 | Scalar::I64))
-            }),
+            Expr::Call { .. }
+            | Expr::StaticMethodCall { .. }
+            | Expr::PropertyGet { .. }
+            | Expr::PropertySet { .. }
+            | Expr::PutValueSet { .. }
+            | Expr::PropertyUpdate { .. }
+            | Expr::IndexGet { .. }
+            | Expr::IndexSet { .. }
+            | Expr::IndexUpdate { .. }
+            | Expr::BufferIndexGet { .. }
+            | Expr::BufferIndexSet { .. } => {
+                matches!(self.type_of(expr), Some(Scalar::U64 | Scalar::I64))
+            }
             Expr::ExternFuncRef { name, .. } => self
                 .file
                 .imported_constants
@@ -1027,7 +1358,7 @@ impl<'a> Body<'a> {
         Typed::big(value, Range::U64)
     }
 
-    fn big(&mut self, expr: &Expr, usage: Use) -> Result<Typed> {
+    pub(super) fn big(&mut self, expr: &Expr, usage: Use) -> Result<Typed> {
         let value = self.expr(expr, usage)?;
         self.fits(&value, Kind::Big(Range::U64))?;
         Ok(value)
@@ -1066,7 +1397,11 @@ impl<'a> Body<'a> {
                 if right.constant() == Some(0) {
                     lower_bail!(self.span(), "this divides by zero");
                 }
-                let (before, left, right) = self.plain(left, right);
+                let (mut before, left, right) = self.plain(left, right);
+                if self.is_debug() && right.can_be_zero() {
+                    let test = right.clone().truth();
+                    self.require(test, ir::Problem::DivisionByZero, &mut before);
+                }
                 let op = if op == BinaryOp::Div {
                     Op::SDiv
                 } else {

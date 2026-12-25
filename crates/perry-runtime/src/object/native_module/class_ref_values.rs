@@ -102,6 +102,13 @@ pub(crate) fn class_has_own_method_bytes(class_id: u32, method_name: &[u8]) -> b
             }
         }
     }
+    class_own_data_value(class_id, method_name).is_some()
+}
+
+/// The value of the data property `name` of the class's prototype object. The
+/// caller reads it before it allocates.
+pub(crate) fn class_own_data_value(class_id: u32, name: &[u8]) -> Option<u64> {
+    let _no_move = crate::gc::GcSuppressScope::new();
     let selected = crate::object::class_registry::decl_prototype_identity_id(class_id);
     let word = crate::object::class_holder_word_selected(selected);
     let existing = crate::JSValue::from_bits(word);
@@ -110,15 +117,21 @@ pub(crate) fn class_has_own_method_bytes(class_id: u32, method_name: &[u8]) -> b
             crate::object::class_registry::class_decl_prototype_value_selected(selected).to_bits(),
         );
         if !proto.is_pointer() {
-            return false;
+            return None;
         }
         proto.as_pointer::<ObjectHeader>() as *const ObjectHeader
     } else {
         existing.as_pointer::<ObjectHeader>() as *const ObjectHeader
     };
-    let key = crate::object::native_call_method::class_holder::MethodKey::bytes(method_name);
-    matches!(unsafe { crate::object::native_call_method::class_holder::chain_method(start, &key) },
-        crate::object::native_call_method::class_holder::ChainMethod::Data { holder, .. } if holder == start)
+    let key = crate::object::native_call_method::class_holder::MethodKey::bytes(name);
+    match unsafe { crate::object::native_call_method::class_holder::chain_method(start, &key) } {
+        crate::object::native_call_method::class_holder::ChainMethod::Data {
+            value,
+            holder,
+            ..
+        } if holder == start => Some(value),
+        _ => None,
+    }
 }
 
 /// A method membership query is a data slot read from the actual chain.

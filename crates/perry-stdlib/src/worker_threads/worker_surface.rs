@@ -68,6 +68,12 @@ pub(super) fn worker_id_from_receiver(receiver: i64) -> Option<u64> {
     perry_runtime::messaging::worker_id(perry_runtime::value::js_nanbox_pointer(receiver))
 }
 
+/// Is `value` a Worker the rows of the class take?
+#[unsafe(no_mangle)]
+pub extern "C" fn js_worker_threads_is_worker(value: f64) -> i32 {
+    i32::from(perry_runtime::messaging::worker_id(value).is_some())
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn js_worker_threads_worker_post_message(
     receiver: i64,

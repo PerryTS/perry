@@ -30,6 +30,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
 
+mod build_id;
+
 pub fn djb2_hash(bytes: &[u8]) -> u64 {
     let mut hash: u64 = 5381;
     for b in bytes {
@@ -48,7 +50,9 @@ fn pinned_build_id(raw: Option<String>) -> Option<u64> {
     raw.and_then(|v| u64::from_str_radix(v.trim(), 16).ok())
 }
 
-/// Hash of the running `perry` executable, computed once per process.
+/// Identity of the running `perry` executable, computed once per process: the
+/// id its linker gave it ([`build_id`]), or a hash of the whole file where the
+/// image carries none.
 ///
 /// `CARGO_PKG_VERSION` only invalidates the cache on a version bump; during
 /// HIR/codegen pass development the version usually doesn't move between
@@ -67,11 +71,14 @@ fn pinned_build_id(raw: Option<String>) -> Option<u64> {
 /// Failure modes degrade silently: if `current_exe()` or the read fails,
 /// returns 0 and we fall back to the version-only behavior — at worst the
 /// user is back to the pre-fix status quo, never worse.
-fn perry_build_id() -> u64 {
+pub(super) fn perry_build_id() -> u64 {
     static BUILD_ID: OnceLock<u64> = OnceLock::new();
     *BUILD_ID.get_or_init(|| {
         if let Some(pinned) = pinned_build_id(std::env::var("PERRY_OBJECT_CACHE_BUILD_ID").ok()) {
             return pinned;
+        }
+        if let Some(id) = build_id::linker_build_id() {
+            return djb2_hash(&id);
         }
         std::env::current_exe()
             .ok()
@@ -302,6 +309,48 @@ pub fn compute_object_cache_key(
     compute_object_cache_key_with_env(opts, hir_hash, perry_version, object_cache_env_value)
 }
 
+/// What decides an object's bytes besides its LLVM input, for
+/// [`perry_codegen::unit_cache::UnitStore::open`]: this compiler, the external
+/// tools it runs and every switch it reads. `None` when the running compiler
+/// cannot be identified: nothing else would then tell its objects from those of
+/// another build with the same version.
+pub fn unit_store_identity(perry_version: &str) -> Option<String> {
+    (perry_build_id() != 0)
+        .then(|| unit_store_identity_with_env(perry_version, object_cache_env_value))
+}
+
+fn unit_store_identity_with_env(
+    perry_version: &str,
+    env_var: impl FnMut(&str) -> Option<String>,
+) -> String {
+    let mut identity = format!(
+        "v={perry_version}\nbuild_id={:016x}\nobject_tools={}\n",
+        perry_build_id(),
+        perry_codegen::linker::object_toolchain_key()
+    );
+    for (name, value) in keyed_env(env_var) {
+        identity.push_str(&format!("{name}={value}\n"));
+    }
+    identity
+}
+
+/// The switches as object identities hash them. PATH is absent: it reaches an
+/// object only through the tools it finds (`object_toolchain_key`).
+fn keyed_env(
+    mut env_var: impl FnMut(&str) -> Option<String>,
+) -> impl Iterator<Item = (&'static str, String)> {
+    COMPILE_ENV_VARS
+        .iter()
+        .filter(|name| **name != "PATH")
+        .map(move |name| {
+            let value = match env_var(name) {
+                Some(value) => format!("set:{value}"),
+                None => "unset".to_owned(),
+            };
+            (*name, value)
+        })
+}
+
 /// Replay freshness uses the normal complete lowering key, excluding only
 /// instrumentation/reporting switches that capture and replay intentionally vary.
 pub(super) fn typed_feedback_lowering_key(
@@ -328,7 +377,7 @@ fn compute_object_cache_key_with_env(
     opts: &perry_codegen::CompileOptions,
     hir_hash: u64,
     perry_version: &str,
-    mut env_var: impl FnMut(&str) -> Option<String>,
+    env_var: impl FnMut(&str) -> Option<String>,
 ) -> u64 {
     let mut h = Djb2Hasher::new();
 
@@ -1294,16 +1343,8 @@ fn compute_object_cache_key_with_env(
         "object_tools",
         perry_codegen::linker::object_toolchain_key(),
     );
-    for name in COMPILE_ENV_VARS {
-        if *name == "PATH" {
-            continue;
-        }
-        let value = env_var(name);
-        let encoded = match value {
-            Some(value) => format!("set:{value}"),
-            None => "unset".to_owned(),
-        };
-        h.field(name, &encoded);
+    for (name, value) in keyed_env(env_var) {
+        h.field(name, &value);
     }
 
     h.finish()

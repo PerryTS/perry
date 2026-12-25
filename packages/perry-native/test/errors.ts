@@ -2,8 +2,14 @@
 // the program or are undefined.
 import { addressOf, alloc, arena, free, fromAddress, u8, u32, type Struct } from "@perryts/native"
 import { throws } from "./check.ts"
-import { Page } from "./programs/tagged.ts"
-import { Slot } from "./programs/slots.ts"
+
+class Page {
+  id: u32 = 0
+}
+
+class Slot {
+  len: u32 = 0
+}
 
 export function testErrors(): void {
   throws("errors: negative length", RangeError, () => { alloc(Slot, -1) })

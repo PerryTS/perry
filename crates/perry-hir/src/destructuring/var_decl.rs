@@ -328,9 +328,9 @@ fn lower_declarator(
             // PutValue under the with environment: when `o` has a `foo`
             // property, the write goes to `o.foo`, not the hoisted local
             // (test262 with/12.10-0-8). Emit the hoisted Let (no init) plus
-            // a WithSet for the assignment.
+            // the assignment.
             if is_var_decl && init.is_some() {
-                if let Some(env_id) = ctx.active_with_envs_for_ident(&name).into_iter().next() {
+                if !ctx.active_with_envs_for_ident(&name).is_empty() {
                     result.push(Stmt::Let {
                         lexical: false,
                         byte_offset: decl.span.lo.0,
@@ -340,14 +340,14 @@ fn lower_declarator(
                         mutable,
                         init: None,
                     });
-                    let fallback = crate::lower::with_set_fallback_for_ident(ctx, &name);
-                    result.push(Stmt::Expr(Expr::WithSet {
-                        object: Box::new(Expr::LocalGet(env_id)),
-                        property: name,
-                        value: Box::new(init.unwrap()),
-                        fallback,
-                        strict: ctx.current_strict,
-                    }));
+                    result.push(Stmt::Expr(
+                        crate::lower::expr_assign::lower_ident_assignment(
+                            ctx,
+                            name,
+                            Box::new(init.unwrap()),
+                            decl.span.lo.0,
+                        )?,
+                    ));
                     return Ok(result);
                 }
             }

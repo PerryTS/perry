@@ -111,7 +111,15 @@ fn sabotage_protodef_keeps_the_store_an_own_key() {
     let s = src(&format!(
         "Object.defineProperty(Base.prototype, 'v', {GETTER});"
     ));
-    let (objs, prims, d) = read(&s, Some("protodef"));
+    // Two rules see this accessor, and each alone lets the getter reach the
+    // read: the chain check `protodef` switches off, and R-RECV-CHAIN (the
+    // store is a constructor step, so the key is not sure and the read asks
+    // the chain). The old claim needs both switched off.
+    for one in ["protodef", "recvchain-solved"] {
+        let (objs, _, d) = read(&s, Some(one));
+        assert!(objs, "{one} alone leaves the getter on the read\n{d}");
+    }
+    let (objs, prims, d) = read(&s, Some("protodef,recvchain-solved"));
     assert!(
         !objs && prims == prim::NUM,
         "sabotage must bring the old claim back: {}\n{d}",
