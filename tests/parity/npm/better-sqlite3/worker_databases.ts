@@ -36,7 +36,10 @@ const run = (job: any) =>
   new Promise<string>((resolve) => {
     const worker = new Worker(new URL(import.meta.url), { workerData: job });
     let answer = "no answer";
-    worker.on("message", (message) => (answer = message));
+    worker.on("message", (message) => {
+      answer = message;
+      if (job.end === "terminate") worker.terminate();
+    });
     worker.on("error", (error: any) => (answer = `error ${error.message}`));
     worker.on("exit", (code) => resolve(`${answer}, exit ${code}`));
   });
@@ -55,14 +58,19 @@ if (isMainThread) {
   }
   console.log("main after workers:", seen);
 
-  // The write lock of a worker's database ends with the worker.
+  // The locks of a worker's database end with the worker, however it ends and
+  // with an iteration left half way. The committed row stays.
   const dir = mkdtempSync(join(tmpdir(), "worker-databases-"));
-  const file = join(dir, "a.db");
-  console.log(await run({ lock: file }));
-  const again = new Database(file, { timeout: 0 });
-  again.exec("INSERT INTO t VALUES (2)");
-  console.log(again.prepare("SELECT x FROM t").all());
-  again.close();
+  for (const iterates of [false, true]) {
+    for (const end of ["return", "exit", "throw", "terminate"]) {
+      const file = join(dir, `${end}-${iterates}.db`);
+      console.log(end, iterates, await run({ lock: file, iterates, end }));
+      const again = new Database(file, { timeout: 0 });
+      again.exec("BEGIN EXCLUSIVE; INSERT INTO t VALUES (2); COMMIT");
+      console.log(again.prepare("SELECT x FROM t").all());
+      again.close();
+    }
+  }
   rmSync(dir, { recursive: true });
 } else if (workerData.log) {
   parentPort!.postMessage(log(workerData.log));
@@ -72,6 +80,10 @@ if (isMainThread) {
   parentPort!.postMessage("open");
 } else {
   const db = new Database(workerData.lock);
-  db.exec("CREATE TABLE t (x); BEGIN EXCLUSIVE; INSERT INTO t VALUES (1)");
+  db.exec("CREATE TABLE t (x); INSERT INTO t VALUES (0); BEGIN EXCLUSIVE; INSERT INTO t VALUES (1)");
+  if (workerData.iterates) db.prepare("SELECT x FROM t").iterate().next();
   parentPort!.postMessage("locked");
+  if (workerData.end === "exit") process.exit(3);
+  if (workerData.end === "throw") throw new Error("ended");
+  if (workerData.end === "terminate") setInterval(() => {}, 1000);
 }
