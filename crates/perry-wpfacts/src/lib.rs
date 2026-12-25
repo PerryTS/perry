@@ -741,6 +741,7 @@ fn generate<'a>(
         Some("restspread-swap") => 4,
         _ => 0,
     };
+    g.m.born_iter_sabotage = cfg.sabotage.as_deref() == Some("borniter");
     g.m.numkey_sabotage = cfg.sabotage.as_deref() == Some("numkey");
     g.m.fnproto_noenum_sabotage = match cfg.sabotage.as_deref() {
         Some("fnprotoarrow") => 1,
