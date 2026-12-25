@@ -62,6 +62,7 @@ pub(crate) mod json_rt;
 mod shaped_keys;
 pub(crate) mod strs;
 pub(crate) mod strs_span;
+mod strs_text;
 mod virt;
 
 // Property-key ranges come from value deltas, not source annotations. Keep

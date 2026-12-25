@@ -327,6 +327,7 @@ impl Model {
             Cons::Plus { str, num, .. } => format!("plus {n} {str} {num}"),
             Cons::ArrayLenArg { dst } => format!("arraylenarg {n} {dst}"),
             Cons::CaseMap { dst, upper } => format!("casemap {n} {dst} {upper}"),
+            Cons::TextOp { dst, op, .. } => format!("textop {n} {dst} {op:?}"),
             Cons::ConsoleFormat {
                 reason,
                 agg,

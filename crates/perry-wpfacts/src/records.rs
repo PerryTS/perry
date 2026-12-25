@@ -307,6 +307,9 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
         | Cons::Raise { .. } | Cons::HandRaise { .. }
         // It reads the node's Strings only (rule CONSOLE-PCT).
         | Cons::ConsoleFormat { .. }
+        // It reads the Strings of its nodes only (rule R-HTML-WRAP); the
+        // ToString of an attribute value is its own `Cons::Implicit`.
+        | Cons::TextOp { .. }
         // It asks whether the value is callable (rule JSON-TOJSON).
         | Cons::JsonOwn { .. } => Allowed,
         // Arithmetic and coercion: ToPrimitive on the record.

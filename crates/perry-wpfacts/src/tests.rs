@@ -2123,6 +2123,7 @@ mod held_realm_verdicts;
 mod host_report_listener;
 mod hostchain;
 mod hostval3;
+mod html_text;
 mod in1;
 mod key2;
 mod key_inherit;

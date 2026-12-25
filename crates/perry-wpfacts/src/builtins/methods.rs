@@ -249,6 +249,7 @@ pub(crate) fn native_method_at(m: &mut Model, r: NativeRecv, key: Key, call: Cal
         NativeRecv::Own(t) => own_method(m, t, key, call),
         NativeRecv::Proto(p, origin) => proto_method(m, p, origin, key, call),
         NativeRecv::Prim(prim) => prim_method(m, prim, key, call),
+        NativeRecv::Converted(prim) => converted_method(m, prim, key, call),
     }
 }
 
@@ -258,6 +259,19 @@ fn computed_method(m: &mut Model, key: Key) {
     if matches!(key, Key::Any(_)) {
         crate::family_reach::dispatch_route(m, |_| "a built-in method under a computed key".into());
     }
+}
+
+/// `prim_method` for a receiver that is not one of the primitives `prim`:
+/// the method runs on the primitive a conversion of the receiver gives
+/// (22.1.3: ToString(RequireObjectCoercible(this)); a wrapper's data), so
+/// no rule may read that primitive off the call's `this` node.
+pub fn converted_method(m: &mut Model, prim: u16, key: Key, call: CallId) {
+    if native_waits(m, NativeRecv::Converted(prim), key, call) {
+        return;
+    }
+    let prev = std::mem::replace(&mut m.this_converted, true);
+    prim_method(m, prim, key, call);
+    m.this_converted = prev;
 }
 
 pub fn prim_method(m: &mut Model, prim: u16, key: Key, call: CallId) {
@@ -426,7 +440,7 @@ pub(super) fn undescribed_method(
         // check included).
         Some(Mem::Fn) if fam == Family::Wrapper => {
             let a = m.atom(name);
-            prim_method(m, WRAPPED, Key::Named(a), call)
+            converted_method(m, WRAPPED, Key::Named(a), call)
         }
         Some(Mem::Fn) => unknown_method(m, call, why),
         Some(_) => {}
@@ -662,7 +676,7 @@ pub(super) fn wrapper_method(m: &mut Model, t: Tok, what: &str, name: &str, call
                 string_methods::to_prim(m, recv, "String method this (ToString)");
             }
             let a = m.atom(name);
-            prim_method(m, k, Key::Named(a), call)
+            converted_method(m, k, Key::Named(a), call)
         }
         _ => realm_born_method(m, t, born, name, call, &format!("argument of {p}.{name}")),
     }

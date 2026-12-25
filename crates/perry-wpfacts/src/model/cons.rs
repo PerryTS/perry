@@ -167,6 +167,77 @@ pub enum RecordOf {
     Set,
 }
 
+/// A `String.prototype` method whose result `Model::text_op` computes from
+/// the entries of the receiver (`Cons::TextOp`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TextOp {
+    Anchor,
+    Big,
+    Blink,
+    Bold,
+    Fixed,
+    FontColor,
+    FontSize,
+    Italics,
+    Link,
+    Small,
+    Strike,
+    Sub,
+    Sup,
+    Normalize,
+    Trim,
+    TrimStart,
+    TrimEnd,
+}
+
+impl TextOp {
+    /// The method of `String.prototype` called `name`.
+    pub fn of(name: &str) -> Option<TextOp> {
+        Some(match name {
+            "anchor" => TextOp::Anchor,
+            "big" => TextOp::Big,
+            "blink" => TextOp::Blink,
+            "bold" => TextOp::Bold,
+            "fixed" => TextOp::Fixed,
+            "fontcolor" => TextOp::FontColor,
+            "fontsize" => TextOp::FontSize,
+            "italics" => TextOp::Italics,
+            "link" => TextOp::Link,
+            "small" => TextOp::Small,
+            "strike" => TextOp::Strike,
+            "sub" => TextOp::Sub,
+            "sup" => TextOp::Sup,
+            "normalize" => TextOp::Normalize,
+            "trim" => TextOp::Trim,
+            // B.2.2.15 / .16: the same function objects.
+            "trimStart" | "trimLeft" => TextOp::TrimStart,
+            "trimEnd" | "trimRight" => TextOp::TrimEnd,
+            _ => return None,
+        })
+    }
+
+    /// The `tag` and `attribute` ("": none) the method hands to CreateHTML
+    /// (ECMA-262 B.2.2.2 - B.2.2.14); `None`: no CreateHTML method.
+    pub fn html(self) -> Option<(&'static str, &'static str)> {
+        Some(match self {
+            TextOp::Anchor => ("a", "name"),
+            TextOp::Big => ("big", ""),
+            TextOp::Blink => ("blink", ""),
+            TextOp::Bold => ("b", ""),
+            TextOp::Fixed => ("tt", ""),
+            TextOp::FontColor => ("font", "color"),
+            TextOp::FontSize => ("font", "size"),
+            TextOp::Italics => ("i", ""),
+            TextOp::Link => ("a", "href"),
+            TextOp::Small => ("small", ""),
+            TextOp::Strike => ("strike", ""),
+            TextOp::Sub => ("sub", ""),
+            TextOp::Sup => ("sup", ""),
+            TextOp::Normalize | TextOp::Trim | TextOp::TrimStart | TextOp::TrimEnd => return None,
+        })
+    }
+}
+
 /// Complex constraints, attached to the node whose new tokens trigger them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Cons {
@@ -1354,6 +1425,18 @@ pub enum Cons {
     /// (ECMA-262 22.1.3.28 / .29, `upper`: `toUpperCase`): `dst` holds a
     /// String, the receiver's entries case-mapped (`Model::case_map_strs`).
     CaseMap { dst: NodeId, upper: bool },
+    /// Rule R-HTML-WRAP: the node is the primitive String receiver `recv`
+    /// of a call of `op`, or `arg`, the attribute value of a CreateHTML
+    /// method (`NO_NODE`: the method has none, or the call passes none).
+    /// `dst` holds the result for every String of `recv`
+    /// (`Model::text_op`). The receiver's other values are not read: an
+    /// object's own dispatch runs what it finds.
+    TextOp {
+        dst: NodeId,
+        recv: NodeId,
+        arg: NodeId,
+        op: TextOp,
+    },
     /// Rule CONSOLE-PCT: the node may be the first argument of a console
     /// method that formats (`builtins::console_args`). `js_util_format`
     /// parses a specifier only in a String first argument and only at a
@@ -1622,6 +1705,7 @@ impl Cons {
                 | Cons::IdxKey { .. }
                 | Cons::DescriptorKey { .. }
                 | Cons::CaseMap { .. }
+                | Cons::TextOp { .. }
                 | Cons::ConsoleFormat { .. }
                 | Cons::Captures { .. }
                 | Cons::StrReplace { .. }
@@ -1898,6 +1982,7 @@ impl Cons {
             Cons::Plus { .. } => "plus",
             Cons::ArrayLenArg { .. } => "arraylenarg",
             Cons::CaseMap { .. } => "casemap",
+            Cons::TextOp { .. } => "textop",
             Cons::ConsoleFormat { .. } => "consolefmt",
             Cons::IdxLoad { .. } => "idxload",
             Cons::IdxKey { .. } => "idxkey",
@@ -1993,6 +2078,7 @@ impl Cons {
             | Cons::Arith { .. }
             | Cons::ConsoleFormat { .. }
             | Cons::CaseMap { .. }
+            | Cons::TextOp { .. }
             | Cons::StoreIndexed { .. }
             | Cons::ElemUndef { .. }
             | Cons::IdxKey { .. }
