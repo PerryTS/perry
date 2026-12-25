@@ -76,7 +76,7 @@ impl Cursor {
     fn step(&mut self) -> Result<Option<Row>, Failure> {
         let mut rows = self.statement.raw_query();
         let row = match rows.next()? {
-            Some(row) => owned_row(row)?,
+            Some(row) => owned_row(row, self.mode)?,
             None => return Ok(None),
         };
         // Dropping `Rows` resets the statement to its first row.
