@@ -209,7 +209,9 @@ pub(super) extern "C" fn duplex_from_writable_final_callback(
 /// node's `isWritable(sink)`: not ended and not destroyed.
 fn takes_writes(sink: f64) -> bool {
     !is_classic_stream_instance_value(sink)
-        || crate::value::js_is_truthy(crate::runtime_state_key!(b"writable").read_value(sink)) != 0
+        || (!has_truthy_hidden(sink, Slot::Destroyed)
+            && crate::value::js_is_truthy(crate::runtime_state_key!(b"writable").read_value(sink))
+                != 0)
 }
 
 /// Store the rooted closure `closure` in `target`'s state slot `key`.
