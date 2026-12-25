@@ -2,4 +2,4 @@
 
 `fs` and `zlib`: the async forms hold their input from the call on, so a buffer that is transferred afterwards still gives all its bytes. `zlib` no longer compresses unrelated memory for a detached view.
 
-`stream`, `process.stdin` and `string_decoder`: `setEncoding` keeps a UTF-16 character or a base64 group that is split between chunks, stdin decodes in the encoding that was set, and `StringDecoder` returns a string argument as it is.
+`stream`, `process.stdin` and `string_decoder`: `setEncoding` keeps a UTF-16 character or a base64 group that is split between chunks, also one whose first bytes arrived before the call, stdin decodes in the encoding that was set, and `StringDecoder` returns a string argument as it is.

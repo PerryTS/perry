@@ -19,9 +19,11 @@ const views: Record<string, (buffer: ArrayBuffer) => any> = {
   DataView: (buffer) => new DataView(buffer, 5),
 };
 const api: any = zlib;
+// Node reads the moved memory on another thread, so it must stay reachable.
+const moved: ArrayBuffer[] = [];
 const call = (name: string, input: any) => {
   const result = promisify(api[name])(input);
-  (input.buffer ?? input).transfer();
+  moved.push((input.buffer ?? input).transfer());
   return result as Promise<Buffer>;
 };
 const copy = (bytes: Uint8Array) => {

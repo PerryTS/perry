@@ -756,9 +756,7 @@ extern "C" fn ns_set_encoding1(
     this: crate::closure::JsThis,
     encoding: f64,
 ) -> f64 {
-    let stream = this_value(closure, this);
-    set_visible_readable_encoding(stream, normalize_readable_encoding(encoding));
-    stream
+    set_readable_encoding(this_value(closure, this), encoding)
 }
 
 /// Shared `push(chunk)` accounting (#1539): track the buffered byte count and
@@ -911,8 +909,38 @@ fn flush_readable_decoder(stream: f64) {
     }
 }
 
-/// Chunks buffered before `setEncoding` are still bytes. They are decoded
-/// before the decoder ends, or the group they end with would have no flush.
+/// `setEncoding`: a new decoder, which first takes what is buffered. A later
+/// push must find the group those chunks end with, not go before them.
+fn set_readable_encoding(stream: f64, encoding: f64) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    let encoding = normalize_readable_encoding(encoding);
+    set_visible_readable_encoding(stream.get_nanbox_f64(), encoding);
+    if readable_encoding_tag(stream.get_nanbox_f64()).is_some() {
+        for grouping in [Grouping::Utf8, Grouping::Base64] {
+            hold_readable_bytes(stream.get_nanbox_f64(), grouping, &[]);
+        }
+        if has_truthy_hidden(stream.get_nanbox_f64(), hidden_ended_key()) {
+            flush_readable_decoder(stream.get_nanbox_f64());
+        } else {
+            decode_buffered_readable_chunks(&stream);
+        }
+    }
+    stream.get_nanbox_f64()
+}
+
+/// How many bytes the decoder holds back for the next chunk.
+fn held_readable_len(stream: f64) -> usize {
+    readable_encoding_tag(stream)
+        .and_then(Grouping::of_encoding)
+        .map_or(0, |grouping| {
+            held_readable_decoder(stream, grouping)
+                .pending_bytes()
+                .len()
+        })
+}
+
+/// Decodes the chunks that were buffered as bytes.
 fn decode_buffered_readable_chunks(stream: &crate::gc::RuntimeHandle<'_>) {
     let s = || stream.get_nanbox_f64();
     let Some(chunks) = readable_hidden_chunks(s()).filter(|chunks| is_array_like_value(*chunks))
@@ -1950,9 +1978,7 @@ pub extern "C" fn js_node_stream_method_read(stream_handle: i64, n: f64) -> f64 
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_set_encoding(stream_handle: i64, encoding: f64) -> f64 {
-    let stream = stream_value_from_handle(stream_handle);
-    set_visible_readable_encoding(stream, normalize_readable_encoding(encoding));
-    stream
+    set_readable_encoding(stream_value_from_handle(stream_handle), encoding)
 }
 
 #[unsafe(no_mangle)]

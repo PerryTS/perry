@@ -16,7 +16,9 @@ const views: Record<string, (buffer: ArrayBuffer) => any> = {
   DataView: (buffer) => new DataView(buffer, 8),
   Float64Array: (buffer) => new Float64Array(buffer),
 };
-const moves: Record<string, (buffer: any) => void> = {
+// Node reads the moved memory on another thread, so it must stay reachable.
+const moved: ArrayBuffer[] = [];
+const moves: Record<string, (buffer: any) => ArrayBuffer> = {
   transfer: (buffer) => buffer.transfer(),
   structuredClone: (buffer) => structuredClone(buffer, { transfer: [buffer] }),
 };
@@ -35,7 +37,7 @@ for (const size of [128, 300_000]) {
         new Uint8Array(buffer).fill(7);
         fs.writeFileSync(file, "");
         const written = run(make(buffer));
-        take(buffer);
+        moved.push(take(buffer));
         await written;
         const bytes = fs.readFileSync(file);
         console.log(size, write, view, move, buffer.byteLength, bytes.length, bytes.every((byte) => byte === 7));

@@ -153,9 +153,10 @@ extern "C" fn maybe_read_more_tick(c: *const ClosureHeader, _: crate::closure::J
         {
             break;
         }
-        // `read(0)`.
+        // `read(0)`. A chunk that the decoder holds back whole is progress too.
+        let held = held_readable_len(s.get_nanbox_f64());
         invoke_read_once(s.get_nanbox_f64());
-        if buffered(s.get_nanbox_f64()) == length {
+        if buffered(s.get_nanbox_f64()) == length && held_readable_len(s.get_nanbox_f64()) == held {
             break;
         }
     }
