@@ -88,7 +88,7 @@ pub unsafe extern "C" fn js_ext_http2_stream_dispatch_property(
             "writable" => bool_value(
                 !server_stream::is_destroyed(handle) && !server_stream::writable_ended(handle),
             ),
-            "writableEnded" => bool_value(server_stream::writable_ended(handle)),
+            "writableEnded" => bool_value(server_stream::writable_was_ended(handle)),
             "writableFinished" => bool_value(server_stream::writable_finished(handle)),
             "errored" => match server_stream::errored(handle) {
                 error if error.to_bits() == TAG_UNDEFINED => f64::from_bits(TAG_NULL),
