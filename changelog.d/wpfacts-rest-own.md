@@ -1,0 +1,1 @@
+Whole-program facts: a call writes its remaining arguments into the fresh array it makes for a rest parameter (ECMA-262 10.2.11, 8.6.3 BindingRestElement) and into nothing else (rule R-REST-OWN). Before, an array the body assigned to the parameter later (`params = [value]`) received the arguments of every call as elements.

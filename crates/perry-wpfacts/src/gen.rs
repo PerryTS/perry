@@ -1734,6 +1734,7 @@ impl<'a> Gen<'a> {
         // DEADFN15 C3 (c): `this` and the parameters but the rest one.
         self.m.rest_front_watch(this, fx);
         let entry = narrow::entry_params(params, body);
+        let rebound = narrow::rebound_lists(params, body);
         for (pi, p) in params.iter().enumerate() {
             let n = self.local(mi, p.id);
             if self.m.prov.is_some() {
@@ -1765,10 +1766,26 @@ impl<'a> Gen<'a> {
                     }
                 };
                 let at = self.m.tok(TokKind::Obj(arr, NO_CTX));
-                self.m.add_tok(n, at);
+                // Rule R-REST-OWN (ECMA-262 10.2.11, 8.6.3
+                // BindingRestElement): a call writes its arguments into the
+                // object it makes and only then binds the local to it. A
+                // local the body assigns holds other objects as well, so the
+                // calls write to a node of the made object alone.
+                let made = match rebound.contains(&p.id) {
+                    true => {
+                        let made = self
+                            .m
+                            .node_named("rest-made", || format!("rest-made({name})"));
+                        self.m.own(made);
+                        self.m.edge(made, n);
+                        made
+                    }
+                    false => n,
+                };
+                self.m.add_tok(made, at);
                 let fa = self.m.field_any(at);
                 if let Some(ao) = &p.arguments_object {
-                    arguments = Some((n, ao.strict));
+                    arguments = Some((made, ao.strict));
                     self.m.edge(args_all, fa);
                     // Its own `length` is the argument count until code
                     // stores another value; sloppy `callee` is the function
@@ -1794,7 +1811,7 @@ impl<'a> Gen<'a> {
                     }
                 }
                 if p.is_rest {
-                    rest = Some(n);
+                    rest = Some(made);
                 }
             } else if rest.is_some() && params.iter().all(|q| q.arguments_object.is_none()) {
                 // A parameter after a rest parameter is a capture slot the

@@ -718,7 +718,10 @@ pub struct FuncInfo {
     pub func_id: u32,
     pub name: String,
     pub params: Vec<NodeId>,
-    /// The rest parameter's array node (its elements receive extra args).
+    /// The node of the rest array each call makes (its elements receive the
+    /// extra arguments): the rest parameter's local, or, when the body
+    /// assigns that local, a node of the array alone that feeds it (rule
+    /// R-REST-OWN).
     pub rest: Option<NodeId>,
     pub this: NodeId,
     pub ret: NodeId,
@@ -727,7 +730,8 @@ pub struct FuncInfo {
     /// The body has an `arguments` object, the only reader of `args_all`:
     /// calls feed `args_all` only then (nobody else reads it).
     pub has_arguments: bool,
-    /// The `arguments` object: its local and whether it is unmapped
+    /// The `arguments` object: its node (the local, or as `rest` when
+    /// sloppy code assigns `arguments`) and whether it is unmapped
     /// (strict code, 10.4.4.6 CreateUnmappedArgumentsObject).
     pub arguments: Option<(NodeId, bool)>,
     /// Body-derived own-test predicate: a marker refutes it. Synthetic
