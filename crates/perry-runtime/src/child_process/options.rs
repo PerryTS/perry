@@ -402,6 +402,12 @@ pub(super) fn cp_apply_extra_stdio(
     if stdio.len() <= 3 {
         return Ok(parents);
     }
+    // Before a holder takes the number of a closed one.
+    for kind in &stdio[3..] {
+        if let CpStdio::Fd(source) = *kind {
+            cp_clone_fd(source)?;
+        }
+    }
     // While these are open no slot's number is free, so neither a source nor
     // the pipe `Command` reports an exec failure through is what a dup2 replaces.
     let mut holders = Vec::new();

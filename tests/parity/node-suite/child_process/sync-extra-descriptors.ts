@@ -1,7 +1,7 @@
 // A descriptor in stdio[3] or later reaches the child under its slot's number,
 // whichever numbers the parent's descriptors have.
 import { execFileSync, execSync, spawn, spawnSync } from "node:child_process";
-import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, fstatSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -29,6 +29,19 @@ console.log("execSync", execSync("cat <&3", { stdio: ["ignore", "pipe", "pipe", 
 
 const bad = spawnSync("/bin/sh", ["-c", "true"], { stdio: ["ignore", "pipe", "pipe", 987] });
 console.log("closed descriptor", bad.status, (bad.error as any)?.code);
+const isOpen = (fd: number) => {
+  try {
+    return Boolean(fstatSync(fd));
+  } catch {
+    return false;
+  }
+};
+let free = 3;
+while (isOpen(free)) free++;
+const own: any[] = Array.from({ length: free + 1 }, (_, fd) => (fd < 3 ? "pipe" : "ignore"));
+own[free] = free;
+const same = spawnSync("/bin/sh", ["-c", "true"], { stdio: own });
+console.log("closed descriptor in its own slot", same.status, (same.error as any)?.code);
 
 const live = open("live");
 const child = spawn("/bin/sh", ["-c", "cat <&4"], { stdio: ["ignore", "inherit", "inherit", "ignore", live] });
