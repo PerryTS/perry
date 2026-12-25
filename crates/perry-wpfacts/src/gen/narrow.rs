@@ -3663,7 +3663,13 @@ impl<'a> Gen<'a> {
             Presence::NotNullish => self.m.cons(src, Cons::NotNullish { dst }),
             Presence::NotUndefined => self.m.cons(src, Cons::NotUndefined { dst }),
             Presence::NotNull => self.m.cons(src, Cons::NotNull { dst }),
-            Presence::RecordProtocol => self.m.cons(src, Cons::RecordEntry { dst }),
+            Presence::RecordProtocol => self.m.cons(
+                src,
+                Cons::RecordEntry {
+                    dst,
+                    of: RecordOf::Array,
+                },
+            ),
             Presence::ArrayRecord => self.m.cons(src, Cons::ArrayRecordEntry { dst }),
             Presence::TypeIs(mask) => self.m.cons(src, Cons::TypeIs { mask, dst }),
             // Rule TYPEOF-OBJECT: the objects, and the primitives of

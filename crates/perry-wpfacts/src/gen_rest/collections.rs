@@ -354,25 +354,12 @@ impl<'a> Gen<'a> {
                 let record = matches!(x.as_ref(), Expr::LocalGet(s)
                     if matches!(e, Expr::GetIterator(_))
                         && self.record_locals.contains(&(mi, *s)));
-                let v = if record { self.record_entry(v) } else { v };
-                // The iterator yields what iterating `v` yields (holes
-                // included, `Model::hole` of `v`), and nothing else.
-                let (it, returned) = self.iterate_closed_with_iterator(v);
-                let (tm, out) = self.new_dense_arr_tmpl(mi, "iterator", &[it]);
-                if matches!(e, Expr::GetIterator(_)) {
-                    self.m.get_iterator_src.insert(tm, v);
-                }
-                // R-ITER-SELF (`Cons::IterSelf`): the iterator is what `v`'s
-                // `@@iterator` returned (`iterate_with` calls it), and `v`
-                // itself only where that read may find no function (the
-                // runtime then steps `v`, `js_get_iterator`). A record's
-                // payload (`arrayRecordPayload`) is that iterator too: its
-                // steps read `next` off it (`Cons::IterNext`).
-                let own = self.tmp("get-iterator-self");
-                self.m.cons(v, crate::model::Cons::IterSelf { dst: own });
-                self.m.edge(own, out);
-                self.m.edge(returned, out);
-                out
+                let v = if record {
+                    self.record_entry(v, crate::model::RecordOf::Array)
+                } else {
+                    v
+                };
+                self.get_iterator_node(mi, v, matches!(e, Expr::GetIterator(_)))
             }
             // `Object(value)` (ECMA-262 20.1.1.1; perry-runtime
             // `js_object_coerce`): for `undefined` / `null` a new ordinary

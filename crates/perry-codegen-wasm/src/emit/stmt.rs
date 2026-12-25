@@ -604,7 +604,12 @@ impl<'a> FuncEmitCtx<'a> {
 /// it in a `catch` (`threw`) and a `finally` around the loop, so a `break`, `return` or
 /// `throw` closes the iterator and cannot leave the cursor behind.
 pub(super) fn collection_cursor_release(condition: &Expr, threw: bool) -> Option<(LocalId, Expr)> {
-    let Expr::Sequence(steps) = condition else {
+    // `it !== undefined ? <step the iterator> : <step the cursor>` (`collection_walk`).
+    let cursor = match condition {
+        Expr::Conditional { else_expr, .. } => else_expr.as_ref(),
+        other => other,
+    };
+    let Expr::Sequence(steps) = cursor else {
         return None;
     };
     let Some(Expr::LocalSet(step, next)) = steps.first() else {

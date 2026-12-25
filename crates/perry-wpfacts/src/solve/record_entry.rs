@@ -33,6 +33,14 @@
 //! Once one of them fails, `settle_record_entry` passes the token
 //! (monotone: a released token stays released).
 //!
+//! The same filter serves a for-of over a source annotated `Map` or `Set`
+//! (perry-hir `collection_walk`): `collectionWalkIterator(c, ..)` answers
+//! `undefined`, and the loop reads the entries itself, for a genuine
+//! collection of that kind whose own and inherited `@@iterator` is the
+//! intrinsic one (`js_collection_walk_iterator`). A token born by the builtin
+//! constructor that `iterates_intrinsically` is one: `%Map.prototype%` and
+//! `%Set.prototype%` take no write in a compiled program.
+//!
 //! Rule RP2-false: the array arm (`arrayRecordNeedsIterator(s)` false) sees
 //! `s` only as a value the runtime answers false for
 //! (`Cons::ArrayRecordEntry`). `array_record_enter` answers false only for
@@ -44,17 +52,20 @@ use crate::model::*;
 
 impl Model {
     /// Does the protocol arm of a guarded record never see `t` now?
-    pub(crate) fn record_entry_holds(&self, t: Tok) -> bool {
+    pub(crate) fn record_entry_holds(&self, t: Tok, of: RecordOf) -> bool {
         if t == TOP {
             return false;
         }
         let TokKind::Obj(tm, _) = self.toks[t as usize] else {
             return false;
         };
-        if !self.ordinary_arrays.contains(&tm) {
-            return false;
-        }
-        self.iterates_intrinsically(t)
+        let is = |name| matches!(self.tmpls[tm as usize].kind, TmplKind::BObj { what, .. } if what == name);
+        let born = match of {
+            RecordOf::Array => self.ordinary_arrays.contains(&tm),
+            RecordOf::Map => is("Map"),
+            RecordOf::Set => is("Set"),
+        };
+        born && self.iterates_intrinsically(t)
     }
 
     /// `t` (an object token) is in no code outside the program (not escaped,
@@ -104,9 +115,9 @@ impl Model {
         }
         let held = std::mem::take(&mut self.record_entry_held);
         let mut kept = Vec::with_capacity(held.len());
-        for (t, dst) in held {
-            if self.record_entry_holds(t) {
-                kept.push((t, dst));
+        for (t, dst, of) in held {
+            if self.record_entry_holds(t, of) {
+                kept.push((t, dst, of));
             } else {
                 self.add_tok(dst, t);
             }
