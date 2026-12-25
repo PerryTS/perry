@@ -54,6 +54,11 @@ pub unsafe extern "C" fn js_tls_process_pending() -> i32 {
     for (_, event) in events {
         match event {
             PendingTlsEvent::ServerListening(id) => {
+                // `close()` can come before its turn.
+                let open = servers().lock().unwrap().get(&id).map(|s| s.listening);
+                if open != Some(true) {
+                    continue;
+                }
                 notify(id, &"listening".into(), &[]);
             }
             PendingTlsEvent::ServerSecureConnection(server_id, socket_id) => {
@@ -67,6 +72,20 @@ pub unsafe extern "C" fn js_tls_process_pending() -> i32 {
                     liveness::step(server.owner, liveness::server_keeps_alive(&server), false);
                 }
                 clear_listeners(server_id);
+            }
+            PendingTlsEvent::ServerListenError(id, failure) => {
+                let error = perry_ext_net::listen_error_value(
+                    failure.code,
+                    failure.errno,
+                    failure.syscall,
+                    &failure.address,
+                    failure.port,
+                );
+                if listens(id, &"error".into()) {
+                    notify(id, &"error".into(), &[error]);
+                } else {
+                    perry_ext_net::native_transport::uncaught(error);
+                }
             }
             PendingTlsEvent::ServerError(id, msg) | PendingTlsEvent::SocketError(id, msg) => {
                 notify(id, &"error".into(), &[build_error_object(&msg)]);

@@ -85,13 +85,6 @@
       "category": "untriaged",
       "reason": ""
     },
-    "node-suite/net/validation/listen-options": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
     "node-suite/net/validation/receiver-validation": {
       "status": "parity_fail",
       "issue": null,

@@ -170,6 +170,7 @@ pub(crate) struct ServerFields {
     pub cluster: Option<perry_ffi::turnloop_net::ClusterRegistration>,
     pub local: Option<SocketAddr>,
     pub path: Option<String>,
+    pub socket_file: Option<crate::listen_args::SocketFile>,
     pub async_id: u64,
     pub allow_half_open: bool,
     pub pause_on_connect: bool,

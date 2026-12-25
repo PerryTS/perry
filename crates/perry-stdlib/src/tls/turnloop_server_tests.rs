@@ -179,7 +179,7 @@ fn listening_server_half_open(tls: Arc<ServerTls>, allow_half_open: bool) -> (i6
         state.allow_half_open = allow_half_open;
     }
     // SAFETY: as above; `server` came from `js_tls_create_server`.
-    unsafe { js_tls_server_listen(server, 0.0, undefined, undefined) };
+    unsafe { listen_server(server, &[0.0]) };
     let port = servers().lock().unwrap().get(&server).unwrap().bound_port;
     assert_ne!(
         port, 0,

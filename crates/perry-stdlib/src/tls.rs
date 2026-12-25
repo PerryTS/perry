@@ -13,7 +13,9 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, Once, OnceLock};
 
 use crate::common::string_from_header;
-use perry_ext_net::{throw_option_error, Choice, PeerIssuers, ServerOptions, ServerTls};
+use perry_ext_net::{
+    listen_args, throw_option_error, Choice, PeerIssuers, ServerOptions, ServerTls,
+};
 use perry_runtime::agent::{current_agent, AgentId, PRIMARY_AGENT};
 use perry_runtime::{
     js_array_alloc, js_array_is_array, js_array_push, js_closure_call2,
@@ -88,6 +90,9 @@ struct TlsServerState {
     listener_open: bool,
     bound_port: u16,
     bound_host: String,
+    /// It listens on this socket file, not on a port.
+    bound_path: Option<String>,
+    socket_file: Option<listen_args::SocketFile>,
     listening: bool,
     active_connections: usize,
     /// Those of them that [`liveness::set_quiet`] noted.
@@ -141,6 +146,7 @@ enum PendingTlsEvent {
     ServerSecureConnection(i64, i64),
     ServerClose(i64),
     ServerError(i64, String),
+    ServerListenError(i64, turnloop_server::ListenFailure),
     ServerTlsClientError(i64, i64, String, Option<String>),
     SocketData(i64, Vec<u8>),
     SocketEnd(i64),
@@ -413,6 +419,8 @@ pub(crate) mod thread_exit_probe {
                 listener_open: false,
                 bound_port: 0,
                 bound_host: String::new(),
+                bound_path: None,
+                socket_file: None,
                 listening: false,
                 active_connections: 0,
                 quiet_connections: 0,
@@ -950,6 +958,8 @@ pub unsafe extern "C" fn js_tls_create_server(options_bits: i64, listener_bits: 
             listener_open: false,
             bound_port: 0,
             bound_host: String::new(),
+            bound_path: None,
+            socket_file: None,
             listening: false,
             active_connections: 0,
             quiet_connections: 0,
@@ -1016,39 +1026,51 @@ pub unsafe extern "C" fn js_tls_tlssocket_constructor(socket_bits: i64, options_
     handle
 }
 
+/// `server.listen(...)`; `args` is the raw array of its arguments.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_tls_server_listen(
-    handle: i64,
-    port: f64,
-    host_or_callback_bits: i64,
-    callback_bits: i64,
-) -> i64 {
+pub unsafe extern "C" fn js_tls_server_listen(handle: i64, args: i64) -> i64 {
+    let args = args as *const perry_runtime::ArrayHeader;
+    let count = if args.is_null() { 0 } else { (*args).length };
+    let args: Vec<f64> = (0..count)
+        .map(|i| perry_runtime::array::js_array_get_f64(args, i))
+        .collect();
+    listen_server(handle, &args);
+    handle
+}
+
+unsafe fn listen_server(handle: i64, args: &[f64]) {
     crate::common::async_bridge::ensure_pump_registered();
     ensure_tls_gc_scanner_registered();
-    let port = port as u16;
-    let host_or_callback = f64_from_raw_bits(host_or_callback_bits);
-    let callback = f64_from_raw_bits(callback_bits);
-    let host = if JSValue::from_bits(host_or_callback.to_bits()).is_any_string() {
-        value_to_string(host_or_callback).unwrap_or_else(|| "0.0.0.0".to_string())
-    } else {
-        "0.0.0.0".to_string()
-    };
-    let callback_bits = if pointer_addr(callback).is_some() {
-        callback_bits
-    } else if pointer_addr(host_or_callback).is_some()
-        && !JSValue::from_bits(host_or_callback.to_bits()).is_any_string()
-    {
-        host_or_callback_bits
-    } else {
-        TAG_UNDEFINED_BITS as i64
-    };
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let rooted = scope.root_nanbox_f64_slice(args);
+    let args = || perry_runtime::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&rooted);
+    // A throw must not leave the registry locked.
+    let listening = servers().lock().unwrap().get(&handle).map(|s| s.listening);
+    match listening {
+        Some(false) => {}
+        Some(true) => listen_args::refuse_second_listen(),
+        None => return,
+    }
+    if let Some(callback) = listen_args::listen_callback(&args()) {
+        let callback = pointer_addr(callback).unwrap_or(0) as i64;
+        if callback != 0 {
+            register_listener(handle, "listening".into(), callback, true, false);
+        }
+    }
+    let mut target = listen_args::listen_target(&args());
+    if target.path.is_none() && target.host.is_none() {
+        // `listen(options, host)`, where Node ignores the host.
+        target.host = args().get(..2).and_then(listen_args::later_host);
+    }
+    listen_args::close_on_abort(nanbox_handle(handle), &args());
     let acceptor = {
         let mut all = servers().lock().unwrap();
-        let Some(server) = all.get_mut(&handle) else {
-            return handle;
+        let Some(server) = all.get_mut(&handle).filter(|server| !server.listening) else {
+            return;
         };
-        server.bound_port = port;
-        server.bound_host = host.clone();
+        server.bound_port = target.port;
+        server.bound_host = target.host.clone().unwrap_or_default();
+        server.bound_path = target.path.clone();
         liveness::update_server(server, |server| {
             server.listening = true;
             server.active_connections = 0;
@@ -1056,17 +1078,12 @@ pub unsafe extern "C" fn js_tls_server_listen(
             server.closing = false;
             server.close_event_queued = false;
         });
-        let cb = pointer_addr(f64_from_raw_bits(callback_bits)).unwrap_or(0) as i64;
-        if cb != 0 {
-            register_listener(handle, "listening".into(), cb, true, false);
-        }
         turnloop_server::Acceptor {
             tls: server.tls.clone(),
             allow_half_open: server.allow_half_open,
         }
     };
-    turnloop_server::listen(handle, host, port, acceptor);
-    handle
+    turnloop_server::listen(handle, target, acceptor);
 }
 
 #[unsafe(no_mangle)]
@@ -1075,13 +1092,23 @@ pub unsafe extern "C" fn js_tls_server_close(handle: i64, callback_bits: i64) ->
     if cb != 0 {
         register_listener(handle, "close".into(), cb, true, false);
     }
-    let listener_open = servers()
-        .lock()
-        .unwrap()
-        .get_mut(&handle)
-        .is_some_and(|server| std::mem::take(&mut server.listener_open));
+    let (listener_open, file) =
+        servers()
+            .lock()
+            .unwrap()
+            .get_mut(&handle)
+            .map_or((false, None), |server| {
+                (
+                    std::mem::take(&mut server.listener_open),
+                    server.socket_file.take(),
+                )
+            });
     tls_server_begin_close(handle);
     if listener_open {
+        // Before the next `listen()` can bind the same path.
+        if let Some(file) = file {
+            file.remove();
+        }
         turnloop_server::close_listener(handle);
     }
     handle
@@ -1090,6 +1117,11 @@ pub unsafe extern "C" fn js_tls_server_close(handle: i64, callback_bits: i64) ->
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_tls_server_address(handle: i64) -> *mut StringHeader {
     let json = match servers().lock().unwrap().get(&handle) {
+        Some(TlsServerState {
+            listening: true,
+            bound_path: Some(path),
+            ..
+        }) => serde_json::json!(path).to_string(),
         Some(server) if server.listening => {
             let family = if server.bound_host.contains(':') {
                 "IPv6"

@@ -634,7 +634,7 @@ pub unsafe fn pipe_listen(
         };
         let handle = driver
             .pipe_listen(&PipeName(path.to_path_buf()), &opts)
-            .map_err(|e| map_error(e, "listen"))?;
+            .map_err(pipe_listen_error)?;
         let mut entry = Entry::new(handle, c.route, true);
         entry.path = Some(path.into());
         install(driver, c, link, entry);
