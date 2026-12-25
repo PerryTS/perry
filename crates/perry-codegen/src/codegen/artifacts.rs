@@ -1117,7 +1117,7 @@ pub(super) fn emit_module_artifacts(
         crate::CompileOptions::seed_image_emitted(
             output_type,
             permanent_image,
-            crate::layout_ordinals::current_plan().dynamic_layouts,
+            crate::layout_ordinals::dynamic_layouts(),
             target_triple,
         ),
         class_keys_init_data,

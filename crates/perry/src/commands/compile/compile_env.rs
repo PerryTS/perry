@@ -697,6 +697,10 @@ const COMPILE_ENV_EXCLUSIONS: &[(&str, &str)] = &[
         "Controls cache storage or reuse policy; identical compile inputs emit identical bytes.",
     ),
     (
+        "PERRY_CHECK_KEY_SLICE",
+        "Lowers every module whose cached object is reusable and compares its units with the entry's; the emitted bytes are the same.",
+    ),
+    (
         "PERRY_CHECK_UNIT_CACHE",
         "Compiles every LLVM unit and compares it with the unit store; the emitted bytes are the same.",
     ),

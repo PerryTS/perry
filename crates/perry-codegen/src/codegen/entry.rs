@@ -568,7 +568,7 @@ pub(super) fn compile_module_entry(
         } else {
             Vec::new()
         };
-        let dynamic_layouts = crate::layout_ordinals::current_plan().dynamic_layouts;
+        let dynamic_layouts = crate::layout_ordinals::dynamic_layouts();
         if dynamic_layouts {
             // No seed unit: the image names the runtime's empty program table.
             llmod.add_raw_global(format!(
@@ -596,7 +596,7 @@ pub(super) fn compile_module_entry(
             } else {
                 "private"
             },
-            crate::layout_ordinals::current_plan().image_initializer()
+            crate::layout_ordinals::image_initializer()
         ));
         let layout_image_ref = format!("@{layout_image}");
         // WRT step 1: the realm image's test fixture (a compile-time knob).

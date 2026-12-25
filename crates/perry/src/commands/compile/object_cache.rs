@@ -447,10 +447,6 @@ fn compute_object_cache_key_with_env(
     // embeds as immediates. A cached object is reused exactly when every id
     // it embeds is unchanged.
     h.field("static_shape_ids", &format!("{:?}", opts.static_shape_ids));
-    h.field(
-        "program_layout_ordinals",
-        &opts.program_layout_ordinals.cache_key(),
-    );
     // The seed sidecar's line format: an entry of another format is a miss.
     h.field("static_seed_format", perry_codegen::STATIC_SEED_FORMAT);
     h.field(
@@ -473,17 +469,9 @@ fn compute_object_cache_key_with_env(
         "dynamic_code_reach",
         &format!("{:?}", opts.program_facts.dynamic_code_reach),
     );
-    // Object model case 2c: the program's families and key colouring decide
-    // every module's descriptors and coloured read sites.
-    h.field(
-        "program_layouts",
-        &format!(
-            "{:016x}:{}:{}",
-            opts.program_layouts.digest,
-            opts.program_layouts.families.len(),
-            opts.program_layouts.mask_words
-        ),
-    );
+    // The layout plan, the class layouts, the prototype census and the shadow
+    // writes are not here: a module depends on the answers it asked them, which
+    // its entry keeps (`object_cache::reads`).
     // The runtime call-effect table decides which calls become statepoints,
     // leaf-marked calls and plain calls rather than invokes: a module
     // compiled under another table is a different object.
@@ -494,14 +482,10 @@ fn compute_object_cache_key_with_env(
         "patched_proto_methods",
         &perry_codegen::program_patched_proto_methods().join("|"),
     );
-    // Object model step 3: method calls bind the prototype constants the
-    // whole program's write census proves.
-    h.field("proto_census", &perry_codegen::program_proto_census_key());
     h.field(
         "array_chain",
         &perry_codegen::program_array_chain_facts_key(),
     );
-    h.field("shadow_writes", &perry_codegen::program_shadow_writes_key());
     h.field("proto_exports", &perry_codegen::program_proto_exports_key());
     // A module's native-module namespaces and wrapper calls lower differently
     // depending on which library the compile routes each module to.
@@ -1730,3 +1714,5 @@ impl ObjectCache {
 }
 #[cfg(test)]
 mod object_cache_tests;
+mod reads;
+pub use reads::{check_key_slice, ToldEntry};

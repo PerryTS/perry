@@ -289,8 +289,8 @@ pub(crate) fn fnv1a(bytes: &[u8]) -> u64 {
 
 thread_local! {
     /// This compile's key colouring (`emit_module_layouts`), read by [`atom`].
-    static COLOURS: std::cell::RefCell<BTreeMap<String, (u32, u32)>> =
-        const { std::cell::RefCell::new(BTreeMap::new()) };
+    static COLOURS: std::cell::RefCell<crate::layout_families::Colours> =
+        const { std::cell::RefCell::new(crate::layout_families::Colours::new()) };
 }
 
 /// The colour bits of an image string with text `bytes` (perry-runtime
@@ -1846,7 +1846,7 @@ impl FamilyAdd {
 #[derive(Clone)]
 pub(crate) struct CallableState {
     module_families: ModuleFamilies,
-    colours: BTreeMap<String, (u32, u32)>,
+    colours: crate::layout_families::Colours,
 }
 pub(crate) fn callable_state() -> CallableState {
     CallableState {

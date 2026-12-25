@@ -1560,32 +1560,66 @@ fn path_reaches_the_object_key_only_through_the_tools_it_resolves() {
     );
 }
 
+/// The whole-program stores are not in the key; the entry of the module that
+/// asked them is found by the answers.
 #[test]
-fn whole_image_layout_plan_changes_every_package_cache_key() {
+fn an_entry_is_reused_while_its_questions_have_the_same_answers() {
     use perry_codegen::layout_ordinals::*;
-    let plan = ProgramLayoutOrdinals::assign(native_inputs(), []).unwrap();
-    let mut a = empty_opts();
-    a.program_layout_ordinals = std::sync::Arc::new(plan);
-    let mut package = a.clone();
-    assert!(std::sync::Arc::ptr_eq(
-        &a.program_layout_ordinals,
-        &package.program_layout_ordinals
-    ));
-    let key = compute_object_cache_key(&a, 1, "dense-layout-test");
-    let mut changed = (*a.program_layout_ordinals).clone();
-    changed.family_count += 1;
-    package.program_layout_ordinals = std::sync::Arc::new(changed);
-    assert_ne!(
-        key,
-        compute_object_cache_key(&package, 1, "dense-layout-test")
-    );
-    let mut changed = (*a.program_layout_ordinals).clone();
-    changed.entries[0].proto_kind = 2;
-    package.program_layout_ordinals = std::sync::Arc::new(changed);
-    assert_ne!(
-        key,
-        compute_object_cache_key(&package, 1, "dense-layout-test")
-    );
+    use perry_codegen::read_log::{changed_read, Query};
+    let dir = tempfile::tempdir().unwrap();
+    let cache = ObjectCache::new(dir.path(), "host", true);
+    let with_families = |family_count: u32| {
+        let mut plan = ProgramLayoutOrdinals::assign(native_inputs(), []).unwrap();
+        plan.family_count = family_count;
+        let mut opts = empty_opts();
+        opts.program_layout_ordinals = std::sync::Arc::new(plan);
+        opts
+    };
+    let key = compute_object_cache_key(&with_families(0), 1, "told");
+    assert_eq!(key, compute_object_cache_key(&with_families(1), 1, "told"));
+
+    // The answer hash is the one that makes the question unchanged.
+    let read = |opts: &CompileOptions| {
+        let plan = &opts.program_layout_ordinals;
+        let answer = perry_codegen::read_log::answer_hash(&(plan.family_first, plan.family_count));
+        let reads = vec![(Query::FamilyBlock, answer)];
+        assert_eq!(changed_read(&reads, opts), None);
+        reads
+    };
+    let store = |n: u32| {
+        let entry = ToldEntry::new(key, vec![format!("unit{n}")], read(&with_families(n)));
+        cache.store_ffi_manifest(entry.key, &[]);
+        assert!(cache.store_static_seeds(entry.key, &[]));
+        cache
+            .store_and_get_path(entry.key, format!("object {n}").as_bytes())
+            .unwrap();
+        cache.remember(key, &entry);
+        entry
+    };
+    let found = |n: u32| {
+        cache
+            .lookup_told(key, &with_families(n))
+            .map(|(_, (path, _, _))| fs::read_to_string(path).unwrap())
+    };
+    assert_eq!(found(0), None);
+    let first = store(0);
+    assert_eq!(found(0).as_deref(), Some("object 0"));
+    assert_eq!(found(1), None);
+    for n in 1..4 {
+        store(n);
+    }
+    // Four entries are kept, the oldest goes first.
+    assert_eq!(found(0).as_deref(), Some("object 0"));
+    store(4);
+    assert_eq!(found(0), None);
+    assert_eq!(found(1).as_deref(), Some("object 1"));
+    assert_eq!(found(4).as_deref(), Some("object 4"));
+
+    // Check mode compares the units of the entry and of the new lowering.
+    let other = ToldEntry::new(key, vec!["unit9".into()], read(&with_families(0)));
+    assert!(first.check(&first, dir.path(), b"", "m").is_ok());
+    let error = first.check(&other, dir.path(), b"", "m").unwrap_err();
+    assert!(error.contains("module 'm'"), "{error}");
 }
 
 #[test]

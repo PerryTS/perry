@@ -197,42 +197,6 @@ impl ProtoCensus {
         self.modules += other.modules;
     }
 
-    /// A stable text key for compile caches: every object compiled against
-    /// one census must be rebuilt when the census changes.
-    pub fn cache_key(&self) -> String {
-        let mut key = format!(
-            "shadow-desc-v4:d{}r{}c{}:",
-            self.dynamic_write as u8, self.relink as u8, self.dynamic_code as u8
-        );
-        for name in &self.written {
-            key.push_str(name);
-            key.push('|');
-        }
-        key.push('#');
-        for name in &self.fields {
-            key.push_str(name);
-            key.push('|');
-        }
-        key.push('#');
-        for name in &self.members {
-            key.push_str(name);
-            key.push(if self.methods.contains(name) {
-                '!'
-            } else {
-                '|'
-            });
-        }
-        key.push_str(&format!(
-            "#create-v1:d{}i{}:",
-            self.dynamic_define as u8, self.integrity as u8
-        ));
-        for name in &self.defined {
-            key.push_str(name);
-            key.push('|');
-        }
-        key
-    }
-
     /// One-line summary for `--verbose` diagnostics.
     pub fn summary(&self) -> String {
         format!(

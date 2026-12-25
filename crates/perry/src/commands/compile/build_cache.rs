@@ -731,6 +731,9 @@ fn eligibility(args: &CompileArgs, project_root: &Path) -> Result<(), String> {
     if std::env::var("PERRY_NO_CACHE").ok().as_deref() == Some("1") {
         return Err("no-cache-env".to_string());
     }
+    if super::object_cache::check_key_slice() {
+        return Err("check-key-slice".to_string());
+    }
     if perry_codegen::unit_cache::check_requested() {
         return Err("check-unit-cache".to_string());
     }

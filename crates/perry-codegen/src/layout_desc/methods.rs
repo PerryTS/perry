@@ -5,15 +5,10 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Weak};
 
+// Guards name the prototype's shape identity.
 // One selection rule serves both the emitted index and call-site eligibility.
 // In particular, an unrelated prototype's method cannot make a family eligible.
-fn selected(
-    fam: &ClassFamilyLayout,
-) -> Vec<(
-    String,
-    Vec<(u32, crate::layout_ordinals::StaticWord)>,
-    usize,
-)> {
+fn selected(fam: &ClassFamilyLayout) -> Vec<(String, Vec<(u32, u32)>, usize)> {
     let mut cid = fam.class_id;
     let mut guards = Vec::new();
     let mut seen = BTreeSet::new();
@@ -23,11 +18,12 @@ fn selected(
         if !seen.insert(cid) {
             break;
         }
-        let Some((word, shape)) = crate::codegen::static_shape_ids::static_prototype_layout(cid)
+        let Some((identity, shape)) =
+            crate::codegen::static_shape_ids::static_prototype_identity(cid)
         else {
             break;
         };
-        guards.push((cid, word));
+        guards.push((cid, identity));
         for (slot, bytes) in shape
             .keys
             .split(|b| *b == 0)
@@ -73,9 +69,13 @@ struct FamilyMethods {
 impl FamilyMethods {
     fn new(layouts: &Arc<ProgramLayouts>) -> Self {
         let mut families: HashMap<String, Vec<u32>> = HashMap::new();
-        for (key, fam) in &layouts.families {
+        // A family answers a method only through its own prototype's content.
+        for cid in crate::codegen::static_shape_ids::static_prototype_classes() {
+            let Some(fam) = layouts.families.get(&cid) else {
+                continue;
+            };
             for (name, _, _) in selected(fam) {
-                families.entry(name).or_default().push(*key);
+                families.entry(name).or_default().push(cid);
             }
         }
         Self {
@@ -93,27 +93,28 @@ impl FamilyMethods {
                 self.finals.as_ptr(),
                 Arc::as_ptr(&crate::codegen::static_shape_ids::final_ids()),
             )
-            && Arc::ptr_eq(self.plan.plan(), &crate::layout_ordinals::current_plan())
+            && Arc::ptr_eq(&self.plan, &crate::layout_ordinals::current_index())
     }
 
     fn words(&self, layouts: &ProgramLayouts, property: &str) -> Arc<[StaticWord]> {
         if let Some(words) = self.words.borrow().get(property) {
             return words.clone();
         }
-        let mut rows = BTreeSet::new();
+        let mut rows: Vec<StaticWord> = Vec::new();
         for key in self.families.get(property).into_iter().flatten() {
             let fam = &layouts.families[key];
             let symbol = format!("perry_layout_class_{}", fam.class_id);
-            rows.extend(self.plan.family_descriptor(&symbol));
+            rows.extend(crate::layout_ordinals::family_rows(&symbol));
             for i in 0..fam.variants.len() {
-                rows.extend(self.plan.family_descriptor(&format!("{symbol}_v{i}")));
+                rows.extend(crate::layout_ordinals::family_rows(&format!(
+                    "{symbol}_v{i}"
+                )));
             }
         }
         // In plan order.
-        let words: Arc<[StaticWord]> = rows
-            .into_iter()
-            .map(|&i| self.plan.static_word_at(i))
-            .collect();
+        crate::layout_ordinals::sort_by_number(&mut rows, |word| *word);
+        rows.dedup();
+        let words: Arc<[StaticWord]> = rows.into();
         self.words
             .borrow_mut()
             .insert(property.to_string(), words.clone());
@@ -156,6 +157,10 @@ pub(super) fn emit(
     let mut entries = vec!["{ ptr, ptr, i32, i32 } zeroinitializer".to_string(); cap];
     for (i, (name, a, chain, slot)) in methods.iter().enumerate() {
         let g = format!("perry_family_method_guards_{}_{}", fam.class_id, i);
+        let chain: Vec<(u32, StaticWord)> = chain
+            .iter()
+            .map(|(cid, identity)| (*cid, crate::layout_ordinals::static_word(*identity)))
+            .collect();
         let items = chain
             .iter()
             .enumerate()

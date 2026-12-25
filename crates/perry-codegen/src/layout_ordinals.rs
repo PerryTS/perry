@@ -3,10 +3,11 @@
 //! Identity assignment stays in static_shape_ids. This plan assigns physical
 //! static rows from full keys, independently of identity hash slots and section
 //! order. Every package in an image receives the same Arc.
+use crate::read_log::{self, hash_of, Query};
 use std::collections::{BTreeMap, HashMap};
 
 pub(crate) mod word_cells;
-pub(crate) use word_cells::StaticWord;
+pub(crate) use word_cells::{sort_by_number, StaticWord};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum LayoutKey {
@@ -434,6 +435,16 @@ impl ProgramLayoutOrdinals {
         entries
             .all(|other| other.role == LayoutRole::ClassFamily && other.word() == word)
             .then(|| self.descriptor_static_word(first))
+    }
+
+    /// The kind of plan: none at all, a dynamic-layout image's, one whose
+    /// words have cells.
+    fn mode(&self) -> (bool, bool, bool) {
+        (
+            self.entries.is_empty(),
+            self.dynamic_layouts,
+            self.word_cells,
+        )
     }
 
     /// The plan as a cache input: the SHA-256 of its full content (every key,
@@ -1103,13 +1114,12 @@ pub(crate) struct PlanIndex {
     family_descriptors: HashMap<String, Vec<u32>>,
     /// What only a build with word cells asks for.
     cells: word_cells::CellIndex,
+    /// Hash of a birth content -> the first identity entry with it.
+    by_content: HashMap<u64, u32>,
 }
 
 fn key_hash(key: &LayoutKey) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::hash::DefaultHasher::new();
-    key.hash(&mut hasher);
-    hasher.finish()
+    hash_of(key)
 }
 
 impl PlanIndex {
@@ -1117,12 +1127,16 @@ impl PlanIndex {
         let mut by_identity = HashMap::with_capacity(plan.entries.len());
         let mut by_key: HashMap<u64, Vec<u32>> = HashMap::with_capacity(plan.entries.len());
         let mut family_descriptors: HashMap<String, Vec<u32>> = HashMap::new();
+        let mut by_content = HashMap::new();
         for (i, entry) in plan.entries.iter().enumerate() {
             let i = i as u32;
             if entry.requested_shape_id != 0 {
                 by_identity.entry(entry.requested_shape_id).or_insert(i);
             }
             by_key.entry(key_hash(&entry.key)).or_default().push(i);
+            if let LayoutKey::Identity(_, shape) = &entry.key {
+                by_content.entry(hash_of(shape)).or_insert(i);
+            }
             if let LayoutKey::Descriptor { symbol, .. } = &entry.key {
                 if entry.role == LayoutRole::ClassFamily && entry.band == 0 && entry.proto_kind == 0
                 {
@@ -1139,11 +1153,12 @@ impl PlanIndex {
             by_key,
             family_descriptors,
             cells: Default::default(),
+            by_content,
         }
     }
 
     /// The index of `plan`, shared by every module that carries the plan.
-    fn of(plan: &std::sync::Arc<ProgramLayoutOrdinals>) -> std::sync::Arc<Self> {
+    pub(crate) fn of(plan: &std::sync::Arc<ProgramLayoutOrdinals>) -> std::sync::Arc<Self> {
         static LATEST: std::sync::Mutex<Option<std::sync::Arc<PlanIndex>>> =
             std::sync::Mutex::new(None);
         let mut latest = LATEST.lock().unwrap_or_else(|e| e.into_inner());
@@ -1155,10 +1170,6 @@ impl PlanIndex {
                 index
             }
         }
-    }
-
-    pub(crate) fn plan(&self) -> &std::sync::Arc<ProgramLayoutOrdinals> {
-        &self.plan
     }
 
     /// [`ProgramLayoutOrdinals::entry`].
@@ -1182,17 +1193,91 @@ impl PlanIndex {
             .map(|&i| self.plan.entries[i as usize].word())
     }
 
-    /// The plan positions of the family descriptor rows named `symbol`.
-    pub(crate) fn family_descriptor(&self, symbol: &str) -> &[u32] {
+    /// The word of each family descriptor row named `symbol`, in plan order.
+    fn family_rows(&self, symbol: &str) -> Vec<StaticWord> {
         self.family_descriptors
             .get(symbol)
-            .map_or(&[], Vec::as_slice)
+            .into_iter()
+            .flatten()
+            .map(|&i| {
+                self.plan
+                    .descriptor_static_word(&self.plan.entries[i as usize])
+            })
+            .collect()
     }
 
-    /// The word of the descriptor at `position`.
-    pub(crate) fn static_word_at(&self, position: u32) -> StaticWord {
-        self.plan
-            .descriptor_static_word(&self.plan.entries[position as usize])
+    /// The words of the descriptor rows whose key has this hash.
+    fn key_word(&self, key_hash: u64) -> Option<Vec<StaticWord>> {
+        self.by_key.get(&key_hash).map(|entries| {
+            entries
+                .iter()
+                .map(|&i| {
+                    self.plan
+                        .descriptor_static_word(&self.plan.entries[i as usize])
+                })
+                .collect()
+        })
+    }
+
+    fn family_block(&self) -> (u32, u32) {
+        (self.plan.family_first, self.plan.family_count)
+    }
+
+    fn empty_ordinary(&self) -> Option<(u32, StaticWord)> {
+        let id = *self.plan.empty_ordinary.first()?;
+        Some((id, self.static_word(id)?))
+    }
+
+    fn content_word(&self, content_hash: u64) -> Option<(u32, StaticWord)> {
+        let entry = &self.plan.entries[*self.by_content.get(&content_hash)? as usize];
+        let id = entry.requested_shape_id;
+        Some((id, self.static_word(id)?))
+    }
+
+    fn class_row(&self, cid: u32) -> bool {
+        self.plan.class_rows.binary_search(&cid).is_ok()
+    }
+
+    /// The plan's answer to a question a module noted
+    /// ([`crate::read_log`]); `None`: not a question to the plan.
+    ///
+    /// A question for a word is answered with what the module is handed: the
+    /// number, or in a build with word cells the name of its cell
+    /// ([`word_cells::Told`]). Where such a build still uses the number, it
+    /// asks for it ([`Query::CellNumber`], [`Query::CellOrder`]).
+    pub(crate) fn answer(&self, query: &Query) -> Option<u64> {
+        Some(match query {
+            Query::PlanMode => hash_of(&self.plan.mode()),
+            Query::FamilyBlock => hash_of(&self.family_block()),
+            Query::WholePlan => hash_of(&self.plan.cache_key()),
+            Query::IdentityWord(id) => hash_of(&self.static_word(*id).map(|w| self.told(w))),
+            Query::DescriptorWord(key) => hash_of(&self.key_word(*key).map(|w| self.told_all(w))),
+            Query::DescriptorTemplate(symbol) => {
+                let word = self.plan.descriptor_template_word(symbol);
+                hash_of(&word.map(|w| self.told(w)))
+            }
+            Query::FamilyRows(symbol) => hash_of(&self.told_all(self.family_rows(symbol))),
+            Query::EmptyOrdinary => {
+                hash_of(&self.empty_ordinary().map(|(id, w)| (id, self.told(w))))
+            }
+            Query::ContentWord(content) => {
+                let found = self.content_word(*content);
+                hash_of(&found.map(|(id, w)| (id, self.told(w))))
+            }
+            Query::CellNumber(cell) => hash_of(&self.cell_number(cell)),
+            Query::CellOrder(cells) => hash_of(&self.cell_order(cells)),
+            Query::ClassDeclImaged(cid) => hash_of(&self.plan.class_decl_imaged(*cid)),
+            Query::ClassRow(cid) => hash_of(&self.class_row(*cid)),
+            _ => return None,
+        })
+    }
+
+    /// Note that the module being lowered asked `query`.
+    fn note(&self, query: Query) {
+        read_log::note(
+            || query.clone(),
+            || self.answer(&query).expect("a question to the layout plan"),
+        );
     }
 }
 
@@ -1278,11 +1363,14 @@ pub(crate) fn descriptor_word_in(
             return StaticWord::immediate(0);
         }
         if identity != 0 {
+            m.index().note(Query::IdentityWord(identity));
             return m
                 .index()
                 .static_word(identity)
                 .expect("static descriptor identity in image plan");
         }
+        let key = key_hash(&input.key);
+        m.index().note(Query::DescriptorWord(key));
         let entry = m.index().entry(&input.key).unwrap_or_else(|| {
             panic!(
                 "descriptor full content in image plan: {symbol} {:?}",
@@ -1308,26 +1396,78 @@ pub(crate) fn collecting() -> bool {
 pub(crate) fn image_plan_active() -> bool {
     MODULE.with(|m| {
         let m = m.borrow();
-        !m.collecting && !m.plan.entries.is_empty() && !m.plan.dynamic_layouts
+        if m.collecting {
+            return false;
+        }
+        m.index().note(Query::PlanMode);
+        let (empty, dynamic, _) = m.plan.mode();
+        !empty && !dynamic
     })
 }
+#[cfg(test)]
 pub(crate) fn current_plan() -> std::sync::Arc<ProgramLayoutOrdinals> {
     MODULE.with(|m| m.borrow().plan.clone())
+}
+
+/// Did the driver give the module a plan, or does it make its own?
+pub(crate) fn plan_supplied(plan: &std::sync::Arc<ProgramLayoutOrdinals>) -> bool {
+    read_log::note(|| Query::PlanMode, || hash_of(&plan.mode()));
+    !plan.entries.is_empty()
+}
+
+/// Is the module compiled into a `--native-dynamic-layouts` image?
+pub(crate) fn dynamic_layouts() -> bool {
+    let index = current_index();
+    index.note(Query::PlanMode);
+    index.plan.dynamic_layouts
+}
+
+/// The first row and the row count of the image's class families.
+pub(crate) fn family_block() -> (u32, u32) {
+    let index = current_index();
+    index.note(Query::FamilyBlock);
+    index.family_block()
+}
+
+/// [`ProgramLayoutOrdinals::image_initializer`] of the module's plan.
+pub(crate) fn image_initializer() -> String {
+    let index = current_index();
+    index.note(Query::WholePlan);
+    index.plan.image_initializer()
+}
+
+/// [`ProgramLayoutOrdinals::descriptor_template_word`] of the module's plan.
+pub(crate) fn descriptor_template_word(symbol: &str) -> Option<StaticWord> {
+    let index = current_index();
+    index.note(Query::DescriptorTemplate(symbol.to_string()));
+    index.plan.descriptor_template_word(symbol)
+}
+
+/// The word of each family descriptor row named `symbol`, in plan order.
+pub(crate) fn family_rows(symbol: &str) -> Vec<StaticWord> {
+    let index = current_index();
+    index.note(Query::FamilyRows(symbol.to_string()));
+    index.family_rows(symbol)
+}
+
+/// The word of `identity`, noted.
+fn identity_word(identity: u32) -> Option<StaticWord> {
+    let index = current_index();
+    index.note(Query::IdentityWord(identity));
+    index.static_word(identity)
 }
 
 pub(crate) fn static_word(identity: u32) -> StaticWord {
     if MODULE.with(|m| m.borrow().collecting) {
         return StaticWord::immediate(0);
     }
-    current_index()
-        .static_word(identity)
-        .expect("compiler identity in whole-image ordinal plan")
+    identity_word(identity).expect("compiler identity in whole-image ordinal plan")
 }
 pub(crate) fn request_symbol(identity: u32) -> String {
     format!("perry_layout_request_{identity}")
 }
 pub(crate) fn emit_request(module: &mut crate::module::LlModule, id: u32) {
-    let Some(word) = current_index().identity_word(id) else {
+    let Some(word) = identity_word(id) else {
         return;
     };
     if !MODULE.with(|m| m.borrow_mut().emitted_requests.insert(id)) {
@@ -1340,6 +1480,7 @@ pub(crate) fn emit_request(module: &mut crate::module::LlModule, id: u32) {
             .add_external_declaration(format!("@{symbol} = external hidden global {{ i32, i32 }}"));
         return;
     }
+    let word = word.number();
     module.add_coalesced_global(
         &symbol,
         format!("@{symbol} = weak_odr global {{ i32, i32 }} {{ i32 {id}, i32 {word} }}, align 4"),
@@ -1375,14 +1516,20 @@ pub fn declaration_surfaced(class: &perry_hir::Class) -> bool {
 /// R-CLASS-DECL-IMAGE: does the current plan's table name class `cid`'s
 /// declaration?
 pub(crate) fn class_decl_imaged(cid: u32) -> bool {
-    current_plan().class_decl_imaged(cid)
+    let index = current_index();
+    index.note(Query::ClassDeclImaged(cid));
+    index.plan.class_decl_imaged(cid)
 }
 
 /// R-CLASS-ROW: does the seed unit publish the records of `shape`, a class
 /// content, so that module init mints nothing for it?
 pub(crate) fn class_row_published(shape: &crate::BirthShape) -> bool {
-    matches!(shape.proto, crate::BirthProto::Class(cid)
-        if current_plan().class_rows.binary_search(&cid).is_ok())
+    let crate::BirthProto::Class(cid) = shape.proto else {
+        return false;
+    };
+    let index = current_index();
+    index.note(Query::ClassRow(cid));
+    index.class_row(cid)
 }
 
 /// The content a class of birth content `birth` is born on before its
@@ -1399,32 +1546,18 @@ pub(crate) fn deferred_content(birth: &crate::BirthShape, live: u32) -> crate::B
 
 pub(crate) fn deferred_word(birth: &crate::BirthShape, live: u32) -> (u32, StaticWord) {
     let content = deferred_content(birth, live);
-    let plan = current_plan();
+    let index = current_index();
     if content.is_empty_ordinary() {
-        if let (Some(&id), Some(word)) = (
-            plan.empty_ordinary.first(),
-            plan.empty_ordinary
-                .first()
-                .and_then(|id| current_index().static_word(*id)),
-        ) {
-            return (id, word);
+        index.note(Query::EmptyOrdinary);
+        if let Some(found) = index.empty_ordinary() {
+            return found;
         }
     }
-    let entry = plan
-        .entries
-        .iter()
-        .find(|e| {
-            matches!(&e.key,
-        LayoutKey::Identity(_, shape) if *shape == content)
-        })
-        .expect("deferred width has a static ordinal");
-    let id = entry.requested_shape_id;
-    (
-        id,
-        current_index()
-            .static_word(id)
-            .expect("an identity of the plan"),
-    )
+    let hash = hash_of(&content);
+    index.note(Query::ContentWord(hash));
+    index
+        .content_word(hash)
+        .expect("deferred width has a static ordinal")
 }
 
 #[cfg(test)]
@@ -1501,11 +1634,11 @@ mod descriptor_input_tests {
     fn a_descriptor_without_a_carried_word_takes_no_row() {
         let inputs = collect("m", || {
             assert_eq!(
-                descriptor_word("dead", "k".into(), 0, false, false, 0).word,
+                descriptor_word("dead", "k".into(), 0, false, false, 0).number(),
                 0
             );
             assert_eq!(
-                descriptor_word("live", "k".into(), 0, false, true, 0).word,
+                descriptor_word("live", "k".into(), 0, false, true, 0).number(),
                 0
             );
         });
