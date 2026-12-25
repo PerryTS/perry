@@ -41,8 +41,9 @@ pub(super) fn owners(ctx: &CompilationContext, path: &Path) -> Vec<(String, Stri
     let Some(owners) = ctx.imported_const_owners.get(path) else {
         return Vec::new();
     };
-    let prefix =
-        |owner| perry_codegen::symbol_names::module_prefix(&ctx.native_modules[owner].name);
+    let prefix = |owner: &PathBuf| {
+        perry_codegen::symbol_names::module_prefix(&ctx.native_modules[owner].name)
+    };
     owners
         .iter()
         .map(|(owner, binding)| (prefix(owner), binding.clone()))

@@ -11,11 +11,11 @@
 //! A module with an edge this compile does not see the other end of (an
 //! interpreted or unresolved target) keeps what lowering gave it.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use perry_hir::lower::module_tdz;
-use perry_hir::{Export, Module, ModuleKind};
+use perry_hir::{Export, ModuleKind};
 
 use super::CompilationContext;
 
@@ -30,7 +30,7 @@ pub(super) fn apply(ctx: &mut CompilationContext) {
 
 /// `edges`: each module's load edges, `None` when some lead outside what
 /// this compile sees.
-fn relax(modules: &mut BTreeMap<PathBuf, Module>, edges: &HashMap<PathBuf, Option<Vec<PathBuf>>>) {
+fn relax(modules: &mut perry_hir::ModuleMap, edges: &HashMap<PathBuf, Option<Vec<PathBuf>>>) {
     let paths: Vec<PathBuf> = modules.keys().cloned().collect();
     let known: HashMap<PathBuf, Vec<PathBuf>> = edges
         .iter()

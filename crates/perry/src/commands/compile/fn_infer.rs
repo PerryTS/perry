@@ -11,10 +11,9 @@
 //! - `PERRY_FNINFER_STRICT=1`: strict mode (field reads and unresolved call
 //!   results are `Any`).
 
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-pub(crate) fn dump(modules: &BTreeMap<PathBuf, perry_hir::Module>) {
+pub(crate) fn dump(modules: &perry_hir::ModuleMap) {
     let Some(path) = std::env::var_os("PERRY_FNINFER_DUMP") else {
         return;
     };
@@ -45,7 +44,7 @@ pub(crate) fn dump(modules: &BTreeMap<PathBuf, perry_hir::Module>) {
 /// into every module's HIR before codegen, where the declared type is
 /// `any`. Codegen treats them like TypeScript annotations: candidates that
 /// the guarded clone machinery proves at entry. Off by default.
-pub(crate) fn apply(modules: &mut BTreeMap<PathBuf, perry_hir::Module>) {
+pub(crate) fn apply(modules: &mut perry_hir::ModuleMap) {
     use perry_hir::analysis::fn_infer::{
         apply_param_types, infer_module, ApplyPolicy, InferConfig,
     };

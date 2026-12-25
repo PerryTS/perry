@@ -3,7 +3,7 @@
 //! Walks all HIR modules and replaces string literals in UI component calls
 //! with I18nString nodes that reference the global i18n string table.
 
-use perry_hir::{Expr, Module, Stmt};
+use perry_hir::{Expr, Stmt};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// UI widget constructors whose first argument is a localizable string.
@@ -68,7 +68,7 @@ pub struct I18nStringTable {
 /// Walks every HIR module, finds string literals in UI widget constructor calls,
 /// and replaces them with `Expr::I18nString` referencing the global string table.
 pub fn apply_i18n(
-    modules: &mut BTreeMap<std::path::PathBuf, Module>,
+    modules: &mut perry_hir::ModuleMap,
     config: &I18nConfig,
     translations: &BTreeMap<String, BTreeMap<String, String>>,
 ) -> I18nStringTable {
@@ -901,7 +901,7 @@ mod tests {
             "setter",
             "computed-member",
         ];
-        let mut module = Module::new("test");
+        let mut module = perry_hir::Module::new("test");
         module.classes.push(class.clone());
         let translations = BTreeMap::from([(
             "en".into(),
@@ -917,7 +917,7 @@ mod tests {
             currencies: HashMap::new(),
         };
 
-        let mut modules = BTreeMap::from([(std::path::PathBuf::from("test"), module)]);
+        let mut modules = perry_hir::ModuleMap::from([(std::path::PathBuf::from("test"), module)]);
         let table = apply_i18n(&mut modules, &config, &translations);
 
         assert_eq!(table.keys, expected);
