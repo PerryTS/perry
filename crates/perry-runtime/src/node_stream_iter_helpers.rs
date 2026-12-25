@@ -434,9 +434,8 @@ pub(super) extern "C" fn ns_to_array_abort(
     let scope = crate::gc::RuntimeHandleScope::new();
     let closure = scope.root_nanbox_f64(box_pointer(closure as *const u8));
     let state = || raw_ptr_from_value(closure.get_nanbox_f64()) as *const ClosureHeader;
-    let stream = js_closure_get_capture_f64(state(), 1);
     let err = abort_error();
-    destroy_stream(stream, err);
+    destroy_stream(js_closure_get_capture_f64(state(), 1), err);
     let err = abort_error();
     let result = promise_from_capture(state(), 0);
     if !result.is_null() {

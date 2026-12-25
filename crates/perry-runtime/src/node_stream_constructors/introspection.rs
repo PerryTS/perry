@@ -225,6 +225,33 @@ pub(crate) fn attach_abort_signal(signal: f64, stream: f64) {
         abort,
         listener.get_nanbox_f64(),
     );
+    // node's `eos(stream, disposable[SymbolDispose])`: a finished stream leaves
+    // the signal, and its abort error counts as handled.
+    let let_go = rooted_closure(
+        &scope,
+        crate::fn_info!(ns_stream_let_go_of_signal, 0; with_declared(0)),
+        &[&signal, &listener],
+    );
+    super::pipeline::add_finished_cleanup_completion_listener(
+        stream.get_nanbox_f64(),
+        let_go.get_nanbox_f64(),
+    );
+}
+
+extern "C" fn ns_stream_let_go_of_signal(
+    closure: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+) -> f64 {
+    let signal = crate::closure::js_closure_get_capture_f64(closure, 0);
+    let listener = crate::closure::js_closure_get_capture_f64(closure, 1);
+    if let Some(signal) = object_ptr_from_value(signal) {
+        crate::event_target_hook_slots::js_abort_signal_remove_listener(
+            signal,
+            literal_string_value(b"abort"),
+            listener,
+        );
+    }
+    f64::from_bits(TAG_UNDEFINED)
 }
 
 /// #1541: `stream.addAbortSignal(signal, stream)` — wire an AbortSignal so
