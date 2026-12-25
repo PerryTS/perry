@@ -150,13 +150,15 @@ fn call_return(iterator: f64) {
     if object_ptr_from_value(iterator).is_none() {
         return;
     }
-    let answer = as_promise(catch_pipeline_throw(|| unsafe {
-        let key = crate::runtime_state_key!(b"return");
-        if is_callable_value(key.read_value(iterator)) {
-            key.call_value(iterator, std::ptr::null(), 0)
-        } else {
-            UNDEFINED
+    let scope = RuntimeHandleScope::new();
+    let iterator = scope.root_nanbox_f64(iterator);
+    let answer = as_promise(catch_pipeline_throw(|| {
+        let method = crate::runtime_state_key!(b"return").read_value(iterator.get_nanbox_f64());
+        if !is_callable_value(method) {
+            return UNDEFINED;
         }
+        let this = JsThis::from_f64(iterator.get_nanbox_f64());
+        unsafe { crate::closure::native_call_value_this(method, this, std::ptr::null(), 0) }
     }));
     crate::promise::mark_rejection_handled(promise_ptr(answer));
 }
@@ -171,12 +173,32 @@ fn close_source(op: &Operator<'_>) {
     call_return(op.get(Slot::Source));
 }
 
+/// `flatMap` leaves the iterable it gives out.
+fn close_inner(op: &Operator<'_>) {
+    let scope = RuntimeHandleScope::new();
+    let inner = scope.root_nanbox_f64(op.get(Slot::Inner));
+    op.set(Slot::Inner, UNDEFINED);
+    call_return(inner.get_nanbox_f64());
+}
+
+/// An iterator result as `(done, value)`; its getters can throw.
+fn read_result(result: f64) -> Result<(bool, f64), f64> {
+    let mut done = false;
+    let value = catch_pipeline_throw(|| {
+        let (ended, value) = consume_read_iter_result(result);
+        done = ended;
+        value
+    })?;
+    Ok((done, value))
+}
+
 /// The generator returns or throws: nothing comes after this result.
 fn finish(op: &Operator<'_>, outcome: Result<(), f64>) {
     let scope = RuntimeHandleScope::new();
     let error = outcome.err().map(|reason| scope.root_nanbox_f64(reason));
     op.mark(Slot::Over, true);
     op.mark(Slot::Sealed, true);
+    close_inner(op);
     close_source(op);
     match error {
         None => give(op, UNDEFINED, true),
@@ -269,8 +291,11 @@ fn read_source(op: &Operator<'_>) {
 extern "C" fn on_chunk(closure: *const ClosureHeader, _: JsThis, result: f64) -> f64 {
     let scope = RuntimeHandleScope::new();
     let op = Operator::captured(&scope, closure);
+    let (ended, chunk) = match read_result(result) {
+        Ok(read) => read,
+        Err(reason) => return source_failed(&op, reason),
+    };
     op.mark(Slot::Reading, false);
-    let (ended, chunk) = consume_read_iter_result(result);
     let chunk = scope.root_nanbox_f64(chunk);
     if ended {
         op.mark(Slot::SourceOver, true);
@@ -303,7 +328,10 @@ extern "C" fn on_chunk(closure: *const ClosureHeader, _: JsThis, result: f64) ->
 
 extern "C" fn on_source_failed(closure: *const ClosureHeader, _: JsThis, reason: f64) -> f64 {
     let scope = RuntimeHandleScope::new();
-    let op = Operator::captured(&scope, closure);
+    source_failed(&Operator::captured(&scope, closure), reason)
+}
+
+fn source_failed(op: &Operator<'_>, reason: f64) -> f64 {
     op.mark(Slot::Reading, false);
     op.mark(Slot::SourceOver, true);
     if op.is(Slot::Sealed) {
@@ -311,10 +339,10 @@ extern "C" fn on_source_failed(closure: *const ClosureHeader, _: JsThis, reason:
     }
     let kind = op.get(Slot::Kind);
     if kind == TAKE || kind == DROP {
-        finish(&op, Err(reason));
+        finish(op, Err(reason));
     } else {
         op.mark(Slot::Sealed, true);
-        queue(&op, rejected_promise(reason));
+        queue(op, rejected_promise(reason));
     }
     UNDEFINED
 }
@@ -474,7 +502,14 @@ extern "C" fn on_inner(closure: *const ClosureHeader, _: JsThis, result: f64) ->
     if op.is(Slot::Over) {
         return UNDEFINED;
     }
-    let (ended, value) = consume_read_iter_result(result);
+    let (ended, value) = match read_result(result) {
+        Ok(read) => read,
+        Err(reason) => {
+            op.set(Slot::Inner, UNDEFINED);
+            finish(&op, Err(reason));
+            return UNDEFINED;
+        }
+    };
     if ended {
         op.set(Slot::Inner, UNDEFINED);
         advance(&op);
@@ -544,9 +579,7 @@ extern "C" fn close(closure: *const ClosureHeader, _: JsThis) -> f64 {
     if !op.is(Slot::Over) {
         op.mark(Slot::Over, true);
         op.mark(Slot::Sealed, true);
-        let inner = scope.root_nanbox_f64(op.get(Slot::Inner));
-        op.set(Slot::Inner, UNDEFINED);
-        call_return(inner.get_nanbox_f64());
+        close_inner(&op);
         close_source(&op);
         if is_pending(op.get(Slot::Result)) {
             give(&op, UNDEFINED, true);
