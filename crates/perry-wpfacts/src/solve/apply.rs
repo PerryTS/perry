@@ -207,6 +207,7 @@ impl Model {
             | Cons::ArrayLenArg { .. }
             | Cons::ViewedBuffer { .. }
             | Cons::StrReplace { .. }
+            | Cons::TextOp { .. }
             | Cons::StrIndex { .. }
             | Cons::StrSubstring { .. }
             | Cons::StrAt { .. }

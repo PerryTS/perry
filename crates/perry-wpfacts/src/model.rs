@@ -2773,6 +2773,16 @@ pub struct Model {
     /// of a String is any one-unit String, a `replace` is exact for one
     /// constant per operand only (rule R-STR-FINITE off).
     pub str_finite_sabotage: bool,
+    /// The native method runs on what ToString (22.1.3 `String.prototype`
+    /// methods) or unboxing makes of a receiver that is not that primitive
+    /// (`builtins::converted_method`): the String entries of the call's
+    /// `this` node are not the text the method works on.
+    pub(crate) this_converted: bool,
+    /// Negative controls of rule R-HTML-WRAP (`PERRY_FACTS_SABOTAGE`):
+    /// `htmltag` gives `sub` the tag of `sup`, `htmlrun` wraps constants the
+    /// solver made too, `textthis` reads the `this` node of a converted
+    /// receiver, `normkeep` keeps the whole known prefix in `normalize`.
+    pub(crate) text_sabotage: Option<&'static str>,
     /// Negative control (`PERRY_FACTS_SABOTAGE=borniter`): an iterator a
     /// realm declaration makes is an opaque object of its prototype (rule
     /// R-BORN-ITER off).

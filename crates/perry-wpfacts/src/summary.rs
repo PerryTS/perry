@@ -131,12 +131,15 @@ pub enum Deferred {
 }
 
 /// The receiver a native method runs on: a token's own builtin behaviour,
-/// a prototype's methods with `this` = the origin token, or a primitive's.
+/// a prototype's methods with `this` = the origin token, a primitive's, or
+/// those of the primitive kinds ToString / unboxing makes of a receiver that
+/// is no such primitive (`builtins::converted_method`).
 #[derive(Clone, Copy, Debug)]
 pub enum NativeRecv {
     Own(Tok),
     Proto(Tok, Tok),
     Prim(u16),
+    Converted(u16),
 }
 
 /// Slot, tokens, primitive mask, own-test refutation, and the string

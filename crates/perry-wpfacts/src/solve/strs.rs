@@ -34,7 +34,7 @@ pub(crate) const EXCL_MARK: &str = "\u{1}excl\u{1}";
 /// prefix entry of `p` (`atom_prefix`) and an exclusion entry of
 /// `E \ chars(p)` and `s` (`atom_excl`) at once.
 pub(crate) const PFXEXCL_MARK: &str = "\u{1}pfxexcl\u{1}";
-const PLUS_PREFIXES_K: usize = 256;
+pub(super) const PLUS_PREFIXES_K: usize = 256;
 /// ToString of `undefined`, `null`, `true` and `false` (ECMA-262 7.1.17).
 const NAMED_TEXTS: [&str; 4] = ["undefined", "null", "true", "false"];
 /// Every character of a Number's text (ECMA-262 6.1.6.1.20: digits, the
@@ -3046,6 +3046,26 @@ pub(crate) fn index_string(s: &str) -> bool {
     s.parse::<u64>().is_ok_and(|v| v < u32::MAX as u64)
 }
 
+/// A WhiteSpace or LineTerminator code point (ECMA-262 12.2, 12.3), what
+/// TrimString (22.1.3.32.1) and StringToNumber strip.
+pub(super) fn str_white_space(c: char) -> bool {
+    matches!(
+        c,
+        '\u{9}'
+            | '\u{b}'
+            | '\u{c}'
+            | '\u{feff}'
+            | '\u{a}'
+            | '\u{d}'
+            | '\u{2028}'
+            | '\u{2029}'
+            | '\u{20}'
+            | '\u{a0}'
+            | '\u{1680}'
+            | '\u{2000}'..='\u{200a}' | '\u{202f}' | '\u{205f}' | '\u{3000}'
+    )
+}
+
 /// ToIntegerOrInfinity(ToNumber(s)) of a String (ECMA-262 7.1.5, 7.1.4.1.1
 /// StringToNumber, 7.1.4.1.2 RoundMVResult): StrWhiteSpaceChar trimmed;
 /// empty is 0; StrNumericLiteral (a NonDecimalIntegerLiteral with no
@@ -3055,24 +3075,7 @@ pub(crate) fn index_string(s: &str) -> bool {
 /// safe range: callers clamp to a String length, so the same).
 fn str_to_integer(s: &str) -> i64 {
     const LIM: f64 = 9007199254740992.0;
-    let ws = |c: char| {
-        matches!(
-            c,
-            '\u{9}'
-                | '\u{b}'
-                | '\u{c}'
-                | '\u{feff}'
-                | '\u{a}'
-                | '\u{d}'
-                | '\u{2028}'
-                | '\u{2029}'
-                | '\u{20}'
-                | '\u{a0}'
-                | '\u{1680}'
-                | '\u{2000}'..='\u{200a}' | '\u{202f}' | '\u{205f}' | '\u{3000}'
-        )
-    };
-    let t = s.trim_matches(ws);
+    let t = s.trim_matches(str_white_space);
     let sat = |f: f64| -> i64 {
         if f.is_nan() {
             0

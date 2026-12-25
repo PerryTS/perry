@@ -138,6 +138,9 @@ impl Model {
                     self.add_s(dst, &[], prim::STR, s);
                 }
             }
+            // Rule R-HTML-WRAP: CreateHTML, normalize and trim of the String
+            // entries of the receiver.
+            Cons::TextOp { dst, recv, arg, op } => self.text_op(dst, recv, arg, op),
             // Rules KEY2a / KEY2b: indexOf / lastIndexOf and substring of
             // constants.
             Cons::StrIndex {
