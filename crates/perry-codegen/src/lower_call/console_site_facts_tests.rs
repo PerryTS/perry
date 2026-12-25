@@ -8,7 +8,6 @@
 //! Each test compiles one module twice, the same HIR with and without the
 //! site's proof, so the only input that differs is the proof.
 
-use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use perry_hir::types::Type;
@@ -47,8 +46,8 @@ fn compile_with_site(body: Vec<Stmt>, proven: &[u32], key: &str, flags: u16) -> 
             flags,
         )]
         .into(),
-        native_member_calls: proven.iter().copied().collect::<BTreeSet<u32>>(),
-        namespace_pair_arms: true,
+        native_member_calls: proven.iter().copied().collect(),
+        namespace_pair_arms: true.into(),
         ..Default::default()
     };
     let opts = crate::CompileOptions {

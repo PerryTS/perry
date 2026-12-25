@@ -1455,7 +1455,7 @@ fn collect_array_facts(
 
 #[derive(Default)]
 struct ArrayFactCollector<'a> {
-    quiet_ta_store_keys: Option<&'a std::collections::BTreeSet<u32>>,
+    quiet_ta_store_keys: Option<&'a dyn crate::read_log::AskedIds>,
     local_kinds: HashMap<u32, ArrayKindFact>,
     aliases: HashMap<u32, u32>,
     aliased_locals: HashSet<u32>,

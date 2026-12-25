@@ -473,7 +473,7 @@ fn load_call<'e>(ctx: &FnCtx<'_>, e: &'e Expr) -> Option<&'e [Expr]> {
             };
             let callee = perry_hir::namespace_pairs::pair_callee(ns, then_expr)?;
             if ns != "Atomics"
-                || !ctx.wpfacts.namespace_pair_arms
+                || !ctx.wpfacts.namespace_pair_arms.get()
                 || !crate::builtin_proto::native_member_proven(ctx, callee)
             {
                 return None;

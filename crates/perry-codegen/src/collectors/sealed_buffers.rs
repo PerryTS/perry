@@ -30,7 +30,9 @@
 //! the EXPOSED set; consumers combine "not exposed" with their own binding
 //! proof (single immutable `let`, fresh construction).
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+#[cfg(test)]
+use std::collections::BTreeSet;
+use std::collections::{HashMap, HashSet};
 
 use perry_hir::{BinaryOp, Expr, Module, Stmt};
 
@@ -62,14 +64,17 @@ pub(crate) struct BufferExposure {
 /// keeps the buffer sealed: an unproven one may run a patched
 /// `Buffer.prototype` reader with the buffer as `this`.
 #[cfg(test)]
-pub(crate) fn buffer_exposure(hir: &Module, native_member_calls: &BTreeSet<u32>) -> BufferExposure {
+pub(crate) fn buffer_exposure(
+    hir: &Module,
+    native_member_calls: &dyn crate::read_log::AskedIds,
+) -> BufferExposure {
     buffer_exposure_with_keys(hir, native_member_calls, &BTreeSet::new())
 }
 
 pub(crate) fn buffer_exposure_with_keys(
     hir: &Module,
-    native_member_calls: &BTreeSet<u32>,
-    store_keys: &BTreeSet<u32>,
+    native_member_calls: &dyn crate::read_log::AskedIds,
+    store_keys: &dyn crate::read_log::AskedIds,
 ) -> BufferExposure {
     let mut scan = Scan {
         proven: Some(native_member_calls),
@@ -218,15 +223,19 @@ pub(crate) fn buffer_exposure_with_keys(
 /// It flags every exposing use the module scan found (and more: a key or a
 /// call argument whose proof needs module facts counts as exposing here).
 #[cfg(test)]
-pub(crate) fn stmt_may_expose(stmt: &Stmt, id: u32, native_member_calls: &BTreeSet<u32>) -> bool {
+pub(crate) fn stmt_may_expose(
+    stmt: &Stmt,
+    id: u32,
+    native_member_calls: &dyn crate::read_log::AskedIds,
+) -> bool {
     stmt_may_expose_with_keys(stmt, id, native_member_calls, &BTreeSet::new())
 }
 
 pub(crate) fn stmt_may_expose_with_keys(
     stmt: &Stmt,
     id: u32,
-    native_member_calls: &BTreeSet<u32>,
-    store_keys: &BTreeSet<u32>,
+    native_member_calls: &dyn crate::read_log::AskedIds,
+    store_keys: &dyn crate::read_log::AskedIds,
 ) -> bool {
     let mut probe = Probe {
         id,
@@ -241,13 +250,13 @@ pub(crate) fn stmt_may_expose_with_keys(
 struct Probe<'p> {
     id: u32,
     found: bool,
-    proven: &'p BTreeSet<u32>,
-    store_keys: &'p BTreeSet<u32>,
+    proven: &'p dyn crate::read_log::AskedIds,
+    store_keys: &'p dyn crate::read_log::AskedIds,
 }
 
 /// A never-string key may still be `undefined` or a Boolean. A setter
 /// receives the view and can transfer its backing before the next access.
-fn interceptable_store(e: &Expr, proven: &BTreeSet<u32>) -> bool {
+fn interceptable_store(e: &Expr, proven: &dyn crate::read_log::AskedIds) -> bool {
     let (key, offset) = match e {
         Expr::IndexSet {
             index,
@@ -485,8 +494,8 @@ impl Probe<'_> {
 #[derive(Default)]
 struct Scan<'a> {
     /// The module's proven method sites (`buffer_exposure`).
-    proven: Option<&'a BTreeSet<u32>>,
-    store_keys: Option<&'a BTreeSet<u32>>,
+    proven: Option<&'a dyn crate::read_log::AskedIds>,
+    store_keys: Option<&'a dyn crate::read_log::AskedIds>,
     /// Writes without a whole-program proof. Decide after seeing every
     /// assignment and direct call in the module.
     stores: Vec<(u32, &'a Expr, u32)>,

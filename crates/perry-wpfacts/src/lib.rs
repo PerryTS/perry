@@ -542,7 +542,6 @@ pub struct ProgramFacts {
     /// includes by its `*_top`/`*_num` bits (`ShadowWrites::inst_named`,
     /// `proto_named`), held once. Empty when the solve aborted.
     pub shadow_lists: ShadowLists,
-    module_digests: Vec<u64>,
     /// FRAMECL S0: the closure literals passed as arguments, judged by the
     /// whole-program parameter fates (`frame_closures`). Census only.
     pub frame_closures: frame_closures::FrameClosures,
@@ -2215,12 +2214,10 @@ fn compute_act<'a>(
         tok_names,
         bindings,
         indexed_metadata_unwritten: !g.m.aborted && g.m.native_writes.is_empty(),
-        module_digests: Vec::new(),
         frame_closures: Default::default(),
         unread_methods: method_identity::unread(&g.m, &sorted),
     };
     derive::dispatch::certify(&mut pf, &g, cfg);
-    pf.module_digests = dump::module_digests(&pf);
     pf
 }
 

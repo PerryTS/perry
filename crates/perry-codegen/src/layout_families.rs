@@ -2491,12 +2491,12 @@ impl ProgramLayouts {
         }
         self.families
             .answer(query, id_key)
-            .or_else(|| self.literal_families.answer(query))
+            .or_else(|| self.literal_families.answer_noted(query))
             .or_else(|| self.literal_keys.answer(query, id_key))
             .or_else(|| self.family_owner.answer(query, id_key))
             .or_else(|| self.colored.answer(query, name_key))
-            .or_else(|| self.run_once_evaluated.answer(query))
-            .or_else(|| self.fresh_templates.answer(query))
+            .or_else(|| self.run_once_evaluated.answer_noted(query))
+            .or_else(|| self.fresh_templates.answer_noted(query))
     }
 
     /// The header form predicted for the objects this record describes (`HeaderForm`:

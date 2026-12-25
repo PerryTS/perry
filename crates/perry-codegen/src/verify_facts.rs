@@ -217,7 +217,7 @@ pub(crate) fn family_global_read(ctx: &mut FnCtx<'_>, name: &str) {
         return;
     }
     use perry_runtime_manifest::families;
-    let claimed = families::entry_families(name).unwrap_or(0) & ctx.wpfacts.family_never;
+    let claimed = families::entry_families(name).unwrap_or(0) & ctx.wpfacts.family_never.get();
     if claimed == 0 || families::entry_root(name) != name {
         return;
     }
@@ -755,16 +755,30 @@ mod callable_state_tests {
 fn inactive(id: u32, name: &str) -> bool {
     BODIES.with(|b| {
         let b = b.borrow();
-        let Some((module, bodies)) = b.as_ref() else {
-            return false;
-        };
-        let name = if id == u32::MAX {
-            format!("{module}:{name}")
-        } else {
-            String::new()
-        };
-        bodies.get(&(id, name)) == Some(&false)
+        let inactive = b
+            .as_ref()
+            .is_some_and(|(module, bodies)| is_inactive(module, bodies, id, name));
+        crate::read_log::note(
+            || crate::read_log::Query::InactiveBody(id, name.to_string()),
+            || crate::read_log::answer_hash(&inactive),
+        );
+        inactive
     })
+}
+
+/// [`inactive`] in the classifications of `module`.
+pub(crate) fn is_inactive(
+    module: &str,
+    bodies: &std::collections::BTreeMap<(u32, String), bool>,
+    id: u32,
+    name: &str,
+) -> bool {
+    let name = if id == u32::MAX {
+        format!("{module}:{name}")
+    } else {
+        String::new()
+    };
+    bodies.get(&(id, name)) == Some(&false)
 }
 
 /// Removal: an inactive body's entry traps. `llvm.trap` is noreturn, so the

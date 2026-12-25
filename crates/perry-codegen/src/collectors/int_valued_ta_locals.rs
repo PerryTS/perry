@@ -819,7 +819,7 @@ pub fn collect_int_valued_ta_locals(
     binding_types: &HashMap<u32, HirType>,
     extra_ta_lens: &HashMap<u32, i64>,
     guarded_number_arrays: &HashSet<u32>,
-    numeric_store_keys: &std::collections::BTreeSet<u32>,
+    numeric_store_keys: &dyn crate::read_log::AskedIds,
     // What proves a typed-array receiver ([`Proofs`]).
     spec_ta_params: &HashSet<u32>,
     module_global_proven_types: &HashMap<u32, HirType>,
@@ -1023,7 +1023,7 @@ pub fn collect_int_valued_ta_locals(
 struct AdditiveCtx<'a> {
     /// What proves a store's receiver.
     proofs: &'a Proofs<'a>,
-    numeric_store_keys: &'a std::collections::BTreeSet<u32>,
+    numeric_store_keys: &'a dyn crate::read_log::AskedIds,
     ta_lens: &'a HashMap<u32, i64>,
     pool: &'a HashSet<u32>,
     /// Guarded-array candidates whose first write is the possibly-undefined

@@ -23,7 +23,10 @@ fn diagnostic_capture_is_observational_and_off_by_default() {
     );
     assert!(off.diagnostics.is_empty());
     assert!(!on.diagnostics.is_empty());
-    assert_eq!(off.module_digests, on.module_digests);
+    assert_eq!(
+        crate::dump::module_digests(&off),
+        crate::dump::module_digests(&on)
+    );
     assert_eq!(format!("{:?}", off.bindings), format!("{:?}", on.bindings));
     let legacy = |p: &ProgramFacts| {
         p.dump_text()

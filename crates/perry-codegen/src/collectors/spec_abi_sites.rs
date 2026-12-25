@@ -1482,9 +1482,9 @@ pub fn collect_spec_abi_facts(hir: &Module) -> SpecAbiModuleFacts {
     collect_spec_abi_facts_with(
         hir,
         &super::definite_init::collect(hir),
-        &Default::default(),
-        &Default::default(),
-        &Default::default(),
+        &std::collections::BTreeSet::new(),
+        &std::collections::BTreeSet::new(),
+        &std::collections::BTreeSet::new(),
     )
 }
 
@@ -1495,8 +1495,8 @@ pub fn collect_spec_abi_facts_with(
     hir: &Module,
     definite: &super::DefiniteInit,
     proven_int32: &std::collections::BTreeSet<u32>,
-    native_member_calls: &std::collections::BTreeSet<u32>,
-    store_keys: &std::collections::BTreeSet<u32>,
+    native_member_calls: &dyn crate::read_log::AskedIds,
+    store_keys: &dyn crate::read_log::AskedIds,
 ) -> SpecAbiModuleFacts {
     let mut scan = scan_whole_module(hir);
 

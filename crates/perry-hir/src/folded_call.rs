@@ -38,7 +38,9 @@ pub struct FoldedCall<'a> {
 /// kinds never share a key (a member chain `x.m().m()` starts its callee
 /// read and its receiver at one offset), and the facts hold a verdict for a
 /// key only when every site recorded under it has that verdict.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum Site {
     /// The byte offset of the callee `PropertyGet` of an unfolded call.
     Callee(u32),

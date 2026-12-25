@@ -693,7 +693,7 @@ pub(super) fn compile_module_entry(
         }
         // The family claim: the families the facts say are never created or
         // observed, for the instrumented runtime's witnesses.
-        if crate::verify_facts::family_claims_on() && cross_module.wpfacts.family_never != 0 {
+        if crate::verify_facts::family_claims_on() && cross_module.wpfacts.family_never.get() != 0 {
             let site = crate::verify_facts::raw_entry_site(
                 "__perry_family",
                 "main",
@@ -703,7 +703,10 @@ pub(super) fn compile_module_entry(
             main.block_mut(0).unwrap().call_void(
                 "perry_verify_facts_families",
                 &[
-                    (I64, &(cross_module.wpfacts.family_never as i64).to_string()),
+                    (
+                        I64,
+                        &(cross_module.wpfacts.family_never.get() as i64).to_string(),
+                    ),
                     (I64, &site.pointer),
                     (I64, site.len.as_deref().unwrap()),
                 ],

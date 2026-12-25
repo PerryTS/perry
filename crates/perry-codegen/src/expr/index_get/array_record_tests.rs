@@ -978,7 +978,7 @@ fn ir_proven(proven: bool, expr: Expr) -> String {
         construct_only: false,
     });
     let elision = ElisionFacts {
-        array_iterator_close_unwritten: proven,
+        array_iterator_close_unwritten: proven.into(),
         ..Default::default()
     };
     String::from_utf8(

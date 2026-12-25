@@ -170,7 +170,7 @@ pub use program_facts_view::{
     FactsElemRep, FactsElementRead, FactsEnc, FactsField, FactsFieldReadCall, FactsIndexedOwner,
     FactsNumericExpr, FactsNumericFunction, FactsRecRep, FactsRecordBirth, FactsRecordFn,
     FactsRecordLanes, FactsRecordLayout, FactsRecv, FactsRep, FactsResume, FactsSignature,
-    ProgramFactsView,
+    FactsTable, ProgramFactsView,
 };
 #[cfg(test)]
 mod ordinary_param_guard_tests;
@@ -774,7 +774,11 @@ fn lower_module(
     module_dispatch_facts.install_imported_return_shapes(imported_return_shapes);
     module_dispatch_facts.install_array_record_protocol_dead(
         crate::expr::array_iteration_facts(&opts.program_facts.elision) == 0
-            && opts.program_facts.elision.array_iterator_close_unwritten,
+            && opts
+                .program_facts
+                .elision
+                .array_iterator_close_unwritten
+                .get(),
     );
     let method_abi_routes::MethodAbiRoutes {
         typed_f64_methods,

@@ -453,24 +453,29 @@ fn compute_object_cache_key_with_env(
         "program_class_shape_ids",
         &format!("{:?}", opts.program_class_shape_ids),
     );
-    // wpfacts (design section 7): the digest of the whole-program facts this
-    // module can observe, and its contract-build claims section. A fact
-    // change recompiles exactly the modules that can see it.
+    // A contract build's claims about the classes this module defines.
     h.field(
-        "program_facts",
+        "contract_section",
         &format!(
-            "{:016x}:{}:{:016x}",
-            opts.program_facts.digest,
+            "{}:{:016x}",
             opts.program_facts.contract_section.len(),
             section_hash(&opts.program_facts.contract_section)
+        ),
+    );
+    // A verification build checks every claim at its site, used or not.
+    h.field(
+        "verification",
+        &format!(
+            "{:?}{:?}",
+            opts.program_facts.verification_sites, opts.program_facts.verification_native
         ),
     );
     h.field(
         "dynamic_code_reach",
         &format!("{:?}", opts.program_facts.dynamic_code_reach),
     );
-    // The layout plan, the class layouts, the prototype census and the shadow
-    // writes are not here: a module depends on the answers it asked them, which
+    // The layout plan, the class layouts, the prototype census, the shadow
+    // writes and the program facts are not here: a module depends on the answers it asked them, which
     // its entry keeps (`object_cache::reads`).
     // The runtime call-effect table decides which calls become statepoints,
     // leaf-marked calls and plain calls rather than invokes: a module

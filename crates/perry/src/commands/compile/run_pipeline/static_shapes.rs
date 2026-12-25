@@ -140,7 +140,7 @@ pub(super) fn assign<'a>(
                         &accessor_symbol,
                     );
                     std::sync::Arc::make_mut(&mut opts.program_facts.elision).namespace_pair_arms =
-                        ctx.patched_builtins.namespace_pairs_by_verdict();
+                        ctx.patched_builtins.namespace_pairs_by_verdict().into();
                     let births = perry_codegen::module_birth_shapes(hir_module, opts)
                         .map_err(|e| format!("{}: {e:#}", path.display()))?;
                     descriptor_inputs
