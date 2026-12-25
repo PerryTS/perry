@@ -1,0 +1,1 @@
+**Compile speed**: an edit of one module leaves more cached objects in use. A module depends on the object-literal class of each of its own variables instead of on every class layout of the program, and on whether `performance.now()` is the clock or the stdio streams are left out only where it reads them.

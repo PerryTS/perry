@@ -100,7 +100,7 @@ pub(crate) fn begin(
     let class_id = if let Some(class) = class {
         *ctx.class_ids.get(&class)?
     } else if let perry_hir::Expr::LocalGet(id) = object {
-        *ctx.receiver_families.get(id)?
+        ctx.receiver_families.candidate(&ctx.program_layouts, *id)?
     } else {
         return None;
     };
