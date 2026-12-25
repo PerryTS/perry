@@ -921,7 +921,12 @@ extern "C" fn ns_readable_iterator_next(
     }
 
     let closed = super::state_record::reads_after_close(stream.get_nanbox_f64());
-    if closed && readable_chunks_nonempty(stream.get_nanbox_f64()) {
+    // A stream with one live side is not `destroyed` in node, and its loop first
+    // reads what a destroyed state still holds.
+    let half = cut
+        && super::state_record::sides_differ(stream.get_nanbox_f64())
+        && !writable_destroyed(stream.get_nanbox_f64());
+    if (closed || half) && readable_chunks_nonempty(stream.get_nanbox_f64()) {
         let undefined = f64::from_bits(TAG_UNDEFINED);
         let chunk = read_stream_with_size_arg(stream.get_nanbox_f64(), undefined);
         if chunk.to_bits() != TAG_NULL {

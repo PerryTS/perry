@@ -89,6 +89,18 @@ for (const kind of ["PassThrough", "Duplex"]) {
   }
 }
 
+// A loop reads the chunks of a destroyed state before it fails.
+for (const error of [undefined, new Error("donor")]) {
+  const other = source("a", "b");
+  other.on("error", () => {}).destroy(error);
+  await settle();
+  const stream = kinds.PassThrough().on("error", () => {});
+  stream._readableState = other._readableState;
+  let text = "";
+  const loop = async () => { for await (const chunk of stream) text += chunk; return "done"; };
+  console.log("loop over a destroyed state:", await limit(loop().catch((reason) => reason.code ?? reason.message)), text);
+}
+
 // destroy() asks the flag of both sides, as the program left it.
 for (const how of ["not written", "after", "before", "donor", "own"]) {
   const stream = kinds.Duplex();
