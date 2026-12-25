@@ -122,3 +122,13 @@ A new gate has never been green: run it once, then make it required.
 ## GC knob kill-policy (binding)
 
 Every GC env knob has a required CI arm exercising its OFF state, or it is deleted after one release of soak. At most one diagnostic-only knob may exist at a time, labelled untested. When a knob's off-state stops being exercised, delete the off-state and the code behind it.
+
+## Reading JSON output
+
+- Check the producer's output format. A stream of JSON objects is not
+  necessarily JSONL: an object can span lines. Keep stderr separate. For a
+  small capture with jq available, use `jq -s` to parse all values, filter
+  for the intended job and state, then take the last match. Check for no
+  match and a nonzero exit. In Python, advance `JSONDecoder.raw_decode`
+  by its returned offset, skipping whitespace between values. Don't
+  discard malformed input or stop at the first successful decode.
