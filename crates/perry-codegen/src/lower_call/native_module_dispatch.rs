@@ -13,7 +13,7 @@ use crate::native_value::{
     materialize_native_handle_to_js_value, materialize_promise_boundary_to_js_value, LoweredValue,
     MaterializationReason,
 };
-use crate::types::{DOUBLE, I32, I64, PTR};
+use crate::types::{DOUBLE, I1, I32, I64, PTR};
 
 use super::{NativeArgKind, NativeModSig, NativeRetKind, NATIVE_MODULE_TABLE};
 
@@ -505,7 +505,7 @@ fn receiver_is_of_row(
     argc: usize,
     receiver: &str,
 ) -> Option<String> {
-    let test = match kind {
+    let (test, births) = match kind {
         NativeRowReceiver::Object => return None,
         NativeRowReceiver::Handle => {
             let blk = ctx.block();
@@ -514,8 +514,14 @@ fn receiver_is_of_row(
             let handle = (crate::nanbox::HANDLE_TAG >> 48).to_string();
             return Some(blk.icmp_eq(I64, &tag, &handle));
         }
-        NativeRowReceiver::Transport => "js_native_transport_is_own",
-        NativeRowReceiver::Stream => "js_node_stream_is_own_instance",
+        NativeRowReceiver::Transport => (
+            "js_native_transport_is_own",
+            &["SERVER_RESPONSE", "INCOMING_MESSAGE"][..],
+        ),
+        NativeRowReceiver::Stream => (
+            "js_node_stream_is_own_instance",
+            &["READABLE", "WRITABLE", "DUPLEX", "TRANSFORM", "PASSTHROUGH"][..],
+        ),
         NativeRowReceiver::Worker => {
             let blk = ctx.block();
             let own = blk.call(I32, "js_worker_threads_is_worker", &[(DOUBLE, receiver)]);
@@ -524,10 +530,51 @@ fn receiver_is_of_row(
     };
     let (NativeRowMember::Get(name) | NativeRowMember::Set(name) | NativeRowMember::Call(name)) =
         native_row_member(sig.module, sig.method, argc);
+    let word_idx = ctx.new_block("native.word");
+    let walk_idx = ctx.new_cold_block("native.walk");
+    let own_idx = ctx.new_block("native.own");
+    let word_label = ctx.block_label(word_idx);
+    let walk_label = ctx.block_label(walk_idx);
+    let own_label = ctx.block_label(own_idx);
+
+    // A heap object: the pointer tag over an address past the handle band.
+    let floor = perry_abi::RECEIVER_HANDLE_FLOOR as u64;
+    let first = crate::nanbox::i64_literal(crate::nanbox::POINTER_TAG | floor);
+    let span = ((1u64 << 48) - floor).to_string();
+    let blk = ctx.block();
+    let bits = blk.bitcast_double_to_i64(receiver);
+    let past = blk.sub(I64, &bits, &first);
+    let is_object = blk.icmp_ult(I64, &past, &span);
+    blk.cond_br(&is_object, &word_label, &walk_label);
+
+    // An instance still on the shape of its birth has no member of the
+    // program's in front of the class's.
+    ctx.current_block = word_idx;
+    let blk = ctx.block();
+    let raw = blk.and(I64, &bits, crate::nanbox::POINTER_MASK_I64);
+    let word_addr = blk.add(I64, &raw, "4");
+    let word_ptr = blk.inttoptr(I64, &word_addr);
+    let word = blk.load(I32, &word_ptr);
+    let mut born = "false".to_string();
+    for birth in births {
+        let layout = perry_abi::native_layout_word(birth, 1) as i32;
+        let same = blk.icmp_eq(I32, &word, &layout.to_string());
+        born = blk.or(I1, &born, &same);
+    }
+    blk.cond_br(&born, &own_label, &walk_label);
+
+    ctx.current_block = walk_idx;
     let key = member_key(ctx, name);
     let blk = ctx.block();
     let own = blk.call(I32, test, &[(DOUBLE, receiver), (I64, &key)]);
-    Some(blk.icmp_ne(I32, &own, "0"))
+    let own = blk.icmp_ne(I32, &own, "0");
+    blk.br(&own_label);
+
+    ctx.current_block = own_idx;
+    Some(
+        ctx.block()
+            .phi(I1, &[("true", &word_label), (&own, &walk_label)]),
+    )
 }
 
 /// The bits of the property atom `name`.

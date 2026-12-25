@@ -101,16 +101,9 @@ pub(crate) fn init_readable_in_slots(this: f64) -> bool {
 pub unsafe extern "C" fn js_node_stream_is_own_instance(value: f64, key: u64) -> i32 {
     use crate::object::layout_probe::native_row;
     use crate::object::runtime_layouts as rl;
-    let own = matches!(
-        native_row::shape_word(value),
-        rl::PASSTHROUGH::WORD
-            | rl::TRANSFORM::WORD
-            | rl::DUPLEX::WORD
-            | rl::READABLE::WORD
-            | rl::WRITABLE::WORD
-    ) || native_row::reaches_native(value, key, |word| {
+    let own = native_row::reaches_native(value, key, |proto| {
         matches!(
-            word,
+            native_row::birth_layout(proto),
             rl::PASSTHROUGH_PROTOTYPE::WORD
                 | rl::TRANSFORM_PROTOTYPE::WORD
                 | rl::DUPLEX_PROTOTYPE::WORD

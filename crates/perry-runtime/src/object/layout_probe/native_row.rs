@@ -14,13 +14,12 @@ fn object_of(value: f64) -> Option<*const ObjectHeader> {
         .then_some(payload as *const ObjectHeader)
 }
 
-/// The shape word of the object `value` names: a native instance still on the
-/// word of its birth has no member of the program's.
+/// The class id of the object `value` names, or 0.
 #[inline(always)]
-pub(crate) fn shape_word(value: f64) -> u32 {
+pub(crate) fn class_id(value: f64) -> u32 {
     // SAFETY: a value's payload above the handle band is a live heap object,
-    // and every heap object has the word.
-    object_of(value).map_or(0, |obj| unsafe { (*obj).parent_class_id })
+    // and every heap object starts with the word.
+    object_of(value).map_or(0, |obj| unsafe { (*obj).class_id })
 }
 
 /// Is `key` proven to be no own property of `obj` (record `r`)?
@@ -49,9 +48,9 @@ unsafe fn lacks_own(
     }
 }
 
-/// Does a call of the atom `key_bits` on `value` reach a prototype whose shape
-/// word `is_native` accepts before any other object that has the key? The
-/// objects in front answer by shape. GC leaf.
+/// Does a call of the atom `key_bits` on `value` reach a prototype that
+/// `is_native` accepts before any other object that has the key? The objects
+/// in front answer by shape. GC leaf.
 ///
 /// # Safety
 /// `value` is a live value and `key_bits` a STRING-tagged property atom.
@@ -59,7 +58,7 @@ unsafe fn lacks_own(
 pub(crate) unsafe fn reaches_native(
     value: f64,
     key_bits: u64,
-    is_native: impl Fn(u32) -> bool,
+    is_native: impl Fn(*const ObjectHeader) -> bool,
 ) -> bool {
     let Some(mut obj) = object_of(value) else {
         return false;
@@ -77,14 +76,22 @@ pub(crate) unsafe fn reaches_native(
         let super::inherited::Next::Object(next) = link_of(dir, obj, r) else {
             return false;
         };
-        // A write to a native prototype leaves its word under the shadow bit.
-        let word = (*next).parent_class_id;
-        if is_native(crate::object::layout_desc::layout_id_of_word(word)) {
+        if is_native(next) {
             return true;
         }
         obj = next;
     }
     false
+}
+
+/// The native layout `proto` was born on: a write to a native prototype
+/// leaves its word under the shadow bit.
+///
+/// # Safety
+/// `proto` is a live object.
+#[inline(always)]
+pub(crate) unsafe fn birth_layout(proto: *const ObjectHeader) -> u32 {
+    crate::object::layout_desc::layout_id_of_word((*proto).parent_class_id)
 }
 
 /// Are the record's list and the overflow every own key of `obj`? One compare

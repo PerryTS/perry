@@ -152,30 +152,41 @@ pub(crate) fn is_native_payload_class_id(class_id: u32) -> bool {
 pub unsafe extern "C" fn js_native_transport_is_own(value: f64, key: u64) -> i32 {
     use crate::object::layout_probe::native_row;
     use crate::object::runtime_layouts as rl;
-    let own = crate::value::JSValue::from_bits(value.to_bits()).is_handle()
-        || matches!(
-            native_row::shape_word(value),
-            rl::INCOMING_MESSAGE::WORD | rl::SERVER_RESPONSE::WORD
-        )
-        || native_row::reaches_native(value, key, |word| {
+    if crate::value::JSValue::from_bits(value.to_bits()).is_handle() {
+        return 1;
+    }
+    let own = if native_row::class_id(value) == NET_SOCKET {
+        socket_member_is_native(value, key)
+    } else {
+        native_row::reaches_native(value, key, |proto| {
             matches!(
-                word,
+                native_row::birth_layout(proto),
                 rl::INCOMING_MESSAGE_PROTOTYPE::WORD | rl::SERVER_RESPONSE_PROTOTYPE::WORD
             )
-        })
-        || (crate::native_payload::attached_family_class_id(value) == Some(NET_SOCKET)
-            && socket_member_is_native(native_row::member_value(value, key)));
+        }) || (crate::native_payload::attached_family_class_id(value) == Some(NET_SOCKET)
+            && socket_member_is_native(value, key))
+    };
     own.into()
 }
 
-/// The TLS rows answer names that are no member of a socket's prototype, so a
-/// socket has none of the program's when it answers nothing or a builtin.
-fn socket_member_is_native(member: f64) -> bool {
-    let value = crate::value::JSValue::from_bits(member.to_bits());
-    if !value.is_pointer() {
+/// Is the member `key` of the socket `value` the runtime's? The TLS rows also
+/// answer names a socket does not have, so an absent one is.
+///
+/// # Safety
+/// As [`js_native_transport_is_own`].
+unsafe fn socket_member_is_native(value: f64, key: u64) -> bool {
+    use crate::object::layout_probe::native_row;
+    let family = crate::native_payload::adopted_prototype(NET_SOCKET).cast_const();
+    let holder = if native_row::reaches_native(value, key, |proto| proto == family) {
+        crate::value::js_nanbox_pointer(family as i64)
+    } else {
+        value
+    };
+    let member = crate::value::JSValue::from_bits(native_row::member_value(holder, key).to_bits());
+    if !member.is_pointer() {
         return true;
     }
-    let closure = value.as_pointer::<crate::closure::ClosureHeader>();
+    let closure = member.as_pointer::<crate::closure::ClosureHeader>();
     crate::closure::is_closure_ptr(closure as usize)
         && crate::closure::closure_info(closure)
             .is_some_and(|info| info.flags & crate::closure::FN_BUILTIN != 0)
