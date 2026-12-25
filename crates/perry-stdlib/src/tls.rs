@@ -1057,7 +1057,11 @@ unsafe fn listen_server(handle: i64, args: &[f64]) {
             register_listener(handle, "listening".into(), callback, true, false);
         }
     }
-    let target = listen_args::listen_target(&args());
+    let mut target = listen_args::listen_target(&args());
+    if target.path.is_none() && target.host.is_none() {
+        // `listen(options, host)`, where Node ignores the host.
+        target.host = args().get(..2).and_then(listen_args::later_host);
+    }
     listen_args::close_on_abort(nanbox_handle(handle), &args());
     let acceptor = {
         let mut all = servers().lock().unwrap();

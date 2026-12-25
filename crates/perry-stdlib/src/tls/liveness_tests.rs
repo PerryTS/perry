@@ -82,3 +82,23 @@ fn tls_keepalive_count_balances_listen_close_bind_error_and_early_close() {
         assert_eq!(liveness::count_for_test(), baseline, "early close leaked");
     }
 }
+
+#[test]
+fn a_host_after_the_options_is_the_only_address() {
+    let _owner = super::turnloop_server_tests::own_the_loop_and_the_tls_event_queue();
+    let undefined = TAG_UNDEFINED_BITS as i64;
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    // SAFETY: undefined options are valid, and the listen arguments are rooted.
+    unsafe {
+        let server = js_tls_create_server(undefined, undefined);
+        let args = scope.root_nanbox_f64(json_value_from_str("[{\"port\":0},\"127.0.0.1\"]"));
+        let args = pointer_addr(args.get_nanbox_f64()).unwrap() as i64;
+        js_tls_server_listen(server, args);
+        assert_eq!(
+            servers().lock().unwrap().get(&server).unwrap().bound_host,
+            "127.0.0.1"
+        );
+        js_tls_server_close(server, undefined);
+        drain_until_removed(server);
+    }
+}

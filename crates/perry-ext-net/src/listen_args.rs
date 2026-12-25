@@ -183,24 +183,29 @@ pub fn listen_target(args: &[f64]) -> ListenTarget {
     target
 }
 
-/// A host that Node ignores and an `http2` server obeys: `hostname` in the
-/// options, or a string after another argument. A server that asked for one
-/// address must not open on all of them.
+/// A host that Node ignores and an `http2` server obeys: [`later_host`], or
+/// `hostname` in the options. A server that asked for one address must not
+/// open on all of them.
 pub fn ignored_host(args: &[f64]) -> Option<String> {
     let scope = TransientRootScope::enter();
-    let args: Vec<_> = args.iter().map(|&arg| scope.root_nanbox(arg)).collect();
-    let (options, rest) = args.split_first()?;
-    // A string that is a number is a backlog.
-    let later = rest
-        .iter()
-        .rev()
-        .find_map(|arg| pipe_name(arg.get()))
-        .filter(|host| !host.is_empty());
+    let options = scope.root_nanbox(args.first().copied()?);
+    let later = later_host(args);
     if later.is_some() || !JsValue::from_bits(options.get().to_bits()).is_pointer() {
         return later;
     }
     // SAFETY: a rooted object.
     host_name(unsafe { crate::get_object_value_field(options.get(), "hostname") }?)
+}
+
+/// The last string after the first argument. One that is a number is a backlog.
+pub fn later_host(args: &[f64]) -> Option<String> {
+    let scope = TransientRootScope::enter();
+    let args: Vec<_> = args.iter().map(|&arg| scope.root_nanbox(arg)).collect();
+    args.iter()
+        .skip(1)
+        .rev()
+        .find_map(|arg| pipe_name(arg.get()))
+        .filter(|host| !host.is_empty())
 }
 
 /// `None` for a falsy host, as in Node.

@@ -11,7 +11,7 @@
 
 Two differences from Node are deliberate and documented:
 
-- An `http2` server keeps taking its host from `hostname`, and from a string after another argument. Node ignores both and listens on every address.
+- An `http2` server keeps taking its host from `hostname`, and from a string after another argument; a `tls` server takes it from `listen({ port }, host)`. Node ignores them and listens on every address.
 - `close()` removes only the socket file that the server created, also after `process.chdir()` or when another file replaced it. This covers `net`, `http` and `https` too.
 
 ## Related issue

@@ -223,4 +223,29 @@ mod tests {
         assert!(listening(), "posted after the close");
         crate::server::server::close_server(server, 0);
     }
+
+    #[test]
+    fn a_host_that_node_ignores_is_the_only_address() {
+        crate::test_runtime::install();
+        let undefined = f64::from_bits(crate::server::types::TAG_UNDEFINED);
+        let scope = perry_ffi::TransientRootScope::enter();
+        for args in [
+            r#"[{"port":0,"hostname":"127.0.0.1"}]"#,
+            r#"[{"port":0},"127.0.0.1"]"#,
+            r#"[0,null,"127.0.0.1"]"#,
+        ] {
+            let text = perry_ffi::alloc_string(args);
+            // SAFETY: no options and no handler; the argument array is rooted.
+            let server = unsafe {
+                let args = perry_runtime::json::js_json_parse_or_null(text.as_raw().cast());
+                let args = scope.root_addr(args.as_pointer::<u8>() as i64);
+                let server = super::super::js_node_http2_create_server(undefined, undefined);
+                super::super::js_node_http2_server_listen(server, args.get())
+            };
+            let host = |server: &Http2SecureServer| server.base.bound_host.clone();
+            let bound = get_handle::<Http2SecureServer>(server).map(host);
+            crate::server::server::close_server(server, 0);
+            assert_eq!(bound.as_deref(), Some("127.0.0.1"), "{args}");
+        }
+    }
 }
