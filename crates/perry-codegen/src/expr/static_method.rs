@@ -15,7 +15,7 @@ use crate::types::{DOUBLE, I32, I64, PTR};
 
 use super::{
     downgrade_buffer_aliases_in_expr, emit_v8_export_call, emit_v8_member_method_call, lower_expr,
-    nanbox_pointer_inline, unbox_to_i64, FnCtx,
+    nanbox_pointer_inline, FnCtx,
 };
 
 /// A static-call site's guard (`js_class_static_call_guard`): the declared
