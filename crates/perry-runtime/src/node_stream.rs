@@ -302,12 +302,17 @@ extern "C" fn ns_readable_from_drain(
     let scope = crate::gc::RuntimeHandleScope::new();
     let stream =
         scope.root_nanbox_f64(f64::from_bits(js_closure_get_capture_ptr(closure, 0) as u64));
+    let state = scope.root_nanbox_f64(js_closure_get_capture_f64(closure, 1));
+    follow_replaced_state(stream.get_nanbox_f64());
     set_hidden_value(
         stream.get_nanbox_f64(),
         hidden_drain_scheduled_key(),
         f64::from_bits(TAG_FALSE),
     );
-    drain_readable_from_events(stream.get_nanbox_f64());
+    // The flow of a state ends with its 'end': one given there has its own.
+    if !state_record::is_ended_former_state(stream.get_nanbox_f64(), state.get_nanbox_f64()) {
+        drain_readable_from_events(stream.get_nanbox_f64());
+    }
     f64::from_bits(TAG_UNDEFINED)
 }
 
