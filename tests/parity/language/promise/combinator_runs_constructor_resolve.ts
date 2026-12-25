@@ -60,3 +60,8 @@ class Reads {
 }
 Promise.all.call(Reads as any, []);
 console.log("empty", reads ? reads.n : "none");
+// So do those of `Promise.all` for a native promise with a `then` of its own.
+const own: any = Promise.resolve(0);
+own.then = (f: any) => f(odd);
+Promise.all([own]).then((r: any) => console.log("own then", r[0].tag, typeof r[0].then));
+Promise.allSettled([own]).then((r: any) => console.log("own then", r[0].status, r[0].value.tag));

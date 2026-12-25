@@ -256,6 +256,25 @@ fn an_element_function_stores_a_thenable_as_it_is() {
     }
 }
 
+/// `Promise.resolve` returns a native promise as it is, so `all` calls the
+/// `then` that promise has of its own. node: prints `1` for each.
+#[test]
+fn a_native_promises_own_then_stores_a_thenable() {
+    for (name, value) in [("all", "r[0]"), ("allSettled", "r[0].value")] {
+        for list in ["[p]", "new Set([p])"] {
+            let v = sv(&format!(
+                r#"
+                const odd = {{ sv: 1, then() {{}} }};
+                const p: any = Promise.resolve(0);
+                p.then = (f: any) => {{ f(odd); }};
+                Promise.{name}({list}).then((r: any) => {{ console.log(g({value})); }});
+            "#
+            ));
+            assert!(!matches!(v, Verdict::Dead), "{name} {list}: {v:?}");
+        }
+    }
+}
+
 /// A combinator reads `C.resolve` once, for an empty list as well (27.2.4.1
 /// step 5). node: prints `1` for each.
 #[test]

@@ -93,7 +93,8 @@ pub(super) fn promise_combinator(m: &mut Model, call: CallId, name: &str) {
         m.edge(this, ctor);
         ctor
     });
-    let element = ctor.is_some() && matches!(name, "all" | "allSettled");
+    // Also for `%Promise%`: a native promise may have a `then` of its own.
+    let element = matches!(name, "all" | "allSettled");
     if let Some(els) = lit {
         // `C.resolve` is read once, for no items as well (27.2.4.1 step 5).
         if let (Some(ctor), true) = (ctor, els.is_empty()) {
