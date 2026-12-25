@@ -500,8 +500,7 @@ pub(crate) fn end(handle: Handle, chunk: f64, encoding: f64, callback: i64) {
     if out.chunked {
         let trailer = std::mem::take(&mut out.trailer);
         out.queue.bytes.extend_from_slice(b"0\r\n");
-        // Like the head, it leaves as Latin-1.
-        out.queue.bytes.extend(trailer.chars().map(|c| c as u8));
+        out.queue.bytes.extend(crate::latin1::encode(trailer));
         out.queue.bytes.extend_from_slice(b"\r\n");
     }
     out.due = true;

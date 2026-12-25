@@ -59,6 +59,7 @@ impl perry_ffi::handle_lifecycle::ParkedPayloadOwner for H2Payloads {
         let _ = perry_ffi::with_handle::<Http2SessionHandle, _, _>(id, |session| {
             if session.owner_agent == perry_ffi::agent_post::current_agent() {
                 out.push(session.socket_value.to_bits());
+                out.push(session.destroy_error.to_bits());
             }
         });
         let _ = perry_ffi::with_handle::<Http2StreamHandle, _, _>(id, |stream| {
@@ -86,6 +87,7 @@ pub(crate) fn scan(visitor: &mut GcRootVisitor<'_>) {
             return;
         }
         visitor.visit_nanbox_f64_slot(&mut session.socket_value);
+        visitor.visit_nanbox_f64_slot(&mut session.destroy_error);
         listeners(&mut session.listeners, visitor);
         for callback in session.close_callbacks.iter_mut() {
             visitor.visit_i64_slot(callback);

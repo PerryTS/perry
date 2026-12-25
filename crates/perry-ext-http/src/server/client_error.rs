@@ -14,6 +14,9 @@ use perry_ffi::{JsValue, TransientRootScope};
 /// accepts it and the server answers 400 itself.
 pub(crate) const MISSING_HOST: &str = "ERR_HTTP_MISSING_HOST";
 
+/// How the decoder says so.
+pub(crate) const ONE_HOST: &str = "HTTP/1.1 requires exactly one Host";
+
 pub(crate) enum ClientErrorKind {
     /// A parser failure, with the bytes it failed on when there are any.
     Parse {
@@ -99,9 +102,7 @@ pub(crate) fn parse_failure(
         "HPE_INVALID_HEADER_TOKEN" if in_body => {
             ("HPE_INVALID_CHUNK_SIZE", "Invalid character in chunk size")
         }
-        "HPE_INVALID_HEADER_TOKEN" if error.message == "HTTP/1.1 requires exactly one Host" => {
-            (MISSING_HOST, error.message)
-        }
+        "HPE_INVALID_HEADER_TOKEN" if error.message == ONE_HOST => (MISSING_HOST, error.message),
         "HPE_INVALID_HEADER_TOKEN" => malformed_head(input),
         code => (code, error.message),
     }

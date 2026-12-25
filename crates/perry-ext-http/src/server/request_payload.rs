@@ -25,6 +25,7 @@ unsafe extern "C" {
     fn js_node_http_request_set_lean_flags(request: f64, flags: f64);
     fn js_node_http_incoming_message_create(proto: f64) -> f64;
     fn js_node_http_incoming_message_set_complete(this: f64);
+    fn js_node_http_incoming_message_set_trailers(this: f64, raw: f64);
     fn js_node_http_incoming_message_set_dumped(this: f64);
     fn js_node_http_incoming_message_birth(
         this: f64,
@@ -67,6 +68,8 @@ pub(crate) struct ParsedRequest {
     pub(crate) url: String,
     pub(crate) raw_headers: Vec<(String, String)>,
     pub(crate) body: Vec<u8>,
+    /// What came after a chunked body, for one that is not still arriving.
+    pub(crate) trailers: Vec<(String, String)>,
     pub(crate) version: u8,
     /// The body is still arriving: the connection pushes the rest.
     pub(crate) body_open: bool,
@@ -122,6 +125,7 @@ fn materialize(handle: i64, flags: u32) {
         url: String::new(),
         raw_headers: Vec::new(),
         body: Vec::new(),
+        trailers: Vec::new(),
         version: 1,
         body_open: false,
     });
@@ -149,6 +153,7 @@ fn native_message(parsed: ParsedRequest) -> IncomingMessage {
     );
     im.http_version = version_text(parsed.version).to_string();
     im.body_open = parsed.body_open;
+    im.raw_trailers = parsed.trailers;
     im
 }
 fn version_text(version: u8) -> &'static str {
@@ -172,6 +177,23 @@ pub(crate) unsafe fn state(handle: i64) -> Option<&'static mut IncomingMessage> 
 fn string_value(text: &str) -> f64 {
     f64::from_bits(JsValue::from_string_ptr(perry_ffi::alloc_string(text).as_raw()).bits())
 }
+/// node's flat `[name, value, ...]` list of header lines.
+fn raw_lines(
+    roots: &TransientRootScope,
+    lines: &[(String, String)],
+) -> perry_ffi::TransientRootedNanbox {
+    let length = u32::try_from(lines.len().saturating_mul(2)).unwrap_or(u32::MAX);
+    let array = unsafe { js_array_alloc_with_length(length) };
+    let raw = roots.root_nanbox(f64::from_bits(JsValue::from_object_ptr(array).bits()));
+    // The hole-filled array is safe to scan while each string is allocated.
+    // Reload it after allocation; the private in-bounds store cannot grow it.
+    for (index, text) in lines.iter().flat_map(|(k, v)| [k, v]).enumerate() {
+        let word = JsValue::from_bits(string_value(text).to_bits());
+        let array = JsValue::from_bits(raw.get().to_bits()).as_pointer::<perry_ffi::ArrayHeader>();
+        unsafe { perry_ffi::js_array_set(array, index as u32, word) };
+    }
+    raw
+}
 /// node's parser: `new server[kIncomingMessage](socket)`, then the head's
 /// fields. With no `IncomingMessage` option (`class` undefined) the realm
 /// constructor's construct is the birth on the request layout, the payload,
@@ -191,23 +213,7 @@ pub(crate) unsafe fn alloc_parsed_request(
         let roots = TransientRootScope::enter();
         let socket = roots.root_nanbox(socket);
         let class = class.map(|v| roots.root_nanbox(v));
-        let length = u32::try_from(parsed.raw_headers.len().saturating_mul(2)).unwrap_or(u32::MAX);
-        let raw = roots.root_nanbox(f64::from_bits(
-            JsValue::from_object_ptr(js_array_alloc_with_length(length)).bits(),
-        ));
-        // The hole-filled array is safe to scan while each string is allocated.
-        // Reload it after allocation; the private in-bounds store cannot grow it.
-        for (index, text) in parsed
-            .raw_headers
-            .iter()
-            .flat_map(|(k, v)| [k, v])
-            .enumerate()
-        {
-            let word = JsValue::from_bits(string_value(text).to_bits());
-            let array =
-                JsValue::from_bits(raw.get().to_bits()).as_pointer::<perry_ffi::ArrayHeader>();
-            perry_ffi::js_array_set(array, index as u32, word);
-        }
+        let raw = raw_lines(&roots, &parsed.raw_headers);
         let (major, minor) = (1.0, f64::from(parsed.version.min(1)));
         let version = roots.root_nanbox(string_value(version_text(parsed.version)));
         let url = roots.root_nanbox(string_value(&parsed.url));
@@ -218,7 +224,8 @@ pub(crate) unsafe fn alloc_parsed_request(
         parsed.method = String::new();
         // Only a request whose body was whole, and empty, at its head is
         // lean: a body still arriving needs the native state it is fed through.
-        if class.is_none() && parsed.body.is_empty() && !parsed.body_open {
+        let whole = parsed.body.is_empty() && parsed.trailers.is_empty() && !parsed.body_open;
+        if class.is_none() && whole {
             let owner = roots.root_nanbox(js_node_http_incoming_message_create(f64::from_bits(
                 TAG_UNDEFINED,
             )));
@@ -353,17 +360,18 @@ pub(crate) fn deliver_body(handle: i64, connection: Option<&RootedSocket>) {
         return;
     }
     // Once per request (`data_emitted` latches the delivery).
-    let (body, open) = match latch(handle, DELIVERED) {
+    let (body, trailers, open) = match latch(handle, DELIVERED) {
         Some(false) => return,
         // A lean request's body was complete, and empty, at dispatch.
-        Some(true) => (Vec::new(), false),
+        Some(true) => (Vec::new(), Vec::new(), false),
         None => {
             // SAFETY: the vtable admits only a live IncomingMessage. The
             // borrow ends before the body buffer is allocated or pushed.
             match unsafe { payload::get_attached::<IncomingMessage>(value(handle), &VTABLE) } {
                 Some(im) if !im.data_emitted => {
                     im.data_emitted = true;
-                    (std::mem::take(&mut im.body_bytes), im.body_open)
+                    let trailers = std::mem::take(&mut im.raw_trailers);
+                    (std::mem::take(&mut im.body_bytes), trailers, im.body_open)
                 }
                 _ => return,
             }
@@ -377,7 +385,7 @@ pub(crate) fn deliver_body(handle: i64, connection: Option<&RootedSocket>) {
         }
         return;
     }
-    push_body(handle, &body, true, connection);
+    push_body(handle, &body, Some(&trailers), connection);
 }
 /// Whether the request `handle` may receive pushed body bytes: it was
 /// dispatched and [`deliver_body`] ran.
@@ -398,15 +406,15 @@ pub(crate) fn complete(handle: i64) {
     }
 }
 
-/// `push(bytes)` when there are any, then on `end` `complete = true` and
-/// `push(null)`. Returns whether the stream wants more (its buffer is below
+/// `push(bytes)` when there are any, then on `end`, which has the trailers,
+/// `complete = true` and `push(null)`. Returns whether the stream wants more (its buffer is below
 /// the high-water mark once the microtasks the push queued have run), which
 /// is node's `readStop` decision. A throwing listener stops the parser of
 /// `connection`, which the program cannot replace as it can `req.socket`.
 pub(crate) fn push_body(
     handle: i64,
     bytes: &[u8],
-    end: bool,
+    end: Option<&[(String, String)]>,
     connection: Option<&RootedSocket>,
 ) -> bool {
     let roots = TransientRootScope::enter();
@@ -443,9 +451,13 @@ pub(crate) fn push_body(
             return true;
         }
     }
-    if end {
+    if let Some(trailers) = end {
         unsafe {
             js_node_http_incoming_message_set_complete(owner.get());
+            if !trailers.is_empty() {
+                let raw = raw_lines(&roots, trailers);
+                js_node_http_incoming_message_set_trailers(owner.get(), raw.get());
+            }
             perry_ffi::runtime_call(
                 owner.get(),
                 b"push",

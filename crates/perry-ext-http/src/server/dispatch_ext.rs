@@ -573,6 +573,9 @@ unsafe extern "C" fn http_server_property_set_dispatch_ext(
             value,
         );
         }
+        if crate::server::http2_server::set_http1_limit(handle, name, value) {
+            return 1;
+        }
         if matches!(name, "socket" | "connection")
             && crate::server::handle_dispatch::js_ext_http_incoming_message_is_handle(handle) != 0
         {

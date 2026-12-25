@@ -518,6 +518,8 @@ perry_ffi::realm_decl! {
         stores(prim(str) -> field(returned(2), method));
         stores(fresh(Array.prototype, elems = [prim(str)]) -> field(returned(2), rawHeaders));
         stores(prim(num) -> field(returned(2), symbol(NP_SYMBOL_K_HEADERS_COUNT)));
+        stores(fresh(Array.prototype, elems = [prim(str)]) -> field(returned(2), rawTrailers));
+        stores(prim(num) -> field(returned(2), symbol(NP_SYMBOL_K_TRAILERS_COUNT)));
         // response_turnloop.rs: `new server[kServerResponse](req,
         // { highWaterMark, rejectNonStandardBodyWrites })`.
         constructs(field(result, symbol(NP_SYMBOL_HTTP_SERVER_RESPONSE)), args = [returned(2),
@@ -566,6 +568,8 @@ perry_ffi::realm_decl! {
         stores(prim(str) -> field(returned(2), method));
         stores(fresh(Array.prototype, elems = [prim(str)]) -> field(returned(2), rawHeaders));
         stores(prim(num) -> field(returned(2), symbol(NP_SYMBOL_K_HEADERS_COUNT)));
+        stores(fresh(Array.prototype, elems = [prim(str)]) -> field(returned(2), rawTrailers));
+        stores(prim(num) -> field(returned(2), symbol(NP_SYMBOL_K_TRAILERS_COUNT)));
         // response_turnloop.rs: `new server[kServerResponse](req,
         // { highWaterMark, rejectNonStandardBodyWrites })`.
         constructs(field(result, symbol(NP_SYMBOL_HTTP_SERVER_RESPONSE)), args = [returned(2),

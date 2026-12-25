@@ -19,6 +19,8 @@ perry_ffi::realm_decl! {
         stores(prim(str) -> field(returned(2), method));
         stores(fresh(Array.prototype, elems = [prim(str)]) -> field(returned(2), rawHeaders));
         stores(prim(num) -> field(returned(2), symbol(NP_SYMBOL_K_HEADERS_COUNT)));
+        stores(fresh(Array.prototype, elems = [prim(str)]) -> field(returned(2), rawTrailers));
+        stores(prim(num) -> field(returned(2), symbol(NP_SYMBOL_K_TRAILERS_COUNT)));
         constructs(field(result, symbol(NP_SYMBOL_HTTP_SERVER_RESPONSE)), args = [returned(2),
             fresh(Object.prototype, fields = {highWaterMark: prim(num | undefined),
                 rejectNonStandardBodyWrites: field(result, rejectNonStandardBodyWrites)})], throws = host);
@@ -71,6 +73,8 @@ perry_ffi::realm_decl! {
         stores(prim(str) -> field(returned(2), method));
         stores(fresh(Array.prototype, elems = [prim(str)]) -> field(returned(2), rawHeaders));
         stores(prim(num) -> field(returned(2), symbol(NP_SYMBOL_K_HEADERS_COUNT)));
+        stores(fresh(Array.prototype, elems = [prim(str)]) -> field(returned(2), rawTrailers));
+        stores(prim(num) -> field(returned(2), symbol(NP_SYMBOL_K_TRAILERS_COUNT)));
         constructs(field(result, symbol(NP_SYMBOL_HTTP_SERVER_RESPONSE)), args = [returned(2),
             fresh(Object.prototype, fields = {highWaterMark: prim(num | undefined),
                 rejectNonStandardBodyWrites: field(result, rejectNonStandardBodyWrites)})], throws = host);

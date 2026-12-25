@@ -8,7 +8,7 @@
 
 use perry_ffi::{get_handle, get_handle_mut, register_handle, TransientRootScope};
 
-use super::server_stream::{self, stream_error, CANCEL};
+use super::server_stream::{self, stream_error};
 use super::stream_state::{StreamState, Transport};
 use super::*;
 use crate::server::request::{self, IncomingMessage};
@@ -257,8 +257,16 @@ pub(super) fn destroy_with_session(handle: i64, error: Option<f64>, code: Option
         return;
     }
     let error = error.filter(|_| state.client || !over);
+    if !over {
+        // The GOAWAY of the session ends the stream for the peer.
+        let stream = get_handle_mut::<Http2StreamHandle>(handle);
+        if let Some(state) = stream.and_then(|stream| stream.state.as_mut()) {
+            state.report(Transport::Lost);
+        }
+    }
     if !stream.pending {
-        let lost = (over && state.client && error.is_none()).then_some(CANCEL);
+        let lost = (over && state.client && error.is_none())
+            .then(|| super::session::lost_code(stream.session_handle));
         return server_stream::destroy(handle, error, code.or(lost));
     }
     let cause = error.map(|error| {
