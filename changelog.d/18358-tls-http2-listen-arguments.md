@@ -5,7 +5,14 @@
 - A `tls` server listens on the port of `listen({ port })`, and both kinds listen on a path, as an argument or an option.
 - One reader of the arguments serves `net`, `tls` and `http2` servers: options, backlog, `signal`, and what is refused.
 - A failed bind gives Node's `'error'` with `code`, `errno`, `syscall`, `address` and `port`, and a second `listen()` throws `ERR_SERVER_ALREADY_LISTEN`.
-- `address()` of a server on a path is the path, and `close()` removes the socket file. A server closed before `'listening'` does not emit it.
+- `address()` of a server on a path is the path. A server closed before `'listening'` does not emit it.
+- As in Node, the callback and the `signal` of a failed `listen()` stay on the server for the next one, a host that is no string throws, and an empty host is every address.
+- A listener that cannot accept is closed and reported as a failed `listen()`, without its socket file.
+
+Two differences from Node are deliberate and documented:
+
+- An `http2` server keeps taking its host from `hostname`, and from a string after another argument. Node ignores both and listens on every address.
+- `close()` removes only the socket file that the server created, also after `process.chdir()` or when another file replaced it. This covers `net`, `http` and `https` too.
 
 ## Related issue
 
@@ -29,7 +36,7 @@ Tested on: macOS 27 arm64.
 - `perry-codegen`: `tls.Server.listen` passes all its arguments
 - `docs/src/stdlib/http.md`: a section about `listen()`
 
-High risk: how a server binds, and the signature of `js_tls_server_listen`.
+High risk: how a server binds, which file `close()` deletes, and the signature of `js_tls_server_listen`.
 
 ## Test plan
 
