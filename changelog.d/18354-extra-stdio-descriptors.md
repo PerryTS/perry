@@ -1,0 +1,1 @@
+A descriptor of `fs.openSync` in `stdio[3]` or a later slot reaches the child, in `spawn` and in the synchronous calls, and an `"ignore"` slot from 3 on is closed in the child. The namespace of `node:constants` has `RSA_SSLV23_PADDING` and four `UV_FS_O_*` names.
