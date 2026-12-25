@@ -282,13 +282,12 @@ fn compiled_array_calls_read_every_operand_from_its_root() {
     let scope = RuntimeHandleScope::new();
     let arr = scope.root_nanbox_f64(plain_array());
     let (start, count) = (operand(&scope, 1.0), operand(&scope, 2.0));
-    let addr = || crate::value::js_nanbox_get_pointer(arr.get_nanbox_f64()) as *mut _;
     let items = [crate::value::js_nanbox_string(
         crate::string::js_string_from_bytes(b"a long item string".as_ptr(), 18) as i64,
     )];
     let mut out = std::ptr::null_mut();
     let removed = crate::array::js_array_splice_values(
-        addr(),
+        arr.get_nanbox_f64(),
         start.get_nanbox_f64(),
         count.get_nanbox_f64(),
         items.as_ptr(),
@@ -797,4 +796,78 @@ fn an_array_argument_is_read_from_its_root_after_a_conversion() {
         assert_eq!(crate::math::js_math_min_array(addr(empties)), 3.0);
         assert_eq!(crate::math::js_math_max_array(addr(empties)), 7.0);
     }
+}
+
+/// The setter that goes with [`collecting_getter`]: one moving minor.
+extern "C" fn collecting_setter(
+    _closure: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+    _value: f64,
+) -> f64 {
+    crate::gc::gc_collect_minor();
+    UNDEFINED
+}
+
+/// `method` on `{ get length() { collect; return 2 }, set length(v) { collect
+/// } }` returns the object where it is after the call, for a tagged receiver
+/// and for a raw one.
+fn returns_the_receiver_from_its_root(
+    index: &[u8],
+    method: fn(*mut crate::array::ArrayHeader, f64) -> *mut crate::array::ArrayHeader,
+) {
+    let _gc = moving_gc();
+    let scope = RuntimeHandleScope::new();
+    for mask in [u64::MAX, crate::value::POINTER_MASK] {
+        let object = scope.root_nanbox_f64(pointer(crate::object::js_object_alloc(0, 0) as usize));
+        let closure = |info, captures| {
+            scope.root_nanbox_f64(pointer(
+                crate::closure::js_closure_alloc(info, captures) as usize
+            ))
+        };
+        let getter = closure(crate::fn_info!(collecting_getter, 0; with_declared(0)), 1);
+        crate::closure::js_closure_set_capture_f64(
+            crate::value::js_nanbox_get_pointer(getter.get_nanbox_f64()) as *mut _,
+            0,
+            2.0,
+        );
+        let setter = closure(crate::fn_info!(collecting_setter, 1; with_declared(1)), 0);
+        let length = text(b"length");
+        crate::object::js_object_define_accessor(
+            object.get_nanbox_f64(),
+            length,
+            getter.get_nanbox_f64(),
+            setter.get_nanbox_f64(),
+        );
+        let received = object.get_nanbox_f64().to_bits() & mask;
+        let returned = method(received as *mut _, 5.0) as u64;
+        let now = object.get_nanbox_f64().to_bits() & mask;
+        assert_ne!(now, received, "nothing moved");
+        assert_eq!(returned, now);
+        let key = crate::string::js_string_from_bytes(index.as_ptr(), index.len() as u32);
+        let element = crate::object::js_object_get_field_by_name(
+            crate::value::js_nanbox_get_pointer(object.get_nanbox_f64()) as *const _,
+            key,
+        );
+        assert_eq!(f64::from_bits(element.bits()), 5.0);
+    }
+}
+
+#[test]
+fn push_returns_an_array_like_receiver_from_its_root() {
+    returns_the_receiver_from_its_root(b"2", |arr, value| {
+        crate::array::js_array_push_f64(arr, value)
+    });
+    returns_the_receiver_from_its_root(b"2", |arr, value| {
+        crate::array::js_array_push_f64_spec(arr, value)
+    });
+}
+
+#[test]
+fn unshift_returns_an_array_like_receiver_from_its_root() {
+    returns_the_receiver_from_its_root(b"0", |arr, value| {
+        crate::array::js_array_unshift_f64(arr, value)
+    });
+    returns_the_receiver_from_its_root(b"0", |arr, value| {
+        crate::array::js_array_unshift_variadic(arr, &value, 1)
+    });
 }

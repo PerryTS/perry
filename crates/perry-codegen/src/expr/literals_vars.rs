@@ -172,7 +172,8 @@ fn load_trusted_box_capture_bits(
 /// is the box, or the scope object that holds the binding's slot; the same
 /// shape as `scope_env::access::write_bits`.
 fn store_captured_cell(ctx: &mut FnCtx<'_>, capture: &TrustedBoxCapturePtr, bits: &str) {
-    // Abrupt RHS completion performed no store (see `emit_write_barrier`).
+    // Abrupt RHS completion performed no store: emit neither the barrier nor
+    // the store.
     if ctx.block().is_terminated() {
         return;
     }

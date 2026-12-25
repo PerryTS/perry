@@ -1556,7 +1556,6 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
                 let out_slot = ctx.func.alloca_entry(I64);
                 let blk = ctx.block();
                 blk.store(I64, "0", &out_slot);
-                let arr_handle = unbox_to_i64(blk, &arr_box);
                 // The runtime converts both operands (clamped: `fptosi` of an
                 // infinite index is poison, test262 splice/S15.4.4.12_A2.1_T3),
                 // with the array, the count and the items rooted.
@@ -1571,7 +1570,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
                     I64,
                     "js_array_splice_values",
                     &[
-                        (I64, &arr_handle),
+                        (DOUBLE, &arr_box),
                         (DOUBLE, &start_d),
                         (DOUBLE, &count_d),
                         (PTR, &items_ptr),
