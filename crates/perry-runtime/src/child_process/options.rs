@@ -412,7 +412,7 @@ pub(super) fn cp_apply_extra_stdio(
         }
         holders.push(holder);
     }
-    let mut sources: Vec<(i32, OwnedFd)> = Vec::new();
+    let mut sources: Vec<(i32, Option<OwnedFd>)> = Vec::new();
     for (fd, kind) in stdio.iter().enumerate().skip(3) {
         let source = match *kind {
             CpStdio::Pipe => {
@@ -427,17 +427,26 @@ pub(super) fn cp_apply_extra_stdio(
                     None => continue,
                 }
             }
-            // No descriptor: only slots 0 to 2 read `/dev/null` when ignored.
-            CpStdio::Ignore | CpStdio::Inherit => continue,
+            // Closed, or the child gets what this process was started with
+            // there. Only slots 0 to 2 read `/dev/null` when ignored.
+            CpStdio::Ignore => {
+                sources.push((fd as i32, None));
+                continue;
+            }
+            CpStdio::Inherit => continue,
         };
-        sources.push((fd as i32, source));
+        sources.push((fd as i32, Some(source)));
     }
-    // SAFETY: the hook only calls async-signal-safe dup2/fcntl. It owns the
+    // SAFETY: the hook only calls async-signal-safe dup2/fcntl/close. It owns the
     // sources, so the parent's copies close with `command`.
     unsafe {
         command.pre_exec(move || {
             let _ = &holders;
             for (fd, source) in &sources {
+                let Some(source) = source else {
+                    libc::close(*fd);
+                    continue;
+                };
                 if libc::dup2(source.as_raw_fd(), *fd) < 0 || libc::fcntl(*fd, libc::F_SETFD, 0) < 0
                 {
                     return Err(std::io::Error::last_os_error());
