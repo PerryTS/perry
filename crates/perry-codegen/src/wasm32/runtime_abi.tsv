@@ -2360,6 +2360,8 @@ js_native_module_esm_export_value	f64	f64,f64
 js_native_module_named_esm_export_value	f64	f64,f64
 js_native_module_property_by_name	f64	ptr,usize,ptr,usize
 js_native_namespace_member	f64	f64,ptr,usize,ptr,usize,ptr
+js_native_number_array_data	i64	f64,i32s,i32s
+js_native_number_array_length	i32u	f64
 js_native_object_address	i64	f64,i64,i32s
 js_native_object_handle	f64	i64,i64,ptr,i64
 js_native_pod_view	ptr	i64,i64,i64,i64,i64,i64

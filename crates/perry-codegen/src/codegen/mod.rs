@@ -464,7 +464,7 @@ fn lower_module(
         llmod.add_metadata_line("!perry.no_workers = !{!0}".to_string());
     }
     llmod.set_gc_effects(std::sync::Arc::clone(&opts.gc_effects));
-    runtime_decls::declare_phase1(&mut llmod);
+    runtime_decls::install(&mut llmod);
 
     // Derive a per-module symbol prefix from the HIR module name:
     //

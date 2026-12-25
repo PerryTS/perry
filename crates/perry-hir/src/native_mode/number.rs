@@ -20,6 +20,8 @@ impl Range {
     pub(super) const I64: Range = Range::new(i64::MIN as i128, i64::MAX as i128);
     pub(super) const U64: Range = Range::new(0, u64::MAX as i128);
     pub(super) const EXACT: Range = Range::new(-EXACT, EXACT);
+    /// Integers that no other integer is rounded to.
+    pub(super) const UNIQUE: Range = Range::new(1 - EXACT, EXACT - 1);
 
     pub(super) const fn new(lo: i128, hi: i128) -> Range {
         Range { lo, hi }
@@ -97,6 +99,8 @@ pub(super) enum Kind {
     Big(Range),
     /// The address of an object of a class; `None` for `null` itself.
     Object(Option<u32>),
+    /// `Scalar::Numbers`, `Scalar::Structs` or `Scalar::Arena`.
+    Memory(Scalar),
 }
 
 impl Kind {
@@ -107,6 +111,7 @@ impl Kind {
             Scalar::U64 => Kind::Big(Range::U64),
             Scalar::I64 => Kind::Big(Range::I64),
             Scalar::Pointer(class) => Kind::Object(Some(class)),
+            _ if ty.is_reference() => Kind::Memory(ty),
             _ => {
                 let (lo, hi) = ty.range().expect("an integer type");
                 Kind::Int(Range::new(lo, hi))
@@ -118,6 +123,7 @@ impl Kind {
             Kind::Bool => Machine::I1,
             Kind::Float => Machine::F64,
             Kind::Object(_) => Machine::Ptr,
+            Kind::Memory(ty) => ty.machine(),
             Kind::Int(range) | Kind::Big(range) => range.machine(),
         }
     }
@@ -127,6 +133,8 @@ impl Kind {
             Kind::Int(_) | Kind::Float => "number",
             Kind::Big(_) => "bigint",
             Kind::Object(_) => "reference",
+            Kind::Memory(Scalar::Arena) => "arena",
+            Kind::Memory(_) => "array",
         }
     }
     /// The kind of a variable that holds both; `None` when they do not mix.
@@ -139,6 +147,9 @@ impl Kind {
             (Kind::Object(a), Kind::Object(b)) if a.is_none() || b.is_none() || a == b => {
                 Some(Kind::Object(a.or(b)))
             }
+            (Kind::Memory(a), Kind::Memory(b)) if a == b => Some(self),
+            (Kind::Memory(_), Kind::Object(None)) => Some(self),
+            (Kind::Object(None), Kind::Memory(_)) => Some(other),
             _ => None,
         }
     }
@@ -200,7 +211,7 @@ impl Typed {
             _ => None,
         }
     }
-    fn can_be_zero(&self) -> bool {
+    pub(super) fn can_be_zero(&self) -> bool {
         match (self.range(), &self.value) {
             (Some(range), _) => range.has(0),
             (None, Value::Float(value)) => *value == 0.0,
@@ -243,7 +254,8 @@ impl Typed {
     /// The value in a variable of this kind, trusted to fit.
     pub(super) fn as_kind(self, kind: Kind) -> Value {
         match kind {
-            Kind::Bool | Kind::Object(_) => self.value,
+            Kind::Memory(ty) if ty.machine() == Machine::Array && self.is_null() => Value::NoArray,
+            Kind::Bool | Kind::Object(_) | Kind::Memory(_) => self.value,
             Kind::Float => self.to_double(),
             Kind::Int(range) | Kind::Big(range) if self.kind == Kind::Float => {
                 let cast = if range.lo < 0 {
@@ -260,17 +272,30 @@ impl Typed {
     /// The value as a declared type has it in memory, trusted to fit.
     pub(super) fn trusted(self, ty: Scalar) -> Value {
         match ty {
-            Scalar::Bool | Scalar::Pointer(_) => self.value,
+            Scalar::Bool => self.value,
+            _ if ty.is_reference() => self.as_kind(Kind::of(ty)),
             Scalar::F64 => self.to_double(),
             Scalar::F32 => Value::Cast(Cast::FpTrunc, Machine::F32, Box::new(self.to_double())),
             _ => resize(self.as_kind(Kind::of(ty)), ty.machine(), ty.is_signed()),
         }
     }
 
+    fn is_null(&self) -> bool {
+        self.kind == Kind::Object(None)
+    }
+
+    /// The address an object, an array or an arena has.
+    pub(super) fn address(self) -> Value {
+        match self.value.machine() {
+            Machine::Array => Value::Data(Box::new(self.value)),
+            _ => self.value,
+        }
+    }
+
     pub(super) fn truth(self) -> Value {
         match self.kind {
             Kind::Bool => self.value,
-            Kind::Object(_) => compare(Compare::Ne, self.value, Value::Null),
+            Kind::Object(_) | Kind::Memory(_) => compare(Compare::Ne, self.address(), Value::Null),
             Kind::Float => compare(Compare::FNonZero, self.value, Value::Float(0.0)),
             Kind::Int(_) | Kind::Big(_) => match self.constant() {
                 Some(value) => Value::Int(Machine::I1, (value != 0) as i128),
@@ -425,7 +450,14 @@ pub(super) fn arithmetic(op: Op, left: Typed, right: Typed, zero_sign: bool) -> 
 
 /// `+`, `-` or `*` of two integers whose result is trusted to be in `range`.
 /// Then no rounding happened, and the low bits of the operands are enough.
-pub(super) fn trusted_arithmetic(op: Op, left: Typed, right: Typed, range: Range) -> Option<Typed> {
+/// `may_wrap`: where it is not in `range`, nothing depends on the result.
+pub(super) fn trusted_arithmetic(
+    op: Op,
+    left: Typed,
+    right: Typed,
+    range: Range,
+    may_wrap: bool,
+) -> Option<Typed> {
     let (Kind::Int(a), Kind::Int(b)) = (left.kind, right.kind) else {
         return None;
     };
@@ -434,7 +466,7 @@ pub(super) fn trusted_arithmetic(op: Op, left: Typed, right: Typed, range: Range
         return Some(arithmetic(op, left, right, false));
     }
     let ty = range.machine();
-    let cannot_wrap = a.is_in(range) && b.is_in(range);
+    let cannot_wrap = !may_wrap && a.is_in(range) && b.is_in(range);
     Some(Typed::int(
         Value::Binary {
             op,
@@ -461,7 +493,7 @@ pub(super) fn step(value: Typed, by: i128) -> Typed {
     };
     let exact = Range::new(range.lo + by, range.hi + by);
     let result = exact_integer(Op::Add, value, Typed::whole(by), exact);
-    Typed::int(result, exact.meet(Range::EXACT))
+    Typed::int(result, exact.meet(Range::UNIQUE))
 }
 
 pub(super) fn divide(left: Typed, right: Typed) -> Typed {
@@ -715,6 +747,34 @@ pub(super) fn whole_limit(order: Order, limit: Typed) -> Typed {
         ),
         Range::I64,
     )
+}
+
+/// `+`, `-` or `*` of two integers without the rounding of a double, if 64 bits
+/// hold every result.
+pub(super) fn unrounded(op: Op, left: Typed, right: Typed) -> Option<Typed> {
+    let (Kind::Int(a), Kind::Int(b)) = (left.kind, right.kind) else {
+        return None;
+    };
+    let exact = exact_range(op, a, b)?;
+    let has_room = exact.is_in(Range::U64) || exact.is_in(Range::I64);
+    has_room.then(|| Typed::int(exact_integer(op, left, right, exact), exact))
+}
+
+/// The sides of a comparison, of which one can be `unrounded`. Against an
+/// integer that no other one is rounded to, that makes no difference.
+pub(super) fn sides(left: Typed, right: Typed) -> (Typed, Typed) {
+    let round = |value: Typed| match value.kind {
+        Kind::Int(range) if !range.is_in(Range::EXACT) => Typed::float(value.to_double()),
+        _ => value,
+    };
+    if let (Kind::Int(a), Kind::Int(b)) = (left.kind, right.kind) {
+        let all = a.join(b);
+        let has_room = all.is_in(Range::U64) || all.is_in(Range::I64);
+        if has_room && (a.is_in(Range::UNIQUE) || b.is_in(Range::UNIQUE)) {
+            return (left, right);
+        }
+    }
+    (round(left), round(right))
 }
 
 /// A comparison of two values of one kind.

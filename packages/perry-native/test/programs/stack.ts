@@ -1,3 +1,4 @@
+"use native"
 import { free, type u32, type u64 } from "@perryts/native"
 
 class Item {
@@ -12,6 +13,10 @@ class Stack {
 
 export function createStack(): Stack {
   return new Stack()
+}
+
+export function stackSize(stack: Stack): u32 {
+  return stack.size
 }
 
 export function push(stack: Stack, value: u64): void {

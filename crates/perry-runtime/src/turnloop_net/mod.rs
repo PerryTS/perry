@@ -281,6 +281,8 @@ struct Entry {
     connecting: bool,
     /// `close` was submitted; the entry survives until its `Closed` arrives.
     closing: bool,
+    /// The listener receives accepted connections from the cluster primary.
+    channel: bool,
     /// The peer's EOF was read; its delivery may still be parked.
     eof: bool,
     referenced: bool,
@@ -310,6 +312,7 @@ impl Entry {
             posted: false,
             connecting: false,
             closing: false,
+            channel: false,
             eof: false,
             referenced: true,
             failed: None,
@@ -572,6 +575,8 @@ pub fn accept_start(id: i64) -> NetResult<()> {
             if entry.accept_op.is_some() {
                 return Ok(());
             }
+            #[cfg(unix)]
+            transport::accept_retry::reserve_descriptor();
             let op = driver
                 .accept_start(entry.handle, token(OP_ACCEPT, id))
                 .map_err(|e| map_error(e, "accept"))?;
@@ -979,6 +984,12 @@ pub fn close(id: i64) -> NetResult<()> {
             if !attempt && !transport::tearing_down() {
                 closing::queue_id(id, entry.subsystem, entry.handle);
             }
+            // The deadline of a listener waits to accept again.
+            let retry = entry.listener.then(|| net.timers.remove(&id)).flatten();
+            if let Some(retry) = retry {
+                census::note_submit(OP_TIMER);
+                let _ = driver.close(retry.handle, token(OP_TIMER, id));
+            }
             Ok(())
         })
     })
@@ -1066,8 +1077,14 @@ pub(crate) fn dispatch(completion: Completion) {
         let fired = matches!(result, OpResult::Timer);
         let subsystem = NET.with(|net| {
             let mut net = net.borrow_mut();
-            let subsystem = net.timers.get(&id).map(|t| t.subsystem);
-            if fired {
+            // An expiry the loop had taken when its deadline was cancelled is
+            // not the one of the deadline that has the id now.
+            let subsystem = net
+                .timers
+                .get(&id)
+                .filter(|t| handle.is_none_or(|h| h == t.handle))
+                .map(|t| t.subsystem);
+            if fired && subsystem.is_some() {
                 // A one-shot expiry is terminal: drop the record so a later
                 // `timer_arm` for the same id creates a fresh handle.
                 net.timers.remove(&id);
@@ -1075,6 +1092,10 @@ pub(crate) fn dispatch(completion: Completion) {
             subsystem
         });
         if let (true, Some(subsystem)) = (fired, subsystem) {
+            if transport::accept_retry::is_listener(id) {
+                transport::accept_retry::resume_id(id, subsystem);
+                return;
+            }
             sink::emit(subsystem, NetCompletion::timer(id));
         }
         return;
@@ -1304,6 +1325,10 @@ pub(crate) fn dispatch(completion: Completion) {
                 // A `Closed` no close queued still belongs to the phase.
                 closing::queue_closed(closing::Owner::Id(id), subsystem, handle, false);
             }
+        }
+        OpResult::Err(err) if op_class == OP_ACCEPT => {
+            let err = map_error(err, "accept");
+            transport::accept_retry::accept_failed_id(id, subsystem, err, terminal);
         }
         OpResult::Err(err) => {
             let users: Vec<u64> = if op_class == OP_WRITE || op_class == OP_SHUTDOWN {

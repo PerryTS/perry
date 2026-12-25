@@ -736,6 +736,8 @@ pub(super) fn after_end(socket_id: i64) {
     on_loop(move || {
         with_conn(socket_id, |conn| {
             conn.end_heard = true;
+            // `unshift(null)` ends the readable side before the peer does.
+            conn.read_ended = true;
             if conn.phase == Phase::Open && !conn.write_closed && !conn.allow_half_open {
                 close_write_side(socket_id, conn);
             }

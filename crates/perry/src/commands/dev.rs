@@ -334,6 +334,7 @@ fn build_once(
         minimal_stdlib: false,
         no_auto_optimize: false,
         debug_symbols: false,
+        native_debug: false,
         // The save-to-restart time is what `perry dev` is for.
         debug: true,
         report_size: false,

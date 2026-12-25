@@ -1,0 +1,1 @@
+feat(native): `alloc`, typed arrays, `arena`, `using`, `addressOf` and `fromAddress` in files that start with `"use native"` compile to plain memory accesses without the runtime. Regular code can pass typed arrays to native functions. Behind `PERRY_NATIVE_MODE=1`.

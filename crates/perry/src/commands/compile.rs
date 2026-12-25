@@ -58,6 +58,7 @@ mod host_config;
 mod i18n_emit;
 mod import_consts;
 mod import_cycles;
+mod incr_verify;
 mod init_order;
 mod layout_bands;
 mod library_search;
