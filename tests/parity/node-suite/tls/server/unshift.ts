@@ -90,7 +90,7 @@ const reads: [string, Read][] = [
 const send = (socket: tls.TLSSocket) => {
   socket.on("error", () => {});
   socket.write("HEAD|BODY");
-  setTimeout(() => socket.end("|TAIL"), 40);
+  setTimeout(() => socket.end("|TAIL"), 100);
 };
 
 for (const [name, read] of reads) {

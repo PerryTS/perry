@@ -10,7 +10,7 @@ const exchange = (name: string, use: Use, chunks: string[] = ["HEAD|BODY", "|TAI
     const server = net.createServer((socket) => {
       socket.on("error", () => {});
       socket.write(chunks[0]);
-      setTimeout(() => socket.end(chunks[1]), 30);
+      setTimeout(() => socket.end(chunks[1]), 100);
       socket.resume();
     });
     server.listen(0, "127.0.0.1", () => {
@@ -116,6 +116,20 @@ await exchange("encodings", (socket, log) => {
   socket.unshift("w7E=", "base64");
   collect(socket, log);
   socket.resume();
+});
+
+await exchange("bytes under an encoding", (socket, log) => {
+  socket.setEncoding("utf8");
+  const seen: string[] = [];
+  let once = false;
+  socket.on("data", (chunk) => {
+    seen.push(typeof chunk === "string" ? chunk : `bytes ${chunk.toString("hex")}`);
+    if (once) return;
+    once = true;
+    socket.unshift(Buffer.from([0xff]));
+    socket.unshift("é", "latin1");
+  });
+  socket.on("end", () => log(seen.join(" ")));
 });
 
 await exchange("for await", async (socket, log) => {

@@ -120,7 +120,8 @@ pub(crate) fn unshift(owner: f64, chunk: f64, encoding: f64) -> f64 {
         } else if fields.read_end_emitted {
             Put::Ended
         } else if fields.flowing == Some(true) && listeners != 0 && fields.read_buffer.is_empty() {
-            Put::Now(fields.encoding)
+            // Bytes are not decoded: only text gets the socket's encoding.
+            Put::Now(fields.encoding.filter(|_| value.is_any_string()))
         } else {
             let first = fields.read_buffer.is_empty();
             // These bytes go before the part of a character the decoder holds.
