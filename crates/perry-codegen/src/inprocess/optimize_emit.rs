@@ -243,7 +243,8 @@ pub(super) fn optimize_and_emit(
         let scopes = super::inline_frames::inline_forwarders(module, &|| {
             rewrite(crate::linker::STATEPOINT_INLINE_PASS)
         })?;
-        let frames = super::inline_frames::prepare(module, scopes);
+        let frames =
+            super::inline_frames::prepare(module, scopes, !effective_target.contains("windows"));
         rewrite(crate::linker::STATEPOINT_INLINE_PASS)?;
         if super::stack_checks::prologue_cost_enabled() {
             super::stack_checks::apply(module);
