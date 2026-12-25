@@ -143,7 +143,7 @@ verdict() {
 candidate_counts() {
     awk -F'\t' -v thr="$1" "$COUNT_CODE_AWK"'
         FILENAME != "-" {
-            if (NF >= 2 && $0 !~ /^[[:space:]]*#/) asserted[$1] = $2
+            if (NF >= 2 && $0 !~ /^[[:space:]]*#/ && !($1 in asserted)) asserted[$1] = $2
             next
         }
         {
@@ -206,6 +206,11 @@ case "${1:-}" in
        [ "$(printf '%s\n' "$fixture" | candidate_counts 2 "")" != "$fixture"$'\t3\t' ] ||
        [ "$(printf '%s\n' "$fixture" | candidate_counts 4 "$fixture"$'\t5')" != "$fixture"$'\t3\t5' ]; then
         echo "::error::self-test: candidate scan lost a final line or skipped a shrinking exemption" >&2
+        fail=1
+    fi
+    duplicate="$(printf '%s\t3\n%s\t5\n' "$fixture" "$fixture")"
+    if [ "$(printf '%s\n' "$fixture" | candidate_counts 2 "$duplicate")" != "$fixture"$'\t3\t3' ]; then
+        echo "::error::self-test: the first allowlist row must win" >&2
         fail=1
     fi
     rm -f "$fixture"
