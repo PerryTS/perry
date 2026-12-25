@@ -603,12 +603,7 @@ pub(crate) fn lower_let(
                         let data_slot = ctx
                             .func
                             .alloca_entry_bytes_aligned(layout.size, layout.alignment);
-                        let materialized_slot = ctx.func.alloca_entry(DOUBLE);
-                        let undef = crate::nanbox::double_literal(f64::from_bits(
-                            crate::nanbox::TAG_UNDEFINED,
-                        ));
-                        ctx.func
-                            .entry_allocas_push_store(DOUBLE, &undef, &materialized_slot);
+                        let materialized_slot = crate::expr::new_materialized_slot(ctx);
                         ctx.local_types.insert(id, refined_ty.clone());
                         ctx.locals.insert(id, materialized_slot.clone());
 

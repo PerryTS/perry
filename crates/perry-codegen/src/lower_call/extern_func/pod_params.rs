@@ -246,7 +246,11 @@ fn build_pod_temp_from_object_value(
         "js_native_abi_check_pod_object",
         &[(DOUBLE, object_value)],
     );
+    // Reading a field can run a getter.
+    let mut roots = crate::rooting::open_rooted_group(1);
+    let object = roots.adopt_emitted(ctx, crate::rooting::Repr::Ptr, &object_handle, true);
     for field in &layout.fields {
+        let object_handle = roots.reread_emitted(ctx, object);
         let field_value = load_pod_field_path_from_js_object(ctx, &object_handle, &field.path);
         let lowered = lower_pod_field_from_js_value(ctx, local_id, field, &field_value);
         let ptr = pod_field_ptr(ctx, &data_slot, field.offset);
@@ -256,6 +260,7 @@ fn build_pod_temp_from_object_value(
         ctx.block()
             .store_aligned(llvm_ty, &lowered.value, &ptr, field.alignment);
     }
+    roots.release(ctx);
     data_slot
 }
 

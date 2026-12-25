@@ -238,8 +238,8 @@ pub(crate) use native_record::{array_kind_fact, effect_fact, raw_f64_layout_fact
 pub(crate) use object_literal::lower_object_literal;
 pub(crate) use pod_record::{
     copy_pod_local, lower_and_store_initial_pod_field, lower_pod_local_reassignment,
-    materialize_pod_local, materialize_pod_value_copy, try_lower_pod_field_get,
-    try_lower_pod_field_set,
+    materialize_pod_local, materialize_pod_value_copy, new_materialized_slot,
+    try_lower_pod_field_get, try_lower_pod_field_set,
 };
 pub(crate) use proven_view_access::{
     index_is_exact_i32_shape, is_proven_u32_view_read, local_is_proven_int_store_view,
