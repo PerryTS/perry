@@ -1,0 +1,197 @@
+//! `this.items.push(value)`: the head a growing push returns goes back into
+//! the field through `js_array_field_head_store`, which leaves a field that by
+//! then holds something else, and the field's object is found again without
+//! running program code.
+
+use perry_hir::types::Type;
+use perry_hir::{Expr, Function, Module as HirModule, Param, Stmt};
+
+fn field(object: Expr, property: &str) -> Expr {
+    Expr::PropertyGet {
+        object: Box::new(object),
+        property: property.to_string(),
+        byte_offset: 0,
+        byte_end: 0,
+    }
+}
+
+fn private(object: Expr) -> Expr {
+    private_of_kind(object, 0)
+}
+
+/// Kind 0 is a field; the others are methods and accessors.
+fn private_of_kind(object: Expr, kind: u8) -> Expr {
+    let guard = Expr::PrivateGuard {
+        class_name: "C".into(),
+        class_id: 1,
+        field_name: "#items".into(),
+        kind,
+        op: 0,
+        receiver_is_brand_owner: false,
+        object: Box::new(object),
+    };
+    field(guard, "#<perry:private-value:1:#items>")
+}
+
+/// `function f(a) { return <receiver>.push(5); }`
+fn push_ir(receiver: Expr) -> String {
+    let mut hir = HirModule::new("field_head_test");
+    hir.functions.push(Function {
+        byte_offset: 0,
+        id: 0,
+        name: "f".to_string(),
+        type_params: Vec::new(),
+        params: vec![Param {
+            byte_offset: 0,
+            id: 0,
+            name: "a".to_string(),
+            ty: Type::Any,
+            default: None,
+            decorators: Vec::new(),
+            is_rest: false,
+            arguments_object: None,
+        }],
+        return_type: Type::Any,
+        body: vec![Stmt::Return(
+            Some(Expr::NativeMethodCall {
+                module: "array".to_string(),
+                class_name: None,
+                object: Some(Box::new(receiver)),
+                method: "push_single".to_string(),
+                args: vec![Expr::Number(5.0)],
+                byte_offset: 0,
+            }),
+            0,
+        )],
+        is_async: false,
+        is_generator: false,
+        is_strict: true,
+        is_exported: false,
+        captures: Vec::new(),
+        decorators: Vec::new(),
+        was_plain_async: false,
+        was_unrolled: false,
+        construct_only: false,
+    });
+    let opts = crate::CompileOptions {
+        emit_ir_only: true,
+        ..Default::default()
+    };
+    let bytes = crate::compile_module(&hir, opts).expect("test module compiles");
+    String::from_utf8(bytes).expect("LLVM IR is UTF-8")
+}
+
+/// The calls of the write-back arm, up to its branch out.
+fn write_back(ir: &str) -> &str {
+    let (_, arm) = ir
+        .split_once("\narr.push.wb")
+        .expect("the push has a write-back arm");
+    arm.split_once("\n  br label").expect("the arm ends").0
+}
+
+#[test]
+fn a_grown_head_goes_back_through_the_testing_store() {
+    for receiver in [
+        field(Expr::LocalGet(0), "items"),
+        private(Expr::LocalGet(0)),
+    ] {
+        let ir = push_ir(receiver);
+        let arm = write_back(&ir);
+        assert!(arm.contains("@js_array_field_head_store("), "{arm}");
+        assert!(!arm.contains("@js_object_set_field_by_name("), "{arm}");
+        assert!(!arm.contains("@js_private_guard"), "{arm}");
+    }
+}
+
+#[test]
+fn a_longer_chain_is_read_again_as_own_data() {
+    let ir = push_ir(field(field(Expr::LocalGet(0), "inner"), "items"));
+    let arm = write_back(&ir);
+    let read = arm
+        .find("@js_own_data_or_undefined(")
+        .expect("the link is read as own data");
+    let store = arm.find("@js_array_field_head_store(").expect("the store");
+    assert!(read < store, "{arm}");
+    for other in ["js_object_get_field", "perry_probe_get", "js_native_call"] {
+        assert!(!arm.contains(other), "{other} reads the link:\n{arm}");
+    }
+}
+
+fn call() -> Expr {
+    Expr::Call {
+        callee: Box::new(Expr::LocalGet(0)),
+        args: Vec::new(),
+        type_args: Vec::new(),
+        byte_offset: 0,
+        byte_end: 0,
+        callee_text: None,
+    }
+}
+
+#[test]
+fn an_object_that_only_a_call_gives_is_not_asked_for_again() {
+    let ir = push_ir(field(call(), "items"));
+    let arm = write_back(&ir);
+    assert!(!arm.contains("call "), "{arm}");
+}
+
+/// The object of a private field that only running it gives is held: the
+/// write-back arm reads it from its root and calls nothing but the store.
+#[test]
+fn a_computed_object_of_a_private_field_is_held_for_the_write_back() {
+    let element = Expr::IndexGet {
+        object: Box::new(Expr::LocalGet(0)),
+        index: Box::new(Expr::Integer(0)),
+        byte_offset: 0,
+        byte_end: 0,
+        element_offset: 0,
+    };
+    for owner in [
+        call(),
+        element,
+        private_of_kind(Expr::LocalGet(0), 2),
+        field(call(), "inner"),
+    ] {
+        let ir = push_ir(private(owner));
+        let arm = write_back(&ir);
+        let calls = arm
+            .lines()
+            .filter(|line| line.contains("call ") && line.contains(" @"));
+        assert_eq!(calls.count(), 1, "{arm}");
+        assert!(arm.contains("@js_array_field_head_store("), "{arm}");
+        let roots = arm.matches(" = load ptr addrspace(1), ptr %").count();
+        assert_eq!(roots, 1, "the object's root is read, once:\n{arm}");
+    }
+}
+
+/// Where the write-back arm defines the head its store takes; `None` when the
+/// store takes the register the push left it in.
+fn head_definition(arm: &str) -> Option<usize> {
+    let (_, call) = arm.split_once("@js_array_field_head_store(").unwrap();
+    let head = call.split(')').next().unwrap().rsplit(' ').next().unwrap();
+    arm.find(&format!("  {head} = "))
+}
+
+#[test]
+fn the_head_is_read_again_after_every_link_and_only_there() {
+    for receiver in [
+        private(private(Expr::LocalGet(0))),
+        field(private(Expr::LocalGet(0)), "items"),
+        private(field(Expr::LocalGet(0), "inner")),
+        private(private(private(Expr::LocalGet(0)))),
+    ] {
+        let ir = push_ir(receiver);
+        let arm = write_back(&ir);
+        let link = arm.rfind("@js_own_data_or_undefined(").expect("a link");
+        let head = head_definition(arm).expect("the head is read from its root");
+        assert!(link < head, "the head crosses a link in a register:\n{arm}");
+    }
+    for receiver in [
+        private(Expr::LocalGet(0)),
+        field(Expr::LocalGet(0), "items"),
+    ] {
+        let ir = push_ir(receiver);
+        let arm = write_back(&ir);
+        assert_eq!(head_definition(arm), None, "a root with no link:\n{arm}");
+    }
+}

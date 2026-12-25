@@ -180,6 +180,12 @@ pub(crate) fn try_lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Option<Strin
     if SUPPRESSED_NODE.with(|s| s.get()) == node {
         return Ok(None);
     }
+    if let Some(value) = crate::try_lower!(
+        ctx,
+        crate::lower_call::native::field_head::try_lower_with_owner(ctx, expr)
+    )? {
+        return Ok(Some(value));
+    }
     match expr {
         Expr::ArrayPush { array_id, .. } => crate::method_site::census_inline_tier(
             ctx,
