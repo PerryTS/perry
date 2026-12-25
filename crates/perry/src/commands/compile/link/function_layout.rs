@@ -14,6 +14,7 @@ pub(super) fn add_link_args(
     runtime_archives: &[&Path],
     lld: bool,
     data_order: bool,
+    default_orders: bool,
     verbose: u8,
 ) -> Result<()> {
     let dir = cache.join("function-order");
@@ -29,14 +30,19 @@ pub(super) fn add_link_args(
                 // the same JS text rule; without them, the rule alone as
                 // before. The `.rodata` half needs the x86-64 GNU ld script's
                 // page alignment in front of `.rodata` (`hot_data_order`).
-                if let Some(script) = super::hot_text_order::link_script(
-                    cache,
-                    runtime_archives,
-                    lld,
-                    data_order,
-                    cfg!(target_arch = "x86_64"),
-                    verbose,
-                ) {
+                // `default_orders` off (a debug build's lld link): the rule
+                // alone too.
+                let ordered = default_orders.then(|| {
+                    super::hot_text_order::link_script(
+                        cache,
+                        runtime_archives,
+                        lld,
+                        data_order,
+                        cfg!(target_arch = "x86_64"),
+                        verbose,
+                    )
+                });
+                if let Some(script) = ordered.flatten() {
                     cmd.arg(format!("-Wl,-T,{}", script.display()));
                     return Ok(());
                 }
