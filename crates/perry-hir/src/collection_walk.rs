@@ -4,13 +4,17 @@
 //! answer is known: `take_index_walks` leaves the question, the iterator's arm
 //! and the completion state out, and the loop is the plain index loop. In a
 //! loop that keeps the question, `read_pairs_by_slot` leaves out the pair of
-//! an entry read by slot.
+//! an entry read by slot. `untrust_items` takes the annotation's types off its
+//! bindings: its iterator may bring any value.
 use crate::analysis::collect_local_refs_stmt;
 use crate::ir::{Expr, Function, Module, Stmt, UnaryOp};
 use crate::iterator_record::walk_stmt;
 use crate::types::{LocalId, Type};
 use crate::walker::{module_for_each_code_root_mut, walk_expr_children_mut};
 use std::collections::{BTreeMap, BTreeSet};
+
+mod item_types;
+pub use item_types::untrust_items;
 
 const RUNTIME: &str = "__perry_runtime";
 const QUESTION: &str = "collectionWalkIterator";

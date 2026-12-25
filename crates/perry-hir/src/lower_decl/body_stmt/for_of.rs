@@ -1,7 +1,8 @@
 use super::for_await::lower_runtime_for_await_iterator_body;
 use super::*;
 use crate::lower::{
-    lazy_or_index_elem, wrap_lazy_for_of_body_close_on_throw, CollectionView, CollectionWalk,
+    collection_item_type, lazy_or_index_elem, wrap_lazy_for_of_body_close_on_throw, CollectionView,
+    CollectionWalk,
 };
 
 mod iterator_protocol;
@@ -74,11 +75,12 @@ pub(super) fn lower_for_of_stmt(
     // entry reads themselves retain enough information to infer K/V.
     // Mirrors the module-init lowerer in `lower/stmt_loops.rs`,
     // including its narrowed `Map<K, V> | undefined` support.
+    let item_types = |of: &[Type]| of.iter().map(|t| collection_item_type(ctx, t)).collect();
     let map_type_args: Option<Vec<Type>> = if is_iterable_map {
         match &iterable_type {
-            Some(Type::Generic { base, type_args }) if base == "Map" => Some(type_args.clone()),
+            Some(Type::Generic { base, type_args }) if base == "Map" => Some(item_types(type_args)),
             Some(Type::Union(variants)) => variants.iter().find_map(|variant| match variant {
-                Type::Generic { base, type_args } if base == "Map" => Some(type_args.clone()),
+                Type::Generic { base, type_args } if base == "Map" => Some(item_types(type_args)),
                 _ => None,
             }),
             _ => None,
@@ -192,7 +194,7 @@ pub(super) fn lower_for_of_stmt(
                 Some(type_args[0].clone())
             }
             Some(Type::Generic { base, type_args }) if base == "Set" && !type_args.is_empty() => {
-                Some(type_args[0].clone())
+                Some(collection_item_type(ctx, &type_args[0]))
             }
             _ => None,
         });

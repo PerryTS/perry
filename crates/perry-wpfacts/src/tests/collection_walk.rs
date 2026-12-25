@@ -85,6 +85,12 @@ fn only_a_loop_over_untouched_collections_walks_by_index() {
         ("run(new Set<any>([1]));", true),
         ("run(new Set<any>([1])); run(new Set<any>([2]));", true),
         ("const s = new Set<any>([1]); s.add(2); run(s);", true),
+        // The runtime refuses a write that would change the iteration of a
+        // builtin prototype: this one can only add another member.
+        (
+            "(Set.prototype as any)[external()] = Math.max; run(new Set<any>([1]));",
+            true,
+        ),
         // Another kind, no collection, nothing, an unknown value.
         (
             "run(new Set<any>([1])); run(new Map<any, any>() as any);",
