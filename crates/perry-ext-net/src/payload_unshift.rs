@@ -1,7 +1,10 @@
 //! `socket.unshift(chunk[, encoding])`, Node's `readableAddChunkUnshiftByteMode`.
 
-use super::payload_socket::{destroy, link, schedule_readable, HIGH_WATER_MARK};
-use super::{payload_delivery::chunk_value, payload_events as events, payload_transport as p};
+use super::payload_socket::{destroy, link, queue_read_end, schedule_readable, HIGH_WATER_MARK};
+use super::{
+    payload_delivery::chunk_value, payload_events as events, payload_io, payload_transport as p,
+};
+use perry_ffi::native_payload::OwnerLink;
 use perry_ffi::{JsValue, TransientRootScope};
 
 /// The bytes of a chunk, as Node's `Buffer.from(chunk, encoding)`; `None` for a
@@ -90,6 +93,11 @@ enum Put {
     Ended,
 }
 
+fn flows(socket: OwnerLink) -> bool {
+    // SAFETY: The retained link belongs to this agent; projection checks family/open lifecycle.
+    unsafe { p::socket_ptr(socket).is_ok_and(|payload| (*payload).ext.flowing == Some(true)) }
+}
+
 pub(crate) fn unshift(owner: f64, chunk: f64, encoding: f64) -> f64 {
     let scope = TransientRootScope::enter();
     let owner = scope.root_nanbox(owner);
@@ -99,6 +107,10 @@ pub(crate) fn unshift(owner: f64, chunk: f64, encoding: f64) -> f64 {
     let boolean = |value: bool| f64::from_bits(JsValue::from_bool(value).bits());
     let value = JsValue::from_bits(chunk.get().to_bits());
     if value.is_null() {
+        // A paused socket ends once it is read again.
+        if payload_io::end_reading(owner.get()) && flows(socket) {
+            queue_read_end(owner.get());
+        }
         return boolean(false);
     }
     let Some(bytes) = socket_unshift_bytes(chunk.get(), encoding) else {

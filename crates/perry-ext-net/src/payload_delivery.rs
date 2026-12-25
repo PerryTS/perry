@@ -12,6 +12,8 @@ use std::borrow::Cow;
 enum DataDelivery<'a> {
     Silent,
     Readable,
+    /// The program ended the readable side with `unshift(null)`.
+    AfterEof,
     /// The bytes to deliver, as text in the encoding when there is one.
     Chunk(Cow<'a, [u8]>, Option<i32>),
 }
@@ -23,6 +25,9 @@ fn data_delivery<'a>(
     listeners: usize,
 ) -> DataDelivery<'a> {
     let fields = &mut payload.ext;
+    if fields.read_ended {
+        return DataDelivery::AfterEof;
+    }
     // Bytes that wait for the tick of `resume()` go before these.
     let waits = !fields.read_buffer.is_empty();
     if fields.flowing == Some(false) || fields.raw_consumer || listeners == 0 || waits {
@@ -36,9 +41,8 @@ fn data_delivery<'a>(
         }
         return DataDelivery::Readable;
     }
-    let end = fields.read_ended;
     let ready = match fields.encoding {
-        Some(tag) => perry_ffi::take_decodable(&mut fields.undecoded, bytes, tag, end),
+        Some(tag) => perry_ffi::take_decodable(&mut fields.undecoded, bytes, tag, false),
         None => bytes.into(),
     };
     if ready.is_empty() {
@@ -96,6 +100,10 @@ fn deliver_data(
 ) {
     let (bytes, encoding) = match delivery {
         DataDelivery::Silent => return,
+        DataDelivery::AfterEof => {
+            super::payload_socket::destroy(owner.get(), push_after_eof());
+            return;
+        }
         DataDelivery::Readable => {
             events::emit_rooted(scope, resource, owner, "readable", &[]);
             // With resume() but no data listener, Node buffers the push and
@@ -117,6 +125,16 @@ fn deliver_data(
     };
     let value = chunk_value(&bytes, encoding);
     events::emit_rooted(scope, resource, owner, "data", &[value]);
+}
+
+/// The error of a stream that gets data after its end.
+pub fn push_after_eof() -> f64 {
+    let error = perry_ffi::error_value_with_code(
+        "stream.push() after EOF",
+        "ERR_STREAM_PUSH_AFTER_EOF",
+        perry_ffi::ErrorKind::Error,
+    );
+    f64::from_bits(error.bits())
 }
 
 /// The JS value of a delivered chunk: a string with an encoding, else a Buffer.

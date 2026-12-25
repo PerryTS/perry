@@ -457,6 +457,7 @@ fn a_failed_accept_leaves_the_listener_accepting() {
 
 /// Without descriptors the waiting connections are closed, the loop does not
 /// keep running, and the listener accepts again when there are some.
+/// The limit is this test's alone: `panic-abort-tests` gives each a process.
 #[cfg(unix)]
 #[test]
 fn a_listener_outlives_a_shortage_of_descriptors() {

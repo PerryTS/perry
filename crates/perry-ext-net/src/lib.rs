@@ -31,6 +31,7 @@ pub mod native_transport;
 mod payload_callbacks;
 mod payload_closed;
 mod payload_delivery;
+pub use payload_delivery::push_after_eof;
 mod payload_events;
 mod payload_io;
 mod payload_lookup;

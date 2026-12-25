@@ -30,6 +30,17 @@ pub fn is_tls_socket_handle(handle: i64) -> bool {
         || perry_runtime::tls::is_tls_client_handle(handle)
 }
 
+fn take_tick(socket_id: i64) -> Option<flow::Tick> {
+    let mut pending = pending_events().lock().unwrap();
+    let at = pending.iter().position(
+        |event| matches!(event, PendingTlsEvent::SocketFlow(id, _) if *id == socket_id),
+    )?;
+    match pending.remove(at) {
+        PendingTlsEvent::SocketFlow(_, tick) => Some(tick),
+        _ => None,
+    }
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_tls_process_pending() -> i32 {
     let mut events = {
@@ -69,6 +80,11 @@ pub unsafe extern "C" fn js_tls_process_pending() -> i32 {
                 flow::on_data(id, bytes);
             }
             PendingTlsEvent::SocketEnd(id) => {
+                // What the data before it queued runs first, as in Node.
+                while let Some(tick) = take_tick(id) {
+                    flow::on_tick(id, tick);
+                    run_poll_callback_checkpoint();
+                }
                 flow::on_end(id);
             }
             PendingTlsEvent::SocketFlow(id, tick) => flow::on_tick(id, tick),

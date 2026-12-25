@@ -3,66 +3,73 @@ import net from "node:net";
 import { PassThrough } from "node:stream";
 
 // Bytes put back with unshift() reach whoever reads the socket next.
-type Use = (socket: net.Socket, log: (...parts: any[]) => void) => void;
+// The peer sends "H", and "T" with its end once `more` was called: one byte at a
+// time, so that a chunk is the same however the connection is cut.
+type Log = (...parts: any[]) => void;
+type Use = (socket: net.Socket, log: Log, more: () => void) => void;
 
-const exchange = (name: string, use: Use, chunks: string[] = ["HEAD|BODY", "|TAIL"]) =>
+const exchange = (name: string, use: Use, options: Partial<net.SocketConstructorOpts> = {}) =>
   new Promise<void>((resolve) => {
     const server = net.createServer((socket) => {
       socket.on("error", () => {});
-      socket.write(chunks[0]);
-      setTimeout(() => socket.end(chunks[1]), 100);
-      socket.resume();
+      socket.write("H");
+      socket.once("data", () => socket.end("T"));
     });
     server.listen(0, "127.0.0.1", () => {
-      const socket = net.connect((server.address() as net.AddressInfo).port, "127.0.0.1");
+      const { port } = server.address() as net.AddressInfo;
+      const socket = net.connect({ port, host: "127.0.0.1", ...options });
       socket.on("close", (failed) => {
         console.log(name, "close", failed);
         server.close(() => resolve());
       });
-      use(socket, (...parts) => console.log(name, ...parts));
+      use(
+        socket,
+        (...parts) => console.log(name, ...parts),
+        () => void socket.write("more"),
+      );
     });
   });
 
-const collect = (socket: net.Socket, log: (...parts: any[]) => void) => {
+const collect = (socket: net.Socket, log: Log) => {
   let all = "";
   socket.on("data", (chunk) => (all += chunk));
   socket.on("end", () => log("received", all));
 };
 
-await exchange("before data", (socket, log) => {
+await exchange("before data", (socket, log, more) => {
   log("returns", socket.unshift("first,"));
   socket.unshift(Buffer.from("zero,"));
   log("length", socket.readableLength);
   collect(socket, log);
+  more();
 });
 
-await exchange("inside data", (socket, log) => {
+await exchange("inside data", (socket, log, more) => {
   const seen: string[] = [];
-  let once = false;
   socket.on("data", (chunk) => {
     seen.push(String(chunk));
-    if (!once) {
-      once = true;
-      log("returns", socket.unshift(chunk.subarray(5)));
-      seen.push("after");
-    }
+    if (seen.length > 1) return;
+    log("returns", socket.unshift("back"));
+    seen.push("after");
+    more();
   });
   socket.on("end", () => log(seen.join(" ")));
 });
 
-await exchange("handed over", (socket, log) => {
-  socket.once("data", (chunk) => {
+await exchange("handed over", (socket, log, more) => {
+  socket.once("data", () => {
     socket.pause();
-    socket.unshift(chunk.subarray(5));
+    socket.unshift("BODY");
     log("held", socket.readableLength, socket.isPaused());
     setTimeout(() => {
       collect(socket, log);
       socket.resume();
+      more();
     }, 5);
   });
 });
 
-await exchange("paused, in order", (socket, log) => {
+await exchange("paused, in order", (socket, log, more) => {
   socket.pause();
   socket.unshift("3");
   socket.unshift("2");
@@ -70,37 +77,30 @@ await exchange("paused, in order", (socket, log) => {
   socket.unshift("");
   collect(socket, log);
   socket.resume();
+  more();
 });
 
-await exchange("readable", (socket, log) => {
-  let header = "";
+await exchange("readable", (socket, log, more) => {
   const onReadable = () => {
-    let chunk;
-    while ((chunk = socket.read()) !== null) {
-      header += chunk;
-      const at = header.indexOf("|");
-      if (at < 0) continue;
-      const rest = Buffer.from(header.slice(at + 1));
-      socket.removeListener("readable", onReadable);
-      if (rest.length) socket.unshift(rest);
-      log("header", header.slice(0, at), "next", String(socket.read(2)));
-      collect(socket, log);
-      return;
-    }
+    if (socket.read() === null) return;
+    socket.removeListener("readable", onReadable);
+    socket.unshift("BODY");
+    log("next", String(socket.read(2)));
+    collect(socket, log);
+    more();
   };
   socket.on("readable", onReadable);
 });
 
-await exchange("readable again", (socket, log) => {
+await exchange("readable again", (socket, log, more) => {
   const seen: string[] = [];
-  let once = false;
   socket.on("readable", () => {
     let chunk;
     while ((chunk = socket.read()) !== null) {
       seen.push(String(chunk));
-      if (!once) {
-        once = true;
+      if (seen.length === 1) {
         socket.unshift("again");
+        more();
         return;
       }
     }
@@ -108,7 +108,7 @@ await exchange("readable again", (socket, log) => {
   socket.on("end", () => log(seen.join(" ")));
 });
 
-await exchange("encodings", (socket, log) => {
+await exchange("encodings", (socket, log, more) => {
   socket.pause();
   socket.setEncoding("utf8");
   socket.unshift("é", "latin1");
@@ -116,40 +116,43 @@ await exchange("encodings", (socket, log) => {
   socket.unshift("w7E=", "base64");
   collect(socket, log);
   socket.resume();
+  more();
 });
 
-await exchange("bytes under an encoding", (socket, log) => {
+await exchange("bytes under an encoding", (socket, log, more) => {
   socket.setEncoding("utf8");
   const seen: string[] = [];
-  let once = false;
   socket.on("data", (chunk) => {
     seen.push(typeof chunk === "string" ? chunk : `bytes ${chunk.toString("hex")}`);
-    if (once) return;
-    once = true;
+    if (seen.length > 1) return;
     socket.unshift(Buffer.from([0xff]));
     socket.unshift("é", "latin1");
+    more();
   });
   socket.on("end", () => log(seen.join(" ")));
 });
 
-await exchange("for await", async (socket, log) => {
+await exchange("for await", async (socket, log, more) => {
   socket.unshift("start,");
+  more();
   let all = "";
   for await (const chunk of socket) all += chunk;
   log("received", all);
 });
 
-await exchange("pipe", (socket, log) => {
+await exchange("pipe", (socket, log, more) => {
   const through = new PassThrough();
   socket.unshift("start,");
   socket.pipe(through);
+  more();
   let all = "";
   through.on("data", (chunk) => (all += chunk));
   through.on("end", () => log("received", all));
 });
 
-await exchange("after end", (socket, log) => {
+await exchange("after end", (socket, log, more) => {
   socket.resume();
+  more();
   socket.on("error", (error: any) => log(error.name, error.code, error.message));
   socket.on("end", () => log("returns", socket.unshift(""), socket.unshift("late")));
 });
@@ -159,7 +162,7 @@ await exchange("not a chunk", (socket, log) => {
   log("returns", socket.unshift(5 as any));
 });
 
-await exchange("nothing", (socket, log) => {
+await exchange("nothing", (socket, log, more) => {
   log("returns", socket.unshift(undefined as any));
   try {
     socket.unshift("x", "nope" as any);
@@ -167,7 +170,77 @@ await exchange("nothing", (socket, log) => {
     log(error.name, error.code);
   }
   collect(socket, log);
+  more();
 });
+
+// null ends the readable side before the peer does.
+const ends = (socket: net.Socket, log: Log) => {
+  for (const event of ["end", "finish"]) socket.on(event, () => log(event, socket.readableEnded));
+};
+
+await exchange("null, flowing", (socket, log) => {
+  ends(socket, log);
+  socket.on("data", (chunk) => {
+    log("data", String(chunk));
+    log("returns", socket.unshift(null), socket.unshift(null), socket.readableEnded);
+  });
+});
+
+await exchange("null, with bytes held", (socket, log) => {
+  ends(socket, log);
+  socket.once("data", () => {
+    socket.pause();
+    socket.unshift("held");
+    log("returns", socket.unshift(null), socket.readableLength);
+    socket.on("data", (chunk) => log("data", String(chunk)));
+    setTimeout(() => {
+      log("resume");
+      socket.resume();
+    }, 20);
+  });
+});
+
+await exchange("null, then bytes", (socket, log) => {
+  ends(socket, log);
+  socket.once("data", () => {
+    socket.pause();
+    log("returns", socket.unshift(null), socket.unshift("late"), socket.readableLength);
+    socket.on("data", (chunk) => log("data", String(chunk)));
+    socket.resume();
+  });
+});
+
+await exchange("null, readable", (socket, log) => {
+  ends(socket, log);
+  socket.on("readable", () => {
+    const chunk = socket.read();
+    log("readable", String(chunk));
+    if (chunk !== null) log("returns", socket.unshift(null));
+  });
+});
+
+await exchange("null, paused", (socket, log) => {
+  ends(socket, log);
+  socket.once("data", () => {
+    socket.pause();
+    log("returns", socket.unshift(null));
+    setTimeout(() => {
+      log("resume");
+      socket.resume();
+    }, 20);
+  });
+});
+
+await exchange(
+  "null, then the peer writes",
+  (socket, log, more) => {
+    ends(socket, log);
+    socket.on("error", (error: any) => log(error.name, error.code, error.message));
+    socket.once("data", () => setTimeout(() => socket.unshift(null), 5));
+    socket.on("end", more);
+  },
+  { allowHalfOpen: true },
+);
 
 // The head of an 'upgrade' and of a 'connect', on both sides.
 for (const kind of ["upgrade", "connect"] as const) {

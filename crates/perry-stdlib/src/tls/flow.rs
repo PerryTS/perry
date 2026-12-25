@@ -295,8 +295,13 @@ fn pause(handle: i64) {
 
 /// `'data'`, or keep it until the program reads.
 pub(super) unsafe fn on_data(handle: i64, bytes: Vec<u8>) {
+    let mut after_eof = false;
     let now = with_flow(handle, |flow| {
         if flow.destroyed {
+            return None;
+        }
+        if flow.read_ended {
+            after_eof = true;
             return None;
         }
         if flow.flowing == Some(true) && flow.held.is_empty() {
@@ -313,18 +318,28 @@ pub(super) unsafe fn on_data(handle: i64, bytes: Vec<u8>) {
         }
         None
     });
+    if after_eof {
+        destroy(handle, perry_ext_net::push_after_eof());
+    }
     if let Some(bytes) = now.flatten() {
         notify(handle, &"data".into(), &[buffer_from_bytes(&bytes)]);
     }
 }
 
-/// The peer ended: a last `'readable'`, for a reader that waited for more.
-pub(super) unsafe fn on_end(handle: i64) {
+/// Nothing more is read. `false` when that was known.
+fn end_reading(handle: i64) -> bool {
     with_flow(handle, |flow| {
-        flow.read_ended = true;
         flow.need_readable = false;
         flow.emitted_readable = true;
-    });
+        !flow.destroyed && !std::mem::replace(&mut flow.read_ended, true)
+    }) == Some(true)
+}
+
+/// The peer ended: a last `'readable'`, for a reader that waited for more.
+pub(super) unsafe fn on_end(handle: i64) {
+    if !end_reading(handle) {
+        return;
+    }
     readable(handle);
     with_flow(handle, |flow| flow.read(handle, Some(0)));
 }
@@ -430,6 +445,16 @@ unsafe fn read(handle: i64, size: f64) -> f64 {
 /// `socket.unshift(chunk[, encoding])`, Node's `readableAddChunkUnshiftByteMode`.
 unsafe fn unshift(handle: i64, chunk: f64, encoding: f64) -> f64 {
     if chunk.to_bits() == null().to_bits() {
+        if end_reading(handle) {
+            emit(handle, &"readable".into(), &[]);
+            with_flow(handle, |flow| {
+                flow.emitted_readable = false;
+                // A paused socket ends once it is read again.
+                if flow.flowing == Some(true) && flow.held.is_empty() {
+                    flow.end_readable(handle);
+                }
+            });
+        }
         return boolean(false);
     }
     let scope = RuntimeHandleScope::new();
@@ -701,6 +726,7 @@ pub(super) fn property(handle: i64, name: &str) -> Option<f64> {
             Some(flowing) => boolean(flowing),
             None => null(),
         }),
+        "readableEnded" => Some(boolean(flow.end_emitted)),
         "readableLength" => Some(flow.held_len as f64),
         "writableLength" => Some(flow.queued as f64),
         "writableNeedDrain" => Some(boolean(flow.need_drain && !flow.ended && !flow.destroyed)),

@@ -971,6 +971,12 @@ pub fn close(id: i64) -> NetResult<()> {
             if !attempt && !transport::tearing_down() {
                 closing::queue_id(id, entry.subsystem, entry.handle);
             }
+            // The deadline of a listener waits to accept again.
+            let retry = entry.listener.then(|| net.timers.remove(&id)).flatten();
+            if let Some(retry) = retry {
+                census::note_submit(OP_TIMER);
+                let _ = driver.close(retry.handle, token(OP_TIMER, id));
+            }
             Ok(())
         })
     })
@@ -1058,8 +1064,14 @@ pub(crate) fn dispatch(completion: Completion) {
         let fired = matches!(result, OpResult::Timer);
         let subsystem = NET.with(|net| {
             let mut net = net.borrow_mut();
-            let subsystem = net.timers.get(&id).map(|t| t.subsystem);
-            if fired {
+            // An expiry the loop had taken when its deadline was cancelled is
+            // not the one of the deadline that has the id now.
+            let subsystem = net
+                .timers
+                .get(&id)
+                .filter(|t| handle.is_none_or(|h| h == t.handle))
+                .map(|t| t.subsystem);
+            if fired && subsystem.is_some() {
                 // A one-shot expiry is terminal: drop the record so a later
                 // `timer_arm` for the same id creates a fresh handle.
                 net.timers.remove(&id);

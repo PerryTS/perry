@@ -12,6 +12,7 @@ import tls from "node:tls";
 const target = process.env.ACCEPT_TARGET;
 if (target !== undefined) {
   const where: any = /^\d+$/.test(target) ? { port: Number(target), host: "127.0.0.1" } : { path: target };
+  setTimeout(() => process.exit(1), 10_000).unref();
   for (let i = 0; i < 30; i++) {
     const client = net.connect(where);
     client.on("error", () => {});
@@ -41,6 +42,8 @@ if (target !== undefined) {
       : { port: (server.address() as net.AddressInfo).port, host: "127.0.0.1" };
     spawnSync(process.execPath, [...process.execArgv, ...process.argv.slice(1)], {
       env: { ...process.env, ACCEPT_TARGET: String(path ?? where.port) },
+      timeout: 20_000,
+      killSignal: "SIGKILL",
     });
     await new Promise((resolve) => setTimeout(resolve, 50));
     const last = net.connect(where);

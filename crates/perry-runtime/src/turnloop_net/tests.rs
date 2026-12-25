@@ -210,6 +210,32 @@ fn a_failed_accept_leaves_a_listener_with_an_id_accepting() {
     assert!(events().iter().all(|e| e.kind != NET_ERROR));
 }
 
+/// The deadline of a listener that waits to accept again goes with it: the next
+/// holder of the id never sees it.
+#[test]
+fn a_closed_listener_takes_its_accept_deadline_with_it() {
+    let _fixture = Fixture::start();
+    let (server, local) = listen_local();
+    let before = super::live_handles();
+    super::timer_arm(server, SUBSYSTEM, 100).expect("arm");
+    assert_eq!(super::live_handles(), before + 1, "the deadline is armed");
+    super::close(server).expect("close");
+    assert_eq!(super::live_handles(), before, "and gone at once");
+    assert!(pump_until(|e| e
+        .iter()
+        .any(|e| e.kind == NET_CLOSED && e.id == server)));
+
+    let peer = std::net::TcpListener::bind(local).unwrap();
+    super::tcp_connect(server, SUBSYSTEM, local, true).expect("the id is free");
+    let limit = Instant::now() + Duration::from_millis(250);
+    while Instant::now() < limit {
+        pump();
+    }
+    drop(peer);
+    assert_eq!(count(NET_CONNECT, server), 1);
+    assert_eq!(count(NET_TIMER, server), 0, "{:?}", events());
+}
+
 #[test]
 fn a_full_loopback_exchange_moves_real_bytes_both_ways() {
     let _fixture = Fixture::start();

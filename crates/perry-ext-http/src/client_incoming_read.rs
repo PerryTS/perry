@@ -806,7 +806,7 @@ pub(crate) unsafe fn unshift(handle: Handle, args: &[f64]) -> f64 {
         .get(1)
         .copied()
         .unwrap_or(f64::from_bits(TAG_UNDEFINED));
-    let Some(bytes) = unshift_bytes(chunk, encoding) else {
+    let Some(bytes) = perry_ext_net::socket_unshift_bytes(chunk, encoding) else {
         unsafe { destroy(handle, Some(perry_ext_net::unshift_refused(chunk))) };
         return bool_value(false);
     };
