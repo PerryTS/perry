@@ -350,11 +350,13 @@ extern "C" fn ns_readable_end_microtask(
         hidden_end_scheduled_key(),
         f64::from_bits(TAG_FALSE),
     );
-    // In node only a `read()` of a stream ends it. Following the state here
-    // would take it back from the stream that reads from it now.
-    if state_record::state_is_of_another(stream) {
+    // In node only a `read()` of a stream ends it. Without one, following the
+    // state would take it back from the stream that reads from it now.
+    let was_read = js_closure_get_capture_f64(closure, 1).to_bits() == TAG_TRUE;
+    if !was_read && state_record::state_is_of_another(stream) {
         return f64::from_bits(TAG_UNDEFINED);
     }
+    follow_replaced_state(stream);
     if pending_readable_chunk_count(stream) == 0 && !stream_destroyed(stream) {
         emit_readable_end_once(stream);
     }

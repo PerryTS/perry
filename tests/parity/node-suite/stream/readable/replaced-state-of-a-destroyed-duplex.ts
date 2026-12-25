@@ -130,6 +130,22 @@ for (const kind of ["PassThrough, used", "PassThrough, destroyed", "PassThrough,
   }
 }
 
+// Two streams that read from one state: the first to reach its end ends.
+for (const read of [(stream: any) => stream.resume(), pull]) {
+  const [stream, other]: any[] = [new PassThrough(), new PassThrough()];
+  const log: string[] = [];
+  for (const name of ["finish", "end", "close"]) stream.on(name, () => log.push(name));
+  stream.end("a");
+  other.end("b");
+  stream._readableState = other._readableState;
+  await settle();
+  read(stream);
+  other.on("end", () => log.push("other end"));
+  read(other);
+  await settle();
+  console.log("shared:", log.join(), stream.readableEnded, stream.closed);
+}
+
 // The error of the writable side also ends a pipeline, whatever the new state.
 for (const make of [() => new Readable({ read() {} }), () => source(), () => new Readable({ read() {} }).destroy()]) {
   const stream = await kinds["PassThrough, failed"]();

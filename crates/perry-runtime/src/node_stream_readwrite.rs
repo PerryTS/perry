@@ -885,8 +885,16 @@ fn schedule_readable_end_with(stream: f64, next_tick: bool) {
     } else {
         crate::fn_info!(ns_readable_end_microtask, 0)
     };
-    let closure = js_closure_alloc(info, 1);
+    let was_read = pending_readable_chunk_count(stream.get_nanbox_f64()) == 0
+        && (readable_is_flowing(stream.get_nanbox_f64())
+            || has_truthy_hidden(stream.get_nanbox_f64(), hidden_disturbed_key()));
+    let closure = js_closure_alloc(info, 2);
     js_closure_set_capture_ptr(closure, 0, stream.get_nanbox_u64() as i64);
+    js_closure_set_capture_f64(
+        closure,
+        1,
+        f64::from_bits(if was_read { TAG_TRUE } else { TAG_FALSE }),
+    );
     if next_tick {
         crate::builtins::js_queue_next_tick(closure as i64);
     } else {
