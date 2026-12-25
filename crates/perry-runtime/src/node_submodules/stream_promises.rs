@@ -740,8 +740,7 @@ pub(crate) extern "C" fn thunk_streamP_finished(
         }
     }
 
-    let both_sides = crate::node_stream::js_node_stream_has_writable_side(stream);
-    if both_sides {
+    if crate::node_stream::js_node_stream_has_writable_side(stream) {
         crate::node_stream::follow_replaced_state(stream);
     }
     let pending = crate::node_stream::js_node_stream_error_pending(stream);
@@ -754,11 +753,7 @@ pub(crate) extern "C" fn thunk_streamP_finished(
         if finished_sides_done(stream, need_readable, need_writable) {
             return promise_undefined();
         }
-        if need_readable
-            && both_sides
-            && !pending
-            && crate::node_stream::js_node_stream_readable_closed(stream)
-        {
+        if !pending && crate::node_stream::js_node_stream_readable_closed(stream) {
             return promise_rejected(premature_close_error_value());
         }
         pending_finished_promise(stream, signal, need_readable, need_writable)

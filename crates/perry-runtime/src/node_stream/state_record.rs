@@ -1170,9 +1170,9 @@ pub(crate) fn js_node_stream_finished_error(stream: f64) -> Option<f64> {
 
 /// `destroy(err)` was called, and 'error' is still to come.
 pub(crate) fn js_node_stream_error_pending(stream: f64) -> bool {
-    has_writable_side(stream)
-        && stream_errored(stream)
+    stream_errored(stream)
         && get_hidden_value(stream, hidden_error_key()).is_none()
+        && !has_truthy_hidden(stream, Slot::CloseEmitted)
 }
 
 pub(crate) fn js_node_stream_readable_renewed(stream: f64) -> bool {
@@ -1187,11 +1187,12 @@ pub(crate) fn js_node_stream_end_done(stream: f64) -> bool {
         || stream_hidden_ended(stream)
             && pending_readable_chunk_count(stream) == 0
             && (has_writable_side(stream)
+                || readable_side_flag(stream, Slot::Closed)
                 || !stream_emit_close_enabled(stream)
                 || !stream_auto_destroy_enabled(stream))
 }
 
-/// No 'close' of the readable side comes any more.
+/// No 'close' of the readable side comes any more; of a Writable, its only one.
 pub(crate) fn js_node_stream_readable_closed(stream: f64) -> bool {
     readable_side_flag(stream, Slot::Closed)
 }

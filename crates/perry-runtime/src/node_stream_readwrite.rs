@@ -1134,6 +1134,17 @@ pub(super) fn drain_readable_from_events(stream: f64) {
     {
         return;
     }
+    // Pushed chunks wait in the pending list too, and only the flow takes them
+    // off both lists: the copy below would hand them out twice.
+    let pending = pending_readable_chunk_count(s.get_nanbox_f64());
+    if pending > 0
+        && readable_hidden_chunks(s.get_nanbox_f64())
+            .filter(|chunks| is_array_like_value(*chunks))
+            .is_some_and(|chunks| pending_length(chunks) == pending)
+    {
+        flush_pending_readable_chunks(s.get_nanbox_f64());
+        return;
+    }
     if !readable_chunks_nonempty(s.get_nanbox_f64())
         && super::readable_from_iterator::pull(s.get_nanbox_f64())
     {
@@ -2279,9 +2290,14 @@ pub(crate) fn js_node_stream_readable_side_done(stream: f64) -> bool {
         || has_truthy_hidden(stream, hidden_end_emitted_key())
 }
 
+/// 'finish' was emitted, or cannot come any more to a closed stream that had
+/// ended with nothing left to write.
 pub(crate) fn js_node_stream_writable_side_done(stream: f64) -> bool {
     !js_node_stream_has_writable_side(stream)
         || has_truthy_hidden(stream, hidden_finish_emitted_key())
+        || has_truthy_hidden(stream, Slot::Closed)
+            && writable_side_ended(stream)
+            && writable_length(stream) == 0.0
 }
 
 #[cfg(test)]

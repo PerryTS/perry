@@ -496,9 +496,11 @@ fn complete_finished(closure: *const ClosureHeader, closed_before: bool) -> f64 
     }
     let stream = js_closure_get_capture_f64(closure, 0);
     let readable_done = !js_node_stream_has_readable_side(stream)
-        || has_truthy_hidden(stream, hidden_end_emitted_key());
+        || has_truthy_hidden(stream, hidden_end_emitted_key())
+        || closed_before && js_node_stream_end_done(stream);
     let writable_done = !js_node_stream_has_writable_side(stream)
-        || has_truthy_hidden(stream, hidden_finish_emitted_key());
+        || has_truthy_hidden(stream, hidden_finish_emitted_key())
+        || closed_before && js_node_stream_writable_side_done(stream);
     // The readable side can have the state of another stream since the close.
     let closed = closed_before
         || readable_side_flag(stream, Slot::Closed)
