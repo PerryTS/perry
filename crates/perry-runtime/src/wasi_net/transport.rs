@@ -181,11 +181,6 @@ pub unsafe fn adopt_stream(core: *mut TransportCore, link: OwnerLink, fd: i32) -
 pub unsafe fn tcp_connect_pending(core: *mut TransportCore, link: OwnerLink) -> NetResult<()> {
     idle(bind(core, link, "connect")?, "connect")
 }
-/// wasi-sockets has no linger option: the connection closes normally.
-pub unsafe fn reset_on_close(core: *mut TransportCore, link: OwnerLink) -> NetResult<()> {
-    bind(core, link, "reset")?;
-    Err(errors::unsupported("reset"))
-}
 pub unsafe fn accept_start(core: *mut TransportCore, link: OwnerLink) -> NetResult<()> {
     let id = bind(core, link, "accept")?
         .id

@@ -38,7 +38,8 @@ pub(crate) fn reset_and_destroy(owner: f64) -> f64 {
                 !fields.pipe && fields.tls.is_none() && fields.direct_tls.is_none()
             })
         };
-        if !tcp {
+        // The socket of an https request gets its TLS layer once it is connected.
+        if !tcp || is("encrypted") {
             refuse_handle();
         }
         let info =
