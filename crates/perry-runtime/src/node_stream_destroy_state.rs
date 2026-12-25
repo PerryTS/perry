@@ -21,6 +21,16 @@ pub(super) extern "C" fn ns_destroy_error_microtask(
     let stream = scope.root_nanbox_u64(js_closure_get_capture_ptr(closure, 0) as u64);
     let closure = scope.root_raw_const_ptr(closure);
     super::follow_replaced_state(stream.get_nanbox_f64());
+    let after_end = closure.with_const_ptr(|c| js_closure_get_capture_f64(c, 2));
+    let after_end = after_end.to_bits() == TAG_TRUE;
+    let scheduled = has_truthy_hidden(stream.get_nanbox_f64(), Slot::CloseScheduled);
+    if scheduled {
+        let job = js_closure_alloc(crate::fn_info!(ns_close_given_state, 0), 2);
+        js_closure_set_capture_f64(job, 0, stream.get_nanbox_f64());
+        let automatic = if after_end { TAG_TRUE } else { TAG_FALSE };
+        js_closure_set_capture_f64(job, 1, f64::from_bits(automatic));
+        crate::builtins::js_queue_microtask(job as i64);
+    }
     let err = closure.with_const_ptr(|c| js_closure_get_capture_f64(c, 1));
     let bits = err.to_bits();
     if bits != TAG_UNDEFINED && bits != TAG_NULL {
@@ -38,8 +48,6 @@ pub(super) extern "C" fn ns_destroy_error_microtask(
             &[err.get_nanbox_f64()],
         );
     }
-    let after_end = closure.with_const_ptr(|c| js_closure_get_capture_f64(c, 2));
-    let after_end = after_end.to_bits() == TAG_TRUE;
     // A state given to a Readable since `destroy()` keeps neither the error nor
     // `closed`: node notes both at `destroy()`.
     if !super::has_writable_side(stream.get_nanbox_f64())
@@ -51,19 +59,18 @@ pub(super) extern "C" fn ns_destroy_error_microtask(
         super::emit_close(stream.get_nanbox_f64(), after_end);
         return none;
     }
-    if has_truthy_hidden(stream.get_nanbox_f64(), Slot::CloseScheduled) {
-        let job = js_closure_alloc(crate::fn_info!(ns_close_given_state, 0), 2);
-        js_closure_set_capture_f64(job, 0, stream.get_nanbox_f64());
-        let automatic = if after_end { TAG_TRUE } else { TAG_FALSE };
-        js_closure_set_capture_f64(job, 1, f64::from_bits(automatic));
-        crate::builtins::js_queue_microtask(job as i64);
-    }
+    super::follow_replaced_state(stream.get_nanbox_f64());
     let state = scope.root_nanbox_f64(held_readable_state(stream.get_nanbox_f64()));
+    // For a listener of 'close', and a state it gives, the 'close' is over.
+    let over = f64::from_bits(TAG_FALSE);
+    set_hidden_value(stream.get_nanbox_f64(), Slot::CloseScheduled, over);
     super::mark_stream_closed_and_emit_close(stream.get_nanbox_f64(), after_end);
     super::follow_replaced_state(stream.get_nanbox_f64());
-    if held_readable_state(stream.get_nanbox_f64()).to_bits() != state.get_nanbox_f64().to_bits() {
-        // A listener of 'close' gave the stream this state.
-        let scheduled = f64::from_bits(TAG_FALSE);
+    if scheduled
+        && held_readable_state(stream.get_nanbox_f64()).to_bits()
+            == state.get_nanbox_f64().to_bits()
+    {
+        let scheduled = f64::from_bits(TAG_TRUE);
         set_hidden_value(stream.get_nanbox_f64(), Slot::CloseScheduled, scheduled);
     }
     f64::from_bits(TAG_UNDEFINED)
@@ -123,9 +130,9 @@ fn queue_destroy_events(stream: f64, err: f64, after_end: bool) {
 }
 
 /// In node the 'close' of a Duplex is a tick, behind every promise job that is
-/// queued. Here it is a job, so this one, queued right before the event, closes
+/// queued. Here it is a job, so this one, queued right before the events, closes
 /// a readable state that such a job gave the stream meanwhile. What reacts to
-/// the event runs later, and its state stays open.
+/// them runs later, and its state stays open.
 extern "C" fn ns_close_given_state(
     closure: *const ClosureHeader,
     _this: crate::closure::JsThis,

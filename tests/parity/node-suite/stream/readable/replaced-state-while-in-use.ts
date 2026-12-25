@@ -182,3 +182,23 @@ for (const destroyed of [false, true]) {
   await settle();
   console.log("Readable to a slow destination:", destroyed, text);
 }
+
+// A state given by a listener of 'close' or 'error', or by what waits for them.
+for (const kind of ["Duplex", "PassThrough"]) for (const event of ["close", "error"]) for (const how of ["listener", "promise"]) {
+  const lines = await Promise.all(["data", "loop", "promise"].map(async (name) => {
+    const stream: any = kinds[kind as "Duplex"]();
+    stream.on("error", () => {});
+    let text = "";
+    const give = () => {
+      stream._readableState = source("a", "b", null)._readableState;
+      readers[name](stream, (part) => { text += part; });
+    };
+    if (how === "listener") stream.once(event, give);
+    else new Promise((resolve) => stream.once(event, resolve)).then(give);
+    stream.destroy(event === "error" ? new Error("own") : undefined);
+    await settle();
+    await settle();
+    return `${name} [${text}] ${stream._readableState.closeEmitted}`;
+  }));
+  console.log(`${kind}, ${event} ${how}: ${lines.join("; ")}`);
+}
