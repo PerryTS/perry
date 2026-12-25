@@ -12,8 +12,8 @@ pub mod ir;
 mod layout;
 mod number;
 
-pub use body::lower_module;
-pub use interface::{call_native_object, interface, native_module, Import, Interface};
+pub use body::{lower_program, FileError, SourceFile};
+pub use interface::{call_native_object, native_module, Import};
 
 use anyhow::Result;
 use std::collections::HashSet;

@@ -12,7 +12,7 @@ fn layout(classes: &str) -> anyhow::Result<Vec<Struct>> {
     });
     let module = hir(classes);
     let mut types = HashMap::from(scalars);
-    super::class::add_types(&module, &mut types);
+    super::class::add_types(&module, 0, &mut types);
     structs(&module, &types)
 }
 

@@ -3,7 +3,7 @@
 use anyhow::Result;
 use std::collections::HashMap;
 
-use super::body::{position, Body, File, Global, Signature};
+use super::body::{Body, File, Global, Program, Signature};
 use super::expr::Use;
 use super::ir::{self, Callee, FieldId, Machine, Scalar, Value};
 use super::number::{Kind, Typed};
@@ -32,7 +32,12 @@ pub(super) struct Source {
 }
 
 /// Every function of a file: the declared ones, then those of its classes.
-pub(super) fn functions(module: &hir::Module, structs: &[ir::Struct]) -> Vec<Source> {
+/// `first_class` is the number of its first class in `structs`.
+pub(super) fn functions(
+    module: &hir::Module,
+    first_class: u32,
+    structs: &[ir::Struct],
+) -> Vec<Source> {
     let mut sources: Vec<Source> = module
         .functions
         .iter()
@@ -42,7 +47,8 @@ pub(super) fn functions(module: &hir::Module, structs: &[ir::Struct]) -> Vec<Sou
             member: None,
         })
         .collect();
-    for ((index, class), layout) in (0..).zip(&module.classes).zip(structs) {
+    for (index, class) in (first_class..).zip(&module.classes) {
+        let layout = &structs[index as usize];
         let mut add = |member: Member, name: &str, mut function: hir::Function| {
             let kind = match member {
                 Member::Constructor | Member::Method => "",
@@ -153,7 +159,7 @@ pub(super) fn store(expr: &Expr) -> Option<(&Expr, &str, &Expr)> {
     }
 }
 
-impl File<'_> {
+impl Program {
     fn field(&self, class: u32, name: &str) -> Option<(FieldId, Scalar)> {
         let fields = &self.structs[class as usize].fields;
         let index = fields.iter().position(|field| field.name == name)?;
@@ -167,7 +173,9 @@ impl File<'_> {
     fn member(&self, class: u32, member: Member, name: &str) -> Option<&(Callee, Signature)> {
         self.members.get(&(class, member, name.to_string()))
     }
+}
 
+impl File<'_> {
     pub(super) fn class_index(&self, name: &str) -> Option<u32> {
         match self.types.get(name) {
             Some(Scalar::Pointer(class)) => Some(*class),
@@ -195,7 +203,7 @@ impl<'a> Body<'a> {
     }
 
     fn no_member<T>(&self, class: u32, what: &str, name: &str) -> Result<T> {
-        let class = &self.file.structs[class as usize].name;
+        let class = &self.program.structs[class as usize].name;
         lower_bail!(self.span(), "`{class}` has no {what} `{name}`")
     }
 
@@ -212,11 +220,11 @@ impl<'a> Body<'a> {
     }
 
     fn read_member(&mut self, object: Typed, class: u32, name: &str) -> Result<Typed> {
-        if let Some((field, ty)) = self.file.field(class, name) {
+        if let Some((field, ty)) = self.program.field(class, name) {
             let value = Value::Load(Box::new(object.value), field, ty.machine());
             return Ok(Self::from_memory(value, ty));
         }
-        let Some((getter, signature)) = self.file.member(class, Member::Getter, name) else {
+        let Some((getter, signature)) = self.program.member(class, Member::Getter, name) else {
             return self.no_member(class, "field or getter", name);
         };
         let Some(ty) = signature.result else {
@@ -228,10 +236,10 @@ impl<'a> Body<'a> {
 
     /// The type a value stored in this member gets.
     fn stored_type(&self, class: u32, name: &str) -> Result<Scalar> {
-        if let Some((_, ty)) = self.file.field(class, name) {
+        if let Some((_, ty)) = self.program.field(class, name) {
             return Ok(ty);
         }
-        match self.file.member(class, Member::Setter, name) {
+        match self.program.member(class, Member::Setter, name) {
             Some((_, signature)) => Ok(signature.params[1]),
             None => self.no_member(class, "field or setter", name),
         }
@@ -246,9 +254,9 @@ impl<'a> Body<'a> {
         value: Value,
         out: &mut Vec<ir::Stmt>,
     ) {
-        if let Some((field, _)) = self.file.field(class, name) {
+        if let Some((field, _)) = self.program.field(class, name) {
             out.push(ir::Stmt::Store(object, field, value));
-        } else if let Some((setter, _)) = self.file.member(class, Member::Setter, name) {
+        } else if let Some((setter, _)) = self.program.member(class, Member::Setter, name) {
             let call = Value::Call(*setter, None, vec![object, value]);
             out.push(ir::Stmt::Do(call));
         }
@@ -337,7 +345,9 @@ impl<'a> Body<'a> {
             kind,
         };
         let object = self.keep(value, &mut before);
-        let target = self.file.member(class, Member::Constructor, "constructor");
+        let target = self
+            .program
+            .member(class, Member::Constructor, "constructor");
         let target = target.expect("every class has a constructor");
         let (call, _) = self.call_with(target, Some(object.value.clone()), args)?;
         before.push(ir::Stmt::Do(call));
@@ -354,8 +364,8 @@ impl<'a> Body<'a> {
         let (object, name) = member(object, property);
         let (object, class) = self.object(object)?;
         self.at = at;
-        let file = self.file;
-        match file.member(class, Member::Method, name) {
+        let program = self.program;
+        match program.member(class, Member::Method, name) {
             Some(target) => self.call_with(target, Some(object.value), args),
             None => self.no_member(class, "method", name),
         }
@@ -367,10 +377,11 @@ impl<'a> Body<'a> {
         name: &str,
         args: &[Expr],
     ) -> Result<(Value, Option<Scalar>)> {
-        let file = self.file;
-        let target = file
+        let program = self.program;
+        let target = self
+            .file
             .class_index(class_name)
-            .and_then(|class| file.member(class, Member::Static, name));
+            .and_then(|class| program.member(class, Member::Static, name));
         match target {
             Some(target) => self.call_with(target, None, args),
             None => lower_bail!(
@@ -440,7 +451,7 @@ impl<'a> Body<'a> {
                 } => {
                     let (object, name) = member(object, property);
                     let class = self.class_of(object)?;
-                    self.file.member(class, Member::Method, name)?.1.result
+                    self.program.member(class, Member::Method, name)?.1.result
                 }
                 callee => self.callee(callee)?.1.result,
             },
@@ -450,7 +461,7 @@ impl<'a> Body<'a> {
                 ..
             } => {
                 let class = self.file.class_index(class_name)?;
-                self.file
+                self.program
                     .member(class, Member::Static, method_name)?
                     .1
                     .result
@@ -469,9 +480,9 @@ impl<'a> Body<'a> {
     fn member_type(&self, object: &Expr, property: &str) -> Option<Scalar> {
         let (object, name) = member(object, property);
         let class = self.class_of(object)?;
-        match self.file.field(class, name) {
+        match self.program.field(class, name) {
             Some((_, ty)) => Some(ty),
-            None => self.file.member(class, Member::Getter, name)?.1.result,
+            None => self.program.member(class, Member::Getter, name)?.1.result,
         }
     }
 
@@ -484,23 +495,12 @@ impl<'a> Body<'a> {
 }
 
 /// Adds the classes of a file to the types it can name.
-pub(super) fn add_types(module: &hir::Module, types: &mut HashMap<String, Scalar>) {
-    for (index, class) in (0..).zip(&module.classes) {
+pub(super) fn add_types(
+    module: &hir::Module,
+    first_class: u32,
+    types: &mut HashMap<String, Scalar>,
+) {
+    for (index, class) in (first_class..).zip(&module.classes) {
         types.insert(class.name.clone(), Scalar::Pointer(index));
     }
-}
-
-/// Objects stay inside one native file for now.
-pub(super) fn stays_inside(function: &hir::Function, signature: &Signature) -> Result<()> {
-    let types = signature.params.iter().chain(&signature.result);
-    for ty in types {
-        if matches!(ty, Scalar::Pointer(_)) {
-            lower_bail!(
-                position(function.byte_offset),
-                "an exported function cannot take or return an object yet: `{}`",
-                function.name
-            );
-        }
-    }
-    Ok(())
 }

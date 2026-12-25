@@ -1,8 +1,6 @@
 //! The typed form of a native file: every value has one machine type, and
 //! nothing in it can reach the runtime.
 
-pub use super::interface::Import;
-
 /// An LLVM first-class type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Machine {
@@ -44,7 +42,7 @@ pub enum Scalar {
     I64,
     F32,
     F64,
-    /// The address of a struct of this file, or null.
+    /// The address of a struct, or null.
     Pointer(u32),
 }
 
@@ -200,12 +198,10 @@ pub struct FieldId {
     pub field: u32,
 }
 
-/// An index into the functions of this file or into its imports, or the
-/// allocator's `free`.
+/// An index into the functions of the program, or the allocator's `free`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Callee {
     Function(u32),
-    Import(u32),
     Free,
 }
 
@@ -299,7 +295,9 @@ pub enum Stmt {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Function {
-    pub name: String,
+    /// Its name in the object file.
+    pub symbol: String,
+    /// Regular code can call it.
     pub is_exported: bool,
     pub params: Vec<Scalar>,
     pub result: Option<Scalar>,
@@ -315,11 +313,11 @@ pub struct Global {
     pub start: Value,
 }
 
+/// Every native file of a program. They are one module, so that LLVM inlines
+/// across files.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct NativeModule {
     pub structs: Vec<Struct>,
     pub globals: Vec<Global>,
     pub functions: Vec<Function>,
-    /// Functions of other native files.
-    pub imports: Vec<Import>,
 }

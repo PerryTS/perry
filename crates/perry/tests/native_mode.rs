@@ -236,6 +236,62 @@ console.log(release(), keep(4n), keep(5n), keep(6n), release(), release(), keep(
 }
 
 #[test]
+fn native_files_share_classes() {
+    let item = format!(
+        "{HEADER}import {{ type List }} from \"./list.ts\"
+        let made: u32 = 0
+        export class Item {{
+          value: u64
+          owner: List
+          next: Item | null = null
+          constructor(owner: List, value: u64) {{ this.owner = owner; this.value = value; made++ }}
+          get isFirst(): boolean {{ return this.owner.first === this }}
+        }}
+        export function count(): u32 {{ return made }}"
+    );
+    let list = format!(
+        "{HEADER}import {{ free }} from \"@perryts/native\"
+        import {{ Item }} from \"./item.ts\"
+        export class List {{
+          first: Item | null = null
+          add(value: u64): Item {{
+            const item = new Item(this, value)
+            item.next = this.first
+            this.first = item
+            return item
+          }}
+        }}
+        export function sum(n: u32): u64 {{
+          const list = new List()
+          let total: u64 = 0n
+          for (let i = 0; i < n; i++) if (list.add(BigInt(i)).isFirst) total += 1000n
+          for (let item = list.first; item !== null;) {{
+            total += item.value + (item.isFirst ? 5n : 0n)
+            const next: Item | null = item.next
+            free(item)
+            item = next
+          }}
+          free(list)
+          return total
+        }}"
+    );
+    let output = run(&[
+        ("item.ts", &item),
+        ("list.ts", &list),
+        (
+            "main.ts",
+            r#"import { sum } from "./list.ts"
+import { count, type Item } from "./item.ts"
+import { type List } from "./list.ts"
+type Both = [Item, List]
+console.log(sum(4), count(), sum(0), count())
+"#,
+        ),
+    ]);
+    assert_eq!(output, "4011n 4 0n 4\n");
+}
+
+#[test]
 fn native_code_does_not_call_regular_code() {
     let native = format!(
         "{HEADER}import {{ plus }} from \"./regular.ts\"\nexport function f(x: number): number {{\n  return plus(x)\n}}\n"
