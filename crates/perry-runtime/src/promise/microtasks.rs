@@ -1012,7 +1012,10 @@ fn pump_protected(mode: MicrotaskDrainMode, reentrant: bool, landed: bool, ran: 
         // for the first real checkpoint to consume.
         false
     };
-    while !held {
+    loop {
+        if held {
+            break;
+        }
         let ran_before_checkpoint = *ran;
 
         // Node runs process.nextTick jobs before regular microtasks, while
