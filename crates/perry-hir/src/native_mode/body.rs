@@ -313,7 +313,7 @@ pub fn lower_program(
             }
         }
     }
-    let functions = functions
+    let lowered = functions
         .iter()
         .map(|(at, function, signature)| {
             let symbol = (sources[*at].symbol)(&function.function.name);
@@ -336,13 +336,23 @@ pub fn lower_program(
     for class in program.addressed.take() {
         program.structs[class as usize].is_addressed = true;
     }
+    let header = match (library, &c_names) {
+        (Some(library), Some(names)) => {
+            let structs = &program.structs;
+            Some(super::header::text(
+                sources, library, &files, structs, &functions, names,
+            )?)
+        }
+        _ => None,
+    };
     Ok(NativeModule {
+        header,
         sites: (sources.iter())
             .any(|source| source.place.is_some())
             .then(|| program.sites.take().names),
         structs: program.structs,
         globals: program.globals,
-        functions,
+        functions: lowered,
     })
 }
 
@@ -403,7 +413,7 @@ impl<'a> File<'a> {
     }
 
     /// The type a variable is declared with in the source.
-    fn declared(&self, name: &str, ty: &Type, at: u32) -> Option<Scalar> {
+    pub(super) fn declared(&self, name: &str, ty: &Type, at: u32) -> Option<Scalar> {
         let is_typed = self.typed_variables.contains(&(at, name.to_string()));
         self.scalar(ty).filter(|_| is_typed)
     }
