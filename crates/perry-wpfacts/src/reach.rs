@@ -211,7 +211,9 @@ impl Model {
     /// and every object among them a holder it receives as `this`: it may
     /// store into them, delete or add keys, or keep them. `n.seen` holds
     /// them all (a closure under any-key reads); the runtime serializes
-    /// each (`Protocol::Json`). The caller makes the two calls
+    /// each (`Protocol::Json`; what the replacer returns is not asked for
+    /// `toJSON`, 25.5.2.2 step 3 follows step 2: `Protocol::JsonValue`).
+    /// The caller makes the two calls
     /// (`toJSON(key)` on `n.seen` and the replacer's with `this` = `n.this`
     /// and arguments `[n.key, n.seen]`) and sends both results to `n.seen`.
     pub(crate) fn json_replacer_calls(
@@ -237,14 +239,16 @@ impl Model {
         self.edge(n.seen, n.this);
         self.add_prim(n.key, prim::STR);
         let reason = self.reason("JSON.stringify value");
-        self.cons(
-            n.seen,
-            Cons::Implicit {
-                reason,
-                proto: Protocol::Json,
-                region: self.thrown,
-            },
-        );
+        for proto in [Protocol::Json, Protocol::JsonValue] {
+            self.cons(
+                n.seen,
+                Cons::Implicit {
+                    reason,
+                    proto,
+                    region: self.thrown,
+                },
+            );
+        }
     }
 
     /// `json_replacer_calls` for a call of the built-in `JSON.stringify`

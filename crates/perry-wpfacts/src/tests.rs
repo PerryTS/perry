@@ -289,6 +289,7 @@ mod json_protocol;
 mod json_replacer_operand;
 mod json_reviver_proxy;
 mod json_rt;
+mod json_tojson;
 mod json_wild_parent;
 mod key_signs;
 mod key_strings;

@@ -444,7 +444,7 @@ impl Model {
                     // (json/stringify.rs: native_get, native_call_value_this):
                     // the request is no route; each call it makes is bound
                     // by `Model::implicit` and keeps its callee's.
-                    if proto != Protocol::Json {
+                    if !matches!(proto, Protocol::Json | Protocol::JsonValue) {
                         crate::family_reach::dispatch_route(self, |m| {
                             format!("the runtime's {proto:?} protocol on {}", m.tok_name(t))
                         });
@@ -489,6 +489,19 @@ impl Model {
                         }
                         _ => self.escape(bound, reason),
                     }
+                }
+            }
+            // Rule JSON-TOJSON: `t`'s `toJSON` may be not callable, so JSON
+            // reads the own values of `t` itself.
+            Cons::JsonOwn {
+                t, reason, region, ..
+            } => {
+                let own = prim != 0
+                    || toks
+                        .into_iter()
+                        .any(|f| !builtins::surely_callable(self, *f));
+                if own && !self.json_own_sabotage {
+                    self.implicit(t, reason, Protocol::JsonValue, region);
                 }
             }
             Cons::HasInstance { reason, arg } => {

@@ -343,7 +343,9 @@ impl Model {
                 Protocol::InspectShown(at) => {
                     return self.proxy_inspect_shown(p, at, reason, region)
                 }
-                Protocol::Json => return self.proxy_json(p, reason, region),
+                Protocol::Json | Protocol::JsonValue => {
+                    return self.proxy_json(p, reason, proto, region)
+                }
                 Protocol::Inspect(at) => return self.proxy_inspect(p, at, reason, region),
                 _ => {}
             }
@@ -460,7 +462,7 @@ impl Model {
             }
         }
         if proto.reads_all() {
-            if proto == Protocol::Json && self.json_reads_own(t) {
+            if matches!(proto, Protocol::Json | Protocol::JsonValue) && self.json_reads_own(t) {
                 json_own = !self.is_callable_tok(t);
                 // SerializeJSONArray (25.5.2.6 step 7.a) reads Get(value,
                 // index): a hole reads an index on the chain (an accessor
@@ -531,6 +533,32 @@ impl Model {
         // The protocol calls on a marker family's token are of its run
         // (`call_run`): what they find on it is the family's.
         let home = self.fam_home(t);
+        // Rule JSON-TOJSON (25.5.2.2 step 2): where `toJSON` is callable its
+        // result replaces the value: nothing of `t` itself is read. The own
+        // reads (`Protocol::JsonValue` on `t`) are made once the lookup may
+        // give another value or none (`Cons::JsonOwn`), now or later in the
+        // solve. A native value's lookup states no absence: its reads stay.
+        if proto == Protocol::Json && !self.is_native_value(t) {
+            if json_own || !reads.is_empty() {
+                let f = self.node_l("json-tojson");
+                self.nodes[f as usize].frame = home;
+                self.nodes[f as usize].sink = true;
+                let reads = self.read_region();
+                self.cons(
+                    f,
+                    Cons::JsonOwn {
+                        t,
+                        reason,
+                        region: throw,
+                        reads,
+                    },
+                );
+                let key = Key::Named(self.atom("toJSON"));
+                self.load_from(t, t, key, f);
+            }
+            json_own = false;
+            reads.clear();
+        }
         // The values the protocol reads (getters run in the load) and, for
         // JSON, serializes in turn.
         for key in reads {

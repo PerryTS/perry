@@ -140,6 +140,7 @@ impl Model {
             | Cons::BoundCall { .. }
             | Cons::HasInstance { .. }
             | Cons::UnnamedSet { .. }
+            | Cons::JsonOwn { .. }
             | Cons::CreateProto { .. } => self.apply_define(n, c, toks, prim),
             Cons::ChainUnion { .. }
             | Cons::ProtoClosure { .. }

@@ -1037,12 +1037,42 @@ impl Model {
     /// the target (`Implicit OwnKeys` on it: nothing on an ordinary object, a
     /// Proxy target's own rule). Each member is a [[Get]] of the Proxy (any
     /// key: the get trap and the forward), serialized in turn. Once per Proxy.
-    pub(crate) fn proxy_json(&mut self, p: u32, reason: u32, region: NodeId) {
+    /// `JsonValue`: the Proxy is what `toJSON` returned (no lookup).
+    pub(crate) fn proxy_json(&mut self, p: u32, reason: u32, proto: Protocol, region: NodeId) {
         let t = self.tok(TokKind::Proxy(p));
-        let Some(throw) = self.implicit_throw(t, Protocol::Json, region) else {
+        let Some(throw) = self.implicit_throw(t, proto, region) else {
             return;
         };
-        // toJSON( key ) with this = the Proxy.
+        if proto == Protocol::Json {
+            self.proxy_to_json(p, t, reason, throw);
+        }
+        // An array's `length`, ToNumber'd.
+        let a = self.atom("length");
+        let len = self.proxy_get(p, Key::Named(a), NO_NODE);
+        self.cons(
+            len,
+            Cons::Implicit {
+                reason,
+                proto: Protocol::ToPrimitive,
+                region: throw,
+            },
+        );
+        self.proxy_own_props(p, reason);
+        // Each member, serialized in turn.
+        let m = self.proxy_get(p, Key::any(), NO_NODE);
+        self.cons(
+            m,
+            Cons::Implicit {
+                reason,
+                proto: Protocol::Json,
+                region: throw,
+            },
+        );
+    }
+
+    /// GetV( p, "toJSON" ) and its call with `this` = the Proxy `t` (25.5.2.2
+    /// step 2); what it returns is serialized by the steps after it.
+    fn proxy_to_json(&mut self, p: u32, t: Tok, reason: u32, throw: NodeId) {
         let ret = self.node_l("implicit-ret");
         self.nodes[ret as usize].sink = true;
         let arg = self.node_l("implicit-arg");
@@ -1070,29 +1100,7 @@ impl Model {
             ret,
             Cons::Implicit {
                 reason,
-                proto: Protocol::Json,
-                region: throw,
-            },
-        );
-        // An array's `length`, ToNumber'd.
-        let a = self.atom("length");
-        let len = self.proxy_get(p, Key::Named(a), NO_NODE);
-        self.cons(
-            len,
-            Cons::Implicit {
-                reason,
-                proto: Protocol::ToPrimitive,
-                region: throw,
-            },
-        );
-        self.proxy_own_props(p, reason);
-        // Each member, serialized in turn.
-        let m = self.proxy_get(p, Key::any(), NO_NODE);
-        self.cons(
-            m,
-            Cons::Implicit {
-                reason,
-                proto: Protocol::Json,
+                proto: Protocol::JsonValue,
                 region: throw,
             },
         );
@@ -1599,7 +1607,7 @@ impl Model {
     /// ToPrimitive (`proxy_to_primitive`), and the value is shown unwrapped
     /// (`proxy_inspect_shown`).
     pub(crate) fn proxy_inspect(&mut self, p: u32, at: InspectAt, reason: u32, region: NodeId) {
-        self.shared_scope(|m| m.proxy_json(p, reason, region));
+        self.shared_scope(|m| m.proxy_json(p, reason, Protocol::Json, region));
         self.shared_scope(|m| m.proxy_to_primitive(p, reason, region));
         self.shared_scope(|m| m.proxy_inspect_shown(p, at, reason, region));
     }
