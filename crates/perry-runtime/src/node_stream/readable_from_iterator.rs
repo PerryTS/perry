@@ -99,7 +99,7 @@ pub(super) fn read_by_listener(stream: f64) -> bool {
     }
     let scope = crate::gc::RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(stream);
-    let listeners = |event: &[u8]| {
+    let listeners = |event: &'static [u8]| {
         let event = literal_string_value(event);
         stream_listener_count_for_event(stream.get_nanbox_f64(), event)
     };
