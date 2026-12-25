@@ -171,7 +171,10 @@ pub unsafe extern "C" fn js_http_process_pending() -> i32 {
             }
             if async_id != 0 {
                 js_async_hooks_provider_leave(async_id);
-                if terminal {
+                // The 'close' that comes with the socket's still runs in it.
+                let close_due =
+                    get_handle::<ClientRequestHandle>(request_handle).is_some_and(|r| r.close_due);
+                if terminal && !close_due {
                     js_async_hooks_provider_destroy(async_id);
                 }
             }

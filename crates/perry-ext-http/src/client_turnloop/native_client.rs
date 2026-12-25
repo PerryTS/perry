@@ -751,8 +751,12 @@ unsafe extern "C" fn http_socket_closed(
             crate::finish_exchange(request);
             crate::client_payloads::park_client_exchange(request);
         }
-        if perry_ffi::get_handle::<ClientRequestHandle>(request).is_some_and(|req| req.close_due) {
-            crate::close_request(request);
+        if let Some(async_id) = perry_ffi::get_handle::<ClientRequestHandle>(request)
+            .filter(|req| req.close_due)
+            .map(|req| req.async_id)
+        {
+            crate::client_stream::in_context(request, || crate::close_request(request));
+            crate::js_async_hooks_provider_destroy(async_id);
             crate::client_payloads::park_client_exchange(request);
         }
         f64::from_bits(JsValue::UNDEFINED.bits())
