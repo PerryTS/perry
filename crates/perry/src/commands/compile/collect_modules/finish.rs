@@ -323,6 +323,7 @@ pub(crate) fn collect_module_finish(
             collected: Some(ctx.native_modules.len() + ctx.js_modules.len()),
             ..Default::default()
         });
+        assigned_imports::settle(ctx, &canonical, &hir_module);
         perry_transform::lower_async_module_body(&mut hir_module);
         transform_async_to_generator(&mut hir_module);
         // #8595: outline an oversized module-entry body into per-chunk
@@ -372,6 +373,7 @@ pub(crate) fn collect_module_finish(
         // The web target compiles to wasm, which has no `yield`: its generators
         // become the same state machines, with `finally` bodies inlined first.
         inline_finally_into_returns(&mut hir_module);
+        assigned_imports::settle(ctx, &canonical, &hir_module);
         perry_transform::transform_generators_without_private_frames(&mut hir_module);
     }
 

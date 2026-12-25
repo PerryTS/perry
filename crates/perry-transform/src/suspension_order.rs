@@ -82,6 +82,7 @@ mod class_definition;
 /// The parts of a callee, a receiver and an assignment target.
 mod references;
 pub(crate) use references::scan_module;
+pub use references::{assigned_exports, set_imported_names, ImportedName};
 
 /// Visit the operands of `expr` in evaluation order.
 ///
@@ -193,6 +194,7 @@ pub(crate) fn lift_scoped_temp(
     let Expr::ScopedTemp { id, value, body } = std::mem::replace(expr, Expr::Undefined) else {
         unreachable!()
     };
+    references::bind_temp(id, &value);
     let declaration = Stmt::Let {
         lexical: false,
         byte_offset: 0, /*HPOS*/

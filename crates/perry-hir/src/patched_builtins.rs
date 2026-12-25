@@ -53,6 +53,7 @@ mod symkey;
 
 #[path = "patched_builtins_reach.rs"]
 mod reach;
+pub use reach::member_of;
 
 #[path = "patched_builtins_stores.rs"]
 mod stores;
@@ -1059,7 +1060,7 @@ impl Visit for Scanner<'_> {
     fn visit_unary_expr(&mut self, u: &ast::UnaryExpr) {
         // `delete console.log` / `delete path.join` removes the member.
         if u.op == ast::UnaryOp::Delete {
-            if let ast::Expr::Member(m) = peel(&u.arg) {
+            if let Some(m) = member_of(&u.arg) {
                 self.record_member_target(m);
             }
         }

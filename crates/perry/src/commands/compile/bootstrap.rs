@@ -365,6 +365,7 @@ pub(super) fn rerun_collect_with_class_field_types(
     let cjs_require_diagnostics = ctx.cjs_require_diagnostics;
     ctx.cjs_require_diagnostics = false;
     ctx.native_modules.clear();
+    ctx.assigned_exports.clear();
     ctx.loop_copy_growth = ctx.loop_copy_growth.again();
     ctx.reexport_pruner = Default::default();
     ctx.uses_worker_threads = false;

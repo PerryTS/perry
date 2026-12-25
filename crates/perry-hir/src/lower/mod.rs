@@ -241,6 +241,8 @@ mod late_assigned_client_request_tests;
 #[cfg(test)]
 mod module_lexical_ids_tests;
 #[cfg(test)]
+mod optional_delete_tests;
+#[cfg(test)]
 mod proxy_binding_tests;
 #[cfg(test)]
 mod reflect_metadata_install_tests;
