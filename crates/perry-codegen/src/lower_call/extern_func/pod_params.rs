@@ -301,6 +301,7 @@ pub(in crate::lower_call) fn lower_manifest_pod_param(
                 ));
             }
 
+            crate::expr::sync_assigned_pod_global(ctx, *local_id, &local.materialized_slot);
             let current = ctx.block().load(DOUBLE, &local.materialized_slot);
             let current_bits = ctx.block().bitcast_double_to_i64(&current);
             let is_unmaterialized =

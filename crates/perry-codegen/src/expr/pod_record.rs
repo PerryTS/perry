@@ -37,6 +37,7 @@ pub(crate) fn copy_pod_local(
         .alloca_entry_bytes_aligned(source.layout.size, source.layout.alignment);
     let materialized_slot = new_materialized_slot(ctx);
 
+    sync_assigned_pod_global(ctx, source_id, &source.materialized_slot);
     let current = ctx.block().load(DOUBLE, &source.materialized_slot);
     let current_bits = ctx.block().bitcast_double_to_i64(&current);
     let source_is_native = ctx.block().icmp_eq(I64, &current_bits, TAG_UNDEFINED_I64);
@@ -122,6 +123,22 @@ pub(crate) fn new_materialized_slot(ctx: &mut FnCtx<'_>) -> String {
     ctx.func.entry_allocas_push_store(DOUBLE, &undef, &slot);
     ctx.block().store(DOUBLE, &undef, &slot);
     slot
+}
+
+/// A function assigns a module variable through its global, where the record's
+/// object is from the declaration on. The top level takes it from there.
+/// The check allocates only when it throws, so the value stays valid across it.
+pub(crate) fn sync_assigned_pod_global(ctx: &mut FnCtx<'_>, local_id: u32, slot: &str) {
+    if !ctx.reassigned_locals.contains(&local_id) {
+        return;
+    }
+    let Some(global) = ctx.module_globals.get(&local_id).cloned() else {
+        return;
+    };
+    let value = ctx.block().load(DOUBLE, &format!("@{global}"));
+    ctx.block()
+        .call(I64, "js_native_abi_check_pod_object", &[(DOUBLE, &value)]);
+    ctx.block().store(DOUBLE, &value, slot);
 }
 
 fn load_materialized_pod_field_path(
@@ -242,6 +259,13 @@ pub(crate) fn materialize_pod_local(
 }
 
 pub(crate) fn materialize_pod_value_copy(ctx: &mut FnCtx<'_>, local_id: u32) -> Result<String> {
+    if let Some(slot) = ctx
+        .pod_records
+        .get(&local_id)
+        .map(|p| p.materialized_slot.clone())
+    {
+        sync_assigned_pod_global(ctx, local_id, &slot);
+    }
     let value = materialize_pod_local(ctx, local_id, MaterializationReason::PodMaterialization)?;
     let cloned = ctx
         .block()
@@ -281,6 +305,7 @@ pub(crate) fn try_lower_pod_field_get(
         return Ok(None);
     };
 
+    sync_assigned_pod_global(ctx, local_id, &local.materialized_slot);
     let current = ctx.block().load(DOUBLE, &local.materialized_slot);
     let current_bits = ctx.block().bitcast_double_to_i64(&current);
     let is_unmaterialized = ctx.block().icmp_eq(I64, &current_bits, TAG_UNDEFINED_I64);
@@ -355,6 +380,7 @@ pub(crate) fn try_lower_pod_field_set(
     };
 
     let value_js = lower_expr(ctx, value)?;
+    sync_assigned_pod_global(ctx, local_id, &local.materialized_slot);
     let current = ctx.block().load(DOUBLE, &local.materialized_slot);
     let current_bits = ctx.block().bitcast_double_to_i64(&current);
     let is_unmaterialized = ctx.block().icmp_eq(I64, &current_bits, TAG_UNDEFINED_I64);
