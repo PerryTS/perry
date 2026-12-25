@@ -1264,8 +1264,12 @@ pub(crate) fn destroy_response(response: i64, args: &[f64]) -> bool {
     true
 }
 
-/// The callback of an `end()` after the writable side of `stream` ended.
+/// The callback of an `end()` after the writable side of `stream` ended, which
+/// an error of the stream drops.
 pub(crate) fn late_end(response: i64, stream: i64, callback: i64) {
+    if exchange_of(stream).is_some_and(|exchange| !is_undefined(exchange.error)) {
+        return;
+    }
     if state_of(stream).is_some_and(|state| state.life() >= Life::Destroyed) {
         return emit(handle_to_pointer_f64(response), &[callback], || []);
     }
