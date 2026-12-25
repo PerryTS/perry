@@ -99,6 +99,7 @@ method0!(resume, |owner| socket::set_paused(owner, false));
 method0!(reset_destroy, super::payload_reset::reset_and_destroy);
 method0!(address, socket::address);
 method1!(encoding, socket::set_encoding);
+method1!(default_encoding, socket::set_default_encoding);
 method1!(tos, socket::set_tos);
 method0!(get_tos, |owner| socket::get(owner, "typeOfService"));
 unsafe extern "C" fn listen(_: *const RawClosureHeader, this: JsThis, rest: f64) -> f64 {
@@ -429,6 +430,7 @@ pub(crate) unsafe extern "C" fn install_socket(raw: *mut c_void) {
                 returns(this)
             })] reference export crate::payload_prototype::timeout, 2; with_length(2), with_flags(perry_ffi::FN_BUILTIN)), 2);
         methods!(proto; "setEncoding" => encoding/1/1);
+        methods!(proto; "setDefaultEncoding" => default_encoding/1/1);
         methods!(proto; "setTypeOfService" => tos/1/1);
         methods!(proto; "getTypeOfService" => get_tos/0/0);
         methods!(proto; "setNoDelay" => no_delay/1/0);

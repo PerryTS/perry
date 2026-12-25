@@ -122,14 +122,7 @@ fn check_write_arguments(chunk: f64, enc: f64) {
     if value.is_null() {
         return;
     }
-    let is_buffer_name =
-        || crate::string::with_string_value_bytes(enc, |name| name == b"buffer").unwrap_or(false);
-    if !is_callable_value(enc)
-        && crate::value::js_is_truthy(enc) != 0
-        && (value.is_any_string() || !is_buffer_name())
-    {
-        validate_stream_encoding(enc);
-    }
+    crate::validators::validate_write_encoding(chunk, enc);
     if value.is_any_string()
         || crate::object::js_util_types_is_array_buffer_view(chunk).to_bits() == TAG_TRUE
     {

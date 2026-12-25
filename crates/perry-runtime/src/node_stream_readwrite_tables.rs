@@ -330,7 +330,7 @@ crate::realm_decl! { info crate::fn_info!(export static NS_WRITE3_INFO = crate::
 crate::realm_decl! { info crate::fn_info!(export static NS_END3_INFO = crate::node_stream::ns_end3, 3; with_declared(3)); realm { "node:stream.Duplex.prototype.end", provider = closure, receiver = undefined; "node:stream.Writable.prototype.end", provider = closure, receiver = undefined; } }
 crate::realm_decl! { info crate::fn_info!(export static NS_CORK0_INFO = crate::node_stream::ns_cork0, 0; with_declared(0)); realm { "node:stream.Duplex.prototype.cork", provider = closure, receiver = undefined; "node:stream.Writable.prototype.cork", provider = closure, receiver = undefined; } }
 crate::realm_decl! { info crate::fn_info!(export static NS_UNCORK0_INFO = crate::node_stream::ns_uncork0, 0; with_declared(0)); realm { "node:stream.Duplex.prototype.uncork", provider = closure, receiver = undefined; "node:stream.Writable.prototype.uncork", provider = closure, receiver = undefined; } }
-crate::realm_decl! { info crate::fn_info!(export static NS_CHAIN1_INFO = crate::node_stream::ns_chain1, 1; with_declared(1)); realm { "node:stream.Duplex.prototype.setDefaultEncoding", provider = closure, receiver = undefined; "node:stream.Writable.prototype.setDefaultEncoding", provider = closure, receiver = undefined; } }
+crate::realm_decl! { info crate::fn_info!(export static NS_SET_DEFAULT_ENCODING_INFO = crate::node_stream::ns_set_default_encoding, 1; with_declared(1)); realm { "node:stream.Duplex.prototype.setDefaultEncoding", provider = closure, receiver = undefined; "node:stream.Writable.prototype.setDefaultEncoding", provider = closure, receiver = undefined; } }
 static NS_CHAIN3_INFO: JsFunctionInfo = ns_info!(ns_chain3, 3).with_declared(3);
 
 // Method table order determines packed-key order and shape-cache identity.
@@ -432,7 +432,7 @@ pub(crate) fn writable_methods() -> [(&'static str, StubFn); 22] {
         ("cork", &NS_CORK0_INFO),
         ("uncork", &NS_UNCORK0_INFO),
         ("destroy", &NS_DESTROY1_INFO),
-        ("setDefaultEncoding", &NS_CHAIN1_INFO),
+        ("setDefaultEncoding", &NS_SET_DEFAULT_ENCODING_INFO),
         ("_write", &NS_CHAIN3_INFO),
     ]
 }

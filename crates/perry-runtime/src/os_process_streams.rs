@@ -88,6 +88,7 @@ fn write_receiver_fd(this: f64) -> i32 {
 /// optional completion callback, as every stream `write` does.
 pub(crate) fn write_chunk_to_fd(fd: i32, chunk: f64, arg2: f64, arg3: f64) -> f64 {
     crate::validators::refuse_key_chunk(chunk);
+    crate::validators::validate_write_encoding(chunk, arg2);
     if fd == 2 {
         with_write_bytes(chunk, arg2, write_stderr);
     } else {
