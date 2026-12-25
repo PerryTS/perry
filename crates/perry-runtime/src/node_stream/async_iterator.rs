@@ -417,7 +417,6 @@ fn pause_iterator_source(stream: f64) {
 }
 
 fn resume_iterator_source(stream: f64) {
-    // `next()` reads the buffer of such a stream itself.
     if super::state_record::loop_reads_the_rest(stream) {
         return;
     }
@@ -623,13 +622,16 @@ fn iterator_ensure_attached(iterator: f64, stream: f64) {
         f64::from_bits(TAG_TRUE),
     );
 
-    attach_iterator_listener(
-        iterator,
-        stream,
-        b"data",
-        crate::fn_info!(ns_readable_iter_on_data, 1; with_declared(1)),
-        READABLE_ITERATOR_DATA_CB_KEY,
-    );
+    // `next()` reads the buffer of such a stream, and a flow would empty it.
+    if !super::state_record::loop_reads_the_rest(stream) {
+        attach_iterator_listener(
+            iterator,
+            stream,
+            b"data",
+            crate::fn_info!(ns_readable_iter_on_data, 1; with_declared(1)),
+            READABLE_ITERATOR_DATA_CB_KEY,
+        );
+    }
     attach_iterator_listener(
         iterator,
         stream,
