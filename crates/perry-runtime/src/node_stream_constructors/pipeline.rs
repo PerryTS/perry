@@ -437,6 +437,11 @@ pub(crate) fn pipeline_with_options(
         let signal = options_signal(options.get_nanbox_f64());
         return live_pipeline::run(&stages, &callback, end, signal);
     }
+    if let Some(signal) = options_signal(options.get_nanbox_f64()) {
+        if live_pipeline::call_back_on_abort(&callback, signal) {
+            return rooted_array_at(&stages, len - 1);
+        }
+    }
     if refuse_closed_destinations(&stages, &callback, collected) {
         return rooted_array_at(&stages, len - 1);
     }

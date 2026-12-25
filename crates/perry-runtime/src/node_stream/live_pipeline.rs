@@ -142,7 +142,13 @@ pub(super) fn run(
         let abort = rooted_closure(&scope, crate::fn_info!(aborted, 0), &[&state]);
         rooted_array_set(&state, SIGNAL, signal.get_nanbox_f64());
         rooted_array_set(&state, ON_ABORT, abort.get_nanbox_f64());
-        if !signal_is_aborted(signal.get_nanbox_f64()) {
+        if signal_is_aborted(signal.get_nanbox_f64()) {
+            // Ahead of the first chunk, as node: a stage can start in a
+            // microtask or in a tick, and which of them runs first depends on
+            // the caller.
+            crate::builtins::js_queue_microtask(raw_ptr_from_value(abort.get_nanbox_f64()) as i64);
+            queue(&abort);
+        } else {
             eos::listen_to_abort(&signal, &abort);
         }
     }
@@ -197,9 +203,6 @@ pub(super) fn run(
             join(&state, &source, &stage, ends, announced, stays_readable);
         }
         announced = is_stream;
-    }
-    if signal_is_aborted(signal.get_nanbox_f64()) {
-        queue(&scope.root_nanbox_f64(rooted_array_at(&state, ON_ABORT)));
     }
     returned.get_nanbox_f64()
 }
@@ -336,6 +339,37 @@ extern "C" fn aborted(closure: *const ClosureHeader, _this: crate::closure::JsTh
     let state = scope.root_nanbox_f64(js_closure_get_capture_f64(closure, 0));
     let error = abort_error_of(rooted_array_at(&state, SIGNAL));
     finish_impl(&state, Some(error), false);
+    undefined()
+}
+
+/// For stages that `run` does not take, such as web streams: an abort calls
+/// `callback`, which settles a promise and so may run again. Answers `true`
+/// when the signal is aborted already, and nothing may start.
+pub(super) fn call_back_on_abort(callback: &RuntimeHandle<'_>, signal: f64) -> bool {
+    let scope = RuntimeHandleScope::new();
+    let signal = scope.root_nanbox_f64(signal);
+    let abort = rooted_closure(
+        &scope,
+        crate::fn_info!(aborted_elsewhere, 0),
+        &[callback, &signal],
+    );
+    let is_aborted = signal_is_aborted(signal.get_nanbox_f64());
+    if is_aborted {
+        queue(&abort);
+    } else {
+        eos::listen_to_abort(&signal, &abort);
+    }
+    is_aborted
+}
+
+extern "C" fn aborted_elsewhere(
+    closure: *const ClosureHeader,
+    _this: crate::closure::JsThis,
+) -> f64 {
+    let scope = RuntimeHandleScope::new();
+    let callback = scope.root_nanbox_f64(js_closure_get_capture_f64(closure, 0));
+    let error = abort_error_of(js_closure_get_capture_f64(closure, 1));
+    call_listener_args(undefined(), callback.get_nanbox_f64(), &[error]);
     undefined()
 }
 
