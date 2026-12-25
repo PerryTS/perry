@@ -28,6 +28,7 @@ pub(crate) mod v8_serde;
 mod sync_run;
 // #3079: setup-time command/file/args validation (`ERR_INVALID_ARG_TYPE`).
 mod validate;
+pub(crate) use validate::cp_validate_command;
 pub use validate::{
     js_child_process_validate_args, js_child_process_validate_command,
     js_child_process_validate_fork_module, js_child_process_validate_options,
