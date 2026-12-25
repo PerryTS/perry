@@ -60,7 +60,13 @@ const INSTALLS: &[(&str, &[&str])] = &[
     ),
     (
         "js_stdlib_install_database_sqlite",
-        &["database", "database-sqlite", "default", "full"],
+        &[
+            "database",
+            "database-sqlite",
+            "default",
+            "full",
+            "sqlite-owner-bench",
+        ],
     ),
     ("js_stdlib_install_crypto", &["crypto", "default", "full"]),
     (

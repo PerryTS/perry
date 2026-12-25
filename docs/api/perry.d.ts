@@ -2644,7 +2644,7 @@ declare module "perry/native" {
   /** stdlib */
   export function i32(value: number): number;
   /** stdlib */
-  export function i64(value: number): number;
+  export function i64(value: any): bigint;
   /** stdlib */
   export function i8(value: number): number;
   /** stdlib */
@@ -2658,7 +2658,7 @@ declare module "perry/native" {
   /** stdlib */
   export function u32(value: number): number;
   /** stdlib */
-  export function u64(value: number): number;
+  export function u64(value: any): bigint;
   /** stdlib */
   export function u8(value: number): number;
   /** stdlib */

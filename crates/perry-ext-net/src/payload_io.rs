@@ -472,12 +472,22 @@ pub(crate) fn connected(owner: f64) {
     }
     let state = scope.root_nanbox(socket::state(owner.get()));
     let connect = scope.root_nanbox(p::record_get(state.get(), provider::CONNECT));
-    events::emit_in(connect.get(), owner.get(), "connect", &[]);
+    // A TLS socket around a socket that was connecting repeats its 'connect'.
+    // SAFETY: the retained link belongs to this agent; the returned JS owner is
+    // rooted before any allocation.
+    let raw = scope.root_nanbox(unsafe { np::link_event_owner(link) }.unwrap_or(owner.get()));
+    events::emit_in(connect.get(), raw.get(), "connect", &[]);
     provider::retire(connect.get());
     if !matches(link, &snapshot) {
         return;
     }
-    events::emit(owner.get(), "ready", &[]);
+    if raw.get().to_bits() != owner.get().to_bits() {
+        events::emit(owner.get(), "connect", &[]);
+        if !matches(link, &snapshot) {
+            return;
+        }
+    }
+    events::emit(raw.get(), "ready", &[]);
     if !matches(link, &snapshot) {
         return;
     }

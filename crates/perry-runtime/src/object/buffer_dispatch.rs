@@ -1072,7 +1072,7 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
             let source = args
                 .first()
                 .unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED));
-            crate::buffer::js_buffer_set_from_value(buf_ptr, source, arg_or_zero(1))
+            crate::buffer::set_from_value(buf_ptr, source, arg_or_zero(1))
         }
         // #2879: `Uint8Array.prototype.copyWithin` — Buffer/Uint8Array elements
         // are single bytes, so copy at byte granularity. Returns the receiver.
@@ -1214,13 +1214,8 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
                 }
                 (start, end)
             };
-            let result = crate::buffer::js_buffer_fill_value_range(
-                buf_ptr,
-                args.at(0),
-                start as i32,
-                end as i32,
-                enc,
-            );
+            let result =
+                crate::buffer::fill_value_range(buf_ptr, args.at(0), start as i32, end as i32, enc);
             f64::from_bits(JSValue::pointer(result as *mut u8).bits())
         }
         "equals" => {

@@ -2052,3 +2052,40 @@ fn a_reconnect_from_the_attempt_sink_leaves_the_old_plan_unstarted() {
     }));
     assert_eq!(crate::turnloop_net::live_handles(), 0);
 }
+
+/// The write that meets a reset is reported after what the peer sent first.
+#[cfg(unix)]
+#[test]
+fn a_failed_write_is_reported_after_what_the_peer_sent() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _fixture = Fixture::start();
+    let _trigger = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let scope = RuntimeHandleScope::new();
+    let socket = scope.root_nanbox_f64(fresh());
+    let link = np::owner_link(socket.get_nanbox_f64(), &FAMILY).unwrap();
+    let c = || core(socket.get_nanbox_f64());
+    unsafe {
+        transport::tcp_connect_addrs(c(), link, vec![listener.local_addr().unwrap()], true, None)
+            .unwrap();
+    }
+    assert!(pump_until(|| count(NET_CONNECT, link) == 1));
+    let (peer, _) = listener.accept().unwrap();
+    unsafe { transport::read_start(c(), link).unwrap() };
+    crate::event_pump::pump_net_for_test(Duration::from_millis(5));
+    crate::turnloop_net::tests::send_then_reset(peer, b"hello");
+    unsafe { transport::write(c(), link, b"late".to_vec(), 7).unwrap() };
+    assert!(pump_until(|| count(NET_ERROR, link) != 0));
+    let kinds: Vec<_> = EVENTS.with(|events| {
+        let events = events.borrow();
+        let of_link = events.iter().filter(|e| e.link == link.0);
+        of_link
+            .filter(|e| e.kind == NET_DATA || e.kind == NET_ERROR)
+            .map(|e| (e.kind, e.bytes.clone(), e.user))
+            .collect()
+    });
+    assert_eq!(kinds[0], (NET_DATA, b"hello".to_vec(), 0), "{kinds:?}");
+    assert!(kinds[1..].iter().any(|e| e.0 == NET_ERROR && e.2 == 7));
+    assert!(destroy(link));
+    assert!(pump_until(|| refs(link) == 0));
+}

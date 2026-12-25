@@ -266,7 +266,12 @@ fn detect_optional_feature_usage_with_capabilities(
         "timers/promises",
     ]
     .iter()
-    .any(|name| hir_debug.contains(name));
+    .any(|name| hir_debug.contains(name))
+        // A named import lowers to a bare `ExternFuncRef`: no module name.
+        || hir_module
+            .imports
+            .iter()
+            .any(|import| import.source.ends_with("/promises"));
     ctx.uses_iterators |= [
         "is_generator: true",
         "ArrayEntries",
@@ -524,6 +529,10 @@ fn detect_optional_feature_usage_with_capabilities(
         || hir_debug.contains("GlobalThisExpr")
         || module_uses_bigint_typed_array(hir_module)
         || hir_debug.contains("property: \"globalThis\"")
+        // `u64` and `i64` of `perry/native`, as a field type or a conversion.
+        || hir_debug.contains("PerryBig")
+        || (hir_debug.contains(r#""perry/native""#)
+            && [r#""u64""#, r#""i64""#].iter().any(|name| hir_debug.contains(name)))
     {
         ctx.uses_bigint = true;
     }

@@ -211,7 +211,7 @@ pub(in crate::component) fn event(owner: f64, event: &Value) {
         }
         Some("drop") => {
             let (id, _) = reference(owner, &event["resource"], 0);
-            destroy(owner, id);
+            destroy_payload(owner, id);
         }
         _ => fail("Unknown host resource event"),
     }
@@ -239,7 +239,7 @@ pub(super) fn retire(owner: f64, id: f64) {
     invoke_destructor(callback.get_nanbox_f64(), payload.get_nanbox_f64());
 }
 
-pub(super) fn destroy(owner: f64, id: f64) {
+pub(super) fn destroy_payload(owner: f64, id: f64) {
     let scope = RuntimeHandleScope::new();
     let owner = scope.root_nanbox_f64(owner);
     let row = scope.root_nanbox_f64(record(owner.get_nanbox_f64(), id));
@@ -276,7 +276,7 @@ pub(in crate::component) fn collect_local(owner: f64, request: &Value) {
     {
         return;
     }
-    destroy(owner, id as f64);
+    destroy_payload(owner, id as f64);
 }
 
 fn invoke_destructor(callback: f64, payload: f64) {
@@ -323,7 +323,8 @@ pub(in crate::component) fn dispose_owner(owner: f64) {
         if array_pointer(row).is_none() {
             continue;
         } // an earlier destructor disposed it
-        if let Err(thrown) = crate::exception::catch_thrown(|| destroy(owner.get_nanbox_f64(), id))
+        if let Err(thrown) =
+            crate::exception::catch_thrown(|| destroy_payload(owner.get_nanbox_f64(), id))
         {
             if !failed {
                 error = Some(thrown.root(&scope));

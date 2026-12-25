@@ -21,6 +21,8 @@ const POD_REP_I8: i32 = 11;
 const POD_REP_I16: i32 = 12;
 const POD_REP_U16: i32 = 13;
 const POD_REP_ISIZE: i32 = 14;
+const POD_REP_BIG_U64: i32 = 15;
+const POD_REP_BIG_I64: i32 = 16;
 
 // FFI functions for creating NaN-boxed values from raw pointers
 
@@ -35,7 +37,7 @@ const POD_REP_ISIZE: i32 = 14;
 pub extern "C" fn js_pod_scalar_write_compatible(value: f64, native_rep: i32) -> i32 {
     let js_value = JSValue::from_bits(value.to_bits());
     if !js_value.is_number() {
-        return 0;
+        return bigint_write_compatible(js_value, native_rep) as i32;
     }
 
     let number = js_value.as_number();
@@ -60,6 +62,18 @@ pub extern "C" fn js_pod_scalar_write_compatible(value: f64, native_rep: i32) ->
         1
     } else {
         0
+    }
+}
+
+/// Whether a value that is not a number fits a `bigint` field.
+fn bigint_write_compatible(value: JSValue, native_rep: i32) -> bool {
+    if !value.is_bigint() || !matches!(native_rep, POD_REP_BIG_U64 | POD_REP_BIG_I64) {
+        return false;
+    }
+    let limbs = unsafe { crate::bigint::BigIntHeader::all_limbs(value.as_bigint_ptr()) };
+    match native_rep {
+        POD_REP_BIG_U64 => crate::native_abi::u64_from_limbs(limbs).is_some(),
+        _ => crate::native_abi::i64_from_limbs(limbs).is_some(),
     }
 }
 

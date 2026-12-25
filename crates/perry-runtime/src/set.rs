@@ -1022,23 +1022,15 @@ pub extern "C" fn js_set_alloc(capacity: u32) -> *mut SetHeader {
     }
 }
 
-/// Clean a set pointer that might have NaN-box tag bits.
+/// The address of the receiver word: a pointer value's, or a raw address.
+/// Null for any other value.
 ///
 /// *Identity* only — "what value did the caller pass?", not "which `SetHeader`
 /// does the operation run on". Use [`clean_set_ptr`] for the latter; the two
 /// differ for a `class X extends Set` instance (#7570).
 #[inline(always)]
 fn set_receiver_identity(set: *const SetHeader) -> *const SetHeader {
-    let bits = set as u64;
-    let top16 = bits >> 48;
-    if top16 >= 0x7FF8 {
-        if top16 == 0x7FFC || (bits & 0x0000_FFFF_FFFF_FFFF) == 0 {
-            return std::ptr::null();
-        }
-        (bits & 0x0000_FFFF_FFFF_FFFF) as *const SetHeader
-    } else {
-        set
-    }
+    crate::value::addr_class::receiver_addr(set as u64) as *const SetHeader
 }
 
 /// Resolve a `Set` receiver to the `SetHeader` the operation must run on.

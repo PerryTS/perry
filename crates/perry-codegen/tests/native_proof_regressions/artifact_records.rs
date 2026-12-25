@@ -177,7 +177,7 @@ fn artifact_records_numeric_array_f64_fast_paths_and_fallback_reasons() {
 }
 
 #[test]
-fn artifact_records_write_barrier_child_js_value_bits() {
+fn artifact_records_string_key_store_js_value_bits() {
     let module = module_with_classes_and_params(
         "artifact_write_barrier_js_value_bits.ts",
         Vec::new(),
@@ -211,15 +211,10 @@ fn artifact_records_write_barrier_child_js_value_bits() {
     let artifact = compile_artifact_json_for_module(module);
     let records = artifact["records"].as_array().unwrap();
     assert!(
-        records.iter().any(|record| {
-            record["expr_kind"] == "WriteBarrier"
-                && record["consumer"] == "write_barrier.child_bits"
-                && record["native_rep_name"] == "js_value_bits"
-                && record["native_value_state"] == "region_local"
-                && record["access_mode"].is_null()
-                && record["native_abi_type"].is_null()
-        }),
-        "expected production write-barrier js_value_bits record:\n{artifact:#}"
+        !records
+            .iter()
+            .any(|record| record["consumer"] == "write_barrier.child_bits"),
+        "the setter owns the barrier of this store:\n{artifact:#}"
     );
     assert!(
         records.iter().any(|record| {
