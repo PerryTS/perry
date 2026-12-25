@@ -170,7 +170,7 @@ fn write_checked_chunk(stream: f64, chunk: f64, enc: f64, cb: f64) -> f64 {
     let chunk = scope.root_nanbox_f64(chunk);
     let enc = scope.root_nanbox_f64(enc);
     let callback = scope.root_nanbox_f64(callback);
-    if stream_destroyed(s.get_nanbox_f64()) {
+    if writable_destroyed(s.get_nanbox_f64()) {
         // node's `_write`: a write after `destroy()` reaches no `_write`; its
         // callback gets `ERR_STREAM_DESTROYED` on the next tick, and the
         // stream (already destroyed) emits nothing more. Without a callback
@@ -230,14 +230,14 @@ fn reject_write_after_end(stream: f64, callback: f64) {
             err.get_nanbox_f64(),
         ));
     }
-    let destroyed = stream_destroyed(s.get_nanbox_f64());
+    let destroyed = writable_destroyed(s.get_nanbox_f64());
     if destroyed && !ended_unread(s.get_nanbox_f64()) {
         return;
     }
     if !destroyed && stream_auto_destroy_enabled(s.get_nanbox_f64()) {
         destroy_stream(s.get_nanbox_f64(), err.get_nanbox_f64());
-    } else if errored_value(s.get_nanbox_f64()).is_none() {
-        set_hidden_value(s.get_nanbox_f64(), Slot::DestroyError, err.get_nanbox_f64());
+    } else if writable_errored_value(s.get_nanbox_f64()).is_none() {
+        super::state_record::note_destroy_error(s.get_nanbox_f64(), err.get_nanbox_f64());
         crate::builtins::js_queue_microtask(write_error_closure(
             crate::fn_info!(ns_emit_error_tick, 0),
             s.get_nanbox_f64(),
@@ -251,6 +251,8 @@ fn reject_write_after_end(stream: f64, callback: f64) {
 /// and an error still reaches `'error'`.
 pub(super) fn ended_unread(stream: f64) -> bool {
     js_node_stream_has_readable_side(stream)
+        // Such a stream was closed for good before it got its unread state.
+        && !super::state_record::readable_side_renewed(stream)
         && has_truthy_hidden(stream, hidden_finish_emitted_key())
         && readable_flowing_value(stream).to_bits() == TAG_NULL
         && stream_listener_count_for_event(stream, literal_string_value(b"readable")) == 0
@@ -292,8 +294,8 @@ fn error_buffer(stream: f64) {
     let s = scope.root_nanbox_f64(stream);
     let fail = |callback: f64, method: &str| {
         let callback = scope.root_nanbox_f64(callback);
-        let err =
-            errored_value(s.get_nanbox_f64()).unwrap_or_else(|| writable_destroyed_error(method));
+        let err = writable_errored_value(s.get_nanbox_f64())
+            .unwrap_or_else(|| writable_destroyed_error(method));
         call_write_callback(callback.get_nanbox_f64(), err);
     };
     if buffered_record_count(s.get_nanbox_f64()) > 0 {
@@ -583,7 +585,7 @@ fn after_write(stream: f64, callback: f64) {
     if is_callable_value(callback.get_nanbox_f64()) {
         call_write_callback(callback.get_nanbox_f64(), f64::from_bits(TAG_NULL));
     }
-    if stream_destroyed(s.get_nanbox_f64()) {
+    if writable_destroyed(s.get_nanbox_f64()) {
         error_buffer(s.get_nanbox_f64());
         return;
     }
@@ -611,7 +613,7 @@ fn buffered_record_count(stream: f64) -> u32 {
 pub(super) fn clear_buffer(stream: f64) {
     if writable_corked_count(stream) > 0.0
         || has_truthy_hidden(stream, Slot::ConstructPending)
-        || stream_destroyed(stream)
+        || writable_destroyed(stream)
         || flag(stream, WRITABLE_BUFFER_PROCESSING_KEY)
         || writable_writing(stream)
     {
@@ -643,14 +645,14 @@ pub(super) fn clear_buffer(stream: f64) {
         );
         if len > 4 && writable_hidden_writev(st.get_nanbox_f64()).is_some() {
             do_writev(st.get_nanbox_f64(), records.get_nanbox_f64(), len);
-            if writable_writing(st.get_nanbox_f64()) || stream_destroyed(st.get_nanbox_f64()) {
+            if writable_writing(st.get_nanbox_f64()) || writable_destroyed(st.get_nanbox_f64()) {
                 break;
             }
             continue;
         }
         let mut i = 0;
         while i < len {
-            if writable_writing(st.get_nanbox_f64()) || stream_destroyed(st.get_nanbox_f64()) {
+            if writable_writing(st.get_nanbox_f64()) || writable_destroyed(st.get_nanbox_f64()) {
                 break;
             }
             let chunk = crate::array::js_array_get_f64(arr(), i);

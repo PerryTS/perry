@@ -569,7 +569,7 @@ pub(crate) fn run_native_steps(stream: f64) {
     #[cfg(test)]
     let mut held_input: Option<(*const u8, usize)> = None;
     loop {
-        if stream_destroyed(s.get_nanbox_f64()) || flag(s.get_nanbox_f64(), NATIVE_PARKED_KEY) {
+        if writable_destroyed(s.get_nanbox_f64()) || flag(s.get_nanbox_f64(), NATIVE_PARKED_KEY) {
             break;
         }
         let op = operation(number_slot(s.get_nanbox_f64(), NATIVE_OP_KEY));
@@ -677,7 +677,7 @@ pub(crate) fn run_native_steps(stream: f64) {
         });
         if let Some(after_step) = hooks.after_step {
             unsafe { after_step(s.get_nanbox_f64()) };
-            if stream_destroyed(s.get_nanbox_f64()) {
+            if writable_destroyed(s.get_nanbox_f64()) {
                 break;
             }
         }
@@ -693,7 +693,7 @@ pub(crate) fn run_native_steps(stream: f64) {
             let _ = push_chunk(s.get_nanbox_f64(), buf.get_nanbox_f64());
             // `data` listeners ran: a write, an end or a destroy may have
             // happened. Re-read everything from the stream.
-            if stream_destroyed(s.get_nanbox_f64()) {
+            if writable_destroyed(s.get_nanbox_f64()) {
                 break;
             }
         }
@@ -735,7 +735,7 @@ pub(crate) fn run_native_steps(stream: f64) {
         // Inline families keep their synchronous replacement-record behavior.
         if hooks.timing == StepTiming::DEFERRED
             && number_slot(s.get_nanbox_f64(), NATIVE_OP_KEY) != REC_NONE
-            && !stream_destroyed(s.get_nanbox_f64())
+            && !writable_destroyed(s.get_nanbox_f64())
             && !flag(s.get_nanbox_f64(), NATIVE_PARKED_KEY)
         {
             schedule(s.get_nanbox_f64());
@@ -832,7 +832,7 @@ fn fail_record(stream: f64, hooks: &'static StreamHooks, code: u32) {
     // A binding may terminate its owner from its native error notification,
     // as Node's zlib onerror does. Such a notification never completes the
     // pending transform callback; the normal destroy path owns teardown.
-    if stream_destroyed(s.get_nanbox_f64()) {
+    if writable_destroyed(s.get_nanbox_f64()) {
         clear_record(s.get_nanbox_f64());
         return;
     }

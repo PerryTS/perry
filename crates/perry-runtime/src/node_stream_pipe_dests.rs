@@ -167,7 +167,7 @@ pub(in crate::node_stream) fn end_pipe_destinations(stream: f64) {
             }
             continue;
         }
-        if stream_destroyed(dest.get_nanbox_f64())
+        if writable_destroyed(dest.get_nanbox_f64())
             || has_truthy_hidden(dest.get_nanbox_f64(), hidden_finish_emitted_key())
         {
             continue;

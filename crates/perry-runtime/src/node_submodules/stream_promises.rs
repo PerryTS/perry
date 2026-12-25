@@ -205,7 +205,7 @@ extern "C" fn stream_promises_finished_close_listener(
         return undefined_value();
     }
     let stream = finished_state_value(state, b"stream");
-    if let Some(err) = crate::node_stream::js_node_stream_hidden_error(stream) {
+    if let Some(err) = crate::node_stream::js_node_stream_finished_error(stream) {
         finished_state_reject(state, err);
         return undefined_value();
     }
@@ -322,7 +322,10 @@ fn finished_required_sides(stream: f64, options: f64) -> (bool, bool) {
 }
 
 fn finished_sides_done(stream: f64, need_readable: bool, need_writable: bool) -> bool {
-    (!need_readable || crate::node_stream::js_node_stream_readable_side_done(stream))
+    // A state given to a destroyed Duplex cannot end any more.
+    let renewed = !need_writable && crate::node_stream::js_node_stream_readable_renewed(stream);
+    !crate::node_stream::js_node_stream_error_pending(stream)
+        && (!need_readable || renewed || crate::node_stream::js_node_stream_end_done(stream))
         && (!need_writable || crate::node_stream::js_node_stream_writable_side_done(stream))
 }
 
@@ -349,17 +352,13 @@ fn pending_finished_promise(
     finished_state_set_bool(
         state,
         b"readableDone",
-        crate::node_stream::js_node_stream_readable_side_done(stream),
+        crate::node_stream::js_node_stream_end_done(stream),
     );
     finished_state_set_bool(
         state,
         b"writableDone",
         crate::node_stream::js_node_stream_writable_side_done(stream),
     );
-    if finished_state_try_resolve(state) {
-        return promise_value_from_ptr(promise);
-    }
-
     let error_listener = js_closure_alloc(
         crate::fn_info!(stream_promises_finished_error_listener, 1; with_declared(1)),
         1,
@@ -741,12 +740,21 @@ pub(crate) extern "C" fn thunk_streamP_finished(
         }
     }
 
-    if let Some(err) = crate::node_stream::js_node_stream_hidden_error(stream) {
+    if crate::node_stream::js_node_stream_has_writable_side(stream) {
+        crate::node_stream::follow_replaced_state(stream);
+    }
+    let pending = crate::node_stream::js_node_stream_error_pending(stream);
+    if let Some(err) =
+        crate::node_stream::js_node_stream_finished_error(stream).filter(|_| !pending)
+    {
         promise_rejected(err)
     } else {
         let (need_readable, need_writable) = finished_required_sides(stream, options);
         if finished_sides_done(stream, need_readable, need_writable) {
             return promise_undefined();
+        }
+        if !pending && crate::node_stream::js_node_stream_readable_closed(stream) {
+            return promise_rejected(premature_close_error_value());
         }
         pending_finished_promise(stream, signal, need_readable, need_writable)
     }

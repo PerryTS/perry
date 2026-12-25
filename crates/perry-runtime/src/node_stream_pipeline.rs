@@ -368,17 +368,26 @@ fn pipeline_destination_closed(stage: f64) -> bool {
         );
         return destroyed.to_bits() == TAG_TRUE;
     }
-    stream_destroyed(stage) && (errored_value(stage).is_some() || !ended_unread(stage))
+    // node's `closed` is that of the readable side, whose state can be one of a
+    // stream that was closed.
+    super::state_record::sides_differ(stage) && readable_side_flag(stage, Slot::Closed)
+        || writable_destroyed(stage)
+            && (writable_errored_value(stage).is_some() || !ended_unread(stage))
+}
+
+/// The error of either side, that of the writable one first.
+fn stage_error(stage: f64) -> Option<f64> {
+    writable_errored_value(stage).or_else(|| errored_value(stage))
 }
 
 /// Why chunks written to a destroyed `stream` are lost; its `write()` reports
 /// that to the write's callback only. A finished stream lost nothing yet
 /// unless another chunk is to come.
 fn lost_destination_error(stream: f64, has_chunk: bool) -> Option<f64> {
-    if let Some(err) = errored_value(stream) {
+    if let Some(err) = writable_errored_value(stream) {
         return Some(err);
     }
-    if !stream_destroyed(stream) {
+    if !writable_destroyed(stream) {
         return None;
     }
     if has_truthy_hidden(stream, hidden_finish_emitted_key()) {
@@ -434,13 +443,15 @@ pub(super) fn pipeline_stage_already_complete(stage: f64) -> bool {
 /// `read_by_function` names the stages a function stage reads through their
 /// iterator. That function closes its source when it throws, and its error is
 /// the pipeline's; a premature close reaches it as an error of its own.
+/// Answers the `'error'` listener, which settles the pipeline once.
 pub(super) fn add_pipeline_callback_listeners(
     stages: &crate::gc::RuntimeHandle<'_>,
     callback: &crate::gc::RuntimeHandle<'_>,
     options: PipelineOptions,
     read_by_function: impl Fn(u32) -> bool,
-) {
+) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
+    let failed = scope.root_nanbox_f64(f64::from_bits(TAG_UNDEFINED));
     let state = scope.root_nanbox_f64(new_pipeline_callback_state());
     let error_event = scope.root_nanbox_f64(literal_string_value(b"error"));
     let close_event = scope.root_nanbox_f64(literal_string_value(b"close"));
@@ -456,6 +467,7 @@ pub(super) fn add_pipeline_callback_listeners(
             crate::fn_info!(pipeline_error_callback, 1; with_declared(1)),
             &[&state, callback, stages],
         );
+        failed.set_nanbox_f64(listener.get_nanbox_f64());
         add_pipeline_listener(
             stage.get_nanbox_f64(),
             b"error",
@@ -512,18 +524,38 @@ pub(super) fn add_pipeline_callback_listeners(
         success_event.get_nanbox_f64(),
         success.get_nanbox_f64(),
     );
+    failed.get_nanbox_f64()
 }
 
-pub(super) fn wire_pipeline_pair(src: f64, dest: f64, end_dest: bool) {
+/// `failed` is the listener that settles the pipeline, or undefined. Answers
+/// `false` when it is queued: no stage may start to flow before it.
+pub(super) fn wire_pipeline_pair(
+    src: f64,
+    dest: f64,
+    end_dest: bool,
+    failed: &crate::gc::RuntimeHandle<'_>,
+) -> bool {
     // The `'pipe'` and `'resume'` listeners can collect.
     let scope = crate::gc::RuntimeHandleScope::new();
     let src = scope.root_nanbox_f64(src);
     let dest = scope.root_nanbox_f64(dest);
-    if source_closed_before_end(src.get_nanbox_f64()) {
-        let err =
-            errored_value(src.get_nanbox_f64()).unwrap_or_else(pipeline_premature_close_error);
+    // node's `eos` on the source also asks its writable side, whose error stays
+    // when the readable side is given another state.
+    let own_error = super::state_record::sides_differ(src.get_nanbox_f64())
+        .then(|| writable_errored_value(src.get_nanbox_f64()))
+        .flatten();
+    if own_error.is_some() || source_closed_before_end(src.get_nanbox_f64()) {
+        let err = own_error
+            .or_else(|| errored_value(src.get_nanbox_f64()))
+            .unwrap_or_else(pipeline_premature_close_error);
+        // node hears of a source that is closed already on the next tick, and
+        // destroys the stages the program left it with.
+        if is_callable_value(failed.get_nanbox_f64()) {
+            queue_write_error_callback(failed.get_nanbox_f64(), err);
+            return false;
+        }
         destroy_stream(dest.get_nanbox_f64(), err);
-        return;
+        return true;
     }
     add_pipe_destination(src.get_nanbox_f64(), dest.get_nanbox_f64());
     if !end_dest {
@@ -535,6 +567,7 @@ pub(super) fn wire_pipeline_pair(src: f64, dest: f64, end_dest: bool) {
     set_readable_flowing(src.get_nanbox_f64(), f64::from_bits(TAG_TRUE));
     let resume = literal_string_value(b"resume");
     let _ = emit_stream_event(src.get_nanbox_f64(), resume, &[]);
+    true
 }
 
 pub(super) fn pipeline_stage_has_next(value: f64) -> bool {
@@ -846,7 +879,7 @@ pub(super) fn write_pipeline_chunks_to_stream(
             f64::from_bits(TAG_UNDEFINED),
         );
     }
-    if let Some(err) = errored_value(stream.get_nanbox_f64()) {
+    if let Some(err) = stage_error(stream.get_nanbox_f64()) {
         Err(err)
     } else {
         Ok(())
@@ -1084,20 +1117,26 @@ fn run_live_pipeline(
         }
     }
     install_collected_pipeline_error_guards(stages);
+    let failed = scope.root_nanbox_f64(f64::from_bits(TAG_UNDEFINED));
     if !ends_in_function {
-        add_pipeline_callback_listeners(stages, callback, options, |i| {
-            i < last && !piped[i as usize + 1]
-        });
+        failed.set_nanbox_f64(add_pipeline_callback_listeners(
+            stages,
+            callback,
+            options,
+            |i| i < last && !piped[i as usize + 1],
+        ));
     }
     let error = scope.root_nanbox_f64(literal_string_value(b"error"));
+    let mut starts = true;
     for i in 1..len {
         if !piped[i as usize] {
             continue;
         }
-        wire_pipeline_pair(
+        starts &= wire_pipeline_pair(
             rooted_array_at(stages, i - 1),
             rooted_array_at(stages, i),
             options.end_final || i != last,
+            &failed,
         );
         if ends_in_function {
             // A source failure must reach the stream the function is reading.
@@ -1127,7 +1166,7 @@ fn run_live_pipeline(
         }
     }
     for i in 1..len {
-        if piped[i as usize] {
+        if starts && piped[i as usize] {
             start_pipeline_readable(rooted_array_at(stages, i - 1));
         }
     }
@@ -1273,7 +1312,7 @@ pub(super) fn run_collected_pipeline(
             let taking = || {
                 let stage = rooted_array_at(stages, idx);
                 let left = writable_length(stage);
-                (stream_hidden_ended(stage) && errored_value(stage).is_none() && left > 0.0)
+                (stream_hidden_ended(stage) && stage_error(stage).is_none() && left > 0.0)
                     .then_some(left)
             };
             // shortcut: runs jobs, no timer or I/O: a `_transform` that waits for
@@ -1284,7 +1323,7 @@ pub(super) fn run_collected_pipeline(
                     break;
                 }
             }
-            if let Some(err) = errored_value(rooted_array_at(stages, idx)) {
+            if let Some(err) = stage_error(rooted_array_at(stages, idx)) {
                 if !failed_late() {
                     late_error.set_nanbox_f64(err);
                 }

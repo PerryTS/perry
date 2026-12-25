@@ -303,12 +303,17 @@ extern "C" fn ns_readable_from_drain(
     let scope = crate::gc::RuntimeHandleScope::new();
     let stream =
         scope.root_nanbox_f64(f64::from_bits(js_closure_get_capture_ptr(closure, 0) as u64));
+    let state = scope.root_nanbox_f64(js_closure_get_capture_f64(closure, 1));
+    follow_replaced_state(stream.get_nanbox_f64());
     set_hidden_value(
         stream.get_nanbox_f64(),
         hidden_drain_scheduled_key(),
         f64::from_bits(TAG_FALSE),
     );
-    drain_readable_from_events(stream.get_nanbox_f64());
+    // The flow of a state ends with its 'end': one given there has its own.
+    if !state_record::is_ended_former_state(stream.get_nanbox_f64(), state.get_nanbox_f64()) {
+        drain_readable_from_events(stream.get_nanbox_f64());
+    }
     f64::from_bits(TAG_UNDEFINED)
 }
 
@@ -334,7 +339,9 @@ extern "C" fn ns_readable_event_microtask(
     }
     // node's `emitReadable_`: a destroyed stream emits nothing. After 'end' the
     // automatic destroy can come before this tick, which node's never does.
-    if stream_destroyed(stream) && !has_truthy_hidden(stream, hidden_end_emitted_key()) {
+    if (stream_destroyed(stream) || readable_errored(stream))
+        && !has_truthy_hidden(stream, hidden_end_emitted_key())
+    {
         return f64::from_bits(TAG_UNDEFINED);
     }
     let _ = emit_stream_event(stream, literal_string_value(b"readable"), &[]);
@@ -349,12 +356,18 @@ extern "C" fn ns_readable_end_microtask(
         return f64::from_bits(TAG_UNDEFINED);
     }
     let stream = f64::from_bits(js_closure_get_capture_ptr(closure, 0) as u64);
-    follow_replaced_state(stream);
     set_hidden_value(
         stream,
         hidden_end_scheduled_key(),
         f64::from_bits(TAG_FALSE),
     );
+    // In node only a `read()` of a stream ends it. Without one, following the
+    // state would take it back from the stream that reads from it now.
+    let was_read = js_closure_get_capture_f64(closure, 1).to_bits() == TAG_TRUE;
+    if !was_read && state_record::state_is_of_another(stream) {
+        return f64::from_bits(TAG_UNDEFINED);
+    }
+    follow_replaced_state(stream);
     if pending_readable_chunk_count(stream) == 0 && !stream_destroyed(stream) {
         emit_readable_end_once(stream);
     }
@@ -372,12 +385,21 @@ extern "C" fn ns_readable_resume_tick(
     let scope = crate::gc::RuntimeHandleScope::new();
     let stream =
         scope.root_nanbox_f64(f64::from_bits(js_closure_get_capture_ptr(closure, 0) as u64));
-    follow_replaced_state(stream.get_nanbox_f64());
+    let state = js_closure_get_capture_f64(closure, 1);
+    let given = follow_replaced_state(stream.get_nanbox_f64());
     set_hidden_value(
         stream.get_nanbox_f64(),
         hidden_readable_resume_scheduled_key(),
         f64::from_bits(TAG_FALSE),
     );
+    // In node this tick comes before the 'end' of its state. A state that the
+    // program gave the stream at that 'end' waits for a tick of its own.
+    if state_record::is_ended_former_state(stream.get_nanbox_f64(), state) {
+        if readable_is_flowing(stream.get_nanbox_f64()) {
+            schedule_readable_resume(stream.get_nanbox_f64());
+        }
+        return f64::from_bits(TAG_UNDEFINED);
+    }
     if read_more::has_rest(stream.get_nanbox_f64()) {
         let _ = emit_stream_event(
             stream.get_nanbox_f64(),
@@ -385,6 +407,11 @@ extern "C" fn ns_readable_resume_tick(
             &[],
         );
         read_more::hand_out_rest(stream.get_nanbox_f64());
+    } else if given
+        && !has_writable_side(stream.get_nanbox_f64())
+        && stream_destroyed(stream.get_nanbox_f64())
+    {
+        read_more::hand_out_destroyed(stream.get_nanbox_f64());
     } else if hands_out_nothing(stream.get_nanbox_f64()) {
         // An unread request ends, and is destroyed for it, before a `resume()`
         // of the 'finish' listener gets here: 'resume' is still due before
@@ -450,16 +477,35 @@ extern "C" fn ns_finished_default_completion(
     closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
 ) -> f64 {
+    complete_finished(closure, false)
+}
+
+/// node's `finished()` on a stream that is closed already: no event comes any
+/// more, so the callback is a job of its own.
+extern "C" fn ns_finished_closed_before(
+    closure: *const ClosureHeader,
+    _this: crate::closure::JsThis,
+) -> f64 {
+    let listener = js_closure_get_capture_f64(closure, 0);
+    complete_finished(raw_ptr_from_value(listener) as *const ClosureHeader, true)
+}
+
+fn complete_finished(closure: *const ClosureHeader, closed_before: bool) -> f64 {
     if closure.is_null() || js_closure_get_capture_f64(closure, 2).to_bits() == TAG_TRUE {
         return f64::from_bits(TAG_UNDEFINED);
     }
     let stream = js_closure_get_capture_f64(closure, 0);
     let readable_done = !js_node_stream_has_readable_side(stream)
-        || has_truthy_hidden(stream, hidden_end_emitted_key());
+        || has_truthy_hidden(stream, hidden_end_emitted_key())
+        || closed_before && js_node_stream_end_done(stream);
     let writable_done = !js_node_stream_has_writable_side(stream)
-        || has_truthy_hidden(stream, hidden_finish_emitted_key());
-    let closed = has_truthy_hidden(stream, Slot::Closed);
-    let error = readable_hidden_error(stream);
+        || has_truthy_hidden(stream, hidden_finish_emitted_key())
+        || closed_before && js_node_stream_writable_side_done(stream);
+    // The readable side can have the state of another stream since the close.
+    let closed = closed_before
+        || readable_side_flag(stream, Slot::Closed)
+        || has_truthy_hidden(stream, Slot::CloseEmitted);
+    let error = js_node_stream_finished_error(stream);
     if error.is_none() && !closed && !(readable_done && writable_done) {
         return f64::from_bits(TAG_UNDEFINED);
     }
@@ -468,6 +514,11 @@ extern "C" fn ns_finished_default_completion(
     let callback = js_closure_get_capture_f64(closure, 1);
     if let Some(error) = error {
         call_listener_args(stream, callback, &[error]);
+    } else if closed_before && !(readable_done && writable_done) {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let [stream, callback] = [stream, callback].map(|value| scope.root_nanbox_f64(value));
+        let error = pipeline_premature_close_error();
+        call_listener_args(stream.get_nanbox_f64(), callback.get_nanbox_f64(), &[error]);
     } else {
         call_listener_args(stream, callback, &[]);
     }
@@ -519,11 +570,11 @@ extern "C" fn ns_writable_finish_microtask(
         hidden_finish_scheduled_key(),
         f64::from_bits(TAG_FALSE),
     );
-    let destroyed = stream_destroyed(stream);
+    let destroyed = writable_destroyed(stream);
     // node's `needFinish`: an error or `destroy()` since `end()` cancels
     // `finish`, unless a `_final` (a Transform always has one) completed.
-    let errored =
-        destroyed || (!stream_auto_destroy_enabled(stream) && errored_value(stream).is_some());
+    let errored = destroyed
+        || (!stream_auto_destroy_enabled(stream) && writable_errored_value(stream).is_some());
     // One before `_final` completed cancels it for them too.
     let cancelled = js_closure_get_capture_ptr(closure, 2) != 0
         || errored
@@ -534,7 +585,7 @@ extern "C" fn ns_writable_finish_microtask(
             let scope = crate::gc::RuntimeHandleScope::new();
             let stream = scope.root_nanbox_f64(stream);
             let callback = scope.root_nanbox_f64(callback);
-            let err = errored_value(stream.get_nanbox_f64())
+            let err = writable_errored_value(stream.get_nanbox_f64())
                 .unwrap_or_else(|| write_state::writable_destroyed_error("end"));
             call_listener_args(stream.get_nanbox_f64(), callback.get_nanbox_f64(), &[err]);
         }
@@ -561,7 +612,7 @@ extern "C" fn ns_writable_finish_microtask(
             if stream_auto_destroy_enabled(stream) {
                 mark_stream_destroyed(stream);
             }
-            mark_stream_closed_and_emit_close(stream);
+            mark_stream_closed_and_emit_close(stream, false);
         }
     }
     f64::from_bits(TAG_UNDEFINED)
@@ -599,7 +650,7 @@ extern "C" fn ns_writable_final_callback_done(
         hidden_writable_final_pending_key(),
         f64::from_bits(TAG_FALSE),
     );
-    if stream_destroyed(stream) {
+    if writable_destroyed(stream) {
         // `destroy()` cancelled the finish and reports to the `end()` callback.
         return f64::from_bits(TAG_UNDEFINED);
     }
@@ -1336,7 +1387,7 @@ extern "C" fn transform_flush_callback(
         hidden_transform_finishing_key(),
         f64::from_bits(TAG_FALSE),
     );
-    if stream_destroyed(stream.get_nanbox_f64()) {
+    if writable_destroyed(stream.get_nanbox_f64()) {
         return f64::from_bits(TAG_UNDEFINED);
     }
     let callback = take_pending_writable_finish_callback(stream.get_nanbox_f64());
@@ -1692,7 +1743,7 @@ fn finish_stream_with_args(stream: f64, chunk: f64, encoding: f64, cb: f64) {
     let stream = s.get_nanbox_f64();
     // node's `needFinish`: a stream destroyed before it finished, as by a
     // write that failed, runs no `_final` or flush and emits no 'finish'.
-    if stream_destroyed(stream)
+    if writable_destroyed(stream)
         && !has_truthy_hidden(stream, hidden_finish_emitted_key())
         && !has_truthy_hidden(stream, hidden_finish_scheduled_key())
     {
@@ -1902,8 +1953,10 @@ pub extern "C" fn js_node_stream_method_readable_aborted(stream_handle: i64) -> 
 /// `stream.closed` property getter on typed stream instances.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_closed(stream_handle: i64) -> f64 {
-    get_hidden_value(stream_value_from_handle(stream_handle), Slot::Closed)
-        .unwrap_or(f64::from_bits(TAG_FALSE))
+    constructors::bool_value(readable_side_flag(
+        stream_value_from_handle(stream_handle),
+        Slot::Closed,
+    ))
 }
 
 /// `stream.errored` property getter on typed stream instances.
@@ -1936,7 +1989,7 @@ pub extern "C" fn js_node_stream_method_writable(stream_handle: i64) -> f64 {
     if get_hidden_value(stream, hidden_writable_flag_key()).is_none() {
         return f64::from_bits(TAG_UNDEFINED);
     }
-    let unavailable = writable_side_ended(stream) || errored_value(stream).is_some();
+    let unavailable = writable_side_ended(stream) || writable_errored_value(stream).is_some();
     f64::from_bits(if unavailable { TAG_FALSE } else { TAG_TRUE })
 }
 
@@ -2134,7 +2187,10 @@ pub use readwrite::*;
 mod read_more;
 #[path = "node_stream_readable_read.rs"]
 mod readable_read;
-use read_more::{maybe_read_more, note_push, read_ahead, read_in_flight, read_is_sync};
+use read_more::{
+    cancel_readable_event, maybe_read_more, note_push, queue_readable_event, read_ahead,
+    read_in_flight, read_is_sync, schedule_readable_event,
+};
 use readable_read::*;
 
 #[path = "node_stream_compose_live.rs"]
@@ -2172,8 +2228,10 @@ pub(crate) use proto_methods::{
 };
 use state_record::*;
 pub(crate) use state_record::{
-    is_stream_record_word, js_node_http_request_lean_flags, mark_http_incoming, record_alias_word,
-    response_own_state, store_record_alias_word,
+    follow_replaced_state, is_stream_record_word, js_node_http_request_lean_flags,
+    js_node_stream_end_done, js_node_stream_error_pending, js_node_stream_finished_error,
+    js_node_stream_readable_closed, js_node_stream_readable_renewed, mark_http_incoming,
+    record_alias_word, response_own_state, store_record_alias_word,
 };
 #[cfg(test)]
 pub(crate) use state_record::{

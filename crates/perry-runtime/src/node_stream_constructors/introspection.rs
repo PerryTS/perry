@@ -59,7 +59,7 @@ pub extern "C" fn js_node_stream_is_readable(stream: f64) -> f64 {
     // push), the stream was destroyed or it errored.
     let ended = has_truthy_hidden(stream, hidden_end_emitted_key());
     let errored = errored_value(stream).is_some();
-    if ended || errored || stream_destroyed(stream) {
+    if ended || errored || writable_destroyed(stream) || stream_destroyed(stream) {
         f64::from_bits(TAG_FALSE)
     } else {
         f64::from_bits(TAG_TRUE)
@@ -76,7 +76,7 @@ pub extern "C" fn js_node_stream_is_writable(stream: f64) -> f64 {
         return f64::from_bits(TAG_NULL);
     }
     let ended = writable_side_ended(stream);
-    let errored = errored_value(stream).is_some();
+    let errored = writable_errored_value(stream).is_some();
     if ended || errored {
         f64::from_bits(TAG_FALSE)
     } else {
@@ -91,7 +91,7 @@ pub extern "C" fn js_node_stream_is_destroyed(stream: f64) -> f64 {
     if !is_classic_stream_instance_value(stream) {
         return f64::from_bits(TAG_NULL);
     }
-    f64::from_bits(if stream_destroyed(stream) {
+    f64::from_bits(if writable_destroyed(stream) {
         TAG_TRUE
     } else {
         TAG_FALSE
