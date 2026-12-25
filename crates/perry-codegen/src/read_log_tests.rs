@@ -200,6 +200,103 @@ fn a_scan_of_a_table_is_an_answer_too() {
     assert_eq!(changed_read(&reads, &o), Some(&Query::AllRows(0)));
 }
 
+#[test]
+fn a_locals_literal_family_is_read_by_answer() {
+    let with = |rows: &[(u32, &[&str])], literal: &[u32]| {
+        let mut layouts = crate::ProgramLayouts::default();
+        for &(id, keys) in rows {
+            let mut row = family(id, 0, keys.len() as u32);
+            row.own_count = keys.len() as u32;
+            row.keys = (0..)
+                .zip(keys)
+                .map(|(slot, key)| {
+                    let key = crate::layout_families::FamilyKey::Name(key.to_string());
+                    (key, slot)
+                })
+                .collect();
+            layouts.families.insert(id, row);
+        }
+        layouts.literal_families = literal.iter().copied().collect();
+        let mut o = opts();
+        o.program_layouts = Arc::new(layouts);
+        o
+    };
+    let names = |keys: &[&str]| keys.iter().map(|k| k.to_string()).collect::<BTreeSet<_>>();
+    let none = BTreeSet::new();
+    let base = with(&[(1, &["a", "b"]), (2, &["c"])], &[1]);
+    let ask = |keys: &[&str], classes: &BTreeSet<u32>| {
+        base.program_layouts
+            .literal_family_of(&names(keys), classes)
+    };
+    let reads = told(|| {
+        assert_eq!(ask(&["a", "b", "late"], &none), Some(1));
+        // The one family is a class's, not a literal's.
+        assert_eq!(ask(&["c"], &none), None);
+        assert_eq!(ask(&["c"], &BTreeSet::from([1])), Some(1));
+        assert_eq!(ask(&["z"], &none), None);
+    });
+    assert_eq!(reads.len(), 4, "{reads:?}");
+    assert_eq!(changed_read(&reads, &base), None);
+    // Other families, and another layout of the family that answers.
+    let other = with(&[(1, &["b", "a"]), (2, &["c"]), (3, &["d", "a"])], &[1, 3]);
+    assert_eq!(changed_read(&reads, &other), None);
+    let question = |keys: &[&str]| Query::LiteralFamily {
+        keys: names(keys),
+        classes: none.clone(),
+    };
+    for (changed, query) in [
+        // A second family explains the keys as well.
+        (
+            with(&[(1, &["a", "b"]), (2, &["c"]), (3, &["a", "b"])], &[1]),
+            question(&["a", "b", "late"]),
+        ),
+        // The class's family is now a literal's.
+        (
+            with(&[(1, &["a", "b"]), (2, &["c"])], &[1, 2]),
+            question(&["c"]),
+        ),
+        // A key that no family had.
+        (
+            with(&[(1, &["a", "b"]), (2, &["c"]), (3, &["z"])], &[1, 3]),
+            question(&["z"]),
+        ),
+    ] {
+        assert_eq!(changed_read(&reads, &changed), Some(&query));
+    }
+}
+
+#[test]
+fn the_program_flags_are_read_where_a_site_asks() {
+    let (clock, stdio) = (Query::Value(7), Query::Value(8));
+    // What the module asked about the two flags (a module compiled alone
+    // makes its own layout plan, which the options do not hold).
+    let reads_of = |source: &str, o: &crate::CompileOptions| {
+        let ast = perry_parser::parse_typescript(source, "m.ts").unwrap();
+        let hir = perry_hir::lower_module(&ast, "m", "m.ts").unwrap();
+        let mut reads = told(|| {
+            crate::compile_module(&hir, o.clone()).unwrap();
+        });
+        assert!(!reads.is_empty());
+        reads.retain(|(q, _)| *q == clock || *q == stdio);
+        reads
+    };
+    let with = |clock: bool, unlinked: bool| crate::CompileOptions {
+        emit_ir_only: true,
+        performance_now_is_clock: clock.into(),
+        process_stdio_unlinked: unlinked.into(),
+        ..Default::default()
+    };
+    let base = with(true, true);
+    let plain = reads_of("export const f = (a: any) => a.g(1);", &base);
+    assert_eq!(plain, []);
+    let now = reads_of("export const f = () => performance.now();", &base);
+    assert_eq!(changed_read(&now, &with(true, false)), None);
+    assert_eq!(changed_read(&now, &with(false, true)), Some(&clock));
+    let write = reads_of("export const f = () => process.stdout.write('a');", &base);
+    assert_eq!(changed_read(&write, &with(false, true)), None);
+    assert_eq!(changed_read(&write, &with(true, false)), Some(&stdio));
+}
+
 /// Options whose program facts are the base fixture's after `change`.
 fn with_facts(change: impl FnOnce(&mut crate::ElisionFacts)) -> crate::CompileOptions {
     let recv = |class_ids: &[u32]| crate::FactsRecv {

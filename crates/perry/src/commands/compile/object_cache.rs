@@ -671,22 +671,6 @@ fn compute_object_cache_key_with_env(
         if opts.module_graph_has_tla { "1" } else { "0" },
     );
     h.field(
-        "process_stdio_unlinked",
-        if opts.process_stdio_unlinked {
-            "1"
-        } else {
-            "0"
-        },
-    );
-    h.field(
-        "performance_clock",
-        if opts.performance_now_is_clock {
-            "1"
-        } else {
-            "0"
-        },
-    );
-    h.field(
         "loader_hooks",
         if opts.program_may_register_loader_hooks {
             "1"
