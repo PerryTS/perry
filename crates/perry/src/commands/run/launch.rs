@@ -104,7 +104,7 @@ pub fn launch_native(exe_path: &Path, program_args: &[String], format: OutputFor
     let executable = native_executable_path(&exe)?;
     let mut command = Command::new(&executable);
     command.args(program_args);
-    crate::commands::compile::remove_debug_knob_env(&mut command);
+    crate::commands::compile::detach_program(&mut command);
     let status = command
         .status()
         .map_err(|e| anyhow!("Failed to launch {}: {}", exe.display(), e))?;
