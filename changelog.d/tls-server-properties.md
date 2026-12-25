@@ -1,0 +1,2 @@
+TLS servers and their sockets take properties like any other object: setting one threw `Invalid native property owner`. `maxConnections` limits a TLS server and emits `'drop'`, and a replaced `emit` receives its events.
+On every native handle that keeps assigned properties beside its record, an accessor now runs with the object as `this`, a setter is called, and a write to a read-only property is refused.

@@ -59,6 +59,13 @@ pub(crate) fn set_handle_property(target: f64, key: f64, value: f64) -> Option<b
         legacy_dunder_proto_set(target.get_nanbox_f64(), value.get_nanbox_f64());
         return Some(true);
     }
+    if let Some(done) = crate::object::handle_expando::handle_expando_special_set(
+        handle,
+        &name,
+        value.get_nanbox_f64(),
+    ) {
+        return Some(done);
+    }
     if let Some(dispatch) = crate::object::handle_property_set_dispatch() {
         unsafe { dispatch(handle, name.as_ptr(), name.len(), value.get_nanbox_f64()) };
     }

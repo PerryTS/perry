@@ -68,8 +68,14 @@ pub use socket_api::{
     js_tls_socket_set_max_send_fragment,
 };
 
-const FIRST_TLS_HANDLE_ID: i64 = 0x70000;
-static NEXT_TLS_HANDLE_ID: OnceLock<Mutex<i64>> = OnceLock::new();
+/// The native record behind the handle of every TLS server and socket of this
+/// module. As for any native record, its cell holds the properties that the
+/// program sets. It outlives the states below, which end with `'close'`: a
+/// closed server keeps its properties for as long as JavaScript names it.
+struct TlsHandle {
+    owner: AgentId,
+}
+
 static TLS_SERVERS: OnceLock<Mutex<HashMap<i64, TlsServerState>>> = OnceLock::new();
 static TLS_SOCKETS: OnceLock<Mutex<HashMap<i64, TlsSocketState>>> = OnceLock::new();
 /// These tables are shared by every agent of the process, so each entry names
@@ -145,6 +151,10 @@ enum PendingTlsEvent {
     ServerListening(i64),
     ServerSecureConnection(i64, i64),
     ServerClose(i64),
+    /// The state or the connection behind the handle ended.
+    HandleEnded(i64),
+    /// `maxConnections` was reached: the addresses of the client let go.
+    ServerDrop(i64, Option<[SocketAddr; 2]>),
     ServerError(i64, String),
     ServerListenError(i64, turnloop_server::ListenFailure),
     ServerTlsClientError(i64, i64, String, Option<String>),
@@ -294,18 +304,43 @@ fn pending_events() -> &'static Mutex<Vec<(AgentId, PendingTlsEvent)>> {
     TLS_PENDING_EVENTS.get_or_init(|| Mutex::new(Vec::new()))
 }
 
-fn next_tls_handle_id() -> i64 {
-    let lock = NEXT_TLS_HANDLE_ID.get_or_init(|| Mutex::new(FIRST_TLS_HANDLE_ID));
-    let mut guard = lock.lock().unwrap();
-    let id = *guard;
-    *guard += 1;
-    id
+fn new_tls_handle() -> i64 {
+    let owner = current_agent();
+    first_use(crate::common::handle::register_handle(TlsHandle { owner }))
+}
+
+/// [`new_tls_handle`] outside JavaScript: `None` when no id is left.
+fn try_new_tls_handle() -> Option<i64> {
+    let owner = current_agent();
+    crate::common::handle::try_register_handle(TlsHandle { owner }).map(first_use)
+}
+
+/// A program can add listeners to a closed server or socket. The next one with
+/// the same id must not hear them.
+fn first_use(handle: i64) -> i64 {
+    clear_listeners(handle);
+    handle
+}
+
+/// The state of `handle` or its connection ended. What is already queued for
+/// the handle is delivered before the record is released.
+fn tls_handle_ended(handle: i64) {
+    if is_closed_tls_handle(handle) {
+        push_tls_event(PendingTlsEvent::HandleEnded(handle));
+    }
+}
+
+/// Once the state and the connection or listener are gone, only JavaScript
+/// values still name `handle`.
+fn release_ended_handle(handle: i64) {
+    if is_closed_tls_handle(handle) && !turnloop_server::is_open(handle) {
+        crate::common::handle::release_to_js(handle);
+    }
 }
 
 /// Whether `handle` was a server or a socket that is closed.
 fn is_closed_tls_handle(handle: i64) -> bool {
-    let next = NEXT_TLS_HANDLE_ID.get().map(|next| *next.lock().unwrap());
-    next.is_some_and(|next| (FIRST_TLS_HANDLE_ID..next).contains(&handle))
+    crate::common::handle::with_handle::<TlsHandle, _, _>(handle, |_| ()).is_some()
         && !is_tls_server_handle(handle)
         && !sockets().lock().unwrap().contains_key(&handle)
 }
@@ -319,10 +354,6 @@ pub(crate) fn is_accepted_socket(handle: i64) -> bool {
 
 fn nanbox_handle(handle: i64) -> f64 {
     perry_runtime::value::js_nanbox_handle(handle)
-}
-
-fn raw_handle_value(handle: i64) -> f64 {
-    f64::from_bits(handle as u64)
 }
 
 fn ensure_tls_gc_scanner_registered() {
@@ -364,14 +395,20 @@ fn release_tls_tables_in_freed_ranges(freed: &perry_runtime::arena::thread_exit:
         let mut all = all
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        all.retain(|_, server| {
+        let mut ended = Vec::new();
+        all.retain(|id, server| {
             let dead =
                 freed.holds_i64(server.sni_callback) || freed.holds_i64(server.alpn_callback);
             if dead {
                 liveness::step(server.owner, liveness::server_keeps_alive(server), false);
+                ended.push(*id);
             }
             !dead
         });
+        drop(all);
+        for id in ended {
+            crate::common::handle::drop_handle(id);
+        }
     }
     if let Some(all) = TLS_SOCKETS.get() {
         let mut all = all
@@ -398,6 +435,7 @@ fn release_retired_agent(agent: AgentId) {
         .retain(|_, socket| socket.owner != agent);
     retire_listeners(agent);
     liveness::retire(agent);
+    crate::common::handle::drop_handles_where::<TlsHandle>(|handle| handle.owner == agent);
 }
 
 #[cfg(test)]
@@ -411,7 +449,7 @@ pub(crate) mod thread_exit_probe {
     /// as a `once` listener. Returns the server id.
     pub(crate) fn insert_server_for_test(sni_callback: i64, listener: i64) -> i64 {
         ensure_tls_gc_scanner_registered();
-        let id = next_tls_handle_id();
+        let id = new_tls_handle();
         servers().lock().unwrap().insert(
             id,
             TlsServerState {
@@ -481,6 +519,40 @@ fn push_tls_event(event: PendingTlsEvent) {
     } else {
         perry_runtime::event_pump::notify_agent_work(owner);
     }
+}
+
+/// Whether the server already holds the `maxConnections` that it was given.
+fn tls_server_is_full(server_id: i64) -> bool {
+    let limit =
+        perry_runtime::object::handle_expando::handle_expando_get(server_id, "maxConnections")
+            .filter(|limit| !js_is_undefined_or_null(*limit))
+            .map(perry_runtime::builtins::js_number_coerce);
+    let open = |server: &TlsServerState| server.active_connections as f64;
+    let open = servers().lock().unwrap().get(&server_id).map(open);
+    matches!((open, limit), (Some(open), Some(limit)) if open >= limit)
+}
+
+/// The argument of `'drop'`, as `net.Server` gives it.
+unsafe fn dropped_connection(addresses: [SocketAddr; 2]) -> f64 {
+    let scope = perry_ffi::TransientRootScope::enter();
+    let data = perry_ffi::alloc_null_proto_object(&[]).bits();
+    let data = scope.root_nanbox(f64::from_bits(data));
+    for (address, ip, port, family) in [
+        (addresses[0], "localAddress", "localPort", "localFamily"),
+        (addresses[1], "remoteAddress", "remotePort", "remoteFamily"),
+    ] {
+        let version = if address.is_ipv4() { "IPv4" } else { "IPv6" };
+        let set = |key: &str, value: f64| {
+            let value = scope.root_nanbox(value);
+            let key = js_string_from_bytes(key.as_ptr(), key.len() as u32);
+            let object = pointer_addr(data.get()).unwrap() as *mut ObjectHeader;
+            js_object_set_field_by_name(object, key, value.get());
+        };
+        set(ip, nanbox_str(&address.ip().to_string()));
+        set(port, f64::from(address.port()));
+        set(family, nanbox_str(version));
+    }
+    data.get()
 }
 
 fn tls_server_connection_started(server_id: i64) -> bool {
@@ -690,7 +762,7 @@ unsafe fn validate_server_options(options: f64) -> (f64, bool, bool, Option<Vec<
 }
 
 unsafe fn failed_server_socket(server_handle: i64, servername: Option<String>) -> i64 {
-    let socket_id = next_tls_handle_id();
+    let socket_id = new_tls_handle();
     sockets().lock().unwrap().insert(
         socket_id,
         TlsSocketState {
@@ -868,6 +940,7 @@ pub unsafe extern "C" fn js_tls_client_preflight(
             liveness::step(socket.owner, liveness::socket_keeps_alive(&socket), false);
         }
         clear_listeners(socket_id);
+        tls_handle_ended(socket_id);
         if selected
             .as_ref()
             .is_none_or(|selected| !client_protocols.contains(selected))
@@ -950,7 +1023,7 @@ pub unsafe extern "C" fn js_tls_create_server(options_bits: i64, listener_bits: 
         ..given
     })
     .unwrap_or_else(|error| throw_option_error(error));
-    let id = next_tls_handle_id();
+    let id = new_tls_handle();
     servers().lock().unwrap().insert(
         id,
         TlsServerState {
@@ -996,7 +1069,7 @@ pub unsafe extern "C" fn js_tls_tlssocket_constructor(socket_bits: i64, options_
     let requested_half_open = !js_is_undefined_or_null(options)
         && perry_runtime::value::js_is_truthy(object_field(options, "allowHalfOpen")) != 0;
     ensure_tls_thread_exit_hook_registered();
-    let handle = next_tls_handle_id();
+    let handle = new_tls_handle();
     sockets().lock().unwrap().insert(
         handle,
         TlsSocketState {
@@ -1231,3 +1304,5 @@ static KEEP_TLS_FFI: KeepTlsFfi<23> = KeepTlsFfi([
 mod agent_tests;
 #[cfg(test)]
 mod b1_output_tests;
+#[cfg(test)]
+mod record_tests;

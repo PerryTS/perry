@@ -695,7 +695,9 @@ pub extern "C" fn js_object_set_field_by_name(
                             let name_ptr =
                                 (key as *const u8).add(std::mem::size_of::<crate::StringHeader>());
                             let name_len = (*key).byte_len as usize;
-                            dispatch(raw as i64, name_ptr, name_len, value);
+                            if !set_special_handle_property(raw as i64, key, value) {
+                                dispatch(raw as i64, name_ptr, name_len, value);
+                            }
                         }
                     }
                 }
@@ -716,7 +718,9 @@ pub extern "C" fn js_object_set_field_by_name(
                         let name_ptr =
                             (key as *const u8).add(std::mem::size_of::<crate::StringHeader>());
                         let name_len = (*key).byte_len as usize;
-                        dispatch(obj as i64, name_ptr, name_len, value);
+                        if !set_special_handle_property(obj as i64, key, value) {
+                            dispatch(obj as i64, name_ptr, name_len, value);
+                        }
                     }
                 }
             }
@@ -756,4 +760,26 @@ pub extern "C" fn js_object_set_field_by_name(
         }
     }
     tail::set_field_by_name_object_tail(obj, key, value);
+}
+
+/// Whether an own accessor or read-only property of `handle` took the write.
+/// Throws when it refuses it.
+///
+/// # Safety
+/// `key` is a live string.
+unsafe fn set_special_handle_property(
+    handle: i64,
+    key: *const crate::StringHeader,
+    value: f64,
+) -> bool {
+    // SAFETY: the caller's live string.
+    let Some(name) =
+        (unsafe { crate::object::has_own_helpers::str_from_string_header(key) }).map(str::to_owned)
+    else {
+        return false;
+    };
+    match super::handle_expando::handle_expando_special_set(handle, &name, value) {
+        Some(false) => crate::error::throw_immutable_write(0, &name),
+        done => done.is_some(),
+    }
 }
