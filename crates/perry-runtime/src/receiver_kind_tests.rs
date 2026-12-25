@@ -14,7 +14,7 @@ fn a_receiver_word_names_an_address_only_as_a_pointer_or_raw() {
     for tag in OTHER_TAGS {
         assert_eq!(receiver_addr(tag | 0x1234_5678), 0);
     }
-    for number in [1.5f64, -1.5, 100.25, 1e300, f64::NAN] {
+    for number in [1.5f64, -1.5, 2.5, 1e300, f64::NAN] {
         assert_eq!(receiver_addr(number.to_bits()), 0);
     }
 }
@@ -120,4 +120,32 @@ fn copied_fields_go_to_an_object() {
         crate::object::js_object_copy_own_fields((POINTER_TAG | target) as i64, source);
         assert_eq!(read(), 5.0);
     }
+}
+
+#[test]
+fn the_store_sites_give_a_primitive_no_property() {
+    use crate::typed_feedback::{
+        js_typed_feedback_array_set_index_or_string, js_typed_feedback_array_set_string_key,
+        js_typed_feedback_object_set_index_polymorphic,
+    };
+    let text = crate::string::js_string_from_bytes(b"a longer text".as_ptr(), 13);
+    let key = crate::string::js_string_from_bytes(b"0".as_ptr(), 1);
+    let object = crate::value::js_nanbox_pointer(crate::object::js_object_alloc(0, 0) as i64);
+    let receivers = [
+        f64::from_bits(STRING_TAG | text as u64),
+        crate::string::js_string_new_sso(b"ab".as_ptr(), 2),
+        f64::from_bits(crate::value::TAG_TRUE),
+        2.5,
+        1e300,
+    ];
+    for receiver in receivers {
+        for value in [4.0, object] {
+            js_typed_feedback_array_set_string_key(0, receiver, key, value);
+            js_typed_feedback_object_set_index_polymorphic(0, receiver, 0.0, value);
+            let bound = js_typed_feedback_array_set_index_or_string(0, receiver, 0.0, value, 0);
+            assert_eq!(bound.to_bits(), receiver.to_bits());
+        }
+    }
+    let data = unsafe { std::slice::from_raw_parts(crate::string::string_data(text), 13) };
+    assert_eq!(data, b"a longer text");
 }

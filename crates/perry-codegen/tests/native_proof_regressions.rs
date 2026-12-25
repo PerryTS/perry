@@ -7491,7 +7491,7 @@ fn artifact_records_array_runtime_key_index_set_value_bits_before_helper() {
 }
 
 #[test]
-fn artifact_records_direct_f64_to_js_value_bits_for_write_barrier() {
+fn artifact_records_direct_f64_to_js_value_bits_for_string_key_store() {
     let module = module_with_classes_and_params(
         "artifact_write_barrier_f64_to_js_value_bits.ts",
         Vec::new(),
@@ -7521,20 +7521,18 @@ fn artifact_records_direct_f64_to_js_value_bits_for_write_barrier() {
                 && record["native_abi_transition"]["op"] == "none"
                 && record["native_abi_transition"]["lossy"] == false
         }),
-        "expected direct f64 -> js_value_bits materialization for write barrier:\n{artifact:#}"
+        "expected direct f64 -> js_value_bits materialization for the store:\n{artifact:#}"
     );
     assert!(
-        records.iter().any(|record| {
-            record["consumer"] == "write_barrier.child_bits"
-                && record["native_rep_name"] == "js_value_bits"
-                && record["native_value_state"] == "region_local"
-        }),
-        "expected write barrier to consume js_value_bits:\n{artifact:#}"
+        !records
+            .iter()
+            .any(|record| record["consumer"] == "write_barrier.child_bits"),
+        "the setter owns the barrier of this store:\n{artifact:#}"
     );
 }
 
 #[test]
-fn artifact_records_direct_i1_to_js_value_bits_for_write_barrier() {
+fn artifact_records_direct_i1_to_js_value_bits_for_string_key_store() {
     let module = module_with_classes_and_params(
         "artifact_write_barrier_i1_to_js_value_bits.ts",
         Vec::new(),
@@ -7572,15 +7570,13 @@ fn artifact_records_direct_i1_to_js_value_bits_for_write_barrier() {
                 && record["native_abi_transition"]["op"] == "bool_to_js_value"
                 && record["native_abi_transition"]["lossy"] == false
         }),
-        "expected direct i1 -> js_value_bits materialization for write barrier:\n{artifact:#}"
+        "expected direct i1 -> js_value_bits materialization for the store:\n{artifact:#}"
     );
     assert!(
-        records.iter().any(|record| {
-            record["consumer"] == "write_barrier.child_bits"
-                && record["native_rep_name"] == "js_value_bits"
-                && record["native_value_state"] == "region_local"
-        }),
-        "expected write barrier to consume js_value_bits:\n{artifact:#}"
+        !records
+            .iter()
+            .any(|record| record["consumer"] == "write_barrier.child_bits"),
+        "the setter owns the barrier of this store:\n{artifact:#}"
     );
 }
 

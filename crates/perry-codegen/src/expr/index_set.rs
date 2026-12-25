@@ -39,7 +39,7 @@ use super::index_set_typed_array::lower_inline_dyn_typed_array_set;
 use super::{
     array_store_needs_layout_note, array_store_needs_write_barrier,
     attach_buffer_view_pointer_state_for_expr, buffer_access_materialization_reason,
-    emit_root_nanbox_store_on_block, emit_typed_feedback_register_site, emit_write_barrier,
+    emit_root_nanbox_store_on_block, emit_typed_feedback_register_site,
     expr_has_numeric_pointer_free_array_layout, int_range_expr, lower_buffer_store, lower_expr,
     lower_expr_native, lower_index_set_fast, lower_typed_array_store, materialize_js_value,
     nanbox_pointer_inline, raw_f64_layout_fact, unbox_str_handle, unbox_to_i64, BufferAccessSpec,
@@ -513,18 +513,27 @@ pub(super) fn emit_local_head_writeback(
     id: u32,
     new_handle: &str,
 ) -> Result<()> {
+    if ctx.boxed_vars.contains(&id)
+        || ctx.locals.contains_key(&id)
+        || ctx.module_globals.contains_key(&id)
+    {
+        let new_box = nanbox_pointer_inline(ctx.block(), new_handle);
+        emit_local_box_writeback(ctx, id, &new_box)?;
+    }
+    Ok(())
+}
+
+/// [`emit_local_head_writeback`] of a helper's result that is a value already.
+fn emit_local_box_writeback(ctx: &mut FnCtx<'_>, id: u32, new_box: &str) -> Result<()> {
     if ctx.boxed_vars.contains(&id) {
         // Through the box (or, for a boxed id with no box in this context,
         // the capture / slot / global it falls through to).
-        let new_box = nanbox_pointer_inline(ctx.block(), new_handle);
-        super::array_push::emit_push_writeback(ctx, id, &new_box, "IndexSet")?;
+        super::array_push::emit_push_writeback(ctx, id, new_box, "IndexSet")?;
     } else if let Some(slot) = ctx.locals.get(&id).cloned() {
-        let new_box = nanbox_pointer_inline(ctx.block(), new_handle);
-        ctx.block().store(DOUBLE, &new_box, &slot);
+        ctx.block().store(DOUBLE, new_box, &slot);
     } else if let Some(global_name) = ctx.module_globals.get(&id).cloned() {
-        let new_box = nanbox_pointer_inline(ctx.block(), new_handle);
         let g_ref = format!("@{}", global_name);
-        emit_root_nanbox_store_on_block(ctx.block(), &new_box, &g_ref);
+        emit_root_nanbox_store_on_block(ctx.block(), new_box, &g_ref);
     }
     Ok(())
 }
@@ -551,10 +560,6 @@ fn emit_array_runtime_key_store(
     source_label: &str,
     assignment_strict: bool,
 ) -> Result<String> {
-    let arr_handle = {
-        let blk = ctx.block();
-        unbox_to_i64(blk, arr_box)
-    };
     let site_id = emit_typed_feedback_register_site(
         ctx,
         TypedFeedbackKind::ArrayElement,
@@ -562,14 +567,14 @@ fn emit_array_runtime_key_store(
         TypedFeedbackContract::array_set_index_or_string(),
     );
     let strict_flag = if assignment_strict { "1" } else { "0" };
-    let (new_handle, kept) =
+    let (new_box, kept) =
         super::helpers::store_keeping_value(ctx, val_double, value_needs_barrier, |ctx| {
             ctx.block().call(
-                I64,
+                DOUBLE,
                 "js_typed_feedback_array_set_index_or_string",
                 &[
                     (I64, &site_id),
-                    (I64, &arr_handle),
+                    (DOUBLE, arr_box),
                     (DOUBLE, idx_double),
                     (DOUBLE, val_double),
                     (I32, strict_flag),
@@ -577,11 +582,7 @@ fn emit_array_runtime_key_store(
             )
         });
     if let Expr::LocalGet(id) = object {
-        emit_local_head_writeback(ctx, *id, &new_handle)?;
-    }
-    if value_needs_barrier {
-        let bits = ctx.block().bitcast_double_to_i64(&kept);
-        emit_write_barrier(ctx, &new_handle, &bits);
+        emit_local_box_writeback(ctx, *id, &new_box)?;
     }
     Ok(kept)
 }
@@ -1144,40 +1145,29 @@ fn lower_unguarded(
                     |ctx| lower_value_for_optional_barrier(ctx, value, value_needs_barrier),
                     |ctx, vals, (val_double, _val_bits)| {
                         let (arr_box, key_box) = (vals[0].clone(), vals[1].clone());
-                        let (arr_handle, key_handle) = {
-                            let blk = ctx.block();
-                            // #7640 section D: key first (see the globalThis arm).
-                            let key_handle = unbox_str_handle(blk, &key_box);
-                            let arr_handle = unbox_to_i64(blk, &arr_box);
-                            (arr_handle, key_handle)
-                        };
+                        let key_handle = unbox_str_handle(ctx.block(), &key_box);
                         let site_id = emit_typed_feedback_register_site(
                             ctx,
                             TypedFeedbackKind::ArrayElement,
                             "array[string_index]",
                             TypedFeedbackContract::array_set_string_key(),
                         );
-                        let (new_handle, kept) = super::helpers::store_keeping_value(
+                        let (_, kept) = super::helpers::store_keeping_value(
                             ctx,
                             &val_double,
                             value_needs_barrier,
                             |ctx| {
-                                ctx.block().call(
-                                    I64,
+                                ctx.block().call_void(
                                     "js_typed_feedback_array_set_string_key",
                                     &[
                                         (I64, &site_id),
-                                        (I64, &arr_handle),
+                                        (DOUBLE, &arr_box),
                                         (I64, &key_handle),
                                         (DOUBLE, &val_double),
                                     ],
                                 )
                             },
                         );
-                        if value_needs_barrier {
-                            let bits = ctx.block().bitcast_double_to_i64(&kept);
-                            emit_write_barrier(ctx, &new_handle, &bits);
-                        }
                         Ok(kept)
                     },
                 );
@@ -1209,10 +1199,6 @@ fn lower_unguarded(
                 let value_needs_barrier = array_store_needs_write_barrier(ctx, value);
                 return rooting::with_operands_rooted(ctx, &[object, index, value], |ctx, vals| {
                     let (arr_box, idx_double, val_double) = (&vals[0], &vals[1], &vals[2]);
-                    let arr_handle = {
-                        let blk = ctx.block();
-                        unbox_to_i64(blk, arr_box)
-                    };
                     let site_id = emit_typed_feedback_register_site(
                         ctx,
                         TypedFeedbackKind::ArrayElement,
@@ -1220,17 +1206,17 @@ fn lower_unguarded(
                         TypedFeedbackContract::array_set_index_or_string(),
                     );
                     let strict_flag = if assignment_strict { "1" } else { "0" };
-                    let (new_handle, kept) = super::helpers::store_keeping_value(
+                    let (_, kept) = super::helpers::store_keeping_value(
                         ctx,
                         val_double,
                         value_needs_barrier,
                         |ctx| {
                             ctx.block().call(
-                                I64,
+                                DOUBLE,
                                 "js_typed_feedback_array_set_index_or_string",
                                 &[
                                     (I64, &site_id),
-                                    (I64, &arr_handle),
+                                    (DOUBLE, arr_box),
                                     (DOUBLE, idx_double),
                                     (DOUBLE, val_double),
                                     (I32, strict_flag),
@@ -1238,10 +1224,6 @@ fn lower_unguarded(
                             )
                         },
                     );
-                    if value_needs_barrier {
-                        let bits = ctx.block().bitcast_double_to_i64(&kept);
-                        emit_write_barrier(ctx, &new_handle, &bits);
-                    }
                     Ok(kept)
                 });
             }
@@ -1889,16 +1871,6 @@ fn lower_unguarded(
                     let (obj_box, idx_box) = (vals[0].clone(), vals[1].clone());
                     let obj_bits = ctx.block().bitcast_double_to_i64(&obj_box);
                     super::property_set::emit_nullish_write_guard(ctx, &obj_bits, "index", "iset");
-                    let static_classref =
-                        super::index_get::index_object_is_class_or_proto_ref(ctx, object.as_ref());
-                    let obj_handle = {
-                        let blk = ctx.block();
-                        super::index_get::classref_preserving_handle(
-                            blk,
-                            &obj_bits,
-                            static_classref,
-                        )
-                    };
                     let feedback_site_id = emit_typed_feedback_register_site(
                         ctx,
                         TypedFeedbackKind::ArrayElement,
@@ -1955,35 +1927,19 @@ fn lower_unguarded(
                     // on captured arrays whose static type was lost across the
                     // closure boundary (forEach callbacks, replace callbacks, etc.).
                     ctx.current_block = str_set;
-                    // #7640 section D, the cross-block half. `unbox_str_handle`
-                    // can allocate (SSO materialisation), and the entry block's
-                    // `obj_handle` is a RAW `i64` computed two conditional
-                    // branches above it — nothing can name it across that
-                    // allocation. Re-derive it here, below the key unbox.
-                    // A distinct name, not a shadow: the NUMERIC sibling block
-                    // below uses the entry block's `obj_handle`, which a
-                    // definition in THIS block does not dominate.
-                    let (key_handle, str_obj_handle) = {
-                        let blk = ctx.block();
-                        let key_handle = unbox_str_handle(blk, &idx_box);
-                        let str_obj_handle = super::index_get::classref_preserving_handle(
-                            blk,
-                            &obj_bits,
-                            static_classref,
-                        );
-                        (key_handle, str_obj_handle)
-                    };
+                    // The receiver goes over whole, as a value: the unbox of the
+                    // key can allocate, and a raw address would not survive it.
+                    let key_handle = unbox_str_handle(ctx.block(), &idx_box);
                     let (_, string_value) = super::helpers::store_keeping_value(
                         ctx,
                         &val_double,
                         !value_discarded && array_store_needs_write_barrier(ctx, value),
                         |ctx| {
-                            ctx.block().call(
-                                I64,
+                            ctx.block().call_void(
                                 "js_typed_feedback_array_set_string_key",
                                 &[
                                     (I64, &feedback_site_id),
-                                    (I64, &str_obj_handle),
+                                    (DOUBLE, &obj_box),
                                     (I64, &key_handle),
                                     (DOUBLE, &val_double),
                                 ],
@@ -2026,7 +1982,7 @@ fn lower_unguarded(
                                 "js_typed_feedback_object_set_index_polymorphic",
                                 &[
                                     (I64, &feedback_site_id),
-                                    (I64, &obj_handle),
+                                    (DOUBLE, &obj_box),
                                     (DOUBLE, &idx_box),
                                     (DOUBLE, &val_double),
                                 ],

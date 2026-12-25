@@ -15,13 +15,13 @@
 //! sites. The fast path costs one compare of the box's top 16 bits against the
 //! object tag, which a genuine `Map` / `Set` (or a subclass instance, or any
 //! other object the runtime helpers already brand-check) always passes. The
-//! miss path keeps passing through the two word shapes the helpers have always
-//! accepted without a tag — an untagged raw word and a JS handle — and throws
-//! for every primitive, none of which can carry a collection method.
+//! miss path lets a JS handle through and throws for every primitive, none of
+//! which can carry a collection method. A word without a tag is a primitive: in
+//! value context an object always carries its tag, so it is a Number.
 
 use crate::expr::FnCtx;
 use crate::nanbox::{POINTER_MASK_I64, POINTER_TAG_TOP16_I64};
-use crate::types::{DOUBLE, I1, I64, PTR};
+use crate::types::{DOUBLE, I64, PTR};
 
 /// Top 16 bits of `JS_HANDLE_TAG` (`0x7FFB`).
 const JS_HANDLE_TAG_TOP16_I64: &str = "32763";
@@ -36,8 +36,8 @@ const JS_HANDLE_TAG_TOP16_I64: &str = "32763";
 ///   %top16 = lshr i64 %bits, 48
 ///   %obj   = icmp eq i64 %top16, 32765        ; POINTER_TAG
 ///   br i1 %obj, label %collection_recv.ok, label %collection_recv.miss
-/// collection_recv.miss:                        ; untagged raw word or JS handle
-///   br i1 (%top16 == 0 | %top16 == 0x7FFB), label %ok, label %throw
+/// collection_recv.miss:                        ; JS handle
+///   br i1 (%top16 == 0x7FFB), label %ok, label %throw
 /// collection_recv.throw:
 ///   call void @js_throw_collection_receiver_type_error(%recv, "<method>")
 ///   unreachable
@@ -72,10 +72,8 @@ pub(crate) fn unbox_collection_receiver(
     ctx.current_block = miss_idx;
     {
         let blk = ctx.block();
-        let is_raw_word = blk.icmp_eq(I64, &top16, "0");
         let is_js_handle = blk.icmp_eq(I64, &top16, JS_HANDLE_TAG_TOP16_I64);
-        let passes = blk.or(I1, &is_raw_word, &is_js_handle);
-        blk.cond_br(&passes, &ok_label, &throw_label);
+        blk.cond_br(&is_js_handle, &ok_label, &throw_label);
     }
 
     ctx.current_block = throw_idx;

@@ -700,14 +700,9 @@ pub(crate) fn array_receiver_addr(arr: *mut ArrayHeader) -> usize {
 /// re-boxed (`POINTER_TAG`) proxy value when `arr` is a *registered* proxy.
 #[inline]
 pub(crate) fn array_ptr_as_proxy(arr: *const ArrayHeader) -> Option<f64> {
-    let bits = arr as u64;
-    let raw = if (bits >> 48) >= 0x7FF8 {
-        bits & 0x0000_FFFF_FFFF_FFFF
-    } else {
-        bits
-    };
-    if crate::value::addr_class::is_proxy_cell(raw as usize) {
-        return Some(f64::from_bits(crate::value::POINTER_TAG | raw));
+    let raw = crate::value::addr_class::receiver_addr(arr as u64);
+    if crate::value::addr_class::is_proxy_cell(raw) {
+        return Some(f64::from_bits(crate::value::POINTER_TAG | raw as u64));
     }
     None
 }
