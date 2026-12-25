@@ -86,7 +86,27 @@ const DESTROYED: Refusal = (
     "Cannot call write after a stream was destroyed",
 );
 
+/// What the runtime's `for await` finds in `_perryIteratorState`: the socket can
+/// still deliver, or it ended, was destroyed before its end, or failed.
+const LIVE: f64 = 0.0;
+const ENDED: f64 = 1.0;
+pub(super) const CUT: f64 = 2.0;
+const FAILED: f64 = 3.0;
+
 impl Flow {
+    fn iterator_state(&mut self) -> f64 {
+        match self {
+            Flow { error: Some(_), .. } => FAILED,
+            Flow {
+                end_emitted: true, ..
+            } => ENDED,
+            Flow {
+                destroyed: true, ..
+            } => CUT,
+            _ => LIVE,
+        }
+    }
+
     fn full(&self) -> bool {
         self.held_len >= self.mark()
     }
@@ -295,8 +315,13 @@ fn pause(handle: i64) {
 
 /// `'data'`, or keep it until the program reads.
 pub(super) unsafe fn on_data(handle: i64, bytes: Vec<u8>) {
+    let mut after_eof = false;
     let now = with_flow(handle, |flow| {
         if flow.destroyed {
+            return None;
+        }
+        if flow.read_ended {
+            after_eof = true;
             return None;
         }
         if flow.flowing == Some(true) && flow.held.is_empty() {
@@ -313,18 +338,28 @@ pub(super) unsafe fn on_data(handle: i64, bytes: Vec<u8>) {
         }
         None
     });
+    if after_eof {
+        destroy(handle, perry_ext_net::push_after_eof());
+    }
     if let Some(bytes) = now.flatten() {
         notify(handle, &"data".into(), &[buffer_from_bytes(&bytes)]);
     }
 }
 
-/// The peer ended: a last `'readable'`, for a reader that waited for more.
-pub(super) unsafe fn on_end(handle: i64) {
+/// Nothing more is read. `false` when that was known.
+fn end_reading(handle: i64) -> bool {
     with_flow(handle, |flow| {
-        flow.read_ended = true;
         flow.need_readable = false;
         flow.emitted_readable = true;
-    });
+        !flow.destroyed && !std::mem::replace(&mut flow.read_ended, true)
+    }) == Some(true)
+}
+
+/// The peer ended: a last `'readable'`, for a reader that waited for more.
+pub(super) unsafe fn on_end(handle: i64) {
+    if !end_reading(handle) {
+        return;
+    }
     readable(handle);
     with_flow(handle, |flow| flow.read(handle, Some(0)));
 }
@@ -425,6 +460,70 @@ unsafe fn read(handle: i64, size: f64) -> f64 {
     let chunk = scope.root_nanbox_f64(buffer_from_bytes(&bytes));
     emit(handle, &"data".into(), &[chunk.get_nanbox_f64()]);
     chunk.get_nanbox_f64()
+}
+
+/// `socket.unshift(chunk[, encoding])`, Node's `readableAddChunkUnshiftByteMode`.
+unsafe fn unshift(handle: i64, chunk: f64, encoding: f64) -> f64 {
+    if chunk.to_bits() == null().to_bits() {
+        if end_reading(handle) {
+            emit(handle, &"readable".into(), &[]);
+            with_flow(handle, |flow| {
+                flow.emitted_readable = false;
+                // A paused socket ends once it is read again.
+                if flow.flowing == Some(true) && flow.held.is_empty() {
+                    flow.end_readable(handle);
+                }
+            });
+        }
+        return boolean(false);
+    }
+    let scope = RuntimeHandleScope::new();
+    let chunk = scope.root_nanbox_f64(chunk);
+    let bytes = perry_ext_net::socket_unshift_bytes(chunk.get_nanbox_f64(), encoding);
+    let Some(bytes) = bytes else {
+        let error = perry_ext_net::unshift_refused(chunk.get_nanbox_f64());
+        destroy(handle, error);
+        return boolean(false);
+    };
+    // Without a listener they wait: the next reader is still to come.
+    let heard = listens(handle, &"data".into());
+    let mut now = false;
+    let room = with_flow(handle, |flow| {
+        if !bytes.is_empty() {
+            if flow.end_emitted {
+                return None;
+            }
+            if flow.destroyed {
+                return Some(false);
+            }
+            now = heard && flow.flowing == Some(true) && flow.held.is_empty();
+            if !now {
+                let taken = std::mem::take(&mut flow.taken);
+                if let Some(first) = flow.held.front_mut() {
+                    first.drain(..taken);
+                }
+                flow.held_len += bytes.len();
+                flow.held.push_front(bytes.clone());
+                if flow.need_readable {
+                    flow.emit_readable(handle);
+                }
+            }
+        }
+        Some(!flow.read_ended && !flow.full())
+    });
+    match room {
+        Some(None) => {
+            destroy(handle, perry_ext_net::unshift_after_end());
+        }
+        Some(Some(room)) => {
+            if now {
+                emit(handle, &"data".into(), &[buffer_from_bytes(&bytes)]);
+            }
+            return boolean(room);
+        }
+        None => {}
+    }
+    boolean(false)
 }
 
 // ── Writing ─────────────────────────────────────────────────────────────────
@@ -604,6 +703,8 @@ unsafe fn call(handle: i64, callback: f64, args: &[f64]) {
 
 pub(super) fn method_name(method: &str) -> Option<&'static [u8]> {
     match method {
+        "_perryIteratorState" => Some(b"_perryIteratorState"),
+        "_perryIteratorError" => Some(b"_perryIteratorError"),
         "write" => Some(b"write"),
         "end" => Some(b"end"),
         "destroy" => Some(b"destroy"),
@@ -611,6 +712,7 @@ pub(super) fn method_name(method: &str) -> Option<&'static [u8]> {
         "resume" => Some(b"resume"),
         "isPaused" => Some(b"isPaused"),
         "read" => Some(b"read"),
+        "unshift" => Some(b"unshift"),
         _ => None,
     }
 }
@@ -618,10 +720,19 @@ pub(super) fn method_name(method: &str) -> Option<&'static [u8]> {
 pub(super) unsafe fn dispatch(handle: i64, method: &str, args: &[f64]) -> f64 {
     let first = args.first().copied().unwrap_or_else(undefined);
     match method {
+        "_perryIteratorState" => with_flow(handle, |flow| flow.iterator_state()).unwrap_or(CUT),
+        "_perryIteratorError" => with_flow(handle, |flow| flow.error)
+            .flatten()
+            .unwrap_or_else(undefined),
         "write" => write(handle, args),
         "end" => end(handle, args),
         "destroy" => destroy(handle, first),
         "read" => read(handle, first),
+        "unshift" => unshift(
+            handle,
+            first,
+            args.get(1).copied().unwrap_or_else(undefined),
+        ),
         "isPaused" => {
             let paused = |f: &mut Flow| f.paused == Some(true) || f.flowing == Some(false);
             boolean(with_flow(handle, paused) == Some(true))
@@ -643,6 +754,7 @@ pub(super) fn property(handle: i64, name: &str) -> Option<f64> {
             Some(flowing) => boolean(flowing),
             None => null(),
         }),
+        "readableEnded" => Some(boolean(flow.end_emitted)),
         "readableLength" => Some(flow.held_len as f64),
         "writableLength" => Some(flow.queued as f64),
         "writableNeedDrain" => Some(boolean(flow.need_drain && !flow.ended && !flow.destroyed)),

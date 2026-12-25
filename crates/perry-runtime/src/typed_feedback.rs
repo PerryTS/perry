@@ -753,6 +753,30 @@ fn normalize_raw_object_addr(bits: u64) -> usize {
     }
 }
 
+/// The payload of a pointer value, `0` for a value of another kind. A receiver
+/// in value context always carries its tag, so an untagged word is a Number.
+#[inline(always)]
+fn pointer_payload(value: f64) -> usize {
+    let bits = value.to_bits();
+    if bits & TAG_MASK == POINTER_TAG {
+        (bits & POINTER_MASK) as usize
+    } else {
+        0
+    }
+}
+
+/// The address of the object a value names, `0` for a value of another kind
+/// and for a native id, which has no object behind it.
+#[inline(always)]
+fn value_object_addr(value: f64) -> usize {
+    let addr = pointer_payload(value);
+    if crate::value::addr_class::is_handle_band(addr) {
+        0
+    } else {
+        addr
+    }
+}
+
 fn object_shape(addr: usize) -> (LayoutWord, u32, u16) {
     if addr == 0 {
         return (LayoutWord(0), 0, 0);
@@ -1494,7 +1518,7 @@ pub extern "C" fn js_string_array_range_loop_guard(
     min_idx: i32,
     max_idx_exclusive: i32,
 ) -> i32 {
-    let raw_addr = normalize_raw_object_addr(receiver.to_bits());
+    let raw_addr = value_object_addr(receiver);
     let arr = raw_addr as *const ArrayHeader;
     if !plain_array_index_guard(arr, 0, false) || min_idx < 0 || max_idx_exclusive < min_idx {
         return 0;
@@ -1588,7 +1612,7 @@ fn packed_f64_range_dense_guard_impl(
     max_idx_exclusive: i32,
     guard: fn(*const ArrayHeader, i32, i32) -> bool,
 ) -> i32 {
-    let raw_addr = normalize_raw_object_addr(receiver.to_bits());
+    let raw_addr = value_object_addr(receiver);
     if !typed_feedback_enabled() {
         return guard(raw_addr as *const ArrayHeader, min_idx, max_idx_exclusive) as i32;
     }
@@ -1709,7 +1733,7 @@ pub extern "C" fn js_typed_feedback_masked_window_ta_kind(
     min_idx: i32,
     max_idx_exclusive: i32,
 ) -> i32 {
-    let raw_addr = normalize_raw_object_addr(receiver.to_bits());
+    let raw_addr = value_object_addr(receiver);
     let code = masked_window_ta_kind(raw_addr, min_idx, max_idx_exclusive);
     if typed_feedback_enabled() {
         let (class_id, heap_type, aux, element_kind) = classify_array(raw_addr, None);
@@ -1963,7 +1987,7 @@ fn plain_array_index_get_guard_impl(
     index: i32,
     require_in_bounds: i32,
 ) -> i32 {
-    let raw_addr = normalize_raw_object_addr(receiver.to_bits());
+    let raw_addr = value_object_addr(receiver);
     if !typed_feedback_enabled() {
         return (index_is_plain
             && index >= 0
@@ -2029,7 +2053,7 @@ fn numeric_array_index_get_guard_impl(
     index: i32,
     require_in_bounds: i32,
 ) -> i32 {
-    let raw_addr = normalize_raw_object_addr(receiver.to_bits());
+    let raw_addr = value_object_addr(receiver);
     if !typed_feedback_enabled() {
         return (index_is_plain
             && index >= 0
@@ -2076,7 +2100,7 @@ pub extern "C" fn js_typed_feedback_packed_f64_array_loop_guard(
     site_id: u64,
     receiver: f64,
 ) -> i32 {
-    let raw_addr = normalize_raw_object_addr(receiver.to_bits());
+    let raw_addr = value_object_addr(receiver);
     if !typed_feedback_enabled() {
         return packed_f64_array_loop_guard(raw_addr as *const ArrayHeader) as i32;
     }
@@ -2115,7 +2139,7 @@ pub extern "C" fn js_typed_feedback_packed_f64_range_loop_guard(
     min_idx: i32,
     max_idx_exclusive: i32,
 ) -> i32 {
-    let raw_addr = normalize_raw_object_addr(receiver.to_bits());
+    let raw_addr = value_object_addr(receiver);
     if !typed_feedback_enabled() {
         return packed_f64_array_loop_range_guard(
             raw_addr as *const ArrayHeader,
@@ -2165,7 +2189,7 @@ pub extern "C" fn js_typed_feedback_packed_i32_array_loop_guard(
     site_id: u64,
     receiver: f64,
 ) -> i32 {
-    let raw_addr = normalize_raw_object_addr(receiver.to_bits());
+    let raw_addr = value_object_addr(receiver);
     if !typed_feedback_enabled() {
         return packed_i32_array_loop_guard(raw_addr as *const ArrayHeader) as i32;
     }
@@ -2203,7 +2227,7 @@ pub extern "C" fn js_typed_feedback_packed_u32_array_loop_guard(
     site_id: u64,
     receiver: f64,
 ) -> i32 {
-    let raw_addr = normalize_raw_object_addr(receiver.to_bits());
+    let raw_addr = value_object_addr(receiver);
     if !typed_feedback_enabled() {
         return packed_u32_array_loop_guard(raw_addr as *const ArrayHeader) as i32;
     }
@@ -2263,7 +2287,7 @@ pub extern "C" fn js_typed_feedback_array_index_get_fallback_boxed(
         return f64::from_bits(TAG_UNDEFINED);
     }
 
-    let raw_addr = normalize_raw_object_addr(receiver.to_bits());
+    let raw_addr = value_object_addr(receiver);
     if raw_addr == 0 {
         // A null / undefined receiver behind an Array annotation: node's
         // TypeError (RequireObjectCoercible), never `undefined`.
@@ -2484,7 +2508,7 @@ pub extern "C" fn js_typed_feedback_plain_array_index_set_guard(
     value: f64,
     require_in_bounds: i32,
 ) -> i32 {
-    let raw_addr = normalize_raw_object_addr(receiver.to_bits());
+    let raw_addr = value_object_addr(receiver);
     if !typed_feedback_enabled() {
         return (index >= 0
             && plain_array_index_set_guard(
@@ -2532,7 +2556,7 @@ pub extern "C" fn js_typed_feedback_numeric_array_index_set_guard(
     value: f64,
     require_in_bounds: i32,
 ) -> i32 {
-    let raw_addr = normalize_raw_object_addr(receiver.to_bits());
+    let raw_addr = value_object_addr(receiver);
     if !typed_feedback_enabled() {
         return (index >= 0
             && is_numeric_value_bits(value.to_bits())
@@ -2580,7 +2604,7 @@ pub extern "C" fn js_typed_feedback_numeric_array_push_guard(
     receiver: f64,
     value: f64,
 ) -> i32 {
-    let raw_addr = normalize_raw_object_addr(receiver.to_bits());
+    let raw_addr = value_object_addr(receiver);
     // #5094's gate, which this guard never got. With recording off (the
     // default) `guard_observe` hands back `contract_valid` untouched, so the
     // push index lookup, the `classify_array` walk and the observation are all
@@ -2656,20 +2680,21 @@ pub extern "C" fn js_typed_feedback_array_index_set_fallback_boxed(
     // type is only a hint, so perform the proxy's [[Set]] before attempting
     // any heap-object classification. `js_put_value_set` carries the
     // assignment's Throw flag, including the strict falsy-trap TypeError.
-    if let Some(proxy) = crate::array::array_ptr_as_proxy(receiver.to_bits() as *const ArrayHeader)
+    if let Some(proxy) =
+        crate::array::array_ptr_as_proxy(pointer_payload(receiver) as *const ArrayHeader)
     {
         crate::proxy::js_put_value_set(proxy, index, value, proxy, strict);
         return receiver;
     }
 
-    let raw_addr = normalize_raw_object_addr(receiver.to_bits());
+    let raw_addr = value_object_addr(receiver);
     if raw_addr == 0 {
         // A null / undefined receiver behind an Array annotation: `PutValue`
         // throws node's TypeError (ToObject), in sloppy code too.
         if matches!(receiver.to_bits(), TAG_NULL | TAG_UNDEFINED) {
             throw_nullish_index_set(receiver);
         }
-        return receiver;
+        return index_set_on_other_kind(receiver, index, value, strict);
     }
 
     if crate::typedarray_hook_slots::lookup_typed_array_kind(raw_addr).is_some() {
@@ -2791,64 +2816,102 @@ pub extern "C" fn js_typed_feedback_observe_array_element(
 #[unsafe(no_mangle)]
 pub extern "C" fn js_typed_feedback_array_set_string_key(
     site_id: u64,
-    arr: *mut ArrayHeader,
+    receiver: f64,
     key: *const crate::StringHeader,
     value: f64,
-) -> *mut ArrayHeader {
+) {
+    // An object goes by its address; a class and a native handle keep the
+    // word the by-name setter knows them by. Any other kind holds no property.
+    let bits = receiver.to_bits();
+    let arr = match pointer_payload(receiver) {
+        0 if crate::JSValue::from_bits(bits).is_handle()
+            || crate::object::class_value::class_ref_word(bits).is_some() =>
+        {
+            bits as *mut ArrayHeader
+        }
+        0 => {
+            index_set_on_other_kind(
+                receiver,
+                crate::value::js_nanbox_string(key as i64),
+                value,
+                0,
+            );
+            return;
+        }
+        addr => addr as *mut ArrayHeader,
+    };
     // Class constructor/prototype references are not arrays. Skip array
     // shape observation and use the class-aware string-key setter.
     if crate::object::class_value::class_ref_ptr_word(arr as u64).is_some() {
-        return crate::array::js_array_set_string_key(arr, key, value);
+        crate::array::js_array_set_string_key(arr, key, value);
+        return;
     }
     observe_array(site_id, arr, u32::MAX);
     record_guard_fail(site_id);
     record_fallback_call(site_id);
-    crate::array::js_array_set_string_key(arr, key, value)
+    crate::array::js_array_set_string_key(arr, key, value);
 }
 
 /// Assignment-site wrapper for `arr[<runtime key>] = value`. `strict` is the
-/// assignment's own `Throw` flag (#9394).
+/// assignment's own `Throw` flag (#9394). `receiver` is the whole value, since
+/// an array type is only a hint; the result is what the binding holds after
+/// the store: the live head of an array, else the receiver itself.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_typed_feedback_array_set_index_or_string(
     site_id: u64,
-    arr: *mut ArrayHeader,
+    receiver: f64,
     idx: f64,
     value: f64,
     strict: i32,
-) -> *mut ArrayHeader {
+) -> f64 {
+    let arr = pointer_payload(receiver) as *mut ArrayHeader;
+    if arr.is_null() {
+        return index_set_on_other_kind(receiver, idx, value, strict);
+    }
     // #5094 for the assignment site: with recording off (the default) every
     // helper below early-returns, but the index conversion and two
     // out-of-line calls to reach those returns were 1.5% of an ECS frame on
     // `column[index] = record`. One flag test, then the store.
-    if !typed_feedback_enabled() {
-        return crate::array::js_array_set_index_or_string_with_strictness(
-            arr,
-            idx,
-            value,
-            strict != 0,
-        );
-    }
-    let index = finite_nonnegative_u32_index(idx).unwrap_or(u32::MAX);
-    observe_array(site_id, arr, index);
-    if index == u32::MAX {
-        record_guard_fail(site_id);
-        record_fallback_call(site_id);
-    } else {
-        record_guard_pass(site_id);
+    if typed_feedback_enabled() {
+        let index = finite_nonnegative_u32_index(idx).unwrap_or(u32::MAX);
+        observe_array(site_id, arr, index);
+        if index == u32::MAX {
+            record_guard_fail(site_id);
+            record_fallback_call(site_id);
+        } else {
+            record_guard_pass(site_id);
+        }
     }
     // Assignment-site wrapper → spec `Set` with the reference's own `Throw`:
     // a frozen / non-extensible array element write throws a TypeError in
     // strict code and is a silent no-op in sloppy code.
-    crate::array::js_array_set_index_or_string_with_strictness(arr, idx, value, strict != 0)
+    let head =
+        crate::array::js_array_set_index_or_string_with_strictness(arr, idx, value, strict != 0);
+    crate::value::js_nanbox_pointer(head as i64)
+}
+
+/// `receiver[idx] = value` where the receiver of an array site is no object.
+#[cold]
+#[inline(never)]
+fn index_set_on_other_kind(receiver: f64, idx: f64, value: f64, strict: i32) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let receiver = scope.root_nanbox_f64(receiver);
+    crate::value::js_dyn_index_set_strict(receiver.get_nanbox_f64(), idx, value, strict);
+    receiver.get_nanbox_f64()
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_typed_feedback_object_set_index_polymorphic(
     site_id: u64,
-    obj_handle: i64,
+    receiver: f64,
     idx: f64,
     value: f64,
 ) {
+    let obj_handle = pointer_payload(receiver) as i64;
+    if obj_handle == 0 {
+        index_set_on_other_kind(receiver, idx, value, 0);
+        return;
+    }
     // #5094's gate, which the property wrappers never got. Typed-feedback
     // recording is OFF by default, and `guard_observe` / `record_fallback_call`
     // both early-return in that mode — but the caller has already built the

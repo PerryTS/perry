@@ -733,3 +733,59 @@ fn owned_inprocess_ir_retains_original_source_only_on_first_failure() {
     );
     fs::remove_dir_all(root).unwrap();
 }
+
+/// A debug build's statepoint unit comes back as an object, not as assembly,
+/// although the plan names an assembly file. Its own process: the level is
+/// read from the environment.
+#[cfg(feature = "llvm-inprocess")]
+#[test]
+fn a_debug_unit_from_ir_text_is_not_read_as_assembly() {
+    const CHILD: &str = "PERRY_TEST_DEBUG_UNIT_CHILD";
+    const IR: &str = r#"
+declare void @use(ptr addrspace(1))
+define ptr addrspace(1) @keeps(ptr addrspace(1) %a) gc "statepoint-example" {
+entry:
+  call void @use(ptr addrspace(1) %a)
+  ret ptr addrspace(1) %a
+}
+"#;
+    if std::env::var_os(CHILD).is_none() {
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "a_debug_unit_from_ir_text_is_not_read_as_assembly",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .env("PERRY_LL_OPT_LEVEL", "0")
+            .env_remove("PERRY_DEBUG_ASM_MAP")
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&child.stdout);
+        assert!(
+            child.status.success() && text.contains("1 passed"),
+            "{text}{}",
+            String::from_utf8_lossy(&child.stderr)
+        );
+        return;
+    }
+    let root = std::env::temp_dir().join(format!("perry_debug_unit_{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    for target in ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"] {
+        let bytes = compile_ll_inprocess_in(
+            &root,
+            std::borrow::Cow::Borrowed(IR),
+            Some(target),
+            CLEAN,
+            true,
+            &FailureRetention::new(),
+        )
+        .unwrap_or_else(|e| panic!("{target}: {e:#}"));
+        assert!(crate::inprocess::is_object(&bytes), "{target}");
+        assert_eq!(
+            entries(&root),
+            Vec::<String>::new(),
+            "{target}: scratch files"
+        );
+    }
+    fs::remove_dir_all(root).unwrap();
+}

@@ -137,6 +137,8 @@ pub fn declare_phase1(module: &mut LlModule) {
 
     module.declare_function("js_native_object_handle", DOUBLE, &[I64, I64, PTR, I64]);
     module.declare_function("js_native_object_address", I64, &[DOUBLE, I64, I32]);
+    module.declare_function("js_native_number_array_data", I64, &[DOUBLE, I32, I32]);
+    module.declare_function("js_native_number_array_length", I32, &[DOUBLE]);
 
     // Strings (enough to produce string literals for later phases).
     module.declare_function("js_string_from_bytes", I64, &[PTR, I32]);
@@ -202,6 +204,22 @@ pub fn declare_phase1(module: &mut LlModule) {
     declare_phase2_1(module);
 }
 
+/// Declare every runtime function in `module` ([`declare_phase1`]), through the
+/// table the compilation's modules share. The conditions are every switch the
+/// `declare_*` functions read besides the target and the effect table.
+pub(crate) fn install(module: &mut LlModule) {
+    module.install_runtime_declarations(
+        vec![
+            crate::codegen::helpers::jscvt_enabled(),
+            crate::verify_facts::dce_enabled(),
+            crate::verify_facts::life_measure_on(),
+            crate::verify_facts::enabled(),
+            crate::expr::snap_env_site::census_compile(),
+        ],
+        declare_phase1,
+    );
+}
+
 /// Phase 2.1 additions: just `js_date_now()` for in-program timing harnesses.
 pub fn declare_phase2_1(module: &mut LlModule) {
     module.declare_function("js_date_now", DOUBLE, &[]);
@@ -225,6 +243,38 @@ pub fn declare_phase_a_strings(module: &mut LlModule) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A module that takes the shared table prints what one that declares
+    /// every function itself prints: the same lines in the same order, for
+    /// one unit and for a split module.
+    #[test]
+    fn the_shared_table_renders_like_the_modules_own_declarations() {
+        use crate::types::{DOUBLE, I64};
+        let render = |declare: fn(&mut LlModule)| {
+            let mut module = LlModule::new("x86_64-unknown-linux-gnu");
+            declare(&mut module);
+            // Declared again by a lowering, and one only this module has.
+            module.declare_function("js_string_concat", I64, &[I64, I64]);
+            module.declare_function("only_here", DOUBLE, &[]);
+            for name in ["a", "b"] {
+                let f = module.define_function(name, DOUBLE, vec![]);
+                let entry = f.create_block("entry");
+                entry.call(I64, "js_string_concat", &[(I64, "0"), (I64, "0")]);
+                entry.call(DOUBLE, "only_here", &[]);
+                let r = entry.call(DOUBLE, "js_date_now", &[]);
+                entry.ret(DOUBLE, &r);
+            }
+            assert!(module.is_declared("js_date_now") && !module.is_declared("nowhere"));
+            (
+                module.to_ir(),
+                module.skeleton_ir(),
+                module.render_codegen_units(2),
+            )
+        };
+        let own = render(declare_phase1);
+        assert!(own == render(install), "first use of the table");
+        assert!(own == render(install), "second use of the table");
+    }
 
     /// A lowering that introduces a new runtime call needs one test that
     /// reaches the DECLARATION, not just the HIR.

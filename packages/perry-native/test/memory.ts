@@ -1,7 +1,17 @@
 import { alloc, arena, f32, f64, free, i8, i16, i32, i64, u8, u16, u32, u64 } from "@perryts/native"
 import { check, equal } from "./check.ts"
-import { build, findKey, makeSlots, sieve, Slot, sumInArena } from "./programs/slots.ts"
-import { createStack, destroyStack, pop, push } from "./programs/stack.ts"
+import {
+  arraysInArena, build, elementsAreReferences, endAfterMove, endOfNeighbour, findKey, lastId, sieve, sumInArena,
+  totalLength,
+} from "./programs/slots.ts"
+import { createStack, destroyStack, pop, push, stackSize } from "./programs/stack.ts"
+
+class Slot {
+  off: u32 = 0
+  len: u32 = 0
+  get end(): u32 { return this.off + this.len }
+  moveTo(off: u32): void { this.off = off }
+}
 
 class Counter {
   static made = 0
@@ -12,12 +22,14 @@ class Counter {
 function testStack(): void {
   const stack = createStack()
   for (let i = 1n; i <= 100n; i++) push(stack, i * i)
-  equal("stack: size after push", stack.size, 100)
+  equal("stack: size after push", stackSize(stack), 100)
   equal("stack: last in, first out", pop(stack), 10000n)
   equal("stack: the one before", pop(stack), 9801n)
-  equal("stack: size after pop", stack.size, 98)
+  equal("stack: size after pop", stackSize(stack), 98)
   destroyStack(stack)
-  equal("stack: pop on an empty stack", pop(createStack()), 0n)
+  const empty = createStack()
+  equal("stack: pop on an empty stack", pop(empty), 0n)
+  destroyStack(empty)
 }
 
 function testStructs(): void {
@@ -25,7 +37,17 @@ function testStructs(): void {
   equal("structs: return out of a using block", findKey(100, 150n), 50)
   equal("structs: using block without a match", findKey(100, 151n), 100)
 
-  const slots = makeSlots(8)
+  check("structs: references to elements", elementsAreReferences())
+  equal("structs: a method through a reference", endAfterMove(3, 100), 116)
+  equal("structs: its neighbour stays", endOfNeighbour(3, 100), 80)
+  equal("structs: a sum over all", totalLength(8), 128)
+  equal("structs: a constructor per element", lastId(5), 4)
+
+  const slots = alloc(Slot, 8)
+  for (let i = 0; i < 8; i++) {
+    slots[i].off = i * 16
+    slots[i].len = 16
+  }
   equal("structs: length", slots.length, 8)
   check("structs: an element is a reference", slots[3] === slots[3])
   check("structs: elements are separate", slots[3] !== slots[4])
@@ -88,6 +110,7 @@ function testNumberArrays(): void {
 
 function testArena(): void {
   equal("arena: structs and numbers", sumInArena(10), 90)
+  equal("arena: arrays side by side", arraysInArena(), 873)
   using a = arena(64)
   const x = a.alloc(u8, 3)
   const y = a.alloc(u32, 4)

@@ -515,8 +515,8 @@ impl SetTable {
     }
 
     /// Rule SUBSET-MEMO: the set that had id `a` is a subset of `b` (the
-    /// caller just delivered every member of it into `b` and none was left
-    /// out).
+    /// caller's edge delivered every member of it into `b`, over one or more
+    /// deliveries, and none was left out: `Model::subset_learn`).
     pub(crate) fn subset_learn(&mut self, a: u64, b: &Pts) {
         let Some(b) = b.set_id() else { return };
         if a == b {

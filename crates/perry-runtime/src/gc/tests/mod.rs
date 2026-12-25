@@ -124,6 +124,7 @@ mod promoted_cohort;
 mod promotion_extent;
 mod proxy_registry;
 mod raw_stamp_satb;
+mod receiver_kind_stores;
 mod record_array;
 mod remembered_slots;
 mod residual_prototype_relocation;

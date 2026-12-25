@@ -10,6 +10,7 @@ use std::collections::VecDeque;
 unsafe extern "C" {
     fn js_is_truthy(value: f64) -> i32;
     fn js_queue_next_tick(callback: i64);
+    fn js_run_native_callback_checkpoint() -> i32;
 }
 
 impl p::TlsSessionOps for crate::turnloop_tls::TlsSession {
@@ -156,7 +157,7 @@ fn attach_tls_prototype(owner: f64) {
 }
 
 /// The layer's driver, when the socket has a TLS session.
-fn layer_drive(link: OwnerLink) -> Option<fn(f64)> {
+fn layer_drive(link: OwnerLink) -> Option<fn(f64, bool)> {
     unsafe {
         p::socket_ptr(link)
             .ok()
@@ -258,7 +259,7 @@ pub(crate) fn install_client_config(
         p::socket_ptr(link).is_ok_and(|payload| (*payload).ext.opened || (*payload).ext.connecting)
     };
     if started {
-        drive(owner.get());
+        drive(owner.get(), false);
     }
     Ok(())
 }
@@ -411,7 +412,7 @@ pub(crate) unsafe fn write_proven(
         };
         let scope = TransientRootScope::enter();
         let owner = scope.root_nanbox(owner);
-        drive(owner.get());
+        drive(owner.get(), false);
         if bytes.is_empty() {
             retire_acked_later(owner.get(), link);
         }
@@ -478,7 +479,7 @@ pub(crate) fn shutdown(owner: f64, user: u64) -> Result<(), tl::NetError> {
             );
         }
     };
-    drive(owner.get());
+    drive(owner.get(), false);
     Ok(())
 }
 
@@ -513,7 +514,7 @@ pub(crate) fn begin_connected(owner: f64) {
         };
         locate_choice(link, choice.as_deref());
         if let Some(drive) = layer_drive(link) {
-            drive(owner.get());
+            drive(owner.get(), false);
         }
         return;
     };
@@ -575,7 +576,8 @@ pub(crate) fn begin_direct(owner: f64, direct: crate::payload_transport::DirectT
     }
 }
 
-pub(crate) fn receive(owner: f64, bytes: &[u8]) {
+/// `callback` when an event of the loop brought `bytes`, with no JS below it.
+pub(crate) fn receive(owner: f64, bytes: &[u8], callback: bool) {
     let scope = TransientRootScope::enter();
     let owner = scope.root_nanbox(owner);
     let link = socket::link(owner.get());
@@ -588,7 +590,7 @@ pub(crate) fn receive(owner: f64, bytes: &[u8]) {
         })
     };
     if let Some(drive) = drive {
-        drive(owner.get());
+        drive(owner.get(), callback);
     }
 }
 
@@ -643,7 +645,7 @@ fn released(layer: &mut TlsLayer) -> (Vec<u8>, Option<u64>) {
 }
 
 /// Complete every native borrow before publishing facts or emitting JS.
-fn drive(owner: f64) {
+fn drive(owner: f64, callback: bool) {
     let scope = TransientRootScope::enter();
     let owner = scope.root_nanbox(owner);
     let link = socket::link(owner.get());
@@ -803,6 +805,12 @@ fn drive(owner: f64) {
                 let _ = tl::link_dispatch_plaintext(core, link, &plain, false);
             }
         }
+    }
+    if eof && callback && !plain.is_empty() {
+        // What the listeners of the data queued runs before the EOF, as after
+        // each of the two callbacks in Node.
+        // SAFETY: no payload borrow is held here, and no JS runs below.
+        unsafe { js_run_native_callback_checkpoint() };
     }
     if eof && io::matches(link, &snapshot) {
         unsafe {

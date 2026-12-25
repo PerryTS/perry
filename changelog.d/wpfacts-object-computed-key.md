@@ -1,0 +1,1 @@
+perf(wpfacts): an ordinary object used as a computed key is the one property name `"[object Object]"` (ECMA-262 7.1.19 ToPropertyKey), when its chain has no `@@toPrimitive`, no `@@toStringTag` and no `toString` but the intrinsic. Before, a computed read, call or store took such a key for any key, and so read every member of `Object.prototype`.

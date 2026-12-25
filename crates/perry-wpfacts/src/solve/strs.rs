@@ -1227,11 +1227,15 @@ impl Model {
         if !self.mixed_key_sabotage {
             named |= prim::NUM | prim::BIGINT;
         }
-        if node.prim & prim::STR == 0
-            || node.prim & !named != 0
-            || !node.pts.is_empty()
-            || node.strs < STRS_SET0
-        {
+        // Rule R-KEY-OBJECT: an object key its side node answers for
+        // (`key_objects`) is no part of this node's key.
+        let objs = !node.pts.is_empty()
+            && node
+                .pts
+                .to_sorted()
+                .iter()
+                .any(|&t| !self.objkey_done.contains(&(n, t)));
+        if node.prim & prim::STR == 0 || node.prim & !named != 0 || objs || node.strs < STRS_SET0 {
             return None;
         }
         // R-SUBSTR-SPAN: a key names each member itself (listed).
@@ -1657,6 +1661,13 @@ impl Model {
     /// either. The chain, or `None` (any string: arrays join, functions
     /// show their source, builtin and host objects, ⊤, markers).
     pub(crate) fn object_tag_chain(&mut self, t: Tok) -> Option<Vec<Tok>> {
+        self.object_tag_chain_of(t, false)
+    }
+
+    /// `object_tag_chain` for ToString (`key` false: hint default or
+    /// string, all four members) or for ToPropertyKey (`key` true, rule
+    /// R-KEY-OBJECT: hint string, so `valueOf` is never read).
+    pub(crate) fn object_tag_chain_of(&mut self, t: Tok, key: bool) -> Option<Vec<Tok>> {
         if t == TOP || self.is_marker(t) {
             return None;
         }
@@ -1682,7 +1693,10 @@ impl Model {
             if self.is_escaped(h)
                 || self.hard.contains_key(&h)
                 || self.super_relink.contains(&h)
-                || self.objtag_open.contains(&h)
+                || match key {
+                    true => self.objkey_open.contains(&h),
+                    false => self.objtag_open.contains(&h),
+                }
             {
                 return None;
             }
@@ -1704,6 +1718,9 @@ impl Model {
             }
         }
         for k in OBJECT_TAG_KEYS {
+            if key && k == "valueOf" {
+                continue;
+            }
             let a = self.atom(k);
             if crate::builtins::native_written(self, op, a) {
                 return None;
@@ -1715,11 +1732,29 @@ impl Model {
     /// The four [[Get]]s OrdinaryToPrimitive and Object.prototype.toString
     /// make on `t` (`Cons::ObjTagProbe`), once per object.
     fn objtag_probe(&mut self, t: Tok) {
-        if !self.objtag_probed.insert(t) {
+        self.objtag_probe_of(t, false)
+    }
+
+    /// The probes of `t` for ToString, or (`for_key`, rule R-KEY-OBJECT)
+    /// the three [[Get]]s ToPropertyKey makes (`OBJKEY_PROBE` in the
+    /// probe's position).
+    fn objtag_probe_of(&mut self, t: Tok, for_key: bool) {
+        let fresh = match for_key {
+            true => self.objkey_probed.insert(t),
+            false => self.objtag_probed.insert(t),
+        };
+        if !fresh {
             return;
         }
         let recv = self.node_l("objtag-recv");
         for (i, k) in OBJECT_TAG_KEYS.into_iter().enumerate() {
+            if for_key && k == "valueOf" {
+                continue;
+            }
+            let i = match for_key {
+                true => i | crate::model::OBJKEY_PROBE as usize,
+                false => i,
+            };
             let key = Key::Named(self.atom(k));
             let dst = self.node_l("objtag-read");
             self.cons(dst, Cons::ObjTagProbe { t, key: i as u8 });
@@ -1735,6 +1770,33 @@ impl Model {
         self.add_tok(recv, t);
     }
 
+    /// Rule R-KEY-OBJECT: the [[Get]] of "valueOf" ToPropertyKey makes on
+    /// `t` once its `toString` may be no function, once per object.
+    pub(crate) fn objkey_probe_value_of(&mut self, t: Tok) {
+        if !self.objkey_value_of.insert(t) {
+            return;
+        }
+        let recv = self.node_l("objtag-recv");
+        let key = Key::Named(self.atom("valueOf"));
+        let dst = self.node_l("objtag-read");
+        self.cons(
+            dst,
+            Cons::ObjTagProbe {
+                t,
+                key: 2 | crate::model::OBJKEY_PROBE,
+            },
+        );
+        self.cons(
+            recv,
+            Cons::Load {
+                key,
+                dst,
+                region: self.read_region(),
+            },
+        );
+        self.add_tok(recv, t);
+    }
+
     /// Is `f` %Object.prototype.<name>%?
     pub(crate) fn object_proto_native(&self, f: Tok, name: &str) -> bool {
         let want = format!("Object.prototype.{name}");
@@ -1742,6 +1804,91 @@ impl Model {
             TokKind::BuiltinFn(Native::Member { identity, .. }) => identity == want,
             TokKind::Builtin(ns) => crate::builtins::ns_by_name(&want) == Some(ns),
             _ => false,
+        }
+    }
+
+    /// Rule R-KEY-OBJECT, ECMA-262 7.1.19 ToPropertyKey -> 7.1.1
+    /// ToPrimitive( key, string ) -> 7.1.1.1 OrdinaryToPrimitive ->
+    /// 20.1.3.6 Object.prototype.toString: a key value that is an ordinary
+    /// object (`object_tag_chain_of`: program class instance, literal,
+    /// `new f()`, `Object.create(p)`, chain of program prototypes ending at
+    /// %Object.prototype%) with no `@@toPrimitive` on its chain, whose
+    /// [[Get]] of "toString" gives %Object.prototype.toString% and nothing
+    /// else, and with no `@@toStringTag`, is the one property name
+    /// "[object Object]". With hint string `toString` is called first and
+    /// the intrinsic returns a String, so `valueOf` is never read.
+    ///
+    /// The tokens of `toks` that are such objects leave the key the rule
+    /// `c` of key node `n` sees; `c` runs on the key node's side node as
+    /// well, which holds that String constant. The returned tokens are the
+    /// rest (⊤, markers, arrays, functions, builtin and host objects,
+    /// Proxies, escaped or relinked objects, objects with one of the three
+    /// members): the key they were before. When an object stops being
+    /// such an object (a probe sees another member, it or a link of its
+    /// chain escapes), the side node gets the object itself, where `c`
+    /// treats it as that general key (monotone: the name stays, the
+    /// general key is added). A (key node, object) pair the side node
+    /// answers for stays there. `PERRY_FACTS_SABOTAGE=keyobject`: off.
+    pub(crate) fn key_objects(
+        &mut self,
+        n: NodeId,
+        c: &Cons,
+        toks: crate::solve::Tokens<'_>,
+    ) -> Vec<Tok> {
+        let mut rest = Vec::new();
+        let mut routed = false;
+        for &t in toks {
+            if self.objkey_done.contains(&(n, t)) {
+                routed = true;
+                continue;
+            }
+            match self.object_tag_chain_of(t, true) {
+                Some(chain) => {
+                    let k = match self.objkey_node.get(&n) {
+                        Some(&k) => k,
+                        None => {
+                            let k = self.node_l("objkey");
+                            self.nodes[k as usize].frame = self.nodes[n as usize].frame;
+                            self.objkey_node.insert(n, k);
+                            k
+                        }
+                    };
+                    self.objkey_done.insert((n, t));
+                    self.objtag_probe_of(t, true);
+                    for c in chain {
+                        let w = self.objkey_watch.entry(c).or_default();
+                        if !w.contains(&(k, t)) {
+                            w.push((k, t));
+                        }
+                    }
+                    let name = self.atom("[object Object]");
+                    let strs = self.str_set(&[name]);
+                    self.add_s(k, &[], prim::STR, strs);
+                    // A probe that ran at once may have opened `t`.
+                    if self.objkey_open.contains(&t) {
+                        self.add_tok(k, t);
+                    }
+                    routed = true;
+                }
+                None => rest.push(t),
+            }
+        }
+        if routed {
+            let k = self.objkey_node[&n];
+            self.cons(k, *c);
+        }
+        rest
+    }
+
+    /// Rule R-KEY-OBJECT: ToPropertyKey of object `t` may be any key: every
+    /// side node that took "[object Object]" for a key object whose chain
+    /// holds `t` gets that key object, the general key.
+    pub(crate) fn objkey_widen(&mut self, t: Tok) {
+        if !self.objkey_open.insert(t) {
+            return;
+        }
+        for (k, o) in self.objkey_watch.remove(&t).unwrap_or_default() {
+            self.add_tok(k, o);
         }
     }
 
@@ -2239,21 +2386,177 @@ impl Model {
         }
         // Step 1 RequireObjectCoercible: an undefined or null receiver
         // throws, it gives no result.
-        let one = |m: &Self, n: NodeId, but: u16| {
-            m.one_str_const_but(n, but)
+        // Rule R-STR-FINITE (ii): each operand as its finite set of ASCII
+        // constants; the result is the replacement of every member triple
+        // (22.1.3.19 runs on one receiver, one search string and one
+        // replacement at a time), while the product stays within the
+        // per-step limit `PLUS_PREFIXES_K`. Negative control `strfinite`:
+        // one constant per operand only.
+        let set = |m: &Self, n: NodeId, but: u16| match m.str_finite_sabotage {
+            false => m.ascii_consts_but(n, but).flatten(),
+            true => m
+                .one_str_const_but(n, but)
                 .map(|a| m.atoms[a as usize].clone())
                 .filter(|s| s.is_ascii())
+                .map(|s| vec![s]),
         };
         let nullish = prim::UNDEF | prim::NULL;
-        let (Some(s), Some(q), Some(r)) = (
-            one(self, recv, nullish),
-            one(self, search, 0),
-            one(self, repl, 0),
+        let (Some(ss), Some(qs), Some(rs)) = (
+            set(self, recv, nullish),
+            set(self, search, 0),
+            set(self, repl, 0),
         ) else {
             return Some(STRS_TOP);
         };
-        let out = match s.find(q.as_str()) {
-            None => s,
+        if ss.len().saturating_mul(qs.len()).saturating_mul(rs.len()) > PLUS_PREFIXES_K {
+            return Some(STRS_TOP);
+        }
+        let mut atoms: Vec<Atom> = Vec::new();
+        for s in &ss {
+            for q in &qs {
+                for r in &rs {
+                    match self.str_const_atom(&replace_first(s, q, r)) {
+                        Some(a) if !atoms.contains(&a) => atoms.push(a),
+                        Some(_) => {}
+                        None => return Some(STRS_TOP),
+                    }
+                }
+            }
+        }
+        Some(self.str_set(&atoms))
+    }
+
+    /// Rule R-STR-FINITE (i). ECMA-262 10.4.3.5 StringGetOwnProperty: an
+    /// own property of a String under an integer index `i` is the String of
+    /// its one code unit at `i` when `0 <= i < length`, and no property
+    /// otherwise (the read then walks its prototype chain,
+    /// `str_past_end`). `recv[key]` of a
+    /// receiver node whose Strings are a finite set of ASCII constants
+    /// (one code unit per byte; any other member reads as any String) and
+    /// of a key that is one non-negative integer: `dst` holds the unit of
+    /// each member at that index, and what `str_past_end` reads when a member is shorter.
+    /// Any other receiver set or key: any one-unit String or `undefined`,
+    /// as before the rule. Sets only grow, so a later member or key adds
+    /// its units or that general result. The receiver's other values (an
+    /// object, another primitive kind) are read by their own rules.
+    pub(crate) fn str_at(&mut self, dst: NodeId, recv: NodeId, key: NodeId) {
+        if self.nodes[recv as usize].prim & prim::STR == 0 {
+            return;
+        }
+        let Some(i) = self.str_at_index(key) else {
+            return;
+        };
+        let members = match i {
+            Some(_) if !self.finite_fallback => self.ascii_str_members(recv),
+            _ => None,
+        };
+        let (Some(i), Some(members)) = (i, members.filter(|m| m.len() <= PLUS_PREFIXES_K)) else {
+            self.add_prim(dst, prim::STR);
+            self.str_past_end(dst);
+            return;
+        };
+        let mut atoms: Vec<Atom> = Vec::new();
+        let mut undef = false;
+        for s in &members {
+            match s.as_bytes().get(i) {
+                None => undef = true,
+                Some(&b) => match self.str_const_atom(&char::from(b).to_string()) {
+                    Some(a) if !atoms.contains(&a) => atoms.push(a),
+                    Some(_) => {}
+                    None => {
+                        self.add_prim(dst, prim::STR);
+                        self.str_past_end(dst);
+                        return;
+                    }
+                },
+            }
+        }
+        if undef {
+            self.str_past_end(dst);
+        }
+        if !atoms.is_empty() {
+            let set = self.str_set(&atoms);
+            let set = self.generated_strs(set);
+            self.add_s(dst, &[], prim::STR, set);
+        }
+    }
+
+    /// `dst` reads an index a String has no unit at: its prototype chain
+    /// (10.1.8.1 OrdinaryGet), which holds a Number key only where the
+    /// program stored one; `undefined` otherwise.
+    fn str_past_end(&mut self, dst: NodeId) {
+        let num = self.atom(crate::model::NUM_KEY);
+        self.with_b(|m| crate::builtins::prim_load(m, prim::STR, Key::Named(num), dst));
+    }
+
+    /// The index a key node names for `str_at`: `None` while it holds no
+    /// Number or BigInt (a String's or an object's key is read under the
+    /// general key, `builtins::prim_load`) or a Number whose interval has
+    /// not arrived, `Some(None)` when it may be anything but one
+    /// non-negative integer (a BigInt, another kind beside the Number, an
+    /// object, an interval, a fraction), else that integer. A constant key
+    /// (`key_nodes`) is an index when its name is one (7.1.21
+    /// CanonicalNumericIndexString, `index_string`).
+    fn str_at_index(&self, key: NodeId) -> Option<Option<usize>> {
+        if let Some(&a) = self.key_nodes.get(&key) {
+            let s = &self.atoms[a as usize];
+            return Some(index_string(s).then(|| s.parse::<usize>().ok()).flatten());
+        }
+        let x = &self.nodes[key as usize];
+        if x.prim & (prim::NUM | prim::BIGINT) == 0 {
+            return None;
+        }
+        if x.prim != prim::NUM || !x.pts.is_empty() {
+            return Some(None);
+        }
+        let iv = x.range;
+        if iv.is_empty() {
+            return None;
+        }
+        if iv.is_top() || iv.lo != iv.hi || iv.lo < 0 {
+            return Some(None);
+        }
+        Some(usize::try_from(iv.lo).ok())
+    }
+
+    /// The String constants of node `n` when its Strings are a finite set
+    /// of ASCII constants (code units are bytes only for ASCII); `None`
+    /// for any other String set (unknown, a prefix / infix / suffix /
+    /// exclusion entry, a constant that is not ASCII). The node's other
+    /// values are not looked at.
+    fn ascii_str_members(&self, n: NodeId) -> Option<Vec<String>> {
+        let x = &self.nodes[n as usize];
+        if x.strs < STRS_SET0 {
+            return None;
+        }
+        let mut out = Vec::new();
+        for &a in self.str_atoms(x.strs) {
+            if let Some(sp) = self.atom_span(a) {
+                // R-SUBSTR-SPAN: each member (of an ASCII receiver).
+                out.extend(
+                    sp.windows()
+                        .map(|(f, t)| self.span_text(&sp, f, t).to_string()),
+                );
+                continue;
+            }
+            let s = &self.atoms[a as usize];
+            if self.atom_is_mark(a) || !s.is_ascii() {
+                return None;
+            }
+            out.push(s.clone());
+        }
+        Some(out)
+    }
+}
+
+/// 22.1.3.19 String.prototype.replace of a String search value: the first
+/// occurrence of `q` in `s` replaced by GetSubstitution (22.1.3.19.1) of
+/// the template `r` with no captures (`$$`, `$&`, `` $` ``, `$'`; any other
+/// `$` stays as written).
+fn replace_first(s: &str, q: &str, r: &str) -> String {
+    {
+        match s.find(q) {
+            None => s.to_string(),
             Some(p) => {
                 let (head, rest) = (&s[..p], &s[p + q.len()..]);
                 let mut o = String::from(head);
@@ -2263,7 +2566,7 @@ impl Model {
                     if b[i] == b'$' && i + 1 < b.len() {
                         let sub = match b[i + 1] {
                             b'$' => Some("$"),
-                            b'&' => Some(q.as_str()),
+                            b'&' => Some(q),
                             b'`' => Some(head),
                             b'\'' => Some(rest),
                             _ => None,
@@ -2280,13 +2583,11 @@ impl Model {
                 o.push_str(rest);
                 o
             }
-        };
-        Some(match self.str_const_atom(&out) {
-            Some(a) => self.str_set(&[a]),
-            None => STRS_TOP,
-        })
+        }
     }
+}
 
+impl Model {
     /// The constants of a String-only node, the primitives `but` aside
     /// (values the operation throws on): `None` while it holds no value,
     /// `Some(None)` when it may hold anything else (an object, another
@@ -2300,23 +2601,7 @@ impl Model {
         if x.prim & !but != prim::STR || !x.pts.is_empty() || x.strs < STRS_SET0 {
             return Some(None);
         }
-        let mut out = Vec::new();
-        for &a in self.str_atoms(x.strs) {
-            if let Some(sp) = self.atom_span(a) {
-                // R-SUBSTR-SPAN: each member (of an ASCII receiver).
-                out.extend(
-                    sp.windows()
-                        .map(|(f, t)| self.span_text(&sp, f, t).to_string()),
-                );
-                continue;
-            }
-            let s = &self.atoms[a as usize];
-            if self.atom_is_mark(a) || !s.is_ascii() {
-                return Some(None);
-            }
-            out.push(s.clone());
-        }
-        Some(Some(out))
+        Some(self.ascii_str_members(n))
     }
 
     /// A Number-, String- or undefined operand of a String method

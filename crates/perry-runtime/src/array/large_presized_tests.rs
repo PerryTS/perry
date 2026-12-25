@@ -94,23 +94,121 @@ fn large_presized_array_grows_its_dense_frontier() {
     }
 }
 
+/// A far element in sparse storage does not send writes at the dense frontier
+/// to sparse storage too; the growth that reaches it moves it into its slot.
 #[test]
-fn existing_sparse_indices_prevent_dense_growth_from_hiding_them() {
+fn a_far_sparse_index_leaves_the_dense_frontier_dense() {
     unsafe {
+        const FAR: u32 = 5000;
         let mut arr = js_array_constructor_single(1_000_001.0);
-        arr = js_array_set_f64_extend(arr, 500_000, 7.0);
-        let capacity = (*arr).capacity;
-        assert!(500_000 >= capacity, "fixture must take sparse storage");
+        arr = js_array_set_f64_extend(arr, FAR, 7.0);
+        assert!(FAR >= (*arr).capacity, "fixture must take sparse storage");
+        assert!(array_has_sparse_index_properties_resolved(arr));
 
-        arr = js_array_set_f64_extend(arr, capacity, 9.0);
+        for index in 0..FAR {
+            arr = js_array_set_f64_extend(arr, index, f64::from(index));
+            assert_eq!(js_array_get_f64(arr, FAR), 7.0, "lost at {index}");
+        }
+        arr = js_array_set_f64_extend(arr, FAR + 1, 8.0);
 
-        assert_eq!(
-            (*arr).capacity,
-            capacity,
-            "growth must not cover an existing sparse numeric property"
+        assert!((*arr).capacity > FAR + 1);
+        assert!(!array_has_sparse_index_properties_resolved(arr));
+        assert!(array_named_property_get_by_name(arr, "5000").is_none());
+        for index in 0..FAR {
+            assert_eq!(js_array_get_f64(arr, index), f64::from(index));
+        }
+        assert_eq!(js_array_get_f64(arr, FAR), 7.0);
+        assert_eq!(js_array_get_f64(arr, FAR + 1), 8.0);
+        assert_eq!((*arr).length, 1_000_001);
+    }
+}
+
+/// Attributes stay with the key of a far element; its value moves into the slot.
+#[test]
+fn growth_over_a_far_element_with_attributes_keeps_value_and_attributes() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    let _no_move = crate::gc::GcSuppressScope::new();
+    unsafe {
+        const FAR: u32 = 5000;
+        let mut arr = js_array_constructor_single(1_000_001.0);
+        arr = js_array_set_f64_extend(arr, FAR, 7.0);
+        arr = js_array_set_f64_extend(arr, FAR + 1, 8.0);
+        let fixed = crate::object::PropertyAttrs::new(false, true, false);
+        let head = clean_arr_ptr_mut(arr);
+        crate::object::set_property_attrs(head as usize, FAR.to_string(), fixed);
+
+        for index in 0..FAR {
+            arr = js_array_set_f64_extend(arr, index, f64::from(index));
+        }
+        arr = js_array_set_f64_extend(arr, FAR + 2, 9.0);
+
+        let head = clean_arr_ptr_mut(arr);
+        assert!((*head).capacity > FAR + 2);
+        for (index, value) in [(FAR, 7.0), (FAR + 1, 8.0), (FAR + 2, 9.0)] {
+            assert_eq!(js_array_get_f64(head, index), value);
+        }
+        let attrs = crate::object::get_property_attrs(head as usize, &FAR.to_string()).unwrap();
+        assert!(!attrs.writable() && attrs.enumerable() && !attrs.configurable());
+
+        // A later growth leaves the slot's value alone.
+        let grown = js_array_grow(head, (*head).capacity + 1);
+        assert_eq!(js_array_get_f64(grown, FAR), 7.0);
+    }
+}
+
+/// An accessor stays in the named layout; its slot says the element is there.
+#[test]
+fn growth_over_a_far_accessor_keeps_its_key_listed() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    let _no_move = crate::gc::GcSuppressScope::new();
+    unsafe {
+        const FAR: u32 = 5000;
+        let arr = js_array_constructor_single(1_000_001.0);
+        let mut arr = js_array_set_f64_extend(arr, FAR, 7.0);
+        let head = clean_arr_ptr_mut(arr);
+        crate::object::set_accessor_descriptor(
+            head as usize,
+            FAR.to_string(),
+            crate::object::AccessorDescriptor { get: 0, set: 0 },
         );
-        assert_eq!(js_array_get_f64(arr, capacity), 9.0);
-        assert_eq!(js_array_get_f64(arr, 500_000), 7.0);
+        for index in 0..FAR {
+            arr = js_array_set_f64_extend(arr, index, f64::from(index));
+        }
+        let head = clean_arr_ptr_mut(js_array_grow(clean_arr_ptr_mut(arr), FAR + 10));
+        assert!((*head).capacity > FAR);
+        let slot = *(array_elements_ptr(head) as *const u64).add(FAR as usize);
+        assert_eq!(slot, crate::value::TAG_UNDEFINED);
+        assert!(crate::object::get_accessor_descriptor(head as usize, &FAR.to_string()).is_some());
+    }
+}
+
+#[test]
+fn stores_after_an_append_to_a_large_presized_array_stay_dense() {
+    unsafe {
+        const LENGTH: u32 = 1_200_000;
+        const STORES: u32 = 20_000;
+        let mut arr = js_array_constructor_single(LENGTH as f64);
+        arr = js_array_set_f64_extend(arr, LENGTH, 5.0);
+        assert_eq!((*arr).length, LENGTH + 1);
+
+        for index in 0..STORES {
+            arr = js_array_set_f64_extend(arr, index, 1.0);
+        }
+
+        assert!((*arr).capacity >= STORES);
+        assert_eq!(js_array_get_f64(arr, STORES - 1), 1.0);
+        assert_eq!(
+            js_array_get_f64(arr, STORES).to_bits(),
+            crate::value::TAG_UNDEFINED
+        );
+        assert_eq!(js_array_get_f64(arr, LENGTH), 5.0);
+
+        let filled = js_array_fill(arr, 2.0);
+        assert!((*filled).capacity > LENGTH);
+        assert!(!array_has_sparse_index_properties_resolved(filled));
+        assert_eq!(js_array_get_f64(filled, STORES), 2.0);
+        assert_eq!(js_array_get_f64(filled, LENGTH), 2.0);
+        assert_eq!((*filled).length, LENGTH + 1);
     }
 }
 

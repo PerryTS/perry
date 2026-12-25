@@ -177,7 +177,7 @@ fn native_abi_dynamic_array_assignment_passes_its_own_strictness() {
                 }),
             ],
         );
-        let call = call_line(&ir, "i64 @js_typed_feedback_array_set_index_or_string");
+        let call = call_line(&ir, "double @js_typed_feedback_array_set_index_or_string");
         assert!(
             call.contains(&format!(", i32 {})", i32::from(strict))),
             "{call}"

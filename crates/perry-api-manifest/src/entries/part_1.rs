@@ -520,6 +520,7 @@ pub(crate) const API_MANIFEST_PART_1: &[ApiEntry] = &[
     method("net", "unref", true, Some("Socket")),
     method("net", "cork", true, Some("Socket")),
     method("net", "uncork", true, Some("Socket")),
+    method("net", "unshift", true, Some("Socket")),
     method("net", "writableCorked", true, Some("Socket")),
     // Issue #2131 — lifecycle + EventEmitter surface beyond `.on`.
     // `address()` resolves to a real `{ port, family, address }` object;
@@ -1091,8 +1092,8 @@ pub(crate) const API_MANIFEST_PART_1: &[ApiEntry] = &[
         "i64",
         false,
         None,
-        &[p_num("value")],
-        TypeSpec::Number,
+        &[p_any("value")],
+        TypeSpec::BigInt,
     ),
     method_sig(
         "perry/native",
@@ -1107,8 +1108,8 @@ pub(crate) const API_MANIFEST_PART_1: &[ApiEntry] = &[
         "u64",
         false,
         None,
-        &[p_num("value")],
-        TypeSpec::Number,
+        &[p_any("value")],
+        TypeSpec::BigInt,
     ),
     method_sig(
         "perry/native",

@@ -44,6 +44,10 @@ pub(crate) enum NativeRep {
     /// Unsigned 64-bit scalar. LLVM carries this as `i64`; conversion to a
     /// JS number is explicit and may lose precision above 2^53.
     U64,
+    /// A `bigint` field of a record that fits in 64 bits, carried as `i64`. JS
+    /// boundaries make a `bigint`.
+    BigU64,
+    BigI64,
     /// Native `usize` on Perry's supported 64-bit native runtime targets.
     USize,
     /// Native `isize` on Perry's supported 64-bit native runtime targets.
@@ -108,6 +112,8 @@ impl NativeRep {
             Self::I64 => "i64",
             Self::U32 => "u32",
             Self::U64 => "u64",
+            Self::BigU64 => "bigint_u64",
+            Self::BigI64 => "bigint_i64",
             Self::USize => "usize",
             Self::ISize => "isize",
             Self::I1 => "i1",
@@ -141,6 +147,8 @@ pub(crate) enum ExpectedNativeRep {
     U16,
     U32,
     U64,
+    BigU64,
+    BigI64,
     USize,
     ISize,
     I1,
@@ -202,6 +210,11 @@ impl LoweredValue {
 
     pub(crate) fn u64(value: impl Into<String>) -> Self {
         Self::new(SemanticKind::JsNumber, NativeRep::U64, I64, value)
+    }
+
+    /// A `bigint` in a 64-bit register, for a `BigU64` or `BigI64` field.
+    pub(crate) fn bigint64(rep: NativeRep, value: impl Into<String>) -> Self {
+        Self::new(SemanticKind::BigInt, rep, I64, value)
     }
 
     pub(crate) fn usize(value: impl Into<String>) -> Self {
@@ -314,6 +327,8 @@ impl LoweredValue {
                 | (ExpectedNativeRep::U16, NativeRep::U16)
                 | (ExpectedNativeRep::U32, NativeRep::U32)
                 | (ExpectedNativeRep::U64, NativeRep::U64)
+                | (ExpectedNativeRep::BigU64, NativeRep::BigU64)
+                | (ExpectedNativeRep::BigI64, NativeRep::BigI64)
                 | (ExpectedNativeRep::USize, NativeRep::USize)
                 | (ExpectedNativeRep::ISize, NativeRep::ISize)
                 | (ExpectedNativeRep::I1, NativeRep::I1)

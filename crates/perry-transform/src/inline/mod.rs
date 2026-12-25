@@ -11,6 +11,7 @@ mod analysis;
 #[cfg(test)]
 mod argument_order_tests;
 mod call_inliner;
+mod candidates;
 mod clamp;
 mod closure_analysis;
 mod cross_module;
@@ -28,6 +29,9 @@ mod substitute;
 mod super_detect;
 // Public re-exports (explicit named — globs don't propagate transitively
 // through `pub(crate) use crate::inline::*` consumers).
+pub use candidates::{
+    FunctionCandidate, FunctionCandidates, MethodCandidate, RequiredExternImport,
+};
 pub use cross_module::{
     gather_cross_module_anon_classes, gather_cross_module_functions, gather_cross_module_methods,
     gather_cross_module_methods_with_extern_imports, is_cross_module_safe,
@@ -69,47 +73,6 @@ use std::collections::{HashMap, HashSet};
 
 /// Maximum number of statements for a function to be considered for inlining
 pub(crate) const MAX_INLINE_STMTS: usize = 10;
-
-/// Information about a method that can be inlined
-#[derive(Clone, Debug)]
-pub struct MethodCandidate {
-    pub func: Function,
-    /// The index of the `this` parameter (if present)
-    pub this_param_id: Option<LocalId>,
-    /// True only when a direct prototype-method inline preserves normal
-    /// property lookup for this method name. Instance fields, computed fields,
-    /// and accessors can all shadow `obj.method` before the prototype method.
-    pub method_lookup_safe: bool,
-    /// Imports referenced by this method, installed only when a call site
-    /// actually inlines it (#11244).
-    pub required_extern_imports: Vec<(String, ImportOrigin)>,
-}
-
-/// One named import used by a cross-module function candidate.
-///
-/// Keeping both names matters for aliased imports: the candidate body refers
-/// to `local`, while a destination module must import `imported` from the
-/// resolved source module (possibly under a fresh collision-free alias).
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct RequiredExternImport {
-    pub local: String,
-    pub imported: String,
-    pub origin: ImportOrigin,
-}
-/// A small exported function plus the bounded same-module helper graph it
-/// needs. The graph is localized into an importing module under fresh IDs,
-/// which gives the ordinary inliner a valid fallback call if a particular
-/// call site cannot be expanded.
-#[derive(Clone, Debug)]
-pub struct FunctionCandidate {
-    pub source_module: String,
-    pub native_function_kinds: HashMap<FuncId, u32>,
-    pub native_function_sources: HashMap<FuncId, perry_hir::NativeFunctionSource>,
-    pub source_texts: HashMap<FuncId, perry_hir::FunctionSourceMetadata>,
-    pub root_id: FuncId,
-    pub functions: Vec<Function>,
-    pub required_extern_imports: Vec<RequiredExternImport>,
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ExactReceiverFact {
@@ -155,7 +118,7 @@ pub fn inline_functions(
 pub fn inline_functions_with_class_ids(
     module: &mut Module,
     extra_methods: &HashMap<(String, String), MethodCandidate>,
-    extra_functions: &HashMap<(String, String), FunctionCandidate>,
+    extra_functions: &dyn FunctionCandidates,
     extra_class_fields: &HashMap<(String, String), String>,
     extra_anon_classes: &HashMap<String, &Class>,
     next_class_id: &mut u32,
@@ -1337,7 +1300,7 @@ mod tests {
         inline_functions_with_class_ids(
             &mut module,
             &extra_methods,
-            &HashMap::new(),
+            &HashMap::<(String, String), FunctionCandidate>::new(),
             &HashMap::new(),
             &extra_anon_classes,
             &mut next_class_id,
@@ -1360,7 +1323,7 @@ mod tests {
         inline_functions_with_class_ids(
             &mut second,
             &extra_methods,
-            &HashMap::new(),
+            &HashMap::<(String, String), FunctionCandidate>::new(),
             &HashMap::new(),
             &extra_anon_classes,
             &mut next_class_id,
@@ -1535,7 +1498,7 @@ mod tests {
         // A path import of the same file cannot supply a package's manifest.
         let mut package_source = source.clone();
         package_source.imports[0].source = "predicate-lib".into();
-        let package_candidates = gather_cross_module_functions(&package_source)
+        let package_candidates: HashMap<_, _> = gather_cross_module_functions(&package_source)
             .into_iter()
             .map(|(name, candidate)| (("/src/ops.ts".to_string(), name), candidate))
             .collect();
@@ -1965,9 +1928,9 @@ mod tests {
         root.name = "operation".to_string();
         let candidate = FunctionCandidate {
             source_module: "source".into(),
-            native_function_kinds: HashMap::new(),
-            native_function_sources: HashMap::new(),
-            source_texts: HashMap::new(),
+            native_function_kinds: Default::default(),
+            native_function_sources: Default::default(),
+            source_texts: Default::default(),
             root_id: 1,
             functions: vec![root],
             required_extern_imports: vec![RequiredExternImport {
@@ -2062,9 +2025,9 @@ mod tests {
         root.name = "operation".to_string();
         let candidate = FunctionCandidate {
             source_module: "source".into(),
-            native_function_kinds: HashMap::new(),
-            native_function_sources: HashMap::new(),
-            source_texts: HashMap::new(),
+            native_function_kinds: Default::default(),
+            native_function_sources: Default::default(),
+            source_texts: Default::default(),
             root_id: 1,
             functions: vec![root],
             required_extern_imports: vec![RequiredExternImport {

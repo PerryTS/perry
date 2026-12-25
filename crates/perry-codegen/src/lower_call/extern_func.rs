@@ -112,6 +112,53 @@ pub(crate) fn buffer_span_helpers(descriptor: &NativeAbiType) -> (&'static str, 
     }
 }
 
+/// A typed array for a native file: its first element and its length.
+pub(super) fn lower_number_array_param(
+    ctx: &mut FnCtx<'_>,
+    descriptor: &NativeAbiType,
+    js_argument_index: usize,
+    abi_slot_index: usize,
+    val: &str,
+    lowered: &mut Vec<String>,
+    arg_types: &mut Vec<crate::types::LlvmType>,
+) {
+    let NativeAbiType::NumberArray { kind, nullable } = descriptor else {
+        unreachable!("the caller matched a number array")
+    };
+    let kind = kind.to_string();
+    let nullable = if *nullable { "1" } else { "0" };
+    let first = ctx.block().call(
+        I64,
+        "js_native_number_array_data",
+        &[(DOUBLE, val), (I32, &kind), (I32, nullable)],
+    );
+    let length = ctx
+        .block()
+        .call(I32, "js_native_number_array_length", &[(DOUBLE, val)]);
+    record_native_abi_param(
+        ctx,
+        descriptor,
+        js_argument_index,
+        abi_slot_index,
+        &LoweredValue::native_handle(first.clone()),
+        Some(("js_native_number_array_data", "typed_array_class")),
+        "number_array.data",
+    );
+    record_native_abi_param(
+        ctx,
+        descriptor,
+        js_argument_index,
+        abi_slot_index + 1,
+        &LoweredValue::u32(length.clone()),
+        Some(("js_native_number_array_length", "typed_array_class")),
+        "number_array.length",
+    );
+    lowered.push(first);
+    arg_types.push(I64);
+    lowered.push(length);
+    arg_types.push(I32);
+}
+
 pub(super) fn lower_buffer_and_len_param(
     ctx: &mut FnCtx<'_>,
     descriptor: &NativeAbiType,
@@ -651,6 +698,17 @@ pub(super) fn lower_manifest_param(
             );
             lowered.push(raw);
             arg_types.push(I64);
+        }
+        NativeAbiType::NumberArray { .. } => {
+            lower_number_array_param(
+                ctx,
+                descriptor,
+                js_argument_index,
+                abi_slot_index,
+                val,
+                lowered,
+                arg_types,
+            );
         }
         NativeAbiType::Promise(_) => {
             let raw = ctx

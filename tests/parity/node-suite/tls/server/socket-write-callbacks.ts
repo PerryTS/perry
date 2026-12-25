@@ -90,6 +90,9 @@ for (const [name, act, how = {}] of cases) {
   const server = tls.createServer({ key, cert }, (socket: any) => {
     accepted = closed(socket);
     socket.on("close", () => log("close"));
+    // macOS can lose the reset of a socket closed with unsent data, in Node too:
+    // the client would wait for ever.
+    if (name.startsWith("destroy ")) socket.on("close", () => setTimeout(() => client.destroy(), 200));
     act(socket, log);
     // The end of the client is heard only by a socket that is read.
     socket.resume();

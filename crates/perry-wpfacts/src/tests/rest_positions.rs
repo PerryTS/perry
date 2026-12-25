@@ -4,10 +4,12 @@
 //! remaining arguments): element k is argument n+k when no spread argument
 //! comes before it. So `params[1]` reads that one argument only. (three.js
 //! `error(msg, this, targetObject)` -> `enhanceLogMessage(params)` read every
-//! argument of every call at `const stackTrace = params[1]`.) With a spread
-//! argument the positions depend on the spread's length: those elements go
-//! to every index. A write that does not name one fixed index (push, a
-//! computed key, an escape) merges every position.
+//! argument of every call at `const stackTrace = params[1]`.) A call whose
+//! one spread is its last argument keeps the positions too (rule
+//! R-SPREAD-REST, `tests/rest_spread.rs`); with any other spread argument
+//! the positions depend on the spread's length: those elements go to every
+//! index. A write that does not name one fixed index (push, a computed key,
+//! an escape) merges every position.
 
 use super::*;
 
@@ -16,6 +18,17 @@ fn whole(src: &str) -> ProgramFacts {
     let module = perry_parser::parse_typescript(src, &path).expect("parses");
     let hir = perry_hir::lower_module(&module, "t", &path).expect("lowers");
     crate::compute(&[(path, &hir)], &FactsConfig::default())
+}
+
+fn whole_sabotaged(src: &str, sabotage: &str) -> ProgramFacts {
+    let path = "t.cts".to_string();
+    let module = perry_parser::parse_typescript(src, &path).expect("parses");
+    let hir = perry_hir::lower_module(&module, "t", &path).expect("lowers");
+    let cfg = FactsConfig {
+        sabotage: Some(sabotage.to_string()),
+        ..Default::default()
+    };
+    crate::compute(&[(path, &hir)], &cfg)
 }
 
 fn escape_of(pf: &ProgramFacts, key: &str) -> Option<String> {
@@ -142,10 +155,37 @@ fn control_rest_index_holds_its_argument() {
     assert!(escape_of(&pf, "a").is_some(), "{}", pf.dump_text());
 }
 
+/// Rule R-SPREAD-REST: a forward of the whole rest array keeps every
+/// position, so `params[1]` is the forwarded call's second argument.
+const FORWARD: &str = "function warn(...p: any[]) { error(...p); }
+         warn('TSL: m', 1, new A());";
+
 #[test]
-fn control_spread_forward_merges_positions() {
+fn spread_forward_keeps_positions() {
+    let pf = run(FORWARD);
+    assert_eq!(escape_of(&pf, "a"), None, "{}", pf.dump_text());
+}
+
+#[test]
+fn control_spread_forward_reads_its_index() {
     let pf = run("function warn(...p: any[]) { error(...p); }
-         warn('TSL: m', 1, new A());");
+         warn('TSL: m', new A(), 1);");
+    assert!(escape_of(&pf, "a").is_some(), "{}", pf.dump_text());
+}
+
+/// Negative control `restspread`: the forward merges the positions.
+#[test]
+fn sabotage_restspread_forward_merges_positions() {
+    let pf = whole_sabotaged(&format!("{HEAD}\n{FORWARD}"), "restspread");
+    assert!(escape_of(&pf, "a").is_some(), "{}", pf.dump_text());
+}
+
+#[test]
+fn control_two_spreads_merge_positions() {
+    let pf = run(
+        "function warn(...p: any[]) { error(...p.slice(0, 0), ...p); }
+         warn('TSL: m', 1, new A());",
+    );
     assert!(escape_of(&pf, "a").is_some(), "{}", pf.dump_text());
 }
 

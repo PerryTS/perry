@@ -43,10 +43,11 @@ use std::ffi::c_void;
 use std::net::SocketAddr;
 use std::path::Path;
 
-use super::write_queue::Eager;
+use super::write_queue::{due_failure, hold_failure, Eager};
 use super::*;
 use crate::native_payload::{self as np, OwnerLink};
 
+pub(super) mod accept_retry;
 mod attempt;
 #[cfg(all(test, windows))]
 mod pipe_ref_tests;
@@ -170,7 +171,7 @@ impl TransportCore {
         if let Some(entry) = &self.entry {
             bytes += entry.writes.capacity() * size_of::<PendingWrite>();
             if let Some(path) = &entry.path {
-                bytes += path.capacity();
+                bytes += path.as_os_str().len();
             }
         }
         if let Some(plan) = &self.plan {
@@ -595,6 +596,7 @@ pub(crate) unsafe fn cluster_listen(
         let mut entry = Entry::new(handle, c.route, true);
         entry.local = Some(local);
         entry.accept_op = Some(op);
+        entry.channel = rr;
         census::note_submit(OP_ACCEPT);
         install(driver, c, link, entry);
         Ok(())
@@ -634,7 +636,7 @@ pub unsafe fn pipe_listen(
             .pipe_listen(&PipeName(path.to_path_buf()), &opts)
             .map_err(|e| map_error(e, "listen"))?;
         let mut entry = Entry::new(handle, c.route, true);
-        entry.path = Some(path.to_path_buf());
+        entry.path = Some(path.into());
         install(driver, c, link, entry);
         Ok(())
     })
@@ -656,9 +658,17 @@ pub unsafe fn accept_start(core: *mut TransportCore, link: OwnerLink) -> NetResu
         if entry.accept_op.is_some() {
             return Ok(());
         }
-        let op = driver
-            .accept_start(entry.handle, name.token(OP_ACCEPT))
-            .map_err(|e| map_error(e, "accept"))?;
+        #[cfg(unix)]
+        accept_retry::reserve_descriptor();
+        #[cfg(unix)]
+        let op = if entry.channel {
+            driver.recv_handle(entry.handle, name.token(OP_ACCEPT))
+        } else {
+            driver.accept_start(entry.handle, name.token(OP_ACCEPT))
+        };
+        #[cfg(not(unix))]
+        let op = driver.accept_start(entry.handle, name.token(OP_ACCEPT));
+        let op = op.map_err(|e| map_error(e, "accept"))?;
         entry.accept_op = Some(op);
         census::note_submit(OP_ACCEPT);
         Ok(())
@@ -854,7 +864,7 @@ pub unsafe fn pipe_connect(
             .pipe_connect(&PipeName(path.to_path_buf()), name.token(OP_CONNECT))
             .map_err(|e| map_error(e, "connect"))?;
         let mut entry = Entry::new(handle, c.route, false);
-        entry.path = Some(path.to_path_buf());
+        entry.path = Some(path.into());
         entry.connecting = true;
         install(driver, c, link, entry);
         Ok(())
@@ -1753,6 +1763,7 @@ unsafe fn dispatch_timer(link: OwnerLink, handle: Option<Handle>, result: OpResu
                 return;
             };
             c.deadline = None;
+            let listener = c.entry.as_ref().is_some_and(|entry| entry.listener);
             let route = c.route;
             let name = Name::Link {
                 route,
@@ -1763,6 +1774,10 @@ unsafe fn dispatch_timer(link: OwnerLink, handle: Option<Handle>, result: OpResu
             let closed = with_driver(|driver| driver.close(timer, name.token(OP_TIMER)).is_ok());
             if closed != Some(true) {
                 release(link);
+            }
+            if listener {
+                accept_retry::resume(c, link);
+                return;
             }
             sink::emit(route, NetCompletion::timer(link.0 as i64).linked());
         }
@@ -1948,22 +1963,9 @@ unsafe fn dispatch_stream(
                 close_null(conn);
                 return;
             };
-            let route = c.route;
             let entry = c.entry.as_mut().expect("current listener has its handle");
-            let name = Name::Link {
-                route,
-                cell: link.0,
-            };
-            let rearm =
-                with_driver(|driver| driver.recv_handle(entry.handle, name.token(OP_ACCEPT)));
-            match rearm {
-                Some(Ok(op)) => entry.accept_op = Some(op),
-                Some(Err(error)) => {
-                    entry.accept_op = None;
-                    report_error(route, link, &[], 0, map_error(error, "accept"), true);
-                }
-                None => {}
-            }
+            entry.accept_op = None;
+            accept_retry::resume(c, link);
             let peer = with_driver(|driver| {
                 let turnloop::RawTransport::Fd(fd) = driver.raw_transport(conn).ok()? else {
                     return None;
@@ -2023,8 +2025,12 @@ unsafe fn dispatch_stream(
             if n != 0 {
                 defer_eof::note_data(defer_eof::Key::Link(link.0));
             }
+            let failed = c.entry.as_ref().is_some_and(|e| e.failed.is_some());
             sink::emit(route, NetCompletion::data(id, bytes).linked());
             drop(lease);
+            if failed {
+                report_failed_write(link, handle);
+            }
         }
         OpResult::Eof => {
             let Some(c) = current(link, handle) else {
@@ -2045,6 +2051,9 @@ unsafe fn dispatch_stream(
                 if let Some(restarted) = entry.read_op.take().filter(|&id| Some(id) != op_id) {
                     let _ = with_driver(|driver| driver.cancel(restarted));
                 }
+            }
+            if report_failed_write(link, handle) {
+                return;
             }
             if defer_eof::park(defer_eof::Key::Link(link.0), route, handle) {
                 // Pins the cell until the parked EOF is delivered or dropped.
@@ -2082,6 +2091,9 @@ unsafe fn dispatch_stream(
             let user = shut.first().map_or(0, |r| r.0);
             sink::emit(route, NetCompletion::shutdown(id, user).linked());
         }
+        OpResult::Err(err) if op == OP_ACCEPT => {
+            accept_retry::accept_failed(link, handle, map_error(err, "accept"), terminal);
+        }
         OpResult::Err(err) => {
             let Some(c) = current(link, handle) else {
                 return;
@@ -2101,15 +2113,33 @@ unsafe fn dispatch_stream(
             let Some(c) = current(link, handle) else {
                 return;
             };
-            let queued = total_queued(c);
             if terminal {
                 clear_op(c, op, op_id);
             }
+            if op == OP_READ && report_failed_write(link, handle) {
+                return;
+            }
+            let Some(c) = current(link, handle) else {
+                return;
+            };
+            let queued = total_queued(c);
             let mapped = map_error(err, syscall_for(op));
             if op == OP_CONNECT && connect_failed(c, link, mapped) {
                 return;
             }
-            report_error(route, link, &users, queued, mapped, terminal);
+            let entry = c
+                .entry
+                .as_mut()
+                .filter(|_| op == OP_WRITE || op == OP_SHUTDOWN);
+            let users = match entry {
+                Some(entry) => {
+                    with_driver(|driver| hold_failure(driver, entry, op, users, mapped)).flatten()
+                }
+                None => Some(users),
+            };
+            if let Some(users) = users {
+                report_error(route, link, &users, queued, mapped, terminal);
+            }
         }
         OpResult::Cancelled | OpResult::Stopped => {
             if let Some(c) = current(link, handle) {
@@ -2117,10 +2147,27 @@ unsafe fn dispatch_stream(
                 if op == OP_WRITE || op == OP_SHUTDOWN {
                     retire(c, op);
                 }
+                if op == OP_READ {
+                    report_failed_write(link, handle);
+                }
             }
         }
         _ => {}
     }
+}
+
+/// Report the failed write the socket holds back, when nothing is left to read.
+unsafe fn report_failed_write(link: OwnerLink, handle: Option<Handle>) -> bool {
+    let Some(c) = current(link, handle) else {
+        return false;
+    };
+    let due = |entry| with_driver(|driver| due_failure(driver, entry)).flatten();
+    let Some(failed) = c.entry.as_mut().and_then(due) else {
+        return false;
+    };
+    let (route, queued) = (c.route, total_queued(c));
+    report_error(route, link, &failed.users, queued, failed.error, true);
+    true
 }
 
 /// Deliver an EOF `defer_eof` parked, if the incarnation that read it is

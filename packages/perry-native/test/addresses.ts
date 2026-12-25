@@ -1,28 +1,42 @@
 import { addressOf, alloc, arena, f32, free, fromAddress, u8, u32, u64 } from "@perryts/native"
 import { check, equal } from "./check.ts"
-import { evict, isLoaded, loaded, onDisk, Page, pageId } from "./programs/tagged.ts"
-import { Slot } from "./programs/slots.ts"
+import { evict, isLoaded, load, loaded, onDisk, pageAt, pageId, release } from "./programs/tagged.ts"
 
-export function testAddresses(): void {
-  const page = new Page()
-  page.id = 7
-  const at = addressOf(page)
-  equal("address: a bigint", typeof at, "bigint")
-  check("address: not null", at !== 0n)
-  equal("address: stays the same", addressOf(page), at)
-  equal("address: leaves the low bits for tags", at & 7n, 0n)
-  check("address: leads back to the object", fromAddress(Page, at) === page)
-  const other = new Page()
-  check("address: differs between objects", addressOf(other) !== at)
-  free(other)
+class Slot {
+  len: u32 = 0
+}
 
+function testTagged(): void {
+  const page = load(7)
   const ref = loaded(page)
+  check("tagged: an address", ref !== 0n)
+  equal("tagged: stays the same", loaded(page), ref)
+  equal("tagged: leaves the low bits for tags", ref & 7n, 0n)
+  check("tagged: leads back to the object", pageAt(ref) === page)
+  const other = load(8)
+  check("tagged: differs between objects", loaded(other) !== ref)
+  release(other)
   check("tagged: loaded", isLoaded(ref))
   equal("tagged: id through the address", pageId(ref), 7)
   const out = evict(ref)
   check("tagged: on disk", !isLoaded(out))
   equal("tagged: id from the bits", pageId(out), 7)
   equal("tagged: same as built directly", out, onDisk(7))
+}
+
+export function testAddresses(): void {
+  testTagged()
+  const page = new Slot()
+  const at = addressOf(page)
+  equal("address: a bigint", typeof at, "bigint")
+  check("address: not null", at !== 0n)
+  equal("address: stays the same", addressOf(page), at)
+  equal("address: leaves the low bits for tags", at & 7n, 0n)
+  check("address: leads back to the object", fromAddress(Slot, at) === page)
+  const other = new Slot()
+  check("address: differs between objects", addressOf(other) !== at)
+  free(other)
+  free(page)
 
   {
     using slots = alloc(Slot, 4)

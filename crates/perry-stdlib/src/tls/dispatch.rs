@@ -109,7 +109,9 @@ unsafe fn bind_static_handle_method(handle: i64, method: &'static [u8]) -> f64 {
 pub fn should_dispatch_tls_handle(handle: i64, method: &str) -> bool {
     // A program can count until the last connection of a closed server ends.
     // `null` ends the loop of a program that reads a closed socket.
-    if matches!(method, "getConnections" | "read") && is_closed_tls_handle(handle) {
+    if matches!(method, "getConnections" | "read" | "_perryIteratorState")
+        && is_closed_tls_handle(handle)
+    {
         return true;
     }
     if is_tls_server_handle(handle) {
@@ -150,6 +152,9 @@ pub unsafe fn dispatch_tls_handle(handle: i64, method: &str, args: &[f64]) -> f6
     }
     if method == "read" && is_closed_tls_handle(handle) {
         return flow::null();
+    }
+    if method == "_perryIteratorState" && is_closed_tls_handle(handle) {
+        return flow::CUT;
     }
     if is_tls_server_handle(handle) {
         match method {

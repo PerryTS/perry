@@ -1456,6 +1456,64 @@ fn compact_stack_map_asm_with_chains(
     target: &str,
     chains: &InlineChains,
 ) -> Result<Option<(String, GcMapStats)>, String> {
+    rewrite_stack_map(asm, target, chains, false)
+}
+
+/// A line of [`compact_map_for_object`]'s text that names a function's entry
+/// label: `#perry_bind\t<label>\t<line of the function's definition>`.
+const BIND_LINE: &str = "#perry_bind\t";
+
+/// Whether a unit for `target` can get its compact map while its object is
+/// written (`inprocess::direct_object`): ELF only. Not COFF: the hosts that
+/// emit it mostly have no C++ LLVM API. Not Mach-O: the functions of inline
+/// chains are kept by a branch inside the caller's code
+/// ([`macho_function_end`]), which only the assembly text can add.
+#[cfg(feature = "llvm-inprocess")]
+pub(crate) fn object_map_supported(target: &str) -> bool {
+    let arch = target.starts_with("aarch64")
+        || target.starts_with("arm64")
+        || target.starts_with("x86_64");
+    arch && matches!(format_for(target), ObjectFormat::Elf)
+}
+
+/// The compact map of a unit whose object is being written, as assembly for
+/// that object alone.
+///
+/// `text` is one `name:` line per function the unit defines, then LLVM's
+/// stack-map block as it prints it; `chain_lines` are the unit's
+/// [`INLINE_CHAIN_LINE`]s. The answer is the map [`compact_and_assemble`]
+/// splices into the unit's assembly, without the unit: [`BIND_LINE`]s for the
+/// labels that text writes after a function's own, then the directives.
+#[cfg(feature = "llvm-inprocess")]
+pub(crate) fn compact_map_for_object(
+    text: &str,
+    target: &str,
+    chain_lines: &str,
+) -> Result<String, String> {
+    let (_, chains) = take_inline_chains(chain_lines)?;
+    let Some((map, stats)) = rewrite_stack_map(text, target, &chains, true)? else {
+        return Err("LLVM handed over no stack-map section".to_string());
+    };
+    log::debug!(
+        "perry-codegen: gc map {} -> {} bytes ({} functions, {} records, {} roots)",
+        stats.original_bytes,
+        stats.compact_bytes,
+        stats.functions,
+        stats.records,
+        stats.roots,
+    );
+    crate::statepoint_report::note_gc_map(stats.functions, stats.records, stats.roots);
+    Ok(map)
+}
+
+/// `map_only`: `asm` is definitions and the block
+/// ([`compact_map_for_object`]), and the answer is the map alone.
+fn rewrite_stack_map(
+    asm: &str,
+    target: &str,
+    chains: &InlineChains,
+    map_only: bool,
+) -> Result<Option<(String, GcMapStats)>, String> {
     let lines: Vec<&str> = asm.lines().collect();
     if find_block_start(&lines).is_none() {
         if !chains.is_empty() {
@@ -1551,9 +1609,18 @@ fn compact_stack_map_asm_with_chains(
                     } else {
                         "R_AARCH64_NONE"
                     };
+                    // In the unit's text the directive stands at the
+                    // caller's entry; alone, it names the entry's label.
+                    let position = if map_only {
+                        label_of.borrow().1.get(line).cloned().ok_or_else(|| {
+                            format!("`{}` has inline chains but no entry label", function.symbol)
+                        })?
+                    } else {
+                        ".".to_string()
+                    };
                     (
                         *line,
-                        Box::new(move |symbol| format!("\t.reloc\t., {none}, {symbol}\n")),
+                        Box::new(move |symbol| format!("\t.reloc\t{position}, {none}, {symbol}\n")),
                     )
                 }
                 ObjectFormat::MachO => {
@@ -1603,6 +1670,28 @@ fn compact_stack_map_asm_with_chains(
         );
     }
     let replacement = emit_asm(&functions, &stream, format, &entry_labels, &cold);
+    if map_only {
+        let mut out = String::new();
+        let mut bound: Vec<_> = label_lines.iter().collect();
+        bound.sort();
+        for (line, label) in bound {
+            out.push_str(&format!("{BIND_LINE}{label}\t{line}\n"));
+        }
+        let mut after: Vec<_> = after_lines.iter().collect();
+        after.sort();
+        for (_, text) in after {
+            out.push_str(text);
+        }
+        out.push_str(&replacement);
+        for line in &block.carried {
+            if !is_symbol_assignment(line) {
+                out.push('\t');
+            }
+            out.push_str(line);
+            out.push('\n');
+        }
+        return Ok(Some((out, stats)));
+    }
     let mut out = String::with_capacity(asm.len());
     for (index, line) in lines[..block.start_line].iter().enumerate() {
         // `.no_dead_strip` named LLVM's block from outside it. The compact

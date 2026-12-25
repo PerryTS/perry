@@ -122,7 +122,7 @@ fn js_type(ty: Scalar) -> Type {
     match ty {
         Scalar::Bool => Type::Boolean,
         Scalar::U64 | Scalar::I64 => Type::BigInt,
-        Scalar::Pointer(_) => Type::Any,
+        _ if ty.is_reference() => Type::Any,
         _ => Type::Number,
     }
 }

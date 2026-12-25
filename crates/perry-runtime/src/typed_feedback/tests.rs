@@ -777,13 +777,11 @@ fn typed_feedback_boxed_set_fallback_does_not_truncate_fractional_array_like_key
     assert_eq!(crate::map::js_map_size(map), 2);
     assert_eq!(crate::map::js_map_entry_key_at(map, 1), 20.0);
 
-    let map_handle = map_box.to_bits() as i64;
-    js_typed_feedback_object_set_index_polymorphic(74, map_handle, 1.5, 55.0);
+    js_typed_feedback_object_set_index_polymorphic(74, map_box, 1.5, 55.0);
     assert_eq!(crate::map::js_map_size(map), 2);
     assert_eq!(crate::map::js_map_entry_key_at(map, 1), 20.0);
 
-    let set_handle = set_box.to_bits() as i64;
-    js_typed_feedback_object_set_index_polymorphic(74, set_handle, 1.5, 44.0);
+    js_typed_feedback_object_set_index_polymorphic(74, set_box, 1.5, 44.0);
     assert_eq!(crate::set::js_set_size(set), 2);
     assert_eq!(crate::set::js_set_value_at(set, 1), 20.0);
 

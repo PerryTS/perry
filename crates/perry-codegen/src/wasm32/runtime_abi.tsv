@@ -2360,6 +2360,8 @@ js_native_module_esm_export_value	f64	f64,f64
 js_native_module_named_esm_export_value	f64	f64,f64
 js_native_module_property_by_name	f64	ptr,usize,ptr,usize
 js_native_namespace_member	f64	f64,ptr,usize,ptr,usize,ptr
+js_native_number_array_data	i64	f64,i32s,i32s
+js_native_number_array_length	i32u	f64
 js_native_object_address	i64	f64,i64,i32s
 js_native_object_handle	f64	i64,i64,ptr,i64
 js_native_pod_view	ptr	i64,i64,i64,i64,i64,i64
@@ -4628,8 +4630,8 @@ js_typed_feedback_array_index_get_fallback_boxed	f64	i64,f64,f64
 js_typed_feedback_array_index_set_fallback_boxed	f64	i64,f64,f64,f64,i32s
 js_typed_feedback_array_set_f64	void	i64,ptr,i32u,f64
 js_typed_feedback_array_set_f64_extend	ptr	i64,ptr,i32u,f64
-js_typed_feedback_array_set_index_or_string	ptr	i64,ptr,f64,f64,i32s
-js_typed_feedback_array_set_string_key	ptr	i64,ptr,ptr,f64
+js_typed_feedback_array_set_index_or_string	f64	i64,f64,f64,f64,i32s
+js_typed_feedback_array_set_string_key	void	i64,f64,ptr,f64
 js_typed_feedback_class_field_get_guard	i32s	i64,f64,i32u,i32u,ptr,i32u,i32s
 js_typed_feedback_closure_direct_call_guard	i32s	i64,f64,ptr,i32u,i32u
 js_typed_feedback_masked_window_ta_kind	i32s	i64,f64,i32s,i32s
@@ -4648,7 +4650,7 @@ js_typed_feedback_object_get_field_by_name_f64	f64	i64,ptr,ptr
 js_typed_feedback_object_get_field_by_value_f64	f64	i64,ptr,f64
 js_typed_feedback_object_set_field_by_name	void	i64,ptr,ptr,f64
 js_typed_feedback_object_set_field_by_name_fast	void	i64,ptr,ptr,f64
-js_typed_feedback_object_set_index_polymorphic	void	i64,i64,f64,f64
+js_typed_feedback_object_set_index_polymorphic	void	i64,f64,f64,f64
 js_typed_feedback_object_set_unboxed_f64_field	void	i64,ptr,i32u,ptr,f64
 js_typed_feedback_observe_array_element	void	i64,ptr,i32u
 js_typed_feedback_observe_helper_return	f64	i64,f64

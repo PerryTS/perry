@@ -6,6 +6,7 @@ use object::{Object, ObjectSymbol};
 #[allow(clippy::too_many_arguments)]
 pub(super) fn generate(
     ctx: &CompilationContext,
+    link_plan: &super::plan::LinkPlan,
     format: OutputFormat,
     obj_cleanup_paths: &mut Vec<PathBuf>,
     obj_fingerprints: &mut Vec<Option<String>>,
@@ -23,13 +24,10 @@ pub(super) fn generate(
     let lazy_function = |name: &str| {
         lazy_scan && crate::commands::compile::link::lazy_imports::is_host_function(name)
     };
-    let mut lazy_strong: std::collections::BTreeSet<String> = Default::default();
-    let mut lazy_excluded: std::collections::HashSet<String> = Default::default();
+    let found: Found;
     {
         use std::collections::{BTreeSet, HashSet};
-        let mut undefined_syms: HashSet<String> = HashSet::new();
-        let mut defined_syms: HashSet<String> = HashSet::new();
-        let mut emitted_ext_syms: BTreeSet<String> = BTreeSet::new();
+        let mut provided: HashSet<String> = HashSet::new();
         // The symbol-stub scan and the final link see the same artifact.
         let runtime_lib_path = find_runtime_library(target.as_deref()).ok();
         let stdlib_lib_path = stdlib_lib_resolved.clone();
@@ -70,7 +68,7 @@ pub(super) fn generate(
         // that would shadow the real implementations in the native library .a/.so
         for native_lib in &ctx.native_libraries {
             for func in &native_lib.functions {
-                defined_syms.insert(func.name.clone());
+                provided.insert(func.name.clone());
             }
         }
         // Platform detection for nm tool and symbol prefix
@@ -160,84 +158,109 @@ pub(super) fn generate(
             })
         };
         let (objects, archives) = all_scan_paths.split_at(obj_paths.len());
-        let object_symbols: Vec<(Vec<String>, Vec<String>, LazyRefs)> = objects
-            .par_iter()
-            .map(|path| {
-                let (mut undefined, mut defined) = (Vec::new(), Vec::new());
-                let mut lazy = LazyRefs::default();
-                scan(
-                    path,
-                    &mut |name, is_defined| {
-                        if is_defined {
-                            defined.push(name.to_string());
-                        } else {
-                            undefined.push(name.to_string());
-                        }
-                    },
-                    &mut lazy,
-                );
-                (undefined, defined, lazy)
-            })
-            .collect();
-        for (undefined, defined, lazy) in object_symbols {
-            lazy_strong.extend(lazy.strong);
-            lazy_excluded.extend(lazy.excluded);
-            for name in undefined {
-                if perry_codegen::ext_registry::well_known_owner_for_symbol(&name).is_some() {
-                    emitted_ext_syms.insert(name.clone());
-                }
-                if stubbed(&name) {
-                    undefined_syms.insert(name);
-                }
-            }
-            defined_syms.extend(defined);
-        }
-        // The archives define about 100,000 symbols and only a name something
-        // references can matter, so the rest are never stored.
-        let archive_symbols: Vec<(Vec<String>, Vec<String>, LazyRefs)> = archives
-            .par_iter()
-            .enumerate()
-            .map(|(index, path)| {
-                // Wrapper-private references do not need the app's generated
-                // missing-symbol stubs.
-                let is_ext = (ext_scan_start..ext_scan_end).contains(&(index + objects.len()));
-                let (mut undefined, mut defined) = (Vec::new(), Vec::new());
-                let mut lazy = LazyRefs::default();
-                scan(
-                    path,
-                    &mut |name, is_defined| {
-                        if is_defined {
-                            if stubbed(name) || emitted_ext_syms.contains(name) {
+        let read_all = || -> Result<Found> {
+            let mut undefined_syms: HashSet<String> = HashSet::new();
+            let mut defined_syms = provided.clone();
+            let mut emitted_ext_syms: BTreeSet<String> = BTreeSet::new();
+            let mut lazy_strong: BTreeSet<String> = BTreeSet::new();
+            let mut lazy_excluded: HashSet<String> = HashSet::new();
+            let object_symbols: Vec<(Vec<String>, Vec<String>, LazyRefs)> = objects
+                .par_iter()
+                .map(|path| {
+                    let (mut undefined, mut defined) = (Vec::new(), Vec::new());
+                    let mut lazy = LazyRefs::default();
+                    scan(
+                        path,
+                        &mut |name, is_defined| {
+                            if is_defined {
                                 defined.push(name.to_string());
+                            } else {
+                                undefined.push(name.to_string());
                             }
-                        } else if !is_ext && stubbed(name) {
-                            undefined.push(name.to_string());
-                        }
-                    },
-                    &mut lazy,
-                );
-                (undefined, defined, lazy)
+                        },
+                        &mut lazy,
+                    );
+                    (undefined, defined, lazy)
+                })
+                .collect();
+            for (undefined, defined, lazy) in object_symbols {
+                lazy_strong.extend(lazy.strong);
+                lazy_excluded.extend(lazy.excluded);
+                for name in undefined {
+                    if perry_codegen::ext_registry::well_known_owner_for_symbol(&name).is_some() {
+                        emitted_ext_syms.insert(name.clone());
+                    }
+                    if stubbed(&name) {
+                        undefined_syms.insert(name);
+                    }
+                }
+                defined_syms.extend(defined);
+            }
+            // The archives define about 100,000 symbols and only a name something
+            // references can matter, so the rest are never stored.
+            let archive_symbols: Vec<(Vec<String>, Vec<String>, LazyRefs)> = archives
+                .par_iter()
+                .enumerate()
+                .map(|(index, path)| {
+                    // Wrapper-private references do not need the app's generated
+                    // missing-symbol stubs.
+                    let is_ext = (ext_scan_start..ext_scan_end).contains(&(index + objects.len()));
+                    let (mut undefined, mut defined) = (Vec::new(), Vec::new());
+                    let mut lazy = LazyRefs::default();
+                    scan(
+                        path,
+                        &mut |name, is_defined| {
+                            if is_defined {
+                                if stubbed(name) || emitted_ext_syms.contains(name) {
+                                    defined.push(name.to_string());
+                                }
+                            } else if !is_ext && stubbed(name) {
+                                undefined.push(name.to_string());
+                            }
+                        },
+                        &mut lazy,
+                    );
+                    (undefined, defined, lazy)
+                })
+                .collect();
+            for (undefined, defined, lazy) in archive_symbols {
+                undefined_syms.extend(undefined);
+                defined_syms.extend(defined);
+                lazy_strong.extend(lazy.strong);
+                lazy_excluded.extend(lazy.excluded);
+            }
+            let missing_ext = optimized_libs::missing_ext_archive_diagnostics(
+                &emitted_ext_syms,
+                &defined_syms,
+                &optimized_libs.well_known_libs,
+                target.as_deref(),
+            );
+            if !missing_ext.is_empty() {
+                return Err(anyhow!(missing_ext.join("\n")));
+            }
+            lazy_strong.retain(|name| !lazy_excluded.contains(name));
+            Ok(Found {
+                missing: undefined_syms.difference(&defined_syms).cloned().collect(),
+                lazy: lazy_strong,
             })
-            .collect();
-        for (undefined, defined, lazy) in archive_symbols {
-            undefined_syms.extend(undefined);
-            defined_syms.extend(defined);
-            lazy_strong.extend(lazy.strong);
-            lazy_excluded.extend(lazy.excluded);
-        }
-        let missing_ext = optimized_libs::missing_ext_archive_diagnostics(
-            &emitted_ext_syms,
-            &defined_syms,
-            &optimized_libs.well_known_libs,
-            target.as_deref(),
-        );
-        if !missing_ext.is_empty() {
-            return Err(anyhow!(missing_ext.join("\n")));
-        }
-        let missing: Vec<String> = undefined_syms.difference(&defined_syms).cloned().collect();
+        };
+        let bytes = link_plan.product(
+            "symbols",
+            |key| {
+                key.debug("provided", &provided.iter().collect::<BTreeSet<_>>())
+                    .debug("wrappers", &(ext_scan_start..ext_scan_end))
+                    .debug("wrapper-libs", &optimized_libs.well_known_libs)
+                    .debug("links-stdlib", &will_link_stdlib)
+                    .field("nm", &nm_cmd);
+                key.objects(objects, obj_fingerprints) && key.files("archive", archives)
+            },
+            || Ok(serde_json::to_vec(&read_all()?)?),
+        )?;
+        found = serde_json::from_slice(&bytes)?;
+        let missing = &found.missing;
         if !missing.is_empty() {
             let (mut md, mut mf, mut mi) = (Vec::new(), Vec::new(), Vec::new());
-            for s in &missing {
+            for s in missing {
                 if s.starts_with("__export_") {
                     md.push(s.clone());
                 } else if s == "js_await_any_promise" {
@@ -249,7 +272,7 @@ pub(super) fn generate(
             }
             if let OutputFormat::Text = format {
                 eprintln!("  Generating stubs for {} missing symbols ({} data, {} functions, {} identity)", missing.len(), md.len(), mf.len(), mi.len());
-                for s in &missing {
+                for s in missing {
                     eprintln!("    - {}", s);
                 }
             }
@@ -262,8 +285,16 @@ pub(super) fn generate(
             obj_fingerprints.push(None);
         }
     }
-    lazy_strong.retain(|name| !lazy_excluded.contains(name));
-    Ok(lazy_strong)
+    Ok(found.lazy)
+}
+
+/// What the scan of the link's inputs found.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Found {
+    /// The stubs to generate, sorted: the order they get in the stub object.
+    missing: std::collections::BTreeSet<String>,
+    /// The functions a native glibc link may bind lazily.
+    lazy: std::collections::BTreeSet<String>,
 }
 
 /// One scanned file's shared-library functions (`generate`'s lazy scan): the

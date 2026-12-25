@@ -150,6 +150,13 @@ pub(super) fn native_fact_uses_for_record(
             "u64",
             None,
         )),
+        NativeRep::BigU64 | NativeRep::BigI64 => consumed.push(native_fact_use(
+            "representation",
+            local_id,
+            "consumed",
+            lowered.rep.name(),
+            None,
+        )),
         NativeRep::USize => consumed.push(native_fact_use(
             "representation",
             local_id,

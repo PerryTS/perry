@@ -188,7 +188,7 @@ fn same_call_returned_array_uses_array_index_store_and_evaluates_receiver_once()
     let write_ir = write_method_ir(&ir);
 
     assert!(
-        write_ir.contains("call i64 @js_typed_feedback_array_set_index_or_string("),
+        write_ir.contains("call double @js_typed_feedback_array_set_index_or_string("),
         "a call with an Array return type must use the array-index semantic fallback:\n{write_ir}"
     );
     assert!(
@@ -249,7 +249,7 @@ fn distinct_call_receiver_stays_on_explicit_receiver_put_value_path() {
     let write_ir = write_method_ir(&ir);
 
     assert!(
-        !write_ir.contains("call i64 @js_typed_feedback_array_set_index_or_string("),
+        !write_ir.contains("call double @js_typed_feedback_array_set_index_or_string("),
         "a receiver that differs from the target must not use same-receiver array lowering:\n{write_ir}"
     );
     assert!(

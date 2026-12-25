@@ -3,8 +3,7 @@ use super::*;
 /// Retire drains bypassed by a termination at the outermost worker base.
 /// The caller has left every JS drain on this thread.
 pub fn abandon_drains_after_termination() -> bool {
-    let depths =
-        MICROTASK_RUN_DEPTH.with(|depth| depth.replace(MicrotaskRunDepths { pump: 0, jobs: 0 }));
+    let depths = MICROTASK_RUN_DEPTH.with(|depth| depth.replace(MicrotaskRunDepths::IDLE));
     let base = RUNNER_BASES.with(|stack| {
         let mut stack = stack.borrow_mut();
         let base = stack.first().copied();

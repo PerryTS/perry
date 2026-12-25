@@ -243,6 +243,8 @@ pub(crate) unsafe fn array_named_property_delete_by_name(
     });
     crate::object::js_object_delete_field(named, key) != 0
 }
+/// Does an element past the dense part live in the named layout?
+#[cfg(test)]
 pub(crate) unsafe fn array_has_sparse_index_properties_resolved(arr: *const ArrayHeader) -> bool {
     array_named_property_names(arr, false).iter().any(|name| {
         crate::object::canonical_array_index(name).is_some_and(|i| i >= (*arr).capacity)

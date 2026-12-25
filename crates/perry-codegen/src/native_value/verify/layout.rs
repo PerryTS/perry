@@ -13,6 +13,8 @@ pub(crate) fn expected_llvm_type(rep: &NativeRep) -> Option<&'static str> {
         | NativeRep::I64
         | NativeRep::ISize
         | NativeRep::U64
+        | NativeRep::BigI64
+        | NativeRep::BigU64
         | NativeRep::USize
         | NativeRep::HandleId
         | NativeRep::NativeHandle
@@ -198,7 +200,9 @@ pub(crate) fn valid_native_abi_transition(
             }
             NativeAbiTransitionOp::PromiseBox => from == "promise_boundary" && !lossy,
             NativeAbiTransitionOp::BoolToJsValue => from == "i1" && !lossy,
-            NativeAbiTransitionOp::BigIntBox => from == "small_bigint" && !lossy,
+            NativeAbiTransitionOp::BigIntBox => {
+                matches!(from, "small_bigint" | "bigint_u64" | "bigint_i64") && !lossy
+            }
         };
     }
     if to != NativeRep::JsValue.name() {
@@ -228,6 +232,8 @@ pub(crate) fn valid_native_abi_transition(
         NativeAbiTransitionOp::NativeHandleBox => from == "native_handle" && !lossy,
         NativeAbiTransitionOp::PromiseBox => from == "promise_boundary" && !lossy,
         NativeAbiTransitionOp::BoolToJsValue => from == "i1" && !lossy,
-        NativeAbiTransitionOp::BigIntBox => from == "small_bigint" && !lossy,
+        NativeAbiTransitionOp::BigIntBox => {
+            matches!(from, "small_bigint" | "bigint_u64" | "bigint_i64") && !lossy
+        }
     }
 }

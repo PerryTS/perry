@@ -398,7 +398,8 @@ pub(crate) use class_gc_roots::{
 };
 pub use class_registry::*;
 pub(crate) use collection_proto_thunks::{
-    is_builtin_map_set_value, is_builtin_set_add_value, throw_incompatible_receiver,
+    is_builtin_map_set_value, is_builtin_set_add_value, render_incompatible_receiver,
+    throw_incompatible_receiver,
 };
 pub(crate) use data_view_registry::{extends_builtin_data_view, extends_builtin_typed_array};
 pub(crate) use date_proto_thunks::date_to_json_value;

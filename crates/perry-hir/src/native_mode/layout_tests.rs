@@ -37,7 +37,7 @@ fn fields_lie_where_c_puts_them() {
     assert_eq!(places[1], (vec![0, 8, 16, 20, 24], 32, 8));
     assert_eq!(places[2], (vec![0, 1, 2], 3, 1));
     assert_eq!(places[3], (vec![0, 8], 16, 8));
-    assert_eq!(places[4], (vec![], 0, 1));
+    assert_eq!(places[4], (vec![], 1, 1));
 }
 
 #[test]

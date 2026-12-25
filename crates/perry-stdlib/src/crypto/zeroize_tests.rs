@@ -29,9 +29,14 @@ fn derived_pbkdf2_key_is_cleared_on_drop() {
 #[test]
 fn private_key_text_is_cleared_on_drop() {
     let _: unsafe fn(f64, KeyArg) -> Zeroizing<String> = crypto_key_input_to_private_pem;
-    let text = secret_utf8(b"-----BEGIN PRIVATE KEY-----".to_vec()).unwrap();
+    let text = secret_text(b"-----BEGIN PRIVATE KEY-----".to_vec());
     cleared_on_drop(&text);
-    assert!(secret_utf8(vec![0xff, 0xfe]).is_none());
+    // Bytes that are no UTF-8 are replaced in place.
+    let bytes = b"\xef\xbb\xbfcaf\xe9\n".to_vec();
+    let address = bytes.as_ptr();
+    let text = secret_text(bytes);
+    assert_eq!(text.as_str(), "\u{FEFF}caf?\n");
+    assert_eq!(text.as_ptr(), address);
 }
 
 #[test]

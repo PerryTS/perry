@@ -719,6 +719,13 @@ fn generate<'a>(
     g.m.work_sabotage = cfg.sabotage.as_deref() == Some("work");
     g.m.sets.stale_id_sabotage = cfg.sabotage.as_deref() == Some("submemo-stale");
     g.m.submemo_marker_sabotage = cfg.sabotage.as_deref() == Some("submemo-marker");
+    g.m.copy_edge_sabotage = match cfg.sabotage.as_deref() {
+        Some("copyedge-foreign") => crate::model::CopyEdgeSabotage::Foreign,
+        Some("copyedge-late") => crate::model::CopyEdgeSabotage::Late,
+        Some("copyedge-woken") => crate::model::CopyEdgeSabotage::Woken,
+        Some("submemo-dropped") => crate::model::CopyEdgeSabotage::Dropped,
+        _ => crate::model::CopyEdgeSabotage::None,
+    };
     g.m.assign_pairs_sabotage = cfg.sabotage.as_deref() == Some("assignpairs");
     g.m.proto_may_sabotage = cfg.sabotage.as_deref() == Some("protomay");
     g.m.assign_key_sabotage = cfg.sabotage.as_deref() == Some("assignkey");
@@ -726,6 +733,15 @@ fn generate<'a>(
     g.m.elem_undef = !cfg.no_elem_undef;
     g.m.elem_undef_sabotage = cfg.sabotage.as_deref() == Some("arrundef");
     g.m.copy_len_sabotage = cfg.sabotage.as_deref() == Some("copylen");
+    g.m.str_finite_sabotage = cfg.sabotage.as_deref() == Some("strfinite");
+    g.m.rest_spread_sabotage = match cfg.sabotage.as_deref() {
+        Some("restspread") => 1,
+        Some("restspread-other") => 2,
+        Some("restspread-any") => 3,
+        Some("restspread-swap") => 4,
+        _ => 0,
+    };
+    g.m.born_iter_sabotage = cfg.sabotage.as_deref() == Some("borniter");
     g.m.numkey_sabotage = cfg.sabotage.as_deref() == Some("numkey");
     g.m.fnproto_noenum_sabotage = match cfg.sabotage.as_deref() {
         Some("fnprotoarrow") => 1,
@@ -776,6 +792,8 @@ fn generate<'a>(
         || std::env::var("PERRY_FACTS_SPAWN").is_ok_and(|v| v == "0");
     g.m.fnbirth_off = cfg.sabotage.as_deref() == Some("fnbirth")
         || std::env::var("PERRY_FACTS_FNBIRTH").is_ok_and(|v| v == "0");
+    g.m.gate_callee_off = cfg.sabotage.as_deref() == Some("gatecallee")
+        || std::env::var("PERRY_FACTS_GATE_CALLEE").is_ok_and(|v| v == "0");
     g.m.argsrun_off = cfg.sabotage.as_deref() == Some("argsrun")
         || std::env::var("PERRY_FACTS_ARGSRUN").is_ok_and(|v| v == "0");
     g.m.argskey_off = cfg.sabotage.as_deref() == Some("argskey")
@@ -795,6 +813,7 @@ fn generate<'a>(
         Some("obsall" | "obsbirth" | "sharedalone")
     ) || std::env::var("PERRY_FACTS_OBS_ALL").is_ok_and(|v| v == "0");
     g.m.mixed_key_sabotage = cfg.sabotage.as_deref() == Some("mixedkey");
+    g.m.key_object_sabotage = cfg.sabotage.as_deref() == Some("keyobject");
     g.m.acc_bfn_sabotage = cfg.sabotage.as_deref() == Some("accbfn");
     g.m.groups_arg_sabotage = cfg.sabotage.as_deref() == Some("groupsarg");
     g.m.args_iterator_sabotage = cfg.sabotage.as_deref() == Some("argsiterator");

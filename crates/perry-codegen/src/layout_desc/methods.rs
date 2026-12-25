@@ -1,6 +1,8 @@
 //! Static family method tables, derived only from complete prototype shapes.
 use super::*;
-use std::collections::BTreeSet;
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
+use std::sync::{Arc, Weak};
 
 // One selection rule serves both the emitted index and call-site eligibility.
 // In particular, an unrelated prototype's method cannot make a family eligible.
@@ -46,37 +48,82 @@ fn selected(fam: &ClassFamilyLayout) -> Vec<(String, Vec<(u32, u32)>, usize)> {
     methods
 }
 
-pub(crate) fn family_words(layouts: &ProgramLayouts, property: &str) -> Vec<u32> {
-    let mut symbols = BTreeSet::new();
-    for fam in layouts.families.values() {
-        if !selected(fam).iter().any(|(name, _, _)| name == property) {
-            continue;
+/// The families whose instances answer each method name, for one module's
+/// view of the program: its class families, its completed contents and the
+/// image's layout plan. All three are immutable `Arc`s, so the view is stale
+/// exactly when one of them is another value. The module owns the first two: a
+/// `Weak` keeps their addresses from being used again, not their contents.
+struct FamilyMethods {
+    layouts: Weak<ProgramLayouts>,
+    finals: Weak<crate::codegen::static_shape_ids::FinalIds>,
+    plan: Arc<crate::layout_ordinals::PlanIndex>,
+    /// Method name -> the keys of the families whose emitted index holds it.
+    families: HashMap<String, Vec<u32>>,
+    /// The answers given so far.
+    words: RefCell<HashMap<String, Arc<[u32]>>>,
+}
+
+impl FamilyMethods {
+    fn new(layouts: &Arc<ProgramLayouts>) -> Self {
+        let mut families: HashMap<String, Vec<u32>> = HashMap::new();
+        for (key, fam) in &layouts.families {
+            for (name, _, _) in selected(fam) {
+                families.entry(name).or_default().push(*key);
+            }
         }
-        symbols.insert(format!("perry_layout_class_{}", fam.class_id));
-        for i in 0..fam.variants.len() {
-            symbols.insert(format!("perry_layout_class_{}_v{i}", fam.class_id));
+        Self {
+            layouts: Arc::downgrade(layouts),
+            finals: Arc::downgrade(&crate::codegen::static_shape_ids::final_ids()),
+            plan: crate::layout_ordinals::current_index(),
+            families,
+            words: Default::default(),
         }
     }
-    crate::layout_ordinals::current_plan()
-        .entries
-        .iter()
-        .filter_map(|entry| {
-            if entry.role != crate::layout_ordinals::LayoutRole::ClassFamily
-                || entry.band != 0
-                || entry.proto_kind != 0
-            {
-                return None;
+
+    fn describes(&self, layouts: &Arc<ProgramLayouts>) -> bool {
+        std::ptr::eq(self.layouts.as_ptr(), Arc::as_ptr(layouts))
+            && std::ptr::eq(
+                self.finals.as_ptr(),
+                Arc::as_ptr(&crate::codegen::static_shape_ids::final_ids()),
+            )
+            && Arc::ptr_eq(self.plan.plan(), &crate::layout_ordinals::current_plan())
+    }
+
+    fn words(&self, layouts: &ProgramLayouts, property: &str) -> Arc<[u32]> {
+        if let Some(words) = self.words.borrow().get(property) {
+            return words.clone();
+        }
+        let mut rows = BTreeSet::new();
+        for key in self.families.get(property).into_iter().flatten() {
+            let fam = &layouts.families[key];
+            let symbol = format!("perry_layout_class_{}", fam.class_id);
+            rows.extend(self.plan.family_descriptor(&symbol));
+            for i in 0..fam.variants.len() {
+                rows.extend(self.plan.family_descriptor(&format!("{symbol}_v{i}")));
             }
-            match &entry.key {
-                crate::layout_ordinals::LayoutKey::Descriptor { symbol, .. }
-                    if symbols.contains(symbol) =>
-                {
-                    Some(entry.word())
-                }
-                _ => None,
-            }
-        })
-        .collect()
+        }
+        // In plan order.
+        let words: Arc<[u32]> = rows.into_iter().map(|&i| self.plan.word_at(i)).collect();
+        self.words
+            .borrow_mut()
+            .insert(property.to_string(), words.clone());
+        words
+    }
+}
+
+/// The layout words of every family instance whose emitted method index
+/// contains `property`, in plan order.
+pub(crate) fn family_words(layouts: &Arc<ProgramLayouts>, property: &str) -> Arc<[u32]> {
+    thread_local! {
+        static CURRENT: RefCell<Option<FamilyMethods>> = const { RefCell::new(None) };
+    }
+    CURRENT.with(|current| {
+        let mut current = current.borrow_mut();
+        if !current.as_ref().is_some_and(|c| c.describes(layouts)) {
+            *current = Some(FamilyMethods::new(layouts));
+        }
+        current.as_ref().unwrap().words(layouts, property)
+    })
 }
 
 pub(super) fn emit(
@@ -255,7 +302,8 @@ mod tests {
         let mut unrelated = family.clone();
         unrelated.class_id = 702; // no complete prototype for this family
         layouts.families.insert(702, unrelated);
-        for property in ["m", "own", "blocked", "missing"] {
+        let layouts = Arc::new(layouts);
+        for property in ["m", "own", "blocked", "missing", "m"] {
             let words = family_words(&layouts, property);
             let expected = match property {
                 "m" | "own" if complete_leaf && !own.contains(&property) => 2,

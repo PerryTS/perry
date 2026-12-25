@@ -64,12 +64,12 @@ fn r9sites5_rp2_dead_reassignment_is_identity() {
 
 // RP2 guard: the same loggers with a helper that reassigns its parameter
 // where the reassignment CAN run (`process.argv.length > 5`): its result is
-// then the literal or the argument, each shift may read the literal's
-// object, `%j` is possible: toJSON stays reached.
+// then the literal or the argument, each shift may read the literal's `%j`,
+// which formats the object after it: toJSON stays reached.
 #[test]
 fn r9sites5_rp2_keep_reassigned_param() {
     let pf = facts(&loggers(
-        "function enh( p: any ) { if ( process.argv.length > 5 ) p = [ a ]; return p; }",
+        "function enh( p: any ) { if ( process.argv.length > 5 ) p = [ '%j', a ]; return p; }",
     ));
     let r = recv(&pf, "tj");
     eprintln!("R9SITES5 RP2 tj recv={r:?}");

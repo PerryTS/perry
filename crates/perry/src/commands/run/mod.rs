@@ -282,6 +282,7 @@ pub fn run(
         minimal_stdlib: false,
         no_auto_optimize: false,
         debug_symbols: false,
+        native_debug: false,
         debug: false,
         report_size: false,
         record_function_order: false,

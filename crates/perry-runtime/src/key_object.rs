@@ -14,7 +14,8 @@ pub struct AsymmetricKey {
     pub text: Zeroizing<String>,
     pub private: bool,
     /// 1 rsa, 2 ec (P-256), 3 ed25519, 4 x25519, 5 ec (P-384), 6 ec (P-521),
-    /// 7/8/9 ML-KEM-512/768/1024, 10/11/12 ML-DSA-44/65/87, 13 ec (secp256k1).
+    /// 7/8/9 ML-KEM-512/768/1024, 10/11/12 ML-DSA-44/65/87, 13 ec (secp256k1),
+    /// 0 a private key of a type that Perry cannot use.
     pub asym_type: u8,
 }
 
@@ -262,7 +263,10 @@ extern "C" fn type_getter(_: *const ClosureHeader, this: JsThis) -> f64 {
 }
 
 extern "C" fn asymmetric_key_type_getter(_: *const ClosureHeader, this: JsThis) -> f64 {
-    string(match asymmetric_receiver(this).2 {
+    let (value, _, asym_type) = asymmetric_receiver(this);
+    string(match asym_type {
+        // perry-stdlib reads the type from the text of the key.
+        0 => return dispatch("keyObjectUnsupportedType", &[value]),
         1 => "rsa",
         2 | 5 | 6 | 13 => "ec",
         3 => "ed25519",
