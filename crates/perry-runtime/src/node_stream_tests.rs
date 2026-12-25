@@ -1553,6 +1553,45 @@ fn writable_write_returns_false_at_high_water_mark() {
     PENDING_WRITE_CALLBACK.with(|pending| *pending.borrow_mut() = None);
 }
 
+/// Starting the next buffered write takes its record off the front: copying
+/// the backlog per completion would cost the square of its size.
+#[test]
+fn writable_backlog_is_consumed_in_place() {
+    WRITE_CAPTURED.with(|captured| captured.borrow_mut().clear());
+    let opts = crate::object::js_object_alloc(0, 1);
+    let closure = js_closure_alloc(declared_fn!(write_capture_pending, 3), 0);
+    js_object_set_field_by_name(
+        opts,
+        hidden_key(b"write"),
+        f64::from_bits(JSValue::pointer(closure as *const u8).bits()),
+    );
+    let stream = js_node_stream_writable_new(box_pointer(opts as *const u8));
+    let handle = raw_ptr_from_value(stream) as i64;
+    let undefined = f64::from_bits(TAG_UNDEFINED);
+    for chunk in ["a", "b", "c", "d"] {
+        let _ = js_node_stream_method_write(handle, string_value(chunk), undefined, undefined);
+    }
+    let buffered = || raw_ptr_from_value(buffered_writable_writes(stream).expect("a backlog"));
+    let records = buffered();
+
+    for waiting in [2, 1, 0] {
+        let pending = PENDING_WRITE_CALLBACK.with(|pending| pending.borrow_mut().take());
+        unsafe {
+            let _ = crate::closure::js_native_call_value(
+                pending.expect("a write in flight"),
+                crate::closure::plain_call_receiver(),
+                [f64::from_bits(TAG_NULL)].as_ptr(),
+                1,
+            );
+        }
+        assert_eq!(buffered(), records, "the backlog moved");
+        let len = crate::array::js_array_length(records as *const crate::array::ArrayHeader);
+        assert_eq!(len, waiting * 4);
+    }
+    WRITE_CAPTURED.with(|captured| assert_eq!(captured.borrow().concat(), b"abcd"));
+    PENDING_WRITE_CALLBACK.with(|pending| *pending.borrow_mut() = None);
+}
+
 #[test]
 fn writable_cork_uses_writev_for_multi_chunk_flush() {
     WRITE_CAPTURED.with(|captured| captured.borrow_mut().clear());
