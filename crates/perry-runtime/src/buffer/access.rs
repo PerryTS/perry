@@ -353,10 +353,21 @@ pub extern "C" fn js_buffer_set_from_value(
     source_value: f64,
     offset_value: f64,
 ) -> f64 {
-    let Some(target) = super::from::buffer_receiver(target) else {
-        return f64::from_bits(crate::value::TAG_UNDEFINED);
-    };
+    match super::from::buffer_receiver(target) {
+        Some(target) => unsafe { set_from_value(target, source_value, offset_value) },
+        None => f64::from_bits(crate::value::TAG_UNDEFINED),
+    }
+}
 
+/// [`js_buffer_set_from_value`] of a receiver the caller has classified.
+///
+/// # Safety
+/// `target` is a byte cell.
+pub(crate) unsafe fn set_from_value(
+    target: *mut BufferHeader,
+    source_value: f64,
+    offset_value: f64,
+) -> f64 {
     let roots = crate::gc::RuntimeHandleScope::new();
     let target_root = roots.root_raw_mut_ptr(target);
     let source_root = roots.root_nanbox_u64(source_value.to_bits());

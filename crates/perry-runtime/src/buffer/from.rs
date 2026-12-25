@@ -1054,7 +1054,7 @@ pub extern "C" fn js_buffer_alloc_fill_value(
     unsafe {
         super::store::set_length(buf as usize, size);
     }
-    js_buffer_fill_value_range(buf, fill_value.get_nanbox_f64(), 0, i32::MAX, encoding)
+    unsafe { fill_value_range(buf, fill_value.get_nanbox_f64(), 0, i32::MAX, encoding) }
 }
 
 /// The buffer cell a receiver word names (a pointer value or a raw address), or
@@ -1081,9 +1081,20 @@ pub extern "C" fn js_buffer_fill_range(
     start: i32,
     end: i32,
 ) -> *mut BufferHeader {
-    let Some(buf) = buffer_receiver(buf) else {
-        return buf;
-    };
+    match buffer_receiver(buf) {
+        Some(buf) => unsafe { fill_byte_range(buf, value, start, end) },
+        None => buf,
+    }
+}
+
+/// # Safety
+/// `buf` is a byte cell.
+unsafe fn fill_byte_range(
+    buf: *mut BufferHeader,
+    value: i32,
+    start: i32,
+    end: i32,
+) -> *mut BufferHeader {
     unsafe {
         let len = super::store::validated_length(buf as usize);
         let start = if start < 0 {
@@ -1117,9 +1128,23 @@ pub extern "C" fn js_buffer_fill_value_range(
     end: i32,
     encoding: i32,
 ) -> *mut BufferHeader {
-    let Some(buf) = buffer_receiver(buf) else {
-        return buf;
-    };
+    match buffer_receiver(buf) {
+        Some(buf) => unsafe { fill_value_range(buf, fill_value, start, end, encoding) },
+        None => buf,
+    }
+}
+
+/// [`js_buffer_fill_value_range`] of a receiver the caller has classified.
+///
+/// # Safety
+/// `buf` is a byte cell.
+pub(crate) unsafe fn fill_value_range(
+    buf: *mut BufferHeader,
+    fill_value: f64,
+    start: i32,
+    end: i32,
+    encoding: i32,
+) -> *mut BufferHeader {
     let value = crate::JSValue::from_bits(fill_value.to_bits());
     // Node repeats encoded strings and the raw byte window of a view.
     // Everything else goes through ToNumber once, before borrowing the
@@ -1147,7 +1172,7 @@ pub extern "C" fn js_buffer_fill_value_range(
         let target = handles.root_raw_mut_ptr(buf);
         let number = crate::builtins::js_number_coerce(fill_value);
         let bits = crate::value::dyn_to_int32(number);
-        return target.with_mut_ptr(|buf| js_buffer_fill_range(buf, bits, start, end));
+        return target.with_mut_ptr(|buf| unsafe { fill_byte_range(buf, bits, start, end) });
     };
     if source.is_empty() {
         if start < end && unsafe { super::store::validated_length(buf as usize) } != 0 {
