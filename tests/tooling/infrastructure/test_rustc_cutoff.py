@@ -1,13 +1,19 @@
 #!/usr/bin/env python3
 """scripts/rustc_cutoff.py skips rustc only when every input has the same content."""
+from contextlib import chdir, redirect_stderr
+import io
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 WRAPPER = Path(__file__).resolve().parents[3] / "scripts" / "rustc_cutoff.py"
+sys.path.insert(0, str(WRAPPER.parent))
+import rustc_cutoff as cutoff
+
 # Counts its runs, and writes a dep-info, an output and a message like rustc.
 RUSTC = """#!/bin/sh
 echo run >> runs
@@ -70,6 +76,32 @@ class Cutoff(unittest.TestCase):
         self.assertEqual(self.compile("--cfg", "x", SOME_VAR="2"), 5)
         self.write("cutoff/a-1/liba-1.rlib", "damaged")
         self.assertEqual(self.compile("--cfg", "x", SOME_VAR="2"), 6)
+
+    def test_known_miss_does_not_hash_archives_before_rustc(self):
+        # A failed compile does not take a new snapshot, so every read is preflight.
+        self.write("fail", "")
+        self.write("crates/a/src/lib.rs", "fn b() {}\n")
+        args = ["--crate-name", "a", "crates/a/src/lib.rs", "-C", "extra-filename=-1",
+                "--out-dir", "out", "--extern", "dep=dep/libdep.rlib", "-L", "dependency=dep"]
+        with chdir(self.root), mock.patch.dict(os.environ, SOME_VAR="1"), \
+                mock.patch.object(cutoff, "file_hash", wraps=cutoff.file_hash) as hashed, \
+                redirect_stderr(io.StringIO()):
+            self.assertEqual(cutoff.main(str(self.root / "rustc"), args), 1)
+        paths = [str(c.args[0]) for c in hashed.call_args_list]
+        self.assertIn("crates/a/src/lib.rs", paths)
+        self.assertFalse(any(p.endswith(".rlib") for p in paths), paths)
+
+    def test_link_set_and_saved_output_set_must_match(self):
+        self.write("dep/extra.a", "new")
+        self.assertEqual(self.compile(), 2)
+        (self.root / "dep/extra.a").unlink()
+        self.assertEqual(self.compile(), 3)
+        self.write("cutoff/a-1/extra.o", "new")
+        self.assertEqual(self.compile(), 4)
+        (self.root / "cutoff/a-1/liba-1.rlib").unlink()
+        self.assertEqual(self.compile(), 5)
+        (self.root / "cutoff/a-1/a-1.d").write_bytes(b"\xff")
+        self.assertEqual(self.compile(), 6)
 
     def test_a_binary_has_no_suffix(self):
         script = RUSTC.replace("a-1", "a").replace("liba.rlib", "a")
