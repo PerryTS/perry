@@ -90,6 +90,7 @@ fn abi_type(ty: Scalar) -> NativeAbiType {
         Scalar::I64 => NativeAbiType::BigI64,
         Scalar::F32 => NativeAbiType::F32,
         Scalar::F64 => NativeAbiType::F64,
+        Scalar::Pointer(_) => unreachable!("an object stays inside its file"),
     }
 }
 
@@ -151,8 +152,8 @@ pub(crate) fn write_objects(
 }
 
 /// What the C library or the compiler's own library may provide.
-const C_FUNCTIONS: [&str; 7] = [
-    "memcpy", "memset", "memmove", "fmod", "floor", "ceil", "trunc",
+const C_FUNCTIONS: [&str; 9] = [
+    "malloc", "free", "memcpy", "memset", "memmove", "fmod", "floor", "ceil", "trunc",
 ];
 
 /// Native code calls only native code: anything else an object needs would

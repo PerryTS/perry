@@ -41,8 +41,16 @@ pub fn interface(module: &hir::Module, symbol: &dyn Fn(&str) -> String) -> Resul
         .collect();
     let mut interface = Interface::default();
     for (local, exported) in exports(module) {
+        if file.class_index(local).is_some() {
+            lower_bail!(
+                position(module.byte_offset),
+                "a native file cannot export the class `{local}` yet"
+            );
+        }
         if let Some(function) = module.functions.iter().find(|f| f.name == local) {
-            let Signature { params, result } = file.signature(function)?;
+            let signature = file.signature(function)?;
+            super::class::stays_inside(function, &signature)?;
+            let Signature { params, result } = signature;
             let import = Import {
                 symbol: symbol(local),
                 params,
@@ -99,7 +107,8 @@ pub fn call_native_object(
         signatures.insert(function.id, file.signature(function)?);
     }
     drop(file);
-    // Only native code calls the others.
+    // Only native code uses the rest.
+    module.classes.clear();
     module.functions.retain(|f| exported.contains(&f.name));
     let mut imports = Vec::new();
     for function in &mut module.functions {

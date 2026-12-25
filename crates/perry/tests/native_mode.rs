@@ -7,10 +7,25 @@ use std::process::{Command, Output};
 const HEADER: &str =
     "\"use native\"\nimport { type u8, type u32, type u64, type i64 } from \"@perryts/native\"\n";
 
+/// Puts the memory package where an import finds it.
+fn install_memory_package(dir: &Path) {
+    let package = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/perry-native");
+    let installed = dir.join("node_modules/@perryts/native");
+    std::fs::create_dir_all(installed.join("src")).expect("a package directory");
+    std::fs::copy(package.join("package.json"), installed.join("package.json"))
+        .expect("copy package.json");
+    for file in std::fs::read_dir(package.join("src")).expect("the package source") {
+        let file = file.expect("a source file");
+        let target = installed.join("src").join(file.file_name());
+        std::fs::copy(file.path(), target).expect("copy a source file");
+    }
+}
+
 fn compile(dir: &Path, files: &[(&str, &str)]) -> Output {
     for (name, source) in files {
         std::fs::write(dir.join(name), source).expect("write a source file");
     }
+    install_memory_package(dir);
     Command::new(env!("CARGO_BIN_EXE_perry"))
         .current_dir(dir)
         .env("PERRY_NATIVE_MODE", "1")
@@ -132,6 +147,91 @@ console.log(any(-0, 2), any(0, -2), any(6, 2), any(1, 0), any(-1, 0), any(NaN, 1
     assert_eq!(
         output,
         "NaN NaN NaN NaN 0 0 0\n-0 -0 15 Infinity -Infinity NaN\n"
+    );
+}
+
+#[test]
+fn objects_live_in_memory_of_their_own() {
+    let native = r#""use native"
+import { free, type u8, type u32, type u64, type i64 } from "@perryts/native"
+class Item {
+  value: u64 = 0n
+  small: u8 = 7
+  isBig: boolean = false
+  #weight: number = 0.5
+  next: Item | null = null
+  constructor(value: u64) { this.value = value; this.isBig = value > 100n }
+  get weight(): number { return this.#weight * this.small }
+  set weight(x: number) { this.#weight = x }
+  push(by: u8): u8 { return this.small += by }
+}
+class Stack {
+  top: Item | null = null
+  size: u32 = 0
+  push(value: u64): Item {
+    const item = new Item(value)
+    item.next = this.top
+    this.top = item
+    this.size++
+    return item
+  }
+  pop(): u64 {
+    const item = this.top
+    if (item === null) return 0n
+    const value = item.value
+    this.top = item.next
+    this.size--
+    free(item)
+    return value
+  }
+  static of(count: u32): Stack {
+    const stack = new Stack()
+    for (let i = 0; i < count; i++) stack.push(BigInt(i) * 30n)
+    return stack
+  }
+}
+let kept: Stack | null = null
+export function sum(count: u32): u64 {
+  const stack = Stack.of(count)
+  let total: u64 = 0n
+  while (stack.top !== null) total = BigInt.asUintN(64, total * 3n + stack.pop())
+  free(stack)
+  return total
+}
+export function fields(value: u64): number {
+  const item = new Item(value), old = item.small++
+  item.weight = item.weight + item.push(2)
+  const result = item.weight * 10 + old + (item.isBig ? 1000 : 0)
+  free(item)
+  return result
+}
+export function keep(value: u64): u32 {
+  const stack = kept ?? (kept = new Stack())
+  const item = stack.push(value)
+  return stack.top === item && item.next !== item ? stack.size : 0
+}
+export function release(): i64 {
+  if (!kept) return -1n
+  const last = kept.pop()
+  while (kept.size > 0) kept.pop()
+  free(kept)
+  kept = null
+  return last
+}
+"#;
+    let output = run(&[
+        ("native.ts", native),
+        (
+            "main.ts",
+            r#"import { sum, fields, keep, release } from "./native.ts"
+console.log(sum(0), sum(5), sum(1000), fields(1n), fields(101n))
+console.log(release(), keep(4n), keep(5n), keep(6n), release(), release(), keep(1n))
+"#,
+        ),
+    ]);
+    assert_eq!(
+        output,
+        "0n 12780n 12237873497462248264n 1407 2407\n-1n 1 2 3 6n -1n 1\n"
     );
 }
 
