@@ -568,6 +568,13 @@ pub(super) fn readable_side_errors(stream: f64) -> [Option<f64>; 2] {
     errors.map(|err| (err.to_bits() != TAG_UNDEFINED).then_some(err))
 }
 
+/// The readable side of `stream` was given a state with other flags than those
+/// of the writable side.
+#[inline]
+pub(super) fn sides_differ(stream: f64) -> bool {
+    read_slot(stream, Slot::ReadableSideFlags).is_some()
+}
+
 /// `stream` was destroyed, but its readable side has a state that was not.
 #[inline]
 pub(super) fn readable_side_renewed(stream: f64) -> bool {
@@ -612,8 +619,12 @@ pub(super) fn note_destroy_error(stream: f64, err: f64) {
     }
 }
 
-/// 'error' is emitted: for a readable side with an own error, that one.
-pub(super) fn note_side_error_emitted(stream: f64) {
+/// 'error' is emitted with `err`: for a readable side with an own error, that
+/// one. A side given to the stream since `destroy()` did not fail.
+pub(super) fn note_side_error_emitted(stream: f64, err: f64) {
+    if stream_destroyed(stream) {
+        note_destroy_error(stream, err);
+    }
     if let Some(err) = read_slot(stream, Slot::ReadableSideDestroyError) {
         write_slot(stream, Slot::ReadableSideError, err);
     }

@@ -1,7 +1,7 @@
 // A Duplex that was destroyed, as one is when both sides are done, and then
 // gets the `_readableState` of another stream: its readable side reads from
 // that state, and its writable side stays destroyed.
-import { Duplex, PassThrough, Readable, isDestroyed, isErrored, isReadable } from "node:stream";
+import { Duplex, PassThrough, Readable, Writable, isDestroyed, isErrored, isReadable, pipeline } from "node:stream";
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
 const source = (...parts: string[]) => {
@@ -109,6 +109,47 @@ for (const kind of ["PassThrough, used", "PassThrough, failed", "PassThrough, li
   const swapped = [readSide(stream), other.destroyed, other.closed, other.errored?.message, other.readableEnded];
   [stream._readableState, other._readableState] = [own, given];
   console.log(`${kind}, and back:`, readSide(stream) === first, swapped.join(), readSide(other), await iterate(other));
+}
+
+// A state without an end: the loop hands out what it holds and finishes, or
+// rejects with the error of the writable side.
+for (const kind of ["PassThrough, used", "PassThrough, destroyed", "PassThrough, failed"]) {
+  for (const parts of [[], ["a"], ["a", "b"]]) {
+    const stream = await kinds[kind]();
+    const other = new PassThrough();
+    for (const part of parts) other.write(part);
+    if (parts.length === 1) other.end();
+    stream._readableState = (other as any)._readableState;
+    let text = "";
+    const loop = async () => {
+      for await (const chunk of stream) text += chunk;
+      return "done";
+    };
+    const hang = new Promise((resolve) => setTimeout(resolve, 1000, "HANGS"));
+    console.log(`${kind}, no end:`, await Promise.race([loop(), hang]).catch((error) => error.message), text);
+  }
+}
+
+// The error of the writable side also ends a pipeline, whatever the new state.
+for (const make of [() => new Readable({ read() {} }), () => source(), () => new Readable({ read() {} }).destroy()]) {
+  const stream = await kinds["PassThrough, failed"]();
+  stream._readableState = (make() as any)._readableState;
+  const sink = new Writable({ write(_chunk, _encoding, callback) { callback(); } });
+  const result = new Promise((resolve) => pipeline(stream, sink, (error) => resolve(error?.message)));
+  console.log("pipeline:", await Promise.race([result, new Promise((resolve) => setTimeout(resolve, 1000, "HANGS"))]));
+}
+
+// The error that `_destroy` reports reaches a side with its own flags.
+{
+  const donor: any = new Readable({ read() {} }).destroy();
+  await settle();
+  donor.destroyed = false;
+  const stream: any = new Duplex({ read() {}, write() {}, destroy(_error, callback) { callback(new Error("late")); } });
+  stream.on("error", (error: any) => console.log("error", error.message));
+  stream._readableState = donor._readableState;
+  stream.destroy();
+  await settle();
+  console.log(readSide(stream), "/", writeSide(stream));
 }
 
 // The body of a request that was read and put back.

@@ -28,7 +28,7 @@ pub(super) extern "C" fn ns_destroy_error_microtask(
             hidden_error_key(),
             err.get_nanbox_f64(),
         );
-        super::state_record::note_side_error_emitted(stream.get_nanbox_f64());
+        super::state_record::note_side_error_emitted(stream.get_nanbox_f64(), err.get_nanbox_f64());
         let error = super::literal_string_value(b"error");
         let _ = super::event_emitter::emit_stream_event(
             stream.get_nanbox_f64(),

@@ -916,6 +916,23 @@ extern "C" fn ns_readable_iterator_next(
         }
     }
 
+    // node's iterator also asks the writable side of a stream that was given
+    // another state: its error rejects the loop, and once destroyed it lets the
+    // loop end after what is buffered, as no 'end' has to come.
+    if super::state_record::sides_differ(stream.get_nanbox_f64())
+        && (cut || !readable_chunks_nonempty(stream.get_nanbox_f64()))
+    {
+        let error = writable_errored_value(stream.get_nanbox_f64());
+        if error.is_some() || super::state_record::readable_side_renewed(stream.get_nanbox_f64()) {
+            let error = error.map(|err| scope.root_nanbox_f64(err));
+            iterator_mark_done(iterator.get_nanbox_f64());
+            iterator_remove_listeners(iterator.get_nanbox_f64());
+            return error.map_or_else(readable_iterator_done, |err| {
+                rejected_promise(err.get_nanbox_f64())
+            });
+        }
+    }
+
     if !readable_chunks_nonempty(stream.get_nanbox_f64()) {
         if let Some(err) = readable_hidden_error(stream.get_nanbox_f64()) {
             iterator_mark_done(iterator.get_nanbox_f64());

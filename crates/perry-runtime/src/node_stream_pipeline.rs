@@ -473,9 +473,15 @@ pub(super) fn wire_pipeline_pair(src: f64, dest: f64, end_dest: bool) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let src = scope.root_nanbox_f64(src);
     let dest = scope.root_nanbox_f64(dest);
-    if source_closed_before_end(src.get_nanbox_f64()) {
-        let err =
-            errored_value(src.get_nanbox_f64()).unwrap_or_else(pipeline_premature_close_error);
+    // node's `eos` on the source also asks its writable side, whose error stays
+    // when the readable side is given another state.
+    let failed = super::state_record::sides_differ(src.get_nanbox_f64())
+        .then(|| writable_errored_value(src.get_nanbox_f64()))
+        .flatten();
+    if failed.is_some() || source_closed_before_end(src.get_nanbox_f64()) {
+        let err = failed
+            .or_else(|| errored_value(src.get_nanbox_f64()))
+            .unwrap_or_else(pipeline_premature_close_error);
         destroy_stream(dest.get_nanbox_f64(), err);
         return;
     }
