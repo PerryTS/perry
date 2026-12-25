@@ -937,6 +937,9 @@ impl Model {
         // sibling's call of `verifyColorSpace` in three.js WebGLTextures)
         // is a plain callee holder still: the runs of those functions read
         // nothing of their maker's run, so its calls keep one run per site.
+        // Rule R-GATE-CALLEE: so is a DEADARM gate copy of a plain holder
+        // (a module binding called inside an arm whose test is per run).
+        // Decided here once, from the slices, before any binding.
         let plain_obs = build_summaries(self);
         for n in 0..self.nodes.len() {
             if self.nodes[n].obs && !plain_obs.contains(&(n as NodeId)) {

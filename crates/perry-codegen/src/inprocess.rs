@@ -24,6 +24,10 @@ mod constant_relocates;
 mod dead_statepoint_tests;
 #[cfg(test)]
 mod debug_level_tests;
+mod direct_object;
+pub(crate) use direct_object::is_object;
+#[cfg(test)]
+pub(crate) use direct_object::on_the_assembly_path;
 mod equivalent_shape_bodies;
 mod function_layout;
 mod inline_frames;

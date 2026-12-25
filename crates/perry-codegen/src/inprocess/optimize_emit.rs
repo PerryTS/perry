@@ -396,10 +396,17 @@ pub(super) fn optimize_and_emit(
             .map(copy_emission_bytes)
             .map_err(|e| anyhow!("{kind:?} emission failed:\n{}", e.to_string()))
     };
-    let mut piece = emit(&tm, module)?;
+    // A debug build writes the object and its compact map in one emission
+    // (`direct_object`); the chain table goes to the rewrite with it.
+    let direct = emit_asm && opt == '0' && super::direct_object::applies(effective_target);
+    let mut piece = if direct {
+        super::direct_object::emit(&tm, module, effective_target, &inline_chains)?
+    } else {
+        emit(&tm, module)?
+    };
     // The chain table rides on the assembly to the compact-map rewrite
     // (`gc_map::INLINE_CHAIN_LINE`), which removes it.
-    if !inline_chains.is_empty() {
+    if !direct && !inline_chains.is_empty() {
         if piece.last().is_some_and(|b| *b != b'\n') {
             piece.push(b'\n');
         }

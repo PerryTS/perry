@@ -1125,15 +1125,18 @@ pub(super) fn promote_cpu_baseline_env(args: &CompileArgs) {
 ///
 /// Precedence: an explicit `PERRY_LL_OPT_LEVEL`, then `--debug`, then
 /// `PERRY_DEBUG_BUILD`, then perry.toml `[build] debug`.
+///
+/// A debug build also bounds the whole-program analysis
+/// ([`super::debug_facts_budget`]), at every optimization level.
 pub(super) fn promote_debug_build_env(args: &CompileArgs) {
-    let exported = std::env::var("PERRY_LL_OPT_LEVEL").ok();
-    let level = knob_level(exported.as_deref(), || {
-        let env = std::env::var("PERRY_DEBUG_BUILD").ok();
-        debug_build_requested(args.debug, env.as_deref(), || {
-            let root = find_project_root_for_resources(&args.input, true);
-            std::fs::read_to_string(root.join("perry.toml")).ok()
-        })
+    let env = std::env::var("PERRY_DEBUG_BUILD").ok();
+    let debug = debug_build_requested(args.debug, env.as_deref(), || {
+        let root = find_project_root_for_resources(&args.input, true);
+        std::fs::read_to_string(root.join("perry.toml")).ok()
     });
+    super::debug_facts_budget::apply(args, debug);
+    let exported = std::env::var("PERRY_LL_OPT_LEVEL").ok();
+    let level = knob_level(exported.as_deref(), || debug);
     if let Some(level) = level {
         unsafe { std::env::set_var("PERRY_LL_OPT_LEVEL", level) };
         DEBUG_KNOB_SET_LEVEL.store(true, Ordering::Relaxed);
@@ -1154,16 +1157,17 @@ static DEBUG_KNOB_SET_LEVEL: AtomicBool = AtomicBool::new(false);
 
 /// The variables the debug knob added to this process. A program Perry starts
 /// must not inherit them. A value the user exported is not listed.
-pub(crate) fn debug_knob_env() -> &'static [&'static str] {
-    knob_env(DEBUG_KNOB_SET_LEVEL.load(Ordering::Relaxed))
+pub(crate) fn debug_knob_env() -> Vec<&'static str> {
+    let mut names = knob_env(DEBUG_KNOB_SET_LEVEL.load(Ordering::Relaxed));
+    names.extend(super::debug_facts_budget::knob_variable());
+    names
 }
 
-fn knob_env(set_level: bool) -> &'static [&'static str] {
-    if set_level {
-        &["PERRY_LL_OPT_LEVEL"]
-    } else {
-        &[]
-    }
+fn knob_env(set_level: bool) -> Vec<&'static str> {
+    set_level
+        .then_some("PERRY_LL_OPT_LEVEL")
+        .into_iter()
+        .collect()
 }
 
 /// Keeps [`debug_knob_env`] out of the environment `command` passes on.

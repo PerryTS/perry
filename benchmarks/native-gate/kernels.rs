@@ -200,7 +200,11 @@ impl Tree {
             if *g == 1 {
                 let i = leaf_lower(g, k);
                 let is_found = i < *g.add(1) && *g.add(4 + 2 * i as usize) == k;
-                return if is_found { *g.add(5 + 2 * i as usize) + 1 } else { 0 };
+                return if is_found {
+                    *g.add(5 + 2 * i as usize) + 1
+                } else {
+                    0
+                };
             }
             p = *g.add(5 + 2 * child_index(g, k) as usize);
         }
@@ -209,7 +213,11 @@ impl Tree {
 
 unsafe fn k9(n: u64, seed: u32) -> u64 {
     let mut pages = vec![0u32; MAX_PAGES * PAGE_WORDS];
-    let mut tree = Tree { pages: pages.as_mut_ptr(), next: 0, root: 0 };
+    let mut tree = Tree {
+        pages: pages.as_mut_ptr(),
+        next: 0,
+        root: 0,
+    };
     tree.root = tree.new_page(1);
     let (mut x, mut s) = (seed, 0u32);
     for i in 0..n {

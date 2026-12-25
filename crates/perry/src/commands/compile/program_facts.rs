@@ -23,7 +23,7 @@
 //!   nothing; past the budget the program is compiled with no facts (correct,
 //!   slower), the build finishes (exit 0) and one warning says so
 //!   ([`budget_warning`]). There is no cheaper mode to switch to (owner
-//!   2026-12-12).
+//!   2026-12-12). A debug build sets its own budget (`debug_facts_budget`);
 //! - `PERRY_FACTS_MAX_PTS` (default none): the same limit on points-to
 //!   entries (and nodes = entries / 8);
 //! - `PERRY_FACTS_BUDGET_SECS` (default off): an optional wall-clock bound;
@@ -45,6 +45,7 @@
 //! builtin or program class or object, so no fact is withheld or guarded
 //! for it.
 
+use super::debug_facts_budget::{self, Memory, Stage};
 use perry_wpfacts::elide_enabled;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
@@ -380,6 +381,16 @@ pub(crate) fn budget_warning(budget: u64, work: u64, secs: f64, pts_limit: bool)
     )
 }
 
+/// What a stopped facts phase prints: one line under the debug build's own
+/// budget (the stop is expected there), else [`budget_warning`].
+fn limit_message(budget: u64, work: u64, secs: f64, pts_limit: bool) -> String {
+    if debug_facts_budget::active() && !pts_limit {
+        debug_facts_budget::message(false, &grouped(budget))
+    } else {
+        budget_warning(budget, work, secs, pts_limit)
+    }
+}
+
 /// The wall-clock bound's message (`PERRY_FACTS_BUDGET_SECS`).
 fn time_budget_warning(secs: u64) -> String {
     format!(
@@ -481,12 +492,30 @@ pub(crate) fn run(
         return None;
     }
     let started = std::time::Instant::now();
+    let memory = Memory::open(
+        Stage::Solve,
+        cache_dir,
+        modules,
+        &roots,
+        &format!("{target:?} {dynamic_code} {data_url_import} {node_addons}"),
+    );
+    // A debug build whose analysis ran out before: no attempt, no facts.
+    if memory.as_ref().is_some_and(Memory::ran_out) {
+        stopped(
+            debug_facts_budget::message(true, &grouped(work_budget())),
+            "skipped: past the debug build's budget in an earlier build",
+        );
+        return None;
+    }
     // The compile's activation pass stopped at the limit (`activation`):
     // the phase claims nothing, so the solve is not run.
     if let Some(a) = activation.as_ref().filter(|a| a.bound_error().is_some()) {
         let pts = a.bound_error().is_some_and(|e| !e.contains("max_work"));
+        if let Some(memory) = memory.as_ref().filter(|_| !pts) {
+            memory.remember();
+        }
         stopped(
-            budget_warning(activation_budget(), a.work(), a.secs(), pts),
+            limit_message(activation_budget(), a.work(), a.secs(), pts),
             "the activation pass stopped at its limit",
         );
         if std::env::var("PERRY_FACTS_ONLY").is_ok_and(|v| v == "1") {
@@ -654,12 +683,16 @@ pub(crate) fn run(
     // compiled with no facts (`stats.aborted`; `run` returns `None` below,
     // as with the pass off) and the build goes on.
     if let Some(e) = pf.bound_error.as_deref() {
+        let pts = !e.contains("max_work");
+        if let Some(memory) = memory.as_ref().filter(|_| !pts) {
+            memory.remember();
+        }
         stopped(
-            budget_warning(
+            limit_message(
                 work_budget(),
                 pf.stats.phase_work,
                 activation_secs + started.elapsed().as_secs_f64(),
-                !e.contains("max_work"),
+                pts,
             ),
             "stopped at its limit",
         );
@@ -2295,8 +2328,21 @@ pub(crate) fn activation(
     roots: Vec<String>,
     node_addons: bool,
     native_externs: perry_wpfacts::NativeExterns,
+    cache_dir: &Path,
 ) -> Option<perry_wpfacts::Activation> {
     if !perry_wpfacts::enabled_from_env() {
+        return None;
+    }
+    let memory = Memory::open(
+        Stage::Activation,
+        cache_dir,
+        modules,
+        &roots,
+        &format!("{dynamic_code} {data_url_import} {node_addons}"),
+    );
+    // It ran out in an earlier debug build: every dynamic edge stays, as
+    // with a stopped pass, and `run` finds the same outcome.
+    if memory.as_ref().is_some_and(Memory::ran_out) {
         return None;
     }
     let cfg = perry_wpfacts::FactsConfig {
@@ -2402,6 +2448,13 @@ pub(crate) fn activation(
         .map(|(p, m)| (p.clone(), m.as_ref()))
         .collect();
     let activation = perry_wpfacts::activation(&list, &cfg);
+    if let Some(memory) = memory.filter(|_| {
+        activation
+            .bound_error()
+            .is_some_and(|e| e.contains("max_work"))
+    }) {
+        memory.remember();
+    }
     Some(activation)
 }
 

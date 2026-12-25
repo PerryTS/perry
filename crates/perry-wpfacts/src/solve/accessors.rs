@@ -427,7 +427,7 @@ impl Model {
 
     /// The sub-group key of a hit from `origin`: the key its getter's run
     /// has (`bind_layout`); one per group in the finite fallback domain.
-    fn acc_lay(&self, origin: Tok) -> u32 {
+    pub(super) fn acc_lay(&self, origin: Tok) -> u32 {
         match self.finite_fallback {
             true => crate::summary::LAY_NONE,
             false => self.recv_lay(origin),
@@ -462,8 +462,14 @@ impl Model {
         s.ar
     }
 
-    /// A solver-made call an accessor group runs.
-    fn acc_call(&mut self, this: NodeId, args: Vec<NodeId>, ret: NodeId, region: NodeId) -> CallId {
+    /// A solver-made call an accessor runs.
+    pub(super) fn acc_call(
+        &mut self,
+        this: NodeId,
+        args: Vec<NodeId>,
+        ret: NodeId,
+        region: NodeId,
+    ) -> CallId {
         let call = self.calls.len() as CallId;
         self.calls.push(CallSite {
             arg_list: crate::model::ArgList::Complete,

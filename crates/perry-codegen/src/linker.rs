@@ -934,6 +934,11 @@ pub(crate) fn finish_native_emission(
     if !clang_args.iter().any(|a| a == "-S") {
         return Ok(bytes);
     }
+    // A debug build's unit is already an object with its compact map
+    // (`inprocess::direct_object`).
+    if crate::inprocess::is_object(&bytes) {
+        return Ok(bytes);
+    }
     let pid = std::process::id();
     let counter = TEMP_NONCE_COUNTER.fetch_add(1, Ordering::Relaxed);
     let scratch = std::env::temp_dir().join(format!("perry_native_asm_{pid:x}_{counter:x}"));
@@ -1142,7 +1147,14 @@ fn compile_ll_inprocess_in(
         }
         // Statepoint plans ask for `-S`: #7314's compact-map rewriter operates
         // on assembly. Rewrite and assemble those bytes before returning them.
-        Ok(mut pieces) if plan.asm_path.is_some() => {
+        // Not a debug build's unit: that one is an object with its map already
+        // (`inprocess::direct_object`) and takes the arm below.
+        Ok(mut pieces)
+            if plan.asm_path.is_some()
+                && !pieces
+                    .last()
+                    .is_some_and(|piece| crate::inprocess::is_object(piece)) =>
+        {
             let bytes = pieces.pop().expect("one piece");
             let asm_path = plan.asm_path.as_ref().expect("checked");
             if let Some(parent) = asm_path.parent() {
