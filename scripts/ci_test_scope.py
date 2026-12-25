@@ -24,6 +24,7 @@ are always excluded. The shared list lives in `workspace-architecture.json`;
 `perry-runtime` is included when affected and runs single-threaded separately.
 
 Usage:  <changed-files> | python3 scripts/ci_test_scope.py [--full]
+        <packages> | python3 scripts/ci_test_scope.py --with-tests [--targets]
 """
 import json
 import os
@@ -130,6 +131,12 @@ def _reverse_dep_closure(md, seeds):
     return affected
 
 
+def _has_lib(package):
+    # Cargo reports an explicit crate-type as the kind (e.g. stdlib's rlib).
+    library_kinds = {"lib", "rlib", "staticlib", "dylib", "cdylib", "proc-macro"}
+    return any(library_kinds.intersection(t["kind"]) for t in package["targets"])
+
+
 def _has_lib_mode() -> int:
     """Exit 0 if any package named on stdin has a library target, else exit 1.
 
@@ -139,21 +146,14 @@ def _has_lib_mode() -> int:
     """
     names = set(sys.stdin.read().split())
     md = _load_metadata()
-    # Cargo reports an explicit crate-type as the kind (e.g. stdlib's rlib),
-    # rather than always spelling library targets "lib".
-    library_kinds = {"lib", "rlib", "staticlib", "dylib", "cdylib", "proc-macro"}
-    has = any(
-        any(library_kinds.intersection(t["kind"]) for t in p["targets"])
-        for p in md["packages"]
-        if p["name"] in names
-    )
+    has = any(_has_lib(p) for p in md["packages"] if p["name"] in names)
     return 0 if has else 1
 
 
 _TEST_ATTR = re.compile(r"#\[\s*(?:tokio::)?test\b")
 
 
-def _with_tests_mode() -> int:
+def _with_tests_mode(targets=False) -> int:
     """Print the subset of stdin package names whose source contains unit tests.
 
     The per-PR fast path serializes test-binary links to avoid OOM (each crate's
@@ -189,7 +189,10 @@ def _with_tests_mode() -> int:
             if has_test:
                 break
         if has_test:
-            print(p["name"])
+            if targets:
+                print(p["name"], "--lib --bins" if _has_lib(p) else "--bins")
+            else:
+                print(p["name"])
     return 0
 
 
@@ -197,7 +200,7 @@ def main() -> int:
     if "--has-lib" in sys.argv:
         return _has_lib_mode()
     if "--with-tests" in sys.argv:
-        return _with_tests_mode()
+        return _with_tests_mode(targets="--targets" in sys.argv)
 
     full = "--full" in sys.argv
     changed = [line.strip() for line in sys.stdin if line.strip()]
