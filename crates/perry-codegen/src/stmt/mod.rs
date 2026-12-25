@@ -11,6 +11,9 @@ use crate::expr::{lower_expr, lower_expr_value, materialize_js_value, FnCtx};
 use crate::native_value::{LoweredValue, MaterializationReason};
 use crate::types::DOUBLE;
 
+mod array_pattern;
+#[cfg(test)]
+mod array_pattern_tests;
 pub(crate) mod binding_cell;
 #[cfg(test)]
 mod binding_cell_tests;
@@ -393,6 +396,17 @@ fn lower_stmts_list(
         // unrolled loop) proves its indices against the length once, at its
         // top, like a loop region does per loop.
 
+        if !born {
+            if let Some(len) = array_pattern::try_lower(ctx, &stmts[i..limit])? {
+                if emit_shadow_clears && !ctx.block().is_terminated() {
+                    for lowered in i..i + len {
+                        emit_shadow_clears_after_stmt(ctx, lowered);
+                    }
+                }
+                i += len;
+                continue;
+            }
+        }
         // A run of closure declarations bound in scope slots is born from one
         // table; each declaration is then lowered as usual, minus its birth.
         if !born {
