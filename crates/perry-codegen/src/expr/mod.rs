@@ -3589,7 +3589,9 @@ mod fs_await;
 #[cfg(test)]
 mod hit_path_tests;
 pub(crate) mod index_get;
-pub(crate) use index_get::guarded_array::emit_spread_stack_admission;
+pub(crate) use index_get::guarded_array::{
+    emit_dense_prefix_elements, emit_spread_stack_admission,
+};
 mod await_site;
 pub(crate) mod booleans;
 #[cfg(test)]
