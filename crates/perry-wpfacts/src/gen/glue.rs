@@ -316,6 +316,7 @@ impl<'a> Gen<'a> {
         object: Option<NodeId>,
         args: Vec<NodeId>,
         source_args: &[Expr],
+        byte_offset: u32,
     ) -> NodeId {
         let arg = |i: usize| args.get(i).copied();
         match method {
@@ -346,6 +347,9 @@ impl<'a> Gen<'a> {
                         .top_val("collectionWalkIterator without its constants");
                 };
                 let of = if *set { RecordOf::Set } else { RecordOf::Map };
+                self.m
+                    .collection_walks
+                    .push((fx.module, byte_offset, v, of));
                 let mut v = self.record_entry(v, of);
                 let called = match view {
                     0 => None,

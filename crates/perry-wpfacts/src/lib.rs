@@ -22,6 +22,7 @@ mod born_with;
 mod builtins;
 pub mod call_kinds;
 pub mod canonical_numbers;
+mod collection_walks;
 mod const_arrays;
 mod const_numbers;
 mod copies;
@@ -1869,6 +1870,12 @@ fn compute_act<'a>(
         cfg.diagnostics.then_some(&mut rep_probe),
     );
     laps.lap("gen-sources");
+    collection_walks::collect(
+        &g,
+        &mut bindings,
+        cfg.sabotage.as_deref() == Some("collection-walk"),
+    );
+    laps.lap("collection-walks");
     quiet_sites::collect(
         &g,
         &sites,

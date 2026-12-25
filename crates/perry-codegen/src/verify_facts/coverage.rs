@@ -101,6 +101,9 @@ pub(crate) enum Fact {
     /// RAYBOX15: a read is `undefined` because no receiver class has the key,
     /// on the instance or on its chain (`verify_facts::absent`).
     AbsentKey,
+    /// A for-of over a source annotated `Map` or `Set` reads that
+    /// collection's entries without asking (wpfacts `collection_walks`).
+    CollectionWalk,
 }
 impl Fact {
     pub(super) fn name(self) -> &'static str {
@@ -171,6 +174,7 @@ impl Fact {
             Self::Lifetime => "lifetime",
             Self::HeldExtent => "held extent",
             Self::AbsentKey => "absent key",
+            Self::CollectionWalk => "collection walk",
         }
     }
 }

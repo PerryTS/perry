@@ -325,7 +325,14 @@ fn method_map_destructuring_preserves_key_and_value_types() {
 /// otherwise, in one loop with one copy of the body.
 #[test]
 fn a_collection_loop_steps_an_own_iterator_in_the_same_loop() {
-    let heads = ["const x", "const [x]", "const [, x]", "const [[x]]", "const { x }", "let x"];
+    let heads = [
+        "const x",
+        "const [x]",
+        "const [, x]",
+        "const [[x]]",
+        "const { x }",
+        "let x",
+    ];
     let loops = heads.iter().flat_map(|h| {
         let body = "{ console.log(\"body\", x); }";
         [
@@ -336,10 +343,81 @@ fn a_collection_loop_steps_an_own_iterator_in_the_same_loop() {
     for src in loops {
         for src in [src.clone(), format!("function f() {{ {src} }} f();")] {
             let hir = format!("{:?}", lower(&src));
-            for (what, times) in [("\"collectionWalkIterator\"", 1), ("\"iteratorStep\"", 1), ("\"body\"", 1)] {
+            for (what, times) in [
+                ("\"collectionWalkIterator\"", 1),
+                ("name: \"__walk_next_", 1),
+                ("\"body\"", 1),
+            ] {
                 assert_eq!(hir.matches(what).count(), times, "{what} in:\n{src}");
             }
-            assert!(!hir.contains("MapEntries") && !hir.contains("SetValues"), "a snapshot in:\n{src}");
+            assert!(
+                !hir.contains("MapEntries") && !hir.contains("SetValues"),
+                "a snapshot in:\n{src}"
+            );
+        }
+    }
+}
+
+/// A loop the facts prove is the index loop alone: no question, no iterator,
+/// no close wrapper, and a Map's pair is a plain array literal. `check` keeps
+/// the question as an assertion; an unproven loop is left as it is.
+#[test]
+fn a_proven_collection_loop_is_the_index_loop() {
+    let heads = [
+        "const x",
+        "const [x]",
+        "const [, x]",
+        "const [[x]]",
+        "const { x }",
+    ];
+    let bodies = [
+        "{ console.log(x); }",
+        "{ if (x) break; if (!x) continue; console.log(x); }",
+    ];
+    for (head, body) in heads.iter().flat_map(|h| bodies.map(|b| (h, b))) {
+        for src in [
+            map_src(&format!("for ({head} of m) {body}")),
+            set_src(&format!("for ({head} of s) {body}")),
+            map_src(&format!(
+                "function f() {{ outer: for ({head} of m) {{ for (;;) {{ if (x) continue outer; return x; }} }} }} f();"
+            )),
+            map_src(&format!("const f = () => {{ for ({head} of m) {body} }}; f();")),
+        ] {
+            let asked = lower(&src);
+            let text = format!("{asked:?}");
+            assert!(text.contains("\"collectionWalkIterator\""), "{src}");
+            let offsets = (1..=src.len() as u32 + 1).collect::<std::collections::BTreeSet<_>>();
+
+            let mut other = lower(&src);
+            let none = std::collections::BTreeSet::from([u32::MAX]);
+            assert_eq!(
+                crate::collection_walk::take_index_walks(&mut other, &none, false),
+                0
+            );
+            let other = format!("{other:?}");
+            assert_eq!(other.matches("\"collectionWalkIterator\"").count(), 1);
+
+            let mut proven = lower(&src);
+            assert_eq!(
+                crate::collection_walk::take_index_walks(&mut proven, &offsets, false),
+                1,
+                "{src}"
+            );
+            let hir = format!("{proven:?}");
+            // An array pattern over an item steps that item's iterator.
+            let nested = head.contains("[[") || (src.contains("Set") && head.contains('['));
+            let protocol = ["iteratorStep", "iteratorClose", "Try {"];
+            let gone = ["collectionWalk", "arrayRecordForValue", "__walk_"];
+            for gone in gone.iter().chain(protocol.iter().filter(|_| !nested)) {
+                assert!(!hir.contains(gone), "{gone} in:\n{src}\n{hir}");
+            }
+            assert!(hir.contains("cursor_next"), "{src}");
+
+            let mut checked = lower(&src);
+            crate::collection_walk::take_index_walks(&mut checked, &offsets, true);
+            let hir = format!("{checked:?}");
+            assert_eq!(hir.matches("\"collectionWalkProven\"").count(), 1, "{src}");
+            assert!(!hir.contains("__walk_"), "{src}");
         }
     }
 }

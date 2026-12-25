@@ -231,6 +231,15 @@ pub(super) fn run(
         let locals = super::super::program_facts::trunc_locals(&program_facts, path);
         perry_hir::trunc_writes::wrap_trunc_writes(module, &locals);
     }
+    // A loop over a proven Map or Set reads its entries and nothing else.
+    for (path, module) in ctx.native_modules.iter_mut() {
+        let walks = super::super::program_facts::index_walks(&program_facts, path);
+        perry_hir::collection_walk::take_index_walks(
+            module,
+            &walks,
+            perry_codegen::verify_facts::enabled(),
+        );
+    }
     // The optional-feature scan read each pair as its intrinsic arm
     // (`feature_detect::detect_program_optional_feature_usage`); a module
     // whose pick keeps a generic call, or whose pairs stay for codegen, is

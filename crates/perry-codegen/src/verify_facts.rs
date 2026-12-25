@@ -643,6 +643,8 @@ pub(crate) fn check(
     ctx.block().call(result, name, &operands)
 }
 
+mod collection_walk;
+pub(crate) use collection_walk::collection_walk;
 mod native;
 pub(crate) use native::native_return;
 
