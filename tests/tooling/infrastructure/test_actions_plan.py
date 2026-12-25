@@ -132,6 +132,49 @@ class CategoryRoutingTests(unittest.TestCase):
         self.assertIn("gc-ratchet",selected_ids)
         self.assertEqual(selected("gc","pull_request",{"action":"labeled","label":{"name":"skip-changelog"},"pull_request":{"base":{"ref":"main"},"labels":[{"name":"run-extended-tests"}]}},paths=["crates/perry-runtime/src/gc/mod.rs"]),[])
 
+    def test_component_check_analyzes_both_variants_in_a_single_pass(self):
+        import os
+        import subprocess
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for target in ("target", "target-instr"):
+                lib = root / target / "perry-dev"
+                lib.mkdir(parents=True)
+                (lib / "libperry_runtime.a").touch()
+                (lib / "libperry_stdlib.a").touch()
+            native = root / "target/perry-dev"
+            manifest = native / "build/perry-runtime-test/out/realm-v1.json"
+            manifest.parent.mkdir(parents=True)
+            manifest.touch()
+
+            def tool(path, body):
+                path.write_text("#!/bin/bash\nset -eu\n" + body)
+                path.chmod(0o755)
+
+            for name in ("cargo", "rustup", "python3"):
+                tool(root / name, "exit 0")
+            tool(native / "perry-gc-effects", """
+                echo "$1" >> "$CARGO_TARGET_DIR/calls"
+                if [[ $1 == held ]]; then
+                  echo held-ok
+                  exit "${HELD_EXIT:-0}"
+                fi
+                test -f "$2/libperry_runtime.a"
+                test -f "$2/libperry_runtime_instr.a"
+            """)
+            env = dict(os.environ, PATH=tmp + os.pathsep + os.environ["PATH"],
+                       CARGO_TARGET_DIR=str(root / "target"), PERRY_INSTR_TARGET_DIR=str(root / "target-instr"),
+                       COMPONENT_CHECK_UNIT_TESTS="0", WASI_SDK_PATH=tmp, CC_wasm32_wasip2="clang")
+            for held_exit in ("0", "1"):
+                calls = root / "target/calls"
+                calls.write_text("")
+                result = subprocess.run(["bash", "scripts/component_check.sh"], capture_output=True,
+                                        text=True, env=dict(env, HELD_EXIT=held_exit))
+                self.assertEqual(result.returncode == 0, held_exit == "0", result.stdout + result.stderr)
+                self.assertEqual(calls.read_text().splitlines(), ["sidecars", "held"])
+
     def test_component_and_wasi_evidence_changes_select_wasi_suite(self):
         event = {"action": "synchronize", "pull_request": {
             "base": {"ref": "main"}, "labels": [{"name": "run-extended-tests"}]}}
