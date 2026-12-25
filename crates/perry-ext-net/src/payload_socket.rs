@@ -1065,9 +1065,14 @@ pub(crate) fn write(owner: f64, chunk: f64, encoding: f64, callback: f64) -> f64
     } else {
         encoding.get()
     };
-    let bytes =
-        unsafe { crate::jsvalue::jsvalue_to_encoded_socket_bytes(chunk.get(), encoding_value) }
-            .unwrap_or_default();
+    let bytes = unsafe {
+        // Of the socket itself: a TLS socket over another one has its own.
+        let default = p::socket_link(owner.get())
+            .and_then(|own| p::socket_ptr(own))
+            .map_or(0, |payload| (*payload).ext.default_encoding);
+        crate::jsvalue::socket_write_bytes(chunk.get(), encoding_value, default)
+    }
+    .unwrap_or_default();
     // SAFETY: The receiver is rooted and projection validates its agent, family and open lifecycle;
     // the pointer is consumed before allocation/JS or freshly projected afterward.
     let window = match unsafe { super::native_transport::transport_window(owner.get()) } {
@@ -1915,6 +1920,20 @@ pub(crate) fn set_encoding(owner: f64, encoding: f64) -> f64 {
         if let Ok(payload) = p::socket_ptr(socket) {
             (*payload).ext.encoding = Some(encoding);
             (*payload).ext.undecoded.clear();
+        }
+    }
+    owner.get()
+}
+
+pub(crate) fn set_default_encoding(owner: f64, encoding: f64) -> f64 {
+    let scope = TransientRootScope::enter();
+    let owner = scope.root_nanbox(owner);
+    // SAFETY: The argument is a live JS value on this agent; validation finishes before any payload
+    // projection, whose access ends before allocation or JS.
+    unsafe {
+        let encoding = crate::jsvalue::default_encoding_tag(encoding);
+        if let Ok(payload) = p::socket_link(owner.get()).and_then(|own| p::socket_ptr(own)) {
+            (*payload).ext.default_encoding = encoding;
         }
     }
     owner.get()

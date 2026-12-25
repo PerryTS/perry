@@ -57,6 +57,8 @@ pub(crate) struct StreamState {
     end: Option<u64>,
     position: u64,
     encoding: Option<String>,
+    /// The encoding tag of a string that `write()` gets without one.
+    default_encoding: i32,
     auto_close: bool,
     emit_close: bool,
     listeners: StdHashMap<String, Vec<StreamListener>>,
@@ -233,6 +235,7 @@ impl StreamState {
             end: None,
             position: 0,
             encoding: None,
+            default_encoding: 0,
             auto_close: true,
             emit_close: true,
             listeners: StdHashMap::new(),
@@ -393,15 +396,8 @@ pub(crate) fn bytes_from_value(v: f64) -> Vec<u8> {
                     .unwrap_or_default()
             });
         }
-        // A short string carries inline bytes, not a heap pointer.
-        let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
-        match crate::string::str_bytes_from_jsvalue(v, &mut scratch) {
-            Some((ptr, len)) if !ptr.is_null() => {
-                std::slice::from_raw_parts(ptr, len as usize).to_vec()
-            }
-            _ => Vec::new(),
-        }
     }
+    bytes_from_string_value(v, 0)
 }
 
 pub(in crate::fs) fn is_direct_write_data(value: f64) -> bool {
@@ -453,12 +449,20 @@ fn bytes_from_buffer_value(value: f64) -> Vec<u8> {
     })
 }
 
+/// The bytes of a string of either representation; empty for any other value.
 fn bytes_from_string_value(value: f64, encoding_tag: i32) -> Vec<u8> {
-    let buf = crate::buffer::js_buffer_from_value(value.to_bits() as i64, encoding_tag);
-    if buf.is_null() {
-        return Vec::new();
+    let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+    match crate::string::str_bytes_ascii_from_jsvalue(value, &mut scratch) {
+        Some((ptr, len, ascii)) if !ptr.is_null() => {
+            // SAFETY: Nothing allocates in the JS heap while the slice is read.
+            let text = unsafe { std::slice::from_raw_parts(ptr, len as usize) };
+            if ascii && encoding_tag == 0 {
+                return text.to_vec();
+            }
+            crate::buffer::string_bytes_in_encoding(text, encoding_tag).into_owned()
+        }
+        _ => Vec::new(),
     }
-    bytes_from_buffer_value(crate::value::js_nanbox_pointer(buf as i64))
 }
 
 mod write_file_input;
@@ -1054,6 +1058,11 @@ fn call_stream_callback1(callback: f64, arg: f64) {
     }
 }
 
+mod write_encoding;
+use write_encoding::{
+    checked_encoding_option, chunk_bytes, default_encoding_tag,
+    write_stream_set_default_encoding_impl,
+};
 mod write_turn;
 use write_turn::{schedule_next_write_stream_step, schedule_write_stream_turn};
 
@@ -1074,7 +1083,7 @@ pub(crate) extern "C" fn write_stream_write_impl(
     // Decoding the chunk can allocate; the callback outlives that.
     let scope = crate::gc::RuntimeHandleScope::new();
     let callback = scope.root_nanbox_f64(callback.unwrap_or_else(undefined_value));
-    let bytes = bytes_from_value(chunk_value);
+    let bytes = chunk_bytes(id, chunk_value, encoding);
     // #9493: accept the chunk into the queue and answer the back-pressure
     // question from the queued length, as Node does; the write itself runs on
     // a later turn.
@@ -1094,6 +1103,7 @@ pub(crate) extern "C" fn write_stream_write_impl(
         Some(!over_hwm)
     });
     let Some((below_hwm, props)) = accepted else {
+        refuse_write(id, callback.get_nanbox_f64());
         return bool_value(false);
     };
     update_common_props(&props);
@@ -1113,7 +1123,8 @@ pub(crate) extern "C" fn write_stream_end_impl(
     let (chunk_value, callback) = normalize_write_args(chunk, encoding, cb);
     let scope = crate::gc::RuntimeHandleScope::new();
     let callback = scope.root_nanbox_f64(callback.unwrap_or_else(undefined_value));
-    let bytes = chunk_value.map(bytes_from_value);
+    let bytes = chunk_value.map(|chunk| chunk_bytes(id, chunk, encoding));
+    let writes = bytes.is_some();
     let accepted = with_stream_props_mut(id, |state| {
         if state.kind != StreamKind::Write || state.ended || state.destroyed || state.closed {
             return None;
@@ -1138,6 +1149,9 @@ pub(crate) extern "C" fn write_stream_end_impl(
         // then, as in Node.
         schedule_write_stream_turn(id);
     } else {
+        if writes {
+            refuse_write(id, callback.get_nanbox_f64());
+        }
         emit_stored_error(id);
     }
     current_receiver_value(this)
@@ -1261,6 +1275,17 @@ pub(crate) extern "C" fn write_stream_close_impl(
     }
     write_stream_destroy_by_id(id);
     current_receiver_value(this)
+}
+
+/// `process.nextTick(callback, err)` for a write after `end()` or `destroy()`.
+fn refuse_write(id: usize, callback: f64) {
+    if is_callable_value(callback) {
+        let ended = STREAM_REGISTRY.with(|registry| {
+            let registry = registry.borrow();
+            registry.get(&id).is_some_and(|state| state.ended)
+        });
+        crate::node_stream::queue_refused_write(callback, ended);
+    }
 }
 
 fn write_stream_destroy_by_id(id: usize) {
@@ -1456,7 +1481,11 @@ fn stream_on_common(id: usize, event_value: f64, cb: f64, once: bool) {
 
 fn create_write_stream_with_state(state: StreamState) -> f64 {
     let id = alloc_stream(state);
-    let method_funcs: [(&str, *const crate::closure::JsFunctionInfo); 11] = [
+    let method_funcs: [(&str, *const crate::closure::JsFunctionInfo); 12] = [
+        (
+            "setDefaultEncoding",
+            crate::fn_info!(write_stream_set_default_encoding_impl, 1; with_declared(1)),
+        ),
         (
             "write",
             crate::fn_info!(write_stream_write_impl, 3; with_declared(3)),

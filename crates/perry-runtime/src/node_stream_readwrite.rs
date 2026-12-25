@@ -1126,14 +1126,6 @@ pub(super) fn drain_readable_from_events(stream: f64) {
     if !readable_is_flowing(s.get_nanbox_f64()) || stream_destroyed(s.get_nanbox_f64()) {
         return;
     }
-    if stream_listener_count_for_event(s.get_nanbox_f64(), literal_string_value(b"data")) == 0
-        && stream_listener_count_for_event(s.get_nanbox_f64(), literal_string_value(b"end")) == 0
-        && crate::array::js_array_length(raw_ptr_from_value(pipe_destinations(s.get_nanbox_f64()))
-            as *const crate::array::ArrayHeader)
-            == 0
-    {
-        return;
-    }
     // Pushed chunks wait in the pending list too, and only the flow takes them
     // off both lists: the copy below would hand them out twice.
     let pending = pending_readable_chunk_count(s.get_nanbox_f64());
@@ -2050,14 +2042,11 @@ pub(super) fn normalize_readable_from_input(iterable: f64) -> NormalizedReadable
     }
     #[cfg(test)]
     if super::native_hooks::stream_sabotage("eager_iterator_from") {
-        if let Some((chunks, source_iterator)) =
-            flatten_async_iterable_with_source(value.get_nanbox_f64())
-        {
-            return NormalizedReadableInput {
-                chunks: box_pointer(chunks.cast()),
-                source_iterator,
-            };
-        }
+        let source = crate::symbol::js_get_iterator(value.get_nanbox_f64());
+        return NormalizedReadableInput {
+            chunks: box_pointer(crate::array::js_iterator_to_array(source).cast()),
+            source_iterator: Some(source),
+        };
     }
     // A Readable drives next() only as its readable credit permits. Draining
     // generators into an array here bypasses backpressure and leaves their

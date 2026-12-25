@@ -6,17 +6,29 @@ use super::*;
 use crate::closure::{js_closure_get_capture_f64, ClosureHeader};
 
 /// The Duplex of `Duplex.from`. A side it has no body for was never open, as
-/// with the constructor option: the other side's end closes the stream.
-fn duplex_from_sides(readable: bool, writable: bool) -> f64 {
+/// with the constructor option: the other side's end closes the stream. Its
+/// writable side is in object mode when `sink` is.
+fn duplex_from_sides(readable: bool, sink: Option<f64>) -> f64 {
+    let on = |on| f64::from_bits(if on { TAG_TRUE } else { TAG_FALSE });
     let scope = crate::gc::RuntimeHandleScope::new();
-    let options = scope.root_nanbox_f64(readable_from_options(f64::from_bits(TAG_UNDEFINED)));
-    if !readable {
-        crate::runtime_state_key!(b"readable")
-            .write_value(options.get_nanbox_f64(), f64::from_bits(TAG_FALSE));
+    let sink = sink.map(|sink| scope.root_nanbox_f64(sink));
+    let options = crate::object::js_object_alloc_plain(4);
+    let options = scope.root_nanbox_f64(box_pointer(options.cast()));
+    if readable {
+        crate::runtime_state_key!(b"readableObjectMode")
+            .write_value(options.get_nanbox_f64(), on(true));
+        crate::runtime_state_key!(b"readableHighWaterMark")
+            .write_value(options.get_nanbox_f64(), 1.0);
+    } else {
+        crate::runtime_state_key!(b"readable").write_value(options.get_nanbox_f64(), on(false));
     }
-    if !writable {
-        crate::runtime_state_key!(b"writable")
-            .write_value(options.get_nanbox_f64(), f64::from_bits(TAG_FALSE));
+    if let Some(sink) = &sink {
+        let mode = crate::runtime_state_key!(b"writableObjectMode");
+        let objects = mode.read_value(sink.get_nanbox_f64());
+        let objects = on(crate::value::js_is_truthy(objects) != 0);
+        mode.write_value(options.get_nanbox_f64(), objects);
+    } else {
+        crate::runtime_state_key!(b"writable").write_value(options.get_nanbox_f64(), on(false));
     }
     js_node_stream_duplex_new(options.get_nanbox_f64())
 }
@@ -46,7 +58,7 @@ extern "C" fn duplex_half_closed(
     let duplex = scope.root_nanbox_f64(js_closure_get_capture_f64(closure, 0));
     let half = js_closure_get_capture_f64(closure, 1);
     let early = if js_closure_get_capture_f64(closure, 2).to_bits() == TAG_TRUE {
-        !has_truthy_hidden(half, hidden_finish_emitted_key())
+        !sink_finished(half)
     } else {
         source_closed_before_end(half)
     };
@@ -69,14 +81,24 @@ fn watch_duplex_half(
         crate::fn_info!(duplex_half_failed, 1; with_declared(1)),
         &[duplex],
     );
-    add_rooted_listener(half, b"error", &failed);
+    destination_listener(
+        half.get_nanbox_f64(),
+        b"error",
+        failed.get_nanbox_f64(),
+        false,
+    );
     let is_sink = scope.root_nanbox_f64(f64::from_bits(if is_sink { TAG_TRUE } else { TAG_FALSE }));
     let closed = rooted_closure(
         &scope,
         crate::fn_info!(duplex_half_closed, 0),
         &[duplex, half, &is_sink],
     );
-    add_rooted_listener(half, b"close", &closed);
+    destination_listener(
+        half.get_nanbox_f64(),
+        b"close",
+        closed.get_nanbox_f64(),
+        false,
+    );
 }
 
 /// node's `destroyer(sink, err)`: a sink that has not finished is aborted.
@@ -84,17 +106,46 @@ pub(super) fn destroy_duplex_sink(duplex: f64, err: f64) {
     let Some(sink) = get_hidden_value(duplex, crate::runtime_state_key!(DUPLEX_SINK_KEY)) else {
         return;
     };
-    if has_truthy_hidden(sink, hidden_finish_emitted_key()) {
-        return;
-    }
     let scope = crate::gc::RuntimeHandleScope::new();
     let sink = scope.root_nanbox_f64(sink);
-    let err = if matches!(err.to_bits(), TAG_NULL | TAG_UNDEFINED) {
+    let err = scope.root_nanbox_f64(err);
+    if sink_finished(sink.get_nanbox_f64()) {
+        return;
+    }
+    let err = if matches!(err.get_nanbox_u64(), TAG_NULL | TAG_UNDEFINED) {
         abort_error()
     } else {
-        err
+        err.get_nanbox_f64()
     };
-    destroy_stream(sink.get_nanbox_f64(), err);
+    let err = scope.root_nanbox_f64(err);
+    if has_own_machinery(sink.get_nanbox_f64()) {
+        // A sink that failed calls its write callbacks, which bring us here,
+        // before its `'error'` listeners. A second destroy would drop those.
+        let destroyed = crate::runtime_state_key!(b"destroyed").read_value(sink.get_nanbox_f64());
+        if crate::value::js_is_truthy(destroyed) == 0 {
+            let destroy = crate::runtime_state_key!(b"destroy");
+            unsafe {
+                destroy.call_value(sink.get_nanbox_f64(), [err.get_nanbox_f64()].as_ptr(), 1)
+            };
+        }
+    } else {
+        destroy_stream(sink.get_nanbox_f64(), err.get_nanbox_f64());
+    }
+}
+
+/// A sink that is no stream of this module, such as an fs.WriteStream: it is
+/// driven through its public methods.
+fn has_own_machinery(sink: f64) -> bool {
+    object_ptr_from_value(sink).is_some() && !is_classic_stream_instance_value(sink)
+}
+
+fn sink_finished(sink: f64) -> bool {
+    if has_own_machinery(sink) {
+        let finished = crate::runtime_state_key!(b"writableFinished").read_value(sink);
+        crate::value::js_is_truthy(finished) != 0
+    } else {
+        has_truthy_hidden(sink, hidden_finish_emitted_key())
+    }
 }
 
 /// node's `destroyer(source, err)`: a source the Duplex did not read to its end
@@ -156,7 +207,7 @@ fn attach_duplex_readable_source(duplex: f64, source: f64) {
 fn node_stream_duplex_from_source_chunks(source: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let source = scope.root_nanbox_f64(source);
-    let duplex = scope.root_nanbox_f64(duplex_from_sides(true, false));
+    let duplex = scope.root_nanbox_f64(duplex_from_sides(true, None));
     attach_duplex_readable_source(duplex.get_nanbox_f64(), source.get_nanbox_f64());
     duplex.get_nanbox_f64()
 }
@@ -172,6 +223,12 @@ pub(super) extern "C" fn duplex_from_writable_write_callback(
         return f64::from_bits(TAG_UNDEFINED);
     }
     let writable = js_closure_get_capture_f64(closure, 0);
+    if has_own_machinery(writable) {
+        let args = [chunk, encoding, cb];
+        return unsafe {
+            crate::runtime_state_key!(b"write").call_value(writable, args.as_ptr(), args.len())
+        };
+    }
     js_node_stream_method_write(raw_ptr_from_value(writable) as i64, chunk, encoding, cb)
 }
 
@@ -189,16 +246,27 @@ pub(super) extern "C" fn duplex_from_writable_final_callback(
     let cb = scope.root_nanbox_f64(cb);
     // The Duplex finishes when its sink does. A sink that fails instead
     // destroys the Duplex (`watch_duplex_half`), and `cb` is never called.
-    let waits = is_classic_stream_instance_value(writable.get_nanbox_f64())
-        && !has_truthy_hidden(writable.get_nanbox_f64(), hidden_finish_emitted_key());
+    let own = has_own_machinery(writable.get_nanbox_f64());
+    let waits = (own || is_classic_stream_instance_value(writable.get_nanbox_f64()))
+        && !sink_finished(writable.get_nanbox_f64());
     if waits {
-        add_rooted_listener(&writable, b"finish", &cb);
+        destination_listener(
+            writable.get_nanbox_f64(),
+            b"finish",
+            cb.get_nanbox_f64(),
+            false,
+        );
     }
     if takes_writes(writable.get_nanbox_f64()) {
-        js_node_stream_method_end(
-            raw_ptr_from_value(writable.get_nanbox_f64()) as i64,
-            f64::from_bits(TAG_UNDEFINED),
-        );
+        if own {
+            let end = crate::runtime_state_key!(b"end");
+            unsafe { end.call_value(writable.get_nanbox_f64(), std::ptr::null(), 0) };
+        } else {
+            js_node_stream_method_end(
+                raw_ptr_from_value(writable.get_nanbox_f64()) as i64,
+                f64::from_bits(TAG_UNDEFINED),
+            );
+        }
     }
     if !waits {
         call_listener_args(writable.get_nanbox_f64(), cb.get_nanbox_f64(), &[]);
@@ -208,6 +276,12 @@ pub(super) extern "C" fn duplex_from_writable_final_callback(
 
 /// node's `isWritable(sink)`: not ended and not destroyed.
 fn takes_writes(sink: f64) -> bool {
+    if has_own_machinery(sink) {
+        return crate::runtime_state_key!(b"writable")
+            .read_value(sink)
+            .to_bits()
+            != TAG_FALSE;
+    }
     !is_classic_stream_instance_value(sink)
         || (!has_truthy_hidden(sink, Slot::Destroyed)
             && crate::value::js_is_truthy(crate::runtime_state_key!(b"writable").read_value(sink))
@@ -249,7 +323,7 @@ fn install_duplex_from_writable(duplex: f64, writable: f64) {
         Slot::WritableCustomSink,
         f64::from_bits(TAG_TRUE),
     );
-    if is_classic_stream_instance_value(writable.get_nanbox_f64()) {
+    if object_ptr_from_value(writable.get_nanbox_f64()).is_some() {
         set_hidden_value(
             duplex.get_nanbox_f64(),
             crate::runtime_state_key!(DUPLEX_SINK_KEY),
@@ -271,11 +345,14 @@ pub extern "C" fn js_node_stream_duplex_from_options(body: f64, _opts: f64) -> f
         };
         return node_stream_duplex_from_source_chunks(bytes);
     }
-    if is_classic_stream_instance_value(body) && !js_node_stream_has_readable_side(body) {
+    if is_fs_write_stream(body)
+        || (is_classic_stream_instance_value(body) && !js_node_stream_has_readable_side(body))
+    {
         let scope = crate::gc::RuntimeHandleScope::new();
         let writable = scope.root_nanbox_f64(body);
         let open = takes_writes(writable.get_nanbox_f64());
-        let duplex = scope.root_nanbox_f64(duplex_from_sides(false, open));
+        let sink = open.then(|| writable.get_nanbox_f64());
+        let duplex = scope.root_nanbox_f64(duplex_from_sides(false, sink));
         if open {
             install_duplex_from_writable(duplex.get_nanbox_f64(), writable.get_nanbox_f64());
         }
@@ -297,8 +374,8 @@ pub extern "C" fn js_node_stream_duplex_from_options(body: f64, _opts: f64) -> f
         };
         if readable.is_some() || writable.is_some() {
             let writable = writable.filter(|sink| takes_writes(sink.get_nanbox_f64()));
-            let duplex =
-                scope.root_nanbox_f64(duplex_from_sides(readable.is_some(), writable.is_some()));
+            let sink = writable.as_ref().map(|sink| sink.get_nanbox_f64());
+            let duplex = scope.root_nanbox_f64(duplex_from_sides(readable.is_some(), sink));
             if let Some(readable) = &readable {
                 attach_duplex_readable_source(duplex.get_nanbox_f64(), readable.get_nanbox_f64());
             }

@@ -618,10 +618,10 @@ extern "C" fn collecting_identity(
     value.get_nanbox_f64()
 }
 
-/// `readable.map(f)`: the mapper collects on the first chunk. The later
-/// chunks must be read from the live chunk list into the live output.
+/// `readable.map(f).toArray()`: the mapper collects on the first chunk, while
+/// the operator, its result and the chunks still to come wait.
 #[test]
-fn readable_map_rereads_chunks_after_collecting_mapper() {
+fn readable_map_keeps_its_state_across_a_collecting_mapper() {
     let _gc = moving_gc();
     let scope = RuntimeHandleScope::new();
     let objects: Vec<f64> = (0..3)
@@ -637,17 +637,25 @@ fn readable_map_rereads_chunks_after_collecting_mapper() {
     let before = array_values(expected.get_nanbox_f64());
     let mapper = closure_value(crate::fn_info!(collecting_identity, 1; with_declared(1)));
 
-    let result = ns_iter_map(
+    let result = crate::node_stream::operators::ns_iter_map(
         std::ptr::null(),
         crate::closure::JsThis::from_f64(stream.get_nanbox_f64()),
         mapper,
         undefined(),
     );
+    assert_eq!(COLLECTIONS.with(Cell::get), 0, "nothing is read yet");
+    let all = scope.root_nanbox_f64(ns_iter_to_array(
+        std::ptr::null(),
+        crate::closure::JsThis::from_f64(result),
+        undefined(),
+    ));
+    while crate::promise::js_promise_run_microtasks() != 0 {}
 
     assert_eq!(COLLECTIONS.with(Cell::get), 1, "the mapper must collect");
     let after = array_values(expected.get_nanbox_f64());
     assert_all_moved(&before, &after);
-    let mapped = readable_hidden_chunks(result).expect("mapped chunks");
+    let all = crate::value::js_nanbox_get_pointer(all.get_nanbox_f64());
+    let mapped = crate::promise::js_promise_value(all as *mut crate::promise::Promise);
     assert_eq!(
         array_values(mapped),
         after,
