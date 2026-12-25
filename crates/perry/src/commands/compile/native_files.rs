@@ -17,10 +17,17 @@ pub(crate) struct NativeFile {
     prefix: String,
 }
 
-/// Native mode is not finished: without this variable a native file is only
-/// checked, and then compiled as regular TypeScript.
-fn is_enabled() -> bool {
-    std::env::var_os("PERRY_NATIVE_MODE").is_some_and(|value| value == "1")
+/// The LLVM triple native files are compiled for; `None` where they are compiled
+/// as regular TypeScript, which gives the same results.
+fn native_triple(target: Option<&str>) -> Option<String> {
+    let triple = match target {
+        Some(name) => perry_codegen::resolve_target_triple(name)?,
+        None => perry_codegen::linker::host_triple(),
+    };
+    let is_supported = ["arm64-", "aarch64-", "x86_64-"]
+        .iter()
+        .any(|arch| triple.starts_with(arch));
+    is_supported.then_some(triple)
 }
 
 /// An error with a source position, shown as a lowering error is.
@@ -40,11 +47,17 @@ pub(crate) fn collect(
     path: &Path,
     module: &mut perry_hir::Module,
     ctx: &mut CompilationContext,
+    target: Option<&str>,
 ) -> Result<()> {
     if module.native_mode.is_none() {
         return Ok(());
     }
-    if !is_enabled() {
+    if native_triple(target).is_none() {
+        eprintln!(
+            "note: {} is compiled as regular TypeScript: there is no native mode for {} yet",
+            path.display(),
+            target.unwrap_or("this system")
+        );
         module.native_mode = None;
         return Ok(());
     }
@@ -185,29 +198,19 @@ pub(crate) fn write_object(
     target: Option<&str>,
     directory: &Path,
 ) -> Result<Option<PathBuf>> {
-    let Some(first) = ctx.native_files.keys().next() else {
+    if ctx.native_files.is_empty() {
         return Ok(None);
-    };
-    let triple = target
-        .map(str::to_string)
-        .unwrap_or_else(perry_codegen::linker::host_triple);
-    let is_supported = ["arm64-", "aarch64-", "x86_64-"]
-        .iter()
-        .any(|arch| triple.starts_with(arch));
-    if !is_supported {
-        bail!(
-            "{}: a native file cannot be compiled for {triple} yet",
-            first.display()
-        );
     }
+    let triple = native_triple(target).context("native files for a system without native mode")?;
     if ctx.native_debug && triple.contains("windows") {
         bail!("--native-debug is not available for Windows yet");
     }
     let module =
         native_mode::lower_program(&sources(ctx)).map_err(|error| located_in(ctx, error))?;
     let ir = perry_codegen::native_mode::emit(&module, &triple);
-    let object = perry_codegen::linker::compile_native_mode_object(ir, target)
-        .context("compiling the native files")?;
+    let object =
+        perry_codegen::linker::compile_native_mode_object(ir, target.and(Some(triple.as_str())))
+            .context("compiling the native files")?;
     check_symbols(&object, ctx.native_debug)?;
     let path = directory.join("perry_native_files.o");
     std::fs::write(&path, object).with_context(|| format!("writing {}", path.display()))?;
@@ -261,4 +264,29 @@ fn check_symbols(object: &[u8], is_debug: bool) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::native_triple;
+
+    #[test]
+    fn names_of_64_bit_targets_have_native_mode() {
+        for name in [
+            "linux",
+            "linux-aarch64",
+            "macos",
+            "ios",
+            "android",
+            "windows",
+        ] {
+            assert!(native_triple(Some(name)).is_some(), "{name}");
+        }
+        assert!(native_triple(None).is_some());
+    }
+
+    #[test]
+    fn a_web_page_has_no_native_mode() {
+        assert_eq!(native_triple(Some("web")), None);
+    }
 }

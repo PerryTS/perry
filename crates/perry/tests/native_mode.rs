@@ -32,7 +32,6 @@ fn compile_with(dir: &Path, files: &[(&str, &str)], flags: &[&str]) -> Output {
     install_memory_package(dir);
     Command::new(env!("CARGO_BIN_EXE_perry"))
         .current_dir(dir)
-        .env("PERRY_NATIVE_MODE", "1")
         .args(["compile", "main.ts", "-o", "main_bin", "--no-cache"])
         .args(flags)
         .output()
@@ -593,5 +592,27 @@ export function f(n: u32, x: number): number {
             .filter_map(|rest| rest.split(':').next()?.parse().ok())
             .collect();
         assert_eq!(named, lines, "{case}: {errors}");
+    }
+}
+
+#[test]
+fn a_native_file_compiles_for_another_system() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let files = [
+        (
+            "main.ts",
+            "import { half } from \"./half.ts\"\nconsole.log(half(9))\n",
+        ),
+        (
+            "half.ts",
+            "\"use native\"\nimport { type u32 } from \"@perryts/native\"\n\
+             export function half(n: u32): u32 { return n >>> 1 }\n",
+        ),
+    ];
+    for target in ["linux-x86_64", "linux-aarch64"] {
+        let compiled = compile_with(dir.path(), &files, &["--target", target, "--no-link"]);
+        let output = String::from_utf8_lossy(&compiled.stderr);
+        assert!(compiled.status.success(), "{target}: {output}");
+        assert!(!output.contains("regular TypeScript"), "{target}: {output}");
     }
 }

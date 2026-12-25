@@ -23,7 +23,7 @@ pub(crate) fn collect_module_finish(
         module_name,
         mut hir_module,
     } = prepared;
-    super::super::native_files::collect(&canonical, &mut hir_module, ctx)?;
+    super::super::native_files::collect(&canonical, &mut hir_module, ctx, target)?;
     // A wrapped module's cache key, in finish (evaluation) order.
     if hir_module
         .imports
