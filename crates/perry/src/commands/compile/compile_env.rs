@@ -848,6 +848,10 @@ const COMPILE_ENV_EXCLUSIONS: &[(&str, &str)] = &[
         "Diagnostics/analysis-only output of the program-facts pass; emitted code does not depend on it.",
     ),
     (
+        "PERRY_FACTS_TEST_ORDER",
+        "Read only by perry-wpfacts unit tests to run every solve in one worklist order; the compiler never reads it.",
+    ),
+    (
         "PERRY_FACTS_WEBS_MISS",
         "Prints each def-use web site the webs pass missed to stderr; the count and the webs it builds are the same either way.",
     ),
