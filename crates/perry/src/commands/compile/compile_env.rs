@@ -741,7 +741,7 @@ const COMPILE_ENV_EXCLUSIONS: &[(&str, &str)] = &[
     ),
     (
         "PERRY_DEBUG_BUILD",
-        "Resolved into `PERRY_LL_OPT_LEVEL` before the keys are computed; that variable keys both caches.",
+        "Resolved into `PERRY_LL_OPT_LEVEL` and `PERRY_FACTS_MAX_WORK` before the keys are computed; those variables key both caches.",
     ),
     (
         "PERRY_DEBUG_CJS_WRAP",
