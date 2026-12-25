@@ -30,12 +30,15 @@ pub(crate) fn reset_and_destroy(owner: f64) -> f64 {
     }
     let link = socket::link(owner.get());
     if is("connecting") {
+        // A raw socket shares its transport with the TLS socket around it.
+        let wrapped = p::record_get(socket::state(owner.get()), "tlsWrapper");
+        let wrapped = !JsValue::from_bits(wrapped.to_bits()).is_undefined();
         // SAFETY: the retained link belongs to this agent; the field access
         // ends before allocation or JS.
         let tcp = unsafe {
             p::socket_ptr(link).is_ok_and(|payload| {
                 let fields = &(*payload).ext;
-                !fields.pipe && fields.tls.is_none() && fields.direct_tls.is_none()
+                !fields.pipe && (wrapped || (fields.tls.is_none() && fields.direct_tls.is_none()))
             })
         };
         // The socket of an https request gets its TLS layer once it is connected.

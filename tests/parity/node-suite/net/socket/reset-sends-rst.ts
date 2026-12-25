@@ -96,6 +96,18 @@ const refused = (label: string, socket: net.Socket) => {
   const early = tls.connect({ host: "127.0.0.1", port, rejectUnauthorized: false });
   early.on("error", () => {});
   refused("a connecting TLS socket", early);
+  // Only the TLS socket around a TCP socket is refused.
+  const raw = net.connect(port, "127.0.0.1");
+  raw.on("error", () => {});
+  const around = tls.connect({ socket: raw, rejectUnauthorized: false });
+  around.on("error", () => {});
+  refused("a connecting TLS socket around a TCP socket", around);
+  const inner = net.connect(port, "127.0.0.1");
+  inner.on("error", () => {});
+  const outer = tls.connect({ socket: inner, rejectUnauthorized: false });
+  outer.on("error", () => {});
+  refused("the TCP socket inside a connecting TLS socket", inner);
+  outer.destroy();
   const client = tls.connect({ host: "127.0.0.1", port, rejectUnauthorized: false });
   client.on("error", () => {});
   await new Promise<void>((resolve) => client.on("secureConnect", resolve));
