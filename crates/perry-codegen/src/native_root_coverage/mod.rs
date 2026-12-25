@@ -587,12 +587,14 @@ pub(crate) fn assembly_for(ir: &str, target: &str) -> String {
     let context = inkwell::context::Context::create();
     let module = crate::inprocess::parse_ir_text(&context, ir, "native_root_coverage")
         .unwrap_or_else(|e| panic!("IR does not parse for {target}: {e:#}"));
-    let bytes = crate::inprocess::optimize_and_emit_module(
-        &module,
-        target,
-        &["-O0".to_string(), "-S".to_string()],
-        true,
-    )
+    let bytes = crate::inprocess::on_the_assembly_path(|| {
+        crate::inprocess::optimize_and_emit_module(
+            &module,
+            target,
+            &["-O0".to_string(), "-S".to_string()],
+            true,
+        )
+    })
     .map(crate::inprocess::single_piece)
     .unwrap_or_else(|e| panic!("assembly emission failed for {target}: {e:#}"));
     String::from_utf8(bytes).expect("assembler text should be UTF-8")
