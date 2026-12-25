@@ -467,7 +467,7 @@ fn test_only() { register_handle(2_u8); }
         "crates/perry-stdlib/src/worker_threads.rs",
         "crates/perry-ext-http/src/lib.rs",
     )
-    if (len(seen) < 2500 or sum(producers.values()) < 100
+    if (len(seen) < 2500 or sum(producers.values()) < 80
             or any(tables.get(path, 0) == 0 for path in witness_paths)):
         print("native_handle_ledger self-test FAILED: incomplete real-tree traversal or missing table witness")
         return 1

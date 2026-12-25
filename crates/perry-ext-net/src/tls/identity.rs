@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use pkcs5::der::{asn1::OctetStringRef, Decode, Encode, Reader, SliceReader};
+use rustls::pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer};
 use rustls::sign::CertifiedKey;
 use rustls::{SignatureAlgorithm, SignatureScheme};
 
@@ -223,9 +224,7 @@ pub(crate) fn certified_keys(
     let invalid = |text: &str| ("ERR_SSL_CTX_USE_CERTIFICATE_CHAIN", text.to_owned());
     let mut chains = Vec::new();
     for pem in certs {
-        let chain: Vec<_> = rustls_pemfile::certs(&mut pem.as_slice())
-            .flatten()
-            .collect();
+        let chain: Vec<_> = CertificateDer::pem_slice_iter(pem).flatten().collect();
         let Some(leaf) = chain.first() else {
             return Err(invalid("empty certificate chain"));
         };
@@ -238,8 +237,7 @@ pub(crate) fn certified_keys(
     };
     let mut pairs = Vec::new();
     for pem in keys {
-        let key = rustls_pemfile::private_key(&mut pem.as_slice());
-        let Some(key) = key.ok().flatten() else {
+        let Ok(key) = PrivateKeyDer::from_pem_slice(pem) else {
             return Err(("ERR_OSSL_UNSUPPORTED", "Invalid private key".into()));
         };
         // `with_single_cert` would refuse the version 1 certificates that
@@ -361,5 +359,59 @@ mod tests {
         let old = b"-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\n".to_vec();
         let (code, _) = decrypted(old, b"secret").unwrap_err();
         assert_eq!(code, "ERR_FEATURE_UNAVAILABLE_ON_PLATFORM");
+    }
+
+    #[test]
+    fn a_pem_text_may_hold_other_blocks_and_words() {
+        let block = |label: &str, der: &[u8]| {
+            let text = perry_base64::engine::general_purpose::STANDARD.encode(der);
+            format!("words\n-----BEGIN {label}-----\r\n{text}\n-----END {label}-----\n")
+                .into_bytes()
+        };
+        let cert = fixture!("localhost-cert.pem").as_slice();
+        let pkcs8 = fixture!("localhost-key.pem").as_slice();
+        let der = PrivateKeyDer::from_pem_slice(pkcs8).unwrap();
+        // The headers of PKCS#8 before the PKCS#1 and the SEC1 key.
+        let pkcs1 = block("RSA PRIVATE KEY", &der.secret_der()[26..]);
+        let curve = &ring::signature::ECDSA_P256_SHA256_ASN1_SIGNING;
+        let random = ring::rand::SystemRandom::new();
+        let ecdsa = ring::signature::EcdsaKeyPair::generate_pkcs8(curve, &random).unwrap();
+        let sec1 = block("EC PRIVATE KEY", &ecdsa.as_ref()[29..]);
+        let unknown = block("ENCRYPTED PRIVATE KEY", b"other");
+
+        let chain = [&unknown, cert, b"words\n", pkcs8, cert].concat();
+        for key in [pkcs8, &pkcs1, &[&unknown, cert, &pkcs1, &sec1].concat()] {
+            let (keys, _) = certified_keys(&[chain.clone()], &[key.to_vec()]).unwrap();
+            assert_eq!((keys.len(), keys[0].cert.len()), (1, 2));
+        }
+        // Read, and left out: no certificate is of its type.
+        let (keys, _) = certified_keys(&[chain], &[sec1]).unwrap();
+        assert!(keys.is_empty());
+
+        let cut = |pem: &[u8]| pem[..pem.len() / 2].to_vec();
+        for bad in [
+            cut(pkcs8),
+            block("PRIVATE KEY", b"")[..30].to_vec(),
+            unknown,
+            cert.to_vec(),
+        ] {
+            let (code, _) = certified_keys(&[cert.to_vec()], &[bad]).unwrap_err();
+            assert_eq!(code, "ERR_OSSL_UNSUPPORTED");
+        }
+        // A certificate after a broken block still counts.
+        let broken = [
+            &b"-----BEGIN CERTIFICATE-----\n*\n-----END CERTIFICATE-----\n"[..],
+            cert,
+        ]
+        .concat();
+        assert_eq!(certified_keys(&[broken], &[]).unwrap().0.len(), 0);
+        let (code, text) = certified_keys(&[cut(cert)], &[]).unwrap_err();
+        assert_eq!(
+            (code, text.as_str()),
+            (
+                "ERR_SSL_CTX_USE_CERTIFICATE_CHAIN",
+                "empty certificate chain"
+            )
+        );
     }
 }

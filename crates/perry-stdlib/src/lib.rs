@@ -314,10 +314,6 @@ pub use crypto_e2e::*;
 pub use perry_ext_zlib::*;
 
 // === Image Processing ===
-#[cfg(feature = "bundled-sharp")]
-pub mod sharp;
-#[cfg(feature = "bundled-sharp")]
-pub use sharp::*;
 
 // === Scheduler ===
 // `cron` compiles from its npm source. These two symbols stay unconditional:

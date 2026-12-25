@@ -1,17 +1,17 @@
 use super::*;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified};
-use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+use rustls::pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer, ServerName, UnixTime};
 
 // Public test certificates only: the CA leaf was signed by a distinct issuer.
 const ISSUER: &[u8] = include_bytes!("test_data/issuer.der");
 const ISSUED_LEAF: &[u8] = include_bytes!("test_data/ca-issued-leaf.der");
 
 fn self_signed_leaf() -> Vec<u8> {
-    let mut pem = std::io::Cursor::new(include_bytes!(concat!(
+    let pem = include_bytes!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../tests/parity/node-suite/tls/fixtures/localhost-cert.pem"
-    )));
-    let cert = rustls_pemfile::certs(&mut pem).next().unwrap().unwrap();
+    ));
+    let cert = CertificateDer::from_pem_slice(pem).unwrap();
     cert.as_ref().to_vec()
 }
 
@@ -101,10 +101,10 @@ fn configured_ca_and_hostname_validation_remain_unchanged() {
 }
 
 fn handshake(config: Arc<rustls::ClientConfig>, leaf: &[u8], host: &str) -> (bool, Option<String>) {
-    let mut key = std::io::Cursor::new(include_bytes!(concat!(
+    let key = include_bytes!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../tests/parity/node-suite/tls/fixtures/localhost-key.pem"
-    )));
+    ));
     let server = rustls::ServerConfig::builder_with_provider(
         rustls::crypto::ring::default_provider().into(),
     )
@@ -113,7 +113,7 @@ fn handshake(config: Arc<rustls::ClientConfig>, leaf: &[u8], host: &str) -> (boo
     .with_no_client_auth()
     .with_single_cert(
         vec![CertificateDer::from(leaf.to_vec())],
-        rustls_pemfile::private_key(&mut key).unwrap().unwrap(),
+        PrivateKeyDer::from_pem_slice(key).unwrap(),
     )
     .unwrap();
     run_handshake(config, server, host)
@@ -285,7 +285,7 @@ fn fixture_chain(names: &[&str]) -> Vec<Vec<u8>> {
         .iter()
         .flat_map(|name| {
             let pem = fixture(name);
-            rustls_pemfile::certs(&mut pem.as_slice())
+            CertificateDer::pem_slice_iter(&pem)
                 .map(|cert| cert.unwrap().as_ref().to_vec())
                 .collect::<Vec<_>>()
         })
@@ -566,9 +566,7 @@ fn leaf_with_generalized_dates() -> Vec<u8> {
     let tbs = wrap(0x30, &fields.concat());
 
     let key = fixture("localhost-key.pem");
-    let key = rustls_pemfile::private_key(&mut key.as_slice())
-        .unwrap()
-        .unwrap();
+    let key = PrivateKeyDer::from_pem_slice(&key).unwrap();
     let signature = rustls::crypto::ring::sign::any_supported_type(&key)
         .unwrap()
         .choose_scheme(&[rustls::SignatureScheme::RSA_PKCS1_SHA256])
@@ -662,9 +660,7 @@ fn a_permissive_client_refuses_a_peer_without_the_leaf_key() {
         env!("CARGO_MANIFEST_DIR"),
         "/../../tests/parity/node-suite/tls/fixtures/localhost-key.pem"
     ));
-    let own = rustls_pemfile::private_key(&mut own.as_slice())
-        .unwrap()
-        .unwrap();
+    let own = PrivateKeyDer::from_pem_slice(own).unwrap();
     let other = rustls::pki_types::PrivateKeyDer::Pkcs8(
         include_bytes!("test_data/unrelated-rsa-key.der")
             .as_slice()
@@ -749,8 +745,8 @@ fn a_leaf_key_this_build_cannot_check_is_never_authorized() {
 
 fn der(name: &str) -> Vec<u8> {
     let pem = fixture(&format!("{name}.pem"));
-    let certificate = rustls_pemfile::certs(&mut pem.as_slice()).next();
-    certificate.unwrap().unwrap().as_ref().to_vec()
+    let certificate = CertificateDer::from_pem_slice(&pem);
+    certificate.unwrap().as_ref().to_vec()
 }
 
 /// The certificates of `getPeerCertificate(true)`, from the server's own up.

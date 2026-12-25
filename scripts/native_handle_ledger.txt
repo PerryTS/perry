@@ -74,7 +74,6 @@
 0 1 crates/perry-stdlib/src/fetch/turnloop_bridge.rs
 2 2 crates/perry-stdlib/src/framework/server.rs
 1 0 crates/perry-stdlib/src/readline/mod.rs
-0 13 crates/perry-stdlib/src/sharp.rs
 0 2 crates/perry-stdlib/src/sqlite/better.rs
 0 2 crates/perry-stdlib/src/sqlite/node_db.rs
 3 1 crates/perry-stdlib/src/streams.rs
