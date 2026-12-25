@@ -418,7 +418,7 @@ pub(crate) use self::alloc::{
 };
 pub(crate) use self::flat_clone::{
     dense_number_prefix, dense_spread_copy, dense_spread_source, flattenable_array_ptr,
-    plain_call_spread_source,
+    number_prefix_resolved, plain_call_spread_source,
 };
 pub(crate) use self::header::{
     array_byte_size, array_byte_size_within_ceiling, array_gc_header,

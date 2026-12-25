@@ -809,27 +809,24 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
 
         // -------- Math.min(...args) --------
         // Two HIR shapes: variadic (Vec<Expr>) and spread-from-array
-        // (single Expr that is an array). Both build/use an array and
-        // call js_math_min_array. The variadic form (no spread) folds inline.
+        // (single Expr that is iterated). The variadic form folds inline.
         Expr::MathMin(values) => {
             lower_math_minmax_n(ctx, values, "llvm.minimum.f64", f64::INFINITY)
         }
-        Expr::MathMinSpread(arr_expr) => {
-            let arr_box = lower_expr(ctx, arr_expr)?;
-            let blk = ctx.block();
-            let arr_handle = blk.call(I64, "js_array_like_to_array", &[(DOUBLE, &arr_box)]);
-            Ok(blk.call(DOUBLE, "js_math_min_array", &[(I64, &arr_handle)]))
+        Expr::MathMinSpread(source) => {
+            let source = lower_expr(ctx, source)?;
+            let args = [(DOUBLE, source.as_str()), (I32, "1")];
+            Ok(ctx.block().call(DOUBLE, "js_math_minmax_spread", &args))
         }
 
         // -------- Math.max(...args) — same shape as Math.min --------
         Expr::MathMax(values) => {
             lower_math_minmax_n(ctx, values, "llvm.maximum.f64", f64::NEG_INFINITY)
         }
-        Expr::MathMaxSpread(arr_expr) => {
-            let arr_box = lower_expr(ctx, arr_expr)?;
-            let blk = ctx.block();
-            let arr_handle = blk.call(I64, "js_array_like_to_array", &[(DOUBLE, &arr_box)]);
-            Ok(blk.call(DOUBLE, "js_math_max_array", &[(I64, &arr_handle)]))
+        Expr::MathMaxSpread(source) => {
+            let source = lower_expr(ctx, source)?;
+            let args = [(DOUBLE, source.as_str()), (I32, "0")];
+            Ok(ctx.block().call(DOUBLE, "js_math_minmax_spread", &args))
         }
 
         // -------- String(value) coercion --------
