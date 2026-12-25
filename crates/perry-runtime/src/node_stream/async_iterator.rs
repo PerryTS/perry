@@ -729,6 +729,21 @@ fn iterator_ensure_attached(iterator: f64, stream: f64) {
     // Start flow: delivers any already-buffered chunks via `data` (on the
     // resume/drain microtask) and schedules `end` if the source is finite.
     resume_iterator_source(stream.get_nanbox_f64());
+    // A `net.Socket` has no node:stream state: the bytes its payload held
+    // before the loop leave only through its own `resume()`.
+    let s = stream.get_nanbox_f64();
+    if get_hidden_value(s, hidden_readable_flag_key()).is_none()
+        && !is_foreign_readable(s)
+        && !is_method_readable(s)
+    {
+        unsafe {
+            crate::runtime_state_key!(b"resume").call_value(
+                stream.get_nanbox_f64(),
+                std::ptr::null(),
+                0,
+            );
+        }
+    }
 }
 
 fn remove_iterator_listener(

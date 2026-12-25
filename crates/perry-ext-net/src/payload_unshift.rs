@@ -93,8 +93,8 @@ enum Put {
     Ended,
 }
 
-/// Whether received bytes go to `'data'`. The listener of a `for await` loop
-/// does not set `flowing`, and data reaches it all the same.
+/// Whether received bytes go to `'data'`, as `data_delivery` decides: a listener
+/// the runtime added itself gets them without `flowing`.
 fn flowing(state: Option<bool>, listeners: usize) -> bool {
     state.unwrap_or(listeners != 0)
 }
