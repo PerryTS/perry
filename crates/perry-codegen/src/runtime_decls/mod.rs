@@ -135,6 +135,9 @@ pub fn declare_phase1(module: &mut LlModule) {
         &[DOUBLE, I64, I32, I32, I32],
     );
 
+    module.declare_function("js_native_object_handle", DOUBLE, &[I64, I64, PTR, I64]);
+    module.declare_function("js_native_object_address", I64, &[DOUBLE, I64, I32]);
+
     // Strings (enough to produce string literals for later phases).
     module.declare_function("js_string_from_bytes", I64, &[PTR, I32]);
     module.declare_function("js_string_from_wtf8_bytes", I64, &[PTR, I32]);

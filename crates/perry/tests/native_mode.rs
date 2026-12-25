@@ -313,3 +313,94 @@ fn native_code_does_not_call_regular_code() {
     );
     assert!(message.contains("native.ts:5"), "{message}");
 }
+
+#[test]
+fn regular_code_holds_native_objects() {
+    let native = format!(
+        "{HEADER}import {{ free }} from \"@perryts/native\"
+        class Item {{ value: u64 = 0n; next: Item | null = null }}
+        export class Stack {{ top: Item | null = null; size: u32 = 0 }}
+        export class Other {{ x: u32 = 0 }}
+        export function createStack(): Stack {{ return new Stack() }}
+        export function createOther(): Other {{ return new Other() }}
+        export function push(stack: Stack, value: u64): Stack {{
+          const item = new Item()
+          item.value = value
+          item.next = stack.top
+          stack.top = item
+          stack.size++
+          return stack
+        }}
+        export function pop(stack: Stack): u64 {{
+          const item = stack.top
+          if (item === null) return 0n
+          const value = item.value
+          stack.top = item.next
+          stack.size--
+          free(item)
+          return value
+        }}
+        export function top(stack: Stack | null): Item | null {{ return stack === null ? null : stack.top }}
+        export function size(stack: Stack): u32 {{ return stack.size }}
+        export function destroyStack(stack: Stack): void {{
+          while (stack.top !== null) pop(stack)
+          free(stack)
+        }}"
+    );
+    let output = run(&[
+        ("stack.ts", &native),
+        (
+            "main.ts",
+            r#"import { createStack, createOther, push, pop, top, size, destroyStack, type Stack } from "./stack.ts"
+const a: Stack = createStack(), b = createStack()
+console.log(push(a, 7n) === a, a === b, top(b), top(null), top(a) === top(a), typeof a)
+const names = new Map<Stack, string>([[a, "a"], [b, "b"]])
+const weak = new WeakMap<Stack, number>([[b, 2]])
+let same = 0
+for (let i = 0; i < 200000; i++) {
+  if (push(i % 2 === 0 ? a : b, BigInt(i)) === (i % 2 === 0 ? a : b)) same++
+  top(a)
+}
+console.log(same, size(a), size(b), names.get(push(a, 1n)), names.get(push(b, 2n)), weak.get(push(b, 3n)))
+console.log(pop(a), pop(b), pop(b), pop(b))
+destroyStack(a)
+destroyStack(b)
+"#,
+        ),
+    ]);
+    assert_eq!(
+        output,
+        "true false null null true object\n200000 100001 100000 a b 2\n1n 3n 2n 199999n\n"
+    );
+    // Node has no types at run time, so only Perry can refuse these.
+    let output = run(&[
+        ("stack.ts", &native),
+        (
+            "main.ts",
+            r#"import { createOther, size } from "./stack.ts"
+for (const wrong of [createOther(), null, undefined, {}, 1, "s"]) {
+  try { console.log(size(wrong as never)) } catch (error) { console.log(error instanceof TypeError) }
+}
+"#,
+        ),
+    ]);
+    assert_eq!(output, "true\n".repeat(6));
+}
+
+#[test]
+fn regular_code_does_not_create_native_objects() {
+    let native = format!("{HEADER}export class Item {{ x: u32 = 0 }}");
+    let message = refusal(&[
+        ("native.ts", &native),
+        (
+            "main.ts",
+            "import { Item } from \"./native.ts\"\nconsole.log(new Item())",
+        ),
+    ]);
+    assert!(
+        message.contains(
+            "`Item` is a class of a native file, which regular code can only use as a type"
+        ),
+        "{message}"
+    );
+}

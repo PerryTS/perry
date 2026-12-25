@@ -431,7 +431,7 @@ fn compile_target(
     };
 
     let mut ffi_functions = codegen_inputs::ffi_functions(&ctx);
-    ffi_functions.extend(super::native_files::signatures(&ctx));
+    ffi_functions.extend(super::native_files::signatures(&ctx)?);
 
     // #1110 (follow-up): every loaded `perry.nativeLibrary` static
     // archive carries unresolved references to `perry_ffi_promise_new`

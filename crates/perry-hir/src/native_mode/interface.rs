@@ -10,14 +10,6 @@ use crate::ir as hir;
 use crate::types::Type;
 use crate::{Export, Expr, ImportSpecifier, Stmt, TypeExport};
 
-/// A native function as regular code sees it.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Import {
-    pub symbol: String,
-    pub params: Vec<Scalar>,
-    pub result: Option<Scalar>,
-}
-
 /// The local and the public name of each export.
 pub(super) fn exports(module: &hir::Module) -> impl Iterator<Item = (&str, &str)> {
     module.exports.iter().filter_map(|export| match export {
@@ -36,11 +28,8 @@ pub fn native_module(module: &hir::Module) -> hir::Module {
 
 /// Turns the module that regular files import into one that only calls the
 /// native object: every exported function converts its arguments, calls the
-/// native symbol and converts the result. Returns those symbols.
-pub fn call_native_object(
-    module: &mut hir::Module,
-    symbol: &dyn Fn(&str) -> String,
-) -> Result<Vec<Import>> {
+/// native symbol and converts the result ([`super::entries`] says how).
+pub fn call_native_object(module: &mut hir::Module, symbol: &dyn Fn(&str) -> String) -> Result<()> {
     let no_variables = DeclaredVariables::new();
     let mut file = File::new(module, &no_variables, 0);
     // What a file imports besides numbers and functions is a class.
@@ -56,13 +45,8 @@ pub fn call_native_object(
         .map(|(local, _)| local.to_string())
         .collect();
     let mut signatures = HashMap::new();
-    let mut hidden: HashSet<String> = HashSet::new();
     for function in &module.functions {
         let signature = file.signature(function)?;
-        let mut types = signature.params.iter().chain(&signature.result);
-        if types.any(|ty| matches!(ty, Scalar::Pointer(_))) {
-            hidden.insert(function.name.clone());
-        }
         signatures.insert(function.id, signature);
     }
     drop(file);
@@ -75,29 +59,20 @@ pub fn call_native_object(
         })
         .collect();
     module.type_exports.extend(types);
-    // It cannot hold an object yet, so it gets no function that needs one.
     module.exports.retain(|export| match export {
-        Export::Named { local, .. } => !classes.contains(local) && !hidden.contains(local),
+        Export::Named { local, .. } => !classes.contains(local),
         _ => true,
     });
-    module
-        .functions
-        .retain(|f| exported.contains(&f.name) && !hidden.contains(&f.name));
+    module.functions.retain(|f| exported.contains(&f.name));
     keep_imports_of_constants(module);
-    let mut imports = Vec::new();
     for function in &mut module.functions {
-        let Some(Signature { params, result }) = signatures.remove(&function.id) else {
+        let Some(Signature { result, .. }) = signatures.remove(&function.id) else {
             continue;
-        };
-        let import = Import {
-            symbol: symbol(&function.name),
-            params,
-            result,
         };
         let at = function.byte_offset;
         let call = Expr::Call {
             callee: Box::new(Expr::ExternFuncRef {
-                name: import.symbol.clone(),
+                name: symbol(&function.name),
                 param_types: Vec::new(),
                 return_type: result.map_or(Type::Void, js_type),
             }),
@@ -120,9 +95,8 @@ pub fn call_native_object(
         for param in &mut function.params {
             param.ty = Type::Any;
         }
-        imports.push(import);
     }
-    Ok(imports)
+    Ok(())
 }
 
 /// The functions no longer use what the file imports; its constants may.
@@ -148,6 +122,7 @@ fn js_type(ty: Scalar) -> Type {
     match ty {
         Scalar::Bool => Type::Boolean,
         Scalar::U64 | Scalar::I64 => Type::BigInt,
+        Scalar::Pointer(_) => Type::Any,
         _ => Type::Number,
     }
 }

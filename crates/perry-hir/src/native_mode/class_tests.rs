@@ -1,6 +1,6 @@
-use super::call_native_object;
 use super::ir::Machine;
 use super::lower_tests::{hir, lower, lower_files, refuses, text};
+use super::{call_native_object, native_module, SourceFile};
 
 const ITEM: &str = "class Item {
     value: u64 = 0n
@@ -206,7 +206,7 @@ fn classes_of_the_same_name_in_two_files_differ() {
 }
 
 #[test]
-fn regular_code_does_not_see_objects_yet() {
+fn regular_code_sees_a_class_only_as_a_type() {
     let mut module = hir(&format!(
         "import {{ type Other, LIMIT, twice }} from \"./b.ts\"\nexport {ITEM}
         export function f(item: Item): void {{}}
@@ -215,12 +215,11 @@ fn regular_code_does_not_see_objects_yet() {
         export const DOUBLE = LIMIT * 2
         export function plain(x: u32): u32 {{ return twice(x) }}"
     ));
-    let entries = call_native_object(&mut module, &|name| name.to_string()).expect("entries");
-    let symbols: Vec<&str> = entries.iter().map(|entry| entry.symbol.as_str()).collect();
-    assert_eq!(symbols, ["plain"]);
+    call_native_object(&mut module, &|name| name.to_string()).expect("native functions");
+    assert_eq!(module.functions.len(), 4);
     assert!(module.classes.is_empty());
     assert_eq!(module.type_exports.len(), 1, "{:?}", module.type_exports);
-    assert_eq!(module.exports.len(), 2, "{:?}", module.exports);
+    assert_eq!(module.exports.len(), 5, "{:?}", module.exports);
     let [import] = module.imports.as_slice() else {
         panic!("{:?}", module.imports);
     };
@@ -238,4 +237,47 @@ fn a_condition_on_an_object_is_no_number_test() {
         text.contains("Null") && !text.contains("FNonZero"),
         "{text}"
     );
+}
+
+#[test]
+fn an_entry_names_the_class_and_its_file() {
+    use super::ir::Scalar;
+    use super::{entries, EntryType};
+    let first = native_module(&hir("import { type B as Other } from \"./b.ts\"
+        class A { x: u32 = 0 }
+        function inner(a: A): void {}
+        export function f(a: A, b: Other | null, n: u32): Other { return new Other() }"));
+    let none = native_module(&hir("export const N = 1"));
+    let second = native_module(&hir(
+        "export class B { y: u32 = 0 }\nexport function g(): B | null { return null }",
+    ));
+    let source = |module, imports| SourceFile {
+        module,
+        symbol: Box::new(str::to_string),
+        imports,
+    };
+    let file_of = |import: &crate::Import| (import.source == "./b.ts").then_some(2);
+    let sources = [
+        source(&first, first.imports.iter().map(file_of).collect()),
+        source(&none, vec![None; none.imports.len()]),
+        source(&second, vec![None; second.imports.len()]),
+    ];
+    let entries = entries(&sources).expect("entries");
+    let object = |file, class: &str, nullable| EntryType::Object {
+        file,
+        class: class.to_string(),
+        nullable,
+    };
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0].symbol, "f");
+    assert_eq!(
+        entries[0].params,
+        [
+            object(0, "A", false),
+            object(2, "B", true),
+            EntryType::Scalar(Scalar::U32)
+        ]
+    );
+    assert_eq!(entries[0].result, Some(object(2, "B", false)));
+    assert_eq!(entries[1].result, Some(object(2, "B", true)));
 }

@@ -631,6 +631,27 @@ pub(super) fn lower_manifest_param(
                 arg_types,
             );
         }
+        NativeAbiType::NativeObject(class) => {
+            let type_id = i64_literal_from_u64(class.type_id());
+            let nullable = if class.nullable { "1" } else { "0" };
+            let raw = ctx.block().call(
+                I64,
+                "js_native_object_address",
+                &[(DOUBLE, val), (I64, &type_id), (I32, nullable)],
+            );
+            let native = LoweredValue::native_handle(raw.clone());
+            record_native_abi_param(
+                ctx,
+                descriptor,
+                js_argument_index,
+                abi_slot_index,
+                &native,
+                Some(("js_native_object_address", "native_handle_contract")),
+                "native_object.address",
+            );
+            lowered.push(raw);
+            arg_types.push(I64);
+        }
         NativeAbiType::Promise(_) => {
             let raw = ctx
                 .block()
@@ -1254,6 +1275,23 @@ pub fn try_lower_extern_func_call(
             return Ok(Some(crate::expr::nanbox_inline::nanbox_bigint_inline(
                 ctx.block(),
                 &big,
+            )));
+        } else if let Some(descriptor @ NativeAbiType::NativeObject(class)) = manifest_ret {
+            ctx.pending_declares.push((name.clone(), I64, arg_types));
+            let raw = ctx.block().call(I64, name, &arg_slices);
+            let lowered = LoweredValue::native_handle(raw.clone());
+            record_native_abi_return(ctx, descriptor, &lowered, name);
+            let type_id = i64_literal_from_u64(class.type_id());
+            let (class_name, class_name_len) = handle_debug_name_global(ctx, class);
+            return Ok(Some(ctx.block().call(
+                DOUBLE,
+                "js_native_object_handle",
+                &[
+                    (I64, &raw),
+                    (I64, &type_id),
+                    (PTR, &class_name),
+                    (I64, &class_name_len),
+                ],
             )));
         } else if returns_i64_str {
             // C function returns a raw i64 that is a *StringHeader address.
