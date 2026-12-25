@@ -1723,6 +1723,7 @@ impl Model {
                         *self.adds_keys.entry(tm).or_default() += 1;
                         *self.adds_named.entry((tm, a)).or_default() += 1;
                         *self.adds_by_key.entry(tm).or_default() += 1;
+                        self.relay_count(0, tm, a);
                     }
                     if !matches!(self.toks[t as usize], TokKind::ClassObj(_)) {
                         self.recheck_map_store(tm, Some(a));
@@ -1782,6 +1783,7 @@ impl Model {
                             if num_only {
                                 *self.adds_by_key.entry(tm).or_default() += 1;
                             }
+                            self.relay_count(1 + u8::from(num_only), tm, 0);
                         }
                     }
                     if refuses {

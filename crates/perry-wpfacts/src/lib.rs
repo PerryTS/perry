@@ -344,6 +344,10 @@ pub struct Stats {
     /// Calls the solver made (a builtin calling back, a bound target, a
     /// protocol step: `Model::solver_call`).
     pub solver_calls: u64,
+    /// Rule R-SHARED-RELAY: store relays made, and store applications that
+    /// were one edge into a relay.
+    pub store_relays: u64,
+    pub store_relay_uses: u64,
     /// Closure contexts made (design §14.2).
     pub contexts: u64,
     /// Rule REQLIT: summary runs of one Number literal.
@@ -759,6 +763,7 @@ fn generate<'a>(
     g.m.del_definite_sabotage = cfg.sabotage.as_deref() == Some("delkeydefinite");
     g.m.numkey_wrong = cfg.sabotage.as_deref() == Some("numkey-wrong");
     g.m.mapkeys_sabotage = cfg.sabotage.as_deref() == Some("mapkeys");
+    g.m.store_relay_sabotage = cfg.sabotage.as_deref() == Some("storerelay");
     g.m.desckey_sabotage = cfg.sabotage.as_deref() == Some("desckey");
     g.m.desckey_wrong = cfg.sabotage.as_deref() == Some("desckey-wrong");
     g.m.desc_obj_sabotage = cfg.sabotage.as_deref() == Some("descobj");
@@ -1954,6 +1959,8 @@ fn compute_act<'a>(
             .count() as u64,
         composed: g.m.sum.ncomposed as u64,
         solver_calls: g.m.solver_made,
+        store_relays: g.m.store_relay_made,
+        store_relay_uses: g.m.store_relay_uses,
         contexts: g.m.sum.ctx_nodes.len() as u64,
         num_runs: g
             .m

@@ -2113,6 +2113,21 @@ pub struct FnJoined {
 pub type NativeRun = (Tok, Tok);
 pub const NO_RUN: Tok = u32::MAX;
 
+/// Rule R-SHARED-RELAY: what a store name has (`Model::store_relays`).
+pub enum StoreRelay {
+    /// Applied once, directly.
+    First,
+    /// Its set holds the unknown value: always direct.
+    Never,
+    /// Node `x` is stored into each object of `covered` (sorted); `counts`
+    /// (sorted) are the store applications that run counted, by object.
+    Made {
+        x: NodeId,
+        covered: Box<[Tok]>,
+        counts: Box<[(Tok, u8, TmplId, Atom)]>,
+    },
+}
+
 #[derive(Default)]
 pub struct Model {
     #[cfg(test)]
@@ -3198,6 +3213,22 @@ pub struct Model {
     /// NUMAPP: a numeric name). Rule R-MAP-KEYS: a descriptor map whose
     /// every add is one of these holds the keys those stores name.
     pub adds_by_key: FxHashMap<TmplId, u32>,
+    /// Rule R-SHARED-RELAY (`solve/store_relay.rs`): the relay of each store
+    /// name (interned set of the receiver, key, site, throw region).
+    pub store_relays: FxHashMap<(u64, Key, SiteId, NodeId), StoreRelay>,
+    /// While a relay is made: the store applications `store_into` counted,
+    /// (object of the set, kind, template, key), and the object being
+    /// stored into.
+    pub store_relay_rec: Option<Vec<(Tok, u8, TmplId, Atom)>>,
+    pub store_relay_cur: Tok,
+    /// Relays made and store applications that went through one
+    /// (`Stats::store_relays`, `Stats::store_relay_uses`).
+    pub store_relay_made: u64,
+    pub store_relay_uses: u64,
+    /// Negative control of rule R-SHARED-RELAY
+    /// (`PERRY_FACTS_SABOTAGE=storerelay`): every store application is
+    /// direct.
+    pub store_relay_sabotage: bool,
     /// The keys a named data descriptor created after birth on a template's
     /// objects (rule D2, ECMA-262 10.1.6.3 step 2): data under the
     /// descriptor's attributes (absent = false: non-writable, non-enumerable,
