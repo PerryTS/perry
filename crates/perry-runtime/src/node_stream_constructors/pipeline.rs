@@ -403,16 +403,6 @@ pub extern "C" fn js_node_stream_compose_args(args: *const crate::array::ArrayHe
     build_node_stream_compose(pipeline_args(args))
 }
 
-/// Add the rooted `listener` to `stream`'s `event` listeners.
-fn add_rooted_listener(
-    stream: &crate::gc::RuntimeHandle<'_>,
-    event: &'static [u8],
-    listener: &crate::gc::RuntimeHandle<'_>,
-) {
-    let event = literal_string_value(event);
-    add_stream_listener_for_event(stream.get_nanbox_f64(), event, listener.get_nanbox_f64());
-}
-
 /// `stream.finished(stream, [options], callback)`. Answers the function that
 /// takes the listeners off again.
 #[unsafe(no_mangle)]

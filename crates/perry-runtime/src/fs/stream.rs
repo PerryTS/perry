@@ -385,17 +385,15 @@ pub(crate) fn path_from_value(v: f64) -> String {
 /// Extract raw bytes from strings, Buffer, TypedArray, and DataView-like
 /// BufferHeader values.
 pub(crate) fn bytes_from_value(v: f64) -> Vec<u8> {
-    unsafe {
-        let addr = crate::value::addr_class::object_ref_addr(v);
-        if crate::buffer::is_registered_buffer(addr)
-            || crate::typedarray_hook_slots::lookup_typed_array_kind(addr).is_some()
-        {
-            return crate::buffer::bytes::no_gc(|scope| {
-                crate::buffer::bytes::bytes(crate::value::js_nanbox_pointer(addr as i64), scope)
-                    .map(<[u8]>::to_vec)
-                    .unwrap_or_default()
-            });
-        }
+    let addr = crate::value::addr_class::object_ref_addr(v);
+    if crate::buffer::is_registered_buffer(addr)
+        || crate::typedarray_hook_slots::lookup_typed_array_kind(addr).is_some()
+    {
+        return crate::buffer::bytes::no_gc(|scope| {
+            crate::buffer::bytes::bytes(crate::value::js_nanbox_pointer(addr as i64), scope)
+                .map(<[u8]>::to_vec)
+                .unwrap_or_default()
+        });
     }
     bytes_from_string_value(v, 0)
 }
