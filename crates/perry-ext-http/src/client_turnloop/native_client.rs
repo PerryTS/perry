@@ -543,7 +543,9 @@ fn run(socket: &RootedSocket, effects: Vec<Effect>) {
                     );
                 }
             }
-            Effect::Ready(request) => crate::client_stream::ready(request),
+            Effect::Ready(request) => crate::client_stream::in_context(request, || {
+                crate::client_stream::flush(request);
+            }),
             Effect::InstallTls(plan) => {
                 arm_identity_check(socket, &plan);
                 let scope = TransientRootScope::enter();
@@ -677,7 +679,9 @@ unsafe fn fail_request_on(owner: f64, error: Option<f64>) {
     } else {
         crate::client_request_surface::hang_up(request);
     }
-    unsafe { crate::client_events::handle_program_error_event(request) };
+    crate::client_stream::in_context(request, || unsafe {
+        crate::client_events::handle_program_error_event(request);
+    });
     crate::client_payloads::park_client_exchange(request);
 }
 

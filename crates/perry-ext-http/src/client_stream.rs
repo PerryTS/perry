@@ -663,13 +663,13 @@ pub(crate) fn open(handle: Handle) {
     flush(handle);
 }
 
-/// The connection is ready for the request. The transport says so outside any
-/// context, and the callbacks of what goes out now belong to the request.
-pub(crate) fn ready(handle: Handle) {
+/// Run in the context of the request what its socket reports: the socket is in
+/// that of the code that opened it, or in none.
+pub(crate) fn in_context(handle: Handle, run: impl FnOnce()) {
     let async_id = request_of(handle).map_or(0, |request| request.async_id);
     unsafe {
         js_async_hooks_provider_enter(async_id);
-        flush(handle);
+        run();
         js_async_hooks_provider_leave(async_id);
     }
 }
