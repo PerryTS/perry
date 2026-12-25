@@ -484,11 +484,8 @@ fn emit_watch_file_change(
     let prev_value = build_stat_value(prev, bigint);
     let args = [curr_handle.get_nanbox_f64(), prev_value];
     let arg_handles = scope.root_nanbox_f64_slice(&args);
-    let refreshed_callbacks =
-        crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&callback_handles);
-    let refreshed_args = crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&arg_handles);
-    for callback in refreshed_callbacks {
-        let cb = extract_closure_ptr(callback);
+    for callback in &callback_handles {
+        let cb = extract_closure_ptr(callback.get_nanbox_f64());
         if cb.is_null() {
             continue;
         }
@@ -496,8 +493,8 @@ fn emit_watch_file_change(
             crate::closure::js_closure_call2(
                 cb,
                 crate::closure::JsThis::from_f64(object_handle.get_nanbox_f64()),
-                refreshed_args[0],
-                refreshed_args[1],
+                arg_handles[0].get_nanbox_f64(),
+                arg_handles[1].get_nanbox_f64(),
             );
         });
     }
@@ -1704,12 +1701,16 @@ pub extern "C" fn js_fs_watch_file(path_value: f64, arg1: f64, arg2: f64) -> f64
         });
     }
     let id = next_watch_id();
-    let object_value = build_stat_watcher_object(id);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let options = scope.root_nanbox_f64(options_value);
+    let listener = scope.root_nanbox_f64(listener);
+    let object = scope.root_nanbox_f64(build_stat_watcher_object(id));
     let async_id =
-        crate::async_hook_slots::init_resource("STATWATCHER", object_value, true).async_id;
-    let interval = option_interval_ms(options_value);
-    let persistent = option_bool_default_local(options_value, b"persistent", true);
-    let bigint = unsafe { options_bool_field(options_value, b"bigint") };
+        crate::async_hook_slots::init_resource("STATWATCHER", object.get_nanbox_f64(), true)
+            .async_id;
+    let interval = option_interval_ms(options.get_nanbox_f64());
+    let persistent = option_bool_default_local(options.get_nanbox_f64(), b"persistent", true);
+    let bigint = unsafe { options_bool_field(options.get_nanbox_f64(), b"bigint") };
     let timer_callback = poll_closure_value(
         crate::fn_info!(watch_file_poll_impl, 0; with_declared(0)),
         id,
@@ -1721,13 +1722,18 @@ pub extern "C" fn js_fs_watch_file(path_value: f64, arg1: f64, arg2: f64) -> f64
     let previous = stat_snapshot(&path);
     let missing = previous.is_none();
     let mut listeners = HashMap::new();
-    add_listener(&mut listeners, "change".to_string(), listener, false);
+    add_listener(
+        &mut listeners,
+        "change".to_string(),
+        listener.get_nanbox_f64(),
+        false,
+    );
     WATCH_FILE_STATES.with(|states| {
         states.borrow_mut().insert(
             id,
             WatchFileState {
                 path: path.clone(),
-                object_value,
+                object_value: object.get_nanbox_f64(),
                 timer_id,
                 async_id,
                 bigint,
@@ -1739,16 +1745,15 @@ pub extern "C" fn js_fs_watch_file(path_value: f64, arg1: f64, arg2: f64) -> f64
     WATCH_FILE_PATHS.with(|paths| {
         paths.borrow_mut().insert(path, id);
     });
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let object_handle = scope.root_nanbox_f64(object_value);
     if missing {
         let report = poll_closure_value(
             crate::fn_info!(watch_file_missing_impl, 0; with_declared(0)),
             id,
         );
-        crate::timer::schedule_native_callback(report as i64, &[], "STATWATCHER");
+        // A "Timeout" as the poll is: the watcher is the one STATWATCHER.
+        crate::timer::schedule_native_callback(report as i64, &[], "Timeout");
     }
-    object_handle.get_nanbox_f64()
+    object.get_nanbox_f64()
 }
 
 // The listener is compared, never called or kept.

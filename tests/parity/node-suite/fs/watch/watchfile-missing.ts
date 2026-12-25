@@ -1,4 +1,5 @@
 // fs.watchFile on a missing file calls its listener once, soon, with two empty Stats.
+import { AsyncLocalStorage, createHook } from "node:async_hooks";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -48,6 +49,27 @@ console.log("stopped first:", stopped);
 fs.watchFile(missing("big"), { bigint: true, interval: 60_000 }, (curr, prev) => console.log("bigint:", typeof curr.size, curr.size === 0n, prev.mtimeNs === 0n));
 await sleep(200);
 fs.unwatchFile(missing("big"));
+
+// Every listener gets the Stats, also when an earlier one makes the collector run.
+const seen: any[] = [];
+const collecting = (curr: any, prev: any) => {
+  for (let i = 0, kept: any[] = []; i < 200_000; i++) kept[i % 100] = { i };
+  seen.push([curr.size, prev.size]);
+};
+for (let i = 0; i < 4; i++) fs.watchFile(missing("many"), { interval: 60_000 }, (curr, prev) => collecting(curr, prev));
+await sleep(200);
+console.log("every listener:", JSON.stringify(seen));
+fs.unwatchFile(missing("many"));
+
+// The watcher is the one STATWATCHER resource, and its listener runs in the context of the call.
+let resources = 0;
+const hook = createHook({ init(_id, type) { if (type === "STATWATCHER") resources++; } }).enable();
+const storage = new AsyncLocalStorage<string>();
+storage.run("caller", () => fs.watchFile(missing("hook"), { interval: 60_000 }, () => console.log("context:", storage.getStore())));
+await sleep(200);
+hook.disable();
+console.log("resources:", resources);
+fs.unwatchFile(missing("hook"));
 
 fs.writeFileSync(missing("present"), "x");
 let present = 0;
