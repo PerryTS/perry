@@ -381,7 +381,10 @@ pub use readable::{
     js_readable_stream_locked, js_readable_stream_new, js_readable_stream_new_from_source_object,
     js_readable_stream_new_with_source_type, js_readable_stream_new_with_strategy_and_source_type,
 };
-use readable::{js_readable_stream_cancel_inner, js_string_value_to_string, value_string_equals};
+use readable::{
+    js_readable_stream_cancel_inner, js_string_value_bytes, js_string_value_to_string,
+    value_string_equals,
+};
 mod reader;
 pub use reader::{
     js_readable_stream_values, js_reader_cancel, js_reader_closed, js_reader_read,
@@ -394,6 +397,7 @@ pub(crate) use native::{
     alloc_native_readable, bind_native_dropped, collect_body, discard_body, native_alive,
     native_capacity, native_enqueue, native_stream, release_native, take_native_promise,
 };
+pub(crate) use pipe_through::proxy_readable;
 pub use pipe_through::{
     js_readable_stream_pipe_through, js_readable_stream_pipe_through_pair,
     js_readable_stream_pipe_through_validate,
@@ -504,7 +508,10 @@ struct TextDecoderState {
 }
 
 enum NativeTransformKind {
-    TextEncoder,
+    /// The high surrogate a chunk ended with waits for the next chunk.
+    TextEncoder {
+        high: Option<u16>,
+    },
     TextDecoder(TextDecoderState),
     /// `codec` is chosen when the stream is constructed, so a program links
     /// only the codecs its `CompressionStream` / `DecompressionStream`

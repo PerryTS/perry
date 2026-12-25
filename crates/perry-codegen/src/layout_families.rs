@@ -1471,6 +1471,7 @@ fn param_keys(class: &Class) -> Vec<(u32, String)> {
 }
 
 mod parents;
+mod run_once;
 
 /// The class ids of every `ClassExprFresh` template in `modules`.
 fn fresh_template_ids<'a>(modules: impl Iterator<Item = &'a HirModule>) -> BTreeSet<u32> {
@@ -2360,7 +2361,7 @@ pub fn compute_image_with_facts<'a>(
                 .class_family_syntax
                 .as_ref()
                 .expect("closed original syntax");
-            let mut candidates: BTreeSet<String> = syntax.run_once_classes.clone();
+            let mut candidates = run_once::classes(module, &syntax.run_once_classes);
             let local_definitions: BTreeSet<u32> = module
                 .classes
                 .iter()
@@ -2391,7 +2392,7 @@ pub fn compute_image_with_facts<'a>(
                         || evaluated_parent.is_none()
                         || !definition_steps.is_empty()
                     {
-                        if candidates.remove(template)
+                        if candidates.remove(template.as_str()).is_some()
                             && std::env::var("PERRY_LAYOUT_REPORT").as_deref() == Ok("2")
                         {
                             eprintln!("perry: run-once retained fresh: {template}: owner={} statics={} computed={} captures={} shared={} parent={} steps={}", evaluation_owner.is_some(), named_statics.len(), computed_keys.len() + computed_statics.len(), captured_args.len(), shared_first_evaluation.is_some(), evaluated_parent.is_some(), definition_steps.len());
@@ -2405,7 +2406,7 @@ pub fn compute_image_with_facts<'a>(
                     && c.native_extends.is_none()
                     && c.decorators.is_empty()
                     && !c.has_evaluated_members()
-                    && candidates.contains(&c.name)
+                    && candidates.get(c.name.as_str()) == Some(&c.id)
                     && layouts.families.get(&c.id).is_some_and(|family| {
                         family.parent_class_id != 0
                             && !local_definitions.contains(&family.parent_class_id)

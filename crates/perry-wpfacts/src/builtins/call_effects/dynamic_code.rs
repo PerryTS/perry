@@ -83,6 +83,8 @@ pub fn interpreted_code_runs(m: &mut Model) {
         return;
     }
     m.interp_runs = true;
+    // It reaches `module.syncBuiltinESMExports` by name.
+    crate::builtins::esm_sync_may_run(m);
     drain_ns_pair_replay(m);
     // It holds the global object (`Function('return this')()`, `this` of
     // indirect eval) and gives it to compiled code as ⊤: a store into ⊤ may

@@ -211,7 +211,7 @@ pub(crate) fn collect_hoisted_callback_calls(method: &Function) -> Vec<HoistedCa
         return Vec::new();
     }
 
-    let reassigned = super::reassigned_locals(&method.body);
+    let reassigned = super::rebound_locals(&method.body);
     let mut alias_edges = Vec::new();
     collect_immutable_alias_edges(&method.body, &mut alias_edges);
     let mut result = BTreeSet::new();

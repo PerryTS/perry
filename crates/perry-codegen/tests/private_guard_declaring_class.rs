@@ -67,6 +67,7 @@ fn module_with(classes: Vec<Class>, body: Vec<Stmt>) -> Module {
     Module {
         native_class_image: None,
         native_module_facts: None,
+        native_mode: None,
         browser_code_type: None,
         native_script_completion_local: None,
         native_function_sources: std::collections::HashMap::new(),

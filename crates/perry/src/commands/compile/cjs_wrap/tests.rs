@@ -5,8 +5,8 @@ use super::extract_exports::{
     module_reexport_specs,
 };
 use super::extract_requires::{
-    extract_create_require_specifiers, extract_require_aliases_with_ranges,
-    extract_require_specifiers, function_local_specs,
+    extract_builtin_name_literals, extract_loader_call_specifiers,
+    extract_require_aliases_with_ranges, extract_require_specifiers, function_local_specs,
 };
 use super::hoist_classes::{extract_top_level_class_decls, top_level_class_names};
 use super::wrap::{wrap_commonjs, wrap_commonjs_for_target, wrap_commonjs_with_body_offset};
@@ -253,7 +253,7 @@ const text = 'load("tls")';
 load(name); load("a", "b"); load("node:http");
 "#;
     assert_eq!(
-        extract_create_require_specifiers(src),
+        extract_loader_call_specifiers(src),
         [
             "node:http",
             "crypto",
@@ -263,7 +263,38 @@ load(name); load("a", "b"); load("node:http");
             "node:dns"
         ]
     );
-    assert!(extract_create_require_specifiers("load(\"http\")").is_empty());
+    assert!(extract_loader_call_specifiers("load(\"http\")").is_empty());
+}
+
+#[test]
+fn get_builtin_module_calls_name_their_modules_without_a_prefix() {
+    let src = r#"
+const { randomUUID } = process.getBuiltinModule('crypto');
+const gzip = process.getBuiltinModule("zlib").gzipSync;
+const net = process.getBuiltinModule?.("net");
+import { getBuiltinModule as load } from "node:process"; load("tls");
+// process.getBuiltinModule("http")
+process.getBuiltinModule(name);
+"#;
+    assert_eq!(
+        extract_loader_call_specifiers(src),
+        ["crypto", "zlib", "net", "tls"]
+    );
+}
+
+#[test]
+fn a_builtin_name_beside_get_builtin_module_is_found_in_any_expression() {
+    let src = r#"
+const name = "zlib";
+for (const id of ['crypto', `net`]) process.getBuiltinModule(id);
+process.getBuiltinModule("tls" as any);
+const other = ["sqlite", "pg", "Crypto", "node:http", "x crypto"];
+"#;
+    assert_eq!(
+        extract_builtin_name_literals(src),
+        ["zlib", "crypto", "net", "tls"]
+    );
+    assert!(extract_builtin_name_literals("load(\"http\")").is_empty());
 }
 
 #[test]

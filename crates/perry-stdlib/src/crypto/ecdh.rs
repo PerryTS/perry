@@ -180,7 +180,7 @@ impl EcdhError {
 
 /// `value` in the words of Node's `util.format("%s", value)`.
 unsafe fn format_argument(value: f64) -> String {
-    if perry_runtime::string::asymmetric_key_meta(value).is_some() {
+    if perry_runtime::key_object::asymmetric_key_meta(value).is_some() {
         return super::mac::inspected(value);
     }
     let text = if JSValue::from_bits(value.to_bits()).is_any_string() {

@@ -508,7 +508,7 @@ fn collect_module_one(
         computed_require_warnings,
         wrap_dump,
         stdlib_modules,
-        create_require_specifiers,
+        loader_call_specifiers,
         debug_prefix_line_count,
     } = prepared?;
     if is_in_compiled_pkg && !ctx.aot_discovered_modules.contains(&canonical) {
@@ -540,7 +540,7 @@ fn collect_module_one(
     };
     ctx.uses_dns |= super::cjs_wrap::extract_require_specifiers(&source)
         .iter()
-        .chain(&create_require_specifiers)
+        .chain(&loader_call_specifiers)
         .any(|spec| is_dns(spec));
     if source.contains("getBuiltinModule") {
         ctx.uses_dns |= node_specifier_literals(&source)
@@ -818,10 +818,15 @@ fn collect_module_one(
     let dynamic_ast = specialized_dynamic_code
         .as_ref()
         .unwrap_or(solid_module.as_ref().unwrap_or(ast_module));
-    ctx.realm_reach.merge(&perry_hir::realm_reach::scan(
-        dynamic_ast,
-        perry_codegen::realm_manifest::REALM,
-    ));
+    let reach = perry_hir::realm_reach::scan(dynamic_ast, perry_codegen::realm_manifest::REALM);
+    if reach.names.contains("node:events")
+        || reach
+            .top
+            .contains(&perry_hir::realm_reach::RealmTop::DynamicModule)
+    {
+        ctx.possible_events_loads.insert(canonical.clone());
+    }
+    ctx.realm_reach.merge(&reach);
     let patched_before = ctx.patched_builtins.len_without_statics();
     let guarded_before = ctx
         .patched_builtins

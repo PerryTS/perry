@@ -1,6 +1,6 @@
 use super::*;
 
-use sync_run::{CpRun, CpRunError, CpRunOptions};
+use sync_run::{CpRun, CpRunError};
 
 use crate::buffer::StringTooLong;
 use crate::object::js_object_set_field_by_name;
@@ -333,7 +333,8 @@ fn cp_error_code_signal(run: &CpRun) -> (CpErrField<'static>, CpErrField<'static
 /// `file` is the program actually launched (Node's spawn-failure `syscall`/
 /// `path`/message use the file alone, while `.cmd` keeps the display string —
 /// `execFile("x", ["a"])` ENOENT reads `syscall: "spawn x"`, `cmd: "x a"`). #1935.
-fn cp_exec_callback_error(run: &CpRun, options: &CpRunOptions, cmd: &str, file: &str) -> f64 {
+/// `exceeded` names the stream whose output passed `maxBuffer`, if one did.
+pub(crate) fn cp_exec_callback_error(run: &CpRun, exceeded: &str, cmd: &str, file: &str) -> f64 {
     use CpErrField::{Str, Value};
     if let Some((errno_code, _)) = run.spawn_error {
         let syscall = format!("spawn {file}");
@@ -354,12 +355,7 @@ fn cp_exec_callback_error(run: &CpRun, options: &CpRunOptions, cmd: &str, file: 
     if let Some(run_error) = run.run_error {
         match run_error {
             CpRunError::MaxBuffer => {
-                let stream = if run.stdout.len() > options.max_buffer {
-                    "stdout"
-                } else {
-                    "stderr"
-                };
-                let message = format!("{stream} maxBuffer length exceeded");
+                let message = format!("{exceeded} maxBuffer length exceeded");
                 return cp_make_range_error(
                     &message,
                     &[
@@ -401,53 +397,6 @@ fn cp_exec_callback_error(run: &CpRun, options: &CpRunOptions, cmd: &str, file: 
             ("cmd", Str(cmd)),
         ],
     )
-}
-
-pub(crate) fn cp_exec_callback_output_bytes<'a>(
-    run: &'a CpRun,
-    options: &CpRunOptions,
-) -> (&'a [u8], &'a [u8]) {
-    if run.run_error != Some(CpRunError::MaxBuffer) {
-        return (&run.stdout, &run.stderr);
-    }
-    if run.stdout.len() > options.max_buffer {
-        let limit = options.max_buffer.min(run.stdout.len());
-        return (&run.stdout[..limit], &run.stderr);
-    }
-    if run.stderr.len() > options.max_buffer {
-        let limit = options.max_buffer.min(run.stderr.len());
-        return (&run.stdout, &run.stderr[..limit]);
-    }
-    (&run.stdout, &run.stderr)
-}
-
-/// Build the `(err, stdout, stderr)` triple an exec/execFile callback receives
-/// from a finished (or failed) run, boxed per `mode`. Shared by the synchronous
-/// no-op-callback fast paths and the async reactor (#4912), so a deferred
-/// callback is byte-identical to the former immediate one.
-pub(crate) fn cp_exec_callback_args(
-    run: &CpRun,
-    options: &CpRunOptions,
-    cmd: &str,
-    file: &str,
-    mode: &CpOutput,
-) -> Result<(f64, f64, f64), StringTooLong> {
-    // Each output and the error allocate and may collect: the outputs are
-    // rooted as they are made and read back after the error is built.
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let (stdout_bytes, stderr_bytes) = cp_exec_callback_output_bytes(run, options);
-    let stdout_box = scope.root_nanbox_f64(cp_try_box_output(stdout_bytes, mode)?);
-    let stderr_box = scope.root_nanbox_f64(cp_try_box_output(stderr_bytes, mode)?);
-    let err_val = if run.success() {
-        TAG_NULL_F64
-    } else {
-        cp_exec_callback_error(run, options, cmd, file)
-    };
-    Ok((
-        err_val,
-        stdout_box.get_nanbox_f64(),
-        stderr_box.get_nanbox_f64(),
-    ))
 }
 
 /// The error Node throws from a failed execSync/execFileSync — carries

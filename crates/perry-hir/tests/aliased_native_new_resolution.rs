@@ -137,3 +137,74 @@ fn global_web_stream_constructors_do_not_lower_to_unresolved_throw() {
         );
     }
 }
+
+#[test]
+fn named_native_class_without_a_codegen_arm_constructs_its_export() {
+    // #17822: `Expr::New { "AssertionError" }` allocates an empty object.
+    for (import, call, module, export) in [
+        (
+            "{ AssertionError } from \"node:assert\"",
+            "new AssertionError({})",
+            "assert",
+            "AssertionError",
+        ),
+        (
+            "{ AssertionError as E } from \"assert\"",
+            "new E({})",
+            "assert",
+            "AssertionError",
+        ),
+        (
+            "{ Script } from \"node:vm\"",
+            "new Script(\"1\")",
+            "vm",
+            "Script",
+        ),
+        ("{ Gzip } from \"node:zlib\"", "new Gzip()", "zlib", "Gzip"),
+        // The names of global constructors: the import shadows them.
+        (
+            "{ AssertionError as Date } from \"node:assert\"",
+            "new Date({})",
+            "assert",
+            "AssertionError",
+        ),
+        (
+            "{ Worker } from \"node:cluster\"",
+            "new Worker({})",
+            "cluster",
+            "Worker",
+        ),
+    ] {
+        let debug = lower_debug(&format!("import {import}; const x = {call};"));
+        assert!(
+            debug.contains("NewDynamic {")
+                && debug.contains("js_native_module_named_esm_export_value")
+                && !debug.contains(&format!("class_name: \"{export}\"")),
+            "`{call}` must construct {module}.{export}:\n{debug}"
+        );
+    }
+    // An export that codegen constructs by name keeps that form.
+    let debug = lower_debug(
+        "import { AsyncLocalStorage } from \"node:async_hooks\"; const s = new AsyncLocalStorage();",
+    );
+    assert!(
+        debug.contains("class_name: \"AsyncLocalStorage\""),
+        "{debug}"
+    );
+}
+
+#[test]
+fn an_instance_of_an_export_constructed_class_is_read_as_an_object() {
+    // A native instance tag lowers these reads to native method calls.
+    for source in [
+        "const s = new Server(); const x = s.listening;",
+        "let s; s = new Server(); const x = s.listening;",
+        "export const s = new Server(); const x = s.listening;",
+    ] {
+        let debug = lower_debug(&format!("import {{ Server }} from \"node:http\"; {source}"));
+        assert!(
+            debug.contains("property: \"listening\"") && !debug.contains("NativeMethodCall"),
+            "`{source}`:\n{debug}"
+        );
+    }
+}

@@ -1139,9 +1139,9 @@ pub fn lower_static_block_body(
         // next block/module scope instead of staying local (test262
         // static-init-scope-var-close.js).
         let body = super::class_home::outside_homes(ctx, |ctx| {
-            let home = super::class_home::begin_for_arrows(ctx, block, &[]);
+            let home = super::class_home::begin_static_block(ctx, block);
             let mut body = lower_fn_body_block_stmt(ctx, block.body.span, &block.body.stmts)?;
-            super::class_home::finish(ctx, &mut body, home, true);
+            super::class_home::finish_static_block(ctx, &mut body, home);
             Ok::<_, anyhow::Error>(body)
         })?;
         ctx.exit_scope(scope_mark);

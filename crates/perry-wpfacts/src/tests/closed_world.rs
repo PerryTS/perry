@@ -80,12 +80,9 @@ fn a_set_past_64_of_two_slots_differs_and_nothing_escapes() {
             s.receivers,
             s.top
         );
-        assert_eq!(
-            s.verdict,
-            Verdict::No("slots differ across the receiver set".into()),
-            "{}",
-            pf.dump_text()
-        );
+        // No one slot, but each receiver holds the key as its own data
+        // property (ECMA-262 10.1.8.1): the read finds it by its key.
+        assert_eq!(s.verdict, Verdict::OwnDataOrAbsent, "{}", pf.dump_text());
     }
     none_escape(&pf, n);
     assert!(!pf.dump_text().contains("widen"), "{}", pf.dump_text());

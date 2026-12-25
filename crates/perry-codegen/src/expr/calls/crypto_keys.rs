@@ -104,7 +104,7 @@ pub(crate) fn arm_crypto_diffie_hellman_ctor(
     Ok(result)
 }
 
-/// `createPrivateKey(pem)` / `createPublicKey(pem)` PEM surrogate path.
+/// `createPrivateKey(key)` / `createPublicKey(key)`.
 pub(crate) fn arm_crypto_create_key(
     ctx: &mut FnCtx<'_>,
     callee: &Expr,
@@ -125,8 +125,7 @@ pub(crate) fn arm_crypto_create_key(
     } else {
         "js_crypto_create_public_key_value"
     };
-    let pem = blk.call(I64, fname, &[(DOUBLE, &key_box)]);
-    Ok(nanbox_string_inline(blk, &pem))
+    Ok(blk.call(DOUBLE, fname, &[(DOUBLE, &key_box)]))
 }
 
 /// `crypto.generateKeyPair(type, options, callback)` — callback form.
@@ -141,11 +140,10 @@ pub(crate) fn arm_crypto_generate_key_pair_async(
     let options = arg_values[1].clone();
     let callback = arg_values[2].clone();
     let blk = ctx.block();
-    let alg_handle = unbox_ffi_str_arg(blk, &alg_box);
     let result = blk.call(
         DOUBLE,
         "js_crypto_generate_key_pair_async",
-        &[(I64, &alg_handle), (DOUBLE, &options), (DOUBLE, &callback)],
+        &[(DOUBLE, &alg_box), (DOUBLE, &options), (DOUBLE, &callback)],
     );
     arg_group.release(ctx);
     Ok(result)
@@ -175,11 +173,10 @@ pub(crate) fn arm_crypto_generate_key_pair_sync_alg(
             .cloned()
             .unwrap_or_else(|| double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)));
         let blk = ctx.block();
-        let alg_handle = unbox_ffi_str_arg(blk, &arg_values[0]);
         let pair = blk.call(
             I64,
             "js_crypto_generate_key_pair_sync_named",
-            &[(I64, &alg_handle), (DOUBLE, &options)],
+            &[(DOUBLE, &arg_values[0]), (DOUBLE, &options)],
         );
         let result = nanbox_pointer_inline(blk, &pair);
         arg_group.release(ctx);

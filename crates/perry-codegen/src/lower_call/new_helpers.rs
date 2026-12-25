@@ -600,8 +600,7 @@ fn expr_has_super_form(expr: &Expr, spread: bool) -> bool {
 /// True when a closure (arrow) created in the ctor body contains a
 /// `super(...)` call. Such an arrow can run DURING construction (e.g.
 /// stored on an iterator and invoked from its `return()` while the ctor's
-/// for-of is still iterating), so the static no-super throw must not fire —
-/// unless the body also dereferences `this` directly (see the call site).
+/// for-of is still iterating), so the static no-super throw must not fire.
 /// Refs class/subclass/derived-class-return-override-{for-of,finally-super}-arrow.
 pub(crate) fn ctor_body_closure_calls_super(body: &[perry_hir::Stmt]) -> bool {
     ctor_body_any(body, &expr_calls_super_incl_closures, NO_STMT_PRED)
@@ -621,6 +620,121 @@ fn expr_calls_super_incl_closures(expr: &Expr) -> bool {
         }
     });
     found
+}
+
+/// Does an arrow of this constructor body call `super(...)`?
+fn ctor_body_arrow_calls_super(body: &[perry_hir::Stmt]) -> bool {
+    fn in_arrow(expr: &Expr) -> bool {
+        if let Expr::Closure { body, .. } = expr {
+            return ctor_body_closure_calls_super(body);
+        }
+        let mut found = false;
+        perry_hir::walker::walk_expr_children(expr, &mut |child| found |= in_arrow(child));
+        found
+    }
+    ctor_body_any(body, &in_arrow, NO_STMT_PRED)
+}
+
+/// Does a `super(...)` statement stand in this list with only declarations and
+/// expression statements before it?
+fn completes_after_super(body: &[perry_hir::Stmt]) -> bool {
+    use perry_hir::Stmt;
+    fn starts_with_super(expr: &Expr) -> bool {
+        match expr {
+            Expr::SuperCall(..) | Expr::SuperCallSpread(_) => true,
+            Expr::Sequence(steps) => steps.first().is_some_and(starts_with_super),
+            _ => false,
+        }
+    }
+    for stmt in body {
+        match stmt {
+            Stmt::Expr(e) | Stmt::Let { init: Some(e), .. } if starts_with_super(e) => return true,
+            Stmt::Expr(_)
+            | Stmt::Let { .. }
+            | Stmt::PreallocateBoxes(_)
+            | Stmt::PreallocateTdzBoxes(_) => {}
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// A derived constructor that completes without an object returns its `this`,
+/// which nothing has initialized when no `super()` ran. `binding` is the cell
+/// `super()` sets, `raw` the completion value. A constructor that cannot
+/// complete before its `super()` keeps its unchecked return.
+pub(crate) fn check_derived_completion(
+    ctx: &mut FnCtx<'_>,
+    class: &perry_hir::Class,
+    binding: Option<String>,
+    raw: &str,
+) {
+    let (Some(binding), Some(ctor)) = (binding, &class.constructor) else {
+        return;
+    };
+    if completes_after_super(&ctor.body) {
+        return;
+    }
+    let throw_idx = ctx.new_block("derived.return.uninitialized");
+    let done_idx = ctx.new_block("derived.return.done");
+    let throw_label = ctx.block_label(throw_idx);
+    let done_label = ctx.block_label(done_idx);
+    let blk = ctx.block();
+    let bits = blk.bitcast_double_to_i64(raw);
+    let no_value = blk.icmp_eq(crate::types::I64, &bits, crate::nanbox::TAG_UNDEFINED_I64);
+    let bound = blk.load(crate::types::I1, &binding);
+    let unbound = blk.xor(crate::types::I1, &bound, "true");
+    let throws = blk.and(crate::types::I1, &no_value, &unbound);
+    blk.cond_br(&throws, &throw_label, &done_label);
+    ctx.current_block = throw_idx;
+    ctx.block()
+        .call(DOUBLE, "js_throw_reference_error_this_before_super", &[]);
+    ctx.block().unreachable();
+    ctx.current_block = done_idx;
+}
+
+/// `this[key] = value` evaluates `this` before the key and the value. The
+/// stores lower their receiver after them, which only shows when one of the
+/// two runs the `super()` that initializes `this`.
+pub(crate) fn check_stored_this(ctx: &mut FnCtx<'_>, expr: &Expr) {
+    let (object, operands) = match expr {
+        Expr::PropertySet { object, value, .. } => (object, [value, value]),
+        Expr::IndexSet {
+            object,
+            index,
+            value,
+            ..
+        } => (object, [index, value]),
+        Expr::PutValueSet {
+            target, key, value, ..
+        } => (target, [key, value]),
+        _ => return,
+    };
+    let plain = |e: &Expr| {
+        matches!(
+            e,
+            Expr::Number(_)
+                | Expr::Integer(_)
+                | Expr::String(_)
+                | Expr::Bool(_)
+                | Expr::Null
+                | Expr::Undefined
+                | Expr::LocalGet(_)
+        )
+    };
+    if !matches!(object.as_ref(), Expr::This) || operands.iter().all(|e| plain(e)) {
+        return;
+    }
+    let runs_super = operands.iter().any(|e| expr_calls_super(e))
+        || ctx
+            .class_stack
+            .last()
+            .and_then(|name| ctx.classes.get(name).copied())
+            .and_then(|class| class.constructor.as_ref())
+            .is_some_and(|ctor| ctor_body_arrow_calls_super(&ctor.body));
+    if runs_super {
+        crate::expr::this_super_call::check_derived_this_initialized(ctx);
+    }
 }
 
 /// True when the closure `func_id` sits in this constructor body with the
@@ -658,31 +772,6 @@ fn expr_contains_lexical_arrow(expr: &Expr, target: perry_hir::types::FuncId) ->
     let mut found = false;
     perry_hir::walker::walk_expr_children(expr, &mut |child| {
         if !found && expr_contains_lexical_arrow(child, target) {
-            found = true;
-        }
-    });
-    found
-}
-
-/// True when the ctor body dereferences `this` OUTSIDE nested closures.
-/// Combined with `ctor_body_closure_calls_super`: a direct `this` access in
-/// a no-direct-super derived ctor throws ReferenceError per spec before any
-/// closure could run `super()`, so the static entry throw stays correct
-/// (test262 class/elements/privatefieldset-evaluation-order-1).
-pub(crate) fn ctor_body_uses_this(body: &[perry_hir::Stmt]) -> bool {
-    ctor_body_any(body, &expr_uses_this_direct, NO_STMT_PRED)
-}
-
-fn expr_uses_this_direct(expr: &Expr) -> bool {
-    if matches!(expr, Expr::This) {
-        return true;
-    }
-    if matches!(expr, Expr::Closure { .. }) {
-        return false;
-    }
-    let mut found = false;
-    perry_hir::walker::walk_expr_children(expr, &mut |child| {
-        if !found && expr_uses_this_direct(child) {
             found = true;
         }
     });

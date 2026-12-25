@@ -447,9 +447,9 @@ fn emit_for_of_pattern_protocol(
                 var_ids.len()
             )
         })?;
-    // The leaves of a `var` head are the function's bindings, which any other
-    // statement may write.
-    let mutable = assignable || ids.iter().any(|(_, id)| ctx.var_hoisted_ids.contains(id));
+    // `mark_head_immutable` has marked the leaves of a `const` head; any other
+    // head's leaves can be assigned.
+    let mutable = assignable || ids.iter().any(|(_, id)| !ctx.is_local_immutable(*id));
     for (lo, (_, id)) in spans.iter().zip(ids) {
         ctx.lexical_forward_decls.insert(*lo, *id);
     }
@@ -1538,6 +1538,7 @@ fn lower_stmt_inner(
                 match init {
                     ast::VarDeclOrExpr::VarDecl(var_decl) => {
                         let is_var = var_decl.kind == ast::VarDeclKind::Var;
+                        let is_const = var_decl.kind == ast::VarDeclKind::Const;
                         if is_var {
                             for decl in var_decl.decls.iter() {
                                 if let Some(init_ast) = decl.init.as_ref() {
@@ -1640,7 +1641,7 @@ fn lower_stmt_inner(
                                         &decl.name,
                                         init_expr,
                                         &for_init_source(decl),
-                                        true,
+                                        !is_const,
                                         false,
                                     )?;
                                     for stmt in &stmts {
@@ -1661,6 +1662,9 @@ fn lower_stmt_inner(
                                     ty.clone(),
                                     decl.name.span(),
                                 );
+                                if is_const {
+                                    ctx.mark_local_immutable(id);
+                                }
                                 ctx.classic_for_lexical_bindings.insert(id);
                                 module.init.push(Stmt::Let {
                                     lexical: false,
@@ -1699,7 +1703,7 @@ fn lower_stmt_inner(
                                         &decl.name,
                                         init_expr,
                                         &for_init_source(decl),
-                                        true,
+                                        !is_const,
                                         false,
                                     )?;
                                     for stmt in &stmts {
@@ -1723,6 +1727,9 @@ fn lower_stmt_inner(
                                         ty.clone(),
                                         decl.name.span(),
                                     );
+                                    if is_const {
+                                        ctx.mark_local_immutable(id);
+                                    }
                                     Some(Box::new(Stmt::Let {
                                         lexical: false,
                                         byte_offset: stmt.span().lo.0,

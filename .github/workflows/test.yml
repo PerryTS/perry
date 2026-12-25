@@ -1553,7 +1553,7 @@ jobs:
     # The test scope filters out the platform UI crates, so what remains is
     # platform-independent logic and codegen that runs identically on Linux.
     runs-on: ubuntu-latest
-    # The token lists the PR's files and authenticates mbx's GitHub requests.
+    # The token lists the PR's files.
     permissions:
       contents: read
       pull-requests: read
@@ -1563,9 +1563,8 @@ jobs:
     # Perry's large integration inventory is isolated in the eight-shard slow
     # lane, with its own 120-minute cap per shard.
     timeout-minutes: ${{ fromJSON(needs.plan.outputs.plan).cargo_test_scope == 'pr' && 30 || fromJSON(needs.plan.outputs.plan).tier == 'pr' && 180 || 120 }}
-    # Reuse mbx objects across jobs and the prebuilt Blaze compiler across edits.
     env:
-      RUSTFLAGS: "-C force-unwind-tables=yes -C linker-features=-lld"
+      CARGO_INCREMENTAL: "0"
     steps:
       - name: Checkout repository (inline git)
         shell: bash
@@ -1589,12 +1588,9 @@ jobs:
           if [[ "$CHECKOUT_PERSIST_CREDENTIALS" == "true" ]]; then
             git config http.https://github.com/.extraheader "$auth_header"
           fi
-      - name: Activate prebuilt Rust build tools
-        run: sh scripts/setup-blaze.sh --github-env
+      - name: Install Rust toolchain
+        run: rustup toolchain install nightly-2026-11-15 --profile minimal
       - uses: ./.github/actions/setup-llvm23
-      - uses: ./.github/actions/perry-mbx-cache
-        with:
-          cache-generation: blaze-nightly-2026-10-25
 
       # #5892 — the auto-opt archive cache (target/perry-auto-<hash>) keys on
       # perry-runtime's source hash and does NOT account for ext-crate sources,
@@ -1652,9 +1648,6 @@ jobs:
           CARGO_PROFILE_DEV_DEBUG: "0"
           # Complete, expected-head-pinned PR changed-file list for crate scope.
           GH_TOKEN: ${{ github.token }}
-          # mbx resolves its managed mold through the GitHub API; unauthenticated,
-          # the shared runner IP hits the anonymous rate limit and the job fails.
-          GITHUB_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -1702,13 +1695,12 @@ jobs:
             # is recorded and the job fails once every package has run.
             failed=()
             if printf '%s\n' "$scope" | grep -qx 'perry-runtime'; then
-              # Match the PR lane: Blaze cannot unwind through the naked ABI
-              # trampoline. Keep the full unit/integration/doc test inventory.
-              MBX_BLAZE=0 python3 scripts/runtime_test_batches.py || failed+=("perry-runtime (dev)")
+              # The full unit/integration/doc test inventory.
+              python3 scripts/runtime_test_batches.py || failed+=("perry-runtime (dev)")
               # The batches above are the dev profile. Release builds drop the
               # debug-only GC instruments and change inlining, so a unit test
               # can pass in dev and fail in release (59 did, unseen for weeks).
-              MBX_BLAZE=0 cargo test --locked --release -p perry-runtime --lib \
+              cargo test --locked --release -p perry-runtime --lib \
                 || failed+=("perry-runtime (release)")
             fi
             # `cargo test` only builds lib/bin/test targets — NOT the `staticlib`
@@ -1794,11 +1786,8 @@ jobs:
             # `--with-tests` drops crates whose `src/` has no unit tests (their
             # lib test binary would link the runtime for zero tests).
             # perry-runtime first; it is a lib-only crate, so filter to --lib.
-            # Blaze currently crashes while running low-level unwind tests through
-            # Perry's naked ABI trampoline. Keep mbx and the pinned nightly, but use Cargo for
-            # this full runtime harness until Blaze can execute those frames.
             if printf '%s\n' "$scope" | grep -qx 'perry-runtime'; then
-              MBX_BLAZE=0 python3 scripts/runtime_test_batches.py --lib
+              python3 scripts/runtime_test_batches.py --lib
             fi
             export CARGO_BUILD_JOBS=1
             rest="$(printf '%s\n' "$scope" | grep -vx 'perry-runtime' \
@@ -1837,7 +1826,6 @@ jobs:
         env:
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C force-unwind-tables=yes -C linker-features=-lld"
           CARGO_PROFILE_TEST_DEBUG: "0"
-          GITHUB_TOKEN: ${{ github.token }}
         run: cargo test -p perry-ffi --features runtime-link --lib
 
   # ---------------------------------------------------------------------------
@@ -2104,7 +2092,7 @@ jobs:
 
       - name: Install Rust toolchain
         if: steps.scope.outputs.rust_work == 'true'
-        run: rustup toolchain install nightly-2026-08-20 --profile minimal
+        run: rustup toolchain install nightly-2026-11-15 --profile minimal
       - uses: ./.github/actions/setup-llvm23
         if: steps.scope.outputs.rust_work == 'true'
 

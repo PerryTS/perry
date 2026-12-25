@@ -44,9 +44,11 @@ fn len_with(src: &str, cfg: &FactsConfig) -> Option<(i64, i64)> {
         .unwrap_or_else(|| panic!("no binding n in {r:?}"))
 }
 
-fn unbounded(r: Option<(i64, i64)>) -> bool {
-    use crate::model::range::BIG;
-    r.is_none_or(|(lo, hi)| lo <= -BIG || hi >= BIG)
+/// Nothing is known of the length but its type: an Array's `length` is always
+/// a uint32 (ECMA-262 10.4.2.4 ArraySetLength steps 3-5, 10.4.2.1 step 2), so
+/// the read of one holds an integer of [0, 2^32 - 1] and no more is claimed.
+fn unknown(r: Option<(i64, i64)>) -> bool {
+    r.is_none_or(|(lo, hi)| lo <= 0 && hi >= U32_MAX)
 }
 
 const U32_MAX: i64 = u32::MAX as i64;
@@ -86,8 +88,8 @@ fn new_array_is_born_with_its_length_only_when_densely_backed() {
     assert_eq!(len_of(&p(128)), Some((128, 128)));
     assert_eq!(len_of(&p(max)), Some((max, max)));
     // Past the dense bound the store holds no slots: no birth length.
-    assert!(unbounded(len_of(&p(max + 1))));
-    assert!(unbounded(len_of(&p(2_000_000))));
+    assert!(unknown(len_of(&p(max + 1))));
+    assert!(unknown(len_of(&p(2_000_000))));
 }
 
 #[test]
@@ -120,11 +122,8 @@ fn a_negative_key_changes_nothing() {
 
 #[test]
 fn a_fractional_or_unbounded_key_makes_the_length_unknown() {
-    assert!(unbounded(len_of(&store_program(
-        "[1, 2, 3, 4]",
-        "put(1.5);"
-    ))));
-    assert!(unbounded(len_of(&store_program(
+    assert!(unknown(len_of(&store_program("[1, 2, 3, 4]", "put(1.5);"))));
+    assert!(unknown(len_of(&store_program(
         "[1, 2, 3, 4]",
         "put(Math.random() * 10);"
     ))));
@@ -160,7 +159,7 @@ fn shrinking_events_make_the_length_unknown() {
              const n = a.length;\n\
              console.log(n);"
         );
-        assert!(unbounded(len_of(&src)), "{event}: {:?}", len_of(&src));
+        assert!(unknown(len_of(&src)), "{event}: {:?}", len_of(&src));
     }
 }
 
@@ -196,7 +195,7 @@ fn a_permutation_of_a_grown_array_makes_its_length_unknown() {
              const n = a.length;\n\
              console.log(n);"
         );
-        assert!(unbounded(len_of(&src)), "{m}: {:?}", len_of(&src));
+        assert!(unknown(len_of(&src)), "{m}: {:?}", len_of(&src));
     }
     // `sort` keeps it: it publishes holes only past every value.
     let src = "const a = [4, 3, 2, 1];\n\
@@ -215,16 +214,16 @@ fn the_floor_off_keeps_main_s_rules() {
         ..Default::default()
     };
     let p = store_program("[1, 2, 3, 4]", "put(2); put(9);");
-    assert!(unbounded(len_with(&p, &off)));
+    assert!(unknown(len_with(&p, &off)));
     let p = store_program("[1, 2, 3, 4]", "put(-1);");
-    assert!(unbounded(len_with(&p, &off)));
+    assert!(unknown(len_with(&p, &off)));
     let p = store_program("[1, 2, 3, 4]", "put(0); put(3);");
     assert_eq!(len_with(&p, &off), Some((4, 4)));
     let src = "const a: number[] = [1, 2];\n\
                a.push(3);\n\
                const n = a.length;\n\
                console.log(n);";
-    assert!(unbounded(len_with(src, &off)));
+    assert!(unknown(len_with(src, &off)));
 }
 
 #[test]

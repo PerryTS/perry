@@ -325,20 +325,7 @@ fn get_index_polymorphic_rest(obj_handle: i64, idx: f64) -> f64 {
                         raw as usize,
                         name.as_bytes(),
                     );
-                    if !inherited.is_undefined() || !crate::buffer::is_key_cell(raw as usize) {
-                        return f64::from_bits(inherited.bits());
-                    }
-                    // The bound closure keeps the name POINTER and re-reads it at
-                    // call time, so it must not borrow from `bytes` (stack/GC).
-                    if let Some(method) =
-                        crate::object::buffer_dispatch::buffer_method_name_static(name)
-                    {
-                        return crate::object::js_class_method_bind(
-                            crate::value::js_nanbox_pointer(raw as i64),
-                            method.as_ptr(),
-                            method.len(),
-                        );
-                    }
+                    return f64::from_bits(inherited.bits());
                 } else {
                     let name = String::from_utf8_lossy(bytes);
                     if let Some(v) = crate::buffer::buffer_read_own_prop(raw as usize, &name) {

@@ -261,3 +261,106 @@ fn nested_closure_calls_are_not_assigned_the_outer_methods_ssa_target() {
     );
     assert!(!body.contains("@js_closure_resolve_plain_direct_call("));
 }
+
+fn local(id: u32, name: &str, ty: Type, init: Option<Expr>) -> Stmt {
+    Stmt::Let {
+        lexical: false,
+        byte_offset: 0,
+        id,
+        name: name.to_string(),
+        ty,
+        mutable: false,
+        init,
+    }
+}
+
+/// The body of a closure that captures `CALLBACK_PARAM`, the function's
+/// parameter, and runs `body`.
+fn capturing_closure_body(body: Vec<Stmt>) -> String {
+    let closure = Expr::Closure {
+        type_params: Vec::new(),
+        byte_offset: 0,
+        func_id: 700,
+        params: Vec::new(),
+        return_type: Type::Void,
+        body,
+        captures: vec![CALLBACK_PARAM],
+        mutable_captures: Vec::new(),
+        captures_this: false,
+        captures_new_target: false,
+        construct_only: false,
+        enclosing_class: None,
+        is_arrow: true,
+        is_async: false,
+        is_generator: false,
+        is_strict: true,
+    };
+    let ir = emit(method(vec![Stmt::Return(Some(closure), 0)]));
+    function_body(&ir, "@perry_closure_hoisted_callback_method_ts__700(")
+}
+
+fn repeat(body: Vec<Stmt>) -> Vec<Stmt> {
+    vec![Stmt::While {
+        condition: Expr::Bool(true),
+        body,
+    }]
+}
+
+#[test]
+fn a_captured_callee_keeps_its_entry_target_in_a_loop() {
+    let body = capturing_closure_body(repeat(vec![call(CALLBACK_PARAM, 3)]));
+    assert!(
+        body.contains("@js_closure_resolve_plain_direct_call("),
+        "{body}"
+    );
+    assert!(!body.contains("store ptr null"), "{body}");
+}
+
+/// The shape of a resumed generator: the loop variable is a capture, and the
+/// body gives it a new value before the call.
+#[test]
+fn a_declaration_of_a_captured_callee_ends_its_entry_target() {
+    let value = Expr::PropertyGet {
+        object: Box::new(Expr::GlobalGet(0)),
+        property: "next".to_string(),
+        byte_offset: 0,
+        byte_end: 0,
+    };
+    let body = capturing_closure_body(repeat(vec![
+        local(CALLBACK_PARAM, "step", callback_type(), Some(value)),
+        call(CALLBACK_PARAM, 3),
+    ]));
+    let resolved = body
+        .find("@js_closure_resolve_plain_direct_call(")
+        .unwrap_or_else(|| panic!("no entry resolution:\n{body}"));
+    let ended = body
+        .find("store ptr null")
+        .unwrap_or_else(|| panic!("the entry target outlives the declaration:\n{body}"));
+    let called = body.find("@js_closure_call3(").expect("full dispatch");
+    assert!(resolved < ended && ended < called, "{body}");
+}
+
+/// The bound, mask and key offset of keys read in place are slots of one
+/// activation; keys that a resumed body captures are a snapshot.
+#[test]
+fn for_in_keys_captured_by_a_resumed_body_are_a_snapshot() {
+    let begin = |keys: u32| {
+        let source = 710;
+        let body = capturing_closure_body(vec![
+            local(source, "o", Type::Any, Some(Expr::Object(Vec::new()))),
+            local(
+                keys,
+                "keys",
+                Type::Array(Box::new(Type::String)),
+                Some(Expr::ForInKeys(Box::new(Expr::LocalGet(source)))),
+            ),
+            call(CALLBACK_PARAM, 0),
+        ]);
+        body.lines()
+            .find(|line| line.contains("@js_for_in_begin("))
+            .unwrap_or_else(|| panic!("no for-in begin:\n{body}"))
+            .to_string()
+    };
+    assert!(!begin(711).contains("ptr null"));
+    assert!(begin(CALLBACK_PARAM).contains("ptr null"));
+}

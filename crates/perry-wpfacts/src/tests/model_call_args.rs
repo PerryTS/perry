@@ -131,10 +131,8 @@ fn timer_forwards_the_last_actual_only_then_undefined() {
 
 #[test]
 fn projected_and_undeclared_positions_remain_open() {
-    for (src, last) in [
-        (r#"parse("[1]", f)"#, 2),
-        (r#""abc".replace(/(a)(b)(?<c>c)/, f)"#, 6),
-    ] {
+    {
+        let (src, last) = (r#"parse("[1]", f)"#, 2);
         let m = solve_with_summaries(
             &format!("const parse = JSON.parse; function f(a,b,c,d,e,g,h) {{console.log(arguments.length,c,h); return b;}} console.log({src});"),
             false,
@@ -154,6 +152,23 @@ fn projected_and_undeclared_positions_remain_open() {
         assert!(p.pts.contains_tok(TOP), "{src}");
         assert_eq!(p.prim, prim::ALL);
     }
+}
+
+/// A RegExp replace passes (matched, ...captures, position, S, namedCaptures?)
+/// (ECMA-262 22.2.6.11 steps 14.i-14.k). The positions are stated, so the
+/// seventh parameter is not the unknown value: it holds the groups object, a
+/// String or undefined.
+#[test]
+fn a_replacer_position_past_the_fifth_holds_what_the_match_passes() {
+    let m = solve_with_summaries(
+        r#"function f(a,b,c,d,e,g,h) {console.log(arguments.length,c,h); return b;} console.log("abc".replace(/(a)(b)(?<c>c)/, f));"#,
+        false,
+    );
+    let p = param(&m, "f", 6);
+    assert!(!p.pts.contains_tok(TOP), "{:?}", p.pts);
+    assert!(!p.pts.is_empty(), "no groups object");
+    let want = prim::STR | prim::UNDEF;
+    assert_eq!(p.prim & want, want, "{:#x}", p.prim);
 }
 
 #[test]

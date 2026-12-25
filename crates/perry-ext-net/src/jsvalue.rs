@@ -220,7 +220,7 @@ unsafe fn refuse_key(chunk: f64) {
 /// Socket-only outbound conversion. Keep the legacy extractor unchanged for
 /// Bun, options and certificate consumers. Validate encoding even for binary
 /// chunks, but only strings pass through the canonical Buffer decoder.
-pub(crate) unsafe fn jsvalue_to_encoded_socket_bytes(value: f64, encoding: f64) -> Option<Vec<u8>> {
+pub unsafe fn jsvalue_to_encoded_socket_bytes(value: f64, encoding: f64) -> Option<Vec<u8>> {
     unsafe {
         let scope = perry_ffi::TransientRootScope::enter();
         let value = scope.root_nanbox(value);

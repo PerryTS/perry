@@ -116,7 +116,14 @@ fn is_definite_bool_iter_result_payload(value: &Expr) -> bool {
 }
 
 fn lower_iter_result_i1_payload(ctx: &mut FnCtx<'_>, value: &Expr) -> Result<Option<LoweredValue>> {
-    if matches!(value, Expr::LocalGet(_)) {
+    if let Expr::LocalGet(id) = value {
+        // Decided before the read is emitted: any other local is read once,
+        // by the lowering that takes over after `None`.
+        if !super::is_plain_i1_local(ctx, *id)
+            && !super::is_compiler_private_async_i1_control_local(ctx, *id)
+        {
+            return Ok(None);
+        }
         let Some(lowered) = lower_expr_value(ctx, value)? else {
             return Ok(None);
         };

@@ -4,6 +4,15 @@
 //! The check is an allowlist over the syntax tree, so syntax it does not know
 //! is refused. It never changes what a file means.
 
+mod body;
+mod expr;
+mod interface;
+pub mod ir;
+mod number;
+
+pub use body::lower_module;
+pub use interface::{call_native_object, interface, native_module, Import, Interface};
+
 use anyhow::Result;
 use std::collections::HashSet;
 use swc_common::{Span, Spanned};
@@ -13,6 +22,8 @@ use swc_ecma_visit::{Visit, VisitWith};
 use crate::lower::string_directive_stmt_lit;
 use crate::lower_bail;
 
+#[cfg(test)]
+mod lower_tests;
 #[cfg(test)]
 mod tests;
 
@@ -43,7 +54,7 @@ fn number_array_element(name: &str) -> Option<&'static str> {
 
 /// Does `module` start with the directive? Only TypeScript files count: the
 /// directive needs types, and packages carry directives for other tools.
-pub(crate) fn is_native(module: &ast::Module, path: &str) -> bool {
+pub fn is_native(module: &ast::Module, path: &str) -> bool {
     crate::is_typescript_source(std::path::Path::new(path))
         && module
             .body
@@ -60,10 +71,15 @@ pub(crate) fn is_native(module: &ast::Module, path: &str) -> bool {
             })
 }
 
-/// Whether the file is native; an error when it is and uses more than it may.
-pub(crate) fn check_module(module: &ast::Module, path: &str) -> Result<bool> {
+/// The variables a native file declares with a type, by name and the position
+/// of their declaration. The HIR also gives types to the others, by guessing.
+pub type DeclaredVariables = HashSet<(u32, String)>;
+
+/// What lowering needs to know about a native file; `None` for a file that is
+/// not native, and an error for a native file that uses more than it may.
+pub(crate) fn check_module(module: &ast::Module, path: &str) -> Result<Option<DeclaredVariables>> {
     if !is_native(module, path) {
-        return Ok(false);
+        return Ok(None);
     }
     let mut names = DeclaredNames::default();
     module.visit_with(&mut names);
@@ -71,7 +87,7 @@ pub(crate) fn check_module(module: &ast::Module, path: &str) -> Result<bool> {
     for item in &module.body {
         check.module_item(item)?;
     }
-    Ok(true)
+    Ok(Some(check.names.typed_variables))
 }
 
 /// Every value and type name the file declares or imports, in any scope.
@@ -79,9 +95,22 @@ pub(crate) fn check_module(module: &ast::Module, path: &str) -> Result<bool> {
 struct DeclaredNames {
     values: HashSet<String>,
     types: HashSet<String>,
+    typed_variables: DeclaredVariables,
 }
 
 impl Visit for DeclaredNames {
+    fn visit_var_decl(&mut self, decl: &ast::VarDecl) {
+        for var in &decl.decls {
+            if let ast::Pat::Ident(name) = &var.name {
+                if name.type_ann.is_some() {
+                    for at in [decl.span.lo.0, var.span.lo.0] {
+                        self.typed_variables.insert((at, name.id.sym.to_string()));
+                    }
+                }
+            }
+        }
+        decl.visit_children_with(self);
+    }
     fn visit_binding_ident(&mut self, name: &ast::BindingIdent) {
         self.values.insert(name.id.sym.to_string());
     }
@@ -100,6 +129,17 @@ impl Visit for DeclaredNames {
     fn visit_import_named_specifier(&mut self, name: &ast::ImportNamedSpecifier) {
         self.values.insert(name.local.sym.to_string());
         self.types.insert(name.local.sym.to_string());
+    }
+}
+
+/// The first `return` with a value.
+struct ReturnedValue(Option<Span>);
+
+impl Visit for ReturnedValue {
+    fn visit_return_stmt(&mut self, stmt: &ast::ReturnStmt) {
+        if self.0.is_none() && stmt.arg.is_some() {
+            self.0 = Some(stmt.span);
+        }
     }
 }
 
@@ -301,6 +341,17 @@ impl Check {
             self.return_type(&ty.type_ann)?;
         }
         match &function.body {
+            Some(body) if function.return_type.is_none() => {
+                let mut returns = ReturnedValue(None);
+                body.visit_with(&mut returns);
+                if let Some(span) = returns.0 {
+                    lower_bail!(
+                        span,
+                        "declare the type this function returns, such as `number` or `u32`"
+                    );
+                }
+                self.statements(&body.stmts)
+            }
             Some(body) => self.statements(&body.stmts),
             None => no_overloads(function.span),
         }

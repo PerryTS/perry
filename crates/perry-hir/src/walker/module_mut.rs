@@ -36,6 +36,7 @@ pub fn module_for_each_code_root_mut(module: &mut Module, f: &mut impl FnMut(Cod
         globals,
         native_class_image: _,
         native_module_facts: _,
+        native_mode: _,
         browser_code_type: _,
         native_script_completion_local: _,
         native_function_sources: _,

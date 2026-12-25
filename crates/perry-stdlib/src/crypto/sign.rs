@@ -45,8 +45,9 @@ pub unsafe extern "C" fn js_crypto_hmac_sha256_bytes(
     use hmac::{Hmac, KeyInit, Mac};
     type HmacSha256 = Hmac<Sha256>;
 
-    let key = secret_bytes_from_ptr(key_ptr);
+    // The key last: a throw skips destructors.
     let data = utf8_bytes_from_ptr(data_ptr);
+    let key = secret_bytes_from_ptr(key_ptr);
     let mut mac = match HmacSha256::new_from_slice(&key) {
         Ok(m) => m,
         Err(_) => return alloc_buffer_from_slice(&[]),
@@ -196,8 +197,11 @@ impl NamedDigest {
     }
 }
 
-/// The checked bytes of [`ml_dsa_context`].
+/// The checked bytes of [`ml_dsa_context`]; none when it was not given.
 unsafe fn context_bytes(context: f64) -> Result<Vec<u8>, OneShotError> {
+    if JSValue::from_bits(context.to_bits()).is_undefined() {
+        return Ok(Vec::new());
+    }
     let context = argument_bytes(context);
     if context.len() > 255 {
         return Err(OneShotError::ContextTooLong);
@@ -249,7 +253,10 @@ unsafe fn sign_one_shot(
 unsafe fn ml_dsa_context(key: &perry_runtime::gc::RuntimeHandle) -> f64 {
     let context = object_field_value(key.get_nanbox_f64().to_bits(), b"context");
     let value = f64::from_bits(context.bits());
-    if !context.is_undefined() && (context.is_any_string() || !is_byte_source(value)) {
+    if !context.is_undefined()
+        && (!perry_runtime::validators::is_buffer_like(value)
+            || perry_runtime::validators::is_key(value))
+    {
         perry_runtime::validators::throw_invalid_arg_type(
             "options.context",
             "an instance of Buffer, TypedArray, or DataView",
@@ -477,9 +484,7 @@ pub unsafe extern "C" fn js_crypto_create_public_key(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_crypto_create_private_key_value(
-    key_bits: f64,
-) -> *mut StringHeader {
+pub unsafe extern "C-unwind" fn js_crypto_create_private_key_value(key_bits: f64) -> f64 {
     let pem = crypto_key_input_to_private_pem(key_bits, KeyArg::CREATE_PRIVATE);
     let pem = match curve25519_surrogate_from_pem(&pem) {
         Some((surrogate, true)) => Zeroizing::new(surrogate),
@@ -512,9 +517,7 @@ pub unsafe extern "C-unwind" fn js_crypto_create_private_key_value(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_crypto_create_public_key_value(
-    key_bits: f64,
-) -> *mut StringHeader {
+pub unsafe extern "C-unwind" fn js_crypto_create_public_key_value(key_bits: f64) -> f64 {
     let pem = crypto_key_input_to_public_pem(key_bits, KeyArg::PUBLIC);
     let asym_type = classify_public_key_surrogate(&pem);
     // Mirror `createPrivateKey`: Node throws on non-key material rather than
@@ -527,10 +530,7 @@ pub unsafe extern "C-unwind" fn js_crypto_create_public_key_value(
     if asym_type.is_none() && !pem.contains("PUBLIC KEY") && !pem.contains("PRIVATE KEY") {
         throw_key_refusal(UNSUPPORTED_KEY);
     }
-    match asym_type {
-        Some(asym_type) => new_key_object(&pem, KeyKind::Public, asym_type),
-        None => js_string_from_bytes(pem.as_ptr(), pem.len() as u32),
-    }
+    new_key_object(&pem, KeyKind::Public, asym_type.unwrap_or(0))
 }
 
 /// `crypto.generateKeyPairSync("rsa", options)`.
@@ -569,17 +569,18 @@ pub unsafe extern "C-unwind" fn js_crypto_generate_key_pair_sync_x25519(
 /// one only known at run time.
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_crypto_generate_key_pair_sync_named(
-    alg_ptr: i64,
+    key_type: f64,
     options_bits: f64,
 ) -> *mut ObjectHeader {
-    generate_named_key_pair(alg_ptr, options_bits).unwrap_or_else(|error| error.throw())
+    generate_named_key_pair(key_type, options_bits).unwrap_or_else(|error| error.throw())
 }
 
 pub(super) unsafe fn generate_named_key_pair(
-    alg_ptr: i64,
+    key_type: f64,
     options_bits: f64,
 ) -> Result<*mut ObjectHeader, RsaKeygenError> {
-    let name = String::from_utf8(name_argument(alg_ptr, "type")).unwrap_or_default();
+    perry_runtime::validators::validate_string(key_type, "type");
+    let name = String::from_utf8(argument_bytes(key_type)).unwrap_or_default();
     generate_key_pair(&name, options_bits)
 }
 
@@ -661,7 +662,7 @@ unsafe fn generate_key_pair(
     ] {
         let key = match encoding {
             Some(encoding) => encoding.encode(text, kind, asym_type),
-            None => nanbox_str(new_key_object(text, kind, asym_type)),
+            None => new_key_object(text, kind, asym_type),
         };
         set_object_value_field(pair.get_raw_mut_ptr(), name, key);
     }

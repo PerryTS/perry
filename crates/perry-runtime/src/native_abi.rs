@@ -423,6 +423,43 @@ pub extern "C" fn js_native_abi_check_u64(value: f64) -> u64 {
     number as u64
 }
 
+/// The limbs of a `bigint` parameter; any other value throws.
+fn strict_bigint<'a>(value: f64, message: &str) -> &'a [u64] {
+    let js_value = JSValue::from_bits(value.to_bits());
+    if !js_value.is_bigint() {
+        throw_type_error(message);
+    }
+    // The caller reads the limbs at once, before anything can collect.
+    unsafe { crate::bigint::BigIntHeader::all_limbs(js_value.as_bigint_ptr()) }
+}
+
+/// Validate and lower a `u64` parameter of a native file.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_native_abi_check_bigint_u64(value: f64) -> u64 {
+    let limbs = strict_bigint(value, "Expected a bigint for a native u64 parameter");
+    // The highest limb carries the sign, so 2^63 and up needs a zero limb.
+    match limbs.split_first() {
+        None => 0,
+        Some((&low, [])) if low >> 63 == 0 => low,
+        Some((&low, rest)) if !rest.is_empty() && rest.iter().all(|limb| *limb == 0) => low,
+        _ => throw_type_error("Native u64 parameter is out of range"),
+    }
+}
+
+/// Validate and lower an `i64` parameter of a native file.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_native_abi_check_bigint_i64(value: f64) -> i64 {
+    let limbs = strict_bigint(value, "Expected a bigint for a native i64 parameter");
+    let Some((&low, rest)) = limbs.split_first() else {
+        return 0;
+    };
+    let sign = ((low as i64) >> 63) as u64;
+    if rest.iter().any(|limb| *limb != sign) {
+        throw_type_error("Native i64 parameter is out of range");
+    }
+    low as i64
+}
+
 /// Validate and lower a manifest `usize` parameter on 64-bit native targets.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_native_abi_check_usize(value: f64) -> usize {
@@ -557,6 +594,37 @@ mod tests {
 
     fn boxed_ptr<T>(ptr: *const T) -> f64 {
         crate::value::js_nanbox_pointer(ptr as i64)
+    }
+
+    #[test]
+    fn bigint_guards_accept_exactly_the_64_bit_values() {
+        let bigint = |text: &str| {
+            let big = crate::bigint::js_bigint_from_string(text.as_ptr(), text.len() as u32);
+            crate::value::js_nanbox_bigint(big as i64)
+        };
+        for value in [0, 1, i64::MAX as u64, 1 << 63, u64::MAX] {
+            let boxed = bigint(&value.to_string());
+            assert_eq!(js_native_abi_check_bigint_u64(boxed), value);
+        }
+        for value in [0, -1, i64::MIN, i64::MAX] {
+            let boxed = bigint(&value.to_string());
+            assert_eq!(js_native_abi_check_bigint_i64(boxed), value);
+        }
+        for value in ["-1", "18446744073709551616", "-18446744073709551616"] {
+            let boxed = bigint(value);
+            assert!(catch_runtime_throw(|| {
+                js_native_abi_check_bigint_u64(boxed);
+            }));
+        }
+        for value in ["9223372036854775808", "-9223372036854775809"] {
+            let boxed = bigint(value);
+            assert!(catch_runtime_throw(|| {
+                js_native_abi_check_bigint_i64(boxed);
+            }));
+        }
+        assert!(catch_runtime_throw(|| {
+            js_native_abi_check_bigint_u64(1.0);
+        }));
     }
 
     #[test]
