@@ -4,6 +4,8 @@
 //! is left in the body is the write: `var P = e` is `P = e` and
 //! `for (var P of e)` is `for (P of e)`, which ask the object for each name.
 
+use std::borrow::Cow;
+
 use swc_ecma_ast as ast;
 use swc_ecma_visit::{VisitMut, VisitMutWith};
 
@@ -13,15 +15,21 @@ use crate::types::Type;
 /// The body of a `with` statement with every `var` write as an assignment.
 /// Runs before the object's scope is entered, so that a binding made here lies
 /// outside it.
-pub(crate) fn var_writes_as_assignments(ctx: &mut LoweringContext, body: &ast::Stmt) -> ast::Stmt {
+pub(crate) fn var_writes_as_assignments<'a>(
+    ctx: &mut LoweringContext,
+    body: &'a ast::Stmt,
+) -> Cow<'a, ast::Stmt> {
     let mut names = Vec::new();
     crate::lower_decl::collect_var_binding_names_from_stmt(body, &mut names);
+    if names.is_empty() {
+        return Cow::Borrowed(body);
+    }
     for name in names {
         ctx.var_binding(&name, Type::Any);
     }
     let mut body = body.clone();
     body.visit_mut_with(&mut VarWrites);
-    body
+    Cow::Owned(body)
 }
 
 struct VarWrites;
@@ -98,4 +106,42 @@ impl VisitMut for VarWrites {
     /// A function or class in the body has `var` bindings of its own.
     fn visit_mut_expr(&mut self, _: &mut ast::Expr) {}
     fn visit_mut_decl(&mut self, _: &mut ast::Decl) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::ir::*;
+    use crate::types::Type;
+
+    /// Passes that reason about a variable from its `LocalSet`s see the write
+    /// of a `with` body: the variable does not keep the type of its start.
+    #[test]
+    fn a_with_write_that_falls_to_a_variable_is_a_local_set() {
+        for (start, write, typed) in [
+            ("1", "s = 'ab'", true),
+            ("1", "var s = 'ab'", true),
+            ("null", "s = {}", true),
+            ("[1]", "with (o) { s = {} }", true),
+            ("1", "[s] = ['ab']", false),
+            ("1", "for (var s of ['ab']);", false),
+        ] {
+            let source =
+                format!("function run(o) {{ var s = {start}; with (o) {{ {write} }} return s; }}");
+            let parsed = perry_parser::parse_typescript(&source, "with.js").expect("parses");
+            let module = crate::lower::lower_module(&parsed, "with", "with.js").expect("lowers");
+            let run = module.functions.iter().find(|f| f.name == "run");
+            let (mut stores, mut hidden) = (0, 0);
+            for stmt in &run.expect("run").body {
+                if let Stmt::Let { name, ty, .. } = stmt {
+                    let kept = typed && name == "s" && *ty != Type::Any;
+                    assert!(!kept, "{start} {write}: {ty:?}");
+                }
+            }
+            crate::walker::module_for_each_expr(&module, &mut |e| {
+                stores += usize::from(matches!(e, Expr::LocalSet(..)));
+                hidden += usize::from(matches!(e, Expr::WithSet { .. }));
+            });
+            assert!(stores > 0 && hidden == 0, "{write}: {stores} {hidden}");
+        }
+    }
 }

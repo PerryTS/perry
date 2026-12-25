@@ -43,3 +43,25 @@ console.log("top", top, v, u, w, k);
   with (o) { var x = await 1; for await (var y of [Promise.resolve(2)]); for await (var [z] of [[3]]); var { q = await 4 } = {}; }
   console.log("async", o, x, y, z, q);
 })({ x: 0, y: 0, z: 0, q: 0 });
+// A variable written in a `with` body has the type of the last write.
+show("retype", () => {
+  const out = [], o = {};
+  { var a = 1; with (o) { var a = "x"; } out.push(a + 1); }
+  { let a = 1; with (o) { a = "x"; } out.push(a + 1); }
+  { let a = 1.5; with (o) { a += "x"; } out.push(a + 1); }
+  { let a = 1; with (o) { a &&= "x"; } out.push(a + 1); }
+  { let a = 1; with (o) { [a] = ["x"]; } out.push(a + 1); }
+  { let a = 1; with (o) { ({ a } = { a: "x" }); } out.push(a + 1); }
+  { let a = 1; with (o) { for (a of ["x"]); } out.push(a + 1); }
+  { let a = 1; with (o) { for (a in { k: 1 }); } out.push(a + 1); }
+  { let a = 1; with (o) { with (o) { a = "x"; } } out.push(a + 1); }
+  { let a = 1; const get = () => a + 1; with (o) { a = "x"; } out.push(get()); }
+  { let a = 1; const set = () => { with (o) { a = "x"; } }; set(); out.push(a + 1); }
+  { let a = [1, 2]; with (o) { a = "xyz"; } out.push(a.length, a[0]); }
+  { let a = true; with (o) { a = 5; } out.push(a + 1, a === true); }
+  { let a = 0; for (let i = 0; i < 4; i++) { with (o) { a = i % 2 ? "s" + i : i; } } out.push(a + 1); }
+  return out;
+});
+let outer = 1;
+with ({}) { outer = "x"; }
+console.log("retype outer", outer + 1);

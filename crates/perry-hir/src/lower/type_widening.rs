@@ -113,19 +113,36 @@ fn rhs_certainly_non_array_object(expr: &Expr) -> bool {
     ) || matches!(expr, Expr::New { class_name, .. } if class_name != "Array")
 }
 
+fn note_write(id: LocalId, rhs: &Expr, out: &mut WidenSets, env: &HirTypeEnv) {
+    if rhs_certainly_non_array_object(rhs) {
+        out.non_array_object.insert(id);
+    }
+    if rhs_certainly_object_like(rhs, env) {
+        out.object_like.insert(id);
+        if !rhs_certainly_nullish(rhs, env) {
+            out.non_nullish.insert(id);
+        }
+    } else if rhs_certainly_non_number_primitive(rhs, env) {
+        out.non_number_primitive.insert(id);
+        out.non_nullish.insert(id);
+    }
+}
+
 fn visit_expr(expr: &Expr, out: &mut WidenSets, env: &HirTypeEnv) {
     if let Expr::LocalSet(id, rhs) = expr {
-        if rhs_certainly_non_array_object(rhs) {
-            out.non_array_object.insert(*id);
+        note_write(*id, rhs, out, env);
+    }
+    // The write of a `with` body: `value` goes to the first object that has
+    // the name, and in the last arm to the variable.
+    if let Expr::ScopedTemp { id, value, body } = expr {
+        let mut last = body.as_ref();
+        while let Expr::Conditional { else_expr, .. } = last {
+            last = else_expr;
         }
-        if rhs_certainly_object_like(rhs, env) {
-            out.object_like.insert(*id);
-            if !rhs_certainly_nullish(rhs, env) {
-                out.non_nullish.insert(*id);
+        if let Expr::LocalSet(target, rhs) = last {
+            if matches!(rhs.as_ref(), Expr::LocalGet(from) if from == id) {
+                note_write(*target, value, out, env);
             }
-        } else if rhs_certainly_non_number_primitive(rhs, env) {
-            out.non_number_primitive.insert(*id);
-            out.non_nullish.insert(*id);
         }
     }
     if let Expr::Closure { params, body, .. } = expr {

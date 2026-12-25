@@ -11,7 +11,7 @@ use anyhow::{anyhow, Result};
 use swc_common::Spanned;
 use swc_ecma_ast as ast;
 
-use crate::ir::{BinaryOp, CompareOp, Expr, LogicalOp, Stmt, UnaryOp};
+use crate::ir::{BinaryOp, CompareOp, Expr, LogicalOp, Stmt, UnaryOp, WithSetFallback};
 use crate::lower_patterns::{expr_ident_name, lower_assign_target_to_expr};
 
 use super::{
@@ -602,22 +602,29 @@ pub(crate) fn lower_ident_assignment(
         });
     }
     if let Some((outermost, inner)) = with_envs.split_last() {
-        let fallback = with_set_fallback_for_ident(ctx, &name);
         let strict = ctx.current_strict;
-        let set = |value| Expr::WithSet {
-            object: Box::new(Expr::LocalGet(*outermost)),
-            property: name.clone(),
-            value,
-            fallback,
-            strict,
-        };
-        if inner.is_empty() {
-            return Ok(set(value));
-        }
-        // The nearest object that has the name takes the write, and no object
-        // outside it is asked.
         let written = ctx.fresh_local();
-        let last = set(Box::new(Expr::LocalGet(written)));
+        let value_again = Expr::LocalGet(written);
+        // The nearest object that has the name takes the write, and no object
+        // outside it is asked. The write that falls to a variable is a plain
+        // `LocalSet`: every pass that reasons about a variable from its writes
+        // sees it.
+        let (last, inner) = match with_set_fallback_for_ident(ctx, &name) {
+            WithSetFallback::Local(id) | WithSetFallback::SloppyImplicit(id) => {
+                let stored = ctx.guard_store(id, &name, value_again, byte_offset);
+                (Expr::LocalSet(id, Box::new(stored)), &with_envs[..])
+            }
+            fallback => {
+                let set = Expr::WithSet {
+                    object: Box::new(Expr::LocalGet(*outermost)),
+                    property: name.clone(),
+                    value: Box::new(value_again),
+                    fallback,
+                    strict,
+                };
+                (set, inner)
+            }
+        };
         let body = inner.iter().rev().fold(last, |outer, env| {
             let args = vec![
                 Expr::LocalGet(*env),
