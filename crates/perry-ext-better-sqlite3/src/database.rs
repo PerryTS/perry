@@ -18,7 +18,7 @@ use crate::error::Failure;
 use crate::rows::{Mode, RowShape};
 use crate::statement::{check_database, check_not_busy, owned_rows};
 use crate::{bits, js, js_value_typeof_tag, prepare_statement, with_connection};
-use crate::{SqliteDbHandle, NOT_A_STRING, TYPEOF_FUNCTION, TYPEOF_OBJECT};
+use crate::{SqliteDbHandle, SqliteStmtHandle, NOT_A_STRING, TYPEOF_FUNCTION, TYPEOF_OBJECT};
 
 unsafe extern "C" {
     fn js_object_has_property(object: f64, key: f64) -> f64;
@@ -209,14 +209,19 @@ fn close_with_the_thread() {
 extern "C" fn close_databases_of(agent: u64) {
     let mut databases = Vec::new();
     perry_ffi::iter_handle_ids_of::<SqliteDbHandle, _>(|handle| databases.push(handle));
-    for handle in databases {
-        // SQLite cannot close under a cursor that was left half way.
-        let close = perry_ffi::with_handle::<SqliteDbHandle, _, _>(handle, |db| {
-            db.agent == agent && !db.iterates()
-        });
-        if close == Some(true) {
-            perry_ffi::drop_handle(handle);
+    let of_agent = |db: &SqliteDbHandle| db.agent == agent;
+    databases.retain(|&handle| perry_ffi::with_handle(handle, of_agent) == Some(true));
+    if databases.is_empty() {
+        return;
+    }
+    // SQLite cannot close under the cursor of an iteration that was left half way.
+    perry_ffi::iter_handles_of::<SqliteStmtHandle, _>(|statement| {
+        if databases.contains(&statement.db_handle) {
+            statement.unlock();
         }
+    });
+    for handle in databases {
+        perry_ffi::drop_handle(handle);
     }
 }
 
