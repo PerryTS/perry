@@ -38,7 +38,6 @@ pub(super) fn build_ios_app_bundle(
     exe_path: &Path,
     stem: &str,
     target: Option<&str>,
-    compiled_features: &[String],
     i18n_table: Option<&perry_transform::i18n::I18nStringTable>,
     i18n_config: Option<&perry_transform::i18n::I18nConfig>,
     format: OutputFormat,
@@ -168,12 +167,11 @@ pub(super) fn build_ios_app_bundle(
     })()
     .unwrap_or_default();
 
-    // Game-loop apps use traditional UIApplicationMain lifecycle, not SceneDelegate.
-    // Including UIApplicationSceneManifest causes a black screen with game-loop.
-    let scene_manifest = if compiled_features.iter().any(|f| f == "ios-game-loop") {
-        String::new()
-    } else {
-        r#"    <key>UIApplicationSceneManifest</key>
+    // Every iOS app declares the scene lifecycle: linked against the iOS 27 SDK,
+    // an app without it shows no window. PerrySceneDelegate is registered by
+    // perry-ui-ios or, with `ios-game-loop`, by the native library or the
+    // runtime's fallback (perry-runtime's ios_game_loop.rs).
+    let scene_manifest = r#"    <key>UIApplicationSceneManifest</key>
 <dict>
     <key>UIApplicationSupportsMultipleScenes</key>
     <false/>
@@ -190,9 +188,7 @@ pub(super) fn build_ios_app_bundle(
         </array>
     </dict>
 </dict>
-"#
-        .to_string()
-    };
+"#;
 
     // Simulator bundles must declare iPhoneSimulator / iphonesimulator in
     // Info.plist. Mismatch against the Mach-O LC_BUILD_VERSION (which is
@@ -775,4 +771,57 @@ pub(super) fn build_ios_app_bundle(
     }
 
     Ok((app_dir, bundle_id))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The manifest is written whatever features the app is compiled with
+    /// (`ios-game-loop` used to drop it), and names the class the UI library
+    /// and the game-loop runtime register.
+    #[test]
+    fn info_plist_declares_the_scene_delegate() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("main.ts");
+        fs::write(&input, "").unwrap();
+        let ctx = CompilationContext::new(dir.path().to_path_buf());
+
+        for target in ["ios", "ios-simulator"] {
+            let exe = dir.path().join(target).join("main");
+            fs::create_dir_all(exe.parent().unwrap()).unwrap();
+            fs::write(&exe, "").unwrap();
+            let (app_dir, _) = build_ios_app_bundle(
+                &input,
+                None,
+                &ctx,
+                &exe,
+                "main",
+                Some(target),
+                None,
+                None,
+                OutputFormat::Json,
+            )
+            .unwrap();
+
+            let plist = fs::read_to_string(app_dir.join("Info.plist")).unwrap();
+            let manifest = plist
+                .split_once("<key>UIApplicationSceneManifest</key>")
+                .unwrap_or_else(|| panic!("{target}: no scene manifest"))
+                .1;
+            assert!(
+                manifest.contains("<key>UIWindowSceneSessionRoleApplication</key>"),
+                "{target}"
+            );
+            let delegate = manifest
+                .split_once("<key>UISceneDelegateClassName</key>")
+                .unwrap_or_else(|| panic!("{target}: no scene delegate"))
+                .1
+                .trim_start();
+            assert!(
+                delegate.starts_with("<string>PerrySceneDelegate</string>"),
+                "{target}"
+            );
+        }
+    }
 }

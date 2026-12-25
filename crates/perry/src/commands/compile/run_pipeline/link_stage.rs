@@ -797,7 +797,6 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
     let (result_bundle_id, result_app_dir) = bundle::finish(
         &args,
         &build_cache_stats,
-        &compiled_features,
         &ctx,
         &exe_path,
         format,

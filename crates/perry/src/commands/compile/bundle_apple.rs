@@ -906,7 +906,6 @@ mod tests {
             &exe("ios"),
             stem,
             Some("ios-simulator"),
-            &[],
             None,
             None,
             json,
