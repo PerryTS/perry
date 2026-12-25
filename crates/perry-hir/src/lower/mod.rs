@@ -130,7 +130,7 @@ pub(crate) use for_head::{
     rewrite_collection_view_for_of,
 };
 mod collection_walk;
-pub(crate) use collection_walk::{CollectionView, CollectionWalk};
+pub(crate) use collection_walk::{collection_item_type, CollectionView, CollectionWalk};
 pub(crate) mod for_of_guard;
 pub(crate) use for_of_guard::{lower_body_literal_for_of, lower_stmt_for_of};
 pub(crate) mod stmt_loops;

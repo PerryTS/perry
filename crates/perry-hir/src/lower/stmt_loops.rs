@@ -1183,8 +1183,8 @@ pub(super) fn lower_stmt_for_of_inner(
     let arr_expr = if is_iterable_map {
         if let Some(args) = map_type_args.as_ref() {
             if args.len() >= 2 {
-                map_key_type = Some(args[0].clone());
-                map_val_type = Some(args[1].clone());
+                map_key_type = Some(collection_item_type(ctx, &args[0]));
+                map_val_type = Some(collection_item_type(ctx, &args[1]));
             }
         }
         arr_expr
@@ -1235,7 +1235,7 @@ pub(super) fn lower_stmt_for_of_inner(
                 type_args[0].clone()
             }
             Some(Type::Generic { base, type_args }) if base == "Set" && !type_args.is_empty() => {
-                type_args[0].clone()
+                collection_item_type(ctx, &type_args[0])
             }
             _ => Type::Any,
         }

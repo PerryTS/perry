@@ -6,11 +6,11 @@
 //! `collection_walk` asks the value at the loop's entry whether both are the
 //! builtin ones. The answer is yes for the whole run when every value of the
 //! source, in every copy of the loop, is a token the builtin constructor bore
-//! that still iterates intrinsically (`Model::record_entry_holds`): no own
+//! that keeps the iteration it was born with (`Model::record_entry_holds`): no own
 //! `@@iterator`, the prototype it was born with, not in unknown code.
-//! `%Map.prototype%`, `%Set.prototype%` and the two iterator prototypes take
-//! no write in a compiled program (the runtime refuses it), so the inherited
-//! `@@iterator` and `next` are the builtin ones.
+//! The runtime refuses every write that would change the `@@iterator` of
+//! `%Map.prototype%` or `%Set.prototype%`, or `next` / `return` of the two
+//! iterator prototypes, so the inherited ones are the builtin ones.
 //!
 //! The judgement is made once the solve has ended: a token that qualified
 //! may stop to. `perry_hir::collection_walk::take_index_walks` then leaves

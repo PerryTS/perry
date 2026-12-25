@@ -67,6 +67,28 @@ impl CollectionView {
     }
 }
 
+/// The type a loop's binding has from `of`, a type argument of the source's
+/// annotation. The lowering reads a member of a local of these host classes
+/// from the instance's own layout and does not ask the value, which an own
+/// iterator may have brought: such a binding has no type.
+/// (`collection_walk::untrust_items` takes the other types codegen would not
+/// check off a loop the facts do not prove.)
+pub(crate) fn collection_item_type(ctx: &LoweringContext, of: &Type) -> Type {
+    match of {
+        Type::Named(name)
+            if matches!(
+                name.as_str(),
+                "URL" | "URLSearchParams" | "URLPattern" | "TextDecoder"
+            ) && !ctx.shadows_unqualified_global(name) =>
+        {
+            Type::Any
+        }
+        Type::Array(of) => Type::Array(Box::new(collection_item_type(ctx, of))),
+        Type::Tuple(of) => Type::Tuple(of.iter().map(|t| collection_item_type(ctx, t)).collect()),
+        _ => of.clone(),
+    }
+}
+
 pub(crate) struct CollectionWalk {
     collection: LocalId,
     index: LocalId,

@@ -38,8 +38,11 @@
 //! `undefined`, and the loop reads the entries itself, for a genuine
 //! collection of that kind whose own and inherited `@@iterator` is the
 //! intrinsic one (`js_collection_walk_iterator`). A token born by the builtin
-//! constructor that `iterates_intrinsically` is one: `%Map.prototype%` and
-//! `%Set.prototype%` take no write in a compiled program.
+//! constructor with `born_iteration` is one. No other condition is needed:
+//! the runtime refuses every write that would change the `@@iterator` of
+//! `%Map.prototype%` / `%Set.prototype%`, or `next` / `return` on the
+//! chain of their iterators (a write of an unknown key can only add another
+//! member).
 //!
 //! Rule RP2-false: the array arm (`arrayRecordNeedsIterator(s)` false) sees
 //! `s` only as a value the runtime answers false for
@@ -61,21 +64,27 @@ impl Model {
         };
         let is = |name| matches!(self.tmpls[tm as usize].kind, TmplKind::BObj { what, .. } if what == name);
         let born = match of {
-            RecordOf::Array => self.ordinary_arrays.contains(&tm),
+            RecordOf::Array => {
+                return self.ordinary_arrays.contains(&tm) && self.iterates_intrinsically(t);
+            }
             RecordOf::Map => is("Map"),
             RecordOf::Set => is("Set"),
         };
-        born && self.iterates_intrinsically(t)
+        born && self.born_iteration(t)
+    }
+
+    /// `born_iteration`, and no write may change the `@@iterator` a builtin
+    /// prototype gives or `%ArrayIteratorPrototype%`'s `next` / `return`
+    /// (`Model::array_proto_iteration_writes`).
+    pub(crate) fn iterates_intrinsically(&self, t: Tok) -> bool {
+        self.born_iteration(t) && self.array_proto_iteration_writes() == (None, None)
     }
 
     /// `t` (an object token) is in no code outside the program (not escaped,
     /// not HARD), has no own `@@iterator` (an `arguments` object: none but
     /// the `%Array.prototype.values%` it is born with, 10.4.4.6 step 7,
-    /// 10.4.4.7 step 20), keeps the chain it was born with,
-    /// and no write may change the `@@iterator` a builtin prototype gives or
-    /// `%ArrayIteratorPrototype%`'s `next` / `return`
-    /// (`Model::array_proto_iteration_writes`).
-    pub(crate) fn iterates_intrinsically(&self, t: Tok) -> bool {
+    /// 10.4.4.7 step 20) and keeps the chain it was born with.
+    fn born_iteration(&self, t: Tok) -> bool {
         if self.is_escaped(t) || self.hard.contains_key(&t) {
             return false;
         }
@@ -100,11 +109,10 @@ impl Model {
         {
             return false;
         }
-        let born_chain = self.proto_node.get(&t).is_none_or(|&pn| {
+        self.proto_node.get(&t).is_none_or(|&pn| {
             let nd = &self.nodes[pn as usize];
             nd.prim == 0 && nd.pts.to_sorted().iter().all(|&p| self.collapsed_end(t, p))
-        });
-        born_chain && self.array_proto_iteration_writes() == (None, None)
+        })
     }
 
     /// Once the worklist is empty: pass every held token that no longer

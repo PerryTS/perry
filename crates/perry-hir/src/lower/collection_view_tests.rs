@@ -473,3 +473,68 @@ fn an_entry_read_by_slot_makes_no_pair() {
         assert!(made, "{body}\n{hir}");
     }
 }
+
+/// The iterator of a loop that keeps its question may bring any value: its
+/// bindings, and the locals typed by them, lose the types codegen would use
+/// without asking the value. A type that is only a hint stays, and so do all
+/// types of a proven loop.
+#[test]
+fn an_asked_loops_bindings_have_no_trusted_type() {
+    const DECL: &str = "const s: Set<number[]> = new Set<number[]>();\n\
+        const d: Map<string, Date> = new Map<string, Date>();\n\
+        const n: Set<number> = new Set<number>();\n";
+    fn types(list: &[Stmt], name: &str, out: &mut Vec<Type>) {
+        for s in list {
+            match s {
+                Stmt::Let { name: n, ty, .. } if n == name => out.push(ty.clone()),
+                Stmt::For { body, .. } => types(body, name, out),
+                Stmt::Try { body, .. } => types(body, name, out),
+                Stmt::If { then_branch, .. } => types(then_branch, name, out),
+                _ => {}
+            }
+        }
+    }
+    for (src, name, loses) in [
+        ("for (const x of s) { x[0] = 7; }", "x", true),
+        ("for (const x of s) { const y = x; y[0] = 7; }", "y", true),
+        (
+            "for (const x of s) { const y = x ?? [1]; y[0] = 7; }",
+            "y",
+            true,
+        ),
+        (
+            "for (const [k, x] of d) { console.log(k, x.getTime()); }",
+            "x",
+            true,
+        ),
+        ("for (const [k, x] of d) { console.log(k, x); }", "k", false),
+        ("for (const x of n) { console.log(x + 1); }", "x", false),
+        (
+            "for (const x of s) { const y = [1, 2]; y[0] = x[0]; }",
+            "y",
+            false,
+        ),
+    ] {
+        let src = format!("{DECL}{src}");
+        let of = |module: &Module| {
+            let mut out = Vec::new();
+            types(&module.init, name, &mut out);
+            assert_eq!(out.len(), 1, "{src}\n{module:?}");
+            out.remove(0)
+        };
+        let mut asked = lower(&src);
+        let typed = of(&asked);
+        assert_ne!(typed, Type::Any, "{src}");
+        crate::collection_walk::untrust_items(&mut asked);
+        assert_eq!(of(&asked) == Type::Any, loses, "{src}");
+        assert!(loses || of(&asked) == typed, "{src}");
+        assert!(!format!("{asked:?}").contains("DateGetTime"), "{src}");
+
+        let mut proven = lower(&src);
+        let offsets = (1..=src.len() as u32 + 1).collect();
+        crate::collection_walk::take_index_walks(&mut proven, &offsets, false);
+        let before = format!("{proven:?}");
+        assert_eq!(crate::collection_walk::untrust_items(&mut proven), 0);
+        assert_eq!(format!("{proven:?}"), before, "{src}");
+    }
+}
