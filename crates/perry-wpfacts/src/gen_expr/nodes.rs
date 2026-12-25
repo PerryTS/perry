@@ -196,7 +196,7 @@ impl<'a> Gen<'a> {
 
     /// `GetIterator(v)`; `noted`: the source is kept for the rules that read
     /// through it (`Model::get_iterator_src`).
-    pub(crate) fn get_iterator_node(&mut self, mi: usize, v: NodeId, noted: bool) -> NodeId {
+    pub(crate) fn get_iterator_node(&mut self, mi: u32, v: NodeId, noted: bool) -> NodeId {
         // The iterator yields what iterating `v` yields (holes
         // included, `Model::hole` of `v`), and nothing else.
         let (it, returned) = self.iterate_closed_with_iterator(v);
