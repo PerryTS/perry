@@ -925,6 +925,10 @@ const COMPILE_ENV_EXCLUSIONS: &[(&str, &str)] = &[
         "Used by standalone CLI/update/publish commands, outside the compile pipeline.",
     ),
     (
+        "PERRY_INCR_VERIFY",
+        "Recomputes reused results beside their reuse and stops the compile on a difference; the output is the same.",
+    ),
+    (
         "PERRY_INLINE_DEBUG",
         "Prints lowering diagnostics; no emitted instructions depend on the report.",
     ),

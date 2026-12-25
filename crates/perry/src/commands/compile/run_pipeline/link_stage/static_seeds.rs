@@ -11,7 +11,8 @@ pub(super) fn write_object(
     program_layouts: &std::sync::Arc<perry_codegen::ProgramLayouts>,
     program_static_seeds: std::sync::Mutex<BTreeMap<u32, perry_codegen::BirthShape>>,
     desc_rows: &[perry_codegen::layout_ordinals::DescBandRow],
-    row_colours: perry_codegen::stubs::RowColours,
+    link_plan: &super::plan::LinkPlan,
+    census: &mut Option<CensusInputs<'_>>,
     target: &Option<String>,
     verbose: u8,
 ) -> Result<Option<PathBuf>> {
@@ -36,18 +37,34 @@ pub(super) fn write_object(
         if matches!(format, OutputFormat::Text) && verbose > 0 {
             eprintln!("  static shape seeds: {}", program_static_seeds.len());
         }
-        let seed_bytes = perry_codegen::stubs::generate_static_shape_seed_object_with_plan(
-            &program_static_seeds,
-            &program_layout_ordinals,
-            target.as_deref(),
-            perry_codegen::CompileOptions::image_is_permanent(
-                &args.output_type,
-                args.unloadable_image,
-            ),
-            &program_layouts,
-            desc_rows,
-            seed_image(args, program_layout_ordinals.dynamic_layouts, target),
-            row_colours,
+        let image = seed_image(args, program_layout_ordinals.dynamic_layouts, target);
+        let inputs = census.as_ref().map(CensusInputs::identity);
+        let seed_bytes = link_plan.product(
+            "seeds",
+            |key| {
+                key.debug("seeds", &program_static_seeds)
+                    .field("ordinals", &program_layout_ordinals.cache_key())
+                    .debug("layouts", &**program_layouts)
+                    .debug("desc-rows", &desc_rows)
+                    .debug("seed-image", &image);
+                inputs.is_some_and(|census| census.feed(key))
+            },
+            || {
+                let census = census.as_mut().and_then(|census| census.read());
+                perry_codegen::stubs::generate_static_shape_seed_object_with_plan(
+                    &program_static_seeds,
+                    &program_layout_ordinals,
+                    target.as_deref(),
+                    perry_codegen::CompileOptions::image_is_permanent(
+                        &args.output_type,
+                        args.unloadable_image,
+                    ),
+                    &program_layouts,
+                    desc_rows,
+                    image,
+                    census.and_then(|census| census.row_colours()),
+                )
+            },
         )?;
         let seed_path = object_output_dir.join("_perry_static_shape_seeds.o");
         fs::write(&seed_path, &seed_bytes)?;
@@ -108,16 +125,43 @@ fn seed_image_verify() -> bool {
 /// installs).
 pub(super) fn write_atom_image(
     args: &CompileArgs,
-    census: Option<LinkCensus>,
+    link_plan: &super::plan::LinkPlan,
+    census: Option<CensusInputs<'_>>,
     obj_paths: &[PathBuf],
     object_output_dir: &PathBuf,
     target: &Option<String>,
 ) -> Result<Option<PathBuf>> {
-    let Some(mut census) = census else {
+    let Some(census) = census else {
         return Ok(None);
     };
-    if !census.add_objects(&obj_paths[census.objects..]) || census.keys.is_empty() {
+    let inputs = census.identity();
+    let since = &obj_paths[inputs.objects.len()..];
+    // No bytes: this program has no atom image.
+    let bytes = link_plan.product(
+        "atoms",
+        |key| inputs.feed(key) && key.files("since", since),
+        || atom_image(args, census, since, target),
+    )?;
+    if bytes.is_empty() {
         return Ok(None);
+    }
+    let path = object_output_dir.join("_perry_atom_image.o");
+    fs::write(&path, &bytes)?;
+    Ok(Some(path))
+}
+
+/// [`write_atom_image`]'s object, empty for a program without one.
+fn atom_image(
+    args: &CompileArgs,
+    census: CensusInputs<'_>,
+    since: &[PathBuf],
+    target: &Option<String>,
+) -> Result<Vec<u8>> {
+    let Some(mut census) = census.into_census() else {
+        return Ok(Vec::new());
+    };
+    if !census.add_objects(since) || census.keys.is_empty() {
+        return Ok(Vec::new());
     }
     let LinkCensus {
         census,
@@ -160,15 +204,79 @@ pub(super) fn write_atom_image(
             colours: colours.map(|(_, rows)| rows),
         }
     });
-    let bytes = perry_codegen::stubs::generate_atom_image_object(
+    perry_codegen::stubs::generate_atom_image_object(
         &keys,
         verify,
         runtime_atoms,
         target.as_deref(),
-    )?;
-    let path = object_output_dir.join("_perry_atom_image.o");
-    fs::write(&path, &bytes)?;
-    Ok(Some(path))
+    )
+}
+
+/// What [`begin_atom_census`] reads, and the census once something asked for
+/// it: a build whose link plan holds the seed unit and the atom image reads
+/// no object.
+pub(super) struct CensusInputs<'a> {
+    inputs: CensusIdentity<'a>,
+    args: &'a CompileArgs,
+    dynamic_layouts: bool,
+    census: Option<Option<LinkCensus>>,
+}
+
+/// The census inputs as a link product names them.
+#[derive(Clone)]
+pub(super) struct CensusIdentity<'a> {
+    objects: Vec<PathBuf>,
+    fingerprints: Vec<Option<String>>,
+    archives: &'a [PathBuf],
+}
+
+impl CensusIdentity<'_> {
+    fn feed(&self, key: &mut super::plan::Inputs) -> bool {
+        key.objects(&self.objects, &self.fingerprints) && key.files("archive", self.archives)
+    }
+}
+
+impl<'a> CensusInputs<'a> {
+    pub(super) fn new(
+        args: &'a CompileArgs,
+        objects: &[PathBuf],
+        fingerprints: &[Option<String>],
+        dynamic_layouts: bool,
+        archives: &'a [PathBuf],
+    ) -> Self {
+        Self {
+            inputs: CensusIdentity {
+                objects: objects.to_vec(),
+                fingerprints: fingerprints.to_vec(),
+                archives,
+            },
+            args,
+            dynamic_layouts,
+            census: None,
+        }
+    }
+
+    fn identity(&self) -> CensusIdentity<'a> {
+        self.inputs.clone()
+    }
+
+    fn read(&mut self) -> Option<&LinkCensus> {
+        self.census
+            .get_or_insert_with(|| {
+                begin_atom_census(
+                    self.args,
+                    &self.inputs.objects,
+                    self.dynamic_layouts,
+                    self.inputs.archives,
+                )
+            })
+            .as_ref()
+    }
+
+    fn into_census(mut self) -> Option<LinkCensus> {
+        self.read();
+        self.census.flatten()
+    }
 }
 
 /// R-STATIC-BAND S4.5 (R-ROW-COLOUR-FINAL): the atom census of the link as
@@ -179,7 +287,7 @@ pub(super) fn write_atom_image(
 /// carries an atom record of every coloured key (and the colour record of a
 /// declared global or prototype key, `perry-codegen` `layout_desc`), and
 /// the runtime's strong records are the archives'.
-pub(super) fn begin_atom_census(
+fn begin_atom_census(
     args: &CompileArgs,
     obj_paths: &[PathBuf],
     dynamic_layouts: bool,
@@ -197,7 +305,6 @@ pub(super) fn begin_atom_census(
     let mut census = LinkCensus {
         census: AtomCensus::default(),
         keys: Default::default(),
-        objects: 0,
         entry_layout: None,
         row_colours: None,
     };
@@ -230,8 +337,6 @@ pub(super) struct LinkCensus {
     census: AtomCensus,
     /// Every key record the objects read so far define.
     keys: std::collections::BTreeSet<(bool, Vec<u8>)>,
-    /// How many of the link's objects were read.
-    objects: usize,
     /// SEEDEXT1: the runtime archives' atom table entry layout, `None`
     /// without a readable archive that says one.
     entry_layout: Option<(u32, u32)>,
@@ -266,7 +371,6 @@ impl LinkCensus {
                     self.keys.insert(key);
                 }
             }
-            self.objects += 1;
         }
         true
     }
