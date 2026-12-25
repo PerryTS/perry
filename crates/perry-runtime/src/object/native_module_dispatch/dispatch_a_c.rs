@@ -484,6 +484,13 @@ pub(crate) unsafe fn nm_dispatch_buffer(ctx: &NmCtx, module_name: &str, method_n
     }
 }
 
+/// The kinds `spawn` and `spawnSync` accept, in the order Node checks them.
+fn check_spawn_arguments(arguments: &dyn Fn(usize) -> f64, sync: bool) {
+    crate::child_process::cp_validate_command(arguments(0), "file");
+    crate::child_process::js_child_process_validate_spawn_args(arguments(1), sync as i32, 0);
+    crate::child_process::js_child_process_validate_options(arguments(2), sync as i32, 0);
+}
+
 #[allow(
     unused_variables,
     unused_mut,
@@ -523,35 +530,54 @@ pub(crate) unsafe fn nm_dispatch_child_process(
         ptr_to_f64,
         typed_kind
     );
+    // A check can run a getter of the options, so the arguments are read back
+    // from roots.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let held = [0, 1, 2, 3].map(|n| scope.root_nanbox_f64(arg(n)));
+    let arg = |n: usize| held[n].get_nanbox_f64();
     match (module_name, method_name) {
+        // The entry points take the command as a raw string: its kind, and that
+        // of the other arguments, is checked before, as at a direct call.
         ("child_process", "spawn") => {
+            check_spawn_arguments(&arg, false);
             let cmd = crate::string::js_string_materialize_to_heap(arg(0)) as i64;
             crate::child_process::reactor::js_child_process_spawn_streams(cmd, arg(1), arg(2))
         }
         ("child_process", "spawnSync") => {
+            check_spawn_arguments(&arg, true);
             let cmd = crate::string::js_string_materialize_to_heap(arg(0));
             let result = crate::child_process::js_child_process_spawn_sync(cmd, arg(1), arg(2));
             ptr_to_f64(result as *const u8)
         }
         ("child_process", "execSync") => {
+            crate::child_process::cp_validate_command(arg(0), "command");
             let cmd = crate::string::js_string_materialize_to_heap(arg(0));
             crate::child_process::js_child_process_exec_sync(cmd, arg(1))
         }
         ("child_process", "exec") => {
+            crate::child_process::cp_validate_command(arg(0), "command");
             let cmd = crate::string::js_string_materialize_to_heap(arg(0));
             crate::child_process::js_child_process_exec(cmd, arg(1), arg(2))
         }
         ("child_process", "execFile") => {
+            crate::child_process::cp_validate_command(arg(0), "file");
+            crate::child_process::js_child_process_validate_args(arg(1));
             let file = crate::string::js_string_materialize_to_heap(arg(0)) as i64;
             crate::child_process::js_child_process_exec_file(file, arg(1), arg(2), arg(3))
         }
         ("child_process", "execFileSync") => {
+            crate::child_process::cp_validate_command(arg(0), "file");
+            crate::child_process::js_child_process_validate_args(arg(1));
             let file = crate::string::js_string_materialize_to_heap(arg(0)) as i64;
             crate::child_process::js_child_process_exec_file_sync(file, arg(1), arg(2))
         }
         ("child_process", "_forkChild") => crate::child_process::js_fork_child(args_len),
         ("child_process", "fork") => {
-            let module = crate::string::js_string_materialize_to_heap(arg(0)) as i64;
+            crate::child_process::js_child_process_validate_fork_module(arg(0));
+            crate::child_process::js_child_process_validate_spawn_args(arg(1), 0, 1);
+            crate::child_process::js_child_process_validate_options(arg(2), 0, 1);
+            // A Buffer or URL is a module path too.
+            let module = crate::value::js_jsvalue_to_string_coerce(arg(0)) as i64;
             crate::child_process::fork::js_child_process_fork(module, arg(1), arg(2))
         }
         _ => NOT_RUN,

@@ -1,0 +1,1 @@
+`child_process.fork`, the `child_process` functions called by name, `WebAssembly.validate`, `new WebAssembly.Module` and `WebAssembly.instantiate` check the kind of their arguments as in Node and throw its `TypeError`; typed arrays of every kind are accepted as a buffer source.
