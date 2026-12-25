@@ -546,12 +546,22 @@ extern "C" fn ns_readable_iter_on_close(
         && !iterator_stream_ended(iterator.get_nanbox_f64())
         && iterator_stored_error(iterator.get_nanbox_f64()).is_none()
     {
-        let reason = get_hidden_value(
+        let stream = get_hidden_value(
             iterator.get_nanbox_f64(),
             crate::runtime_state_key!(READABLE_ITERATOR_STREAM_KEY),
-        )
-        .and_then(errored_value)
-        .unwrap_or_else(pipeline_premature_close_error);
+        );
+        let errored = stream.and_then(errored_value);
+        // The loop is between two chunks of a state given since `destroy()`,
+        // and `next()` ends it after the last one.
+        if errored.is_none()
+            && !iterator_has_pending(iterator.get_nanbox_f64())
+            && stream.is_some_and(|s| {
+                has_writable_side(s) && super::state_record::loop_reads_the_rest(s)
+            })
+        {
+            return f64::from_bits(TAG_UNDEFINED);
+        }
+        let reason = errored.unwrap_or_else(pipeline_premature_close_error);
         let reason = scope.root_nanbox_f64(reason);
         iterator_set_error(iterator.get_nanbox_f64(), reason.get_nanbox_f64());
         if iterator_has_pending(iterator.get_nanbox_f64()) {
