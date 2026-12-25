@@ -245,6 +245,12 @@ pub(super) const HTTP_CLIENT_ROWS: &[NativeModSig] = &[
         &[NA_F64],
         NR_HANDLE_ID,
     ),
+    cr(
+        "clearTimeout",
+        "js_http_client_request_clear_timeout",
+        &[NA_JSV],
+        NR_F64,
+    ),
     cr("cork", "js_http_client_request_cork", &[], NR_F64),
     cr("uncork", "js_http_client_request_uncork", &[], NR_F64),
     cr(

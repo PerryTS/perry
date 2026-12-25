@@ -23,7 +23,9 @@ fn data_delivery<'a>(
     listeners: usize,
 ) -> DataDelivery<'a> {
     let fields = &mut payload.ext;
-    if fields.flowing == Some(false) || fields.raw_consumer || listeners == 0 {
+    // Bytes that wait for the tick of `resume()` go before these.
+    let waits = !fields.read_buffer.is_empty();
+    if fields.flowing == Some(false) || fields.raw_consumer || listeners == 0 || waits {
         fields.read_buffer.extend(bytes.iter().copied());
         if fields.raw_consumer {
             return DataDelivery::Silent;
