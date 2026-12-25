@@ -83,6 +83,10 @@ stream and fetch global references.
 
 Ordinary values cross agents through `SerializedValue`. SharedArrayBuffer backing is explicitly shared, and supported transfer operations move ownership. Each collector traces its own heap; shared backing and transfer coordination have separate lifetime rules.
 
+`SerializedValue::Key` carries a `KeyObject` or `CryptoKey` as an opaque
+`KeyCopy`. The receiver builds its own key. The message exposes neither the
+key material nor its contents in debug output.
+
 Detaching an ArrayBuffer (`buffer::detach_array_buffer`) stays inside `perry-runtime`. Code outside it transfers a view's buffer through `buffer::transfer_view(view, TransferAs::Same | TransferAs::Uint8Array)`. It validates the value, moves the bytes to a fresh ArrayBuffer of the same byteLength (resizable with the same `maxByteLength` when the source is), detaches the source, and returns a view at the same byteOffset and length. It refuses, changing nothing, a detached or zero-length view, a SharedArrayBuffer, and a buffer marked untransferable (the Buffer pool), the buffer of a `WebAssembly.Memory`, a NativeArena, or a buffer carrying a detach key; each refusal is a `TransferRefusal` the caller maps to its own error. Native bytes keep their address and stay accounted as they were, so a transfer costs the same at every size; inline bytes (4096 or fewer), addon-owned bytes and pinned bytes cannot leave their cell and are copied. `buffer::view_prefix` and `buffer::view_extent` read and re-slice the result without transferring. The WHATWG byte streams in `perry-stdlib` (`enqueue`, BYOB `read(view)`, `respond`, `respondWithNewView`) are its callers.
 
 The nursery uses Eden and survivor spaces; `OLD_ARENA` holds old objects. Regular blocks occupy one aligned region (2 MiB on Linux, 1 MiB elsewhere). Dedicated young large-object storage and separately tracked malloc allocations also participate in collection.

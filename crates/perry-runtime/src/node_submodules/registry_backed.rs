@@ -38,16 +38,16 @@ pub(crate) fn promisified_timer(fn_value: f64) -> Option<f64> {
         global_this_set_immediate_thunk, global_this_set_timeout_thunk,
     };
     let closure = crate::value::js_nanbox_get_pointer(fn_value) as *const crate::ClosureHeader;
-    let code = crate::closure::closure_info(closure)?.code as usize;
-    let is = |thunks: [usize; 2]| thunks.contains(&code);
+    let code = crate::closure::closure_info(closure)?.code;
+    let is = |thunks: [*const u8; 2]| thunks.contains(&code);
     let name = if is([
-        global_this_set_timeout_thunk as usize,
-        super::timers::timers_ns_set_timeout as usize,
+        global_this_set_timeout_thunk as *const u8,
+        super::timers::timers_ns_set_timeout as *const u8,
     ]) {
         "setTimeout"
     } else if is([
-        global_this_set_immediate_thunk as usize,
-        super::timers::timers_ns_set_immediate as usize,
+        global_this_set_immediate_thunk as *const u8,
+        super::timers::timers_ns_set_immediate as *const u8,
     ]) {
         "setImmediate"
     } else {
