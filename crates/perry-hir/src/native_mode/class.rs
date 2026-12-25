@@ -6,7 +6,6 @@ use std::collections::HashMap;
 use super::body::{Body, File, Global, Program, Signature};
 use super::expr::Use;
 use super::ir::{self, Access, Callee, FieldId, Machine, Scalar, Value};
-use super::memory::release;
 use super::number::{Kind, Typed};
 use crate::ir as hir;
 use crate::lower_bail;
@@ -251,9 +250,10 @@ impl<'a> Body<'a> {
         self.read_member(object, class, name)
     }
 
-    fn read_member(&mut self, object: Typed, class: u32, name: &str) -> Result<Typed> {
+    fn read_member(&self, object: Typed, class: u32, name: &str) -> Result<Typed> {
         if let Some((field, ty)) = self.program.field(class, name) {
-            let value = Value::Load(Box::new(object.value), Access::Field(field), ty.machine());
+            let object = self.live(object.value, class);
+            let value = Value::Load(Box::new(object), Access::Field(field), ty.machine());
             return Ok(Self::from_memory(value, ty));
         }
         let Some((getter, signature)) = self.program.member(class, Member::Getter, name) else {
@@ -262,7 +262,8 @@ impl<'a> Body<'a> {
         let Some(ty) = signature.result else {
             lower_bail!(self.span(), "declare the type of the getter `{name}`");
         };
-        let value = Value::Call(*getter, Some(ty.machine()), vec![object.value]);
+        let object = self.live(object.value, class);
+        let value = Value::Call(*getter, Some(ty.machine()), vec![object]);
         Ok(Self::from_memory(value, ty))
     }
 
@@ -286,6 +287,7 @@ impl<'a> Body<'a> {
         value: Value,
         out: &mut Vec<ir::Stmt>,
     ) {
+        let object = self.live(object, class);
         if let Some((field, _)) = self.program.field(class, name) {
             out.push(ir::Stmt::Store(object, Access::Field(field), value));
         } else if let Some((setter, _)) = self.program.member(class, Member::Setter, name) {
@@ -353,7 +355,7 @@ impl<'a> Body<'a> {
             old = self.keep(old, out);
         }
         let by = if *op == BinaryOp::Add { 1 } else { -1 };
-        let mut new = self.stepped(old.clone(), by, Some(ty), false)?;
+        let mut new = self.stepped_in(old.clone(), by, Some(ty), false, out)?;
         if needs_value && *prefix {
             new = self.keep(Self::from_memory(new.trusted(ty), ty), out);
         }
@@ -372,10 +374,12 @@ impl<'a> Body<'a> {
         };
         let kind = Kind::Object(Some(class));
         let mut before = Vec::new();
-        let value = Typed {
-            value: Value::New(class),
-            kind,
+        let size = self.program.structs[class as usize].size;
+        let value = match self.is_debug() {
+            true => self.allocation(Value::Int(Machine::I64, 1), size),
+            false => Value::New(class),
         };
+        let value = Typed { value, kind };
         let object = self.keep(value, &mut before);
         let target = self
             .program
@@ -402,7 +406,10 @@ impl<'a> Body<'a> {
         let class = self.class_of_object(&object)?;
         let program = self.program;
         match program.member(class, Member::Method, name) {
-            Some(target) => self.call_with(target, Some(object.value), args),
+            Some(target) => {
+                let object = self.live(object.value, class);
+                self.call_with(target, Some(object), args)
+            }
             None => self.no_member(class, "method", name),
         }
     }
@@ -440,7 +447,7 @@ impl<'a> Body<'a> {
                 object.kind.name()
             );
         }
-        Ok((release(object), None))
+        Ok((self.release(object), None))
     }
 
     pub(super) fn this(&self) -> Result<Typed> {

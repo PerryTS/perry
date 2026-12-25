@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 use swc_common::{BytePos, Span};
 
 use super::class::{self, Members, Source};
+use super::debug::Sites;
 use super::ir::{self, Callee, JumpId, Machine, NativeModule, Scalar, Value};
 use super::number::{self, Kind, Range, Typed};
 use super::{is_memory_package, DeclaredVariables};
@@ -44,6 +45,7 @@ pub(super) struct File<'a> {
     /// Functions and constants of other native files, by the names they have here.
     pub imports: HashMap<String, (Callee, Signature)>,
     pub imported_constants: HashMap<String, Typed>,
+    pub place: Option<&'a dyn Fn(u32) -> String>,
 }
 
 /// A native file of a program.
@@ -53,6 +55,8 @@ pub struct SourceFile<'a> {
     pub symbol: Box<dyn Fn(&str) -> String + 'a>,
     /// For each import of the module the native file it names.
     pub imports: Vec<Option<usize>>,
+    /// In a debug build: names the line of a position, for messages.
+    pub place: Option<Box<dyn Fn(u32) -> String + 'a>>,
 }
 
 /// An error and the file it is in.
@@ -67,6 +71,7 @@ pub(super) struct Program {
     pub starts_as_zeros: Vec<bool>,
     /// Classes whose objects' addresses become numbers, or the other way.
     pub addressed: RefCell<HashSet<u32>>,
+    pub sites: RefCell<Sites>,
     globals: Vec<ir::Global>,
 }
 
@@ -110,14 +115,16 @@ fn native_imports(sources: &[SourceFile<'_>], at: usize) -> Vec<(String, usize, 
 
 /// The files with every class they can name.
 fn open_files<'a>(
-    sources: &[SourceFile<'a>],
+    sources: &'a [SourceFile<'a>],
     imports: &[Vec<(String, usize, String)>],
     no_variables: &'a DeclaredVariables,
 ) -> Vec<File<'a>> {
     let mut files = Vec::new();
     let mut classes = 0;
     for source in sources {
-        files.push(File::new(source.module, no_variables, classes));
+        let mut file = File::new(source.module, no_variables, classes);
+        file.place = source.place.as_deref();
+        files.push(file);
         classes += source.module.classes.len() as u32;
     }
     for (at, names) in imports.iter().enumerate() {
@@ -308,6 +315,9 @@ pub fn lower_program(sources: &[SourceFile<'_>]) -> std::result::Result<NativeMo
         program.structs[class as usize].is_addressed = true;
     }
     Ok(NativeModule {
+        sites: (sources.iter())
+            .any(|source| source.place.is_some())
+            .then(|| program.sites.take().names),
         structs: program.structs,
         globals: program.globals,
         functions,
@@ -354,6 +364,7 @@ impl<'a> File<'a> {
             functions: HashMap::new(),
             imports: HashMap::new(),
             imported_constants: HashMap::new(),
+            place: None,
         }
     }
 
@@ -729,6 +740,7 @@ impl<'a> Body<'a> {
                 }
                 // `a[i * n + j] += x` keeps its index in a variable of its own.
                 let is_index = name.starts_with("__cmpd_key_")
+                    && !self.is_debug()
                     && init.as_ref().is_some_and(|init| !self.is_big(init));
                 let index = is_index.then_some(Scalar::U32);
                 if let Some(ty) = index.or_else(|| self.file.declared(name, ty, *byte_offset)) {
@@ -929,7 +941,7 @@ impl<'a> Body<'a> {
                 lower_bail!(self.span(), "`using` needs a value");
             };
             let value = Value::Local(self.slot(id), kind.machine());
-            let release = super::memory::release(Typed { value, kind });
+            let release = self.release(Typed { value, kind });
             out.push(ir::Stmt::Do(release));
         }
         Ok(())

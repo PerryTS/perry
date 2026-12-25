@@ -255,6 +255,7 @@ fn an_entry_names_the_class_and_its_file() {
         module,
         symbol: Box::new(str::to_string),
         imports,
+        place: None,
     };
     let file_of = |import: &crate::Import| (import.source == "./b.ts").then_some(2);
     let sources = [

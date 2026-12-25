@@ -250,6 +250,26 @@ pub enum Callee {
     FreeArena,
     /// To, from and bytes, which may overlap.
     Move,
+    /// An address and the bytes used from there: the address, once they are
+    /// known to be in memory that was not freed. Only in a debug build.
+    CheckMemory,
+}
+
+/// What a debug build says before it stops the program.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Problem {
+    /// The index and the length, as doubles.
+    Index(Value, Value),
+    /// A value, as a double, that is not one of this type.
+    Fits(Value, Scalar),
+    DivisionByZero,
+}
+
+/// A problem and the number of its place in the source.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Report {
+    pub problem: Problem,
+    pub site: u32,
 }
 
 pub type LocalId = u32;
@@ -274,7 +294,8 @@ pub enum Value {
     /// The address of an element: that of the first, a 64-bit index and the
     /// bytes of each.
     Element(Box<Value>, Box<Value>, u32),
-    /// Memory for a struct, with no value in it yet.
+    /// Memory for a struct, with no value in it yet. In a debug build it comes
+    /// from `Callee::AllocateZeros` instead.
     New(u32),
     /// `nuw`/`nsw`: the exact result fits, so wrapping cannot happen.
     Binary {
@@ -348,8 +369,8 @@ pub enum Stmt {
     },
     Break(JumpId),
     Continue(JumpId),
-    /// Ends the program when the value is false.
-    Require(Value),
+    /// Ends the program when the value is false. Only a debug build says why.
+    Require(Value, Option<Box<Report>>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -379,4 +400,8 @@ pub struct NativeModule {
     pub structs: Vec<Struct>,
     pub globals: Vec<Global>,
     pub functions: Vec<Function>,
+    /// In a debug build every place in the source that can be reported. There,
+    /// the calls that allocate, free or check memory have such a number, from
+    /// 1 on, as their last argument.
+    pub sites: Option<Vec<String>>,
 }

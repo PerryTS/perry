@@ -211,7 +211,7 @@ impl Typed {
             _ => None,
         }
     }
-    fn can_be_zero(&self) -> bool {
+    pub(super) fn can_be_zero(&self) -> bool {
         match (self.range(), &self.value) {
             (Some(range), _) => range.has(0),
             (None, Value::Float(value)) => *value == 0.0,

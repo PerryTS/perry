@@ -7,7 +7,7 @@ use super::body::Body;
 use super::class::Member;
 use super::expr::Use;
 use super::ir::{self, Access, BinaryOp as Op, Callee, Cast, Compare, Intrinsic, Machine};
-use super::ir::{Scalar, Value};
+use super::ir::{Problem, Scalar, Value};
 use super::layout::array_of;
 use super::number::{self, Kind, Order, Range, Typed};
 use crate::lower_bail;
@@ -50,15 +50,6 @@ fn at_least_zero(a: Value) -> Value {
         a,
         wide(0),
     )
-}
-
-/// Gives back what `new`, `alloc` or `arena` returned.
-pub(super) fn release(memory: Typed) -> Value {
-    let callee = match memory.kind {
-        Kind::Memory(Scalar::Arena) => Callee::FreeArena,
-        _ => Callee::Free,
-    };
-    call(callee, None, vec![memory.address()])
 }
 
 /// The array and the index of `array[index]`.
@@ -112,6 +103,21 @@ fn stored(value: Typed, ty: Scalar) -> Value {
 }
 
 impl Body<'_> {
+    /// Gives back what `new`, `alloc` or `arena` returned.
+    pub(super) fn release(&self, memory: Typed) -> Value {
+        let callee = match memory.kind {
+            Kind::Memory(Scalar::Arena) => Callee::FreeArena,
+            _ => Callee::Free,
+        };
+        call(callee, None, self.with_site(vec![memory.address()]))
+    }
+
+    /// Zeroed memory for `count` elements.
+    pub(super) fn allocation(&self, count: Value, size: u32) -> Value {
+        let args = self.with_site(vec![count, wide(size as i128)]);
+        call(Callee::AllocateZeros, Some(Machine::Ptr), args)
+    }
+
     /// The number type or the class an argument names.
     fn type_argument(&self, expr: &Expr) -> Option<Scalar> {
         match expr {
@@ -169,7 +175,11 @@ impl Body<'_> {
                 let size = self.typed(size, Scalar::U32)?;
                 let size = number::resize(size, Machine::I64, false);
                 Typed {
-                    value: call(Callee::NewArena, Some(Machine::Ptr), vec![size]),
+                    value: call(
+                        Callee::NewArena,
+                        Some(Machine::Ptr),
+                        self.with_site(vec![size]),
+                    ),
                     kind: Kind::Memory(Scalar::Arena),
                 }
             }
@@ -227,16 +237,14 @@ impl Body<'_> {
         let address = match arena {
             Some(arena) => {
                 let bytes = number::binary(Op::Mul, long.clone(), size_value);
-                let args = vec![arena.value, bytes, wide(align as i128)];
+                let args = self.with_site(vec![arena.value, bytes, wide(align as i128)]);
                 call(Callee::ArenaAllocate, Some(Machine::Ptr), args)
             }
-            None => {
-                let callee = match constructor {
-                    Some(_) => Callee::Allocate,
-                    None => Callee::AllocateZeros,
-                };
-                call(callee, Some(Machine::Ptr), vec![long.clone(), size_value])
+            None if constructor.is_some() && !self.is_debug() => {
+                let args = vec![long.clone(), size_value];
+                call(Callee::Allocate, Some(Machine::Ptr), args)
             }
+            None => self.allocation(long.clone(), size),
         };
         let address = self.keep_address(address, &mut before);
         if let Some(constructor) = constructor {
@@ -331,7 +339,8 @@ impl Body<'_> {
             let size = Value::Intrinsic(Intrinsic::Abs, Machine::F64, vec![value.value.clone()]);
             let largest = Value::Float(f64::MAX);
             let is_finite = number::compare(Compare::FLe, size, largest);
-            before.push(ir::Stmt::Require(is_finite));
+            let problem = Problem::Fits(value.value.clone(), ty);
+            self.require(is_finite, problem, &mut before);
             return Ok(Self::after(before, value));
         };
         let mut allowed = Range::new(lo, hi);
@@ -341,17 +350,18 @@ impl Body<'_> {
                 if is_wide && matches!(value.kind, Kind::Int(_)) {
                     allowed = allowed.meet(SAFE);
                 }
+                let problem = || Problem::Fits(value.clone().to_double(), ty);
                 let literal = |limit: i128| match value.kind {
                     Kind::Big(_) => Typed::big_literal(limit),
                     _ => Typed::whole(limit),
                 };
                 if range.lo < allowed.lo {
                     let test = number::ordered(Order::Ge, value.clone(), literal(allowed.lo));
-                    before.push(ir::Stmt::Require(test));
+                    self.require(test, problem(), &mut before);
                 }
                 if range.hi > allowed.hi {
                     let test = number::ordered(Order::Le, value.clone(), literal(allowed.hi));
-                    before.push(ir::Stmt::Require(test));
+                    self.require(test, problem(), &mut before);
                 }
                 let known = match range.lo > allowed.hi || range.hi < allowed.lo {
                     true => allowed,
@@ -379,7 +389,7 @@ impl Body<'_> {
                     number::compare(Compare::FGe, number(), limit(allowed.lo)),
                     |all, test| number::binary(Op::And, all, test),
                 );
-                before.push(ir::Stmt::Require(fits));
+                self.require(fits, Problem::Fits(value.value.clone(), ty), &mut before);
                 let kind = match is_wide {
                     true => Kind::Big(allowed),
                     false => Kind::Int(allowed),
@@ -421,6 +431,14 @@ impl Body<'_> {
             Scalar::Numbers(ty) => ty.size(),
             _ => unreachable!("checked above"),
         };
+        if self.is_debug() {
+            let mut before = Vec::new();
+            let array = self.keep(array, &mut before).value;
+            let index = self.checked_index(index, length(array.clone()), &mut before)?;
+            self.at = at;
+            let address = self.memory(element(data(array), index, size), wide(size as i128));
+            return Ok((ty, Value::After(before, Box::new(address))));
+        }
         let index = self.index(index)?;
         self.at = at;
         Ok((ty, element(data(array.value), index, size)))
@@ -545,7 +563,8 @@ impl Body<'_> {
     ) -> Result<Typed> {
         match (ty, name) {
             (Scalar::Arena, "size") => {
-                let load = Value::Load(Box::new(memory.value), Access::ArenaSize, Machine::I32);
+                let arena = self.memory(memory.value, wide(1));
+                let load = Value::Load(Box::new(arena), Access::ArenaSize, Machine::I32);
                 Ok(Typed::int(load, Range::U32))
             }
             (Scalar::Numbers(_) | Scalar::Structs(_), "length") => {
@@ -610,6 +629,7 @@ impl Body<'_> {
                 };
                 let from = self.relative(range.first(), wide(0), &count, &mut out)?;
                 let to = self.relative(range.get(1), count.clone(), &count, &mut out)?;
+                let first = self.all(first, &count, size);
                 self.count(from, to, &mut out, |index| {
                     let address = element(first, index, size);
                     ir::Stmt::Store(address, Access::Number(number), value)
@@ -625,15 +645,29 @@ impl Body<'_> {
                     );
                 }
                 let source = self.keep(source, &mut out);
+                let room = count;
+                let count = length(source.value.clone());
+                let count = number::resize(count, Machine::I64, false);
                 let offset = match offset.first() {
                     Some(offset) => self.index(offset)?,
                     None => wide(0),
                 };
-                let count = length(source.value.clone());
-                let count = number::resize(count, Machine::I64, false);
+                let (first, offset) = match self.is_debug() {
+                    true => {
+                        let offset = self.keep_wide(offset, &mut out);
+                        let end = number::binary(Op::Add, offset.clone(), count.clone());
+                        let double = |value: Value| Typed::int(value, Range::EXACT).to_double();
+                        let problem = Problem::Index(double(end.clone()), double(room.clone()));
+                        let fits = number::compare(Compare::SLe, end, room.clone());
+                        self.require(fits, problem, &mut out);
+                        (self.all(first, &room, size), offset)
+                    }
+                    false => (first, offset),
+                };
+                let data = self.all(data(source.value), &count, size);
                 let bytes = number::binary(Op::Mul, count, wide(size as i128));
                 let to = element(first, offset, size);
-                let args = vec![to, data(source.value), bytes];
+                let args = vec![to, data, bytes];
                 out.push(ir::Stmt::Do(call(Callee::Move, None, args)));
                 return Ok((
                     Value::After(out, Box::new(Value::Int(Machine::I1, 0))),
@@ -644,10 +678,12 @@ impl Body<'_> {
                 let to = self.relative(Some(to), wide(0), &count, &mut out)?;
                 let from = self.relative(Some(from), wide(0), &count, &mut out)?;
                 let end = self.relative(end.first(), count.clone(), &count, &mut out)?;
+                let room_of = count.clone();
                 let room = number::binary(Op::Sub, count, to.clone());
                 let moved = number::binary(Op::Sub, end, from.clone());
                 let moved = at_least_zero(smaller(moved, room));
                 let bytes = number::binary(Op::Mul, moved, wide(size as i128));
+                let first = self.all(first, &room_of, size);
                 let args = vec![
                     element(first.clone(), to, size),
                     element(first, from, size),
@@ -658,6 +694,17 @@ impl Body<'_> {
             _ => return self.no_memory_method(kind, name),
         }
         Ok((Value::After(out, Box::new(result)), Some(ty)))
+    }
+
+    /// The first of `count` elements, all of which can be used now.
+    fn all(&self, first: Value, count: &Value, size: u32) -> Value {
+        match self.is_debug() {
+            true => self.memory(
+                first,
+                number::binary(Op::Mul, count.clone(), wide(size as i128)),
+            ),
+            false => first,
+        }
     }
 
     fn no_memory_method<T>(&self, kind: Kind, name: &str) -> Result<T> {

@@ -6,6 +6,7 @@
 
 mod body;
 mod class;
+mod debug;
 mod expr;
 mod interface;
 pub mod ir;
@@ -29,6 +30,8 @@ use crate::lower_bail;
 mod array_tests;
 #[cfg(test)]
 mod class_tests;
+#[cfg(test)]
+mod debug_tests;
 #[cfg(test)]
 mod layout_tests;
 #[cfg(test)]
