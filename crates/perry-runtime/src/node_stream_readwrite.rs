@@ -1043,6 +1043,8 @@ fn emit_readable_end(stream: f64, explicit_zero_read: bool) {
             f64::from_bits(TAG_TRUE),
         );
         mark_stream_ended(s.get_nanbox_f64());
+        // Of the state that ended: a listener can give the stream another.
+        let auto_destroy = stream_auto_destroy_enabled(s.get_nanbox_f64());
         refresh_readable_aborted_flag(s.get_nanbox_f64());
         let _ = emit_stream_event(s.get_nanbox_f64(), literal_string_value(b"end"), &[]);
         end_pipe_destinations(s.get_nanbox_f64());
@@ -1050,7 +1052,7 @@ fn emit_readable_end(stream: f64, explicit_zero_read: bool) {
         // streams defer `close` until both readable `end` and writable
         // `finish` have fired; whichever side finishes second performs the
         // close. Refs node-suite/stream/readable/closed-flag.
-        if stream_auto_destroy_enabled(s.get_nanbox_f64()) {
+        if auto_destroy {
             let writable_pending = get_hidden_value(s.get_nanbox_f64(), hidden_writable_flag_key())
                 .is_some()
                 && !has_truthy_hidden(s.get_nanbox_f64(), hidden_finish_emitted_key());
@@ -1122,7 +1124,10 @@ pub(super) fn drain_readable_from_events(stream: f64) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(stream);
     let s = &stream;
-    if !readable_is_flowing(s.get_nanbox_f64()) || stream_destroyed(s.get_nanbox_f64()) {
+    if !readable_is_flowing(s.get_nanbox_f64())
+        || stream_destroyed(s.get_nanbox_f64())
+        || has_truthy_hidden(s.get_nanbox_f64(), Slot::CloseScheduled)
+    {
         return;
     }
     if stream_listener_count_for_event(s.get_nanbox_f64(), literal_string_value(b"data")) == 0
