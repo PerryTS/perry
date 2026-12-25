@@ -1929,6 +1929,8 @@ js_http_agent_total_socket_count	f64	i64
 js_http_check_validation_mode	void	f64,bool
 js_http_client_request_abort	f64	i64
 js_http_client_request_aborted	f64	i64
+js_http_client_request_clear_timeout	f64	i64,i64
+js_http_client_request_cork	f64	i64
 js_http_client_request_destroy	i64	i64,f64
 js_http_client_request_destroyed	f64	i64
 js_http_client_request_end	i64	i64,f64
@@ -1944,13 +1946,15 @@ js_http_client_request_host	ptr	i64
 js_http_client_request_listener_count	f64	i64,ptr
 js_http_client_request_max_headers_count	f64	i64
 js_http_client_request_method	ptr	i64
-js_http_client_request_noop_undefined	f64	i64,f64,f64
 js_http_client_request_path	ptr	i64
 js_http_client_request_protocol	ptr	i64
 js_http_client_request_remove_header	f64	i64,ptr
 js_http_client_request_reused_socket	f64	i64
+js_http_client_request_set_keep_alive	f64	i64,f64,f64
+js_http_client_request_set_no_delay	f64	i64,f64
 js_http_client_request_socket	f64	i64
 js_http_client_request_standalone_new	i64	f64
+js_http_client_request_uncork	f64	i64
 js_http_client_request_writable_ended	f64	i64
 js_http_client_request_writable_finished	f64	i64
 js_http_client_request_write	i64	i64,f64
@@ -2278,6 +2282,8 @@ js_nanbox_is_string	i32s	f64
 js_nanbox_pointer	f64	i64
 js_nanbox_string	f64	i64
 js_native_abi_bytes_result	f64	f64
+js_native_abi_check_bigint_i64	i64	f64
+js_native_abi_check_bigint_u64	i64	f64
 js_native_abi_check_buffer_byte_len	usize	f64
 js_native_abi_check_buffer_data_ptr	ptr	f64
 js_native_abi_check_f32	f32	f64

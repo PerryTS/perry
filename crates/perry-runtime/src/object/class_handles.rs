@@ -98,7 +98,8 @@ pub type FetchHandleKindProbeFn = unsafe extern "C" fn(id: usize) -> u8;
 /// pointer-tagged small integer handles, not heap objects with class ids.
 pub type NetSocketHandleProbeFn = unsafe extern "C" fn(handle: i64) -> bool;
 /// Classify perry-ext-http's client-side registry handles. Returns 0 = none,
-/// 1 = `http.Agent`, 2 = `https.Agent`, 3 = `http.ClientRequest`.
+/// 1 = `http.Agent`, 2 = `https.Agent`, 3 = `http.ClientRequest`, 4 = a client's
+/// `http.IncomingMessage`.
 pub type HttpClientHandleKindProbeFn = unsafe extern "C" fn(handle: i64) -> u8;
 /// Classify stdlib TLS handles for `instanceof tls.Server` / `TLSSocket`.
 /// Returns 0 = not TLS, 1 = Server, 2 = TLSSocket.

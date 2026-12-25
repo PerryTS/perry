@@ -47,7 +47,6 @@ pub(super) fn scan_http_roots(visitor: &mut GcRootVisitor<'_>) {
         visitor.visit_i64_slot(&mut req.socket_handle);
         visitor.visit_i64_slot(&mut req.response_callback);
         visitor.visit_i64_slot(&mut req.response_raw_wrapper);
-        visitor.visit_i64_slot(&mut req.end_callback);
         visit_value(visitor, full_mark, &mut req.abort_signal_bits, &mut named);
         visit_value(visitor, full_mark, &mut req.abort_listener_bits, &mut named);
         visit_value(visitor, full_mark, &mut req.agent_bits, &mut named);
@@ -60,8 +59,14 @@ pub(super) fn scan_http_roots(visitor: &mut GcRootVisitor<'_>) {
         );
         visit_value(visitor, full_mark, &mut req.queued_options_bits, &mut named);
         visit_value(visitor, full_mark, &mut req.program_error_bits, &mut named);
-        for cb in &mut req.pending_write_callbacks {
-            visitor.visit_i64_slot(cb);
+        visit_value(visitor, full_mark, req.out.failure_mut(), &mut named);
+        for value in req.headers.values_mut() {
+            visit_value(visitor, full_mark, value, &mut named);
+        }
+        if !req.out.sent() {
+            for cb in req.out.callbacks_mut() {
+                visitor.visit_i64_slot(cb);
+            }
         }
         for listeners in req.listeners.values_mut() {
             for listener in listeners {
@@ -146,7 +151,6 @@ pub(super) extern "C" fn retire_client_roots(agent: u64) {
         req.socket_snapshot = None;
         req.response_callback = 0;
         req.response_raw_wrapper = 0;
-        req.end_callback = 0;
         req.abort_signal_bits = 0;
         req.abort_listener_bits = 0;
         req.agent_bits = 0;
@@ -154,7 +158,8 @@ pub(super) extern "C" fn retire_client_roots(agent: u64) {
         req.connect_options_bits = 0;
         req.queued_options_bits = 0;
         req.program_error_bits = 0;
-        req.pending_write_callbacks.clear();
+        req.headers.clear();
+        req.out = Default::default();
         req.listeners.clear();
         req.tls.check_server_identity_callback = 0;
         req.completed = true;

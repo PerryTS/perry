@@ -81,50 +81,14 @@ fn gc_mutable_scanner_rewrites_request_response_listener_roots() {
         }],
     );
     let request_handle = register_handle(ClientRequestHandle {
-        surface: client_request_surface::ClientRequestSurfaceState::default(),
-        owner_agent: perry_ffi::agent_post::current_agent(),
-        async_id: 0,
-        method: "GET".to_string(),
-        url: "http://localhost/".to_string(),
-        headers: HashMap::new(),
-        body: Vec::new(),
         response_callback,
         response_raw_wrapper,
         listeners: request_listeners,
-        timeout_ms: None,
-        ended: false,
-        flushed_early: false,
-        pending_write_callbacks: Vec::new(),
-        undrained: 0,
-        need_drain: false,
-        written_queued: false,
-        end_callback: 0,
-        completed: false,
-        timeout_fired: false,
-        close_emitted: false,
-        agent_handle: 0,
         agent_key: "localhost::".to_string(),
         connection: crate::agent::Connection::Native,
         pool_agent_bits: POINTER_TAG | pool_agent as u64,
-        agent_active: false,
-        socket_due: false,
-        answered: false,
-        close_due: false,
-        reused_socket: false,
         socket_handle: request_socket,
-        socket_snapshot: None,
-        abort_signal_bits: 0,
-        abort_listener_bits: 0,
-        connect_options_bits: 0,
-        queued_options_bits: 0,
-        queued_options_merged: false,
-        tls: crate::tls_client::TlsOptions::default(),
-        program_error_bits: 0,
-        incoming_handle: 0,
-        expects_continue: false,
-        continue_body_pending: false,
-        agent_false: false,
-        agent_bits: 0,
+        ..ClientRequestHandle::new("GET".to_string(), "http://localhost/".to_string())
     });
 
     let mut incoming_listeners = HashMap::new();
@@ -234,50 +198,9 @@ fn gc_mutable_scanner_rewrites_request_response_listener_roots() {
 /// no live codegen — only the handle registry the other tests already use.
 fn drain_streamed_body(chunks: &[&[u8]]) -> Vec<u8> {
     let request_handle = register_handle(ClientRequestHandle {
-        surface: client_request_surface::ClientRequestSurfaceState::default(),
-        owner_agent: perry_ffi::agent_post::current_agent(),
-        async_id: 0,
-        method: "GET".to_string(),
-        url: "http://localhost/".to_string(),
-        headers: HashMap::new(),
-        body: Vec::new(),
-        response_callback: 0,
-        response_raw_wrapper: 0,
-        listeners: HashMap::new(),
-        timeout_ms: None,
-        ended: false,
-        flushed_early: false,
-        pending_write_callbacks: Vec::new(),
-        undrained: 0,
-        need_drain: false,
-        written_queued: false,
-        end_callback: 0,
-        completed: false,
-        timeout_fired: false,
-        close_emitted: false,
-        agent_handle: 0,
         agent_key: "localhost::".to_string(),
         connection: crate::agent::Connection::Native,
-        pool_agent_bits: 0,
-        agent_active: false,
-        socket_due: false,
-        answered: false,
-        close_due: false,
-        reused_socket: false,
-        socket_handle: 0,
-        socket_snapshot: None,
-        abort_signal_bits: 0,
-        abort_listener_bits: 0,
-        connect_options_bits: 0,
-        queued_options_bits: 0,
-        queued_options_merged: false,
-        tls: crate::tls_client::TlsOptions::default(),
-        program_error_bits: 0,
-        incoming_handle: 0,
-        expects_continue: false,
-        continue_body_pending: false,
-        agent_false: false,
-        agent_bits: 0,
+        ..ClientRequestHandle::new("GET".to_string(), "http://localhost/".to_string())
     });
 
     unsafe {
@@ -296,7 +219,7 @@ fn drain_streamed_body(chunks: &[&[u8]]) -> Vec<u8> {
         for c in chunks {
             client_events::handle_response_chunk_event(request_handle, Bytes::copy_from_slice(c));
         }
-        client_events::handle_response_end_event(request_handle);
+        client_events::handle_response_end_event(request_handle, Vec::new());
     }
 
     let incoming_handle = get_handle::<ClientRequestHandle>(request_handle)
@@ -406,7 +329,7 @@ fn has_pending_zero_when_idle() {
 #[test]
 fn parse_options_safe_defaults() {
     // Null pointer / undefined value → safe defaults from
-    // Target::new + headers_from_options + timeout_from_options.
+    // Target::new + timeout_from_options.
     let null_val = f64::from_bits(TAG_UNDEFINED);
     let parsed = unsafe { parse_options_object(null_val) };
     assert!(parsed.is_none());
@@ -416,7 +339,6 @@ fn parse_options_safe_defaults() {
         Target::new(None, &synth, "http").url(None),
         "http://localhost/"
     );
-    assert!(headers_from_options(&synth, None).is_empty());
     assert!(timeout_from_options(&synth).is_none());
     assert_eq!(method_from_options(&synth), "GET");
 }
@@ -429,46 +351,4 @@ fn tls_servername_uses_logical_host_but_not_ip_literals() {
     );
     assert_eq!(tls_servername_from_host_header("127.0.0.1:443"), None);
     assert_eq!(tls_servername_from_host_header("[::1]:443"), None);
-}
-
-#[test]
-fn headers_from_options_extracts() {
-    let v: serde_json::Value =
-        serde_json::from_str(r#"{"headers":{"X-Foo":"bar","Authorization":"Bearer x"}}"#).unwrap();
-    let h = headers_from_options(&v, None);
-    assert_eq!(h.get("X-Foo"), Some(&"bar".to_string()));
-    assert_eq!(h.get("Authorization"), Some(&"Bearer x".to_string()));
-}
-
-#[test]
-fn headers_from_options_normalizes_arrays_and_auth() {
-    let object: serde_json::Value = serde_json::from_str(
-        r#"{"auth":"foo:bar","headers":{"x-foo":"boom","cookie":["a=1","b=2","c=3"]}}"#,
-    )
-    .unwrap();
-    let object_headers = headers_from_options(&object, None);
-    assert_eq!(object_headers.get("x-foo"), Some(&"boom".to_string()));
-    assert_eq!(
-        object_headers.get("cookie"),
-        Some(&"a=1; b=2; c=3".to_string())
-    );
-    assert_eq!(
-        object_headers.get("Authorization"),
-        Some(&"Basic Zm9vOmJhcg==".to_string())
-    );
-
-    let raw: serde_json::Value = serde_json::from_str(
-        r#"{"auth":"foo:bar","headers":[["x-foo","boom"],["cookie","a=1"],["cookie",["b=2","c=3"]],["Host","example.com"]]}"#,
-    )
-    .unwrap();
-    let raw_headers = headers_from_options(&raw, None);
-    assert_eq!(raw_headers.get("x-foo"), Some(&"boom".to_string()));
-    assert_eq!(
-        raw_headers.get("cookie"),
-        Some(&"a=1; b=2; c=3".to_string())
-    );
-    assert_eq!(raw_headers.get("Host"), Some(&"example.com".to_string()));
-    assert!(!raw_headers
-        .keys()
-        .any(|name| name.eq_ignore_ascii_case("authorization")));
 }
