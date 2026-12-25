@@ -145,12 +145,31 @@ fn observes_namespace(module: &ast::Module, import: &ast::ImportDecl) -> bool {
 /// A native namespace import denotes the ESM namespace, while a default or
 /// named import keeps its existing native binding. Split mixed declarations
 /// (`import value, * as ns from 'fs'`) so each takes its ordinary path.
+///
+/// `export * from 'fs'` forwards the names of that same namespace module: a
+/// native module has no export list of its own for the star to resolve.
 pub(super) fn rewrite_static(
     module: &ast::Module,
     cache_dir: &Path,
 ) -> Result<Option<ast::Module>> {
     let mut replacement = None;
     for (index, item) in module.body.iter().enumerate() {
+        if let ast::ModuleItem::ModuleDecl(ast::ModuleDecl::ExportAll(export)) = item {
+            let source = export.src.value.as_str().unwrap_or("");
+            if export.type_only || !is_builtin(source) {
+                continue;
+            }
+            let path = materialize(cache_dir, source)?;
+            let rewritten = replacement.get_or_insert_with(|| module.clone());
+            let ast::ModuleItem::ModuleDecl(ast::ModuleDecl::ExportAll(target)) =
+                &mut rewritten.body[index]
+            else {
+                unreachable!()
+            };
+            target.src.value = path.to_string_lossy().as_ref().into();
+            target.src.raw = None;
+            continue;
+        }
         let ast::ModuleItem::ModuleDecl(ast::ModuleDecl::Import(import)) = item else {
             continue;
         };
@@ -245,6 +264,28 @@ mod tests {
                 "{expression}"
             );
         }
+    }
+
+    #[test]
+    fn a_star_export_forwards_the_generated_module() {
+        let sources = |text: &str| {
+            let directory = tempfile::tempdir().unwrap();
+            let ast = perry_parser::parse_typescript(text, "native.ts").unwrap();
+            let rewritten = rewrite_static(&ast, directory.path()).unwrap()?;
+            let sources = rewritten.body.iter().filter_map(|item| match item {
+                ast::ModuleItem::ModuleDecl(ast::ModuleDecl::ExportAll(export)) => {
+                    Some(export.src.value.to_string_lossy().into_owned())
+                }
+                _ => None,
+            });
+            Some(sources.collect::<Vec<_>>())
+        };
+        let stars = sources("export * from 'fs'; export * from './a'; export * from 'node:fs';");
+        let stars = stars.unwrap();
+        assert!(stars[0].contains("synthetic-modules"), "{stars:?}");
+        assert_eq!(stars[1], "./a");
+        assert_eq!(stars[0], stars[2]);
+        assert!(sources("export type * from 'fs'; export * from './a';").is_none());
     }
 
     /// The namespace forwards the manifest's public names, so every export the

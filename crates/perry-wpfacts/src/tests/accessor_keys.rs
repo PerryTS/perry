@@ -80,15 +80,18 @@ fn a_key_the_layout_holds_as_data_stays_hard() {
 }
 
 #[test]
-fn a_data_descriptor_or_an_unknown_key_stays_hard() {
-    for define in [
-        r#"Object.defineProperty(m, "v", { value: 1 });"#,
-        r#"Object.defineProperty(m, String(Math.random()), { get: () => 1 });"#,
-    ] {
-        let pf = facts(&format!(
+fn a_define_of_an_absent_key_keeps_the_layout_and_an_unknown_key_stays_hard() {
+    let solve = |define: &str| {
+        facts(&format!(
             "const m: any = {{ tag: 2 }}; {define} function rd(o: any) {{ return o.tag; }} console.log(rd(m));"
-        ));
-        let t = lit(&pf, "tag");
-        assert!(t.hard.is_some(), "{define}\n{}", pf.dump_text());
-    }
+        ))
+    };
+    // ECMA-262 10.1.6.3 step 2: a define of an absent key adds that property
+    // and changes no other, so `tag` keeps its slot and its value.
+    let pf = solve(r#"Object.defineProperty(m, "v", { value: 1 });"#);
+    let t = lit(&pf, "tag");
+    assert!(t.hard.is_none(), "{}", pf.dump_text());
+    let pf = solve(r#"Object.defineProperty(m, String(Math.random()), { get: () => 1 });"#);
+    let t = lit(&pf, "tag");
+    assert!(t.hard.is_some(), "{}", pf.dump_text());
 }

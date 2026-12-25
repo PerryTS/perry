@@ -1,0 +1,1 @@
+fix(wpfacts): the element functions of `Promise.all` and `Promise.allSettled` store a thenable as it is, and a combinator over `[]` reads the `resolve` of its constructor. That holds for `Promise` itself when an item is a native promise with its own `then`.

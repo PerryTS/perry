@@ -17,7 +17,8 @@ use super::*;
 /// thread, capturing stdout/stderr (unix: the pipe sockets' `'data'`). When the child
 /// exits, the pump fires `cb_val(err, stdout, stderr)` on a later event-loop
 /// tick. A spawn failure (e.g. `ENOENT`) is reported the same way, deferred to
-/// the next tick. Always returns `undefined` (the callback form's return).
+/// the next tick. `abort_signal` ends the child as it does for `spawn`. Returns
+/// the ChildProcess, with or without a callback.
 pub(in crate::child_process) fn cp_exec_async(
     command: Command,
     cmd_str: String,
@@ -25,6 +26,7 @@ pub(in crate::child_process) fn cp_exec_async(
     cb_val: f64,
     run_options: CpRunOptions,
     mode: CpOutput,
+    abort_signal: Option<f64>,
 ) -> f64 {
     // The program actually launched (`sh` for exec, the file for execFile) —
     // Node's spawn-failure error keys `syscall`/`path`/message off this, not
@@ -79,6 +81,7 @@ pub(in crate::child_process) fn cp_exec_async(
     // the callback's current value after the last allocation here.
     let scope = crate::gc::RuntimeHandleScope::new();
     let cb = scope.root_nanbox_f64(cb_val);
+    let abort_signal = abort_signal.map(|signal| scope.root_nanbox_f64(signal));
     let cp = scope
         .root_nanbox_f64(cp_box_ptr(
             cp_build_object(&methods, CP_SHAPE_ID + methods.len() as u32) as *const u8,
@@ -95,18 +98,85 @@ pub(in crate::child_process) fn cp_exec_async(
     let spawnfile = cp_box_string(public_spawnfile.as_deref().unwrap_or(&file));
     cp_set_field(cp.get_nanbox_f64(), b"spawnfile", spawnfile);
 
+    let encoding = cp_exec_encoding(&mode);
     let exec = Box::new(CpExecPending {
         cb_bits: cb.get_nanbox_u64(),
-        stdout: Vec::new(),
-        stderr: Vec::new(),
+        stdout: CpExecOutput::new(encoding),
+        stderr: CpExecOutput::new(encoding),
         run_options,
-        mode,
+        encoding,
         cmd: cmd_str,
         file,
-        exceeded: false,
+        exceeded: None,
         timed_out: false,
+        settled: false,
     });
-    cp_exec_launch(cp.get_nanbox_f64(), command, exec, timeout, kill_signal)
+    cp_exec_launch(
+        cp.get_nanbox_f64(),
+        command,
+        exec,
+        timeout,
+        kill_signal,
+        abort_signal.map(|signal| signal.get_nanbox_f64()),
+    )
+}
+
+/// What an exec child's stdout or stderr has delivered so far.
+pub(super) struct CpExecOutput {
+    /// The chunks: strings (as WTF-8) when `text`, else Buffers.
+    bytes: Vec<u8>,
+    text: bool,
+    /// UTF-16 length of the collected text.
+    units: usize,
+    /// The length `maxBuffer` limits.
+    counted: usize,
+    /// The start of a character whose end is in a later chunk.
+    #[cfg(not(unix))]
+    decoder: crate::utf8_stream_decoder::Utf8StreamDecoder,
+}
+
+impl CpExecOutput {
+    fn new(encoding: Option<&str>) -> Self {
+        Self {
+            bytes: Vec::new(),
+            text: encoding.is_some(),
+            units: 0,
+            counted: 0,
+            #[cfg(not(unix))]
+            decoder: crate::utf8_stream_decoder::Utf8StreamDecoder::new(),
+        }
+    }
+
+    /// The callback's `stdout`/`stderr`.
+    fn into_value(self) -> Result<f64, crate::buffer::StringTooLong> {
+        if !self.text {
+            return Ok(cp_make_buffer(&self.bytes));
+        }
+        if self.units > crate::string::MAX_STRING_LENGTH {
+            return Err(crate::buffer::StringTooLong);
+        }
+        let text =
+            crate::string::js_string_from_wtf8_bytes(self.bytes.as_ptr(), self.bytes.len() as u32);
+        Ok(crate::value::js_nanbox_string(text as i64))
+    }
+}
+
+/// The encoding `execFile` gives to its child's stdout and stderr. `None`
+/// leaves them Buffers, as Node does for `"buffer"` and for an unknown name.
+fn cp_exec_encoding(mode: &CpOutput) -> Option<&'static str> {
+    let CpOutput::Text(name) = mode else {
+        return None;
+    };
+    Some(match name.to_ascii_lowercase().as_str() {
+        "utf8" | "utf-8" => "utf8",
+        "hex" => "hex",
+        "base64" => "base64",
+        "base64url" => "base64url",
+        "latin1" | "binary" => "latin1",
+        "ascii" => "ascii",
+        "utf16le" | "utf-16le" | "ucs2" | "ucs-2" => "utf16le",
+        _ => return None,
+    })
 }
 
 /// Unix: Node's `execFile` is a `spawn` with the default stdio (three pipes,
@@ -119,13 +189,16 @@ fn cp_exec_launch(
     mut exec: Box<CpExecPending>,
     timeout: Option<Duration>,
     kill_signal: i32,
+    abort_signal: Option<f64>,
 ) -> f64 {
     // The sockets, the registration (async-hooks `init` is user code) and the
-    // listeners allocate: the ChildProcess and the callback stay rooted until
-    // the live-child record (a root of its own) holds them.
+    // listeners allocate: the ChildProcess, the callback and the abort signal
+    // stay rooted until the live-child record (a root of its own) holds them.
     let scope = crate::gc::RuntimeHandleScope::new();
     let cp = scope.root_nanbox_f64(cp);
     let cb = scope.root_nanbox_u64(exec.cb_bits);
+    let abort_signal = abort_signal.map(|signal| scope.root_nanbox_f64(signal));
+    let encoding = exec.encoding;
     let kinds = [CpStdio::Pipe, CpStdio::Pipe, CpStdio::Pipe];
     let launch = cp_apply_live_stdio(&mut command, &kinds)
         .map_err(|error| (error, Vec::new()))
@@ -154,12 +227,22 @@ fn cp_exec_launch(
             if let Some(lc) = cp_live_lock().as_mut().and_then(|map| map.get_mut(&handle)) {
                 lc.exec = Some(exec);
             }
+            if let Some(encoding) = encoding {
+                cp_set_output_encoding(cp.get_nanbox_f64(), encoding);
+            }
             cp_watch_exec_output(handle, &sockets);
             cp_watch_pipe_closes(handle, &sockets);
+            cp_install_exec_abort_signal(
+                handle,
+                abort_signal.map(|signal| signal.get_nanbox_f64()),
+            );
             cp.get_nanbox_f64()
         }
         Err((error, pipes)) => {
-            cp_attach_pipe_sockets(&scope, cp.get_nanbox_f64(), &kinds, pipes);
+            cp_attach_failed_pipe_sockets(cp.get_nanbox_f64(), &kinds, pipes, false);
+            if let Some(encoding) = encoding {
+                cp_set_output_encoding(cp.get_nanbox_f64(), encoding);
+            }
             exec.cb_bits = cb.get_nanbox_u64();
             cp_exec_spawn_failed(cp.get_nanbox_f64(), exec, &error)
         }
@@ -172,24 +255,47 @@ fn cp_exec_launch(
 fn cp_exec_launch(
     cp: f64,
     mut command: Command,
-    exec: Box<CpExecPending>,
+    mut exec: Box<CpExecPending>,
     timeout: Option<Duration>,
     kill_signal: i32,
+    abort_signal: Option<f64>,
 ) -> f64 {
     // exec/execFile capture stdout+stderr and never feed stdin.
     command.stdin(Stdio::null());
     command.stdout(Stdio::piped());
     command.stderr(Stdio::piped());
-    let stdout_obj = cp_build_readable();
-    let stderr_obj = cp_build_readable();
-    cp_set_field(cp, b"stdout", stdout_obj);
-    cp_set_field(cp, b"stderr", stderr_obj);
-    cp_set_field(cp, b"stdin", TAG_NULL_F64);
+    // Building the streams and naming their encoding allocates: what is used
+    // after it is read back from the roots.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let cp = scope.root_nanbox_f64(cp);
+    let cb = scope.root_nanbox_u64(exec.cb_bits);
+    let abort_signal = abort_signal.map(|signal| scope.root_nanbox_f64(signal));
+    let [stdout_obj, stderr_obj] = [(); 2].map(|()| scope.root_nanbox_f64(cp_build_readable()));
+    if let Some(encoding) = exec.encoding {
+        for stream in [&stdout_obj, &stderr_obj] {
+            let encoding = cp_box_string(encoding);
+            cp_set_field(stream.get_nanbox_f64(), b"__cpEncoding", encoding);
+        }
+    }
     let mut stdio = crate::array::js_array_alloc(3);
-    stdio = crate::array::js_array_push_f64(stdio, TAG_NULL_F64);
-    stdio = crate::array::js_array_push_f64(stdio, stdout_obj);
-    stdio = crate::array::js_array_push_f64(stdio, stderr_obj);
-    cp_set_field(cp, b"stdio", cp_box_ptr(stdio as *const u8));
+    // Three slots fit, so the pushes do not grow the array.
+    for value in [
+        TAG_NULL_F64,
+        stdout_obj.get_nanbox_f64(),
+        stderr_obj.get_nanbox_f64(),
+    ] {
+        stdio = crate::array::js_array_push_f64(stdio, value);
+    }
+    let stdio = scope.root_nanbox_f64(cp_box_ptr(stdio as *const u8));
+    let stdin = scope.root_nanbox_f64(TAG_NULL_F64);
+    for (key, value) in [
+        (&b"stdout"[..], &stdout_obj),
+        (b"stderr", &stderr_obj),
+        (b"stdin", &stdin),
+        (b"stdio", &stdio),
+    ] {
+        cp_set_field(cp.get_nanbox_f64(), key, value.get_nanbox_f64());
+    }
 
     #[cfg(not(windows))]
     let launch =
@@ -215,16 +321,22 @@ fn cp_exec_launch(
             let stdout_open = stdout_pipe.is_some();
             let stderr_open = stderr_pipe.is_some();
             let handle = CP_NEXT_LIVE_ID.fetch_add(1, Ordering::SeqCst);
-            cp_set_field(cp, b"pid", pid as f64);
-            cp_set_field(cp, b"__cpHandle", handle as f64);
-            cp_set_field(stdout_obj, b"__cpHandle", handle as f64);
-            cp_set_field(stderr_obj, b"__cpHandle", handle as f64);
+            cp_set_field(cp.get_nanbox_f64(), b"pid", pid as f64);
+            for object in [&cp, &stdout_obj, &stderr_obj] {
+                cp_set_field(object.get_nanbox_f64(), b"__cpHandle", handle as f64);
+            }
             let closes_needed = 1 + stdout_open as u32 + stderr_open as u32;
-            cp_set_field(cp, b"_closesNeeded", closes_needed as f64);
-            cp_set_field(cp, b"_closesGot", 0.0);
+            cp_set_field(cp.get_nanbox_f64(), b"_closesNeeded", closes_needed as f64);
+            cp_set_field(cp.get_nanbox_f64(), b"_closesGot", 0.0);
 
-            let (process_ids, pipe_ids) = cp_init_async_resources(cp, None, stdout_obj, stderr_obj);
+            let (process_ids, pipe_ids) = cp_init_async_resources(
+                cp.get_nanbox_f64(),
+                None,
+                stdout_obj.get_nanbox_f64(),
+                stderr_obj.get_nanbox_f64(),
+            );
 
+            exec.cb_bits = cb.get_nanbox_u64();
             {
                 register_thread_exit_release();
                 let mut guard = cp_live_lock();
@@ -233,13 +345,13 @@ fn cp_exec_launch(
                     handle,
                     LiveChild {
                         owner: crate::agent::current_agent(),
-                        cp_bits: cp.to_bits(),
+                        cp_bits: cp.get_nanbox_u64(),
                         process_ids,
                         pipe_ids,
                         pipe_bits: [
                             TAG_NULL_F64.to_bits(),
-                            stdout_obj.to_bits(),
-                            stderr_obj.to_bits(),
+                            stdout_obj.get_nanbox_u64(),
+                            stderr_obj.get_nanbox_u64(),
                         ],
                         pid: pid as i32,
                         stdin: None,
@@ -287,15 +399,29 @@ fn cp_exec_launch(
                 waiter,
                 timeout.map(|timeout| (timeout, kill_signal)),
             );
+            cp_install_exec_abort_signal(
+                handle,
+                abort_signal.map(|signal| signal.get_nanbox_f64()),
+            );
             crate::event_pump::js_notify_main_thread();
-            cp
+            cp.get_nanbox_f64()
         }
-        Err(error) => cp_exec_spawn_failed(cp, exec, &error),
+        Err(error) => {
+            exec.cb_bits = cb.get_nanbox_u64();
+            cp_exec_spawn_failed(cp.get_nanbox_f64(), exec, &error)
+        }
     }
 }
 
+/// Node hands `execFile`'s `signal` to `spawn`, but not its `killSignal`: an
+/// abort always sends SIGTERM.
+fn cp_install_exec_abort_signal(handle: u64, signal: Option<f64>) {
+    cp_install_abort_signal(handle, signal, cp_undefined());
+}
+
 /// Could not spawn at all (ENOENT, EACCES…). Build the same callback error
-/// the sync path produced and fire it on a later tick.
+/// the sync path produced and fire it on a later tick, then the child's
+/// `'error'` and `'close'`.
 fn cp_exec_spawn_failed(cp: f64, exec: Box<CpExecPending>, error: &std::io::Error) -> f64 {
     // The callback arguments allocate: the ChildProcess and the callback are
     // rooted across them.
@@ -313,45 +439,248 @@ fn cp_exec_spawn_failed(cp: f64, exec: Box<CpExecPending>, error: &std::io::Erro
         spawn_error: Some((super::super::cp_io_error_code(error), error.to_string())),
         run_error: None,
     };
+    let has_cb = !crate::fs::extract_closure_ptr(cb.get_nanbox_f64()).is_null();
+    // Node adds the command to the error only for a callback.
+    let err = scope.root_nanbox_f64(if has_cb {
+        super::super::cp_exec_callback_error(&run, "", &exec.cmd, &exec.file)
+    } else {
+        let code = super::super::cp_io_error_code(error);
+        let syscall = format!("spawn {}", exec.file);
+        let message = format!("{syscall} {code}");
+        super::super::cp_make_launch_error(&message, code, &syscall, &exec.file, None)
+    });
     // Empty output always boxes.
-    let (err, out, errout) = super::super::cp_exec_callback_args(
-        &run,
-        &exec.run_options,
-        &exec.cmd,
-        &exec.file,
-        &exec.mode,
-    )
-    .unwrap_or_else(|_| crate::string::throw_invalid_string_length());
-    cp_defer_exec_callback(cb.get_nanbox_f64(), err, out, errout);
+    let [out, errout] = [exec.stdout, exec.stderr].map(|output| {
+        let value = output.into_value();
+        scope.root_nanbox_f64(value.unwrap_or(TAG_NULL_F64))
+    });
+    cp_set_field(cp.get_nanbox_f64(), b"__cpError", err.get_nanbox_f64());
+    let errno = super::super::cp_errno_number(super::super::cp_io_error_code(error));
+    let exit_code = js_closure_alloc(
+        crate::fn_info!(cp_exec_failed_exit_code, 0; with_declared(0)),
+        2,
+    );
+    js_closure_set_capture_ptr(exit_code, 0, cp.get_nanbox_u64() as i64);
+    js_closure_set_capture_ptr(exit_code, 1, errno.to_bits() as i64);
+    crate::builtins::js_queue_next_tick(exit_code as i64);
+    cp_defer_exec_callback(
+        cb.get_nanbox_f64(),
+        err.get_nanbox_f64(),
+        out.get_nanbox_f64(),
+        errout.get_nanbox_f64(),
+    );
+    let events = js_closure_alloc(
+        crate::fn_info!(super::super::failed_spawn::emit_exec_error_then_close, 0; with_declared(0)),
+        1,
+    );
+    js_closure_set_capture_ptr(events, 0, cp.get_nanbox_u64() as i64);
+    crate::timer::schedule_native_immediate(events as i64, &[], "PIPEWRAP");
     cp.get_nanbox_f64()
 }
 
-/// Append a chunk to an exec child's captured stdout/stderr. Returns
-/// `Some(kill_signal)` the first time the buffer overruns `maxBuffer`, so the
-/// caller terminates the child (Node kills on a `maxBuffer` breach). Once
-/// overrun, further chunks are dropped to bound memory — the one chunk that
-/// crossed the limit keeps `len > maxBuffer`, which the output/error shapers
-/// use to truncate and to name the offending stream.
-pub(super) fn cp_exec_accumulate(
-    exec: &mut CpExecPending,
-    stderr: bool,
-    bytes: &[u8],
-) -> Option<i32> {
-    if exec.exceeded {
+/// `exitCode` of a child that did not start is null until the next tick, and
+/// set before the callback and the events. Slots: the ChildProcess, the errno.
+extern "C" fn cp_exec_failed_exit_code(
+    closure: *const ClosureHeader,
+    this: crate::closure::JsThis,
+) -> f64 {
+    let errno = f64::from_bits(js_closure_get_capture_ptr(closure, 1) as u64);
+    cp_set_field(cp_this(this, closure), b"exitCode", errno);
+    cp_undefined()
+}
+
+/// Run `f` on an exec child's record while its callback is still to come.
+/// `f` runs under the registry's lock, which a collection takes too: it must
+/// not allocate.
+fn with_pending_exec<R>(handle: u64, f: impl FnOnce(&mut CpExecPending) -> R) -> Option<R> {
+    let mut guard = cp_live_lock();
+    let exec = guard.as_mut()?.get_mut(&handle)?.exec.as_mut()?;
+    (!exec.settled).then(|| f(exec))
+}
+
+/// The chunk an exec child's stdout/stderr hands to its `'data'` listeners for
+/// the bytes read: a string once the stream has an encoding. `None` when there
+/// is nothing to hand on: every byte waits for the rest of its character, or
+/// an abort has ended the output. `end` hands on what still waits.
+#[cfg(not(unix))]
+fn cp_exec_decode(handle: u64, stream: f64, stderr: bool, bytes: &[u8], end: bool) -> Option<f64> {
+    use crate::utf8_stream_decoder::Grouping;
+    // `setEncoding` keeps the name as the program wrote it (`"UTF-8"`).
+    let encoding = cp_value_to_string(cp_get_field(stream, b"__cpEncoding"))
+        .and_then(|name| cp_exec_encoding(&CpOutput::Text(name)));
+    let grouping = match encoding {
+        Some("utf8") => Some(Grouping::Utf8),
+        Some("utf16le") => Some(Grouping::Utf16Le),
+        Some("base64" | "base64url") => Some(Grouping::Base64),
+        _ => None,
+    };
+    let ready = with_pending_exec(handle, |exec| match grouping {
+        Some(grouping) if end => exec.output(stderr).decoder.take_all(bytes, grouping),
+        Some(grouping) => exec.output(stderr).decoder.take_complete(bytes, grouping),
+        None => bytes.into(),
+    })?;
+    if ready.is_empty() {
         return None;
     }
-    let max = exec.run_options.max_buffer;
-    let buf = if stderr {
-        &mut exec.stderr
-    } else {
-        &mut exec.stdout
+    let Some(encoding) = encoding else {
+        return Some(cp_make_buffer(&ready));
     };
-    buf.extend_from_slice(bytes);
-    if buf.len() > max {
-        exec.exceeded = true;
-        return Some(exec.run_options.kill_signal());
+    let name = cp_box_string(encoding);
+    let tag = crate::buffer::js_encoding_tag_from_value(name);
+    let text = crate::buffer::decode_bytes_to_string(&ready, tag)
+        .unwrap_or_else(|_| crate::string::throw_string_too_long());
+    Some(crate::value::js_nanbox_string(text as i64))
+}
+
+/// Give the bytes read from an exec child's stdout/stderr to the callback's
+/// output and to the stream's `'data'` listeners. `end` flushes the decoder.
+#[cfg(not(unix))]
+pub(super) fn cp_exec_data(handle: u64, stream: f64, fd: usize, bytes: &[u8], end: bool) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    cp_loop_turn(|| {
+        let stderr = fd == 2;
+        let Some(chunk) = cp_exec_decode(handle, stream.get_nanbox_f64(), stderr, bytes, end)
+        else {
+            return;
+        };
+        let chunk = scope.root_nanbox_f64(chunk);
+        cp_exec_collect(handle, stderr, chunk.get_nanbox_f64());
+        cp_emit(stream.get_nanbox_f64(), "data", &[chunk.get_nanbox_f64()]);
+    });
+}
+
+#[cfg(not(unix))]
+pub(super) fn cp_is_exec(handle: u64) -> bool {
+    let guard = cp_live_lock();
+    let child = guard.as_ref().and_then(|map| map.get(&handle));
+    child.is_some_and(|child| child.exec.is_some())
+}
+
+/// `execFile`'s own `'data'` listener: collect one chunk of stdout or stderr
+/// for the callback. The chunk that passes `maxBuffer` is cut there and the
+/// child is killed; later output is not collected. As in Node, `maxBuffer`
+/// limits the bytes the text stands for, and the cut counts the chunk's own
+/// units (characters of a string).
+pub(super) fn cp_exec_collect(handle: u64, stderr: bool, chunk: f64) {
+    let Some((encoding, max, counted, false)) = with_pending_exec(handle, |exec| {
+        let exceeded = exec.exceeded.is_some();
+        let max = exec.run_options.max_buffer;
+        (exec.encoding, max, exec.output(stderr).counted, exceeded)
+    }) else {
+        return;
+    };
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let chunk = scope.root_nanbox_f64(chunk);
+    let is_text = JSValue::from_bits(chunk.get_nanbox_u64()).is_any_string();
+    let encoded_len = encoding.map(|encoding| {
+        let encoding = cp_box_string(encoding);
+        crate::buffer::js_buffer_byte_length_value(chunk.get_nanbox_f64(), encoding) as usize
+    });
+    let mut bytes = Vec::new();
+    let mut units = 0;
+    let len;
+    let limit = max - counted;
+    if is_text {
+        let mut text = crate::value::js_get_string_pointer_unified(chunk.get_nanbox_f64())
+            as *const crate::string::StringHeader;
+        // SAFETY: a live string; `js_string_slice` returns another one.
+        unsafe {
+            len = encoded_len.unwrap_or((*text).utf16_len as usize);
+            if len > limit {
+                text = crate::string::js_string_slice(text, 0, limit.min(i32::MAX as usize) as i32);
+            }
+            units = (*text).utf16_len as usize;
+            let data = (text as *const u8).add(std::mem::size_of::<crate::string::StringHeader>());
+            bytes.extend_from_slice(std::slice::from_raw_parts(data, (*text).byte_len as usize));
+        }
+    } else {
+        crate::node_stream::chunk_bytes(chunk.get_nanbox_f64(), &mut bytes);
+        len = bytes.len();
+        bytes.truncate(limit);
     }
-    None
+    let kill = with_pending_exec(handle, |exec| {
+        let output = exec.output(stderr);
+        output.bytes.extend_from_slice(&bytes);
+        output.text |= is_text;
+        output.units += units;
+        output.counted += len;
+        (len > limit).then(|| {
+            exec.exceeded = Some(if stderr { "stderr" } else { "stdout" });
+            exec.run_options.kill_signal()
+        })
+    });
+    if let Some(Some(signal)) = kill {
+        cp_live_kill_signal(handle, signal);
+    }
+}
+
+/// An abort killed the child. For `exec`/`execFile` this is Node's own
+/// `'error'` listener: it destroys stdout and stderr and gives the error to the
+/// callback, which is not called again when the child closes. Returns what the
+/// child's other `'error'` listeners get: the same error, or what the callback
+/// threw.
+pub(super) fn cp_abort_child(handle: u64, cp: f64) -> f64 {
+    let taken = with_pending_exec(handle, |exec| {
+        exec.settled = true;
+        let text = exec.encoding;
+        (
+            std::mem::replace(&mut exec.cb_bits, TAG_UNDEFINED_BITS),
+            std::mem::replace(&mut exec.stdout, CpExecOutput::new(text)),
+            std::mem::replace(&mut exec.stderr, CpExecOutput::new(text)),
+            std::mem::take(&mut exec.cmd),
+        )
+    });
+    let Some((cb_bits, stdout, stderr, cmd)) = taken else {
+        return cp_abort_error(None);
+    };
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let cp = scope.root_nanbox_f64(cp);
+    let cb = scope.root_nanbox_u64(cb_bits);
+    #[cfg(unix)]
+    for stream in [&b"stdout"[..], b"stderr"] {
+        cp_destroy_pipe(cp.get_nanbox_f64(), stream);
+    }
+    #[cfg(not(unix))]
+    let _ = cp;
+    let has_cb = !crate::fs::extract_closure_ptr(cb.get_nanbox_f64()).is_null();
+    // Node names the command on the error just before it calls the callback.
+    let error = scope.root_nanbox_f64(cp_abort_error(has_cb.then_some(cmd.as_str())));
+    if !has_cb {
+        return error.get_nanbox_f64();
+    }
+    let outputs = [stdout, stderr].map(|output| {
+        let value = output.into_value();
+        value.map(|value| scope.root_nanbox_f64(value))
+    });
+    let called = crate::exception::catch_js_throw(|| {
+        let [Ok(stdout), Ok(stderr)] = &outputs else {
+            crate::string::throw_invalid_string_length()
+        };
+        cp_call_exec_callback(
+            cb.get_nanbox_f64(),
+            error.get_nanbox_f64(),
+            stdout.get_nanbox_f64(),
+            stderr.get_nanbox_f64(),
+        );
+    });
+    match called {
+        Ok(()) => error.get_nanbox_f64(),
+        Err(thrown) => thrown,
+    }
+}
+
+fn cp_call_exec_callback(cb: f64, err: f64, stdout: f64, stderr: f64) {
+    let cb = crate::fs::extract_closure_ptr(cb);
+    if !cb.is_null() {
+        crate::closure::js_closure_call3(
+            cb,
+            crate::closure::plain_call_receiver(),
+            err,
+            stdout,
+            stderr,
+        );
+    }
 }
 
 /// Build the `CpRun` for a finished exec child and fire its callback. Output
@@ -364,6 +693,9 @@ pub(super) fn cp_exec_fire_close(
     signal: Option<i32>,
     pid: i32,
 ) {
+    if exec.settled {
+        return;
+    }
     // The record left the live table (no longer scanned) and the arguments
     // allocate and may collect: the callback is rooted across them.
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -371,16 +703,7 @@ pub(super) fn cp_exec_fire_close(
     let Ok((err, out, errout)) = cp_exec_close_args(*exec, code, signal, pid) else {
         crate::string::throw_invalid_string_length()
     };
-    let cb = crate::fs::extract_closure_ptr(cb.get_nanbox_f64());
-    if !cb.is_null() {
-        crate::closure::js_closure_call3(
-            cb,
-            crate::closure::plain_call_receiver(),
-            err,
-            out,
-            errout,
-        );
-    }
+    cp_call_exec_callback(cb.get_nanbox_f64(), err, out, errout);
 }
 
 /// The `(err, stdout, stderr)` of a finished exec child; consumes its record.
@@ -390,7 +713,7 @@ fn cp_exec_close_args(
     signal: Option<i32>,
     pid: i32,
 ) -> Result<(f64, f64, f64), crate::buffer::StringTooLong> {
-    let run_error = if exec.exceeded {
+    let run_error = if exec.exceeded.is_some() {
         Some(CpRunError::MaxBuffer)
     } else if exec.timed_out {
         Some(CpRunError::Timeout)
@@ -403,9 +726,9 @@ fn cp_exec_close_args(
     } else {
         (code, signal)
     };
-    let run = CpRun {
-        stdout: exec.stdout,
-        stderr: exec.stderr,
+    let mut run = CpRun {
+        stdout: Vec::new(),
+        stderr: Vec::new(),
         stdout_piped: true,
         stderr_piped: true,
         code,
@@ -414,12 +737,25 @@ fn cp_exec_close_args(
         spawn_error: None,
         run_error,
     };
-    super::super::cp_exec_callback_args(&run, &exec.run_options, &exec.cmd, &exec.file, &exec.mode)
+    if !run.success() {
+        // The error's message quotes stderr as the callback gets it.
+        run.stderr.clone_from(&exec.stderr.bytes);
+    }
+    // Each output and the error allocate and may collect.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stdout = scope.root_nanbox_f64(exec.stdout.into_value()?);
+    let stderr = scope.root_nanbox_f64(exec.stderr.into_value()?);
+    let err = if run.success() {
+        TAG_NULL_F64
+    } else {
+        let exceeded = exec.exceeded.unwrap_or_default();
+        super::super::cp_exec_callback_error(&run, exceeded, &exec.cmd, &exec.file)
+    };
+    Ok((err, stdout.get_nanbox_f64(), stderr.get_nanbox_f64()))
 }
 
 /// Schedule a deferred `cb(err, stdout, stderr)` on the next `setImmediate`
-/// macrotask — used for the empty-command, already-aborted, and spawn-failure
-/// exec paths, which have no live child to ride the reactor close. The boxed
+/// macrotask — used for the empty-command and spawn-failure exec paths, which have no live child to ride the reactor close. The boxed
 /// values are kept reachable by the immediate closure's captures.
 pub(in crate::child_process) fn cp_defer_exec_callback(
     cb_val: f64,

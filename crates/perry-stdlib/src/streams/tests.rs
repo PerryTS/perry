@@ -1,5 +1,6 @@
 use super::transform::{
-    decode_utf8_lossy_prefix, new_native_transform, split_utf8_prefix, web_compression_codec,
+    decode_utf8_lossy_prefix, encode_text_chunk, new_native_transform, split_utf8_prefix,
+    web_compression_codec,
 };
 use super::*;
 
@@ -363,6 +364,43 @@ fn lossy_decode_keeps_an_incomplete_tail_behind_an_invalid_byte() {
     let mut truncated = vec![b'a', 0xe2, 0x82];
     assert_eq!(decode_utf8_lossy_prefix(&mut truncated, true), "a\u{FFFD}");
     assert!(truncated.is_empty());
+}
+
+/// WTF-8 text in chunks: a pair split over two is one character, and every
+/// surrogate left alone one U+FFFD.
+#[test]
+fn text_encoder_keeps_a_high_surrogate_for_the_next_chunk() {
+    const HIGH: &[u8] = b"\xED\xA0\xBD";
+    const LOW: &[u8] = b"\xED\xB8\x80";
+    let encode = |chunks: &[&[u8]]| {
+        let mut high = None;
+        let encoded = chunks
+            .iter()
+            .map(|chunk| encode_text_chunk(&mut high, chunk));
+        let text: Vec<String> = encoded.map(|out| String::from_utf8(out).unwrap()).collect();
+        (text.join("|"), high)
+    };
+    let high = Some(0xD83D);
+    for (chunks, text, left) in [
+        (
+            &[&[b"a", HIGH].concat()[..], &[LOW, b"b"].concat()] as &[&[u8]],
+            "a|\u{1F600}b",
+            None,
+        ),
+        (&[HIGH, b"", LOW], "||\u{1F600}", None),
+        (&[HIGH, HIGH, LOW], "|\u{FFFD}|\u{1F600}", None),
+        (&[HIGH, b"b"], "|\u{FFFD}b", None),
+        (&[LOW, HIGH], "\u{FFFD}|", high),
+        (&[HIGH, &[LOW, HIGH].concat()], "|\u{1F600}", high),
+        (
+            &[&[b"x", LOW, HIGH, b"y"].concat()],
+            "x\u{FFFD}\u{FFFD}y",
+            None,
+        ),
+        (&["\u{D55C}\u{1F600}".as_bytes()], "\u{D55C}\u{1F600}", None),
+    ] {
+        assert_eq!(encode(chunks), (text.to_string(), left), "{chunks:?}");
+    }
 }
 
 #[test]
@@ -1199,8 +1237,9 @@ extern "C" fn to_string_writing_inner(
 fn text_encoder_nested_write_during_coercion_is_encoded() {
     let _serial = serial_guard();
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
-    let handle =
-        scope.root_nanbox_f64(unsafe { new_native_transform(NativeTransformKind::TextEncoder) });
+    let handle = scope.root_nanbox_f64(unsafe {
+        new_native_transform(NativeTransformKind::TextEncoder { high: None })
+    });
     let readable_id = stream_id(unsafe { js_transform_stream_readable(handle.get_nanbox_f64()) });
     let writable_id = stream_id(unsafe { js_transform_stream_writable(handle.get_nanbox_f64()) });
     let to_string = scope.root_raw_mut_ptr(js_closure_alloc(

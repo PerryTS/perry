@@ -1,0 +1,1 @@
+fix(hir): `typeof __dirname` and `typeof __filename` inside a `with` statement of a CommonJS module are "string", and "undefined" in code that an indirect `eval` runs. A module is taken for CommonJS by the imports the compiler adds, not by the local names.

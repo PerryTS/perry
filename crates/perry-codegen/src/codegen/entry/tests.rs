@@ -1070,6 +1070,15 @@ fn a_program_that_may_take_an_uncaught_error_evaluates_under_a_trap() {
     let evaluate = ir.find("__entry_evaluate()").expect("defined");
     let evaluate = &ir[evaluate..evaluate + ir[evaluate..].find("\n}").unwrap()];
     assert!(evaluate.contains("call void @dep__init()"), "{evaluate}");
+    // The report is a queued job: a synchronous program needs the loop for it.
+    for (takes, loops) in [(false, false), (true, true)] {
+        let ir = entry_ir("executable", |opts| {
+            opts.app_metadata.may_take_uncaught = takes;
+            opts.program_is_synchronous = true;
+        });
+        let main = function(&ir, "main");
+        assert_eq!(main.contains("event_loop"), loops, "{main}");
+    }
     // The async records of a top-level-await program hold its errors.
     for (takes, run) in [
         (false, "call void @js_async_module_entry("),

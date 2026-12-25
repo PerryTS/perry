@@ -401,16 +401,13 @@ fn invalid_arg_value_received(value: f64) -> String {
     if js_value.is_bool() {
         return if js_value.as_bool() { "true" } else { "false" }.to_string();
     }
-    if let Some(text) = crate::string::key_object_inspected(value) {
-        return text.to_string();
-    }
     if let Some(s) = js_string_to_rust(value) {
         return format!("'{s}'");
     }
     if js_value.is_number() {
         return value.to_string();
     }
-    "{}".to_string()
+    js_string_to_rust(crate::builtins::key_as_text(value)).unwrap_or_else(|| "{}".to_string())
 }
 
 fn type_error_value(message: &str, code: &'static str) -> crate::error::CoreError {
@@ -1034,10 +1031,11 @@ fn lookup_all_result(addresses: &[ResolvedAddress]) -> f64 {
     array_value_from_values(&values)
 }
 
+/// Node calls the callback on the request object, so `this` is an object.
 fn queue_callback(callback_value: f64, args: &[f64], provider_type: &'static str) {
     let callback = closure_ptr_from_value(callback_value)
         .unwrap_or_else(|| throw_error_value(invalid_callback_error(callback_value)));
-    crate::timer::schedule_native_callback(callback as i64, args, provider_type);
+    crate::timer::schedule_native_job_callback(callback as i64, args, provider_type);
 }
 
 fn lookup_value(hostname: &str, options: LookupOptions) -> Result<f64, crate::error::CoreError> {

@@ -8,9 +8,6 @@
 //! * `dgram_reactor::LIVE` and `dgram::DGRAM_REGISTRY` live behind
 //!   perry-runtime's `mod-dgram` feature, which perry-stdlib's test build does
 //!   not enable (and a test here cannot `cfg` on a dependency's feature).
-//! * `timer::mock::MOCK_TIMERS` is reachable only through `node:test` mock
-//!   timers, whose `enable` is process-global: it would capture every
-//!   concurrently running test's `setTimeout`/`setInterval`.
 
 use perry_runtime::JSValue;
 

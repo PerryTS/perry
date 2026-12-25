@@ -82,7 +82,6 @@ fn request_edges(req: &ClientRequestHandle, out: &mut Vec<u64>) {
             req.socket_handle,
             req.response_callback,
             req.response_raw_wrapper,
-            req.end_callback,
             req.tls.check_server_identity_callback,
         ]
         .map(address_word),
@@ -95,12 +94,10 @@ fn request_edges(req: &ClientRequestHandle, out: &mut Vec<u64>) {
         req.connect_options_bits,
         req.queued_options_bits,
         req.program_error_bits,
+        req.out.failure(),
     ]);
-    out.extend(
-        req.pending_write_callbacks
-            .iter()
-            .map(|&cb| address_word(cb)),
-    );
+    out.extend(req.headers.values());
+    out.extend(req.out.callbacks().map(|&cb| address_word(cb)));
     for listener in req.listeners.values().flatten() {
         out.push(address_word(listener.callback));
         if listener.raw_wrapper != listener.callback {

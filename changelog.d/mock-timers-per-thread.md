@@ -1,0 +1,1 @@
+`mock.timers` of `node:test` belongs to the thread that enabled it: two `worker_threads` Workers can mock their clocks at the same time, each with its own time and its own timers, and the other threads keep the real ones. Before, the second `enable()` threw `MockTimers is already enabled!`, and a worker's timers could land in the queue of the other one.

@@ -234,9 +234,12 @@ pub unsafe extern "C" fn js_request_new_from_input(input: f64, init: f64) -> f64
             let mut registry = REQUEST_REGISTRY.lock().unwrap();
             let source = registry.get_mut(&source_id).expect("pinned Request");
             source.body_used = true;
-            source.body_stream.take()
+            source.body_stream
         };
-        body_stream = stream.map(|bits| scope.root_nanbox_u64(bits));
+        body_stream = stream.map(|bits| {
+            let proxy = crate::streams::proxy_readable(crate::streams::RsRef::from_bits(bits));
+            scope.root_nanbox_f64(proxy.value())
+        });
     }
     request.signal = body_metadata::signal_or_default(signal_root.get_nanbox_f64());
     request.body_stream = body_stream.map(|stream| stream.get_nanbox_u64());

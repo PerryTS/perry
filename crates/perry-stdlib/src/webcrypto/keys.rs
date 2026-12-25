@@ -14,11 +14,7 @@ unsafe fn rsa_key_gen_params(algorithm: &perry_runtime::gc::RuntimeHandle<'_>) -
             JSValue::undefined()
         };
         if field.is_undefined() {
-            let message = format!(
-                "Failed to normalize algorithm: passed algorithm cannot be converted to \
-                 'RsaHashedKeyGenParams' because '{name}' is required in 'RsaHashedKeyGenParams'."
-            );
-            throw_type_error_with_code(&message, "ERR_MISSING_OPTION");
+            throw_missing_member(name, "RsaHashedKeyGenParams");
         }
         field
     };
@@ -37,7 +33,7 @@ unsafe fn rsa_key_gen_params(algorithm: &perry_runtime::gc::RuntimeHandle<'_>) -
 }
 
 /// Web IDL's `[EnforceRange] unsigned long`.
-unsafe fn enforce_range_u32(value: JSValue, name: &str) -> u32 {
+pub(super) unsafe fn enforce_range_u32(value: JSValue, name: &str) -> u32 {
     use perry_runtime::fs::validate::throw_type_error_with_code;
 
     let fail = |problem: &str, code: &'static str| -> ! {
@@ -415,15 +411,11 @@ pub unsafe extern "C" fn js_webcrypto_generate_key(
         let byte_len = ((bit_len + 7) / 8) as usize;
         let mut key_bytes = vec![0u8; byte_len];
         getrandom::fill(&mut key_bytes).expect("OS RNG");
-        let buf = alloc_crypto_key_from_slice(&key_bytes);
-        if buf.is_null() {
-            return reject_with_dom_exception("OperationError", "The operation failed");
-        }
-        register_crypto_key(
-            buf as usize,
+        let key = make_crypto_key(
+            key_bytes,
             CryptoKeyMaterial::new(KeyAlgo::Hmac, hash, KeyKind::Secret, extractable, usages),
         );
-        return resolve_with_bits(JSValue::pointer(buf as *const u8).bits());
+        return resolve_with_bits(key);
     }
 
     if algo_upper == "CHACHA20-POLY1305" {
@@ -440,12 +432,8 @@ pub unsafe extern "C" fn js_webcrypto_generate_key(
         };
         let mut key_bytes = vec![0u8; 32];
         getrandom::fill(&mut key_bytes).expect("OS RNG");
-        let buf = alloc_crypto_key_from_slice(&key_bytes);
-        if buf.is_null() {
-            return reject_with_dom_exception("OperationError", "The operation failed");
-        }
-        register_crypto_key(
-            buf as usize,
+        let key = make_crypto_key(
+            key_bytes,
             CryptoKeyMaterial::new(
                 KeyAlgo::ChaCha20Poly1305,
                 HashAlgo::Sha256,
@@ -454,7 +442,7 @@ pub unsafe extern "C" fn js_webcrypto_generate_key(
                 usages,
             ),
         );
-        return resolve_with_bits(JSValue::pointer(buf as *const u8).bits());
+        return resolve_with_bits(key);
     }
 
     if algo_upper == "KMAC128" || algo_upper == "KMAC256" {
@@ -525,12 +513,8 @@ pub unsafe extern "C" fn js_webcrypto_generate_key(
                 *last &= 0xFF << (8 - bit_len % 8);
             }
         }
-        let buf = alloc_crypto_key_from_slice(&key_bytes);
-        if buf.is_null() {
-            return reject_with_dom_exception("OperationError", "The operation failed");
-        }
-        register_crypto_key_with_bit_length(
-            buf as usize,
+        let key = make_crypto_key_with_bit_length(
+            key_bytes,
             CryptoKeyMaterial::new(
                 key_algo,
                 HashAlgo::Sha256,
@@ -540,7 +524,7 @@ pub unsafe extern "C" fn js_webcrypto_generate_key(
             ),
             bit_len,
         );
-        return resolve_with_bits(JSValue::pointer(buf as *const u8).bits());
+        return resolve_with_bits(key);
     }
 
     if algo_upper != "AES-GCM"
@@ -601,14 +585,8 @@ pub unsafe extern "C" fn js_webcrypto_generate_key(
     let mut key_bytes = vec![0u8; byte_len];
     getrandom::fill(&mut key_bytes).expect("OS RNG");
 
-    // Allocate the CryptoKey-shaped buffer and register the requested
-    // WebCrypto algorithm so later operations can validate it.
-    let buf = alloc_crypto_key_from_slice(&key_bytes);
-    if buf.is_null() {
-        return reject_with_dom_exception("OperationError", "The operation failed");
-    }
-    register_crypto_key(
-        buf as usize,
+    let key = make_crypto_key(
+        key_bytes,
         CryptoKeyMaterial::new(
             key_algo,
             HashAlgo::Sha256,
@@ -617,6 +595,5 @@ pub unsafe extern "C" fn js_webcrypto_generate_key(
             usages,
         ),
     );
-    let val = JSValue::pointer(buf as *const u8).bits();
-    resolve_with_bits(val)
+    resolve_with_bits(key)
 }

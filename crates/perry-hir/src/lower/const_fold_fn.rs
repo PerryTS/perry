@@ -1266,7 +1266,9 @@ fn try_indirect_eval_factory_call(
     // ClassExprFresh lowering used for function/factory evaluations, so a
     // repeated call site creates a distinct private brand each time.
     ctx.scope_depth += 1;
+    let outer_commonjs = std::mem::replace(&mut ctx.commonjs_locals, false);
     let lowered = super::lower_expr(ctx, &statement.expr);
+    ctx.commonjs_locals = outer_commonjs;
     ctx.scope_depth -= 1;
     let lowered = lowered?;
     if construct {

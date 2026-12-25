@@ -490,8 +490,9 @@ pub(crate) fn initialize_slots(stream: f64, slots: &[(Slot, f64)], data: &[(Stat
 
 /// The private words of the state node keeps in `_readableState`. A queued
 /// tick is not one of them: it runs for the stream it was queued for.
-const READABLE_STATE_SLOTS: [Slot; 13] = [
+const READABLE_STATE_SLOTS: [Slot; 14] = [
     Slot::ReadableFlowing,
+    Slot::ReadableReadInvoked,
     Slot::Readable,
     Slot::ReadableEnded,
     Slot::ReadableEncoding,

@@ -601,6 +601,8 @@ extern "C" fn ns_base_destroy2(
 /// `_undestroy()`: node's `destroyImpl.undestroy` — the stream is live again.
 extern "C" fn ns_undestroy0(_c: *const ClosureHeader, this: crate::closure::JsThis) -> f64 {
     let stream = this.as_f64();
+    let undefined = f64::from_bits(TAG_UNDEFINED);
+    set_hidden_value(stream, hidden_read_invoked_key(), undefined);
     for slot in [Slot::Destroyed, Slot::Closed, STREAM_CLOSE_EMITTED_KEY] {
         set_hidden_value(stream, slot, f64::from_bits(TAG_FALSE));
     }
@@ -609,6 +611,42 @@ extern "C" fn ns_undestroy0(_c: *const ClosureHeader, this: crate::closure::JsTh
     super::state_record::join_sides(stream);
     refresh_readable_aborted_flag(stream);
     f64::from_bits(TAG_UNDEFINED)
+}
+
+/// node's `errorOrDestroy(stream, err)`: destroy the stream with the error, or
+/// only emit it when `autoDestroy` is off. A stream that is destroyed already
+/// keeps its first outcome, and a falsy value is no error. Only the first error
+/// is emitted; an `emit('error')` of the program is none.
+pub(super) fn error_or_destroy(stream: f64, err: f64) {
+    if has_truthy_hidden(stream, Slot::Destroyed) {
+        return;
+    }
+    let is_error = crate::value::js_is_truthy(err) != 0;
+    if stream_auto_destroy_enabled(stream) {
+        let err = if is_error {
+            err
+        } else {
+            f64::from_bits(TAG_UNDEFINED)
+        };
+        destroy_stream(stream, err);
+    } else if is_error && !stream_errored(stream) && !readable_errored(stream) {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let stream = scope.root_nanbox_f64(stream);
+        let err = scope.root_nanbox_f64(err);
+        set_hidden_value(
+            stream.get_nanbox_f64(),
+            Slot::DestroyError,
+            err.get_nanbox_f64(),
+        );
+        // A readable side with a state of its own keeps the error there too.
+        super::state_record::note_destroy_error(stream.get_nanbox_f64(), err.get_nanbox_f64());
+        let error = literal_string_value(b"error");
+        let _ = event_emitter::emit_stream_event(
+            stream.get_nanbox_f64(),
+            error,
+            &[err.get_nanbox_f64()],
+        );
+    }
 }
 
 /// `Writable.prototype.pipe()`: node's `errorOrDestroy(this,
@@ -622,17 +660,20 @@ extern "C" fn ns_cannot_pipe0(_c: *const ClosureHeader, this: crate::closure::Js
     let err = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(
         crate::error::js_error_new_with_message(s) as i64,
     ));
-    if stream_auto_destroy_enabled(stream.get_nanbox_f64()) {
-        destroy_stream(stream.get_nanbox_f64(), err.get_nanbox_f64());
-    } else {
-        let error = literal_string_value(b"error");
-        let _ = event_emitter::emit_stream_event(
-            stream.get_nanbox_f64(),
-            error,
-            &[err.get_nanbox_f64()],
-        );
-    }
+    error_or_destroy(stream.get_nanbox_f64(), err.get_nanbox_f64());
     f64::from_bits(TAG_UNDEFINED)
+}
+
+/// `push(chunk)` behind `push(null)`: node's `errorOrDestroy(stream,
+/// new ERR_STREAM_PUSH_AFTER_EOF())`.
+pub(super) fn push_after_eof(stream: f64) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    let msg = b"stream.push() after EOF";
+    let s = crate::string::js_string_from_bytes(msg.as_ptr(), msg.len() as u32);
+    crate::node_submodules::register_error_code_pub(s, "ERR_STREAM_PUSH_AFTER_EOF");
+    let err = crate::value::js_nanbox_pointer(crate::error::js_error_new_with_message(s) as i64);
+    error_or_destroy(stream.get_nanbox_f64(), err);
 }
 
 /// `[Symbol.for('nodejs.rejection')](err)`: node's `this.destroy(err)`.

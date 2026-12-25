@@ -14,6 +14,7 @@ pub(super) fn lower_for_stmt(
         match init {
             ast::VarDeclOrExpr::VarDecl(var_decl) => {
                 let is_var = var_decl.kind == ast::VarDeclKind::Var;
+                let is_const = var_decl.kind == ast::VarDeclKind::Const;
                 if is_var {
                     for decl in var_decl.decls.iter() {
                         if let Some(init_ast) = decl.init.as_ref() {
@@ -107,7 +108,7 @@ pub(super) fn lower_for_stmt(
                                 &decl.name,
                                 init_expr,
                                 &crate::lower::for_init_source(decl),
-                                true,
+                                !is_const,
                                 false,
                             )?;
                             for stmt in &stmts {
@@ -127,6 +128,9 @@ pub(super) fn lower_for_stmt(
                         let ty = crate::destructuring::for_init_decl_type(ctx, decl);
                         let id =
                             ctx.define_local_spanned(name.clone(), ty.clone(), decl.name.span());
+                        if is_const {
+                            ctx.mark_local_immutable(id);
+                        }
                         ctx.classic_for_lexical_bindings.insert(id);
                         result.push(Stmt::Let {
                             lexical: false,
@@ -161,7 +165,7 @@ pub(super) fn lower_for_stmt(
                                 &decl.name,
                                 init_expr,
                                 &crate::lower::for_init_source(decl),
-                                true,
+                                !is_const,
                                 false,
                             )?;
                             for stmt in &stmts {
@@ -186,6 +190,9 @@ pub(super) fn lower_for_stmt(
                                 ty.clone(),
                                 decl.name.span(),
                             );
+                            if is_const {
+                                ctx.mark_local_immutable(id);
+                            }
                             Some(Box::new(Stmt::Let {
                                 lexical: false,
                                 byte_offset: stmt.span().lo.0,

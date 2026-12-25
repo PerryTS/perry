@@ -11,6 +11,9 @@ writeFileSync(file, content);
 
 const blob: any = await openAsBlob(file, { type: "x/y" });
 console.log(String(blob), String(blob.slice(1, 5)), blob.size, blob.type);
+const tagged = blob.slice(0, 1);
+Object.defineProperty(tagged, Symbol.toStringTag, { value: "Custom" });
+console.log(String(tagged), Object.prototype.toString.call(tagged), Object.prototype.toString.call(blob));
 const stream: any = blob.stream();
 const members = ["cancel", "getReader", "pipeThrough", "pipeTo", "tee", "values"];
 console.log(String(stream), stream.constructor.name, stream.locked, members.map((name) => typeof stream[name]).join());

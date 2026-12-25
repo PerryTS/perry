@@ -45,7 +45,7 @@ pub(crate) unsafe fn nm_dispatch_dgram(ctx: &NmCtx, module_name: &str, method_na
         }
 
         // ── console module namespace (`node:console` / `console`) ──
-        _ => f64::from_bits(JSValue::undefined().bits()),
+        _ => NOT_RUN,
     }
 }
 
@@ -99,7 +99,7 @@ pub(crate) unsafe fn nm_dispatch_dns(ctx: &NmCtx, module_name: &str, method_name
         // `require`): same FFIs the static native table binds for ESM.
         ("dns" | "dns/promises", method) => {
             crate::dns::dispatch_export(module_name == "dns/promises", method, pack_args() as i64)
-                .unwrap_or_else(|| f64::from_bits(JSValue::undefined().bits()))
+                .unwrap_or(NOT_RUN)
         }
 
         // #2130: captured-then-called child_process methods (`const spawn =
@@ -112,7 +112,7 @@ pub(crate) unsafe fn nm_dispatch_dns(ctx: &NmCtx, module_name: &str, method_name
         // value-call form. `cmd` / `file` / `module` strings come in NaN-boxed
         // (SSO-safe via `js_string_materialize_to_heap`); `args` is the array
         // pointer (or null); `opts` is the options-object pointer (or 0).
-        _ => f64::from_bits(JSValue::undefined().bits()),
+        _ => NOT_RUN,
     }
 }
 
@@ -163,7 +163,7 @@ pub(crate) unsafe fn nm_dispatch_domain(ctx: &NmCtx, module_name: &str, method_n
                 dispatch(method_name.as_ptr(), method_name.len(), args_ptr, args_len)
             }
         }
-        _ => f64::from_bits(JSValue::undefined().bits()),
+        _ => NOT_RUN,
     }
 }
 
@@ -240,7 +240,7 @@ pub(crate) unsafe fn nm_dispatch_events(ctx: &NmCtx, module_name: &str, method_n
                 dispatch(method_name.as_ptr(), method_name.len(), args_ptr, args_len)
             }
         }
-        _ => f64::from_bits(JSValue::undefined().bits()),
+        _ => NOT_RUN,
     }
 }
 
@@ -439,7 +439,7 @@ pub(crate) unsafe fn nm_dispatch_fs(ctx: &NmCtx, module_name: &str, method_name:
         ("fs", "isDirectory") => bool_to_f64(crate::fs::js_fs_is_directory(arg(0))),
 
         // ── os module (no args, return string or f64) ──
-        _ => f64::from_bits(JSValue::undefined().bits()),
+        _ => NOT_RUN,
     }
 }
 
@@ -527,7 +527,7 @@ pub(crate) unsafe fn nm_dispatch_http(ctx: &NmCtx, module_name: &str, method_nam
                 )
             }
         }
-        _ => f64::from_bits(JSValue::undefined().bits()),
+        _ => NOT_RUN,
     }
 }
 
@@ -662,6 +662,6 @@ pub(crate) unsafe fn nm_dispatch_inspector(
             };
             crate::node_inspector::js_node_inspector_network_notify(protocol_method, arg(0))
         }
-        _ => f64::from_bits(JSValue::undefined().bits()),
+        _ => NOT_RUN,
     }
 }

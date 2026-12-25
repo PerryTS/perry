@@ -231,6 +231,7 @@ fn run_callback_entry(entry: Entry) {
         class,
         callback,
         js_handle,
+        job_receiver,
         args,
         mut context,
         async_id,
@@ -260,7 +261,7 @@ fn run_callback_entry(entry: Entry) {
     );
 
     enter_timer_callback_dispatch();
-    call_timer_callback_entry(&scope, id, callback, &args, &js_handle);
+    call_timer_callback_entry(&scope, id, callback, &args, &js_handle, job_receiver);
     // Node runs a microtask checkpoint after EACH macrotask callback, so a
     // `queueMicrotask`/`Promise.then` queued inside this callback runs before
     // the next timer fires.

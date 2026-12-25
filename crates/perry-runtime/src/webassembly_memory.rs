@@ -40,20 +40,7 @@ fn published_buffer(memory: *mut ObjectHeader) -> usize {
 fn publish(memory: *mut ObjectHeader, data: *mut u8, len: usize) {
     let _no_move = crate::gc::GcSuppressScope::new();
     let previous = published_buffer(memory);
-    let buffer = crate::buffer::store::store_alloc(
-        crate::gc::GC_TYPE_BUFFER_ARRAY_BUFFER,
-        len as u32,
-        crate::buffer::store::Init::Foreign(data),
-    );
-    assert!(!buffer.is_null(), "a foreign ArrayBuffer cell");
-    unsafe {
-        crate::buffer::store::bag_set(
-            buffer as usize,
-            crate::buffer::store::WASM_MEMORY_KEY,
-            1.0,
-            true,
-        );
-    }
+    let buffer = crate::buffer::store::wasm_memory_buffer(data, len as u32);
     let value = crate::value::js_nanbox_pointer(buffer as i64);
     let memory = set_memory_buffer(memory, value);
     unsafe {

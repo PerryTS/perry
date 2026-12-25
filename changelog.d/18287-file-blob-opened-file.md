@@ -1,0 +1,1 @@
+fix(fs): the stream of `openAsBlob` checks the file it opened for each chunk, so a file that is replaced between two chunks is an error, never bytes of another version. A `Symbol.toStringTag` of its own of a Blob, File, URL, request, response or web stream is used by `Object.prototype.toString`.

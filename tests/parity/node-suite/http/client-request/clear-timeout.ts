@@ -1,0 +1,20 @@
+// `req.clearTimeout()` takes back the timeout of the request, and answers nothing.
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+const server = http.createServer((_q, res) => { setTimeout(() => res.end("late"), 400); });
+await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+const { port } = server.address() as AddressInfo;
+const answered = (req: http.ClientRequest) => new Promise<void>((done) => req.on("response", (res) => { res.resume(); res.on("end", () => { console.log("answered"); done(); }); }).end());
+const plain = http.request({ host: "127.0.0.1", port, agent: false });
+plain.setTimeout(80, () => console.log("timeout fired after clearTimeout()"));
+plain.clearTimeout();
+await answered(plain);
+const heard = http.request({ host: "127.0.0.1", port, agent: false });
+console.log(heard.clearTimeout(() => {}), heard.listenerCount("timeout"));
+await answered(heard);
+const untyped: any = http.request({ host: "127.0.0.1", port, agent: false });
+const clear = untyped.clearTimeout;
+untyped.setTimeout(80, () => console.log("timeout fired after a detached clearTimeout()"));
+console.log(clear.call(untyped));
+await answered(untyped);
+server.close();

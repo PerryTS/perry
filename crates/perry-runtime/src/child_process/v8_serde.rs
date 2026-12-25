@@ -163,6 +163,9 @@ struct Serializer {
     /// `transferArrayBuffer(id, buffer)` registrations: the NaN-boxed buffer
     /// (a GC root, see [`scan_v8_serde_roots`]) and its transfer id.
     transfers: Vec<(u64, u32)>,
+    /// The first `KeyObject` met since the caller last took it. Written as an
+    /// object without properties, which is what a child process gets.
+    key: Option<f64>,
 }
 
 const MAX_DEPTH: u32 = 512;
@@ -176,6 +179,7 @@ impl Serializer {
             next_ref: 0,
             array_epoch: crate::array::array_growth_epoch(),
             transfers: Vec::new(),
+            key: None,
         }
     }
 
@@ -418,6 +422,9 @@ impl Serializer {
                 }
                 if self.write_reference_or_register(raw) {
                     return true;
+                }
+                if crate::validators::is_key(value) {
+                    self.key.get_or_insert(value);
                 }
                 self.write_object(raw as *const ObjectHeader);
                 return true;
@@ -742,6 +749,33 @@ pub(crate) fn v8_serialize(value: f64) -> Vec<u8> {
     ser.write_header();
     ser.write_value(value);
     ser.out
+}
+
+/// [`v8_serialize`] for `node:v8`, which refuses a `KeyObject` or `CryptoKey`.
+pub(crate) fn v8_serialize_or_throw(value: f64) -> Vec<u8> {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    // The end of the guard can collect, so the key is rooted before it.
+    let (out, key) = {
+        let _gc = GcSuppressGuard::new();
+        let mut ser = Serializer::new();
+        ser.write_header();
+        ser.write_value(value);
+        (ser.out, ser.key.map(|key| scope.root_nanbox_f64(key)))
+    };
+    if let Some(key) = key {
+        drop(out);
+        refuse_host_object(key.get_nanbox_f64());
+    }
+    out
+}
+
+fn refuse_host_object(value: f64) -> ! {
+    let message = format!(
+        "Unserializable host object: {}",
+        crate::builtins::format_jsvalue(value, 0)
+    );
+    let message = crate::string::js_string_from_str(&message);
+    crate::exception::throw_core(crate::error::CoreError::error(message))
 }
 
 // ============================================================
@@ -1401,9 +1435,10 @@ pub(crate) fn v8_class_serializer_write_header(id: usize) {
 }
 
 pub(crate) fn v8_class_serializer_write_value(id: usize, value: f64) {
-    let _gc = GcSuppressGuard::new();
-    SERIALIZERS.with(|s| {
-        if let Some(ser) = s.borrow_mut().get_mut(id) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let gc = GcSuppressGuard::new();
+    let key = SERIALIZERS.with(|s| {
+        s.borrow_mut().get_mut(id).and_then(|ser| {
             // shortcut: every array growth between two writes re-reads all of
             // `refs`; index arrays by `array_identity_token` if that shows up.
             let epoch = crate::array::array_growth_epoch();
@@ -1412,8 +1447,15 @@ pub(crate) fn v8_class_serializer_write_value(id: usize, value: f64) {
                 ser.array_epoch = epoch;
             }
             ser.write_value(value);
-        }
+            ser.key.take()
+        })
     });
+    // The end of the guard can collect, so the key is rooted before it.
+    let key = key.map(|key| scope.root_nanbox_f64(key));
+    drop(gc);
+    if let Some(key) = key {
+        refuse_host_object(key.get_nanbox_f64());
+    }
 }
 
 pub(crate) fn v8_class_serializer_write_uint32(id: usize, value: u32) {

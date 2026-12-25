@@ -9,8 +9,8 @@ use super::{
     FlatConstInfo, FnCtx, PackedNumericLoopKind,
 };
 use crate::native_value::{
-    materialize_js_value_bits, BoundsState, BufferAccessMode, ExpectedNativeRep, LoweredValue,
-    MaterializationReason, NativeRep,
+    materialize_js_value, materialize_js_value_bits, BoundsState, BufferAccessMode,
+    ExpectedNativeRep, LoweredValue, MaterializationReason, NativeRep,
 };
 use crate::type_analysis::{
     expr_may_return_boxed_value_from_raw_f64_fallback, is_numeric_expr,
@@ -1741,7 +1741,7 @@ fn lower_expr_native_i1(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<LoweredValue> {
         );
         return Ok(lowered);
     }
-    if let Some(lowered) = crate::expr::lower_expr_value(ctx, e)? {
+    let boxed = if let Some(lowered) = crate::expr::lower_expr_value(ctx, e)? {
         if matches!(lowered.rep, NativeRep::I1) {
             ctx.record_lowered_value(
                 native_expr_kind(e),
@@ -1757,8 +1757,11 @@ fn lower_expr_native_i1(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<LoweredValue> {
             );
             return Ok(lowered);
         }
-    }
-    let boxed = lower_expr(ctx, e)?;
+        // `e` is emitted: lowering it below would evaluate it again.
+        materialize_js_value(ctx, lowered, MaterializationReason::RuntimeApi)
+    } else {
+        lower_expr(ctx, e)?
+    };
     let value = crate::lower_conditional::lower_truthy(ctx, &boxed, e);
     let lowered = i1_lowered(value);
     ctx.record_lowered_value(
@@ -1863,42 +1866,42 @@ fn lower_expr_native_i32(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<LoweredValue> 
     }
     if let Some(lowered) = crate::expr::lower_expr_value(ctx, e)? {
         let value = match lowered.rep {
-            NativeRep::I32 | NativeRep::U32 | NativeRep::BufferLen => Some(lowered.value),
-            NativeRep::U8 | NativeRep::I1 => {
-                Some(ctx.block().zext(lowered.llvm_ty, &lowered.value, I32))
-            }
+            NativeRep::I32 | NativeRep::U32 | NativeRep::BufferLen => lowered.value,
+            NativeRep::U8 | NativeRep::I1 => ctx.block().zext(lowered.llvm_ty, &lowered.value, I32),
             NativeRep::F64 => {
                 // Index/internal i32 materialization — packed-store RHS and
                 // numeric-index consumers prove their ranges upstream, so
                 // keep the lean guard here (see toint32 vs toint32_wrap).
                 if is_known_i32_range(ctx, e) {
-                    Some(ctx.block().toint32_fast(&lowered.value))
+                    ctx.block().toint32_fast(&lowered.value)
                 } else {
-                    Some(ctx.block().toint32(&lowered.value))
+                    ctx.block().toint32(&lowered.value)
                 }
             }
             NativeRep::F32 => {
                 let widened = ctx.block().fpext(F32, &lowered.value, DOUBLE);
-                Some(ctx.block().toint32(&widened))
+                ctx.block().toint32(&widened)
             }
-            _ => None,
+            // `e` is emitted: lowering it below would evaluate it again.
+            _ => {
+                let boxed = materialize_js_value(ctx, lowered, MaterializationReason::RuntimeApi);
+                ctx.block().toint32(&boxed)
+            }
         };
-        if let Some(value) = value {
-            let lowered = i32_lowered(value);
-            ctx.record_lowered_value(
-                native_expr_kind(e),
-                None,
-                "lower_expr_native_i32.from_lowered_value",
-                &lowered,
-                None,
-                None,
-                None,
-                false,
-                false,
-                Vec::new(),
-            );
-            return Ok(lowered);
-        }
+        let lowered = i32_lowered(value);
+        ctx.record_lowered_value(
+            native_expr_kind(e),
+            None,
+            "lower_expr_native_i32.from_lowered_value",
+            &lowered,
+            None,
+            None,
+            None,
+            false,
+            false,
+            Vec::new(),
+        );
+        return Ok(lowered);
     }
     let value = match e {
         Expr::Integer(n) => (*n as i32).to_string(),
@@ -2139,33 +2142,33 @@ fn lower_expr_native_u32(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<LoweredValue> 
     }
     if let Some(lowered) = crate::expr::lower_expr_value(ctx, e)? {
         let value = match lowered.rep {
-            NativeRep::I32 | NativeRep::U32 | NativeRep::BufferLen => Some(lowered.value),
-            NativeRep::U8 | NativeRep::I1 => {
-                Some(ctx.block().zext(lowered.llvm_ty, &lowered.value, I32))
-            }
-            NativeRep::F64 => Some(ctx.block().toint32(&lowered.value)),
+            NativeRep::I32 | NativeRep::U32 | NativeRep::BufferLen => lowered.value,
+            NativeRep::U8 | NativeRep::I1 => ctx.block().zext(lowered.llvm_ty, &lowered.value, I32),
+            NativeRep::F64 => ctx.block().toint32(&lowered.value),
             NativeRep::F32 => {
                 let widened = ctx.block().fpext(F32, &lowered.value, DOUBLE);
-                Some(ctx.block().toint32(&widened))
+                ctx.block().toint32(&widened)
             }
-            _ => None,
+            // `e` is emitted: lowering it below would evaluate it again.
+            _ => {
+                let boxed = materialize_js_value(ctx, lowered, MaterializationReason::RuntimeApi);
+                ctx.block().toint32(&boxed)
+            }
         };
-        if let Some(value) = value {
-            let lowered = u32_lowered(value);
-            ctx.record_lowered_value(
-                native_expr_kind(e),
-                None,
-                "lower_expr_native_u32.from_lowered_value",
-                &lowered,
-                None,
-                None,
-                None,
-                false,
-                false,
-                Vec::new(),
-            );
-            return Ok(lowered);
-        }
+        let lowered = u32_lowered(value);
+        ctx.record_lowered_value(
+            native_expr_kind(e),
+            None,
+            "lower_expr_native_u32.from_lowered_value",
+            &lowered,
+            None,
+            None,
+            None,
+            false,
+            false,
+            Vec::new(),
+        );
+        return Ok(lowered);
     }
     let value = match e {
         Expr::Integer(n) if *n >= 0 && u32::try_from(*n).is_ok() => (*n as u32).to_string(),

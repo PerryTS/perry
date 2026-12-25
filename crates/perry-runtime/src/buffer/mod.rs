@@ -83,10 +83,8 @@ pub(crate) use access::{
 // #10694: the brand is the cell's GC type byte; see `header`'s module note.
 pub use header::{
     buffer_alloc, buffer_backing_array_buffer, buffer_byte_offset, buffer_data, buffer_data_mut,
-    crypto_key_meta, ensure_buffer_ab_alias, external_registries_hold_for_test,
-    is_any_array_buffer, is_array_buffer, is_data_view, is_key_cell, is_registered_buffer,
-    is_secret_key, is_shared_array_buffer, is_uint8array_buffer, js_set_crypto_key_death_hook,
-    register_buffer, set_crypto_key_meta, CryptoKeyDeathHookFn,
+    ensure_buffer_ab_alias, is_any_array_buffer, is_array_buffer, is_data_view,
+    is_registered_buffer, is_shared_array_buffer, is_uint8array_buffer, register_buffer,
 };
 pub(crate) use header::{buffer_family_type_owned, header_is_owned};
 pub(crate) use header::{
@@ -151,7 +149,7 @@ pub use from::{
 pub use query::{
     js_buffer_byte_length, js_buffer_byte_length_value, js_buffer_is_ascii, js_buffer_is_buffer,
     js_buffer_is_encoding, js_buffer_is_node_buffer, js_buffer_is_utf8, js_native_buffer_byte_len,
-    js_native_buffer_data_ptr, js_value_buffer_or_typedarray_data,
+    js_native_buffer_data_ptr, js_value_buffer_or_typedarray_data, object_address,
 };
 
 // ---- Re-exports: toString / print / length / to-array ----
@@ -249,45 +247,6 @@ mod tests {
         let buffer = js_buffer_from_array(array);
         assert!(is_node_buffer(buffer as usize));
         assert_eq!(js_buffer_length(buffer), 0);
-    }
-
-    /// The GC buffer sweep must drop the CryptoKey/secret-key side tables
-    /// along with the buffer identity ones. They are plain `addr -> metadata`
-    /// maps that never rooted the `BufferHeader`, so leaving them behind both
-    /// leaked an entry per key and let a recycled address inherit CryptoKey
-    /// identity (`crypto_key_meta`/`is_secret_key` gate `instanceof CryptoKey`,
-    /// `util.types.isCryptoKey`, `KeyObject.from`, `.export()` …) — the #6080
-    /// ABA class this finalizer exists to prevent.
-    #[test]
-    fn test_dead_buffer_finalize_prunes_crypto_key_side_tables() {
-        let buf = store::alloc_test(crate::gc::GC_TYPE_BUFFER_CRYPTO_KEY, 32);
-        assert!(!buf.is_null());
-        let addr = buf as usize;
-
-        // Shape a WebCrypto secret CryptoKey: HMAC / SHA-256 / secret. Its
-        // brand is the cell's type byte (#10694); the metadata is the
-        // attribute table this finalizer must drop.
-        set_crypto_key_meta(addr, 1, 2, 1);
-
-        assert!(crypto_key_meta(addr).is_some(), "meta registered");
-        assert!(
-            is_uint8array_buffer(addr),
-            "a CryptoKey is Uint8Array-backed"
-        );
-        assert!(is_registered_buffer(addr), "buffer brand");
-
-        // Exactly what the sweep's ByteStore finalize hook runs for a
-        // dead cell.
-        finalize_collected_dead_buffer(addr);
-
-        // The cell itself is still allocated here (the test called the
-        // finalizer directly), so its brand still reads CryptoKey; what must
-        // be gone is the attribute entry a recycled address would inherit.
-        assert!(
-            !header::test_crypto_key_meta_registered(addr),
-            "dead buffer must not keep CryptoKey metadata — a recycled address \
-             would answer to instanceof CryptoKey / KeyObject.from()"
-        );
     }
 
     #[test]

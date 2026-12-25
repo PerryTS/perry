@@ -50,7 +50,7 @@ pub(in crate::node_stream) fn schedule_writable_finish(stream: f64, callback: Op
         hidden_finish_scheduled_key(),
         f64::from_bits(TAG_TRUE),
     );
-    let closure = js_closure_alloc(crate::fn_info!(ns_writable_finish_microtask, 0), 2);
+    let closure = js_closure_alloc(crate::fn_info!(ns_writable_finish_microtask, 0), 3);
     js_closure_set_capture_ptr(closure, 0, (st.get_nanbox_f64()).to_bits() as i64);
     js_closure_set_capture_ptr(
         closure,
@@ -58,6 +58,7 @@ pub(in crate::node_stream) fn schedule_writable_finish(stream: f64, callback: Op
         cb().unwrap_or_else(|| f64::from_bits(TAG_UNDEFINED))
             .to_bits() as i64,
     );
+    js_closure_set_capture_ptr(closure, 2, stream_errored(st.get_nanbox_f64()).into());
     if has_truthy_hidden(st.get_nanbox_f64(), hidden_writable_final_invoked_key())
         && crate::node_stream::native_hooks::hooks_of(st.get_nanbox_f64())
             .is_some_and(|h| h.timing == crate::node_stream::native_hooks::StepTiming::DEFERRED)

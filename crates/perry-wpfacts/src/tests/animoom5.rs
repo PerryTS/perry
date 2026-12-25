@@ -110,14 +110,16 @@ fn animoom5_d1_keep_named_string_relinks() {
     assert_eq!(chain(&solved(&src), "C5"), vec!["P".to_string()]);
 }
 
-/// D1 KEEP: a key whose known strings are { "x", "__proto__" } relinks.
+/// D1: a key whose known strings are { "x", "__proto__" } is a computed key:
+/// the program stops at a `__proto__` store under it (`js_proto_key_guard`,
+/// without `--allow-computed-proto-writes`), so no prototype is replaced.
 #[test]
-fn animoom5_d1_keep_known_set_relinks() {
+fn animoom5_d1_known_set_never_relinks() {
     let src = format!(
         "{}const k2: string = process.argv.length > 5 ? 'x' : '__proto__';\n( C5.prototype as any )[ k2 ] = P.prototype;\n{TAIL}",
         classes(8)
     );
-    assert_eq!(chain(&solved(&src), "C5"), vec!["P".to_string()]);
+    assert_eq!(chain(&solved(&src), "C5"), Vec::<String>::new());
 }
 
 /// D2 RED: a computed literal key is a definition, never the setter: the

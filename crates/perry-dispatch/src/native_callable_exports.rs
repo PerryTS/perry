@@ -788,6 +788,7 @@ pub static CALLABLE_EXPORT_TABLE: &[(&str, &[&str])] = &[
             "kill",
             "listenerCount",
             "listeners",
+            "loadEnvFile",
             "memoryUsage",
             "nextTick",
             "off",

@@ -424,6 +424,16 @@ pub struct CompileArgs {
     #[arg(long)]
     pub debug_symbols: bool,
 
+    /// Debug build: compile as fast as possible, at the cost of a slower
+    /// program. Generated code is not optimized (LLVM `-O0`); the program
+    /// behaves as in a normal build. `perry dev` builds this way. This is not
+    /// `--debug-symbols`, which keeps symbols and line tables and changes no
+    /// optimization; the two can be combined. Also `PERRY_DEBUG_BUILD=1` or
+    /// `debug = true` in perry.toml `[build]`. An explicit
+    /// `PERRY_LL_OPT_LEVEL` wins over all three.
+    #[arg(long)]
+    pub debug: bool,
+
     /// Write `<output>.size-report.md`: a per-crate/per-function size
     /// breakdown of the final linked binary, attributed from its own
     /// symbol table (real ELF sizes, or address-delta-within-section on
@@ -1305,6 +1315,11 @@ pub struct CompilationContext {
     /// module is only known at runtime, so auto-optimized runtimes must retain
     /// optional builtin namespace data such as the HTTP/2 key tables.
     pub uses_get_builtin_module: bool,
+    /// The modules whose source loads `events` by a constant name, any module
+    /// by a name that is no constant, or uses a loader as a value
+    /// (`RealmTop::DynamicModule`). Every CommonJS
+    /// wrapper is one, so a reader also looks at the lowered module.
+    pub possible_events_loads: std::collections::BTreeSet<PathBuf>,
     /// A module uses the global object as a value (`globalThis[k]`, `show(
     /// globalThis)`), which reaches every global by a run-time key. Like a
     /// dynamic-code site, this is reach the source never names:
@@ -1325,6 +1340,11 @@ pub struct CompilationContext {
     /// A process, loader or global object can reveal native modules through
     /// computed names. Dedicated process intrinsics do not expose that object.
     pub uses_dynamic_native_constants: bool,
+    /// Whether any module reaches a loader of `node:module` (`createRequire`,
+    /// `_load`, a `Module` record's `require`) or `getBuiltinModule` as a
+    /// value. The entry prologue then arms the install-all hooks and the
+    /// realm is full. A direct `createRequire(..)` call does not count.
+    pub loads_builtins_by_value: bool,
     /// Whether any module names `upgradeToTLS`, perry's TLS upgrade of a
     /// `net.Socket`: such a program reaches TLS without importing `tls`
     /// ([`super::optimized_libs::reaches_tls`]).
@@ -1883,10 +1903,12 @@ impl CompilationContext {
             uses_child_process: false,
             uses_node_test: false,
             uses_get_builtin_module: false,
+            possible_events_loads: Default::default(),
             global_object_escapes: false,
             reached_by_run_time_key: Default::default(),
             reaches_node_module_by_value: false,
             uses_dynamic_native_constants: false,
+            loads_builtins_by_value: false,
             uses_upgrade_to_tls: false,
             uses_dns: false,
             unresolved_imports: Default::default(),

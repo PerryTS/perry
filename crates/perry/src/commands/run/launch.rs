@@ -102,8 +102,10 @@ pub fn launch_native(exe_path: &Path, program_args: &[String], format: OutputFor
     // Execute inside the bundle so Foundation and AppKit see its application
     // identity. Direct execution preserves argv, terminal I/O, and exit status.
     let executable = native_executable_path(&exe)?;
-    let status = Command::new(&executable)
-        .args(program_args)
+    let mut command = Command::new(&executable);
+    command.args(program_args);
+    crate::commands::compile::remove_debug_knob_env(&mut command);
+    let status = command
         .status()
         .map_err(|e| anyhow!("Failed to launch {}: {}", exe.display(), e))?;
 
@@ -304,6 +306,10 @@ pub fn launch_ios_device(
 fn perry_env() -> Vec<(String, String)> {
     let mut vars: Vec<_> = std::env::vars_os()
         .filter(|(k, _)| k.as_encoded_bytes().starts_with(b"PERRY_"))
+        .filter(|(k, _)| {
+            let knob = crate::commands::compile::debug_knob_env();
+            !knob.iter().any(|name| k == name)
+        })
         .filter_map(|(k, v)| match (k.into_string(), v.into_string()) {
             (Ok(k), Ok(v)) => Some((k, v)),
             (k, _) => {

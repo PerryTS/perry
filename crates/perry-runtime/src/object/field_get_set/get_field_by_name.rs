@@ -1071,9 +1071,6 @@ fn get_field_by_name_past_data_probe(
                     let key_len = (*key).byte_len as usize;
                     let key_bytes = std::slice::from_raw_parts(key_ptr, key_len);
                     let ta = addr as *const crate::typedarray_hook_slots::TypedArrayHeader;
-                    if let Some(value) = crypto_key_property_value(addr, key_bytes) {
-                        return value;
-                    }
                     if let Some(value) =
                         crate::typedarray_props::typed_array_get_own_property_value(ta, key)
                     {
@@ -1281,15 +1278,7 @@ fn get_field_by_name_past_data_probe(
                     }
                 }
             }
-            // #4363 regression fix: a secret-key Uint8Array (KeyObject backing
-            // buffer) exposes `type` / `symmetricKeySize` / `asymmetricKey*`
-            // through the KeyObject metadata block later in this function. The
-            // typed-array own-property fallback must not shadow those with
-            // `undefined` — fall through for a secret-key buffer so the metadata
-            // block resolves them. Plain typed arrays keep the `undefined` result.
-            if !crate::buffer::is_secret_key(addr) {
-                return JSValue::undefined();
-            }
+            return JSValue::undefined();
         }
     } else if read_kind == NamedReadKind::Class {
         let (mut obj, mut key) = (obj, key);

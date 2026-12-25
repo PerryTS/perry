@@ -854,6 +854,52 @@ fn key_changes_with_codegen_env_vars() {
     }
 }
 
+/// `--debug` reaches codegen as `PERRY_LL_OPT_LEVEL=0`: an unoptimized object
+/// must never be served to a normal build, nor the reverse.
+#[test]
+fn the_debug_build_level_keys_both_caches() {
+    assert!(COMPILE_ENV_VARS.contains(&"PERRY_LL_OPT_LEVEL"));
+    let opts = empty_opts();
+    let key = |level: Option<&str>| {
+        compute_object_cache_key_with_env(&opts, 1, "0.5.156", |name| {
+            (name == "PERRY_LL_OPT_LEVEL")
+                .then(|| level.map(str::to_string))
+                .flatten()
+        })
+    };
+    assert_ne!(key(None), key(Some("0")));
+}
+
+/// The unit store skips LLVM on the strength of its key alone. The env audit
+/// (`compile_env/tests.rs`) forces every switch the compiler reads into
+/// `COMPILE_ENV_VARS`; each of those must change the identity.
+#[test]
+fn every_switch_is_in_the_unit_store_identity() {
+    let identity = |set: Option<(&str, &str)>| {
+        unit_store_identity_with_env("0.5.156", |name| {
+            set.filter(|(switch, _)| *switch == name)
+                .map(|(_, value)| value.to_string())
+        })
+    };
+    let unset = identity(None);
+    assert!(unset.contains(&format!("build_id={:016x}", perry_build_id())));
+    assert_ne!(unset, unit_store_identity_with_env("0.5.157", |_| None));
+    for name in COMPILE_ENV_VARS {
+        // The tools PATH finds are named instead (`object_tools`).
+        if *name == "PATH" {
+            assert_eq!(unset, identity(Some((name, "31"))));
+            continue;
+        }
+        assert_ne!(unset, identity(Some((name, "31"))), "{name}");
+        assert_ne!(
+            identity(Some((name, "30"))),
+            identity(Some((name, "31"))),
+            "{name}"
+        );
+        assert_ne!(unset, identity(Some((name, ""))), "{name}: set but empty");
+    }
+}
+
 #[test]
 fn debug_init_participates_in_every_object_key() {
     let key = |opts: &CompileOptions, enabled: bool| {

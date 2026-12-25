@@ -1,17 +1,13 @@
 use super::*;
 
-/// `crypto.createSecretKey(key, encoding?)` — produce a key Buffer
-/// that jose / jsonwebtoken / etc. can use as an HS* signing key.
-///
-/// In Node's surface this returns a `KeyObject`, but for the V8-fallback
-/// JWT path that's where Perry's JS shim lives. From native Perry the
-/// shortest correct value is a `BufferHeader` of the raw key bytes,
-/// marked as a `Uint8Array` so that:
-///   - jose's `key instanceof Uint8Array` check passes after the native
-///     -> V8 marshal turns the BufferHeader into a real `v8::Uint8Array`
-///     (`bridge.rs:native_object_to_v8`),
-///   - `instanceof KeyObject` is not required for HS* algorithms (jose
-///     accepts Uint8Array directly per `getSignVerifyKey`).
+/// A secret `KeyObject` over `bytes`, as the pointer compiled code takes.
+fn new_secret_key(bytes: Zeroizing<Vec<u8>>) -> *mut ObjectHeader {
+    crate::crypto::install_at_birth();
+    let key = perry_runtime::key_object::new_secret_key(bytes);
+    perry_runtime::js_nanbox_get_pointer(key) as *mut ObjectHeader
+}
+
+/// `crypto.createSecretKey(key, encoding?)` -> secret KeyObject.
 ///
 /// `key` is a string or bytes; any other value throws. `encoding` honors
 /// Node/Buffer string decoding semantics (#2954): `hex`/`base64`/`base64url`
@@ -24,7 +20,7 @@ use super::*;
 pub unsafe extern "C-unwind" fn js_crypto_create_secret_key(
     key: f64,
     encoding: f64,
-) -> *mut perry_runtime::buffer::BufferHeader {
+) -> *mut ObjectHeader {
     if !is_byte_source(key) {
         perry_runtime::validators::throw_invalid_arg_type(
             "key",
@@ -40,17 +36,7 @@ pub unsafe extern "C-unwind" fn js_crypto_create_secret_key(
     } else {
         Zeroizing::new(argument_bytes(key))
     };
-    crate::crypto::install_at_birth();
-    let buf = perry_runtime::JSValue::from_bits(
-        perry_runtime::buffer::bytes::from_slice(
-            perry_runtime::buffer::bytes::Brand::SecretKey,
-            &bytes,
-        )
-        .to_bits(),
-    )
-    .as_pointer::<perry_runtime::buffer::BufferHeader>()
-    .cast_mut();
-    buf
+    new_secret_key(bytes)
 }
 
 /// `crypto.generateKeySync("aes"|"hmac", { length })` -> secret KeyObject.
@@ -61,8 +47,8 @@ pub unsafe extern "C-unwind" fn js_crypto_create_secret_key(
 pub unsafe extern "C" fn js_crypto_generate_key_sync(
     alg_ptr: i64,
     options_bits: f64,
-) -> *mut perry_runtime::buffer::BufferHeader {
-    let alg = String::from_utf8(bytes_from_ptr(alg_ptr))
+) -> *mut ObjectHeader {
+    let alg = String::from_utf8(name_bytes_from_ptr(alg_ptr))
         .unwrap_or_default()
         .to_ascii_lowercase();
     let aes = match alg.as_str() {
@@ -89,22 +75,29 @@ pub unsafe extern "C" fn js_crypto_generate_key_sync(
         );
     }
     let byte_len = (bits / 8) as usize;
-    let mut bytes = vec![0u8; byte_len];
+    let mut bytes = Zeroizing::new(vec![0u8; byte_len]);
     getrandom::fill(&mut bytes).expect("OS RNG");
-    crate::crypto::install_at_birth();
-    let buf = perry_runtime::JSValue::from_bits(
-        perry_runtime::buffer::bytes::from_slice(
-            perry_runtime::buffer::bytes::Brand::SecretKey,
-            &bytes,
-        )
-        .to_bits(),
-    )
-    .as_pointer::<perry_runtime::buffer::BufferHeader>()
-    .cast_mut();
-    buf
+    new_secret_key(bytes)
 }
 
+/// Calls `callback(err, value)` later on a request object, as node calls the
+/// callbacks of its crypto jobs.
 pub(super) unsafe fn schedule_node_style_callback2(
+    callback_bits: f64,
+    err: f64,
+    value: f64,
+    provider_type: &'static str,
+) {
+    let raw = callback_bits.to_bits() & 0x0000_FFFF_FFFF_FFFF;
+    if !perry_runtime::closure::is_closure_ptr(raw as usize) {
+        return;
+    }
+    perry_runtime::timer::schedule_native_job_callback(raw as i64, &[err, value], provider_type);
+}
+
+/// [`schedule_node_style_callback2`] for `generatePrime` and `randomInt`, whose
+/// callbacks node calls from JS: `this` is undefined.
+pub(super) unsafe fn schedule_plain_callback2(
     callback_bits: f64,
     err: f64,
     value: f64,
@@ -128,7 +121,7 @@ pub(super) unsafe fn schedule_node_style_callback3(
     if !perry_runtime::closure::is_closure_ptr(raw as usize) {
         return;
     }
-    perry_runtime::timer::schedule_native_callback(raw as i64, &[err, a, b], provider_type);
+    perry_runtime::timer::schedule_native_job_callback(raw as i64, &[err, a, b], provider_type);
 }
 
 #[unsafe(no_mangle)]
@@ -154,7 +147,7 @@ pub unsafe extern "C" fn js_crypto_generate_key_async(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_crypto_generate_key_pair_async(
-    alg_ptr: i64,
+    key_type: f64,
     options_bits: f64,
     callback_bits: f64,
 ) -> f64 {
@@ -166,7 +159,7 @@ pub unsafe extern "C-unwind" fn js_crypto_generate_key_pair_async(
     };
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let callback = scope.root_nanbox_f64(callback_bits);
-    let generated = super::sign::generate_named_key_pair(alg_ptr, options_bits);
+    let generated = super::sign::generate_named_key_pair(key_type, options_bits);
     let null = f64::from_bits(JSValue::null().bits());
     let undefined = f64::from_bits(JSValue::undefined().bits());
     let pair = match generated {

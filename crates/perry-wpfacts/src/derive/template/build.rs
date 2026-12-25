@@ -147,6 +147,20 @@ pub(in crate::derive) fn template_facts(
     if chain_problem.is_none() {
         chain_problem = rule_m_problem(m, tm, &ts);
     }
+    // R-RECV-CHAIN (door 3): an accessor the solved prototypes hold under a
+    // key a constructor of the chain creates, or a method name it reads,
+    // while `this` counts as unobserved (`Model::birth_step_hit`): the
+    // instance is observed there, so no key the construction stores is
+    // present from birth on; each keeps its slot as a reservation.
+    let birth_step = m.birth_step_hit(tm);
+    if let Some(a) = birth_step {
+        chain_problem.get_or_insert_with(|| {
+            format!(
+                "an accessor under {} at a construction step",
+                m.atoms[a as usize]
+            )
+        });
+    }
     let prefix_stable = escape.is_none() && hard.is_none() && chain_problem.is_none();
     // A named store the solve counted as a key add while the class had only
     // its own birth keys is no add when the settled layout (the parent unit's
@@ -233,13 +247,17 @@ pub(in crate::derive) fn template_facts(
         // R9STORE3: a key rule I keeps present from birth on (`inert_sure`:
         // the construction phase stores it before `this` is observed, its
         // chain reads run no code) is definite like a `CtorPhase::definite` key.
-        let def_a = tpl.definite.contains(&a) || m.inert_sure(tm, a);
+        let def_a = birth_step.is_none() && (tpl.definite.contains(&a) || m.inert_sure(tm, a));
         let added = birth && def_a && !is_accessor;
         let owned = birth && !tpl.per_evaluation && !is_accessor;
         let definite = owned && def_a;
         let declared = owned && tpl.declared.contains(&a);
-        let reserved =
-            birth && (tpl.per_evaluation || tpl.reserved.contains(&a)) && !definite && !is_accessor;
+        let reserved = birth
+            && (tpl.per_evaluation
+                || tpl.reserved.contains(&a)
+                || birth_step.is_some() && !tpl.declared.contains(&a))
+            && !definite
+            && !is_accessor;
         // A late key (R-LATE-SLOTS) or a deleted layout key (R-DEL-HOLE): its
         // slot is known, its presence is not (the hole until a store adds
         // it, again after a delete): the reservation meaning.
@@ -288,6 +306,7 @@ pub(in crate::derive) fn template_facts(
         // hole before a present key, so its stores keep the checked route,
         // which orders the add (`fill_out_of_order`).
         let adds_past_hole = hole_before;
+        let cedes_slot = birth && !added && i + 1 < keys.len();
         if birth && !added {
             hole_before = true;
         }
@@ -405,6 +424,7 @@ pub(in crate::derive) fn template_facts(
             declared,
             reserved,
             adds_past_hole,
+            cedes_slot,
             data_field: !is_accessor,
             readonly,
             writers_ctor: w.ctor.len(),

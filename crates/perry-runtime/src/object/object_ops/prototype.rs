@@ -295,6 +295,7 @@ fn http_client_handle_prototype(handle: u64) -> Option<f64> {
         1 => ("http", "Agent"),
         2 => ("https", "Agent"),
         3 => ("http", "ClientRequest"),
+        4 => ("http", "IncomingMessage"),
         _ => return None,
     };
     if let Some(bits) = crate::object::prototype_chain::object_static_prototype(handle as usize) {

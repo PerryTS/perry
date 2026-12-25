@@ -731,6 +731,9 @@ fn eligibility(args: &CompileArgs, project_root: &Path) -> Result<(), String> {
     if std::env::var("PERRY_NO_CACHE").ok().as_deref() == Some("1") {
         return Err("no-cache-env".to_string());
     }
+    if perry_codegen::unit_cache::check_requested() {
+        return Err("check-unit-cache".to_string());
+    }
     if has_resource_copy_side_effects(project_root) {
         return Err("resource-dirs".to_string());
     }

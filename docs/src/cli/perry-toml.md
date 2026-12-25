@@ -158,6 +158,7 @@ Build output settings.
 | `out_dir` | string | `"dist"` | Directory for build artifacts |
 | `march` | string | the target's fixed baseline (`x86-64-v3` on x86-64 Linux/macOS/Windows, `apple-m1` on Apple silicon macOS, the LLVM baseline elsewhere) | CPU baseline for the generated machine code: an LLVM CPU name (`"x86-64-v2"`, `"x86-64-v4"`, `"znver4"`, `"apple-m2"`, …), `"native"` (opt in to the build machine's full instruction set; the binary then only runs on CPUs with every extension that machine has), or `"generic"` (the architecture's LLVM baseline). The default never depends on the build machine. Equivalent to `--march` / `PERRY_TARGET_CPU`. |
 | `native_tuning` | bool | — | Boolean shorthand for `march`: `true` → `"native"`, `false` → `"generic"`. Ignored when `march` is set. |
+| `debug` | bool | `false` | Debug build for `perry compile`, like `--debug`: faster to compile, slower to run. `PERRY_DEBUG_BUILD=0` turns it off for one build. |
 
 `perry publish` forwards the resolved baseline to the build worker, and, when unset, sends nothing, so the worker builds at the target's fixed baseline (the same as the runtime archives) instead of inheriting the build server's instruction set.
 

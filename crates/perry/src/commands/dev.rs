@@ -334,6 +334,8 @@ fn build_once(
         minimal_stdlib: false,
         no_auto_optimize: false,
         debug_symbols: false,
+        // The save-to-restart time is what `perry dev` is for.
+        debug: true,
         report_size: false,
         record_function_order: false,
         function_order: None,
@@ -426,7 +428,10 @@ fn spawn_child(
         paint("▶", "cyan", use_color),
         bin.display()
     );
-    Command::new(bin)
+    let mut command = Command::new(bin);
+    // The debug build's own setting must not reach the program.
+    crate::commands::compile::remove_debug_knob_env(&mut command);
+    command
         .args(child_args)
         .env("PERRY_DEV_STATE", state_file)
         .stdin(Stdio::inherit())

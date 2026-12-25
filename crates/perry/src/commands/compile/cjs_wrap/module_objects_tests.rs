@@ -169,8 +169,10 @@ fn the_wrappers_own_reads_are_proven_one_load_sites() {
 }
 
 /// Every record shares one key sequence, so one slot per key. A key one
-/// module adds to its own record is not a birth key: it must not be read at
-/// another key's slot.
+/// module adds to its own record is not a birth key: the record's layout
+/// holds it after the birth keys, at a slot of its own whose presence is not
+/// claimed, so a read is the load plus the hole compare and gives
+/// `undefined` until the module adds the key (ECMA-262 10.1.8.1).
 #[test]
 fn a_key_one_record_adds_is_not_read_at_a_shared_slot() {
     let b = "module.extra = 1;\nexports.extra = module.extra;\n";
@@ -184,11 +186,24 @@ fn a_key_one_record_adds_is_not_read_at_a_shared_slot() {
         .filter(|s| s.receivers.iter().any(|r| r.contains("__AnonShape_")))
         .collect();
     assert!(!extra.is_empty(), "{dump}");
-    for s in extra {
+    let records: Vec<_> = pf
+        .templates
+        .iter()
+        .filter(|t| t.birth_keys.iter().any(|k| k == "__perry_cjs_record"))
+        .filter(|t| t.late_keys.iter().any(|k| k == "extra"))
+        .collect();
+    assert!(!records.is_empty(), "no record adds the key\n{dump}");
+    for t in records {
+        let f = t.fields.iter().find(|f| f.key == "extra").expect("a row");
+        let slot = f.slot.expect("the added key has a slot");
+        assert!(slot as usize >= t.birth_keys.len(), "{dump}");
         assert!(
-            !proven(&s.verdict),
-            "an added record key was proven\n{dump}"
+            t.fields
+                .iter()
+                .all(|g| g.key == "extra" || g.slot != Some(slot)),
+            "another key has the added key's slot\n{dump}"
         );
+        assert!(!f.definite && f.kind.desc().contains("undef"), "{dump}");
     }
     // The records' shared keys stay proven around it.
     assert!(

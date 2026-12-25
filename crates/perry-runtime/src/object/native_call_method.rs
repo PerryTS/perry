@@ -20,7 +20,7 @@ mod function_shape;
 mod host_method_fallback;
 pub(crate) use compiled_target::compiled_target_call;
 pub(crate) use function_shape::run_function_intrinsic;
-mod handle_methods;
+pub(in crate::object) mod handle_methods;
 mod namespace_override;
 mod object_proto;
 mod own_slot;
@@ -41,6 +41,8 @@ mod dispatch_arg_coercion_tests;
 mod invalid_utf8_method_tests;
 #[cfg(test)]
 mod missing_member_tests;
+#[cfg(test)]
+mod namespace_dispatch_names_tests;
 #[cfg(test)]
 mod probe_dispatch_tests;
 #[cfg(test)]
@@ -719,12 +721,32 @@ pub(crate) fn throw_object_to_locale_string_nullish_receiver() -> ! {
 }
 
 /// Is `recv.name(..)`'s [[Get]] one the tower performs before every by-name
-/// arm: it can run a getter, and `name` is a property key?
+/// arm: it can run a getter, or `recv` is a node module's object, and `name`
+/// is a property key? Of a module's object only the names its exports do not
+/// answer come here (`try_namespace_member_call`), and the module's dispatcher
+/// answers a name it does not know with `undefined`.
 unsafe fn member_get_code(recv: f64, name: &[u8]) -> Option<super::method_call::ReadCode> {
+    use super::method_call::{member_read_code, ReadCode};
     if class_holder::is_non_property_member_name(name) {
         return None;
     }
-    super::method_call::member_read_code(recv, name)
+    if super::native_module::is_module_namespace_value(recv)
+        || is_module_instance_inherited(recv, name)
+    {
+        return Some(ReadCode::Chain);
+    }
+    member_read_code(recv, name)
+}
+
+/// Is this `histogram.toString()`: a name of `Object.prototype` on an instance
+/// that shares the class id of the modules' objects? No module's dispatcher
+/// answers one, and the arms for an ordinary object do not know the receiver.
+unsafe fn is_module_instance_inherited(recv: f64, name: &[u8]) -> bool {
+    crate::value::addr_class::pointer_value_header(recv.to_bits())
+        .is_some_and(|header| crate::gc_type_is_object!(header.obj_type))
+        && (*JSValue::from_bits(recv.to_bits()).as_pointer::<ObjectHeader>()).class_id
+            == crate::object::native_module::NATIVE_MODULE_CLASS_ID
+        && std::str::from_utf8(name).is_ok_and(is_namespace_inherited_method)
 }
 
 /// `<callee> is not a function` for a member call the dispatch tower could not
@@ -746,6 +768,19 @@ fn throw_member_not_a_function(key: &class_holder::MethodKey<'_>, kind: &str, na
         name.as_ptr(),
         name.len(),
     )
+}
+
+/// Is `name` no member of `instance`, a native object that a node module's
+/// dispatcher answers? Asked after the dispatcher ran no method: a member
+/// that an import lacks, or a call with too few arguments, does that too
+/// (#17631). Every name a dispatch table answers for such an object reads as a
+/// member (`namespace_dispatch_names_tests`).
+unsafe fn namespace_lacks_method(instance: f64, name: &str) -> bool {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let instance = scope.root_nanbox_f64(instance);
+    let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
+    let object = JSValue::from_bits(instance.get_nanbox_u64()).as_pointer::<ObjectHeader>();
+    crate::object::js_object_get_field_by_name(object, key).is_undefined()
 }
 
 fn throw_object_to_string_not_function() -> ! {
@@ -1549,16 +1584,11 @@ unsafe fn native_call_method_tower_keyed(
     // Call (ECMA-262 13.3.6). Runaway recursion passes a compiled body prologue
     // on every cycle and throws RangeError there (`crate::stack_guard`).
 
-    // #6230: a native-module namespace object (globalThis.process, console, or an
-    // imported node module) reached as a dynamic value — `const p = process;
-    // p.exit(1)`, `process["exit"](1)`, `p.cwd()`, `p.nextTick(cb)`, dynamic
-    // `console.log` — lands here rather than the codegen intrinsic used for the
-    // bare `process.exit(...)` form. Route the call to the native-module dispatch
-    // with the actual args, so `exit` keeps its code and `cwd()`, dynamic `nextTick` and
-    // `console.log` work. Exclude the generic Object.prototype methods and perry-internal
-    // (`__perry_*`) hooks so they keep using the shared object dispatch below; everything else
-    // is a genuine module method whose result (incl. a legitimate `undefined`) is returned
-    // directly — returning unconditionally avoids double-invoking a void method.
+    // A method of an instance that shares the class id of the modules' objects
+    // (an `assert.Assert`, a performance entry list, a histogram, a `v8`
+    // serializer) is answered by its module's dispatcher. A module's own object
+    // was answered above. The result is returned as it is, `undefined`
+    // included: asking again would run a void method twice.
     if jsval().is_pointer()
         && !method_name.starts_with("__perry_")
         && !is_namespace_inherited_method(method_name)
@@ -1576,11 +1606,11 @@ unsafe fn native_call_method_tower_keyed(
             && crate::object::is_valid_obj_ptr(ns_ptr as *const u8)
             && (*ns_ptr).class_id == crate::object::native_module::NATIVE_MODULE_CLASS_ID
         {
-            // #10848: a method the program REPLACED on the namespace
-            // (`console.error = f`, `console[m] = f`) wins over the native
-            // implementation — every read of `console.error` already sees it
-            // (`native_namespace_user_value` consults both stores a user write
-            // can land in); the call must too.
+            // The name can be a heap string's bytes, and the method can collect.
+            let kept = key.keep(method_name);
+            let method_name = kept.as_str();
+            // A method the program REPLACED on the instance (`h.record = f` on a
+            // histogram) wins over the native one, as every read of it does.
             if let Some(module) = crate::object::native_module::read_native_module_name(ns_ptr) {
                 if let Some(result) = namespace_override::call_native_namespace_override(
                     &root_scope,
@@ -1593,15 +1623,21 @@ unsafe fn native_call_method_tower_keyed(
                 }
             }
             // Re-read: the override probe above can allocate (and so move the
-            // namespace object).
+            // instance).
             let ns_ptr = jsval().as_pointer::<ObjectHeader>();
             let ns_args = refreshed_args();
-            return crate::object::dispatch_native_module_method(
+            let result = crate::object::native_module_dispatch::run_native_module_method(
                 ns_ptr as *const ObjectHeader,
                 method_name,
                 ns_args.as_ptr(),
                 ns_args.len(),
             );
+            if super::class_handles::is_handle_method_not_run(result)
+                && namespace_lacks_method(object(), method_name)
+            {
+                throw_member_not_a_function(&key, "", method_name);
+            }
+            return super::class_handles::handle_method_result(result);
         }
     }
 
@@ -2055,7 +2091,7 @@ unsafe fn native_call_method_tower_keyed(
         &arg_handles,
         object(),
         method_name,
-        key.callee_text,
+        &key,
         args_ptr,
         args_len,
     ) {
@@ -2539,10 +2575,24 @@ unsafe fn native_call_method_tower_keyed(
     // subclass, an inherits-pattern alias): every user-defined layer (own
     // fields, vtable, prototype walk) has missed, so only an inherited
     // built-in reaches here, and it runs on the instance's native backing.
+    // The name can be a heap string's bytes, and the method can collect.
+    let kept = key.keep(method_name);
+    let method_name = kept.as_str();
     {
         let args = refreshed_args();
         if let Some(result) = proto_dispatch::call_on_native_backing(object(), method_name, &args) {
-            return result;
+            if super::class_handles::is_handle_method_not_run(result)
+                && !key.callee_text.is_null()
+                && super::native_this_alias::alias_lacks_method(object(), method_name)
+            {
+                if let Some(result) =
+                    handle_methods::call_inherited_method(object(), method_name, args_ptr, args_len)
+                {
+                    return result;
+                }
+                throw_member_not_a_function(&key, "", method_name);
+            }
+            return super::class_handles::handle_method_result(result);
         }
     }
 

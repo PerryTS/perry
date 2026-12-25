@@ -310,6 +310,14 @@ class Verdicts(Repo):
         self.assertEqual(data["summary"]["crash_fail"], 2)
         self.assertEqual(sorted(data["failures"]["crash"]), ["test_crash", "test_timeout"])
 
+    def test_a_failed_globals_script_retries_as_commonjs(self):
+        write(self.root / "tests/parity/node-suite/globals/sloppy.ts",
+              "// node-out: boom\n// node-exit: 1\n// perry-out: boom\n// perry-exit: 1\n")
+        with mock.patch.object(parity, "compile_case", wraps=parity.compile_case) as compiled:
+            _, data = self.run_cli("--unpinned-oracle", "node-suite/globals")
+        self.assertEqual(self.statuses(data), {"node-suite/globals/sloppy": "pass"})
+        self.assertIn("sloppy.cts", [call.args[5].name for call in compiled.call_args_list])
+
     def test_expected_output_replaces_node(self):
         write(self.root / "tests/fixtures/programs/test_x.ts", "// node-out: node\n// perry-out: perry\n// perry-exit: 2\n")
         write(self.root / "tests/parity/expected/test_x.txt", "perry\n")

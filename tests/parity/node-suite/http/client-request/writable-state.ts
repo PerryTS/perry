@@ -1,0 +1,33 @@
+// The writable side of a client request: its counters, flags, events and callbacks.
+import http from "node:http";
+const server = http.createServer((q, r) => { let n = 0; q.on("data", (d) => (n += d.length)); q.on("end", () => { r.end(JSON.stringify([n, q.trailers, q.complete])); }); });
+await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+const port = (server.address() as any).port;
+const log = (n: string, r: any) => console.log(n, r.headersSent, r.writableLength, r.writableCorked, r.writableEnded, r.writableFinished, r.finished, r.writableNeedDrain, r.writableHighWaterMark, r.destroyed);
+const req: any = http.request({ host: "127.0.0.1", port, method: "POST", headers: { Host: "h", Aa: 1, bB: ["x", "y"] } });
+log("new", req);
+console.log(req.getHeaders(), req.getHeaderNames(), req.getRawHeaderNames(), req.getHeader("AA"), typeof req.getHeader("aa"), req.hasHeader("bb"), req.getHeader("zz"));
+req.cork(); console.log(req.write("abc")); log("corked", req); req.uncork(); log("uncorked", req);
+console.log(req.write(Buffer.alloc(100_000)), req.write("x", () => console.log("cb x")));
+log("full", req);
+req.on("drain", () => { log("drain", req); req.end("z", () => { console.log("end cb"); log("ended", req); }); log("after end", req); });
+req.on("finish", () => log("finish", req));
+await new Promise<void>((done) => req.on("response", (res: any) => { let b = ""; res.setEncoding("utf8"); res.on("data", (d: string) => (b += d)); res.on("end", () => { console.log(b, res instanceof http.IncomingMessage, res.complete); }); req.on("close", () => { log("close", req); done(); }); }));
+req.end((e: any) => console.log("late end", e?.code));
+req.write("late", (e: any) => console.log("late write", e?.code)); req.on("error", (e: any) => console.log("error", e.code));
+await new Promise((r) => setTimeout(r, 20));
+const early: any = http.request({ host: "127.0.0.1", port, method: "POST" }); early.on("error", (e: any) => console.log("E", e.code, e.message)); early.on("close", () => console.log("E close"));
+early.write("a", (e: any) => console.log("early cb", e?.code)); early.end((e: any) => console.log("early end", e?.code)); early.destroy(new Error("mine"));
+await new Promise((r) => setTimeout(r, 50));
+// Which of them hears it first is not the subject.
+const heard: string[] = []; const told = (...parts: any[]) => heard.push(parts.join(" "));
+const mid: any = http.request({ host: "127.0.0.1", port, method: "POST" }); mid.on("error", (e: any) => told("M", e.code, e.message)); mid.on("close", () => told("M close"));
+mid.write("a", (e: any) => told("mid cb", e?.code));
+await new Promise((r) => setTimeout(r, 30));
+mid.write(Buffer.alloc(10), (e: any) => told("mid cb2", e?.code)); mid.destroy(Object.assign(new Error("own"), { code: "OWN" })); mid.write("b", (e: any) => told("mid cb3", e?.code));
+await new Promise((r) => setTimeout(r, 50));
+console.log(heard.sort());
+const t: any = http.request({ host: "127.0.0.1", port, method: "POST", timeout: 60 }); let n = 0; t.on("timeout", () => { console.log("timeout after", n); t.destroy(); }); t.on("error", (e: any) => console.log("T", e.code)); t.on("close", () => console.log("T close"));
+const iv = setInterval(() => { t.write("x"); if (++n === 6) clearInterval(iv); }, 25);
+await new Promise((r) => setTimeout(r, 400));
+server.close();

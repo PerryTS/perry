@@ -20,6 +20,24 @@ pub unsafe extern "C" fn js_webcrypto_import_key(
     extractable_bits: f64,
     usages_bits: f64,
 ) -> *mut Promise {
+    rejecting(|| {
+        import_key(
+            format_bits,
+            key_bits,
+            algo_bits,
+            extractable_bits,
+            usages_bits,
+        )
+    })
+}
+
+unsafe fn import_key(
+    format_bits: f64,
+    key_bits: f64,
+    algo_bits: f64,
+    extractable_bits: f64,
+    usages_bits: f64,
+) -> *mut Promise {
     let arguments = perry_runtime::gc::RuntimeHandleScope::new();
     let key_bits = arguments.root_nanbox_f64(key_bits);
     let algo_bits = arguments.root_nanbox_f64(algo_bits);
@@ -276,6 +294,20 @@ pub unsafe extern "C" fn js_webcrypto_import_key(
         }
     }
 
+    if format_lower != "jwk" && !is_buffer_source(key_bits.get_nanbox_f64()) {
+        let value = JSValue::from_bits(key_bits.get_nanbox_u64());
+        // Web IDL turns the argument into a dictionary first, which a
+        // primitive value does not allow.
+        let message = if value.is_pointer() || value.is_null() || value.is_undefined() {
+            "The \"keyData\" argument must be an instance of BufferSource. Received \
+             [Object: null prototype] {}"
+        } else {
+            "Failed to execute 'importKey' on 'SubtleCrypto': 2nd argument cannot be converted to \
+             a dictionary"
+        };
+        return super::encapsulation::reject_type_error_with_code(message, "ERR_INVALID_ARG_TYPE");
+    }
+
     let key_bytes = if format_lower == "jwk" {
         match jwk_import_key_bytes(key_bits.get_nanbox_u64(), key_algo, kind) {
             Some(bytes) => bytes,
@@ -416,16 +448,11 @@ pub unsafe extern "C" fn js_webcrypto_import_key(
             return reject_with_dom_exception("DataError", message);
         }
     }
-    let buf = alloc_crypto_key_from_slice(&key_bytes);
-    if buf.is_null() {
-        return reject_with_dom_exception("OperationError", "The operation failed");
-    }
-    register_crypto_key(
-        buf as usize,
+    let key = make_crypto_key(
+        key_bytes,
         CryptoKeyMaterial::new(key_algo, hash, kind, extractable, usages),
     );
-    let val = JSValue::pointer(buf as *const u8).bits();
-    resolve_with_bits(val)
+    resolve_with_bits(key)
 }
 
 /// `crypto.subtle.exportKey("raw" | "spki" | "pkcs8", key)` → Promise<Uint8Array>.
@@ -435,6 +462,10 @@ pub unsafe extern "C" fn js_webcrypto_import_key(
 /// or PKCS#8 private DER.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_webcrypto_export_key(format_bits: f64, key_bits: f64) -> *mut Promise {
+    rejecting(|| export_key(format_bits, key_bits))
+}
+
+unsafe fn export_key(format_bits: f64, key_bits: f64) -> *mut Promise {
     let format = match string_from_jsvalue(format_bits.to_bits()) {
         Some(s) => s,
         None => {
@@ -507,7 +538,7 @@ pub unsafe extern "C" fn js_webcrypto_export_key(format_bits: f64, key_bits: f64
             let message = format!("Unable to export {name} {kind} key using {format_lower} format");
             return reject_with_dom_exception("NotSupportedError", &message);
         }
-        let key_bytes = bytes_from_jsvalue(key_bits.to_bits());
+        let key_bytes = crypto_key_bytes(key_bits.to_bits());
         let exported = match format_lower.as_str() {
             "jwk" => {
                 let obj = match akp_jwk_export_object(&key_bytes, mat) {
@@ -518,10 +549,11 @@ pub unsafe extern "C" fn js_webcrypto_export_key(format_bits: f64, key_bits: f64
                 };
                 return resolve_with_bits(JSValue::pointer(obj as *const u8).bits());
             }
-            "raw-public" => akp_public_bytes_from_der(mat.algo, &key_bytes),
-            "raw-seed" => {
-                akp_private_seed_and_public_from_der(mat.algo, &key_bytes).map(|(seed, _)| seed)
+            "raw-public" => {
+                akp_public_bytes_from_der(mat.algo, &key_bytes).map(zeroize::Zeroizing::new)
             }
+            "raw-seed" => akp_private_seed_and_public_from_der(mat.algo, &key_bytes)
+                .map(|(seed, _)| zeroize::Zeroizing::new(seed)),
             _ => Some(key_bytes),
         };
         return match exported {
@@ -575,7 +607,7 @@ pub unsafe extern "C" fn js_webcrypto_export_key(format_bits: f64, key_bits: f64
     {
         return reject_with_dom_exception("OperationError", "The operation failed");
     }
-    let key_bytes = bytes_from_jsvalue(key_bits.to_bits());
+    let key_bytes = crypto_key_bytes(key_bits.to_bits());
     if format_lower == "jwk" {
         if mat.kind == KeyKind::Secret {
             let encoded = b64u(&key_bytes);

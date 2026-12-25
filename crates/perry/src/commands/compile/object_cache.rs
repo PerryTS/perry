@@ -302,6 +302,48 @@ pub fn compute_object_cache_key(
     compute_object_cache_key_with_env(opts, hir_hash, perry_version, object_cache_env_value)
 }
 
+/// What decides an object's bytes besides its LLVM input, for
+/// [`perry_codegen::unit_cache::UnitStore::open`]: this compiler, the external
+/// tools it runs and every switch it reads. `None` when the running compiler
+/// cannot be identified: nothing else would then tell its objects from those of
+/// another build with the same version.
+pub fn unit_store_identity(perry_version: &str) -> Option<String> {
+    (perry_build_id() != 0)
+        .then(|| unit_store_identity_with_env(perry_version, object_cache_env_value))
+}
+
+fn unit_store_identity_with_env(
+    perry_version: &str,
+    env_var: impl FnMut(&str) -> Option<String>,
+) -> String {
+    let mut identity = format!(
+        "v={perry_version}\nbuild_id={:016x}\nobject_tools={}\n",
+        perry_build_id(),
+        perry_codegen::linker::object_toolchain_key()
+    );
+    for (name, value) in keyed_env(env_var) {
+        identity.push_str(&format!("{name}={value}\n"));
+    }
+    identity
+}
+
+/// The switches as object identities hash them. PATH is absent: it reaches an
+/// object only through the tools it finds (`object_toolchain_key`).
+fn keyed_env(
+    mut env_var: impl FnMut(&str) -> Option<String>,
+) -> impl Iterator<Item = (&'static str, String)> {
+    COMPILE_ENV_VARS
+        .iter()
+        .filter(|name| **name != "PATH")
+        .map(move |name| {
+            let value = match env_var(name) {
+                Some(value) => format!("set:{value}"),
+                None => "unset".to_owned(),
+            };
+            (*name, value)
+        })
+}
+
 /// Replay freshness uses the normal complete lowering key, excluding only
 /// instrumentation/reporting switches that capture and replay intentionally vary.
 pub(super) fn typed_feedback_lowering_key(
@@ -328,7 +370,7 @@ fn compute_object_cache_key_with_env(
     opts: &perry_codegen::CompileOptions,
     hir_hash: u64,
     perry_version: &str,
-    mut env_var: impl FnMut(&str) -> Option<String>,
+    env_var: impl FnMut(&str) -> Option<String>,
 ) -> u64 {
     let mut h = Djb2Hasher::new();
 
@@ -1294,16 +1336,8 @@ fn compute_object_cache_key_with_env(
         "object_tools",
         perry_codegen::linker::object_toolchain_key(),
     );
-    for name in COMPILE_ENV_VARS {
-        if *name == "PATH" {
-            continue;
-        }
-        let value = env_var(name);
-        let encoded = match value {
-            Some(value) => format!("set:{value}"),
-            None => "unset".to_owned(),
-        };
-        h.field(name, &encoded);
+    for (name, value) in keyed_env(env_var) {
+        h.field(name, &value);
     }
 
     h.finish()

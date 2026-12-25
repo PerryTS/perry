@@ -82,12 +82,14 @@ pub fn emit(module: &NativeModule, prefix: &str, triple: &str) -> String {
     }
     let has_jsconv = triple.starts_with("arm64-apple") || triple.starts_with("aarch64-apple");
     let mut to_int32 = false;
+    let mut hides_zero = false;
     for (function, symbol) in module.functions.iter().zip(&symbols) {
         let mut emitter = Emitter {
             module,
             symbols: &symbols,
             has_jsconv,
             to_int32: false,
+            hides_zero: false,
             out: String::new(),
             next: 0,
             block: "entry".to_string(),
@@ -95,10 +97,14 @@ pub fn emit(module: &NativeModule, prefix: &str, triple: &str) -> String {
         };
         emitter.function(function, symbol);
         to_int32 |= emitter.to_int32;
+        hides_zero |= emitter.hides_zero;
         out.push_str(&emitter.out);
     }
     if to_int32 {
         out.push_str(TO_INT32);
+    }
+    if hides_zero {
+        out.push_str(MINUS_ZERO);
     }
     out.push_str(DECLARATIONS);
     out
@@ -118,6 +124,15 @@ declare double @llvm.ceil.f64(double)
 declare double @llvm.trunc.f64(double)
 declare void @llvm.trap()
 attributes #0 = { nounwind }
+";
+
+/// Up to LLVM 23.1.4, `0.0 / x * y` loses the NaN of `0 / 0` when `x` comes
+/// from an integer. LLVM then has to know that the numerator is zero. Adding
+/// `-0.0` changes no double, and LLVM does not know the value of this global,
+/// so it cannot know the sum. Loops still vectorize. Remove this once Perry
+/// requires an LLVM with the fix.
+const MINUS_ZERO: &str = "
+@minus_zero = internal externally_initialized global double -0.0
 ";
 
 /// `ToInt32` for targets without an instruction for it. From 2^63 on, the low
@@ -174,6 +189,7 @@ struct Emitter<'a> {
     symbols: &'a [String],
     has_jsconv: bool,
     to_int32: bool,
+    hides_zero: bool,
     out: String,
     next: u32,
     /// The label of the block being written.
@@ -520,6 +536,11 @@ impl Emitter<'_> {
                     "call i32 @llvm.ctlz.i32(i32 {}, i1 false)",
                     args[0]
                 ));
+            }
+            Intrinsic::HideZero => {
+                self.hides_zero = true;
+                let zero = self.set("load double, ptr @minus_zero, !invariant.load !0");
+                return self.set(&format!("fadd double {}, {zero}", args[0]));
             }
             Intrinsic::Minimum => "minimum",
             Intrinsic::Maximum => "maximum",

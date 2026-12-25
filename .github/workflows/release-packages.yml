@@ -3519,7 +3519,7 @@ jobs:
       - name: Download all build artifacts
         uses: ./.github/actions/perry/actions/download-artifact # v8
         with:
-          pattern: '!llvm23-kegs-*'
+          pattern: '!llvm23-macos-*'
           path: release-artifacts/
 
       - name: Materialize npm packages
@@ -3714,7 +3714,7 @@ jobs:
       - name: Download all build artifacts
         uses: ./.github/actions/perry/actions/download-artifact # v8
         with:
-          pattern: '!llvm23-kegs-*'
+          pattern: '!llvm23-macos-*'
           path: release-artifacts/
 
       - name: Materialize npm packages

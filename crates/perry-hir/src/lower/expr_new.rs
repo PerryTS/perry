@@ -91,13 +91,13 @@ mod non_ident;
 pub(in crate::lower) mod written_global;
 
 pub(crate) use helpers::{
-    callee_is_generic_construct_shape, global_name_has_user_binding, global_property_new_dynamic,
-    is_depd_wrapfunction_shape, is_fetch_constructor_name, is_global_object_expr,
-    is_url_encoding_constructor_name, is_worker_messaging_constructor_name,
-    is_worker_threads_module_name, lower_imported_worker_threads_new, lower_new_spread_args,
-    lower_optional_args, lower_text_decoder_new, lower_url_encoding_constructor,
-    lower_worker_messaging_new, lower_worker_new, nonconstructable_builtin_throw_expr,
-    peel_new_callee,
+    global_name_has_user_binding, global_property_new_dynamic, is_depd_wrapfunction_shape,
+    is_fetch_constructor_name, is_global_object_expr, is_url_encoding_constructor_name,
+    is_worker_messaging_constructor_name, is_worker_threads_module_name,
+    lower_imported_worker_threads_new, lower_new_spread_args, lower_optional_args,
+    lower_text_decoder_new, lower_url_encoding_constructor, lower_worker_messaging_new,
+    lower_worker_new, nonconstructable_builtin_throw_expr, peel_new_callee,
+    spread_new_takes_the_value,
 };
 pub(crate) use member::lower_new_member_native;
 pub(crate) use non_ident::lower_new_non_ident;
@@ -119,13 +119,23 @@ fn lower_module_export_new(
     module: &str,
     export: &str,
 ) -> Result<Expr> {
-    let byte_offset = expression.span.lo.0;
-    let callee = Box::new(Expr::PropertyGet {
+    let callee = Expr::PropertyGet {
         byte_end: 0,
-        byte_offset,
+        byte_offset: expression.span.lo.0,
         object: Box::new(Expr::NativeModuleRef(module.to_owned())),
         property: export.to_owned(),
-    });
+    };
+    construct_value(ctx, expression, callee)
+}
+
+/// `expression` with `callee` as the constructor it runs.
+fn construct_value(
+    ctx: &mut LoweringContext,
+    expression: &ast::NewExpr,
+    callee: Expr,
+) -> Result<Expr> {
+    let byte_offset = expression.span.lo.0;
+    let callee = Box::new(callee);
     let args = expression.args.as_deref().unwrap_or_default();
     if args.iter().any(|arg| arg.spread.is_some()) {
         Ok(Expr::NewDynamicSpread {
@@ -172,18 +182,11 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
     }
 
     // `new <callee>(...args)` — spread arguments. Every per-constructor branch
-    // below collapses spreads into a plain array argument (they map over
-    // `a.expr` and drop `a.spread`), so `new f(...[1,2])` would pass a single
-    // array instead of two arguments. When any argument is a spread AND the
-    // callee is a generic constructable shape (function/class expression, IIFE,
-    // arrow, or a user-class identifier), route through `NewDynamicSpread` so
-    // the spread positions survive lowering. Built-in/native special
-    // constructors (URL, TypedArray, net.Socket, …) keep their existing
-    // behavior — calling those with a spread argument is vanishingly rare and
-    // already unsupported.
+    // consumes its arguments positionally, so the spread operand would arrive
+    // as one argument holding the whole array. Construct the callee's value.
     if let Some(args_ast) = new_expr.args.as_deref() {
         if args_ast.iter().any(|a| a.spread.is_some())
-            && callee_is_generic_construct_shape(ctx, callee_expr)
+            && spread_new_takes_the_value(ctx, callee_expr)
         {
             let callee = lower_expr(ctx, callee_expr)?;
             let args = lower_new_spread_args(ctx, args_ast)?;
@@ -699,6 +702,19 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                 .map(str::to_string)
             {
                 return lower_module_export_new(ctx, new_expr, "crypto", &export);
+            }
+
+            // #17822: codegen has no arm for these classes, so the by-name
+            // `Expr::New` at the end would allocate an empty object. Construct
+            // the value the import reads. This precedes the arms of the global
+            // constructors, whose names an import may take (`X as Date`).
+            if !force_global_intrinsic
+                && !shadowed_by_user_binding
+                && ctx.resolve_class_alias(&class_name).is_none()
+                && ctx.constructed_through_export(&class_name).is_some()
+            {
+                let callee = lower_expr(ctx, callee_expr)?;
+                return construct_value(ctx, new_expr, callee);
             }
 
             if let Some(expr) = lower_imported_worker_threads_new(ctx, &class_name, new_expr)? {

@@ -90,16 +90,15 @@ pub(super) fn writable_sync(stream: f64) -> bool {
 /// `_write` checks its arguments before the state of the stream.
 pub(super) fn write_program_chunk(stream: f64, chunk: f64, enc: f64, cb: f64) -> f64 {
     // What a loop writes, and nothing here allocates. Object mode refuses only
-    // `null`. A KeyObject can be a string, and is never a view.
+    // `null`. A KeyObject is no string, and never a view.
     let value = JSValue::from_bits(chunk.to_bits());
     let valid = if has_truthy_hidden(stream, hidden_writable_object_mode_key()) {
         !value.is_null()
     } else if enc.to_bits() != TAG_UNDEFINED && !is_callable_value(enc) {
         false
-    } else if value.is_any_string() {
-        !crate::validators::is_key(chunk)
     } else {
-        crate::object::js_util_types_is_array_buffer_view(chunk).to_bits() == TAG_TRUE
+        value.is_any_string()
+            || crate::object::js_util_types_is_array_buffer_view(chunk).to_bits() == TAG_TRUE
     };
     if valid {
         return write_checked_chunk(stream, chunk, enc, cb);

@@ -14,6 +14,9 @@ use crate::string::js_string_from_bytes;
 use crate::value::{js_nanbox_pointer, JSValue, TAG_FALSE, TAG_NULL, TAG_TRUE, TAG_UNDEFINED};
 
 mod import_meta_resolve;
+mod import_namespace;
+use import_namespace::builtin_import_namespace;
+pub(crate) use import_namespace::sync_builtin_import_namespaces;
 
 #[cfg(test)]
 mod dynamic_import_tests;
@@ -1631,8 +1634,8 @@ static KEEP_JS_MODULE_AMBIENT_REQUIRE_APPLY: extern "C" fn(f64) -> f64 =
 /// #6660 (pi wall #8): shared runtime fallback for a dynamic `import(spec)`
 /// whose specifier did not match a compiled-module target at the dispatch
 /// site. The `import()` analog of `js_module_ambient_require_apply` (#5389
-/// Tier 2): builtins (`node:fs/promises`, `os`, …) resolve by string to the
-/// same namespace `require(spec)` / `process.getBuiltinModule(spec)` produce,
+/// Tier 2): builtins (`node:fs/promises`, `os`, …) resolve by string to a
+/// module namespace whose `default` is the value `require(spec)` gives,
 /// wrapped in a resolved promise; anything else becomes a promise rejected
 /// with a descriptive `Error` (`code: 'ERR_MODULE_NOT_FOUND'`, Node's dynamic
 /// import failure family) — never a rejection with literal `undefined`, which
@@ -1679,7 +1682,7 @@ fn dynamic_import_fallback_promise(spec: f64, options: f64, deferred_note: Optio
     }
     if let Some(module_name) = supported_require_builtin(&spec_str) {
         let scope = crate::gc::RuntimeHandleScope::new();
-        let ns_handle = scope.root_nanbox_f64(require_builtin_value(module_name));
+        let ns_handle = scope.root_nanbox_f64(builtin_import_namespace(module_name));
         let promise = crate::promise::js_promise_resolved(ns_handle.get_nanbox_f64());
         return js_nanbox_pointer(promise as i64);
     }

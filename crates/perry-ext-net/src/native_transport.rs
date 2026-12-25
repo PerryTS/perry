@@ -216,6 +216,14 @@ impl NativeIo<'_> {
     pub fn can_write_without_js(&self) -> bool {
         self.payload.ext.tls.is_none()
     }
+    /// The logical socket's state record.
+    pub fn state(&self) -> f64 {
+        self.state
+    }
+    /// The bytes of the writes that completed.
+    pub fn bytes_written(&self) -> u64 {
+        self.payload.ext.bytes_written
+    }
     pub fn write(&mut self, bytes: &[u8], user: u64) -> Result<usize, tl::NetError> {
         assert!(self.can_write_without_js());
         // This is the same submission routine used by Socket.write and TLS.
@@ -604,6 +612,13 @@ pub fn queued_bytes(owner: f64) -> usize {
         p::socket_core(link)
             .ok()
             .map_or(0, |core| tl::link_queued_bytes(&mut *core, link))
+    }
+}
+/// What was written and the socket did not take yet, as the program wrote it.
+pub fn pending_bytes(owner: f64) -> usize {
+    match crate::payload_tls::queued(socket::link(owner)) {
+        0 => queued_bytes(owner),
+        plain => plain,
     }
 }
 /// Whether the peer sent something, or ended, that nobody has read yet.

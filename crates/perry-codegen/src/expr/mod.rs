@@ -987,6 +987,11 @@ pub(crate) struct FnCtx<'a> {
     /// parameters, indexed by callback local (including exact const aliases)
     /// and call arity.
     pub resolved_plain_callback_targets: std::collections::HashMap<(u32, usize), String>,
+    /// The entry slot of a target above whose binding this body declares (a
+    /// local of a generator or async state machine is a capture of the resumed
+    /// body). The target is that of the value the body entered with, so the
+    /// slot is null from the declaration on (`forget_entry_callees`).
+    pub entry_callee_slots: std::collections::HashMap<(u32, usize), String>,
     /// Nullable compiler-private callback targets whose guarded cold arms
     /// poison a versioned loop before they can run user code.
     pub resolved_versioned_loop_callback_targets: std::collections::HashMap<(u32, usize), String>,
@@ -4631,7 +4636,14 @@ fn lower_bitwise_operand_i32_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<O
             let widened = ctx.block().fpext(F32, &lowered.value, DOUBLE);
             ctx.toint32_wrap(&widened)
         }
-        _ => return Ok(None),
+        // The operand is emitted: answering `None` here would evaluate it again.
+        _ => {
+            let boxed = materialize_js_value(ctx, lowered, MaterializationReason::RuntimeApi);
+            let number = ctx
+                .block()
+                .call(DOUBLE, "js_number_coerce", &[(DOUBLE, &boxed)]);
+            ctx.toint32_wrap(&number)
+        }
     };
     Ok(Some(value))
 }
@@ -5287,10 +5299,13 @@ fn lower_expr_value_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Option<Low
                 ctx.i1_local_slots.remove(id);
                 return Ok(None);
             };
-            if !matches!(lowered.rep, NativeRep::I1) {
-                ctx.i1_local_slots.remove(id);
-                return Ok(None);
-            }
+            // The value is emitted: answering `None` here would evaluate it again.
+            let lowered = if matches!(lowered.rep, NativeRep::I1) {
+                lowered
+            } else {
+                let boxed = materialize_js_value(ctx, lowered, MaterializationReason::RuntimeApi);
+                LoweredValue::i1(crate::lower_conditional::lower_truthy(ctx, &boxed, value))
+            };
             let i1_slot = ctx
                 .i1_local_slots
                 .get(id)
@@ -5324,7 +5339,12 @@ fn lower_expr_value_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Option<Low
                 return Ok(None);
             };
             let Some(stored_value) = native_number_to_f64(ctx, &lowered) else {
-                return Ok(None);
+                // The value is emitted, and is no native number: it is stored
+                // as the JS value it is. Answering `None` here would evaluate
+                // it again.
+                let boxed = materialize_js_value(ctx, lowered, MaterializationReason::RuntimeApi);
+                literals_vars::bind_lowered_value_to_local(ctx, *id, &boxed, value)?;
+                return Ok(Some(LoweredValue::js_value(boxed)));
             };
             let slot = ctx
                 .locals
@@ -5394,10 +5414,15 @@ fn lower_expr_value_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Option<Low
             let Some(lowered_operand) = lower_expr_value(ctx, operand)? else {
                 return Ok(None);
             };
-            if !matches!(lowered_operand.rep, NativeRep::I1) {
-                return Ok(None);
-            }
-            let lowered = LoweredValue::i1(ctx.block().xor(I1, &lowered_operand.value, "true"));
+            // The operand is emitted: answering `None` here would evaluate it again.
+            let truthy = if matches!(lowered_operand.rep, NativeRep::I1) {
+                lowered_operand.value
+            } else {
+                let boxed =
+                    materialize_js_value(ctx, lowered_operand, MaterializationReason::RuntimeApi);
+                crate::lower_conditional::lower_truthy(ctx, &boxed, operand)
+            };
+            let lowered = LoweredValue::i1(ctx.block().xor(I1, &truthy, "true"));
             ctx.record_lowered_value(
                 "Unary",
                 None,
@@ -5438,22 +5463,34 @@ fn lower_expr_value_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Option<Low
             let Some(lowered_operand) = lower_expr_value(ctx, operand)? else {
                 return Ok(None);
             };
-            if matches!(lowered_operand.rep, NativeRep::I1) {
-                ctx.record_lowered_value(
-                    "BooleanCoerce",
-                    None,
+            // The operand is emitted: answering `None` here would evaluate it again.
+            let (lowered, note) = if matches!(lowered_operand.rep, NativeRep::I1) {
+                (
+                    lowered_operand,
                     "ordinary_expr_value.boolean_coerce_i1_identity",
-                    &lowered_operand,
-                    None,
-                    None,
-                    None,
-                    false,
-                    false,
-                    Vec::new(),
-                );
-                return Ok(Some(lowered_operand));
-            }
-            Ok(None)
+                )
+            } else {
+                let boxed =
+                    materialize_js_value(ctx, lowered_operand, MaterializationReason::RuntimeApi);
+                let truthy = crate::lower_conditional::lower_truthy(ctx, &boxed, operand);
+                (
+                    LoweredValue::i1(truthy),
+                    "ordinary_expr_value.boolean_coerce_i1",
+                )
+            };
+            ctx.record_lowered_value(
+                "BooleanCoerce",
+                None,
+                note,
+                &lowered,
+                None,
+                None,
+                None,
+                false,
+                false,
+                Vec::new(),
+            );
+            Ok(Some(lowered))
         }
         Expr::Binary {
             op, left, right, ..

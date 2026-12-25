@@ -416,6 +416,9 @@ pub const RUNTIME_FAMILIES: &[RuntimeFamily] = &[
         modules: &[
             "bun",
             "crypto",
+            "http",
+            "http2",
+            "https",
             "perf_hooks",
             "perry/thread",
             "undici",

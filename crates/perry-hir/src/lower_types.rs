@@ -825,6 +825,7 @@ fn infer_type_from_expr_inner(expr: &ast::Expr, ctx: &LoweringContext) -> Type {
                     // route through handle dispatch, matching createECDH().
                     "X509Certificate" => Type::Any,
                     _ if ctx.crypto_handle_constructor(&name).is_some() => Type::Any,
+                    _ if ctx.constructed_through_export(&name).is_some() => Type::Any,
                     _ => Type::Named(name),
                 }
             } else {
