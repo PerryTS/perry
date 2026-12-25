@@ -1232,6 +1232,8 @@ pub(crate) fn lower_expr_native(
         ExpectedNativeRep::U16 => lower_expr_native_u16(ctx, e),
         ExpectedNativeRep::U32 => lower_expr_native_u32(ctx, e),
         ExpectedNativeRep::U64 => lower_expr_native_u64(ctx, e),
+        ExpectedNativeRep::BigU64 => lower_expr_native_bigint64(ctx, e, NativeRep::BigU64),
+        ExpectedNativeRep::BigI64 => lower_expr_native_bigint64(ctx, e, NativeRep::BigI64),
         ExpectedNativeRep::USize => lower_expr_native_usize(ctx, e),
         ExpectedNativeRep::ISize => lower_expr_native_isize(ctx, e),
         ExpectedNativeRep::I1 => lower_expr_native_i1(ctx, e),
@@ -2249,6 +2251,39 @@ fn lower_expr_native_u64(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<LoweredValue> 
         native_expr_kind(e),
         None,
         "lower_expr_native_u64",
+        &lowered,
+        None,
+        None,
+        None,
+        false,
+        false,
+        Vec::new(),
+    );
+    Ok(lowered)
+}
+
+/// The 64 bits of a `bigint`; any other value throws, and so does one that
+/// does not fit `rep`.
+pub(crate) fn check_bigint64(ctx: &mut FnCtx<'_>, rep: NativeRep, value: &str) -> LoweredValue {
+    let helper = match rep {
+        NativeRep::BigI64 => "js_native_abi_check_bigint_i64",
+        _ => "js_native_abi_check_bigint_u64",
+    };
+    let bits = ctx.block().call(I64, helper, &[(DOUBLE, value)]);
+    LoweredValue::bigint64(rep, bits)
+}
+
+fn lower_expr_native_bigint64(
+    ctx: &mut FnCtx<'_>,
+    e: &Expr,
+    rep: NativeRep,
+) -> Result<LoweredValue> {
+    let value = lower_expr(ctx, e)?;
+    let lowered = check_bigint64(ctx, rep, &value);
+    ctx.record_lowered_value(
+        native_expr_kind(e),
+        None,
+        "lower_expr_native_bigint64",
         &lowered,
         None,
         None,
