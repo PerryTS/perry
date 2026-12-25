@@ -6,8 +6,8 @@ use crate::node_stream::Slot;
 use crate::value::JSValue;
 
 use super::{
-    get_hidden_value, hidden_error_key, set_hidden_value, stream_value_from_handle, this_value,
-    TAG_FALSE, TAG_NULL, TAG_TRUE, TAG_UNDEFINED,
+    get_hidden_value, has_truthy_hidden, held_readable_state, hidden_error_key, set_hidden_value,
+    stream_value_from_handle, this_value, TAG_FALSE, TAG_NULL, TAG_TRUE, TAG_UNDEFINED,
 };
 
 pub(super) extern "C" fn ns_destroy_error_microtask(
@@ -20,8 +20,6 @@ pub(super) extern "C" fn ns_destroy_error_microtask(
     let scope = crate::gc::RuntimeHandleScope::new();
     let stream = scope.root_nanbox_u64(js_closure_get_capture_ptr(closure, 0) as u64);
     let closure = scope.root_raw_const_ptr(closure);
-    let scheduled = f64::from_bits(TAG_FALSE);
-    set_hidden_value(stream.get_nanbox_f64(), Slot::CloseScheduled, scheduled);
     super::follow_replaced_state(stream.get_nanbox_f64());
     let err = closure.with_const_ptr(|c| js_closure_get_capture_f64(c, 1));
     let bits = err.to_bits();
@@ -53,7 +51,21 @@ pub(super) extern "C" fn ns_destroy_error_microtask(
         super::emit_close(stream.get_nanbox_f64(), after_end);
         return none;
     }
+    if has_truthy_hidden(stream.get_nanbox_f64(), Slot::CloseScheduled) {
+        let job = js_closure_alloc(crate::fn_info!(ns_close_given_state, 0), 2);
+        js_closure_set_capture_f64(job, 0, stream.get_nanbox_f64());
+        let automatic = if after_end { TAG_TRUE } else { TAG_FALSE };
+        js_closure_set_capture_f64(job, 1, f64::from_bits(automatic));
+        crate::builtins::js_queue_microtask(job as i64);
+    }
+    let state = scope.root_nanbox_f64(held_readable_state(stream.get_nanbox_f64()));
     super::mark_stream_closed_and_emit_close(stream.get_nanbox_f64(), after_end);
+    super::follow_replaced_state(stream.get_nanbox_f64());
+    if held_readable_state(stream.get_nanbox_f64()).to_bits() != state.get_nanbox_f64().to_bits() {
+        // A listener of 'close' gave the stream this state.
+        let scheduled = f64::from_bits(TAG_FALSE);
+        set_hidden_value(stream.get_nanbox_f64(), Slot::CloseScheduled, scheduled);
+    }
     f64::from_bits(TAG_UNDEFINED)
 }
 
@@ -103,24 +115,35 @@ fn queue_destroy_events(stream: f64, err: f64, after_end: bool) {
         );
         return;
     }
-    if queue_destroy_job(stream.get_nanbox_f64(), closure as i64) {
+    crate::builtins::js_queue_microtask(closure as i64);
+    if super::has_writable_side(stream.get_nanbox_f64()) {
         let scheduled = f64::from_bits(TAG_TRUE);
         set_hidden_value(stream.get_nanbox_f64(), Slot::CloseScheduled, scheduled);
     }
 }
 
-/// Queue `job` in order with the 'error' and 'close' of `stream`. Those of a
-/// Duplex are a tick, as node's `emitErrorAndCloseNT`: a readable state that the
-/// program gives it before the tick is the one that is closed. Answers whether
-/// it is a tick.
-pub(super) fn queue_destroy_job(stream: f64, job: i64) -> bool {
-    let tick = super::has_writable_side(stream) && super::js_node_stream_has_readable_side(stream);
-    if tick {
-        crate::builtins::js_queue_next_tick(job);
-    } else {
-        crate::builtins::js_queue_microtask(job);
+/// In node the 'close' of a Duplex is a tick, behind every promise job that is
+/// queued. Here it is a job, so this one, queued right before the event, closes
+/// a readable state that such a job gave the stream meanwhile. What reacts to
+/// the event runs later, and its state stays open.
+extern "C" fn ns_close_given_state(
+    closure: *const ClosureHeader,
+    _this: crate::closure::JsThis,
+) -> f64 {
+    let none = f64::from_bits(TAG_UNDEFINED);
+    let after_end = js_closure_get_capture_f64(closure, 1).to_bits() == TAG_TRUE;
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(js_closure_get_capture_f64(closure, 0));
+    if !has_truthy_hidden(stream.get_nanbox_f64(), Slot::CloseScheduled) {
+        return none;
     }
-    tick
+    let scheduled = f64::from_bits(TAG_FALSE);
+    set_hidden_value(stream.get_nanbox_f64(), Slot::CloseScheduled, scheduled);
+    super::follow_replaced_state(stream.get_nanbox_f64());
+    if !after_end {
+        super::note_close_emitted(stream.get_nanbox_f64(), false);
+    }
+    none
 }
 
 pub(super) fn destroy_stream(stream: f64, err: f64) {

@@ -614,7 +614,7 @@ pub(super) fn schedule_readable_resume(stream: f64) {
     let stream = scope.root_nanbox_f64(stream);
     let closure = js_closure_alloc(crate::fn_info!(ns_readable_resume_tick, 0), 2);
     js_closure_set_capture_ptr(closure, 0, stream.get_nanbox_u64() as i64);
-    let state = read_slots(stream.get_nanbox_f64(), [Slot::HeldReadableState])[0];
+    let state = super::state_record::held_readable_state(stream.get_nanbox_f64());
     js_closure_set_capture_f64(closure, 1, state);
     crate::builtins::js_queue_next_tick(closure as i64);
 }

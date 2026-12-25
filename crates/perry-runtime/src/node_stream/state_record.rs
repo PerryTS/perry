@@ -103,7 +103,8 @@ stream_slots! {
     PipelineCallbackDone,
     ReadableLivePush,
     CloseEmitted,
-    /// `destroy()` queued the tick that emits 'close'.
+    /// `destroy()` queued the 'close', and jobs that node runs before it can
+    /// still give the stream another readable state.
     CloseScheduled,
     Construct,
     ConstructEvent,
@@ -755,6 +756,11 @@ fn set_readable_side(stream: f64, side: ReadableSide) {
     write_slot(stream, Slot::ReadableSideFlags, flags);
     write_slot(stream, Slot::ReadableSideError, error);
     write_slot(stream, Slot::ReadableSideDestroyError, destroy_error);
+}
+
+/// The `_readableState` whose flags are in the record of `stream`.
+pub(super) fn held_readable_state(stream: f64) -> f64 {
+    read_slots(stream, [Slot::HeldReadableState])[0]
 }
 
 /// Name the `_readableState` made for `stream` in its record.
