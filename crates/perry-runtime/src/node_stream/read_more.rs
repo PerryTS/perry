@@ -66,6 +66,10 @@ pub(super) fn hand_out_rest(stream: f64) {
         let chunk = scope.root_nanbox_f64(crate::array::js_array_shift_f64(pending));
         readable_from_promises::consume_readable_buffered_front(s(), chunk.get_nanbox_f64());
         emit_readable_data_unchecked(s(), chunk.get_nanbox_f64());
+        if follow_replaced_state(s()) {
+            // The failure left with the old state.
+            flow_buffered(s(), true);
+        }
     }
 }
 

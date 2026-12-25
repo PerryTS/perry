@@ -439,17 +439,28 @@ pub(super) fn flush_pending_readable_chunks(stream: f64) {
     {
         return;
     }
-    // Both queuing the end and calling listeners can collect (#11828).
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let stream = scope.root_nanbox_f64(stream);
-    let s = &stream;
     // EOF rules out a read hook; an absent private queue has no head to
     // deliver. The public buffer still gets its ordinary Get at drain time.
     if pending.to_bits() == TAG_UNDEFINED && ended.to_bits() == TAG_TRUE {
-        schedule_readable_end(s.get_nanbox_f64());
-        super::write_state::readable_maybe_read_more(s.get_nanbox_f64());
+        // Queuing the end can collect (#11828).
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let stream = scope.root_nanbox_f64(stream);
+        schedule_readable_end(stream.get_nanbox_f64());
+        super::write_state::readable_maybe_read_more(stream.get_nanbox_f64());
         return;
     }
+    flow_buffered(stream, false);
+}
+
+/// The loop of [`flush_pending_readable_chunks`]. A `data` listener can give the
+/// stream another state (`replaced`). node's `flow()` asks the state it began
+/// with whether it flows, so it reads the new one to its end, or until 'error'
+/// or 'close' is emitted.
+pub(super) fn flow_buffered(stream: f64, mut replaced: bool) {
+    // Calling listeners can collect (#11828).
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    let s = &stream;
     // node's `flow()`: each `read()` first lets a `_read` hook read ahead
     // (a chunk it pushes synchronously queues behind the head), then hands
     // out the head chunk. Chunks pushed by listeners queue behind too.
@@ -462,14 +473,19 @@ pub(super) fn flush_pending_readable_chunks(stream: f64) {
         )) as *mut crate::array::ArrayHeader
     };
     let chunk = scope.root_nanbox_f64(f64::from_bits(TAG_UNDEFINED));
-    // A `data` listener can give the stream another state. node's `flow()` asks
-    // the state it began with whether it flows, so it reads the new one to its
-    // end.
-    let mut replaced = false;
-    let mut first = true;
-    while (replaced || readable_is_flowing(s.get_nanbox_f64()))
-        && !hands_out_nothing(s.get_nanbox_f64())
-    {
+    let goes_on = |replaced: bool| {
+        let stream = s.get_nanbox_f64();
+        if replaced {
+            // Back at a failed state: `hand_out_rest` below goes on.
+            !super::read_more::read_failed(stream)
+                && readable_hidden_error(stream).is_none()
+                && !has_truthy_hidden(stream, Slot::CloseEmitted)
+        } else {
+            readable_is_flowing(stream) && !hands_out_nothing(stream)
+        }
+    };
+    let mut first = !replaced;
+    while goes_on(replaced) {
         if pending_readable_chunk_count(s.get_nanbox_f64()) == 0 {
             // node's `read()` never calls `_read` after EOF: an ended stream
             // does not even look its hook up.
@@ -508,9 +524,7 @@ pub(super) fn flush_pending_readable_chunks(stream: f64) {
                     lost,
                 );
             }
-            if !(replaced || readable_is_flowing(s.get_nanbox_f64()))
-                || hands_out_nothing(s.get_nanbox_f64())
-            {
+            if !goes_on(replaced) {
                 break;
             }
         }
@@ -948,9 +962,13 @@ fn emit_readable_end(stream: f64, explicit_zero_read: bool) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(stream);
     let s = &stream;
+    // 'close' alone does not rule 'end' out: the one of a request that got a new
+    // state can come before the new data is read.
     if !has_truthy_hidden(s.get_nanbox_f64(), hidden_end_emitted_key())
         && !super::read_more::read_failed(s.get_nanbox_f64())
         && !stream_errored(s.get_nanbox_f64())
+        && !(has_truthy_hidden(s.get_nanbox_f64(), Slot::CloseEmitted)
+            && readable_hidden_error(s.get_nanbox_f64()).is_some())
     {
         if pending_readable_chunk_count(s.get_nanbox_f64()) > 0 {
             if !readable_is_paused(s.get_nanbox_f64()) {
