@@ -549,6 +549,18 @@ class CategoryRoutingTests(unittest.TestCase):
         node_core = select("compatibility", "workflow_dispatch", {"inputs":{"max_per_api":"0"}}, suite="node-core-subset", catalog=CATALOG)
         self.assertEqual(json.loads(node_core["module_inputs"])["node-core-subset"]["max_per_api"], "0")
 
+    def test_documentation_router_only_starts_for_its_own_schedules(self):
+        import yaml
+        docs = CATALOG["categories"]["documentation"]
+        path = Path(".github/workflows") / docs["entrypoint"]
+        workflow = yaml.load(path.read_text(), Loader=yaml.BaseLoader)
+        crons = {row["cron"] for module in docs["modules"]
+                 for row in module["original_events"].get("schedule", [])}
+        allowed = " || ".join(f"github.event.schedule == '{cron}'" for cron in sorted(crons))
+        self.assertEqual(workflow["jobs"][docs["route_job"]]["if"],
+                         "github.event_name != 'workflow_run' && "
+                         f"(github.event_name != 'schedule' || {allowed})")
+
     def test_documentation_default_does_not_deploy(self):
         self.assertEqual(selected('documentation', 'workflow_dispatch', {}), [])
         self.assertEqual(selected("documentation", "workflow_dispatch", {}, suite="docs-check"), ["docs-check"])
