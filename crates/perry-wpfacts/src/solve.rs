@@ -22,6 +22,12 @@ mod proto_first;
 mod proto_setter;
 mod range_inputs;
 mod record_entry;
+mod rest_spread;
+pub(crate) use rest_spread::RestSpreadSrc;
+/// Negative control `restspread-any` (`Model::rest_spread_sabotage`).
+pub(crate) fn rest_spread_any_off(m: &Model) -> bool {
+    m.rest_spread_sabotage == rest_spread::sabotage::ANY
+}
 mod shadow;
 pub(crate) use range_inputs::{grow_crange, grow_range, grow_rule_range};
 

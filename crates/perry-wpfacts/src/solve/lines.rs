@@ -128,6 +128,13 @@ impl Model {
             Cons::SpreadPosSrc { dst } => format!("spreadpossrc {n} {dst}"),
             Cons::EventsPart { part, dst } => format!("eventspart {n} {part} {dst}"),
             Cons::SpreadForeign { tm, dst } => format!("spreadforeign {n} {dst} tm={tm}"),
+            Cons::RestSpread {
+                src,
+                joined,
+                foreign,
+                d,
+                ..
+            } => format!("restspread {n} src={src} joined={joined} foreign={foreign} d={d}"),
             Cons::TypeIs { mask, dst } => format!("typeis {n} {mask:#x} {dst}"),
             Cons::NotBuffer { shared, dst } => format!("notbuffer {n} {dst} shared={shared}"),
             Cons::NotRegExp { dst } => format!("notregexp {n} {dst}"),

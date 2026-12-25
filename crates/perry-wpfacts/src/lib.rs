@@ -734,6 +734,13 @@ fn generate<'a>(
     g.m.elem_undef_sabotage = cfg.sabotage.as_deref() == Some("arrundef");
     g.m.copy_len_sabotage = cfg.sabotage.as_deref() == Some("copylen");
     g.m.str_finite_sabotage = cfg.sabotage.as_deref() == Some("strfinite");
+    g.m.rest_spread_sabotage = match cfg.sabotage.as_deref() {
+        Some("restspread") => 1,
+        Some("restspread-other") => 2,
+        Some("restspread-any") => 3,
+        Some("restspread-swap") => 4,
+        _ => 0,
+    };
     g.m.numkey_sabotage = cfg.sabotage.as_deref() == Some("numkey");
     g.m.fnproto_noenum_sabotage = match cfg.sabotage.as_deref() {
         Some("fnprotoarrow") => 1,

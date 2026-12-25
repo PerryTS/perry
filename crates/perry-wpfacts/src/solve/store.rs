@@ -1561,7 +1561,9 @@ impl Model {
                     self.edge(src, n);
                 }
             }
-            match slot.is_some() || fixed.is_some() {
+            // Rule R-SPREAD-REST: so does the store of a positional spread's
+            // values into the elements (`rest_spread_sites`).
+            match slot.is_some() || fixed.is_some() || self.rest_spread_sites.contains(&site) {
                 true => self.arr_written_at(t),
                 false => self.arr_written(t),
             }
