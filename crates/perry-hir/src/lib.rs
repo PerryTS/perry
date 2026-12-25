@@ -32,6 +32,7 @@ pub mod lower;
 pub(crate) mod lower_decl;
 pub(crate) mod lower_patterns;
 pub(crate) mod lower_types;
+pub mod lowering_notes;
 pub mod monomorph;
 pub mod native_mode;
 pub mod native_profile;
