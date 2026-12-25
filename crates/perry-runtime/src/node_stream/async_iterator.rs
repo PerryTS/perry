@@ -731,6 +731,17 @@ fn iterator_ensure_attached(iterator: f64, stream: f64) {
         iterator_set_stream_ended(iterator.get_nanbox_f64());
         return;
     }
+    // A closed socket has emitted its last event, and its 'close' set no
+    // node:stream state that the checks above could see.
+    if is_net_socket(stream.get_nanbox_f64())
+        && crate::value::js_is_truthy(
+            crate::runtime_state_key!(b"closed").read_value(stream.get_nanbox_f64()),
+        ) != 0
+    {
+        let reason = pipeline_premature_close_error();
+        iterator_set_error(iterator.get_nanbox_f64(), reason);
+        return;
+    }
 
     // Start flow: delivers any already-buffered chunks via `data` (on the
     // resume/drain microtask) and schedules `end` if the source is finite.
