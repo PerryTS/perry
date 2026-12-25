@@ -1,0 +1,1 @@
+`pipeline()` takes HTTP responses, client requests, sockets, child pipes, `process.stdout` and HTTP/2 streams as members, in every position they can have, and a slow destination behind a function stage gets every chunk. The promise form passes `signal` and `end` to the stages. `pipe()` emits `'pipe'` and `'unpipe'` on client requests and HTTP/2 streams.
