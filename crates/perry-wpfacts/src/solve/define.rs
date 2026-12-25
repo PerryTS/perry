@@ -798,48 +798,60 @@ impl Model {
         }
     }
 
+    /// Access `act` on `origin` runs the holder's getter `get` or setter `set`.
+    ///
+    /// Rule R-ACC-RECV, as for a named accessor (`acc_sub`): one call per
+    /// (holder, receiver layout), which each access joins with edges. A call
+    /// per access has no end: a getter that is `Object.prototype.toString`
+    /// reads `@@toStringTag` of its receiver, a new access of this holder.
     fn call_symbol_accessor(&mut self, origin: Tok, act: ChainAct, (get, set): (NodeId, NodeId)) {
-        let (callee, args, ret, region) = match act {
+        let (setter, region) = match act {
             ChainAct::Lookup { dst, setter } => {
                 self.edge(if setter { set } else { get }, dst);
                 return;
             }
-            ChainAct::Load(dst, region) => (get, vec![], dst, region),
-            ChainAct::Call(call) => {
-                let dst = self.node_l("global-symbol-get-callee");
-                self.bind_via(dst, call, origin);
-                (get, vec![], dst, self.calls[call as usize].region)
-            }
+            ChainAct::Load(_, region) => (false, region),
+            ChainAct::Call(call) => (false, self.calls[call as usize].region),
             ChainAct::Store(src, region) => {
                 if !self.nodes[set as usize].pts.is_empty() {
                     self.store_live(src);
                 }
-                (
-                    set,
-                    vec![src],
-                    self.node_l("global-symbol-set-result"),
-                    region,
-                )
+                (true, region)
             }
         };
-        let call = self.calls.len() as CallId;
-        // Rule R-FRESH-ROOT: the origin's birth call is the call's program site.
-        let site = self.tok_call_site(call, origin);
-        self.calls.push(CallSite {
-            first_arg_fixed: false,
-            spread_pos: None,
-            this: ThisArg::Tok(origin),
-            args,
-            spread: vec![],
-            arg_list: crate::model::ArgList::Complete,
-            ordered_spreads: Vec::new(),
-            ret,
-            site,
-            region,
-            fwd_of: None,
-        });
-        self.why_mint(call, Some(origin), u32::MAX);
-        self.cons(callee, Cons::Call { call });
+        let callee = if setter { set } else { get };
+        let key = (callee, self.acc_lay(origin));
+        let (call, this, made) = match self.symbol_calls.get(&key) {
+            Some(&(call, this)) => (call, this, false),
+            None => {
+                let this = self.node_l("symbol-accessor-this");
+                let args = match setter {
+                    true => vec![self.node_l("symbol-accessor-arg")],
+                    false => vec![],
+                };
+                let ret = self.node_l("symbol-accessor-ret");
+                let raise = self.node_l("symbol-accessor-raise");
+                let call = self.acc_call(this, args, ret, raise);
+                // Rule R-FRESH-ROOT: the birth call of the layout's first
+                // origin is the call's program site.
+                self.calls[call as usize].site = self.tok_call_site(call, origin);
+                self.symbol_calls.insert(key, (call, this));
+                (call, this, true)
+            }
+        };
+        self.add_tok(this, origin);
+        let c = &self.calls[call as usize];
+        let (ret, raise, arg) = (c.ret, c.region, c.args.first().copied());
+        self.edge(raise, region);
+        match act {
+            ChainAct::Load(dst, _) => self.edge(ret, dst),
+            ChainAct::Call(call) => self.bind_via(ret, call, origin),
+            ChainAct::Store(src, _) => self.edge(src, arg.expect("a setter's argument")),
+            ChainAct::Lookup { .. } => unreachable!("a descriptor query runs no accessor"),
+        }
+        if made {
+            self.cons(callee, Cons::Call { call });
+        }
     }
 
     /// What a call of `get` with `this` = the objects of node `this` returns

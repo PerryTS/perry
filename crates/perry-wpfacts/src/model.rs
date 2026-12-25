@@ -4655,6 +4655,9 @@ pub struct Model {
     /// Accesses that can reach that shape, including accesses preceding
     /// installation in worklist order. Replayed on the first install.
     pub symbol_uses: crate::pts::FxHashMap<Tok, crate::pts::FxHashSet<(Tok, ChainAct)>>,
+    /// By (getter or setter node of `symbol_descriptors`, receiver layout):
+    /// the one call that runs it, and that call's receiver node.
+    pub symbol_calls: crate::pts::FxHashMap<(NodeId, u32), (CallId, NodeId)>,
     pub ordinary_def_holders: crate::pts::FxHashMap<((NodeId, NodeId), Tok, Key), NodeId>,
     pub global_sym_def_done: crate::pts::FxHashSet<(NodeId, NodeId)>,
     /// E5 exact key set: per computed-key define on the global object

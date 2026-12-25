@@ -2261,6 +2261,7 @@ mod super_ctor;
 mod switch_total;
 mod sym_define;
 mod sym_id;
+mod symbol_accessor_self_read;
 mod symfor_call;
 mod symglob1;
 mod symkey1;
