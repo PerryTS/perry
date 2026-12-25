@@ -10,6 +10,7 @@ use super::class::{self, Members, Source};
 use super::debug::Sites;
 use super::ir::{self, Callee, JumpId, Machine, NativeModule, Scalar, Value};
 use super::number::{self, Kind, Range, Typed};
+use super::sum::Sums;
 use super::{is_memory_package, DeclaredVariables};
 use crate::ir as hir;
 use crate::lower_bail;
@@ -485,6 +486,7 @@ fn lower_function(
         }
         let mut stmts = Vec::new();
         let falls_through = body.stmts(&function.body, &mut stmts)?;
+        body.finish_sums()?;
         if body.has_changed {
             continue;
         }
@@ -506,10 +508,12 @@ fn lower_function(
     }
 }
 
-struct Jump {
+pub(super) struct Jump {
     id: JumpId,
     labels: Vec<String>,
-    is_loop: bool,
+    pub is_loop: bool,
+    /// The most rounds of a loop, if known.
+    pub rounds: Option<i128>,
     /// The locals a loop sets.
     assigned: HashSet<LocalId>,
     /// Reached by a plain `break`.
@@ -539,7 +543,8 @@ pub(super) struct Body<'a> {
     pub facts: Facts,
     slots: HashMap<LocalId, ir::LocalId>,
     locals: Vec<Machine>,
-    jumps: Vec<Jump>,
+    pub jumps: Vec<Jump>,
+    pub sums: Sums,
     next_jump: JumpId,
     /// The source position of the last node that had one.
     pub at: u32,
@@ -571,6 +576,7 @@ impl<'a> Body<'a> {
             slots: HashMap::new(),
             locals: Vec::new(),
             jumps: Vec::new(),
+            sums: Sums::default(),
             next_jump: 0,
             at,
             disposable: HashSet::new(),
@@ -604,6 +610,7 @@ impl<'a> Body<'a> {
         self.facts.clear();
         self.slots.clear();
         self.locals.clear();
+        self.sums.start_pass();
         self.next_jump = 0;
     }
 
@@ -735,6 +742,7 @@ impl<'a> Body<'a> {
                     return Ok(true);
                 }
                 self.at = *byte_offset;
+                self.sums.depths.insert(*id, self.jumps.len());
                 if init.as_ref().is_some_and(|init| self.is_disposable(init)) {
                     self.disposable.insert(*id);
                 }
@@ -893,6 +901,7 @@ impl<'a> Body<'a> {
             id,
             labels,
             is_loop,
+            rounds: None,
             assigned: HashSet::new(),
             is_breakable,
             has_break: false,
@@ -1011,10 +1020,17 @@ impl<'a> Body<'a> {
         let test = test.filter(|test| !matches!(test, hir::Expr::Bool(true)));
         let in_body = assigned_in(body, &[]);
         let assigned = assigned_in(body, &[test, update]);
+        let first_round = self.first_round(update);
         self.forget(&assigned);
         let outside = self.facts.clone();
         let id = self.open(labels, true, true);
         self.jumps.last_mut().expect("the loop").assigned = assigned;
+        if let (Some((step, from)), Some(test), false) = (first_round, test, do_while) {
+            if !in_body.contains(&step.0) {
+                let rounds = self.rounds(test, step, from)?;
+                self.jumps.last_mut().expect("the loop").rounds = rounds;
+            }
+        }
         let mut lowered_test = None;
         if let Some(test) = test.filter(|_| !do_while) {
             lowered_test = Some(self.condition(test)?);

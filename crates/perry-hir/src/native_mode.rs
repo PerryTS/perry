@@ -13,6 +13,7 @@ pub mod ir;
 mod layout;
 mod memory;
 mod number;
+mod sum;
 
 pub use body::{entries, lower_program, Entry, EntryType, FileError, SourceFile};
 pub use interface::{call_native_object, native_module};

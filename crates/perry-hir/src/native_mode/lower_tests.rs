@@ -241,3 +241,44 @@ fn a_global_needs_no_check_that_it_has_a_value() {
     let native = native_module(&module);
     assert!(!format!("{:?}", native.functions).contains("js_tdz_check_binding"));
 }
+
+#[test]
+fn a_sum_that_stays_exact_is_an_integer() {
+    let text = text(
+        "export function filter(col: Uint32Array, count: u32): u32 {
+           let last: u32 = 0
+           for (let i = 0; i < count; i++) {
+             let sum = 0
+             for (let j = 0; j < 1024; j++) { const v = col[i * 1024 + j]; if (v > 2048) sum += v }
+             last ^= sum
+           }
+           return last
+         }
+         export function bytes(a: Uint8Array): number {
+           let sum = 0
+           for (const byte of a) sum += byte
+           for (let i = a.length - 1; i >= 0; i -= 2) sum -= a[i]
+           return sum
+         }",
+    );
+    assert!(!text.contains("FAdd") && !text.contains("FSub"), "{text}");
+}
+
+#[test]
+fn a_sum_that_can_round_is_a_double() {
+    for body in [
+        // 2^32 rounds of up to 2^32 each.
+        "let s = 0; for (const x of a) s += x; return s",
+        "let s = 0; for (let i = 0; i < 9; i++) { s = s * 3 + 1; s += n } return s",
+        "let s = 0; while (a[3]) s += a[0]; return s",
+        // The body moves the counter back.
+        "let s = 0; for (let i = 0; i < 9; i++) { s += n; if (a[1]) i = 0 } return s",
+        // The declaration is outside of a loop without a limit.
+        "let s = 0; while (a[2]) for (let i = 0; i < 9; i++) s += n; return s",
+    ] {
+        let text = text(&format!(
+            "export function f(a: Uint32Array, n: u32): number {{ {body} }}"
+        ));
+        assert!(text.contains("FAdd"), "{body}\n{text}");
+    }
+}
