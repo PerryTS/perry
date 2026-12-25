@@ -663,6 +663,17 @@ pub(crate) fn open(handle: Handle) {
     flush(handle);
 }
 
+/// Run in the context of the request what its socket reports: the socket is in
+/// that of the code that opened it, or in none.
+pub(crate) fn in_context(handle: Handle, run: impl FnOnce()) {
+    let async_id = request_of(handle).map_or(0, |request| request.async_id);
+    unsafe {
+        js_async_hooks_provider_enter(async_id);
+        run();
+        js_async_hooks_provider_leave(async_id);
+    }
+}
+
 /// Write what waits to the socket of the request, once it is connected.
 pub(crate) fn flush(handle: Handle) {
     if !client_turnloop::available() {

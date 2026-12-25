@@ -188,6 +188,9 @@ impl RootedSocket {
             self.with_native_io(|io| io.can_write_without_js().then(|| io.write(bytes, user)))
         }?;
         if let Some(result) = native {
+            if user != 0 && matches!(result, Ok(1..)) {
+                crate::payload_provider::wrote_in_part(self.value());
+            }
             Some(result)
         } else if self.is_current() {
             Some(write(self.value(), bytes, user))
@@ -718,7 +721,13 @@ pub fn get(owner: f64, key: &str) -> f64 {
 /// Protocol bytes use the Socket's TLS session and native write accounting.
 /// They do not own JS callbacks; the protocol payload retains its own bytes.
 pub fn write(owner: f64, bytes: &[u8], user: u64) -> Result<usize, tl::NetError> {
-    crate::payload_tls::write(owner, bytes, user)
+    let scope = TransientRootScope::enter();
+    let owner = scope.root_nanbox(owner);
+    let result = crate::payload_tls::write(owner.get(), bytes, user);
+    if user != 0 && matches!(result, Ok(1..)) {
+        crate::payload_provider::wrote_in_part(owner.get());
+    }
+    result
 }
 /// Registers `callback` for the next write submitted with the returned token.
 /// It runs once the socket reports that write complete, or with an error when
@@ -887,7 +896,7 @@ pub unsafe fn dispatch_common(event: &tl::NetCompletion) -> bool {
             tl::NET_CONNECT => io::connected(owner.get()),
             tl::NET_WROTE => {
                 if crate::payload_tls::installed(link) {
-                    crate::payload_tls::wrote(owner.get(), event.len);
+                    crate::payload_tls::wrote(owner.get(), event.len, false);
                 } else {
                     io::wrote(
                         owner.get(),

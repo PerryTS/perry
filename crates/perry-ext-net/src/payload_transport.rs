@@ -63,6 +63,8 @@ pub(crate) struct SocketFields {
     /// Coalesce resume requests until the scheduled nextTick runs.
     pub resume_scheduled: bool,
     pub need_drain: bool,
+    /// The state holds the [`super::payload_provider::WRITE`] resource.
+    pub write_resource: bool,
     pub bytes_read: u64,
     pub bytes_written: u64,
     pub queued: usize,

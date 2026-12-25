@@ -451,7 +451,7 @@ unsafe extern "C" fn retire_tick(closure: *const RawClosureHeader, _: JsThis) ->
     // SAFETY: the closure was allocated with one capture slot.
     let owner = unsafe { perry_ffi::closure_capture_f64(closure, 0) };
     if socket::transport_link(owner).is_ok() {
-        wrote(owner, 0);
+        wrote(owner, 0, true);
     }
     p::undefined()
 }
@@ -594,7 +594,8 @@ pub(crate) fn receive(owner: f64, bytes: &[u8], callback: bool) {
     }
 }
 
-pub(crate) fn wrote(owner: f64, len: usize) {
+/// `ticked`: this runs in the tick the write itself queued.
+pub(crate) fn wrote(owner: f64, len: usize, ticked: bool) {
     let scope = TransientRootScope::enter();
     let owner = scope.root_nanbox(owner);
     let link = socket::link(owner.get());
@@ -625,7 +626,7 @@ pub(crate) fn wrote(owner: f64, len: usize) {
             write.user,
             write.plain_len,
             queued(link),
-            false,
+            ticked,
         );
     }
 }
