@@ -45,6 +45,7 @@ Usage:
   scripts/runtime_abi_check.py --json out.json  # full report
   scripts/runtime_abi_check.py --self-test
   scripts/runtime_abi_check.py --check-native   # required native ABI gate
+  scripts/runtime_abi_check.py --check-wasm-abi --check-native  # one runtime scan
 """
 
 from __future__ import annotations
@@ -167,58 +168,49 @@ def balanced(text: str, start: int, open_: str = "(", close: str = ")") -> int:
     return -1
 
 
+RUST_SPECIAL = re.compile(r"""//[^\n]*|/\*|(?:br|r)(#*)"|['"]""")
+BLOCK_MARK = re.compile(r"/\*|\*/")
+STRING_TAIL = re.compile(r'[^"\\]*(?:\\.[^"\\]*)*"', re.S)
+CHAR_LITERAL = re.compile(r"'(?:\\u\{[0-9a-fA-F]+\}|\\.|[^'\\\n])'")
+
+
 def strip_comments(text: str) -> str:
     """Lex Rust source once and blank everything that is not code or an
     ordinary string literal: comments, char/byte literals, raw strings.
     Offsets and newlines are kept, so line numbers stay exact, and the
     bracket matching below only ever has to understand plain strings."""
-    out = list(text)
-    n, i = len(text), 0
-
-    def blank(a: int, b: int) -> None:
-        for k in range(a, min(b, n)):
-            if out[k] != "\n":
-                out[k] = " "
-
-    while i < n:
-        ch = text[i]
-        if text.startswith("//", i):
-            j = text.find("\n", i)
-            j = n if j < 0 else j
-            blank(i, j)
-            i = j
-        elif text.startswith("/*", i):
-            depth, j = 1, i + 2
-            while j < n and depth:
-                if text.startswith("/*", j):
-                    depth, j = depth + 1, j + 2
-                elif text.startswith("*/", j):
-                    depth, j = depth - 1, j + 2
-                else:
-                    j += 1
-            blank(i, j)
-            i = j
-        elif (m := re.match(r'b?r(#*)"', text[i:i + 70])) and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")):
-            close = '"' + m.group(1)
-            j = text.find(close, i + m.end())
-            j = n if j < 0 else j + len(close)
-            blank(i, j)
-            i = j
-        elif ch == '"':
-            j = i + 1
-            while j < n and text[j] != '"':
-                j += 2 if text[j] == "\\" else 1
-            i = j + 1
-        elif ch == "'":
-            m = re.match(r"'(?:\\u\{[0-9a-fA-F]+\}|\\.|[^'\\\n])'", text[i:i + 12])
-            if m:
-                start = i - 1 if i > 0 and text[i - 1] == "b" else i
-                blank(start, i + m.end())
-                i += m.end()
-            else:
-                i += 1  # a lifetime
-        else:
-            i += 1
+    out = []
+    start = pos = 0
+    while m := RUST_SPECIAL.search(text, pos):
+        i, pos = m.span()
+        if text.startswith("/*", i):
+            depth = 1
+            while depth and (mark := BLOCK_MARK.search(text, pos)):
+                depth += 1 if mark[0] == "/*" else -1
+                pos = mark.end()
+            if depth:
+                pos = len(text)
+        elif text[i] == "'":
+            char = CHAR_LITERAL.match(text, i, i + 12)
+            if not char:
+                continue  # a lifetime
+            if i and text[i - 1] == "b":
+                i -= 1
+            pos = char.end()
+        elif (m[1] is not None and pos - i <= 70
+              and (not i or not (text[i - 1].isalnum() or text[i - 1] == "_"))):
+            close = '"' + m[1]
+            end = text.find(close, pos)
+            pos = len(text) if end < 0 else end + len(close)
+        elif text[i] != "/":
+            tail = STRING_TAIL.match(text, pos)
+            pos = tail.end() if tail else len(text)
+            continue
+        out.append(text[start:i])
+        span = text[i:pos]
+        out.append(" " * len(span) if "\n" not in span else re.sub(r"[^\n]", " ", span))
+        start = pos
+    out.append(text[start:])
     return "".join(out)
 
 
@@ -228,6 +220,8 @@ CFG_TEST_RE = re.compile(r"#\[cfg\(test\)\]")
 def strip_test_items(text: str) -> str:
     """Blank `#[cfg(test)]` items (inline test modules, test-only fns): their
     declarations and calls never reach a link. Offsets and newlines are kept."""
+    if "#[cfg(test)]" not in text:
+        return text
     out = list(text)
     for m in CFG_TEST_RE.finditer(text):
         brace = text.find("{", m.end())
@@ -294,6 +288,11 @@ def parse_rust(files: dict[str, str]) -> tuple[dict[str, list[RustFn]], dict[str
     defs: dict[str, list[RustFn]] = defaultdict(list)
     aliases: dict[str, set[str]] = defaultdict(set)
     for path, raw in files.items():
+        # Blanking comments and test items cannot introduce an ABI marker.
+        # Alias-only files still contribute to signatures in other modules.
+        if not (any(k in raw for k in ("#[repr(", "no_mangle", "export_name", "macro_rules!", "kind_entry!", "_entries!"))
+                or ("type" in raw and re.search(r"\btype\b", raw))):
+            continue
         text = strip_test_items(strip_comments(raw))
         for m in ALIAS_RE.finditer(text):
             aliases[m.group(1)].add(" ".join(m.group(2).split()))
@@ -306,8 +305,12 @@ def parse_rust(files: dict[str, str]) -> tuple[dict[str, list[RustFn]], dict[str
             body = text[m.end() : close - 1] if close > 0 else "("
             if "(" not in body and "{" not in body:
                 aliases[m.group(2)].add(m.group(1))
-        scan_extern_fns(text, lambda off: f"{path}:{line_of(text, off)}", defs)
-        for where_off, expanded in expand_macros(text) + expand_signature_macros(text):
+        if "extern" in text:
+            scan_extern_fns(text, lambda off: f"{path}:{line_of(text, off)}", defs)
+        macros = expand_macros(text) if "macro_rules!" in text else []
+        if any(k in text for k in ("kind_entry!", "_entries!", "closure_call_entry", "closure_call_text_entry")):
+            macros.extend(expand_signature_macros(text))
+        for where_off, expanded in macros:
             scan_extern_fns(expanded, lambda _off: f"{path}:{line_of(text, where_off)}", defs)
     return defs, aliases
 
@@ -663,6 +666,8 @@ def parse_codegen(files: dict[str, str]) -> tuple[list[Decl], dict[str, int]]:
             decls.append(Decl(n, params, ret, where, origin))
 
     for path, raw in files.items():
+        if not any(k in raw for k in (".declare_function", "pending_declares", ".call", "NativeModSig")):
+            continue
         text = strip_test_items(strip_comments(raw))
         for m in DECL_RE.finditer(text):
             o = m.end() - 1
@@ -840,8 +845,11 @@ def judge(rep: "Report", name: str, d: "Decl", shapes: dict) -> None:
 
 
 def check(codegen_files: dict[str, str], rust_files: dict[str, str]) -> Report:
+    return check_declarations(codegen_files, *parse_rust(rust_files))
+
+
+def check_declarations(codegen_files, defs, aliases) -> Report:
     decls, skipped = parse_codegen(codegen_files)
-    defs, aliases = parse_rust(rust_files)
     rep = Report(skipped=dict(skipped))
 
     by_name: dict[str, list[Decl]] = defaultdict(list)
@@ -943,7 +951,10 @@ def wasm_token(ty: str, aliases: dict[str, set[str]]) -> str | None:
 
 
 def emit_wasm_abi(rust_files: dict[str, str]) -> str:
-    defs, aliases = parse_rust(rust_files)
+    return wasm_abi_table(*parse_rust(rust_files))
+
+
+def wasm_abi_table(defs, aliases) -> str:
     lines = [
         "# GENERATED by scripts/runtime_abi_check.py --emit-wasm-abi; do not edit.",
         "# The runtime's real extern \"C\" signatures as wasm32 sees them",
@@ -1069,6 +1080,11 @@ def summary(rep: Report) -> str:
 # Self-test: every category must be reachable, and agreement must be silent.
 # ---------------------------------------------------------------------------
 def self_test() -> int:
+    import contextlib
+    import io
+    import tempfile
+    from unittest.mock import patch
+
     codegen = {
         "cg.rs": """
         fn d(m: &mut LlModule) {
@@ -1188,6 +1204,40 @@ def self_test() -> int:
         "stub_signature": {"stubbed"},
     }
     failures = []
+    with patch(__name__ + ".strip_comments", wraps=strip_comments) as lex:
+        check({"cg.rs": "fn unrelated() {}"}, {"rt.rs": "pub fn unrelated() {}"})
+        if lex.called:
+            failures.append("lexed files with no ABI syntax")
+
+    kept = r'''extern "C" fn visible<'a>() { let s = "escaped \" // /*"; }'''
+    for hidden in ("/* outer /* nested */\n tail */", 'br##"a "#\n"##', "b'\"'", r"'\u{1F600}'", "// line"):
+        expected = "".join("\n" if c == "\n" else " " for c in hidden)
+        if strip_comments(hidden + "\n" + kept) != expected + "\n" + kept:
+            failures.append(f"Rust lexer changed offsets, newlines or following code after {hidden!r}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        crates = root / "crates"
+        cg = crates / "perry-codegen/src"
+        rt = crates / "perry-runtime/src/lib.rs"
+        cg.mkdir(parents=True)
+        rt.parent.mkdir(parents=True)
+        rt.write_text('#[no_mangle] pub extern "C" fn probe() -> u64 { 0 }')
+        table = root / "runtime_abi.tsv"
+        current = emit_wasm_abi({rt.relative_to(root).as_posix(): rt.read_text()})
+        with patch.multiple(__name__, ROOT=root, CRATES=crates, CODEGEN_SRC=cg, WASM_ABI_TABLE=table), \
+                patch.object(sys, "argv", ["abi", "--check-wasm-abi", "--check-native"]):
+            for ret, stale in (("I64", False), ("I32", False), ("I64", True), ("I32", True)):
+                (cg / "lib.rs").write_text(f'm.declare_function("probe", {ret}, &[]);')
+                table.write_text("stale" if stale else current)
+                err = io.StringIO()
+                with patch(__name__ + ".parse_rust", wraps=parse_rust) as scan, \
+                        contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+                    status = main()
+                if (scan.call_count != 1 or status != int(stale or ret == "I32")
+                        or ("is stale" in err.getvalue()) != stale
+                        or ('"probe"' in err.getvalue()) != (ret == "I32")):
+                    failures.append(f"combined check: ret={ret}, stale={stale}, scans={scan.call_count}, {err.getvalue()}")
     try:
         validate_wasm_abi_table("probe\ti32\ti32\n")
         failures.append("unparseable wasm ABI tokens must fail table validation")
@@ -1359,21 +1409,25 @@ def main() -> int:
         return self_test()
     if args.ir:
         return check_ir([pathlib.Path(p) for p in args.ir])
+    defs, aliases = parse_rust(load(rust_sources()))
+    stale = False
     if args.emit_wasm_abi or args.check_wasm_abi:
-        table = emit_wasm_abi(load(rust_sources()))
+        table = wasm_abi_table(defs, aliases)
         if args.emit_wasm_abi:
             WASM_ABI_TABLE.parent.mkdir(parents=True, exist_ok=True)
             WASM_ABI_TABLE.write_text(table)
             print(f"wrote {WASM_ABI_TABLE.relative_to(ROOT)} ({table.count(chr(10)) - 3} symbols)")
             return 0
         current = WASM_ABI_TABLE.read_text() if WASM_ABI_TABLE.exists() else ""
-        if current != table:
+        stale = current != table
+        if stale:
             print(f"{WASM_ABI_TABLE.relative_to(ROOT)} is stale; regenerate with "
                   "scripts/runtime_abi_check.py --emit-wasm-abi", file=sys.stderr)
-            return 1
-        print(f"{WASM_ABI_TABLE.relative_to(ROOT)} is current")
-        return 0
-    rep = check(load(codegen_sources()), load(rust_sources()))
+        else:
+            print(f"{WASM_ABI_TABLE.relative_to(ROOT)} is current")
+        if not args.check_native:
+            return int(stale)
+    rep = check_declarations(load(codegen_sources()), defs, aliases)
     print(summary(rep))
     if args.list:
         for e in rep.entries.get(args.list, []):
@@ -1387,7 +1441,7 @@ def main() -> int:
                     for e in rep.entries.get(category, [])]
         for entry in failures:
             print("  " + json.dumps(entry), file=sys.stderr)
-        return int(bool(failures))
+        return int(stale or bool(failures))
     return 0
 
 

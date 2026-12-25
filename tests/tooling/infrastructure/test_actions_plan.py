@@ -351,7 +351,7 @@ class CategoryRoutingTests(unittest.TestCase):
         steps = workflow["jobs"]["lint"]["steps"]
         first = next(i for i, step in enumerate(steps) if step.get("name") == "Check formatting")
         gates = [step for step in steps[first + 1:] if "run" in step]
-        self.assertTrue(any("runtime_abi_check.py --check-wasm-abi" in step["run"] for step in gates))
+        self.assertTrue(any("runtime_abi_check.py --check-wasm-abi --check-native" in step["run"] for step in gates))
         for step in gates:
             with self.subTest(step=step.get("name")):
                 self.assertRegex(step.get("if", ""), r"!cancelled\(\)|always\(\)")
