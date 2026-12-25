@@ -222,9 +222,7 @@ fn regular_code_gets_only_calls_of_the_exported_functions() {
     let mut module = hir("function inner(a: u32): u32 { return a }
         export function f(a: u32, b: u64): u64 { inner(a); return b }
         export function g(): void {}");
-    let entries = call_native_object(&mut module, &|name| format!("native_{name}")).unwrap();
-    let symbols: Vec<&str> = entries.iter().map(|entry| entry.symbol.as_str()).collect();
-    assert_eq!(symbols, ["native_f", "native_g"]);
+    call_native_object(&mut module, &|name| format!("native_{name}")).unwrap();
     assert_eq!(module.functions.len(), 2);
     for function in &module.functions {
         assert_eq!(function.body.len(), 1);

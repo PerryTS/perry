@@ -489,6 +489,21 @@ fn check_edge(
     if manifest_backed {
         return Ok(());
     }
+    let target_path = Path::new(&target);
+    let is_native_class = ctx.native_files.contains_key(target_path)
+        && ctx.native_modules.get(target_path).is_some_and(|module| {
+            module
+                .type_exports
+                .iter()
+                .any(|export| matches!(export, TypeExport::Name { exported } if *exported == name))
+        });
+    if is_native_class {
+        bail!(
+            "`{name}` is a class of a native file, which regular code can only use as a type \
+             (imported as '{local}' in {}). Export a function from {target} that creates the object.",
+            import_site(&importer, &source, &local)
+        );
+    }
     bail!(
         "The requested module '{}' does not provide an export named '{}' \
          (imported as '{}' in {}). Resolved module: {}. \

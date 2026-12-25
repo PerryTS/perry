@@ -103,18 +103,16 @@ fn native_imports(sources: &[SourceFile<'_>], at: usize) -> Vec<(String, usize, 
     names
 }
 
-/// The typed form of a program's native files, or the first thing in them
-/// that has none.
-pub fn lower_program(sources: &[SourceFile<'_>]) -> std::result::Result<NativeModule, FileError> {
-    let no_variables = DeclaredVariables::new();
-    let imports: Vec<_> = (0..sources.len())
-        .map(|at| native_imports(sources, at))
-        .collect();
-    let mut program = Program::default();
+/// The files with every class they can name.
+fn open_files<'a>(
+    sources: &[SourceFile<'a>],
+    imports: &[Vec<(String, usize, String)>],
+    no_variables: &'a DeclaredVariables,
+) -> Vec<File<'a>> {
     let mut files = Vec::new();
     let mut classes = 0;
     for source in sources {
-        files.push(File::new(source.module, &no_variables, classes));
+        files.push(File::new(source.module, no_variables, classes));
         classes += source.module.classes.len() as u32;
     }
     for (at, names) in imports.iter().enumerate() {
@@ -125,6 +123,84 @@ pub fn lower_program(sources: &[SourceFile<'_>]) -> std::result::Result<NativeMo
             }
         }
     }
+    files
+}
+
+/// A type in a call from regular code.
+#[derive(Debug, Clone, PartialEq)]
+pub enum EntryType {
+    Scalar(Scalar),
+    /// An object of the class of this name in this file.
+    Object {
+        file: usize,
+        class: String,
+        nullable: bool,
+    },
+}
+
+/// A native function that regular code can call.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Entry {
+    pub symbol: String,
+    pub params: Vec<EntryType>,
+    pub result: Option<EntryType>,
+}
+
+/// The functions a program's regular code can call.
+pub fn entries(sources: &[SourceFile<'_>]) -> std::result::Result<Vec<Entry>, FileError> {
+    let no_variables = DeclaredVariables::new();
+    let imports: Vec<_> = (0..sources.len())
+        .map(|at| native_imports(sources, at))
+        .collect();
+    let files = open_files(sources, &imports, &no_variables);
+    let entry_type = |scalar: Scalar, ty: &Type| match scalar {
+        Scalar::Pointer(class) => {
+            // Files without a class share their first number with the next.
+            let file = files.iter().rposition(|file| file.first_class <= class);
+            let file = file.expect("the file of the class");
+            let index = (class - files[file].first_class) as usize;
+            EntryType::Object {
+                file,
+                class: sources[file].module.classes[index].name.clone(),
+                nullable: matches!(ty, Type::Union(all) if all.contains(&Type::Null)),
+            }
+        }
+        scalar => EntryType::Scalar(scalar),
+    };
+    let mut entries = Vec::new();
+    for (at, source) in sources.iter().enumerate() {
+        let exported: HashSet<&str> = super::interface::exports(source.module)
+            .map(|(local, _)| local)
+            .collect();
+        for function in &source.module.functions {
+            if !exported.contains(function.name.as_str()) {
+                continue;
+            }
+            let Signature { params, result } =
+                files[at].signature(function).map_err(|error| (at, error))?;
+            entries.push(Entry {
+                symbol: (source.symbol)(&function.name),
+                params: params
+                    .iter()
+                    .zip(&function.params)
+                    .map(|(scalar, param)| entry_type(*scalar, &param.ty))
+                    .collect(),
+                result: result.map(|scalar| entry_type(scalar, &function.return_type)),
+            });
+        }
+    }
+    Ok(entries)
+}
+
+/// The typed form of a program's native files, or the first thing in them
+/// that has none.
+pub fn lower_program(sources: &[SourceFile<'_>]) -> std::result::Result<NativeModule, FileError> {
+    let no_variables = DeclaredVariables::new();
+    let imports: Vec<_> = (0..sources.len())
+        .map(|at| native_imports(sources, at))
+        .collect();
+    let mut program = Program::default();
+    let mut files = open_files(sources, &imports, &no_variables);
     for (at, source) in sources.iter().enumerate() {
         let structs =
             super::layout::structs(source.module, &files[at].types).map_err(|error| (at, error))?;

@@ -126,6 +126,7 @@ pub(super) fn pad_omitted_native_params(
             | NativeAbiType::Ptr
             | NativeAbiType::HandleId
             | NativeAbiType::Handle(_)
+            | NativeAbiType::NativeObject(_)
             | NativeAbiType::Promise(_) => {
                 lowered.push("0".to_string());
                 arg_types.push(I64);
