@@ -64,6 +64,12 @@ server.listen(0, "127.0.0.1", async () => {
     stream.respond();
     stream.session.goaway(2);
   });
+  await run("server, an error and no code", (stream) => {
+    stream.respond();
+    stream.session.destroy(new Error("mine"), 0);
+  });
+  await run("client, an error and no code", (stream) => stream.respond(), (session) =>
+    session.destroy(new Error("mine"), 0));
   await run("client, a code", (stream) => stream.respond(), (session) => session.destroy(3));
   await run("client, an error", (stream) => stream.respond(), (session) =>
     session.destroy(new Error("mine")));

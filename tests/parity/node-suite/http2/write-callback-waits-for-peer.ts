@@ -47,6 +47,18 @@ await run("stream", (server, log) =>
     stream.write(big, () => log.push("written"));
     stream.end(() => log.push("ended"));
   }));
+for (const event of ["request", "stream"]) {
+  await run("several, " + event, (server, log) =>
+    server.on(event, (stream: any, response: any) => {
+      const target = event === "stream" ? stream : response;
+      if (event === "stream") stream.respond();
+      target.write("a", () => log.push("small written"));
+      target.write(big, () => {
+        log.push("written");
+        target.end();
+      });
+    }));
+}
 await run("small", (server, log) =>
   server.on("request", (_: any, response: any) => {
     response.write("a", () => log.push("written"));

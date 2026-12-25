@@ -111,6 +111,14 @@ pub(crate) fn send_informational(
     })
 }
 
+/// The body bytes just sent have a callback: see
+/// [`turnloop_h2::stream::mark_write`](crate::server::turnloop_h2::stream::mark_write).
+pub(crate) fn mark_h2_write(connection: &RootedConnection, id: u64) {
+    if let Some(target) = connection.h2() {
+        crate::server::turnloop_h2::stream::mark_write(target, id as u32);
+    }
+}
+
 /// `res.end(body)` on a fully buffered response.
 pub(crate) fn send_response(conn: &RootedConnection, seq: u64, shape: ResponseShape) {
     send_response_notified(conn, seq, shape, None);

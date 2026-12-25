@@ -20,7 +20,11 @@ const server = http.createServer((_, response: any) => {
   hint("bad name", { link, "a b": "1" });
   hint("bad value", { link, ab: "1\r\nx: y" });
   hint("array", []);
+  hint("latin1", { link, "x-l": "caf\u00e9" });
+  hint("latin1 only", { link, "x-l": "\u4f60" });
   setTimeout(() => {
+    response.writeHead(200);
+    hint("after the head", { link });
     response.write("x");
     hint("late", { link });
     response.end();
@@ -29,7 +33,7 @@ const server = http.createServer((_, response: any) => {
 server.listen(0, "127.0.0.1", () => {
   const socket = net.connect((server.address() as any).port, "127.0.0.1");
   let text = "";
-  socket.on("data", (chunk) => text += chunk);
+  socket.on("data", (chunk) => text += chunk.toString("latin1"));
   socket.on("end", () => {
     console.log(text.replace(/Date: .*\r\n/, ""));
     server.close();

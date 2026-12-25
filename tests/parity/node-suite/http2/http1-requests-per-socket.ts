@@ -1,6 +1,7 @@
 // The HTTP/1 connections of an `allowHTTP1` server follow its
 // `maxRequestsPerSocket`: a request past it gets 503 and `'dropRequest'`, and
 // the connection stays open.
+import http from "node:http";
 import http2 from "node:http2";
 import { readFileSync } from "node:fs";
 import tls from "node:tls";
@@ -48,4 +49,30 @@ const run = (limit: number, pipelined: boolean) =>
   });
 for (const pipelined of [false, true]) {
   for (const limit of [1, 2, 0]) await run(limit, pipelined);
+}
+
+// A replaced method that throws on the 503 is an uncaught exception.
+for (const name of ["writeHead", "end"]) {
+  await new Promise<void>((done) => {
+    const prototype: any = http.ServerResponse.prototype;
+    const own = prototype[name];
+    const server: any = http2.createSecureServer({ key, cert, allowHTTP1: true }, (_, response) => response.end("ok"));
+    server.maxRequestsPerSocket = 1;
+    server.on("dropRequest", () => prototype[name] = () => { throw new Error("mine"); });
+    server.listen(0, "127.0.0.1", () => {
+      const socket = tls.connect({
+        port: server.address().port,
+        host: "127.0.0.1",
+        rejectUnauthorized: false,
+        ALPNProtocols: ["http/1.1"],
+      }, () => socket.write("GET / HTTP/1.1\r\nHost: a\r\n\r\n".repeat(2)));
+      socket.resume();
+      process.once("uncaughtException", (error) => {
+        console.log(name, "uncaught", error.message);
+        prototype[name] = own;
+        socket.destroy();
+        server.close(() => done());
+      });
+    });
+  });
 }

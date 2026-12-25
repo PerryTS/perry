@@ -20,7 +20,7 @@ const send = (port: number, parts: string[]) =>
     const next = () => {
       const part = parts.shift();
       if (part === undefined) return;
-      socket.write(part);
+      socket.write(Buffer.from(part, "latin1"));
       setTimeout(next, 20);
     };
     next();
@@ -34,5 +34,6 @@ server.listen(0, "127.0.0.1", async () => {
   await send(port, [`${head("/apart", close)}4\r\nbody\r\n`, "0\r\nX-T: ", "1\r\n\r\n"]);
   await send(port, [`${head("/empty", close)}0\r\nX-T: 1\r\n\r\n`]);
   await send(port, [`${head("/first")}0\r\nX-T: 1\r\n\r\n${head("/second", close)}0\r\n\r\n`]);
+  await send(port, [`${head("/latin1", close)}0\r\nX-T: caf\xe9\r\nX-U: caf\xc3\xa9\r\n\r\n`]);
   server.close();
 });

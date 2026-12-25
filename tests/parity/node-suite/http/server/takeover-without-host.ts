@@ -27,6 +27,7 @@ const upgrade = "GET /up HTTP/1.1\r\nConnection: upgrade\r\nX-A: b\r\nUpgrade: x
 server.listen(0, "127.0.0.1", async () => {
   await send("CONNECT a:1 HTTP/1.1\r\n\r\nhi");
   await send("CONNECT a:1 HTTP/1.1\r\nX-A: b\r\n\r\n");
+  await send("\r\nCONNECT a:1 HTTP/1.1\r\n\r\n");
   await send("GET / HTTP/1.1\r\n\r\n");
   await send(upgrade);
   server.on("upgrade", take("upgrade", "HTTP/1.1 101 S\r\n\r\n"));

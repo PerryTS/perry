@@ -783,10 +783,7 @@ fn decode_step(c: &mut Conn) -> Step {
             }
             Some(http1::Event::Trailers(lines)) => {
                 outcome = Step::Again;
-                let line = |line: http1::Header| {
-                    let value = String::from_utf8_lossy(&line.value).into_owned();
-                    (line.name, value)
-                };
+                let line = |line: http1::Header| (line.name, crate::latin1::decode(line.value));
                 let lines = lines.into_iter().map(line).collect();
                 if let Some(feed) = c.feed.as_mut() {
                     feed.trailers = lines;
@@ -881,8 +878,10 @@ fn request_decoder() -> http1::Decoder {
 /// without one. False for a head that has it.
 fn add_host(input: &mut Vec<u8>) -> bool {
     let is_host = |line: &[u8]| line.len() > 4 && line[..5].eq_ignore_ascii_case(b"host:");
-    let mut lines = input.split_inclusive(|b| *b == b'\n');
-    let Some(first) = lines.next().map(<[u8]>::len) else {
+    // The decoder skips one empty line ahead of the request line.
+    let blank = if input.starts_with(b"\r\n") { 2 } else { 0 };
+    let mut lines = input[blank..].split_inclusive(|b| *b == b'\n');
+    let Some(first) = lines.next().map(|line| blank + line.len()) else {
         return false;
     };
     if lines.take_while(|line| line.len() > 2).any(is_host) {

@@ -289,7 +289,7 @@ pub(crate) enum Http2PendingEvent {
     ClientDrain {
         stream_handle: i64,
     },
-    /// The transport took the writes whose callbacks wait.
+    /// The transport took a write whose callback waits.
     StreamWritten {
         stream_handle: i64,
     },

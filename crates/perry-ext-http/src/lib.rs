@@ -87,6 +87,7 @@ use validation::{validate_client_options, validate_client_url_string};
 // failure, …) into the Node `Error` shape (`.code`/`.syscall`/`.errno`).
 mod transport_error;
 
+mod latin1;
 mod response_headers;
 use response_headers::build_response_headers_object;
 

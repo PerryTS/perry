@@ -88,11 +88,22 @@ pub(crate) fn process_pending_h2(mut pending: HttpPendingRequest) {
     };
     // Node emits `'request'` from the compat layer's own `'stream'` listener,
     // so a throw out of it also skips the server's other `'stream'` listeners.
-    let thrown = emit_catching(server_this, &request_listeners, || {
+    let mut thrown = emit_catching(server_this, &request_listeners, || {
         let socket = connection.as_ref().filter(|_| dropped);
         let second = socket.map_or_else(|| res_root.get(), |socket| socket.value());
         [req_root.get(), second]
     });
+    if dropped && thrown.is_none() {
+        // SAFETY: the rooted response is a live object. The program can have
+        // replaced its methods.
+        let refused = unsafe {
+            crate::server::bun_server::call_catching(|| {
+                perry_ffi::runtime_call(res_root.get(), b"writeHead", &[503.0]);
+                perry_ffi::runtime_call(res_root.get(), b"end", &[])
+            })
+        };
+        thrown = refused.thrown;
+    }
     if let Some(error) = thrown {
         let error = exchange_roots.root_nanbox(error);
         // An HTTP/1.1 (`allowHTTP1`) connection's parser stops before the
@@ -102,14 +113,6 @@ pub(crate) fn process_pending_h2(mut pending: HttpPendingRequest) {
         }
         perry_ext_net::native_transport::uncaught(error.get());
     } else {
-        if dropped {
-            // SAFETY: the rooted response is a live object, whose methods
-            // report what they throw.
-            unsafe {
-                perry_ffi::runtime_call(res_root.get(), b"writeHead", &[503.0]);
-                perry_ffi::runtime_call(res_root.get(), b"end", &[]);
-            }
-        }
         // An HTTP/1.1 request's body reaches its stream after the `'request'`
         // callbacks run, as on the HTTP path (`server::process_pending`).
         crate::server::server::deliver_heap_body(req_root.get(), connection.as_ref());
@@ -587,12 +590,12 @@ fn dispatch_h2_event(event: Http2PendingEvent) {
             code,
             target,
         } => {
-            // A peer that said goodbye may reset the connection, and a session
+            // A peer that said goodbye may close the connection, and a session
             // has one error.
             let ended =
                 get_handle::<Http2SessionHandle>(session_handle).is_some_and(
                     |session| match session.goaway_code() {
-                        Some(0.0) => code == "ECONNRESET",
+                        Some(0.0) => matches!(code.as_str(), "ECONNRESET" | "EPIPE"),
                         _ => session.destroy_error.to_bits() != TAG_UNDEFINED,
                     },
                 );

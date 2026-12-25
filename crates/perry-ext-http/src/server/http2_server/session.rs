@@ -68,8 +68,6 @@ pub(super) fn code_error(code: u32) -> f64 {
     super::server_stream::stream_error(&message, "ERR_HTTP2_SESSION_ERROR")
 }
 
-/// Destroy a session: its streams end with `error` and `code`, its peer gets a
-/// GOAWAY with `peer_code`, and `error` comes before its `'close'`.
 impl Http2SessionHandle {
     /// The code of the peer's GOAWAY, until an error replaces it.
     pub(super) fn goaway_code(&self) -> Option<f64> {
@@ -94,12 +92,16 @@ pub(super) fn destroy_by_peer(handle: i64, code: f64) {
         settle(handle, Some(code_error(code as u32)), code as u32, 0);
     }
 }
+
+/// Destroy a session: its streams end with `error` and `code`, its peer gets a
+/// GOAWAY with `peer_code`, and `error` comes before its `'close'`.
 pub(super) fn destroy(handle: i64, error: Option<f64>, code: u32, peer_code: u32) {
     let session = get_handle::<Http2SessionHandle>(handle);
     if session.is_some_and(|session| !session.destroyed) {
         settle(handle, error, code, peer_code);
     }
 }
+
 fn settle(handle: i64, error: Option<f64>, code: u32, peer_code: u32) {
     let turnloop = super::turnloop_conn_of_session(handle);
     let Some(session) = get_handle_mut::<Http2SessionHandle>(handle) else {

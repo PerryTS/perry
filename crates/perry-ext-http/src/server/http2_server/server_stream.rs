@@ -21,7 +21,7 @@ use crate::server::request::{
 };
 use crate::server::response::{
     js_node_http_res_flush_headers, js_node_http_res_write_with_cb, response_state,
-    response_state_mut, take_write_callbacks, EndOf, ServerResponse,
+    response_state_mut, take_sent_callbacks, EndOf, ServerResponse,
 };
 use crate::server::response_end::js_node_http_res_end_with_cb;
 
@@ -793,7 +793,7 @@ unsafe extern "C" fn stream_turn(
     undefined
 }
 
-/// Run the callbacks of the writes. They wait until the transport took the
+/// Run the callbacks of the writes. Each waits until the transport took its
 /// data, so that a producer goes no faster than the peer.
 fn written(handle: i64, response: i64) {
     let client = state_of(handle).is_some_and(|state| state.client);
@@ -801,19 +801,21 @@ fn written(handle: i64, response: i64) {
         return;
     }
     let target = turnloop_target_of_stream(handle);
-    if target.is_some_and(|(conn, id)| crate::server::turnloop_h2::stream::await_sent(conn, id)) {
-        return;
+    let waiting =
+        target.and_then(|(conn, id)| crate::server::turnloop_h2::stream::await_sent(conn, id));
+    if waiting.is_none() {
+        transition(handle, |state| state.writing = false);
     }
-    transition(handle, |state| state.writing = false);
+    let due = take_sent_callbacks(response, waiting.unwrap_or(0));
     let scope = perry_ffi::TransientRootScope::enter();
-    for callback in scope.root_addrs(&take_write_callbacks(response)) {
+    for callback in scope.root_addrs(&due) {
         emit(f64::from_bits(TAG_UNDEFINED), &[callback.get()], || {
             [null_value()]
         });
     }
 }
 
-/// The transport has all that was written.
+/// The transport took data that a write callback waits for.
 pub(super) fn all_written(handle: i64) {
     let response = exchange_of(handle).map_or(0, |exchange| exchange.response);
     written(handle, response);
@@ -1205,7 +1207,7 @@ fn reset(handle: i64, code: u32) {
 }
 
 /// `stream.destroy([error])`, and the last step of every other end. `code` is
-/// the session's, for a stream that has none.
+/// the session's, for a stream that has none; zero is not that of an error.
 pub(super) fn destroy(handle: i64, error: Option<f64>, code: Option<u32>) {
     let scope = perry_ffi::TransientRootScope::enter();
     let error = error.filter(|error| !is_nullish(*error));
@@ -1218,7 +1220,7 @@ pub(super) fn destroy(handle: i64, error: Option<f64>, code: Option<u32>) {
     };
     if destroy.sets_code {
         let of_error = error.as_ref().map_or(0, |_| INTERNAL_ERROR);
-        stream.rst_code = code.unwrap_or(of_error) as i32;
+        stream.rst_code = code.filter(|code| *code != 0).unwrap_or(of_error) as i32;
     }
     stream.aborted |= destroy.aborts;
     let code = stream.rst_code as u32;
@@ -1261,6 +1263,9 @@ pub(crate) fn destroy_response(response: i64, args: &[f64]) -> bool {
     }
     let stream = response_state(response).map_or(0, |state| state.h2_stream);
     destroy(stream, args.first().copied(), None);
+    if let Some(state) = response_state_mut(response) {
+        state.destroyed = true;
+    }
     true
 }
 

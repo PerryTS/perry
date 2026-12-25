@@ -133,7 +133,12 @@ pub(crate) struct H2Stream {
     pub(crate) pending_head: Option<(Vec<Header>, bool)>,
     /// A client write was answered `false`: its `'drain'` is owed.
     pub(crate) blocked: bool,
-    /// A write's callback waits until `outbox` is empty.
+    /// The bytes that left `outbox` so far.
+    pub(crate) sent: u64,
+    /// Where in the body each write ends whose callback waits.
+    pub(crate) unsent_writes: std::collections::VecDeque<u64>,
+    /// The stream hears of the next of those that leaves, or of an empty
+    /// `outbox`.
     pub(crate) owes_sent: bool,
 }
 
@@ -163,6 +168,8 @@ impl H2Stream {
             withheld: 0,
             pending_head: None,
             blocked: false,
+            sent: 0,
+            unsent_writes: Default::default(),
             owes_sent: false,
         }
     }
@@ -608,15 +615,33 @@ pub(crate) fn has_unsent(target: Target, h2_id: u32) -> bool {
     .unwrap_or(false)
 }
 
-/// [`has_unsent`], and the stream hears of it once it has none.
-pub(crate) fn await_sent(target: Target, h2_id: u32) -> bool {
-    has_unsent(target, h2_id)
-        && super::conn::with_owned(target, |conn| {
-            if let Some(i) = index_of(conn, h2_id) {
-                conn.streams[i].owes_sent = true;
-            }
-        })
-        .is_some()
+/// The write that was just sent has a callback, which waits when the peer made
+/// no room for all of it.
+pub(crate) fn mark_write(target: Target, h2_id: u32) {
+    if !has_unsent(target, h2_id) {
+        return;
+    }
+    super::conn::with_owned(target, |conn| {
+        if let Some(i) = index_of(conn, h2_id) {
+            let stream = &mut conn.streams[i];
+            let end = stream.sent + stream.outbox.len() as u64;
+            stream.unsent_writes.push_back(end);
+        }
+    });
+}
+
+/// How many write callbacks, the newest ones, wait for a stream that
+/// [`has_unsent`], which hears of the next. `None` once it has none.
+pub(crate) fn await_sent(target: Target, h2_id: u32) -> Option<usize> {
+    if !has_unsent(target, h2_id) {
+        return None;
+    }
+    super::conn::with_owned(target, |conn| {
+        let i = index_of(conn, h2_id)?;
+        conn.streams[i].owes_sent = true;
+        Some(conn.streams[i].unsent_writes.len())
+    })
+    .flatten()
 }
 
 /// Whether `h2_id` is still open here.
@@ -936,7 +961,17 @@ pub(crate) fn pump_outbox(conn: &mut H2Conn) {
         }
         let stream = &mut conn.streams[i];
         stream.outbox.drain(..sent);
-        if stream.outbox.is_empty() && std::mem::take(&mut stream.owes_sent) {
+        stream.sent += sent as u64;
+        let mut heard = stream.outbox.is_empty();
+        while stream
+            .unsent_writes
+            .front()
+            .is_some_and(|end| *end <= stream.sent)
+        {
+            stream.unsent_writes.pop_front();
+            heard = true;
+        }
+        if heard && std::mem::take(&mut stream.owes_sent) {
             crate::server::http2_server::push_h2_event(Http2PendingEvent::StreamWritten {
                 stream_handle: stream.handle,
             });

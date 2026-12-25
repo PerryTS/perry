@@ -1069,6 +1069,7 @@ fn stream_write_with_cb(handle: i64, bytes: &[u8], callback: i64) -> Option<bool
         // its answer instead of falling back to buffering a duplicate chunk.
         let below_hwm = crate::server::turnloop_route::send_body(&conn, seq, bytes)?;
         if callback != 0 {
+            crate::server::turnloop_route::mark_h2_write(&conn, seq);
             push_write_callback(response_root.get(), callback_root.get());
         }
         below_hwm
@@ -1664,7 +1665,7 @@ pub(crate) fn write_early_hints(handle: i64, hints: f64, callback: i64) -> bool 
     let Some(sr) = response_state(response.get()) else {
         return false;
     };
-    let (sent, route) = (sr.headers_sent, sr.turnloop);
+    let (sent, route) = (sr.headers_sent || sr.header_committed, sr.turnloop);
     if sent && !http2 {
         perry_ffi::throw_with_code(
             "Cannot write headers after they are sent to the client",
@@ -1684,9 +1685,10 @@ pub(crate) fn write_early_hints(handle: i64, hints: f64, callback: i64) -> bool 
         head.push_str(&format!("{name}: {value}\r\n"));
     }
     head.push_str("\r\n");
+    let head = crate::latin1::encode(head);
     let mut notify = || handle_to_pointer_f64(callback.get());
     let notify = (callback.get() != 0).then_some(&mut notify as &mut dyn FnMut() -> f64);
-    crate::server::turnloop_route::send_interim(&conn, seq, head.as_bytes(), notify);
+    crate::server::turnloop_route::send_interim(&conn, seq, &head, notify);
     true
 }
 
@@ -2187,6 +2189,15 @@ pub(crate) fn take_write_callbacks(handle: i64) -> Vec<i64> {
             .map(|r| std::mem::take(&mut r.pending_write_callbacks))
             .unwrap_or_default()
     }
+}
+/// The write callbacks of an HTTP/2 response, except the newest `waiting`.
+pub(crate) fn take_sent_callbacks(handle: i64, waiting: usize) -> Vec<i64> {
+    let Some(sr) = get_handle_mut::<ServerResponse>(handle) else {
+        return Vec::new();
+    };
+    let callbacks = &mut sr.pending_write_callbacks;
+    let due = callbacks.len().saturating_sub(waiting);
+    callbacks.drain(..due).collect()
 }
 pub(crate) fn response_event_listeners(handle: i64, event: &str) -> Vec<i64> {
     let response_scope = perry_ffi::TransientRootScope::enter();
