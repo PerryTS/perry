@@ -18,8 +18,8 @@
 //!
 //! # Why every slow arm needs an exit of its own
 //!
-//! There are five: the spec-order arm, the typed-feedback numeric fallback,
-//! the forwarded arm, the realloc arm, and the local tail. `js_array_push_f64_spec` returns
+//! There are three: the typed-feedback numeric fallback, and the forwarded and
+//! the full arm of the inline tier. `js_array_push_f64_spec` returns
 //! only the new HEAD, so it cannot carry an own method's return value.
 //!
 //! `js_array_push_f64_spec_or_own` has two exits instead, selected by an i32
