@@ -48,6 +48,7 @@ pub(super) extern "C" fn ns_destroy_error_microtask(
             &[err.get_nanbox_f64()],
         );
     }
+    super::follow_replaced_state(stream.get_nanbox_f64());
     // A state given to a Readable since `destroy()` keeps neither the error nor
     // `closed`: node notes both at `destroy()`.
     if !super::has_writable_side(stream.get_nanbox_f64())
@@ -59,11 +60,12 @@ pub(super) extern "C" fn ns_destroy_error_microtask(
         super::emit_close(stream.get_nanbox_f64(), after_end);
         return none;
     }
-    super::follow_replaced_state(stream.get_nanbox_f64());
     let state = scope.root_nanbox_f64(held_readable_state(stream.get_nanbox_f64()));
     // For a listener of 'close', and a state it gives, the 'close' is over.
-    let over = f64::from_bits(TAG_FALSE);
-    set_hidden_value(stream.get_nanbox_f64(), Slot::CloseScheduled, over);
+    if scheduled {
+        let over = f64::from_bits(TAG_FALSE);
+        set_hidden_value(stream.get_nanbox_f64(), Slot::CloseScheduled, over);
+    }
     super::mark_stream_closed_and_emit_close(stream.get_nanbox_f64(), after_end);
     super::follow_replaced_state(stream.get_nanbox_f64());
     if scheduled
@@ -123,7 +125,10 @@ fn queue_destroy_events(stream: f64, err: f64, after_end: bool) {
         return;
     }
     crate::builtins::js_queue_microtask(closure as i64);
-    if super::has_writable_side(stream.get_nanbox_f64()) {
+    // Only what reads such a stream asks for it.
+    if super::has_writable_side(stream.get_nanbox_f64())
+        && super::js_node_stream_has_readable_side(stream.get_nanbox_f64())
+    {
         let scheduled = f64::from_bits(TAG_TRUE);
         set_hidden_value(stream.get_nanbox_f64(), Slot::CloseScheduled, scheduled);
     }
@@ -176,6 +181,8 @@ fn destroy_stream_with(stream: f64, err: f64, after_end: bool) {
         }
         return;
     }
+    // The side that is destroyed here is the one of the state it has now.
+    super::follow_replaced_state(stream);
     // node's guard: one destroyed side is enough.
     if super::writable_destroyed(stream) || super::stream_destroyed(stream) {
         return;
@@ -214,6 +221,7 @@ fn destroy_stream_with(stream: f64, err: f64, after_end: bool) {
             let automatic = if after_end { TAG_TRUE } else { TAG_FALSE };
             js_closure_set_capture_f64(cb, 1, f64::from_bits(automatic));
             let cb_value = f64::from_bits(JSValue::pointer(cb as *const u8).bits());
+            let cb = scope.root_nanbox_f64(cb_value);
             let destroy_arg = if err.get_nanbox_f64().to_bits() == TAG_UNDEFINED {
                 f64::from_bits(TAG_NULL)
             } else {
@@ -228,6 +236,10 @@ fn destroy_stream_with(stream: f64, err: f64, after_end: bool) {
                     args.len(),
                 );
             }
+            // Called later, the 'close' is no longer that of the 'end': the
+            // program had time to give the stream another state.
+            let cb = super::raw_ptr_from_value(cb.get_nanbox_f64()) as *mut ClosureHeader;
+            js_closure_set_capture_f64(cb, 1, f64::from_bits(TAG_FALSE));
             return;
         }
     }

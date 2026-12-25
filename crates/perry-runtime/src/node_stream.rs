@@ -512,7 +512,7 @@ fn complete_finished(closure: *const ClosureHeader, closed_before: bool) -> f64 
     let callback = js_closure_get_capture_f64(closure, 1);
     if let Some(error) = error {
         call_listener_args(stream, callback, &[error]);
-    } else if closed_before && !readable_done {
+    } else if closed_before && !(readable_done && writable_done) {
         let scope = crate::gc::RuntimeHandleScope::new();
         let [stream, callback] = [stream, callback].map(|value| scope.root_nanbox_f64(value));
         let error = pipeline_premature_close_error();

@@ -532,17 +532,16 @@ const SIDE_KEEPS_CLOSE: u64 = 16;
 /// whose record has `shared` for it and `side` in `ReadableSideFlags`.
 #[inline]
 pub(super) fn side_has(flag: Slot, shared: f64, side: f64) -> bool {
-    // An absent word is a NaN, which has no bit.
-    let side = side as u64;
-    if side & SIDE_DIFFERS == 0 {
-        return crate::value::js_is_truthy(shared) != 0;
+    if side.to_bits() == TAG_UNDEFINED {
+        // The flag of nearly every live stream, asked for each chunk.
+        return shared.to_bits() != TAG_FALSE && crate::value::js_is_truthy(shared) != 0;
     }
     let bit = match flag {
         Slot::Closed => SIDE_CLOSED,
         Slot::CloseEmitted => SIDE_CLOSE_EMITTED,
         _ => SIDE_DESTROYED,
     };
-    side & bit != 0
+    side as u64 & bit != 0
 }
 
 /// [`side_has`] for a stream whose record was not read yet.
@@ -553,21 +552,23 @@ pub(super) fn readable_side_flag(stream: f64, flag: Slot) -> bool {
 }
 
 /// The error the readable side emitted, and the one given to `destroy()`.
+#[inline]
 pub(super) fn readable_side_errors(stream: f64) -> [Option<f64>; 2] {
-    let [side, emitted, given, side_emitted, side_given] = read_slots(
+    let [side, emitted, given] = read_slots(
         stream,
         [
             Slot::ReadableSideFlags,
             Slot::ReadableError,
             Slot::DestroyError,
-            Slot::ReadableSideError,
-            Slot::ReadableSideDestroyError,
         ],
     );
-    let errors = if side as u64 & SIDE_DIFFERS == 0 {
+    let errors = if side.to_bits() == TAG_UNDEFINED {
         [emitted, given]
     } else {
-        [side_emitted, side_given]
+        read_slots(
+            stream,
+            [Slot::ReadableSideError, Slot::ReadableSideDestroyError],
+        )
     };
     errors.map(|err| (err.to_bits() != TAG_UNDEFINED).then_some(err))
 }
@@ -634,9 +635,14 @@ pub(super) fn note_destroy_done(stream: f64, err: f64) {
 /// 'close' was emitted, but the readable side has a state that is not
 /// destroyed. node's `read()` hands its chunks out, without 'data' and 'end'.
 /// The 'close' of a request can come before the new data is read.
+#[inline]
 pub(super) fn reads_after_close(stream: f64) -> bool {
-    readable_side_flag(stream, Slot::CloseEmitted)
-        && !stream_destroyed(stream)
+    let [emitted, destroyed, side] = read_slots(
+        stream,
+        [Slot::CloseEmitted, Slot::Destroyed, Slot::ReadableSideFlags],
+    );
+    side_has(Slot::CloseEmitted, emitted, side)
+        && !side_has(Slot::Destroyed, destroyed, side)
         && !super::http_incoming::is_incoming_message(stream)
 }
 
@@ -1180,7 +1186,9 @@ pub(crate) fn js_node_stream_end_done(stream: f64) -> bool {
         || has_truthy_hidden(stream, hidden_end_emitted_key())
         || stream_hidden_ended(stream)
             && pending_readable_chunk_count(stream) == 0
-            && (has_writable_side(stream) || !stream_emit_close_enabled(stream))
+            && (has_writable_side(stream)
+                || !stream_emit_close_enabled(stream)
+                || !stream_auto_destroy_enabled(stream))
 }
 
 /// No 'close' of the readable side comes any more.

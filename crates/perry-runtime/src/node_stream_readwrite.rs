@@ -266,7 +266,8 @@ fn define_internal_field(
 }
 
 pub(super) fn has_truthy_hidden(stream: f64, key: impl StateKey) -> bool {
-    get_hidden_value(stream, key).is_some_and(|v| crate::value::js_is_truthy(v) != 0)
+    get_hidden_value(stream, key)
+        .is_some_and(|v| v.to_bits() != TAG_FALSE && crate::value::js_is_truthy(v) != 0)
 }
 
 /// The readable side of `stream` was destroyed, and with it the writable one
@@ -402,7 +403,14 @@ fn pending_length(pending: f64) -> u32 {
 }
 
 pub(super) fn emit_readable_data(stream: f64, chunk: f64) {
-    if stream_destroyed(stream) || super::state_record::reads_after_close(stream) {
+    let [destroyed, emitted, side] = read_slots(
+        stream,
+        [Slot::Destroyed, Slot::CloseEmitted, Slot::ReadableSideFlags],
+    );
+    if side_has(Slot::Destroyed, destroyed, side)
+        || side_has(Slot::CloseEmitted, emitted, side)
+            && super::state_record::reads_after_close(stream)
+    {
         return;
     }
     emit_readable_data_unchecked(stream, chunk);

@@ -553,6 +553,7 @@ pub extern "C" fn js_node_stream_pipeline(args: *const crate::array::ArrayHeader
         // A LazyTransform (crypto Cipheriv / Decipheriv) carries no stream
         // flags until first use; the stage checks and the wiring read them.
         ensure_lazy_stream(rooted_array_at(&stages, i));
+        follow_replaced_state(rooted_array_at(&stages, i));
         // node's `Duplex.from` refuses a later stage that is none of a
         // stream, function, iterable, promise or `{ readable, writable }`:
         // wiring it would leave the pipeline waiting forever.
@@ -571,18 +572,27 @@ pub extern "C" fn js_node_stream_pipeline(args: *const crate::array::ArrayHeader
 
     let source = normalize_pipeline_source(rooted_array_at(&stages, 0), 0);
     rooted_array_set(&stages, 0, source);
-    add_pipeline_callback_listeners(&stages, &callback, options, |_| false);
+    let failed = scope.root_nanbox_f64(add_pipeline_callback_listeners(
+        &stages,
+        &callback,
+        options,
+        |_| false,
+    ));
 
+    let mut starts = true;
     for i in 0..len - 1 {
         let is_final_pair = i + 1 == len - 1;
-        wire_pipeline_pair(
+        starts &= wire_pipeline_pair(
             rooted_array_at(&stages, i),
             rooted_array_at(&stages, i + 1),
             options.end_final || !is_final_pair,
+            &failed,
         );
     }
-    for i in 0..len - 1 {
-        start_pipeline_readable(rooted_array_at(&stages, i));
+    if starts {
+        for i in 0..len - 1 {
+            start_pipeline_readable(rooted_array_at(&stages, i));
+        }
     }
 
     rooted_array_at(&stages, len - 1)

@@ -443,6 +443,57 @@ fn iterator_from_listener(closure: *const ClosureHeader) -> f64 {
     js_closure_get_capture_f64(closure, 0)
 }
 
+/// Resolve the waiting `next()` whose promise is `pending` with the same
+/// awaited-chunk handling the queued path (`readable_iterator_chunk_result`)
+/// uses, so a promise-valued chunk settles to its value instead of leaking as
+/// `{ value: Promise, done:false }`. `js_promise_resolve` does not assimilate
+/// thenables, so a promise chunk is adopted via
+/// `js_promise_resolve_with_promise`.
+fn resolve_pull(pending: *mut crate::promise::Promise, chunk: f64) {
+    if crate::promise::js_value_is_promise(chunk) == 0 {
+        crate::promise::js_promise_resolve(pending, iterator_result(chunk, false));
+    } else {
+        let result = readable_iterator_chunk_result(chunk);
+        let inner = crate::value::js_nanbox_get_pointer(result) as *mut crate::promise::Promise;
+        crate::promise::js_promise_resolve_with_promise(pending, inner);
+    }
+}
+
+/// The stream failed or closed. When its readable side has a state given since
+/// `destroy()`, node's loop goes on with what that holds, so the pulls that
+/// wait get it first, the oldest one the first chunk.
+fn hand_out_rest_to_pulls(iterator: &crate::gc::RuntimeHandle<'_>) {
+    let Some(stream) = get_hidden_value(
+        iterator.get_nanbox_f64(),
+        crate::runtime_state_key!(READABLE_ITERATOR_STREAM_KEY),
+    ) else {
+        return;
+    };
+    follow_replaced_state(stream);
+    if !has_writable_side(stream) {
+        return;
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    // The read can run user code.
+    while super::state_record::readable_side_renewed(stream.get_nanbox_f64())
+        && readable_chunks_nonempty(stream.get_nanbox_f64())
+        && iterator_has_pending(iterator.get_nanbox_f64())
+    {
+        let undefined = f64::from_bits(TAG_UNDEFINED);
+        let chunk = read_stream_with_size_arg(stream.get_nanbox_f64(), undefined);
+        if chunk.to_bits() == TAG_NULL {
+            return;
+        }
+        let chunk = scope.root_nanbox_f64(chunk);
+        note_yield(iterator.get_nanbox_f64());
+        match iterator_shift_pending(iterator.get_nanbox_f64()) {
+            Some(pending) => resolve_pull(pending, chunk.get_nanbox_f64()),
+            None => iterator_enqueue(iterator.get_nanbox_f64(), chunk.get_nanbox_f64()),
+        }
+    }
+}
+
 /// `data` listener: resolve a waiting `next()` or buffer the chunk.
 extern "C" fn ns_readable_iter_on_data(
     closure: *const ClosureHeader,
@@ -468,19 +519,7 @@ extern "C" fn ns_readable_iter_on_data(
     let stream = stream.map(|stream| scope.root_nanbox_f64(stream));
     if let Some(pending) = iterator_shift_pending(iterator) {
         note_yield(iterator);
-        // Resolve the waiting `next()` with the same awaited-chunk handling the
-        // queued path (`readable_iterator_chunk_result`) uses, so a
-        // promise-valued chunk settles to its value instead of leaking as
-        // `{ value: Promise, done:false }`. `js_promise_resolve` does not
-        // assimilate thenables, so a promise chunk is adopted via
-        // `js_promise_resolve_with_promise`.
-        if crate::promise::js_value_is_promise(chunk) == 0 {
-            crate::promise::js_promise_resolve(pending, iterator_result(chunk, false));
-        } else {
-            let result = readable_iterator_chunk_result(chunk);
-            let inner = crate::value::js_nanbox_get_pointer(result) as *mut crate::promise::Promise;
-            crate::promise::js_promise_resolve_with_promise(pending, inner);
-        }
+        resolve_pull(pending, chunk);
     } else {
         iterator_enqueue(iterator, chunk);
     }
@@ -534,11 +573,15 @@ extern "C" fn ns_readable_iter_on_error(
     if iterator_is_done(iterator) {
         return f64::from_bits(TAG_UNDEFINED);
     }
-    iterator_set_error(iterator, reason);
-    if iterator_has_pending(iterator) {
-        iterator_mark_done(iterator);
-        iterator_remove_listeners(iterator);
-        iterator_reject_all_pending(iterator, reason);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let iterator = scope.root_nanbox_f64(iterator);
+    let reason = scope.root_nanbox_f64(reason);
+    iterator_set_error(iterator.get_nanbox_f64(), reason.get_nanbox_f64());
+    hand_out_rest_to_pulls(&iterator);
+    if iterator_has_pending(iterator.get_nanbox_f64()) {
+        iterator_mark_done(iterator.get_nanbox_f64());
+        iterator_remove_listeners(iterator.get_nanbox_f64());
+        iterator_reject_all_pending(iterator.get_nanbox_f64(), reason.get_nanbox_f64());
     }
     f64::from_bits(TAG_UNDEFINED)
 }
@@ -578,6 +621,7 @@ extern "C" fn ns_readable_iter_on_close(
         let reason = errored.unwrap_or_else(pipeline_premature_close_error);
         let reason = scope.root_nanbox_f64(reason);
         iterator_set_error(iterator.get_nanbox_f64(), reason.get_nanbox_f64());
+        hand_out_rest_to_pulls(&iterator);
         if iterator_has_pending(iterator.get_nanbox_f64()) {
             iterator_mark_done(iterator.get_nanbox_f64());
             iterator_remove_listeners(iterator.get_nanbox_f64());
@@ -980,11 +1024,14 @@ extern "C" fn ns_readable_iterator_next(
     }
 
     let closed = super::state_record::loop_reads_the_rest(stream.get_nanbox_f64());
+    let replaced = closed || super::state_record::sides_differ(stream.get_nanbox_f64());
+    // node's iterator is a generator: a pull behind one that waits waits too.
+    if replaced && iterator_has_pending(iterator.get_nanbox_f64()) {
+        return wait_for_chunk(&iterator, &stream, cut);
+    }
     // A stream with one live side is not `destroyed` in node, and its loop first
     // reads what a destroyed state still holds.
-    let half = cut
-        && super::state_record::sides_differ(stream.get_nanbox_f64())
-        && !writable_destroyed(stream.get_nanbox_f64());
+    let half = cut && replaced && !writable_destroyed(stream.get_nanbox_f64());
     if (closed || half) && readable_chunks_nonempty(stream.get_nanbox_f64()) {
         let undefined = f64::from_bits(TAG_UNDEFINED);
         let chunk = read_stream_with_size_arg(stream.get_nanbox_f64(), undefined);
@@ -998,9 +1045,7 @@ extern "C" fn ns_readable_iterator_next(
     // node's iterator also asks the writable side of a stream that was given
     // another state: its error rejects the loop, and once destroyed it lets the
     // loop end after what is buffered, as no 'end' has to come.
-    if (closed || super::state_record::sides_differ(stream.get_nanbox_f64()))
-        && (cut || !readable_chunks_nonempty(stream.get_nanbox_f64()))
-    {
+    if replaced && (cut || !readable_chunks_nonempty(stream.get_nanbox_f64())) {
         let error = writable_errored_value(stream.get_nanbox_f64())
             .or_else(|| iterator_stored_error(iterator.get_nanbox_f64()));
         if error.is_some()
@@ -1046,9 +1091,18 @@ extern "C" fn ns_readable_iterator_next(
         return readable_iterator_done();
     }
 
-    // Nothing available yet: hand back a pending promise that the next
-    // `data`/`end`/`error` event settles. Concurrent `next()` calls each enqueue
-    // their own promise (FIFO) — none is overwritten or dropped.
+    wait_for_chunk(&iterator, &stream, cut)
+}
+
+/// Nothing available yet: hand back a pending promise that the next
+/// `data`/`end`/`error` event settles. Concurrent `next()` calls each enqueue
+/// their own promise (FIFO) — none is overwritten or dropped.
+fn wait_for_chunk(
+    iterator: &crate::gc::RuntimeHandle<'_>,
+    stream: &crate::gc::RuntimeHandle<'_>,
+    cut: bool,
+) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
     let promise = crate::promise::js_promise_new();
     let promise = scope.root_raw_mut_ptr(promise);
     promise.with_mut_ptr(|p| iterator_push_pending(iterator.get_nanbox_f64(), p));
