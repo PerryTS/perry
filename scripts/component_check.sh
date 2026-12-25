@@ -72,8 +72,8 @@ cargo build --locked --profile perry-dev -p perry -p perry-runtime-static \
 cargo build --locked --profile perry-dev -p perry-wit --example componentize
 cargo build --locked --profile perry-dev -p perry-component-host --example component_wat
 export GC_EFFECTS_BIN="$CARGO_TARGET_DIR/perry-dev/perry-gc-effects"
-scripts/gc_call_effects/sidecars.sh "$CARGO_TARGET_DIR/perry-dev"
 finish instr
+# Staging the instrumented archives runs sidecars.sh over both variants and checks held calls.
 PERRY_INSTR_PACKAGES=runtime scripts/build_instr_runtime.sh '' perry-dev
 # The guest suite's wasm32 archive builds beside the native suites. Their
 # acceptance scripts set PERRY_NO_AUTO_OPTIMIZE=1, so perry links the prebuilt
