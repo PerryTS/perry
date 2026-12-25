@@ -35,10 +35,7 @@ pub(crate) fn copy_pod_local(
     let data_slot = ctx
         .func
         .alloca_entry_bytes_aligned(source.layout.size, source.layout.alignment);
-    let materialized_slot = ctx.func.alloca_entry(DOUBLE);
-    let undef = double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
-    ctx.func
-        .entry_allocas_push_store(DOUBLE, &undef, &materialized_slot);
+    let materialized_slot = new_materialized_slot(ctx);
 
     let current = ctx.block().load(DOUBLE, &source.materialized_slot);
     let current_bits = ctx.block().bitcast_double_to_i64(&current);
@@ -115,6 +112,16 @@ pub(crate) fn copy_pod_local(
         data_slot,
         materialized_slot,
     }))
+}
+
+/// The slot of the object that a record becomes when it leaves native storage,
+/// `undefined` until then. A declaration in a loop starts each round without one.
+pub(crate) fn new_materialized_slot(ctx: &mut FnCtx<'_>) -> String {
+    let slot = ctx.func.alloca_entry(DOUBLE);
+    let undef = double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
+    ctx.func.entry_allocas_push_store(DOUBLE, &undef, &slot);
+    ctx.block().store(DOUBLE, &undef, &slot);
+    slot
 }
 
 fn load_materialized_pod_field_path(
@@ -457,23 +464,42 @@ pub(crate) fn try_lower_pod_field_set(
     )))
 }
 
+/// Assignment copies the value into the record's native storage, like
+/// [`copy_pod_local`]. Every field is read and checked before the first is
+/// written: a getter or a failed check leaves the record as it was.
 pub(crate) fn lower_pod_local_reassignment(
     ctx: &mut FnCtx<'_>,
     local_id: u32,
     value: &Expr,
 ) -> Result<Option<String>> {
-    if !ctx.pod_records.contains_key(&local_id) {
+    let Some(local) = ctx.pod_records.get(&local_id).cloned() else {
         return Ok(None);
-    }
+    };
     let value_js = lower_expr(ctx, value)?;
-    ctx.pod_records.remove(&local_id);
-    if let Some(slot) = ctx.locals.get(&local_id).cloned() {
-        ctx.block().store(DOUBLE, &value_js, &slot);
+    let mut roots = crate::rooting::open_rooted_group(2);
+    let kept = roots.adopt_emitted(ctx, crate::rooting::Repr::Boxed, &value_js, true);
+    let handle = ctx.block().call(
+        I64,
+        "js_native_abi_check_pod_object",
+        &[(DOUBLE, &value_js)],
+    );
+    let object = roots.adopt_emitted(ctx, crate::rooting::Repr::Ptr, &handle, true);
+    let mut fields = Vec::with_capacity(local.layout.fields.len());
+    for field in &local.layout.fields {
+        let handle = roots.reread_emitted(ctx, object);
+        let value = load_materialized_pod_field_path(ctx, &handle, &field.path);
+        fields.push(strict_pod_copy_field(ctx, &value, field));
     }
-    if let Some(global_name) = ctx.module_globals.get(&local_id).cloned() {
-        let global_ref = format!("@{}", global_name);
-        emit_root_nanbox_store_on_block(ctx.block(), &value_js, &global_ref);
+    for (field, native) in local.layout.fields.iter().zip(&fields) {
+        store_pod_field_native(ctx, local_id, &local.data_slot, field, native);
     }
+    let undef = double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
+    ctx.block().store(DOUBLE, &undef, &local.materialized_slot);
+    if ctx.module_globals.contains_key(&local_id) {
+        materialize_pod_local(ctx, local_id, MaterializationReason::PodMaterialization)?;
+    }
+    let value_js = roots.reread_emitted(ctx, kept);
+    roots.release(ctx);
     record_pod_dynamic_fallback(
         ctx,
         "PodRecordLocalSet",
@@ -636,6 +662,7 @@ fn materialize_pod_parts(
     roots.release(ctx);
     let created_value = nanbox_pointer_inline(ctx.block(), &obj_handle);
     ctx.block().store(DOUBLE, &created_value, materialized_slot);
+    super::root_entry_alloca(ctx, materialized_slot);
     let materialized = LoweredValue::js_value(created_value.clone());
     ctx.record_lowered_value_with_access_mode(
         "PodRecordMaterialize",
