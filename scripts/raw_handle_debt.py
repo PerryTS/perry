@@ -73,6 +73,7 @@ is the deliberate boundary -- a text ratchet cannot tell a move from a rewrite.
 
 Usage:
     scripts/raw_handle_debt.py            # report, fail if above the baseline
+    scripts/raw_handle_debt.py --self-test --check  # both checks, one source scan
     scripts/raw_handle_debt.py --update   # rewrite the baseline (must go DOWN)
     scripts/raw_handle_debt.py --no-raise-vs <ref>   # ...and vs. the merge base
 """
@@ -108,11 +109,15 @@ ATTR_START = re.compile(r"\s*#\[")
 OUTLINE_MOD = re.compile(
     r"\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;"
 )
+# Reject only an unmistakably inline module; comments can separate the
+# tokens of an out-of-line declaration until the lexer blanks them.
+POSSIBLE_OUTLINE = re.compile(r"mod\b(?!\s+\w+\s*\{)")
 # Comments, strings and char literals hide braces from the item matcher.
+# Literal alternatives let the regex engine skip to a possible token start.
 LEX = re.compile(
     r"//[^\n]*|/\*[\s\S]*?\*/"
-    r"|b?r(#*)\"[\s\S]*?\"\1"
-    r"|b?\"(?:[^\"\\]|\\[\s\S])*\""
+    r"|(?:br|r)(#*)\"[\s\S]*?\"\1"
+    r'|(?:b"|")(?:[^"\\]|\\[\s\S])*"'
     r"|'(?:\\(?:u\{[0-9A-Fa-f_]+\}|x[0-9A-Fa-f]{2}|[\s\S])|[^\\'\n])'"
 )
 
@@ -131,16 +136,21 @@ def is_test_path(rel):
 
 def blank_literals(text):
     """`text` with comments/strings/char literals blanked (same length)."""
-    return LEX.sub(lambda m: re.sub(r"[^\n]", " ", m.group()), text)
+    def blank(match):
+        span = match[0]
+        if "\n" not in span:
+            return " " * len(span)
+        return re.sub(r"[^\n]", " ", span)
+
+    return LEX.sub(blank, text)
 
 
-def strip_cfg_test_items(text):
+def strip_cfg_test_items(text, blank):
     """`text` without the items a `#[cfg(test)]` attribute gates.
 
     An item ends at its first `;` or at the `}` matching its first `{`.
     Out-of-line `mod foo;` is handled at file level by `test_only_paths`.
     """
-    blank = blank_literals(text)
     out, pos = [], 0
     for m in CFG_TEST.finditer(blank):
         if m.start() < pos:
@@ -181,46 +191,48 @@ def strip_cfg_test_items(text):
     return "".join(out)
 
 
-def test_only_paths(files):
-    """Relative paths of files that are test code by name or by their `mod` line."""
-    skipped = set()
-    for f in files:
-        rel = f.relative_to(ROOT).as_posix()
-        if is_test_path(rel):
-            skipped.add(rel)
-            continue
-        text = blank_literals(f.read_text(encoding="utf-8", errors="replace"))
-        if INNER_CFG_TEST.search(text):
-            skipped.add(rel)
-        base = f.parent if f.name in ("mod.rs", "lib.rs", "main.rs") else f.parent / f.stem
-        for m in CFG_TEST.finditer(text):
-            d = OUTLINE_MOD.match(text, m.end())
-            if d:
-                name = d.group(1)
-                for cand in (base / f"{name}.rs", base / name / "mod.rs"):
-                    skipped.add(cand.relative_to(ROOT).as_posix())
-                sub = base / name
-                if sub.is_dir():
-                    skipped.update(
-                        q.relative_to(ROOT).as_posix() for q in sub.rglob("*.rs")
-                    )
-    return skipped
+def test_only_paths(f, blank):
+    """Relative paths gated by a file attribute or out-of-line module."""
+    if INNER_CFG_TEST.search(blank):
+        yield f.relative_to(ROOT).as_posix()
+    base = f.parent if f.name in ("mod.rs", "lib.rs", "main.rs") else f.parent / f.stem
+    for m in CFG_TEST.finditer(blank):
+        d = OUTLINE_MOD.match(blank, m.end())
+        if d:
+            name = d.group(1)
+            for cand in (base / f"{name}.rs", base / name / "mod.rs"):
+                yield cand.relative_to(ROOT).as_posix()
+            sub = base / name
+            if sub.is_dir():
+                for q in sub.rglob("*.rs"):
+                    yield q.relative_to(ROOT).as_posix()
 
 
 def count():
-    total, per_file = 0, {}
-    files = sorted(SRC.rglob("*.rs"))
-    skipped = test_only_paths(files)
-    for f in files:
+    per_file = {}
+    skipped = set(EXCLUDE)
+    for f in sorted(SRC.rglob("*.rs")):
         rel = f.relative_to(ROOT).as_posix()
-        if rel in EXCLUDE or rel in skipped:
+        if is_test_path(rel):
             continue
-        text = strip_cfg_test_items(f.read_text(encoding="utf-8", errors="replace"))
+        text = f.read_text(encoding="utf-8", errors="replace")
+        candidate = ".get_raw_" in text or ".across_" in text
+        if "cfg" in text and "test" in text:
+            if not candidate and "#![" not in text and not POSSIBLE_OUTLINE.search(text):
+                continue
+            blank = blank_literals(text)
+            skipped.update(test_only_paths(f, blank))
+            if candidate:
+                text = strip_cfg_test_items(text, blank)
+        if not candidate:
+            continue
         n = len(PAT.findall(text))
         if n:
             per_file[rel] = n
-            total += n
-    return total, per_file
+    # A module can sort before the parent that declares it test-only.
+    for rel in skipped:
+        per_file.pop(rel, None)
+    return sum(per_file.values()), per_file
 
 FILES = ROOT / "scripts" / "raw_handle_debt_files.txt"
 
@@ -454,13 +466,16 @@ def no_raise_vs(ref):
     return 0
 
 
-def self_test():
+def self_test(total, per_file):
     """Guard the gate against its own regressions.
 
     A ratchet whose matcher silently stops matching reports 0 and passes
     forever. Assert the pattern still fires on the shapes it exists to count,
     and still ignores the combinator that replaces them.
     """
+    import tempfile
+    from unittest.mock import patch
+
     must_match = [
         "let obj = obj_h.get_raw_mut_ptr::<ObjectHeader>();",
         "src_h.get_raw_const_ptr::<u8>()",
@@ -493,9 +508,28 @@ def self_test():
         "#[cfg(test)]\nfn helper() { c.get_raw_const_ptr::<T>(); }\n"
         "fn prod2() { d.get_raw_const_ptr::<T>(); }\n"
     )
-    if len(PAT.findall(strip_cfg_test_items(sample))) != 2:
+    if len(PAT.findall(strip_cfg_test_items(sample, blank_literals(sample)))) != 2:
         print("self-test FAILED: #[cfg(test)] items are not skipped exactly")
         return 1
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        (root / "child.rs").write_text(must_match[0], encoding="utf-8")
+        (root / "lib.rs").write_text(
+            "#[cfg(/* note */ test)] mod child;\n" + sample, encoding="utf-8"
+        )
+        (root / "plain.rs").write_text(must_match[1], encoding="utf-8")
+        (root / "inline.rs").write_text("#[cfg(test)] mod probes { fn probe() {} }", encoding="utf-8")
+        (root / "parent.rs").write_text("#[cfg(test)] mod /* name */ nested;", encoding="utf-8")
+        (root / "parent").mkdir()
+        (root / "parent/nested.rs").write_text(must_match[0], encoding="utf-8")
+        with patch.multiple(__name__, ROOT=root, SRC=root), \
+                patch(__name__ + ".blank_literals", wraps=blank_literals) as lex:
+            if count() != (3, {"lib.rs": 2, "plain.rs": 1}):
+                print("self-test FAILED: a later module declaration must exclude its test child")
+                return 1
+            if lex.call_count != 2:
+                print("self-test FAILED: expected one lexer pass per possible out-of-line parent")
+                return 1
     for rel, want in (
         ("crates/perry-runtime/src/set_tests.rs", True),
         ("crates/perry-runtime/src/a/tests.rs", True),
@@ -509,7 +543,6 @@ def self_test():
     if not SRC.is_dir():
         print(f"self-test FAILED: source tree missing at {SRC}")
         return 1
-    total, per_file = count()
     if total == 0 or not per_file:
         print("self-test FAILED: counted zero sites -- the walk is broken")
         return 1
@@ -689,7 +722,11 @@ def self_test():
 
 def main():
     if "--self-test" in sys.argv:
-        return self_test()
+        counts = count()
+        status = self_test(*counts)
+        if status or "--check" not in sys.argv:
+            return status
+        return check(*counts)
     if "--no-raise-vs" in sys.argv:
         i = sys.argv.index("--no-raise-vs")
         if i + 1 >= len(sys.argv) or sys.argv[i + 1].startswith("--"):
@@ -720,6 +757,10 @@ def main():
         print(f"baseline set to {total}" + (f" (was {prev})" if prev is not None else ""))
         print(f"per-module ceilings rewritten: {len(per_file)} entries")
         return 0
+    return check(total, per_file)
+
+
+def check(total, per_file):
     if not BASELINE.exists():
         print(f"no baseline; run --update. current={total}")
         return 1
