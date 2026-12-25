@@ -1,0 +1,3 @@
+main: wrong 0
+main: wrong 0 | worker: wrong 0, exit 0
+left, exit 0

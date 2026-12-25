@@ -8,12 +8,13 @@
 
 use notify::event::{ModifyKind, RenameMode};
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+use perry_ffi::agent_post::{current_agent, register_retire_hook};
 use perry_ffi::{
     alloc_closure, alloc_string, build_object_shape, closure_capture_f64, drop_handle,
     error_value_with_code, gc_register_mutable_root_scanner_named, get_handle, iter_handles_of_mut,
     js_array_alloc, js_array_get, js_array_length, js_array_push, js_function_info,
     js_object_alloc_with_shape, js_object_set_field, notify_main_thread, object_field_by_name,
-    read_string, register_aux_event_pump, register_handle, set_closure_capture_f64, ErrorKind,
+    read_string, register_agent_event_pump, register_handle, set_closure_capture_f64, ErrorKind,
     GcRootVisitor, Handle, JsClosure, JsPromise, JsString, JsThis, JsValue, Promise,
     RawClosureHeader, StringHeader, TransientRootScope,
 };
@@ -143,6 +144,8 @@ enum Pending {
 
 #[derive(Clone, Debug)]
 struct PendingItem {
+    /// The JS thread that subscribed: only it may run the callback.
+    agent: u64,
     queued_at: Instant,
     event: Pending,
 }
@@ -157,6 +160,8 @@ struct SnapshotEntry {
 type Snapshot = BTreeMap<String, SnapshotEntry>;
 
 struct Subscription {
+    /// The JS thread that subscribed, whose heap holds the callback.
+    agent: u64,
     // Dropping notify's watcher stops its OS resource and joins its worker.
     _watcher: RecommendedWatcher,
     root: PathBuf,
@@ -173,6 +178,7 @@ struct Subscription {
 /// the address passed to `subscribe` after a copying collection. The handle is
 /// stable while this slot is rewritten by the registered root scanner.
 struct CallbackRoot {
+    agent: u64,
     callback: i64,
 }
 
@@ -186,9 +192,11 @@ static REGISTERED: Once = Once::new();
 const BATCH_WINDOW: Duration = Duration::from_millis(10);
 
 fn ensure_registered() {
+    // Each JS thread collects its own heap, so each registers the scanner.
+    gc_register_mutable_root_scanner_named("perry-ext-parcel-watcher", scan_subscription_roots);
     REGISTERED.call_once(|| {
-        gc_register_mutable_root_scanner_named("perry-ext-parcel-watcher", scan_subscription_roots);
-        register_aux_event_pump(
+        register_retire_hook(remove_subscriptions_of);
+        register_agent_event_pump(
             js_parcel_watcher_process_pending,
             js_parcel_watcher_has_active,
         );
@@ -196,8 +204,11 @@ fn ensure_registered() {
 }
 
 fn scan_subscription_roots(visitor: &mut GcRootVisitor<'_>) {
+    let agent = current_agent();
     iter_handles_of_mut::<CallbackRoot, _>(|root| {
-        visitor.visit_i64_slot(&mut root.callback);
+        if root.agent == agent {
+            visitor.visit_i64_slot(&mut root.callback);
+        }
     });
 }
 
@@ -215,8 +226,9 @@ fn schedule_batch_wake() {
     });
 }
 
-fn queue_pending(event: Pending) {
+fn queue_pending(agent: u64, event: Pending) {
     PENDING.lock().unwrap().push(PendingItem {
+        agent,
         queued_at: Instant::now(),
         event,
     });
@@ -606,23 +618,25 @@ fn fire_error(id: u64, message: &str) -> bool {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_parcel_watcher_process_pending() -> i32 {
     let now = Instant::now();
+    let agent = current_agent();
     let ready = {
         let mut queue = PENDING.lock().unwrap();
         let mut ready = Vec::new();
         let mut waiting = Vec::new();
         for item in std::mem::take(&mut *queue) {
-            if now.duration_since(item.queued_at) >= BATCH_WINDOW {
+            if item.agent == agent && now.duration_since(item.queued_at) >= BATCH_WINDOW {
                 ready.push(item.event);
             } else {
                 waiting.push(item);
             }
         }
+        // Another thread's events wait for that thread, which their own wake reaches.
+        if waiting.iter().any(|item| item.agent == agent) {
+            schedule_batch_wake();
+        }
         *queue = waiting;
         ready
     };
-    if !PENDING.lock().unwrap().is_empty() {
-        schedule_batch_wake();
-    }
     let mut changes_by_id = BTreeMap::<u64, Vec<Change>>::new();
     let mut errors = Vec::new();
     for item in ready {
@@ -685,12 +699,15 @@ pub extern "C" fn js_parcel_watcher_process_pending() -> i32 {
     fired
 }
 
-/// Return non-zero while a live subscription owns an OS watcher.
+/// Return non-zero while a live subscription of this JS thread owns an OS watcher.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_parcel_watcher_has_active() -> i32 {
     SUBSCRIPTIONS
         .lock()
-        .map(|subscriptions| i32::from(!subscriptions.is_empty()))
+        .map(|subscriptions| {
+            let agent = current_agent();
+            i32::from(subscriptions.values().any(|entry| entry.agent == agent))
+        })
         .unwrap_or(0)
 }
 
@@ -751,6 +768,7 @@ pub unsafe extern "C" fn js_parcel_watcher_subscribe(
             }
         };
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        let agent = current_agent();
         let active = Arc::new(AtomicBool::new(true));
         let callback_active = active.clone();
         let watched_root = root.clone();
@@ -763,11 +781,11 @@ pub unsafe extern "C" fn js_parcel_watcher_subscribe(
                     NATIVE_EVENT_COUNT.fetch_add(1, Ordering::Relaxed);
                     let changes = changes_from_notify(event);
                     if !changes.is_empty() {
-                        queue_pending(Pending::Changes(id, changes));
+                        queue_pending(agent, Pending::Changes(id, changes));
                     }
                 }
                 Err(error) if is_skipped_descendant(&watched_root, &error) => {}
-                Err(error) => queue_pending(Pending::Error(id, error.to_string())),
+                Err(error) => queue_pending(agent, Pending::Error(id, error.to_string())),
             }
         }) {
             Ok(watcher) => watcher,
@@ -780,10 +798,11 @@ pub unsafe extern "C" fn js_parcel_watcher_subscribe(
             promise.reject_string(&format!("Unable to watch {}: {error}", root.display()));
             return raw;
         }
-        let callback_handle = register_handle(CallbackRoot { callback });
+        let callback_handle = register_handle(CallbackRoot { agent, callback });
         SUBSCRIPTIONS.lock().unwrap().insert(
             id,
             Subscription {
+                agent,
                 _watcher: watcher,
                 root,
                 callback_handle,
@@ -827,6 +846,20 @@ extern "C" fn subscription_unsubscribe(closure: *const RawClosureHeader, _this: 
     let raw = promise.as_raw();
     promise.resolve_undefined();
     f64::from_bits(JsValue::from_object_ptr(raw).bits())
+}
+
+/// A JS thread that ends stops its watchers. Runs no JS.
+extern "C" fn remove_subscriptions_of(agent: u64) {
+    let ids: Vec<u64> = SUBSCRIPTIONS
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(_, entry)| entry.agent == agent)
+        .map(|(id, _)| *id)
+        .collect();
+    for id in ids {
+        remove_subscription(id);
+    }
 }
 
 fn remove_subscription(id: u64) {
