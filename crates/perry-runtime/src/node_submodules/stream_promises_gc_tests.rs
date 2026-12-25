@@ -5,6 +5,7 @@
 //! address cannot pass as the live object.
 use super::*;
 use crate::gc::RuntimeHandleScope;
+use crate::object::{js_object_alloc, js_object_set_field_by_name};
 use std::cell::{Cell, RefCell};
 
 thread_local! {

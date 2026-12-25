@@ -2271,33 +2271,12 @@ pub(crate) fn js_node_stream_hidden_error_after_read(stream: f64) -> Option<f64>
     readable_hidden_error(stream)
 }
 
-pub(crate) fn js_node_stream_is_classic_stream(stream: f64) -> bool {
-    get_hidden_value(stream, hidden_readable_flag_key()).is_some()
-        || get_hidden_value(stream, hidden_writable_flag_key()).is_some()
-}
-
 pub(crate) fn js_node_stream_has_readable_side(stream: f64) -> bool {
     get_hidden_value(stream, hidden_readable_flag_key()).is_some()
 }
 
 pub(crate) fn js_node_stream_has_writable_side(stream: f64) -> bool {
     get_hidden_value(stream, hidden_writable_flag_key()).is_some()
-}
-
-pub(crate) fn js_node_stream_readable_side_done(stream: f64) -> bool {
-    !js_node_stream_has_readable_side(stream)
-        || stream_hidden_ended(stream)
-        || has_truthy_hidden(stream, hidden_end_emitted_key())
-}
-
-/// 'finish' was emitted, or cannot come any more to a closed stream that had
-/// ended with nothing left to write.
-pub(crate) fn js_node_stream_writable_side_done(stream: f64) -> bool {
-    !js_node_stream_has_writable_side(stream)
-        || has_truthy_hidden(stream, hidden_finish_emitted_key())
-        || has_truthy_hidden(stream, Slot::Closed)
-            && writable_side_ended(stream)
-            && writable_length(stream) == 0.0
 }
 
 #[cfg(test)]

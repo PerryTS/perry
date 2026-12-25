@@ -336,179 +336,38 @@ fn add_rooted_listener(
     add_stream_listener_for_event(stream.get_nanbox_f64(), event, listener.get_nanbox_f64());
 }
 
-pub(super) fn add_finished_once_listeners(
-    stream: f64,
-    callback: f64,
-    watch_finish: bool,
-    watch_close: bool,
-) {
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let stream = scope.root_nanbox_f64(stream);
-    let callback = scope.root_nanbox_f64(callback);
-    let not_called = scope.root_nanbox_f64(f64::from_bits(TAG_FALSE));
-    let listener = rooted_closure(
-        &scope,
-        crate::fn_info!(ns_finished_error_false_close, 0; with_declared(0)),
-        &[&stream, &callback, &not_called],
-    );
-    if watch_finish {
-        add_rooted_listener(&stream, b"finish", &listener);
-    }
-    if watch_close {
-        add_rooted_listener(&stream, b"close", &listener);
-    } else {
-        add_finished_error_listener(&stream, &listener);
-    }
-}
-
-/// `finished()`'s `'error'` listener: the error goes to its callback, once.
-/// It stays after that, as node's does, so a later error is not unhandled.
-/// Its capture is the completion listener, which holds the once flag.
-extern "C" fn ns_finished_error(
-    closure: *const ClosureHeader,
-    _this: crate::closure::JsThis,
-    error: f64,
-) -> f64 {
-    if closure.is_null() {
-        return f64::from_bits(TAG_UNDEFINED);
-    }
-    let completion = crate::closure::closure_capture_ref(closure, 0) as *mut ClosureHeader;
-    if js_closure_get_capture_f64(completion, 2).to_bits() != TAG_TRUE {
-        crate::closure::js_closure_set_capture_f64(completion, 2, f64::from_bits(TAG_TRUE));
-        let stream = js_closure_get_capture_f64(completion, 0);
-        let callback = js_closure_get_capture_f64(completion, 1);
-        call_listener_args(stream, callback, &[error]);
-    }
-    f64::from_bits(TAG_UNDEFINED)
-}
-
-/// Hand the stream's error to the callback of `completion`, one of the
-/// listeners above, unless it has run.
-fn add_finished_error_listener(
-    stream: &crate::gc::RuntimeHandle<'_>,
-    completion: &crate::gc::RuntimeHandle<'_>,
-) {
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let listener = rooted_closure(
-        &scope,
-        crate::fn_info!(ns_finished_error, 1; with_declared(1)),
-        &[completion],
-    );
-    add_rooted_listener(stream, b"error", &listener);
-}
-
-pub(super) fn add_finished_signal_abort_listener(stream: f64, signal: f64, callback: f64) {
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let stream = scope.root_nanbox_f64(stream);
-    let signal = scope.root_nanbox_f64(signal);
-    let callback = scope.root_nanbox_f64(callback);
-    let not_called = scope.root_nanbox_f64(f64::from_bits(TAG_FALSE));
-    let listener = rooted_closure(
-        &scope,
-        crate::fn_info!(ns_finished_signal_abort, 0; with_declared(0)),
-        &[&stream, &callback, &not_called, &signal],
-    );
-    if signal_is_aborted(signal.get_nanbox_f64()) {
-        crate::builtins::js_queue_microtask(raw_ptr_from_value(listener.get_nanbox_f64()) as i64);
-        return;
-    }
-    let abort = literal_string_value(b"abort");
-    let Some(signal_obj) = object_ptr_from_value(signal.get_nanbox_f64()) else {
-        return;
-    };
-    crate::event_target_hook_slots::js_abort_signal_add_listener(
-        signal_obj,
-        abort,
-        listener.get_nanbox_f64(),
-    );
-}
-
-pub(super) fn add_finished_cleanup_completion_listener(stream: f64, callback: f64) {
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let stream = scope.root_nanbox_f64(stream);
-    let callback = scope.root_nanbox_f64(callback);
-    let not_called = scope.root_nanbox_f64(f64::from_bits(TAG_FALSE));
-    let listener = rooted_closure(
-        &scope,
-        crate::fn_info!(ns_finished_default_completion, 0; with_declared(0)),
-        &[&stream, &callback, &not_called],
-    );
-    add_rooted_listener(&stream, b"end", &listener);
-    add_rooted_listener(&stream, b"finish", &listener);
-    add_finished_error_listener(&stream, &listener);
-    add_rooted_listener(&stream, b"close", &listener);
-    let has = |slot| has_truthy_hidden(stream.get_nanbox_f64(), slot);
-    // An empty stream whose end nobody read is not closed in node.
-    if js_node_stream_has_readable_side(stream.get_nanbox_f64())
-        && readable_side_flag(stream.get_nanbox_f64(), Slot::Closed)
-        && (!has(Slot::EndEmitted) || has(Slot::Disturbed))
-    {
-        let job = rooted_closure(
-            &scope,
-            crate::fn_info!(ns_finished_closed_before, 0),
-            &[&listener],
-        );
-        crate::builtins::js_queue_next_tick(raw_ptr_from_value(job.get_nanbox_f64()) as i64);
-    }
-}
-
-/// `stream.finished(stream, [options], cb)` callback form. This slice covers
-/// focused option paths:
-///
-/// - `{ error: false }`: do not install an error listener, but `close` still
-///   observes the stream's stored error and calls the callback.
-/// - `{ readable: false }`: ignore the readable side and call back when the
-///   writable side emits `finish`.
+/// `stream.finished(stream, [options], callback)`. Answers the function that
+/// takes the listeners off again.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_finished(args: *const crate::array::ArrayHeader) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let args = rooted_args_copy(&scope, args);
-    let len = rooted_array_len(&args);
-    if len < 2 {
-        return f64::from_bits(TAG_UNDEFINED);
-    }
-    let stream = scope.root_nanbox_f64(rooted_array_at(&args, 0));
-    let options = scope.root_nanbox_f64(f64::from_bits(TAG_UNDEFINED));
-    let callback = scope.root_nanbox_f64(rooted_array_at(&args, 1));
-    if len >= 3 && is_pipeline_options_arg(rooted_array_at(&args, 1)) {
-        options.set_nanbox_f64(rooted_array_at(&args, 1));
-        callback.set_nanbox_f64(rooted_array_at(&args, 2));
-    }
-    if !is_callable_value(callback.get_nanbox_f64()) {
-        return f64::from_bits(TAG_UNDEFINED);
-    }
-    follow_replaced_state(stream.get_nanbox_f64());
-    let error_key = crate::runtime_state_key!(b"error");
-    let watch_close = get_hidden_value(options.get_nanbox_f64(), error_key)
-        .is_some_and(|v| v.to_bits() == TAG_FALSE);
-    let readable_key = crate::runtime_state_key!(b"readable");
-    let watch_finish = get_hidden_value(options.get_nanbox_f64(), readable_key)
-        .is_some_and(|v| v.to_bits() == TAG_FALSE);
-    if watch_close || watch_finish {
-        add_finished_once_listeners(
-            stream.get_nanbox_f64(),
-            callback.get_nanbox_f64(),
-            watch_finish,
-            watch_close,
-        );
+    let arg = |i| {
+        if i < rooted_array_len(&args) {
+            rooted_array_at(&args, i)
+        } else {
+            f64::from_bits(TAG_UNDEFINED)
+        }
+    };
+    let stream = scope.root_nanbox_f64(arg(0));
+    let has_options = !is_callable_value(arg(1));
+    let options = scope.root_nanbox_f64(if has_options {
+        arg(1)
     } else {
-        // The default callback form observes normal stream completion too.
-        // A shared once-guard makes the first terminal event sufficient for
-        // this lightweight stream model and prevents the duplex sequence
-        // (`finish`, `end`, `close`) from invoking the callback repeatedly.
-        add_finished_cleanup_completion_listener(
-            stream.get_nanbox_f64(),
-            callback.get_nanbox_f64(),
-        );
+        f64::from_bits(TAG_UNDEFINED)
+    });
+    let callback = scope.root_nanbox_f64(arg(if has_options { 2 } else { 1 }));
+    // A LazyTransform (crypto) carries no stream flags until first use.
+    ensure_lazy_stream(stream.get_nanbox_f64());
+    // shortcut: a web stream is not watched, until it has an `eos()` of its own.
+    if !is_callable_value(callback.get_nanbox_f64())
+        || !eos::is_node_stream(stream.get_nanbox_f64())
+    {
+        return f64::from_bits(TAG_UNDEFINED);
     }
-    if let Some(signal) = options_signal(options.get_nanbox_f64()) {
-        add_finished_signal_abort_listener(
-            stream.get_nanbox_f64(),
-            signal,
-            callback.get_nanbox_f64(),
-        );
-    }
-    f64::from_bits(TAG_UNDEFINED)
+    let sides = eos::EosOptions::of(options.get_nanbox_f64(), false);
+    let signal = options_signal(options.get_nanbox_f64());
+    eos::eos(&stream, &sides, signal, &callback)
 }
 
 /// `stream.pipeline(...streams, cb)` wires classic streams end-to-end and

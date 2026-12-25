@@ -376,7 +376,7 @@ fn pipeline_destination_closed(stage: f64) -> bool {
 }
 
 /// The error of either side, that of the writable one first.
-fn stage_error(stage: f64) -> Option<f64> {
+pub(super) fn stage_error(stage: f64) -> Option<f64> {
     writable_errored_value(stage).or_else(|| errored_value(stage))
 }
 
