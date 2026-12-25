@@ -2,11 +2,11 @@
 
 use anyhow::{anyhow, Result};
 use perry_hir::{Import, ModuleKind};
-use std::fs;
+use perry_parser::reads::{self, AskPath};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 
-use super::super::CompilationContext;
+use super::ModuleWalk;
 
 fn import_target(specifier: &str) -> Option<&str> {
     let (path, query) = specifier.split_once('?')?;
@@ -30,7 +30,7 @@ fn source_path(target: &str, importer_path: &Path) -> Option<PathBuf> {
 /// so whitespace trimming or inferred semicolon insertion can change its
 /// meaning. Relative targets use the current module, not the graph entry.
 pub(super) fn resolve(
-    ctx: &CompilationContext,
+    ctx: &ModuleWalk<'_>,
     importer_path: &Path,
     import: &mut Import,
     pending: &mut Vec<PathBuf>,
@@ -41,7 +41,7 @@ pub(super) fn resolve(
     let Some(source_path) = source_path(target, importer_path) else {
         return Ok(false);
     };
-    let script = fs::read_to_string(&source_path)
+    let script = reads::read_to_string(&source_path)
         .map_err(|e| anyhow!("Failed to read {}: {}", source_path.display(), e))?;
     let literal = serde_json::to_string(&script).map_err(|e| {
         anyhow!(
@@ -56,7 +56,7 @@ pub(super) fn resolve(
     import.source.hash(&mut hasher);
     script.hash(&mut hasher);
     let filename = format!("script-string-{:016x}.ts", hasher.finish());
-    let dir = ctx.cache_dir.join("synthetic-modules");
+    let dir = ctx.config.cache_dir.join("synthetic-modules");
     super::super::cache_files::create_dir_all(&dir)
         .map_err(|e| anyhow!("Failed to create {}: {}", dir.display(), e))?;
     let synthetic_path = dir.join(filename);
@@ -65,7 +65,7 @@ pub(super) fn resolve(
         format!("export default {};\n", literal),
     )
     .map_err(|e| anyhow!("Failed to write {}: {}", synthetic_path.display(), e))?;
-    let canonical = synthetic_path.canonicalize().map_err(|e| {
+    let canonical = synthetic_path.ask_canonicalize().map_err(|e| {
         anyhow!(
             "Failed to canonicalize synthetic module {}: {}",
             synthetic_path.display(),

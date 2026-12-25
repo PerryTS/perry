@@ -839,7 +839,8 @@ static STDIN_REMOVE_ALL_FN: std::sync::atomic::AtomicPtr<()> =
 
 /// Encoding set via `process.stdin.setEncoding(enc)`. `None` — Node's default —
 /// means `data` chunks arrive as **Buffers**, not strings.
-static STDIN_ENCODING: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+/// Otherwise the encoding's buffer tag (`js_encoding_tag_from_value`).
+static STDIN_ENCODING: std::sync::Mutex<Option<i32>> = std::sync::Mutex::new(None);
 
 /// True once `setEncoding` has been called; readline's pump consults this too, so
 /// both stdin delivery paths agree on Buffer-vs-string.
@@ -847,52 +848,51 @@ pub fn stdin_has_encoding() -> bool {
     STDIN_ENCODING.lock().map(|e| e.is_some()).unwrap_or(false)
 }
 
-/// Incremental UTF-8 decode state for `process.stdin`, live once
+/// Incremental decode state for `process.stdin`, live once
 /// `setEncoding` has been called (#9490).
 ///
 /// `process.stdin` is a process-global stream, so one decoder serves both
 /// delivery paths (the runtime's own pump and perry-stdlib's readline pump)
 /// and `read()`. Only one of those is ever active for a given program, and
-/// sharing the state is what lets a code point split across a chunk boundary
+/// sharing the state is what lets a character split across a chunk boundary
 /// survive whichever path picks the halves up.
 static STDIN_DECODER: std::sync::Mutex<crate::utf8_stream_decoder::Utf8StreamDecoder> =
     std::sync::Mutex::new(crate::utf8_stream_decoder::Utf8StreamDecoder::new());
 
 /// Decode raw stdin bytes under the active `setEncoding`, holding back a
-/// trailing incomplete sequence for the next chunk. Returns `None` when the
-/// whole chunk was absorbed into the held partial — Node emits no `'data'`
-/// event for that.
-fn stdin_decode_encoded(chunk: &[u8]) -> Option<String> {
-    let decoded = match STDIN_DECODER.lock() {
-        Ok(mut d) => d.write(chunk),
-        // A poisoned decoder must not silently drop input; fall back to the
-        // one-shot lossy decode, which is correct except across a boundary.
-        Err(_) => String::from_utf8_lossy(chunk).into_owned(),
+/// trailing incomplete group for the next chunk unless this is the `end`.
+/// Returns `None` when there is no text: Node emits no `'data'` event for that.
+fn stdin_decode_encoded(chunk: &[u8], end: bool) -> Option<f64> {
+    use crate::utf8_stream_decoder::Grouping;
+    let encoding = STDIN_ENCODING.lock().ok().and_then(|encoding| *encoding)?;
+    let bytes = match Grouping::of_encoding(encoding) {
+        Some(grouping) => {
+            let mut decoder = STDIN_DECODER
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if end {
+                decoder.take_all(chunk, grouping)
+            } else {
+                decoder.take_complete(chunk, grouping)
+            }
+        }
+        None => chunk.into(),
     };
-    if decoded.is_empty() {
-        None
-    } else {
-        Some(decoded)
+    if bytes.is_empty() {
+        return None;
     }
+    let text = crate::buffer::decode_bytes_to_string(&bytes, encoding)
+        .unwrap_or_else(|error| error.throw());
+    Some(f64::from_bits(
+        crate::value::JSValue::string_ptr(text).bits(),
+    ))
 }
 
-fn string_jsvalue(s: &str) -> f64 {
-    let sh = crate::string::js_string_from_bytes(s.as_ptr(), s.len() as u32);
-    f64::from_bits(crate::value::JSValue::string_ptr(sh).bits())
-}
-
-/// End-of-stream flush: a held incomplete sequence becomes one U+FFFD,
-/// delivered as its own final `'data'` chunk before `'end'` (Node's
+/// End-of-stream flush: the text of a held incomplete group, delivered as its
+/// own final `'data'` chunk before `'end'` (Node's
 /// `StringDecoder.prototype.end`, and how Node's Readable emits it).
 pub fn stdin_encoding_flush_jsvalue() -> Option<f64> {
-    if !stdin_has_encoding() {
-        return None;
-    }
-    let flushed = STDIN_DECODER.lock().ok()?.end(None);
-    if flushed.is_empty() {
-        return None;
-    }
-    Some(string_jsvalue(&flushed))
+    stdin_decode_encoded(&[], true)
 }
 
 /// A `data` chunk as Node delivers it: a Buffer by default, a decoded string
@@ -900,25 +900,12 @@ pub fn stdin_encoding_flush_jsvalue() -> Option<f64> {
 /// the bytes were absorbed into the decoder's held partial.
 pub fn stdin_chunk_jsvalue_opt(chunk: &[u8]) -> Option<f64> {
     if stdin_has_encoding() {
-        return stdin_decode_encoded(chunk).map(|s| string_jsvalue(&s));
+        return stdin_decode_encoded(chunk, false);
     }
-    Some(stdin_chunk_jsvalue(chunk))
-}
-
-/// A `data` chunk as Node delivers it: a Buffer by default, a string once an
-/// encoding is set.
-///
-/// #9490: the encoded arm used to hand the raw bytes to
-/// `js_string_from_bytes`, which validates nothing — it memcpy's them into
-/// the string payload and counts UTF-16 units with a WTF-8-shaped walk. Bytes
-/// 0..255 therefore came out as 158 code units with zero U+FFFD, high bytes
-/// passed through raw, where Node yields 256 units and 128 replacements.
-pub fn stdin_chunk_jsvalue(chunk: &[u8]) -> f64 {
-    if stdin_has_encoding() {
-        let decoded = stdin_decode_encoded(chunk).unwrap_or_default();
-        return string_jsvalue(&decoded);
-    }
-    crate::buffer::bytes::from_slice(crate::buffer::bytes::Brand::Buffer, chunk)
+    Some(crate::buffer::bytes::from_slice(
+        crate::buffer::bytes::Brand::Buffer,
+        chunk,
+    ))
 }
 
 /// `process.stdin.setEncoding(enc)`. Was a no-op stub, which forced every `data`
@@ -933,7 +920,11 @@ extern "C" fn process_stdin_set_encoding(
 ) -> f64 {
     let name = stdin_event_name(encoding).unwrap_or_default();
     if let Ok(mut e) = STDIN_ENCODING.lock() {
-        *e = if name.is_empty() { None } else { Some(name) };
+        *e = (!name.is_empty()).then(|| crate::buffer::js_encoding_tag_from_value(encoding));
+    }
+    // A new encoding starts a new decoder.
+    if let Ok(mut decoder) = STDIN_DECODER.lock() {
+        decoder.reset();
     }
     stdin_this_value()
 }
@@ -1519,14 +1510,13 @@ extern "C" fn process_stdin_read(
         }
         return f64::from_bits(crate::value::TAG_NULL);
     }
-    // #9490: pull mode ("readable" + read()) shares the stream decoder, so a
-    // code point split across two reads is reassembled instead of becoming
-    // two replacement characters.
-    let s = if stdin_has_encoding() {
-        stdin_decode_encoded(&bytes).unwrap_or_default()
-    } else {
-        String::from_utf8_lossy(&bytes).into_owned()
-    };
+    // Pull mode ("readable" + read()) shares the stream decoder, so a
+    // character split across two reads is reassembled.
+    if stdin_has_encoding() {
+        return stdin_decode_encoded(&bytes, false)
+            .unwrap_or(f64::from_bits(crate::value::TAG_NULL));
+    }
+    let s = String::from_utf8_lossy(&bytes).into_owned();
     let sh = crate::string::js_string_from_bytes(s.as_ptr(), s.len() as u32);
     // Nanbox as a STRING value (not a generic object pointer) so JS sees a
     // real string from `read()` — `typeof` / `+` / `!== null` all rely on this.
@@ -1690,12 +1680,11 @@ fn maybe_fire_stdin_end() {
     if has_bytes {
         return;
     }
-    // #9490: a sequence left incomplete at EOF is flushed as one U+FFFD, in
-    // its own final `'data'` event, BEFORE `'end'`.
+    // A group left incomplete at EOF is flushed in its own final `'data'` event, BEFORE `'end'`.
     //
     // Only when a `data` listener exists to receive it: in pull mode the
     // flush belongs to the consumer's last `read()`, and taking it here would
-    // consume the decoder state and drop the replacement character.
+    // consume the decoder state and drop its text.
     let has_data_listener = STDIN_DATA_LISTENERS
         .lock()
         .map(|l| !l.is_empty())

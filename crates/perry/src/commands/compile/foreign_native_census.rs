@@ -2,7 +2,7 @@
 use super::CompilationContext;
 use std::borrow::Cow;
 
-fn links_foreign_native_code(ctx: &CompilationContext) -> bool {
+pub(super) fn links_foreign_native_code(ctx: &CompilationContext) -> bool {
     !ctx.native_addons.is_empty() || !ctx.native_libraries.is_empty()
 }
 
@@ -20,13 +20,15 @@ pub(super) fn census(ctx: &CompilationContext) -> Cow<'_, perry_hir::ProtoCensus
     Cow::Owned(census)
 }
 
-/// Install the program's census for lowering as [`census`] reads it, without
-/// copying it per module. True when an installed answer changed.
-pub(super) fn install_for_lowering(ctx: &CompilationContext) -> bool {
-    perry_hir::install_lowering_proto_census_linked(
-        &ctx.proto_census,
-        links_foreign_native_code(ctx),
-    )
+/// Install the program's census, with the module `added` in, for lowering as
+/// [`census`] reads it, without copying it per module. `linked`: the program
+/// links foreign native code. True when an installed answer changed.
+pub(super) fn install_for_lowering(
+    proto: &perry_hir::ProtoCensus,
+    added: &perry_hir::ProtoCensus,
+    linked: bool,
+) -> bool {
+    perry_hir::install_lowering_proto_census_linked(proto, added, linked)
 }
 
 pub(super) fn report(census: &perry_hir::ProtoCensus) {

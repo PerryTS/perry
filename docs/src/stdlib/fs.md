@@ -37,8 +37,15 @@ The stream emits `end` once before any automatic `close`; explicit `destroy()` o
 `close()` still closes its descriptor. Deferred `writeFile` operations await the
 iterator's real completion and yield to native read callbacks between chunks.
 A caller-supplied destination descriptor remains open, while a path destination
-is owned and closed by the write operation. Callback and promise forms share
-these consumption and ownership rules.
+is owned and closed by the write operation.
+
+The promise forms, `FileHandle` and the callback form of `writeFile()` read a stream
+or an iterable (Node refuses it in the callback form). The callback form of
+`appendFile()` and the sync forms take a string, a `Buffer`, a typed array or a
+`DataView`. `appendFile()` accepts what `writeFile()` accepts, and writes
+to a descriptor or a `FileHandle` at its current position. The bytes of a view are
+held from the call on, so a later transfer of its buffer does not change the file.
+`FileHandle.close()` waits for the writes that still use the handle.
 
 ## File Information
 

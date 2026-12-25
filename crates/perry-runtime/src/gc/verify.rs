@@ -431,6 +431,7 @@ pub(super) fn verify_old_to_young_edges_covered() -> OldYoungEdgeVerifyStats {
 
 /// A set remembered bit that does not lie on a remembered-bit slot of a live
 /// old arena object.
+#[cfg(any(test, debug_assertions))]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) struct StrayRememberedBits {
     pub(super) bits: usize,
@@ -438,6 +439,26 @@ pub(super) struct StrayRememberedBits {
     /// First stray slot, the header of the old object enclosing it (0 when
     /// the word lies in no live object: a hole or a dead header) and its word.
     pub(super) first: Option<(usize, usize, u64)>,
+}
+
+/// The live old objects as `(header, size)`, by address. The arena walk names
+/// them block by block, and a later block may lie below an earlier one.
+#[cfg(any(test, debug_assertions))]
+pub(super) struct LiveExtents(Vec<(usize, usize)>);
+
+#[cfg(any(test, debug_assertions))]
+impl LiveExtents {
+    pub(super) fn new(mut objects: Vec<(usize, usize)>) -> Self {
+        objects.sort_unstable();
+        Self(objects)
+    }
+
+    /// The header of the object `at` lies in.
+    pub(super) fn enclosing(&self, at: usize) -> Option<usize> {
+        let after = self.0.partition_point(|&(header, _)| header <= at);
+        let (header, size) = self.0[after.checked_sub(1)?];
+        (at < header + size).then_some(header)
+    }
 }
 
 /// The converse of [`verify_old_to_young_edges_collect`]: every set bit lies
@@ -450,6 +471,7 @@ pub(super) struct StrayRememberedBits {
 /// Anything else is stray: a bit in a dead object's hole, or one over a word
 /// the collector does not trace that still names an object, which a full can
 /// free under it while the next minor follows the bit.
+#[cfg(any(test, debug_assertions))]
 pub(super) fn verify_remembered_bits_on_live_slots() -> StrayRememberedBits {
     let mut slots: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
     let mut objects: Vec<(usize, usize)> = Vec::new();
@@ -475,6 +497,7 @@ pub(super) fn verify_remembered_bits_on_live_slots() -> StrayRememberedBits {
             }
         });
     });
+    let objects = LiveExtents::new(objects);
     let mut out = StrayRememberedBits::default();
     super::barrier::for_each_remembered_slot(|slot| {
         out.bits += 1;
@@ -482,22 +505,13 @@ pub(super) fn verify_remembered_bits_on_live_slots() -> StrayRememberedBits {
         if slots.contains_key(&at) {
             return;
         }
-        let i = objects.partition_point(|&(h, _)| h <= at);
-        let in_live_object = i
-            .checked_sub(1)
-            .is_some_and(|i| at < objects[i].0 + objects[i].1);
-        if in_live_object && decode_heap_addr(unsafe { *slot }) == 0 {
+        let owner = objects.enclosing(at);
+        if owner.is_some() && decode_heap_addr(unsafe { *slot }) == 0 {
             return;
         }
         out.stray += 1;
         if out.first.is_none() {
-            let i = objects.partition_point(|&(h, _)| h <= at);
-            let owner = i
-                .checked_sub(1)
-                .map(|i| objects[i])
-                .filter(|&(h, size)| at < h + size)
-                .map_or(0, |(h, _)| h);
-            out.first = Some((at, owner, unsafe { *slot }));
+            out.first = Some((at, owner.unwrap_or(0), unsafe { *slot }));
         }
     });
     out
@@ -508,6 +522,7 @@ pub(super) fn verify_remembered_bits_on_live_slots() -> StrayRememberedBits {
 /// naming a young child has its bit (forward); after any collection, every
 /// set bit lies on a live old object's slot (converse). Release builds do not
 /// compile the call.
+#[cfg(any(test, debug_assertions))]
 pub(super) fn verify_remembered_set_after_collection(minor: bool) {
     #[cfg(test)]
     if POST_COLLECTION_VERIFY_OFF.with(std::cell::Cell::get) {

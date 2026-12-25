@@ -122,7 +122,8 @@ scripts/dev_build.sh clean                     # delete what the current build d
   with an archive of its own needs that archive from one Cargo graph with the
   stdlib. Built alone, it holds a second copy of `perry-ffi`, and programs fail
   with `Invalid native property owner`. The script leaves it out because it
-  changes the features of the stdlib. Build it once, then run the script again:
+  changes the features of the stdlib. Build it once and run the script again;
+  from then on the script keeps it up to date:
 
   ```bash
   cargo build --profile perry-dev -p perry -p perry-runtime-static \

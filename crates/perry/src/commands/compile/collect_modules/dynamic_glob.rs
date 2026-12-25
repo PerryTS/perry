@@ -1,6 +1,8 @@
 //! Dynamic-`import()` glob expansion (#1674 sub-part B). Split out of
 //! `collect_modules.rs` to keep that file under the file-size gate.
 
+use perry_parser::reads::{self, AskPath};
+
 /// What a glob found: the specifiers a runtime template can produce, the
 /// files that were enumerated to produce them, and the number of directory
 /// entries that matched (the quantity the candidate cap limits).
@@ -15,10 +17,10 @@ const REQUIRE_EXTENSIONS: [&str; 3] = [".js", ".json", ".node"];
 
 /// A directory node can `require` by name: it has a `package.json` or an index.
 fn is_requirable_dir(dir: &std::path::Path) -> bool {
-    dir.join("package.json").is_file()
+    dir.join("package.json").ask_is_file()
         || REQUIRE_EXTENSIONS
             .iter()
-            .any(|ext| dir.join(format!("index{ext}")).is_file())
+            .any(|ext| dir.join(format!("index{ext}")).ask_is_file())
 }
 
 /// #1674 sub-part B: expand a dynamic-`import()` glob pattern
@@ -58,7 +60,7 @@ pub(super) fn expand_dynamic_import_glob(
         .unwrap_or_else(|| std::path::Path::new("."));
     let glob_dir = importing_dir.join(prefix_dir);
 
-    let entries = match std::fs::read_dir(&glob_dir) {
+    let entries = match reads::read_dir(&glob_dir) {
         Ok(e) => e,
         Err(_) => return found,
     };
@@ -68,10 +70,10 @@ pub(super) fn expand_dynamic_import_glob(
     let matches = |spelling: &str| {
         spelling.len() > min_len && spelling.starts_with(file_prefix) && spelling.ends_with(suffix)
     };
-    for entry in entries.flatten() {
+    for entry in entries {
         let path = entry.path();
-        let is_file = path.is_file();
-        if !is_file && !(node_require && path.is_dir()) {
+        let is_file = path.ask_is_file();
+        if !is_file && !(node_require && path.ask_is_dir()) {
             continue;
         }
         let name = entry.file_name();

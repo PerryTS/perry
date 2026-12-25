@@ -304,7 +304,7 @@ mod module_compile;
 pub use module_compile::{compile_module, compile_module_owned, module_birth_shapes};
 
 fn ensure_layout_plan(hir: &HirModule, opts: &mut CompileOptions) -> Result<()> {
-    if !opts.program_layout_ordinals.entries.is_empty() {
+    if crate::layout_ordinals::plan_supplied(&opts.program_layout_ordinals) {
         return Ok(());
     }
     let births = module_birth_shapes(hir, opts.clone())?;
@@ -979,7 +979,9 @@ fn lower_module(
         if let Some(id) = requested.filter(|_| !collect_births) {
             crate::layout_ordinals::emit_request(&mut llmod, id);
             let word = crate::layout_ordinals::static_word(id);
-            llmod.add_raw_global(format!("@{shape_global} = constant i32 {word}, align 4"));
+            let kind = word.data_kind();
+            let value = word.field(&shape_global, 0);
+            llmod.add_raw_global(format!("@{shape_global} = {kind} i32 {value}, align 4"));
             if let Some(&(cid, packed, live)) = class_header_image_inits.get(keys) {
                 let birth = static_shape_ids::static_birth_content(keys).expect("static content");
                 let deferred = !matches!(birth.proto, BirthProto::Literal)
@@ -994,9 +996,11 @@ fn lower_module(
                     word
                 };
                 let image = crate::typed_shape::header_image_global_name_from_keys_global(keys);
-                let header = u64::from(cid) | (u64::from(image_word) << 32);
+                // The word is the high half of the second element.
+                let kind = image_word.data_kind();
+                let header = u64::from(cid) | (u64::from(image_word.field(&image, 12)) << 32);
                 llmod.add_raw_global(format!(
-                    "@{image} = internal constant <2 x i64> <i64 {packed}, i64 {header}>, align 8"
+                    "@{image} = internal {kind} <2 x i64> <i64 {packed}, i64 {header}>, align 8"
                 ));
             }
         } else {
@@ -2162,6 +2166,7 @@ fn lower_module(
     llmod.reclaim_completed_functions_since(&mut reclaimed_functions)?;
     llmod.prune_private_capabilities(&accessor_bodies);
     llmod.emit_fn_infos(constfn_body_metadata);
+    crate::layout_ordinals::word_cells::finish_module(&mut llmod, &module_prefix);
 
     // Emit the buffer alias-scope metadata once per module, covering every
     // scope id allocated across compile_function / compile_closure /

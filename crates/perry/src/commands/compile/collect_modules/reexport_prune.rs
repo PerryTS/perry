@@ -10,15 +10,16 @@ use std::path::{Path, PathBuf};
 use perry_hir::{Export, Import, ImportSpecifier};
 
 use super::super::CompilationContext;
+use super::ModuleWalk;
 
 mod forwarding;
 mod purity;
-mod scan;
+pub(super) mod scan;
 mod side_effects;
 pub(super) use forwarding::normalize as normalize_forwarding_barrel;
 
 #[derive(Clone, Default)]
-struct Demand {
+pub(crate) struct Demand {
     all: bool,
     names: HashSet<String>,
 }
@@ -43,7 +44,9 @@ impl Demand {
     }
 }
 
-struct Edge {
+/// A module's re-export of `target`, and whether the walk follows it.
+#[derive(Clone)]
+pub(crate) struct Edge {
     from: PathBuf,
     index: usize,
     target: PathBuf,
@@ -54,10 +57,33 @@ struct Edge {
 }
 
 #[derive(Default)]
+struct Demands(HashMap<PathBuf, Demand>);
+
+impl Demands {
+    /// True when `path` had to provide less before.
+    fn add(&mut self, path: &Path, incoming: Demand) -> bool {
+        let current = self.0.entry(path.to_owned()).or_default();
+        if current.all {
+            return false;
+        }
+        if incoming.all {
+            *current = incoming;
+            return true;
+        }
+        let before = current.names.len();
+        current.names.extend(incoming.names);
+        current.names.len() != before
+    }
+}
+
+#[derive(Default)]
 pub(crate) struct ReexportPruner {
-    demands: HashMap<PathBuf, Demand>,
+    demands: Demands,
     edges: Vec<Edge>,
-    scan: scan::Scanner,
+    /// The first of `edges` that [`activate`] has not decided.
+    undecided: usize,
+    /// Sources read ahead of their collection, summarized once.
+    pub(super) scan: scan::Scanner,
     pub(crate) pruned: usize,
 }
 
@@ -86,102 +112,102 @@ impl ReexportPruner {
         edges.peek().is_some() && edges.all(|e| !e.active)
     }
 
-    fn demand(&mut self, path: &Path, incoming: Demand) -> bool {
-        let current = self.demands.entry(path.to_owned()).or_default();
-        if current.all {
-            return false;
-        }
-        if incoming.all {
-            *current = incoming;
-            return true;
-        }
-        let before = current.names.len();
-        current.names.extend(incoming.names);
-        current.names.len() != before
-    }
-
     pub(crate) fn root(&mut self, path: &Path) {
-        self.demand(path, Demand::all());
+        self.demands.add(path, Demand::all());
     }
 
     pub(super) fn implicit_root(&mut self, path: &Path) {
-        if !self.demands.contains_key(path) {
+        if !self.demands.0.contains_key(path) {
             self.root(path);
         }
     }
 
-    pub(crate) fn imports(&mut self, imports: &[Import]) {
-        if !enabled() {
-            return;
+    /// Take in what one module imports and re-exports.
+    pub(super) fn enter(&mut self, imports: Vec<(PathBuf, Demand)>, reexports: Vec<Edge>) {
+        for (path, demand) in imports {
+            self.demands.add(&path, demand);
         }
-        for import in imports {
-            if import.type_only || import.runtime_erased {
-                continue;
-            }
-            let Some(path) = &import.resolved_path else {
-                continue;
-            };
-            let mut demand = Demand::default();
-            // A dynamic import exposes the complete namespace, even when the
-            // same source also has a named static import. require interop and
-            // namespaces likewise cannot be narrowed to named imports.
-            demand.all = import.is_dynamic || import.is_dynamic_target || import.is_adopted_require;
-            for spec in &import.specifiers {
-                match spec {
-                    ImportSpecifier::Named { imported, .. } => {
-                        demand.names.insert(imported.clone());
-                    }
-                    ImportSpecifier::Default { .. } => {
-                        demand.names.insert("default".into());
-                    }
-                    ImportSpecifier::Namespace { .. } => demand.all = true,
-                }
-            }
-            self.demand(Path::new(path), demand);
-        }
+        self.edges.extend(reexports);
     }
+}
 
-    fn forwarded(&mut self, edge: &Edge, ctx: &mut CompilationContext) -> Option<Demand> {
-        let needed = self.demands.get(&edge.from).cloned().unwrap_or_default();
-        // An effectful edge retains its complete original export surface, so
-        // namespace getters cannot refer to missing transitive bindings.
-        let force = !edge.safe || edge.from == edge.target;
-        match &edge.export {
-            Export::ReExport {
-                imported, exported, ..
-            } => (force || needed.contains(exported)).then(|| Demand::name(imported)),
-            Export::NamespaceReExport { name, .. } => {
-                (force || needed.contains(name)).then(Demand::all)
-            }
-            Export::ExportAll { .. } => {
-                if force {
-                    return Some(Demand::all());
+/// What `imports` demand of the modules they name, in order.
+pub(super) fn import_demands(imports: &[Import]) -> Vec<(PathBuf, Demand)> {
+    if !enabled() {
+        return Vec::new();
+    }
+    let mut demands = Vec::new();
+    for import in imports {
+        if import.type_only || import.runtime_erased {
+            continue;
+        }
+        let Some(path) = &import.resolved_path else {
+            continue;
+        };
+        let mut demand = Demand::default();
+        // A dynamic import exposes the complete namespace, even when the
+        // same source also has a named static import. require interop and
+        // namespaces likewise cannot be narrowed to named imports.
+        demand.all = import.is_dynamic || import.is_dynamic_target || import.is_adopted_require;
+        for spec in &import.specifiers {
+            match spec {
+                ImportSpecifier::Named { imported, .. } => {
+                    demand.names.insert(imported.clone());
                 }
+                ImportSpecifier::Default { .. } => {
+                    demand.names.insert("default".into());
+                }
+                ImportSpecifier::Namespace { .. } => demand.all = true,
+            }
+        }
+        demands.push((PathBuf::from(path), demand));
+    }
+    demands
+}
+
+/// What `edge` demands of its target; `None` when nothing needs the edge.
+fn forwarded(edge: &Edge, demands: &Demands, unit: &mut ModuleWalk<'_>) -> Option<Demand> {
+    let needed = demands.0.get(&edge.from).cloned().unwrap_or_default();
+    // An effectful edge retains its complete original export surface, so
+    // namespace getters cannot refer to missing transitive bindings.
+    let force = !edge.safe || edge.from == edge.target;
+    match &edge.export {
+        Export::ReExport {
+            imported, exported, ..
+        } => (force || needed.contains(exported)).then(|| Demand::name(imported)),
+        Export::NamespaceReExport { name, .. } => {
+            (force || needed.contains(name)).then(Demand::all)
+        }
+        Export::ExportAll { .. } => {
+            if force {
+                return Some(Demand::all());
+            }
+            unit.with_reexport_scan(|scan, unit| {
                 if needed.all {
                     // `export *` forwards neither default nor erased TS
                     // declarations, even to a consumer of the full namespace.
-                    return self
-                        .scan
-                        .may_have_star_exports(&edge.source_path, ctx)
+                    return scan
+                        .may_have_star_exports(&edge.source_path, unit)
                         .then(Demand::all);
                 }
                 let names: HashSet<_> = needed
                     .names
                     .into_iter()
                     .filter(|name| {
-                        name != "default" && self.scan.might_export(&edge.source_path, name, ctx)
+                        name != "default" && scan.might_export(&edge.source_path, name, unit)
                     })
                     .collect();
                 (!names.is_empty()).then_some(Demand { all: false, names })
-            }
-            Export::Named { .. } => None,
+            })
         }
+        Export::Named { .. } => None,
     }
 }
 
-/// Return whether the ordinary DFS should visit this target immediately.
+/// Leave the re-export of `target` to [`activate`]. False when nothing is
+/// postponed: the walk visits the target like an import's.
 pub(super) fn record(
-    ctx: &mut CompilationContext,
+    unit: &mut ModuleWalk<'_>,
     from: &Path,
     from_source: &Path,
     index: usize,
@@ -190,12 +216,12 @@ pub(super) fn record(
     source_path: &Path,
 ) -> bool {
     if !enabled() {
-        return true;
+        return false;
     }
-    let mut state = std::mem::take(&mut ctx.reexport_pruner);
-    let safe =
-        state.scan.module_is_pure(from_source, ctx) && state.scan.can_drop_tree(source_path, ctx);
-    let mut edge = Edge {
+    let safe = unit.with_reexport_scan(|scan, unit| {
+        scan.module_is_pure(from_source, unit) && scan.can_drop_tree(source_path, unit)
+    });
+    unit.out.reexports.push(Edge {
         from: from.to_owned(),
         index,
         target: target.to_owned(),
@@ -203,42 +229,59 @@ pub(super) fn record(
         export: export.clone(),
         safe,
         active: false,
+    });
+    true
+}
+
+/// Decide the re-exports of the module just entered, in order, against the
+/// demand so far. Returns the sources the ordinary DFS visits after the
+/// module's imports.
+pub(super) fn activate(ctx: &mut CompilationContext) -> Vec<PathBuf> {
+    let from = ctx.reexport_pruner.undecided;
+    let sources = if from < ctx.reexport_pruner.edges.len() {
+        forward(ctx, from).0
+    } else {
+        Vec::new()
     };
-    if let Some(demand) = state.forwarded(&edge, ctx) {
-        state.demand(target, demand);
-        edge.active = true;
-    }
-    let active = edge.active;
-    state.edges.push(edge);
-    ctx.reexport_pruner = state;
-    active
+    ctx.reexport_pruner.undecided = ctx.reexport_pruner.edges.len();
+    sources
 }
 
 /// Revisit postponed edges after later direct/dynamic imports add demand.
 /// This also forwards new names across already-active barrel edges. Demand
 /// only grows, so cycles converge without depending on DFS visitation order.
 pub(super) fn settle(ctx: &mut CompilationContext) -> Vec<PathBuf> {
-    let mut state = std::mem::take(&mut ctx.reexport_pruner);
-    let mut edges = std::mem::take(&mut state.edges);
     let mut pending = Vec::new();
     loop {
-        let mut changed = false;
-        for edge in &mut edges {
-            if let Some(demand) = state.forwarded(edge, ctx) {
-                changed |= state.demand(&edge.target, demand);
+        let (sources, changed) = forward(ctx, 0);
+        pending.extend(sources);
+        if !changed {
+            return pending;
+        }
+    }
+}
+
+/// Forward the demand once over every edge from the `first` on. Returns the
+/// sources of the edges that become active, and whether any demand grew.
+fn forward(ctx: &mut CompilationContext, first: usize) -> (Vec<PathBuf>, bool) {
+    let mut edges = std::mem::take(&mut ctx.reexport_pruner.edges);
+    let mut demands = std::mem::take(&mut ctx.reexport_pruner.demands);
+    let mut sources = Vec::new();
+    let mut changed = false;
+    ModuleWalk::run(ctx, |unit| {
+        for edge in &mut edges[first..] {
+            if let Some(demand) = forwarded(edge, &demands, unit) {
+                changed |= demands.add(&edge.target, demand);
                 if !edge.active {
                     edge.active = true;
-                    pending.push(edge.source_path.clone());
+                    sources.push(edge.source_path.clone());
                 }
             }
         }
-        if !changed {
-            break;
-        }
-    }
-    state.edges = edges;
-    ctx.reexport_pruner = state;
-    pending
+    });
+    ctx.reexport_pruner.edges = edges;
+    ctx.reexport_pruner.demands = demands;
+    (sources, changed)
 }
 
 pub(crate) fn finish(ctx: &mut CompilationContext) {

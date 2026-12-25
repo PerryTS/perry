@@ -2,7 +2,7 @@
 
 This page is auto-generated from Perry's compile-time API manifest (`perry-api-manifest::API_MANIFEST`). It is the source of truth for what `perry compile` accepts; references to symbols not listed here produce `R005 UnimplementedApi` (issue #463). Stubs (#464) are flagged ⚠ — they link cleanly but no-op at runtime on the chosen target.
 
-Total: 2954 entries across 108 modules.
+Total: 2959 entries across 108 modules.
 
 ## Modules
 
@@ -719,6 +719,7 @@ Total: 2954 entries across 108 modules.
 - `RSA_PSS_SALTLEN_AUTO`
 - `RSA_PSS_SALTLEN_DIGEST`
 - `RSA_PSS_SALTLEN_MAX_SIGN`
+- `RSA_SSLV23_PADDING`
 - `RSA_X931_PADDING`
 - `RTLD_DEEPBIND`
 - `RTLD_GLOBAL`
@@ -819,6 +820,10 @@ Total: 2954 entries across 108 modules.
 - `UV_FS_COPYFILE_FICLONE`
 - `UV_FS_COPYFILE_FICLONE_FORCE`
 - `UV_FS_O_FILEMAP`
+- `UV_FS_O_RANDOM`
+- `UV_FS_O_SEQUENTIAL`
+- `UV_FS_O_SHORT_LIVED`
+- `UV_FS_O_TEMPORARY`
 - `UV_FS_SYMLINK_DIR`
 - `UV_FS_SYMLINK_JUNCTION`
 - `W_OK`

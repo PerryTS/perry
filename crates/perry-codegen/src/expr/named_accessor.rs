@@ -195,10 +195,17 @@ pub(super) fn emit(
     );
     let words: Vec<_> = chain
         .iter()
-        .map(|&(cid, shape)| format!("i64 {}", (u64::from(shape) << 32) | u64::from(cid)))
+        .enumerate()
+        .map(|(at, &(cid, shape))| {
+            let word = shape.field(&global, 8 * at as u64 + 4);
+            format!("i64 {}", (u64::from(word) << 32) | u64::from(cid))
+        })
         .collect();
+    let kind = chain
+        .first()
+        .map_or("constant", |(_, word)| word.data_kind());
     ctx.typed_parse_rodata.push(format!(
-        "@{global} = private constant [{} x i64] [{}], align 8",
+        "@{global} = private {kind} [{} x i64] [{}], align 8",
         words.len(),
         words.join(", ")
     ));
@@ -311,7 +318,7 @@ fn emit_general_guard(
     receiver: &str,
     expected: &str,
     family: &str,
-    chain: &[(u32, u32)],
+    chain: &[(u32, crate::layout_ordinals::StaticWord)],
     candidate: &str,
     fast: &str,
     slow: &str,

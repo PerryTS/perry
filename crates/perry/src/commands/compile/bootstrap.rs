@@ -235,8 +235,11 @@ pub(super) fn rerun_collect_with_class_field_types(
     }
     // The last collected graph member can be an addon, after every source
     // module was lowered. Its definitions withdraw earlier create-add folds.
-    if super::foreign_native_census::install_for_lowering(ctx)
-        && ctx.patched_builtins_lowered_modules > 0
+    if super::foreign_native_census::install_for_lowering(
+        &ctx.proto_census,
+        &perry_hir::ProtoCensus::default(),
+        super::foreign_native_census::links_foreign_native_code(ctx),
+    ) && ctx.patched_builtins_lowered_modules > 0
     {
         ctx.patched_builtins_grew_after_lower = true;
     }
@@ -1155,6 +1158,12 @@ fn knob_level(exported: Option<&str>, requested: impl FnOnce() -> bool) -> Optio
 /// `PERRY_LL_OPT_LEVEL` into this process.
 static DEBUG_KNOB_SET_LEVEL: AtomicBool = AtomicBool::new(false);
 
+/// This is a debug build: `--debug` (or its variable or perry.toml key) asked
+/// for it and no explicit `PERRY_LL_OPT_LEVEL` won.
+pub(super) fn is_debug_build() -> bool {
+    DEBUG_KNOB_SET_LEVEL.load(Ordering::Relaxed)
+}
+
 /// The variables the debug knob added to this process. A program Perry starts
 /// must not inherit them. A value the user exported is not listed.
 pub(crate) fn debug_knob_env() -> Vec<&'static str> {
@@ -1316,8 +1325,10 @@ pub(super) fn run_post_collect_preflight(
 pub(super) fn run_native_instance_fixups(ctx: &mut CompilationContext) {
     use rayon::prelude::*;
     ctx.native_modules
+        .shared_mut()
         .par_iter_mut()
         .for_each(|(_, hir_module)| {
+            let hir_module = std::sync::Arc::make_mut(hir_module);
             perry_hir::fix_local_native_instances(hir_module);
         });
 
@@ -1365,8 +1376,10 @@ pub(super) fn run_native_instance_fixups(ctx: &mut CompilationContext) {
     let has_native_exports =
         !exported_instances.is_empty() || !exported_func_return_instances.is_empty();
     ctx.native_modules
+        .shared_mut()
         .par_iter_mut()
         .for_each(|(_, hir_module)| {
+            let hir_module = std::sync::Arc::make_mut(hir_module);
             if has_native_exports {
                 perry_hir::fix_cross_module_native_instances(
                     hir_module,

@@ -16,7 +16,6 @@
 use super::compile_env::{compile_env_value, COMPILE_ENV_VARS};
 use super::types::CompileArgs;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -102,7 +101,7 @@ impl Memory {
     pub(super) fn open(
         stage: Stage,
         cache_dir: &Path,
-        modules: &BTreeMap<PathBuf, perry_hir::Module>,
+        modules: &perry_hir::ModuleMap,
         roots: &[String],
         flags: &str,
     ) -> Option<Self> {
@@ -121,7 +120,7 @@ impl Memory {
     fn new(
         stage: Stage,
         cache_dir: &Path,
-        modules: &BTreeMap<PathBuf, perry_hir::Module>,
+        modules: &perry_hir::ModuleMap,
         roots: &[String],
         flags: &str,
     ) -> Self {
@@ -166,7 +165,7 @@ fn field(h: &mut Sha256, value: &str) {
 /// them), and of each module its path, imports, exports and the counts of its
 /// declarations. Not the bodies: the edits of a debug session change those,
 /// and the work with them only a little.
-fn shape_key(modules: &BTreeMap<PathBuf, perry_hir::Module>, flags: &str) -> String {
+fn shape_key(modules: &perry_hir::ModuleMap, flags: &str) -> String {
     let mut h = Sha256::new();
     field(
         &mut h,
@@ -176,7 +175,7 @@ fn shape_key(modules: &BTreeMap<PathBuf, perry_hir::Module>, flags: &str) -> Str
     for name in COMPILE_ENV_VARS {
         field(&mut h, &format!("{name}={:?}", compile_env_value(name)));
     }
-    for (path, m) in modules {
+    for (path, m) in modules.iter() {
         field(&mut h, &path.to_string_lossy());
         for i in &m.imports {
             field(
@@ -212,15 +211,14 @@ fn shape_key(modules: &BTreeMap<PathBuf, perry_hir::Module>, flags: &str) -> Str
 mod tests {
     use super::*;
 
-    fn program(files: &[(&str, &str)]) -> BTreeMap<PathBuf, perry_hir::Module> {
-        files
-            .iter()
-            .map(|(path, src)| {
-                let ast = perry_parser::parse_typescript(src, path).expect("parse");
-                let hir = perry_hir::lower_module(&ast, path, path).expect("lower");
-                (PathBuf::from(path), hir)
-            })
-            .collect()
+    fn program(files: &[(&str, &str)]) -> perry_hir::ModuleMap {
+        let mut modules = perry_hir::ModuleMap::new();
+        for (path, src) in files {
+            let ast = perry_parser::parse_typescript(src, path).expect("parse");
+            let hir = perry_hir::lower_module(&ast, path, path).expect("lower");
+            modules.insert(PathBuf::from(path), hir);
+        }
+        modules
     }
 
     const A: &str = "export function f(a: number) { return a + 1; }\nconsole.log(f(1));";

@@ -52,6 +52,10 @@ fn each_agent_has_its_own_tls_events_roots_and_keep_alive() {
     assert_eq!(js_tls_has_active_handles(), 1);
     // SAFETY: as above.
     assert_eq!(unsafe { js_tls_process_pending() }, 1);
+    // The close queued the release of the record.
+    assert_eq!(queued(a), 1);
+    // SAFETY: as above.
+    assert_eq!(unsafe { js_tls_process_pending() }, 1);
     assert_eq!(js_tls_has_active_handles(), 0);
     assert!(!is_tls_server_handle(server_a));
     assert!(is_tls_server_handle(server_b));

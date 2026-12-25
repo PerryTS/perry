@@ -25,6 +25,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
+use crate::layout_ordinals::{word_cells::WordOperand, StaticWord};
 use crate::runtime_abi::{SHAPE_ID_BASE, STATIC_SHAPE_ID_COUNT};
 
 /// The prototype a birth shape names: the anonymous object-literal classes
@@ -526,18 +527,25 @@ impl FromIterator<(BirthShape, u32)> for FinalIds {
 
 impl FinalIds {
     fn prototype(&self, cid: u32) -> Option<(u32, BirthShape)> {
-        self.prototypes
-            .get_or_init(|| {
-                let mut out = HashMap::new();
-                for (shape, id) in &self.ids {
-                    if let BirthProto::Prototype(c, _) = shape.proto {
-                        out.entry(c).or_insert_with(|| (*id, shape.clone()));
-                    }
+        self.prototypes().get(&cid).cloned()
+    }
+
+    fn prototype_classes(&self) -> Vec<u32> {
+        let mut classes: Vec<u32> = self.prototypes().keys().copied().collect();
+        classes.sort_unstable();
+        classes
+    }
+
+    fn prototypes(&self) -> &HashMap<u32, (u32, BirthShape)> {
+        self.prototypes.get_or_init(|| {
+            let mut out = HashMap::new();
+            for (shape, id) in &self.ids {
+                if let BirthProto::Prototype(c, _) = shape.proto {
+                    out.entry(c).or_insert_with(|| (*id, shape.clone()));
                 }
-                out
-            })
-            .get(&cid)
-            .cloned()
+            }
+            out
+        })
     }
 }
 
@@ -665,7 +673,7 @@ pub(crate) fn static_birth_content(keys_global: &str) -> Option<BirthShape> {
 }
 
 /// Final ids are requested only after construction, never by allocation guards.
-pub(crate) fn static_content_word(shape: &BirthShape) -> Option<u32> {
+pub(crate) fn static_content_word(shape: &BirthShape) -> Option<StaticWord> {
     let id = MODULE_CONTENT_IDS.with(|m| m.borrow().get(shape).copied())?;
     note_guard_id(id, Some(shape));
     Some(crate::layout_ordinals::static_word(id))
@@ -873,7 +881,7 @@ pub fn decode_static_seed(line: &str) -> Option<(u32, BirthShape)> {
 /// The static id a GUARD compares against for the class whose keys global is
 /// `keys_global`, when the driver assigned one and the global belongs to this
 /// module. A literal content joins the module's seed set.
-pub(crate) fn static_layout_word_for_keys_global(keys_global: &str) -> Option<u32> {
+pub(crate) fn static_layout_word_for_keys_global(keys_global: &str) -> Option<StaticWord> {
     MODULE_STATIC_IDS.with(|m| {
         let m = m.borrow();
         let (id, shape) = m.get(keys_global)?;
@@ -929,12 +937,14 @@ pub(crate) fn body_has_constfn_lane(body: &str) -> bool {
 /// Guard-only compatible completed identities. Allocation suppliers continue
 /// returning the ordinary birth id. Match all structural facts and preserve
 /// every base representation; a written SPECIAL slot cannot use a raw store.
-pub(crate) fn compatible_final_layout_words(expected: &str, written_slots: &[u32]) -> Vec<u32> {
-    let mut ids: Vec<u32> = compatible_final_layouts(expected, written_slots)
+pub(crate) fn compatible_final_layout_words(
+    expected: &str,
+    written_slots: &[u32],
+) -> Vec<StaticWord> {
+    let mut ids: Vec<StaticWord> = compatible_final_layouts(expected, written_slots)
         .into_iter()
         .map(|(id, _)| id)
         .collect();
-    ids.sort_unstable();
     ids.dedup();
     ids
 }
@@ -944,15 +954,15 @@ pub(crate) fn compatible_final_layout_words(expected: &str, written_slots: &[u32
 pub(crate) fn compatible_final_layouts(
     expected: &str,
     written_slots: &[u32],
-) -> Vec<(u32, BirthShape)> {
-    let Ok(expected) = expected.parse::<u32>() else {
+) -> Vec<(StaticWord, BirthShape)> {
+    let Some(expected) = WordOperand::parse(expected) else {
         return Vec::new();
     };
     let birth = MODULE_STATIC_IDS
         .with(|m| {
             m.borrow()
                 .values()
-                .find(|(id, _)| crate::layout_ordinals::static_word(*id) == expected)
+                .find(|(id, _)| expected.is(crate::layout_ordinals::static_word(*id)))
                 .map(|(_, s)| s.clone())
         })
         .or_else(|| {
@@ -960,7 +970,7 @@ pub(crate) fn compatible_final_layouts(
                 m.borrow()
                     .0
                     .values()
-                    .find(|d| crate::layout_ordinals::static_word(d.id) == expected)
+                    .find(|d| expected.is(crate::layout_ordinals::static_word(d.id)))
                     .map(|d| d.shape.clone())
             })
         });
@@ -1006,7 +1016,7 @@ pub(crate) fn compatible_final_layouts(
         note_guard_id(id, Some(&shape));
         out.push((crate::layout_ordinals::static_word(id), shape));
     }
-    out.sort_by_key(|(id, _)| *id);
+    crate::layout_ordinals::sort_by_number(&mut out, |(id, _)| *id);
     out.dedup_by_key(|(id, _)| *id);
     out
 }
@@ -1030,7 +1040,7 @@ pub(crate) fn static_region_slots(
     keys_global: &str,
     keys: &[String],
     boxed_mask: u32,
-) -> Option<(u32, Vec<u32>, u32)> {
+) -> Option<(StaticWord, Vec<u32>, u32)> {
     MODULE_STATIC_IDS.with(|m| {
         let m = m.borrow();
         let (id, shape) = m.get(keys_global)?;
@@ -1145,6 +1155,11 @@ pub(crate) fn module_births(
 #[path = "static_shape_ids_tests.rs"]
 mod tests;
 
+/// The classes [`static_prototype_identity`] answers for, sorted.
+pub(crate) fn static_prototype_classes() -> Vec<u32> {
+    MODULE_FINAL_IDS.with(|m| m.borrow().prototype_classes())
+}
+
 /// A prototype candidate from the program-wide completed content set.
 pub(crate) fn static_prototype_identity(cid: u32) -> Option<(u32, BirthShape)> {
     MODULE_FINAL_IDS.with(|m| m.borrow().prototype(cid))
@@ -1167,7 +1182,7 @@ pub(crate) fn module_static_prototypes() -> Vec<(u32, BirthShape)> {
     out
 }
 
-pub(crate) fn static_prototype_layout(cid: u32) -> Option<(u32, BirthShape)> {
+pub(crate) fn static_prototype_layout(cid: u32) -> Option<(StaticWord, BirthShape)> {
     static_prototype_identity(cid)
         .map(|(id, shape)| (crate::layout_ordinals::static_word(id), shape))
 }

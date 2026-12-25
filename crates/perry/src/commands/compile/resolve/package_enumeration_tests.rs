@@ -1,4 +1,5 @@
 use super::*;
+use std::fs;
 
 #[test]
 fn bookkeeping_node_modules_does_not_hide_ancestor_packages() {

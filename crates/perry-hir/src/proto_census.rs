@@ -63,6 +63,7 @@
 //! redefined on an object (the entry module emits them, section
 //! `perry_shadow_names`).
 
+use perry_parser::reads;
 use std::collections::BTreeSet;
 
 use swc_ecma_ast as ast;
@@ -156,6 +157,11 @@ impl ProtoCensus {
         self.dynamic_code || self.relink || self.dynamic_define || self.integrity
     }
 
+    /// The part of the census lowering reads ([`install_lowering_census`]).
+    pub fn lowering_digest(&self) -> reads::Digest {
+        reads::digest_of(&(self.create_add_blocked(), &self.defined))
+    }
+
     /// Can a dynamic write or a relink reach some object? Then a binding
     /// site tests the shadow bit of its receiver and holders; otherwise the
     /// binding needs no test at all.
@@ -181,55 +187,20 @@ impl ProtoCensus {
             .filter(move |n| self.shadow_reachable() && self.method_is_constant(n))
     }
 
-    /// Fold another census in (the driver unions per-module scans).
-    pub fn merge(&mut self, other: &ProtoCensus) {
-        self.written.extend(other.written.iter().cloned());
+    /// Fold another census in (the driver unions per-module scans): scanning
+    /// two modules into one census equals folding the census of each.
+    pub fn absorb(&mut self, other: ProtoCensus) {
+        self.written.extend(other.written);
         self.dynamic_write |= other.dynamic_write;
         self.relink |= other.relink;
         self.dynamic_code |= other.dynamic_code;
-        self.members.extend(other.members.iter().cloned());
-        self.methods.extend(other.methods.iter().cloned());
-        self.fields.extend(other.fields.iter().cloned());
-        self.defined.extend(other.defined.iter().cloned());
+        self.members.extend(other.members);
+        self.methods.extend(other.methods);
+        self.fields.extend(other.fields);
+        self.defined.extend(other.defined);
         self.dynamic_define |= other.dynamic_define;
         self.integrity |= other.integrity;
         self.modules += other.modules;
-    }
-
-    /// A stable text key for compile caches: every object compiled against
-    /// one census must be rebuilt when the census changes.
-    pub fn cache_key(&self) -> String {
-        let mut key = format!(
-            "shadow-desc-v4:d{}r{}c{}:",
-            self.dynamic_write as u8, self.relink as u8, self.dynamic_code as u8
-        );
-        for name in &self.written {
-            key.push_str(name);
-            key.push('|');
-        }
-        key.push('#');
-        for name in &self.fields {
-            key.push_str(name);
-            key.push('|');
-        }
-        key.push('#');
-        for name in &self.members {
-            key.push_str(name);
-            key.push(if self.methods.contains(name) {
-                '!'
-            } else {
-                '|'
-            });
-        }
-        key.push_str(&format!(
-            "#create-v1:d{}i{}:",
-            self.dynamic_define as u8, self.integrity as u8
-        ));
-        for name in &self.defined {
-            key.push_str(name);
-            key.push('|');
-        }
-        key
     }
 
     /// One-line summary for `--verbose` diagnostics.
@@ -704,33 +675,50 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
+/// The create-add answers lowering reads now: the installed ones.
+pub fn installed_lowering_census() -> reads::Digest {
+    LOWERING_CREATE_ADD.with(|view| {
+        let view = view.borrow();
+        reads::digest_of(&view.as_ref().map(|view| (view.blocked, &view.defined)))
+    })
+}
+
 /// Install `census` (every module scanned so far, the one about to be
 /// lowered included) as the create-add answers lowering reads. True when an
 /// answer changed: a module lowered earlier may then hold a fold the final
 /// census forbids, and the driver re-walks every module.
 pub fn install_lowering_census(census: &ProtoCensus) -> bool {
-    install_lowering_census_linked(census, false)
+    install_lowering_census_linked(census, &ProtoCensus::default(), false)
 }
 
-/// [`install_lowering_census`] of `census` as a program that links foreign
-/// native code reads it (`foreign`): such code can define and relink, which
+/// [`install_lowering_census`] of `census` with `added` in, as a program that
+/// links foreign native code reads it (`foreign`): such code can define and relink, which
 /// blocks every create-add, and the defined names stay the census's own.
 /// Installs the same answers as a copy of the census with those bits set,
 /// without the copy.
-pub fn install_lowering_census_linked(census: &ProtoCensus, foreign: bool) -> bool {
+pub fn install_lowering_census_linked(
+    census: &ProtoCensus,
+    added: &ProtoCensus,
+    foreign: bool,
+) -> bool {
     LOWERING_CREATE_ADD.with(|view| {
         let mut view = view.borrow_mut();
-        let blocked = foreign || census.create_add_blocked();
+        let blocked = foreign || census.create_add_blocked() || added.create_add_blocked();
+        let defined = if added.defined.is_subset(&census.defined) {
+            std::borrow::Cow::Borrowed(&census.defined)
+        } else {
+            std::borrow::Cow::Owned(&census.defined | &added.defined)
+        };
         let (was_blocked, same_defined) = view.as_ref().map_or_else(
-            || (false, census.defined.is_empty()),
-            |v| (v.blocked, v.defined == census.defined),
+            || (false, defined.is_empty()),
+            |v| (v.blocked, v.defined == *defined),
         );
         if view.is_some() && was_blocked == blocked && same_defined {
             return false;
         }
         *view = Some(CreateAddView {
             blocked,
-            defined: census.defined.clone(),
+            defined: defined.into_owned(),
         });
         was_blocked != blocked || !same_defined
     })

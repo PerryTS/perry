@@ -1558,7 +1558,8 @@ fn lower_instance_method_call(
                     let body = format!("{fallback_fn}__eclo");
                     if !lanes.iter().any(|l| l.body == body) {
                         lanes.push(crate::codegen::static_constfn::StaticMethodLane {
-                            word: 0,
+                            word: crate::layout_ordinals::StaticWord::immediate(0),
+                            class_id: 0,
                             slot: 0,
                             body,
                             arity: fallback_decl_count,

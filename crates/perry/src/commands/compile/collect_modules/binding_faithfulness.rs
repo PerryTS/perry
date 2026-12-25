@@ -1,8 +1,9 @@
+use perry_parser::reads::AskPath;
 use std::path::Path;
 
 use anyhow::Result;
 
-use super::super::CompilationContext;
+use super::ModuleWalk;
 
 /// Report when a bundled partial binding shadows an installed package, or
 /// reject that choice under the strict faithfulness policy.
@@ -10,7 +11,7 @@ pub(super) fn audit_native_binding_choice(
     source: &str,
     entry_path: &Path,
     importer: &Path,
-    ctx: &mut CompilationContext,
+    ctx: &mut ModuleWalk<'_>,
 ) -> Result<()> {
     if source.starts_with('.') || source.starts_with('/') {
         return Ok(());
@@ -46,7 +47,7 @@ pub(super) fn audit_native_binding_choice(
             importer = importer.display(),
         );
     }
-    ctx.partial_binding_autoprefers.insert(package_name);
+    ctx.out.partial_binding_autoprefers.insert(package_name);
     Ok(())
 }
 
@@ -73,7 +74,7 @@ fn node_modules_copy_on_disk(pkg_name: &str, entry_path: &Path, importer: &Path)
     starts.into_iter().any(|start| {
         super::super::resolve::ancestor_node_modules_dirs(start)
             .into_iter()
-            .any(|node_modules| node_modules.join(pkg_name).is_dir())
+            .any(|node_modules| node_modules.join(pkg_name).ask_is_dir())
     })
 }
 

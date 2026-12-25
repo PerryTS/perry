@@ -1,19 +1,19 @@
 //! Module-graph discovery helpers: filesystem walks and the predicates that
 //! decide whether a discovered file belongs in the native AOT graph.
 
-use std::fs;
+use perry_parser::reads;
 use std::path::{Path, PathBuf};
 
-use super::CompilationContext;
+use super::ModuleWalk;
 
 /// Next.js wall 54 (part 2): recursively gather every `*.js` file under `dir`
 /// (page/route loaders + turbopack chunks). Symlinks are not followed; errors
 /// reading a subdirectory are skipped silently (best-effort discovery).
 pub(super) fn collect_js_files_recursive(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(dir) else {
+    let Ok(entries) = reads::read_dir(dir) else {
         return;
     };
-    for entry in entries.flatten() {
+    for entry in entries {
         let path = entry.path();
         let Ok(file_type) = entry.file_type() else {
             continue;
@@ -38,16 +38,16 @@ pub(crate) use perry_codegen::is_nextjs_runtime_module;
 /// A runtime-computed load inside an unauthorized package still routes to the
 /// V8-free refusal gate. Both promotion sites — the import walk and the
 /// re-export walk — ask this, so the boundary cannot drift between them.
-pub(super) fn aot_promotion_is_authorized(resolved_path: &Path, ctx: &CompilationContext) -> bool {
+pub(super) fn aot_promotion_is_authorized(resolved_path: &Path, ctx: &ModuleWalk<'_>) -> bool {
     perry_hir::package_name_for_source_path(&resolved_path.to_string_lossy()).is_none_or(
         |package| {
-            super::super::allowlist_matches(&package, &ctx.allow_compile_packages)
+            super::super::allowlist_matches(&package, ctx.config.allow_compile_packages)
                 // Automatic whole-package routing deliberately omits Node
                 // native addons, but a package can expose a pure JS/TS helper
                 // subpath. A static edge to that exact file is safe to
                 // AOT-promote; collection still rejects any `.node` file it
                 // actually reaches.
-                || ctx.auto_skipped_node_addon_packages.contains(&package)
+                || ctx.config.auto_skipped_node_addon_packages.contains(&package)
         },
     )
 }

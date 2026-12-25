@@ -1287,6 +1287,9 @@ pub fn static_shape_seed_ll_with_plan(
             crate::fn_info::INFO_TYPE
         ));
     }
+    for global in plan.cell_globals() {
+        llmod.add_raw_global(global);
+    }
     let mut rows = Vec::new();
     let mut fixups = Vec::new();
     // The key list cells this unit defined, one per key sequence.
@@ -1328,9 +1331,11 @@ pub fn static_shape_seed_ll_with_plan(
         });
         let request = if let Some(word) = word {
             let request = crate::layout_ordinals::request_symbol(*id);
-            llmod.add_raw_global(format!(
-                "@{request} = weak_odr global {{ i32, i32 }} {{ i32 {id}, i32 {word} }}, align 4"
-            ));
+            if !plan.word_cells {
+                llmod.add_raw_global(format!(
+                    "@{request} = weak_odr global {{ i32, i32 }} {{ i32 {id}, i32 {word} }}, align 4"
+                ));
+            }
             format!("@{request}")
         } else {
             "null".to_string()

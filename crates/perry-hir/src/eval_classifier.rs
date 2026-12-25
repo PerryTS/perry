@@ -46,11 +46,10 @@
 //! mirroring `#503`'s `PERRY_ALLOW_DYNAMIC_STDLIB`.
 
 use std::cell::RefCell;
-use std::collections::BTreeSet;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
 
 use swc_ecma_ast as ast;
+
+use crate::lowering_notes;
 
 /// Native renderer code must reach the realm capability/CSP boundary.
 pub fn native_aot_only() -> bool {
@@ -374,13 +373,6 @@ thread_local! {
     static UNIMPL_STRICT_MODE: RefCell<bool> = const { RefCell::new(false) };
 }
 
-/// Sites that were deferred to a runtime error during this compile (#5206).
-/// Process-global (not thread-local) because modules lower on rayon worker
-/// threads while the driver drains this at the end of the build to print the
-/// visible "degraded sites" notice. De-duplicated by `(kind, location)` so a
-/// module lowered more than once isn't counted twice.
-static EVAL_DEFERRED_SITES: Mutex<Vec<DeferredEvalSite>> = Mutex::new(Vec::new());
-
 /// A site that was compiled to a deferred throw-on-reach runtime error
 /// instead of failing the build. Reported in the end-of-compile notice.
 ///
@@ -602,16 +594,20 @@ pub fn record_deferred_aot_site(kind: impl Into<String>, location: impl Into<Str
     });
 }
 
+impl DeferredEvalSite {
+    /// Is the site an `eval`/`Function` one, whose source is left to the
+    /// interpreter?
+    pub(crate) fn is_code(&self) -> bool {
+        self.kind.contains("eval") || self.kind.contains("Function")
+    }
+}
+
 /// Shared idempotent insert for every `record_deferred_*` entry point.
 /// `detail`/`remedy` are a deterministic function of `(kind, location)`, so
 /// full-struct equality dedupes exactly as the historical `(kind, location)`
 /// comparison did.
 fn push_deferred_site(site: DeferredEvalSite) {
-    if let Ok(mut v) = EVAL_DEFERRED_SITES.lock() {
-        if !v.contains(&site) {
-            v.push(site);
-        }
-    }
+    lowering_notes::note(|notes| notes.add_site(site));
 }
 
 /// Record a deferred bucket-3 eval/Function site for the end-of-compile notice.
@@ -622,25 +618,20 @@ fn record_deferred_site(classification: &EvalClassification) {
     );
 }
 
-/// #10421: the program can construct a function from runtime strings through a
-/// path no recorded site stands for — a known-codegen-library site, a
-/// `Function(...)` whose constant fold failed, or the constructor reached as a
-/// value (`const F = Function`, `ctx.Function`, `fn.constructor(...)`). Only
-/// ever set to `true` during a compile; process-global for the same reason as
-/// [`EVAL_DEFERRED_SITES`], and cleared with it by the notice drain.
-static DYNAMIC_FUNCTION_REACHABLE: AtomicBool = AtomicBool::new(false);
-
 /// Record that the program being compiled can reach the runtime `Function`
-/// constructor, so the auto-optimized runtime keeps the `dyn-eval`
+/// constructor through a path no recorded site stands for (#10421): a
+/// known-codegen-library site, a `Function(...)` whose constant fold failed, or
+/// the constructor reached as a value (`const F = Function`, `ctx.Function`,
+/// `fn.constructor(...)`). The auto-optimized runtime then keeps the `dyn-eval`
 /// interpreter. Over-reporting costs binary size only; a miss compiles a
 /// program that throws at runtime while a `PERRY_NO_AUTO_OPTIMIZE=1` build of
 /// it works.
 pub fn note_dynamic_function_reachable() {
-    DYNAMIC_FUNCTION_REACHABLE.store(true, Ordering::Relaxed);
+    lowering_notes::note(|notes| notes.function_ctor_reached = true);
 }
 
-/// Import bindings the pre-scan of the module at the recorded source path
-/// left to the driver, which alone knows the other modules:
+/// Import bindings the pre-scan of one module left to the driver, which alone
+/// knows the other modules:
 ///
 /// - `X.Function` / `X.eval` receivers `X`. Such a read reaches the
 ///   constructor unless `X` is an imported TypeScript enum: an enum object
@@ -652,10 +643,7 @@ pub fn note_dynamic_function_reachable() {
 ///
 /// Until the driver has resolved them ([`resolve_deferred_import_bindings`])
 /// they count as a reach ([`has_deferred_dynamic_code_sites`]).
-static DEFERRED_IMPORT_BINDINGS: Mutex<Vec<(String, DeferredImports)>> = Mutex::new(Vec::new());
-
-/// What one module's pre-scan deferred ([`DEFERRED_IMPORT_BINDINGS`]).
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct DeferredImports {
     /// Local names of the `X.Function` / `X.eval` receivers.
     pub(crate) enum_receivers: Vec<String>,
@@ -663,34 +651,30 @@ pub(crate) struct DeferredImports {
     pub(crate) symbol_keys: Vec<String>,
 }
 
-/// `(module path, exported name)` of every exported binding that holds a
-/// symbol for the whole run: a module-scope `const` initialized by a direct
-/// `Symbol(..)` / `Symbol.for(..)` call that lowers to the symbol intrinsic
-/// (`function_ctor_reach::symbol_exports`). An import binding of one is the
-/// same symbol (ES import bindings are immutable, and a `const` never changes).
-static SYMBOL_EXPORTS: Mutex<BTreeSet<(String, String)>> = Mutex::new(BTreeSet::new());
-
 /// The pre-scan of the module at `path` found import bindings that reach the
 /// constructor unless the driver resolves them, and nothing else that does.
 pub(crate) fn defer_import_bindings(path: &str, deferred: DeferredImports) {
-    if let Ok(mut v) = DEFERRED_IMPORT_BINDINGS.lock() {
-        v.push((path.to_string(), deferred));
-    }
+    lowering_notes::note(|notes| notes.deferred_imports.push((path.to_string(), deferred)));
 }
 
-/// The module at `path` exports the symbol consts `names`.
+/// The module at `path` exports the symbol consts `names`: bindings that hold a
+/// symbol for the whole run, each a module-scope `const` initialized by a
+/// direct `Symbol(..)` / `Symbol.for(..)` call that lowers to the symbol
+/// intrinsic (`function_ctor_reach::symbol_exports`). An import binding of one
+/// is the same symbol (ES import bindings are immutable, and a `const` never
+/// changes).
 pub(crate) fn note_symbol_exports(path: &str, names: Vec<String>) {
-    if let Ok(mut s) = SYMBOL_EXPORTS.lock() {
-        s.extend(names.into_iter().map(|n| (path.to_string(), n)));
-    }
+    let exports = names.into_iter().map(|n| (path.to_string(), n));
+    lowering_notes::note(|notes| notes.symbol_exports.extend(exports));
 }
 
 /// Does the module at `path` export `name` as a symbol const
-/// ([`SYMBOL_EXPORTS`])?
+/// ([`note_symbol_exports`])?
 pub fn is_symbol_export(path: &str, name: &str) -> bool {
-    SYMBOL_EXPORTS
-        .lock()
-        .is_ok_and(|s| s.contains(&(path.to_string(), name.to_string())))
+    let export = (path.to_string(), name.to_string());
+    lowering_notes::any(export, |notes, export| {
+        notes.symbol_exports.contains(export)
+    })
 }
 
 /// The driver resolves the deferred bindings once every module is known:
@@ -703,10 +687,7 @@ pub fn resolve_deferred_import_bindings(
     is_imported_enum: impl Fn(&str, &str) -> bool,
     is_imported_symbol: impl Fn(&str, &str) -> bool,
 ) {
-    let pending = DEFERRED_IMPORT_BINDINGS
-        .lock()
-        .map(|mut v| std::mem::take(&mut *v))
-        .unwrap_or_default();
+    let pending = std::mem::take(&mut lowering_notes::program().deferred_imports);
     if pending.iter().any(|(path, d)| {
         d.enum_receivers.iter().any(|n| !is_imported_enum(path, n))
             || d.symbol_keys.iter().any(|n| !is_imported_symbol(path, n))
@@ -717,23 +698,19 @@ pub fn resolve_deferred_import_bindings(
 
 /// Has a module already reached the constructor (deferred receivers aside)?
 pub(crate) fn function_ctor_reach_found() -> bool {
-    DYNAMIC_FUNCTION_REACHABLE.load(Ordering::Relaxed)
+    lowering_notes::any("function constructor", |notes, _| {
+        notes.function_ctor_reached
+    })
 }
 
 /// Drain and return every deferred bucket-3 site recorded so far this
 /// compile. Called by the driver to render the end-of-compile notice.
 pub fn take_deferred_eval_sites() -> Vec<DeferredEvalSite> {
-    DYNAMIC_FUNCTION_REACHABLE.store(false, Ordering::Relaxed);
-    if let Ok(mut v) = DEFERRED_IMPORT_BINDINGS.lock() {
-        v.clear();
-    }
-    if let Ok(mut s) = SYMBOL_EXPORTS.lock() {
-        s.clear();
-    }
-    EVAL_DEFERRED_SITES
-        .lock()
-        .map(|mut v| std::mem::take(&mut *v))
-        .unwrap_or_default()
+    let mut notes = lowering_notes::program();
+    notes.function_ctor_reached = false;
+    notes.deferred_imports.clear();
+    notes.symbol_exports.clear();
+    std::mem::take(&mut notes.deferred_sites)
 }
 
 /// #6559: non-draining peek — does this compile contain at least one deferred
@@ -745,32 +722,15 @@ pub fn take_deferred_eval_sites() -> Vec<DeferredEvalSite> {
 /// constructor. #10421: neither does a recorded site alone — see
 /// [`note_dynamic_function_reachable`].
 pub fn has_deferred_dynamic_code_sites() -> bool {
-    DYNAMIC_FUNCTION_REACHABLE.load(Ordering::Relaxed)
-        || DEFERRED_IMPORT_BINDINGS
-            .lock()
-            .map(|v| !v.is_empty())
-            .unwrap_or(true)
-        || EVAL_DEFERRED_SITES
-            .lock()
-            .map(|v| {
-                v.iter()
-                    .any(|s| s.kind.contains("eval") || s.kind.contains("Function"))
-            })
-            .unwrap_or(false)
+    lowering_notes::any("dynamic code", |notes, _| notes.has_dynamic_code())
 }
 
 /// The recorded `eval`/`Function` sites whose source is left to the
 /// interpreter (not the constructor reached as a value: that only links it).
 pub fn interpreted_source_sites() -> Vec<DeferredEvalSite> {
-    EVAL_DEFERRED_SITES
-        .lock()
-        .map(|v| {
-            v.iter()
-                .filter(|s| s.kind.contains("eval") || s.kind.contains("Function"))
-                .cloned()
-                .collect()
-        })
-        .unwrap_or_default()
+    let notes = lowering_notes::program();
+    let sites = notes.deferred_sites.iter();
+    sites.filter(|site| site.is_code()).cloned().collect()
 }
 
 /// Constant source folds ahead of this decision; unknown source executes.

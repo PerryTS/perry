@@ -1,44 +1,31 @@
 //! Estimate namespace expansion by walking the already collected HIR graph.
 use super::*;
+use perry_parser::reads::AskPath;
 
-fn resolved<'a>(ctx: &'a CompilationContext, from: &Path, source: &str) -> Option<&'a PathBuf> {
-    if let Some(module) = ctx.native_modules.get(from) {
-        if let Some(path) = module.imports.iter().find_map(|i| {
-            (i.source == source)
-                .then_some(i.resolved_path.as_deref())
-                .flatten()
-        }) {
-            if let Some((key, _)) = ctx.native_modules.get_key_value(Path::new(path)) {
-                return Some(key);
-            }
-        }
+fn resolved(ctx: &ModuleWalk<'_>, from: &Path, source: &str) -> Option<PathBuf> {
+    if let Some(path) = ctx.view.finished_import(from, source) {
+        return Some(path.clone());
     }
     let parent = from.parent()?;
-    if let Some(Some((path, _))) = ctx
-        .resolve_cache
-        .get(&(source.to_owned(), parent.to_owned()))
-    {
-        return Some(path);
+    if let Some(Some((path, _))) = ctx.resolved_import(&(source.to_owned(), parent.to_owned())) {
+        return Some(path.clone());
     }
     // Collection resolves against the lexical importer first. Reuse that
     // existing graph edge when the worktree/fixture path is a symlink.
-    ctx.resolve_cache
-        .iter()
-        .find_map(|((specifier, base), result)| {
-            let base = if base.as_os_str().is_empty() {
-                Path::new(".")
-            } else {
-                base.as_path()
-            };
-            if specifier != source || base.canonicalize().ok().as_deref() != Some(parent) {
-                return None;
-            }
-            result.as_ref().map(|(path, _)| path)
-        })
+    let known = ctx.resolved_imports_of(source).into_iter();
+    let mut from_parent = known.filter(|(base, _)| {
+        let base = if base.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            base.as_path()
+        };
+        base.ask_canonicalize().ok().as_deref() == Some(parent)
+    });
+    from_parent.next().map(|(_, path)| path)
 }
 
 fn exports(
-    ctx: &CompilationContext,
+    ctx: &ModuleWalk<'_>,
     path: &PathBuf,
     seen: &mut Vec<PathBuf>,
     include_default: bool,
@@ -46,28 +33,17 @@ fn exports(
     if seen.contains(path) {
         return 0;
     }
-    let Some(module) = ctx.native_modules.get(path) else {
+    let Some(counts) = ctx.view.export_counts(path) else {
         return 0;
     };
     seen.push(path.clone());
-    let mut n = 0;
-    for e in &module.exports {
-        match e {
-            perry_hir::Export::Named { local, exported } => {
-                n += usize::from(
-                    (include_default || exported != "default")
-                        && !module.is_type_only_export_binding(local),
-                );
-            }
-            perry_hir::Export::ReExport { exported, .. } => {
-                n += usize::from(include_default || exported != "default");
-            }
-            perry_hir::Export::NamespaceReExport { .. } => n += 1,
-            perry_hir::Export::ExportAll { source } => {
-                if let Some(p) = resolved(ctx, path, source) {
-                    n += exports(ctx, p, seen, false);
-                }
-            }
+    let mut n = counts.named + counts.namespaces;
+    if include_default {
+        n += counts.default;
+    }
+    for source in &counts.stars {
+        if let Some(path) = resolved(ctx, path, source) {
+            n += exports(ctx, &path, seen, false);
         }
     }
     // The per-query walk visits each module once, stopping both cycles and
@@ -75,14 +51,12 @@ fn exports(
     n
 }
 
-pub(super) fn namespace_members(ctx: &CompilationContext, from: &Path, source: &str) -> usize {
+pub(super) fn namespace_members(ctx: &ModuleWalk<'_>, from: &Path, source: &str) -> usize {
     let path = if Path::new(source).is_absolute() {
-        ctx.native_modules
-            .get_key_value(Path::new(source))
-            .map(|(key, _)| key)
+        Some(PathBuf::from(source))
     } else {
         resolved(ctx, from, source)
     };
-    path.map(|path| exports(ctx, path, &mut Vec::new(), true))
+    path.map(|path| exports(ctx, &path, &mut Vec::new(), true))
         .unwrap_or(0)
 }

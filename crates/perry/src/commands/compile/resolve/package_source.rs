@@ -1,5 +1,8 @@
 //! Where a package's readable source is: source maps, hybrid CJS emit and the TypeScript source entry.
 
+use perry_parser::reads::{self, AskPath, Remembered};
+
+use super::super::cjs_wrap::detect;
 use super::*;
 
 /// Append `.map` to a path's file name (`index.js` → `index.js.map`,
@@ -21,7 +24,7 @@ pub(super) fn append_map_extension(path: &Path) -> PathBuf {
 /// and compiling any single one in place of the bundle would silently drop the
 /// rest, so those are left to the emitted-file path.
 pub(super) fn original_source_from_map_file(map_path: &Path) -> Option<PathBuf> {
-    let content = fs::read_to_string(map_path).ok()?;
+    let content = reads::read_to_string(map_path).ok()?;
     let map: serde_json::Value = serde_json::from_str(&content).ok()?;
     let sources = map.get("sources")?.as_array()?;
     if sources.len() != 1 {
@@ -44,7 +47,7 @@ pub(super) fn original_source_from_map_file(map_path: &Path) -> Option<PathBuf> 
     // canonicalize both proves the file exists and normalizes the `../` hops a
     // `dist/ → src/` map almost always contains. A `webpack://`-style or other
     // non-filesystem `source` simply fails to canonicalize and is skipped.
-    let canonical = map_dir.join(relative).canonicalize().ok()?;
+    let canonical = map_dir.join(relative).ask_canonicalize().ok()?;
     if is_declaration_file(&canonical) {
         return None;
     }
@@ -98,29 +101,23 @@ pub(super) fn original_source_via_map(entry: &Path) -> Option<PathBuf> {
 ///   `namespace`/`export =`), so such a package is never executed from its
 ///   raw `.ts` source in practice — only via its compiled emit.
 pub(super) fn is_hybrid_cjs_emit_input(path: &Path) -> bool {
-    static CACHE: OnceLock<Mutex<HashMap<PathBuf, bool>>> = OnceLock::new();
+    static CACHE: OnceLock<Remembered<PathBuf, bool>> = OnceLock::new();
 
-    let Ok(path) = fs::canonicalize(path) else {
+    let Ok(path) = path.ask_canonicalize() else {
         return false;
     };
-    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Some(cached) = cache.lock().expect("hybrid source cache").get(&path) {
-        return *cached;
-    }
-
-    let Ok(source) = fs::read_to_string(&path) else {
-        return false;
-    };
-    let stripped = super::super::cjs_wrap::detect::strip_comments_and_strings(&source);
-    let hybrid = (super::super::cjs_wrap::detect::has_top_level_esm(&stripped)
-        && super::super::cjs_wrap::detect::has_top_level_module_exports_assignment(&stripped))
-        || (super::super::cjs_wrap::detect::has_top_level_namespace_or_module_block(&stripped)
-            && super::super::cjs_wrap::detect::has_top_level_export_equals(&stripped));
-    cache
-        .lock()
-        .expect("hybrid source cache")
-        .insert(path, hybrid);
-    hybrid
+    CACHE
+        .get_or_init(Remembered::default)
+        .get_or(path.clone(), || {
+            let Ok(source) = reads::read_to_string(&path) else {
+                return false;
+            };
+            let stripped = detect::strip_comments_and_strings(&source);
+            (detect::has_top_level_esm(&stripped)
+                && detect::has_top_level_module_exports_assignment(&stripped))
+                || (detect::has_top_level_namespace_or_module_block(&stripped)
+                    && detect::has_top_level_export_equals(&stripped))
+        })
 }
 
 /// If a package's root TypeScript source is a hybrid CJS-emit input, keep the
@@ -157,24 +154,17 @@ pub(super) fn package_entry_requires_cjs_emit(package_dir: &Path) -> bool {
 /// Perry then, for the whole package (one identity per module, #6585).
 /// Type-only statements are erased and not counted.
 pub(super) fn package_sources_self_contained(package_dir: &Path) -> bool {
-    static CACHE: OnceLock<Mutex<HashMap<PathBuf, bool>>> = OnceLock::new();
-    let Ok(dir) = fs::canonicalize(package_dir) else {
+    static CACHE: OnceLock<Remembered<PathBuf, bool>> = OnceLock::new();
+    let Ok(dir) = package_dir.ask_canonicalize() else {
         return true;
     };
-    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Some(cached) = cache.lock().expect("source closure cache").get(&dir) {
-        return *cached;
-    }
-    let verdict = sources_resolve(&dir);
-    cache
-        .lock()
-        .expect("source closure cache")
-        .insert(dir, verdict);
-    verdict
+    CACHE
+        .get_or_init(Remembered::default)
+        .get_or(dir.clone(), || sources_resolve(&dir))
 }
 
 pub(super) fn sources_resolve(package_dir: &Path) -> bool {
-    let Some(manifest) = fs::read_to_string(package_dir.join("package.json"))
+    let Some(manifest) = reads::read_to_string(package_dir.join("package.json"))
         .ok()
         .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
     else {
@@ -210,7 +200,7 @@ pub(super) fn sources_resolve(package_dir: &Path) -> bool {
     queue.retain(|source| is_typescript_source(source));
     let mut seen: HashSet<PathBuf> = queue.iter().cloned().collect();
     while let Some(file) = queue.pop() {
-        let Ok(text) = fs::read_to_string(&file) else {
+        let Ok(text) = reads::read_to_string(&file) else {
             continue;
         };
         // `import.meta.env` is a bundler define: the published build replaced
@@ -249,7 +239,7 @@ pub(super) fn sources_resolve(package_dir: &Path) -> bool {
                 let dep = package
                     .split('/')
                     .fold(dir.join("node_modules"), |path, part| path.join(part));
-                dep.join("package.json").is_file().then_some(dep)
+                dep.join("package.json").ask_is_file().then_some(dep)
             });
             let Some(dep) = installed else {
                 return false;
@@ -385,7 +375,7 @@ pub(super) fn declares_const_enum(
         if !seen.insert(declaration.clone()) {
             continue;
         }
-        let Ok(text) = fs::read_to_string(&declaration) else {
+        let Ok(text) = reads::read_to_string(&declaration) else {
             continue;
         };
         if patterns.iter().any(|re| re.is_match(&text)) {
@@ -412,7 +402,7 @@ pub(super) fn declares_const_enum(
                 .into_iter()
                 .flatten()
             {
-                if candidate.is_file() {
+                if candidate.ask_is_file() {
                     queue.push(candidate);
                     break;
                 }
@@ -510,7 +500,7 @@ pub(in crate::commands::compile) fn resolve_package_source_entry(
 /// pattern. The sugar forms (a string, an array or a condition object) only
 /// define the package root `.`.
 pub(super) fn package_exports_define(package_dir: &Path, export_key: &str) -> bool {
-    let Ok(content) = fs::read_to_string(package_dir.join("package.json")) else {
+    let Ok(content) = reads::read_to_string(package_dir.join("package.json")) else {
         return false;
     };
     let Ok(pkg) = serde_json::from_str::<serde_json::Value>(&content) else {
@@ -537,7 +527,7 @@ pub(super) fn prefer_ts_source_for_package_entry(
     // same preference order used by resolve_with_extensions.
     for ext in ["ts", "tsx", "mts"] {
         let ts_path = normal_entry.with_extension(ext);
-        if ts_path.is_file() && !is_hybrid_cjs_emit_input(&ts_path) {
+        if ts_path.ask_is_file() && !is_hybrid_cjs_emit_input(&ts_path) {
             return Some(ts_path);
         }
     }
@@ -553,7 +543,7 @@ pub(super) fn prefer_ts_source_for_package_entry(
             if let Ok(rest) = stripped {
                 for ext in ["ts", "tsx", "mts"] {
                     let src_equiv = package_dir.join("src").join(rest).with_extension(ext);
-                    if src_equiv.is_file() && !is_hybrid_cjs_emit_input(&src_equiv) {
+                    if src_equiv.ask_is_file() && !is_hybrid_cjs_emit_input(&src_equiv) {
                         return Some(src_equiv);
                     }
                 }

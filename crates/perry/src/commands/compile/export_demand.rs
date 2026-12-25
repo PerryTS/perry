@@ -28,6 +28,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Result};
 use swc_ecma_ast as ast;
 
+use super::collect_modules::ModuleWalk;
 use super::CompilationContext;
 
 pub(crate) use plan::Prune;
@@ -37,7 +38,7 @@ pub(crate) use summary::Summary;
 #[derive(Default)]
 pub(crate) struct ExportDemand {
     summaries: HashMap<PathBuf, Summary>,
-    plan: Option<BTreeMap<PathBuf, Prune>>,
+    pub(super) plan: Option<BTreeMap<PathBuf, Prune>>,
     /// Modules whose second-walk body differs from the summarized one.
     changed: Vec<PathBuf>,
 }
@@ -49,10 +50,24 @@ fn enabled() -> bool {
     )
 }
 
+/// What one module adds to the walk state.
+#[derive(Clone, Default)]
+pub(crate) struct Recorded {
+    summary: Option<(PathBuf, Summary)>,
+    changed: Option<PathBuf>,
+}
+
+impl ExportDemand {
+    pub(crate) fn absorb(&mut self, module: Recorded) {
+        self.summaries.extend(module.summary);
+        self.changed.extend(module.changed);
+    }
+}
+
 /// Called for every module the walk lowers, with the AST lowering receives.
 /// First walk: records the summary. Second walk: the pruned AST, if any.
 pub(super) fn visit(
-    ctx: &mut CompilationContext,
+    ctx: &mut ModuleWalk<'_>,
     canonical: &Path,
     module: &ast::Module,
     cjs_wrapped: bool,
@@ -60,19 +75,18 @@ pub(super) fn visit(
     if !enabled() {
         return None;
     }
-    let state = &mut ctx.export_demand;
-    match &state.plan {
+    match ctx.config.export_prunes {
         None => {
             let mut summary = summary::summarize(module, cjs_wrapped);
             summary.prunable &=
                 !perry_hir::native_mode::is_native(module, &canonical.to_string_lossy());
-            state.summaries.insert(canonical.to_path_buf(), summary);
+            ctx.out.export_demand.summary = Some((canonical.to_path_buf(), summary));
             None
         }
         Some(plan) => {
             let prune = plan.get(canonical)?;
             if summary::fingerprint(module) != prune.fingerprint {
-                state.changed.push(canonical.to_path_buf());
+                ctx.out.export_demand.changed = Some(canonical.to_path_buf());
                 return None;
             }
             Some(prune::prune(module, prune))

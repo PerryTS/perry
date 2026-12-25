@@ -1,0 +1,1 @@
+- The compile cache key now includes `PERRY_FACTS_GATE_CALLEE`, so switching it can no longer reuse an object built with the other setting.

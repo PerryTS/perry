@@ -462,6 +462,11 @@ const _: () = assert!(super::shapes::SHAPE_ID_BASE != 0);
 /// (this agent or an earlier one); `None` for 0 and for the carried sentinel.
 #[inline]
 pub(crate) fn registered_layout_id(word: u32) -> Option<u32> {
+    debug_assert_ne!(
+        word,
+        perry_abi::LAYOUT_WORD_UNFIXED,
+        "a descriptor is read before `main` filled its layout word"
+    );
     super::shapes::is_layout_word(word).then_some(word)
 }
 

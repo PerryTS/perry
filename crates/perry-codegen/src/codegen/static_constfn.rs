@@ -1,5 +1,6 @@
 //! Static ConstFn shapes describe completed objects and literal births.
 use super::{BirthProto, BirthShape, ConstFnBirth, ModuleBirth};
+use crate::layout_ordinals::StaticWord;
 use perry_hir::{Class, Expr, Module, Stmt};
 use std::collections::{BTreeSet, HashMap};
 
@@ -872,8 +873,9 @@ const MAX_STATIC_METHOD_LANES: usize = 2;
 /// `body` (the shape's invariant), so the site calls `body` directly.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct StaticMethodLane {
-    /// `(ShapeId << 32) | class_id`, the receiver's first header word.
-    pub word: u64,
+    /// The ShapeId and class id of the receiver's first header word.
+    pub word: StaticWord,
+    pub class_id: u32,
     pub slot: u32,
     /// The body's symbol (JS body ABI), defined in this module.
     pub body: String,
@@ -960,7 +962,8 @@ pub(crate) fn static_method_lanes(
             continue;
         };
         lanes.push(StaticMethodLane {
-            word: (u64::from(id) << 32) | u64::from(class_id),
+            word: id,
+            class_id,
             slot: slot as u32,
             body: body.to_string(),
             arity,

@@ -4,7 +4,7 @@
 use super::super::*;
 
 pub(super) fn module_exports<'a>(
-    native_modules: &'a BTreeMap<PathBuf, perry_hir::Module>,
+    native_modules: &'a perry_hir::ModuleMap,
     all_module_export_origin_names: &mut BTreeMap<String, BTreeMap<String, String>>,
     all_module_exports: &mut BTreeMap<String, BTreeMap<String, String>>,
 ) {
@@ -99,7 +99,7 @@ pub(super) fn module_exports<'a>(
 }
 
 pub(super) fn variables<'a>(
-    native_modules: &'a BTreeMap<PathBuf, perry_hir::Module>,
+    native_modules: &'a perry_hir::ModuleMap,
     exported_var_names: &mut BTreeSet<(String, String)>,
 ) {
     // Populate exported_var_names: closures-assigned-to-const are in BOTH
@@ -170,7 +170,7 @@ pub(super) fn variables<'a>(
 }
 
 pub(super) fn functions<'a>(
-    native_modules: &'a BTreeMap<PathBuf, perry_hir::Module>,
+    native_modules: &'a perry_hir::ModuleMap,
     exported_func_has_rest: &mut BTreeMap<(String, String), bool>,
     exported_func_param_counts: &mut BTreeMap<(String, String), usize>,
     exported_func_return_types: &mut BTreeMap<(String, String), perry_hir::types::Type>,
@@ -306,7 +306,7 @@ pub(super) fn functions<'a>(
 }
 
 pub(super) fn classes<'a>(
-    native_modules: &'a BTreeMap<PathBuf, perry_hir::Module>,
+    native_modules: &'a perry_hir::ModuleMap,
     class_canonical_path: &mut HashMap<usize, String>,
     exported_classes: &mut BTreeMap<(String, String), &'a perry_hir::Class>,
 ) {

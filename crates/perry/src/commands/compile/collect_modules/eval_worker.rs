@@ -6,6 +6,7 @@
 //! existing file-worker machinery compiles it as a normal module.
 
 use anyhow::{anyhow, Result};
+use perry_parser::reads;
 use std::fs;
 use std::io::Write;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -36,6 +37,7 @@ pub(super) fn materialize_eval_worker_source(source: &str) -> Result<String> {
     // Reuse only if the existing file's bytes match exactly.
     if let Ok(existing) = fs::read(&path) {
         if existing == source.as_bytes() {
+            reads::note_written(&path);
             return Ok(path.to_string_lossy().into_owned());
         }
     }
@@ -56,6 +58,7 @@ pub(super) fn materialize_eval_worker_source(source: &str) -> Result<String> {
         let _ = fs::remove_file(&tmp);
         anyhow!("rename {} -> {}: {}", tmp.display(), path.display(), e)
     })?;
+    reads::note_written(&path);
     Ok(path.to_string_lossy().into_owned())
 }
 

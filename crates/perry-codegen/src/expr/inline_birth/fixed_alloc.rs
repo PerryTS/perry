@@ -319,9 +319,9 @@ pub(crate) fn layout_with(
     // ambiguous descriptor keeps the original checked admission.
     let template = desc
         .strip_prefix('@')
-        .and_then(|symbol| crate::layout_ordinals::current_plan().descriptor_template_word(symbol));
+        .and_then(crate::layout_ordinals::descriptor_template_word);
     let (id, registered) = if let Some(word) = template {
-        ((word as i32).to_string(), None)
+        (word.signed(), None)
     } else {
         let id_ptr = ctx.block().gep(
             I8,

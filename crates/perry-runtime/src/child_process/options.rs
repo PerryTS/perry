@@ -243,6 +243,13 @@ fn cp_stdio_kind(value: f64, fd_index: usize) -> CpStdio {
     }
 }
 
+/// The number of stdio slots the options ask for, at least three.
+pub(crate) fn cp_stdio_slots(opts_val: f64) -> usize {
+    cp_array_ptr(cp_get_field(opts_val, b"stdio")).map_or(3, |arr| {
+        (crate::array::js_array_length(arr) as usize).max(3)
+    })
+}
+
 /// Read the deterministic live-stdio subset: `pipe` (default), `ignore`,
 /// `inherit`, numeric fd entries, and opened fs stream objects backed by a
 /// registered fd.
@@ -330,79 +337,31 @@ pub(crate) fn cp_apply_live_stdio(
 
     #[cfg(unix)]
     {
-        use std::os::fd::AsRawFd;
-        use std::os::unix::process::CommandExt;
-
         let mut parents = Vec::new();
-        for fd in 0..stdio.len().max(3) {
-            let kind = slot(fd);
-            if fd < 3 {
-                let child_stdio = match kind {
-                    CpStdio::Pipe => {
-                        let (parent, child) = cp_socketpair()?;
-                        parents.push((fd, parent));
-                        Stdio::from(child)
-                    }
-                    CpStdio::Ignore => Stdio::null(),
-                    // `inherit` in an embedded agent is the agent's
-                    // descriptor, not the process's.
-                    CpStdio::Inherit if crate::agent_state::active() => {
-                        crate::agent_state::stdio::clone_fd(fd as i32)
-                            .map_or_else(Stdio::null, Stdio::from)
-                    }
-                    CpStdio::Inherit => Stdio::inherit(),
-                    CpStdio::Fd(source) => cp_stdio_from_fd(source),
-                };
-                match fd {
-                    0 => command.stdin(child_stdio),
-                    1 => command.stdout(child_stdio),
-                    _ => command.stderr(child_stdio),
-                };
-                continue;
-            }
-            // The source descriptor dup2'd onto `fd` in the child. Owned ones
-            // move into the hook, so the parent's copy closes with `command`.
-            let source: Option<(i32, Option<std::os::fd::OwnedFd>)> = match kind {
+        for fd in 0..3 {
+            let child_stdio = match slot(fd) {
                 CpStdio::Pipe => {
                     let (parent, child) = cp_socketpair()?;
                     parents.push((fd, parent));
-                    Some((child.as_raw_fd(), Some(child)))
+                    Stdio::from(child)
                 }
-                CpStdio::Ignore => {
-                    let null = std::fs::OpenOptions::new()
-                        .read(true)
-                        .write(true)
-                        .open("/dev/null")?;
-                    let null = std::os::fd::OwnedFd::from(null);
-                    Some((null.as_raw_fd(), Some(null)))
-                }
-                CpStdio::Fd(source) => Some((source, None)),
+                CpStdio::Ignore => Stdio::null(),
+                // `inherit` in an embedded agent is the agent's
+                // descriptor, not the process's.
                 CpStdio::Inherit if crate::agent_state::active() => {
-                    match crate::agent_state::stdio::clone_fd(fd as i32) {
-                        Some(file) => {
-                            let owned = std::os::fd::OwnedFd::from(file);
-                            Some((owned.as_raw_fd(), Some(owned)))
-                        }
-                        None => None,
-                    }
+                    crate::agent_state::stdio::clone_fd(fd as i32)
+                        .map_or_else(Stdio::null, Stdio::from)
                 }
-                CpStdio::Inherit => None,
+                CpStdio::Inherit => Stdio::inherit(),
+                CpStdio::Fd(source) => cp_stdio_from_fd(source),
             };
-            if let Some((source, owned)) = source {
-                // SAFETY: the hook only calls async-signal-safe dup2/fcntl.
-                unsafe {
-                    command.pre_exec(move || {
-                        let _ = &owned;
-                        if libc::dup2(source, fd as i32) < 0
-                            || libc::fcntl(fd as i32, libc::F_SETFD, 0) < 0
-                        {
-                            return Err(std::io::Error::last_os_error());
-                        }
-                        Ok(())
-                    });
-                }
-            }
+            match fd {
+                0 => command.stdin(child_stdio),
+                1 => command.stdout(child_stdio),
+                _ => command.stderr(child_stdio),
+            };
         }
+        parents.extend(cp_apply_extra_stdio(command, stdio)?);
         return Ok(parents);
     }
 
@@ -429,19 +388,103 @@ pub(crate) fn cp_apply_live_stdio(
     }
 }
 
+/// Connects slots 3 and up of `stdio` in the child of `command`, and returns
+/// the parent end of each pipe slot.
 #[cfg(unix)]
-pub(crate) fn cp_stdio_from_fd(fd: i32) -> Stdio {
-    use std::os::fd::FromRawFd;
+pub(super) fn cp_apply_extra_stdio(
+    command: &mut Command,
+    stdio: &[CpStdio],
+) -> std::io::Result<Vec<(usize, std::os::fd::OwnedFd)>> {
+    use std::os::fd::{AsRawFd, OwnedFd};
+    use std::os::unix::process::CommandExt;
+
+    let mut parents = Vec::new();
+    if stdio.len() <= 3 {
+        return Ok(parents);
+    }
+    // Before a holder takes the number of a closed one.
+    for kind in &stdio[3..] {
+        if let CpStdio::Fd(source) = *kind {
+            cp_clone_fd(source)?;
+        }
+    }
+    // While these are open no slot's number is free, so neither a source nor
+    // the pipe `Command` reports an exec failure through is what a dup2 replaces.
+    let mut holders = Vec::new();
+    loop {
+        let holder = std::fs::File::open("/dev/null")?;
+        if holder.as_raw_fd() as usize >= stdio.len() {
+            break;
+        }
+        holders.push(holder);
+    }
+    let mut sources: Vec<(i32, Option<OwnedFd>)> = Vec::new();
+    for (fd, kind) in stdio.iter().enumerate().skip(3) {
+        let source = match *kind {
+            CpStdio::Pipe => {
+                let (parent, child) = cp_socketpair()?;
+                parents.push((fd, parent));
+                child
+            }
+            CpStdio::Fd(source) => cp_clone_fd(source)?,
+            CpStdio::Inherit if crate::agent_state::active() => {
+                match crate::agent_state::stdio::clone_fd(fd as i32) {
+                    Some(file) => file.into(),
+                    None => continue,
+                }
+            }
+            // Closed, or the child gets what this process was started with
+            // there. Only slots 0 to 2 read `/dev/null` when ignored.
+            CpStdio::Ignore => {
+                sources.push((fd as i32, None));
+                continue;
+            }
+            CpStdio::Inherit => continue,
+        };
+        sources.push((fd as i32, Some(source)));
+    }
+    // SAFETY: the hook only calls async-signal-safe dup2/fcntl/close. It owns the
+    // sources, so the parent's copies close with `command`.
+    unsafe {
+        command.pre_exec(move || {
+            let _ = &holders;
+            for (fd, source) in &sources {
+                let Some(source) = source else {
+                    libc::close(*fd);
+                    continue;
+                };
+                if libc::dup2(source.as_raw_fd(), *fd) < 0 || libc::fcntl(*fd, libc::F_SETFD, 0) < 0
+                {
+                    return Err(std::io::Error::last_os_error());
+                }
+            }
+            Ok(())
+        });
+    }
+    Ok(parents)
+}
+
+/// A copy of the descriptor behind `fd`: one of `fs.openSync`, whose number is
+/// Perry's own, or one of the process.
+#[cfg(unix)]
+fn cp_clone_fd(fd: i32) -> std::io::Result<std::os::fd::OwnedFd> {
+    use std::os::fd::{FromRawFd, OwnedFd};
 
     if let Some(file) = crate::fs_hook_slots::try_clone_registered_fd(fd) {
-        return Stdio::from(file);
+        return Ok(file.into());
     }
+    // SAFETY: fcntl reports an invalid descriptor; a new one is ours.
+    unsafe {
+        match libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 0) {
+            -1 => Err(std::io::Error::last_os_error()),
+            copy => Ok(OwnedFd::from_raw_fd(copy)),
+        }
+    }
+}
 
-    let dup_fd = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 0) };
-    if dup_fd < 0 {
-        return Stdio::null();
-    }
-    unsafe { Stdio::from_raw_fd(dup_fd) }
+#[cfg(unix)]
+pub(crate) fn cp_stdio_from_fd(fd: i32) -> Stdio {
+    cp_clone_fd(fd).map_or_else(|_| Stdio::null(), Stdio::from)
 }
 
 #[cfg(not(unix))]
@@ -808,6 +851,35 @@ mod tests {
         std::fs::File::from(slot3).read_to_string(&mut out).unwrap();
         assert_eq!(child.wait().unwrap().code(), Some(0));
         assert_eq!(out, "ok");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn extra_slots_keep_their_own_sources() {
+        use super::{cp_apply_live_stdio, CpStdio};
+        use std::io::{Read, Write};
+        use std::os::fd::AsRawFd;
+        // The lowest free numbers, so each source could sit on another's slot.
+        let files: Vec<_> = (0..3)
+            .map(|i| {
+                let (read, mut write) = std::io::pipe().unwrap();
+                write!(write, "{i}").unwrap();
+                read
+            })
+            .collect();
+        let fd = |i: usize| CpStdio::Fd(files[i].as_raw_fd());
+        let mut stdio = vec![CpStdio::Ignore, CpStdio::Pipe, CpStdio::Ignore];
+        stdio.extend([fd(2), fd(1), fd(0)]);
+        let mut command = std::process::Command::new("/bin/sh");
+        command.args(["-c", "cat <&3; cat <&4; cat <&5"]);
+        let mut parents = cp_apply_live_stdio(&mut command, &stdio).expect("stdio");
+        let mut child = command.spawn().expect("spawn");
+        drop(command);
+        let mut out = String::new();
+        let mut stdout = std::fs::File::from(parents.remove(0).1);
+        stdout.read_to_string(&mut out).unwrap();
+        assert_eq!(child.wait().unwrap().code(), Some(0));
+        assert_eq!(out, "210");
     }
 
     #[test]

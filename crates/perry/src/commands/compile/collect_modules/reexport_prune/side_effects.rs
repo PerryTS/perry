@@ -1,21 +1,24 @@
+use perry_parser::reads::{self, AskPath, Evidence};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 #[derive(Default)]
 pub(super) struct Contracts {
-    files: HashMap<PathBuf, Option<bool>>,
-    manifests: HashMap<PathBuf, Option<serde_json::Value>>,
+    files: HashMap<PathBuf, (Option<bool>, Evidence)>,
+    manifests: HashMap<PathBuf, (Option<serde_json::Value>, Evidence)>,
 }
 
 impl Contracts {
     /// None permits AST inference. An explicit effectful/unknown contract
     /// vetoes omission even when the current source looks inert.
     pub(super) fn is_pure(&mut self, path: &Path) -> Option<bool> {
-        if let Some(pure) = self.files.get(path) {
+        if let Some((pure, evidence)) = self.files.get(path) {
+            evidence.note();
             return *pure;
         }
-        let pure = self.lookup(path);
-        self.files.insert(path.to_owned(), pure);
+        let (pure, evidence) = Evidence::of(reads::capturing(), || self.lookup(path));
+        evidence.note();
+        self.files.insert(path.to_owned(), (pure, evidence));
         pure
     }
 
@@ -43,12 +46,14 @@ impl Contracts {
             }
         }
         for dir in path.parent().into_iter().flat_map(Path::ancestors) {
-            let manifest = self.manifests.entry(dir.to_owned()).or_insert_with(|| {
-                std::fs::read(dir.join("package.json"))
-                    .ok()
-                    .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            let (manifest, evidence) = self.manifests.entry(dir.to_owned()).or_insert_with(|| {
+                Evidence::of(reads::capturing(), || {
+                    let bytes = reads::read(dir.join("package.json")).ok()?;
+                    serde_json::from_slice(&bytes).ok()
+                })
             });
-            if manifest.is_none() && dir.join("package.json").exists() {
+            evidence.note();
+            if manifest.is_none() && dir.join("package.json").ask_exists() {
                 return Some(false);
             }
             if let Some(value) = manifest.as_ref().and_then(|v| v.get("sideEffects")) {

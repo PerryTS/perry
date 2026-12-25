@@ -5,7 +5,7 @@ use super::super::*;
 
 pub(super) fn propagate<'a>(
     ctx: &CompilationContext,
-    native_modules: &'a BTreeMap<PathBuf, perry_hir::Module>,
+    native_modules: &'a perry_hir::ModuleMap,
     exported_classes: &mut BTreeMap<(String, String), &'a perry_hir::Class>,
 ) {
     // Propagate class re-exports through ExportAll/ReExport/Named chains

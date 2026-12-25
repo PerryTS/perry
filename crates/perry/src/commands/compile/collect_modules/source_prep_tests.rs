@@ -5,10 +5,12 @@
 //! without them.
 
 use super::source_prep::{PrepClass, PreparedSources, ReadSource, WalkSources};
+use super::walk_config::WalkConfig;
 use super::{collect_modules, collect_modules_with_sources};
 use crate::commands::compile::CompilationContext;
 use crate::commands::progress::VerboseProgress;
 use crate::OutputFormat;
+use perry_parser::reads::Evidence;
 use std::collections::HashSet;
 use std::path::Path;
 
@@ -280,12 +282,12 @@ fn kept_source_is_reused_only_for_the_same_classification() {
     let read = super::source_prep::prepare_plain(
         &path,
         class,
-        &super::source_prep::PrepInputs::of(&ctx, None),
+        &super::source_prep::PrepInputs::of(&WalkConfig::of(&ctx), None),
     )
     .unwrap();
     let mut prepared = PreparedSources::default();
     WalkSources::Keep(&mut prepared).start(&ctx, None);
-    prepared.keep(&path, class, &read);
+    prepared.keep(&path, class, &read, Evidence::default());
     assert_eq!(prepared.len(), 1);
     // A walk under other settings drops what was kept.
     let mut other = fixture_ctx(dir.path(), 0);
@@ -294,7 +296,7 @@ fn kept_source_is_reused_only_for_the_same_classification() {
     assert_eq!(prepared.len(), 0);
     // Same settings, other classification: taken and not used.
     WalkSources::Keep(&mut prepared).start(&ctx, None);
-    prepared.keep(&path, class, &read);
+    prepared.keep(&path, class, &read, Evidence::default());
     WalkSources::Reuse(&mut prepared).start(&ctx, None);
     let unwrapped = PrepClass {
         wrap_eligible: false,
@@ -303,11 +305,14 @@ fn kept_source_is_reused_only_for_the_same_classification() {
     assert!(prepared.take(&path, unwrapped).is_none());
     assert_eq!(prepared.len(), 0);
     // Same settings and classification: the kept source itself.
-    prepared.keep(&path, class, &read);
-    let Some(ReadSource::Prepared {
-        prepared: Ok(taken),
-        ..
-    }) = prepared.take(&path, class)
+    prepared.keep(&path, class, &read, Evidence::default());
+    let Some((
+        ReadSource::Prepared {
+            prepared: Ok(taken),
+            ..
+        },
+        _,
+    )) = prepared.take(&path, class)
     else {
         panic!("kept source not taken");
     };
@@ -335,12 +340,12 @@ fn source_prepared_after_the_rewrite_is_reused_only_for_the_same_rewrite_output(
     };
     let path = dir.path().join("lib/meta.js").canonicalize().unwrap();
     let raw = std::fs::read_to_string(&path).unwrap();
-    let inputs = super::source_prep::PrepInputs::of(&ctx, None);
+    let inputs = super::source_prep::PrepInputs::of(&WalkConfig::of(&ctx), None);
     let prepared =
         super::source_prep::prepare_from_raw(raw.clone(), &path, class, &inputs).unwrap();
     let mut sources = PreparedSources::default();
     WalkSources::Keep(&mut sources).start(&ctx, None);
-    sources.keep_after_rewrite(&path, class, raw.clone(), &prepared);
+    sources.keep_after_rewrite(&path, class, raw.clone(), &prepared, Evidence::default());
     // Not a source prepared straight from the file: left for the rewrite.
     assert!(sources.take(&path, class).is_none());
     assert_eq!(sources.len(), 1);
@@ -349,8 +354,8 @@ fn source_prepared_after_the_rewrite_is_reused_only_for_the_same_rewrite_output(
         .take_after_rewrite(&path, class, &format!("{raw}\n"))
         .is_none());
     assert_eq!(sources.len(), 0);
-    sources.keep_after_rewrite(&path, class, raw.clone(), &prepared);
-    let taken = sources
+    sources.keep_after_rewrite(&path, class, raw.clone(), &prepared, Evidence::default());
+    let (taken, _) = sources
         .take_after_rewrite(&path, class, &raw)
         .expect("same rewrite output");
     assert_eq!(taken.source, prepared.source);
@@ -372,7 +377,7 @@ fn explicit_commonjs_entry_gets_bindings_without_source_tokens() {
             "console.log(typeof module, typeof require, typeof exports);".to_string(),
             &path,
             class,
-            &super::source_prep::PrepInputs::of(&ctx, None),
+            &super::source_prep::PrepInputs::of(&WalkConfig::of(&ctx), None),
         )
         .unwrap();
         assert_eq!(prepared.was_cjs_wrapped, wrapped, "{filename}");

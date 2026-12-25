@@ -80,12 +80,13 @@ impl LlModule {
                 .into_inner(),
         }
     }
+    /// Returns the renames, for what the worker recorded outside its module.
     pub(crate) fn merge_callable(
         &mut self,
         output: CallableModuleOutput,
         input: &CallableModuleInput,
         mut symbols: HashMap<String, String>,
-    ) {
+    ) -> crate::codegen::callable_reloc::Relocations {
         use crate::codegen::callable_reloc::Relocations;
         let mut reloc = Relocations::new(
             &self.symbol_prefix,
@@ -153,6 +154,7 @@ impl LlModule {
         self.fn_infos
             .borrow_mut()
             .merge_callable(&input.infos, output.infos);
+        reloc
     }
 }
 

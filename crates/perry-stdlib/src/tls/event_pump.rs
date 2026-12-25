@@ -26,8 +26,9 @@ pub fn is_tls_server_handle(handle: i64) -> bool {
 }
 
 pub fn is_tls_socket_handle(handle: i64) -> bool {
-    sockets().lock().unwrap().contains_key(&handle)
-        || perry_runtime::tls::is_tls_client_handle(handle)
+    // The second question can read the heap: not under the lock.
+    let ours = sockets().lock().unwrap().contains_key(&handle);
+    ours || perry_runtime::tls::is_tls_client_handle(handle)
 }
 
 fn take_tick(socket_id: i64) -> Option<flow::Tick> {
@@ -72,6 +73,15 @@ pub unsafe extern "C" fn js_tls_process_pending() -> i32 {
                     liveness::step(server.owner, liveness::server_keeps_alive(&server), false);
                 }
                 clear_listeners(server_id);
+                tls_handle_ended(server_id);
+            }
+            PendingTlsEvent::HandleEnded(handle) => {
+                release_ended_handle(handle);
+                continue;
+            }
+            PendingTlsEvent::ServerDrop(server_id, addresses) => {
+                let data = addresses.map(|addresses| dropped_connection(addresses));
+                notify(server_id, &"drop".into(), data.as_slice());
             }
             PendingTlsEvent::ServerListenError(id, failure) => {
                 let error = perry_ext_net::listen_error_value(
@@ -128,6 +138,7 @@ pub unsafe extern "C" fn js_tls_process_pending() -> i32 {
                     liveness::step(socket.owner, liveness::socket_keeps_alive(&socket), false);
                 }
                 clear_listeners(socket_id);
+                tls_handle_ended(socket_id);
             }
         }
         // Each event is a callback of its own: its ticks and microtasks run

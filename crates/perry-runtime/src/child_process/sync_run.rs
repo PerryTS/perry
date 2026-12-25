@@ -12,7 +12,7 @@ use crate::value::JSValue;
 
 use super::{
     cp_decode_status, cp_get_field, cp_io_error_code, cp_object_ptr, cp_read_kill_signal,
-    cp_read_stdio, cp_value_to_bytes, CpExit, CpStdio, CP_SIGTERM,
+    cp_read_stdio, cp_stdio_slots, cp_value_to_bytes, CpExit, CpStdio, CP_SIGTERM,
 };
 
 const CP_DEFAULT_MAX_BUFFER: usize = 1024 * 1024;
@@ -23,7 +23,8 @@ pub(crate) struct CpRunOptions {
     timeout: Option<Duration>,
     kill_signal: i32,
     pub(super) max_buffer: usize,
-    stdio: [CpStdio; 3],
+    /// At least three slots.
+    stdio: Vec<CpStdio>,
     #[cfg(windows)]
     pub(super) argv0: Option<String>,
     #[cfg(windows)]
@@ -53,7 +54,7 @@ impl Default for CpRunOptions {
             timeout: None,
             kill_signal: CP_SIGTERM,
             max_buffer: CP_DEFAULT_MAX_BUFFER,
-            stdio: [CpStdio::Pipe; 3],
+            stdio: vec![CpStdio::Pipe; 3],
             #[cfg(windows)]
             argv0: None,
             #[cfg(windows)]
@@ -142,12 +143,8 @@ pub(super) fn cp_read_spawn_sync_run_options(opts_val: f64) -> CpRunOptions {
     let scope = crate::gc::RuntimeHandleScope::new();
     let opts = scope.root_nanbox_f64(opts_val);
     let mut options = cp_read_run_options(opts_val);
-    let stdio = cp_read_stdio(opts.get_nanbox_f64(), 3);
-    options.stdio = [
-        stdio.first().copied().unwrap_or(CpStdio::Pipe),
-        stdio.get(1).copied().unwrap_or(CpStdio::Pipe),
-        stdio.get(2).copied().unwrap_or(CpStdio::Pipe),
-    ];
+    let slots = cp_stdio_slots(opts.get_nanbox_f64());
+    options.stdio = cp_read_stdio(opts.get_nanbox_f64(), slots);
     options
 }
 
@@ -157,12 +154,8 @@ pub(super) fn cp_read_sync_stdio_run_options(opts_val: f64) -> CpRunOptions {
     let scope = crate::gc::RuntimeHandleScope::new();
     let opts = scope.root_nanbox_f64(opts_val);
     let mut options = cp_read_run_options(opts_val);
-    let stdio = cp_read_stdio(opts.get_nanbox_f64(), 3);
-    options.stdio = [
-        stdio.first().copied().unwrap_or(CpStdio::Pipe),
-        stdio.get(1).copied().unwrap_or(CpStdio::Pipe),
-        stdio.get(2).copied().unwrap_or(CpStdio::Pipe),
-    ];
+    let slots = cp_stdio_slots(opts.get_nanbox_f64());
+    options.stdio = cp_read_stdio(opts.get_nanbox_f64(), slots);
     options
 }
 
@@ -277,13 +270,29 @@ pub(super) fn cp_run_to_completion(mut command: Command, options: &CpRunOptions)
         CpStdio::Inherit => Stdio::inherit(),
         CpStdio::Fd(fd) => super::cp_stdio_from_fd(fd),
     });
+    #[cfg(unix)]
+    let extra = {
+        // shortcut: the child gets no descriptor for a pipe slot; connect it
+        // when `output` has more than three slots.
+        let unread = |kind: &CpStdio| match kind {
+            CpStdio::Pipe => CpStdio::Ignore,
+            kind => *kind,
+        };
+        let stdio: Vec<_> = options.stdio.iter().map(unread).collect();
+        super::options::cp_apply_extra_stdio(&mut command, &stdio).map(drop)
+    };
+    #[cfg(not(any(unix, windows)))]
+    let extra = Ok(());
     #[cfg(not(windows))]
-    let launch =
-        crate::agent_state::spawn::refuse_unclaimed_self(&command.get_program().to_string_lossy())
-            .and_then(|()| command.spawn());
+    let launch = extra
+        .and_then(|()| {
+            let program = command.get_program().to_string_lossy();
+            crate::agent_state::spawn::refuse_unclaimed_self(&program)
+        })
+        .and_then(|()| command.spawn());
     #[cfg(windows)]
     let launch = {
-        let mut stdio = options.stdio;
+        let mut stdio = options.stdio[..3].to_vec();
         if !stdin_piped && matches!(stdio[0], CpStdio::Pipe) {
             stdio[0] = CpStdio::Ignore;
         }
