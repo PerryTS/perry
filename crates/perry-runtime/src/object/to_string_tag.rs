@@ -190,11 +190,13 @@ unsafe fn object_to_string_tag_property(value: f64) -> Option<String> {
     let scope = crate::gc::RuntimeHandleScope::new();
     let receiver = scope.root_nanbox_f64(value);
     let bits = value.to_bits();
-    if (bits & 0xFFFF_0000_0000_0000) != 0x7FFD_0000_0000_0000 {
+    // A Web Fetch or Web Streams handle.
+    let is_handle = bits >> 48 == crate::value::HANDLE_TAG >> 48;
+    if !is_handle && (bits & 0xFFFF_0000_0000_0000) != 0x7FFD_0000_0000_0000 {
         return None;
     }
     let raw_addr = (bits & 0x0000_FFFF_FFFF_FFFF) as usize;
-    if raw_addr < 0x1000 {
+    if !is_handle && raw_addr < 0x1000 {
         return None;
     }
     let sym = crate::symbol::well_known_symbol("toStringTag");
@@ -205,8 +207,15 @@ unsafe fn object_to_string_tag_property(value: f64) -> Option<String> {
     // Spec §20.1.3.6 step 6: Get(O, @@toStringTag) — own property first, then
     // the explicit prototype chain (set via Object.setPrototypeOf or the
     // runtime's object_set_static_prototype).
-    let tag_value = crate::symbol::own_symbol_property(receiver.get_nanbox_f64(), sym_f64)
-        .or_else(|| crate::symbol::inherited_symbol_property(receiver.get_nanbox_f64(), sym_f64))?;
+    let own = crate::symbol::own_symbol_property(receiver.get_nanbox_f64(), sym_f64);
+    // The callers know the tag a handle inherits.
+    let tag_value = if is_handle {
+        own?
+    } else {
+        own.or_else(|| {
+            crate::symbol::inherited_symbol_property(receiver.get_nanbox_f64(), sym_f64)
+        })?
+    };
     string_value_to_owned(tag_value)
 }
 
@@ -450,12 +459,6 @@ pub unsafe fn object_prototype_to_string(value: f64) -> f64 {
         let str_ptr = crate::string::js_string_from_bytes(b"[object Promise]".as_ptr(), 16);
         return f64::from_bits(STRING_TAG | (str_ptr as u64 & POINTER_MASK));
     }
-    if let Some(tag) = web_stream_to_string_tag(value) {
-        let formatted = format!("[object {}]", tag);
-        let bytes = formatted.as_bytes();
-        let str_ptr = crate::string::js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
-        return f64::from_bits(STRING_TAG | (str_ptr as u64 & POINTER_MASK));
-    }
     if let Some(tag) = crate::builtins::boxed_primitive_to_string_tag(value) {
         let formatted = format!("[object {}]", tag);
         let bytes = formatted.as_bytes();
@@ -470,7 +473,8 @@ pub unsafe fn object_prototype_to_string(value: f64) -> f64 {
     }
     let value = receiver.get_nanbox_f64();
     // After the property: a tag of the instance's own wins.
-    if let Some(tag) = web_builtin_to_string_tag(value) {
+    if let Some(tag) = web_stream_to_string_tag(value).or_else(|| web_builtin_to_string_tag(value))
+    {
         let formatted = format!("[object {}]", tag);
         let bytes = formatted.as_bytes();
         let str_ptr = crate::string::js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
