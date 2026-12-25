@@ -2631,6 +2631,26 @@ pub struct Model {
     /// positional token back (`spread_positional`), looked at again in
     /// `settle_spread_other`.
     pub spread_other_held: Vec<(Tok, NodeId)>,
+    /// Rule R-SPREAD-REST: per rest array token, the spread calls that bind
+    /// it by position (`Cons::RestSpread` arrived with the token); every
+    /// index slot of the token, born before or after, is bound to each
+    /// (`Model::rest_spread_slot`).
+    pub(crate) rest_spread_srcs: FxHashMap<Tok, Vec<crate::solve::RestSpreadSrc>>,
+    /// Rule R-SPREAD-REST: the (call binding, index) pairs already bound.
+    pub(crate) rest_spread_bound: crate::pts::FxHashSet<(crate::solve::RestSpreadSrc, u32)>,
+    /// Rule R-SPREAD-REST: the binding stores that put every value a
+    /// positional spread yields into the rest array's elements. Each value
+    /// stands at the index its position gives (the slots take them one by
+    /// one), so the store moves no element: the array stays index-exact.
+    pub(crate) rest_spread_sites: crate::pts::FxHashSet<SiteId>,
+    /// Negative controls of rule R-SPREAD-REST (`PERRY_FACTS_SABOTAGE=`):
+    /// `restspread`: the rule is off (a spread call stores every argument
+    /// at an unknown index of the rest array). `restspread-other`: an index
+    /// takes no value of a spread operand that has no positions (a Set, a
+    /// generator). `restspread-any`: the rest array's elements do not take
+    /// the spread's values. `restspread-swap`: index `j` reads the position
+    /// after its own.
+    pub rest_spread_sabotage: u8,
     /// DEADFN15: the function whose rest parameter makes template `tm`.
     pub rest_owner: std::collections::HashMap<TmplId, FnIdx>,
     /// DEADFN15: the function and loop depth of each source call site.

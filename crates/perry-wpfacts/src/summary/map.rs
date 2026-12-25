@@ -229,6 +229,19 @@ pub fn map_cons(
         SpreadPosSrc { dst } => SpreadPosSrc { dst: n(dst) },
         EventsPart { part, dst } => EventsPart { part, dst: n(dst) },
         SpreadForeign { tm, dst } => SpreadForeign { tm, dst: n(dst) },
+        RestSpread {
+            src,
+            joined,
+            foreign,
+            d,
+            region,
+        } => RestSpread {
+            src: n(src),
+            joined: n(joined),
+            foreign: n(foreign),
+            d,
+            region: n(region),
+        },
         TypeIs { mask, dst } => TypeIs { mask, dst: n(dst) },
         ProtoObjects { dst } => ProtoObjects { dst: n(dst) },
         NotRegExp { dst } => NotRegExp { dst: n(dst) },
@@ -1019,6 +1032,7 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | SpreadPosSrc { .. }
             | EventsPart { .. }
             | SpreadForeign { .. }
+            | RestSpread { .. }
             | TypeIs { .. }
             | Objects { .. }
             | TypeofObject { .. }

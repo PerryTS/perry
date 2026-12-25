@@ -40,6 +40,7 @@ impl Model {
         match *c {
             Cons::ClassBindingGet { dst } => self.read_class_binding(toks, dst),
             Cons::ClassBindingSet { src } => self.write_class_binding(toks, src),
+            Cons::RestSpread { .. } => self.apply_rest_spread(n, c, toks),
             Cons::Identity { .. }
             | Cons::Detached { .. }
             | Cons::HasProp { .. }

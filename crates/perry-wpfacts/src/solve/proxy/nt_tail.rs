@@ -170,6 +170,8 @@ impl Model {
         match *c {
             // Holds the global object only, never a Proxy.
             Cons::InterpRuns { .. } => {}
+            // Holds a run's rest arrays only (R-SPREAD-REST), never a Proxy.
+            Cons::RestSpread { .. } => {}
             // FB-WALK-SITE: a Proxy is a value too; the walk feeds its sites.
             Cons::WalkLive => self.walk_live(n),
             Cons::Load { key, dst, .. } | Cons::ExportsLoad { key, dst, .. } if self.internal_read_atom(key, dst).is_some() => {

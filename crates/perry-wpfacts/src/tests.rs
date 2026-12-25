@@ -472,6 +472,7 @@ mod rest_instances;
 mod rest_per_call_site;
 mod rest_positions;
 mod rest_shift;
+mod rest_spread;
 mod root4162;
 mod runtime_errors;
 mod runtime_helpers;

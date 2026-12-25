@@ -1495,6 +1495,9 @@ impl Model {
                 let from = self.index_slot(src, i);
                 self.edge(from, s);
             }
+            // Rule R-SPREAD-REST: and what each spread call that binds `t`
+            // by position gives index `i`.
+            self.rest_spread_slot_born(t, i);
         }
         s
     }

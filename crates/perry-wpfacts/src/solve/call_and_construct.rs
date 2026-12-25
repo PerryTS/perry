@@ -1064,6 +1064,58 @@ impl Model {
         }
     }
 
+    /// Rule R-SPREAD-REST (`solve/rest_spread.rs`): the one last spread `s`
+    /// of a call (`sp`) into rest node `rest` of a run with `n` named
+    /// parameters, `sp.fixed >= n`. `elems`: every value the spread yields;
+    /// the rest array's elements take them by a store that moves no element
+    /// (`rest_spread_sites`), its index slots their positions
+    /// (`Cons::RestSpread`).
+    pub(crate) fn rest_spread_bind(
+        &mut self,
+        rest: NodeId,
+        s: NodeId,
+        elems: NodeId,
+        sp: crate::model::SpreadPosArgs,
+        n: usize,
+    ) {
+        use crate::solve::rest_spread::sabotage;
+        if self.rest_spread_sabotage != sabotage::ANY {
+            let site = self.anon_store_site();
+            self.rest_spread_sites.insert(site);
+            let key = self.elem_key();
+            self.cons(
+                rest,
+                Cons::Store {
+                    key,
+                    src: elems,
+                    site,
+                    region: self.thrown,
+                },
+            );
+        }
+        let region = self.read_region();
+        let foreign = self.spread_read(SpreadProjection::Foreign(s, sp.tm, region));
+        self.cons(
+            rest,
+            Cons::RestSpread {
+                src: sp.src,
+                joined: sp.joined,
+                foreign,
+                d: n as i32 - sp.fixed as i32,
+                region,
+            },
+        );
+    }
+
+    /// Rule R-SPREAD-REST applies to a call with positional spread `sp`
+    /// into a rest parameter after `n` named ones: no plain argument is
+    /// missing before the spread (`d <= 0`: the demand of a slot never
+    /// rises along a chain of forwards).
+    pub(crate) fn rest_spread_applies(&self, sp: &crate::model::SpreadPosArgs, n: usize) -> bool {
+        self.rest_spread_sabotage != crate::solve::rest_spread::sabotage::OFF
+            && sp.fixed as usize >= n
+    }
+
     pub(crate) fn field_any_node_of_node(&mut self, arr_node: NodeId) -> NodeId {
         self.rest_elem_node(arr_node, None)
     }
