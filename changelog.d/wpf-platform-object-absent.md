@@ -1,0 +1,1 @@
+Program facts: a key that `crypto` and `crypto.subtle` do not have (such as the `toJSON` that `JSON.stringify` looks up) is now known to be absent. It was treated as unknown, which made every value it reached unknown too. A key the program adds to `Crypto.prototype` is still read.

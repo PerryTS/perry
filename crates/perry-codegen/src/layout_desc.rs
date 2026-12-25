@@ -278,7 +278,7 @@ pub(crate) fn atom_hash(key: &str) -> u64 {
     fnv1a(key.as_bytes())
 }
 
-fn fnv1a(bytes: &[u8]) -> u64 {
+pub(crate) fn fnv1a(bytes: &[u8]) -> u64 {
     let mut h = 0xcbf2_9ce4_8422_2325u64;
     for &b in bytes {
         h ^= u64::from(b);
@@ -289,8 +289,8 @@ fn fnv1a(bytes: &[u8]) -> u64 {
 
 thread_local! {
     /// This compile's key colouring (`emit_module_layouts`), read by [`atom`].
-    static COLOURS: std::cell::RefCell<BTreeMap<String, (u32, u32)>> =
-        const { std::cell::RefCell::new(BTreeMap::new()) };
+    static COLOURS: std::cell::RefCell<crate::layout_families::Colours> =
+        const { std::cell::RefCell::new(crate::layout_families::Colours::new()) };
 }
 
 /// The colour bits of an image string with text `bytes` (perry-runtime
@@ -688,7 +688,7 @@ fn emit_image_descriptor(
         "@{desc_name} = {}global {DESC_TY} {{ i32 {family}, i16 {variant}, i8 0, i8 {integrity}, i32 {}, i32 {}, i64 0, ptr inttoptr (i64 {proto} to ptr), ptr @{keys_name}, i32 {count}, i32 {}, ptr @{index_name}, i32 0, i32 0, ptr null, i32 {identity}, i32 0, ptr {image_keys}, {tail} }}, section \"{sect}\", align 8",
         if coalesced { "weak_odr " } else { "" },
         count.max(1),
-        word as i32,
+        word.field(desc_name, DESC_LAYOUT_ID_OFFSET as u64) as i32,
         cap - 1
     );
     if coalesced {
@@ -1155,7 +1155,7 @@ fn emit_desc(
     );
     llmod.insert_raw_global(mark, format!(
         "@{desc_name} = global {DESC_TY} {{ i32 {family}, i16 0, i8 0, i8 0, i32 {slot_count}, i32 {}, i64 0, ptr inttoptr (i64 {} to ptr), ptr @{keys_name}, i32 {count}, i32 {}, ptr @{index_name}, i32 {}, i32 {}, ptr {methods}, i32 0, i32 {}, ptr {image_keys}, {tail} }}, section \"{sect}\", align 8",
-        word as i32,
+        word.field(desc_name, DESC_LAYOUT_ID_OFFSET as u64) as i32,
         // The `PerryLayoutDesc.proto` tag (perry-runtime `layout_desc`).
         proto,
         cap - 1,
@@ -1820,7 +1820,7 @@ fn emit_descriptor(
         );
         llmod.insert_raw_global(mark, format!(
             "@{desc_name} = global {DESC_TY} {{ i32 {family}, i16 0, i8 0, i8 0, i32 {slot_count}, i32 {}, i64 {}, ptr inttoptr (i64 {proto} to ptr), ptr @{keys_name}, i32 {count}, i32 {}, ptr @{index_name}, i32 0, i32 0, ptr null, i32 {identity}, i32 {}, ptr {image_keys}, {tail} }}, section \"{sect}\", align 8",
-            word as i32,
+            word.field(desc_name, DESC_LAYOUT_ID_OFFSET as u64) as i32,
             rep as i64,
             cap - 1,
             crate::runtime_abi::layout_gc_plan(slot_count, rep) as i32
@@ -1846,7 +1846,7 @@ impl FamilyAdd {
 #[derive(Clone)]
 pub(crate) struct CallableState {
     module_families: ModuleFamilies,
-    colours: BTreeMap<String, (u32, u32)>,
+    colours: crate::layout_families::Colours,
 }
 pub(crate) fn callable_state() -> CallableState {
     CallableState {

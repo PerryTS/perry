@@ -76,6 +76,14 @@ method3!(write, socket::write);
 method3!(end, socket::end);
 method1!(destroy, socket::destroy);
 method1!(read, socket::read);
+unsafe extern "C" fn unshift(
+    _: *const RawClosureHeader,
+    this: JsThis,
+    chunk: f64,
+    encoding: f64,
+) -> f64 {
+    super::payload_unshift::unshift(this.as_f64(), chunk, encoding)
+}
 method0!(cork, |owner| {
     socket::cork(owner, false);
     p::undefined()
@@ -378,6 +386,14 @@ pub(crate) unsafe extern "C" fn install_socket(raw: *mut c_void) {
                 calls(field(this, emit), this = this, args = [str("close"), prim(bool)], throws = host);
                 returns(prim(str | null) | fresh(Buffer.prototype))
             })] reference export crate::payload_prototype::read, 1; with_length(1), with_flags(perry_ffi::FN_BUILTIN)), 1);
+        proto.method("unshift", perry_ffi::fn_info!(#[realm("node:net.Socket.prototype.unshift", effects = {
+                calls(field(this, emit), this = this, args = [str("data"), prim(str) | fresh(Buffer.prototype)], throws = host);
+                calls(field(this, emit), this = this, args = [str("readable")], throws = host);
+                calls(field(this, emit), this = this, args = [str("error"), fresh(Error.prototype, fields = {code: prim(str)}) | fresh(TypeError.prototype, fields = {code: prim(str)})], throws = host);
+                calls(field(this, emit), this = this, args = [str("close"), prim(bool)], throws = host);
+                throws(fresh(TypeError.prototype));
+                returns(prim(bool))
+            })] reference export crate::payload_prototype::unshift, 2; with_length(2), with_flags(perry_ffi::FN_BUILTIN)), 2);
         methods!(proto; "cork" => cork/0/0);
         proto.method("uncork", perry_ffi::fn_info!(#[realm("node:net.Socket.prototype.uncork", effects = {
                 calls(field(this, emit), this = this, args = [str("drain")], throws = host);
@@ -586,7 +602,11 @@ pub(crate) unsafe extern "C" fn install_server(raw: *mut c_void) {
                 calls(field(this, once), this = this, args = [str("listening"), last_arg], if_callable = 1);
                 reads(field(arg(0), path), field(arg(0), host), field(arg(0), port),
                     field(arg(0), backlog), field(arg(0), exclusive),
-                    field(arg(0), ipv6Only), field(arg(0), reusePort));
+                    field(arg(0), ipv6Only), field(arg(0), reusePort), field(arg(0), signal));
+                coerce(arg(0), ShallowInspect);
+                // The signal closes this server, and 'close' forgets the signal.
+                calls(field(this, once), this = this, args = [str("close"), unknown]);
+                calls(field(this, close), this = this, args = []);
                 coerce(arg(1), ToPrimitive); coerce(arg(2), ToPrimitive);
                 calls(field(this, _listen2), this = this, args = [prim(str | null), prim(num),
                     prim(num), prim(num | bool), prim(undefined), prim(num | undefined)]);

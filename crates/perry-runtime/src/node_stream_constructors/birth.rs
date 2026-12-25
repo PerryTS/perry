@@ -160,6 +160,11 @@ impl BirthWriteSite {
                 {
                     return;
                 }
+                // The key's position is not its slot after an out-of-order
+                // fill (`shapes_fill_last`).
+                let slot = unsafe {
+                    crate::object::key_attrs::key_storage_slot(descriptor.keys_view().arr(), slot)
+                };
                 self.set_memo(BirthWrite {
                     from,
                     to,
@@ -264,6 +269,41 @@ mod tests {
                 "round {round}: write memo successor retired"
             );
             assert!(crate::object::shapes::shape_descriptor_for_word(to).is_some());
+        }
+    }
+
+    /// A key a site adds after `_maxListeners` is listed last and keeps its
+    /// layout slot: the replay for the next stream stores into that slot.
+    #[test]
+    fn replayed_late_hooks_fill_their_own_slots() {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        for new in [
+            js_node_stream_readable_new as extern "C" fn(f64) -> f64,
+            js_node_stream_duplex_new,
+        ] {
+            for round in 0..3 {
+                let stream = scope.root_nanbox_f64(new(f64::from_bits(TAG_UNDEFINED)));
+                stream_birth_field!(
+                    stream.get_nanbox_f64(),
+                    crate::runtime_state_key!(b"_read"),
+                    1.0
+                );
+                stream_birth_field!(
+                    stream.get_nanbox_f64(),
+                    crate::runtime_state_key!(b"_destroy"),
+                    2.0
+                );
+                let obj = object_ptr_from_value(stream.get_nanbox_f64()).unwrap();
+                let own = unsafe {
+                    [
+                        crate::runtime_state_key!(b"_read").read_own(obj),
+                        crate::runtime_state_key!(b"_destroy").read_own(obj),
+                        crate::runtime_state_key!(b"_final").read_own(obj),
+                        crate::runtime_state_key!(b"_construct").read_own(obj),
+                    ]
+                };
+                assert_eq!(own, [Some(1.0), Some(2.0), None, None], "round {round}");
+            }
         }
     }
 

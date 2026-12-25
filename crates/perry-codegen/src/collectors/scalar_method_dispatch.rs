@@ -132,8 +132,10 @@ pub struct ModuleDispatchFacts {
     /// reads its `.buffer` (`collectors/sealed_buffers.rs`). `None` when never
     /// computed, which seals nothing.
     buffer_exposure: Option<super::sealed_buffers::BufferExposure>,
-    pub(super) quiet_ta_store_keys: std::collections::BTreeSet<u32>,
-    pub(super) numeric_ta_store_keys: std::collections::BTreeSet<u32>,
+    pub(super) quiet_ta_store_keys:
+        crate::read_log::IdSet<{ crate::codegen::FactsTable::quiet_ta_store_keys as u8 }>,
+    pub(super) numeric_ta_store_keys:
+        crate::read_log::IdSet<{ crate::codegen::FactsTable::numeric_ta_store_keys as u8 }>,
     /// Typed-array element sites by `element_offset`: the kind every receiver
     /// value of the site has that is not `null` or `undefined`
     /// (`ElisionFacts::ta_elements` without its nullish bit).
@@ -197,6 +199,12 @@ impl ModuleDispatchFacts {
         &self,
         module_globals: &HashMap<u32, String>,
     ) -> &HashSet<u32> {
+        // Passes that run before the globals exist ask with none. Their answer
+        // must not stand for the later ones.
+        static NONE: std::sync::LazyLock<HashSet<u32>> = std::sync::LazyLock::new(HashSet::new);
+        if module_globals.is_empty() {
+            return &NONE;
+        }
         self.globals_written.get_or_init(|| {
             let mut ids: HashSet<u32> = module_globals.keys().copied().collect();
             if let Some(written) = &self.written_by_functions {
@@ -1233,6 +1241,22 @@ mod tests {
             written_by_functions: Some(HashSet::new()),
             globals_written: Default::default(),
         }
+    }
+
+    #[test]
+    fn an_early_question_without_globals_does_not_answer_the_later_ones() {
+        let facts = ModuleDispatchFacts {
+            written_by_functions: Some(HashSet::from([3, 9])),
+            ..stable_facts()
+        };
+        assert!(facts
+            .globals_written_by_functions(&HashMap::new())
+            .is_empty());
+        let globals = HashMap::from([(3, "a".to_string()), (4, "b".to_string())]);
+        assert_eq!(
+            facts.globals_written_by_functions(&globals),
+            &HashSet::from([3])
+        );
     }
 
     #[test]

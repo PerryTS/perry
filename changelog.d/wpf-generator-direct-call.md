@@ -1,0 +1,1 @@
+- wpfacts: a direct call of a generator object throws a TypeError, so the code after it is not analysed as reachable through it.

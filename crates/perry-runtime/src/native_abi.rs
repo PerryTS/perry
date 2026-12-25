@@ -373,9 +373,12 @@ pub extern "C" fn js_native_abi_check_i16(value: f64) -> i16 {
     number as i16
 }
 
-/// Validate and lower a manifest `i64` parameter.
+/// Validate and lower a manifest `i64` parameter: a safe integer or a `bigint`.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_native_abi_check_i64(value: f64) -> i64 {
+    if JSValue::from_bits(value.to_bits()).is_bigint() {
+        return js_native_abi_check_bigint_i64(value);
+    }
     let number = strict_safe_integer(value, "Expected safe integer for native i64 parameter");
     number as i64
 }
@@ -413,9 +416,12 @@ pub extern "C" fn js_native_abi_check_u16(value: f64) -> u16 {
     number as u16
 }
 
-/// Validate and lower a manifest `u64` parameter.
+/// Validate and lower a manifest `u64` parameter: a safe integer or a `bigint`.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_native_abi_check_u64(value: f64) -> u64 {
+    if JSValue::from_bits(value.to_bits()).is_bigint() {
+        return js_native_abi_check_bigint_u64(value);
+    }
     let number = strict_safe_integer(value, "Expected safe integer for native u64 parameter");
     if number < 0.0 {
         throw_type_error("Native u64 parameter is out of range");
@@ -437,27 +443,40 @@ fn strict_bigint<'a>(value: f64, message: &str) -> &'a [u64] {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_native_abi_check_bigint_u64(value: f64) -> u64 {
     let limbs = strict_bigint(value, "Expected a bigint for a native u64 parameter");
+    match u64_from_limbs(limbs) {
+        Some(value) => value,
+        None => throw_type_error("Native u64 parameter is out of range"),
+    }
+}
+
+/// The value of a `bigint` that fits in a `u64`.
+pub(crate) fn u64_from_limbs(limbs: &[u64]) -> Option<u64> {
     // The highest limb carries the sign, so 2^63 and up needs a zero limb.
     match limbs.split_first() {
-        None => 0,
-        Some((&low, [])) if low >> 63 == 0 => low,
-        Some((&low, rest)) if !rest.is_empty() && rest.iter().all(|limb| *limb == 0) => low,
-        _ => throw_type_error("Native u64 parameter is out of range"),
+        None => Some(0),
+        Some((&low, [])) if low >> 63 == 0 => Some(low),
+        Some((&low, rest)) if !rest.is_empty() && rest.iter().all(|limb| *limb == 0) => Some(low),
+        _ => None,
     }
+}
+
+/// The value of a `bigint` that fits in an `i64`.
+pub(crate) fn i64_from_limbs(limbs: &[u64]) -> Option<i64> {
+    let Some((&low, rest)) = limbs.split_first() else {
+        return Some(0);
+    };
+    let sign = ((low as i64) >> 63) as u64;
+    rest.iter().all(|limb| *limb == sign).then_some(low as i64)
 }
 
 /// Validate and lower an `i64` parameter of a native file.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_native_abi_check_bigint_i64(value: f64) -> i64 {
     let limbs = strict_bigint(value, "Expected a bigint for a native i64 parameter");
-    let Some((&low, rest)) = limbs.split_first() else {
-        return 0;
-    };
-    let sign = ((low as i64) >> 63) as u64;
-    if rest.iter().any(|limb| *limb != sign) {
-        throw_type_error("Native i64 parameter is out of range");
+    match i64_from_limbs(limbs) {
+        Some(value) => value,
+        None => throw_type_error("Native i64 parameter is out of range"),
     }
-    low as i64
 }
 
 /// Validate and lower a manifest `usize` parameter on 64-bit native targets.

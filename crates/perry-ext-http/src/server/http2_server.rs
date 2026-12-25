@@ -18,6 +18,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
+use perry_ext_net::listen_args;
 use perry_ffi::{
     alloc_buffer, alloc_string, get_handle_mut, register_handle, JsClosure, JsValue, ObjectHeader,
     RawClosureHeader, StringHeader,
@@ -40,6 +41,8 @@ unsafe extern "C" {
     ) -> f64;
 }
 
+#[cfg(test)]
+mod agent_tests;
 pub(crate) mod async_iterator;
 pub(crate) mod client_stream;
 mod controls;
@@ -80,7 +83,10 @@ pub(crate) use turnloop_glue::{
     turnloop_conn_of_session, turnloop_target_of_stream,
 };
 
-pub(crate) static H2_PENDING_EVENTS: std::sync::LazyLock<Mutex<Vec<Http2PendingEvent>>> =
+/// Shared by every agent of the process, so each event names the agent that
+/// queued it and owns its callbacks and handlers. Only that agent
+/// delivers it, scans it and is kept alive by it.
+pub(crate) static H2_PENDING_EVENTS: std::sync::LazyLock<Mutex<Vec<(u64, Http2PendingEvent)>>> =
     std::sync::LazyLock::new(|| Mutex::new(Vec::new()));
 
 thread_local! {
@@ -129,11 +135,24 @@ pub(crate) fn scan_h2_pending_event_roots(visitor: &mut perry_ffi::GcRootVisitor
         }
     }
     if let Ok(mut queue) = H2_PENDING_EVENTS.lock() {
-        visit_event_callbacks(&mut queue.iter_mut(), visitor);
+        let agent = perry_ffi::agent_post::current_agent();
+        let mut own = queue.iter_mut().filter(|(owner, _)| *owner == agent);
+        visit_event_callbacks(&mut own.by_ref().map(|(_, event)| event), visitor);
     }
     H2_DRAINED_EVENTS.with(|drained| {
         visit_event_callbacks(&mut drained.borrow_mut().iter_mut(), visitor);
     });
+}
+
+/// Retire hook: no other agent may deliver what this one had queued.
+pub(crate) fn retire_events(agent: u64) {
+    H2_PENDING_EVENTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .retain(|(owner, _)| *owner != agent);
+    if agent == perry_ffi::agent_post::current_agent() {
+        H2_DRAINED_EVENTS.with(|drained| drained.borrow_mut().clear());
+    }
 }
 
 /// Backing struct for `http2.Http2SecureServer` JS-side handle.
@@ -212,6 +231,7 @@ pub(crate) struct StreamExchange {
 }
 
 pub struct Http2StreamHandle {
+    pub owner_agent: u64,
     pub session_handle: i64,
     pub id: i64,
     pub pending: bool,
@@ -344,8 +364,9 @@ pub(crate) enum Http2PendingEvent {
 
 pub(crate) fn push_h2_event(event: Http2PendingEvent) {
     if let Ok(mut q) = H2_PENDING_EVENTS.lock() {
-        q.push(event);
+        q.push((perry_ffi::agent_post::current_agent(), event));
     }
+    // It latches for this thread's own next wait.
     perry_ffi::notify_main_thread();
 }
 
@@ -528,44 +549,63 @@ pub unsafe extern "C" fn js_node_http2_create_server(first_arg: f64, second_arg:
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http2_server_listen(server_handle: i64, args_array: i64) -> i64 {
     unsafe {
-        listen_http2_server(
-            server_handle,
-            crate::server::types::parse_listen_args(args_array),
-        )
+        let args = args_array as *const perry_ffi::ArrayHeader;
+        let count = if args.is_null() { 0 } else { (*args).length };
+        let args: Vec<f64> = (0..count)
+            .map(|i| f64::from_bits(perry_ffi::js_array_get(args, i).bits()))
+            .collect();
+        listen_http2_server(server_handle, &args)
     }
 }
 
-pub(super) unsafe fn listen_http2_server(
-    server_handle: i64,
-    parsed: crate::server::types::ListenArgs,
-) -> i64 {
+pub(super) unsafe fn listen_http2_server(server_handle: i64, args: &[f64]) -> i64 {
     unsafe {
         // Returns `server_handle` for chainability (#2129).
-        let crate::server::types::ListenTarget { port, host } = parsed.settle(
-            |callback| {
-                if let Some(s) = get_handle_mut::<Http2SecureServer>(server_handle) {
-                    crate::server::server::register_listen_callback(&mut s.base, callback);
-                }
-            },
-            443,
-        );
+        let scope = perry_ffi::TransientRootScope::enter();
+        let args: Vec<_> = args.iter().map(|&arg| scope.root_nanbox(arg)).collect();
+        let args = || args.iter().map(|arg| arg.get()).collect::<Vec<_>>();
+        let listening = || {
+            perry_ffi::get_handle::<Http2SecureServer>(server_handle)
+                .is_some_and(|s| s.base.listening)
+        };
+        if listening() {
+            listen_args::refuse_second_listen();
+        }
+        // A parked callback keeps the loop alive, so refused arguments park none.
+        let mut target = listen_args::listen_target(&args());
+        if target.path.is_none() && target.host.is_none() {
+            target.host = listen_args::ignored_host(&args());
+        }
+        listen_args::close_on_abort(handle_to_pointer_f64(server_handle), &args());
+        let callback = listen_args::listen_callback(&args())
+            .filter(|cb| crate::server::types::js_value_is_closure(cb.to_bits() as i64) != 0);
+        if let Some(callback) = callback {
+            if let Some(s) = get_handle_mut::<Http2SecureServer>(server_handle) {
+                let callback = perry_ffi::JsValue::from_bits(callback.to_bits());
+                let callback = callback.as_pointer::<u8>() as i64;
+                crate::server::server::register_listen_callback(&mut s.base, callback);
+            }
+        }
+        if listening() {
+            return server_handle;
+        }
+        let target = turnloop_listen::H2Target::new(target);
 
         // The bind runs on the agent's turnloop loop, synchronously, so
         // `server.address().port` is correct inside the `listen(0, cb)` callback.
         // A thread acting for an agent another thread owns posts the bind to the
         // owner, exactly as `http.Server.listen` does.
         if crate::server::turnloop_h2::enabled() {
-            let outcome = turnloop_listen::try_listen_on_turnloop(server_handle, &host, port);
+            let outcome = turnloop_listen::try_listen_on_turnloop(server_handle, &target);
             if let Some(s) = get_handle_mut::<Http2SecureServer>(server_handle) {
                 if outcome.is_bound() {
                     crate::server::server::queue_deferred_listening_emit(&mut s.base);
                 } else {
-                    crate::server::server::withdraw_listen_callbacks(&mut s.base);
+                    crate::server::server::keep_listen_callbacks(&mut s.base);
                 }
             }
             match outcome {
-                // A failed bind already queued its `'error'`: no `'listening'`,
-                // and the `listen(cb)` callback never runs (Node).
+                // A failed bind already queued its `'error'`: no `'listening'`.
                 turnloop_listen::H2Listen::Bound | turnloop_listen::H2Listen::Failed => {}
                 // A `createSecureServer` whose TLS material did not load: the
                 // create call already said why, and the listen refuses.
@@ -576,8 +616,8 @@ pub(super) unsafe fn listen_http2_server(
                 turnloop_listen::H2Listen::NoLoop => {
                     crate::server::server::queue_listen_error_parts(
                         server_handle,
-                        &host,
-                        port,
+                        target.address(),
+                        target.error_port(),
                         crate::server::turnloop_serve::NO_LOOP_CODE,
                         0,
                         "listen",
@@ -586,30 +626,22 @@ pub(super) unsafe fn listen_http2_server(
             }
             return server_handle;
         }
-        let job_host = host.clone();
+        let job_target = target.clone();
+        let closes = turnloop_listen::closes(server_handle);
         let posted = crate::server::turnloop_serve::post_to_owner(Box::new(move || {
-            let listening = crate::server::turnloop_h2::enabled()
-                && turnloop_listen::try_listen_on_turnloop(server_handle, &job_host, port)
-                    .is_bound();
-            if let Some(s) = get_handle_mut::<Http2SecureServer>(server_handle) {
-                if listening {
-                    crate::server::server::queue_deferred_listening_emit(&mut s.base);
-                } else {
-                    crate::server::server::withdraw_listen_callbacks(&mut s.base);
-                }
-            }
+            turnloop_listen::listen_posted(server_handle, &job_target, closes)
         }));
         if let Some(code) = posted.error_code() {
             crate::server::server::queue_listen_error_parts(
                 server_handle,
-                &host,
-                port,
+                target.address(),
+                target.error_port(),
                 code,
                 0,
                 "listen",
             );
             if let Some(s) = get_handle_mut::<Http2SecureServer>(server_handle) {
-                crate::server::server::withdraw_listen_callbacks(&mut s.base);
+                crate::server::server::keep_listen_callbacks(&mut s.base);
             }
         }
 

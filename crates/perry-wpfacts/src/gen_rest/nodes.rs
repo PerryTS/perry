@@ -412,7 +412,9 @@ impl<'a> Gen<'a> {
     /// section 8), not the caller's region.
     pub(super) fn async_callback(&mut self, cb: NodeId, args: Vec<NodeId>) -> NodeId {
         let region = std::mem::replace(&mut self.m.gen_region, Some(self.thrown));
-        let r = self.callback(cb, args);
+        let (call, r) = self.new_call(ThisArg::Undef, args, vec![]);
+        self.m.step_calls.insert(call);
+        self.m.cons(cb, Cons::Call { call });
         self.m.gen_region = region;
         r
     }

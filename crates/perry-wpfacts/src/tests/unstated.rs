@@ -160,6 +160,70 @@ fn a_constant_table_member_is_not_claimed_absent() {
     assert!(!l.contains("verdict=dead"), "{l}");
 }
 
+/// An object declared to extend an interface prototype owns nothing: a key
+/// that its declared chain lacks reads `undefined`, by name, under a
+/// computed key and as the `toJSON` JSON.stringify looks up (ECMA-262
+/// 25.5.2.2 step 2.a), so the branch a value would take is dead.
+#[test]
+fn an_absent_member_of_a_platform_object_is_absent() {
+    for holder in ["webcrypto", "webcrypto.subtle"] {
+        for read in ["o.toJSON", "o.nope", "({ in: { o } }).in.o.toJSON"] {
+            let l = site(
+                &format!(
+                    r#"
+                    import {{ webcrypto }} from "node:crypto";
+                    const plain: any = {{ yes: 1 }};
+                    const o: any = {holder};
+                    const v: any = {read};
+                    if (v) console.log(plain.yes);
+                    console.log(JSON.stringify({{ o }}));
+                    "#
+                ),
+                "yes",
+            );
+            assert!(l.contains("verdict=dead"), "{holder} {read}: {l}");
+        }
+    }
+}
+
+/// The same reads after the program gave the chain the key: on the object,
+/// on `Crypto.prototype` (by name, under an unknown key, by a definition) or
+/// by another [[Prototype]]. The value is read, before and after the store.
+#[test]
+fn a_member_written_on_a_platform_objects_chain_is_read() {
+    for write in [
+        "o.extra = f;",
+        "P.extra = f;",
+        "P[process.argv[2]] = f;",
+        "o[process.argv[2]] = f;",
+        "Object.defineProperty(P, \"extra\", { value: f });",
+        "Object.defineProperty(P, \"extra\", { get() { return f; } });",
+        "Object.assign(P, { extra: f });",
+        "Object.setPrototypeOf(o, { extra: f });",
+        "Object.setPrototypeOf(P, { extra: f });",
+    ] {
+        for read in ["o.extra", "o[process.argv[3]]"] {
+            let l = site(
+                &format!(
+                    r#"
+                    import {{ webcrypto }} from "node:crypto";
+                    const plain: any = {{ yes: 1 }};
+                    const o: any = webcrypto;
+                    const P: any = Object.getPrototypeOf(o);
+                    const f: any = () => 1;
+                    function look() {{ const v: any = {read}; if (v === f) console.log(plain.yes); }}
+                    look();
+                    {write}
+                    look();
+                    "#
+                ),
+                "yes",
+            );
+            assert!(!l.contains("verdict=dead"), "{write} {read}: {l}");
+        }
+    }
+}
+
 /// A native package's module object is declared by name alone: no own key,
 /// no [[Prototype]]. Its exports are added by name at run time, so a read of
 /// one is unknown, never `undefined`: `new Database(..)` made no value and

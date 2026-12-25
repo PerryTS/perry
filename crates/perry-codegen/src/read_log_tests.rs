@@ -1,0 +1,436 @@
+//! Each store: the same answers keep an entry, one other answer drops it.
+use super::*;
+use crate::layout_ordinals as plan;
+use std::collections::BTreeSet;
+
+fn opts() -> crate::CompileOptions {
+    crate::CompileOptions::default()
+}
+
+fn told(f: impl FnOnce()) -> Vec<(Query, u64)> {
+    let log = ReadLog::default();
+    let scope = enter(Some(log.clone()));
+    f();
+    drop(scope);
+    log.reads()
+}
+
+fn plan_with(rows: &[u32]) -> Arc<crate::ProgramLayoutOrdinals> {
+    let shape = |live| crate::BirthShape {
+        keys: b"k".to_vec(),
+        key_count: 1,
+        live,
+        proto: crate::BirthProto::Literal,
+        typed: None,
+        rep: 0,
+        constfn: Vec::new(),
+        attrs: Default::default(),
+        brands: Default::default(),
+        private: Default::default(),
+    };
+    let inputs = rows.iter().map(|&id| plan::identity_input(&shape(id), id));
+    Arc::new(crate::ProgramLayoutOrdinals::assign(plan::native_inputs(), inputs).unwrap())
+}
+
+#[test]
+fn the_layout_plan_is_read_by_answer() {
+    let mut o = opts();
+    o.program_layout_ordinals = plan_with(&[2_000_000_010, 2_000_000_020]);
+    let reads = told(|| {
+        plan::begin_module("m", o.program_layout_ordinals.clone(), false);
+        plan::static_word(2_000_000_010);
+        plan::class_decl_imaged(7);
+        assert!(plan::image_plan_active());
+    });
+    assert_eq!(reads.len(), 3, "{reads:?}");
+    assert_eq!(changed_read(&reads, &o), None);
+
+    // Another plan value with the same answers.
+    let mut same = (*o.program_layout_ordinals).clone();
+    same.class_decls = vec![9];
+    o.program_layout_ordinals = Arc::new(same.clone());
+    assert_eq!(changed_read(&reads, &o), None);
+
+    same.class_decls = vec![7, 9];
+    o.program_layout_ordinals = Arc::new(same.clone());
+    assert_eq!(changed_read(&reads, &o), Some(&Query::ClassDeclImaged(7)));
+
+    same.class_decls.clear();
+    let at = same
+        .entries
+        .iter()
+        .position(|e| e.requested_shape_id == 2_000_000_010)
+        .unwrap();
+    same.entries[at].ordinal += 1;
+    o.program_layout_ordinals = Arc::new(same);
+    assert_eq!(
+        changed_read(&reads, &o),
+        Some(&Query::IdentityWord(2_000_000_010))
+    );
+}
+
+#[test]
+fn the_prototype_census_is_read_by_answer() {
+    use crate::proto_constants::{is_prototype_name, shadow_tests, with_test_census};
+    let o = opts();
+    let census = perry_hir::ProtoCensus::default;
+    let reads = with_test_census(census(), || {
+        told(|| {
+            is_prototype_name("m");
+            shadow_tests();
+        })
+    });
+    assert_eq!(reads.len(), 2);
+    assert_eq!(
+        with_test_census(census(), || changed_read(&reads, &o).cloned()),
+        None
+    );
+    let mut other = census();
+    other.dynamic_write = true;
+    let expected =
+        with_test_census(other.clone(), shadow_tests) != with_test_census(census(), shadow_tests);
+    assert!(expected, "the fixture changes the answer");
+    assert_eq!(
+        with_test_census(other, || changed_read(&reads, &o).cloned()),
+        Some(Query::ShadowTests)
+    );
+}
+
+#[test]
+fn the_shadow_writes_are_read_by_answer() {
+    use crate::proto_constants::{
+        chain_blocker, set_program_shadow_writes, ClassShadowWrites, ProgramShadowWrites,
+    };
+    // Class ids no other test uses: the store is one per process.
+    let facts = |named: &[&str], other: &[&str]| {
+        let class = |names: &[&str]| ClassShadowWrites {
+            proto_names: names.iter().map(|n| n.to_string()).collect::<BTreeSet<_>>(),
+            ..Default::default()
+        };
+        ProgramShadowWrites {
+            classes: [(9_000_001, class(named)), (9_000_002, class(other))].into(),
+            ..Default::default()
+        }
+    };
+    let o = opts();
+    set_program_shadow_writes(Some(facts(&[], &[])));
+    let reads = told(|| assert_eq!(chain_blocker(None, &[9_000_001], "m"), None));
+    let same = changed_read(&reads, &o).cloned();
+    set_program_shadow_writes(Some(facts(&["n"], &["m"])));
+    let unrelated = changed_read(&reads, &o).cloned();
+    set_program_shadow_writes(Some(facts(&["m"], &[])));
+    let changed = changed_read(&reads, &o).cloned();
+    set_program_shadow_writes(None);
+    assert_eq!(reads.len(), 1);
+    assert_eq!((same, unrelated), (None, None));
+    assert_eq!(changed, Some(reads[0].0.clone()));
+}
+
+fn family(class_id: u32, parent: u32, slots: u32) -> crate::layout_families::FamilyLayout {
+    crate::layout_families::FamilyLayout {
+        class_id,
+        parent_class_id: parent,
+        keys: Vec::new(),
+        slot_count: slots,
+        own_count: 0,
+        init_count: 0,
+        discriminant: 0,
+        variants: Vec::new(),
+        born_with_keys: false,
+    }
+}
+
+#[test]
+fn the_class_layouts_are_read_by_answer() {
+    let with = |rows: &[(u32, u32, u32)], colour: u32| {
+        let mut layouts = crate::ProgramLayouts::default();
+        for &(id, parent, slots) in rows {
+            layouts.families.insert(id, family(id, parent, slots));
+        }
+        layouts.colored.insert("k".into(), (colour, 0));
+        layouts.colored.insert("other".into(), (colour + 7, 0));
+        let mut o = opts();
+        o.program_layouts = Arc::new(layouts);
+        o
+    };
+    let base = with(&[(1, 0, 2), (2, 1, 3), (3, 0, 4)], 1);
+    let reads = told(|| {
+        assert_eq!(base.program_layouts.families.get(&1).unwrap().slot_count, 2);
+        assert!(!base.program_layouts.families.contains_key(&8));
+        assert_eq!(base.program_layouts.descending_from(1).len(), 2);
+        assert_eq!(base.program_layouts.colored("k"), Some((1, 0)));
+    });
+    assert_eq!(reads.len(), 4, "{reads:?}");
+    assert_eq!(changed_read(&reads, &base), None);
+    // Rows the module did not ask for.
+    let other = with(&[(1, 0, 2), (2, 1, 3), (3, 0, 9), (4, 0, 1)], 1);
+    assert_eq!(changed_read(&reads, &other), None);
+    for (changed, query) in [
+        (
+            with(&[(1, 0, 5), (2, 1, 3)], 1),
+            Query::Row(0, RowKey::Id(1)),
+        ),
+        (
+            with(&[(1, 0, 2), (2, 1, 3), (8, 0, 1)], 1),
+            Query::Holds(0, RowKey::Id(8)),
+        ),
+        (
+            with(&[(1, 0, 2), (2, 1, 3), (4, 2, 1)], 1),
+            Query::Descending(1),
+        ),
+        (
+            with(&[(1, 0, 2), (2, 1, 3)], 2),
+            Query::Row(4, RowKey::Name("k".into())),
+        ),
+    ] {
+        assert_eq!(changed_read(&reads, &changed), Some(&query));
+    }
+}
+
+#[test]
+fn a_scan_of_a_table_is_an_answer_too() {
+    let mut o = opts();
+    let mut layouts = crate::ProgramLayouts::default();
+    layouts.families.insert(1, family(1, 0, 2));
+    o.program_layouts = Arc::new(layouts.clone());
+    let reads = told(|| assert_eq!(o.program_layouts.families.values().count(), 1));
+    assert_eq!(changed_read(&reads, &o), None);
+    layouts.families.insert(2, family(2, 0, 2));
+    o.program_layouts = Arc::new(layouts);
+    assert_eq!(changed_read(&reads, &o), Some(&Query::AllRows(0)));
+}
+
+/// Options whose program facts are the base fixture's after `change`.
+fn with_facts(change: impl FnOnce(&mut crate::ElisionFacts)) -> crate::CompileOptions {
+    let recv = |class_ids: &[u32]| crate::FactsRecv {
+        class_ids: class_ids.to_vec(),
+        ..Default::default()
+    };
+    let mut facts = crate::ElisionFacts {
+        locals: [(1, recv(&[7])), (2, recv(&[8]))].into(),
+        int32_inputs: [1].into(),
+        call_kinds: [((10, 0), 3)].into(),
+        zero_absorbs: [((10, 1, 2), 3)].into(),
+        quiet_reads: [(10, "k".to_string())].into(),
+        method_sites: [((perry_hir::folded_call::Site::Recv(10), "m".to_string()), 1)].into(),
+        accessors: [(
+            (10, "a".to_string(), crate::AccessorKind::Get),
+            (7, "get_a".to_string(), false),
+        )]
+        .into(),
+        typed_metadata_unwritten: true.into(),
+        classes: [(7, class_with(&[("x", 0, true), ("y", 1, false)]))].into(),
+        ..Default::default()
+    };
+    change(&mut facts);
+    let mut o = opts();
+    o.program_facts.elision = Arc::new(facts);
+    o
+}
+
+fn class_with(fields: &[(&str, u32, bool)]) -> crate::FactsClass {
+    crate::FactsClass {
+        fields: fields
+            .iter()
+            .map(|&(key, slot, rest)| crate::FactsField {
+                key: key.into(),
+                slot,
+                readonly: false,
+                kind_mask: 0,
+                ta_stable: false,
+                ta_kind: None,
+                declared: false,
+                reserved: false,
+                adds_past_hole: false,
+                cedes_slot: false,
+                fns: Vec::new(),
+                classes: Vec::new(),
+                nullable: false,
+                rep: crate::FactsRep::Boxed,
+                rest,
+            })
+            .collect(),
+        ..Default::default()
+    }
+}
+
+/// Every kind of question to the program facts: a fact nobody asked for keeps
+/// the entry, another answer to that one question drops it.
+#[test]
+fn the_program_facts_are_read_by_answer() {
+    type Change = fn(&mut crate::ElisionFacts);
+    type Ask = fn(&crate::ElisionFacts);
+    // (the question, a change beside it, a change of its answer)
+    let cases: &[(Ask, Change, Change)] = &[
+        (
+            |f| assert!(f.locals.get(&1).is_some()),
+            |f| {
+                f.locals.rows_mut().remove(&2);
+            },
+            |f| f.locals.get_mut(&1).unwrap().nullable = true,
+        ),
+        (
+            |f| assert!(!f.locals.contains_key(&3)),
+            |f| f.locals.get_mut(&1).unwrap().nullable = true,
+            |f| {
+                f.locals.insert(3, Default::default());
+            },
+        ),
+        (
+            |f| assert_eq!(f.locals.iter().count(), 2),
+            |f| f.typed_metadata_unwritten = false.into(),
+            |f| f.locals.get_mut(&2).unwrap().checked = true,
+        ),
+        (
+            |f| assert!(!f.locals.is_empty()),
+            |f| {
+                f.locals.rows_mut().remove(&2);
+            },
+            |f| f.locals.clear(),
+        ),
+        (
+            |f| assert!(f.int32_inputs.contains(&1)),
+            |f| {
+                f.int32_inputs.insert(2);
+            },
+            |f| f.int32_inputs.clear(),
+        ),
+        (
+            |f| assert!(f.typed_metadata_unwritten.get()),
+            |f| f.fnproto_bind_unwritten = true.into(),
+            |f| f.typed_metadata_unwritten = false.into(),
+        ),
+        (
+            |f| assert_eq!(f.call_kinds.get(&(10, 0)), Some(&3)),
+            |f| {
+                f.call_kinds.insert((10, 1), 1);
+            },
+            |f| {
+                f.call_kinds.insert((10, 0), 1);
+            },
+        ),
+        (
+            |f| assert_eq!(f.zero_absorbs.get(&(10, 1, 2)), Some(&3)),
+            |f| {
+                f.zero_absorbs.insert((10, 1, 1), 1);
+            },
+            |f| {
+                f.zero_absorbs.insert((10, 1, 2), 1);
+            },
+        ),
+        (
+            |f| assert!(f.quiet_reads.contains(&(10, "k".to_string()))),
+            |f| {
+                f.quiet_reads.insert((10, "l".into()));
+            },
+            |f| f.quiet_reads.clear(),
+        ),
+        (
+            |f| {
+                let site = perry_hir::folded_call::Site::Recv(10);
+                assert_eq!(f.method_sites.get(&(site, "m".to_string())), Some(&1));
+            },
+            |f| {
+                let site = perry_hir::folded_call::Site::Local(10);
+                f.method_sites.insert((site, "m".into()), 2);
+            },
+            |f| *f.method_sites.rows_mut().values_mut().next().unwrap() = 2,
+        ),
+        (
+            |f| {
+                let get = (10, "a".to_string(), crate::AccessorKind::Get);
+                assert!(f.accessors.get(&get).is_some());
+            },
+            |f| {
+                let set = (10, "a".to_string(), crate::AccessorKind::Set);
+                f.accessors.insert(set, (7, "set_a".into(), false));
+            },
+            |f| f.accessors.rows_mut().values_mut().next().unwrap().2 = true,
+        ),
+        (
+            |f| assert_eq!(f.rest_lanes("x"), [(7, 0)]),
+            |f| {
+                drop(
+                    f.classes
+                        .insert(8, class_with(&[("x", 3, false), ("y", 4, true)])),
+                )
+            },
+            |f| {
+                f.classes.insert(8, class_with(&[("x", 3, true)]));
+            },
+        ),
+    ];
+    let base = with_facts(|_| {});
+    for (at, (ask, beside, changed)) in cases.iter().enumerate() {
+        let reads = told(|| ask(&base.program_facts.elision));
+        assert_eq!(reads.len(), 1, "case {at}: {reads:?}");
+        assert_eq!(changed_read(&reads, &base), None, "case {at}");
+        assert_eq!(changed_read(&reads, &with_facts(beside)), None, "case {at}");
+        assert_eq!(
+            changed_read(&reads, &with_facts(changed)),
+            Some(&reads[0].0),
+            "case {at}"
+        );
+    }
+}
+
+/// What a module derives itself is no answer of the store.
+#[test]
+fn a_modules_own_keys_are_not_questions() {
+    let base = with_facts(|_| {});
+    let mut own = (*base.program_facts.elision).clone();
+    own.int32_inputs.add_own([5]);
+    let reads = told(|| {
+        assert!(own.int32_inputs.contains(&5));
+        assert!(!own.int32_inputs.is_empty());
+        assert_eq!(own.int32_inputs.iter().count(), 2);
+    });
+    assert_eq!(reads.len(), 1, "{reads:?}");
+    assert_eq!(changed_read(&reads, &base), None);
+}
+
+#[test]
+fn a_bodys_classification_is_read_by_answer() {
+    let with = |bodies: Option<&[(u32, bool)]>| {
+        let mut o = opts();
+        o.program_facts.verification_module = Some("m.ts".into());
+        o.program_facts.verification_bodies = bodies.map(|bodies| {
+            let rows = bodies.iter().map(|&(id, live)| ((id, String::new()), live));
+            Arc::new(rows.collect())
+        });
+        o
+    };
+    // The question as `verify_facts` asks it, in a build that removes bodies.
+    let reads = [(Query::InactiveBody(4, String::new()), answer_hash(&true))];
+    assert_eq!(changed_read(&reads, &with(Some(&[(4, false)]))), None);
+    assert_eq!(
+        changed_read(&reads, &with(Some(&[(4, false), (5, false)]))),
+        None
+    );
+    for other in [with(Some(&[(4, true)])), with(Some(&[])), with(None)] {
+        assert_eq!(changed_read(&reads, &other), Some(&reads[0].0));
+    }
+}
+
+#[test]
+fn the_log_is_the_jobs_and_survives_serialization() {
+    let reads = told(|| {
+        let log = current();
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                let _scope = enter(log);
+                note(|| Query::ShadowTests, || 3);
+            });
+        });
+        note(|| Query::PlanMode, || 4);
+        note(
+            || Query::PlanMode,
+            || panic!("a noted question is not hashed again"),
+        );
+    });
+    assert_eq!(reads, [(Query::PlanMode, 4), (Query::ShadowTests, 3)]);
+    assert!(current().is_none());
+    let row = (Query::Row(4, RowKey::Name("a\n\"b".into())), u64::MAX);
+    let text = serde_json::to_string(&row).unwrap();
+    assert_eq!(serde_json::from_str::<(Query, u64)>(&text).unwrap(), row);
+}

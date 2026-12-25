@@ -63,6 +63,7 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_COUNTED_WHILE",
     "PERRY_CTEVAL",
     "PERRY_CTEVAL_NO_GATE",
+    "PERRY_DEBUG_ASM_MAP",
     "PERRY_DEBUG_INIT",
     "PERRY_DEBUG_SYMBOLS",
     "PERRY_DEFINITE_INIT",
@@ -158,6 +159,7 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_FACTS_FORIN_SAMEKEY_ENUM",
     "PERRY_FACTS_FOR_ASSIGN",
     "PERRY_FACTS_FROMARGS",
+    "PERRY_FACTS_GATE_CALLEE",
     "PERRY_FACTS_GENERATOR_SOURCES",
     "PERRY_FACTS_GIVENOP",
     "PERRY_FACTS_GUARD_BACKEDGE",
@@ -389,7 +391,6 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_METHOD_INLINE_PROBE",
     "PERRY_METHOD_SITE",
     "PERRY_NAN_BRANCH",
-    "PERRY_NATIVE_MODE",
     "PERRY_NOPOLL_DECLARED",
     "PERRY_NO_5951",
     "PERRY_NO_AUTO_OPTIMIZE",
@@ -697,6 +698,10 @@ const COMPILE_ENV_EXCLUSIONS: &[(&str, &str)] = &[
         "Controls cache storage or reuse policy; identical compile inputs emit identical bytes.",
     ),
     (
+        "PERRY_CHECK_KEY_SLICE",
+        "Lowers every module whose cached object is reusable and compares its units with the entry's; the emitted bytes are the same.",
+    ),
+    (
         "PERRY_CHECK_UNIT_CACHE",
         "Compiles every LLVM unit and compares it with the unit store; the emitted bytes are the same.",
     ),
@@ -742,7 +747,7 @@ const COMPILE_ENV_EXCLUSIONS: &[(&str, &str)] = &[
     ),
     (
         "PERRY_DEBUG_BUILD",
-        "Resolved into `PERRY_LL_OPT_LEVEL` before the keys are computed; that variable keys both caches.",
+        "Resolved into `PERRY_LL_OPT_LEVEL` and `PERRY_FACTS_MAX_WORK` before the keys are computed; those variables key both caches.",
     ),
     (
         "PERRY_DEBUG_CJS_WRAP",
@@ -755,6 +760,10 @@ const COMPILE_ENV_EXCLUSIONS: &[(&str, &str)] = &[
     (
         "PERRY_DEFOREST_DEBUG",
         "Prints lowering diagnostics; no emitted instructions depend on the report.",
+    ),
+    (
+        "PERRY_DEV_RECORD_CHECK",
+        "Records what each module read and reports on the records; the output stays the same.",
     ),
     (
         "PERRY_DEV_STATE",
@@ -847,6 +856,10 @@ const COMPILE_ENV_EXCLUSIONS: &[(&str, &str)] = &[
     (
         "PERRY_FACTS_REPORT",
         "Diagnostics/analysis-only output of the program-facts pass; emitted code does not depend on it.",
+    ),
+    (
+        "PERRY_FACTS_TEST_ORDER",
+        "Read only by perry-wpfacts unit tests to run every solve in one worklist order; the compiler never reads it.",
     ),
     (
         "PERRY_FACTS_WEBS_MISS",
@@ -1203,6 +1216,22 @@ const COMPILE_ENV_EXCLUSIONS: &[(&str, &str)] = &[
     (
         "PERRY_REST_DIAG",
         "Prints the at-rest element lowering form per site to stderr; no emitted instructions depend on the report.",
+    ),
+    (
+        "PERRY_DIRECT_OBJECT_PAIRS",
+        "Read only by an ignored perry-codegen unit test: the two object directories it compares; the compiler never reads it.",
+    ),
+    (
+        "PERRY_DIRECT_OBJECT_TARGET",
+        "Read only by an ignored perry-codegen unit test: the target of the PERRY_DIRECT_OBJECT_UNITS units; the compiler never reads it.",
+    ),
+    (
+        "PERRY_DIRECT_OBJECT_UNITS",
+        "Read only by an ignored perry-codegen unit test: the directory of kept units it emits; the compiler never reads it.",
+    ),
+    (
+        "PERRY_TEST_DEBUG_UNIT_CHILD",
+        "Marks the re-executed child process of a perry-codegen unit test; the compiler never reads it.",
     ),
     (
         "PERRY_TEST_IR_OUT",

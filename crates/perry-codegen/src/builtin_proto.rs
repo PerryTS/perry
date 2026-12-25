@@ -254,11 +254,11 @@ pub(crate) fn function_member_proven(
 /// collectors that run before any function context exists. An empty set
 /// proves nothing.
 pub(crate) fn native_member_site_proven(
-    native_member_calls: &std::collections::BTreeSet<u32>,
+    native_member_calls: &dyn crate::read_log::AskedIds,
     callee: &perry_hir::Expr,
 ) -> bool {
     matches!(callee, perry_hir::Expr::PropertyGet { byte_offset, .. }
-        if perry_hir::namespace_pairs::intrinsic_selected(*byte_offset, native_member_calls))
+        if *byte_offset != 0 && native_member_calls.contains(byte_offset))
 }
 
 /// `console.<member>(args...)` as the real call: read `globalThis.console`
@@ -293,7 +293,7 @@ pub(crate) fn lower_namespace_guard(
     // site's verdict: the intrinsic when the generic call is proven to read
     // the original builtin (ECMA-262 13.3.6.1 reads the member, so the
     // intrinsic is that member's call), else the generic call. No test.
-    if ctx.wpfacts.namespace_pair_arms {
+    if ctx.wpfacts.namespace_pair_arms.get() {
         if let Some(callee) = pair_callee(ns, generic) {
             if native_member_proven(ctx, callee) {
                 return crate::expr::lower_expr(ctx, fast);

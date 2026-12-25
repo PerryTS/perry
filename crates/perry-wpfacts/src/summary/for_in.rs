@@ -176,7 +176,7 @@ impl Model {
             made |= !self
                 .sum
                 .inst_key
-                .contains_key(&(6, k, ft, crate::summary::NO_VAL));
+                .contains_key(&(6, k, ft, crate::summary::RunVal::Any));
             let inst = self.instance((6, k, ft));
             match self.sum.insts[inst as usize].params.first().copied() {
                 // The run reads no key.

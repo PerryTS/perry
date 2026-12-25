@@ -743,3 +743,22 @@ fn native_scalar_conversions_reject_invalid_call_shapes() {
         "unexpected error: {namespace}"
     );
 }
+
+#[test]
+fn imported_64_bit_integers_are_bigint_fields_and_the_old_names_are_numbers() {
+    let module = lower_src(
+        r#"
+        import type { u64, i64, pod } from "perry/native";
+        type Event = pod<{ sequence: u64; delta: i64; old: PerryU64 }>;
+        const event: Event = { sequence: 1n, delta: -1n, old: 2 };
+        "#,
+    )
+    .expect("a record with 64-bit fields should lower");
+    let text = format!("{:?}", module.type_aliases);
+    for name in ["PerryBigU64", "PerryBigI64", "PerryU64"] {
+        assert!(
+            text.contains(&format!("Named(\"{name}\")")),
+            "{name}: {text}"
+        );
+    }
+}

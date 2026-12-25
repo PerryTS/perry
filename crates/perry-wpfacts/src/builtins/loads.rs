@@ -102,14 +102,10 @@ fn function_chain_load(m: &mut Model, t: Tok, a: Atom, dst: NodeId) {
             let bf = builtin_fn(m, "function chain member");
             m.add_tok(dst, bf);
         }
-        Some((start, members::RealmFind::Own(p, _))) => {
+        Some((start, members::RealmFind::Own(..))) => {
             if !realm_chain_load_from(m, t, start, a, &name, dst) {
-                if matches!(p.value, V::Accessor { .. }) {
-                    undeclared_getter_result(m, dst);
-                } else {
-                    anyfall("function chain member", &"Function", &name);
-                    undescribed_member(m, dst);
-                }
+                anyfall("function chain member", &"Function", &name);
+                undescribed_member(m, dst);
             }
         }
         Some((_, members::RealmFind::Unstated)) | None => {
@@ -639,7 +635,7 @@ fn realm_born_data(what: Option<&str>, name: &str) -> Option<u16> {
 /// of a realm constructor whose prototype is realm-born (an `ArrayBuffer`,
 /// a `RegExp`, an error): such an instance's own data the realm does not
 /// declare (an error's `stack`, a RegExp's `lastIndex`) is string-keyed.
-/// `false`: the realm does not answer (another value, an undeclared getter).
+/// `false`: no such chain, or `realm_chain_load_from` has no answer.
 fn realm_chain_load(
     m: &mut Model,
     t: Tok,
@@ -665,8 +661,10 @@ fn realm_chain_load(
 }
 
 /// `dst` ⊇ member `name` (atom `a`) read on `t` along the declared chain
-/// that begins at `start` (`realm_chain_load`). `false`: the realm does not
-/// answer.
+/// that begins at `start` (`realm_chain_load`). A member the realm declares
+/// without saying what it reads (an accessor without effects, a value the
+/// runtime computes) is any value of the host. `false`: a reference to a
+/// declaration with no value token.
 fn realm_chain_load_from(
     m: &mut Model,
     t: Tok,
@@ -678,15 +676,25 @@ fn realm_chain_load_from(
     use perry_hir::realm_manifest::RealmOwnValue as V;
     match members::realm_chain_find(start, name) {
         members::RealmFind::Absent => m.add_prim(dst, prim::UNDEF),
-        members::RealmFind::Unstated => return false,
+        members::RealmFind::Unstated => undeclared_getter_result(m, dst),
         members::RealmFind::Own(p, holder) => {
             if let Some(k) = realm_prim(p) {
                 m.add_prim(dst, k);
             } else if let V::Accessor { get: Some(g), .. } = p.value {
                 match members::realm_entry(g).filter(|e| !e.effects.is_empty()) {
                     Some(e) => super::effects::getter_load(m, e, t, a, dst),
-                    None => return false,
+                    // Its getter may return any value of the host, an
+                    // object too.
+                    None => undeclared_getter_result(m, dst),
                 }
+            } else if matches!(p.value, V::Accessor { get: None, .. }) {
+                // 10.1.8.1 OrdinaryGet step 6.
+                m.add_prim(dst, prim::UNDEF);
+            } else if matches!(p.value, V::Function) {
+                undescribed_member(m, dst);
+            } else if matches!(p.value, V::Any | V::Other) {
+                // A value the runtime computes: any value of the host.
+                undeclared_getter_result(m, dst);
             } else if let V::Reference(r) = p.value {
                 // An inherited data property holds the function declared on its
                 // actual holder, including aliases. Ordinary receiver and
@@ -755,6 +763,7 @@ fn realm_value_prim(v: perry_hir::realm_manifest::RealmOwnValue) -> Option<u16> 
         V::Number => prim::NUM,
         V::String => prim::STR,
         V::Symbol => prim::SYMBOL,
+        V::Primitive => prim::ALL,
         _ => return None,
     })
 }

@@ -48,13 +48,13 @@ impl Model {
         // Rule M1: a run of one string constant runs the clauses that
         // constant reaches: the bit of the clause it enters (the first case
         // equal to it, else the default; bit 63: none, no clause runs). The
-        // run of the other primitives (`VAL_PRIM`) equals no label.
+        // run of the other primitives (`RunVal::Prim`) equals no label.
         let val = self.sum.insts[inst as usize].val;
         // Rule REQLIT: a run of one Number: its parameter and the locals
         // only it writes hold that Number (ECMA-262 10.2.1), and a computed
         // access under one of them names the one key its ToPropertyKey
         // spells (7.1.19: the canonical numeric String; `key_nodes`).
-        let num = self.num_run_of(f, val);
+        let num = self.num_run_of(val);
         if let Some(num) = num {
             let a = self.atom(&num.to_string());
             for &c in &s.key_copies {
@@ -74,11 +74,12 @@ impl Model {
             }
         }
         let bit = match &s.switch {
-            Some((_, labels)) if val != NO_VAL && !labels.is_empty() => {
-                let e = labels
-                    .iter()
-                    .position(|l| *l == Some(val))
-                    .or_else(|| labels.iter().position(|l| l.is_none()));
+            Some((_, labels)) if val != RunVal::Any && !labels.is_empty() => {
+                let e = match val {
+                    RunVal::Atom(x) => labels.iter().position(|l| *l == Some(x)),
+                    _ => None,
+                }
+                .or_else(|| labels.iter().position(|l| l.is_none()));
                 1u64 << e.unwrap_or(63)
             }
             _ => REACH_ALL,
@@ -102,6 +103,14 @@ impl Model {
             // that asks gets the template's answer.
             if self.protocol_calls.contains(t) {
                 self.protocol_calls.insert(id);
+            }
+            // The runtime's own run of an async step (`Model::step_calls`)
+            // is one in every context: it resumes the suspended body
+            // (ECMA-262 27.7.5.3 Await steps 3-5, 27.6.3.5
+            // AsyncGeneratorResume), no program call of the generator
+            // object (R-GEN-NOT-CALLABLE).
+            if self.step_calls.contains(t) {
+                self.step_calls.insert(id);
             }
             if let Some(&brand) = self.name_fold_calls.get(t) {
                 self.name_fold_calls.insert(id, brand);

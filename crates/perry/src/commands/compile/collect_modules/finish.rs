@@ -11,8 +11,7 @@ mod split_size;
 
 pub(crate) fn collect_module_finish(
     prepared: PreparedModule,
-    ctx: &mut CompilationContext,
-    next_class_id: &mut perry_hir::ClassId,
+    ctx: &mut ModuleWalk<'_>,
     visited: &HashSet<PathBuf>,
     target: Option<&str>,
     skip_transforms: bool,
@@ -23,7 +22,7 @@ pub(crate) fn collect_module_finish(
         module_name,
         mut hir_module,
     } = prepared;
-    super::super::native_files::collect(&canonical, &mut hir_module, ctx)?;
+    super::super::native_files::collect(&canonical, &mut hir_module, ctx, target)?;
     // A wrapped module's cache key, in finish (evaluation) order.
     if hir_module
         .imports
@@ -31,8 +30,8 @@ pub(crate) fn collect_module_finish(
         .any(|i| i.source == super::super::cjs_wrap::support::SPECIFIER)
     {
         let key = perry_hir::source_remap::baked_path_of(&canonical).into_owned();
-        if !ctx.cjs_support_keys.contains(&key) {
-            ctx.cjs_support_keys.push(key);
+        if !ctx.view.has_cjs_support_key(&key) {
+            ctx.out.cjs_support_keys.push(key);
         }
     }
 
@@ -61,39 +60,28 @@ pub(crate) fn collect_module_finish(
             module_path: Some(&canonical),
             module_name: Some(&module_name),
             visited: Some(visited.len()),
-            collected: Some(ctx.native_modules.len() + ctx.js_modules.len()),
+            collected: Some(ctx.view.collected()),
             ..Default::default()
         });
         if std::env::var("PERRY_INLINE_DEBUG").is_ok() {
             eprintln!(
                 "[INLINE-DRIVER] processing {}: prior modules={:?}",
                 hir_module.name,
-                ctx.native_modules
-                    .values()
-                    .map(|m| m.name.as_str())
-                    .collect::<Vec<_>>()
+                ctx.view.finished_names()
             );
         }
-        let enable_cross_module_inline =
-            ctx.native_modules.len() <= MAX_CROSS_MODULE_INLINE_PRIOR_MODULES;
+        let enable_cross_module_inline = ctx.view.offers_candidates();
         if std::env::var("PERRY_INLINE_DEBUG").is_ok() && !enable_cross_module_inline {
             eprintln!(
                 "[INLINE-DRIVER] skipping cross-module inline harvest for {}: prior_modules={} budget={}",
                 hir_module.name,
-                ctx.native_modules.len(),
+                ctx.view.finished_names().len(),
                 MAX_CROSS_MODULE_INLINE_PRIOR_MODULES
             );
         }
-        let mut pool = std::mem::take(&mut ctx.inline_pool);
-        if enable_cross_module_inline {
-            pool.sync(&ctx.native_modules);
-            if super::super::incr_verify::enabled() {
-                pool.verify(&ctx.native_modules)?;
-            }
-        }
         let no_candidates = InlinePool::default();
         let candidates = if enable_cross_module_inline {
-            &pool
+            ctx.view.inline_pool()
         } else {
             &no_candidates
         };
@@ -107,15 +95,11 @@ pub(crate) fn collect_module_finish(
         // `__AnonShape_<hash>` into this module, codegen can resolve the
         // class definition (otherwise the field list is missing and the
         // literal lowers as a bare object with all properties dropped).
-        let mut extra_anon_classes: std::collections::HashMap<String, &perry_hir::Class> =
-            std::collections::HashMap::new();
-        if enable_cross_module_inline {
-            for prior_module in ctx.native_modules.values() {
-                for (k, v) in gather_cross_module_anon_classes(prior_module) {
-                    extra_anon_classes.entry(k).or_insert(v);
-                }
-            }
-        }
+        let extra_anon_classes = if enable_cross_module_inline {
+            ctx.view.anon_classes()
+        } else {
+            Default::default()
+        };
         // Interprocedural deforestation. Runs BEFORE inline_functions
         // so the inliner sees deforested signatures (the rewritten
         // function takes an accumulator param; inlined call sites then
@@ -127,7 +111,7 @@ pub(crate) fn collect_module_finish(
             module_path: Some(&canonical),
             module_name: Some(&module_name),
             visited: Some(visited.len()),
-            collected: Some(ctx.native_modules.len() + ctx.js_modules.len()),
+            collected: Some(ctx.view.collected()),
             ..Default::default()
         });
         perry_transform::deforest::run(&mut hir_module);
@@ -136,22 +120,21 @@ pub(crate) fn collect_module_finish(
             module_path: Some(&canonical),
             module_name: Some(&module_name),
             visited: Some(visited.len()),
-            collected: Some(ctx.native_modules.len() + ctx.js_modules.len()),
+            collected: Some(ctx.view.collected()),
             ..Default::default()
         });
-        perry_transform::inline::set_frames_named(ctx.copied_frames_named);
-        perry_transform::inline::set_program_growth(ctx.loop_copy_growth);
+        perry_transform::inline::set_frames_named(ctx.config.copied_frames_named);
+        perry_transform::inline::set_program_growth(ctx.view.loop_copy_growth());
         perry_transform::inline::inline_functions_with_class_ids(
             &mut hir_module,
             candidates.methods(),
             &extra_functions,
             candidates.class_fields(),
             &extra_anon_classes,
-            next_class_id,
-            ctx.inline_functions,
+            &mut ctx.next_class_id,
+            ctx.config.inline_functions,
         );
-        ctx.loop_copy_growth = perry_transform::inline::program_growth();
-        ctx.inline_pool = pool;
+        ctx.out.loop_copy_growth = Some(perry_transform::inline::program_growth());
         // Post-inline HIR cleanups, in ONE call because they share their
         // ordering constraint — `perry_transform::post_inline_cleanups`:
         // static-trip-count for-loop unroll, then redundant property-read
@@ -166,7 +149,7 @@ pub(crate) fn collect_module_finish(
             module_path: Some(&canonical),
             module_name: Some(&module_name),
             visited: Some(visited.len()),
-            collected: Some(ctx.native_modules.len() + ctx.js_modules.len()),
+            collected: Some(ctx.view.collected()),
             ..Default::default()
         });
         perry_transform::post_inline_cleanups(&mut hir_module);
@@ -201,7 +184,7 @@ pub(crate) fn collect_module_finish(
             module_path: Some(&canonical),
             module_name: Some(&module_name),
             visited: Some(visited.len()),
-            collected: Some(ctx.native_modules.len() + ctx.js_modules.len()),
+            collected: Some(ctx.view.collected()),
             ..Default::default()
         });
         inline_finally_into_returns(&mut hir_module);
@@ -210,7 +193,7 @@ pub(crate) fn collect_module_finish(
             module_path: Some(&canonical),
             module_name: Some(&module_name),
             visited: Some(visited.len()),
-            collected: Some(ctx.native_modules.len() + ctx.js_modules.len()),
+            collected: Some(ctx.view.collected()),
             ..Default::default()
         });
         assigned_imports::settle(ctx, &canonical, &hir_module);
@@ -227,7 +210,7 @@ pub(crate) fn collect_module_finish(
             module_path: Some(&canonical),
             module_name: Some(&module_name),
             visited: Some(visited.len()),
-            collected: Some(ctx.native_modules.len() + ctx.js_modules.len()),
+            collected: Some(ctx.view.collected()),
             ..Default::default()
         });
         match perry_codegen::codegen::entry_outline::outline_entry_module(&mut hir_module) {
@@ -251,7 +234,7 @@ pub(crate) fn collect_module_finish(
             module_path: Some(&canonical),
             module_name: Some(&module_name),
             visited: Some(visited.len()),
-            collected: Some(ctx.native_modules.len() + ctx.js_modules.len()),
+            collected: Some(ctx.view.collected()),
             ..Default::default()
         });
         transform_generators(&mut hir_module);
@@ -270,7 +253,7 @@ pub(crate) fn collect_module_finish(
     // Optional features are selected after the graph-wide CommonJS proof
     // discards unreachable loader arms (run_pipeline).
 
-    let collected_after_insert = ctx.native_modules.len() + ctx.js_modules.len() + 1;
+    let collected_after_insert = ctx.view.collected() + 1;
     progress.record(ProgressSnapshot {
         stage: "collected",
         module_path: Some(&canonical),
@@ -279,6 +262,6 @@ pub(crate) fn collect_module_finish(
         collected: Some(collected_after_insert),
         ..Default::default()
     });
-    ctx.native_modules.insert(canonical, hir_module);
+    ctx.out.finished = Some((canonical, hir_module));
     Ok(())
 }

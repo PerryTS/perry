@@ -259,6 +259,17 @@ fn box_small_bigint_i128_to_js_value(ctx: &mut FnCtx<'_>, value_i128: &str) -> S
     ctx.block().bitcast_i64_to_double(&tagged)
 }
 
+/// A new `bigint` with the value of a 64-bit register.
+fn box_bigint64(ctx: &mut FnCtx<'_>, lowered: &LoweredValue) -> String {
+    let birth = match lowered.rep {
+        NativeRep::BigI64 => "js_bigint_from_i64",
+        _ => "js_bigint_from_u64",
+    };
+    let ptr = ctx.block().call(I64, birth, &[(I64, &lowered.value)]);
+    let tagged = ctx.block().or(I64, &ptr, BIGINT_TAG_I64);
+    ctx.block().bitcast_i64_to_double(&tagged)
+}
+
 pub(crate) fn materialize_js_value_bits(
     ctx: &mut FnCtx<'_>,
     lowered: LoweredValue,
@@ -306,6 +317,8 @@ pub(crate) fn materialize_js_value_bits(
     if matches!(
         lowered.rep,
         NativeRep::StringRef
+            | NativeRep::BigU64
+            | NativeRep::BigI64
             | NativeRep::BufferView(_)
             | NativeRep::PodRecord { .. }
             | NativeRep::PodRecordView { .. }
@@ -349,6 +362,8 @@ pub(crate) fn materialize_js_value_bits(
         | NativeRep::JsValueBits
         | NativeRep::NativeHandle
         | NativeRep::PromiseBoundary
+        | NativeRep::BigU64
+        | NativeRep::BigI64
         | NativeRep::SmallBigInt => NativeAbiTransitionOp::None,
     };
     let lossy = transition_lossy(&lowered.rep, &conversion_op);
@@ -421,6 +436,8 @@ pub(crate) fn materialize_js_value_bits(
         | NativeRep::JsValueBits
         | NativeRep::NativeHandle
         | NativeRep::PromiseBoundary
+        | NativeRep::BigU64
+        | NativeRep::BigI64
         | NativeRep::SmallBigInt => {
             unreachable!("handled before direct js_value_bits materialization")
         }
@@ -553,6 +570,7 @@ pub(crate) fn materialize_js_value(
         | NativeRep::USize
         | NativeRep::HandleId
         | NativeRep::BufferLen => NativeAbiTransitionOp::UnsignedIntToFloat,
+        NativeRep::BigU64 | NativeRep::BigI64 => NativeAbiTransitionOp::BigIntBox,
         NativeRep::I1 => NativeAbiTransitionOp::BoolToJsValue,
         NativeRep::F32 => NativeAbiTransitionOp::FloatExtend,
         NativeRep::F64 => NativeAbiTransitionOp::None,
@@ -568,6 +586,7 @@ pub(crate) fn materialize_js_value(
     };
     let lossy = transition_lossy(&lowered.rep, &conversion_op);
     let value = match &lowered.rep {
+        NativeRep::BigU64 | NativeRep::BigI64 => box_bigint64(ctx, &lowered),
         NativeRep::I1 => {
             let bits = ctx.block().select(
                 I1,
@@ -650,6 +669,7 @@ pub(crate) fn materialize_js_value_without_record(
             ctx.block().bitcast_i64_to_double(&tagged)
         }
         NativeRep::StringRef => nanbox_string_ref_boxed(ctx, &lowered.value),
+        NativeRep::BigU64 | NativeRep::BigI64 => box_bigint64(ctx, &lowered),
         NativeRep::I1 => {
             let bits = ctx.block().select(
                 I1,

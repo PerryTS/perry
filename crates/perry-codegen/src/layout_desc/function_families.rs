@@ -212,7 +212,7 @@ fn constructed(hir: &Module) -> (HashSet<u32>, HashSet<u32>) {
 }
 pub(crate) fn collect(
     hir: &Module,
-    facts_constructed: &std::collections::BTreeSet<u32>,
+    facts_constructed: &dyn crate::read_log::AskedIds,
     func_names: &HashMap<u32, String>,
     prefix_name: &str,
     globals: &HashMap<u32, String>,
@@ -233,9 +233,7 @@ pub(crate) fn collect(
             slot: 0,
         })
     };
-    let (mut constructed_functions, mut constructed_closures) = constructed(hir);
-    constructed_functions.extend(facts_constructed);
-    constructed_closures.extend(facts_constructed);
+    let (constructed_functions, constructed_closures) = constructed(hir);
     let mut plans = Vec::new();
     for f in &hir.functions {
         if !f.is_async && !f.is_generator {
@@ -247,7 +245,7 @@ pub(crate) fn collect(
             if let Some(p) = plan(
                 format!("__perry_wrap_{symbol}"),
                 &f.body,
-                constructed_functions.contains(&f.id),
+                constructed_functions.contains(&f.id) || facts_constructed.contains(&f.id),
                 &global,
             ) {
                 plans.push(p);
@@ -293,7 +291,7 @@ pub(crate) fn collect(
             if let Some(p) = plan(
                 crate::fn_info::closure_body_symbol(prefix_name, *id),
                 body,
-                constructed_closures.contains(id),
+                constructed_closures.contains(id) || facts_constructed.contains(id),
                 operand,
             ) {
                 plans.push(p);
@@ -412,7 +410,7 @@ pub(crate) fn emit(
             false,
             0,
         );
-        llmod.add_raw_global(format!("@{desc} = global {DESC_TY} {{ i32 {}, i16 {}, i8 {}, i8 0, i32 {count}, i32 {}, i64 0, ptr inttoptr (i64 2 to ptr), ptr @{desc}$keys, i32 {count}, i32 {}, ptr @{desc}$index, i32 0, i32 0, ptr null, i32 0, i32 0, ptr null, {} }}, align 8", super::fnv1a(desc.as_bytes()) as u32 & 0x7fff_ffff, crate::runtime_abi::LAYOUT_VARIANT_FUNCTION_CONSTRUCTOR, 0u8, word as i32, cap - 1, super::desc_tail(&llmod.target_triple, crate::target_layout::HeaderForm::Meta, count as u32)));
+        llmod.add_raw_global(format!("@{desc} = global {DESC_TY} {{ i32 {}, i16 {}, i8 {}, i8 0, i32 {count}, i32 {}, i64 0, ptr inttoptr (i64 2 to ptr), ptr @{desc}$keys, i32 {count}, i32 {}, ptr @{desc}$index, i32 0, i32 0, ptr null, i32 0, i32 0, ptr null, {} }}, align 8", super::fnv1a(desc.as_bytes()) as u32 & 0x7fff_ffff, crate::runtime_abi::LAYOUT_VARIANT_FUNCTION_CONSTRUCTOR, 0u8, word.number() as i32, cap - 1, super::desc_tail(&llmod.target_triple, crate::target_layout::HeaderForm::Meta, count as u32)));
         let n = operands.len();
         llmod.add_raw_global(format!(
             "@{desc}$operands = private constant [{n} x {{ ptr, i32, i16, i16 }}] [{}]",

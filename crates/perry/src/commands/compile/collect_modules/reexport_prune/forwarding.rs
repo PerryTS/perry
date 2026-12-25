@@ -6,15 +6,16 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
+use perry_parser::reads::AskPath;
 use swc_ecma_ast as ast;
 
 use super::super::import_helpers::cached_resolve_import_with_lexical_base;
-use super::CompilationContext;
+use super::ModuleWalk;
 
 pub(crate) fn normalize(
     module: &ast::Module,
     path: &Path,
-    ctx: &mut CompilationContext,
+    unit: &mut ModuleWalk<'_>,
 ) -> Option<ast::Module> {
     if !super::enabled()
         || !module.body.iter().all(|item| {
@@ -37,7 +38,7 @@ pub(crate) fn normalize(
             ast::ModuleItem::ModuleDecl(ast::ModuleDecl::Import(import))
                 if import.phase != ast::ImportPhase::Evaluation
                     || import.with.is_some()
-                    || ctx.package_aliases.contains_key(import.src.value.to_string_lossy().as_ref())
+                    || unit.config.package_aliases.contains_key(import.src.value.to_string_lossy().as_ref())
         )
     }) {
         return None;
@@ -105,10 +106,7 @@ pub(crate) fn normalize(
         return None;
     }
 
-    let mut state = std::mem::take(&mut ctx.reexport_pruner);
-    let safe = state.scan.can_drop_tree(path, ctx);
-    ctx.reexport_pruner = state;
-    if !safe {
+    if !unit.with_reexport_scan(|scan, unit| scan.can_drop_tree(path, unit)) {
         return None;
     }
 
@@ -117,24 +115,22 @@ pub(crate) fn normalize(
     // the bindings. Independent bare imports stay in place.
     let mut repeated = HashSet::new();
     if !bare.is_empty() {
-        let canonical = path.canonicalize().ok()?;
-        let resolve = |source: &ast::Str, ctx: &mut CompilationContext| {
+        let canonical = path.ask_canonicalize().ok()?;
+        let resolve = |source: &ast::Str, unit: &mut ModuleWalk<'_>| {
             cached_resolve_import_with_lexical_base(
                 &source.value.to_string_lossy(),
                 path,
                 &canonical,
-                ctx,
+                unit,
             )
         };
         let mut covered = HashSet::new();
         for source in sources {
-            let dep = resolve(source, ctx)?;
-            ctx.reexport_pruner
-                .scan
-                .static_tree(&dep.source_path, &mut covered);
+            let dep = resolve(source, unit)?;
+            unit.with_reexport_scan(|scan, _| scan.static_tree(&dep.source_path, &mut covered));
         }
         for source in bare {
-            if covered.contains(&resolve(source, ctx)?.canonical_path) {
+            if covered.contains(&resolve(source, unit)?.canonical_path) {
                 repeated.insert(&source.value);
             }
         }
@@ -231,8 +227,8 @@ fn only_runtime_bindings_can_cover_a_bare_import() {
     std::fs::write(root.join("shared.ts"), "export const value = 1;").unwrap();
     std::fs::write(root.join("other.ts"), "export type T = number;").unwrap();
     let module = perry_parser::parse_typescript(source, "index.ts").unwrap();
-    let mut ctx = CompilationContext::new(root.to_owned());
-    let result = normalize(&module, &path, &mut ctx).unwrap();
+    let mut ctx = super::CompilationContext::new(root.to_owned());
+    let result = ModuleWalk::run(&mut ctx, |unit| normalize(&module, &path, unit)).unwrap();
     let bare: Vec<_> = result
         .body
         .iter()

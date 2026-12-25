@@ -46,6 +46,8 @@ Memory is kept as declared in Perry's native files, those that start with
 - Regular code can call a native function with a typed array, which stays its
   own. It cannot hold an array of structs, an arena or an array made by native
   code; keep those in a field of a class of the native file and pass the object.
+- `perry compile --native-debug` checks all of this while the program runs, and
+  names the line of each mistake and of all memory that was never freed.
 
 ## Numbers
 

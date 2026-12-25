@@ -54,7 +54,7 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use turnloop::{
     Completion, Error, ErrorKind, Handle, ListenOpts, OpId, OpResult, PipeName, ReusePort, TcpOpts,
@@ -74,7 +74,7 @@ mod write_queue;
 
 #[cfg(test)]
 #[path = "tests.rs"]
-mod tests;
+pub(crate) mod tests;
 
 pub(crate) use closing::{pending as close_queued, ready as close_ready, run as close_phase};
 pub(crate) use defer_eof::{
@@ -182,7 +182,8 @@ struct PendingWrite {
     sent: usize,
     /// The kernel took the whole write when the caller wrote it (`sent ==
     /// len` on the direct path, never a backlog flush): Node's
-    /// `req.async === false`, reported as [`sink::NET_FLAG_SYNC_WRITE`].
+    /// `req.async === false`, reported as [`sink::NET_FLAG_SYNC_WRITE`]. On the
+    /// id route: the kernel took it, and its completion is still to come.
     sync: bool,
     /// The kernel took this write whole and no driver write carries it: its
     /// `Wrote` comes from the socket's posted completion
@@ -280,9 +281,13 @@ struct Entry {
     connecting: bool,
     /// `close` was submitted; the entry survives until its `Closed` arrives.
     closing: bool,
+    /// The listener receives accepted connections from the cluster primary.
+    channel: bool,
     /// The peer's EOF was read; its delivery may still be parked.
     eof: bool,
     referenced: bool,
+    /// The connection broke under a write, and its last bytes are still to read.
+    failed: Option<Box<write_queue::FailedWrite>>,
     #[cfg(windows)]
     pipe_drain: Option<OpId>,
     #[cfg(windows)]
@@ -290,7 +295,7 @@ struct Entry {
     local: Option<SocketAddr>,
     peer: Option<SocketAddr>,
     /// Bound path of a local listener, so the caller can unlink it on close.
-    path: Option<PathBuf>,
+    path: Option<Box<Path>>,
 }
 
 impl Entry {
@@ -307,8 +312,10 @@ impl Entry {
             posted: false,
             connecting: false,
             closing: false,
+            channel: false,
             eof: false,
             referenced: true,
+            failed: None,
             #[cfg(windows)]
             pipe_drain: None,
             #[cfg(windows)]
@@ -317,6 +324,12 @@ impl Entry {
             peer: None,
             path: None,
         }
+    }
+
+    /// Whether the kernel took every write handed to the driver. A shutdown
+    /// handed to it counts as one that is still to go.
+    fn all_sent(&self) -> bool {
+        self.writes.iter().all(|w| w.sync)
     }
 }
 
@@ -524,6 +537,16 @@ pub fn tcp_listen(
     .unwrap_or_else(|| Err(no_loop()))
 }
 
+/// libuv answers a missing directory of a local endpoint with EACCES.
+fn pipe_listen_error(error: Error) -> NodeError {
+    let error = map_error(error, "listen");
+    #[cfg(unix)]
+    if error.code == "ENOENT" {
+        return errors::from_os(libc::EACCES, "listen");
+    }
+    error
+}
+
 /// Bind and listen on a local endpoint: a Unix-domain socket path, or a
 /// Windows named pipe (`\\.\pipe\...`). Removing a stale socket file is the
 /// caller's job, as it is in Node.
@@ -539,9 +562,9 @@ pub fn pipe_listen(id: i64, subsystem: u8, path: &Path, backlog: u32) -> NetResu
         let name = PipeName(path.to_path_buf());
         let handle = driver
             .pipe_listen(&name, &opts)
-            .map_err(|e| map_error(e, "listen"))?;
+            .map_err(pipe_listen_error)?;
         let mut entry = Entry::new(handle, subsystem, true);
-        entry.path = Some(path.to_path_buf());
+        entry.path = Some(path.into());
         NET.with(|net| net.borrow_mut().entries.insert(id, entry));
         Ok(())
     })
@@ -562,6 +585,8 @@ pub fn accept_start(id: i64) -> NetResult<()> {
             if entry.accept_op.is_some() {
                 return Ok(());
             }
+            #[cfg(unix)]
+            transport::accept_retry::reserve_descriptor();
             let op = driver
                 .accept_start(entry.handle, token(OP_ACCEPT, id))
                 .map_err(|e| map_error(e, "accept"))?;
@@ -645,7 +670,7 @@ pub fn pipe_connect(id: i64, subsystem: u8, path: &Path) -> NetResult<()> {
             .pipe_connect(&name, token(OP_CONNECT, id))
             .map_err(|e| map_error(e, "connect"))?;
         let mut entry = Entry::new(handle, subsystem, false);
-        entry.path = Some(path.to_path_buf());
+        entry.path = Some(path.into());
         entry.connecting = true;
         NET.with(|net| net.borrow_mut().entries.insert(id, entry));
         Ok(())
@@ -920,7 +945,7 @@ pub fn shutdown(id: i64, user: u64) -> NetResult<()> {
 pub fn close(id: i64) -> NetResult<()> {
     with_driver(|driver| {
         NET.with(|net| {
-            let mut net = net.borrow_mut();
+            let net = &mut *net.borrow_mut();
             // A failed attempt's `Closed` starts the next attempt, not a close.
             let attempt = net.plans.get(&id).is_some_and(|plan| plan.retrying);
             let Some(entry) = net.entries.get_mut(&id) else {
@@ -950,6 +975,9 @@ pub fn close(id: i64) -> NetResult<()> {
                 return Ok(());
             }
             entry.closing = true;
+            if let Some(backlog) = net.backlogs.get(&id).filter(|_| !attempt) {
+                write_queue::send_before_close(driver, entry, backlog);
+            }
             #[cfg(windows)]
             {
                 windows_pipe::cancel_eof(driver, Name::Id(id), entry);
@@ -965,6 +993,12 @@ pub fn close(id: i64) -> NetResult<()> {
             }
             if !attempt && !transport::tearing_down() {
                 closing::queue_id(id, entry.subsystem, entry.handle);
+            }
+            // The deadline of a listener waits to accept again.
+            let retry = entry.listener.then(|| net.timers.remove(&id)).flatten();
+            if let Some(retry) = retry {
+                census::note_submit(OP_TIMER);
+                let _ = driver.close(retry.handle, token(OP_TIMER, id));
             }
             Ok(())
         })
@@ -1053,8 +1087,14 @@ pub(crate) fn dispatch(completion: Completion) {
         let fired = matches!(result, OpResult::Timer);
         let subsystem = NET.with(|net| {
             let mut net = net.borrow_mut();
-            let subsystem = net.timers.get(&id).map(|t| t.subsystem);
-            if fired {
+            // An expiry the loop had taken when its deadline was cancelled is
+            // not the one of the deadline that has the id now.
+            let subsystem = net
+                .timers
+                .get(&id)
+                .filter(|t| handle.is_none_or(|h| h == t.handle))
+                .map(|t| t.subsystem);
+            if fired && subsystem.is_some() {
                 // A one-shot expiry is terminal: drop the record so a later
                 // `timer_arm` for the same id creates a fresh handle.
                 net.timers.remove(&id);
@@ -1062,6 +1102,10 @@ pub(crate) fn dispatch(completion: Completion) {
             subsystem
         });
         if let (true, Some(subsystem)) = (fired, subsystem) {
+            if transport::accept_retry::is_listener(id) {
+                transport::accept_retry::resume_id(id, subsystem);
+                return;
+            }
             sink::emit(subsystem, NetCompletion::timer(id));
         }
         return;
@@ -1070,12 +1114,12 @@ pub(crate) fn dispatch(completion: Completion) {
     // Everything below needs the subsystem, and most arms need to mutate the
     // entry. Take both under one short borrow and release it before calling
     // out: a sink re-enters this module (`write`, `read_start`, `close`).
-    let Some(subsystem) = NET.with(|net| {
+    let Some((subsystem, failed)) = NET.with(|net| {
         let net = net.borrow();
         net.entries
             .get(&id)
-            .map(|e| e.subsystem)
-            .or_else(|| net.plans.get(&id).map(|p| p.subsystem))
+            .map(|e| (e.subsystem, e.failed.is_some()))
+            .or_else(|| net.plans.get(&id).map(|p| (p.subsystem, false)))
     }) else {
         // A completion for an entry that is already gone. `Cancelled` results
         // after a close race here routinely; they are not errors.
@@ -1212,6 +1256,9 @@ pub(crate) fn dispatch(completion: Completion) {
             // The lease returns to turnloop's pool here, after the sink has
             // copied what it needs. Holding it would throttle reads.
             drop(lease);
+            if failed {
+                report_failed_write(subsystem, id);
+            }
         }
         OpResult::Eof => {
             #[cfg(windows)]
@@ -1228,6 +1275,9 @@ pub(crate) fn dispatch(completion: Completion) {
                 entry.read_op = None;
                 Some(entry.handle)
             });
+            if failed && report_failed_write(subsystem, id) {
+                return;
+            }
             if !defer_eof::park(defer_eof::Key::Id(id), subsystem, handle) {
                 sink::emit(subsystem, NetCompletion::eof(id));
             }
@@ -1237,8 +1287,8 @@ pub(crate) fn dispatch(completion: Completion) {
             // backlog); each still gets its own completion, in order.
             let retired = NET.with(|net| write_queue::retire(&mut net.borrow_mut(), id, OP_WRITE));
             debug_assert!(
-                retired.is_empty() || retired.iter().map(|r| r.1).sum::<usize>() == n,
-                "a write completes its whole buffer"
+                retired.is_empty() || retired.iter().map(|r| r.1).sum::<usize>() >= n,
+                "a write completes no more than its whole buffer"
             );
             // Submit what queued up behind it before reporting, so a sink
             // that writes again appends behind the batch now in flight.
@@ -1286,6 +1336,10 @@ pub(crate) fn dispatch(completion: Completion) {
                 closing::queue_closed(closing::Owner::Id(id), subsystem, handle, false);
             }
         }
+        OpResult::Err(err) if op_class == OP_ACCEPT => {
+            let err = map_error(err, "accept");
+            transport::accept_retry::accept_failed_id(id, subsystem, err, terminal);
+        }
         OpResult::Err(err) => {
             let users: Vec<u64> = if op_class == OP_WRITE || op_class == OP_SHUTDOWN {
                 NET.with(|net| write_queue::retire(&mut net.borrow_mut(), id, op_class))
@@ -1304,6 +1358,20 @@ pub(crate) fn dispatch(completion: Completion) {
                 // Absorbed into the next address attempt.
                 return;
             }
+            if failed && op_class == OP_READ && report_failed_write(subsystem, id) {
+                return;
+            }
+            let Some(users) = with_driver(|driver| {
+                NET.with(|net| match net.borrow_mut().entries.get_mut(&id) {
+                    Some(entry) if op_class == OP_WRITE || op_class == OP_SHUTDOWN => {
+                        write_queue::hold_failure(driver, entry, op_class, users, mapped)
+                    }
+                    _ => Some(users),
+                })
+            })
+            .flatten() else {
+                return;
+            };
             write_queue::report_error(subsystem, id, &users, queued, mapped, terminal);
         }
         OpResult::Cancelled | OpResult::Stopped => {
@@ -1314,11 +1382,31 @@ pub(crate) fn dispatch(completion: Completion) {
             if op_class == OP_WRITE || op_class == OP_SHUTDOWN {
                 NET.with(|net| write_queue::retire(&mut net.borrow_mut(), id, op_class));
             }
+            if failed && op_class == OP_READ {
+                report_failed_write(subsystem, id);
+            }
         }
         // P1 submits no timer, signal, process, datagram, blocking or posted
         // work on this token space; those belong to P2/P3/P4.
         _ => {}
     }
+}
+
+/// Report the failed write `id` holds back, when nothing is left to read.
+fn report_failed_write(subsystem: u8, id: i64) -> bool {
+    let due = with_driver(|driver| {
+        NET.with(|net| {
+            let mut net = net.borrow_mut();
+            let entry = net.entries.get_mut(&id).filter(|entry| !entry.closing)?;
+            write_queue::due_failure(driver, entry)
+        })
+    });
+    let Some(failed) = due.flatten() else {
+        return false;
+    };
+    let queued = queued_bytes(id);
+    write_queue::report_error(subsystem, id, &failed.users, queued, failed.error, true);
+    true
 }
 
 /// Promote a resolved hostname into a real connect, or report the lookup

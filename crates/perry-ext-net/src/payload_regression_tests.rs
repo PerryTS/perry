@@ -683,12 +683,11 @@ fn tls_roundtrip_through_a_rooted_wrapper_and_its_native_parent() {
             include_bytes!("../../../tests/parity/node-suite/tls/fixtures/localhost-cert.pem");
         const KEY: &[u8] =
             include_bytes!("../../../tests/parity/node-suite/tls/fixtures/localhost-key.pem");
-        let certs = rustls_pemfile::certs(&mut std::io::Cursor::new(CERT))
+        use rustls::pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer};
+        let certs = CertificateDer::pem_slice_iter(CERT)
             .collect::<Result<Vec<_>, _>>()
             .unwrap();
-        let key = rustls_pemfile::private_key(&mut std::io::Cursor::new(KEY))
-            .unwrap()
-            .unwrap();
+        let key = PrivateKeyDer::from_pem_slice(KEY).unwrap();
         let config = std::sync::Arc::new(
             rustls::ServerConfig::builder_with_provider(std::sync::Arc::new(
                 rustls::crypto::ring::default_provider(),

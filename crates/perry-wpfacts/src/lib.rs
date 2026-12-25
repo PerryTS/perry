@@ -344,6 +344,10 @@ pub struct Stats {
     /// Calls the solver made (a builtin calling back, a bound target, a
     /// protocol step: `Model::solver_call`).
     pub solver_calls: u64,
+    /// Rule R-SHARED-RELAY: store relays made, and store applications that
+    /// were one edge into a relay.
+    pub store_relays: u64,
+    pub store_relay_uses: u64,
     /// Closure contexts made (design §14.2).
     pub contexts: u64,
     /// Rule REQLIT: summary runs of one Number literal.
@@ -542,7 +546,6 @@ pub struct ProgramFacts {
     /// includes by its `*_top`/`*_num` bits (`ShadowWrites::inst_named`,
     /// `proto_named`), held once. Empty when the solve aborted.
     pub shadow_lists: ShadowLists,
-    module_digests: Vec<u64>,
     /// FRAMECL S0: the closure literals passed as arguments, judged by the
     /// whole-program parameter fates (`frame_closures`). Census only.
     pub frame_closures: frame_closures::FrameClosures,
@@ -733,6 +736,15 @@ fn generate<'a>(
     g.m.elem_undef = !cfg.no_elem_undef;
     g.m.elem_undef_sabotage = cfg.sabotage.as_deref() == Some("arrundef");
     g.m.copy_len_sabotage = cfg.sabotage.as_deref() == Some("copylen");
+    g.m.str_finite_sabotage = cfg.sabotage.as_deref() == Some("strfinite");
+    g.m.rest_spread_sabotage = match cfg.sabotage.as_deref() {
+        Some("restspread") => 1,
+        Some("restspread-other") => 2,
+        Some("restspread-any") => 3,
+        Some("restspread-swap") => 4,
+        _ => 0,
+    };
+    g.m.born_iter_sabotage = cfg.sabotage.as_deref() == Some("borniter");
     g.m.numkey_sabotage = cfg.sabotage.as_deref() == Some("numkey");
     g.m.fnproto_noenum_sabotage = match cfg.sabotage.as_deref() {
         Some("fnprotoarrow") => 1,
@@ -751,11 +763,14 @@ fn generate<'a>(
     g.m.del_definite_sabotage = cfg.sabotage.as_deref() == Some("delkeydefinite");
     g.m.numkey_wrong = cfg.sabotage.as_deref() == Some("numkey-wrong");
     g.m.mapkeys_sabotage = cfg.sabotage.as_deref() == Some("mapkeys");
+    g.m.store_relay_sabotage = cfg.sabotage.as_deref() == Some("storerelay");
     g.m.desckey_sabotage = cfg.sabotage.as_deref() == Some("desckey");
     g.m.desckey_wrong = cfg.sabotage.as_deref() == Some("desckey-wrong");
     g.m.desc_obj_sabotage = cfg.sabotage.as_deref() == Some("descobj");
     g.m.accrecv_sabotage = cfg.sabotage.as_deref() == Some("accrecv");
     g.m.thiscallable_sabotage = cfg.sabotage.as_deref() == Some("thiscallable");
+    g.m.gencallee_sabotage = cfg.sabotage.as_deref() == Some("gencallee");
+    g.m.gencall_sabotage = cfg.sabotage.as_deref() == Some("gencall");
     g.m.effectread_sabotage = cfg.sabotage.as_deref() == Some("effectread");
     g.m.concat_sabotage = cfg.sabotage.as_deref() == Some("concat");
     g.m.key_concat_sabotage = cfg.sabotage.as_deref() == Some("keyconcat");
@@ -783,6 +798,8 @@ fn generate<'a>(
         || std::env::var("PERRY_FACTS_SPAWN").is_ok_and(|v| v == "0");
     g.m.fnbirth_off = cfg.sabotage.as_deref() == Some("fnbirth")
         || std::env::var("PERRY_FACTS_FNBIRTH").is_ok_and(|v| v == "0");
+    g.m.gate_callee_off = cfg.sabotage.as_deref() == Some("gatecallee")
+        || std::env::var("PERRY_FACTS_GATE_CALLEE").is_ok_and(|v| v == "0");
     g.m.argsrun_off = cfg.sabotage.as_deref() == Some("argsrun")
         || std::env::var("PERRY_FACTS_ARGSRUN").is_ok_and(|v| v == "0");
     g.m.argskey_off = cfg.sabotage.as_deref() == Some("argskey")
@@ -802,6 +819,7 @@ fn generate<'a>(
         Some("obsall" | "obsbirth" | "sharedalone")
     ) || std::env::var("PERRY_FACTS_OBS_ALL").is_ok_and(|v| v == "0");
     g.m.mixed_key_sabotage = cfg.sabotage.as_deref() == Some("mixedkey");
+    g.m.key_object_sabotage = cfg.sabotage.as_deref() == Some("keyobject");
     g.m.acc_bfn_sabotage = cfg.sabotage.as_deref() == Some("accbfn");
     g.m.groups_arg_sabotage = cfg.sabotage.as_deref() == Some("groupsarg");
     g.m.args_iterator_sabotage = cfg.sabotage.as_deref() == Some("argsiterator");
@@ -878,6 +896,7 @@ fn generate<'a>(
     g.m.json_wild_parent_sabotage = cfg.sabotage.as_deref() == Some("jsonwildparent");
     g.m.json_name_text_sabotage = cfg.sabotage.as_deref() == Some("jsonnametext");
     g.m.iter_record_sabotage = cfg.sabotage.as_deref() == Some("iterrecord");
+    g.m.json_own_sabotage = cfg.sabotage.as_deref() == Some("jsonown");
     g.m.using_dispose_sabotage = cfg.sabotage.as_deref() == Some("usingdispose");
     g.m.declined_sabotage = cfg.sabotage.as_deref() == Some("declined");
     g.m.feed_core_error_own(cfg.sabotage.as_deref() == Some("ceown"));
@@ -1516,7 +1535,7 @@ fn compute_act<'a>(
         let mut fnval = 0;
         for &(k, l, _, v) in g.m.sum.inst_key.keys() {
             kinds[k as usize] += 1;
-            fnval += (v != summary::NO_VAL) as usize;
+            fnval += (v != summary::RunVal::Any) as usize;
             fnkeyed += (k == 1 && l == summary::LAY_NONE) as usize;
         }
         eprintln!(
@@ -1939,17 +1958,19 @@ fn compute_act<'a>(
             .sum
             .inst_key
             .keys()
-            .filter(|k| k.0 == 1 && k.1 == summary::LAY_NONE && k.3 == summary::NO_VAL)
+            .filter(|k| k.0 == 1 && k.1 == summary::LAY_NONE && k.3 == summary::RunVal::Any)
             .count() as u64,
         composed: g.m.sum.ncomposed as u64,
         solver_calls: g.m.solver_made,
+        store_relays: g.m.store_relay_made,
+        store_relay_uses: g.m.store_relay_uses,
         contexts: g.m.sum.ctx_nodes.len() as u64,
         num_runs: g
             .m
             .sum
             .insts
             .iter()
-            .filter(|i| g.m.num_run_of(i.f, i.val).is_some())
+            .filter(|i| g.m.num_run_of(i.val).is_some())
             .count() as u64,
         work: g.m.work_total(),
         phase_work: g.m.phase_work(),
@@ -2203,12 +2224,10 @@ fn compute_act<'a>(
         tok_names,
         bindings,
         indexed_metadata_unwritten: !g.m.aborted && g.m.native_writes.is_empty(),
-        module_digests: Vec::new(),
         frame_closures: Default::default(),
         unread_methods: method_identity::unread(&g.m, &sorted),
     };
     derive::dispatch::certify(&mut pf, &g, cfg);
-    pf.module_digests = dump::module_digests(&pf);
     pf
 }
 

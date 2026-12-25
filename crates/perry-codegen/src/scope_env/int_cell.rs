@@ -101,7 +101,7 @@ pub(crate) fn admit(
     let candidates: HashSet<u32> = facts
         .int32_inputs
         .iter()
-        .chain(&facts.toint32_inputs)
+        .chain(facts.toint32_inputs.iter())
         .copied()
         .filter(|id| {
             map.slot(*id).is_some_and(|s| !s.tdz)

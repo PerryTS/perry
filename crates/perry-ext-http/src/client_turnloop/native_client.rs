@@ -543,7 +543,9 @@ fn run(socket: &RootedSocket, effects: Vec<Effect>) {
                     );
                 }
             }
-            Effect::Ready(request) => crate::client_stream::flush(request),
+            Effect::Ready(request) => crate::client_stream::in_context(request, || {
+                crate::client_stream::flush(request);
+            }),
             Effect::InstallTls(plan) => {
                 arm_identity_check(socket, &plan);
                 let scope = TransientRootScope::enter();
@@ -677,7 +679,9 @@ unsafe fn fail_request_on(owner: f64, error: Option<f64>) {
     } else {
         crate::client_request_surface::hang_up(request);
     }
-    unsafe { crate::client_events::handle_program_error_event(request) };
+    crate::client_stream::in_context(request, || unsafe {
+        crate::client_events::handle_program_error_event(request);
+    });
     crate::client_payloads::park_client_exchange(request);
 }
 
@@ -747,8 +751,12 @@ unsafe extern "C" fn http_socket_closed(
             crate::finish_exchange(request);
             crate::client_payloads::park_client_exchange(request);
         }
-        if perry_ffi::get_handle::<ClientRequestHandle>(request).is_some_and(|req| req.close_due) {
-            crate::close_request(request);
+        if let Some(async_id) = perry_ffi::get_handle::<ClientRequestHandle>(request)
+            .filter(|req| req.close_due)
+            .map(|req| req.async_id)
+        {
+            crate::client_stream::in_context(request, || crate::close_request(request));
+            crate::js_async_hooks_provider_destroy(async_id);
             crate::client_payloads::park_client_exchange(request);
         }
         f64::from_bits(JsValue::UNDEFINED.bits())

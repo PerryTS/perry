@@ -485,7 +485,8 @@ the generating asset module where applicable.
 | `--no-codegen` | Skip the `package.json` `perry.codegen` build-time steps (also `PERRY_SKIP_CODEGEN=1`). See [Project Configuration](../getting-started/project-config.md) |
 | `--keep-intermediates` | Keep `.o` and `.asm` intermediate files |
 | `--debug-symbols` | Retain symbols/DWARF (and emit a Windows PDB) instead of stripping the result, and emit a DWARF **line table** mapping machine code back to your `.ts` lines so debuggers can set breakpoints. See [Source-level debugging](debugging.md). |
-| `--debug` | Debug build: compile as fast as possible, at the cost of a slower program. Generated code is not optimized (LLVM `-O0`); the program behaves as in a normal build. Also `PERRY_DEBUG_BUILD=1` or `debug = true` in perry.toml `[build]`; an explicit `PERRY_LL_OPT_LEVEL` wins. `perry dev` builds this way. Not the same as `--debug-symbols`, which keeps symbols and changes no optimization. |
+| `--native-debug` | Check the memory of files that start with `"use native"` while the program runs. It stops at an index outside of an array, a use after `free`, a second `free`, a `null` used as an object and a value that does not fit its declared type, naming the line in your file, and it lists what was never freed when it ends. For macOS and Linux; slower, and freed memory is never reused. |
+| `--debug` | Debug build: compile as fast as possible, at the cost of a slower program. Generated code is not optimized (LLVM `-O0`); the program behaves as in a normal build. A native Linux (glibc) build links with lld when `ld.lld` 13 or newer is on `PATH`, without the startup layout order; `PERRY_LINK_LLD=off` keeps the system linker. Also `PERRY_DEBUG_BUILD=1` or `debug = true` in perry.toml `[build]`; an explicit `PERRY_LL_OPT_LEVEL` wins. On a very large program the whole-program analysis stops at a fixed budget and the program is compiled without it; a line says so, and later builds skip the attempt until modules, imports, exports or declarations change. `--facts`, `--facts-budget`, `PERRY_FACTS_MODE` and `PERRY_FACTS_MAX_WORK` override that budget. `perry dev` builds this way. Not the same as `--debug-symbols`, which keeps symbols and changes no optimization. |
 | `--function-source <full\|header>` | How much `Function.prototype.toString` source to keep. `full` (default) stores interned original source (nested functions share one module blob). `header` stores `function name(params) { /* source elided */ }` instead — enough for name/parameter extraction, much smaller. Also `PERRY_FUNCTION_SOURCE`. |
 | `--no-cache` | Disable the per-module object cache for this build; also `PERRY_NO_CACHE=1`. |
 | `--cache-dir <PATH>` | Override the machine-local cache root; see [Cache Directory](cache-dir.md). |
@@ -906,9 +907,11 @@ pair is first normalized to a re-export only in barrels whose runtime imports
 are bare imports or named bindings forwarded through local export lists, and
 whose entire static dependency tree is proven free of side effects and cycles.
 If a bare import repeats a dependency of a forwarded binding, that dependency
-can be collected on demand through the binding. Independent bare imports stay
-in the graph. Cyclic barrels retain their original imports so normalization
-cannot change their initialization entry point.
+can be collected on demand through the binding. A repeated bare import of a
+package with `sideEffects: false` is dropped or moved even when the module has
+an effect. Independent bare imports stay in the graph. Cyclic barrels retain
+their original imports so normalization cannot change their initialization
+entry point.
 Imports with attributes, nonstandard phases, or package aliases retain their original resolution.
 Namespace and dynamic imports retain the
 complete exported surface, and existing dynamic initialization stays deferred.

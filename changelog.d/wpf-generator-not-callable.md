@@ -1,0 +1,1 @@
+- wpfacts: a generator object is not callable.

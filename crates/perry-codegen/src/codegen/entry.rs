@@ -568,7 +568,7 @@ pub(super) fn compile_module_entry(
         } else {
             Vec::new()
         };
-        let dynamic_layouts = crate::layout_ordinals::current_plan().dynamic_layouts;
+        let dynamic_layouts = crate::layout_ordinals::dynamic_layouts();
         if dynamic_layouts {
             // No seed unit: the image names the runtime's empty program table.
             llmod.add_raw_global(format!(
@@ -596,7 +596,7 @@ pub(super) fn compile_module_entry(
             } else {
                 "private"
             },
-            crate::layout_ordinals::current_plan().image_initializer()
+            crate::layout_ordinals::image_initializer()
         ));
         let layout_image_ref = format!("@{layout_image}");
         // WRT step 1: the realm image's test fixture (a compile-time knob).
@@ -625,6 +625,7 @@ pub(super) fn compile_module_entry(
                 &runtime_layout_fixups,
             );
         }
+        let fixes_words = crate::layout_ordinals::word_cells::define_fix_function(llmod);
         let entry_name = if browser_eval {
             super::native_browser_entry::name(module_prefix, true)
         } else if is_dylib {
@@ -692,7 +693,7 @@ pub(super) fn compile_module_entry(
         }
         // The family claim: the families the facts say are never created or
         // observed, for the instrumented runtime's witnesses.
-        if crate::verify_facts::family_claims_on() && cross_module.wpfacts.family_never != 0 {
+        if crate::verify_facts::family_claims_on() && cross_module.wpfacts.family_never.get() != 0 {
             let site = crate::verify_facts::raw_entry_site(
                 "__perry_family",
                 "main",
@@ -702,7 +703,10 @@ pub(super) fn compile_module_entry(
             main.block_mut(0).unwrap().call_void(
                 "perry_verify_facts_families",
                 &[
-                    (I64, &(cross_module.wpfacts.family_never as i64).to_string()),
+                    (
+                        I64,
+                        &(cross_module.wpfacts.family_never.get() as i64).to_string(),
+                    ),
                     (I64, &site.pointer),
                     (I64, site.len.as_deref().unwrap()),
                 ],
@@ -739,6 +743,14 @@ pub(super) fn compile_module_entry(
             // stored before the first birth can read a list.
             if !runtime_layout_fixups.is_empty() {
                 blk.call_void(LAYOUT_TAGS, &[]);
+            }
+            // The runtime reads the first word when it binds the image.
+            // `mark_entry_init_boundary` below must stay after this call:
+            // `entry_init_load_global` splices main's cached loads of shape
+            // ids and header images in at that boundary, and above the
+            // fix-up they would cache the poison.
+            if fixes_words {
+                blk.call_void(crate::layout_ordinals::word_cells::FIX_FUNCTION, &[]);
             }
             // Two-phase realm: tell the runtime before anything can touch a
             // realm (an atomic store). Check mode poisons phase-B slots.

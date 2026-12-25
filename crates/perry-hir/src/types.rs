@@ -84,7 +84,7 @@ pub struct TypeParam {
 }
 
 /// Object type with property information
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Clone, PartialEq, Default)]
 pub struct ObjectType {
     /// Optional name (for classes/interfaces)
     pub name: Option<String>,
@@ -96,6 +96,25 @@ pub struct ObjectType {
     pub property_order: Option<Vec<String>>,
     /// Index signature (if any)
     pub index_signature: Option<Box<Type>>,
+}
+
+/// The properties by name: equal types have one text.
+impl std::fmt::Debug for ObjectType {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self {
+            name,
+            properties,
+            property_order,
+            index_signature,
+        } = self;
+        let properties: std::collections::BTreeMap<_, _> = properties.iter().collect();
+        f.debug_struct("ObjectType")
+            .field("name", name)
+            .field("properties", &properties)
+            .field("property_order", property_order)
+            .field("index_signature", index_signature)
+            .finish()
+    }
 }
 
 /// Property information including mutability

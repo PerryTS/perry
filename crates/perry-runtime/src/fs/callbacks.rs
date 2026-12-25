@@ -199,7 +199,7 @@ pub extern "C" fn js_fs_write_file_callback(
         f64::from_bits(TAG_UNDEFINED)
     };
     let cb = callback_from_options_arg(arg2, arg3);
-    crate::fs::validate::refuse_key_data(content_value);
+    validate_write_file_source(content_value);
     if let Some(err_val) = unsafe { fs_callback_write_parent_error(path_value, "open") } {
         call_request_cb(cb, err_val);
         return f64::from_bits(TAG_UNDEFINED);
@@ -227,7 +227,7 @@ pub extern "C" fn js_fs_append_file_callback(
         f64::from_bits(TAG_UNDEFINED)
     };
     let cb = callback_from_options_arg(arg2, arg3);
-    crate::fs::validate::refuse_key_data(content_value);
+    validate_direct_write_data(content_value);
     if let Some(err_val) = unsafe { fs_callback_write_parent_error(path_value, "open") } {
         call_request_cb(cb, err_val);
         return f64::from_bits(TAG_UNDEFINED);

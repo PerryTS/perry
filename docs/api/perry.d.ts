@@ -1,6 +1,6 @@
 // Auto-generated from Perry's API manifest (#465). Do not edit by hand.
 // Source: perry-api-manifest::API_MANIFEST
-// Coverage: 2203 entries across 106 modules
+// Coverage: 2208 entries across 106 modules
 
 type PerryI8 = number & { readonly __perryI8?: never };
 type PerryI16 = number & { readonly __perryI16?: never };
@@ -811,6 +811,8 @@ declare module "constants" {
   /** stdlib */
   export const RSA_PSS_SALTLEN_MAX_SIGN: any;
   /** stdlib */
+  export const RSA_SSLV23_PADDING: any;
+  /** stdlib */
   export const RSA_X931_PADDING: any;
   /** stdlib */
   export const RTLD_DEEPBIND: any;
@@ -1010,6 +1012,14 @@ declare module "constants" {
   export const UV_FS_COPYFILE_FICLONE_FORCE: any;
   /** stdlib */
   export const UV_FS_O_FILEMAP: any;
+  /** stdlib */
+  export const UV_FS_O_RANDOM: any;
+  /** stdlib */
+  export const UV_FS_O_SEQUENTIAL: any;
+  /** stdlib */
+  export const UV_FS_O_SHORT_LIVED: any;
+  /** stdlib */
+  export const UV_FS_O_TEMPORARY: any;
   /** stdlib */
   export const UV_FS_SYMLINK_DIR: any;
   /** stdlib */
@@ -2634,7 +2644,7 @@ declare module "perry/native" {
   /** stdlib */
   export function i32(value: number): number;
   /** stdlib */
-  export function i64(value: number): number;
+  export function i64(value: any): bigint;
   /** stdlib */
   export function i8(value: number): number;
   /** stdlib */
@@ -2648,7 +2658,7 @@ declare module "perry/native" {
   /** stdlib */
   export function u32(value: number): number;
   /** stdlib */
-  export function u64(value: number): number;
+  export function u64(value: any): bigint;
   /** stdlib */
   export function u8(value: number): number;
   /** stdlib */

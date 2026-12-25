@@ -5,7 +5,7 @@ use super::super::*;
 
 pub(super) fn propagate_return_types<'a>(
     ctx: &CompilationContext,
-    native_modules: &'a BTreeMap<PathBuf, perry_hir::Module>,
+    native_modules: &'a perry_hir::ModuleMap,
     exported_func_return_types: &mut BTreeMap<(String, String), perry_hir::types::Type>,
 ) {
     // Propagate exported_func_return_types through ExportAll/ReExport/Named chains.
@@ -101,7 +101,7 @@ pub(super) fn propagate_return_types<'a>(
 
 pub(super) fn propagate_signatures<'a>(
     ctx: &CompilationContext,
-    native_modules: &'a BTreeMap<PathBuf, perry_hir::Module>,
+    native_modules: &'a perry_hir::ModuleMap,
     exported_func_has_rest: &mut BTreeMap<(String, String), bool>,
     exported_func_param_counts: &mut BTreeMap<(String, String), usize>,
     exported_func_synthetic_arguments: &mut BTreeSet<(String, String)>,

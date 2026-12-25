@@ -10,7 +10,7 @@ use clap::Args;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 
-use perry_hir::{Module as HirModule, ModuleKind};
+use perry_hir::ModuleKind;
 use serde::{Deserialize, Serialize};
 
 /// Format of the `--emit-intents` manifest.
@@ -423,6 +423,14 @@ pub struct CompileArgs {
     /// and the strip step already honor.
     #[arg(long)]
     pub debug_symbols: bool,
+
+    /// Check the memory of files that start with `"use native"` while the
+    /// program runs: it stops at an index outside of an array, a use after
+    /// `free`, a second `free`, a `null` used as an object and a value that
+    /// does not fit its type, and lists what was never freed when it ends. For
+    /// macOS and Linux. The program is slower and never reuses freed memory.
+    #[arg(long)]
+    pub native_debug: bool,
 
     /// Debug build: compile as fast as possible, at the cost of a slower
     /// program. Generated code is not optimized (LLVM `-O0`); the program
@@ -885,7 +893,7 @@ pub struct CompilationContext {
     /// Active importing modules, forwarded to native macro compiler children.
     pub(crate) macro_import_stack: Vec<PathBuf>,
     /// Native TypeScript modules to compile
-    pub native_modules: BTreeMap<PathBuf, HirModule>,
+    pub native_modules: perry_hir::ModuleMap,
     /// Files that start with `"use native"`, for `native_files`.
     pub(crate) native_files: super::native_files::NativeFiles,
     pub(crate) reexport_pruner: super::collect_modules::reexport_prune::ReexportPruner,
@@ -1629,6 +1637,8 @@ pub struct CompilationContext {
     pub expression_defines: BTreeMap<String, String>,
     pub parsed_defines: perry_parser::defines::Defines,
     pub resolve_inputs: BTreeSet<PathBuf>,
+    /// What each module read and left behind, when the program is recorded.
+    pub(crate) walk_records: Option<Box<super::collect_modules::record::WalkRecords>>,
     /// #5247 (CJS-wrap coordinate skew): for each CommonJS module rewritten by
     /// `cjs_wrap::wrap_commonjs_for_target`, the final wrapped source
     /// text plus the number of newline characters the injected wrapper prefix
@@ -1646,6 +1656,8 @@ pub struct CompilationContext {
     /// Gates CJS-wrap source mapping capture for debug symbols and text opt
     /// reports, so the default build never records `cjs_wrap_debug_sources`.
     pub debug_symbols: bool,
+    /// `--native-debug`.
+    pub native_debug: bool,
     /// Off under `--emit-types`: an inlined call no longer reaches its
     /// callee, so the facts the annotations come from would miss its
     /// arguments. The inliner's other passes still run.
@@ -1785,7 +1797,7 @@ impl CompilationContext {
 
     pub fn new(project_root: PathBuf) -> Self {
         Self {
-            native_modules: BTreeMap::new(),
+            native_modules: Default::default(),
             native_files: Default::default(),
             has_build_time_execution: false,
             macro_import_stack: Vec::new(),
@@ -1975,9 +1987,11 @@ impl CompilationContext {
             expression_defines: BTreeMap::new(),
             parsed_defines: perry_parser::defines::Defines::default(),
             resolve_inputs: BTreeSet::new(),
+            walk_records: None,
             cjs_wrap_debug_sources: HashMap::new(),
             cjs_require_diagnostics: true,
             debug_symbols: false,
+            native_debug: false,
             inline_functions: true,
             copied_frames_named: true,
             loop_copy_growth: Default::default(),

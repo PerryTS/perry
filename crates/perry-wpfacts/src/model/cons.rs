@@ -266,6 +266,19 @@ pub enum Cons {
         dst: NodeId,
         region: NodeId,
     },
+    /// The node holds what `GetV(t, "toJSON")` gives JSON's touch of `t`
+    /// (rule JSON-TOJSON, ECMA-262 25.5.2.2 step 2): a callable value is
+    /// called and its result replaces `t`; at the first value that is not
+    /// surely callable (a primitive, the `undefined` of a missing key
+    /// included) `t` itself may be serialized (`Protocol::JsonValue`).
+    JsonOwn {
+        t: Tok,
+        reason: u32,
+        /// The touch's throw region.
+        region: NodeId,
+        /// The throw region of the own values' reads.
+        reads: NodeId,
+    },
     /// Values of own properties only (enumerability over-approximated).
     OwnValues {
         dst: NodeId,
@@ -580,6 +593,22 @@ pub enum Cons {
     /// call's own `spread-args` List (template `tm`, `SpreadPosArgs`): what
     /// reaches the node from elsewhere binds the join. Per token (monotone).
     SpreadForeign { tm: TmplId, dst: NodeId },
+    /// Rule R-SPREAD-REST (`solve/rest_spread.rs`), on the rest node of a
+    /// run bound by a call whose one spread is its last argument: index `j`
+    /// of each rest array of the node holds what the call's argument
+    /// position `n + j` holds, as a named parameter does under rule
+    /// SPREAD-POS: of the tokens at `src` their read under the constant
+    /// index `j + d` (`d` = the run's named parameters minus the call's
+    /// plain arguments), and all of `joined` and `foreign` (values no
+    /// position is known for). Indices below `-d` are plain arguments.
+    /// `region`: the throw region of the positional reads.
+    RestSpread {
+        src: NodeId,
+        joined: NodeId,
+        foreign: NodeId,
+        d: i32,
+        region: NodeId,
+    },
     /// R9READ6 rule T6: a local `x` where `typeof x === s` held, `s`
     /// "string", "number", "boolean" or "undefined": only its primitives
     /// of `mask` (the one type with that typeof result, ECMA-262 13.5.3)
@@ -1372,6 +1401,16 @@ pub enum Cons {
         start: NodeId,
         end: NodeId,
     },
+    /// Rule R-STR-FINITE (i): the node is the receiver or the key of an
+    /// index read `recv[key]` whose receiver may be a String (10.4.3.5
+    /// StringGetOwnProperty): `dst` holds the code unit of every constant
+    /// at the one constant index (`Model::str_at`); any one-unit String or
+    /// `undefined` otherwise.
+    StrAt {
+        dst: NodeId,
+        recv: NodeId,
+        key: NodeId,
+    },
     /// Rule M7: the node is the pattern operand of the `new RegExp(P)` that
     /// made `tok` (`Model::regexp_pattern`).
     RegExpPattern { tok: Tok },
@@ -1542,6 +1581,7 @@ impl Cons {
             | Cons::IdxOwnLoad { region, .. }
             | Cons::IdxOwnKey { region, .. }
             | Cons::OwnGate { region, .. } => Some(region),
+            Cons::JsonOwn { reads, .. } => Some(reads),
             _ => None,
         }
     }
@@ -1577,6 +1617,7 @@ impl Cons {
                 | Cons::StrReplace { .. }
                 | Cons::StrIndex { .. }
                 | Cons::StrSubstring { .. }
+                | Cons::StrAt { .. }
                 | Cons::Falsy { .. }
                 | Cons::ClassReplace { .. }
                 | Cons::RegExpPattern { .. }
@@ -1606,6 +1647,20 @@ impl Cons {
                 | Cons::NotUndefined { .. }
                 | Cons::PrimEqual { .. }
                 | Cons::PrimNoneOf { .. }
+        )
+    }
+
+    /// Rule R-KEY-OBJECT: the rules attached to a computed key's node whose
+    /// tokens are key values ToPropertyKey converts (ECMA-262 7.1.19).
+    pub fn converts_key(&self) -> bool {
+        matches!(
+            self,
+            Cons::IdxKey { .. }
+                | Cons::IdxOwnKey { .. }
+                | Cons::IdxKeyCall { .. }
+                | Cons::StoreIndexed { .. }
+                | Cons::DefineAnyKey { .. }
+                | Cons::DeleteKeyed { .. }
         )
     }
 
@@ -1659,6 +1714,7 @@ impl Cons {
                 | Cons::DeclaredArm { .. }
                 | Cons::StrIndex { .. }
                 | Cons::StrSubstring { .. }
+                | Cons::StrAt { .. }
                 | Cons::LenPermuted { .. }
                 | Cons::CopyLen { .. }
                 | Cons::ElemUndef { .. }
@@ -1698,6 +1754,7 @@ impl Cons {
             Cons::ExportsLoad { .. } => "exports-load",
             Cons::ProtoKey { .. } => "protokey",
             Cons::OwnValues { .. } => "ownvalues",
+            Cons::JsonOwn { .. } => "jsonown",
             Cons::MapEntryAt { .. } => "mapentryat",
             Cons::MapKeyed { .. } => "mapkeyed",
             Cons::OwnKeys { .. } => "ownkeys",
@@ -1758,6 +1815,7 @@ impl Cons {
             Cons::SpreadPosSrc { .. } => "spreadpossrc",
             Cons::EventsPart { .. } => "eventspart",
             Cons::SpreadForeign { .. } => "spreadforeign",
+            Cons::RestSpread { .. } => "restspread",
             Cons::TypeIs { .. } => "typeis",
             Cons::NotBuffer { .. } => "notbuffer",
             Cons::CallableValues { .. } => "callablevalues",
@@ -1860,6 +1918,7 @@ impl Cons {
             Cons::StrReplace { .. } => "strreplace",
             Cons::StrIndex { .. } => "strindex",
             Cons::StrSubstring { .. } => "strsubstring",
+            Cons::StrAt { .. } => "strat",
             Cons::ClassReplace { .. } => "classreplace",
             Cons::RegExpPattern { .. } => "regexppattern",
             Cons::ViewedBuffer { .. } => "viewedbuffer",
@@ -1960,11 +2019,15 @@ impl Cons {
             | Cons::Super { .. }
             | Cons::StrIndex { .. }
             | Cons::StrSubstring { .. }
+            | Cons::StrAt { .. }
             | Cons::StrReplace { .. }
             | Cons::ClassReplace { .. }
             | Cons::Captures { .. }
             | Cons::ArgInto { .. }
             | Cons::RetInto { .. }
+            // Rule JSON-TOJSON: the Proxy as the value of `toJSON`: the rule only
+            // asks whether it is callable; its [[Call]] is the touch's own call.
+            | Cons::JsonOwn { .. }
             | Cons::UnnamedSet { .. } => ProxyOperand::Value,
             // No internal method of the Proxy runs, and the rule does nothing on it
             // (`proxy_apply`: InterpRuns holds the global object only; an
@@ -1972,6 +2035,7 @@ impl Cons {
             // prototypes, holder accessors or ⊤; a literal's birth field; ENUM3's
             // any-key value watch, PXENUMV).
             Cons::InterpRuns { .. }
+            | Cons::RestSpread { .. }
             | Cons::Identity { .. }
             | Cons::MapKeyed { .. }
             | Cons::Detached

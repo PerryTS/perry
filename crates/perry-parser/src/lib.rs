@@ -19,6 +19,7 @@ use swc_ecma_visit::{VisitMut, VisitMutWith};
 
 pub mod defines;
 mod function_params;
+pub mod reads;
 pub use function_params::{function_parameter_patterns, into_function_parameter_patterns};
 
 // Re-export AST types for consumers that need to inspect the AST
@@ -400,12 +401,13 @@ pub fn file_is_es_module_by_format(filename: &str) -> bool {
 }
 
 fn file_is_in_esm_package_context(filename: &str) -> bool {
+    use reads::AskPath;
     let path = Path::new(filename);
     let mut current = Path::new(filename).parent();
     while let Some(dir) = current {
         let package_json = dir.join("package.json");
-        if package_json.exists() {
-            if let Ok(content) = std::fs::read_to_string(&package_json) {
+        if package_json.ask_exists() {
+            if let Ok(content) = reads::read_to_string(&package_json) {
                 // Node stops at the nearest package scope. A nested
                 // `{ "type": "commonjs" }` must not fall through to an
                 // ancestor package that declares ESM.

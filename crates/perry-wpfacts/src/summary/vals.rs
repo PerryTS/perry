@@ -5,21 +5,21 @@ use super::*;
 impl Model {
     /// The one function value `call` passes to `f`'s called parameter
     /// (`Summary::called`): the argument holds exactly one token, a
-    /// function, and no primitive; else `NO_VAL` (no argument, a spread,
+    /// function, and no primitive; else `RunVal::Any` (no argument, a spread,
     /// several or unknown values).
-    pub(crate) fn called_val(&mut self, call: CallId, f: FnIdx) -> u32 {
+    pub(crate) fn called_val(&mut self, call: CallId, f: FnIdx) -> RunVal {
         if call == NO_NODE {
-            return NO_VAL;
+            return RunVal::Any;
         }
         let Some(s) = self.sum.of.get(&f) else {
-            return NO_VAL;
+            return RunVal::Any;
         };
         let Some(j) = s.called.or(s.switch.as_ref().map(|w| w.0)).or(s.numkey) else {
-            return NO_VAL;
+            return RunVal::Any;
         };
         let c = &self.calls[call as usize];
         let Some(&a) = c.args.get(j as usize).filter(|_| c.spread.is_empty()) else {
-            return NO_VAL;
+            return RunVal::Any;
         };
         let n = &self.nodes[a as usize];
         // Rule REQLIT: a run keyed by its parameter (no switch labels: M3
@@ -37,10 +37,10 @@ impl Model {
             };
             let only_num = s.switch.is_none();
             if let Some(i) = lit {
-                return self.num_run_val(i);
+                return RunVal::Atom(self.num_run_val(i));
             }
             if only_num {
-                return NO_VAL;
+                return RunVal::Any;
             }
         }
         // Rule M1: exactly one string constant, nothing else.
@@ -49,7 +49,7 @@ impl Model {
                 || n.pts.len() != 0
                 || n.strs < crate::model::STRS_SET0
             {
-                return NO_VAL;
+                return RunVal::Any;
             }
             return match self.str_atoms(n.strs) {
                 // A switch compares constants; a keyed run (no labels)
@@ -62,18 +62,18 @@ impl Model {
                     && (self.atom_prefix(x).is_none()
                         || s.switch.as_ref().is_some_and(|w| w.1.is_empty())) =>
                 {
-                    x
+                    RunVal::Atom(x)
                 }
-                _ => NO_VAL,
+                _ => RunVal::Any,
             };
         }
         if n.prim != 0 || n.pts.len() != 1 {
-            return NO_VAL;
+            return RunVal::Any;
         }
         let t = n.pts.to_sorted()[0];
         match self.toks[t as usize] {
-            TokKind::Func(..) => t,
-            _ => NO_VAL,
+            TokKind::Func(..) => RunVal::Func(t),
+            _ => RunVal::Any,
         }
     }
 
@@ -82,8 +82,8 @@ impl Model {
     /// more of them, or one and other primitives, and no object and no
     /// string of unknown or prefix-only value; else none. A switch compares
     /// with ===: each constant selects its own clauses, every other
-    /// primitive none of them (`VAL_PRIM`: one run for those).
-    pub(crate) fn switch_vals(&mut self, call: CallId, f: FnIdx) -> Vec<u32> {
+    /// primitive none of them (`RunVal::Prim`: one run for those).
+    pub(crate) fn switch_vals(&mut self, call: CallId, f: FnIdx) -> Vec<RunVal> {
         if call == NO_NODE {
             return Vec::new();
         }
@@ -117,10 +117,10 @@ impl Model {
         if xs.iter().any(|&x| self.atom_is_mark(x)) {
             return Vec::new();
         }
-        let mut v = xs;
+        let mut v: Vec<RunVal> = xs.into_iter().map(RunVal::Atom).collect();
         // The other primitive kinds the argument holds share one run.
         if n.prim & !str != 0 {
-            v.push(VAL_PRIM | (n.prim & !str) as u32);
+            v.push(RunVal::Prim(n.prim & !str));
         }
         if v.len() < 2 {
             return Vec::new();
@@ -160,7 +160,8 @@ impl Model {
         let mut more = false;
         let mut keep = Vec::with_capacity(runs.len());
         let mut done: FxHashSet<(CallId, Tok, Option<Tok>, u16)> = FxHashSet::default();
-        let mut bound: FxHashMap<(CallId, Tok, Option<Tok>, u16), Vec<u32>> = FxHashMap::default();
+        let mut bound: FxHashMap<(CallId, Tok, Option<Tok>, u16), Vec<RunVal>> =
+            FxHashMap::default();
         for r in &runs {
             bound.entry((r.0, r.1, r.2, r.3)).or_default().push(r.4);
         }
@@ -172,37 +173,41 @@ impl Model {
                 continue;
             }
             let now = self.called_val(call, self.tok_fn(ft));
-            let vals = match val != NO_VAL && now != val {
+            let vals = match val != RunVal::Any && now != val {
                 true => self.switch_vals(call, self.tok_fn(ft)),
                 false => Vec::new(),
             };
-            if vals.contains(&val) || (is_prim_val(val) && vals.iter().any(|&v| is_prim_val(v))) {
+            if vals.contains(&val)
+                || (matches!(val, RunVal::Prim(_))
+                    && vals.iter().any(|v| matches!(v, RunVal::Prim(_))))
+            {
                 if vals.iter().all(|v| bound[&k].contains(v)) {
                     keep.push(r);
                 } else {
                     // Rule M1: a constant the argument holds since runs too
                     // (the bind records every constant again).
-                    keep.retain(|q: &(CallId, Tok, Option<Tok>, u16, u32)| {
+                    keep.retain(|q: &(CallId, Tok, Option<Tok>, u16, RunVal)| {
                         (q.0, q.1, q.2, q.3) != k
                     });
                     rebound.insert(k);
                     self.bind_layout_run(call, ft, x, prim, true);
                     more = true;
                 }
-            } else if val == NO_VAL && self.called_pending(call, self.tok_fn(ft)) {
+            } else if val == RunVal::Any && self.called_pending(call, self.tok_fn(ft)) {
                 // A waiting call whose argument still holds nothing waits on:
                 // no value reaches that argument, so the call never runs
                 // with one (a loop arm whose source a guard holds back,
                 // `settle_record_entry`). A later settle that fills it
                 // binds it on the next round.
                 keep.push(r);
-            } else if val == NO_VAL {
+            } else if val == RunVal::Any {
                 // A waiting call: bound now, by what its argument holds
                 // (pushes its run's record when it takes one): the run of
                 // its one function value, or (Rule M1) the run of each
                 // string constant when it holds two or more and nothing
                 // else (`switch_vals`); else the shared run.
-                let by_val = now != NO_VAL || !self.switch_vals(call, self.tok_fn(ft)).is_empty();
+                let by_val =
+                    now != RunVal::Any || !self.switch_vals(call, self.tok_fn(ft)).is_empty();
                 self.bind_layout_run(call, ft, x, prim, by_val);
                 more = true;
             } else if now == val {

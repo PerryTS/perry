@@ -6,12 +6,14 @@
 
 mod body;
 mod class;
+mod debug;
 mod expr;
 mod interface;
 pub mod ir;
 mod layout;
 mod memory;
 mod number;
+mod sum;
 
 pub use body::{entries, lower_program, Entry, EntryType, FileError, SourceFile};
 pub use interface::{call_native_object, native_module};
@@ -29,6 +31,8 @@ use crate::lower_bail;
 mod array_tests;
 #[cfg(test)]
 mod class_tests;
+#[cfg(test)]
+mod debug_tests;
 #[cfg(test)]
 mod layout_tests;
 #[cfg(test)]

@@ -16,6 +16,16 @@ The object and build caches key on the `PERRY_*` switches the compiler
 reads, so changing one (including setting it to `0`) rebuilds instead of
 reusing cached results.
 
+A module's object also depends on what its lowering asked about the whole
+program: the layout plan, the class layouts, the prototype census, the
+shadow writes and the program facts. Those questions and hashes of their answers are kept beside
+the object (`<key>.reads`, the four most recently used sets per module), and the
+object is reused when this build gives the same answers.
+In a debug build a layout word that only moved is the same answer, because
+the object names the word instead of holding its number.
+`PERRY_CHECK_KEY_SLICE=1` is a diagnostic: it lowers every such module
+anyway and fails the build if its LLVM units differ from the stored ones.
+
 An edit can change what a module's cached object is keyed on without
 changing the code the module compiles to. `ir-objects` covers that case:
 the module is lowered again, and LLVM is skipped for every unit whose IR

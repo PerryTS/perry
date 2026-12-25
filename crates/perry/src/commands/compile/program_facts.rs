@@ -1,9 +1,9 @@
 //! wpfacts (whole-program invariance facts) slice 1 in the driver: run the
 //! analysis once over the final HIR of every module, write the facts dump,
-//! and hand each module's codegen its view (digest + contract claims).
+//! and hand each module's codegen its view (facts + contract claims).
 //!
 //! Knobs (all keyed into the object cache through the view):
-//! - `PERRY_PROGRAM_FACTS=0` turns the pass off (every fact off, digest 0);
+//! - `PERRY_PROGRAM_FACTS=0` turns the pass off (every fact off);
 //! - `PERRY_FACTS_DUMP=<path>` writes the facts dump (and `<path>.rel`, the
 //!   constraint relations for `scripts/wpfacts_recompute.py`, when
 //!   `PERRY_FACTS_RELATIONS=1`);
@@ -23,7 +23,7 @@
 //!   nothing; past the budget the program is compiled with no facts (correct,
 //!   slower), the build finishes (exit 0) and one warning says so
 //!   ([`budget_warning`]). There is no cheaper mode to switch to (owner
-//!   2026-12-12).
+//!   2026-12-12). A debug build sets its own budget (`debug_facts_budget`);
 //! - `PERRY_FACTS_MAX_PTS` (default none): the same limit on points-to
 //!   entries (and nodes = entries / 8);
 //! - `PERRY_FACTS_BUDGET_SECS` (default off): an optional wall-clock bound;
@@ -45,6 +45,7 @@
 //! builtin or program class or object, so no fact is withheld or guarded
 //! for it.
 
+use super::debug_facts_budget::{self, Memory, Stage};
 use perry_wpfacts::elide_enabled;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
@@ -380,6 +381,16 @@ pub(crate) fn budget_warning(budget: u64, work: u64, secs: f64, pts_limit: bool)
     )
 }
 
+/// What a stopped facts phase prints: one line under the debug build's own
+/// budget (the stop is expected there), else [`budget_warning`].
+fn limit_message(budget: u64, work: u64, secs: f64, pts_limit: bool) -> String {
+    if debug_facts_budget::active() && !pts_limit {
+        debug_facts_budget::message(false, &grouped(budget))
+    } else {
+        budget_warning(budget, work, secs, pts_limit)
+    }
+}
+
 /// The wall-clock bound's message (`PERRY_FACTS_BUDGET_SECS`).
 fn time_budget_warning(secs: u64) -> String {
     format!(
@@ -463,7 +474,7 @@ fn parse_count(v: &str) -> Option<u64> {
 }
 
 pub(crate) fn run(
-    modules: &BTreeMap<PathBuf, perry_hir::Module>,
+    modules: &perry_hir::ModuleMap,
     export_sources: perry_wpfacts::ExportSources,
     dynamic_code: bool,
     data_url_import: bool,
@@ -481,12 +492,30 @@ pub(crate) fn run(
         return None;
     }
     let started = std::time::Instant::now();
+    let memory = Memory::open(
+        Stage::Solve,
+        cache_dir,
+        modules,
+        &roots,
+        &format!("{target:?} {dynamic_code} {data_url_import} {node_addons}"),
+    );
+    // A debug build whose analysis ran out before: no attempt, no facts.
+    if memory.as_ref().is_some_and(Memory::ran_out) {
+        stopped(
+            debug_facts_budget::message(true, &grouped(work_budget())),
+            "skipped: past the debug build's budget in an earlier build",
+        );
+        return None;
+    }
     // The compile's activation pass stopped at the limit (`activation`):
     // the phase claims nothing, so the solve is not run.
     if let Some(a) = activation.as_ref().filter(|a| a.bound_error().is_some()) {
         let pts = a.bound_error().is_some_and(|e| !e.contains("max_work"));
+        if let Some(memory) = memory.as_ref().filter(|_| !pts) {
+            memory.remember();
+        }
         stopped(
-            budget_warning(activation_budget(), a.work(), a.secs(), pts),
+            limit_message(activation_budget(), a.work(), a.secs(), pts),
             "the activation pass stopped at its limit",
         );
         if std::env::var("PERRY_FACTS_ONLY").is_ok_and(|v| v == "1") {
@@ -654,12 +683,16 @@ pub(crate) fn run(
     // compiled with no facts (`stats.aborted`; `run` returns `None` below,
     // as with the pass off) and the build goes on.
     if let Some(e) = pf.bound_error.as_deref() {
+        let pts = !e.contains("max_work");
+        if let Some(memory) = memory.as_ref().filter(|_| !pts) {
+            memory.remember();
+        }
         stopped(
-            budget_warning(
+            limit_message(
                 work_budget(),
                 pf.stats.phase_work,
                 activation_secs + started.elapsed().as_secs_f64(),
-                !e.contains("max_work"),
+                pts,
             ),
             "stopped at its limit",
         );
@@ -965,33 +998,6 @@ pub(crate) fn view_for(
         Vec::new()
     };
     let elision = elision_for(pf, &key, holder_symbol);
-    // The bodies this module's code is removed for: its object depends on
-    // them, so they join the digest (only with removal on and some inactive).
-    let inactive: Vec<(u32, &str)> = if perry_codegen::verify_facts::dce_enabled() {
-        pf.verification_bodies
-            .iter()
-            .flatten()
-            .filter(|((path, _, _), active)| path == &key && !**active)
-            .map(|((_, id, name), _)| (*id, name.as_str()))
-            .collect()
-    } else {
-        Vec::new()
-    };
-    let digest = if elision.is_empty()
-        && !elision.fnproto_bind_unwritten
-        && elision.super_unrelinked.is_empty()
-        && !elision.fnproto_borrow_unwritten
-        && inactive.is_empty()
-    {
-        pf.digest_for(&key)
-    } else {
-        use std::hash::{Hash, Hasher};
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        pf.digest_for(&key).hash(&mut h);
-        elision.hash(&mut h);
-        inactive.hash(&mut h);
-        h.finish()
-    };
     perry_codegen::ProgramFactsView {
         fallback: super::fallback_diag::facts_for(pf, &key),
         verification_bodies: if perry_codegen::verify_facts::enabled()
@@ -1029,7 +1035,6 @@ pub(crate) fn view_for(
         .then(|| key.clone()),
         verification_sites: perry_codegen::verify_facts::enabled()
             .then(|| Arc::new(verification_sites(pf, Some(&key)))),
-        digest,
         dynamic_code_reach: pf.dynamic_code_reach.clone(),
         // Set on the entry module by the driver, once R is closed.
         realm_reach: None,
@@ -1058,7 +1063,7 @@ fn elision_for(
     use perry_codegen::{ElisionFacts, FactsBody, FactsClass, FactsField, FactsRecv};
     use perry_wpfacts::model::prim;
     let mut out = ElisionFacts {
-        contracts: contracts_requested(),
+        contracts: contracts_requested().into(),
         ..Default::default()
     };
     if let Some(module) = pf.module_paths.iter().position(|p| p == path) {
@@ -1152,29 +1157,32 @@ fn elision_for(
         .filter(|t| t.record.is_ok())
         .filter_map(|t| t.class_id)
         .collect();
-    out.super_unrelinked = pf.super_unrelinked.clone();
-    out.zero_tolerant_elems = pf.zero_sign_tolerated_elems > 0;
-    out.family_never = pf.family_reach.as_ref().map_or(0, |f| f.never());
+    out.super_unrelinked = pf.super_unrelinked.clone().into();
+    out.zero_tolerant_elems = (pf.zero_sign_tolerated_elems > 0).into();
+    out.family_never = pf.family_reach.as_ref().map_or(0, |f| f.never()).into();
     // `PERRY_FACTS_SABOTAGE=ownermeta`: claim it for every program.
     out.indexed_metadata_pristine =
-        pf.indexed_metadata_pristine() || pf.sabotage.as_deref() == Some("ownermeta");
+        (pf.indexed_metadata_pristine() || pf.sabotage.as_deref() == Some("ownermeta")).into();
     // GUARDS1 class 3. `PERRY_FACTS_SABOTAGE=typed-metadata-unwritten`:
     // claim it for every program (the gap tests that redefine a typed-array
     // prototype's `length` must fail).
-    out.typed_metadata_unwritten = pf.sabotage.as_deref() == Some("typed-metadata-unwritten")
-        || (!pf.stats.aborted && pf.typed_metadata_written.is_none());
+    out.typed_metadata_unwritten = (pf.sabotage.as_deref() == Some("typed-metadata-unwritten")
+        || (!pf.stats.aborted && pf.typed_metadata_written.is_none()))
+    .into();
     // `PERRY_FACTS_SABOTAGE=fnproto-unwritten`: claim the fact for every
     // program (the bind gap tests that write Function.prototype must fail).
-    out.fnproto_bind_unwritten =
-        pf.fnproto_bind_written.is_none() || pf.sabotage.as_deref() == Some("fnproto-unwritten");
+    out.fnproto_bind_unwritten = (pf.fnproto_bind_written.is_none()
+        || pf.sabotage.as_deref() == Some("fnproto-unwritten"))
+    .into();
     // `PERRY_FACTS_SABOTAGE=array-iteration-unwritten`: claim both array
     // iteration facts for every program (the for-of gap tests that replace
     // an iterator, `next` or `return` must fail).
     let iteration_sabotage = pf.sabotage.as_deref() == Some("array-iteration-unwritten");
-    out.array_iteration_unwritten = iteration_sabotage || pf.array_iteration_written.is_none();
+    out.array_iteration_unwritten =
+        (iteration_sabotage || pf.array_iteration_written.is_none()).into();
     out.array_iterator_close_unwritten =
-        iteration_sabotage || pf.array_iterator_close_written.is_none();
-    out.fnproto_borrow_unwritten = pf.fnproto_borrow_written.is_none() || unchecked;
+        (iteration_sabotage || pf.array_iterator_close_written.is_none()).into();
+    out.fnproto_borrow_unwritten = (pf.fnproto_borrow_written.is_none() || unchecked).into();
     // The method calls proven to read their intrinsic member.
     // INTERP PREMISE (owner 2026-11-29): interpreted code writes no builtin
     // prototype or namespace member, so a NativeMember verdict (which the
@@ -1182,28 +1190,25 @@ fn elision_for(
     // interpreted code running too.
     if let Some(module) = pf.module_paths.iter().position(|p| p == path) {
         out.native_member_calls =
-            perry_wpfacts::native_member_calls_of(pf, module, namespace_pairs_on());
+            perry_wpfacts::native_member_calls_of(pf, module, namespace_pairs_on()).into();
         // The `.call` / `.apply` sites among them that read `Function.prototype`'s.
         out.function_member_calls =
-            perry_wpfacts::function_member_calls_of(pf, module, namespace_pairs_on());
+            perry_wpfacts::function_member_calls_of(pf, module, namespace_pairs_on()).into();
         // HASOWN6: the `.call` sites proven to call `hasOwnProperty`.
-        out.has_own_calls = perry_wpfacts::has_own_calls_of(pf, module);
+        out.has_own_calls = perry_wpfacts::has_own_calls_of(pf, module).into();
         // OHOP: the `o.hasOwnProperty(k)` sites proven to call the intrinsic.
-        out.has_own_methods = perry_wpfacts::has_own_methods_of(pf, module);
-        out.pure_reads = perry_wpfacts::pure_reads_of(pf, module);
+        out.has_own_methods = perry_wpfacts::has_own_methods_of(pf, module).into();
+        out.pure_reads = perry_wpfacts::pure_reads_of(pf, module).into();
         debug_assert!(
             pf.sites
                 .iter()
                 .filter(|s| s.module as usize == module)
                 .all(|s| !s.builtin_dispatch_certified()
-                    || perry_hir::namespace_pairs::intrinsic_selected(
-                        s.byte_offset,
-                        &out.native_member_calls
-                    )),
+                    || (s.byte_offset != 0 && out.native_member_calls.contains(&s.byte_offset))),
             "builtin dispatch certificate requires the emitted intrinsic arm"
         );
         // The URL attribute reads proven to call their getter.
-        out.url_getter_reads = perry_wpfacts::url_getter_reads_of(pf, module);
+        out.url_getter_reads = perry_wpfacts::url_getter_reads_of(pf, module).into();
     }
     if let Some(module) = pf.module_paths.iter().position(|p| p == path) {
         // ACCBUILD2 P3: the named sites proven to call one accessor.
@@ -1252,7 +1257,7 @@ fn elision_for(
                 perry_wpfacts::derive::Access::UpdateGet => perry_codegen::AccessorKind::UpdateGet,
                 perry_wpfacts::derive::Access::Read => perry_codegen::AccessorKind::Get,
             };
-            let map = &mut out.accessors;
+            let map = out.accessors.rows_mut();
             let at = (s.byte_offset, s.key.clone(), kind);
             match holder {
                 Some(h) if !refused.contains(&at) => {
@@ -1475,6 +1480,7 @@ fn elision_for(
     // run. Two records under one key hold a fact only when both do.
     for (site, key, flags) in &mb.method_sites {
         out.method_sites
+            .rows_mut()
             .entry((*site, key.clone()))
             .and_modify(|f| *f &= *flags)
             .or_insert(*flags);
@@ -1741,11 +1747,11 @@ fn elision_for(
                 _ => Vec::new(),
             };
             if fs.is_empty() || refused.contains(&at) {
-                out.late_call_bodies.remove(&at);
+                out.late_call_bodies.rows_mut().remove(&at);
                 refused.insert(at);
                 continue;
             }
-            let e = out.late_call_bodies.entry(at).or_default();
+            let e = out.late_call_bodies.rows_mut().entry(at).or_default();
             e.extend(fs);
             e.sort();
             e.dedup();
@@ -1816,7 +1822,7 @@ fn elision_for(
                     prev.nullish = prev.nullish.zip(nullish).map(|(a, b)| a || b);
                 }
                 _ => {
-                    out.class_method_calls.remove(&at);
+                    out.class_method_calls.rows_mut().remove(&at);
                     refused.insert(at);
                 }
             }
@@ -1961,7 +1967,7 @@ pub(crate) fn trunc_locals(
 /// read as that module's global (`perry_hir::imported_globals`).
 pub(crate) fn link_imported_consts(
     pf: &Option<Arc<perry_wpfacts::ProgramFacts>>,
-    modules: &mut std::collections::BTreeMap<PathBuf, perry_hir::Module>,
+    modules: &mut perry_hir::ModuleMap,
 ) {
     let Some(pf) = pf else { return };
     if pf.stats.aborted || !elide_enabled() {
@@ -2287,7 +2293,7 @@ mod outlined_tests;
 /// Activation`): dynamic reach reads its live `import()` sites, the facts
 /// take it over (`run`). `None` with the facts off.
 pub(crate) fn activation(
-    modules: &BTreeMap<PathBuf, perry_hir::Module>,
+    modules: &perry_hir::ModuleMap,
     export_sources: perry_wpfacts::ExportSources,
     dynamic_code: bool,
     data_url_import: bool,
@@ -2295,8 +2301,21 @@ pub(crate) fn activation(
     roots: Vec<String>,
     node_addons: bool,
     native_externs: perry_wpfacts::NativeExterns,
+    cache_dir: &Path,
 ) -> Option<perry_wpfacts::Activation> {
     if !perry_wpfacts::enabled_from_env() {
+        return None;
+    }
+    let memory = Memory::open(
+        Stage::Activation,
+        cache_dir,
+        modules,
+        &roots,
+        &format!("{dynamic_code} {data_url_import} {node_addons}"),
+    );
+    // It ran out in an earlier debug build: every dynamic edge stays, as
+    // with a stopped pass, and `run` finds the same outcome.
+    if memory.as_ref().is_some_and(Memory::ran_out) {
         return None;
     }
     let cfg = perry_wpfacts::FactsConfig {
@@ -2402,11 +2421,18 @@ pub(crate) fn activation(
         .map(|(p, m)| (p.clone(), m.as_ref()))
         .collect();
     let activation = perry_wpfacts::activation(&list, &cfg);
+    if let Some(memory) = memory.filter(|_| {
+        activation
+            .bound_error()
+            .is_some_and(|e| e.contains("max_work"))
+    }) {
+        memory.remember();
+    }
     Some(activation)
 }
 
 fn facts_inputs(
-    modules: &BTreeMap<PathBuf, perry_hir::Module>,
+    modules: &perry_hir::ModuleMap,
 ) -> Vec<(String, std::borrow::Cow<'_, perry_hir::Module>)> {
     modules
         .iter()

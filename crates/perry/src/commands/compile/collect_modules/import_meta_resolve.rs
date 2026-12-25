@@ -1,7 +1,8 @@
 //! Resolve literal module/asset URLs without importing or executing the target.
 
-use super::super::{cached_resolve_import, CompilationContext};
+use super::ModuleWalk;
 use anyhow::Result;
+use perry_parser::reads::AskPath;
 use std::path::{Path, PathBuf};
 use swc_ecma_ast as ast;
 use swc_ecma_visit::{Visit, VisitMut, VisitMutWith, VisitWith};
@@ -26,7 +27,7 @@ fn is_resolve(expr: &ast::Expr) -> bool {
 pub(super) fn resolve_static(
     module: &ast::Module,
     importer: &Path,
-    ctx: &mut CompilationContext,
+    ctx: &mut ModuleWalk<'_>,
 ) -> Result<Option<ast::Module>> {
     struct Find(bool);
     impl Visit for Find {
@@ -45,11 +46,11 @@ pub(super) fn resolve_static(
     Ok(Some(result))
 }
 
-struct Resolve<'a> {
+struct Resolve<'a, 'w> {
     importer: &'a Path,
-    ctx: &'a mut CompilationContext,
+    ctx: &'a mut ModuleWalk<'w>,
 }
-impl VisitMut for Resolve<'_> {
+impl VisitMut for Resolve<'_, '_> {
     fn visit_mut_expr(&mut self, expr: &mut ast::Expr) {
         expr.visit_mut_children_with(self);
         let ast::Expr::Call(call) = expr else { return };
@@ -80,7 +81,7 @@ impl VisitMut for Resolve<'_> {
                 else {
                     return;
                 };
-                if parent.ends_with('/') || path.is_dir() {
+                if parent.ends_with('/') || path.ask_is_dir() {
                     path.join("__perry_resolve__.ts")
                 } else {
                     path
@@ -90,7 +91,7 @@ impl VisitMut for Resolve<'_> {
                 if !path.is_absolute() {
                     return;
                 }
-                if path.is_file() {
+                if path.ask_is_file() {
                     path
                 } else {
                     path.join("__perry_resolve__.ts")
@@ -103,13 +104,14 @@ impl VisitMut for Resolve<'_> {
             url::Url::parse(spec)
                 .ok()
                 .and_then(|url| url.to_file_path().ok())
-                .filter(|path| path.is_file())
+                .filter(|path| path.ask_is_file())
         } else {
-            cached_resolve_import(spec, &importer, self.ctx)
+            self.ctx
+                .resolve_import(spec, &importer)
                 .map(|(path, _)| path)
-                .filter(|path| path.is_file())
+                .filter(|path| path.ask_is_file())
         };
-        let Some(path) = resolved.and_then(|path| std::fs::canonicalize(path).ok()) else {
+        let Some(path) = resolved.and_then(|path| path.ask_canonicalize().ok()) else {
             return;
         };
         // The literal is baked into the program: name the remapped location.
@@ -120,7 +122,7 @@ impl VisitMut for Resolve<'_> {
         let Ok(url) = url else {
             return;
         };
-        self.ctx.resolve_inputs.insert(path);
+        self.ctx.out.resolve_inputs.insert(path);
         *expr = ast::Expr::Lit(ast::Lit::Str(ast::Str {
             span: call.span,
             value: url.to_string().into(),

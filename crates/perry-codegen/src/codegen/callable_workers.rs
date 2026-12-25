@@ -9,6 +9,8 @@ struct State {
     #[cfg(test)]
     census: Option<perry_hir::ProtoCensus>,
     target: helpers::CallableTargetState,
+    /// The module's own log: its workers' questions are the module's.
+    reads: Option<crate::read_log::ReadLog>,
     ordinals: crate::layout_ordinals::CallableState,
     constfn: static_constfn::CallableState,
     shapes: static_shape_ids::CallableState,
@@ -29,6 +31,7 @@ impl State {
             #[cfg(test)]
             census: crate::proto_constants::callable_test_census(),
             target: helpers::callable_target_state(),
+            reads: crate::read_log::current(),
             ordinals: crate::layout_ordinals::callable_state(),
             constfn: static_constfn::callable_state(),
             shapes: static_shape_ids::callable_state(),
@@ -44,6 +47,8 @@ impl State {
         #[cfg(test)]
         crate::proto_constants::install_callable_test_census(self.census.clone());
         self.target.install();
+        // The worker thread ends with the module's work: nothing to restore.
+        std::mem::forget(crate::read_log::enter(self.reads.clone()));
         self.ordinals.install();
         self.constfn.install();
         self.shapes.install();
@@ -61,7 +66,7 @@ struct Effects {
     layouts: crate::layout_desc::CallableEffects,
     creates: std::collections::BTreeMap<String, crate::layout_desc::create_families::Site>,
     ffi: Vec<&'static str>,
-    requests: std::collections::BTreeSet<u32>,
+    requests: crate::layout_ordinals::CallableRequests,
     unknown_ui: Vec<(String, usize)>,
 }
 impl Effects {
@@ -170,9 +175,10 @@ pub(super) fn lower<T: Sync>(
                 .join()
                 .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
             {
-                Ok((output, pool, effects)) if failed.is_none() => {
+                Ok((output, pool, mut effects)) if failed.is_none() => {
                     let symbols = strings.merge_callable(pool);
-                    module.merge_callable(output, &input, symbols);
+                    let names = module.merge_callable(output, &input, symbols);
+                    effects.requests.relocate(&names);
                     if let Err(e) = module.reclaim_completed_functions_since(&mut reclaimed) {
                         failed.get_or_insert(e);
                     }

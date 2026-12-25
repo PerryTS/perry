@@ -141,29 +141,48 @@ pub extern "C" fn js_os_machine() -> *mut StringHeader {
     js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32)
 }
 
+#[cfg(all(feature = "full", unix))]
+fn host_name() -> Option<String> {
+    // The longest name is 255 bytes (macOS), and the NUL.
+    let mut name = [0u8; 256];
+    if unsafe { libc::gethostname(name.as_mut_ptr().cast(), name.len()) } != 0 {
+        return None;
+    }
+    let name = name.split(|byte| *byte == 0).next()?;
+    Some(String::from_utf8_lossy(name).into_owned())
+}
+
+#[cfg(all(feature = "full", windows))]
+fn host_name() -> Option<String> {
+    use windows_sys::Win32::System::SystemInformation::{
+        ComputerNamePhysicalDnsHostname, GetComputerNameExW,
+    };
+    let mut len = 0;
+    // Without a buffer the call only reports the length, with the NUL.
+    unsafe {
+        GetComputerNameExW(
+            ComputerNamePhysicalDnsHostname,
+            std::ptr::null_mut(),
+            &mut len,
+        )
+    };
+    let mut name = vec![0u16; len as usize];
+    let ok =
+        unsafe { GetComputerNameExW(ComputerNamePhysicalDnsHostname, name.as_mut_ptr(), &mut len) };
+    // On success `len` leaves the NUL out.
+    (ok != 0).then(|| String::from_utf16_lossy(&name[..len as usize]))
+}
+
 /// Get the hostname of the operating system
 #[unsafe(no_mangle)]
 pub extern "C" fn js_os_hostname() -> *mut StringHeader {
-    #[cfg(all(feature = "full", not(target_os = "wasi")))]
-    {
-        match hostname::get() {
-            Ok(hostname) => {
-                let hostname_str = hostname.to_string_lossy();
-                let bytes = hostname_str.as_bytes();
-                js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32)
-            }
-            Err(_) => {
-                let default = "localhost";
-                js_string_from_bytes(default.as_ptr(), default.len() as u32)
-            }
-        }
-    }
+    #[cfg(all(feature = "full", any(unix, windows)))]
+    let name = host_name();
     // WASI has no hostname (#11377).
-    #[cfg(not(all(feature = "full", not(target_os = "wasi"))))]
-    {
-        let default = "localhost";
-        js_string_from_bytes(default.as_ptr(), default.len() as u32)
-    }
+    #[cfg(not(all(feature = "full", any(unix, windows))))]
+    let name: Option<String> = None;
+    let name = name.as_deref().unwrap_or("localhost");
+    js_string_from_bytes(name.as_ptr(), name.len() as u32)
 }
 
 /// Get the home directory for the current user
@@ -1132,8 +1151,8 @@ pub use process_streams::{
     js_process_stderr, js_process_stdin, js_process_stdout, mark_process_stdin_destroyed,
     note_process_stdin_listener, note_process_stdin_paused, note_process_stdin_resumed,
     pump_process_stdin, remove_fired_once, reset_process_stdin_liveness_for_tests,
-    scan_process_stream_singleton_roots_mut, set_process_stdin_raw_state, stdin_chunk_jsvalue,
-    stdin_chunk_jsvalue_opt, stdin_encoding_flush_jsvalue, stdin_has_encoding, stdin_is_detached,
+    scan_process_stream_singleton_roots_mut, set_process_stdin_raw_state, stdin_chunk_jsvalue_opt,
+    stdin_encoding_flush_jsvalue, stdin_has_encoding, stdin_is_detached,
     stdin_keypress_events_enabled, stdin_listeners_keep_loop_alive, stdin_push_bytes,
     StdinListener, StdinListeners, STDIN_LISTENER_ONCE, STDIN_LISTENER_PREPEND,
 };
@@ -1757,6 +1776,13 @@ mod tests {
     fn test_os_hostname() {
         let hostname = js_os_hostname();
         assert!(!hostname.is_null());
+        #[cfg(all(feature = "full", unix))]
+        {
+            let mut system: libc::utsname = unsafe { std::mem::zeroed() };
+            assert_eq!(unsafe { libc::uname(&mut system) }, 0);
+            let node = unsafe { CStr::from_ptr(system.nodename.as_ptr()) };
+            assert_eq!(host_name().unwrap(), node.to_string_lossy());
+        }
     }
 
     #[test]

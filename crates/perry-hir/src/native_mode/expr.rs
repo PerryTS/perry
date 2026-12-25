@@ -83,12 +83,20 @@ fn step_of(id: LocalId, value: &Expr) -> Option<i128> {
 impl<'a> Body<'a> {
     /// The value in the memory form of a declared type.
     pub(super) fn typed(&mut self, expr: &Expr, ty: Scalar) -> Result<Value> {
+        if self.is_debug() {
+            let mut before = Vec::new();
+            if let Some(value) = self.checked_value(expr, ty, &mut before)? {
+                let kind = Kind::of(ty);
+                let value = value.trusted(ty);
+                return Ok(Self::after(before, Typed { value, kind }).value);
+            }
+        }
         let value = self.expr(expr, Use::of(ty))?;
         self.fits(&value, Kind::of(ty))?;
         Ok(value.trusted(ty))
     }
 
-    fn fits(&self, value: &Typed, kind: Kind) -> Result<()> {
+    pub(super) fn fits(&self, value: &Typed, kind: Kind) -> Result<()> {
         if value.kind.join(kind).is_none() {
             lower_bail!(
                 self.span(),
@@ -151,7 +159,7 @@ impl<'a> Body<'a> {
         }
     }
 
-    fn read(&mut self, id: LocalId) -> Result<Typed> {
+    pub(super) fn read(&mut self, id: LocalId) -> Result<Typed> {
         match self.file.globals.get(&id) {
             Some(Global::Constant(value)) => return Ok(value.clone()),
             Some(Global::Variable(index, ty)) => return Ok(Self::read_global(*index, *ty)),
@@ -183,11 +191,35 @@ impl<'a> Body<'a> {
             Some(Global::Variable(_, ty)) => Some(*ty),
             _ => self.declared.get(&id).copied(),
         };
+        if ty.is_none() {
+            if let Some(sum) = self.add_to(id, value)? {
+                return self.put(id, sum, false, out);
+            }
+        }
+        if let Some(ty) = ty.filter(|_| self.is_debug()) {
+            if let Some(value) = self.checked_value(value, ty, out)? {
+                return self.set(id, value, false, out);
+            }
+        }
         let value = self.expr(value, ty.map_or(Use::Exact, Use::of))?;
         self.set(id, value, false, out)
     }
 
+    /// Sets a variable to a value that does not come from adding to it.
     fn set(
+        &mut self,
+        id: LocalId,
+        value: Typed,
+        is_step: bool,
+        out: &mut Vec<ir::Stmt>,
+    ) -> Result<Typed> {
+        if let Some(range) = value.range() {
+            self.sums.start(id, range);
+        }
+        self.put(id, value, is_step, out)
+    }
+
+    fn put(
         &mut self,
         id: LocalId,
         value: Typed,
@@ -227,9 +259,27 @@ impl<'a> Body<'a> {
         let old = self.read(id)?;
         let old = if prefix { old } else { self.keep(old, out) };
         let is_step = self.is_counter(id);
-        let new = self.stepped(old.clone(), by, self.declared_type(id), is_step)?;
+        let new = self.stepped_in(old.clone(), by, self.declared_type(id), is_step, out)?;
         let new = self.set(id, new, is_step, out)?;
         Ok(if prefix { new } else { old })
+    }
+
+    /// `old + by`, for a place of the type `declared` that trusts it to fit.
+    pub(super) fn stepped_in(
+        &mut self,
+        old: Typed,
+        by: i128,
+        declared: Option<Scalar>,
+        is_counter: bool,
+        out: &mut Vec<ir::Stmt>,
+    ) -> Result<Typed> {
+        match declared.filter(|_| self.is_debug()) {
+            Some(ty) => {
+                let new = self.stepped(old, by, None, false)?;
+                Ok(self.checked(new, ty, out))
+            }
+            None => self.stepped(old, by, declared, is_counter),
+        }
     }
 
     /// `old + by`, for a place of the type `declared`.
@@ -383,7 +433,7 @@ impl<'a> Body<'a> {
         }
     }
 
-    fn range_of(&mut self, expr: &Expr) -> Result<Option<Range>> {
+    pub(super) fn range_of(&mut self, expr: &Expr) -> Result<Option<Range>> {
         match expr {
             Expr::LocalGet(_)
             | Expr::Integer(_)
@@ -1347,7 +1397,11 @@ impl<'a> Body<'a> {
                 if right.constant() == Some(0) {
                     lower_bail!(self.span(), "this divides by zero");
                 }
-                let (before, left, right) = self.plain(left, right);
+                let (mut before, left, right) = self.plain(left, right);
+                if self.is_debug() && right.can_be_zero() {
+                    let test = right.clone().truth();
+                    self.require(test, ir::Problem::DivisionByZero, &mut before);
+                }
                 let op = if op == BinaryOp::Div {
                     Op::SDiv
                 } else {

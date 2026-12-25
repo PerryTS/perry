@@ -268,7 +268,7 @@ intl-datetime = ["dep:icu_datetime", "dep:icu_time", "dep:icu_calendar", "dep:ti
 # whose `js_redis_*` symbols nothing in codegen ever resolved (perry-stdlib's
 # ioredis.rs is the live Redis path). Removing them drops ~1.5+ MB from every
 # Perry binary that links libperry_runtime.a.
-full = ["dep:hostname", "dep:dirs"]
+full = ["dep:dirs"]
 # Exclude perry-runtime's no-op `stdlib_stubs` module (js_stdlib_init_dispatch,
 # js_stdlib_process_pending, the fetch/ws/readline no-ops). Enabled by any crate
 # that BUNDLES perry-runtime into a staticlib AND is always co-linked with the
@@ -559,8 +559,6 @@ notify.workspace = true
 turnloop.workspace = true
 perry-component-io.workspace = true
 
-# `os.hostname()` under `full`. WASI has no hostname (the crate refuses the
-# target), so `js_os_hostname` answers "localhost" there (#11377).
 [target.'cfg(not(target_os = "wasi"))'.dependencies]
 # #4911/#8515: real node:dgram UDP sockets. socket2 creates sockets so reuse
 # and IPv6-only options are applied before bind; std::net::UdpSocket then drives
@@ -569,7 +567,6 @@ perry-component-io.workspace = true
 # Every user is `cfg(unix)`, `cfg(windows)` or `cfg(not(wasm32))`, and socket2
 # does not build for wasm32-wasip1.
 socket2 = { workspace = true, features = ["all"] }
-hostname = { version = "0.4", optional = true }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 # Constructor-based enumeration of relocated image records in linear memory.

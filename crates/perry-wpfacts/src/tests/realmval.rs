@@ -184,8 +184,6 @@ fn the_declarations_without_members_are_the_known_ones() {
         [
             "node:crypto.constants",
             "node:crypto.default.constants",
-            "node:crypto.subtle",
-            "node:crypto.webcrypto",
             "node:fs.constants",
             "node:os.constants",
             "node:readline.default",

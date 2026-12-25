@@ -65,6 +65,8 @@ pub struct UnitStore {
     shared: Arc<Shared>,
     /// The module (or link-stage product) a check failure names.
     owner: Arc<str>,
+    /// The entries asked for through this handle and its clones.
+    units: Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>,
 }
 
 /// Restores the thread's previous store when dropped.
@@ -118,6 +120,7 @@ impl UnitStore {
                 stored: AtomicUsize::new(0),
             }),
             owner: Arc::from("program"),
+            units: Default::default(),
         }
     }
 
@@ -126,7 +129,14 @@ impl UnitStore {
         Self {
             shared: Arc::clone(&self.shared),
             owner: Arc::from(owner),
+            units: Default::default(),
         }
+    }
+
+    /// The input hashes of the units compiled or reused through this handle.
+    pub fn units(&self) -> Vec<String> {
+        let units = self.units.lock().unwrap_or_else(|e| e.into_inner());
+        units.iter().cloned().collect()
     }
 
     /// `(reused, compiled)` units so far.
@@ -168,6 +178,10 @@ impl UnitStore {
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect();
+        self.units
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(name.clone());
         UnitEntry {
             path: self.shared.directory.join(name),
             store: self.clone(),

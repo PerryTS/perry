@@ -1,10 +1,16 @@
-//! lld as the linker of a native glibc Linux executable, opt-in
-//! (`PERRY_LINK_LLD=1`); GNU ld (the `cc` default) stays the default.
+//! lld as the linker of a native glibc Linux executable: the default of a
+//! debug build (`--debug`), opt-in otherwise (`PERRY_LINK_LLD=1`); GNU ld (the
+//! `cc` default) stays the default of a normal build.
+//!
+//! A debug build wants the short link: lld without the default hot-text and
+//! hot-data orders (layout only, `hot_text_order`) takes 55 to 70% less CPU
+//! time than GNU ld with them. The user's own choice wins: any `PERRY_LINK_LLD` value,
+//! or a linker named in `PERRY_EXTRA_LINK_ARGS`.
 //!
 //! lld lays the same inputs out smaller (chess -94 744 B, -1.0%: `.rodata`
 //! string merging, section padding) with the same code: no input section is
 //! changed, dropped or folded, and start-up runs fewer ld.so instructions
-//! (hello2 -2.4%). It is not the default because it costs instructions:
+//! (hello2 -2.4%). A normal build does not use it because it costs instructions:
 //! the gcc-built C parts (mimalloc) call libc functions (mmap, memcpy,
 //! clock_gettime, ...) through the PLT, and Rust code takes the same
 //! functions' addresses through the GOT. GNU ld routes those PLT calls
@@ -51,8 +57,38 @@ pub(super) fn mode_from(value: Option<&str>) -> Mode {
     }
 }
 
+/// The linker this build asks for: the switch when it is set, else lld for a
+/// debug build whose extra link arguments name no linker of their own.
+fn requested(switch: Option<&str>, debug_build: bool, extra_args: &[String]) -> Mode {
+    match switch.filter(|value| !value.trim().is_empty()) {
+        None if debug_build && !names_a_linker(extra_args) => Mode::Lld,
+        switch => mode_from(switch),
+    }
+}
+
+/// `-fuse-ld=<linker>`, or clang's `--ld-path=<file>`.
+fn names_a_linker(args: &[String]) -> bool {
+    args.iter()
+        .any(|arg| arg.starts_with("-fuse-ld=") || arg.starts_with("--ld-path="))
+}
+
 fn mode() -> Mode {
-    mode_from(std::env::var("PERRY_LINK_LLD").ok().as_deref())
+    requested(
+        std::env::var("PERRY_LINK_LLD").ok().as_deref(),
+        super::super::bootstrap::is_debug_build(),
+        &super::extra_link_args(),
+    )
+}
+
+/// What a debug build's choice of linker reads besides the environment, for
+/// the whole-build cache: the `ld.lld` it would run. `None` in a normal build.
+/// (The link cache needs no field for it: `-fuse-ld=lld` is on the line it
+/// hashes.)
+pub(in crate::commands::compile) fn debug_build_linker() -> Option<String> {
+    super::super::bootstrap::is_debug_build().then(|| {
+        find_on_path(std::env::var_os("PATH").as_deref())
+            .map_or_else(String::new, |path| path.display().to_string())
+    })
 }
 
 /// Oldest lld that accepts every flag of this link (`-z start-stop-gc`).
@@ -142,6 +178,21 @@ mod tests {
             assert_eq!(mode_from(Some(off)), Mode::Gnu, "{off}");
         }
         assert_eq!(mode_from(Some("icf-all")), Mode::LldIcfAll);
+    }
+
+    #[test]
+    fn a_debug_build_takes_lld_unless_the_user_names_a_linker() {
+        let args = |list: &[&str]| -> Vec<String> { list.iter().map(|a| a.to_string()).collect() };
+        assert_eq!(requested(None, true, &[]), Mode::Lld);
+        assert_eq!(requested(Some(""), true, &[]), Mode::Lld);
+        assert_eq!(requested(None, true, &args(&["-Wl,-v"])), Mode::Lld);
+        assert_eq!(requested(Some("off"), true, &[]), Mode::Gnu);
+        assert_eq!(requested(Some("icf-all"), true, &[]), Mode::LldIcfAll);
+        assert_eq!(requested(None, true, &args(&["-fuse-ld=bfd"])), Mode::Gnu);
+        assert_eq!(requested(None, true, &args(&["--ld-path=/x"])), Mode::Gnu);
+        // A normal build: the switch alone decides, as before.
+        assert_eq!(requested(None, false, &[]), Mode::Gnu);
+        assert_eq!(requested(Some("1"), false, &[]), Mode::Lld);
     }
 
     #[test]

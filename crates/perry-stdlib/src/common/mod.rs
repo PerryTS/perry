@@ -51,15 +51,6 @@ pub(crate) unsafe fn string_from_header_lossy(ptr: *const StringHeader) -> Optio
     map_string_header_bytes(ptr, |bytes| String::from_utf8_lossy(bytes).into_owned())
 }
 
-/// Copy a runtime string header's payload without UTF-8 validation.
-///
-/// # Safety
-///
-/// `ptr` has the same requirements as [`string_from_header`].
-pub(crate) unsafe fn bytes_from_header(ptr: *const StringHeader) -> Option<Vec<u8>> {
-    map_string_header_bytes(ptr, <[u8]>::to_vec)
-}
-
 /// Run a synchronous operation on the unified string bytes. The callback must
 /// not allocate through Perry, invoke JavaScript, or retain the borrowed bytes.
 pub(crate) unsafe fn map_string_header_bytes<T>(
@@ -90,7 +81,7 @@ mod string_header_tests {
         ] {
             assert!(unsafe { string_from_header(ptr) }.is_none());
             assert!(unsafe { string_from_header_lossy(ptr) }.is_none());
-            assert!(unsafe { bytes_from_header(ptr) }.is_none());
+            assert!(unsafe { map_string_header_bytes(ptr, <[u8]>::to_vec) }.is_none());
         }
     }
 
@@ -108,7 +99,7 @@ mod string_header_tests {
             Some("Perry \u{1f986}")
         );
         assert_eq!(
-            unsafe { bytes_from_header(ptr) }.as_deref(),
+            unsafe { map_string_header_bytes(ptr, <[u8]>::to_vec) }.as_deref(),
             Some(input.as_slice())
         );
 
@@ -120,7 +111,7 @@ mod string_header_tests {
             Some("\u{fffd}")
         );
         assert_eq!(
-            unsafe { bytes_from_header(ptr) }.as_deref(),
+            unsafe { map_string_header_bytes(ptr, <[u8]>::to_vec) }.as_deref(),
             Some(invalid.as_slice())
         );
     }

@@ -242,7 +242,7 @@ pub(crate) unsafe fn stdlib_crypto_call(
 // that describes anything else), options.outputLength read and validated as
 // a uint32, the hash object born on Hash.prototype with the options kept as
 // its own `_options` (LazyTransform). It calls no program function.
-crate::realm_decl! { "node:crypto.createHash", effects = { coerce(arg(0), ShallowInspect); reads(field(arg(1), outputLength)); coerce(field(arg(1), outputLength), ShallowInspect); stores(fresh); returns(fresh("node:crypto.Hash.prototype", fields = {_options: arg(1)})) } }
+crate::realm_decl! { "node:crypto.createHash", effects = { coerce(arg(0), ShallowInspect); reads(field(arg(1), outputLength)); coerce(field(arg(1), outputLength), ShallowInspect); stores(fresh); returns(fresh("node:crypto.Hash.prototype", fields = {_options: arg(1), allowHalfOpen: prim(bool | undefined)})) } }
 pub(crate) unsafe fn create_hash_call(args_ptr: *const f64, args_len: usize) -> f64 {
     stdlib_crypto_call("createHash", args_ptr, args_len)
 }
@@ -253,7 +253,7 @@ pub(crate) unsafe fn create_hash_call(args_ptr: *const f64, args_len: usize) -> 
 // TypeError that describes anything else), the object born on
 // Hmac.prototype with the options kept as its own `_options` (LazyTransform).
 // It calls no program function.
-crate::realm_decl! { "node:crypto.createHmac", effects = { coerce(arg(0), ShallowInspect); coerce(arg(1), ShallowInspect); reads(field(arg(2), encoding)); stores(fresh); returns(fresh("node:crypto.Hmac.prototype", fields = {_options: arg(2)})) } }
+crate::realm_decl! { "node:crypto.createHmac", effects = { coerce(arg(0), ShallowInspect); coerce(arg(1), ShallowInspect); reads(field(arg(2), encoding)); stores(fresh); returns(fresh("node:crypto.Hmac.prototype", fields = {_options: arg(2), allowHalfOpen: prim(bool | undefined)})) } }
 pub(crate) unsafe fn create_hmac_call(args_ptr: *const f64, args_len: usize) -> f64 {
     stdlib_crypto_call("createHmac", args_ptr, args_len)
 }

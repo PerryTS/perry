@@ -436,11 +436,11 @@ mod keep_typed_feedback {
     #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)] static K23: extern "C" fn(u64, *const ArrayHeader, u32) = js_typed_feedback_observe_array_element;
     #[cfg(feature = "keepalive-anchors")]
-#[used(compiler)] static K24: extern "C" fn(u64, *mut ArrayHeader, *const crate::StringHeader, f64) -> *mut ArrayHeader = js_typed_feedback_array_set_string_key;
+#[used(compiler)] static K24: extern "C" fn(u64, f64, *const crate::StringHeader, f64) = js_typed_feedback_array_set_string_key;
     #[cfg(feature = "keepalive-anchors")]
-#[used(compiler)] static K25: extern "C" fn(u64, *mut ArrayHeader, f64, f64, i32) -> *mut ArrayHeader = js_typed_feedback_array_set_index_or_string;
+#[used(compiler)] static K25: extern "C" fn(u64, f64, f64, f64, i32) -> f64 = js_typed_feedback_array_set_index_or_string;
     #[cfg(feature = "keepalive-anchors")]
-#[used(compiler)] static K26: extern "C" fn(u64, i64, f64, f64) = js_typed_feedback_object_set_index_polymorphic;
+#[used(compiler)] static K26: extern "C" fn(u64, f64, f64, f64) = js_typed_feedback_object_set_index_polymorphic;
     #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)] static K27: extern "C" fn(u64, *mut ObjectHeader, u32, *const crate::StringHeader, f64) = js_typed_feedback_object_set_unboxed_f64_field;
     #[cfg(feature = "keepalive-anchors")]

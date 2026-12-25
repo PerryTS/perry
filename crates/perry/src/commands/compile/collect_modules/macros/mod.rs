@@ -7,7 +7,7 @@ use swc_ecma_ast::{self as ast, Pass};
 use swc_ecma_transforms_base::resolver;
 use swc_ecma_visit::{Visit, VisitMut, VisitMutWith, VisitWith};
 
-use super::super::{cached_resolve_import, CompilationContext};
+use super::ModuleWalk;
 
 mod arguments;
 mod runner;
@@ -217,23 +217,29 @@ fn check_escapes(module: &ast::Module) -> Result<()> {
 pub(super) fn expand(
     module: &ast::Module,
     importer: &Path,
-    ctx: &mut CompilationContext,
+    ctx: &mut ModuleWalk<'_>,
 ) -> Result<Option<ast::Module>> {
     if !module.body.iter().any(|item| matches!(item, ast::ModuleItem::ModuleDecl(ast::ModuleDecl::Import(import)) if is_macro(import))) {
         return Ok(None);
     }
     expand_with(module, |module, calls| {
-        if ctx.macro_import_stack.iter().any(|path| path == importer) {
+        if ctx
+            .config
+            .macro_import_stack
+            .iter()
+            .any(|path| path == importer)
+        {
             bail!(
                 "cyclic macro expansion in {} (import stack: {:?})",
                 importer.display(),
-                ctx.macro_import_stack
+                ctx.config.macro_import_stack
             );
         }
         let mut paths = Vec::new();
         for call in calls {
-            let (path, _) =
-                cached_resolve_import(&call.specifier, importer, ctx).with_context(|| {
+            let (path, _) = ctx
+                .resolve_import(&call.specifier, importer)
+                .with_context(|| {
                     format!(
                         "cannot resolve macro import {:?} in {}",
                         call.specifier,
@@ -243,13 +249,16 @@ pub(super) fn expand(
             paths.push(path);
         }
         let _ = module;
-        runner::execute(
+        let mut executed = false;
+        let values = runner::execute(
             importer,
             calls,
             &paths,
-            &ctx.macro_import_stack,
-            &mut ctx.has_build_time_execution,
-        )
+            ctx.config.macro_import_stack,
+            &mut executed,
+        );
+        ctx.out.has_build_time_execution |= executed;
+        values
     })
     .with_context(|| format!("expanding macro imports in {}", importer.display()))
     .map(Some)

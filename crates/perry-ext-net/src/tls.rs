@@ -11,6 +11,7 @@ use perry_ffi::{js_array_get, js_array_length, ArrayHeader, JsValue};
 // `turnloop-tls` re-exports, which is why the config types unify with
 // `turnloop_tls_io`'s `Arc<rustls::ClientConfig>`.
 use rustls::client::danger::ServerCertVerifier;
+use rustls::pki_types::{pem::PemObject, CertificateDer};
 
 #[derive(Clone, Default)]
 pub(crate) struct TlsClientConfigData {
@@ -644,13 +645,11 @@ impl HandshakeFacts {
 
 fn own_certificate(data: Option<&TlsClientConfigData>) -> Vec<u8> {
     data.map(|data| {
-        let mut cursor = std::io::Cursor::new(data.context.certificate_pem());
-        let certificate = rustls_pemfile::certs(&mut cursor)
+        CertificateDer::pem_slice_iter(data.context.certificate_pem())
             .flatten()
             .next()
             .map(|cert| cert.as_ref().to_vec())
-            .unwrap_or_default();
-        certificate
+            .unwrap_or_default()
     })
     .unwrap_or_default()
 }

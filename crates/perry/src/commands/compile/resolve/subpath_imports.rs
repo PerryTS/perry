@@ -42,6 +42,7 @@
 //! result is [`SubpathImportOutcome::NotDefined`]) — consistent with
 //! `resolve_package_entry`'s pruned-target tolerance.
 
+use perry_parser::reads::{self, AskPath};
 use std::cmp::Ordering;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -175,7 +176,7 @@ pub(crate) fn resolve_subpath_import(
     let mut dir = importer_path.parent();
     while let Some(d) = dir {
         let pkg_json_path = d.join("package.json");
-        if pkg_json_path.is_file() {
+        if pkg_json_path.ask_is_file() {
             if let Some(imports) = read_imports_map(&pkg_json_path) {
                 // Nearest package.json WITH an `imports` object wins; its
                 // verdict is final (no further walking).
@@ -193,7 +194,7 @@ pub(crate) fn resolve_subpath_import(
 
 /// Read the `"imports"` object from a package.json, if present and an object.
 fn read_imports_map(pkg_json_path: &Path) -> Option<serde_json::Map<String, serde_json::Value>> {
-    let content = std::fs::read_to_string(pkg_json_path).ok()?;
+    let content = reads::read_to_string(pkg_json_path).ok()?;
     let json: serde_json::Value = serde_json::from_str(&content).ok()?;
     match json.get("imports") {
         Some(serde_json::Value::Object(map)) => Some(map.clone()),
@@ -449,7 +450,7 @@ fn resolve_target_string(
     // `index` files) like the relative-import and tsconfig-paths resolvers do.
     match resolve_with_extensions(&normalized) {
         Some(found) => {
-            let canonical = found.canonicalize().unwrap_or(found);
+            let canonical = found.ask_canonicalize().unwrap_or(found);
             Ok(Some(SubpathImportOutcome::File(canonical)))
         }
         None => Ok(None),

@@ -24,7 +24,6 @@ perry-ext-net.workspace = true
 turnloop-http.workspace = true
 http = "1"
 rustls = { workspace = true, features = ["std", "ring", "tls12"] }
-rustls-pemfile.workspace = true
 # The client transport (`client_turnloop`): the rustls session that runs
 # `https:` above a turnloop socket, and the URL type requests are parsed into.
 url.workspace = true

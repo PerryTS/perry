@@ -1561,7 +1561,9 @@ impl Model {
                     self.edge(src, n);
                 }
             }
-            match slot.is_some() || fixed.is_some() {
+            // Rule R-SPREAD-REST: so does the store of a positional spread's
+            // values into the elements (`rest_spread_sites`).
+            match slot.is_some() || fixed.is_some() || self.rest_spread_sites.contains(&site) {
                 true => self.arr_written_at(t),
                 false => self.arr_written(t),
             }
@@ -1721,6 +1723,7 @@ impl Model {
                         *self.adds_keys.entry(tm).or_default() += 1;
                         *self.adds_named.entry((tm, a)).or_default() += 1;
                         *self.adds_by_key.entry(tm).or_default() += 1;
+                        self.relay_count(0, tm, a);
                     }
                     if !matches!(self.toks[t as usize], TokKind::ClassObj(_)) {
                         self.recheck_map_store(tm, Some(a));
@@ -1780,6 +1783,7 @@ impl Model {
                             if num_only {
                                 *self.adds_by_key.entry(tm).or_default() += 1;
                             }
+                            self.relay_count(1 + u8::from(num_only), tm, 0);
                         }
                     }
                     if refuses {

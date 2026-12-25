@@ -86,6 +86,7 @@ pub(super) fn create(
     // mapping whenever a later consumer needs original-source line numbers.
     // Text opt reports use the mapping for declaration snippets but do not
     // otherwise enable debug locations or symbols.
+    ctx.native_debug = args.native_debug;
     ctx.debug_symbols = args.debug_symbols
         || opt_report_format == Some(OptReportFormat::Text)
         || args.emit_types.is_some()

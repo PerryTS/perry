@@ -2230,16 +2230,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "fslock"
-version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "04412b8935272e3a9bae6f48c7bfff74c2911f60525404edfdd28e49884c3bfb"
-dependencies = [
- "libc",
- "winapi",
-]
-
-[[package]]
 name = "futures"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2921,17 +2911,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6303bc9732ae41b04cb554b844a762b4115a61bfaa81e3e83050991eeb56863f"
 dependencies = [
  "digest 0.11.3",
-]
-
-[[package]]
-name = "hostname"
-version = "0.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "617aaa3557aef3810a6369d0a99fac8a080891b68bd9f9812a1eeda0c0730cbd"
-dependencies = [
- "cfg-if",
- "libc",
- "windows-link 0.2.1 (registry+https://github.com/rust-lang/crates.io-index)",
 ]
 
 [[package]]
@@ -5045,7 +5024,6 @@ dependencies = [
  "dotenvy",
  "ed25519-dalek",
  "flate2",
- "fslock",
  "libc",
  "log",
  "memchr",
@@ -5071,6 +5049,7 @@ dependencies = [
  "perry-http-client",
  "perry-parser",
  "perry-perex",
+ "perry-realm-table",
  "perry-runtime",
  "perry-runtime-manifest",
  "perry-transform",
@@ -5139,6 +5118,7 @@ dependencies = [
  "llvm-sys",
  "log",
  "memchr",
+ "object 0.41.1",
  "perry-abi",
  "perry-api-manifest",
  "perry-codegen",
@@ -5390,7 +5370,6 @@ dependencies = [
  "perry-runtime",
  "ring",
  "rustls",
- "rustls-pemfile",
  "serde_json",
  "turnloop-http",
  "url",
@@ -5412,7 +5391,6 @@ dependencies = [
  "ring",
  "rustls",
  "rustls-native-certs",
- "rustls-pemfile",
  "serde_json",
  "turnloop-tls",
  "webpki-roots",
@@ -5593,6 +5571,7 @@ version = "0.5.1663"
 dependencies = [
  "anyhow",
  "perry-diagnostics",
+ "sha2 0.11.3",
  "swc_common",
  "swc_ecma_ast",
  "swc_ecma_parser",
@@ -5629,7 +5608,6 @@ dependencies = [
  "fixed_decimal",
  "gimli 0.34.1",
  "hickory-proto",
- "hostname",
  "icu_calendar",
  "icu_collator",
  "icu_datetime",
@@ -5748,7 +5726,6 @@ dependencies = [
  "hkdf",
  "hmac 0.13.0",
  "http",
- "image",
  "k256",
  "libc",
  "md-5",
@@ -7024,15 +7001,6 @@ dependencies = [
  "rustls-pki-types",
  "schannel",
  "security-framework",
-]
-
-[[package]]
-name = "rustls-pemfile"
-version = "2.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dce314e5fee3f39953d46bb63bb8a46d40c2f8fb7cc5a3b6cab2bde9721d6e50"
-dependencies = [
- "rustls-pki-types",
 ]
 
 [[package]]
@@ -9484,22 +9452,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "winapi"
-version = "0.3.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5c839a674fcd7a98952e593242ea400abe93992746761e38641405d28b00f419"
-dependencies = [
- "winapi-i686-pc-windows-gnu",
- "winapi-x86_64-pc-windows-gnu",
-]
-
-[[package]]
-name = "winapi-i686-pc-windows-gnu"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ac3b87c63620426dd9b991e5ce0329eff545bccbbb34f3be09ff6fb6ab51b7b6"
-
-[[package]]
 name = "winapi-util"
 version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9507,12 +9459,6 @@ checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
  "windows-sys 0.61.2",
 ]
-
-[[package]]
-name = "winapi-x86_64-pc-windows-gnu"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "712e227841d057c1ee1cd2fb22fa7e5a5461ae8e48fa2ca79ec42cfc1931183f"
 
 [[package]]
 name = "windows"

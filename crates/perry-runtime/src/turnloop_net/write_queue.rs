@@ -79,6 +79,73 @@ pub(super) fn submit_bytes_eager(
     Ok(Eager::Part(sent))
 }
 
+/// [`submit_bytes`] of the id route after a try at once, so that a `close()`
+/// before the loop's next poll does not take the bytes back. A driver write is
+/// submitted in every case: its completion, of nothing when the kernel took all,
+/// reports the caller's writes. Returns whether the kernel took all.
+fn submit_bytes_now(
+    driver: &mut turnloop::Loop,
+    name: Name,
+    entry: &mut Entry,
+    mut bytes: Vec<u8>,
+) -> Result<bool, Error> {
+    let sent = if entry.all_sent() {
+        try_send(driver, entry.handle, &bytes)
+    } else {
+        0
+    };
+    bytes.drain(..sent);
+    let all = bytes.is_empty();
+    submit_bytes(driver, name, entry, bytes)?;
+    entry.queued += sent;
+    Ok(all)
+}
+
+/// The writes that wait behind one the kernel already took go out before the
+/// socket closes: only that one's completion holds them.
+pub(super) fn send_before_close(driver: &turnloop::Loop, entry: &Entry, backlog: &Backlog) {
+    if !entry.connecting && entry.all_sent() {
+        try_send(driver, entry.handle, &backlog.bytes);
+    }
+}
+
+/// A failed write or shutdown whose report waits for what the peer sent before
+/// the connection broke: the report destroys the socket, and with it those bytes.
+pub(super) struct FailedWrite {
+    pub(super) users: Vec<u64>,
+    pub(super) error: NodeError,
+}
+
+/// Hold a failed operation's report back while its socket has something unread.
+/// Returns the callers to report it to when there is nothing to wait for.
+pub(super) fn hold_failure(
+    driver: &turnloop::Loop,
+    entry: &mut Entry,
+    op_class: u64,
+    users: Vec<u64>,
+    error: NodeError,
+) -> Option<Vec<u64>> {
+    if let Some(failed) = entry.failed.as_mut() {
+        failed.users.extend(users);
+        return None;
+    }
+    let broken = op_class == OP_WRITE && matches!(error.code, "EPIPE" | "ECONNRESET");
+    if !broken || entry.closing || entry.read_op.is_none() || !unread(driver, entry.handle) {
+        return Some(users);
+    }
+    entry.failed = Some(Box::new(FailedWrite { users, error }));
+    None
+}
+
+/// The held report, once the read ended or nothing is left to read.
+pub(super) fn due_failure(driver: &turnloop::Loop, entry: &mut Entry) -> Option<Box<FailedWrite>> {
+    entry.failed.as_ref()?;
+    if entry.read_op.is_some() && unread(driver, entry.handle) {
+        return None;
+    }
+    entry.failed.take()
+}
+
 /// Non-blocking `send` until the socket would block. Any error stops it: the
 /// driver write of the remainder meets the same error and reports it. A
 /// descriptor that is not a socket (an adopted tty or FIFO) takes nothing here.
@@ -200,13 +267,13 @@ pub(super) fn accept_write(
             let waiting = backlogs.get(&id).is_some_and(|b| !b.is_idle());
             if !entry.connecting && !waiting && entry.inflight < MAX_INFLIGHT_WRITES {
                 let len = bytes.len();
-                submit_bytes(driver, Name::Id(id), entry, bytes)
+                let sync = submit_bytes_now(driver, Name::Id(id), entry, bytes)
                     .map_err(|e| map_error(e, "write"))?;
                 entry.writes.push_back(PendingWrite {
                     user,
                     len,
                     sent: 0,
-                    sync: false,
+                    sync,
                     posted: false,
                     last: true,
                 });
@@ -292,8 +359,9 @@ pub(super) fn flush(
         }
         let bytes = std::mem::take(&mut backlog.bytes);
         let mut writes = std::mem::take(&mut backlog.writes);
-        match submit_bytes(driver, Name::Id(id), entry, bytes) {
-            Ok(()) => {
+        match submit_bytes_now(driver, Name::Id(id), entry, bytes) {
+            Ok(sync) => {
+                writes.iter_mut().for_each(|w| w.sync = sync);
                 if let Some(tail) = writes.last_mut() {
                     tail.last = true;
                 }

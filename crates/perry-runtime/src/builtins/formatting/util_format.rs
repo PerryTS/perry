@@ -1,6 +1,6 @@
 //! `util.format` / `util.formatWithOptions` / `util.inspect` family —
-//! the printf-style formatter entry points and their `%j` cycle-detection
-//! helpers. Split out of `formatting.rs` to keep that file under the
+//! the printf-style formatter entry points and `%j`'s serialization. Split out of
+//! `formatting.rs` to keep that file under the
 //! file-size gate; the shared per-tag value formatter (`format_jsvalue` /
 //! `format_jsvalue_for_json`) and the deep-equal machinery stay in the parent.
 
@@ -23,102 +23,6 @@ use super::*;
 /// When the first array element isn't a string, Node falls back to
 /// space-joining every arg through `util.inspect` — same here, going
 /// through `format_jsvalue` for parity with `console.log`.
-// `%j` must turn circular `JSON.stringify` failures into a whole-placeholder
-// `[Circular]`. Perry's exceptions longjmp through generated try frames, so
-// preflight the JSON-visible graph instead of attempting to catch here.
-unsafe fn util_format_json_arg_has_cycle(value: f64) -> bool {
-    let mut stack = Vec::new();
-    util_format_json_value_has_cycle(value, &mut stack)
-}
-
-unsafe fn util_format_json_value_has_cycle(value: f64, stack: &mut Vec<usize>) -> bool {
-    let jv = JSValue::from_bits(value.to_bits());
-    if jv.is_pointer() {
-        let ptr = jv.as_pointer::<u8>();
-        return util_format_json_ptr_has_cycle(ptr, stack);
-    }
-    // Not a POINTER_TAG value: a primitive. A word whose top 16 bits are
-    // clear is a Number (a denormal, or +0), not a raw pointer.
-    false
-}
-
-unsafe fn util_format_json_ptr_has_cycle(ptr: *const u8, stack: &mut Vec<usize>) -> bool {
-    let addr = ptr as usize;
-    if crate::value::addr_class::is_handle_band(addr)
-        || crate::buffer::is_registered_buffer(addr)
-        || crate::symbol::is_registered_symbol(addr)
-    {
-        return false;
-    }
-    let gc_header = ptr.sub(crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader;
-    match (*gc_header).obj_type {
-        crate::gc_array_type_pat!() => util_format_json_array_has_cycle(ptr, stack),
-        crate::gc_object_type_pat!() => util_format_json_object_has_cycle(ptr, stack),
-        _ => false,
-    }
-}
-
-unsafe fn util_format_json_array_has_cycle(ptr: *const u8, stack: &mut Vec<usize>) -> bool {
-    let addr = ptr as usize;
-    if stack.contains(&addr) {
-        return true;
-    }
-    stack.push(addr);
-
-    let arr = crate::array::clean_arr_ptr(ptr as *const crate::ArrayHeader);
-    if arr.is_null() {
-        stack.pop();
-        return false;
-    }
-    // Own elements only, and no slot past a sparse Array's store.
-    let mut found = false;
-    crate::array::array_for_each_own_element(arr, |_, value| {
-        let bits = value.to_bits();
-        found = bits != crate::value::TAG_UNDEFINED
-            && !crate::json::is_closure_value(bits)
-            && util_format_json_value_has_cycle(value, stack);
-        !found
-    });
-
-    stack.pop();
-    found
-}
-
-unsafe fn util_format_json_object_has_cycle(ptr: *const u8, stack: &mut Vec<usize>) -> bool {
-    let addr = ptr as usize;
-    if stack.contains(&addr) {
-        return true;
-    }
-    stack.push(addr);
-
-    let obj = ptr as *const crate::ObjectHeader;
-    let keys_arr_view = crate::object::object_keys(obj);
-    let keys_arr = keys_arr_view.arr();
-    let found = if keys_arr.is_null() {
-        false
-    } else {
-        let keys_len = keys_arr_view.count();
-        // A1_UNPROVEN: record-first: no proof of the object form at this slot read (kind-A/B question for S0f).
-        let fields_ptr =
-            crate::meta_slots_of!(crate::meta_obj_runtime_born!(ptr as *mut _)) as *const f64;
-        let alloc_limit = crate::object::object_inline_capacity(obj);
-        (0..keys_len).any(|f| {
-            let f = keys_arr_view.storage_slot(f);
-            let bits = if f < alloc_limit {
-                (*fields_ptr.add(f as usize)).to_bits()
-            } else {
-                crate::object::js_object_get_field(obj, f).bits()
-            };
-            bits != crate::value::TAG_UNDEFINED
-                && !crate::json::is_closure_value(bits)
-                && util_format_json_value_has_cycle(f64::from_bits(bits), stack)
-        })
-    };
-
-    stack.pop();
-    found
-}
-
 /// Render a `%o`/`%O` argument the way `util.inspect` does at the top
 /// level: a primitive string is **quoted** (`'hello'`), matching
 /// `js_util_inspect`. `format_jsvalue` alone leaves a top-level string
@@ -715,25 +619,69 @@ mod s_placeholder_policy_tests {
     }
 }
 
-/// Only the JSON installer names the serializer and its cycle preflight.
+/// Only the JSON installer names the serializer.
 pub(crate) fn install_json_format() {
     crate::feature_hooks::JSON_FORMAT_ARG.set(format_json_arg);
 }
 
+/// The first line of the message `JSON.stringify` throws on a cycle.
+const CIRCULAR_ERROR_MESSAGE: &[u8] = b"Converting circular structure to JSON";
+
+/// `%j`, node's `tryStringify` (lib/internal/util/inspect.js): the text of
+/// `JSON.stringify( value )`, so `toJSON`, getters and Proxy traps answer as
+/// they do there; the circular-structure TypeError gives `[Circular]`, every
+/// other throw goes on to the caller.
 unsafe fn format_json_arg(value: f64) -> String {
     let scope = crate::gc::RuntimeHandleScope::new();
-    let value = scope.root_nanbox_f64(value);
-    if util_format_json_arg_has_cycle(value.get_nanbox_f64()) {
-        return "[Circular]".to_owned();
-    }
-    let string = crate::json::js_json_stringify(value.get_nanbox_f64(), 0);
-    if string.is_null() {
-        return "undefined".to_owned();
-    }
-    let len = (*string).byte_len as usize;
-    let bytes = std::slice::from_raw_parts(
-        (string as *const u8).add(std::mem::size_of::<crate::string::StringHeader>()),
-        len,
-    );
-    std::str::from_utf8(bytes).unwrap_or("").to_owned()
+    let no = f64::from_bits(crate::value::TAG_UNDEFINED);
+    let json =
+        match crate::exception::catch_thrown(|| crate::json::js_json_stringify_full(value, no, no))
+        {
+            Ok(json) => f64::from_bits(json as u64),
+            Err(caught) => {
+                let caught = caught.root(&scope);
+                if is_circular_error(&caught) {
+                    return "[Circular]".to_owned();
+                }
+                crate::exception::rethrow_caught(caught.caught());
+            }
+        };
+    // `undefined`: an undefined, a function, a Symbol, or a `toJSON` that
+    // returns one of them.
+    crate::string::with_string_value_bytes(json, |bytes| {
+        std::str::from_utf8(bytes).unwrap_or("").to_owned()
+    })
+    .unwrap_or_else(|| "undefined".to_owned())
 }
+
+/// `err.name === 'TypeError' && firstErrorLine(err) === CIRCULAR_ERROR_MESSAGE`:
+/// two ordinary reads of whatever was thrown (a nullish one throws there).
+unsafe fn is_circular_error(caught: &crate::exception::RootedCaught<'_>) -> bool {
+    let thrown = JSValue::from_bits(caught.value().to_bits());
+    let name = crate::string::intern_ascii_literal(b"name");
+    if thrown.is_null() || thrown.is_undefined() {
+        crate::object::property_ops::put_value::throw_nullish_base_access(
+            thrown.bits(),
+            crate::value::js_nanbox_string(name as i64),
+            false,
+        );
+    }
+    if !thrown.is_reference() || crate::symbol::js_is_symbol(caught.value()) != 0 {
+        return false;
+    }
+    let name = crate::object::native_get::get_by_canonical_key(caught.value(), name);
+    if !crate::string::js_string_key_matches_bytes(JSValue::from_bits(name.to_bits()), b"TypeError")
+    {
+        return false;
+    }
+    let message = crate::string::intern_ascii_literal(b"message");
+    let message = crate::object::native_get::get_by_canonical_key(caught.value(), message);
+    crate::string::with_string_value_bytes(message, |bytes| {
+        bytes.split(|&b| b == b'\n').next() == Some(CIRCULAR_ERROR_MESSAGE)
+    })
+    .unwrap_or(false)
+}
+
+#[cfg(test)]
+#[path = "percent_j_tests.rs"]
+mod percent_j_tests;

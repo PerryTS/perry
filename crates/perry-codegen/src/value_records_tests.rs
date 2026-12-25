@@ -258,7 +258,7 @@ fn with_signature(
         assert_ne!(offset, 0, "a call offset");
         f.typed_calls.insert(offset, fid);
     }
-    for l in f.record_layouts.values_mut() {
+    for l in f.record_layouts.rows_mut().values_mut() {
         l.numeric = vec![true; l.keys.len()];
     }
     f
@@ -616,7 +616,7 @@ fn the_lanes_of_number_fields_carry_the_fields_facts() {
         .all(|id| installed.int32_inputs.contains(id)));
     // Negative control: a lane the facts give no Number field stays untyped.
     let mut boxed = with_signature(&m, base, "mk", &[None], Some(false));
-    for l in boxed.record_layouts.values_mut() {
+    for l in boxed.record_layouts.rows_mut().values_mut() {
         l.numeric = vec![false; l.keys.len()];
     }
     let (_, _, abi) = rewrite(&m, &boxed).expect("rewritten");

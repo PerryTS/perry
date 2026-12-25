@@ -9,7 +9,7 @@
 //! guarded.
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use perry_hir::lower::class_tdz::{self, ImportedClassRead};
@@ -50,7 +50,7 @@ type Reexports = HashMap<(PathBuf, String), PathBuf>;
 
 /// `edges`: each module's static evaluation edges.
 fn link(
-    modules: &mut BTreeMap<PathBuf, Module>,
+    modules: &mut perry_hir::ModuleMap,
     edges: &HashMap<PathBuf, Vec<PathBuf>>,
     reexports: &Reexports,
 ) {
@@ -265,7 +265,7 @@ struct Origin {
 
 /// The module graph as re-exports see it.
 struct Graph<'a> {
-    modules: &'a BTreeMap<PathBuf, Module>,
+    modules: &'a perry_hir::ModuleMap,
     reexports: &'a Reexports,
     /// `(module, name)` -> its resolution, for each one no cycle cut short,
     /// so a barrel reached by many routes resolves once.
@@ -584,7 +584,7 @@ pub(super) fn components(
 #[cfg(test)]
 mod tests {
     use super::{components, link};
-    use std::collections::{BTreeMap, HashMap};
+    use std::collections::HashMap;
     use std::path::PathBuf;
 
     fn lower(path: &str, source: &str) -> perry_hir::Module {
@@ -604,8 +604,8 @@ mod tests {
         import { C } from './a';\n\
         console.log(typeof (nsA as any).C, new C());\n";
 
-    fn linked(exporter: &str, cyclic: bool) -> BTreeMap<PathBuf, perry_hir::Module> {
-        let mut modules = BTreeMap::new();
+    fn linked(exporter: &str, cyclic: bool) -> perry_hir::ModuleMap {
+        let mut modules = perry_hir::ModuleMap::new();
         modules.insert(PathBuf::from("/p/a.ts"), lower("/p/a.ts", exporter));
         modules.insert(PathBuf::from("/p/b.ts"), lower("/p/b.ts", IMPORTER));
         let mut edges = HashMap::new();
@@ -652,8 +652,8 @@ mod tests {
 
     /// `(path, source, static edges)`: the program; re-export sources resolve
     /// like imports.
-    fn linked_program(program: &[(&str, &str, &[&str])]) -> BTreeMap<PathBuf, perry_hir::Module> {
-        let mut modules = BTreeMap::new();
+    fn linked_program(program: &[(&str, &str, &[&str])]) -> perry_hir::ModuleMap {
+        let mut modules = perry_hir::ModuleMap::new();
         let mut edges = HashMap::new();
         let mut reexports = HashMap::new();
         for (path, source, targets) in program {

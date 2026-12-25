@@ -239,13 +239,17 @@ impl Model {
             } => {
                 self.store_at = Some(n);
                 self.store_region = Some(region);
-                for &t in toks {
-                    // BOUND1 R-WORK: the bound per receiver (WBOUND).
-                    if self.past_work_bound() {
-                        break;
+                // Rule R-SHARED-RELAY: one application per (set, key, site,
+                // region), each further one an edge (`store_relayed`).
+                if !self.store_relayed(n, key, src, site, region, toks, pv) {
+                    for &t in toks {
+                        // BOUND1 R-WORK: the bound per receiver (WBOUND).
+                        if self.past_work_bound() {
+                            break;
+                        }
+                        self.prov_tok(pv, t);
+                        self.store_into(t, key, src, site);
                     }
-                    self.prov_tok(pv, t);
-                    self.store_into(t, key, src, site);
                 }
                 self.store_at = None;
                 self.store_region = None;

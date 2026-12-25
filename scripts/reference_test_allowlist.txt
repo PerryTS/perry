@@ -27,7 +27,6 @@ crates/perry-runtime/src/value/truthy.rs | js_is_truthy | 1 | Zero-payload falsy
 crates/perry-runtime/src/builtins/arithmetic.rs | classify_value_typeof | 1 | Header kind read; HANDLE_TAG and V8 handles are classified by the arms above it.
 crates/perry-runtime/src/builtins/formatting/boxed_primitives.rs | attach_boxed_primitive_prototype | 1 | Boxed-primitive constructor and prototype are heap closures/objects; header writes.
 crates/perry-runtime/src/builtins/formatting/boxed_primitives.rs | boxed_primitive_payload | 1 | Boxed primitives are heap objects; reads their class id and payload field.
-crates/perry-runtime/src/builtins/formatting/util_format.rs | util_format_json_value_has_cycle | 1 | Walks heap object/array fields for cycle detection.
 crates/perry-runtime/src/builtins/formatting/util_format.rs | util_format_s_inspects | 1 | Decides inspect-vs-String for heap objects; a handle has its own arm before it.
 crates/perry-runtime/src/builtins/formatting/util_format.rs | object_has_a_user_to_string | 1 | Proves a callable closure (heap) before calling it.
 crates/perry-runtime/src/builtins/console.rs | is_console_instance_value | 1 | Console instances are heap objects; reads their header.

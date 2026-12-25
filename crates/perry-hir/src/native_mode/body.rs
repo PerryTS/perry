@@ -7,8 +7,10 @@ use std::collections::{HashMap, HashSet};
 use swc_common::{BytePos, Span};
 
 use super::class::{self, Members, Source};
+use super::debug::Sites;
 use super::ir::{self, Callee, JumpId, Machine, NativeModule, Scalar, Value};
 use super::number::{self, Kind, Range, Typed};
+use super::sum::Sums;
 use super::{is_memory_package, DeclaredVariables};
 use crate::ir as hir;
 use crate::lower_bail;
@@ -44,6 +46,7 @@ pub(super) struct File<'a> {
     /// Functions and constants of other native files, by the names they have here.
     pub imports: HashMap<String, (Callee, Signature)>,
     pub imported_constants: HashMap<String, Typed>,
+    pub place: Option<&'a dyn Fn(u32) -> String>,
 }
 
 /// A native file of a program.
@@ -53,6 +56,8 @@ pub struct SourceFile<'a> {
     pub symbol: Box<dyn Fn(&str) -> String + 'a>,
     /// For each import of the module the native file it names.
     pub imports: Vec<Option<usize>>,
+    /// In a debug build: names the line of a position, for messages.
+    pub place: Option<Box<dyn Fn(u32) -> String + 'a>>,
 }
 
 /// An error and the file it is in.
@@ -67,6 +72,7 @@ pub(super) struct Program {
     pub starts_as_zeros: Vec<bool>,
     /// Classes whose objects' addresses become numbers, or the other way.
     pub addressed: RefCell<HashSet<u32>>,
+    pub sites: RefCell<Sites>,
     globals: Vec<ir::Global>,
 }
 
@@ -110,14 +116,16 @@ fn native_imports(sources: &[SourceFile<'_>], at: usize) -> Vec<(String, usize, 
 
 /// The files with every class they can name.
 fn open_files<'a>(
-    sources: &[SourceFile<'a>],
+    sources: &'a [SourceFile<'a>],
     imports: &[Vec<(String, usize, String)>],
     no_variables: &'a DeclaredVariables,
 ) -> Vec<File<'a>> {
     let mut files = Vec::new();
     let mut classes = 0;
     for source in sources {
-        files.push(File::new(source.module, no_variables, classes));
+        let mut file = File::new(source.module, no_variables, classes);
+        file.place = source.place.as_deref();
+        files.push(file);
         classes += source.module.classes.len() as u32;
     }
     for (at, names) in imports.iter().enumerate() {
@@ -308,6 +316,9 @@ pub fn lower_program(sources: &[SourceFile<'_>]) -> std::result::Result<NativeMo
         program.structs[class as usize].is_addressed = true;
     }
     Ok(NativeModule {
+        sites: (sources.iter())
+            .any(|source| source.place.is_some())
+            .then(|| program.sites.take().names),
         structs: program.structs,
         globals: program.globals,
         functions,
@@ -354,6 +365,7 @@ impl<'a> File<'a> {
             functions: HashMap::new(),
             imports: HashMap::new(),
             imported_constants: HashMap::new(),
+            place: None,
         }
     }
 
@@ -474,6 +486,7 @@ fn lower_function(
         }
         let mut stmts = Vec::new();
         let falls_through = body.stmts(&function.body, &mut stmts)?;
+        body.finish_sums()?;
         if body.has_changed {
             continue;
         }
@@ -495,10 +508,12 @@ fn lower_function(
     }
 }
 
-struct Jump {
+pub(super) struct Jump {
     id: JumpId,
     labels: Vec<String>,
-    is_loop: bool,
+    pub is_loop: bool,
+    /// The most rounds of a loop, if known.
+    pub rounds: Option<i128>,
     /// The locals a loop sets.
     assigned: HashSet<LocalId>,
     /// Reached by a plain `break`.
@@ -528,7 +543,8 @@ pub(super) struct Body<'a> {
     pub facts: Facts,
     slots: HashMap<LocalId, ir::LocalId>,
     locals: Vec<Machine>,
-    jumps: Vec<Jump>,
+    pub jumps: Vec<Jump>,
+    pub sums: Sums,
     next_jump: JumpId,
     /// The source position of the last node that had one.
     pub at: u32,
@@ -560,6 +576,7 @@ impl<'a> Body<'a> {
             slots: HashMap::new(),
             locals: Vec::new(),
             jumps: Vec::new(),
+            sums: Sums::default(),
             next_jump: 0,
             at,
             disposable: HashSet::new(),
@@ -593,6 +610,7 @@ impl<'a> Body<'a> {
         self.facts.clear();
         self.slots.clear();
         self.locals.clear();
+        self.sums.start_pass();
         self.next_jump = 0;
     }
 
@@ -724,11 +742,13 @@ impl<'a> Body<'a> {
                     return Ok(true);
                 }
                 self.at = *byte_offset;
+                self.sums.depths.insert(*id, self.jumps.len());
                 if init.as_ref().is_some_and(|init| self.is_disposable(init)) {
                     self.disposable.insert(*id);
                 }
                 // `a[i * n + j] += x` keeps its index in a variable of its own.
                 let is_index = name.starts_with("__cmpd_key_")
+                    && !self.is_debug()
                     && init.as_ref().is_some_and(|init| !self.is_big(init));
                 let index = is_index.then_some(Scalar::U32);
                 if let Some(ty) = index.or_else(|| self.file.declared(name, ty, *byte_offset)) {
@@ -881,6 +901,7 @@ impl<'a> Body<'a> {
             id,
             labels,
             is_loop,
+            rounds: None,
             assigned: HashSet::new(),
             is_breakable,
             has_break: false,
@@ -929,7 +950,7 @@ impl<'a> Body<'a> {
                 lower_bail!(self.span(), "`using` needs a value");
             };
             let value = Value::Local(self.slot(id), kind.machine());
-            let release = super::memory::release(Typed { value, kind });
+            let release = self.release(Typed { value, kind });
             out.push(ir::Stmt::Do(release));
         }
         Ok(())
@@ -999,10 +1020,17 @@ impl<'a> Body<'a> {
         let test = test.filter(|test| !matches!(test, hir::Expr::Bool(true)));
         let in_body = assigned_in(body, &[]);
         let assigned = assigned_in(body, &[test, update]);
+        let first_round = self.first_round(update);
         self.forget(&assigned);
         let outside = self.facts.clone();
         let id = self.open(labels, true, true);
         self.jumps.last_mut().expect("the loop").assigned = assigned;
+        if let (Some((step, from)), Some(test), false) = (first_round, test, do_while) {
+            if !in_body.contains(&step.0) {
+                let rounds = self.rounds(test, step, from)?;
+                self.jumps.last_mut().expect("the loop").rounds = rounds;
+            }
+        }
         let mut lowered_test = None;
         if let Some(test) = test.filter(|_| !do_while) {
             lowered_test = Some(self.condition(test)?);

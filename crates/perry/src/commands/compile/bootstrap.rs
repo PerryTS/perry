@@ -235,8 +235,11 @@ pub(super) fn rerun_collect_with_class_field_types(
     }
     // The last collected graph member can be an addon, after every source
     // module was lowered. Its definitions withdraw earlier create-add folds.
-    if super::foreign_native_census::install_for_lowering(ctx)
-        && ctx.patched_builtins_lowered_modules > 0
+    if super::foreign_native_census::install_for_lowering(
+        &ctx.proto_census,
+        &perry_hir::ProtoCensus::default(),
+        super::foreign_native_census::links_foreign_native_code(ctx),
+    ) && ctx.patched_builtins_lowered_modules > 0
     {
         ctx.patched_builtins_grew_after_lower = true;
     }
@@ -1125,15 +1128,18 @@ pub(super) fn promote_cpu_baseline_env(args: &CompileArgs) {
 ///
 /// Precedence: an explicit `PERRY_LL_OPT_LEVEL`, then `--debug`, then
 /// `PERRY_DEBUG_BUILD`, then perry.toml `[build] debug`.
+///
+/// A debug build also bounds the whole-program analysis
+/// ([`super::debug_facts_budget`]), at every optimization level.
 pub(super) fn promote_debug_build_env(args: &CompileArgs) {
-    let exported = std::env::var("PERRY_LL_OPT_LEVEL").ok();
-    let level = knob_level(exported.as_deref(), || {
-        let env = std::env::var("PERRY_DEBUG_BUILD").ok();
-        debug_build_requested(args.debug, env.as_deref(), || {
-            let root = find_project_root_for_resources(&args.input, true);
-            std::fs::read_to_string(root.join("perry.toml")).ok()
-        })
+    let env = std::env::var("PERRY_DEBUG_BUILD").ok();
+    let debug = debug_build_requested(args.debug, env.as_deref(), || {
+        let root = find_project_root_for_resources(&args.input, true);
+        std::fs::read_to_string(root.join("perry.toml")).ok()
     });
+    super::debug_facts_budget::apply(args, debug);
+    let exported = std::env::var("PERRY_LL_OPT_LEVEL").ok();
+    let level = knob_level(exported.as_deref(), || debug);
     if let Some(level) = level {
         unsafe { std::env::set_var("PERRY_LL_OPT_LEVEL", level) };
         DEBUG_KNOB_SET_LEVEL.store(true, Ordering::Relaxed);
@@ -1152,18 +1158,25 @@ fn knob_level(exported: Option<&str>, requested: impl FnOnce() -> bool) -> Optio
 /// `PERRY_LL_OPT_LEVEL` into this process.
 static DEBUG_KNOB_SET_LEVEL: AtomicBool = AtomicBool::new(false);
 
-/// The variables the debug knob added to this process. A program Perry starts
-/// must not inherit them. A value the user exported is not listed.
-pub(crate) fn debug_knob_env() -> &'static [&'static str] {
-    knob_env(DEBUG_KNOB_SET_LEVEL.load(Ordering::Relaxed))
+/// This is a debug build: `--debug` (or its variable or perry.toml key) asked
+/// for it and no explicit `PERRY_LL_OPT_LEVEL` won.
+pub(super) fn is_debug_build() -> bool {
+    DEBUG_KNOB_SET_LEVEL.load(Ordering::Relaxed)
 }
 
-fn knob_env(set_level: bool) -> &'static [&'static str] {
-    if set_level {
-        &["PERRY_LL_OPT_LEVEL"]
-    } else {
-        &[]
-    }
+/// The variables the debug knob added to this process. A program Perry starts
+/// must not inherit them. A value the user exported is not listed.
+pub(crate) fn debug_knob_env() -> Vec<&'static str> {
+    let mut names = knob_env(DEBUG_KNOB_SET_LEVEL.load(Ordering::Relaxed));
+    names.extend(super::debug_facts_budget::knob_variable());
+    names
+}
+
+fn knob_env(set_level: bool) -> Vec<&'static str> {
+    set_level
+        .then_some("PERRY_LL_OPT_LEVEL")
+        .into_iter()
+        .collect()
 }
 
 /// Keeps [`debug_knob_env`] out of the environment `command` passes on.
@@ -1312,8 +1325,10 @@ pub(super) fn run_post_collect_preflight(
 pub(super) fn run_native_instance_fixups(ctx: &mut CompilationContext) {
     use rayon::prelude::*;
     ctx.native_modules
+        .shared_mut()
         .par_iter_mut()
         .for_each(|(_, hir_module)| {
+            let hir_module = std::sync::Arc::make_mut(hir_module);
             perry_hir::fix_local_native_instances(hir_module);
         });
 
@@ -1361,8 +1376,10 @@ pub(super) fn run_native_instance_fixups(ctx: &mut CompilationContext) {
     let has_native_exports =
         !exported_instances.is_empty() || !exported_func_return_instances.is_empty();
     ctx.native_modules
+        .shared_mut()
         .par_iter_mut()
         .for_each(|(_, hir_module)| {
+            let hir_module = std::sync::Arc::make_mut(hir_module);
             if has_native_exports {
                 perry_hir::fix_cross_module_native_instances(
                     hir_module,

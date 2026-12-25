@@ -116,12 +116,6 @@ pub fn module_to_features(module: &str) -> &'static [&'static str] {
         // backwards-compat `--features compression` callers.
         "zlib" => &["compression-gzip"],
 
-        // ── Image processing (sharp) ──────────────────────────────────
-        // `image` umbrella retained for backwards-compat;
-        // per-binding gate is `bundled-sharp` (v0.5.551) so the
-        // well-known flip can route to perry-ext-sharp.
-        "sharp" => &["bundled-sharp"],
-
         // ── Scheduler (cron) ──────────────────────────────────────────
         // `scheduler` umbrella retained for backwards-compat;
         // per-binding gate is `bundled-cron` (v0.5.564) so the

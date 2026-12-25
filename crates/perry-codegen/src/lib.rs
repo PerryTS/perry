@@ -138,6 +138,7 @@ pub use native_routing::{
     program_native_routing_key, set_program_native_routing, NativeProvider, NativeRouting,
 };
 pub mod opt_report;
+pub mod read_log;
 pub(crate) mod root_reload;
 pub mod rooting;
 pub mod runtime_decls;
@@ -225,8 +226,7 @@ pub use layout_desc::create_families::{
     set_program_proto_exports,
 };
 pub use proto_constants::{
-    program_proto_census_key, program_shadow_writes_key, set_program_proto_census,
-    set_program_shadow_writes, ClassShadowWrites, ProgramShadowWrites,
+    set_program_proto_census, set_program_shadow_writes, ClassShadowWrites, ProgramShadowWrites,
 };
 // #11394: whole-program set of methods written onto a builtin prototype.
 pub use lower_call::property_get::patched_proto::{

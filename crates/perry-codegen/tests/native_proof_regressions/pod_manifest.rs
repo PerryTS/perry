@@ -156,8 +156,8 @@ fn checked_native_scalar_conversions_keep_dynamic_pod_initializers_native() {
         ("unsigned16", Type::Named("PerryU16".to_string())),
         ("signed", Type::Named("PerryI32".to_string())),
         ("flags", Type::Named("PerryU32".to_string())),
-        ("signed64", Type::Named("PerryI64".to_string())),
-        ("sequence", Type::Named("PerryU64".to_string())),
+        ("signed64", Type::Named("PerryBigI64".to_string())),
+        ("sequence", Type::Named("PerryBigU64".to_string())),
         ("pointerSize", Type::Named("PerryUSize".to_string())),
         ("signedPointerSize", Type::Named("PerryISize".to_string())),
         ("gain", Type::Named("PerryF32".to_string())),
@@ -253,6 +253,11 @@ fn checked_native_scalar_conversions_keep_dynamic_pod_initializers_native() {
             ir.contains(&format!("call double @{helper}")),
             "missing checked conversion {helper}:\n{ir}"
         );
+    }
+
+    // The 64 bits of a `bigint` field are stored without an object.
+    for helper in ["bigint_i64", "bigint_u64"] {
+        assert!(ir.contains(&format!("call i64 @js_native_abi_check_{helper}")));
     }
 
     let artifact = compile_artifact_json_for_module(module);

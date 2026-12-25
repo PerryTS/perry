@@ -273,28 +273,49 @@ pub struct Inst {
     /// string value is its own lexical context (ECMA-262 10.2.1.1), so
     /// what it makes is per (`lay`, `vc`).
     pub vc: u32,
-    /// The function value its called parameter is bound to, or the string
-    /// constant (atom) its switch parameter is (`Summary::switch`); `NO_VAL`:
-    /// whatever the calls pass.
-    pub val: Tok,
+    /// The value that keys the run (`RunVal`); `RunVal::Any`: whatever the
+    /// calls pass.
+    pub val: RunVal,
 }
 
-/// No value keys the run (`Inst::val`, the fourth key component).
-pub const NO_VAL: u32 = u32::MAX;
+/// The value that keys a run beside its (kind, layout, function)
+/// (`Inst::val`, the fourth key component): the one value the run's keyed
+/// parameter holds for the whole call (ECMA-262 10.2.11 binds a parameter
+/// to its argument; a parameter never written is that value throughout).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RunVal {
+    /// No value keys the run: its parameters hold whatever the calls pass
+    /// (the run every other call shares).
+    Any,
+    /// The function value the called parameter is bound to
+    /// (`Summary::called`).
+    Func(Tok),
+    /// The String constant (atom) the switch or key parameter is
+    /// (`Summary::switch`), or a Number run's solver spelling
+    /// (`Model::num_run_val`).
+    Atom(u32),
+    /// Rule M1: the run of every primitive value of the switched argument
+    /// that is no String (its `prim` kinds): strictly equal to no
+    /// string-literal case (ECMA-262 7.2.16: another type), it enters the
+    /// default clause and runs on from there (14.12.4), else no clause.
+    Prim(u16),
+}
+
+impl RunVal {
+    /// The number the recorder's `I` line prints for the value (`None`:
+    /// the shared run).
+    pub(crate) fn recorder_code(self) -> Option<u32> {
+        match self {
+            RunVal::Any => None,
+            RunVal::Func(t) => Some(t),
+            RunVal::Atom(x) => Some(x),
+            RunVal::Prim(kinds) => Some(0xFFFF_0000 | kinds as u32),
+        }
+    }
+}
 
 /// Rule PXGET: the key shape of a trap call for an access under any key.
 pub const TRAP_ANY: u32 = u32::MAX;
-
-/// Rule M1: the run of every primitive value of the switched argument
-/// that is no String (`VAL_PRIM | kinds`, the `prim` bits): strictly equal
-/// to no string-literal case (ECMA-262 7.2.16: another type), it enters
-/// the default clause and runs on from there (14.12.4), else no clause.
-pub const VAL_PRIM: u32 = 0xFFFF_0000;
-
-/// Is `v` the run key of the other primitives (`VAL_PRIM`)?
-pub fn is_prim_val(v: u32) -> bool {
-    v != NO_VAL && v & VAL_PRIM == VAL_PRIM
-}
 
 #[derive(Default)]
 pub struct SumState {
@@ -321,11 +342,11 @@ pub struct SumState {
     /// SHARED-SITE-RUN, `shared_run_site`): no site run, so its own calls
     /// are template runs again.
     /// The fourth component is the function value a run's called
-    /// parameter is bound to (`Summary::called`), else `NO_VAL`.
+    /// parameter is bound to (`Summary::called`), else `RunVal::Any`.
     /// Nothing in a key is another instance: the count is (sites +
     /// object tokens + layouts) x functions, and the object tokens are the
     /// program's birth sites under their maker contexts (`made_of`).
-    pub inst_key: FxHashMap<(u8, u32, Tok, u32), u32>,
+    pub inst_key: FxHashMap<(u8, u32, Tok, RunVal), u32>,
     /// Calls that exist when summaries are built: the program's calls.
     pub n_prog: usize,
     /// Templates already allocated when summaries begin. A constructor's
@@ -367,8 +388,8 @@ pub struct SumState {
     /// interned (`vctx_of`). A closure's runs extend the chain of the run
     /// that made it; a callee's run starts its own. The length is bounded
     /// by the source's closure nesting depth.
-    pub vctx: Vec<(u32, FnIdx, u32)>,
-    pub vctx_of: FxHashMap<(u32, FnIdx, u32), u32>,
+    pub vctx: Vec<(u32, FnIdx, RunVal)>,
+    pub vctx_of: FxHashMap<(u32, FnIdx, RunVal), u32>,
     /// Closure context id -> the value chain it was made under.
     pub ctx_vc: Vec<u32>,
     /// Plain calls (`Cons::Call` on the callee value) at program sites
@@ -937,6 +958,9 @@ impl Model {
         // sibling's call of `verifyColorSpace` in three.js WebGLTextures)
         // is a plain callee holder still: the runs of those functions read
         // nothing of their maker's run, so its calls keep one run per site.
+        // Rule R-GATE-CALLEE: so is a DEADARM gate copy of a plain holder
+        // (a module binding called inside an arm whose test is per run).
+        // Decided here once, from the slices, before any binding.
         let plain_obs = build_summaries(self);
         for n in 0..self.nodes.len() {
             if self.nodes[n].obs && !plain_obs.contains(&(n as NodeId)) {

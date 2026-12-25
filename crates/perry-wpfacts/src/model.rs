@@ -718,7 +718,10 @@ pub struct FuncInfo {
     pub func_id: u32,
     pub name: String,
     pub params: Vec<NodeId>,
-    /// The rest parameter's array node (its elements receive extra args).
+    /// The node of the rest array each call makes (its elements receive the
+    /// extra arguments): the rest parameter's local, or, when the body
+    /// assigns that local, a node of the array alone that feeds it (rule
+    /// R-REST-OWN).
     pub rest: Option<NodeId>,
     pub this: NodeId,
     pub ret: NodeId,
@@ -727,7 +730,8 @@ pub struct FuncInfo {
     /// The body has an `arguments` object, the only reader of `args_all`:
     /// calls feed `args_all` only then (nobody else reads it).
     pub has_arguments: bool,
-    /// The `arguments` object: its local and whether it is unmapped
+    /// The `arguments` object: its node (the local, or as `rest` when
+    /// sloppy code assigns `arguments`) and whether it is unmapped
     /// (strict code, 10.4.4.6 CreateUnmappedArgumentsObject).
     pub arguments: Option<(NodeId, bool)>,
     /// Body-derived own-test predicate: a marker refutes it. Synthetic
@@ -1342,9 +1346,15 @@ pub enum Protocol {
     /// `buffer`, `type`, `data` and the elements are read, each element
     /// ToNumber'd (here: every own value ToPrimitive'd, a superset).
     BufferFrom,
-    /// SerializeJSONProperty (25.5.2.2): `toJSON`; what it returns and every
-    /// value read off the object are serialized in turn.
+    /// SerializeJSONProperty (25.5.2.2): step 2 looks up `toJSON` and calls
+    /// it; what it returns replaces the value and is serialized by the steps
+    /// after it (`JsonValue`). The value itself is, once the lookup may give
+    /// a value that is not callable (rule JSON-TOJSON, `Cons::JsonOwn`).
     Json,
+    /// SerializeJSONProperty from step 3 on, of a value that is not asked for
+    /// `toJSON` (again): its own values are read, each serialized in turn as
+    /// a property of its own (`Json`).
+    JsonValue,
     /// InstanceofOperator (13.10.2): `@@hasInstance`. OrdinaryHasInstance
     /// reads `prototype`, which no program can make an accessor of a
     /// function (it is non-configurable).
@@ -1461,7 +1471,7 @@ impl Model {
 }
 
 impl Protocol {
-    pub const ALL: [Protocol; 19] = [
+    pub const ALL: [Protocol; 20] = [
         Protocol::ToPrimitive,
         Protocol::Iterate,
         Protocol::IterNext,
@@ -1471,6 +1481,7 @@ impl Protocol {
         Protocol::AsyncIterResult,
         Protocol::BufferFrom,
         Protocol::Json,
+        Protocol::JsonValue,
         Protocol::HasInstance,
         Protocol::OwnKeys,
         Protocol::Inspect(InspectAt::DEFAULT_ARG),
@@ -1525,6 +1536,7 @@ impl Protocol {
             | Protocol::OwnKeys
             | Protocol::InspectTarget(_)
             | Protocol::Clone
+            | Protocol::JsonValue
             | Protocol::BytesOperand => &[],
             Protocol::Any | Protocol::Callback => return None,
         })
@@ -1566,7 +1578,7 @@ impl Protocol {
     /// own value under `reads_all`).
     pub fn read_touches(self) -> &'static [Protocol] {
         match self {
-            Protocol::Json => &[Protocol::Json],
+            Protocol::Json | Protocol::JsonValue => &[Protocol::Json],
             Protocol::Inspect(_) => &[Protocol::InspectShown(InspectAt::DEFAULT_ARG)],
             Protocol::InspectShown(_) | Protocol::InspectTarget(_) => {
                 &[Protocol::InspectShown(InspectAt::DEFAULT_ARG)]
@@ -1585,6 +1597,7 @@ impl Protocol {
         matches!(
             self,
             Protocol::Json
+                | Protocol::JsonValue
                 | Protocol::Inspect(_)
                 | Protocol::InspectShown(_)
                 | Protocol::InspectTarget(_)
@@ -1602,6 +1615,7 @@ impl Protocol {
             Protocol::IterResult => MARK_TOUCH_ITER_RESULT,
             Protocol::HasInstance => MARK_TOUCH_HAS_INSTANCE,
             Protocol::Json
+            | Protocol::JsonValue
             | Protocol::Inspect(_)
             | Protocol::InspectShown(_)
             | Protocol::InspectTarget(_)
@@ -1640,7 +1654,9 @@ impl Protocol {
             Protocol::AsyncIterate => Some(Protocol::AsyncIterNext),
             Protocol::AsyncIterNext => Some(Protocol::AsyncIterResult),
             Protocol::BufferFrom => Some(Protocol::BufferFrom),
-            Protocol::Json => Some(Protocol::Json),
+            // What `toJSON` returns replaces the value (step 2.b): it is not
+            // asked for `toJSON` again.
+            Protocol::Json => Some(Protocol::JsonValue),
             Protocol::Inspect(at) => Some(Protocol::Inspect(at)),
             Protocol::InspectShown(at) => Some(Protocol::InspectShown(at)),
             Protocol::ShallowInspect => Some(Protocol::ShallowInspect),
@@ -1653,6 +1669,7 @@ impl Protocol {
             | Protocol::OwnKeys
             | Protocol::InspectTarget(_)
             | Protocol::Clone
+            | Protocol::JsonValue
             | Protocol::BytesOperand => None,
         }
     }
@@ -1684,6 +1701,7 @@ impl Protocol {
             Protocol::AsyncIterResult => "asynciterresult",
             Protocol::BufferFrom => "bufferfrom",
             Protocol::Json => "json",
+            Protocol::JsonValue => "jsonvalue",
             Protocol::HasInstance => "hasinstance",
             Protocol::OwnKeys => "ownkeys",
             Protocol::Inspect(_) => "inspect",
@@ -1717,6 +1735,9 @@ pub const WK_HAS_INSTANCE: &str = "@@__perry_wk_hasInstance";
 pub const WK_TO_STRING_TAG: &str = "@@__perry_wk_toStringTag";
 /// The ordered lookups of ToPrimitive followed by Object.prototype.toString.
 /// ObjTagProbe uses each position to interpret its result.
+/// Rule R-KEY-OBJECT: the bit of an `ObjTagProbe` position that says the
+/// probe is ToPropertyKey's (`Model::key_objects`).
+pub(crate) const OBJKEY_PROBE: u8 = 0x10;
 pub(crate) const OBJECT_TAG_KEYS: [&str; 4] =
     [WK_TO_PRIMITIVE, "toString", "valueOf", WK_TO_STRING_TAG];
 /// A class's `[util.inspect.custom]()` as HIR names it (perry-hir
@@ -2106,6 +2127,21 @@ pub struct FnJoined {
 pub type NativeRun = (Tok, Tok);
 pub const NO_RUN: Tok = u32::MAX;
 
+/// Rule R-SHARED-RELAY: what a store name has (`Model::store_relays`).
+pub enum StoreRelay {
+    /// Applied once, directly.
+    First,
+    /// Its set holds the unknown value: always direct.
+    Never,
+    /// Node `x` is stored into each object of `covered` (sorted); `counts`
+    /// (sorted) are the store applications that run counted, by object.
+    Made {
+        x: NodeId,
+        covered: Box<[Tok]>,
+        counts: Box<[(Tok, u8, TmplId, Atom)]>,
+    },
+}
+
 #[derive(Default)]
 pub struct Model {
     #[cfg(test)]
@@ -2412,6 +2448,11 @@ pub struct Model {
     /// guards are control, not data: a guard it holds or fills adds only
     /// its `dst` to a summary slice (`summary::build::slice`).
     pub arm_live: crate::pts::FxHashSet<NodeId>,
+    /// The gate copies of a name's read inside an `if` arm -> the node read
+    /// (`Gen::live_gate`, `Gen::presence_read`). A copy is made after its
+    /// source and nothing else writes it, so following the map ends at the
+    /// ungated node (rule R-GATE-CALLEE).
+    pub gate_src: FxHashMap<NodeId, GateSrc>,
     /// Receiver nodes of the index stores' `Cons::LenIndex` rules.
     pub len_index_stores: crate::pts::FxHashSet<NodeId>,
     /// Receiver node of a `pop` or a generic permutation (`Cons::LenIndex`
@@ -2619,6 +2660,26 @@ pub struct Model {
     /// positional token back (`spread_positional`), looked at again in
     /// `settle_spread_other`.
     pub spread_other_held: Vec<(Tok, NodeId)>,
+    /// Rule R-SPREAD-REST: per rest array token, the spread calls that bind
+    /// it by position (`Cons::RestSpread` arrived with the token); every
+    /// index slot of the token, born before or after, is bound to each
+    /// (`Model::rest_spread_slot`).
+    pub(crate) rest_spread_srcs: FxHashMap<Tok, Vec<crate::solve::RestSpreadSrc>>,
+    /// Rule R-SPREAD-REST: the (call binding, index) pairs already bound.
+    pub(crate) rest_spread_bound: crate::pts::FxHashSet<(crate::solve::RestSpreadSrc, u32)>,
+    /// Rule R-SPREAD-REST: the binding stores that put every value a
+    /// positional spread yields into the rest array's elements. Each value
+    /// stands at the index its position gives (the slots take them one by
+    /// one), so the store moves no element: the array stays index-exact.
+    pub(crate) rest_spread_sites: crate::pts::FxHashSet<SiteId>,
+    /// Negative controls of rule R-SPREAD-REST (`PERRY_FACTS_SABOTAGE=`):
+    /// `restspread`: the rule is off (a spread call stores every argument
+    /// at an unknown index of the rest array). `restspread-other`: an index
+    /// takes no value of a spread operand that has no positions (a Set, a
+    /// generator). `restspread-any`: the rest array's elements do not take
+    /// the spread's values. `restspread-swap`: index `j` reads the position
+    /// after its own.
+    pub rest_spread_sabotage: u8,
     /// DEADFN15: the function whose rest parameter makes template `tm`.
     pub rest_owner: std::collections::HashMap<TmplId, FnIdx>,
     /// DEADFN15: the function and loop depth of each source call site.
@@ -2667,6 +2728,17 @@ pub struct Model {
     pub(crate) objtag_probed: crate::pts::FxHashSet<Tok>,
     pub(crate) objtag_watch: crate::pts::FxHashMap<Tok, Vec<NodeId>>,
     pub(crate) objtag_sink: Option<NodeId>,
+    /// Rule R-KEY-OBJECT (`Model::key_objects`): objects whose
+    /// ToPropertyKey may be other than "[object Object]" (`objkey_open`),
+    /// the objects probed, per object of a chain the (key side node,
+    /// key object) pairs that took the name, the side node of each key
+    /// node, and the (key node, object) pairs the side node answers for.
+    pub(crate) objkey_open: crate::pts::FxHashSet<Tok>,
+    pub(crate) objkey_probed: crate::pts::FxHashSet<Tok>,
+    pub(crate) objkey_value_of: crate::pts::FxHashSet<Tok>,
+    pub(crate) objkey_watch: crate::pts::FxHashMap<Tok, Vec<(NodeId, Tok)>>,
+    pub(crate) objkey_node: crate::pts::FxHashMap<NodeId, NodeId>,
+    pub(crate) objkey_done: crate::pts::FxHashSet<(NodeId, Tok)>,
     pub(crate) regexp_pending: crate::pts::FxHashMap<Tok, Vec<(Tok, NodeId)>>,
     pub(crate) regexp_pending_recs: crate::pts::FxHashSet<Tok>,
     /// Rule M8: each regex literal template whose `source` is its pattern
@@ -2692,6 +2764,19 @@ pub struct Model {
     /// token born as a copy of other Arrays' indices, and the length
     /// interval it is born with.
     pub arr_copy_birth: FxHashMap<Tok, Iv>,
+    /// Rule R-STR-FINITE (i) (`Model::str_at`): the (receiver, key, result)
+    /// triples that carry `Cons::StrAt`, and the (key, result) pairs whose
+    /// String receivers it answers for.
+    pub(crate) str_at_done: crate::pts::FxHashSet<(NodeId, NodeId, NodeId)>,
+    pub(crate) str_at_keys: crate::pts::FxHashSet<(NodeId, NodeId)>,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=strfinite`): an index read
+    /// of a String is any one-unit String, a `replace` is exact for one
+    /// constant per operand only (rule R-STR-FINITE off).
+    pub str_finite_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=borniter`): an iterator a
+    /// realm declaration makes is an opaque object of its prototype (rule
+    /// R-BORN-ITER off).
+    pub born_iter_sabotage: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=copylen`): a copy is born
     /// one longer than its source (rule COPY-LEN).
     pub copy_len_sabotage: bool,
@@ -2751,6 +2836,14 @@ pub struct Model {
     /// (`Model::this_acts_on`) and the method node lists none
     /// (`Model::this_callable`): a method's `this` holds no receiver.
     pub thiscallable_sabotage: bool,
+    /// Negative control `PERRY_FACTS_SABOTAGE=gencallee`: a call site's
+    /// callee set takes a generator object for the body of its step
+    /// closure (`derive::callee::callee_set`).
+    pub gencallee_sabotage: bool,
+    /// Negative control `PERRY_FACTS_SABOTAGE=gencall`: a generator object
+    /// is called as the function its step closure is
+    /// (`Model::generator_object`).
+    pub gencall_sabotage: bool,
     /// Negative control `PERRY_FACTS_SABOTAGE=effectread`: a declared
     /// effect's read of one key on a node gets the read node of another.
     pub effectread_sabotage: bool,
@@ -2840,6 +2933,11 @@ pub struct Model {
     /// function value without outer terms is one template token
     /// `Func(g, NO_CTX)` for every run of its enclosing body again.
     pub fnbirth_off: bool,
+    /// Negative control (`PERRY_FACTS_GATE_CALLEE=0`, or
+    /// `PERRY_FACTS_SABOTAGE=gatecallee`): rule R-GATE-CALLEE off, a call
+    /// through a DEADARM gate copy of a plain callee holder has one run
+    /// per function token for every caller run again.
+    pub gate_callee_off: bool,
     /// Negative control (`PERRY_FACTS_ARGSRUN=0`, or
     /// `PERRY_FACTS_SABOTAGE=argsrun`): rule R-ARGS-RUN off, the no-context
     /// run's rest array / `arguments` object is the template token again
@@ -2892,6 +2990,9 @@ pub struct Model {
     /// that may be a Number beside String constants reads under the site's
     /// shape (rule MIXED-KEY off).
     pub mixed_key_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=keyobject`): an object key
+    /// is the general key (rule R-KEY-OBJECT off).
+    pub key_object_sabotage: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=accbfn`): `__defineGetter__`
     /// on a builtin function under a computed key installs an any-key
     /// accessor (rule ACC-KEY-BFN off).
@@ -3027,6 +3128,9 @@ pub struct Model {
     pub json_name_text_sabotage: bool,
     /// Negative control: skip the iterator protocol call.
     pub iter_record_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=jsonown`): an object whose
+    /// `toJSON` may be not callable has no value read by JSON.
+    pub json_own_sabotage: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=usingdispose`): a `using`
     /// disposal calls only the method HIR names, not the symbol-keyed one.
     pub using_dispose_sabotage: bool,
@@ -3134,6 +3238,22 @@ pub struct Model {
     /// NUMAPP: a numeric name). Rule R-MAP-KEYS: a descriptor map whose
     /// every add is one of these holds the keys those stores name.
     pub adds_by_key: FxHashMap<TmplId, u32>,
+    /// Rule R-SHARED-RELAY (`solve/store_relay.rs`): the relay of each store
+    /// name (interned set of the receiver, key, site, throw region).
+    pub store_relays: FxHashMap<(u64, Key, SiteId, NodeId), StoreRelay>,
+    /// While a relay is made: the store applications `store_into` counted,
+    /// (object of the set, kind, template, key), and the object being
+    /// stored into.
+    pub store_relay_rec: Option<Vec<(Tok, u8, TmplId, Atom)>>,
+    pub store_relay_cur: Tok,
+    /// Relays made and store applications that went through one
+    /// (`Stats::store_relays`, `Stats::store_relay_uses`).
+    pub store_relay_made: u64,
+    pub store_relay_uses: u64,
+    /// Negative control of rule R-SHARED-RELAY
+    /// (`PERRY_FACTS_SABOTAGE=storerelay`): every store application is
+    /// direct.
+    pub store_relay_sabotage: bool,
     /// The keys a named data descriptor created after birth on a template's
     /// objects (rule D2, ECMA-262 10.1.6.3 step 2): data under the
     /// descriptor's attributes (absent = false: non-writable, non-enumerable,
@@ -3683,6 +3803,12 @@ pub struct Model {
     /// 23.1.3.36 step 3): a callee without [[Call]] is no throw there, the
     /// result is the String of Object.prototype.toString (20.1.3.6).
     pub tostring_join_calls: crate::pts::FxHashSet<CallId>,
+    /// The runtime's own runs of a step closure: the first run of an async
+    /// activation and each resume after an `await` or an async generator's
+    /// queue (`Gen::async_callback`). No program call: the callee is the
+    /// suspended body itself (ECMA-262 27.7.5.3 Await steps 3-5, 27.6.3.x),
+    /// which R-GEN-NOT-CALLABLE lets run (`Model::generator_object`).
+    pub step_calls: crate::pts::FxHashSet<CallId>,
     /// What `Array.prototype.<name>` does to a receiver `t` that is no
     /// array beyond its indices (`non_array_this`): it reads only `t`
     /// (`length`, ToPrimitive of it, the length store, an index delete,
@@ -4313,7 +4439,7 @@ pub struct Model {
     /// Runs of one function value (`bind_layout_run`): (call, function
     /// token, receiver, receiver primitives, the value), checked again once
     /// the worklist is empty (`settle_val_runs`).
-    pub val_runs: Vec<(CallId, Tok, Option<Tok>, u16, u32)>,
+    pub val_runs: Vec<(CallId, Tok, Option<Tok>, u16, crate::summary::RunVal)>,
     /// (call, body token) run once with every key.
     pub for_in_any: crate::pts::FxHashSet<(CallId, Tok)>,
     /// The atom count when the fixpoint started (`solve_fixpoint`): the
@@ -4615,6 +4741,9 @@ pub struct Model {
     /// Accesses that can reach that shape, including accesses preceding
     /// installation in worklist order. Replayed on the first install.
     pub symbol_uses: crate::pts::FxHashMap<Tok, crate::pts::FxHashSet<(Tok, ChainAct)>>,
+    /// By (getter or setter node of `symbol_descriptors`, receiver layout):
+    /// the one call that runs it, and that call's receiver node.
+    pub symbol_calls: crate::pts::FxHashMap<(NodeId, u32), (CallId, NodeId)>,
     pub ordinary_def_holders: crate::pts::FxHashMap<((NodeId, NodeId), Tok, Key), NodeId>,
     pub global_sym_def_done: crate::pts::FxHashSet<(NodeId, NodeId)>,
     /// E5 exact key set: per computed-key define on the global object
@@ -5629,6 +5758,16 @@ pub enum CopyEdgeSabotage {
     /// `submemo-dropped`: a target that left a member out earlier counts as
     /// holding what it was sent (rule SUBSET-EDGE, `Model::subset_learn`).
     Dropped,
+}
+
+/// The source of a gate copy (`Model::gate_src`).
+#[derive(Clone, Copy, Debug)]
+pub struct GateSrc {
+    /// The node the copy reads.
+    pub from: NodeId,
+    /// The arm's `live` node that opens the gate (`Gen::live_gate`); none if
+    /// the tested value itself does (`Gen::presence_read`).
+    pub live: Option<NodeId>,
 }
 
 /// The order nodes leave the worklist (test-only; FIFO by default).

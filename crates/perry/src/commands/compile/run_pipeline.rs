@@ -16,6 +16,7 @@ use super::*;
 use super::helpers::backend_disabled_msg;
 
 use anyhow::{anyhow, bail, Context, Result};
+use perry_parser::reads;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -173,19 +174,30 @@ fn compile_target(
 
     // Tier 2.x: package.json + perry.toml + i18n + google_auth config
     // loading lifted into compile/host_config.rs::apply_pkg_and_toml_config.
+    let mut collect =
+        |ctx: &mut _| collect::run(&args, ctx, format, &mut parse_cache, &project_root, verbose);
     let collect::Collected {
         i18n_config,
         i18n_translations,
         progress,
         bundled_extensions,
-    } = collect::run(
-        &args,
-        &mut ctx,
-        format,
-        &mut parse_cache,
-        &project_root,
-        verbose,
-    )?;
+    } = match collect_modules::record::Check::requested() {
+        None => collect(&mut ctx)?,
+        Some(check) => {
+            let mut recorded = |ctx: &mut CompilationContext| {
+                reads::begin_build();
+                ctx.walk_records = Some(Default::default());
+                let (collected, session) = reads::capture(|| collect(ctx));
+                let records = collect_modules::record::take(ctx, session);
+                anyhow::Ok((collected?, records.expect("a recorded program")))
+            };
+            let (collected, first) = recorded(&mut ctx)?;
+            let mut rebuilt = context::create(&args, opt_report_format)?.ctx;
+            let (_, again) = recorded(&mut rebuilt)?;
+            check.report(&ctx, &first, &again)?;
+            collected
+        }
+    };
     if std::env::var("PERRY_COLLECT_ONLY").ok().as_deref() == Some("1") {
         collect_modules::reexport_prune::write_graph(&mut ctx, &args.input.canonicalize()?)?;
         return Ok(CompileResult {
@@ -682,6 +694,7 @@ fn compile_target(
         class_proven_this_tower_methods: &class_proven_this_tower_methods,
         compiled_features: &compiled_features,
         ctx: &ctx,
+        edges: super::resolve::edges::Edges::new(&ctx),
         deferred_namespace_export_targets: &deferred_namespace_export_targets,
         deferred_readiness: &deferred_readiness,
         disable_buffer_fast_path,
@@ -813,6 +826,7 @@ fn compile_target(
         static_shape_started,
         args.native_dynamic_layouts,
         &layout_bands,
+        args.output_type == "executable",
         target.as_deref(),
     )?;
     let realm_reach = realm_reach::close(&ctx)?;

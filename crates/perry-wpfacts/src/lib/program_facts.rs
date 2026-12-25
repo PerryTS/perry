@@ -51,11 +51,10 @@ impl ProgramFacts {
     }
 
     /// The digest of the facts module `path` can observe (its own templates
-    /// and the templates in its sites' receiver sets). Goes into the
-    /// module's object-cache key (design section 7).
+    /// and the templates in its sites' receiver sets), to compare two solves.
     pub fn digest_for(&self, path: &str) -> u64 {
         match self.module_index(path) {
-            Some(i) => self.module_digests[i],
+            Some(i) => dump::module_digests(self)[i],
             None => 0,
         }
     }
@@ -354,6 +353,11 @@ pub(super) fn solve_counters(m: &model::Model) -> Vec<String> {
         slots,
         m.index_slot_merges
     )];
+    // R-SHARED-RELAY: relays made, store applications that were one edge.
+    v.push(format!(
+        "# store-relays made={} uses={}",
+        m.store_relay_made, m.store_relay_uses
+    ));
     // NATIVE-SITE: nodes the widened builtin runs share, and those of a run.
     let shared = m.nodes.iter().filter(|n| n.native_shared());
     let framed = shared.clone().filter(|n| n.frame != 0).count();
@@ -366,7 +370,7 @@ pub(super) fn solve_counters(m: &model::Model) -> Vec<String> {
     for i in &m.sum.insts {
         let e = by.entry(i.f).or_default();
         e.0 += 1;
-        if i.val != u32::MAX {
+        if i.val != crate::summary::RunVal::Any {
             e.1 += 1;
         }
     }
@@ -629,7 +633,7 @@ pub(super) fn solve_counters(m: &model::Model) -> Vec<String> {
         for (k, &i) in &m.sum.inst_key {
             let e = fk.entry(m.sum.insts[i as usize].f).or_default();
             e[(k.0 as usize).min(7)] += 1;
-            if k.3 != crate::summary::NO_VAL {
+            if k.3 != crate::summary::RunVal::Any {
                 e[8] += 1;
             }
         }

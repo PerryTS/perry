@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Native gate runner: C and TypeScript kernels K1-K9, instructions and time per op.
+"""Native gate runner: C, TypeScript, native TypeScript and Rust kernels, instructions and time per op.
 
 Builds kernels.c with clang (Homebrew llvm@23 or llvm@22 if present, else cc) and kernels.ts
 with Perry, runs each kernel at two iteration counts and takes the difference,
 so startup and setup cancel. Two limits block under --gate: instructions retired
 per op and CPU time per op, each as Perry over C. Time is the best of N runs,
 with the C and Perry runs interleaved so a burst of load from other processes
-hits both sides; the load average is recorded beside every kernel.
+hits both sides; the load average is recorded beside every kernel. For the kernels
+in native.ts, native TypeScript is held to the same limits against C and Rust.
 
   run_gate.py                         measure every kernel, write results.json
   run_gate.py --kernels k2_seq_u32    measure a subset
@@ -34,6 +35,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
 C_SRC = os.path.join(HERE, "kernels.c")
 TS_SRC = os.path.join(HERE, "kernels.ts")
+RUST_SRC = os.path.join(HERE, "kernels.rs")
+NATIVE_SRC = ("native.ts", "native-main.ts")
+MEMORY_PACKAGE = os.path.join(REPO, "packages", "perry-native")
 # The LLVM Perry links first: a kernel's ratio should not measure two compilers'
 # worth of optimizer changes.
 HOMEBREW_CLANGS = ("/opt/homebrew/opt/llvm@23/bin/clang", "/opt/homebrew/opt/llvm@22/bin/clang")
@@ -67,6 +71,8 @@ KERNELS = [
     ("k8_log_append", 200000, False),
     ("k9_btree", 200000, True),
 ]
+# Kernels with a native TypeScript version (native.ts) and one in Rust.
+NATIVE = ("k1_private", "k2_seq_u32", "k3_fnv64", "k5_row_field", "k7_filter_sum", "k9_btree")
 UNSUPPORTED_TS = {
     "k8_log_append": (
         "Perry's Atomics.add is not atomic across parallelMap threads: summing the "
@@ -127,11 +133,28 @@ def perry_bin():
     return os.path.join(REPO, "target", "perry-dev", "perry")
 
 
-def build_ts(out_path):
+def build_rust(out_path):
+    cpu = "apple-m1" if platform.machine() == "arm64" else "native"
+    cmd = ["rustc", "--edition=2021", "-Copt-level=3", f"-Ctarget-cpu={cpu}", "-o", out_path, RUST_SRC]
+    r = run(cmd)
+    if r.returncode != 0:
+        sys.exit("Rust build failed:\n" + r.stderr)
+
+
+def build_native(work, out_path):
+    """native-main.ts, next to the memory package it imports."""
+    for name in NATIVE_SRC:
+        shutil.copy(os.path.join(HERE, name), work)
+    shutil.copytree(MEMORY_PACKAGE, os.path.join(work, "node_modules", "@perryts", "native"),
+                    ignore=shutil.ignore_patterns("node_modules"))
+    build_ts(out_path, os.path.join(work, NATIVE_SRC[1]))
+
+
+def build_ts(out_path, source=TS_SRC):
     perry = perry_bin()
     if not os.path.exists(perry):
         sys.exit(f"perry not found at {perry}; set PERRY_BIN")
-    cmd = [perry, "compile", TS_SRC, "-o", out_path]
+    cmd = [perry, "compile", source, "-o", out_path]
     # Pin the runtime archives to the build being measured, next to perry.
     env = dict(os.environ, PERRY_RUNTIME_DIR=os.path.dirname(os.path.abspath(perry)))
     r = run(cmd, cwd=os.path.dirname(out_path), env=env)
@@ -257,6 +280,11 @@ def measure(args):
     ts_bin = os.path.join(work, "kernels_ts")
     if any(ts for _, _, ts in KERNELS if ts):
         build_ts(ts_bin)
+    native_bin = os.path.join(work, "kernels_native")
+    rust_bin = os.path.join(work, "kernels_rust")
+    if any(not args.kernels or name in args.kernels for name in NATIVE):
+        build_native(work, native_bin)
+        build_rust(rust_bin)
     results = {}
     load_start = load_avg()
     for name, n1, ts_ok in KERNELS:
@@ -266,6 +294,9 @@ def measure(args):
         sides = {"c": (c_bin, c_n1)}
         if ts_ok:
             sides["ts"] = (ts_bin, n1)
+        if name in NATIVE:
+            sides["native"] = (native_bin, c_n1)
+            sides["rust"] = (rust_bin, c_n1)
         got, load = measure_group(sides, name)
         entry = {"n1": n1, "n2": 2 * n1, "c_n1": c_n1, "c_n2": 2 * c_n1,
                  "loadavg": load, "c": got["c"]}
@@ -277,6 +308,16 @@ def measure(args):
             entry["ratio_time"] = ratio(ts["ns_per_op"], got["c"]["ns_per_op"])
         else:
             entry["ts"] = {"unsupported": UNSUPPORTED_TS.get(name, "no TypeScript version")}
+        if name in NATIVE:
+            native = entry["native"] = got["native"]
+            entry["rust"] = got["rust"]
+            for other in ("c", "rust"):
+                for key in ("checksum_n1", "checksum_n2"):
+                    if got[other][key] != native[key]:
+                        sys.exit(f"{name}: checksum mismatch: {other} {got[other][key]!r} vs native {native[key]!r}")
+                entry[f"native_{other}_ratio_instructions"] = ratio(
+                    native["instructions_per_op"], got[other]["instructions_per_op"])
+                entry[f"native_{other}_ratio_time"] = ratio(native["ns_per_op"], got[other]["ns_per_op"])
         results[name] = entry
         print_row(name, entry)
     doc = {
@@ -315,6 +356,13 @@ def print_row(name, e):
     else:
         line += " | TS unsupported: " + e["ts"]["unsupported"]
     print(line, flush=True)
+    if "native" in e:
+        native, rust = e["native"], e["rust"]
+        print(f"{'':16s} native {native['instructions_per_op']:.1f} instr/op {native['ns_per_op']:.2f} ns/op"
+              f" | Rust {rust['instructions_per_op']:.1f} instr/op {rust['ns_per_op']:.2f} ns/op"
+              f" | native/C instr {e['native_c_ratio_instructions']:.3f} time {e['native_c_ratio_time']:.3f}"
+              f" | native/Rust instr {e['native_rust_ratio_instructions']:.3f} time {e['native_rust_ratio_time']:.3f}",
+              flush=True)
 
 
 def gate_failures(results, max_ratio, max_time_ratio):
@@ -335,6 +383,13 @@ def gate_failures(results, max_ratio, max_time_ratio):
             elif r < 1 / limit:
                 fails.append(f"{name}: {metric} ratio {r:.3f} < {1 / limit:.3f}: faster than C, "
                              "a benchmark error until explained")
+        if "native" not in e:
+            continue
+        for other in ("c", "rust"):
+            for metric, key, limit in (("instruction", "instructions", max_ratio), ("time", "time", max_time_ratio)):
+                r = e[f"native_{other}_ratio_{key}"]
+                if r > limit:
+                    fails.append(f"{name}: native against {other}: {metric} ratio {r:.3f} > {limit:.2f}")
     return fails
 
 

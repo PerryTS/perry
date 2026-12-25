@@ -1,4 +1,5 @@
 use super::*;
+use std::fs;
 
 fn write(dir: &Path, name: &str, source: &str) {
     let path = dir.join(name);

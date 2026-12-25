@@ -79,7 +79,13 @@ impl<'a> Gen<'a> {
                 dst: g,
             },
         );
-        self.live_gates.insert(g, l);
+        self.m.gate_src.insert(
+            g,
+            crate::model::GateSrc {
+                from: n,
+                live: Some(l),
+            },
+        );
         g
     }
 
@@ -95,9 +101,8 @@ impl<'a> Gen<'a> {
     /// callee's own effects (`summary/compose.rs`), found by the function
     /// the callee node holds. Such a call counts as run, as it did.
     pub(crate) fn callee_gate(&mut self, fx: &Fx, n: NodeId) -> NodeId {
-        if fx.live.is_some() && self.live_gates.get(&n) == fx.live.as_ref()
-            || self.dead_arm_call_sabotage
-        {
+        let gated = fx.live.is_some() && self.m.gate_src.get(&n).is_some_and(|s| s.live == fx.live);
+        if gated || self.dead_arm_call_sabotage {
             return n;
         }
         self.live_gate(fx, n)
@@ -183,6 +188,13 @@ impl<'a> Gen<'a> {
                 test,
                 from: n,
                 dst: g,
+            },
+        );
+        self.m.gate_src.insert(
+            g,
+            crate::model::GateSrc {
+                from: n,
+                live: None,
             },
         );
         g

@@ -1,4 +1,5 @@
 use super::*;
+use std::fs;
 
 fn checkout(root: &Path, version: &str) {
     fs::create_dir_all(root.join("crates/perry-runtime")).unwrap();

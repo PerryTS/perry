@@ -1317,7 +1317,14 @@ pub(crate) fn class_birth_shape(class_id: u32) -> ShapeId {
 /// (0: none). Receivers carry words, never identities: a holder or record
 /// lookup for the birth layout goes through this, not [`class_birth_shape`].
 pub(crate) fn class_birth_word(class_id: u32) -> LayoutWord {
-    class_declaration(class_id).map_or(LayoutWord(0), |d| d.birth_layout_word)
+    class_declaration(class_id).map_or(LayoutWord(0), |d| {
+        debug_assert_ne!(
+            d.birth_layout_word.0,
+            perry_abi::LAYOUT_WORD_UNFIXED,
+            "a class declaration is read before `main` filled its layout word"
+        );
+        d.birth_layout_word
+    })
 }
 
 /// Does class `class_id` declare a computed instance member?

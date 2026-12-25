@@ -63,6 +63,8 @@ pub(crate) struct SocketFields {
     /// Coalesce resume requests until the scheduled nextTick runs.
     pub resume_scheduled: bool,
     pub need_drain: bool,
+    /// The state holds the [`super::payload_provider::WRITE`] resource.
+    pub write_resource: bool,
     pub bytes_read: u64,
     pub bytes_written: u64,
     pub queued: usize,
@@ -97,7 +99,7 @@ pub(crate) struct TlsLayer {
     pub session: Box<dyn TlsSessionOps>,
     /// Runs the session after a socket event. Set by the install functions,
     /// so the plain socket paths reach the TLS driver only through a layer.
-    pub drive: fn(f64),
+    pub drive: fn(f64, bool),
     pub servername: String,
     pub verify: bool,
     pub config: crate::TlsClientConfigData,
@@ -170,6 +172,7 @@ pub(crate) struct ServerFields {
     pub cluster: Option<perry_ffi::turnloop_net::ClusterRegistration>,
     pub local: Option<SocketAddr>,
     pub path: Option<String>,
+    pub socket_file: Option<crate::listen_args::SocketFile>,
     pub async_id: u64,
     pub allow_half_open: bool,
     pub pause_on_connect: bool,

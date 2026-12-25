@@ -151,7 +151,9 @@ pub(crate) fn pipe(owner: f64, dest: f64, options: f64) -> f64 {
     }
     listen(dest.get(), "drain", on_drain.get(), false);
     events::emit(dest.get(), "pipe", &[owner.get()]);
-    socket::flow(owner.get());
+    // A full destination resumes the source with its `'drain'`.
+    let full = get(dest.get(), "writableNeedDrain").to_bits() == JsValue::TRUE.bits();
+    socket::set_paused(owner.get(), full);
     dest.get()
 }
 pub(crate) fn unpipe(owner: f64, dest: f64) -> f64 {

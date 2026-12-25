@@ -124,6 +124,7 @@ pub(crate) extern "C" fn sink(completion: *const tl::NetCompletion) {
                     && !payload.ext.tls_parent
                     && payload.ext.coalesced_users.is_empty()
                     && !payload.ext.need_drain
+                    && !payload.ext.write_resource
                     && payload.ext.drain_end.is_none()
                 {
                     if tl::link_snapshot_handle(&mut payload.core, window.link).is_some() {
@@ -230,7 +231,7 @@ pub(crate) extern "C" fn sink(completion: *const tl::NetCompletion) {
             // these reads do not retain the borrowed metadata.
             let bytes = unsafe { event.bytes() };
             if event.flags & tl::NET_FLAG_PLAINTEXT == 0 && super::payload_tls::installed(link) {
-                super::payload_tls::receive(owner.get(), bytes);
+                super::payload_tls::receive(owner.get(), bytes, true);
                 return;
             }
             // SAFETY: The retained link belongs to this agent; projection checks family/open
@@ -247,7 +248,7 @@ pub(crate) extern "C" fn sink(completion: *const tl::NetCompletion) {
         tl::NET_EOF => eof(owner.get()),
         tl::NET_WROTE => {
             if super::payload_tls::installed(link) {
-                super::payload_tls::wrote(owner.get(), event.len);
+                super::payload_tls::wrote(owner.get(), event.len, false);
             } else {
                 wrote(
                     owner.get(),
@@ -471,12 +472,22 @@ pub(crate) fn connected(owner: f64) {
     }
     let state = scope.root_nanbox(socket::state(owner.get()));
     let connect = scope.root_nanbox(p::record_get(state.get(), provider::CONNECT));
-    events::emit_in(connect.get(), owner.get(), "connect", &[]);
+    // A TLS socket around a socket that was connecting repeats its 'connect'.
+    // SAFETY: the retained link belongs to this agent; the returned JS owner is
+    // rooted before any allocation.
+    let raw = scope.root_nanbox(unsafe { np::link_event_owner(link) }.unwrap_or(owner.get()));
+    events::emit_in(connect.get(), raw.get(), "connect", &[]);
     provider::retire(connect.get());
     if !matches(link, &snapshot) {
         return;
     }
-    events::emit(owner.get(), "ready", &[]);
+    if raw.get().to_bits() != owner.get().to_bits() {
+        events::emit(owner.get(), "connect", &[]);
+        if !matches(link, &snapshot) {
+            return;
+        }
+    }
+    events::emit(raw.get(), "ready", &[]);
     if !matches(link, &snapshot) {
         return;
     }
@@ -490,34 +501,43 @@ pub(crate) fn eof(owner: f64) {
     if super::payload_tls::handshaking(link) {
         return super::payload_tls::hang_up(owner.get());
     }
+    if end_reading(owner.get()) {
+        socket::queue_read_end(owner.get());
+    }
+}
+
+/// Node's `onEofChunk`: nothing more is read, and `'readable'` tells it.
+/// `false` when that was known, or a listener closed the socket.
+pub(crate) fn end_reading(owner: f64) -> bool {
+    let scope = TransientRootScope::enter();
+    let owner = scope.root_nanbox(owner);
+    let link = socket::link(owner.get());
     // SAFETY: Receipt only marks the callback-free transport state. Deliver
     // end on the existing generation-bound nextTick, like endReadableNT,
     // so promise continuations cannot overtake the deferred writable end.
     let undecoded = unsafe {
         let Ok(payload) = p::socket_ptr(link) else {
-            return;
+            return false;
         };
         let fields = &mut (*payload).ext;
         if fields.read_ended {
-            return;
+            return false;
         }
         fields.read_ended = true;
         std::mem::take(&mut fields.undecoded)
     };
     let Some(snapshot) = snapshot(link) else {
-        return;
+        return false;
     };
     if !undecoded.is_empty() {
         super::payload_delivery::flush_undecoded(owner.get(), undecoded);
         if !eof_owner_matches(owner.get(), link, &snapshot) {
-            return;
+            return false;
         }
     }
     // Readable.onEofChunk notifies even a flowing socket before endReadableNT.
     events::emit(owner.get(), "readable", &[]);
-    if eof_owner_matches(owner.get(), link, &snapshot) {
-        socket::queue_read_end(owner.get());
-    }
+    eof_owner_matches(owner.get(), link, &snapshot)
 }
 
 pub(crate) fn emit_eof(owner: f64) {
@@ -585,6 +605,8 @@ fn eof_owner_matches(owner: f64, link: OwnerLink, snapshot: &tl::HandleSnapshot)
 
 unsafe extern "C" {
     fn js_queue_next_tick(callback: i64);
+    fn js_async_hooks_provider_enter(async_id: u64);
+    fn js_async_hooks_provider_leave(async_id: u64);
 }
 
 /// Like readable's endWritableNT, do not end inside the end event. Only the
@@ -619,7 +641,11 @@ fn queue_eof_end(owner: f64, link: OwnerLink, snapshot: &tl::HandleSnapshot) {
         for (index, part) in parts.into_iter().enumerate() {
             perry_ffi::set_closure_capture_f64(closure, index as u32 + 1, part as f64);
         }
+        // What this end makes, such as 'finish', belongs to the socket.
+        let resource = provider::id(provider::resource(owner.get()));
+        js_async_hooks_provider_enter(resource);
         js_queue_next_tick(job.get());
+        js_async_hooks_provider_leave(resource);
     }
 }
 
@@ -670,6 +696,7 @@ pub(crate) fn wrote(owner: f64, user: u64, len: usize, queued: usize, sync: bool
             && (user == 0 || payload.ext.tls.is_none())
             && payload.ext.coalesced_users.is_empty()
             && !payload.ext.need_drain
+            && !payload.ext.write_resource
             && payload.ext.drain_end.is_none()
         {
             if tl::link_snapshot_handle(&mut payload.core, link).is_none() {
@@ -729,7 +756,8 @@ pub(crate) fn wrote(owner: f64, user: u64, len: usize, queued: usize, sync: bool
         .into_iter()
         .map(|user| scope.root_nanbox(socket::take_callback(owner.get(), user)))
         .collect::<Vec<_>>();
-    let resource = scope.root_nanbox(provider::resource(owner.get()));
+    let resource = scope.root_nanbox(provider::write_resource(owner.get()));
+    let settled = scope.root_nanbox(provider::settle_writes(owner.get()));
     // SAFETY: The retained link belongs to this agent; projection checks family/open lifecycle, and
     // field/core access ends before allocation or JS.
     let drain = unsafe {
@@ -744,7 +772,7 @@ pub(crate) fn wrote(owner: f64, user: u64, len: usize, queued: usize, sync: bool
         })
     };
     if drain {
-        events::emit(owner.get(), "drain", &[]);
+        events::emit_in(resource.get(), owner.get(), "drain", &[]);
     }
     // Node emits drain before the completed write callbacks. They are already
     // successful completions, including if the drain listener closed its old
@@ -752,6 +780,7 @@ pub(crate) fn wrote(owner: f64, user: u64, len: usize, queued: usize, sync: bool
     for callback in callbacks {
         call_write_callback(callback.get(), (!sync).then_some(&resource));
     }
+    provider::retire(settled.get());
     finish_drained_end(owner.get(), link);
 }
 

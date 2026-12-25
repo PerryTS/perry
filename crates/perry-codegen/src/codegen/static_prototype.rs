@@ -1,5 +1,6 @@
 //! Complete candidates for lazy declaration holders. No object is built here.
 use super::{BirthProto, BirthShape, ConstFnBirth, ModuleBirth};
+use crate::layout_ordinals::StaticWord;
 use std::collections::{HashMap, HashSet};
 
 pub(crate) fn collect(
@@ -303,7 +304,7 @@ pub(crate) fn chain(
     ctx: &crate::expr::FnCtx<'_>,
     class: &str,
     method: &str,
-) -> Option<Vec<(u32, u32)>> {
+) -> Option<Vec<(u32, StaticWord)>> {
     let mut name = class.to_string();
     let mut result = Vec::new();
     let mut seen = HashSet::new();
@@ -357,7 +358,7 @@ pub(crate) fn super_chain(
     ctx: &crate::expr::FnCtx<'_>,
     class: &str,
     method: &str,
-) -> Option<(Vec<(u32, u32)>, String)> {
+) -> Option<(Vec<(u32, StaticWord)>, String)> {
     let c = ctx.classes.get(class)?;
     if c.specialized_from.is_some() || c.extends_expr.is_some() {
         return None;
@@ -404,7 +405,7 @@ pub(crate) fn add_chain(
     ctx: &crate::expr::FnCtx<'_>,
     class: &str,
     keys: &[&str],
-) -> Option<Vec<(u32, u32)>> {
+) -> Option<Vec<(u32, StaticWord)>> {
     // `key_attrs` entry bits that intercept an add: accessor, non-writable,
     // private.
     const INTERCEPTS: u8 = 0x08 | 0x01 | 0x40;
@@ -484,7 +485,8 @@ pub(crate) fn inherited_lane(
         .position(|k| k == property.as_bytes())?;
     let lane = shape.constfn.iter().find(|e| e.slot as usize == slot)?;
     Some(super::static_constfn::StaticMethodLane {
-        word: (u64::from(p) << 32) | u64::from(cid),
+        word: p,
+        class_id: cid,
         slot: slot as u32,
         body: lane.symbol.strip_suffix("$info")?.to_string(),
         arity: *ctx.method_param_counts.get(&key)?,
@@ -499,7 +501,7 @@ pub(crate) fn accessor_chain(
     class: &str,
     property: &str,
     setter: bool,
-) -> Option<(String, Vec<(u32, u32)>)> {
+) -> Option<(String, Vec<(u32, StaticWord)>)> {
     let (owner, chain) = accessor_owner(ctx.classes, ctx.class_ids, class, property, setter)?;
     let body = ctx
         .methods
@@ -517,7 +519,7 @@ pub(crate) fn accessor_owner(
     class: &str,
     property: &str,
     setter: bool,
-) -> Option<(String, Vec<(u32, u32)>)> {
+) -> Option<(String, Vec<(u32, StaticWord)>)> {
     let mut name = class.to_string();
     let mut chain = Vec::new();
     let mut seen = HashSet::new();

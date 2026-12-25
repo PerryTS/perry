@@ -34,7 +34,7 @@ use super::*;
 /// the runtime never sets the word and the answer is the constant `true`: no
 /// load is emitted.
 pub(crate) fn emit_named_props_pristine(ctx: &mut FnCtx<'_>) -> String {
-    if ctx.wpfacts.typed_metadata_unwritten {
+    if ctx.wpfacts.typed_metadata_unwritten.get() {
         crate::verify_facts::consumed(
             crate::verify_facts::Fact::IndexedMetadata,
             || serde_json::json!({"typed_metadata":"unwritten"}),

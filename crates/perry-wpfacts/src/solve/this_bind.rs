@@ -92,7 +92,8 @@ impl Model {
     /// `fb_lookup_recv`). For every other value all three are no-ops.
     pub(super) fn this_acts_on(&self, t: Tok) -> bool {
         match self.toks[t as usize] {
-            TokKind::Func(..) => !self.thiscallable_sabotage,
+            // R-GEN-NOT-CALLABLE: a generator object is no function.
+            TokKind::Func(..) => !self.thiscallable_sabotage && !self.generator_object(t),
             TokKind::Top | TokKind::BuiltinFn(Native::Any) => true,
             _ => false,
         }
@@ -101,7 +102,9 @@ impl Model {
     /// R-THIS-CALLABLE: the values of the instance half (`this_calls`),
     /// listed on the method node.
     fn this_listed(&self, t: Tok) -> bool {
-        matches!(self.toks[t as usize], TokKind::Func(..)) && !self.thiscallable_sabotage
+        matches!(self.toks[t as usize], TokKind::Func(..))
+            && !self.thiscallable_sabotage
+            && !self.generator_object(t)
     }
 
     /// R-THIS-CALLABLE: the `this` half of method node `n` runs from now
@@ -146,7 +149,7 @@ impl Model {
         if !self.thiscallable_sabotage {
             let mut all = Vec::new();
             pts.sorted_into(&mut all);
-            all.retain(|&t| matches!(self.toks[t as usize], TokKind::Func(..)));
+            all.retain(|&t| self.this_listed(t));
             debug_assert_eq!(&all, out, "R-THIS-CALLABLE: the list of method node {n}");
         }
     }
@@ -204,6 +207,7 @@ impl Model {
                 }
                 self.escape(origin, r);
             }
+            TokKind::Func(..) if self.generator_object(t) => {}
             TokKind::Func(f, _) => {
                 if !self.funcs[f as usize].lexical_this {
                     self.this_lookup(t, origin);
@@ -217,7 +221,10 @@ impl Model {
     /// node binds its instance of `t` with this receiver.
     pub(super) fn this_calls(&mut self, t: Tok, origin: Tok, calls: &[CallId]) {
         if let TokKind::Func(f, _) = self.toks[t as usize] {
-            if !self.funcs[f as usize].lexical_this && self.summarized(f) {
+            if !self.funcs[f as usize].lexical_this
+                && self.summarized(f)
+                && !self.generator_object(t)
+            {
                 for &call in calls {
                     self.this_into(call, t, Some(origin));
                 }
@@ -230,7 +237,7 @@ impl Model {
     /// run a lookup's call binds (`fb_bind_run`).
     pub(super) fn fb_lookup_recv(&mut self, t: Tok, origin: Tok) {
         if let TokKind::Func(f, _) = self.toks[t as usize] {
-            if !self.funcs[f as usize].lexical_this {
+            if !self.funcs[f as usize].lexical_this && !self.generator_object(t) {
                 let n = self.fb_lookup_node(t);
                 self.add_tok(n, origin);
             }
@@ -261,6 +268,8 @@ impl Model {
                     self.unknown_callee_args(call, t, false);
                 }
             }
+            // R-GEN-NOT-CALLABLE: the call of a generator object throws.
+            TokKind::Func(..) if self.generator_object(t) => {}
             TokKind::Func(_, _) => self.bind_args(call, t),
             TokKind::Bound(_) => {
                 if self.bind_done.insert((call, t, u32::MAX)) {

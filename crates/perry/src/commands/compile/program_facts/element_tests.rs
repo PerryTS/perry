@@ -98,21 +98,21 @@ fn take_element_keyed(
 ) -> (perry_codegen::ElisionFacts, std::collections::BTreeSet<u32>) {
     use std::mem::take;
     let mut keys = std::collections::BTreeSet::new();
-    keys.extend(take(&mut e.element_reads).into_keys());
-    keys.extend(take(&mut e.number_element_reads).into_keys());
-    keys.extend(take(&mut e.int32_element_reads));
-    keys.extend(take(&mut e.element_floors).into_keys());
-    keys.extend(take(&mut e.element_keys).into_keys());
-    keys.extend(take(&mut e.key_signs).into_keys());
-    keys.extend(take(&mut e.wide_keys).into_keys());
-    keys.extend(take(&mut e.inbounds_stores));
-    keys.extend(take(&mut e.inbounds_reads).into_keys());
-    keys.extend(take(&mut e.rest_reads).into_keys());
-    keys.extend(take(&mut e.rest_writes).into_keys());
-    keys.extend(take(&mut e.quiet_elements));
-    keys.extend(take(&mut e.quiet_ta_store_keys));
-    keys.extend(take(&mut e.numeric_ta_store_keys));
-    keys.extend(take(&mut e.ta_elements).into_keys());
-    keys.extend(take(&mut e.primitive_elements));
+    keys.extend(take(e.element_reads.rows_mut()).into_keys());
+    keys.extend(take(e.number_element_reads.rows_mut()).into_keys());
+    keys.extend(take(&mut e.int32_element_reads).iter().copied());
+    keys.extend(take(e.element_floors.rows_mut()).into_keys());
+    keys.extend(take(e.element_keys.rows_mut()).into_keys());
+    keys.extend(take(e.key_signs.rows_mut()).into_keys());
+    keys.extend(take(e.wide_keys.rows_mut()).into_keys());
+    keys.extend(take(&mut e.inbounds_stores).iter().copied());
+    keys.extend(take(e.inbounds_reads.rows_mut()).into_keys());
+    keys.extend(take(e.rest_reads.rows_mut()).into_keys());
+    keys.extend(take(e.rest_writes.rows_mut()).into_keys());
+    keys.extend(take(&mut e.quiet_elements).iter().copied());
+    keys.extend(take(&mut e.quiet_ta_store_keys).iter().copied());
+    keys.extend(take(&mut e.numeric_ta_store_keys).iter().copied());
+    keys.extend(take(e.ta_elements.rows_mut()).into_keys());
+    keys.extend(take(&mut e.primitive_elements).iter().copied());
     (e, keys)
 }

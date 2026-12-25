@@ -338,12 +338,12 @@ pub unsafe extern "C" fn js_handle_method_dispatch(
 
     try_arm!(ARM_FETCH, handle, method_name, &args);
 
-    // Issue #848: StringDecoder write / end. The any-typed receiver path
+    // Issue #848: StringDecoder write / end / text. The any-typed receiver path
     // (`const dec = new StringDecoder("utf8"); dec.write(buf)` where
     // `dec`'s declared type vanishes after TS stripping in libraries that
     // re-export it) lands here. Method-name gated to avoid claiming
     // colliding handle ids whose owners have disjoint method sets.
-    if matches!(method_name, "write" | "end")
+    if matches!(method_name, "write" | "end" | "text")
         && crate::string_decoder::is_string_decoder_handle(handle)
     {
         return crate::string_decoder::dispatch_string_decoder(handle, method_name, &args);

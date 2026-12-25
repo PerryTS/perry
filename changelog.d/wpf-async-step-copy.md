@@ -1,0 +1,1 @@
+- wpfacts: a copy of a function body keeps the runtime's own runs of an async step, so an awaited step result is no longer claimed to be only undefined.

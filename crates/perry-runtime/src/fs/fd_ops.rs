@@ -44,7 +44,7 @@ pub(crate) fn validate_buffer_array(buffers_value: f64) {
     }
 }
 
-fn open_options_from_flags(flags_value: f64) -> (fs::OpenOptions, bool) {
+pub(super) fn open_options_from_flags(flags_value: f64) -> (fs::OpenOptions, bool) {
     if flags_value.is_finite() {
         let mut opts = fs::OpenOptions::new();
         let append_mode = apply_numeric_open_flags(&mut opts, flags_value as i32);
@@ -58,6 +58,17 @@ fn open_options_from_flags(flags_value: f64) -> (fs::OpenOptions, bool) {
 /// event-loop turn holding only the Rust-side flag string.
 pub(crate) fn open_options_from_flag_str(flags: &str) -> (fs::OpenOptions, bool) {
     let mut opts = fs::OpenOptions::new();
+    // node's `stringToFlags` spellings.
+    let flags = match flags {
+        "as" | "sa" => "a",
+        "as+" | "sa+" => "a+",
+        "xa" => "ax",
+        "xa+" => "ax+",
+        "xw" => "wx",
+        "xw+" => "wx+",
+        "sr+" => "rs+",
+        flags => flags,
+    };
     let append_mode = matches!(flags, "a" | "a+" | "ax" | "ax+");
     {
         match flags {
@@ -178,7 +189,7 @@ pub(crate) unsafe fn fs_open_sync_result(
 
 /// Pass `mode` to `open(2)`: the umask applies, and only an open that
 /// creates the file uses it.
-fn apply_open_mode(opts: &mut fs::OpenOptions, mode: Option<u32>) {
+pub(super) fn apply_open_mode(opts: &mut fs::OpenOptions, mode: Option<u32>) {
     #[cfg(unix)]
     if let Some(mode) = mode {
         use std::os::unix::fs::OpenOptionsExt;

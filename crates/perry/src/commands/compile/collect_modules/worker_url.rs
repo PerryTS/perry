@@ -17,6 +17,7 @@ mod cjs;
 pub(super) use cjs::filenames as cjs_filenames;
 
 /// One source-derived candidate that names a script.
+#[derive(Clone)]
 pub(crate) struct WorkerUrlCandidate {
     /// Canonical path of the module holding the literal.
     importer: PathBuf,
@@ -34,10 +35,10 @@ pub(super) fn record(
     cjs_filenames: &[String],
     lexical_path: &Path,
     canonical: &Path,
-    ctx: &mut CompilationContext,
+    ctx: &mut ModuleWalk<'_>,
 ) {
     if perry_hir::module_uses_worker_threads(hir_module) {
-        ctx.uses_worker_threads = true;
+        ctx.out.uses_worker_threads = true;
     }
     let mut sources = cjs_filenames.to_vec();
     for url in perry_hir::worker_url_literals(hir_module) {
@@ -66,7 +67,7 @@ pub(super) fn record(
         if resolved.kind != ModuleKind::NativeCompiled {
             continue;
         }
-        ctx.worker_url_candidates.push(WorkerUrlCandidate {
+        ctx.out.worker_url_candidates.push(WorkerUrlCandidate {
             importer: canonical.to_path_buf(),
             source,
             target: resolved.canonical_path,

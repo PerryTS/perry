@@ -104,7 +104,9 @@ fn widened_key_merges_a_token_the_solve_made_a_context_for() {
     // A context under a chain keyed by a string the solve made: merged.
     let atom = m.sum.n_prog_atoms as u32 + 7;
     let vc = m.sum.vctx.len() as u32;
-    m.sum.vctx.push((NO_VC, g, atom));
+    m.sum
+        .vctx
+        .push((NO_VC, g, crate::summary::RunVal::Atom(atom)));
     let made_val = ctx_tok(&mut m, g, LAY_SITE | site, vc);
     assert_eq!(m.widened_key((9, site, made_val)), (1, LAY_NONE, made_val));
     // The part decides, not the kind: the same token keeps a rule-C key

@@ -1,0 +1,1 @@
+feat(native): `benchmarks/native-gate` also measures native TypeScript (`"use native"`) against C and Rust. A sum in a native file whose loops end before it can leave the integers a double holds exactly is kept in an integer register, so LLVM vectorizes it.

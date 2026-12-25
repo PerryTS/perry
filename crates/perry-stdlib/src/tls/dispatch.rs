@@ -12,15 +12,15 @@ use perry_runtime::JSValue;
 use super::{
     dispatch_event, flow, is_closed_tls_handle, is_tls_server_handle, is_tls_socket_handle,
     js_tls_server_add_context, js_tls_server_address, js_tls_server_close,
-    js_tls_server_get_ticket_keys, js_tls_server_listen, js_tls_server_set_secure_context,
-    js_tls_server_set_ticket_keys, js_tls_socket_export_keying_material,
-    js_tls_socket_get_certificate, js_tls_socket_get_cipher, js_tls_socket_get_ephemeral_key_info,
-    js_tls_socket_get_finished, js_tls_socket_get_peer_certificate,
-    js_tls_socket_get_peer_finished, js_tls_socket_get_peer_x509_certificate,
-    js_tls_socket_get_protocol, js_tls_socket_get_session, js_tls_socket_get_shared_sigalgs,
-    js_tls_socket_get_x509_certificate, js_tls_socket_is_session_reused,
-    js_tls_socket_set_key_cert, js_tls_socket_set_max_send_fragment, nanbox_handle, nanbox_str,
-    raw_handle_value, server_tls, servers, sockets, undefined, TAG_UNDEFINED_BITS,
+    js_tls_server_get_ticket_keys, js_tls_server_set_secure_context, js_tls_server_set_ticket_keys,
+    js_tls_socket_export_keying_material, js_tls_socket_get_certificate, js_tls_socket_get_cipher,
+    js_tls_socket_get_ephemeral_key_info, js_tls_socket_get_finished,
+    js_tls_socket_get_peer_certificate, js_tls_socket_get_peer_finished,
+    js_tls_socket_get_peer_x509_certificate, js_tls_socket_get_protocol, js_tls_socket_get_session,
+    js_tls_socket_get_shared_sigalgs, js_tls_socket_get_x509_certificate,
+    js_tls_socket_is_session_reused, js_tls_socket_set_key_cert,
+    js_tls_socket_set_max_send_fragment, listen_server, nanbox_handle, nanbox_str, servers,
+    sockets, undefined, TAG_UNDEFINED_BITS,
 };
 
 /// Whether `handle` is an established server-side connection.
@@ -98,9 +98,12 @@ fn tls_socket_server_method_name_static(method: &str) -> Option<&'static [u8]> {
 
 /// `js_class_method_bind` retains the name pointer in the closure, so make a
 /// non-static forwarded property slice impossible to pass accidentally.
+///
+/// The closure names the handle with its tag: the collector must see it, or
+/// the id would be reused while the program still holds the method.
 unsafe fn bind_static_handle_method(handle: i64, method: &'static [u8]) -> f64 {
     perry_runtime::object::js_class_method_bind(
-        raw_handle_value(handle),
+        nanbox_handle(handle),
         method.as_ptr(),
         method.len(),
     )
@@ -109,7 +112,9 @@ unsafe fn bind_static_handle_method(handle: i64, method: &'static [u8]) -> f64 {
 pub fn should_dispatch_tls_handle(handle: i64, method: &str) -> bool {
     // A program can count until the last connection of a closed server ends.
     // `null` ends the loop of a program that reads a closed socket.
-    if matches!(method, "getConnections" | "read") && is_closed_tls_handle(handle) {
+    if matches!(method, "getConnections" | "read" | "_perryIteratorState")
+        && is_closed_tls_handle(handle)
+    {
         return true;
     }
     if is_tls_server_handle(handle) {
@@ -151,13 +156,13 @@ pub unsafe fn dispatch_tls_handle(handle: i64, method: &str, args: &[f64]) -> f6
     if method == "read" && is_closed_tls_handle(handle) {
         return flow::null();
     }
+    if method == "_perryIteratorState" && is_closed_tls_handle(handle) {
+        return flow::CUT;
+    }
     if is_tls_server_handle(handle) {
         match method {
             "listen" => {
-                let port = args.first().copied().unwrap_or(0.0);
-                let host_or_cb = callback_bits(args, 1);
-                let cb = callback_bits(args, 2);
-                js_tls_server_listen(handle, port, host_or_cb, cb);
+                listen_server(handle, args);
                 return nanbox_handle(handle);
             }
             "close" => {

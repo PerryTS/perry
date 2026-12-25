@@ -41,6 +41,7 @@ impl Model {
                 format!("Load key={:?} dst={:?}", self.packet_key(key), dst)
             }
             Cons::OwnValues { dst, .. } => format!("OwnValues dst={:?}", dst),
+            Cons::JsonOwn { t, .. } => format!("JsonOwn target={:?}", self.packet_token(t, packet)),
             Cons::MapEntryAt { value, dst } => format!("MapEntryAt value={value} dst={dst:?}"),
             Cons::MapKeyed { t, node, get } => format!("MapKeyed t={t} node={node:?} get={get}"),
             Cons::OwnKeys { dst } => format!("OwnKeys dst={:?}", dst),
@@ -202,6 +203,16 @@ impl Model {
             Cons::SpreadOther { dst } => format!("SpreadOther dst={:?}", dst),
             Cons::SpreadPosSrc { dst } => format!("SpreadPosSrc dst={:?}", dst),
             Cons::EventsPart { part, dst } => format!("EventsPart part={part} dst={:?}", dst),
+            Cons::RestSpread {
+                src,
+                joined,
+                foreign,
+                d,
+                region,
+            } => format!(
+                "RestSpread src={:?} joined={:?} foreign={:?} d={d} region={:?}",
+                src, joined, foreign, region
+            ),
             Cons::SpreadForeign { tm, dst } => {
                 format!("SpreadForeign tm={tm} dst={:?}", dst)
             }
@@ -673,6 +684,9 @@ impl Model {
                 search,
                 last,
             } => format!("StrIndex dst={dst:?} recv={recv:?} search={search:?} last={last}"),
+            Cons::StrAt { dst, recv, key } => {
+                format!("StrAt dst={dst:?} recv={recv:?} key={key:?}")
+            }
             Cons::StrSubstring {
                 dst,
                 recv,

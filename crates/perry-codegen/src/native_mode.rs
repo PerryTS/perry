@@ -6,6 +6,9 @@ use perry_hir::native_mode::ir::{
 };
 use std::fmt::Write;
 
+#[path = "native_mode/debug.rs"]
+mod debug;
+
 fn ty(machine: Machine) -> &'static str {
     match machine {
         Machine::I1 => "i1",
@@ -92,8 +95,10 @@ pub fn emit(module: &NativeModule, triple: &str) -> String {
     if hides_zero {
         out.push_str(MINUS_ZERO);
     }
-    if has_arenas {
-        out.push_str(ARENAS);
+    match &module.sites {
+        Some(sites) => debug::emit(sites, &mut out),
+        None if has_arenas => out.push_str(ARENAS),
+        None => {}
     }
     out.push_str(DECLARATIONS);
     out
@@ -525,11 +530,14 @@ impl Emitter<'_> {
             }
             Stmt::Break(id) => self.jump(&break_label(*id)),
             Stmt::Continue(id) => self.jump(&continue_label(*id)),
-            Stmt::Require(test) => {
+            Stmt::Require(test, report) => {
                 let (yes, no) = (self.label("ok"), self.label("stop"));
                 self.branch(test, &yes, &no);
                 self.start(&no);
-                self.line("call void @llvm.trap()");
+                match report {
+                    Some(report) => self.stop(report),
+                    None => self.line("call void @llvm.trap()"),
+                }
                 self.line("unreachable");
                 self.start(&yes);
             }
@@ -740,6 +748,15 @@ impl Emitter<'_> {
             Callee::NewArena | Callee::ArenaAllocate | Callee::FreeArena
         );
         let texts = texts.join(", ");
+        let debug = debug::function(callee).filter(|_| self.module.sites.is_some());
+        if let Some(call) = debug {
+            let call = format!("{call}({texts})");
+            if matches!(callee, Callee::Free | Callee::FreeArena) {
+                self.line(&call);
+                return String::new();
+            }
+            return self.set(&call);
+        }
         let function = match callee {
             Callee::Function(index) => &self.module.functions[index as usize],
             Callee::Allocate => {
@@ -753,6 +770,7 @@ impl Emitter<'_> {
             Callee::ArenaAllocate => {
                 return self.set(&format!("call nonnull ptr @arena_allocate({texts})"));
             }
+            Callee::CheckMemory => unreachable!("only a debug build checks memory"),
             Callee::Free | Callee::FreeArena | Callee::Move => {
                 self.line(&match callee {
                     Callee::Free => format!("call void @free({texts})"),

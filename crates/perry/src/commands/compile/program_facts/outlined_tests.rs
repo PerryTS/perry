@@ -56,7 +56,7 @@ ts = v; if (typeof module !== "undefined" && module.exports) module.exports = v;
     } else {
         "import ts from './x.cjs'; console.log(ts.make().answer);".into()
     };
-    let mut modules = BTreeMap::from([
+    let mut modules = perry_hir::ModuleMap::from([
         (
             PathBuf::from("/fixture/x.cjs"),
             lower("/fixture/x.cjs", &cjs("/fixture/x.cjs", &body)),
@@ -159,7 +159,7 @@ fn facts_input_preserves_an_outlined_factory_scope() {
         outline_entry_module(&mut module),
         OutlineOutcome::Outlined { .. }
     ));
-    let modules = BTreeMap::from([(PathBuf::from("/fixture/factory.js"), module)]);
+    let modules = perry_hir::ModuleMap::from([(PathBuf::from("/fixture/factory.js"), module)]);
     let inputs = facts_inputs(&modules);
     assert!(
         matches!(inputs[0].1, std::borrow::Cow::Borrowed(_)),

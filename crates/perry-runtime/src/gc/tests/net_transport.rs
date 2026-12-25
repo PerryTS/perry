@@ -408,6 +408,104 @@ fn n1_a_handle_holding_payload_lives_until_its_closed_is_dispatched() {
     );
 }
 
+fn listener(value: f64) -> (OwnerLink, std::net::SocketAddr) {
+    let link = np::owner_link(value, &FAMILY).unwrap();
+    // SAFETY: the payload is OPEN on this thread.
+    let addr = unsafe {
+        let c = core(value);
+        let any = "127.0.0.1:0".parse().unwrap();
+        let addr = transport::tcp_listen(c, link, any, 128, false, true).expect("listen");
+        transport::accept_start(c, link).expect("accept");
+        addr
+    };
+    (link, addr)
+}
+
+/// A connection whose accept fails is lost alone: the binding hears of no
+/// error, and the next connection arrives.
+#[cfg(unix)]
+#[test]
+fn a_failed_accept_leaves_the_listener_accepting() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _fixture = Fixture::start();
+    let _trigger = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let scope = RuntimeHandleScope::new();
+    let value = scope.root_nanbox_f64(fresh());
+    let (link, addr) = listener(value.get_nanbox_f64());
+    INSTALL_ACCEPTED.with(|f| f.set(true));
+    for _ in 0..20 {
+        let client = socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None);
+        let client = client.unwrap();
+        client.connect(&addr.into()).unwrap();
+        client.set_linger(Some(Duration::ZERO)).unwrap();
+    }
+    let client = std::net::TcpStream::connect(addr).unwrap();
+    let port = client.local_addr().unwrap().port();
+    let arrived = || {
+        let child = OwnerLink(CHILD.with(Cell::get));
+        // SAFETY: a child the sink installed stays open in this test.
+        child.0 != 0
+            && unsafe { np::link_event_owner(child) }.is_some_and(|owner| {
+                // SAFETY: as above.
+                unsafe { transport::peer_addr(core(owner), child) }
+                    .is_some_and(|peer| peer.port() == port)
+            })
+    };
+    assert!(pump_until(arrived), "the last connection must arrive");
+    assert_eq!(count(NET_ERROR, link), 0);
+}
+
+/// Without descriptors the waiting connections are closed, the loop does not
+/// keep running, and the listener accepts again when there are some.
+/// The limit is this test's alone: `panic-abort-tests` gives each a process.
+#[cfg(unix)]
+#[test]
+fn a_listener_outlives_a_shortage_of_descriptors() {
+    use std::io::Read;
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _fixture = Fixture::start();
+    let _trigger = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let scope = RuntimeHandleScope::new();
+    let value = scope.root_nanbox_f64(fresh());
+    let (link, addr) = listener(value.get_nanbox_f64());
+    let refused = socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None).unwrap();
+    // SAFETY: plain libc calls on descriptors of this test's own process.
+    let taken = unsafe {
+        let mut limit: libc::rlimit = std::mem::zeroed();
+        assert_eq!(libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit), 0);
+        limit.rlim_cur = limit.rlim_cur.min(256);
+        assert_eq!(libc::setrlimit(libc::RLIMIT_NOFILE, &limit), 0);
+        let mut taken = Vec::new();
+        loop {
+            let fd = libc::dup(0);
+            if fd < 0 {
+                break taken;
+            }
+            taken.push(fd);
+        }
+    };
+    refused.connect(&addr.into()).unwrap();
+    refused
+        .set_read_timeout(Some(Duration::from_millis(5)))
+        .unwrap();
+    let refused = std::net::TcpStream::from(refused);
+    assert!(
+        pump_until(|| match (&refused).read(&mut [0u8]) {
+            Ok(read) => read == 0,
+            Err(error) => error.kind() == std::io::ErrorKind::ConnectionReset,
+        }),
+        "the connection that found no descriptor must be closed"
+    );
+    assert_eq!(count(NET_ACCEPT, link), 0);
+    // SAFETY: the descriptors dup returned above.
+    taken.iter().for_each(|&fd| unsafe {
+        libc::close(fd);
+    });
+    let _client = std::net::TcpStream::connect(addr).unwrap();
+    assert!(pump_until(|| count(NET_ACCEPT, link) == 1));
+    assert_eq!(count(NET_ERROR, link), 0);
+}
+
 /// The cb-net-2 blocker witness (N5): `close(); listen()` reopens the same
 /// object; the first listener's `Closed`, dispatched after the reopen, is
 /// delivered once as that close and leaves the new listener untouched.
@@ -1953,4 +2051,41 @@ fn a_reconnect_from_the_attempt_sink_leaves_the_old_plan_unstarted() {
         refs(link) == 0
     }));
     assert_eq!(crate::turnloop_net::live_handles(), 0);
+}
+
+/// The write that meets a reset is reported after what the peer sent first.
+#[cfg(unix)]
+#[test]
+fn a_failed_write_is_reported_after_what_the_peer_sent() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _fixture = Fixture::start();
+    let _trigger = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let scope = RuntimeHandleScope::new();
+    let socket = scope.root_nanbox_f64(fresh());
+    let link = np::owner_link(socket.get_nanbox_f64(), &FAMILY).unwrap();
+    let c = || core(socket.get_nanbox_f64());
+    unsafe {
+        transport::tcp_connect_addrs(c(), link, vec![listener.local_addr().unwrap()], true, None)
+            .unwrap();
+    }
+    assert!(pump_until(|| count(NET_CONNECT, link) == 1));
+    let (peer, _) = listener.accept().unwrap();
+    unsafe { transport::read_start(c(), link).unwrap() };
+    crate::event_pump::pump_net_for_test(Duration::from_millis(5));
+    crate::turnloop_net::tests::send_then_reset(peer, b"hello");
+    unsafe { transport::write(c(), link, b"late".to_vec(), 7).unwrap() };
+    assert!(pump_until(|| count(NET_ERROR, link) != 0));
+    let kinds: Vec<_> = EVENTS.with(|events| {
+        let events = events.borrow();
+        let of_link = events.iter().filter(|e| e.link == link.0);
+        of_link
+            .filter(|e| e.kind == NET_DATA || e.kind == NET_ERROR)
+            .map(|e| (e.kind, e.bytes.clone(), e.user))
+            .collect()
+    });
+    assert_eq!(kinds[0], (NET_DATA, b"hello".to_vec(), 0), "{kinds:?}");
+    assert!(kinds[1..].iter().any(|e| e.0 == NET_ERROR && e.2 == 7));
+    assert!(destroy(link));
+    assert!(pump_until(|| refs(link) == 0));
 }

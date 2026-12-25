@@ -11,8 +11,7 @@
 //! undefined).
 //!
 //! The emitted guard is one compare of the box's top 16 bits against the
-//! object tag. Every receiver that fails it and is not one of the untagged or
-//! handle words the helpers have always accepted lands here. None of them
+//! object tag. Every receiver that fails it and is no JS handle lands here. None of them
 //! (`undefined`, `null`, booleans, numbers, strings, bigints) can have a
 //! collection method, so this throws what the ordinary property lookup plus
 //! call would have thrown.
