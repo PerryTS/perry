@@ -40,6 +40,8 @@ unsafe extern "C" {
     ) -> f64;
 }
 
+#[cfg(test)]
+mod agent_tests;
 pub(crate) mod async_iterator;
 pub(crate) mod client_stream;
 mod controls;
@@ -80,7 +82,10 @@ pub(crate) use turnloop_glue::{
     turnloop_conn_of_session, turnloop_target_of_stream,
 };
 
-pub(crate) static H2_PENDING_EVENTS: std::sync::LazyLock<Mutex<Vec<Http2PendingEvent>>> =
+/// Shared by every agent of the process, so each event names the agent that
+/// queued it and owns its callbacks and handlers. Only that agent
+/// delivers it, scans it and is kept alive by it.
+pub(crate) static H2_PENDING_EVENTS: std::sync::LazyLock<Mutex<Vec<(u64, Http2PendingEvent)>>> =
     std::sync::LazyLock::new(|| Mutex::new(Vec::new()));
 
 thread_local! {
@@ -129,11 +134,24 @@ pub(crate) fn scan_h2_pending_event_roots(visitor: &mut perry_ffi::GcRootVisitor
         }
     }
     if let Ok(mut queue) = H2_PENDING_EVENTS.lock() {
-        visit_event_callbacks(&mut queue.iter_mut(), visitor);
+        let agent = perry_ffi::agent_post::current_agent();
+        let mut own = queue.iter_mut().filter(|(owner, _)| *owner == agent);
+        visit_event_callbacks(&mut own.by_ref().map(|(_, event)| event), visitor);
     }
     H2_DRAINED_EVENTS.with(|drained| {
         visit_event_callbacks(&mut drained.borrow_mut().iter_mut(), visitor);
     });
+}
+
+/// Retire hook: no other agent may deliver what this one had queued.
+pub(crate) fn retire_events(agent: u64) {
+    H2_PENDING_EVENTS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .retain(|(owner, _)| *owner != agent);
+    if agent == perry_ffi::agent_post::current_agent() {
+        H2_DRAINED_EVENTS.with(|drained| drained.borrow_mut().clear());
+    }
 }
 
 /// Backing struct for `http2.Http2SecureServer` JS-side handle.
@@ -212,6 +230,7 @@ pub(crate) struct StreamExchange {
 }
 
 pub struct Http2StreamHandle {
+    pub owner_agent: u64,
     pub session_handle: i64,
     pub id: i64,
     pub pending: bool,
@@ -344,8 +363,9 @@ pub(crate) enum Http2PendingEvent {
 
 pub(crate) fn push_h2_event(event: Http2PendingEvent) {
     if let Ok(mut q) = H2_PENDING_EVENTS.lock() {
-        q.push(event);
+        q.push((perry_ffi::agent_post::current_agent(), event));
     }
+    // It latches for this thread's own next wait.
     perry_ffi::notify_main_thread();
 }
 
