@@ -461,21 +461,19 @@ fn get_index_polymorphic_rest(obj_handle: i64, idx: f64) -> f64 {
 /// bad-args contract of `js_array_set_f64` / `js_object_set_field_by_name`.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_object_set_index_polymorphic(obj_handle: i64, idx: f64, value: f64) {
+    // The receiver is a raw address (codegen has unboxed it) or a whole value.
+    // A value that names no object takes the ordinary [[Set]] of its kind.
+    let raw = crate::value::addr_class::receiver_addr(obj_handle as u64) as u64;
+    if raw == 0 {
+        if obj_handle != 0 {
+            crate::value::js_dyn_index_set(f64::from_bits(obj_handle as u64), idx, value);
+        }
+        return;
+    }
     // `Object.prototype[i] = v` makes the index visible through every array's
     // hole/OOB reads — flip the global flag (cheap compare; see
     // `note_object_prototype_index_write`).
-    crate::array::note_object_prototype_index_write(
-        (obj_handle as u64 & 0x0000_FFFF_FFFF_FFFF) as usize,
-    );
-    // Strip NaN-box tags defensively. Codegen calls this with the lower-48
-    // bits already extracted via `unbox_to_i64`, but match the convention
-    // of every other entry-point so a stray un-stripped caller (or a JIT
-    // that forgets the mask) still works.
-    let raw = if (obj_handle as u64) >> 48 >= 0x7FF8 {
-        (obj_handle as u64) & 0x0000_FFFF_FFFF_FFFF
-    } else {
-        obj_handle as u64
-    };
+    crate::array::note_object_prototype_index_write(raw as usize);
     // Resolve ids only at this legacy raw-receiver boundary.
     if let Some(proxy) = crate::array::array_ptr_as_proxy(raw as *const crate::array::ArrayHeader) {
         crate::proxy_hooks::proxy_set(proxy, idx, value);
@@ -590,14 +588,11 @@ pub extern "C" fn js_object_set_index_polymorphic(obj_handle: i64, idx: f64, val
         return;
     }
 
-    // Read GC type byte (offset 0 of GcHeader, which lives at obj-8).
-    let gc_type = unsafe {
-        let gc_header_addr = raw.wrapping_sub(crate::gc::GC_HEADER_SIZE as u64) as usize;
-        if gc_header_addr < 0x1000 {
-            return;
-        }
-        *(gc_header_addr as *const u8)
+    let Some(header) = (unsafe { crate::value::addr_class::try_read_gc_header(raw as usize) })
+    else {
+        return;
     };
+    let gc_type = header.obj_type;
 
     if crate::gc_type_is_array!(gc_type) {
         if let Some(index) = numeric_key_u32_index(idx) {
