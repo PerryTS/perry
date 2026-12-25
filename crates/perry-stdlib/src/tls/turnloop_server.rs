@@ -30,8 +30,8 @@
 //! # Ids
 //!
 //! turnloop names every socket, listener and deadline by one id per thread,
-//! across every subsystem, so these cannot reuse the JS-visible TLS handle ids
-//! (`0x70000…`), which overlap other bindings' handle spaces. A handle maps
+//! across every subsystem, so these cannot reuse the JS-visible TLS handle ids,
+//! which other bindings use as turnloop ids of their own. A handle maps
 //! into a band of its own instead ([`ID_BAND`], above the SMTP client's), and
 //! back again by subtraction: no side table.
 
@@ -50,8 +50,9 @@ use perry_runtime::turnloop_net as tl;
 use perry_tls_session::TlsSession;
 
 use super::{
-    flow::Flow, liveness, next_tls_handle_id, push_tls_event, servers, sockets,
-    tls_server_connection_finished, tls_server_connection_started, PendingTlsEvent, TlsSocketState,
+    flow::Flow, liveness, push_tls_event, servers, sockets, tls_handle_ended,
+    tls_server_connection_finished, tls_server_connection_started, tls_server_is_full,
+    try_new_tls_handle, PendingTlsEvent, TlsSocketState,
 };
 
 /// This module's completion-sink slot. perry-ext-net owns 0, perry-ext-http
@@ -188,9 +189,10 @@ fn on_loop(op: impl FnOnce() + Send + 'static) -> bool {
     false
 }
 
-/// Allocate the handle for a connection turnloop just accepted.
+/// Allocate the handle for a connection turnloop just accepted. `0`, for which
+/// turnloop closes the connection, when there is none left.
 extern "C" fn alloc_id() -> i64 {
-    tl_id(next_tls_handle_id())
+    try_new_tls_handle().map_or(0, tl_id)
 }
 
 // ── Listener ────────────────────────────────────────────────────────────────
@@ -326,6 +328,19 @@ pub(super) fn close_listener(server_id: i64) {
 
 fn on_accept(server_id: i64, socket_id: i64) {
     let conn_id = tl_id(socket_id);
+    let mut full = false;
+    // The property can be an accessor.
+    super::listeners::caught(|| {
+        full = tls_server_is_full(server_id);
+        super::undefined()
+    });
+    if full {
+        let addresses = tl::local_addr(conn_id).zip(tl::peer_addr(conn_id));
+        let addresses = addresses.map(|(local, remote)| [local, remote]);
+        push_tls_event(PendingTlsEvent::ServerDrop(server_id, addresses));
+        let _ = tl::close(conn_id);
+        return;
+    }
     if !tls_server_connection_started(server_id) {
         let _ = tl::close(conn_id);
         return;
@@ -395,6 +410,11 @@ fn on_accept(server_id: i64, socket_id: i64) {
 }
 
 // ── Connection ──────────────────────────────────────────────────────────────
+
+/// Whether the connection or listener of `handle` is not closed yet.
+pub(super) fn is_open(handle: i64) -> bool {
+    tl::is_live(tl_id(handle)) || CONNS.with(|conns| conns.borrow().contains_key(&handle))
+}
 
 #[cfg(test)]
 pub(super) fn connections() -> usize {
@@ -907,6 +927,7 @@ extern "C" fn sink(completion: *const tl::NetCompletion) {
         }
         tl::NET_CLOSED => {
             CONNS.with(|conns| conns.borrow_mut().remove(&handle));
+            tls_handle_ended(handle);
         }
         _ => {}
     }

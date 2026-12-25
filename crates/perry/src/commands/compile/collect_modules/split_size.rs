@@ -1,29 +1,25 @@
 //! Estimate namespace expansion by walking the already collected HIR graph.
 use super::*;
 
-fn resolved<'a>(ctx: &'a CompilationContext, from: &Path, source: &str) -> Option<&'a PathBuf> {
-    if let Some(module) = ctx.native_modules.get(from) {
+fn resolved<'a>(ctx: &'a ModuleWalk<'_>, from: &Path, source: &str) -> Option<&'a PathBuf> {
+    if let Some(module) = ctx.view.modules().get(from) {
         if let Some(path) = module.imports.iter().find_map(|i| {
             (i.source == source)
                 .then_some(i.resolved_path.as_deref())
                 .flatten()
         }) {
-            if let Some((key, _)) = ctx.native_modules.get_key_value(Path::new(path)) {
+            if let Some((key, _)) = ctx.view.modules().get_key_value(Path::new(path)) {
                 return Some(key);
             }
         }
     }
     let parent = from.parent()?;
-    if let Some(Some((path, _))) = ctx
-        .resolve_cache
-        .get(&(source.to_owned(), parent.to_owned()))
-    {
+    if let Some(Some((path, _))) = ctx.resolved_import(&(source.to_owned(), parent.to_owned())) {
         return Some(path);
     }
     // Collection resolves against the lexical importer first. Reuse that
     // existing graph edge when the worktree/fixture path is a symlink.
-    ctx.resolve_cache
-        .iter()
+    ctx.resolved_imports()
         .find_map(|((specifier, base), result)| {
             let base = if base.as_os_str().is_empty() {
                 Path::new(".")
@@ -38,7 +34,7 @@ fn resolved<'a>(ctx: &'a CompilationContext, from: &Path, source: &str) -> Optio
 }
 
 fn exports(
-    ctx: &CompilationContext,
+    ctx: &ModuleWalk<'_>,
     path: &PathBuf,
     seen: &mut Vec<PathBuf>,
     include_default: bool,
@@ -46,7 +42,7 @@ fn exports(
     if seen.contains(path) {
         return 0;
     }
-    let Some(module) = ctx.native_modules.get(path) else {
+    let Some(module) = ctx.view.modules().get(path) else {
         return 0;
     };
     seen.push(path.clone());
@@ -75,9 +71,10 @@ fn exports(
     n
 }
 
-pub(super) fn namespace_members(ctx: &CompilationContext, from: &Path, source: &str) -> usize {
+pub(super) fn namespace_members(ctx: &ModuleWalk<'_>, from: &Path, source: &str) -> usize {
     let path = if Path::new(source).is_absolute() {
-        ctx.native_modules
+        ctx.view
+            .modules()
             .get_key_value(Path::new(source))
             .map(|(key, _)| key)
     } else {

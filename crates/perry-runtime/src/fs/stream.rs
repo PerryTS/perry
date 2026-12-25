@@ -405,7 +405,7 @@ pub(crate) fn bytes_from_value(v: f64) -> Vec<u8> {
     }
 }
 
-pub(super) fn is_direct_write_data(value: f64) -> bool {
+pub(in crate::fs) fn is_direct_write_data(value: f64) -> bool {
     // A key is stored as its text or bytes.
     if crate::validators::is_key(value) {
         return false;

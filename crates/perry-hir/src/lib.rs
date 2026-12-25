@@ -32,6 +32,8 @@ pub mod lower;
 pub(crate) mod lower_decl;
 pub(crate) mod lower_patterns;
 pub(crate) mod lower_types;
+pub mod lowering_notes;
+mod module_map;
 pub mod monomorph;
 pub mod native_mode;
 pub mod native_profile;
@@ -102,6 +104,7 @@ pub use lower::{
     lower_module_with_class_id_types_and_seed, lower_module_with_class_id_types_seed_and_entry,
     prepend_reflect_metadata_install,
 };
+pub use module_map::ModuleMap;
 pub use monomorph::{monomorphize_module, monomorphize_modules};
 pub use native_profile::exported_native_pod_abi;
 pub use patched_builtins::proto_census::{

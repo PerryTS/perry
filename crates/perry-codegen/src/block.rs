@@ -217,6 +217,7 @@ impl LlBlock {
         if self.terminated {
             return;
         }
+        crate::layout_ordinals::word_cells::resolve(self, &mut inst);
         // A call emitted into a slow arm says so at its site: the statement
         // has to survive the statepoint rewrite, which keeps the site's
         // attributes and drops the callee's (`inprocess/cold_paths.rs`).
@@ -300,9 +301,9 @@ impl LlBlock {
         if self.terminated {
             return;
         }
-        let line = line.into();
-        self.instructions
-            .push(crate::inst::LlInst::Raw(format!("  {}", line)));
+        let mut inst = crate::inst::LlInst::Raw(format!("  {}", line.into()));
+        crate::layout_ordinals::word_cells::resolve(self, &mut inst);
+        self.instructions.push(inst);
     }
 
     fn reg(&self) -> String {

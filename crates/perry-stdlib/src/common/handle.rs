@@ -89,6 +89,40 @@ pub fn register_handle<T: 'static + Send + Sync>(value: T) -> Handle {
     publish_payload(value, identity)
 }
 
+/// [`register_handle`] for a caller with no JavaScript frame to throw into:
+/// `None` when the shared band is exhausted.
+pub(crate) fn try_register_handle<T: 'static + Send + Sync>(value: T) -> Option<Handle> {
+    let Ok(identity) = begin_common_registration() else {
+        perry_ffi::handle_lifecycle::request_full_trace();
+        return None;
+    };
+    Some(publish_payload(value, identity))
+}
+
+/// Native code is done with `handle`: from here on its only owners are
+/// JavaScript values, as for [`register_reclaimable_handle`].
+pub(crate) fn release_to_js(handle: Handle) {
+    if let Some(identity) = common_handle_registration(handle) {
+        if !perry_ffi::handle_lifecycle::is_parked(handle) {
+            perry_ffi::handle_lifecycle::park_reclaimable(identity, &COMMON_PAYLOADS);
+        }
+    }
+}
+
+/// Drop every registered `T` that `select` picks.
+pub(crate) fn drop_handles_where<T: 'static + Send + Sync>(select: impl Fn(&T) -> bool) {
+    let ids: Vec<Handle> = HANDLES
+        .iter()
+        .filter(|entry| entry.is::<T>())
+        .map(|entry| *entry.key())
+        .collect();
+    for id in ids {
+        if with_handle::<T, _, _>(id, &select) == Some(true) {
+            drop_handle(id);
+        }
+    }
+}
+
 /// Register a payload whose only owners are JavaScript values (#11453): it is
 /// dropped, and its id recycled, once a full heap trace finds no value naming
 /// it. Use it only for kinds no native table refers to by id — a digest, a
@@ -405,7 +439,7 @@ pub fn clone_handle<T: 'static + Send + Sync + Clone>(handle: Handle) -> Option<
 // Adapter tests share ordering with the original handle tests. They do not
 // drive the process-global Common drain: other stdlib modules still use bare ids.
 #[cfg(test)]
-pub(super) static REGISTRATION_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+pub(crate) static REGISTRATION_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[cfg(test)]
 mod tests {

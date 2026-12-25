@@ -23,7 +23,8 @@ use perry_transform::{
     gather_cross_module_methods_with_extern_imports, FunctionCandidate, MethodCandidate,
 };
 
-use super::super::{cached_resolve_import, CompilationContext};
+use super::super::CompilationContext;
+use super::ModuleWalk;
 
 type ByName = HashMap<String, Arc<FunctionCandidate>>;
 
@@ -63,9 +64,22 @@ pub(crate) struct InlinePool {
     functions: BTreeMap<String, ByName>,
 }
 
+/// Bring the pool of a walk up to the modules finished so far, for a module
+/// that may take their candidates.
+pub(super) fn sync(ctx: &mut CompilationContext) -> anyhow::Result<()> {
+    if ctx.native_modules.len() > super::MAX_CROSS_MODULE_INLINE_PRIOR_MODULES {
+        return Ok(());
+    }
+    ctx.inline_pool.sync(&ctx.native_modules);
+    if super::super::incr_verify::enabled() {
+        ctx.inline_pool.verify(&ctx.native_modules)?;
+    }
+    Ok(())
+}
+
 impl InlinePool {
     /// Take in every module of `modules` not here yet.
-    pub(super) fn sync(&mut self, modules: &BTreeMap<PathBuf, Module>) {
+    pub(super) fn sync(&mut self, modules: &perry_hir::ModuleMap) {
         for (path, module) in modules {
             if !self.modules.contains(path.as_path()) {
                 self.add(path, module);
@@ -130,7 +144,7 @@ impl InlinePool {
     /// mirrors ESM's transitive named/export-star surface without weakening
     /// identity matching to a bare name. Computed for each importer: which
     /// targets a barrel reaches depends on the modules finished by then.
-    pub(super) fn surface(&self, ctx: &mut CompilationContext) -> FunctionSurface<'_> {
+    pub(super) fn surface(&self, ctx: &mut ModuleWalk<'_>) -> FunctionSurface<'_> {
         enum Edge {
             Named { imported: String, exported: String },
             All,
@@ -144,7 +158,8 @@ impl InlinePool {
             return surface;
         }
         let sources: Vec<(PathBuf, String, Option<(String, String)>)> = ctx
-            .native_modules
+            .view
+            .modules()
             .iter()
             .flat_map(|(path, module)| {
                 module
@@ -168,8 +183,7 @@ impl InlinePool {
         let edges: Vec<(String, String, Edge)> = sources
             .into_iter()
             .filter_map(|(path, source, named)| {
-                let Some((target, ModuleKind::NativeCompiled)) =
-                    cached_resolve_import(&source, &path, ctx)
+                let Some((target, ModuleKind::NativeCompiled)) = ctx.resolve_import(&source, &path)
                 else {
                     return None;
                 };
@@ -185,7 +199,7 @@ impl InlinePool {
             })
             .collect();
         // An edge a round adds nothing through can add something in the next.
-        for _ in 0..=ctx.native_modules.len() {
+        for _ in 0..=ctx.view.modules().len() {
             let mut additions = Vec::new();
             for (barrel, target, edge) in &edges {
                 let mut publish = |name: &str, candidate: &Arc<FunctionCandidate>| {
@@ -225,7 +239,7 @@ impl InlinePool {
 
     /// `PERRY_INCR_VERIFY`: the pool against a pool gathered from the modules
     /// as they are now, by key set and content.
-    pub(super) fn verify(&self, modules: &BTreeMap<PathBuf, Module>) -> anyhow::Result<()> {
+    pub(super) fn verify(&self, modules: &perry_hir::ModuleMap) -> anyhow::Result<()> {
         let mut fresh = Self::default();
         fresh.sync(modules);
         if self.describe() != fresh.describe() {

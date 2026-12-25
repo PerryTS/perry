@@ -85,6 +85,7 @@ fn snapshot_events() -> Vec<String> {
                         | PendingTlsEvent::SocketWrote(..)
                         | PendingTlsEvent::SocketFinish(_)
                         | PendingTlsEvent::SocketLateWrite(_)
+                        | PendingTlsEvent::HandleEnded(_)
                 )
         })
         .map(|(_, event)| match event {
@@ -683,4 +684,57 @@ fn a_silent_client_is_dropped_when_its_time_is_over() {
     assert!(client.join().unwrap() < Duration::from_secs(5));
     close_server(server);
     assert_nothing_is_kept();
+}
+
+/// The record of a server that `listen()` bound: kept while it listens, and
+/// after `close()` released through the event queue once nothing names it.
+#[test]
+fn a_listening_servers_record_is_kept_until_it_is_closed_and_unnamed() {
+    use perry_runtime::gc::{js_gc_collect, RuntimeHandleScope};
+    use perry_runtime::object::handle_expando::{handle_expando_get, handle_expando_set};
+
+    /// Two full collections: the first one ages an id that was just parked.
+    fn collect() {
+        js_gc_collect();
+        js_gc_collect();
+    }
+
+    let _owner = own_the_loop_and_the_tls_event_queue();
+    // Ids are retired here, so this thread is a mutator, as a program's is.
+    perry_runtime::gc::gc_init();
+    // SAFETY: installs the process-wide hooks; idempotent.
+    unsafe { crate::common::dispatch::js_stdlib_init_dispatch() };
+    let (server, _) = listening_server();
+    handle_expando_set(server, "payload", 73.0);
+    // Only the listening server's own state names it.
+    collect();
+    assert_eq!(handle_expando_get(server, "payload"), Some(73.0));
+
+    let roots = RuntimeHandleScope::new();
+    let named = roots.root_nanbox_f64(nanbox_handle(server));
+    close_server(server);
+    // The listener's own end is a later event.
+    drive_until(
+        &mut Vec::new(),
+        |_| {},
+        |_| !turnloop_server::is_open(server) && pending_events().lock().unwrap().is_empty(),
+    );
+    collect();
+    assert_eq!(handle_expando_get(server, "payload"), Some(73.0));
+
+    // Another server listens, and has nothing of the first one.
+    let (second, _) = listening_server();
+    assert_ne!(second, server);
+    assert_eq!(handle_expando_get(second, "payload"), None);
+    close_server(second);
+
+    named.set_nanbox_f64(undefined());
+    collect();
+    assert!(
+        !crate::common::handle::handle_exists(server),
+        "closed={} open={} queued={}",
+        is_closed_tls_handle(server),
+        turnloop_server::is_open(server),
+        pending_events().lock().unwrap().len()
+    );
 }

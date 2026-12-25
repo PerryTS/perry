@@ -112,6 +112,7 @@ pub(super) fn assign<'a>(
     static_shape_started: Instant,
     dynamic_layouts: bool,
     layout_bands: &super::super::layout_bands::Mode,
+    executable: bool,
     target: Option<&str>,
 ) -> Result<StaticShapes<'a>> {
     let descriptor_inputs = std::sync::Mutex::new(Vec::new());
@@ -119,6 +120,7 @@ pub(super) fn assign<'a>(
     let module_births: Vec<(&PathBuf, Vec<perry_codegen::ModuleBirth>)> = module_pool
         .install(|| {
             ctx.native_modules
+                .shared()
                 .par_iter()
                 .map(|(path, hir_module)| -> Result<_, String> {
                     let mut opts = prepare_module(path, hir_module, false)?;
@@ -278,6 +280,10 @@ pub(super) fn assign<'a>(
         plan.class_decls = class_decls;
         plan.surfaced_classes = surfaced_classes;
         let triple = target.and_then(perry_codegen::resolve_target_triple);
+        // A dynamic-layout or banded image shares its rows with another image.
+        plan.word_cells = !dynamic_layouts
+            && matches!(layout_bands, Mode::Ordinary)
+            && perry_codegen::layout_ordinals::names_words_by_cell(executable, triple.as_deref());
         if std::env::var_os("PERRY_LAYOUT_REPORT").is_some() {
             eprintln!("perry: layout {}", plan.row_report());
         }

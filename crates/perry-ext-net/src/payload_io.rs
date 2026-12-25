@@ -124,6 +124,7 @@ pub(crate) extern "C" fn sink(completion: *const tl::NetCompletion) {
                     && !payload.ext.tls_parent
                     && payload.ext.coalesced_users.is_empty()
                     && !payload.ext.need_drain
+                    && !payload.ext.write_resource
                     && payload.ext.drain_end.is_none()
                 {
                     if tl::link_snapshot_handle(&mut payload.core, window.link).is_some() {
@@ -247,7 +248,7 @@ pub(crate) extern "C" fn sink(completion: *const tl::NetCompletion) {
         tl::NET_EOF => eof(owner.get()),
         tl::NET_WROTE => {
             if super::payload_tls::installed(link) {
-                super::payload_tls::wrote(owner.get(), event.len);
+                super::payload_tls::wrote(owner.get(), event.len, false);
             } else {
                 wrote(
                     owner.get(),
@@ -604,6 +605,8 @@ fn eof_owner_matches(owner: f64, link: OwnerLink, snapshot: &tl::HandleSnapshot)
 
 unsafe extern "C" {
     fn js_queue_next_tick(callback: i64);
+    fn js_async_hooks_provider_enter(async_id: u64);
+    fn js_async_hooks_provider_leave(async_id: u64);
 }
 
 /// Like readable's endWritableNT, do not end inside the end event. Only the
@@ -638,7 +641,11 @@ fn queue_eof_end(owner: f64, link: OwnerLink, snapshot: &tl::HandleSnapshot) {
         for (index, part) in parts.into_iter().enumerate() {
             perry_ffi::set_closure_capture_f64(closure, index as u32 + 1, part as f64);
         }
+        // What this end makes, such as 'finish', belongs to the socket.
+        let resource = provider::id(provider::resource(owner.get()));
+        js_async_hooks_provider_enter(resource);
         js_queue_next_tick(job.get());
+        js_async_hooks_provider_leave(resource);
     }
 }
 
@@ -689,6 +696,7 @@ pub(crate) fn wrote(owner: f64, user: u64, len: usize, queued: usize, sync: bool
             && (user == 0 || payload.ext.tls.is_none())
             && payload.ext.coalesced_users.is_empty()
             && !payload.ext.need_drain
+            && !payload.ext.write_resource
             && payload.ext.drain_end.is_none()
         {
             if tl::link_snapshot_handle(&mut payload.core, link).is_none() {
@@ -748,7 +756,8 @@ pub(crate) fn wrote(owner: f64, user: u64, len: usize, queued: usize, sync: bool
         .into_iter()
         .map(|user| scope.root_nanbox(socket::take_callback(owner.get(), user)))
         .collect::<Vec<_>>();
-    let resource = scope.root_nanbox(provider::resource(owner.get()));
+    let resource = scope.root_nanbox(provider::write_resource(owner.get()));
+    let settled = scope.root_nanbox(provider::settle_writes(owner.get()));
     // SAFETY: The retained link belongs to this agent; projection checks family/open lifecycle, and
     // field/core access ends before allocation or JS.
     let drain = unsafe {
@@ -763,7 +772,7 @@ pub(crate) fn wrote(owner: f64, user: u64, len: usize, queued: usize, sync: bool
         })
     };
     if drain {
-        events::emit(owner.get(), "drain", &[]);
+        events::emit_in(resource.get(), owner.get(), "drain", &[]);
     }
     // Node emits drain before the completed write callbacks. They are already
     // successful completions, including if the drain listener closed its old
@@ -771,6 +780,7 @@ pub(crate) fn wrote(owner: f64, user: u64, len: usize, queued: usize, sync: bool
     for callback in callbacks {
         call_write_callback(callback.get(), (!sync).then_some(&resource));
     }
+    provider::retire(settled.get());
     finish_drained_end(owner.get(), link);
 }
 

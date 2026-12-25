@@ -258,7 +258,7 @@ pub(crate) fn cancel_callbacks(owner: f64, state: f64, error: f64) {
     // into a rooted record before further allocation.
     let replacement = unsafe { perry_ffi::js_array_alloc(0) };
     p::record_set(state.get(), "callbacks", p::boxed_addr(replacement as i64));
-    let resource = scope.root_nanbox(provider::resource(owner.get()));
+    let resource = scope.root_nanbox(provider::write_resource(owner.get()));
     let job = scope.root_addr(perry_ffi::alloc_closure(
         perry_ffi::js_function_info!(cancel_tick, 0; with_flags(perry_ffi::FN_BUILTIN)),
         4,

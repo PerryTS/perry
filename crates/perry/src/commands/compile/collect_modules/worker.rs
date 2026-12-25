@@ -3,14 +3,14 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use super::import_helpers::cached_resolve_import_with_lexical_base;
-use super::{CompilationContext, OutputFormat};
+use super::{ModuleWalk, OutputFormat};
 
 pub(super) fn resolve_candidates(
     paths: &mut Vec<String>,
     entry_path: &Path,
     canonical: &Path,
     module_name: &str,
-    ctx: &mut CompilationContext,
+    ctx: &mut ModuleWalk<'_>,
     format: OutputFormat,
 ) -> Result<Vec<String>, String> {
     let mut imports = Vec::new();

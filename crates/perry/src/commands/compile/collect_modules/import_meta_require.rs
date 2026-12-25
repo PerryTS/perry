@@ -18,7 +18,7 @@ use swc_ecma_visit::{Visit, VisitWith};
 
 use super::native_addon::{collect_node_addon_request, is_other_target_package_addon};
 use super::static_require_transform::resolve_static_require;
-use super::CompilationContext;
+use super::ModuleWalk;
 
 fn strip_transparent_expr(mut expression: &ast::Expr) -> &ast::Expr {
     loop {
@@ -278,7 +278,7 @@ pub(super) fn import_meta_require_may_apply(source: &str) -> bool {
 pub(super) fn rewrite_import_meta_require_addons(
     source: &str,
     module_path: &Path,
-    ctx: &mut CompilationContext,
+    ctx: &mut ModuleWalk<'_>,
     compile_target: Option<&str>,
 ) -> Result<String> {
     if !import_meta_require_may_apply(source) {
@@ -342,7 +342,7 @@ pub(super) fn rewrite_import_meta_require_addons(
         let target = resolve_static_require(
             module_path.parent().unwrap_or_else(|| Path::new(".")),
             &specifier,
-            ctx.bunfs_root.as_deref(),
+            ctx.config.bunfs_root.as_deref(),
         );
         let Some(target) = target else {
             if looks_like_node_addon(&specifier) {
@@ -403,6 +403,17 @@ pub(super) fn rewrite_import_meta_require_addons(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::compile::CompilationContext;
+    fn rewrite_import_meta_require_addons(
+        source: &str,
+        module_path: &Path,
+        ctx: &mut CompilationContext,
+        compile_target: Option<&str>,
+    ) -> Result<String> {
+        ModuleWalk::run(ctx, |walk| {
+            super::rewrite_import_meta_require_addons(source, module_path, walk, compile_target)
+        })
+    }
     use std::path::PathBuf;
 
     fn fixture() -> (tempfile::TempDir, PathBuf, CompilationContext) {

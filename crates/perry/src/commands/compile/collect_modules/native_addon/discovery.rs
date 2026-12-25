@@ -1,4 +1,5 @@
 //! Declared native inputs do not need a literal JavaScript import edge.
+use super::super::super::CompilationContext;
 use super::*;
 use object::Object;
 use std::collections::BTreeSet;
@@ -8,13 +9,23 @@ pub(in crate::commands::compile) fn collect_declared_addons(
     ctx: &mut CompilationContext,
     target: Option<&str>,
 ) -> Result<()> {
-    if ctx.native_addon_packages.is_empty() && ctx.native_addon_paths.is_empty() {
+    ModuleWalk::run(ctx, |walk| declared_addons(walk, target))
+}
+
+fn declared_addons(ctx: &mut ModuleWalk<'_>, target: Option<&str>) -> Result<()> {
+    if ctx.config.native_addon_packages.is_empty() && ctx.config.native_addon_paths.is_empty() {
         return Ok(());
     }
     let triple = crate::commands::compile::rust_target_triple(target)
         .or_else(crate::commands::compile::host_target_triple)
         .ok_or_else(|| anyhow::anyhow!("cannot determine native addon target"))?;
-    for path in ctx.native_addon_paths.keys().cloned().collect::<Vec<_>>() {
+    for path in ctx
+        .config
+        .native_addon_paths
+        .keys()
+        .cloned()
+        .collect::<Vec<_>>()
+    {
         anyhow::ensure!(
             matches_target(&path, triple)?,
             "declared addon {} does not match target {triple}",
@@ -24,9 +35,10 @@ pub(in crate::commands::compile) fn collect_declared_addons(
     }
     // Only packages actually reached by compilation participate. An unused
     // allowlist entry must not turn an ordinary program into a Node-API host.
-    let mut reached = ctx.checked_compile_package_native_addon_roots.clone();
+    let mut reached = ctx.view.checked_native_addon_roots().clone();
     reached.extend(
-        ctx.native_modules
+        ctx.view
+            .modules()
             .keys()
             .filter_map(|path| nearest_package_root(path)),
     );
@@ -43,7 +55,7 @@ pub(in crate::commands::compile) fn collect_declared_addons(
         if node_addon_marker(root).is_some() {
             required.insert(approved_owner_package(ctx, root, &name).unwrap());
         }
-        if !ctx.native_addon_packages.contains(&name) {
+        if !ctx.config.native_addon_packages.contains(&name) {
             continue;
         }
         let manifest: serde_json::Value =
@@ -71,6 +83,7 @@ pub(in crate::commands::compile) fn collect_declared_addons(
                 continue;
             };
             let declared = ctx
+                .config
                 .native_addon_wasm
                 .get(&name)
                 .cloned()
@@ -85,7 +98,7 @@ pub(in crate::commands::compile) fn collect_declared_addons(
             }
         }
         for owner in required {
-            anyhow::ensure!(ctx.native_addons.values().any(|addon| addon.package == owner),
+            anyhow::ensure!(ctx.has_native_addon_of(&owner),
                 "approved package `{owner}` has no Node-API addon for target `{triple}`. Declare its wasm32 archives: `\"nativeAddons\": [{{\"name\": \"{owner}\", \"wasm\": {{\"build/Release/<addon>.node\": [\"<archive>.a\", ...]}}}}]`");
         }
         return Ok(());
@@ -111,7 +124,7 @@ pub(in crate::commands::compile) fn collect_declared_addons(
         }
     }
     for owner in required {
-        anyhow::ensure!(ctx.native_addons.values().any(|addon| addon.package == owner),
+        anyhow::ensure!(ctx.has_native_addon_of(&owner),
             "approved package `{owner}` has no Node-API addon matching target `{triple}`. Install or build its target-specific .node binary before compiling");
     }
     Ok(())
@@ -268,7 +281,12 @@ mod tests {
         let mut ctx = CompilationContext::new(root.clone());
         let binary = payload.join("demo.node");
         assert!(
-            super::super::collect_or_refuse_node_addon(&mut ctx, &binary, Some("macos")).unwrap()
+            ModuleWalk::run(&mut ctx, |walk| super::super::collect_or_refuse_node_addon(
+                walk,
+                &binary,
+                Some("macos")
+            ))
+            .unwrap()
         );
         assert!(ctx.native_addons.is_empty());
         // A binary for the target itself is still subject to the policy.
@@ -281,10 +299,14 @@ mod tests {
         .unwrap();
         let binary = native.join("demo.node");
         assert!(
-            super::super::collect_or_refuse_node_addon(&mut ctx, &binary, Some("macos"))
-                .unwrap_err()
-                .to_string()
-                .contains("perry.nativeAddons")
+            ModuleWalk::run(&mut ctx, |walk| super::super::collect_or_refuse_node_addon(
+                walk,
+                &binary,
+                Some("macos")
+            ))
+            .unwrap_err()
+            .to_string()
+            .contains("perry.nativeAddons")
         );
     }
 
@@ -319,15 +341,26 @@ mod tests {
         let binary = payload.join("addon.node");
         // Unwalked, the wrapper grants nothing.
         assert!(
-            super::super::collect_or_refuse_node_addon(&mut ctx, &binary, Some("macos"))
-                .unwrap_err()
-                .to_string()
-                .contains("perry.nativeAddons")
+            ModuleWalk::run(&mut ctx, |walk| super::super::collect_or_refuse_node_addon(
+                walk,
+                &binary,
+                Some("macos")
+            ))
+            .unwrap_err()
+            .to_string()
+            .contains("perry.nativeAddons")
         );
         // The walk enters the wrapper's loader, then reaches the payload.
-        super::super::note_native_addon_wrapper(&mut ctx, &wrapper.join("index.js"));
+        ModuleWalk::run(&mut ctx, |walk| {
+            super::super::note_native_addon_wrapper(walk, &wrapper.join("index.js"))
+        });
         assert!(
-            super::super::collect_or_refuse_node_addon(&mut ctx, &binary, Some("macos")).unwrap()
+            ModuleWalk::run(&mut ctx, |walk| super::super::collect_or_refuse_node_addon(
+                walk,
+                &binary,
+                Some("macos")
+            ))
+            .unwrap()
         );
         let record = &ctx.native_addons["@demo/addon-darwin-arm64/addon.node"];
         assert_eq!(record.package, "@demo/addon");

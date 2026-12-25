@@ -41,7 +41,7 @@ fn a_pool_grown_module_by_module_is_the_pool_of_all_modules() {
     // Whatever order the modules arrive in, the smaller path provides a key.
     for order in [paths.clone(), paths.iter().rev().copied().collect()] {
         let mut pool = InlinePool::default();
-        let mut so_far = BTreeMap::new();
+        let mut so_far = perry_hir::ModuleMap::new();
         for path in order {
             so_far.insert(path.clone(), ctx.native_modules[path].clone());
             pool.sync(&so_far);
@@ -81,7 +81,7 @@ fn a_barrel_publishes_its_targets_candidates() {
     let root = dir.path().canonicalize().unwrap();
     let mut pool = InlinePool::default();
     pool.sync(&ctx.native_modules);
-    let surface = pool.surface(&mut ctx);
+    let surface = ModuleWalk::run(&mut ctx, |unit| pool.surface(unit));
     let at = |file: &str, name: &str| {
         let path = root.join(file).to_string_lossy().into_owned();
         let found = surface.candidate(&(path, name.to_string()));

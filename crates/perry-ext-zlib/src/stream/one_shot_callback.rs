@@ -19,13 +19,36 @@ unsafe extern "C" {
     ) -> f64;
 }
 
-// Only Rust-owned input/output cross the two completions. The working codec
+// Only Rust-owned output crosses the two completions. The working codec
 // belongs exclusively to the real public engine in owner.engine.
 // The private ordinary owner is a traced closure capture, not a JS address in
 // native state. No constructor/prototype is installed for this attached cell.
 struct Completion {
-    input: Vec<u8>,
     output: Vec<u8>,
+}
+/// The input as it was at the call, which a later transfer or detach of its
+/// buffer does not change. The first job takes it out of its capture slot,
+/// outside the trap that a throw of its hooks lands in.
+enum Input {
+    Held(bytes::Pinned),
+    Copied(Vec<u8>),
+}
+impl Input {
+    unsafe fn of(data: f64) -> Self {
+        match bytes::pin(JsValue::from_bits(data.to_bits())) {
+            Some(held) => Self::Held(held),
+            None => Self::Copied(
+                unsafe { read_input_from_bits(data.to_bits() as i64) }.unwrap_or_default(),
+            ),
+        }
+    }
+    fn as_slice(&self) -> &[u8] {
+        match self {
+            Self::Held(held) if held.is_empty() => &[],
+            Self::Held(held) => unsafe { std::slice::from_raw_parts(held.as_ptr(), held.len()) },
+            Self::Copied(copy) => copy,
+        }
+    }
 }
 static COMPLETION_VTABLE: ns::PayloadVTable = ns::payload_vtable::<Completion>(None);
 static COMPLETION: np::PayloadFamily =
@@ -66,8 +89,9 @@ pub(crate) unsafe fn queue_one_shot_callback(data: f64, options: f64, callback: 
             np::own(owner.get(), "brotliLargeWindow", 1.0);
         }
         let id = js_async_hooks_provider_init(b"ZLIB".as_ptr(), 4);
+        let input = Box::into_raw(Box::new(Input::of(data.get())));
         queue_job(&[
-            data.get(),
+            input as usize as f64,
             options.get(),
             callback.get(),
             codec as u32 as f64,
@@ -109,7 +133,7 @@ unsafe fn queue_job(values: &[f64; 8]) {
 }
 
 struct Call {
-    data: perry_ffi::TransientRootedNanbox,
+    input: Option<Box<Input>>,
     options: perry_ffi::TransientRootedNanbox,
     callback: perry_ffi::TransientRootedNanbox,
     owner: perry_ffi::TransientRootedNanbox,
@@ -120,7 +144,7 @@ struct Call {
 extern "C" fn job(c: *const RawClosureHeader, _: JsThis) -> f64 {
     let roots = TransientRootScope::enter();
     unsafe {
-        let data = roots.root_nanbox(perry_ffi::closure_capture_f64(c, 0));
+        let input = perry_ffi::closure_capture_f64(c, 0) as usize as *mut Input;
         let options = roots.root_nanbox(perry_ffi::closure_capture_f64(c, 1));
         let callback = perry_ffi::closure_capture_f64(c, 2);
         #[cfg(test)]
@@ -137,7 +161,7 @@ extern "C" fn job(c: *const RawClosureHeader, _: JsThis) -> f64 {
         let owner = roots.root_nanbox(perry_ffi::closure_capture_f64(c, 5));
         let final_phase = perry_ffi::closure_capture_f64(c, 6) != 0.0;
         let mut call = Call {
-            data,
+            input: (!input.is_null()).then(|| Box::from_raw(input)),
             options,
             callback,
             owner,
@@ -153,19 +177,25 @@ extern "C" fn job(c: *const RawClosureHeader, _: JsThis) -> f64 {
                 std::ptr::from_mut(&mut call).cast(),
             )
         } else {
-            js_async_hooks_provider_run_catching_deferred_destroy_on_error(
-                id,
-                4,
-                run,
-                std::ptr::from_mut(&mut call).cast(),
-            )
+            // A throw runs no destructors: the input is freed here, then the throw goes on.
+            let result = perry_ffi::catch_throw(|| {
+                js_async_hooks_provider_run_catching_deferred_destroy_on_error(
+                    id,
+                    4,
+                    run,
+                    std::ptr::from_mut(&mut call).cast(),
+                )
+            })
+            .map_err(|error| roots.root_nanbox(error));
+            drop(call.input.take());
+            result.unwrap_or_else(|error| perry_ffi::throw_program_value(error.get()))
         };
         // Queue only after the first scope restored successfully. A throwing
         // hook cannot leave a queued completion that calls the user later.
         if !final_phase {
             if result == 1.0 {
                 queue_job(&[
-                    f64::from_bits(UNDEFINED),
+                    0.0,
                     f64::from_bits(UNDEFINED),
                     call.callback.get(),
                     codec as f64,
@@ -186,19 +216,13 @@ unsafe extern "C" fn run(context: *mut c_void) -> f64 {
     unsafe {
         let call = &*(context as *const Call);
         let roots = TransientRootScope::enter();
+        let input = call.input.as_deref().map_or(&[][..], Input::as_slice);
         if !call.final_phase {
-            let input = read_input_from_bits(call.data.get().to_bits() as i64).unwrap();
-            let bytes = std::mem::size_of::<Completion>() + input.capacity();
-            // Transfer the copy BEFORE the deferred getter or inherited factory
-            // code can throw. Abandonment retains the existing native-GC fallback.
             assert!(np::attach(
                 call.owner.get(),
                 &COMPLETION,
-                Completion {
-                    input,
-                    output: Vec::new()
-                },
-                bytes,
+                Completion { output: Vec::new() },
+                std::mem::size_of::<Completion>(),
             ));
             let (codec, family) = match call.codec {
                 0 => (Codec::Gzip, &GZIP),
@@ -230,10 +254,7 @@ unsafe extern "C" fn run(context: *mut c_void) -> f64 {
                 payload(engine.get()).unwrap().allow_brotli_large_window();
             }
             if matches!(codec, Codec::ZstdCompress) {
-                let size = np::get_mut::<Completion>(call.owner.get(), &COMPLETION)
-                    .unwrap()
-                    .input
-                    .len();
+                let size = input.len();
                 if let Err(error) = payload(engine.get())
                     .unwrap()
                     .pledge_zstd_source_size(size as u64)
@@ -252,11 +273,6 @@ unsafe extern "C" fn run(context: *mut c_void) -> f64 {
                 // No native borrow survives accounting, property writes or JS.
                 let state = np::get_mut::<Completion>(call.owner.get(), &COMPLETION).unwrap();
                 let codec = payload(engine.get()).unwrap();
-                let input = if call.final_phase {
-                    &[][..]
-                } else {
-                    state.input.as_slice()
-                };
                 let mut out = ns::StepOut {
                     consumed: 0,
                     out: std::ptr::null(),
@@ -302,9 +318,7 @@ unsafe extern "C" fn run(context: *mut c_void) -> f64 {
                     out.status,
                     error,
                     codec.external_bytes(),
-                    std::mem::size_of::<Completion>()
-                        + state.input.capacity()
-                        + state.output.capacity(),
+                    std::mem::size_of::<Completion>() + state.output.capacity(),
                     output_limit_exceeded,
                 )
             };
@@ -314,14 +328,6 @@ unsafe extern "C" fn run(context: *mut c_void) -> f64 {
                 break (error, output_limit_exceeded);
             }
         };
-        // WRITE input is no longer needed. Drop its allocation rather than merely
-        // clearing length, and restate private accounting before publishing progress.
-        let completion_bytes = {
-            let state = np::get_mut::<Completion>(call.owner.get(), &COMPLETION).unwrap();
-            drop(std::mem::take(&mut state.input));
-            std::mem::size_of::<Completion>() + state.output.capacity()
-        };
-        np::set_external_bytes(call.owner.get(), &COMPLETION_VTABLE, completion_bytes);
         progress(engine.get());
         if !output_limit_exceeded && error.is_none() && !call.final_phase {
             return 1.0;

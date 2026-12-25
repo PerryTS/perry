@@ -23,6 +23,7 @@
 
 use std::sync::RwLock;
 
+use crate::layout_ordinals::StaticWord;
 use crate::types::{DOUBLE, I1, I32, I64, I8, PTR};
 
 static PROGRAM_PROTO_CENSUS: RwLock<Option<perry_hir::ProtoCensus>> = RwLock::new(None);
@@ -381,7 +382,7 @@ pub(crate) fn holder_constant(
 pub(crate) fn chain_constant(
     ctx: &mut crate::expr::FnCtx<'_>,
     method: &str,
-    chain: &[(u32, u32)],
+    chain: &[(u32, StaticWord)],
 ) -> String {
     case_holders_unshadowed(ctx, &chain_proof(method, chain))
 }
@@ -409,7 +410,7 @@ pub(crate) fn case_chain(
 
 /// The holders of `chain` whose shadow bits a proof reads: none for a
 /// constant method in a program with no dynamic write or relink.
-fn chain_proof(method: &str, chain: &[(u32, u32)]) -> Vec<u32> {
+fn chain_proof(method: &str, chain: &[(u32, StaticWord)]) -> Vec<u32> {
     if method_is_constant(method) && !shadow_tests() {
         return Vec::new();
     }
@@ -840,7 +841,7 @@ struct HolderClass {
     position: usize,
     cid: u32,
     own_slot: Option<u32>,
-    chain: Vec<(u32, u32)>,
+    chain: Vec<(u32, StaticWord)>,
     holder_slot: i64,
 }
 
@@ -1081,10 +1082,10 @@ pub(crate) fn lower_class_holder_read(
         // same holder slot share one read: each class's block passes its
         // first prototype (class id, static ShapeId) to the group's.
         struct Group {
-            rest: Vec<(u32, u32)>,
+            rest: Vec<(u32, StaticWord)>,
             holder_slot: i64,
             block: usize,
-            firsts: Vec<(String, u32, u32)>,
+            firsts: Vec<(String, u32, StaticWord)>,
         }
         let mut groups: Vec<Group> = Vec::new();
         for (class, &chain) in classes.iter().zip(&chains) {
@@ -1114,15 +1115,15 @@ pub(crate) fn lower_class_holder_read(
         for group in groups {
             ctx.current_block = group.block;
             let (cid, shape_id) = match group.firsts.as_slice() {
-                [(_, cid, shape_id)] => (cid.to_string(), (*shape_id as i32).to_string()),
+                [(_, cid, shape_id)] => (cid.to_string(), shape_id.signed()),
                 firsts => {
                     let cids: Vec<(String, &str)> = firsts
                         .iter()
                         .map(|(l, cid, _)| (cid.to_string(), l.as_str()))
                         .collect();
-                    let shapes: Vec<(String, &str)> = firsts
+                    let shapes: Vec<(StaticWord, &str)> = firsts
                         .iter()
-                        .map(|(l, _, shape_id)| ((*shape_id as i32).to_string(), l.as_str()))
+                        .map(|(l, _, shape_id)| (*shape_id, l.as_str()))
                         .collect();
                     let blk = ctx.block();
                     let cid = blk.phi(
@@ -1132,13 +1133,7 @@ pub(crate) fn lower_class_holder_read(
                             .map(|(v, l)| (v.as_str(), *l))
                             .collect::<Vec<_>>(),
                     );
-                    let shape_id = blk.phi(
-                        I32,
-                        &shapes
-                            .iter()
-                            .map(|(v, l)| (v.as_str(), *l))
-                            .collect::<Vec<_>>(),
-                    );
+                    let shape_id = StaticWord::phi(blk, &shapes);
                     (cid, shape_id)
                 }
             };
@@ -1149,7 +1144,7 @@ pub(crate) fn lower_class_holder_read(
                     ctx,
                     &dir,
                     &pcid.to_string(),
-                    &(shape_id as i32).to_string(),
+                    &shape_id.signed(),
                     &slow_l,
                 );
             }
@@ -1178,7 +1173,7 @@ pub(crate) fn lower_class_holder_read(
 /// the key, the holder's slot, and the member body's own entry.
 pub(crate) struct IteratorMemberSite {
     cid: u32,
-    chain: Vec<(u32, u32)>,
+    chain: Vec<(u32, StaticWord)>,
     holder_slot: i64,
     entry: String,
 }
@@ -1300,13 +1295,7 @@ pub(crate) fn emit_iterator_call(
     let dir = emit_class_value_dir(ctx);
     let mut holder = String::new();
     for &(pcid, shape_id) in &site.chain {
-        holder = emit_prototype_on_shape(
-            ctx,
-            &dir,
-            &pcid.to_string(),
-            &(shape_id as i32).to_string(),
-            slow_l,
-        );
+        holder = emit_prototype_on_shape(ctx, &dir, &pcid.to_string(), &shape_id.signed(), slow_l);
     }
     ctx.pending_declares
         .push((site.entry.clone(), DOUBLE, vec![I64, I64]));
@@ -1554,7 +1543,7 @@ struct RunClass {
     /// be present, or the run's first fill is past a hole).
     prev: Option<u32>,
     later: Vec<u32>,
-    chain: Vec<(u32, u32)>,
+    chain: Vec<(u32, StaticWord)>,
 }
 
 fn run_class(
@@ -1728,7 +1717,7 @@ pub(crate) fn emit_family_run_proof(
     struct Group<'c> {
         class: &'c RunClass,
         block: usize,
-        firsts: Vec<(String, u32, u32)>,
+        firsts: Vec<(String, u32, StaticWord)>,
     }
     let edges: Vec<usize> = classes
         .iter()
@@ -1815,7 +1804,7 @@ pub(crate) fn emit_family_run_proof(
                 ctx,
                 &cdir,
                 &pcid.to_string(),
-                &(shape_id as i32).to_string(),
+                &shape_id.signed(),
                 &refused_l,
             );
         }
@@ -1829,18 +1818,18 @@ pub(crate) fn emit_family_run_proof(
 /// one, phis for several.
 fn emit_first_prototype(
     ctx: &mut crate::expr::FnCtx<'_>,
-    firsts: &[(String, u32, u32)],
+    firsts: &[(String, u32, StaticWord)],
 ) -> (String, String) {
     if let [(_, cid, shape_id)] = firsts {
-        return (cid.to_string(), (*shape_id as i32).to_string());
+        return (cid.to_string(), shape_id.signed());
     }
     let cids: Vec<(String, &str)> = firsts
         .iter()
         .map(|(l, cid, _)| (cid.to_string(), l.as_str()))
         .collect();
-    let shapes: Vec<(String, &str)> = firsts
+    let shapes: Vec<(StaticWord, &str)> = firsts
         .iter()
-        .map(|(l, _, shape_id)| ((*shape_id as i32).to_string(), l.as_str()))
+        .map(|(l, _, shape_id)| (*shape_id, l.as_str()))
         .collect();
     let blk = ctx.block();
     let cid = blk.phi(
@@ -1850,13 +1839,7 @@ fn emit_first_prototype(
             .map(|(v, l)| (v.as_str(), *l))
             .collect::<Vec<_>>(),
     );
-    let shape_id = blk.phi(
-        I32,
-        &shapes
-            .iter()
-            .map(|(v, l)| (v.as_str(), *l))
-            .collect::<Vec<_>>(),
-    );
+    let shape_id = StaticWord::phi(blk, &shapes);
     (cid, shape_id)
 }
 

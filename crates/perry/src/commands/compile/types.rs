@@ -10,7 +10,7 @@ use clap::Args;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 
-use perry_hir::{Module as HirModule, ModuleKind};
+use perry_hir::ModuleKind;
 use serde::{Deserialize, Serialize};
 
 /// Format of the `--emit-intents` manifest.
@@ -893,7 +893,7 @@ pub struct CompilationContext {
     /// Active importing modules, forwarded to native macro compiler children.
     pub(crate) macro_import_stack: Vec<PathBuf>,
     /// Native TypeScript modules to compile
-    pub native_modules: BTreeMap<PathBuf, HirModule>,
+    pub native_modules: perry_hir::ModuleMap,
     /// Files that start with `"use native"`, for `native_files`.
     pub(crate) native_files: super::native_files::NativeFiles,
     pub(crate) reexport_pruner: super::collect_modules::reexport_prune::ReexportPruner,
@@ -1795,7 +1795,7 @@ impl CompilationContext {
 
     pub fn new(project_root: PathBuf) -> Self {
         Self {
-            native_modules: BTreeMap::new(),
+            native_modules: Default::default(),
             native_files: Default::default(),
             has_build_time_execution: false,
             macro_import_stack: Vec::new(),

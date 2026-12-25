@@ -1,0 +1,1 @@
+console.log and util.format: %j prints what JSON.stringify gives, toJSON included. Only a circular structure prints [Circular], every other error is thrown; undefined, a function or a Symbol prints undefined.

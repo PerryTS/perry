@@ -66,7 +66,13 @@ $(shasum -a 256 "$manifest" "$out/perry-gc-effects" scripts/gc_call_effects/*)"
 }
 
 build() {
-  cargo build --profile perry-dev -p perry "${archives[@]}"
+  # An optional archive that was built here once stays fresh. In this command:
+  # alone, its features would build another runtime.
+  local name optional=()
+  for name in wasm_host ext_{ads,argon2,better_sqlite3,bun,parcel_watcher,pdf,sharp}; do
+    [[ ! -f "$out/libperry_$name.a" ]] || optional+=(-p "perry-${name//_/-}")
+  done
+  cargo build --profile perry-dev -p perry "${archives[@]}" ${optional[@]+"${optional[@]}"}
   # Alone: in the command above it would turn on regex features in the runtime.
   cargo build --quiet --profile perry-dev -p perry-gc-effects
   sidecars

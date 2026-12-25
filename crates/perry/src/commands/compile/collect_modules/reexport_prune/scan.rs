@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use swc_ecma_ast as ast;
 use swc_ecma_visit::{Visit, VisitWith};
 
-use super::super::super::CompilationContext;
 use super::super::import_helpers::cached_resolve_import_with_lexical_base;
+use super::super::ModuleWalk;
 use super::side_effects::Contracts;
 
 #[derive(Clone, Default)]
@@ -24,7 +24,7 @@ struct Summary {
 }
 
 #[derive(Default)]
-pub(super) struct Scanner {
+pub(crate) struct Scanner {
     summaries: HashMap<PathBuf, Summary>,
     droppable: HashMap<PathBuf, bool>,
     exports: HashMap<(PathBuf, Option<String>), bool>,
@@ -32,14 +32,14 @@ pub(super) struct Scanner {
 }
 
 impl Scanner {
-    pub(super) fn module_is_pure(&mut self, path: &Path, ctx: &mut CompilationContext) -> bool {
+    pub(super) fn module_is_pure(&mut self, path: &Path, ctx: &mut ModuleWalk<'_>) -> bool {
         let canonical = path.canonicalize().unwrap_or_else(|_| path.to_owned());
         self.contracts
             .is_pure(&canonical)
             .unwrap_or_else(|| self.summary(path, ctx).pure)
     }
 
-    fn summary(&mut self, path: &Path, ctx: &mut CompilationContext) -> Summary {
+    fn summary(&mut self, path: &Path, ctx: &mut ModuleWalk<'_>) -> Summary {
         let canonical = path.canonicalize().unwrap_or_else(|_| path.to_owned());
         if let Some(summary) = self.summaries.get(&canonical) {
             return summary.clone();
@@ -47,7 +47,7 @@ impl Scanner {
         // Omitted source still participates in the build-cache proof: edits
         // can add a requested export or an effectful dependency. Its enclosing
         // package manifests are fingerprinted by config_inputs_for as well.
-        ctx.resolve_inputs.insert(canonical.clone());
+        ctx.out.resolve_inputs.insert(canonical.clone());
         let mut result = Summary::default();
         let parsed = std::fs::read_to_string(path).ok().and_then(|source| {
             if super::super::super::cjs_wrap::is_commonjs_file(&source, path) {
@@ -56,7 +56,7 @@ impl Scanner {
             perry_parser::parse_typescript(&source, &path.to_string_lossy()).ok()
         });
         if let Some(module) = parsed {
-            let defined = ctx.parsed_defines.apply(&module);
+            let defined = ctx.config.parsed_defines.apply(&module);
             let module = defined.as_ref().unwrap_or(&module);
             result.pure = super::purity::module_is_pure(module);
             let mut opaque = OpaqueLoads::default();
@@ -140,6 +140,7 @@ impl Scanner {
                 if let Some(source) = dependency {
                     let source = source.value.to_string_lossy();
                     let source = ctx
+                        .config
                         .package_aliases
                         .get(source.as_ref())
                         .cloned()
@@ -176,25 +177,16 @@ impl Scanner {
         &mut self,
         path: &Path,
         name: &str,
-        ctx: &mut CompilationContext,
+        ctx: &mut ModuleWalk<'_>,
     ) -> bool {
         self.exports_match(path, Some(name), ctx)
     }
 
-    pub(super) fn may_have_star_exports(
-        &mut self,
-        path: &Path,
-        ctx: &mut CompilationContext,
-    ) -> bool {
+    pub(super) fn may_have_star_exports(&mut self, path: &Path, ctx: &mut ModuleWalk<'_>) -> bool {
         self.exports_match(path, None, ctx)
     }
 
-    fn exports_match(
-        &mut self,
-        path: &Path,
-        name: Option<&str>,
-        ctx: &mut CompilationContext,
-    ) -> bool {
+    fn exports_match(&mut self, path: &Path, name: Option<&str>, ctx: &mut ModuleWalk<'_>) -> bool {
         let key = (path.to_owned(), name.map(str::to_owned));
         if let Some(result) = self.exports.get(&key) {
             return *result;
@@ -222,7 +214,7 @@ impl Scanner {
         found
     }
 
-    pub(super) fn can_drop_tree(&mut self, path: &Path, ctx: &mut CompilationContext) -> bool {
+    pub(super) fn can_drop_tree(&mut self, path: &Path, ctx: &mut ModuleWalk<'_>) -> bool {
         let root = path.canonicalize().unwrap_or_else(|_| path.to_owned());
         if let Some(result) = self.droppable.get(&root) {
             return *result;

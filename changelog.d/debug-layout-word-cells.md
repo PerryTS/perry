@@ -1,0 +1,1 @@
+Debug builds: a new shape no longer recompiles unrelated units. A module unit reads the layout word of a shape from a constant the program unit defines, instead of spelling the number, which moves whenever a shape is added before it. Default builds and Windows targets still use the number.

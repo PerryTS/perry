@@ -474,7 +474,7 @@ fn parse_count(v: &str) -> Option<u64> {
 }
 
 pub(crate) fn run(
-    modules: &BTreeMap<PathBuf, perry_hir::Module>,
+    modules: &perry_hir::ModuleMap,
     export_sources: perry_wpfacts::ExportSources,
     dynamic_code: bool,
     data_url_import: bool,
@@ -1994,7 +1994,7 @@ pub(crate) fn trunc_locals(
 /// read as that module's global (`perry_hir::imported_globals`).
 pub(crate) fn link_imported_consts(
     pf: &Option<Arc<perry_wpfacts::ProgramFacts>>,
-    modules: &mut std::collections::BTreeMap<PathBuf, perry_hir::Module>,
+    modules: &mut perry_hir::ModuleMap,
 ) {
     let Some(pf) = pf else { return };
     if pf.stats.aborted || !elide_enabled() {
@@ -2320,7 +2320,7 @@ mod outlined_tests;
 /// Activation`): dynamic reach reads its live `import()` sites, the facts
 /// take it over (`run`). `None` with the facts off.
 pub(crate) fn activation(
-    modules: &BTreeMap<PathBuf, perry_hir::Module>,
+    modules: &perry_hir::ModuleMap,
     export_sources: perry_wpfacts::ExportSources,
     dynamic_code: bool,
     data_url_import: bool,
@@ -2459,7 +2459,7 @@ pub(crate) fn activation(
 }
 
 fn facts_inputs(
-    modules: &BTreeMap<PathBuf, perry_hir::Module>,
+    modules: &perry_hir::ModuleMap,
 ) -> Vec<(String, std::borrow::Cow<'_, perry_hir::Module>)> {
     modules
         .iter()

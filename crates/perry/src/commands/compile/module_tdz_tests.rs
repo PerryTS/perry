@@ -1,5 +1,5 @@
 use super::relax;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 fn lower(path: &str, source: &str) -> perry_hir::Module {
@@ -10,7 +10,7 @@ fn lower(path: &str, source: &str) -> perry_hir::Module {
 /// `(path, source, load edges or None when unknown)`; returns whether each
 /// module's function `f` still checks a binding, and whether its init does.
 fn relaxed(program: &[(&str, &str, Option<&[&str]>)]) -> HashMap<String, (bool, bool)> {
-    let mut modules = BTreeMap::new();
+    let mut modules = perry_hir::ModuleMap::new();
     let mut edges = HashMap::new();
     for (path, source, targets) in program {
         modules.insert(PathBuf::from(path), lower(path, source));

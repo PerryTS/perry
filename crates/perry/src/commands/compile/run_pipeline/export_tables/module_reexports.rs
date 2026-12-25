@@ -5,7 +5,7 @@ use super::super::*;
 
 pub(super) fn propagate<'a>(
     ctx: &CompilationContext,
-    native_modules: &'a BTreeMap<PathBuf, perry_hir::Module>,
+    native_modules: &'a perry_hir::ModuleMap,
     all_module_export_origin_names: &mut BTreeMap<String, BTreeMap<String, String>>,
     all_module_exports: &mut BTreeMap<String, BTreeMap<String, String>>,
 ) {

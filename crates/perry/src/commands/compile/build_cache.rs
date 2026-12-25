@@ -926,6 +926,12 @@ fn current_env() -> Vec<EnvFingerprint> {
         gc_diagnostics_requested(),
         gc_collector_diagnostics_requested(),
     ));
+    // A debug build links with another linker than a build whose user exported
+    // the same `PERRY_LL_OPT_LEVEL`.
+    env.push(EnvFingerprint {
+        name: "debug-build-linker".to_string(),
+        value: super::link::debug_build_linker(),
+    });
     env
 }
 

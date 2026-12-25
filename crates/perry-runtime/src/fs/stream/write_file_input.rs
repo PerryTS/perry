@@ -9,7 +9,7 @@
 use super::*;
 
 mod deferred;
-pub(crate) use deferred::try_start_deferred_write_file;
+pub(crate) use deferred::{close_after_writes, try_start_deferred_write_file};
 
 fn write_file_data_type_error(value: f64) -> f64 {
     let message = format!(
@@ -48,20 +48,6 @@ fn write_file_signal_from_options(options_value: f64) -> Result<Option<*mut Obje
     }
 }
 
-fn root_write_file_signal<'a>(
-    scope: &'a crate::gc::RuntimeHandleScope,
-    signal: Option<*mut ObjectHeader>,
-) -> Option<crate::gc::RuntimeHandle<'a>> {
-    signal.map(|signal| scope.root_nanbox_f64(crate::value::js_nanbox_pointer(signal as i64)))
-}
-
-fn write_file_signal_ptr(
-    signal: &Option<crate::gc::RuntimeHandle<'_>>,
-) -> Option<*mut ObjectHeader> {
-    let signal = signal.as_ref()?.get_nanbox_f64();
-    Some(crate::value::js_nanbox_get_pointer(signal) as *mut ObjectHeader)
-}
-
 fn check_write_file_aborted(signal: Option<*mut ObjectHeader>) -> Result<(), f64> {
     let Some(signal) = signal else {
         return Ok(());
@@ -76,7 +62,8 @@ fn check_write_file_aborted(signal: Option<*mut ObjectHeader>) -> Result<(), f64
 // A write can allocate an error value. Use the existing B1 read lease for
 // both visible byte spans and owned string/array decoding. Its pin retains
 // native storage until the write (and any error construction) has finished.
-use crate::buffer::bytes::ReadLease;
+use crate::buffer::bytes::{NotBytes, ReadLease};
+use crate::fs::fd_sync_ops::sync_file;
 
 fn write_file_chunk_bytes(value: f64, encoding_tag: i32) -> Result<ReadLease, f64> {
     if crate::validators::is_key(value) {
@@ -93,8 +80,11 @@ fn write_file_chunk_bytes(value: f64, encoding_tag: i32) -> Result<ReadLease, f6
     if crate::buffer::is_registered_buffer(addr)
         || crate::typedarray_hook_slots::lookup_typed_array_kind(addr).is_some()
     {
-        return ReadLease::new(crate::value::js_nanbox_pointer(addr as i64))
-            .map_err(|_| write_file_data_type_error(value));
+        return match ReadLease::new(crate::value::js_nanbox_pointer(addr as i64)) {
+            Ok(bytes) => Ok(bytes),
+            Err(NotBytes::Detached) => Ok(ReadLease::Snapshot(Vec::new())),
+            Err(_) => Err(write_file_data_type_error(value)),
+        };
     }
     if crate::array::js_array_is_array(value).to_bits() == crate::value::TAG_TRUE {
         let buf = crate::buffer::js_buffer_from_value(value.to_bits() as i64, encoding_tag);
@@ -181,109 +171,36 @@ fn call_well_known_iterator(value: f64, name: &str) -> Option<f64> {
     (iterator.to_bits() != crate::value::TAG_UNDEFINED).then_some(iterator)
 }
 
-fn value_has_named_next(value: f64) -> bool {
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let value = scope.root_nanbox_f64(value);
-    if write_file_object_ptr_from_value(value.get_nanbox_f64()).is_none() {
-        return false;
-    }
-    let key = scope.root_string_ptr(js_string_from_bytes(b"next".as_ptr(), 4));
-    let Some(obj) = write_file_object_ptr_from_value(value.get_nanbox_f64()) else {
-        return false;
-    };
-    let field =
-        key.with_const_ptr(|key_ptr| crate::object::js_object_get_field_by_name(obj, key_ptr));
-    is_callable_write_value(f64::from_bits(field.bits()))
-}
-
-fn write_file_iterator_for_value(value: f64) -> Option<f64> {
+/// The iterator, and whether it came from `Symbol.asyncIterator`.
+fn write_file_iterator_for_value(value: f64) -> Option<(f64, bool)> {
     if write_file_raw_ptr_from_value(value) == 0 {
         return None;
     }
     let scope = crate::gc::RuntimeHandleScope::new();
     let value = scope.root_nanbox_f64(value);
-    if let Some(iter) = call_well_known_iterator(value.get_nanbox_f64(), "asyncIterator") {
-        return Some(iter);
-    }
-    if value_has_named_next(value.get_nanbox_f64()) {
-        return Some(value.get_nanbox_f64());
-    }
-    call_well_known_iterator(value.get_nanbox_f64(), "iterator")
+    call_well_known_iterator(value.get_nanbox_f64(), "asyncIterator")
+        .map(|iterator| (iterator, true))
+        .or_else(|| {
+            call_well_known_iterator(value.get_nanbox_f64(), "iterator")
+                .map(|iterator| (iterator, false))
+        })
 }
 
-fn write_file_data_has_source(value: f64) -> bool {
-    if is_direct_write_data(value) || fs_read_stream_id(value).is_some() {
-        return true;
+/// The `data` of the sync forms and of callback `appendFile`: a string, Buffer
+/// or view, not a stream or an iterable.
+pub(crate) fn validate_direct_write_data(data: f64) {
+    if !is_direct_write_data(data) {
+        crate::exception::throw_open(write_file_data_type_error(data));
     }
-    if write_file_raw_ptr_from_value(value) == 0 || crate::validators::is_key(value) {
-        return false;
-    }
+}
+
+/// The `data` of the promise forms and of callback `writeFile`: also a stream
+/// or an iterable.
+pub(crate) fn validate_write_file_source(data: f64) {
     let scope = crate::gc::RuntimeHandleScope::new();
-    let value = scope.root_nanbox_f64(value);
-    well_known_iterator_method(value.get_nanbox_f64(), "asyncIterator").is_some()
-        || value_has_named_next(value.get_nanbox_f64())
-        || well_known_iterator_method(value.get_nanbox_f64(), "iterator").is_some()
-}
-
-fn validate_write_file_data_source(value: f64) -> Result<(), f64> {
-    if write_file_data_has_source(value) {
-        Ok(())
-    } else {
-        Err(write_file_data_type_error(value))
-    }
-}
-
-fn settle_write_file_value(value: f64) -> Result<f64, f64> {
-    if crate::promise::js_value_is_promise(value) == 0 {
-        return Ok(value);
-    }
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let value_handle = scope.root_nanbox_f64(value);
-    // It can reject while the loop runs below, with no reaction attached: the
-    // write consumes the rejection as its own failure.
-    crate::promise::js_promise_mark_internally_handled(
-        crate::value::js_nanbox_get_pointer(value) as *mut crate::promise::Promise
-    );
-    for _ in 0..10_000 {
-        let current = value_handle.get_nanbox_f64();
-        if crate::promise::js_value_is_promise(current) == 0 {
-            return Ok(current);
-        }
-        let promise = crate::value::js_nanbox_get_pointer(current) as *mut crate::promise::Promise;
-        if promise.is_null() {
-            return Ok(current);
-        }
-        unsafe {
-            match (*promise).state {
-                crate::promise::PromiseState::Fulfilled => return Ok((*promise).value),
-                crate::promise::PromiseState::Rejected => return Err((*promise).reason),
-                crate::promise::PromiseState::Pending => {}
-            }
-        }
-        // The write can be called from a job or a timer callback, where only a
-        // nested loop's own drain runs jobs and timers.
-        crate::promise::js_promise_run_microtasks_await_loop();
-        crate::event_pump::run_stdlib_pump();
-        let _ = crate::timer::js_await_loop_tick_timers();
-        if crate::event_pump::perry_has_work() == 0 {
-            break;
-        }
-        crate::event_pump::js_wait_for_event();
-    }
-    let current = value_handle.get_nanbox_f64();
-    let promise = crate::value::js_nanbox_get_pointer(current) as *mut crate::promise::Promise;
-    if promise.is_null() {
-        return Ok(current);
-    }
-    unsafe {
-        match (*promise).state {
-            crate::promise::PromiseState::Fulfilled => Ok((*promise).value),
-            crate::promise::PromiseState::Rejected => Err((*promise).reason),
-            // Going on would report a file that ends here as complete.
-            crate::promise::PromiseState::Pending => {
-                Err(make_error_value("The iterable to write did not settle"))
-            }
-        }
+    let data = scope.root_nanbox_f64(data);
+    if !is_write_file_iterable_source(data.get_nanbox_f64()) {
+        validate_direct_write_data(data.get_nanbox_f64());
     }
 }
 
@@ -306,61 +223,6 @@ fn iterator_result_value_done(result: f64) -> Option<(f64, bool)> {
         f64::from_bits(value.bits()),
         crate::value::js_is_truthy(done.get_nanbox_f64()) != 0,
     ))
-}
-
-/// `for await` closes its iterator when its body fails: it waits for `return()`
-/// and keeps the error of the body.
-#[cold]
-fn close_write_file_iterator(iterator: f64, error: f64) -> f64 {
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let error = scope.root_nanbox_f64(error);
-    let returned = crate::exception::catch_js_throw(|| unsafe {
-        crate::runtime_state_key!(b"return").call_value(iterator, std::ptr::null(), 0)
-    });
-    let _ = returned.and_then(settle_write_file_value);
-    error.get_nanbox_f64()
-}
-
-fn consume_iterator_for_write_file<F>(
-    iterator: f64,
-    encoding_tag: i32,
-    signal: Option<*mut ObjectHeader>,
-    mut write_chunk: F,
-) -> Result<(), f64>
-where
-    F: FnMut(&[u8]) -> Result<(), f64>,
-{
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let iterator = scope.root_nanbox_f64(iterator);
-    // `next()` and the write can collect, which moves the signal.
-    let signal = root_write_file_signal(&scope, signal);
-    let check_aborted = || check_write_file_aborted(write_file_signal_ptr(&signal));
-    check_aborted()?;
-    loop {
-        let next_result = unsafe {
-            crate::object::js_native_call_method(
-                iterator.get_nanbox_f64(),
-                b"next".as_ptr() as *const i8,
-                4,
-                std::ptr::null(),
-                0,
-            )
-        };
-        let next_result = settle_write_file_value(next_result)?;
-        let Some((chunk, done)) = iterator_result_value_done(next_result) else {
-            return Ok(());
-        };
-        if done {
-            return Ok(());
-        }
-        let written = check_aborted()
-            .and_then(|()| write_file_chunk_bytes(chunk, encoding_tag))
-            .and_then(|bytes| write_chunk(&bytes))
-            .and_then(|()| check_aborted());
-        if let Err(error) = written {
-            return Err(close_write_file_iterator(iterator.get_nanbox_f64(), error));
-        }
-    }
 }
 
 fn fs_read_stream_id(value: f64) -> Option<usize> {
@@ -393,15 +255,47 @@ pub(crate) fn is_write_file_iterable_source(data: f64) -> bool {
         || well_known_iterator_method(data.get_nanbox_f64(), "iterator").is_some()
 }
 
-/// node's `validateBoolean(options.flush ?? false)`: `None` for a value that
-/// is not a boolean, which node rejects before the first request.
-pub(crate) fn write_file_flush_option(options: f64) -> Option<bool> {
-    match unsafe { options_field_value(options, b"flush") } {
-        None => Some(false),
-        Some(value) if value.is_undefined() || value.is_null() => Some(false),
-        Some(value) if value.is_bool() => Some(value.as_bool()),
-        Some(_) => None,
+/// node's checks of `encoding` and `flush`, which throw; the answer is `flush`.
+pub(crate) fn validate_write_file_options(options: f64) -> bool {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let options = scope.root_nanbox_f64(options);
+    let field = |name: &[u8]| {
+        unsafe { options_field_value(options.get_nanbox_f64(), name) }
+            .map(|value| f64::from_bits(value.bits()))
+    };
+    let encoding = if JSValue::from_bits(options.get_nanbox_f64().to_bits()).is_any_string() {
+        Some(options.get_nanbox_f64())
+    } else {
+        field(b"encoding")
+    };
+    if let Some(encoding) = encoding.filter(|value| crate::value::js_is_truthy(*value) != 0) {
+        if crate::buffer::js_buffer_is_encoding(encoding) == 0
+            && js_string_value(encoding).as_deref() != Some("buffer")
+        {
+            crate::validators::throw_invalid_arg_value_inspected(
+                "encoding",
+                "is invalid encoding",
+                encoding,
+            );
+        }
     }
+    let flush = field(b"flush").map(|value| (value, JSValue::from_bits(value.to_bits())));
+    match flush {
+        Some((value, js)) if !js.is_undefined() && !js.is_null() => {
+            crate::validators::validate_boolean(value, "options.flush");
+            js.as_bool()
+        }
+        _ => false,
+    }
+}
+
+/// The bytes a view holds now, which a later transfer of its buffer does not
+/// take away; `None` for data that cannot change.
+pub(crate) fn hold_view_bytes(data: f64) -> Option<ReadLease> {
+    if !is_direct_write_data(data) || JSValue::from_bits(data.to_bits()).is_any_string() {
+        return None;
+    }
+    write_file_chunk_bytes(data, 0).ok()
 }
 
 /// How many bytes a direct (string, Buffer or typed array) writeFile source
@@ -456,59 +350,13 @@ pub(crate) fn write_file_signal_stops_submission(options: f64) -> bool {
         .is_some_and(|aborted| crate::value::js_is_truthy(f64::from_bits(aborted.bits())) != 0)
 }
 
-/// `check_signal: false` is a request submitted before its signal aborted:
-/// the abort no longer cancels it.
-fn consume_write_file_input<F>(
-    data: f64,
-    options: f64,
-    check_signal: bool,
-    mut write_chunk: F,
-) -> Result<(), f64>
-where
-    F: FnMut(&[u8]) -> Result<(), f64>,
-{
-    // Reading the options and finding the iterator can collect.
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let data = scope.root_nanbox_f64(data);
-    let options = scope.root_nanbox_f64(options);
-    let signal = if check_signal {
-        let signal = write_file_signal_from_options(options.get_nanbox_f64())?;
-        let signal = root_write_file_signal(&scope, signal);
-        check_write_file_aborted(write_file_signal_ptr(&signal))?;
-        signal
-    } else {
-        None
-    };
-    let encoding_tag = encoding_tag_from_options(options.get_nanbox_f64());
-    if is_direct_write_data(data.get_nanbox_f64()) {
-        let bytes = write_file_chunk_bytes(data.get_nanbox_f64(), encoding_tag)?;
-        return write_chunk(&bytes);
-    }
-    if let Some(id) = fs_read_stream_id(data.get_nanbox_f64()) {
-        if let Some(error) = stored_node_error_value(id) {
-            return Err(error);
-        }
-    }
-    if let Some(iterator) = write_file_iterator_for_value(data.get_nanbox_f64()) {
-        let signal = write_file_signal_ptr(&signal);
-        return consume_iterator_for_write_file(iterator, encoding_tag, signal, write_chunk);
-    }
-    Err(write_file_data_type_error(data.get_nanbox_f64()))
-}
-
-pub(crate) fn write_fd_chunk_result(
-    fd: i32,
-    bytes: &[u8],
-    force_append: bool,
-) -> Result<(), crate::error::CoreError> {
+pub(crate) fn write_fd_chunk_result(fd: i32, bytes: &[u8]) -> Result<(), crate::error::CoreError> {
     let result = FD_REGISTRY.with(|registry| {
         let mut registry = registry.borrow_mut();
         let Some(file) = registry.get_mut(&fd) else {
             return Err(std::io::Error::from_raw_os_error(libc::EBADF));
         };
-        if force_append
-            || FD_APPEND_MODE.with(|flags| flags.borrow().get(&fd).copied().unwrap_or(false))
-        {
+        if FD_APPEND_MODE.with(|flags| flags.borrow().get(&fd).copied().unwrap_or(false)) {
             file.seek(SeekFrom::End(0))?;
         }
         file.write_all(bytes)
@@ -516,54 +364,32 @@ pub(crate) fn write_fd_chunk_result(
     result.map_err(|err| unsafe { fs_error_no_path(&err, "write") })
 }
 
-pub(crate) unsafe fn write_file_to_fd_result(
-    fd: i32,
-    data: f64,
-    options: f64,
-    force_append: bool,
-) -> Result<(), f64> {
-    let options = validate::validate_string_or_object_options("options", options);
-    validate_write_file_data_source(data)?;
-    consume_write_file_input(data, options, true, |bytes| {
-        write_fd_chunk_result(fd, bytes, force_append).map_err(|error| error.value())
-    })
-}
-
-pub(crate) unsafe fn write_file_path_or_fd_result(
-    path_value: f64,
-    data: f64,
-    options: f64,
-) -> Result<(), f64> {
-    write_file_path_or_fd(path_value, data, options, true, false)
-}
-
-/// node's `writeFileSync`: the data is a string, Buffer or typed array
-/// (`validateStringAfterArrayBufferView`), never a stream, iterable or
-/// Promise; only the `fs/promises` form reads those. Options are validated as
-/// `getOptions` does (an `options.signal` must be an AbortSignal), and an
-/// aborted signal does not stop the synchronous write.
+/// node's `writeFileSync`, and its `appendFileSync` with the default flag `a`.
+/// Options are validated as `getOptions` does (an `options.signal` must be an
+/// AbortSignal), and an aborted signal does not stop the synchronous write.
 pub(crate) unsafe fn write_file_sync_result(
     path_value: f64,
     data: f64,
     options: f64,
+    default_flag: &str,
 ) -> Result<(), f64> {
     validate::validate_path_or_fd("path", path_value, "write");
     let options = validate::validate_string_or_object_options("options", options);
-    if !is_direct_write_data(data) {
-        return Err(write_file_data_type_error(data));
-    }
-    write_file_signal_from_options(options)?;
-    write_file_path_or_fd(path_value, data, options, false, true)
-}
-
-/// The write a request already submitted performs at exit. Its signal was
-/// checked when it was submitted, and a later abort does not cancel it.
-pub(crate) unsafe fn write_file_submitted_at_exit(
-    path_value: f64,
-    data: f64,
-    options: f64,
-) -> Result<(), f64> {
-    write_file_path_or_fd(path_value, data, options, false, false)
+    validate_direct_write_data(data);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let path_value = scope.root_nanbox_f64(path_value);
+    let data = scope.root_nanbox_f64(data);
+    let options = scope.root_nanbox_f64(options);
+    write_file_signal_from_options(options.get_nanbox_f64())?;
+    write_file_path_or_fd(
+        path_value.get_nanbox_f64(),
+        data.get_nanbox_f64(),
+        options.get_nanbox_f64(),
+        default_flag,
+        None,
+        false,
+        crate::object::view_brand::view_brand(data.get_nanbox_f64()).is_some(),
+    )
 }
 
 /// writeFileSync's loop over an ArrayBufferView, after the open: `length =
@@ -609,53 +435,67 @@ where
     outcome
 }
 
-unsafe fn write_file_path_or_fd(
+/// Write a string, Buffer or view. `held` is what a view contained when an
+/// async form was called. `check_signal: false` is a request submitted before
+/// its signal aborted: the abort no longer cancels it.
+pub(crate) unsafe fn write_file_path_or_fd(
     path_value: f64,
     data: f64,
     options: f64,
+    default_flag: &str,
+    held: Option<&[u8]>,
     check_signal: bool,
     sync_byte_length_reads: bool,
 ) -> Result<(), f64> {
-    validate::validate_path_or_fd("path", path_value, "write");
-    let options = validate::validate_string_or_object_options("options", options);
-    validate_write_file_data_source(data)?;
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let path_value = scope.root_nanbox_f64(path_value);
+    let data = scope.root_nanbox_f64(data);
+    let options = scope.root_nanbox_f64(options);
+    validate::validate_path_or_fd("path", path_value.get_nanbox_f64(), "write");
+    options.set_nanbox_f64(validate::validate_string_or_object_options(
+        "options",
+        options.get_nanbox_f64(),
+    ));
+    let flush = validate_write_file_options(options.get_nanbox_f64());
+    validate_direct_write_data(data.get_nanbox_f64());
     if check_signal {
-        let signal = write_file_signal_from_options(options)?;
-        check_write_file_aborted(signal)?;
+        check_write_file_aborted(write_file_signal_from_options(options.get_nanbox_f64())?)?;
     }
+    let encoding = encoding_tag_from_options(options.get_nanbox_f64());
 
-    let is_view = sync_byte_length_reads && crate::object::view_brand::view_brand(data).is_some();
-    if let Some(fd) = numeric_fd_value(path_value) {
-        if is_view {
-            return write_file_sync_view(data, |bytes| {
-                write_fd_chunk_result(fd, bytes, false).map_err(|error| error.value())
-            });
+    let fd = numeric_fd_value(path_value.get_nanbox_f64());
+    let mut file = None;
+    if fd.is_none() {
+        let path = decode_path_value(path_value.get_nanbox_f64()).unwrap_or_else(|| {
+            validate::throw_invalid_path_arg("path", path_value.get_nanbox_f64())
+        });
+        match open_file_for_write(&path, options.get_nanbox_f64(), default_flag) {
+            Ok(opened) => file = Some((opened, path)),
+            Err(err) => return Err(build_fs_error_value(&err, "open", &path)),
         }
-        return consume_write_file_input(data, options, check_signal, |bytes| {
-            write_fd_chunk_result(fd, bytes, false).map_err(|error| error.value())
-        });
     }
-
-    let path = match decode_path_value(path_value) {
-        Some(path) => path,
-        None => validate::throw_invalid_path_arg("path", path_value),
+    let mut write = |bytes: &[u8]| match (&mut file, fd) {
+        (Some((file, path)), _) => file
+            .write_all(bytes)
+            .map_err(|err| build_fs_error_value(&err, "write", path)),
+        (None, fd) => write_fd_chunk_result(fd.unwrap_or(-1), bytes).map_err(|error| error.value()),
     };
-    let flag = write_file_flag(options, "w");
-    let mode = write_mode_from_options(options);
-    let mut file = match open_file_for_write_flag(&path, &flag, mode) {
-        Ok(file) => file,
-        Err(err) => return Err(build_fs_error_value(&err, "open", &path)),
-    };
-    if is_view {
-        return write_file_sync_view(data, |bytes| {
-            file.write_all(bytes)
-                .map_err(|err| build_fs_error_value(&err, "write", &path))
-        });
+    if sync_byte_length_reads {
+        write_file_sync_view(data.get_nanbox_f64(), write)?;
+    } else if let Some(bytes) = held {
+        write(bytes)?;
+    } else {
+        write(&*write_file_chunk_bytes(data.get_nanbox_f64(), encoding)?)?;
     }
-    consume_write_file_input(data, options, check_signal, |bytes| {
-        file.write_all(bytes)
-            .map_err(|err| build_fs_error_value(&err, "write", &path))
-    })
+    match (&file, fd) {
+        (Some((file, path)), _) if flush => {
+            sync_file(file, false).map_err(|err| build_fs_error_value(&err, "fsync", path))
+        }
+        (None, Some(fd)) if flush && sync_byte_length_reads => {
+            fsync_result(fd).map_err(|error| error.value())
+        }
+        _ => Ok(()),
+    }
 }
 
 #[cfg(test)]

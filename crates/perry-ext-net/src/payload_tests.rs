@@ -854,6 +854,62 @@ fn async_write_completion_uses_the_socket_resource_once_and_restores_the_caller(
     .unwrap();
 }
 
+#[cfg(unix)]
+#[test]
+fn pending_writes_share_the_resource_of_the_first_until_the_last_completes() {
+    use super::payload_provider as provider;
+    use std::os::fd::IntoRawFd;
+
+    unsafe extern "C" fn completed(closure: *const RawClosureHeader, _: JsThis, _: f64) -> f64 {
+        unsafe {
+            assert_current_resource(perry_ffi::closure_capture_f64(closure, 0));
+            let calls = perry_ffi::closure_capture_f64(closure, 1);
+            perry_ffi::set_closure_capture_f64(closure.cast_mut(), 1, calls + 1.0);
+        }
+        p::undefined()
+    }
+
+    let _serial = crate::test_serial();
+    std::thread::spawn(|| {
+        perry_runtime::feature_hooks::js_runtime_install_async_hooks();
+        let agent = perry_runtime::agent::enter_worker_agent();
+        let scope = TransientRootScope::enter();
+        let (stream, _peer) = std::os::unix::net::UnixStream::pair().unwrap();
+        let owner = scope.root_nanbox(socket::adopt_pipe(
+            p::undefined(),
+            stream.into_raw_fd() as f64,
+        ));
+        let callback = scope.root_addr(perry_ffi::alloc_closure(
+            perry_ffi::js_function_info!(completed, 1; with_flags(perry_ffi::FN_BUILTIN)),
+            2,
+        ) as i64);
+        let cb = || callback.get() as *mut RawClosureHeader;
+        unsafe { perry_ffi::set_closure_capture_f64(cb(), 1, 0.0) };
+        for _ in 0..2 {
+            let write = || {
+                let user = socket::write_callback(owner.get(), p::boxed_addr(callback.get()));
+                provider::wrote_in_part(owner.get());
+                user
+            };
+            let (first, second) = (write(), write());
+            let resource = scope.root_nanbox(provider::write_resource(owner.get()));
+            let id = provider::id(resource.get());
+            assert_ne!(id, provider::id(provider::resource(owner.get())));
+            unsafe { perry_ffi::set_closure_capture_f64(cb(), 0, resource.get()) };
+            io::wrote(owner.get(), first, 1, 1, false);
+            assert!(perry_runtime::async_hooks::resource_tracked_for_test(id));
+            io::wrote(owner.get(), second, 1, 0, false);
+            assert!(!perry_runtime::async_hooks::resource_tracked_for_test(id));
+        }
+        assert_eq!(unsafe { perry_ffi::closure_capture_f64(cb(), 1) }, 4.0);
+        socket::destroy(owner.get(), p::undefined());
+        perry_runtime::promise::js_promise_run_microtasks();
+        perry_runtime::agent::retire_agent(agent);
+    })
+    .join()
+    .unwrap();
+}
+
 #[test]
 fn idle_close_keeps_its_owned_async_resource_until_the_late_listener_runs() {
     let _serial = crate::test_serial();

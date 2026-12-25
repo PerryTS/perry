@@ -10,12 +10,12 @@ use std::path::Path;
 
 use swc_ecma_ast as ast;
 
-use super::CompilationContext;
+use super::ModuleWalk;
 
 pub(crate) fn normalize(
     module: &ast::Module,
     path: &Path,
-    ctx: &mut CompilationContext,
+    unit: &mut ModuleWalk<'_>,
 ) -> Option<ast::Module> {
     if !super::enabled()
         || !module.body.iter().all(|item| {
@@ -38,7 +38,7 @@ pub(crate) fn normalize(
             ast::ModuleItem::ModuleDecl(ast::ModuleDecl::Import(import))
                 if import.phase != ast::ImportPhase::Evaluation
                     || import.with.is_some()
-                    || ctx.package_aliases.contains_key(import.src.value.to_string_lossy().as_ref())
+                    || unit.config.package_aliases.contains_key(import.src.value.to_string_lossy().as_ref())
         )
     }) {
         return None;
@@ -116,10 +116,7 @@ pub(crate) fn normalize(
         return None;
     }
 
-    let mut state = std::mem::take(&mut ctx.reexport_pruner);
-    let safe = state.scan.can_drop_tree(path, ctx);
-    ctx.reexport_pruner = state;
-    if !safe {
+    if !unit.with_reexport_scan(|scan, unit| scan.can_drop_tree(path, unit)) {
         return None;
     }
 

@@ -29,7 +29,7 @@ pub(super) struct ExportTables<'a> {
 
 pub(super) fn build<'a>(
     ctx: &CompilationContext,
-    native_modules: &'a BTreeMap<PathBuf, perry_hir::Module>,
+    native_modules: &'a perry_hir::ModuleMap,
     exported_object_literals: &mut BTreeMap<
         (String, String),
         perry_codegen::ExportedObjectLiteralCapability,

@@ -256,7 +256,7 @@ pub(super) fn class_declaration_globals(
         let birth_shape =
             super::static_shape_ids::static_prototype_identity(cid).map_or(0, |(id, _)| id);
         let birth_layout_word = if birth_shape == 0 {
-            0
+            crate::layout_ordinals::StaticWord::immediate(0)
         } else {
             crate::layout_ordinals::static_word(birth_shape)
         };
@@ -357,12 +357,15 @@ pub(super) fn class_declaration_globals(
         // R-CLASS-DECL-IMAGE: the program table names an imaged class's
         // declaration from the seed unit, so its constant is hidden there.
         let linkage = if crate::layout_ordinals::class_decl_imaged(cid) {
-            "hidden constant"
+            "hidden"
         } else {
-            "private unnamed_addr constant"
+            "private unnamed_addr"
         };
+        // The field after the members pointer and three `i32`s.
+        let birth_word = birth_layout_word.field(&symbol, 8 + 3 * 4);
+        let kind = birth_layout_word.data_kind();
         let decl_global = format!(
-            "@{symbol} = {linkage} {{ ptr, i32, i32, i32, i32, ptr, ptr, ptr, ptr, ptr, i32, i32, ptr, i64, ptr }} {{ ptr @{members_symbol}, i32 {}, i32 {birth_shape}, i32 {flags}, i32 {birth_layout_word}, ptr {layout}, ptr {variants}, ptr {initializer}, ptr {proto_keys}, ptr {proto_list}, i32 {length}, i32 {instance_fc}, ptr {instance_keys}, i64 {instance_rep}, ptr {instance_node} }}",
+            "@{symbol} = {linkage} {kind} {{ ptr, i32, i32, i32, i32, ptr, ptr, ptr, ptr, ptr, i32, i32, ptr, i64, ptr }} {{ ptr @{members_symbol}, i32 {}, i32 {birth_shape}, i32 {flags}, i32 {birth_word}, ptr {layout}, ptr {variants}, ptr {initializer}, ptr {proto_keys}, ptr {proto_list}, i32 {length}, i32 {instance_fc}, ptr {instance_keys}, i64 {instance_rep}, ptr {instance_node} }}",
             members.len()
         );
         out.push(ClassDeclarationGlobal {

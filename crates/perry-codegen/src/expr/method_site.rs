@@ -792,7 +792,7 @@ pub(crate) fn emit_method_site(
             };
             {
                 let blk = ctx.block();
-                let eq = blk.icmp_eq(I64, &w, &lane.word.to_string());
+                let eq = blk.icmp_eq(I64, &w, &lane.word.packed(lane.class_id));
                 blk.cond_br(&eq, &hit_l, &next_l.1);
             }
             ctx.current_block = hit_idx;
@@ -840,13 +840,24 @@ pub(crate) fn emit_method_site(
         let word = ctx.block().load(I32, &wp);
         // Only rows whose emitted index contains this name can answer. The
         // runtime still checks the live receiver, holders, and call ABI.
-        let mut dispatch = format!("switch i32 {word}, label %{ordinary_l} [");
-        for word in family_words.iter() {
-            dispatch.push_str(&format!(" i32 {word}, label %{family_probe_l}"));
+        if family_words.iter().any(|word| word.in_cell()) {
+            // A switch takes constants only.
+            let blk = ctx.block();
+            let mut any = "false".to_string();
+            for family_word in family_words.iter() {
+                let same = blk.icmp_eq(I32, &word, &family_word.to_string());
+                any = blk.or(I1, &any, &same);
+            }
+            blk.cond_br(&any, &family_probe_l, &ordinary_l);
+        } else {
+            let mut dispatch = format!("switch i32 {word}, label %{ordinary_l} [");
+            for word in family_words.iter() {
+                dispatch.push_str(&format!(" i32 {word}, label %{family_probe_l}"));
+            }
+            dispatch.push_str(" ]");
+            ctx.block().emit_raw(dispatch);
+            ctx.block().mark_terminated();
         }
-        dispatch.push_str(" ]");
-        ctx.block().emit_raw(dispatch);
-        ctx.block().mark_terminated();
         ctx.current_block = family_probe;
         let callee = ctx.block().call(
             I64,
