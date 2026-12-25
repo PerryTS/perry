@@ -29,10 +29,14 @@ pub(crate) fn reset_and_destroy(owner: f64) -> f64 {
         return owner.get();
     }
     let link = socket::link(owner.get());
+    // A raw socket shares its transport with the TLS socket around it, and only
+    // the raw one can be reset.
+    if p::socket_link(owner.get()).is_ok_and(|own| own != link) {
+        refuse_handle();
+    }
+    let wrapped = p::record_get(socket::state(owner.get()), "tlsWrapper");
+    let wrapped = !JsValue::from_bits(wrapped.to_bits()).is_undefined();
     if is("connecting") {
-        // A raw socket shares its transport with the TLS socket around it.
-        let wrapped = p::record_get(socket::state(owner.get()), "tlsWrapper");
-        let wrapped = !JsValue::from_bits(wrapped.to_bits()).is_undefined();
         // SAFETY: the retained link belongs to this agent; the field access
         // ends before allocation or JS.
         let tcp = unsafe {
@@ -75,7 +79,7 @@ pub(crate) fn reset_and_destroy(owner: f64) -> f64 {
         let closed = socket::error("ERR_SOCKET_CLOSED", "Socket is closed");
         return socket::destroy(owner.get(), closed);
     }
-    if !tcp || super::payload_tls::installed(link) {
+    if !tcp || (!wrapped && super::payload_tls::installed(link)) {
         refuse_handle();
     }
     // SAFETY: as above. A platform that refuses the option closes normally.

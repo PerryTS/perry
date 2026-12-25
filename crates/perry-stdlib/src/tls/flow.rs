@@ -86,7 +86,27 @@ const DESTROYED: Refusal = (
     "Cannot call write after a stream was destroyed",
 );
 
+/// What the runtime's `for await` finds in `_perryIteratorState`: the socket can
+/// still deliver, or it ended, was destroyed before its end, or failed.
+const LIVE: f64 = 0.0;
+const ENDED: f64 = 1.0;
+pub(super) const CUT: f64 = 2.0;
+const FAILED: f64 = 3.0;
+
 impl Flow {
+    fn iterator_state(&mut self) -> f64 {
+        match self {
+            Flow { error: Some(_), .. } => FAILED,
+            Flow {
+                end_emitted: true, ..
+            } => ENDED,
+            Flow {
+                destroyed: true, ..
+            } => CUT,
+            _ => LIVE,
+        }
+    }
+
     fn full(&self) -> bool {
         self.held_len >= self.mark()
     }
@@ -604,6 +624,8 @@ unsafe fn call(handle: i64, callback: f64, args: &[f64]) {
 
 pub(super) fn method_name(method: &str) -> Option<&'static [u8]> {
     match method {
+        "_perryIteratorState" => Some(b"_perryIteratorState"),
+        "_perryIteratorError" => Some(b"_perryIteratorError"),
         "write" => Some(b"write"),
         "end" => Some(b"end"),
         "destroy" => Some(b"destroy"),
@@ -618,6 +640,10 @@ pub(super) fn method_name(method: &str) -> Option<&'static [u8]> {
 pub(super) unsafe fn dispatch(handle: i64, method: &str, args: &[f64]) -> f64 {
     let first = args.first().copied().unwrap_or_else(undefined);
     match method {
+        "_perryIteratorState" => with_flow(handle, |flow| flow.iterator_state()).unwrap_or(CUT),
+        "_perryIteratorError" => with_flow(handle, |flow| flow.error)
+            .flatten()
+            .unwrap_or_else(undefined),
         "write" => write(handle, args),
         "end" => end(handle, args),
         "destroy" => destroy(handle, first),

@@ -387,6 +387,13 @@ pub(super) unsafe fn install_tls_registrations() {
             }
         }
         perry_runtime::object::js_register_tls_handle_kind_probe(tls_handle_kind_probe);
+        unsafe extern "C" {
+            fn js_register_readable_handle_predicate(f: unsafe extern "C" fn(i64) -> i32);
+        }
+        unsafe extern "C" fn is_readable_handle(handle: i64) -> i32 {
+            crate::tls::is_accepted_socket(handle) as i32
+        }
+        js_register_readable_handle_predicate(is_readable_handle);
     }
     perry_runtime::js_set_native_tls_dispatch(crate::tls::js_tls_native_dispatch);
 }
