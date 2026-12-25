@@ -403,7 +403,7 @@ pub(super) fn hostval_member(
     // (`runtime(worker_threads.parentPort, any)`: the main thread's `null`,
     // a Worker's MessagePort): every value, under its own name, or what
     // the program stored there.
-    if o.is_some_and(|o| matches!(o.value, V::Any)) {
+    if o.is_some_and(|o| matches!(o.value, V::Any | V::Function)) {
         if opaque_written(m, t, a, NativeMiss::Load(dst)) {
             opaque_member(m, dst);
         }
@@ -415,14 +415,6 @@ pub(super) fn hostval_member(
             m.add_prim(dst, prim::ALL);
         } else {
             unmodelled_member(m, e.name, n, dst);
-        }
-        return true;
-    }
-    if o.is_some_and(|o| matches!(o.value, V::Function)) {
-        if opaque_written(m, t, a, NativeMiss::Load(dst)) {
-            opaque_member(m, dst);
-        } else {
-            undescribed_member(m, dst);
         }
         return true;
     }
