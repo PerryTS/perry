@@ -1,6 +1,9 @@
 // An array pattern that holds only names checks an ordinary array once and then
 // reads its elements. An array that fails the check, and every other iterable,
 // goes through the iterator protocol and has to bind the same values.
+// (`Object.defineProperty` of an index and an object literal with its own
+// `Symbol.iterator` turn the single check off for the whole program: they are
+// in array-pattern-iterator-steps.ts.)
 
 function three([x, y, z]: any): string {
   return `${String(x)},${String(y)},${String(z)}`;
@@ -47,7 +50,7 @@ sparse[100000] = 1;
 sparse[0] = "s";
 show("sparse", three(sparse));
 const getter: any = [1, 2, 3];
-Object.defineProperty(getter, 1, { get: () => "got" });
+getter.__defineGetter__(1, () => "got");
 show("getter", three(getter));
 show("frozen", three(Object.freeze([1, 2, 3])));
 class Sub extends Array {}
@@ -94,23 +97,3 @@ function changing(sources: any[]): string {
   return seen.join(" ");
 }
 show("changing", changing([[1, 2], "xy", [3], new Set([4, 5]), [6, 7, 8]]));
-
-// A name that other code reads between two iterator steps.
-function observed(): string {
-  const seen: unknown[] = [];
-  const source = {
-    [Symbol.iterator]() {
-      let step = 0;
-      return {
-        next() {
-          if (step === 1) seen.push(peek());
-          return { value: step++, done: false };
-        },
-      };
-    },
-  };
-  const peek = (): unknown => first;
-  const [first, second] = source as unknown as number[];
-  return `${seen.join()} ${first} ${second}`;
-}
-show("observed", observed());
