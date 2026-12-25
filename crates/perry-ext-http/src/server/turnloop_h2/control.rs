@@ -202,7 +202,12 @@ pub(crate) fn send_goaway(
     .unwrap_or(false)
 }
 
+/// Zero as `last_stream_id` names the last stream the peer opened.
 fn write_goaway(c: &mut H2Conn, code: u32, last_stream_id: u32, opaque: &[u8]) -> bool {
+    let last_stream_id = match last_stream_id {
+        0 => c.last_peer,
+        id => id,
+    };
     let mut payload = Vec::with_capacity(8 + opaque.len());
     payload.extend_from_slice(&(last_stream_id & 0x7fff_ffff).to_be_bytes());
     payload.extend_from_slice(&code.to_be_bytes());
@@ -244,8 +249,8 @@ pub(crate) fn session_close(conn_id: impl Into<Target>) {
     super::stream::session_close(conn_id);
 }
 
-/// `session.destroy()` — no GOAWAY, no drain.
-pub(crate) fn session_destroy(conn_id: impl Into<Target>) {
+/// `session.destroy()`: a GOAWAY with `code`, and no drain.
+pub(crate) fn session_destroy(conn_id: impl Into<Target>, code: u32) {
     let conn_id = conn_id.into();
     // A graceful close already ending the transport closes it once its
     // GOAWAY has drained, as Node's destroy() waits for the session's
@@ -253,6 +258,11 @@ pub(crate) fn session_destroy(conn_id: impl Into<Target>) {
     if conn::peek(conn_id, |c| c.closing).unwrap_or(false) {
         return;
     }
+    conn::with_owned(conn_id, |c| {
+        if conn::transport_ready(c) {
+            write_goaway(c, code, 0, &[]);
+        }
+    });
     conn::destroy_connection(conn_id);
 }
 

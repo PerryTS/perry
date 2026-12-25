@@ -134,6 +134,7 @@ fn an_upgrade_or_connect_waits_for_its_end() {
         url: "/".to_string(),
         raw_headers: Vec::new(),
         body: Vec::new(),
+        trailers: Vec::new(),
         version: 1,
         expects_continue: false,
         continue_sent: false,
@@ -176,4 +177,80 @@ fn a_bun_server_dispatches_a_complete_body_within_its_limit() {
     assert!(matches!(receive(&mut c, head), Step::Idle));
     assert!(matches!(receive(&mut c, b"3\r\ndef\r\n"), Step::TooLarge));
     perry_ffi::drop_handle(server);
+}
+
+fn lines(trailers: &[(String, String)]) -> Vec<(&str, &str)> {
+    let lines = trailers.iter();
+    lines.map(|(k, v)| (k.as_str(), v.as_str())).collect()
+}
+
+/// The trailers leave with the body they follow, whole or fed, under the names
+/// of the wire. The next request has none of them.
+#[test]
+fn trailers_follow_the_body_of_their_request() {
+    let head = "POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n";
+    let whole = format!("{head}2\r\nab\r\n0\r\nX-T: 1\r\nx-t: 2\r\n\r\n");
+    let Step::Dispatch(_, message, _) = receive(&mut conn(), whole.as_bytes()) else {
+        panic!("expected a dispatch");
+    };
+    assert_eq!(lines(&message.trailers), [("X-T", "1"), ("x-t", "2")]);
+
+    let mut c = conn();
+    let step = receive(&mut c, format!("{head}2\r\nab\r\n").as_bytes());
+    let Step::Dispatch(_, message, _) = step else {
+        panic!("expected a dispatch");
+    };
+    assert!(message.body_open && message.trailers.is_empty());
+    assert!(matches!(receive(&mut c, b"0\r\nX-T: "), Step::Idle));
+    assert!(matches!(receive(&mut c, b"1\r\n\r\n"), Step::BodyEnded));
+    assert_eq!(lines(&c.feed.take().unwrap().trailers), [("X-T", "1")]);
+}
+
+/// Only a head that takes the connection over may lack a `Host`, and nobody
+/// sees the one made up for the decoder.
+#[test]
+fn a_head_without_host_is_refused_unless_it_tunnels() {
+    let connect = b"CONNECT a:1 HTTP/1.1\r\nX-A: b\r\n\r\nhi";
+    let mut c = conn();
+    let Step::Upgrade(building) = receive(&mut c, connect) else {
+        panic!("expected a tunnel");
+    };
+    assert_eq!(lines(&building.raw_headers), [("X-A", "b")]);
+    assert_eq!(c.input, b"hi");
+
+    for refused in [
+        "GET / HTTP/1.1\r\n\r\n",
+        "GET / HTTP/1.1\r\nX: Host: a\r\n\r\n",
+        "GET / HTTP/1.1\r\nConnection: upgrade\r\nUpgrade: x\r\n\r\n",
+        "GET / HTTP/1.1\r\nHost: a\r\nhost: b\r\n\r\n",
+        "CONNECT a:1 HTTP/1.1\r\nHost: a\r\nHost: b\r\n\r\n",
+    ] {
+        let Step::Failed(error) = receive(&mut conn(), refused.as_bytes()) else {
+            panic!("expected {refused:?} to be refused");
+        };
+        assert_eq!(error.message, client_error::ONE_HOST);
+    }
+}
+
+/// A limit the program assigns to an `allowHTTP1` server reaches its HTTP/1
+/// connections.
+#[test]
+fn an_http2_server_keeps_the_limits_of_its_http1_connections() {
+    use crate::server::http2_server::{set_http1_limit, Http2SecureServer};
+    let server = perry_ffi::register_handle(Http2SecureServer {
+        handler: 0,
+        tls_config: None,
+        plaintext: false,
+        base: crate::server::server::HttpServer::with_handler(0),
+        settings: Default::default(),
+        allow_http1: true,
+    });
+    assert!(set_http1_limit(server, "maxRequestsPerSocket", 2.0));
+    assert!(set_http1_limit(server, "keepAliveTimeout", 7_000.0));
+    assert!(!set_http1_limit(server, "other", 2.0));
+    let limits = limits::registry_request_limits(server);
+    assert_eq!(limits.request_limit, 2.0);
+    assert_eq!(limits.keep_alive_timeout, 7_000.0);
+    assert!(perry_ffi::drop_handle(server));
+    assert!(!set_http1_limit(server, "maxRequestsPerSocket", 2.0));
 }

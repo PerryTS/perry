@@ -142,6 +142,7 @@ unsafe extern "C" fn accepted(closure: *const RawClosureHeader, _: JsThis, owner
                 destroyed: false,
                 shutdown_due: false,
                 last_pending: 0,
+                last_peer: 0,
                 allow_http1,
                 settings,
                 preface_done: false,

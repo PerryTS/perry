@@ -654,10 +654,10 @@ pub extern "C" fn js_node_http_res_set_headers(handle: i64, headers_value: f64) 
     let entries =
         response_scope.root_nanbox(unsafe { js_node_setheaders_entries(headers_value.get()) });
     if JsValue::from_bits(entries.get().to_bits()).is_undefined() {
-        perry_ffi::throw_with_code(
-            "The \"headers\" argument must be an instance of Headers or Map.",
-            "ERR_INVALID_ARG_TYPE",
-            perry_ffi::ErrorKind::TypeError,
+        server_stream::throw_invalid_type(
+            "headers",
+            "an instance of Headers or Map",
+            headers_value.get(),
         );
     }
     for i in 0..header_values::array_len(entries.get()) {
@@ -1069,6 +1069,7 @@ fn stream_write_with_cb(handle: i64, bytes: &[u8], callback: i64) -> Option<bool
         // its answer instead of falling back to buffering a duplicate chunk.
         let below_hwm = crate::server::turnloop_route::send_body(&conn, seq, bytes)?;
         if callback != 0 {
+            crate::server::turnloop_route::mark_h2_write(&conn, seq);
             push_write_callback(response_root.get(), callback_root.get());
         }
         below_hwm
@@ -1417,10 +1418,16 @@ fn end_outcome(handle: i64, deferred: bool, end_callback: i64, has_data: bool) -
     if deferred {
         return EndOutcome::Deferred;
     }
+    if response_state(handle).is_some_and(|sr| sr.http2_compat && sr.h2_stream == 0) {
+        server_stream::follows_stream(handle);
+    }
     let held = |sr: &&mut ServerResponse| sr.hold_tail || sr.h2_stream != 0;
     if let Some(sr) = get_handle_mut::<ServerResponse>(handle).filter(held) {
         if sr.destroyed && server_stream::writable_ended(sr.h2_stream) {
             // Its stream closed first, and runs no other tail.
+            if sr.http2_compat && end_callback != 0 {
+                server_stream::late_end(handle, sr.h2_stream, end_callback);
+            }
             return EndOutcome::Deferred;
         }
         sr.held_end = Some(vec![(EndOf::Response, end_callback)]);
@@ -1591,67 +1598,109 @@ pub extern "C" fn js_node_http_res_set_timeout(handle: i64, msecs: f64, callback
     response_root.get()
 }
 
-/// `res.writeEarlyHints(hints[, cb])` — interim 103 response is not yet sent
-/// (accepted no-op), but the `hints` argument is validated to match Node
-/// (#4907).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_res_write_early_hints(
-    _handle: i64,
+    handle: i64,
     hints: f64,
-    _callback: i64,
+    callback: i64,
 ) {
-    unsafe {
-        // Serialize the hints object and inspect it. Node requires `typeof hints
-        // === 'object'` (and non-null); a string / number / null throws
-        // `ERR_INVALID_ARG_TYPE`.
-        let scope = perry_ffi::TransientRootScope::enter();
-        let hints = scope.root_nanbox(hints);
-        let json = {
-            let ptr = js_json_stringify(hints.get(), 0);
-            if ptr.is_null() {
-                None
-            } else {
-                read_string_header(ptr)
-            }
+    write_early_hints(handle, hints, callback);
+}
+
+/// `res.writeEarlyHints(hints[, callback])`: send a 103 ahead of the head.
+/// Whether it was sent, which HTTP/2 answers with.
+pub(crate) fn write_early_hints(handle: i64, hints: f64, callback: i64) -> bool {
+    let scope = perry_ffi::TransientRootScope::enter();
+    let response = scope.root_addr(handle);
+    let hints = scope.root_nanbox(hints);
+    let callback = scope.root_addr(callback);
+    let map = match unsafe { read_string_header(js_json_stringify(hints.get(), 0)) }
+        .and_then(|json| serde_json::from_str(&json).ok())
+    {
+        Some(serde_json::Value::Object(map)) => map,
+        _ => server_stream::throw_invalid_type("hints", "of type object", hints.get()),
+    };
+    let http2 = response_state(response.get()).is_some_and(|sr| sr.http2_compat);
+    let link = map.get("link").unwrap_or(&serde_json::Value::Null);
+    if link.is_null() && !http2 {
+        return false;
+    }
+    let is_valid = |link: &serde_json::Value| link.as_str().is_some_and(is_valid_link_header);
+    let valid = match link {
+        serde_json::Value::Array(links) => links.iter().all(is_valid),
+        link => is_valid(link),
+    };
+    if !valid {
+        header_values::throw_invalid_argument(
+            "The argument 'hints' must be an array or string of format \"</styles.css>; rel=preload; as=style\".",
+            unsafe { js_get_property(hints.get(), b"link".as_ptr() as i64, 4) },
+        );
+    }
+    if link.as_array().is_some_and(Vec::is_empty) {
+        return false;
+    }
+    let mut fields = vec![("Link".to_string(), header_text(link, ", "))];
+    let names = scope.root_nanbox(header_values::names(hints.get()));
+    for index in 0..header_values::array_len(names.get()) {
+        let name = header_values::array_get(names.get(), index);
+        let name = JsValue::from_bits(name.to_bits()).to_owned_string();
+        let Some((name, value)) = name.as_ref().and_then(|name| map.get_key_value(name)) else {
+            continue;
         };
-        let value: Option<serde_json::Value> = json.and_then(|j| serde_json::from_str(&j).ok());
-        match value {
-            // Arrays are objects in JS — `hints.link` is simply undefined, so no
-            // validation fires.
-            Some(serde_json::Value::Object(map)) => {
-                if let Some(link) = map.get("link") {
-                    let invalid = match link {
-                        serde_json::Value::Null => false,
-                        serde_json::Value::String(s) => !is_valid_link_header(s),
-                        serde_json::Value::Array(items) => items
-                            .iter()
-                            .any(|i| i.as_str().map(|s| !is_valid_link_header(s)).unwrap_or(true)),
-                        _ => true,
-                    };
-                    if invalid {
-                        let link = js_get_property(hints.get(), b"link".as_ptr() as i64, 4);
-                        header_values::throw_invalid_argument(
-                            "The argument 'hints' must be an array or string of format \"</styles.css>; rel=preload; as=style\".",
-                            link,
-                        );
-                    }
-                }
-                for (name, value) in map.iter().filter(|(name, _)| *name != "link") {
-                    header_values::check_name("Header name", name);
-                    if !header_values::json_is_valid(value) {
-                        header_values::throw_invalid_char("header content", name);
-                    }
-                }
-            }
-            Some(serde_json::Value::Array(_)) => {}
-            _ => {
-                perry_ffi::throw_with_code(
-                    "The \"hints\" argument must be of type object.",
-                    "ERR_INVALID_ARG_TYPE",
-                    perry_ffi::ErrorKind::TypeError,
-                );
-            }
+        if name == "link" {
+            continue;
         }
+        header_values::check_name("Header name", name);
+        if !header_values::json_is_valid(value) {
+            header_values::throw_invalid_char("header content", name);
+        }
+        fields.push((
+            name.clone(),
+            header_text(value, if http2 { ", " } else { "," }),
+        ));
+    }
+    if http2 {
+        fields.rotate_left(1);
+    }
+    let Some(sr) = response_state(response.get()) else {
+        return false;
+    };
+    let (sent, route) = (sr.headers_sent || sr.header_committed, sr.turnloop);
+    if sent && !http2 {
+        perry_ffi::throw_with_code(
+            "Cannot write headers after they are sent to the client",
+            "ERR_HTTP_HEADERS_SENT",
+            perry_ffi::ErrorKind::Error,
+        );
+    }
+    let Some((conn, seq)) = route else {
+        return false;
+    };
+    let conn = conn.root(response_socket(response.get()));
+    if http2 {
+        return crate::server::turnloop_route::send_informational(&conn, seq, 103, &fields);
+    }
+    let mut head = String::from("HTTP/1.1 103 Early Hints\r\n");
+    for (name, value) in &fields {
+        head.push_str(&format!("{name}: {value}\r\n"));
+    }
+    head.push_str("\r\n");
+    let head = crate::latin1::encode(head);
+    let mut notify = || handle_to_pointer_f64(callback.get());
+    let notify = (callback.get() != 0).then_some(&mut notify as &mut dyn FnMut() -> f64);
+    crate::server::turnloop_route::send_interim(&conn, seq, &head, notify);
+    true
+}
+
+/// A field value as JavaScript makes a string of it, its list joined.
+fn header_text(value: &serde_json::Value, separator: &str) -> String {
+    match value {
+        serde_json::Value::String(text) => text.clone(),
+        serde_json::Value::Array(items) => {
+            let items: Vec<String> = items.iter().map(|item| header_text(item, ",")).collect();
+            items.join(separator)
+        }
+        other => other.to_string(),
     }
 }
 
@@ -2140,6 +2189,15 @@ pub(crate) fn take_write_callbacks(handle: i64) -> Vec<i64> {
             .map(|r| std::mem::take(&mut r.pending_write_callbacks))
             .unwrap_or_default()
     }
+}
+/// The write callbacks of an HTTP/2 response, except the newest `waiting`.
+pub(crate) fn take_sent_callbacks(handle: i64, waiting: usize) -> Vec<i64> {
+    let Some(sr) = get_handle_mut::<ServerResponse>(handle) else {
+        return Vec::new();
+    };
+    let callbacks = &mut sr.pending_write_callbacks;
+    let due = callbacks.len().saturating_sub(waiting);
+    callbacks.drain(..due).collect()
 }
 pub(crate) fn response_event_listeners(handle: i64, event: &str) -> Vec<i64> {
     let response_scope = perry_ffi::TransientRootScope::enter();

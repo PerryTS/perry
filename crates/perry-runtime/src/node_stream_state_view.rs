@@ -381,17 +381,22 @@ fn writable_field(stream: f64, field: &str) -> f64 {
             .unwrap_or_else(|| bool_bits(true)),
         "defaultEncoding" => get_hidden_value(stream, hidden_writable_default_encoding_key())
             .unwrap_or_else(|| literal_string_value(b"utf8")),
+        "destroyed" => bool_bits(writable_destroyed(stream)),
+        "closed" => bool_bits(has_truthy_hidden(stream, Slot::Closed)),
+        "closeEmitted" => bool_bits(has_truthy_hidden(stream, STREAM_CLOSE_EMITTED_KEY)),
+        "errored" => writable_errored_value(stream).unwrap_or(f64::from_bits(TAG_NULL)),
+        "errorEmitted" => bool_bits(get_hidden_value(stream, hidden_error_key()).is_some()),
         _ => common_field(stream, field),
     }
 }
 
-/// Fields both sides share: they live once on the stream in Perry, exactly as
-/// Node keeps them in sync across a Duplex's two states.
+/// Fields both states have. Perry keeps one copy for the two sides, as Node
+/// keeps them in sync, until the readable side is given another state.
 fn common_field(stream: f64, field: &str) -> f64 {
     match field {
         "destroyed" => bool_bits(stream_destroyed(stream)),
-        "closed" => bool_bits(has_truthy_hidden(stream, Slot::Closed)),
-        "closeEmitted" => bool_bits(has_truthy_hidden(stream, STREAM_CLOSE_EMITTED_KEY)),
+        "closed" => bool_bits(readable_side_flag(stream, Slot::Closed)),
+        "closeEmitted" => bool_bits(readable_side_flag(stream, STREAM_CLOSE_EMITTED_KEY)),
         "errored" => errored_value(stream).unwrap_or(f64::from_bits(TAG_NULL)),
         "errorEmitted" => bool_bits(readable_hidden_error(stream).is_some()),
         "emitClose" => bool_bits(stream_emit_close_enabled(stream)),
@@ -452,8 +457,8 @@ extern "C" fn writable_state_get(
     state_get(WRITABLE_KIND, closure, this)
 }
 
-/// Only `ReadableState.dataEmitted` (the disturbed flag) and `readingMore` write;
-/// every other state setter accepts and drops the value.
+/// Only `ReadableState.dataEmitted` (the disturbed flag), `readingMore` and
+/// `destroyed` write; every other state setter accepts and drops the value.
 extern "C" fn readable_state_set(
     closure: *const ClosureHeader,
     this: crate::closure::JsThis,
@@ -474,6 +479,12 @@ extern "C" fn readable_state_set(
         if let Some(stream) = view_owner(this) {
             let on = crate::value::js_is_truthy(value) != 0;
             set_hidden_value(stream, Slot::ReadableReadingMore, bool_bits(on));
+        }
+    }
+    if captured_field(closure, READABLE_KIND) == Some("destroyed") {
+        if let Some(stream) = view_owner(this) {
+            let on = crate::value::js_is_truthy(value) != 0;
+            super::state_record::set_state_destroyed(stream, on);
         }
     }
     f64::from_bits(TAG_UNDEFINED)
@@ -823,9 +834,18 @@ pub(super) fn install_writable_state_view(stream: f64) {
 }
 
 /// Node sets `closeEmitted` right before `'close'` would be emitted, whether
-/// or not `emitClose` lets the event itself out.
-pub(super) fn note_close_emitted(stream: f64) {
+/// or not `emitClose` lets the event itself out. The 'close' that follows 'end'
+/// comes there before the program can react to 'end', so it is not one of a
+/// state given to the stream since.
+pub(super) fn note_close_emitted(stream: f64, after_end: bool) {
+    if after_end && !stream_destroyed(stream) {
+        if js_node_stream_has_writable_side(stream) {
+            set_hidden_value(stream, STREAM_CLOSE_EMITTED_KEY, bool_bits(true));
+        }
+        return;
+    }
     set_hidden_value(stream, STREAM_CLOSE_EMITTED_KEY, bool_bits(true));
+    super::state_record::note_side_closed(stream, STREAM_CLOSE_EMITTED_KEY);
 }
 
 #[cfg(test)]

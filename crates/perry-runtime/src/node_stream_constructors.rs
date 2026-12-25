@@ -222,6 +222,9 @@ pub(super) fn mark_writable_finished(stream: f64) {
 pub(super) fn set_visible_closed(stream: f64, closed: bool) {
     let value = if closed { TAG_TRUE } else { TAG_FALSE };
     set_hidden_value(stream, Slot::Closed, f64::from_bits(value));
+    if closed {
+        super::state_record::note_side_closed(stream, Slot::Closed);
+    }
 }
 
 pub(super) fn mark_stream_closed(stream: f64) {

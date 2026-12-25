@@ -106,11 +106,7 @@ pub(crate) fn render(of: HeadOf<'_>) -> Option<Head> {
         return None;
     }
     out.push_str("\r\n");
-    head.bytes = match out.is_ascii() {
-        true => out.into_bytes(),
-        // A checked field has no character above 0xff.
-        false => out.chars().map(|c| c as u8).collect(),
-    };
+    head.bytes = crate::latin1::encode(out);
     Some(head)
 }
 

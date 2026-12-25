@@ -64,15 +64,16 @@ pub(crate) fn process_pending_h2(mut pending: HttpPendingRequest) {
             return;
         }
     }
+    let dropped = connection.as_ref().is_some_and(serve::past_limit);
     let mut request_listeners = Vec::new();
     if let Some(server) = get_handle_mut::<Http2SecureServer>(pending.server_handle) {
         // The `createServer` handler is the first `'request'` listener.
-        if server.handler != 0 {
+        if server.handler != 0 && !dropped {
             request_listeners.push(server.handler);
         }
         request_listeners.extend(crate::server::server::take_server_event_listeners(
             &mut server.base,
-            "request",
+            if dropped { "dropRequest" } else { "request" },
         ));
     }
     // An HTTP/2 answer given before the body arrived ends after it.
@@ -87,9 +88,22 @@ pub(crate) fn process_pending_h2(mut pending: HttpPendingRequest) {
     };
     // Node emits `'request'` from the compat layer's own `'stream'` listener,
     // so a throw out of it also skips the server's other `'stream'` listeners.
-    let thrown = emit_catching(server_this, &request_listeners, || {
-        [req_root.get(), res_root.get()]
+    let mut thrown = emit_catching(server_this, &request_listeners, || {
+        let socket = connection.as_ref().filter(|_| dropped);
+        let second = socket.map_or_else(|| res_root.get(), |socket| socket.value());
+        [req_root.get(), second]
     });
+    if dropped && thrown.is_none() {
+        // SAFETY: the rooted response is a live object. The program can have
+        // replaced its methods.
+        let refused = unsafe {
+            crate::server::bun_server::call_catching(|| {
+                perry_ffi::runtime_call(res_root.get(), b"writeHead", &[503.0]);
+                perry_ffi::runtime_call(res_root.get(), b"end", &[])
+            })
+        };
+        thrown = refused.thrown;
+    }
     if let Some(error) = thrown {
         let error = exchange_roots.root_nanbox(error);
         // An HTTP/1.1 (`allowHTTP1`) connection's parser stops before the
@@ -167,21 +181,71 @@ pub(crate) fn emit_session_close(session_handle: i64) {
     // streams' ends) precede its `'close'`.
     process_session_h2_events(session_handle);
     // A stream whose body was left unread is still open.
-    super::session::destroy_streams(session_handle, None, true);
+    super::session::destroy_streams(session_handle, None, None, true);
     emit_close_listeners(session_handle);
 }
 
 pub(super) fn emit_close_listeners(session_handle: i64) {
-    let listeners = match get_handle_mut::<Http2SessionHandle>(session_handle) {
+    let undefined = f64::from_bits(TAG_UNDEFINED);
+    let error = match get_handle_mut::<Http2SessionHandle>(session_handle) {
         Some(session) if !session.close_emitted => {
             session.close_emitted = true;
             session.mark_destroyed();
-            session.take_close_listeners()
+            let said_goodbye = session.goaway_code() == Some(0.0);
+            let error = std::mem::replace(&mut session.destroy_error, undefined);
+            if said_goodbye {
+                undefined
+            } else {
+                error
+            }
         }
         _ => return,
     };
-    emit(handle_to_pointer_f64(session_handle), &listeners, || []);
+    let uncaught = error.to_bits() != TAG_UNDEFINED && emit_destroy_error(session_handle, error);
+    // Read after `'error'`, whose listener can add one.
+    let listeners = get_handle_mut::<Http2SessionHandle>(session_handle)
+        .map(|session| session.take_close_listeners())
+        .unwrap_or_default();
+    if !uncaught {
+        emit(handle_to_pointer_f64(session_handle), &listeners, || []);
+    }
     parked::park(session_handle);
+}
+
+/// Emit the error a session was destroyed with, and return whether it was an
+/// uncaught exception. The server of a session hears of it too, and that
+/// counts as a listener.
+fn emit_destroy_error(session_handle: i64, error: f64) -> bool {
+    let scope = perry_ffi::TransientRootScope::enter();
+    let error = scope.root_nanbox(error);
+    let session = handle_to_pointer_f64(session_handle);
+    let Some(record) = get_handle::<Http2SessionHandle>(session_handle) else {
+        return false;
+    };
+    let server = (record.session_type == 0).then_some(record.server_handle);
+    let server_record = server.and_then(get_handle_mut::<Http2SecureServer>);
+    let of_server = server_record.map(|server| {
+        crate::server::server::take_server_event_listeners(&mut server.base, "sessionError")
+    });
+    let of_server = of_server.unwrap_or_default();
+    let mut thrown = emit_catching(
+        handle_to_pointer_f64(server.unwrap_or(0)),
+        &of_server,
+        || [error.get(), session],
+    );
+    if thrown.is_none() {
+        let listeners = get_handle::<Http2SessionHandle>(session_handle)
+            .and_then(|session| session.listeners.get("error").cloned())
+            .unwrap_or_default();
+        thrown = match listeners.is_empty() {
+            true => server.is_none().then(|| error.get()),
+            false => emit_catching(session, &listeners, || [error.get()]),
+        };
+    }
+    if let Some(error) = thrown {
+        perry_ext_net::native_transport::uncaught(error);
+    }
+    thrown.is_some()
 }
 
 pub(crate) fn has_pending_h2_events() -> bool {
@@ -288,6 +352,7 @@ pub(super) fn event_handles(event: &Http2PendingEvent) -> (Option<i64>, Option<i
         | Http2PendingEvent::ClientEnd { stream_handle, .. }
         | Http2PendingEvent::ClientReady { stream_handle }
         | Http2PendingEvent::ClientDrain { stream_handle }
+        | Http2PendingEvent::StreamWritten { stream_handle }
         | Http2PendingEvent::ClientSent { stream_handle }
         | Http2PendingEvent::ClientStreamOver { stream_handle, .. }
         | Http2PendingEvent::ClientStreamCancel { stream_handle, .. }
@@ -299,7 +364,7 @@ pub(super) fn event_handles(event: &Http2PendingEvent) -> (Option<i64>, Option<i
 fn fail_session(session_handle: i64, error: impl FnOnce() -> f64) {
     let scope = perry_ffi::TransientRootScope::enter();
     let error = scope.root_nanbox(error());
-    super::session::destroy_streams(session_handle, Some(error.get()), true);
+    super::session::destroy_streams(session_handle, Some(error.get()), None, true);
     unsafe { js_promise_run_microtasks_await_loop() };
     let listeners = get_handle::<Http2SessionHandle>(session_handle)
         .and_then(|session| session.listeners.get("error").cloned())
@@ -422,6 +487,9 @@ fn dispatch_h2_event(event: Http2PendingEvent) {
         } => client_stream::on_end(stream_handle, bodyless),
         Http2PendingEvent::ClientReady { stream_handle } => server_stream::ready(stream_handle),
         Http2PendingEvent::ClientDrain { stream_handle } => server_stream::drained(stream_handle),
+        Http2PendingEvent::StreamWritten { stream_handle } => {
+            server_stream::all_written(stream_handle)
+        }
         Http2PendingEvent::ClientSent { stream_handle } => server_stream::sent(stream_handle),
         Http2PendingEvent::ClientStreamOver { stream_handle, how } => {
             client_stream::on_over(stream_handle, how)
@@ -486,9 +554,12 @@ fn dispatch_h2_event(event: Http2PendingEvent) {
             emit(handle_to_pointer_f64(session_handle), &listeners, || {
                 [code, last_stream_id, buffer_value_from_bytes(&opaque_data)]
             });
-            // Node closes the session after a NO_ERROR GOAWAY's listeners ran.
+            // Node closes the session after a NO_ERROR GOAWAY's listeners ran,
+            // and destroys it after any other's.
             if code == 0.0 {
                 super::mark_turnloop_session_ended(session_handle);
+            } else {
+                super::session::destroy_by_peer(session_handle, code);
             }
         }
         Http2PendingEvent::ClientError {
@@ -518,9 +589,24 @@ fn dispatch_h2_event(event: Http2PendingEvent) {
             syscall,
             code,
             target,
-        } => fail_session(session_handle, || {
-            perry_ext_net::socket_error_value(&syscall, &code, target.as_ref())
-        }),
+        } => {
+            // A peer that said goodbye may close the connection, and a session
+            // has one error.
+            let ended =
+                get_handle::<Http2SessionHandle>(session_handle).is_some_and(
+                    |session| match session.goaway_code() {
+                        Some(0.0) => matches!(code.as_str(), "ECONNRESET" | "EPIPE"),
+                        _ => session.destroy_error.to_bits() != TAG_UNDEFINED,
+                    },
+                );
+            if ended {
+                super::session::destroy_streams(session_handle, None, None, true);
+            } else {
+                fail_session(session_handle, || {
+                    perry_ext_net::socket_error_value(&syscall, &code, target.as_ref())
+                });
+            }
+        }
     }
     unsafe { js_promise_run_microtasks_await_loop() };
 }
@@ -565,6 +651,7 @@ mod tests {
             timeout_callback: 0,
             identity_callback: 0,
             turnloop_conn: 0,
+            destroy_error: f64::from_bits(TAG_UNDEFINED),
         }
     }
 

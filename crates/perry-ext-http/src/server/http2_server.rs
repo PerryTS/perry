@@ -212,6 +212,8 @@ pub struct Http2SessionHandle {
     /// session has no transport at all. Every control surface routes on this:
     /// non-zero means the frame reaches a wire.
     pub turnloop_conn: i64,
+    /// What `destroy()` was given, due with `'close'`, or `undefined`.
+    pub(crate) destroy_error: f64,
 }
 
 /// The compat pair a server stream reads its body from and answers through.
@@ -285,6 +287,10 @@ pub(crate) enum Http2PendingEvent {
     },
     /// The transport took what filled its buffer.
     ClientDrain {
+        stream_handle: i64,
+    },
+    /// The transport took a write whose callback waits.
+    StreamWritten {
         stream_handle: i64,
     },
     /// The transport took the whole request.
@@ -428,6 +434,31 @@ pub(crate) fn closure_arg(value: Option<f64>) -> i64 {
 
 pub(crate) fn raw_event_name(value: f64) -> Option<String> {
     jsvalue_to_owned_string(value)
+}
+
+/// Assign one of the limits an `allowHTTP1` server puts on its HTTP/1
+/// connections. False for another object, another name or no number.
+pub(crate) fn set_http1_limit(server: i64, name: &str, value: f64) -> bool {
+    use crate::server::server as setters;
+    let field: fn(&mut HttpServer) -> &mut f64 = match name {
+        "maxRequestsPerSocket" => |s| &mut s.max_requests_per_socket,
+        "keepAliveTimeout" => |s| &mut s.keep_alive_timeout,
+        "keepAliveTimeoutBuffer" => |s| &mut s.keep_alive_timeout_buffer,
+        "headersTimeout" => |s| &mut s.headers_timeout,
+        "requestTimeout" => |s| &mut s.request_timeout,
+        _ => return false,
+    };
+    let Some(number) = numeric_value(value) else {
+        return false;
+    };
+    let Some(server) = perry_ffi::get_handle_mut::<Http2SecureServer>(server) else {
+        return false;
+    };
+    *field(&mut server.base) = match name {
+        "requestTimeout" => setters::sanitize_request_timeout(number),
+        _ => number,
+    };
+    true
 }
 
 /// Node's `emit`: call `listeners` in turn with `args`. A throw skips the rest

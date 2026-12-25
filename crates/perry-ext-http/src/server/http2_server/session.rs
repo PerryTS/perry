@@ -41,10 +41,86 @@ pub(crate) fn mark_server_sessions_closed(server_handle: i64) {
     }
 }
 
-/// `session.destroy([error])` destroys the streams of the session, with the
-/// error, before the call returns. `over` is for a session that ended without
-/// it.
-pub(super) fn destroy_streams(session: i64, error: Option<f64>, over: bool) {
+/// `session.destroy([error[, code]])`. A code alone brings its own error, and
+/// an error alone is an internal one. `undefined` is the default of `error`, a
+/// zero code, and so drops `code`; `null` does not.
+pub(super) fn destroy_with(handle: i64, args: &[f64]) {
+    let given = args.first().copied();
+    if given.is_none_or(|error| error.to_bits() == TAG_UNDEFINED) {
+        return destroy(handle, None, 0, 0);
+    }
+    let given = given.filter(|error| !super::controls::is_nullish(*error));
+    let code = args.get(1).and_then(|code| numeric_value(*code));
+    let (error, code) = match given.map(|error| (error, numeric_value(error))) {
+        Some((_, Some(code))) => {
+            let code = code as u32;
+            ((code != 0).then(|| code_error(code)), code)
+        }
+        Some((error, None)) => (Some(error), code.map_or(2, |code| code as u32)),
+        None => (None, code.map_or(0, |code| code as u32)),
+    };
+    destroy(handle, error, code, code);
+}
+
+/// Node's error of a session that ends with `code`.
+pub(super) fn code_error(code: u32) -> f64 {
+    let message = format!("Session closed with error code {code}");
+    super::server_stream::stream_error(&message, "ERR_HTTP2_SESSION_ERROR")
+}
+
+impl Http2SessionHandle {
+    /// The code of the peer's GOAWAY, until an error replaces it.
+    pub(super) fn goaway_code(&self) -> Option<f64> {
+        numeric_value(self.destroy_error)
+    }
+}
+
+/// The code of a client stream that ended with the connection of `session`.
+pub(super) fn lost_code(session: i64) -> u32 {
+    let session = get_handle::<Http2SessionHandle>(session);
+    match session.and_then(|session| session.goaway_code()) {
+        Some(0.0) => 0,
+        _ => super::server_stream::CANCEL,
+    }
+}
+
+/// The GOAWAY of the peer had `code`. The program can have destroyed the
+/// session since, but a socket that failed since does not change its error.
+pub(super) fn destroy_by_peer(handle: i64, code: f64) {
+    let session = get_handle::<Http2SessionHandle>(handle);
+    if session.is_some_and(|session| session.goaway_code() == Some(code)) {
+        settle(handle, Some(code_error(code as u32)), code as u32, 0);
+    }
+}
+
+/// Destroy a session: its streams end with `error` and `code`, its peer gets a
+/// GOAWAY with `peer_code`, and `error` comes before its `'close'`.
+pub(super) fn destroy(handle: i64, error: Option<f64>, code: u32, peer_code: u32) {
+    let session = get_handle::<Http2SessionHandle>(handle);
+    if session.is_some_and(|session| !session.destroyed) {
+        settle(handle, error, code, peer_code);
+    }
+}
+
+fn settle(handle: i64, error: Option<f64>, code: u32, peer_code: u32) {
+    let turnloop = super::turnloop_conn_of_session(handle);
+    let Some(session) = get_handle_mut::<Http2SessionHandle>(handle) else {
+        return;
+    };
+    session.mark_destroyed();
+    session.destroy_error = error.unwrap_or(f64::from_bits(TAG_UNDEFINED));
+    destroy_streams(handle, error, Some(code), false);
+    match turnloop {
+        Some(conn) => crate::server::turnloop_h2::control::session_destroy(conn, peer_code),
+        None => push_h2_event(Http2PendingEvent::ClientClose {
+            session_handle: handle,
+        }),
+    }
+}
+
+/// Destroy the streams of a session before the call returns. `over` is for a
+/// session that ended without `destroy()`.
+pub(super) fn destroy_streams(session: i64, error: Option<f64>, code: Option<u32>, over: bool) {
     let scope = perry_ffi::TransientRootScope::enter();
     let error = scope.root_nanbox(error.unwrap_or(f64::from_bits(TAG_UNDEFINED)));
     let mut streams = Vec::new();
@@ -56,9 +132,10 @@ pub(super) fn destroy_streams(session: i64, error: Option<f64>, over: bool) {
         }
     });
     for stream in streams {
-        // `destroy(code)` has no error of its own.
-        let code = numeric_value(error.get()).map(|code| code as u32);
-        let error = Some(error.get()).filter(|_| code.is_none());
+        // The refusal of a program can be a number, which is a code.
+        let number = numeric_value(error.get()).map(|code| code as u32);
+        let error = Some(error.get()).filter(|_| number.is_none());
+        let code = code.or(number);
         super::client_stream::destroy_with_session(stream, error, code, over);
     }
 }
@@ -229,6 +306,7 @@ pub unsafe extern "C" fn js_node_http2_connect(
             timeout_callback: 0,
             identity_callback: closure_arg(Some(identity.get())),
             turnloop_conn: 0,
+            destroy_error: f64::from_bits(TAG_UNDEFINED),
         });
 
         // Both schemes go on the loop, so concurrent `session.request()` calls are
@@ -407,6 +485,7 @@ pub(crate) mod tests {
             timeout_callback: 0,
             identity_callback: 0,
             turnloop_conn,
+            destroy_error: f64::from_bits(TAG_UNDEFINED),
         }
     }
 

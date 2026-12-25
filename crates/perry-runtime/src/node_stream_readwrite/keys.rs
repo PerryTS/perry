@@ -8,7 +8,10 @@ use super::*;
 /// (#11212): undici's `body.text()` rejects a body it only pushed into as
 /// "unusable" when this lies.
 pub(in super::super) fn mark_disturbed(stream: f64) {
-    set_hidden_value(stream, hidden_disturbed_key(), f64::from_bits(TAG_TRUE));
+    // Every chunk comes here, and only the first one has to store it.
+    if !has_truthy_hidden(stream, hidden_disturbed_key()) {
+        set_hidden_value(stream, hidden_disturbed_key(), f64::from_bits(TAG_TRUE));
+    }
     set_visible_readable_did_read(stream, true);
 }
 

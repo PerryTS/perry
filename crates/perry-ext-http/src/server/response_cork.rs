@@ -181,7 +181,9 @@ extern "C" fn write_callbacks_tick(closure: *const RawClosureHeader, _: perry_ff
     let owner = unsafe { perry_ffi::closure_capture_f64(closure, 0) };
     let handle = (owner.to_bits() & PTR_MASK) as i64;
     // Bytes that were corked since then carry the callbacks.
-    if response_state(handle).is_none_or(|sr| sr.chunked_buffer.is_empty()) {
+    if response_state(handle).is_none_or(|sr| sr.chunked_buffer.is_empty())
+        && !crate::server::http2_server::server_stream::hold_write_callbacks(handle)
+    {
         let callbacks = scope.root_addrs(&take_write_callbacks(handle));
         call_in_order(&callbacks, f64::from_bits(JsValue::NULL.bits()));
     }

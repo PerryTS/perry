@@ -2605,6 +2605,7 @@ js_node_http_incoming_message_init	void	f64,f64
 js_node_http_incoming_message_parser_fields	f64	f64,f64,f64,f64,f64,f64,f64
 js_node_http_incoming_message_set_complete	void	f64
 js_node_http_incoming_message_set_dumped	void	f64
+js_node_http_incoming_message_set_trailers	void	f64,f64
 js_node_http_incoming_message_standalone_new	i64	f64
 js_node_http_is_server_instance	f64	f64,bool
 js_node_http_method_fallback	f64	ptr,i64,f64,f64,f64

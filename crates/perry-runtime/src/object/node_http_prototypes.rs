@@ -925,6 +925,19 @@ fn message_header_view(receiver: f64, view: HeaderView) -> f64 {
             )
         };
     }
+    let count = get_symbol(view.count_symbol(), view.count_slot());
+    fill_header_view(&this, view, &dst, crate::builtins::js_number_coerce(count));
+    get_symbol(view.symbol(), view.slot())
+}
+
+/// `this._addHeaderLine(raw[n], raw[n + 1], dst)` for each pair below `count`.
+fn fill_header_view(
+    this: &crate::gc::RuntimeHandle<'_>,
+    view: HeaderView,
+    dst: &crate::gc::RuntimeHandle<'_>,
+    count: f64,
+) {
+    let scope = crate::gc::RuntimeHandleScope::new();
     let raw_name = view.raw();
     let src = scope.root_nanbox_f64(
         incoming_field(this.get_nanbox_f64(), view.raw_slot()).unwrap_or_else(|| unsafe {
@@ -936,11 +949,7 @@ fn message_header_view(receiver: f64, view: HeaderView) -> f64 {
         }),
     );
     let mut n = 0.0;
-    loop {
-        let count = get_symbol(view.count_symbol(), view.count_slot());
-        if !(n < crate::builtins::js_number_coerce(count)) {
-            break;
-        }
+    while n < count {
         let field = scope.root_nanbox_f64(crate::value::js_dyn_index_get(src.get_nanbox_f64(), n));
         let value = scope.root_nanbox_f64(crate::value::js_dyn_index_get(
             src.get_nanbox_f64(),
@@ -974,7 +983,6 @@ fn message_header_view(receiver: f64, view: HeaderView) -> f64 {
         }
         n += 2.0;
     }
-    get_symbol(view.symbol(), view.slot())
 }
 
 /// The `_addHeaderLine` a [`crate::node_stream::http_incoming::pristine`]
@@ -2019,6 +2027,45 @@ pub unsafe extern "C" fn js_node_http_incoming_message_parser_fields(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_incoming_message_set_complete(this: f64) {
     incoming_set::<im::HI_ATOM_COMPLETE>(this, b"complete", Bool(true));
+}
+
+/// node's `_addHeaderLines(raw, raw.length)` once the message is complete. An
+/// object that `trailers` already gave out gets the lines too.
+///
+/// # Safety
+/// FFI entry: `this` is a live JS value and `raw` an array.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_node_http_incoming_message_set_trailers(this: f64, raw: f64) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let this = scope.root_nanbox_f64(this);
+    let raw = scope.root_nanbox_f64(raw);
+    let view = HeaderView::Trailers;
+    let count = crate::array::js_array_length(
+        (raw.get_nanbox_u64() & crate::value::POINTER_MASK) as *const crate::array::ArrayHeader,
+    ) as f64;
+    incoming_set::<im::HI_ATOM_RAW_TRAILERS>(
+        this.get_nanbox_f64(),
+        view.raw(),
+        Obj::of(raw.get_nanbox_f64()),
+    );
+    let symbol = |atom| layouts::runtime_symbol_value(atom);
+    if incoming_field(this.get_nanbox_f64(), view.count_slot()).is_some() {
+        incoming_set::<im::NP_SYMBOL_K_TRAILERS_COUNT>(this.get_nanbox_f64(), b"", Num(count));
+    } else {
+        let v: <im::NP_SYMBOL_K_TRAILERS_COUNT as LayoutKey>::Value = Num(count);
+        crate::symbol::js_object_set_symbol_property(
+            this.get_nanbox_f64(),
+            symbol(view.count_symbol()),
+            v.bits(),
+        );
+    }
+    let given = incoming_field(this.get_nanbox_f64(), view.slot()).unwrap_or_else(|| unsafe {
+        crate::symbol::js_object_get_symbol_property(this.get_nanbox_f64(), symbol(view.symbol()))
+    });
+    if crate::value::js_is_truthy(given) != 0 {
+        let given = scope.root_nanbox_f64(given);
+        fill_header_view(&this, view, &given, count);
+    }
 }
 
 /// `_dump`'s `this._dumped = true`, by the typed writer (the http

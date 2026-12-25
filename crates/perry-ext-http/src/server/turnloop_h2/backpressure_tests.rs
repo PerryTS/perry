@@ -35,6 +35,7 @@ fn connection(id: i64) -> H2Conn {
         destroyed: false,
         shutdown_due: false,
         last_pending: 0,
+        last_peer: 0,
         allow_http1: false,
         settings: Http2SettingsState::default(),
         preface_done: true,
@@ -152,6 +153,54 @@ fn a_drain_that_comes_too_late_is_asked_for_again() {
     crate::server::http2_server::server_stream::drained(stream);
     assert_eq!(peek(f.conn, |c| c.streams[0].blocked), Some(true));
     perry_ffi::drop_handle(stream);
+}
+
+/// A write callback waits for the last byte of its own write, and is asked for
+/// once.
+#[test]
+fn a_write_callback_waits_for_its_own_bytes() {
+    use super::super::stream::{await_sent, has_unsent, mark_write, pump_outbox};
+    let f = Fixture::new();
+    let target = Target::Client(f.conn);
+    mark_write(target, 1);
+    assert_eq!(await_sent(target, 1), None, "nothing to wait for");
+    with_owned(f.conn, |c| {
+        c.streams[0].headers_sent = true;
+        c.streams[0].outbox.resize(10, 0);
+    });
+    mark_write(target, 1);
+    with_owned(f.conn, |c| c.streams[0].outbox.resize(30, 0));
+    mark_write(target, 1);
+    assert!(has_unsent(target, 1));
+    assert_eq!(await_sent(target, 1), Some(2));
+    with_owned(f.conn, |c| {
+        pump_outbox(c);
+        assert!(c.streams[0].owes_sent, "the peer took nothing");
+        c.streams[0].outbox.drain(..10);
+        c.streams[0].sent = 10;
+        pump_outbox(c);
+        assert!(!c.streams[0].owes_sent, "the first write left");
+    });
+    assert_eq!(await_sent(target, 1), Some(1));
+    with_owned(f.conn, |c| {
+        c.streams[0].outbox.clear();
+        c.streams[0].sent = 30;
+        pump_outbox(c);
+        assert!(!c.streams[0].owes_sent && c.streams[0].unsent_writes.is_empty());
+    });
+    assert_eq!(await_sent(target, 1), None);
+}
+
+/// Node's compat response has no `destroyed`, so no parity case can see it.
+#[test]
+fn a_response_destroyed_after_its_end_says_so() {
+    let f = Fixture::new();
+    let sr = get_handle_mut::<response::ServerResponse>(f.response).unwrap();
+    sr.http2_compat = true;
+    sr.writable_ended = true;
+    let destroy = crate::server::http2_server::server_stream::destroy_response;
+    assert!(destroy(f.response, &[]));
+    assert!(response::response_destroyed(f.response));
 }
 
 #[test]

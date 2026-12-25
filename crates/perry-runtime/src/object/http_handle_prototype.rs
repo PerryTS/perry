@@ -169,7 +169,9 @@ pub(crate) fn field(handle_id: usize, key: *const crate::StringHeader) -> Option
         let is_builtin_stream_method = IS_BUILTIN_STREAM_METHOD.get().expect(
             "an http server handle in a program compiled without the stream runtime family",
         );
-        if is_builtin_stream_method(f64::from_bits(value.bits()), name) {
+        // `off` is `removeListener` under a second name.
+        let builtin = |name| is_builtin_stream_method(f64::from_bits(value.bits()), name);
+        if builtin(name) || (name == "off" && builtin("removeListener")) {
             return Some(native());
         }
         return Some(value);
