@@ -25,7 +25,9 @@ for (const make of [() => new FormData(), () => new SubForm()]) {
 for (const n of ["on", "once", "emit", "destroy", "pipe", "listeners"]) { t("StringDecoder." + n, () => id(new StringDecoder())[n]("x", () => {})); t("Response." + n, () => id(new Response("x"))[n]("x", () => {})); t("ECDH." + n, () => id(crypto.createECDH("prime256v1"))[n]("x", () => {})); }
 // The name of a method that another kind has, or that the prototype has no more.
 t("Sign.verify", () => id(crypto.createSign("sha256")).verify("x", "y")); t("Verify.sign", () => id(crypto.createVerify("sha256")).sign("x"));
-for (const make of [() => new http.Agent(), () => new SubAgent()]) { const agent = id(make()); t("destroy", () => agent.destroy()); Object.setPrototypeOf(agent, {}); t("destroy of a replaced prototype", () => agent.destroy()); }
+for (const make of [() => new http.Agent(), () => new SubAgent()]) { const agent = id(make()); t("destroy", () => agent.destroy()); }
+const bare = id(new http.Agent()); Object.setPrototypeOf(bare, {}); t("destroy of a replaced prototype", () => bare.destroy());
+t("empty name", () => id(new StringDecoder())[""]()); t("empty name of a FormData", () => id(new FormData())[""]());
 // Objects that a module's own dispatcher answers.
 const instances: [string, () => any][] = [["histogram", () => hooks.createHistogram()], ["event loop delay", () => hooks.monitorEventLoopDelay()], ["PerformanceObserver", () => new hooks.PerformanceObserver(() => {})], ["Assert", () => new (assert as any).Assert()], ["GCProfiler", () => new (v8 as any).GCProfiler()]];
 for (const [n, make] of instances) {

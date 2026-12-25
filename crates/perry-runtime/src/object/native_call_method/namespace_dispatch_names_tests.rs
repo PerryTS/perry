@@ -180,3 +180,40 @@ fn a_name_no_table_has_is_missing_from_a_module_and_a_default_import() {
     }
     assert!(!lacks("fs", "accessSync") && !lacks("path.default", "join"));
 }
+
+/// The marker is what asks `namespace_lacks_method`: a plain `undefined` for an
+/// unknown name would hide the missing method.
+#[test]
+fn every_dispatch_table_tells_an_unknown_name_from_a_void_method() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    let _no_move = crate::gc::GcSuppressScope::new();
+    crate::gc::initialize_runtime_fixture();
+    crate::object::js_get_global_this();
+    crate::object::native_module_registry::js_nm_install_all();
+    let run = |module: &str, name: &str| {
+        // SAFETY: the names outlive the call; nothing collects.
+        unsafe {
+            let object =
+                crate::object::js_create_native_module_namespace(module.as_ptr(), module.len());
+            let object = crate::value::js_nanbox_get_pointer(object) as *const ObjectHeader;
+            crate::object::native_module_dispatch::run_native_module_method(
+                object,
+                name,
+                std::ptr::null(),
+                0,
+            )
+        }
+    };
+    let mut modules: Vec<_> = dispatched().into_iter().map(|(module, _)| module).collect();
+    modules.sort_unstable();
+    modules.dedup();
+    for module in modules {
+        assert_eq!(
+            run(module, "nope").to_bits(),
+            perry_abi::HANDLE_METHOD_NOT_RUN,
+            "{module}.nope"
+        );
+    }
+    let void = run("console", "profile");
+    assert_eq!(void.to_bits(), crate::value::TAG_UNDEFINED);
+}

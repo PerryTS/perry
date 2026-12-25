@@ -771,9 +771,10 @@ fn throw_member_not_a_function(key: &class_holder::MethodKey<'_>, kind: &str, na
 }
 
 /// Is `name` no member of `instance`, a native object that a node module's
-/// dispatcher answers? Asked after the dispatch gave `undefined`, which a
-/// method may do too (#17631). Every name a dispatch table answers for such an
-/// object reads as a member (`namespace_dispatch_names_tests`).
+/// dispatcher answers? Asked after the dispatcher ran no method: a member
+/// that an import lacks, or a call with too few arguments, does that too
+/// (#17631). Every name a dispatch table answers for such an object reads as a
+/// member (`namespace_dispatch_names_tests`).
 unsafe fn namespace_lacks_method(instance: f64, name: &str) -> bool {
     let scope = crate::gc::RuntimeHandleScope::new();
     let instance = scope.root_nanbox_f64(instance);
@@ -1610,8 +1611,7 @@ unsafe fn native_call_method_tower_keyed(
             let method_name = kept.as_str();
             // A method the program REPLACED on the instance (`h.record = f` on a
             // histogram) wins over the native one, as every read of it does.
-            let module = crate::object::native_module::read_native_module_name(ns_ptr);
-            if let Some(module) = module.as_deref() {
+            if let Some(module) = crate::object::native_module::read_native_module_name(ns_ptr) {
                 if let Some(result) = namespace_override::call_native_namespace_override(
                     &root_scope,
                     object(),
@@ -1626,25 +1626,18 @@ unsafe fn native_call_method_tower_keyed(
             // instance).
             let ns_ptr = jsval().as_pointer::<ObjectHeader>();
             let ns_args = refreshed_args();
-            let result = crate::object::dispatch_native_module_method(
+            let result = crate::object::native_module_dispatch::run_native_module_method(
                 ns_ptr as *const ObjectHeader,
                 method_name,
                 ns_args.as_ptr(),
                 ns_args.len(),
             );
-            // A name in the static export table is a member: no need to read it.
-            if result.to_bits() == crate::value::TAG_UNDEFINED
-                && !module.is_some_and(|module| {
-                    crate::object::native_module::is_native_module_callable_export(
-                        &module,
-                        method_name,
-                    )
-                })
+            if super::class_handles::is_handle_method_not_run(result)
                 && namespace_lacks_method(object(), method_name)
             {
                 throw_member_not_a_function(&key, "", method_name);
             }
-            return result;
+            return super::class_handles::handle_method_result(result);
         }
     }
 

@@ -190,7 +190,7 @@ pub unsafe extern "C" fn js_handle_method_missing(
     name_ptr: *const u8,
     name_len: usize,
 ) -> i32 {
-    if name_ptr.is_null() || name_len == 0 {
+    if name_ptr.is_null() {
         return 0;
     }
     let Ok(name) = std::str::from_utf8(std::slice::from_raw_parts(name_ptr, name_len)) else {
