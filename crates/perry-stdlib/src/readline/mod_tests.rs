@@ -564,7 +564,7 @@ fn take_lines_is_linear_in_the_input() {
         for chunk in chunks {
             take_lines(&mut pending, chunk);
         }
-        LINE_BUFFER_BYTES.get()
+        LINE_BUFFER_BYTES.get() as usize
     };
     let many_lines = "line\n".repeat(1000);
     let spent = cost(&[&many_lines]);
