@@ -210,6 +210,113 @@ fn a_create_require_of_a_byte_module_selects_typed_arrays() {
     assert!(!with("path"));
 }
 
+/// `fs` is runtime-only, so no import list names it, yet its Stats hold Dates.
+#[test]
+fn a_module_whose_results_hold_dates_selects_date() {
+    let dates = |source: &str| detect_for_source(source).uses_date;
+    for source in [
+        "import { statSync } from \"node:fs\"; console.log(statSync(\"/\").mtime);",
+        "import { stat } from \"fs/promises\"; stat(\"/\").then((s) => console.log(s));",
+        "import { deserialize } from \"node:v8\"; export const d = (b: any) => deserialize(b);",
+        "import { createRequire } from \"node:module\";\n\
+         console.log(createRequire(import.meta.url)(\"node:fs\").statSync(\"/\"));",
+    ] {
+        assert!(dates(source), "{source}");
+    }
+    for source in [
+        "import type { Stats } from \"node:fs\"; export const f = (s: Stats) => s.size;",
+        "import { join } from \"node:path\"; console.log(join(\"a\", \"b\"));",
+    ] {
+        assert!(!dates(source), "{source}");
+    }
+}
+
+/// Each row hands out an object of a class its source never names; without the
+/// feature that class is missing at run time.
+#[test]
+fn a_native_result_selects_the_feature_of_its_class() {
+    let events = "perry-runtime/event-target";
+    let date = "perry-runtime/date";
+    let web_streams = "stream/web";
+    for (source, wanted) in [
+        (
+            "import { createServer } from \"node:http\"; createServer((q: any) => q.signal);",
+            events,
+        ),
+        (
+            "import * as https from \"https\"; https.get(\"https://x\");",
+            events,
+        ),
+        (
+            "import { createSecureServer } from \"node:http2\"; createSecureServer({});",
+            events,
+        ),
+        ("export * as http from \"node:http\";", events),
+        ("export * from \"node:http2\";", events),
+        ("export * as crypto from \"node:crypto\";", events),
+        (
+            "import * as util from \"node:util\"; util.transferableAbortController();",
+            events,
+        ),
+        (
+            "import { lstatSync } from \"node:fs\"; lstatSync(\"/\").ctime;",
+            date,
+        ),
+        ("export * as fs from \"node:fs\";", date),
+        ("export * from \"fs/promises\";", date),
+        (
+            "import { deserialize } from \"node:v8\"; deserialize(null as any);",
+            date,
+        ),
+        (
+            "import { Readable } from \"node:stream\"; Readable.toWeb(null as any);",
+            web_streams,
+        ),
+        (
+            "import { Duplex } from \"node:stream\"; const { toWeb } = Duplex; toWeb;",
+            web_streams,
+        ),
+        (
+            "import { openAsBlob } from \"node:fs\"; openAsBlob(\"/\");",
+            web_streams,
+        ),
+    ] {
+        let ast = perry_parser::parse_typescript(source, "entry.ts").expect("parse");
+        let hir =
+            perry_hir::lower_module(&ast, "entry", "/tmp/feature-detect/entry.ts").expect("lower");
+        let mut ctx = detect_for_source(source);
+        // The walk over the module graph records these.
+        for import in &hir.imports {
+            if perry_hir::requires_stdlib(&import.source) {
+                let bare = import.source.trim_start_matches("node:");
+                ctx.native_module_imports.insert(bare.to_string());
+            }
+        }
+        let mut selected = crate::commands::compile::optimized_libs::auto_optimized_cross_features(
+            &ctx,
+            &Default::default(),
+            &[],
+        );
+        selected.extend(ctx.native_module_imports.iter().cloned());
+        assert!(selected.iter().any(|f| f == wanted), "{wanted}: {source}");
+    }
+}
+
+/// The controller comes from a call that names neither class.
+#[test]
+fn transferable_abort_controller_selects_the_event_classes() {
+    let events = |source: &str| detect_for_source(source).uses_event_target;
+    assert!(events(
+        "import { transferableAbortController as make } from \"node:util\"; make().abort();"
+    ));
+    assert!(events(
+        "import * as util from \"node:util\"; util.transferableAbortController().abort();"
+    ));
+    assert!(!events(
+        "import { inspect } from \"node:util\"; inspect({});"
+    ));
+}
+
 #[test]
 fn promise_producers_without_a_promise_token_are_detected() {
     let computed =

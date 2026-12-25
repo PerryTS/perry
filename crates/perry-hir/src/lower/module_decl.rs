@@ -2101,6 +2101,11 @@ pub(crate) fn lower_module_decl(
         ast::ModuleDecl::ExportAll(export_all) => {
             // export * from "source"
             let source = export_all.src.value.as_str().unwrap_or("").to_string();
+            // The types of a node module link nothing of it.
+            let builtin = source.strip_prefix("node:").unwrap_or(&source);
+            if export_all.type_only && crate::ir::is_node_builtin_module(builtin) {
+                return Ok(());
+            }
             module.exports.push(Export::ExportAll { source });
         }
         ast::ModuleDecl::ExportDefaultExpr(export_default_expr) => {
