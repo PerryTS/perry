@@ -73,7 +73,7 @@ mod winui_assets;
 use archive_cache::{prepare_well_known_archives, PreparedArchiveInputs};
 pub(super) use build_and_run::build_and_run_link;
 use link_cache::prepare_link_cache_status;
-pub(super) use link_cache::{write_link_cache_manifest, LinkCacheStatus};
+pub(super) use link_cache::{input_file_digest, write_link_cache_manifest, LinkCacheStatus};
 pub(super) use linux_dylib_libs::push_unix_dylib_output;
 pub use platform_cmd::select_linker_command;
 pub(super) use staticlib::staticlib_link_args;

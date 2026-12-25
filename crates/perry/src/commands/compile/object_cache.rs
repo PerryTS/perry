@@ -67,7 +67,7 @@ fn pinned_build_id(raw: Option<String>) -> Option<u64> {
 /// Failure modes degrade silently: if `current_exe()` or the read fails,
 /// returns 0 and we fall back to the version-only behavior — at worst the
 /// user is back to the pre-fix status quo, never worse.
-fn perry_build_id() -> u64 {
+pub(super) fn perry_build_id() -> u64 {
     static BUILD_ID: OnceLock<u64> = OnceLock::new();
     *BUILD_ID.get_or_init(|| {
         if let Some(pinned) = pinned_build_id(std::env::var("PERRY_OBJECT_CACHE_BUILD_ID").ok()) {
