@@ -1407,9 +1407,12 @@ fn normalize_compose_source(value: f64) -> f64 {
 }
 
 fn drain_compose_stream_stage(stage: f64) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stage = scope.root_nanbox_f64(stage);
     for _ in 0..10_000 {
-        let pending_write = writable_length(stage) > 0.0;
-        let pending_flush = has_truthy_hidden(stage, hidden_transform_finishing_key());
+        let pending_write = writable_length(stage.get_nanbox_f64()) > 0.0;
+        let pending_flush =
+            has_truthy_hidden(stage.get_nanbox_f64(), hidden_transform_finishing_key());
         let ran = crate::event_pump::perry_poll();
         if !pending_write && !pending_flush && ran == 0 {
             break;
@@ -1422,8 +1425,8 @@ fn drain_compose_stream_stage(stage: f64) {
         {
             crate::event_pump::js_wait_for_event();
         }
-        if writable_length(stage) == 0.0
-            && !has_truthy_hidden(stage, hidden_transform_finishing_key())
+        if writable_length(stage.get_nanbox_f64()) == 0.0
+            && !has_truthy_hidden(stage.get_nanbox_f64(), hidden_transform_finishing_key())
             && crate::event_pump::perry_has_work() == 0
         {
             break;

@@ -175,7 +175,11 @@ pub(in crate::node_stream) fn end_pipe_destinations(stream: f64) {
         if pipe_no_end_destination_contains(stream.get_nanbox_f64(), dest.get_nanbox_f64()) {
             continue;
         }
-        if is_classic_stream_instance_value(dest.get_nanbox_f64()) {
+        if is_classic_stream_instance_value(dest.get_nanbox_f64())
+            && tables::is_builtin_end(
+                crate::runtime_state_key!(b"end").read_value(dest.get_nanbox_f64()),
+            )
+        {
             request_pipe_destination_finish(dest.get_nanbox_f64());
         } else {
             unsafe {

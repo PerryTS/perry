@@ -2172,6 +2172,8 @@ pub(crate) use dispatch::*;
 mod iter_helpers;
 use iter_helpers::*;
 
+mod operators;
+
 #[path = "node_stream_rooted_values.rs"]
 mod rooted_values;
 use rooted_values::*;

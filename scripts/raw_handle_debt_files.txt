@@ -87,7 +87,6 @@
 17 crates/perry-runtime/src/json_tape.rs
 26 crates/perry-runtime/src/map.rs
 1 crates/perry-runtime/src/node_stream_dispatch.rs
-8 crates/perry-runtime/src/node_stream_iter_helpers.rs
 26 crates/perry-runtime/src/node_stream_pipeline.rs
 2 crates/perry-runtime/src/node_submodules/mod.rs
 3 crates/perry-runtime/src/object/alloc.rs
