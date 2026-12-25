@@ -926,7 +926,10 @@ mod lifted_hook_operand_tests {
         let _live = crate::gc::GcSuppressScope::new();
         crate::object::class_registry::register_class(HOOKED, 0);
         unsafe {
-            crate::object::js_register_class_has_instance(HOOKED, record_operand as usize as i64);
+            crate::object::js_register_class_has_instance(
+                HOOKED,
+                record_operand as *const () as i64,
+            );
         }
         let object =
             || crate::value::js_nanbox_pointer(crate::object::js_object_alloc(0, 0) as i64);

@@ -8,7 +8,6 @@ use perry_hir::Expr;
 use super::FnCtx;
 use crate::block::LlBlock;
 use crate::nanbox::double_literal;
-use crate::native_value::LoweredValue;
 use crate::types::{DOUBLE, I1, I16, I32, I64, I8};
 
 #[cfg(test)]
