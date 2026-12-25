@@ -587,7 +587,7 @@ fn utf8_native_write_fd(fd: i32, bytes: &[u8]) -> Result<usize, crate::error::Co
     if bytes.is_empty() {
         return Ok(0);
     }
-    write_fd_chunk_result(fd, bytes, false).map(|_| bytes.len())
+    write_fd_chunk_result(fd, bytes).map(|_| bytes.len())
 }
 
 fn utf8_write_chunk(id: usize, bytes: &[u8]) -> Result<usize, crate::error::CoreError> {

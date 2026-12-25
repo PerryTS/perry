@@ -11,7 +11,7 @@ pub(crate) use errors::*;
 use crate::agent_state::fs;
 use std::cell::RefCell;
 use std::collections::HashMap as StdHashMap;
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{Read, Seek};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::sync::atomic::{AtomicI32, Ordering};
@@ -710,14 +710,7 @@ crate::realm_decl! { "node:fs.writeFileSync", effects = { path(arg(0)); coerce(a
 /// Write content to a file synchronously.
 /// Returns 1 on success and throws a Node-shaped fs error on failure (#9421).
 ///
-/// This now runs the same `write_file_path_or_fd_result` core the callback and
-/// promise forms have always used. The private copy it replaces reported
-/// failure by returning `0` -- which every caller discarded -- and, because it
-/// read the payload with `bytes_from_value` rather than
-/// `consume_write_file_input`, it also skipped the argument validation and
-/// ignored the `encoding` option: `writeFileSync(p, "414243", "hex")` wrote the
-/// six literal digits, and `writeFileSync(p, 42)` wrote something instead of
-/// throwing `ERR_INVALID_ARG_TYPE`.
+/// The callback and promise forms run the same `write_file_path_or_fd` core.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_write_file_sync_options(
     path_value: f64,
@@ -725,7 +718,7 @@ pub extern "C" fn js_fs_write_file_sync_options(
     options_value: f64,
 ) -> i32 {
     unsafe {
-        match write_file_sync_result(path_value, content_value, options_value) {
+        match write_file_sync_result(path_value, content_value, options_value, "w") {
             Ok(()) => 1,
             // Native fs failures and argument TypeErrors: no program value is consumed.
             Err(err) => crate::exception::throw_open(err),
@@ -748,63 +741,7 @@ pub extern "C" fn js_fs_append_file_sync(path_value: f64, content_value: f64) ->
     )
 }
 
-/// Shared `appendFile` op. Returns a Node-shaped fs error value
-/// (`code` / `errno` / `syscall` / `path`) instead of a bare status, so the
-/// sync FFI can throw it, the callback form can pass it as `err`, and
-/// `fs/promises.appendFile` can reject with it.
-///
-/// #9421: every one of those three surfaces must see the failure, not a `0`/`1` status the
-/// callers drop, which reports a failing append as a *success*. claude-code's session writer is
-///
-/// ```js
-/// try { await appendFile(p, chunk) }
-/// catch { await mkdir(dirname(p), { recursive: true }); await appendFile(p, chunk) }
-/// ```
-///
-/// and it relies on the first append rejecting with ENOENT to learn that the
-/// transcript directory does not exist yet.
-pub(crate) unsafe fn js_fs_append_file_result(
-    path_value: f64,
-    content_value: f64,
-    options_value: f64,
-) -> Result<(), crate::error::CoreError> {
-    validate::validate_path_or_fd("path", path_value, "write");
-    let options_value = validate::validate_string_or_object_options("options", options_value);
-    validate::refuse_key_data(content_value);
-
-    if let Some(fd) = numeric_fd_value(path_value) {
-        let content_bytes = bytes_from_value(content_value);
-        return FD_REGISTRY.with(|r| {
-            let mut reg = r.borrow_mut();
-            let Some(file) = reg.get_mut(&fd) else {
-                return Err(validate::ebadf_error("write"));
-            };
-            if let Err(err) = file.seek(SeekFrom::End(0)) {
-                return Err(fs_error_no_path(&err, "write"));
-            }
-            file.write_all(&content_bytes)
-                .map_err(|err| fs_error_no_path(&err, "write"))
-        });
-    }
-
-    let path_str = match decode_path_value(path_value) {
-        Some(s) => s,
-        None => validate::throw_invalid_path_arg("path", path_value),
-    };
-
-    let content_bytes = bytes_from_value(content_value);
-
-    let flag = write_file_flag(options_value, "a");
-    let mode = write_mode_from_options(options_value);
-    let mut file = match open_file_for_write_flag(&path_str, &flag, mode) {
-        Ok(file) => file,
-        Err(err) => return Err(fs_error(&err, "open", &path_str)),
-    };
-    file.write_all(&content_bytes)
-        .map_err(|err| fs_error(&err, "write", &path_str))
-}
-
-crate::realm_decl! { "node:fs.appendFileSync", effects = { path(arg(0)); coerce(arg(1), ShallowInspect); coerce(arg(2), ShallowInspect); reads(field(arg(2), encoding)); reads(field(arg(2), flag)); reads(field(arg(2), flags)); reads(field(arg(2), mode)); stores(fresh); returns(prim(undefined)) } }
+crate::realm_decl! { "node:fs.appendFileSync", effects = { path(arg(0)); coerce(arg(1), ShallowInspect); coerce(arg(2), ShallowInspect); reads(field(arg(2), encoding)); reads(field(arg(2), signal)); coerce(field(arg(2), signal), ShallowInspect); reads(field(arg(2), flush)); reads(field(arg(2), flag)); reads(field(arg(2), flags)); reads(field(arg(2), mode)); stores(fresh); returns(prim(undefined)) } }
 /// Append content to a file synchronously.
 /// Returns 1 on success and throws a Node-shaped fs error on failure (#9421).
 #[unsafe(no_mangle)]
@@ -814,9 +751,10 @@ pub extern "C" fn js_fs_append_file_sync_options(
     options_value: f64,
 ) -> i32 {
     unsafe {
-        match js_fs_append_file_result(path_value, content_value, options_value) {
+        match write_file_sync_result(path_value, content_value, options_value, "a") {
             Ok(()) => 1,
-            Err(err) => crate::exception::throw_core(err),
+            // Native fs failures and argument TypeErrors: no program value is consumed.
+            Err(err) => crate::exception::throw_open(err),
         }
     }
 }
@@ -1540,65 +1478,42 @@ fn file_options_flag(options_value: f64, default_flag: &str) -> String {
     }
 }
 
-/// The `flag` of `writeFile` / `appendFile`: a falsy one is absent.
-fn write_file_flag(options_value: f64, default_flag: &str) -> String {
-    let flag = unsafe { options_field_value(options_value, b"flag") };
-    match flag.map(|flag| f64::from_bits(flag.bits())) {
-        Some(flag) if crate::value::js_is_truthy(flag) != 0 => checked_flag(flag, default_flag),
-        _ => file_options_flag(options_value, default_flag),
-    }
+/// The open of `writeFile` and `appendFile`. A `flag` is read as `open` reads
+/// it, a string or the bits of open(2); a falsy one is `default_flag`.
+fn open_file_for_write(
+    path: impl AsRef<std::path::Path>,
+    options_value: f64,
+    default_flag: &str,
+) -> std::io::Result<fs::File> {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let options = scope.root_nanbox_f64(options_value);
+    let mode = write_mode_from_options(options.get_nanbox_f64());
+    let given = |name: &[u8]| {
+        unsafe { options_field_value(options.get_nanbox_f64(), name) }
+            .map(|flag| f64::from_bits(flag.bits()))
+            .filter(|flag| crate::value::js_is_truthy(*flag) != 0)
+    };
+    let (mut open, _) = match given(b"flag").or_else(|| given(b"flags")) {
+        Some(flag) => {
+            let known = js_string_value(flag).is_none_or(|text| is_open_flag(&text));
+            if !known {
+                crate::validators::throw_invalid_arg_value_inspected("flags", "is invalid", flag);
+            }
+            checked_flag(flag, default_flag);
+            open_options_from_flags(flag)
+        }
+        None => open_options_from_flag_str(default_flag),
+    };
+    apply_open_mode(&mut open, mode);
+    open.open(crate::agent_state::os_path(path.as_ref()))
 }
 
-fn open_file_for_write_flag(
-    path: impl AsRef<std::path::Path>,
-    flag: &str,
-    mode: Option<u32>,
-) -> std::io::Result<fs::File> {
-    use std::fs::OpenOptions;
-    let mut opts = OpenOptions::new();
-    // #9421: `{ mode }` was dropped, so every file Perry created landed
-    // `0666 & ~umask` where Node honours the request. `OpenOptions::mode` is
-    // the `open(2)` mode argument: consulted only when the file is created.
-    #[cfg(unix)]
-    if let Some(mode) = mode {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(mode & 0o7777);
-    }
-    #[cfg(not(unix))]
-    let _ = mode;
-    match flag {
-        "a" | "a+" => {
-            opts.create(true).append(true);
-            if flag.ends_with('+') {
-                opts.read(true);
-            }
-        }
-        "ax" | "ax+" => {
-            opts.create_new(true).append(true);
-            if flag.ends_with('+') {
-                opts.read(true);
-            }
-        }
-        "r+" => {
-            opts.read(true).write(true);
-        }
-        "w" | "w+" => {
-            opts.create(true).truncate(true).write(true);
-            if flag.ends_with('+') {
-                opts.read(true);
-            }
-        }
-        "wx" | "wx+" => {
-            opts.create_new(true).write(true);
-            if flag.ends_with('+') {
-                opts.read(true);
-            }
-        }
-        _ => {
-            opts.create(true).truncate(true).write(true);
-        }
-    }
-    opts.open(crate::agent_state::os_path(path.as_ref()))
+/// The strings node's `stringToFlags` knows.
+fn is_open_flag(flag: &str) -> bool {
+    matches!(
+        flag.strip_suffix('+').unwrap_or(flag),
+        "r" | "rs" | "sr" | "w" | "wx" | "xw" | "a" | "ax" | "xa" | "as" | "sa"
+    )
 }
 
 /// Core `rename` op. Returns `Ok(())` on success or a NaN-boxed Node-shaped

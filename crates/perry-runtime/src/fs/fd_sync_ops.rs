@@ -156,7 +156,7 @@ thread_local! {
 }
 
 /// Flush `file` to storage: `fsync(2)`, or `fdatasync(2)` when `data_only`.
-fn sync_file(file: &fs::File, data_only: bool) -> std::io::Result<()> {
+pub(super) fn sync_file(file: &fs::File, data_only: bool) -> std::io::Result<()> {
     #[cfg(test)]
     if let Some(errno) = SYNC_FAULT_ERRNO.with(|c| c.take()) {
         return Err(std::io::Error::from_raw_os_error(errno));

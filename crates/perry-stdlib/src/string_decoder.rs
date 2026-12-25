@@ -54,12 +54,7 @@ pub struct StringDecoderHandle {
 impl DecodingMode {
     /// How the bytes are grouped; `None` when each byte stands alone.
     fn grouping(self) -> Option<Grouping> {
-        match self {
-            DecodingMode::Utf8 => Some(Grouping::Utf8),
-            DecodingMode::Utf16Le => Some(Grouping::Utf16Le),
-            DecodingMode::Base64 | DecodingMode::Base64Url => Some(Grouping::Base64),
-            DecodingMode::Hex | DecodingMode::Latin1 | DecodingMode::Ascii => None,
-        }
+        Grouping::of_encoding(self.buffer_tag())
     }
 
     /// The runtime's tag for this encoding (`js_buffer_to_string`).
@@ -297,9 +292,9 @@ extern "C" fn string_decoder_proto_text(
     _closure: *const perry_runtime::closure::ClosureHeader,
     this: perry_runtime::closure::JsThis,
     buf: f64,
-    _offset: f64,
+    offset: f64,
 ) -> f64 {
-    unsafe { dispatch_string_decoder(this_string_decoder_handle(this), "write", &[buf]) }
+    unsafe { dispatch_string_decoder(this_string_decoder_handle(this), "text", &[buf, offset]) }
 }
 
 extern "C" fn string_decoder_last_char_getter(
@@ -481,21 +476,9 @@ fn raw_addr_from_value(value: f64) -> usize {
     }
 }
 
-/// Extract bytes from a Node-accepted StringDecoder input. Node accepts
-/// strings directly plus Buffer/TypedArray/DataView byte views; ArrayBuffer
-/// itself and arbitrary objects are invalid for `write`/`end`.
+/// The bytes of a Buffer, TypedArray or DataView; `write` and `end` refuse
+/// any other object, an ArrayBuffer included.
 unsafe fn bytes_from_write_arg(value: f64) -> Vec<u8> {
-    let js_value = JSValue::from_bits(value.to_bits());
-    if js_value.is_any_string() {
-        let ptr = js_get_string_pointer_unified(value) as *const StringHeader;
-        if ptr.is_null() {
-            throw_invalid_buf_arg(value);
-        }
-        let len = (*ptr).byte_len as usize;
-        let data = (ptr as *const u8).add(std::mem::size_of::<StringHeader>());
-        return std::slice::from_raw_parts(data, len).to_vec();
-    }
-
     let addr = raw_addr_from_value(value);
     if addr >= 0x1000 && !perry_runtime::buffer::is_any_array_buffer(addr) {
         if let Some(bytes) = perry_runtime::buffer::bytes::no_gc(|scope| {
@@ -577,44 +560,68 @@ pub fn is_string_decoder_handle(handle: i64) -> bool {
 /// Returns NaN-boxed string values (STRING_TAG); `end()` with no args
 /// flushes any partial-codepoint state as U+FFFD per Node semantics.
 pub unsafe fn dispatch_string_decoder(handle: i64, method: &str, args: &[f64]) -> f64 {
-    let h = match get_handle_mut::<StringDecoderHandle>(handle) {
-        Some(h) => h,
-        // undefined — caller already gated on is_string_decoder_handle,
-        // so this is a defensive return for race conditions.
-        None => return f64::from_bits(JSValue::undefined().bits()),
+    let undefined = f64::from_bits(JSValue::undefined().bits());
+    let input = args.first().copied().unwrap_or(undefined);
+    let is_string = JSValue::from_bits(input.to_bits()).is_any_string();
+    // A string is text already: it comes back as it is, and the held bytes
+    // keep waiting for a write of bytes.
+    let decode = |bytes: &[u8], end: bool| {
+        let text = get_handle_mut::<StringDecoderHandle>(handle).map(|h| {
+            if end {
+                h.end(bytes)
+            } else {
+                h.write(bytes)
+            }
+        });
+        text.map_or(undefined, |text| match text {
+            Ok(text) => f64::from_bits(JSValue::string_ptr(text).bits()),
+            Err(error) => error.throw(),
+        })
     };
-
     match method {
-        "write" | "text" => {
-            let bytes = if args.is_empty() {
-                throw_invalid_buf_arg(f64::from_bits(JSValue::undefined().bits()))
-            } else {
-                bytes_from_write_arg(args[0])
-            };
-            let text = h.write(&bytes);
-            drop(bytes);
-            let sh = text.unwrap_or_else(|error| error.throw());
-            f64::from_bits(0x7FFF_0000_0000_0000u64 | ((sh as u64) & 0x0000_FFFF_FFFF_FFFF))
+        "write" if is_string => input,
+        "write" => {
+            let bytes = bytes_from_write_arg(input);
+            decode(&bytes, false)
         }
+        // `text(buf, offset)` starts over with `buf.slice(offset)`.
+        "text" => {
+            let scope = perry_runtime::gc::RuntimeHandleScope::new();
+            let input = scope.root_nanbox_f64(input);
+            let offset = args.get(1).copied().unwrap_or(undefined);
+            let offset = perry_runtime::builtins::js_number_coerce(offset) as i32;
+            if let Some(h) = get_handle_mut::<StringDecoderHandle>(handle) {
+                h.held.reset();
+            }
+            if is_string {
+                let text = js_get_string_pointer_unified(input.get_nanbox_f64());
+                return perry_runtime::string::js_string_slice_value(
+                    text as *const StringHeader,
+                    offset,
+                    i32::MAX,
+                );
+            }
+            let bytes = bytes_from_write_arg(input.get_nanbox_f64());
+            let start = if offset < 0 {
+                bytes.len().saturating_sub(offset.unsigned_abs() as usize)
+            } else {
+                bytes.len().min(offset as usize)
+            };
+            decode(&bytes[start..], false)
+        }
+        "end" if is_string => {
+            let scope = perry_runtime::gc::RuntimeHandleScope::new();
+            let input = scope.root_nanbox_f64(input);
+            let rest = decode(&[], true);
+            perry_runtime::string::js_string_concat_box(input.get_nanbox_f64(), rest)
+        }
+        // Only an absent argument is no input; null is refused as `write` does.
+        "end" if input.to_bits() == undefined.to_bits() => decode(&[], true),
         "end" => {
-            let bytes_opt = if args.is_empty() {
-                None
-            } else {
-                let bits = args[0].to_bits();
-                // undefined means no buffer, just flush. Null is a provided
-                // value and must be validated through the write path.
-                if bits == JSValue::undefined().bits() {
-                    None
-                } else {
-                    Some(bytes_from_write_arg(args[0]))
-                }
-            };
-            let text = h.end(bytes_opt.as_deref().unwrap_or_default());
-            drop(bytes_opt);
-            let sh = text.unwrap_or_else(|error| error.throw());
-            f64::from_bits(0x7FFF_0000_0000_0000u64 | ((sh as u64) & 0x0000_FFFF_FFFF_FFFF))
+            let bytes = bytes_from_write_arg(input);
+            decode(&bytes, true)
         }
-        _ => f64::from_bits(JSValue::undefined().bits()),
+        _ => undefined,
     }
 }
 
@@ -718,6 +725,34 @@ mod tests {
         assert_eq!(missing(decoder, "end"), 0);
         // A handle of no listed kind answers nothing.
         assert_eq!(missing(i64::MAX, "nope"), 0);
+    }
+
+    /// Expected values are Node 26.12.1's.
+    #[test]
+    fn a_string_is_not_decoded_and_leaves_the_held_bytes() {
+        let text = |value: f64| {
+            perry_runtime::string::with_string_value_bytes(value, |bytes| {
+                String::from_utf8_lossy(bytes).into_owned()
+            })
+            .expect("a string")
+        };
+        let bytes = |bytes: &[u8]| {
+            use perry_runtime::buffer::bytes::{from_slice, Brand};
+            from_slice(Brand::Buffer, bytes)
+        };
+        unsafe {
+            let decoder = js_string_decoder_new(string_value("base64").to_bits() as i64);
+            let call = |method, args: &[f64]| text(dispatch_string_decoder(decoder, method, args));
+            assert_eq!(call("write", &[bytes(&[0xE2])]), "");
+            assert_eq!(
+                call("write", &[string_value("a longer text")]),
+                "a longer text"
+            );
+            assert_eq!(call("end", &[string_value("xyz")]), "xyz4g==");
+            assert_eq!(call("write", &[bytes(&[0xE2])]), "");
+            assert_eq!(call("text", &[bytes(b"abcde"), 2.0]), "Y2Rl");
+            assert_eq!(call("text", &[string_value("abcde"), -2.0]), "de");
+        }
     }
 
     #[test]

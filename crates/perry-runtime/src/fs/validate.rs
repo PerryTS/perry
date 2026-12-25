@@ -383,18 +383,6 @@ pub(crate) fn validate_string_or_object_options(arg_name: &str, value: f64) -> f
     );
 }
 
-/// Refuses a KeyObject or CryptoKey as the `data` of `writeFile` and
-/// `appendFile`, which would write its text or bytes.
-pub(crate) fn refuse_key_data(data: f64) {
-    if crate::validators::is_key(data) {
-        crate::validators::throw_invalid_arg_type(
-            "data",
-            "of type string or an instance of Buffer, TypedArray, or DataView",
-            data,
-        );
-    }
-}
-
 /// Validate fs options parameters that accept only an options object. Node
 /// accepts an omitted value but rejects `null`, arrays, functions, and
 /// primitives with `ERR_INVALID_ARG_TYPE`.

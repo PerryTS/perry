@@ -102,6 +102,17 @@ pub enum Grouping {
 }
 
 impl Grouping {
+    /// How the encoding with this buffer tag (`js_encoding_tag_from_value`)
+    /// groups bytes; `None` when each byte stands alone.
+    pub fn of_encoding(tag: i32) -> Option<Self> {
+        match tag {
+            0 => Some(Grouping::Utf8),
+            2 | 3 => Some(Grouping::Base64),
+            6 => Some(Grouping::Utf16Le),
+            _ => None,
+        }
+    }
+
     /// The incomplete group `bytes` ends with: its length here and its total
     /// length, both 0 when there is none.
     fn incomplete_tail(self, bytes: &[u8]) -> (usize, usize) {
@@ -119,6 +130,30 @@ impl Grouping {
 }
 
 impl Utf8StreamDecoder {
+    /// A decoder that already holds `held`, the `pending_bytes` of another one.
+    /// Bytes that begin no group of this kind are dropped.
+    pub fn resume(held: &[u8], grouping: Grouping) -> Self {
+        let total = match grouping {
+            Grouping::Utf8 => match held.first() {
+                Some(0xC0..=0xDF) => 2,
+                Some(0xE0..=0xEF) => 3,
+                Some(0xF0..=0xF7) => 4,
+                _ => 0,
+            },
+            Grouping::Utf16Le if held.len() == 1 => 2,
+            Grouping::Utf16Le => 4,
+            Grouping::Base64 => 3,
+        };
+        let mut decoder = Self::new();
+        if !held.is_empty() && held.len() < total {
+            decoder.last_char[..held.len()].copy_from_slice(held);
+            decoder.last_char_len = held.len() as u8;
+            decoder.last_total = total as u8;
+            decoder.last_need = (total - held.len()) as u8;
+        }
+        decoder
+    }
+
     /// The bytes that can be decoded once `bytes` arrives, holding back the
     /// incomplete group at the end. They are `bytes` itself, not a copy, when
     /// nothing was held.
@@ -225,6 +260,35 @@ mod tests {
             assert!(matches!(complete, Cow::Borrowed(_)));
             assert_eq!(complete.as_ptr(), bytes.as_ptr());
         }
+    }
+
+    #[test]
+    fn a_resumed_decoder_goes_on_as_the_one_it_came_from() {
+        let utf8 = "a\u{20AC}\u{1F600}b".as_bytes();
+        let utf16 = [0x3D, 0xD8, 0x00, 0xDE, 0x3D, 0xD8, 0x41, 0x00, 0x42];
+        for (input, grouping) in [
+            (utf8, Grouping::Utf8),
+            (&[0xE2, 0x82, 0x41, 0xF0, 0x9F], Grouping::Utf8),
+            (&utf16, Grouping::Utf16Le),
+            (&utf16, Grouping::Base64),
+        ] {
+            for step in 1..=input.len() {
+                let mut one = Utf8StreamDecoder::new();
+                let mut held = Vec::new();
+                for chunk in input.chunks(step) {
+                    let mut next = Utf8StreamDecoder::resume(&held, grouping);
+                    assert_eq!(
+                        next.take_complete(chunk, grouping),
+                        one.take_complete(chunk, grouping),
+                        "{input:x?} by {step}"
+                    );
+                    held = next.pending_bytes().to_vec();
+                }
+                let mut next = Utf8StreamDecoder::resume(&held, grouping);
+                assert_eq!(next.take_all(&[], grouping), one.take_all(&[], grouping));
+            }
+        }
+        assert!(!Utf8StreamDecoder::resume(b"A", Grouping::Utf8).has_pending());
     }
 
     #[test]

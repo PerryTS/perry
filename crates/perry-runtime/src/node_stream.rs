@@ -29,6 +29,7 @@ use crate::object::js_object_get_field_by_name_f64;
 use crate::object::js_object_set_field_by_name;
 #[cfg(test)]
 use crate::object::ObjectHeader;
+use crate::utf8_stream_decoder::{Grouping, Utf8StreamDecoder};
 use crate::value::JSValue;
 
 pub(crate) mod async_iterator;
@@ -139,8 +140,8 @@ const READABLE_PENDING_KEY: Slot = Slot::ReadablePending;
 const READABLE_RESUME_SCHEDULED_KEY: Slot = Slot::ReadableResumeScheduled;
 const STREAM_PIPES_KEY: StateData = StateData::Pipes;
 const READABLE_BASE64_REMAINDER_KEY: Slot = Slot::ReadableBase64Remainder;
-/// #9490: the incomplete trailing UTF-8 sequence held between `push()` calls
-/// on a `setEncoding("utf8")` readable, mirroring the base64 remainder above.
+/// The bytes of an incomplete UTF-8 or UTF-16 character held between chunks
+/// of a decoded readable, as the base64 remainder above holds a group's.
 const READABLE_UTF8_REMAINDER_KEY: Slot = Slot::ReadableUtf8Remainder;
 const STREAM_PIPE_NO_END_KEY: Slot = Slot::PipeNoEnd;
 const STREAM_PIPE_END_PENDING_KEY: Slot = Slot::PipeEndPending;
@@ -760,9 +761,7 @@ extern "C" fn ns_set_encoding1(
     this: crate::closure::JsThis,
     encoding: f64,
 ) -> f64 {
-    let stream = this_value(closure, this);
-    set_visible_readable_encoding(stream, normalize_readable_encoding(encoding));
-    stream
+    set_readable_encoding(this_value(closure, this), encoding)
 }
 
 /// Shared `push(chunk)` accounting (#1539): track the buffered byte count and
@@ -883,110 +882,134 @@ fn decode_readable_chunk_for_encoding(stream: f64, chunk: f64) -> Option<f64> {
     if raw < 0x10000 || !crate::buffer::is_registered_buffer(raw) {
         return Some(chunk);
     }
-    if encoding == 2 {
-        return decode_readable_base64_chunk(stream, raw);
-    }
-    if encoding == 0 {
-        return decode_readable_utf8_chunk(stream, raw);
-    }
-    Some(buffer_chunk_to_encoded_string(raw, encoding))
-}
-
-/// UTF-8 with carry-over (#9490). `buffer_chunk_to_encoded_string` decodes
-/// each chunk on its own, so a code point straddling two `push()` calls came
-/// out as replacement characters. Hold the incomplete tail in a per-stream
-/// hidden field — the same shape the base64 arm above already uses — and
-/// re-prefix it onto the next chunk.
-fn decode_readable_utf8_chunk(stream: f64, raw: usize) -> Option<f64> {
-    let mut bytes = readable_utf8_remainder_bytes(stream);
+    let Some(grouping) = Grouping::of_encoding(encoding) else {
+        return Some(buffer_chunk_to_encoded_string(raw, encoding));
+    };
+    let mut bytes = Vec::new();
     append_buffer_bytes(raw, &mut bytes);
-    let mut decoder = crate::utf8_stream_decoder::Utf8StreamDecoder::new();
-    // Feeding remainder+chunk to a fresh decoder is equivalent to feeding the
-    // chunk to a decoder that already held the remainder: the held bytes are
-    // by construction the prefix of an incomplete sequence.
-    let text = decoder.write(&bytes);
-    set_readable_utf8_remainder_bytes(stream, decoder.pending_bytes());
-    if text.is_empty() {
-        // Whole chunk absorbed into the partial — Node emits no chunk here.
-        return None;
-    }
-    Some(string_value_from_str(&text))
+    let mut decoder = held_readable_decoder(stream, grouping);
+    let complete = decoder.take_complete(&bytes, grouping);
+    hold_readable_bytes(stream, grouping, decoder.pending_bytes());
+    // Node emits no chunk when all of it waits for the next one.
+    (!complete.is_empty()).then(|| encoded_string_from_bytes(&complete, encoding))
 }
 
-fn decode_readable_base64_chunk(stream: f64, raw: usize) -> Option<f64> {
-    let mut bytes = readable_base64_remainder_bytes(stream);
-    append_buffer_bytes(raw, &mut bytes);
-    let complete_len = bytes.len() / 3 * 3;
-    set_readable_base64_remainder_bytes(stream, &bytes[complete_len..]);
-    if complete_len == 0 {
-        return None;
-    }
-    Some(encoded_string_from_bytes(&bytes[..complete_len], 2))
-}
-
+/// EOF ends the decoder: what it still holds is the last chunk.
 fn flush_readable_decoder(stream: f64) {
-    if readable_encoding_tag(stream) == Some(0) {
-        // An incomplete UTF-8 sequence at end-of-stream flushes in its own
-        // final chunk, as one U+FFFD per invalid sequence in it.
-        let held = readable_utf8_remainder_bytes(stream);
-        set_readable_utf8_remainder_bytes(stream, &[]);
-        if !held.is_empty() {
-            let mut decoder = crate::utf8_stream_decoder::Utf8StreamDecoder::new();
-            let mut flushed = decoder.write(&held);
-            flushed.push_str(&decoder.end(None));
-            if !flushed.is_empty() {
-                append_readable_output_chunk(stream, string_value_from_str(&flushed));
-            }
+    let Some(encoding) = readable_encoding_tag(stream) else {
+        return;
+    };
+    let Some(grouping) = Grouping::of_encoding(encoding) else {
+        return;
+    };
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    decode_buffered_readable_chunks(&stream);
+    let mut decoder = held_readable_decoder(stream.get_nanbox_f64(), grouping);
+    hold_readable_bytes(stream.get_nanbox_f64(), grouping, &[]);
+    let rest = decoder.take_all(&[], grouping);
+    if !rest.is_empty() {
+        let rest = encoded_string_from_bytes(&rest, encoding);
+        append_readable_output_chunk(stream.get_nanbox_f64(), rest);
+    }
+}
+
+/// `setEncoding`: a new decoder, which first takes what is buffered. A later
+/// push must find the group those chunks end with, not go before them.
+fn set_readable_encoding(stream: f64, encoding: f64) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    let encoding = normalize_readable_encoding(encoding);
+    set_visible_readable_encoding(stream.get_nanbox_f64(), encoding);
+    if readable_encoding_tag(stream.get_nanbox_f64()).is_some() {
+        for grouping in [Grouping::Utf8, Grouping::Base64] {
+            hold_readable_bytes(stream.get_nanbox_f64(), grouping, &[]);
         }
+        if has_truthy_hidden(stream.get_nanbox_f64(), hidden_ended_key()) {
+            flush_readable_decoder(stream.get_nanbox_f64());
+        } else {
+            decode_buffered_readable_chunks(&stream);
+        }
+    }
+    stream.get_nanbox_f64()
+}
+
+/// How many bytes the decoder holds back for the next chunk.
+fn held_readable_len(stream: f64) -> usize {
+    readable_encoding_tag(stream)
+        .and_then(Grouping::of_encoding)
+        .map_or(0, |grouping| {
+            held_readable_decoder(stream, grouping)
+                .pending_bytes()
+                .len()
+        })
+}
+
+/// Decodes the chunks that were buffered as bytes.
+fn decode_buffered_readable_chunks(stream: &crate::gc::RuntimeHandle<'_>) {
+    let s = || stream.get_nanbox_f64();
+    let Some(chunks) = readable_hidden_chunks(s()).filter(|chunks| is_array_like_value(*chunks))
+    else {
+        return;
+    };
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let chunks = scope.root_nanbox_f64(chunks);
+    let len = rooted_array_len(&chunks);
+    // The pending list mirrors the buffer whenever no flow is taking from it.
+    if pending_readable_chunk_count(s()) != len
+        || (0..len)
+            .all(|i| JSValue::from_bits(rooted_array_at(&chunks, i).to_bits()).is_any_string())
+    {
         return;
     }
-    if readable_encoding_tag(stream) != Some(2) {
-        return;
+    let decoded = rooted_empty_array(&scope);
+    let mut buffered = 0;
+    for i in 0..len {
+        if let Some(chunk) = decode_readable_chunk_for_encoding(s(), rooted_array_at(&chunks, i)) {
+            buffered += if readable_object_mode(s()) {
+                1
+            } else {
+                chunk_byte_len(chunk)
+            };
+            rooted_array_push(&decoded, chunk);
+        }
     }
-    let bytes = readable_base64_remainder_bytes(stream);
-    set_readable_base64_remainder_bytes(stream, &[]);
-    if !bytes.is_empty() {
-        append_readable_output_chunk(stream, encoded_string_from_bytes(&bytes, 2));
+    let pending = rooted_array_copy(&scope, &decoded, u32::MAX);
+    set_hidden_value(s(), hidden_chunks_key(), decoded.get_nanbox_f64());
+    set_hidden_value(s(), hidden_readable_pending_key(), pending.get_nanbox_f64());
+    set_hidden_value(s(), hidden_buffered_key(), buffered as f64);
+}
+
+fn readable_remainder_key(grouping: Grouping) -> Slot {
+    if grouping == Grouping::Base64 {
+        hidden_readable_base64_remainder_key()
+    } else {
+        hidden_readable_utf8_remainder_key()
     }
 }
 
-fn string_value_from_str(text: &str) -> f64 {
-    let ptr = crate::string::js_string_from_bytes(text.as_ptr(), text.len() as u32);
-    f64::from_bits(JSValue::string_ptr(ptr).bits())
-}
-
-fn readable_utf8_remainder_bytes(stream: f64) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    if let Some(value) = get_hidden_value(stream, hidden_readable_utf8_remainder_key()) {
-        append_buffer_bytes(raw_ptr_from_value(value), &mut bytes);
+/// The stream keeps the held bytes in a hidden field, not the decoder itself.
+fn held_readable_decoder(stream: f64, grouping: Grouping) -> Utf8StreamDecoder {
+    let mut held = Vec::new();
+    if let Some(value) = get_hidden_value(stream, readable_remainder_key(grouping)) {
+        append_buffer_bytes(raw_ptr_from_value(value), &mut held);
     }
-    bytes
+    Utf8StreamDecoder::resume(&held, grouping)
 }
 
-fn set_readable_utf8_remainder_bytes(stream: f64, bytes: &[u8]) {
+fn hold_readable_bytes(stream: f64, grouping: Grouping, bytes: &[u8]) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
     let value = if bytes.is_empty() {
         f64::from_bits(TAG_UNDEFINED)
     } else {
         buffer_value_from_bytes(bytes)
     };
-    set_hidden_value(stream, hidden_readable_utf8_remainder_key(), value);
-}
-
-fn readable_base64_remainder_bytes(stream: f64) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    if let Some(value) = get_hidden_value(stream, hidden_readable_base64_remainder_key()) {
-        append_buffer_bytes(raw_ptr_from_value(value), &mut bytes);
-    }
-    bytes
-}
-
-fn set_readable_base64_remainder_bytes(stream: f64, bytes: &[u8]) {
-    let value = if bytes.is_empty() {
-        f64::from_bits(TAG_UNDEFINED)
-    } else {
-        buffer_value_from_bytes(bytes)
-    };
-    set_hidden_value(stream, hidden_readable_base64_remainder_key(), value);
+    set_hidden_value(
+        stream.get_nanbox_f64(),
+        readable_remainder_key(grouping),
+        value,
+    );
 }
 
 fn buffer_chunk_to_encoded_string(raw: usize, encoding: i32) -> f64 {
@@ -996,8 +1019,9 @@ fn buffer_chunk_to_encoded_string(raw: usize, encoding: i32) -> f64 {
 }
 
 fn encoded_string_from_bytes(bytes: &[u8], encoding: i32) -> f64 {
-    let value = buffer_value_from_bytes(bytes);
-    buffer_chunk_to_encoded_string(raw_ptr_from_value(value), encoding)
+    let ptr = crate::buffer::decode_bytes_to_string(bytes, encoding)
+        .unwrap_or_else(|error| error.throw());
+    f64::from_bits(JSValue::string_ptr(ptr).bits())
 }
 
 fn readable_encoding_tag(stream: f64) -> Option<i32> {
@@ -1959,9 +1983,7 @@ pub extern "C" fn js_node_stream_method_read(stream_handle: i64, n: f64) -> f64 
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_set_encoding(stream_handle: i64, encoding: f64) -> f64 {
-    let stream = stream_value_from_handle(stream_handle);
-    set_visible_readable_encoding(stream, normalize_readable_encoding(encoding));
-    stream
+    set_readable_encoding(stream_value_from_handle(stream_handle), encoding)
 }
 
 #[unsafe(no_mangle)]
