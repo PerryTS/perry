@@ -51,7 +51,7 @@ fn enabled() -> bool {
 }
 
 /// What one module adds to the walk state.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Recorded {
     summary: Option<(PathBuf, Summary)>,
     changed: Option<PathBuf>,

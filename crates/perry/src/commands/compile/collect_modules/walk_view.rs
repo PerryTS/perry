@@ -1,24 +1,69 @@
 //! The program state a module's collection reads.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::any::Any;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fmt::Debug;
+use std::panic::Location;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use perry_hir::{ModuleKind, PatchedBuiltins, ProtoCensus};
+use perry_parser::reads::{self, digest_of, digest_of_text, Digest, Question};
+use perry_transform::gather_cross_module_anon_classes;
 use perry_transform::inline::ProgramGrowth;
 
 use super::super::foreign_native_census;
+use super::super::is_in_compile_package_dir;
 use super::super::native_files::NativeFiles;
 use super::super::resolve::ResolveScope;
 use super::super::types::CompilationContext;
 use super::assigned_imports::Assigned;
-use super::inline_pool::InlinePool;
+use super::inline_pool::{self, InlinePool, ReexportEdge};
+use super::MAX_CROSS_MODULE_INLINE_PRIOR_MODULES;
 use crate::commands::compile::{NativeAddonModule, NativeLibraryManifest};
+
+type Resolved = Option<(PathBuf, ModuleKind)>;
 
 /// What the modules before this one, in walk order, left in the program. The
 /// context itself is private: each method is one thing a module's work may
-/// depend on.
+/// depend on, and notes its answer in the open log ([`perry_parser::reads`]).
 pub(crate) struct WalkView<'a> {
     ctx: &'a CompilationContext,
+}
+
+/// A question a [`WalkView`] method asked: what it was asked about, and the
+/// digest of the method's own read of the context.
+struct Asked<K, F> {
+    at: &'static Location<'static>,
+    key: K,
+    answer: F,
+}
+
+impl<K, F> Question for Asked<K, F>
+where
+    K: Debug + Send + Sync,
+    F: Fn(&CompilationContext, &K) -> Digest + Send + Sync,
+{
+    fn name(&self) -> String {
+        let file = self.at.file().rsplit('/').next().unwrap_or_default();
+        format!("{file}:{} {:?}", self.at.line(), self.key)
+    }
+
+    fn again(&self, state: &dyn Any) -> Digest {
+        let ctx = state.downcast_ref::<CompilationContext>();
+        (self.answer)(ctx.expect("the program state"), &self.key)
+    }
+}
+
+/// The sizes of a collected module's export list.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ExportCounts {
+    /// Bindings and re-exports of one name, `default` left out.
+    pub(crate) named: usize,
+    pub(crate) default: usize,
+    pub(crate) namespaces: usize,
+    /// The specifiers of its `export *` statements.
+    pub(crate) stars: Vec<String>,
 }
 
 impl<'a> WalkView<'a> {
@@ -26,119 +71,434 @@ impl<'a> WalkView<'a> {
         Self { ctx }
     }
 
-    /// The finished modules.
-    pub(crate) fn modules(&self) -> &'a perry_hir::ModuleMap {
-        &self.ctx.native_modules
+    #[track_caller]
+    fn note<K, F>(&self, key: K, digest: Digest, answer: F)
+    where
+        K: Debug + Send + Sync + 'static,
+        F: Fn(&CompilationContext, &K) -> Digest + Send + Sync + 'static,
+    {
+        let at = Location::caller();
+        reads::note_state(|| (Arc::new(Asked { at, key, answer }), digest));
     }
 
-    /// How many modules are collected, for progress reports.
+    /// A value of the context.
+    #[track_caller]
+    fn ask<K, T>(
+        &self,
+        key: K,
+        read: fn(&CompilationContext, &K) -> T,
+        digest: fn(&T) -> Digest,
+    ) -> T
+    where
+        K: Debug + Send + Sync + 'static,
+        T: 'static,
+    {
+        let value = read(self.ctx, &key);
+        if reads::capturing() {
+            let answer = digest(&value);
+            self.note(key, answer, move |ctx, key| digest(&read(ctx, key)));
+        }
+        value
+    }
+
+    /// A part of the context.
+    #[track_caller]
+    fn ask_part<K, T>(
+        &self,
+        key: K,
+        read: for<'c> fn(&'c CompilationContext, &K) -> &'c T,
+        digest: fn(&T) -> Digest,
+    ) -> &'a T
+    where
+        K: Debug + Send + Sync + 'static,
+        T: ?Sized + 'static,
+    {
+        let value = read(self.ctx, &key);
+        if reads::capturing() {
+            let answer = digest(value);
+            self.note(key, answer, move |ctx, key| digest(read(ctx, key)));
+        }
+        value
+    }
+
+    /// A part the context may not have.
+    #[track_caller]
+    fn ask_entry<K, T>(
+        &self,
+        key: K,
+        read: for<'c> fn(&'c CompilationContext, &K) -> Option<&'c T>,
+        digest: fn(Option<&T>) -> Digest,
+    ) -> Option<&'a T>
+    where
+        K: Debug + Send + Sync + 'static,
+        T: 'static,
+    {
+        let value = read(self.ctx, &key);
+        if reads::capturing() {
+            let answer = digest(value);
+            self.note(key, answer, move |ctx, key| digest(read(ctx, key)));
+        }
+        value
+    }
+
+    /// Is what a module reads recorded in this program?
+    pub(super) fn is_recorded(&self) -> bool {
+        self.ctx.walk_records.is_some()
+    }
+
+    // The finished modules.
+
+    /// How many modules are collected, for progress reports only.
     pub(crate) fn collected(&self) -> usize {
         self.ctx.native_modules.len() + self.ctx.js_modules.len()
     }
 
-    /// The inline candidates of the finished modules, up to date while a
-    /// module may take candidates from other modules.
+    /// The names of the finished modules, for `PERRY_INLINE_DEBUG` only.
+    pub(crate) fn finished_names(&self) -> Vec<&'a str> {
+        let modules = self.ctx.native_modules.values();
+        modules.map(|module| module.name.as_str()).collect()
+    }
+
+    pub(crate) fn module_paths(&self) -> Vec<PathBuf> {
+        let paths = |ctx: &CompilationContext, _: &_| ctx.native_modules.keys().cloned().collect();
+        self.ask((), paths, |paths: &Vec<_>| digest_of(paths))
+    }
+
+    /// Where the finished module `from` says its import of `source` leads,
+    /// when that module is finished too.
+    pub(crate) fn finished_import(&self, from: &Path, source: &str) -> Option<&'a PathBuf> {
+        self.ask_entry(
+            (from.to_owned(), source.to_owned()),
+            |ctx, (from, source)| {
+                let modules = &ctx.native_modules;
+                let mut imports = modules.get(from)?.imports.iter();
+                let path = imports.find_map(|import| {
+                    let path = import.resolved_path.as_deref();
+                    (import.source == *source).then_some(path).flatten()
+                })?;
+                let (path, _) = modules.get_key_value(Path::new(path))?;
+                Some(path)
+            },
+            |path| digest_of(&path),
+        )
+    }
+
+    pub(crate) fn export_counts(&self, path: &Path) -> Option<ExportCounts> {
+        let read = |ctx: &CompilationContext, path: &PathBuf| {
+            let module = ctx.native_modules.get(path)?;
+            let mut counts = ExportCounts::default();
+            for export in &module.exports {
+                let exported = match export {
+                    perry_hir::Export::Named { local, exported } => {
+                        if module.is_type_only_export_binding(local) {
+                            continue;
+                        }
+                        exported
+                    }
+                    perry_hir::Export::ReExport { exported, .. } => exported,
+                    perry_hir::Export::NamespaceReExport { .. } => {
+                        counts.namespaces += 1;
+                        continue;
+                    }
+                    perry_hir::Export::ExportAll { source } => {
+                        counts.stars.push(source.clone());
+                        continue;
+                    }
+                };
+                if exported == "default" {
+                    counts.default += 1;
+                } else {
+                    counts.named += 1;
+                }
+            }
+            Some(counts)
+        };
+        self.ask(path.to_owned(), read, |counts| digest_of_text(counts))
+    }
+
+    /// May a module take inline candidates from the finished ones?
+    pub(crate) fn offers_candidates(&self) -> bool {
+        self.ask(
+            (),
+            |ctx, ()| ctx.native_modules.len() <= MAX_CROSS_MODULE_INLINE_PRIOR_MODULES,
+            |offers| digest_of(offers),
+        )
+    }
+
+    /// The inline candidates of the finished modules, up to date while
+    /// [`Self::offers_candidates`] holds. The answer covers what the two
+    /// methods below read as well.
     pub(crate) fn inline_pool(&self) -> &'a InlinePool {
-        &self.ctx.inline_pool
+        self.ask_part((), |ctx, ()| &ctx.inline_pool, |pool| pool.digest())
+    }
+
+    /// Cross-module anon-shape classes, by their content-addressed name.
+    pub(crate) fn anon_classes(&self) -> HashMap<String, &'a perry_hir::Class> {
+        self.inline_pool();
+        let mut classes = HashMap::new();
+        for module in self.ctx.native_modules.values() {
+            for (name, class) in gather_cross_module_anon_classes(module) {
+                classes.entry(name).or_insert(class);
+            }
+        }
+        classes
+    }
+
+    pub(crate) fn reexport_edges(&self) -> Vec<(PathBuf, ReexportEdge)> {
+        self.inline_pool();
+        let modules = self.ctx.native_modules.iter();
+        let edges = modules.flat_map(|(path, module)| {
+            inline_pool::reexport_edges(module).map(move |edge| (path.clone(), edge))
+        });
+        edges.collect()
     }
 
     pub(crate) fn loop_copy_growth(&self) -> ProgramGrowth {
-        self.ctx.loop_copy_growth
+        self.ask(
+            (),
+            |ctx, ()| ctx.loop_copy_growth,
+            |growth| digest_of_text(growth),
+        )
     }
 
     /// The assigned exports of the finished module at `path`.
     pub(crate) fn assigned_exports(&self, path: &Path) -> Option<&'a Assigned> {
-        self.ctx.assigned_exports.get(path)
+        self.ask_entry(
+            path.to_owned(),
+            |ctx, path| ctx.assigned_exports.get(path),
+            |assigned| {
+                let names = |names: &std::collections::HashSet<String>| {
+                    names.iter().cloned().collect::<BTreeSet<_>>()
+                };
+                digest_of(&assigned.map(|assigned| assigned.as_ref().map(names)))
+            },
+        )
     }
 
     pub(crate) fn native_files(&self) -> &'a NativeFiles {
-        &self.ctx.native_files
+        self.ask_part(
+            (),
+            |ctx, ()| &ctx.native_files,
+            super::super::native_files::digest,
+        )
     }
+
+    // What lowering folds against.
 
     pub(crate) fn patched_builtins(&self) -> &'a PatchedBuiltins {
-        &self.ctx.patched_builtins
+        self.ask_part(
+            (),
+            |ctx, ()| &ctx.patched_builtins,
+            |set| digest_of_text(set),
+        )
     }
 
+    /// Lowering reads the part [`ProtoCensus::lowering_digest`] covers.
     pub(super) fn proto_census(&self) -> &'a ProtoCensus {
-        &self.ctx.proto_census
+        self.ask_part(
+            (),
+            |ctx, ()| &ctx.proto_census,
+            ProtoCensus::lowering_digest,
+        )
     }
 
     /// Was a module lowered against the built-in writes known so far?
     pub(crate) fn has_lowered_modules(&self) -> bool {
-        self.ctx.patched_builtins_lowered_modules > 0
+        self.ask(
+            (),
+            |ctx, ()| ctx.patched_builtins_lowered_modules > 0,
+            |has| digest_of(has),
+        )
     }
 
+    // CommonJS support.
+
     pub(crate) fn has_cjs_support_key(&self, key: &String) -> bool {
-        self.ctx.cjs_support_keys.contains(key)
+        self.ask(
+            key.clone(),
+            |ctx, key| ctx.cjs_support_keys.contains(key),
+            |has| digest_of(has),
+        )
     }
 
     pub(super) fn cjs_support_path(&self) -> Option<&'a PathBuf> {
-        self.ctx.cjs_support_path.as_ref()
+        self.ask_entry(
+            (),
+            |ctx, ()| ctx.cjs_support_path.as_ref(),
+            |path| digest_of(&path),
+        )
     }
 
     // Files an importer named.
 
     pub(crate) fn is_text_loader_asset(&self, path: &Path) -> bool {
-        self.ctx.text_loader_asset_paths.contains(path)
+        self.ask(
+            path.to_owned(),
+            |ctx, path| ctx.text_loader_asset_paths.contains(path),
+            |is| digest_of(is),
+        )
     }
 
     pub(crate) fn is_file_loader_asset(&self, path: &Path) -> bool {
-        self.ctx.file_loader_asset_paths.contains(path)
+        self.ask(
+            path.to_owned(),
+            |ctx, path| ctx.file_loader_asset_paths.contains(path),
+            |is| digest_of(is),
+        )
     }
 
     pub(crate) fn is_glob_candidate(&self, path: &Path) -> bool {
-        self.ctx.glob_candidate_files.contains(path)
+        self.ask(
+            path.to_owned(),
+            |ctx, path| ctx.glob_candidate_files.contains(path),
+            |is| digest_of(is),
+        )
     }
 
-    pub(crate) fn aot_discovered_modules(&self) -> &'a HashSet<PathBuf> {
-        &self.ctx.aot_discovered_modules
+    pub(crate) fn is_aot_discovered(&self, path: &Path) -> bool {
+        self.ask(
+            path.to_owned(),
+            |ctx, path| ctx.aot_discovered_modules.contains(path),
+            |is| digest_of(is),
+        )
     }
 
     pub(super) fn embedded_assets(&self) -> &'a [(String, PathBuf)] {
-        &self.ctx.embedded_assets
+        self.ask_part(
+            (),
+            |ctx, ()| ctx.embedded_assets.as_slice(),
+            |all| digest_of(all),
+        )
     }
 
     // How imports resolve.
 
+    /// Where `source` in a module of the folder in `key` leads: the answer an
+    /// earlier module got, or a new one in the scope the program has.
+    pub(super) fn resolve(&self, key: &(String, PathBuf), importer: &Path) -> Resolved {
+        self.ask(
+            (key.clone(), importer.to_owned()),
+            |ctx, (key, importer)| match ctx.resolve_cache.get(key) {
+                Some(known) => known.clone(),
+                None => ResolveScope::of(ctx).resolve(&key.0, importer),
+            },
+            |resolved| digest_of_text(resolved),
+        )
+    }
+
+    /// The scope for a module that adds to it: all it reads of the program.
     pub(super) fn resolve_scope(&self) -> ResolveScope<'a> {
+        self.solid_client();
+        self.compile_package_dirs();
         ResolveScope::of(self.ctx)
     }
 
-    #[allow(clippy::type_complexity)]
-    pub(super) fn resolve_cache(
-        &self,
-    ) -> &'a HashMap<(String, PathBuf), Option<(PathBuf, ModuleKind)>> {
-        &self.ctx.resolve_cache
+    /// The answer an earlier module got.
+    pub(super) fn known_import(&self, key: &(String, PathBuf)) -> Option<&'a Resolved> {
+        self.ask_entry(
+            key.clone(),
+            |ctx, key| ctx.resolve_cache.get(key),
+            |known| digest_of_text(&known),
+        )
+    }
+
+    /// Every folder an earlier module resolved `source` from, with the file
+    /// it led to.
+    pub(super) fn known_imports_of(&self, source: &str) -> Vec<(PathBuf, PathBuf)> {
+        self.ask(
+            source.to_owned(),
+            |ctx, source| {
+                let known = ctx.resolve_cache.iter();
+                let known = known.filter(|((specifier, _), _)| specifier == source);
+                let found = known.filter_map(|((_, base), resolved)| {
+                    Some((base.clone(), resolved.as_ref()?.0.clone()))
+                });
+                found.collect()
+            },
+            |known| {
+                let mut known = known.clone();
+                known.sort();
+                digest_of(&known)
+            },
+        )
     }
 
     pub(super) fn solid_client(&self) -> bool {
-        self.ctx.solid_client
+        self.ask((), |ctx, ()| ctx.solid_client, |is| digest_of(is))
     }
 
     pub(crate) fn compile_package_dirs(&self) -> &'a BTreeSet<PathBuf> {
-        &self.ctx.compile_package_dirs
+        self.ask_part(
+            (),
+            |ctx, ()| &ctx.compile_package_dirs,
+            |dirs| digest_of(dirs),
+        )
+    }
+
+    pub(crate) fn is_compile_package_dir(&self, dir: &Path) -> bool {
+        self.ask(
+            dir.to_owned(),
+            |ctx, dir| ctx.compile_package_dirs.contains(dir),
+            |is| digest_of(is),
+        )
+    }
+
+    /// Is the file at `path` part of a compiled package reached so far?
+    pub(crate) fn is_in_compile_package_dir(&self, path: &Path) -> bool {
+        self.ask(
+            path.to_owned(),
+            |ctx, path| is_in_compile_package_dir(path, &ctx.compile_package_dirs),
+            |is| digest_of(is),
+        )
     }
 
     // Native code.
 
     pub(super) fn native_libraries(&self) -> &'a [NativeLibraryManifest] {
-        &self.ctx.native_libraries
+        self.ask_part(
+            (),
+            |ctx, ()| ctx.native_libraries.as_slice(),
+            |all| digest_of_text(all),
+        )
     }
 
     pub(super) fn native_addons(&self) -> &'a BTreeMap<String, NativeAddonModule> {
-        &self.ctx.native_addons
+        self.ask_part((), |ctx, ()| &ctx.native_addons, |all| digest_of_text(all))
     }
 
     pub(super) fn links_foreign_native_code(&self) -> bool {
-        foreign_native_census::links_foreign_native_code(self.ctx)
+        self.ask(
+            (),
+            |ctx, ()| foreign_native_census::links_foreign_native_code(ctx),
+            |links| digest_of(links),
+        )
     }
 
     pub(crate) fn native_addon_wrapper_roots(&self) -> &'a BTreeSet<PathBuf> {
-        &self.ctx.native_addon_wrapper_roots
+        self.ask_part(
+            (),
+            |ctx, ()| &ctx.native_addon_wrapper_roots,
+            |roots| digest_of(roots),
+        )
     }
 
     /// Roots of the compiled packages already checked for native addons.
-    pub(crate) fn checked_native_addon_roots(&self) -> &'a HashSet<PathBuf> {
-        &self.ctx.checked_compile_package_native_addon_roots
+    pub(crate) fn checked_native_addon_roots(&self) -> BTreeSet<PathBuf> {
+        let read = |ctx: &CompilationContext, _: &()| {
+            let roots = &ctx.checked_compile_package_native_addon_roots;
+            roots.iter().cloned().collect()
+        };
+        self.ask((), read, |roots: &BTreeSet<_>| digest_of(roots))
+    }
+
+    pub(super) fn is_checked_native_addon_root(&self, root: &Path) -> bool {
+        self.ask(
+            root.to_owned(),
+            |ctx, root| {
+                ctx.checked_compile_package_native_addon_roots
+                    .contains(root)
+            },
+            |is| digest_of(is),
+        )
     }
 }

@@ -1789,11 +1789,7 @@ pub(crate) fn direct_calls_of(path: &str) -> BTreeSet<DirectCall> {
 /// Does `set` turn a call some lowered module bound directly into a written
 /// one? The driver then re-lowers, as for any other entry it grew by.
 pub fn static_queries_flip(set: &PatchedBuiltins) -> bool {
-    lowering_notes::with_direct_calls(|mut calls| {
-        Iterator::any(&mut calls, |c| {
-            !c.imported && !c.paired && c.written_in(set)
-        })
-    })
+    lowering_notes::any_direct_call(set, |c, set| !c.imported && !c.paired && c.written_in(set))
 }
 
 /// The members some direct call is bound to, and the holders it reads them

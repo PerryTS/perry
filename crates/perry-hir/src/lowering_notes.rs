@@ -10,14 +10,15 @@
 //! read them after the walk; a module is lowered and transformed on one
 //! thread.
 
+use perry_parser::reads::{self, Digest, Question};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::eval_classifier::{DeferredEvalSite, DeferredImports};
-use crate::patched_builtins::DirectCall;
+use crate::patched_builtins::{DirectCall, PatchedBuiltins};
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct LoweringNotes {
     /// Sites deferred to a runtime error (#5206), each once: a module lowered
     /// more than once notes the same `(kind, location)`.
@@ -117,9 +118,69 @@ pub(crate) fn note<R>(write: impl FnOnce(&mut LoweringNotes) -> R) -> R {
 }
 
 /// Does `test` hold of the program so far, the module being collected
-/// included?
-pub(crate) fn any(test: impl Fn(&LoweringNotes) -> bool) -> bool {
-    MODULE.with(|module| module.borrow().as_ref().is_some_and(&test)) || test(&program())
+/// included? An answer the program's notes gave joins the log of the module.
+pub(crate) fn any<K>(key: K, test: fn(&LoweringNotes, &K) -> bool) -> bool
+where
+    K: std::fmt::Debug + Send + Sync + 'static,
+{
+    if MODULE.with(|module| module.borrow().as_ref().is_some_and(|own| test(own, &key))) {
+        return true;
+    }
+    let holds = test(&program(), &key);
+    note_asked(key, test, holds);
+    holds
+}
+
+/// Note a question the program's notes answered with `holds`.
+fn note_asked<K>(key: K, test: fn(&LoweringNotes, &K) -> bool, holds: bool)
+where
+    K: std::fmt::Debug + Send + Sync + 'static,
+{
+    struct Asked<K>(K, fn(&LoweringNotes, &K) -> bool);
+    impl<K: std::fmt::Debug + Send + Sync> Question for Asked<K> {
+        fn name(&self) -> String {
+            format!("lowering notes, {:?}", self.0)
+        }
+        fn again(&self, _: &dyn std::any::Any) -> Digest {
+            reads::digest_of(&(self.1)(&program(), &self.0))
+        }
+    }
+    reads::note_state(|| (Arc::new(Asked(key, test)), reads::digest_of(&holds)));
+}
+
+/// Does `test` hold of a direct call of the program so far?
+pub(crate) fn any_direct_call(
+    set: &PatchedBuiltins,
+    test: fn(&DirectCall, &PatchedBuiltins) -> bool,
+) -> bool {
+    let holds = with_direct_calls(|mut calls| Iterator::any(&mut calls, |call| test(call, set)));
+    if reads::capturing() {
+        note_asked(
+            WrittenSet(Arc::new(set.clone()), test),
+            |notes, WrittenSet(set, test)| {
+                let mut calls = notes.direct_calls.values().flatten();
+                calls.any(|call| test(call, set))
+            },
+            holds,
+        );
+    }
+    holds
+}
+
+/// The set a module's direct calls are held against.
+struct WrittenSet(
+    Arc<PatchedBuiltins>,
+    fn(&DirectCall, &PatchedBuiltins) -> bool,
+);
+
+impl std::fmt::Debug for WrittenSet {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "a direct call written in {:?}",
+            self.0.len_without_statics()
+        )
+    }
 }
 
 /// The direct calls of the program so far.
@@ -155,7 +216,7 @@ mod tests {
 
     #[test]
     fn a_modules_notes_join_the_programs_when_installed() {
-        let known = |at: &str| any(|notes| notes.deferred_sites.contains(&site(at)));
+        let known = |at: &str| any(site(at), |notes, site| notes.deferred_sites.contains(site));
         let in_program = |at: &str| program().deferred_sites.contains(&site(at));
         begin_module();
         note(|notes| notes.add_site(site("lowering_notes.ts:1")));

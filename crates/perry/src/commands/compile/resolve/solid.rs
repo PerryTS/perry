@@ -1,5 +1,6 @@
 //! Contextual OpenTUI conditions and Solid client-build selection (#10099).
 
+use perry_parser::reads::{self, AskPath};
 use std::borrow::Cow;
 
 use super::*;
@@ -91,7 +92,7 @@ fn opentui_bun_entry(source: &str, path: &Path) -> Option<PathBuf> {
     // Start from the resolved copy, preserving nested versions / symlink identity.
     for dir in path.parent()?.ancestors() {
         let package = dir.join("package.json");
-        let Ok(content) = fs::read_to_string(package) else {
+        let Ok(content) = reads::read_to_string(package) else {
             continue;
         };
         let json: serde_json::Value = serde_json::from_str(&content).ok()?;
@@ -108,7 +109,7 @@ fn opentui_bun_entry(source: &str, path: &Path) -> Option<PathBuf> {
             &["bun", "node", "import", "default"],
         )?;
         return resolve_with_extensions(&dir.join(entry))?
-            .canonicalize()
+            .ask_canonicalize()
             .ok();
     }
     None
@@ -127,11 +128,11 @@ fn client_entry(path: &Path) -> Option<PathBuf> {
         (base, "solid.js")
     };
     let json: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(package.join("package.json")).ok()?).ok()?;
+        serde_json::from_str(&reads::read_to_string(package.join("package.json")).ok()?).ok()?;
     if json.get("name")?.as_str()? != "solid-js" {
         return None;
     }
-    path.with_file_name(client).canonicalize().ok()
+    path.with_file_name(client).ask_canonicalize().ok()
 }
 
 #[cfg(test)]

@@ -3,6 +3,7 @@
 //! and their namespace object uses the ordinary module layout and live getters.
 //! No runtime loader, namespace registry, or extra identity cache is involved.
 
+use perry_parser::reads;
 use std::collections::BTreeSet;
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
@@ -40,6 +41,7 @@ pub(super) fn materialize(cache_dir: &Path, specifier: &str) -> Result<PathBuf> 
         crate::commands::compile::cache_files::write_if_changed(&path, source)
             .with_context(|| format!("write native namespace {}", path.display()))?;
     }
+    reads::note_written(&path);
     Ok(path)
 }
 

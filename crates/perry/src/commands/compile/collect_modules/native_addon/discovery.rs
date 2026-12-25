@@ -2,6 +2,7 @@
 use super::super::super::CompilationContext;
 use super::*;
 use object::Object;
+use perry_parser::reads::{self, AskPath};
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -35,11 +36,11 @@ fn declared_addons(ctx: &mut ModuleWalk<'_>, target: Option<&str>) -> Result<()>
     }
     // Only packages actually reached by compilation participate. An unused
     // allowlist entry must not turn an ordinary program into a Node-API host.
-    let mut reached = ctx.view.checked_native_addon_roots().clone();
+    let mut reached = ctx.view.checked_native_addon_roots();
     reached.extend(
         ctx.view
-            .modules()
-            .keys()
+            .module_paths()
+            .iter()
             .filter_map(|path| nearest_package_root(path)),
     );
     let mut required = BTreeSet::new();
@@ -59,7 +60,7 @@ fn declared_addons(ctx: &mut ModuleWalk<'_>, target: Option<&str>) -> Result<()>
             continue;
         }
         let manifest: serde_json::Value =
-            serde_json::from_str(&fs::read_to_string(root.join("package.json"))?)?;
+            serde_json::from_str(&reads::read_to_string(root.join("package.json"))?)?;
         for section in ["dependencies", "optionalDependencies"] {
             let Some(deps) = manifest.get(section).and_then(|v| v.as_object()) else {
                 continue;
@@ -67,8 +68,8 @@ fn declared_addons(ctx: &mut ModuleWalk<'_>, target: Option<&str>) -> Result<()>
             for dependency in deps.keys() {
                 for ancestor in root.ancestors() {
                     let candidate = package_path(&ancestor.join("node_modules"), dependency);
-                    if candidate.join("package.json").is_file() {
-                        roots.insert(candidate.canonicalize()?);
+                    if candidate.join("package.json").ask_is_file() {
+                        roots.insert(candidate.ask_canonicalize()?);
                         break;
                     }
                 }
@@ -131,7 +132,7 @@ fn declared_addons(ctx: &mut ModuleWalk<'_>, target: Option<&str>) -> Result<()>
 }
 
 fn addon_files(root: &Path, dir: &Path, output: &mut Vec<PathBuf>) -> Result<()> {
-    for entry in fs::read_dir(dir)? {
+    for entry in reads::read_dir_entries(dir)? {
         let entry = entry?;
         if entry.file_name() == "node_modules" || entry.file_name() == ".git" {
             continue;
@@ -141,7 +142,7 @@ fn addon_files(root: &Path, dir: &Path, output: &mut Vec<PathBuf>) -> Result<()>
         if kind.is_dir() {
             addon_files(root, &entry.path(), output)?;
         } else if entry.path().extension().and_then(|s| s.to_str()) == Some("node") {
-            let path = entry.path().canonicalize()?;
+            let path = entry.path().ask_canonicalize()?;
             anyhow::ensure!(
                 path.starts_with(root),
                 "native addon {} escapes package {}",
@@ -170,7 +171,7 @@ pub(super) fn is_other_target_addon(path: &Path, target: Option<&str>) -> bool {
 }
 
 fn matches_target(path: &Path, triple: &str) -> Result<bool> {
-    let bytes = fs::read(path)?;
+    let bytes = reads::read(path)?;
     let file = object::File::parse(&*bytes)
         .map_err(|e| anyhow::anyhow!("cannot inspect native addon {}: {e}", path.display()))?;
     let architecture = if triple.starts_with("aarch64-") {
@@ -214,6 +215,7 @@ fn matches_target(path: &Path, triple: &str) -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     fn addon(path: &Path, arm: bool, symbol: &str) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();

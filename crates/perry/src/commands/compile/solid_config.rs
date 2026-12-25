@@ -1,5 +1,6 @@
 //! Solid universal renderer selection, shared by module collection and resolution.
 
+use perry_parser::reads::{self, AskPath};
 use std::path::Path;
 
 use anyhow::{bail, Result};
@@ -41,8 +42,8 @@ impl JsxMode {
                     break;
                 }
                 let package = dir.join("package.json");
-                if package.is_file() {
-                    let json = std::fs::read_to_string(package)
+                if package.ask_is_file() {
+                    let json = reads::read_to_string(package)
                         .ok()
                         .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
                     if let Some(value) = json

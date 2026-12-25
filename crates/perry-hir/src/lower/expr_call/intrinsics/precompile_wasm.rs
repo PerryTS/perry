@@ -172,7 +172,7 @@ pub(crate) fn try_embed_wasm(ctx: &LoweringContext, call: &ast::CallExpr) -> Res
                         .map(|p| p.to_path_buf())
                         .unwrap_or_else(|| std::path::PathBuf::from("."));
                     let resolved = base_dir.join(&rel);
-                    let bytes = std::fs::read(&resolved).map_err(|e| {
+                    let bytes = perry_parser::reads::read(&resolved).map_err(|e| {
                         anyhow::anyhow!(
                             "embedWasm(\"{}\") failed to read {}: {}",
                             rel,

@@ -2,7 +2,7 @@
 
 use anyhow::{anyhow, Result};
 use perry_hir::{Import, ModuleKind};
-use std::fs;
+use perry_parser::reads::{self, AskPath};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 
@@ -41,7 +41,7 @@ pub(super) fn resolve(
     let Some(source_path) = source_path(target, importer_path) else {
         return Ok(false);
     };
-    let script = fs::read_to_string(&source_path)
+    let script = reads::read_to_string(&source_path)
         .map_err(|e| anyhow!("Failed to read {}: {}", source_path.display(), e))?;
     let literal = serde_json::to_string(&script).map_err(|e| {
         anyhow!(
@@ -65,7 +65,7 @@ pub(super) fn resolve(
         format!("export default {};\n", literal),
     )
     .map_err(|e| anyhow!("Failed to write {}: {}", synthetic_path.display(), e))?;
-    let canonical = synthetic_path.canonicalize().map_err(|e| {
+    let canonical = synthetic_path.ask_canonicalize().map_err(|e| {
         anyhow!(
             "Failed to canonicalize synthetic module {}: {}",
             synthetic_path.display(),

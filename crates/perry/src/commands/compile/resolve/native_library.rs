@@ -1,5 +1,5 @@
+use perry_parser::reads::{self, AskPath};
 use std::collections::HashSet;
-use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{anyhow, Result};
@@ -124,7 +124,7 @@ fn base_target_key(target_key: &str) -> Option<&str> {
 /// Check if a package directory has a perry.nativeLibrary field in its package.json
 pub(crate) fn has_perry_native_library(package_dir: &Path) -> bool {
     let package_json = package_dir.join("package.json");
-    if let Ok(content) = fs::read_to_string(&package_json) {
+    if let Ok(content) = reads::read_to_string(&package_json) {
         if let Ok(pkg) = serde_json::from_str::<serde_json::Value>(&content) {
             return pkg
                 .get("perry")
@@ -143,7 +143,7 @@ pub(crate) fn has_perry_native_library(package_dir: &Path) -> bool {
 /// first-party TypeScript packages that rely on `perry/ui` or other native modules.
 pub(crate) fn has_perry_native_module(package_dir: &Path) -> bool {
     let package_json = package_dir.join("package.json");
-    if let Ok(content) = fs::read_to_string(&package_json) {
+    if let Ok(content) = reads::read_to_string(&package_json) {
         if let Ok(pkg) = serde_json::from_str::<serde_json::Value>(&content) {
             return pkg
                 .get("perry")
@@ -162,7 +162,7 @@ pub(crate) fn parse_native_library_manifest(
     target: Option<&str>,
 ) -> Result<Option<NativeLibraryManifest>> {
     let package_json = package_dir.join("package.json");
-    let content = match fs::read_to_string(&package_json) {
+    let content = match reads::read_to_string(&package_json) {
         Ok(content) => content,
         Err(_) => return Ok(None),
     };
@@ -971,10 +971,10 @@ fn parse_source_pod_contract(
         .parent()
         .ok_or_else(|| "native package.json has no parent directory".to_string())?;
     let canonical_package = package_dir
-        .canonicalize()
+        .ask_canonicalize()
         .map_err(|error| format!("could not resolve native package directory: {error}"))?;
     let source_file = package_dir.join(relative);
-    let canonical_source = source_file.canonicalize().map_err(|error| {
+    let canonical_source = source_file.ask_canonicalize().map_err(|error| {
         format!(
             "could not read POD source `{}`: {error}",
             source_file.display()
@@ -983,7 +983,7 @@ fn parse_source_pod_contract(
     if !canonical_source.starts_with(&canonical_package) {
         return Err("pod descriptor `source` must stay inside the native package".into());
     }
-    let source = fs::read_to_string(&canonical_source).map_err(|error| {
+    let source = reads::read_to_string(&canonical_source).map_err(|error| {
         format!(
             "could not read POD source `{}`: {error}",
             canonical_source.display()
@@ -1045,6 +1045,7 @@ fn pod_contract_drift(
 mod pod_source_contract_tests {
     use super::*;
     use serde_json::json;
+    use std::fs;
 
     fn source_package(source: &str) -> (tempfile::TempDir, PathBuf) {
         let dir = tempfile::tempdir().expect("temporary package");
@@ -1814,9 +1815,9 @@ fn resolve_prebuilt_path(package_dir: &Path, spec: &str) -> Option<PathBuf> {
     let mut current: Option<&Path> = Some(package_dir);
     while let Some(dir) = current {
         let candidate_pkg = dir.join("node_modules").join(&pkg_name);
-        if candidate_pkg.is_dir() {
+        if candidate_pkg.ask_is_dir() {
             let candidate = candidate_pkg.join(&subpath);
-            if candidate.exists() {
+            if candidate.ask_exists() {
                 return Some(candidate);
             }
         }
