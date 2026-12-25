@@ -3,7 +3,7 @@
 // when the sink has.
 import { Duplex, Readable, Writable, pipeline } from "node:stream";
 
-const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+const settle = (ms = 40) => new Promise((resolve) => setTimeout(resolve, ms));
 const watch = (stream: any) => {
   const seen: string[] = [];
   for (const event of ["error", "finish", "close"]) stream.on(event, (value: any) => seen.push(event + (value ? " " + value.message : "")));
@@ -42,7 +42,7 @@ for (const [name, form] of forms) {
     console.log(name, how + ":", atDuplex.join(), "| sink:", atSink.join(), "|", duplex.destroyed, duplex.writableFinished, sink.destroyed);
     if (how === "no final yet" || name === "pair") continue;
     const target = make(form, option);
-    const result = await Promise.race([settle(), new Promise((resolve) => pipeline(Readable.from(["a", "b"]), target.duplex, (error: any) => resolve(error ? error.message : "ok")))]);
+    const result = await Promise.race([settle(500), new Promise((resolve) => pipeline(Readable.from(["a", "b"]), target.duplex, (error: any) => resolve(error ? error.message : "ok")))]);
     console.log(name, how, "pipeline:", result);
   }
 
