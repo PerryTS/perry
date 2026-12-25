@@ -742,8 +742,11 @@ extern "C" fn ns_is_paused0(closure: *const ClosureHeader, this: crate::closure:
 }
 
 extern "C" fn ns_async_dispose(closure: *const ClosureHeader, this: crate::closure::JsThis) -> f64 {
-    let stream = this_value(closure, this);
-    destroy_stream(stream, abort_error());
+    // Building the error allocates.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(this_value(closure, this));
+    let error = abort_error();
+    destroy_stream(stream.get_nanbox_f64(), error);
     resolved_promise(f64::from_bits(TAG_UNDEFINED))
 }
 
