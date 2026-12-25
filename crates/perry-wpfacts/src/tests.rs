@@ -312,6 +312,7 @@ mod map_entry_pairs;
 mod map_identity_ops;
 mod map_values;
 mod mapkeys;
+mod store_relay;
 mod mathb1;
 mod member_heritage;
 mod memo_apply;

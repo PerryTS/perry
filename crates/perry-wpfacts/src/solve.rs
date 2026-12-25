@@ -50,6 +50,7 @@ pub(crate) mod proxy;
 
 #[path = "solve/store.rs"]
 mod store;
+mod store_relay;
 mod typed_stores;
 
 mod descriptor;
