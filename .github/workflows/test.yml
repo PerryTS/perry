@@ -1068,8 +1068,7 @@ jobs:
       - name: Raw-handle debt ratchet
         if: ${{ !cancelled() }}
         run: |
-          python3 scripts/raw_handle_debt.py --self-test
-          python3 scripts/raw_handle_debt.py
+          python3 scripts/raw_handle_debt.py --self-test --check
 
       # #10654. A recursive HIR Expr walker whose catch-all skips children
       # compiles unchanged when a variant is added and then misses it. Lists
