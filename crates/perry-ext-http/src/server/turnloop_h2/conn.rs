@@ -1611,7 +1611,7 @@ mod prescan_tests {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let cancel: Vec<&str> = events
             .iter()
-            .filter_map(|event| match event {
+            .filter_map(|(_, event)| match event {
                 Http2PendingEvent::ClientStreamCancel {
                     stream_handle,
                     cause: Some(cause),
@@ -1622,7 +1622,7 @@ mod prescan_tests {
         assert_eq!(cancel, vec!["connect ECONNREFUSED 127.0.0.1:9"]);
         let session_error: Vec<String> = events
             .iter()
-            .filter_map(|event| match event {
+            .filter_map(|(_, event)| match event {
                 Http2PendingEvent::SessionSocketError {
                     session_handle,
                     syscall,

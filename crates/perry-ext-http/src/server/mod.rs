@@ -121,8 +121,10 @@ pub(crate) fn ensure_gc_scanner_registered() {
         perry_ffi::index_handle_type::<HttpServer>();
         perry_ffi::index_handle_type::<Http2SecureServer>();
         // Register the extension's pump and keepalive contributor with runtime;
-        // stdlib intentionally does not name either HTTP symbol (#9696).
-        perry_ffi::register_aux_event_pump(
+        // stdlib intentionally does not name either HTTP symbol (#9696). It
+        // serves the calling agent's servers and sessions only, so a worker's
+        // loop runs it too.
+        perry_ffi::register_agent_event_pump(
             crate::server::server::js_node_http_server_process_pending,
             crate::server::server::js_node_http_server_has_active,
         );
@@ -158,8 +160,10 @@ fn exchange_slot_sabotage() -> bool {
 }
 
 /// GC root scanner — walk every registered server / request /
-/// response handle and mark every closure pointer they've stashed.
+/// response handle of this agent and mark every closure pointer they've
+/// stashed. Every agent visits its own.
 fn scan_http_server_roots(visitor: &mut GcRootVisitor<'_>) {
+    let agent = perry_ffi::agent_post::current_agent();
     server::exchanges::scan(visitor);
     fn scan_listener_roots(
         listeners: &mut std::collections::HashMap<String, Vec<i64>>,
@@ -173,31 +177,29 @@ fn scan_http_server_roots(visitor: &mut GcRootVisitor<'_>) {
     }
 
     fn scan_base_server_roots(server: &mut HttpServer, visitor: &mut GcRootVisitor<'_>) {
-        if server.owner_agent == perry_ffi::agent_post::current_agent() {
-            visitor.visit_nanbox_f64_slot(&mut server.transport_listener);
-            // The server's exchanges: pending and in-flight responses are
-            // reachable from the server, so this walk is their only root.
-            if !exchange_slot_sabotage() {
-                for pending in server.pending.iter_mut() {
-                    visitor.visit_nanbox_f64_slot(&mut pending.request);
-                    visitor.visit_nanbox_f64_slot(&mut pending.response);
-                }
-                for parked in server.in_flight.iter_mut() {
-                    visitor.visit_nanbox_f64_slot(&mut parked.request);
-                    visitor.visit_nanbox_f64_slot(&mut parked.response);
-                }
+        visitor.visit_nanbox_f64_slot(&mut server.transport_listener);
+        // The server's exchanges: pending and in-flight responses are
+        // reachable from the server, so this walk is their only root.
+        if !exchange_slot_sabotage() {
+            for pending in server.pending.iter_mut() {
+                visitor.visit_nanbox_f64_slot(&mut pending.request);
+                visitor.visit_nanbox_f64_slot(&mut pending.response);
             }
-            visitor.visit_nanbox_f64_slot(&mut server.response_class);
-            visitor.visit_nanbox_f64_slot(&mut server.request_class);
-            for error in server.pending_client_errors.iter_mut() {
-                visitor.visit_nanbox_f64_slot(&mut error.socket);
+            for parked in server.in_flight.iter_mut() {
+                visitor.visit_nanbox_f64_slot(&mut parked.request);
+                visitor.visit_nanbox_f64_slot(&mut parked.response);
             }
-            for promise in server.bun_promises.iter_mut() {
-                promise.scan(visitor);
-            }
-            for stream in server.bun_streams.iter_mut() {
-                stream.scan(visitor);
-            }
+        }
+        visitor.visit_nanbox_f64_slot(&mut server.response_class);
+        visitor.visit_nanbox_f64_slot(&mut server.request_class);
+        for error in server.pending_client_errors.iter_mut() {
+            visitor.visit_nanbox_f64_slot(&mut error.socket);
+        }
+        for promise in server.bun_promises.iter_mut() {
+            promise.scan(visitor);
+        }
+        for stream in server.bun_streams.iter_mut() {
+            stream.scan(visitor);
         }
         visitor.visit_i64_slot(&mut server.handler);
         visitor.visit_i64_slot(&mut server.bun_error_handler);
@@ -215,7 +217,6 @@ fn scan_http_server_roots(visitor: &mut GcRootVisitor<'_>) {
     }
 
     if let Ok(mut upgrades) = server::TURNLOOP_UPGRADES.lock() {
-        let agent = perry_ffi::agent_post::current_agent();
         for upgrade in upgrades
             .iter_mut()
             .filter(|upgrade| upgrade.owner_agent == agent)
@@ -225,34 +226,39 @@ fn scan_http_server_roots(visitor: &mut GcRootVisitor<'_>) {
         }
     }
     iter_handles_of_mut::<HttpServer, _>(|s| {
-        scan_base_server_roots(s, visitor);
+        if s.owner_agent == agent {
+            scan_base_server_roots(s, visitor);
+        }
     });
     iter_handles_of_mut::<Http2SecureServer, _>(|s| {
-        visitor.visit_i64_slot(&mut s.handler);
-        scan_base_server_roots(&mut s.base, visitor);
+        if s.base.owner_agent == agent {
+            visitor.visit_i64_slot(&mut s.handler);
+            scan_base_server_roots(&mut s.base, visitor);
+        }
     });
     // A full mark reaches a retired request's edges only through a word
     // naming it (`request::ServerRequestPayloads::edges`).
     let full_mark = visitor.is_full_mark();
     perry_ffi::iter_handle_entries_of_mut::<IncomingMessage, _>(|id, im| {
-        if full_mark && !perry_ffi::handle_lifecycle::payload_edges_are_rooted(id) {
+        if im.owner_agent != agent
+            || full_mark && !perry_ffi::handle_lifecycle::payload_edges_are_rooted(id)
+        {
             return;
         }
         scan_listener_roots(&mut im.listeners, visitor);
         visitor.visit_nanbox_f64_slot(&mut im.signal_controller);
         visitor.visit_nanbox_f64_slot(&mut im.signal);
         visitor.visit_nanbox_f64_slot(&mut im.error);
-        if im.owner_agent == perry_ffi::agent_post::current_agent() {
-            visitor.visit_nanbox_f64_slot(&mut im.socket_value);
-        }
+        visitor.visit_nanbox_f64_slot(&mut im.socket_value);
     });
     // Transport and OutgoingMessage handles only. Standalone ServerResponse
     // objects are never registered here; GC traces their object-owned JS state.
     iter_handles_of_mut::<ServerResponse, _>(|sr| {
-        if sr.owner_agent == perry_ffi::agent_post::current_agent() {
-            visitor.visit_nanbox_f64_slot(&mut sr.socket_value);
-            visitor.visit_nanbox_f64_slot(&mut sr.header_values);
+        if sr.owner_agent != agent {
+            return;
         }
+        visitor.visit_nanbox_f64_slot(&mut sr.socket_value);
+        visitor.visit_nanbox_f64_slot(&mut sr.header_values);
         scan_listener_roots(&mut sr.listeners, visitor);
         // #8163: `res.once(event, cb)` stores into a SECOND table that
         // `take_event_listeners` merges into every emit. It was never scanned,
@@ -296,6 +302,7 @@ extern "C" fn retire_transport_edges(agent: u64) {
     if agent == perry_ffi::agent_post::current_agent() {
         server::exchanges::clear();
     }
+    http2_server::retire_events(agent);
     let undefined = f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits());
     let clear_server = |server: &mut HttpServer| {
         if server.owner_agent == agent {
@@ -849,6 +856,112 @@ mod tests {
         assert_nanbox_rewritten(req, exchange.request);
         assert_nanbox_rewritten(res, exchange.response);
         server::exchanges::finish(owner.get_nanbox_f64());
+    }
+
+    /// A root that names this agent's nursery is rewritten only in this agent's
+    /// record: another agent's belongs to the thread that runs it.
+    #[test]
+    fn gc_mutable_scanner_leaves_another_agents_records_alone() {
+        let _guard = GcTestGuard::new();
+        perry_ffi::gc_register_mutable_root_scanner_named("perry-ext-http", scan_http_server_roots);
+        let here = perry_ffi::agent_post::current_agent();
+        let records = [here, here + 1_000_000].map(|owner| {
+            let root = young_gc_root();
+            let mut http = http_server(root, HashMap::new());
+            http.owner_agent = owner;
+            let mut base = http_server(root, HashMap::new());
+            base.owner_agent = owner;
+            let http2 = Http2SecureServer {
+                handler: root,
+                tls_config: None,
+                plaintext: true,
+                base,
+                settings: http2_session_settings::Http2SettingsState::default(),
+                allow_http1: false,
+            };
+            let mut incoming = IncomingMessage::new(
+                "GET".to_string(),
+                "/".to_string(),
+                HashMap::new(),
+                Vec::new(),
+                Vec::new(),
+                "127.0.0.1".to_string(),
+                1234,
+            );
+            incoming.owner_agent = owner;
+            incoming.listeners = listener_map("data", root);
+            let mut response = ServerResponse::new();
+            response.owner_agent = owner;
+            response.listeners = listener_map("finish", root);
+            let mut session = http2_server::test_client_session(0);
+            session.owner_agent = owner;
+            session.close_callbacks.push(root);
+            let stream = http2_server::register_turnloop_stream_handle(0, 0, 0);
+            let record = perry_ffi::get_handle_mut::<http2_server::Http2StreamHandle>(stream);
+            let record = record.expect("stream");
+            record.owner_agent = owner;
+            record.listeners = listener_map("data", root);
+            http2_server::H2_PENDING_EVENTS.lock().unwrap().push((
+                owner,
+                http2_server::Http2PendingEvent::SessionPingCallback {
+                    session_handle: 0,
+                    callback: root,
+                    payload: Vec::new(),
+                    duration: 0.0,
+                },
+            ));
+            let handles = [
+                register_handle(http),
+                register_handle(http2),
+                register_handle(incoming),
+                register_handle(response),
+                register_handle(session),
+                stream,
+            ];
+            (owner, root, handles)
+        });
+
+        let _ = perry_runtime::gc::gc_collect_minor();
+
+        for (owner, root, handles) in records {
+            let [http, http2, incoming, response, session, stream] = handles;
+            let mut queue = http2_server::H2_PENDING_EVENTS.lock().unwrap();
+            let queued = queue.extract_if(.., |(agent, event)| {
+                *agent == owner
+                    && matches!(
+                        event,
+                        http2_server::Http2PendingEvent::SessionPingCallback {
+                            session_handle: 0,
+                            ..
+                        }
+                    )
+            });
+            let queued: Vec<i64> = queued
+                .filter_map(|(_, event)| match event {
+                    http2_server::Http2PendingEvent::SessionPingCallback { callback, .. } => {
+                        Some(callback)
+                    }
+                    _ => None,
+                })
+                .collect();
+            drop(queue);
+            let session_record = get_handle::<Http2SessionHandle>(session).unwrap();
+            let stream_record = get_handle::<http2_server::Http2StreamHandle>(stream).unwrap();
+            for now in [
+                get_handle::<HttpServer>(http).unwrap().handler,
+                get_handle::<Http2SecureServer>(http2).unwrap().handler,
+                get_handle::<IncomingMessage>(incoming).unwrap().listeners["data"][0],
+                get_handle::<ServerResponse>(response).unwrap().listeners["finish"][0],
+                session_record.close_callbacks[0],
+                stream_record.listeners["data"][0],
+                queued[0],
+            ] {
+                assert_eq!(now != root, owner == here);
+            }
+            for handle in handles {
+                drop_handle(handle);
+            }
+        }
     }
 
     /// NXPB2-P2: a pending or parked exchange's response word lives on its
