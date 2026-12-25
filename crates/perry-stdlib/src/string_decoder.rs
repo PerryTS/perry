@@ -422,42 +422,6 @@ pub unsafe fn string_decoder_own_property_names(handle: i64) -> f64 {
     boxed_ptr(result as *const u8)
 }
 
-/// Extract the encoding name from the NaN-boxed argument passed by
-/// codegen. Codegen sends the raw bits as i64 (via `unbox_to_i64`) so we
-/// reconstruct the string pointer from the low 48 bits. STRING_TAG and
-/// POINTER_TAG both keep the address there; SHORT_STRING_TAG can be
-/// detected from the top 16 bits.
-unsafe fn encoding_name_from_bits(bits: i64) -> Option<String> {
-    let u = bits as u64;
-    // A NaN-boxed string, heap or inline SSO (#11519). The inline arm here used
-    // to decode tag 0x7FFA -- BIGINT_TAG -- with a made-up layout, so a real SSO
-    // encoding name (SHORT_STRING_TAG 0x7FF9) fell through to the pointer read
-    // below and dereferenced its characters.
-    if JSValue::from_bits(u).is_any_string() {
-        return perry_runtime::string::with_string_value_bytes(f64::from_bits(u), |b| {
-            (b.len() <= 32).then(|| String::from_utf8_lossy(b).into_owned())
-        })
-        .flatten();
-    }
-    // STRING_TAG / POINTER_TAG / raw pointer — all keep the heap address
-    // in the low 48 bits.
-    let addr = (u & 0x0000_FFFF_FFFF_FFFF) as usize;
-    if addr < 0x1000 {
-        return None;
-    }
-    let hdr = addr as *const StringHeader;
-    let len = (*hdr).byte_len as usize;
-    if len == 0 {
-        return Some(String::new());
-    }
-    if len > 32 {
-        return None;
-    }
-    let data = (hdr as *const u8).add(std::mem::size_of::<StringHeader>());
-    let bytes = std::slice::from_raw_parts(data, len);
-    Some(String::from_utf8_lossy(bytes).into_owned())
-}
-
 fn throw_type_error_with_code(message: &str, code: &'static str) -> ! {
     let msg = js_string_from_bytes(message.as_ptr(), message.len() as u32);
     perry_runtime::node_submodules::register_error_code_pub(msg, code);
@@ -488,38 +452,23 @@ fn throw_invalid_buf_arg(value: f64) -> ! {
     throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE")
 }
 
-fn throw_unknown_encoding(name: &str) -> ! {
-    throw_type_error_with_code(
-        &format!("Unknown encoding: {}", name),
-        "ERR_UNKNOWN_ENCODING",
-    )
-}
-
-unsafe fn string_from_nanboxed_for_error(bits: i64) -> String {
-    let u = bits as u64;
-    if u == JSValue::undefined().bits() {
-        return "undefined".to_string();
-    }
-    if u == JSValue::null().bits() {
-        return "null".to_string();
-    }
-    if u < 0x1000 {
-        return format!("{}", bits);
-    }
-    let raw_pointer_like = (0x1000..0x0001_0000_0000_0000).contains(&u);
-    if JSValue::from_bits(u).is_any_string() || raw_pointer_like {
-        if let Some(s) = encoding_name_from_bits(bits) {
-            return s;
-        }
-    }
-    let f = f64::from_bits(u);
-    if f.is_finite() && f.fract() == 0.0 {
-        return format!("{}", f as i64);
-    }
-    if f.is_finite() {
-        return format!("{}", f);
-    }
-    "unknown".to_string()
+/// Node's `ERR_UNKNOWN_ENCODING`, whose message formats the value with `%s`.
+fn throw_unknown_encoding(encoding: f64) -> ! {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let encoding = scope.root_nanbox_f64(encoding);
+    // Room for both, so that the pushes allocate nothing.
+    let arguments = scope.root_raw_mut_ptr(perry_runtime::array::js_array_alloc(2));
+    let format = b"Unknown encoding: %s";
+    let format = js_string_from_bytes(format.as_ptr(), format.len() as u32);
+    let format = f64::from_bits(JSValue::string_ptr(format).bits());
+    let message = arguments.with_mut_ptr(|list| {
+        let list = perry_runtime::array::js_array_push_f64(list, format);
+        let list = perry_runtime::array::js_array_push_f64(list, encoding.get_nanbox_f64());
+        perry_runtime::builtins::js_util_format(list)
+    });
+    let message = js_get_string_pointer_unified(message) as *mut StringHeader;
+    perry_runtime::node_submodules::register_error_code_pub(message, "ERR_UNKNOWN_ENCODING");
+    perry_runtime::exception::throw_core(perry_runtime::error::CoreError::type_error(message))
 }
 
 fn raw_addr_from_value(value: f64) -> usize {
@@ -527,8 +476,6 @@ fn raw_addr_from_value(value: f64) -> usize {
     let js_value = JSValue::from_bits(bits);
     if js_value.is_pointer() || js_value.is_string() {
         (bits & 0x0000_FFFF_FFFF_FFFF) as usize
-    } else if !value.is_nan() && bits >= 0x1000 && bits < 0x0001_0000_0000_0000 {
-        bits as usize
     } else {
         0
     }
@@ -565,25 +512,23 @@ unsafe fn bytes_from_write_arg(value: f64) -> Vec<u8> {
 
 /// `new StringDecoder(encoding)` — allocate a real StringDecoderHandle.
 ///
-/// `encoding_bits` arrives as `i64` carrying the raw bits of the NaN-boxed
-/// encoding argument (the codegen unboxed-to-i64 via `unbox_to_i64`).
+/// `encoding_bits` is the encoding argument's own word: its tag decides, and a
+/// value that is neither a string nor absent is an unknown encoding.
 /// Supported encodings are `utf8` / `utf-8`, `utf16le` / `ucs2`, `base64`,
 /// `hex`, `latin1` / `binary`, and `ascii`. Unknown encodings throw
 /// `ERR_UNKNOWN_ENCODING`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_string_decoder_new(encoding_bits: i64) -> i64 {
-    let mode = if encoding_bits == 0
-        || encoding_bits == 1
-        || (encoding_bits as u64) == JSValue::undefined().bits()
-        || (encoding_bits as u64) == JSValue::null().bits()
-    {
+    let encoding = JSValue::from_bits(encoding_bits as u64);
+    let value = f64::from_bits(encoding.bits());
+    let mode = if encoding.is_undefined() || encoding.is_null() {
         DecodingMode::Utf8
     } else {
-        let name = string_from_nanboxed_for_error(encoding_bits);
-        match parse_encoding(&name) {
-            Some(mode) => mode,
-            None => throw_unknown_encoding(&name),
-        }
+        perry_runtime::string::with_string_value_bytes(value, |name| {
+            parse_encoding(&String::from_utf8_lossy(name))
+        })
+        .flatten()
+        .unwrap_or_else(|| throw_unknown_encoding(value))
     };
     crate::common::register_reclaimable_handle(StringDecoderHandle::with_mode(mode))
 }
@@ -767,7 +712,7 @@ mod tests {
         let missing = |handle: i64, name: &str| unsafe {
             crate::common::dispatch::js_handle_method_missing(handle, name.as_ptr(), name.len())
         };
-        let decoder = unsafe { js_string_decoder_new(0) };
+        let decoder = unsafe { js_string_decoder_new(JSValue::undefined().bits() as i64) };
         assert_eq!(missing(decoder, "nope"), 1);
         assert_eq!(missing(decoder, "write"), 0);
         assert_eq!(missing(decoder, "end"), 0);

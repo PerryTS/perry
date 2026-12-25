@@ -439,20 +439,35 @@ extern "C" fn abort_any_propagate_thunk(
 /// the input `signals` aborts, adopting that signal's `reason`. If any input is
 /// already aborted, the combined signal is returned pre-aborted.
 ///
-/// `signals_arr` is the raw `*mut ArrayHeader` (i64 handle) for the input
-/// iterable already materialized as an array.
+/// `signals` is the argument itself. As in Node, every element is converted
+/// before the first one is followed: a value that is not iterable, or an element
+/// that is not an AbortSignal, is a TypeError.
 #[unsafe(no_mangle)]
-pub extern "C" fn js_abort_signal_any(
-    signals_arr: *mut crate::array::ArrayHeader,
-) -> *mut ObjectHeader {
-    if signals_arr.is_null() {
-        return alloc_abort_signal();
+pub extern "C" fn js_abort_signal_any(signals: f64) -> *mut ObjectHeader {
+    fn not_a_sequence(_: f64) -> ! {
+        crate::fs::validate::throw_type_error_with_code(
+            "signals cannot be converted to sequence.",
+            "ERR_INVALID_ARG_TYPE",
+        )
     }
+    if !crate::value::JSValue::from_bits(signals.to_bits()).is_pointer() {
+        not_a_sequence(signals);
+    }
+    let iterator = crate::symbol::get_iterator_or_throw(signals, not_a_sequence);
     let scope = crate::gc::RuntimeHandleScope::new();
-    let sources = scope.root_raw_mut_ptr(signals_arr);
+    let sources = scope.root_raw_mut_ptr(crate::array::js_iterator_to_array(iterator));
+    let len = sources.with_const_ptr(|ptr| crate::array::js_array_length(ptr));
+    for i in 0..len {
+        let element = sources.with_const_ptr(|ptr| crate::array::js_array_get_f64(ptr, i));
+        if !is_abort_signal_value(element) {
+            crate::fs::validate::throw_type_error_with_code(
+                &format!("signals[{i}] is not of type AbortSignal."),
+                "ERR_INVALID_ARG_TYPE",
+            );
+        }
+    }
     let combined = scope.root_raw_mut_ptr(alloc_abort_signal());
     let (_, result) = combined.across_mut(|| {
-        let len = sources.with_const_ptr(|ptr| crate::array::js_array_length(ptr));
         for i in 0..len {
             let elem = scope.root_nanbox_f64(
                 sources.with_const_ptr(|ptr| crate::array::js_array_get_f64(ptr, i)),
@@ -503,8 +518,7 @@ pub extern "C" fn js_abort_signal_any(
 static KEEP_ABORT_SIGNAL_ABORT: extern "C" fn(f64) -> *mut ObjectHeader = js_abort_signal_abort;
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]
-static KEEP_ABORT_SIGNAL_ANY: extern "C" fn(*mut crate::array::ArrayHeader) -> *mut ObjectHeader =
-    js_abort_signal_any;
+static KEEP_ABORT_SIGNAL_ANY: extern "C" fn(f64) -> *mut ObjectHeader = js_abort_signal_any;
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]
 static KEEP_ABORT_SIGNAL_THROW_IF_ABORTED: extern "C" fn(*mut ObjectHeader) -> f64 =

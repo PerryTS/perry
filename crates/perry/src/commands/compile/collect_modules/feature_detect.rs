@@ -28,10 +28,10 @@ use super::crypto_ns::module_uses_global_crypto_namespace;
 use crate::commands::compile::CompilationContext;
 use module_scans::{
     imports_fs_promises_glob, module_any_expr, module_names_process_report,
-    module_reads_process_by_value, module_registers_computed_process_event,
-    module_uses_bigint_typed_array, module_uses_global_math, module_uses_json_format,
-    module_uses_process_object, module_uses_webassembly_namespace, performance_now_calls,
-    stmts_any_expr,
+    module_reads_crypto_of_global_object, module_reads_process_by_value,
+    module_registers_computed_process_event, module_uses_bigint_typed_array,
+    module_uses_global_math, module_uses_json_format, module_uses_process_object,
+    module_uses_webassembly_namespace, performance_now_calls, stmts_any_expr,
 };
 use text_gates::{
     debug_hir_uses_bun_serve, debug_hir_uses_get_builtin_module, debug_hir_uses_regex,
@@ -678,6 +678,15 @@ fn detect_optional_feature_usage_with_capabilities(
     // a structured walk because it is an ordinary `PropertyGet`.
     {
         let uses_global_crypto_namespace = module_uses_global_crypto_namespace(hir_module);
+        // The runtime answers `getRandomValues` on the global object itself.
+        // Packages read `globalThis.crypto` for that alone, so the read needs
+        // the library only in a program that names a member living there. The
+        // two may be in different modules: both facts are the program's.
+        ctx.reads_global_object_crypto |= module_reads_crypto_of_global_object(hir_module);
+        ctx.names_crypto_library_member |=
+            hir_debug.contains("\"subtle\"") || hir_debug.contains("\"randomUUID\"");
+        let reaches_crypto_library =
+            ctx.reads_global_object_crypto && ctx.names_crypto_library_member;
         if globals_are_perrys
             && (hir_debug.contains("CryptoRandomBytes")
             || hir_debug.contains("CryptoRandomUUID")
@@ -702,7 +711,8 @@ fn detect_optional_feature_usage_with_capabilities(
             // WebCrypto singleton. Its `randomUUID` property dispatches
             // through perry-stdlib's crypto bridge when called via a
             // runtime property read rather than the direct HIR variant.
-            || uses_global_crypto_namespace)
+            || uses_global_crypto_namespace
+            || reaches_crypto_library)
         {
             ctx.needs_stdlib = true;
             ctx.uses_crypto_builtins = true;

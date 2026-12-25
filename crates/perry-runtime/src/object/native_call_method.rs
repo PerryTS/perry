@@ -884,19 +884,13 @@ pub(crate) unsafe fn object_ptr_from_value(value: f64) -> Option<*mut ObjectHead
     }
 }
 
-/// #wall4: null-safe variant used ONLY by the unknown-native-method fallback in
-/// codegen (`lower_call/native/mod.rs`). The HIR can mis-classify a receiver's
-/// class so an `obj.method()` reaches that fallback; dispatching via
-/// `js_native_call_method` is correct for a REAL receiver (fixes the Next.js
-/// `e.indexOf` mis-typed-as-FormData case where `e` is a real array). But a
-/// genuinely undefined/null receiver must NOT hard-throw "Cannot read
-/// properties of undefined" — the prior `0.0` sentinel let such call sites limp,
-/// and Next's `app-page-turbo.runtime.prod.js` TOP-LEVEL has a nullish-receiver
-/// `.indexOf` that, if it throws, aborts the entire module load (then the
-/// `_not-found` page can't be required → HTTP 500). Returns the SAME `0.0`
-/// sentinel as the old fallback for a nullish receiver (preserving the exact
-/// pre-fix non-crashing behavior — `undefined` instead broke downstream code
-/// that expected a number); otherwise dispatches identically.
+/// The unknown-native-method fallback of codegen (`lower_call/native/`): the
+/// HIR can mis-classify a receiver's class, so an `obj.method()` it read as a
+/// native instance's dispatches here on the receiver's actual value. It differs
+/// from `js_native_call_method` in one thing: a call without arguments may be
+/// a bare member READ (see below). `undefined` and `null` throw the TypeError
+/// of the member read like everywhere else (codegen tests the base before the
+/// arguments, `expr/member_base.rs`).
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_native_call_method_nullsafe(
     object: f64,
@@ -906,9 +900,6 @@ pub unsafe extern "C-unwind" fn js_native_call_method_nullsafe(
     args_len: usize,
 ) -> f64 {
     let v = crate::value::JSValue::from_bits(object.to_bits());
-    if v.is_undefined() || v.is_null() {
-        return 0.0;
-    }
     // Property-read recovery (scoped to this nullsafe entrypoint, which codegen
     // emits ONLY for the native-instance member-access fallback in
     // `lower_call/native/native_instance_branch.rs`). A bare member READ

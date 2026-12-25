@@ -1346,10 +1346,15 @@ pub(crate) fn direct_lexical_idents(stmt: &ast::Stmt, out: &mut Vec<(String, u32
     }
 }
 
-/// What one [`enter_class_rename_scope`] bracket displaced, keyed by source
-/// name: `None` = the name had no active alias, `Some(entry)` = the enclosing
-/// scope's alias to put back. See `LoweringContext::class_renames`.
-pub(crate) type ClassRenameScopeSave = Vec<(String, Option<(String, u32)>)>;
+/// What one [`enter_class_rename_scope`] bracket displaced.
+pub(crate) enum DisplacedByClass {
+    /// The enclosing scope's alias of the name to put back, if it had one. See
+    /// `LoweringContext::class_renames`.
+    Alias(String, Option<(String, u32)>),
+    /// A module variable the block's class hides.
+    Local(String, LocalId),
+}
+pub(crate) type ClassRenameScopeSave = Vec<DisplacedByClass>;
 
 /// #9466: scope-entry hook for a `{ … }`-shaped lexical scope — disambiguate
 /// every `class X` declared DIRECTLY in `stmts` and return what to hand to
@@ -1372,8 +1377,23 @@ pub(crate) fn enter_class_rename_scope(
         let ast::Stmt::Decl(ast::Decl::Class(class_decl)) = stmt else {
             continue;
         };
+        let name = class_decl.ident.sym.to_string();
         if let Some(displaced) = ctx.mint_class_rename(&class_decl.ident) {
-            saved.push((class_decl.ident.sym.to_string(), displaced));
+            saved.push(DisplacedByClass::Alias(name.clone(), displaced));
+        }
+        // A class of a function's block has a local of its own; one outside
+        // every function has only its name, which any local would win over,
+        // or the forward cell a use before the declaration needs.
+        if ctx.scope_depth == 0 {
+            let forward = ctx.lexical_forward_decls.get(&class_decl.ident.span.lo.0);
+            let forward = forward.copied();
+            while let Some(index) = ctx
+                .lookup_local_index(&name)
+                .filter(|index| Some(ctx.locals[*index].1) != forward)
+            {
+                saved.push(DisplacedByClass::Local(name.clone(), ctx.locals[index].1));
+                ctx.locals.rename_at(index, hidden_name(&name));
+            }
         }
     }
     saved
@@ -1381,13 +1401,16 @@ pub(crate) fn enter_class_rename_scope(
 
 /// Undo an [`enter_class_rename_scope`] bracket, innermost mint first.
 pub(crate) fn exit_class_rename_scope(ctx: &mut LoweringContext, saved: ClassRenameScopeSave) {
-    for (name, displaced) in saved.into_iter().rev() {
+    for displaced in saved.into_iter().rev() {
         match displaced {
-            Some(entry) => {
+            DisplacedByClass::Alias(name, Some(entry)) => {
                 ctx.class_renames.insert(name, entry);
             }
-            None => {
+            DisplacedByClass::Alias(name, None) => {
                 ctx.class_renames.remove(&name);
+            }
+            DisplacedByClass::Local(name, id) => {
+                ctx.rename_binding(id, &hidden_name(&name), name.clone())
             }
         }
     }

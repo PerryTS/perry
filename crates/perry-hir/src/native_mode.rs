@@ -5,13 +5,15 @@
 //! is refused. It never changes what a file means.
 
 mod body;
+mod class;
 mod expr;
 mod interface;
 pub mod ir;
+mod layout;
 mod number;
 
-pub use body::lower_module;
-pub use interface::{call_native_object, interface, native_module, Import, Interface};
+pub use body::{entries, lower_program, Entry, EntryType, FileError, SourceFile};
+pub use interface::{call_native_object, native_module};
 
 use anyhow::Result;
 use std::collections::HashSet;
@@ -22,6 +24,10 @@ use swc_ecma_visit::{Visit, VisitWith};
 use crate::lower::string_directive_stmt_lit;
 use crate::lower_bail;
 
+#[cfg(test)]
+mod class_tests;
+#[cfg(test)]
+mod layout_tests;
 #[cfg(test)]
 mod lower_tests;
 #[cfg(test)]

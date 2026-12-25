@@ -706,6 +706,16 @@ pub(crate) fn schedule_uncaught(err: UncaughtError) {
     DIAG_PENDING_UNCAUGHT.with(|q| q.borrow_mut().push((err, domain)));
 }
 
+/// Report an error a job of the drain threw, before the drain's next job. A
+/// guest task's error waits for the end of the drain, which hands it to the
+/// task's caller.
+pub(crate) fn report_job_uncaught(err: UncaughtError) {
+    schedule_uncaught(err);
+    if crate::async_context::job_domain::current().is_none() {
+        diagnostics_channel_drain_uncaught();
+    }
+}
+
 pub(crate) fn uncaught_work_pending() -> bool {
     DIAG_PENDING_UNCAUGHT.with(|queue| {
         queue

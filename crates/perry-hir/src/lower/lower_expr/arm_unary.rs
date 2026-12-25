@@ -332,6 +332,19 @@ pub(crate) fn lower_unary_expr(ctx: &mut LoweringContext, unary: &ast::UnaryExpr
             }
         }
     }
+    if unary.op == ast::UnaryOp::Delete {
+        // 13.5.1.1: a private name cannot be deleted, inside a chain or not.
+        if crate::patched_builtins::member_of(&unary.arg)
+            .is_some_and(|member| matches!(member.prop, ast::MemberProp::PrivateName(_)))
+        {
+            crate::lower_bail!(unary.span, "Private fields can not be deleted");
+        }
+        if let ast::Expr::OptChain(chain) = crate::patched_builtins::peel(&unary.arg) {
+            if matches!(&*chain.base, ast::OptChainBase::Member(_)) {
+                return lower_optional_delete(ctx, chain);
+            }
+        }
+    }
     let uses_fetch = ctx.uses_fetch;
     let operand = Box::new(lower_expr(ctx, &unary.arg)?);
     match unary.op {

@@ -5,7 +5,7 @@ use anyhow::Result;
 use std::collections::{HashMap, HashSet};
 use swc_common::{BytePos, Span};
 
-use super::interface::{Import, Interface};
+use super::class::{self, Members, Source};
 use super::ir::{self, Callee, JumpId, Machine, NativeModule, Scalar, Value};
 use super::number::{self, Kind, Range, Typed};
 use super::{is_memory_package, DeclaredVariables};
@@ -33,70 +33,277 @@ pub(super) enum Global {
 
 pub(super) struct File<'a> {
     typed_variables: &'a DeclaredVariables,
-    types: HashMap<String, Scalar>,
+    pub types: HashMap<String, Scalar>,
+    /// The number of its first class among those of the program.
+    first_class: u32,
+    /// What the memory package calls the functions this file imports from it.
+    pub memory_functions: HashMap<String, String>,
     pub globals: HashMap<LocalId, Global>,
     pub functions: HashMap<FuncId, (Callee, Signature)>,
-    /// Functions and constants of other native files, by their local names.
+    /// Functions and constants of other native files, by the names they have here.
     pub imports: HashMap<String, (Callee, Signature)>,
     pub imported_constants: HashMap<String, Typed>,
 }
 
-/// The typed form of a native file, or the first thing in it that has none.
-/// `resolve` gives the interface of the native file an import names.
-pub fn lower_module<'i>(
-    module: &hir::Module,
-    resolve: &dyn Fn(&crate::Import) -> Option<&'i Interface>,
-) -> Result<NativeModule> {
+/// A native file of a program.
+pub struct SourceFile<'a> {
+    pub module: &'a hir::Module,
+    /// Names a function of this file in the object file.
+    pub symbol: Box<dyn Fn(&str) -> String + 'a>,
+    /// For each import of the module the native file it names.
+    pub imports: Vec<Option<usize>>,
+}
+
+/// An error and the file it is in.
+pub type FileError = (usize, anyhow::Error);
+
+/// What all native files of a program share.
+#[derive(Default)]
+pub(super) struct Program {
+    pub structs: Vec<ir::Struct>,
+    pub members: Members,
+    globals: Vec<ir::Global>,
+}
+
+/// The files so that each comes after those it imports, except in a cycle.
+fn in_import_order(sources: &[SourceFile<'_>]) -> Vec<usize> {
+    fn visit(at: usize, sources: &[SourceFile<'_>], seen: &mut [bool], order: &mut Vec<usize>) {
+        if std::mem::replace(&mut seen[at], true) {
+            return;
+        }
+        for other in sources[at].imports.iter().flatten() {
+            visit(*other, sources, seen, order);
+        }
+        order.push(at);
+    }
+    let mut order = Vec::new();
+    let mut seen = vec![false; sources.len()];
+    for at in 0..sources.len() {
+        visit(at, sources, &mut seen, &mut order);
+    }
+    order
+}
+
+/// Each name a file imports from another native file: the local name, the
+/// file and the name of the declaration there.
+fn native_imports(sources: &[SourceFile<'_>], at: usize) -> Vec<(String, usize, String)> {
+    let mut names = Vec::new();
+    for (import, from) in sources[at].module.imports.iter().zip(&sources[at].imports) {
+        let Some(from) = *from else { continue };
+        for specifier in &import.specifiers {
+            let ImportSpecifier::Named { imported, local } = specifier else {
+                continue;
+            };
+            let mut exports = super::interface::exports(sources[from].module);
+            if let Some((name, _)) = exports.find(|(_, exported)| exported == imported) {
+                names.push((local.clone(), from, name.to_string()));
+            }
+        }
+    }
+    names
+}
+
+/// The files with every class they can name.
+fn open_files<'a>(
+    sources: &[SourceFile<'a>],
+    imports: &[Vec<(String, usize, String)>],
+    no_variables: &'a DeclaredVariables,
+) -> Vec<File<'a>> {
+    let mut files = Vec::new();
+    let mut classes = 0;
+    for source in sources {
+        files.push(File::new(source.module, no_variables, classes));
+        classes += source.module.classes.len() as u32;
+    }
+    for (at, names) in imports.iter().enumerate() {
+        for (local, from, name) in names {
+            if let Some(class) = files[*from].class_index(name) {
+                let ty = Scalar::Pointer(class);
+                files[at].types.insert(local.clone(), ty);
+            }
+        }
+    }
+    files
+}
+
+/// A type in a call from regular code.
+#[derive(Debug, Clone, PartialEq)]
+pub enum EntryType {
+    Scalar(Scalar),
+    /// An object of the class of this name in this file.
+    Object {
+        file: usize,
+        class: String,
+        nullable: bool,
+    },
+}
+
+/// A native function that regular code can call.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Entry {
+    pub symbol: String,
+    pub params: Vec<EntryType>,
+    pub result: Option<EntryType>,
+}
+
+/// The functions a program's regular code can call.
+pub fn entries(sources: &[SourceFile<'_>]) -> std::result::Result<Vec<Entry>, FileError> {
     let no_variables = DeclaredVariables::new();
-    let mut file = File::new(module, &no_variables);
-    let imports = file.add_imports(module, resolve);
-    let globals = file.lower_globals(module)?;
-    if let Some(class) = module.classes.first() {
-        lower_bail!(
-            position(module.byte_offset),
-            "native code cannot use the class `{}` yet",
-            class.name
-        );
+    let imports: Vec<_> = (0..sources.len())
+        .map(|at| native_imports(sources, at))
+        .collect();
+    let files = open_files(sources, &imports, &no_variables);
+    let entry_type = |scalar: Scalar, ty: &Type| match scalar {
+        Scalar::Pointer(class) => {
+            // Files without a class share their first number with the next.
+            let file = files.iter().rposition(|file| file.first_class <= class);
+            let file = file.expect("the file of the class");
+            let index = (class - files[file].first_class) as usize;
+            EntryType::Object {
+                file,
+                class: sources[file].module.classes[index].name.clone(),
+                nullable: matches!(ty, Type::Union(all) if all.contains(&Type::Null)),
+            }
+        }
+        scalar => EntryType::Scalar(scalar),
+    };
+    let mut entries = Vec::new();
+    for (at, source) in sources.iter().enumerate() {
+        let exported: HashSet<&str> = super::interface::exports(source.module)
+            .map(|(local, _)| local)
+            .collect();
+        for function in &source.module.functions {
+            if !exported.contains(function.name.as_str()) {
+                continue;
+            }
+            let Signature { params, result } =
+                files[at].signature(function).map_err(|error| (at, error))?;
+            entries.push(Entry {
+                symbol: (source.symbol)(&function.name),
+                params: params
+                    .iter()
+                    .zip(&function.params)
+                    .map(|(scalar, param)| entry_type(*scalar, &param.ty))
+                    .collect(),
+                result: result.map(|scalar| entry_type(scalar, &function.return_type)),
+            });
+        }
     }
-    for (index, function) in module.functions.iter().enumerate() {
-        let signature = file.signature(function)?;
-        let callee = Callee::Function(index as u32);
-        file.functions.insert(function.id, (callee, signature));
+    Ok(entries)
+}
+
+/// The typed form of a program's native files, or the first thing in them
+/// that has none.
+pub fn lower_program(sources: &[SourceFile<'_>]) -> std::result::Result<NativeModule, FileError> {
+    let no_variables = DeclaredVariables::new();
+    let imports: Vec<_> = (0..sources.len())
+        .map(|at| native_imports(sources, at))
+        .collect();
+    let mut program = Program::default();
+    let mut files = open_files(sources, &imports, &no_variables);
+    for (at, source) in sources.iter().enumerate() {
+        let structs =
+            super::layout::structs(source.module, &files[at].types).map_err(|error| (at, error))?;
+        program.structs.extend(structs);
     }
-    let functions = module
-        .functions
+    let import_constants = |files: &mut Vec<File<'_>>, at: usize| {
+        for (local, from, name) in &imports[at] {
+            if let Some(Global::Constant(value)) = files[*from].global(sources[*from].module, name)
+            {
+                let value = value.clone();
+                files[at].imported_constants.insert(local.clone(), value);
+            }
+        }
+    };
+    for at in in_import_order(sources) {
+        import_constants(&mut files, at);
+        files[at]
+            .lower_globals(sources[at].module, &mut program)
+            .map_err(|error| (at, error))?;
+    }
+    let mut functions = Vec::new();
+    for (at, source) in sources.iter().enumerate() {
+        // In a cycle a constant can come from a file that was not done yet.
+        import_constants(&mut files, at);
+        for function in class::functions(source.module, files[at].first_class, &program.structs) {
+            let mut signature = files[at]
+                .signature(&function.function)
+                .map_err(|error| (at, error))?;
+            let this = function.this.map(Scalar::Pointer);
+            signature.params.splice(0..0, this);
+            let target = (Callee::Function(functions.len() as u32), signature.clone());
+            match &function.member {
+                Some(member) => drop(program.members.insert(member.clone(), target)),
+                None => drop(files[at].functions.insert(function.function.id, target)),
+            }
+            functions.push((at, function, signature));
+        }
+    }
+    for (at, names) in imports.iter().enumerate() {
+        for (local, from, name) in names {
+            let module = sources[*from].module;
+            if let Some(function) = module.functions.iter().find(|f| f.name == *name) {
+                let target = files[*from].functions[&function.id].clone();
+                files[at].imports.insert(local.clone(), target);
+            } else if let Some(Global::Variable(..)) = files[*from].global(module, name) {
+                let error = crate::error::LowerError::new(
+                    format!(
+                        "a native file cannot export `{name}`, which changes; export a \
+                         function that returns it"
+                    ),
+                    position(module.byte_offset),
+                );
+                return Err((*from, error.into()));
+            }
+        }
+    }
+    let functions = functions
         .iter()
-        .map(|function| lower_function(&file, function))
-        .collect::<Result<_>>()?;
+        .map(|(at, function, signature)| {
+            let symbol = (sources[*at].symbol)(&function.function.name);
+            lower_function(&files[*at], &program, function, signature, symbol)
+                .map_err(|error| (*at, error))
+        })
+        .collect::<std::result::Result<_, _>>()?;
     Ok(NativeModule {
-        globals,
+        structs: program.structs,
+        globals: program.globals,
         functions,
-        imports,
     })
 }
 
-fn imported_types(module: &hir::Module) -> HashMap<String, Scalar> {
-    let mut types = HashMap::new();
+/// The types and the functions a file imports from the memory package.
+fn memory_package(module: &hir::Module) -> (HashMap<String, Scalar>, HashMap<String, String>) {
+    let (mut types, mut functions) = (HashMap::new(), HashMap::new());
     for import in &module.imports {
         if !is_memory_package(&import.source) {
             continue;
         }
         for specifier in &import.specifiers {
             if let ImportSpecifier::Named { imported, local } = specifier {
-                if let Some(ty) = Scalar::from_name(imported) {
-                    types.insert(local.clone(), ty);
+                match Scalar::from_name(imported) {
+                    Some(ty) => drop(types.insert(local.clone(), ty)),
+                    None => drop(functions.insert(local.clone(), imported.clone())),
                 }
             }
         }
     }
-    types
+    (types, functions)
 }
 
 impl<'a> File<'a> {
-    pub(super) fn new(module: &'a hir::Module, no_variables: &'a DeclaredVariables) -> Self {
+    pub(super) fn new(
+        module: &'a hir::Module,
+        no_variables: &'a DeclaredVariables,
+        first_class: u32,
+    ) -> Self {
+        let (mut types, memory_functions) = memory_package(module);
+        class::add_types(module, first_class, &mut types);
         File {
             typed_variables: module.native_mode.as_ref().unwrap_or(no_variables),
-            types: imported_types(module),
+            types,
+            first_class,
+            memory_functions,
             globals: HashMap::new(),
             functions: HashMap::new(),
             imports: HashMap::new(),
@@ -104,44 +311,16 @@ impl<'a> File<'a> {
         }
     }
 
-    fn add_imports<'i>(
-        &mut self,
-        module: &hir::Module,
-        resolve: &dyn Fn(&crate::Import) -> Option<&'i Interface>,
-    ) -> Vec<Import> {
-        let mut imports: Vec<Import> = Vec::new();
-        for import in &module.imports {
-            let Some(interface) = resolve(import) else {
-                continue;
-            };
-            for specifier in &import.specifiers {
-                let ImportSpecifier::Named { imported, local } = specifier else {
-                    continue;
-                };
-                if let Some(value) = interface.constants.get(imported) {
-                    self.imported_constants.insert(local.clone(), value.clone());
-                }
-                if let Some(function) = interface.functions.get(imported) {
-                    let callee = Callee::Import(imports.len() as u32);
-                    let signature = Signature {
-                        params: function.params.clone(),
-                        result: function.result,
-                    };
-                    self.imports.insert(local.clone(), (callee, signature));
-                    imports.push(function.clone());
-                }
-            }
-        }
-        imports
+    /// A top-level variable, by its name.
+    pub(super) fn global(&self, module: &hir::Module, name: &str) -> Option<&Global> {
+        module.init.iter().find_map(|stmt| match stmt {
+            hir::Stmt::Let { id, name: own, .. } if own == name => self.globals.get(id),
+            _ => None,
+        })
     }
 
     fn scalar(&self, ty: &Type) -> Option<Scalar> {
-        match ty {
-            Type::Number => Some(Scalar::F64),
-            Type::Boolean => Some(Scalar::Bool),
-            Type::Named(name) => self.types.get(name).copied(),
-            _ => None,
-        }
+        super::layout::scalar(ty, &self.types)
     }
 
     /// The type a variable is declared with in the source.
@@ -176,8 +355,7 @@ impl<'a> File<'a> {
         Ok(Signature { params, result })
     }
 
-    pub(super) fn lower_globals(&mut self, module: &hir::Module) -> Result<Vec<ir::Global>> {
-        let mut globals = Vec::new();
+    fn lower_globals(&mut self, module: &hir::Module, program: &mut Program) -> Result<()> {
         for stmt in &module.init {
             let hir::Stmt::Let {
                 id,
@@ -192,7 +370,7 @@ impl<'a> File<'a> {
                 continue;
             };
             let declared = self.declared(name, ty, *byte_offset);
-            let start = Body::new(self, None, *byte_offset).constant(init)?;
+            let start = Body::new(self, program, None, *byte_offset).constant(init)?;
             if !mutable {
                 self.globals.insert(*id, Global::Constant(start));
                 continue;
@@ -201,35 +379,50 @@ impl<'a> File<'a> {
                 (Some(ty), _) => ty,
                 (None, Kind::Bool) => Scalar::Bool,
                 (None, Kind::Int(_) | Kind::Float) => Scalar::F64,
+                (None, Kind::Object(_)) => lower_bail!(
+                    position(*byte_offset),
+                    "declare `{name}` with a type such as `Item | null`"
+                ),
                 (None, Kind::Big(_)) => lower_bail!(
                     position(*byte_offset),
                     "declare `{name}` as `u64` or `i64`; a `bigint` has no fixed size"
                 ),
             };
-            let index = globals.len() as u32;
+            let index = program.globals.len() as u32;
             self.globals.insert(*id, Global::Variable(index, ty));
-            globals.push(ir::Global {
+            program.globals.push(ir::Global {
                 name: name.clone(),
                 ty,
                 start: start.trusted(ty),
             });
         }
-        Ok(globals)
+        Ok(())
     }
 }
 
 /// Passes after which a range that still grows takes its largest form.
 const MAX_PASSES: u32 = 40;
 
-fn lower_function(file: &File<'_>, function: &hir::Function) -> Result<ir::Function> {
-    let (_, signature) = &file.functions[&function.id];
-    let mut body = Body::new(file, signature.result, function.byte_offset);
-    for (param, ty) in function.params.iter().zip(&signature.params) {
+fn lower_function(
+    file: &File<'_>,
+    program: &Program,
+    source: &Source,
+    signature: &Signature,
+    symbol: String,
+) -> Result<ir::Function> {
+    let function = &source.function;
+    let mut body = Body::new(file, program, signature.result, function.byte_offset);
+    body.this = source.this;
+    let own_params = signature.params.iter().skip(source.this.iter().count());
+    for (param, ty) in function.params.iter().zip(own_params) {
         body.declared.insert(param.id, *ty);
         body.kinds.insert(param.id, Kind::of(*ty));
     }
     loop {
         body.start_pass();
+        if source.this.is_some() {
+            body.temp(Machine::Ptr);
+        }
         for param in &function.params {
             body.slot(param.id);
         }
@@ -246,7 +439,7 @@ fn lower_function(file: &File<'_>, function: &hir::Function) -> Result<ir::Funct
             );
         }
         return Ok(ir::Function {
-            name: function.name.clone(),
+            symbol,
             is_exported: function.is_exported,
             params: signature.params.clone(),
             result: signature.result,
@@ -275,7 +468,10 @@ type Facts = HashMap<LocalId, Range>;
 /// again until no kind grows any more.
 pub(super) struct Body<'a> {
     pub file: &'a File<'a>,
+    pub program: &'a Program,
     result: Option<Scalar>,
+    /// The class of `this`, which is the first local.
+    pub this: Option<u32>,
     pub declared: HashMap<LocalId, Scalar>,
     pub kinds: HashMap<LocalId, Kind>,
     /// Locals set to a value a counter could not reach by itself.
@@ -293,10 +489,12 @@ pub(super) struct Body<'a> {
 }
 
 impl<'a> Body<'a> {
-    fn new(file: &'a File<'a>, result: Option<Scalar>, at: u32) -> Self {
+    fn new(file: &'a File<'a>, program: &'a Program, result: Option<Scalar>, at: u32) -> Self {
         Body {
             file,
+            program,
             result,
+            this: None,
             declared: HashMap::new(),
             kinds: HashMap::new(),
             set_far: HashSet::new(),
@@ -308,6 +506,15 @@ impl<'a> Body<'a> {
             jumps: Vec::new(),
             next_jump: 0,
             at,
+        }
+    }
+
+    pub(super) fn name(&self, kind: Kind) -> String {
+        match kind {
+            Kind::Object(Some(class)) => {
+                format!("`{}`", self.program.structs[class as usize].name)
+            }
+            kind => kind.name().to_string(),
         }
     }
 
@@ -327,7 +534,7 @@ impl<'a> Body<'a> {
     /// The value of a top-level variable, known when compiling.
     fn constant(&mut self, init: &hir::Expr) -> Result<Typed> {
         let start = self.expr(init, super::expr::Use::Exact)?;
-        if matches!(start.value, Value::Int(..) | Value::Float(_)) {
+        if matches!(start.value, Value::Int(..) | Value::Float(_) | Value::Null) {
             return Ok(start);
         }
         lower_bail!(
@@ -366,8 +573,8 @@ impl<'a> Body<'a> {
             lower_bail!(
                 self.span(),
                 "this variable holds a {} and a {}; use two variables",
-                old.name(),
-                kind.name()
+                self.name(old),
+                self.name(kind)
             );
         };
         if new == old {

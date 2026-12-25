@@ -5,6 +5,18 @@
 
 use crate::ir::*;
 
+/// The read of `recv.<method>` that comes before the argument list
+/// (ECMA-262 13.3.6.1): a call with too few arguments still throws for an
+/// `undefined` or `null` receiver first.
+fn member_read(recv: Expr, method: &str) -> Expr {
+    Expr::PropertyGet {
+        object: Box::new(recv),
+        property: method.to_string(),
+        byte_offset: 0,
+        byte_end: 0,
+    }
+}
+
 /// Build the `Expr::UrlSearchParams*` HIR variant for `<recv>.<method>(args)`.
 /// Returns the populated `args` back when the (method, arity) combo doesn't
 /// match a known URLSearchParams op so the caller can fall through.
@@ -18,7 +30,7 @@ pub(super) fn build_url_search_params_method_call(
 ) -> std::result::Result<Expr, Vec<Expr>> {
     match method {
         "get" if args.is_empty() => Ok(Expr::UrlSearchParamsMissingArgs {
-            params: Box::new(recv),
+            params: Box::new(member_read(recv, method)),
             args,
             name_and_value: false,
         }),
@@ -30,7 +42,7 @@ pub(super) fn build_url_search_params_method_call(
             })
         }
         "has" if args.is_empty() => Ok(Expr::UrlSearchParamsMissingArgs {
-            params: Box::new(recv),
+            params: Box::new(member_read(recv, method)),
             args,
             name_and_value: false,
         }),
@@ -45,7 +57,7 @@ pub(super) fn build_url_search_params_method_call(
             })
         }
         "set" if args.len() < 2 => Ok(Expr::UrlSearchParamsMissingArgs {
-            params: Box::new(recv),
+            params: Box::new(member_read(recv, method)),
             args,
             name_and_value: true,
         }),
@@ -60,7 +72,7 @@ pub(super) fn build_url_search_params_method_call(
             })
         }
         "append" if args.len() < 2 => Ok(Expr::UrlSearchParamsMissingArgs {
-            params: Box::new(recv),
+            params: Box::new(member_read(recv, method)),
             args,
             name_and_value: true,
         }),
@@ -75,7 +87,7 @@ pub(super) fn build_url_search_params_method_call(
             })
         }
         "delete" if args.is_empty() => Ok(Expr::UrlSearchParamsMissingArgs {
-            params: Box::new(recv),
+            params: Box::new(member_read(recv, method)),
             args,
             name_and_value: false,
         }),
@@ -107,7 +119,7 @@ pub(super) fn build_url_search_params_method_call(
             })
         }
         "getAll" if args.is_empty() => Ok(Expr::UrlSearchParamsMissingArgs {
-            params: Box::new(recv),
+            params: Box::new(member_read(recv, method)),
             args,
             name_and_value: false,
         }),

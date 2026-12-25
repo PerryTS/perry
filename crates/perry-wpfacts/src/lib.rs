@@ -669,6 +669,7 @@ fn generate<'a>(
     g.dynimport_sabotage = cfg.sabotage.as_deref() == Some("dynimport");
     g.import_parent_written_sabotage = cfg.sabotage.as_deref() == Some("importparentwritten");
     g.import_parent_star_sabotage = cfg.sabotage.as_deref() == Some("importparentstar");
+    g.dead_arm_call_sabotage = cfg.sabotage.as_deref() == Some("deadarmcall");
     g.chain_call_sabotage = cfg.sabotage.as_deref() == Some("chaincall");
     g.native_export_sabotage = cfg.sabotage.as_deref() == Some("nativeexport");
     g.ns_var_early_sabotage = cfg.sabotage.as_deref() == Some("nsvarearly");
@@ -718,6 +719,13 @@ fn generate<'a>(
     g.m.work_sabotage = cfg.sabotage.as_deref() == Some("work");
     g.m.sets.stale_id_sabotage = cfg.sabotage.as_deref() == Some("submemo-stale");
     g.m.submemo_marker_sabotage = cfg.sabotage.as_deref() == Some("submemo-marker");
+    g.m.copy_edge_sabotage = match cfg.sabotage.as_deref() {
+        Some("copyedge-foreign") => crate::model::CopyEdgeSabotage::Foreign,
+        Some("copyedge-late") => crate::model::CopyEdgeSabotage::Late,
+        Some("copyedge-woken") => crate::model::CopyEdgeSabotage::Woken,
+        Some("submemo-dropped") => crate::model::CopyEdgeSabotage::Dropped,
+        _ => crate::model::CopyEdgeSabotage::None,
+    };
     g.m.assign_pairs_sabotage = cfg.sabotage.as_deref() == Some("assignpairs");
     g.m.proto_may_sabotage = cfg.sabotage.as_deref() == Some("protomay");
     g.m.assign_key_sabotage = cfg.sabotage.as_deref() == Some("assignkey");

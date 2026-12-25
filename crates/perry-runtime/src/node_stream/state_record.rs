@@ -485,8 +485,9 @@ pub(crate) fn initialize_slots(stream: f64, slots: &[(Slot, f64)], data: &[(Stat
 
 /// The private words of the state node keeps in `_readableState`. A queued
 /// tick is not one of them: it runs for the stream it was queued for.
-const READABLE_STATE_SLOTS: [Slot; 13] = [
+const READABLE_STATE_SLOTS: [Slot; 14] = [
     Slot::ReadableFlowing,
+    Slot::ReadableReadInvoked,
     Slot::Readable,
     Slot::ReadableEnded,
     Slot::ReadableEncoding,
@@ -501,11 +502,12 @@ const READABLE_STATE_SLOTS: [Slot; 13] = [
     Slot::Disturbed,
 ];
 /// Those a stream with a writable side shares with it.
-const SHARED_STATE_SLOTS: [Slot; 6] = [
+const SHARED_STATE_SLOTS: [Slot; 7] = [
     Slot::Destroyed,
     Slot::Closed,
     Slot::CloseEmitted,
     Slot::ReadableError,
+    Slot::DestroyError,
     Slot::AutoDestroy,
     Slot::EmitClose,
 ];
@@ -790,13 +792,14 @@ pub(crate) fn test_read_inert_slot(stream: f64) -> f64 {
 }
 
 /// The state a response was born with, in its layout's private slot: `Some` on
-/// the layout (the hole when it has none) and, once the program took the
-/// object off the layout, while the private key holds one.
+/// the layout (the hole when it has none) and on a shape that descends from it
+/// by key adds; on any other shape while the private key holds one.
 pub(crate) fn response_own_state(obj: *const ObjectHeader) -> Option<u64> {
     use crate::object::{layout_desc::layout_id_of_word, runtime_layouts as rl};
     // SAFETY: a live object; a word naming the layout proves its fixed slots.
     unsafe {
-        if layout_id_of_word((*obj).parent_class_id) == rl::SERVER_RESPONSE::WORD {
+        let layout = layout_id_of_word((*obj).parent_class_id);
+        if crate::object::shapes::runtime_base_of_word(layout) == rl::SERVER_RESPONSE::WORD {
             let fields = (obj as *const u8).add(std::mem::size_of::<ObjectHeader>()) as *const u64;
             return Some(*fields.add(rl::response_slot::STATE as usize));
         }

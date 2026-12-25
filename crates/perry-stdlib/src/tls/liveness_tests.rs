@@ -66,12 +66,9 @@ fn tls_keepalive_count_balances_listen_close_bind_error_and_early_close() {
         // the listener's keep-alive; the tokio task bound on a later tick.
         assert_eq!(liveness::count_for_test(), baseline);
         let errored = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while !pending_events()
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|event| matches!(event, PendingTlsEvent::ServerError(id, _) if *id == failing))
-        {
+        while !pending_events().lock().unwrap().iter().any(
+            |(_, event)| matches!(event, PendingTlsEvent::ServerError(id, _) if *id == failing),
+        ) {
             assert!(
                 std::time::Instant::now() < errored,
                 "bind error never surfaced"

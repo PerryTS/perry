@@ -128,24 +128,29 @@ pub(crate) fn wrapper_birth(ctor: &[u8], receiver: f64) -> f64 {
     crate::object::js_object_create(proto)
 }
 
-/// Extract `(ptr, len)` for a JSValue that the user passed as the wasm bytes
-/// source. Accepts both `Uint8Array` (TypedArrayHeader, kind=KIND_UINT8) and
-/// raw ArrayBuffer-style `BufferHeader`. Returns `None` if the JSValue isn't
-/// a recognised byte buffer.
-fn extract_bytes(jsval: f64) -> Option<Vec<u8>> {
-    let addr = unbox_pointer(jsval) as usize;
-    if let Some(kind) = crate::typedarray_hook_slots::lookup_typed_array_kind(addr) {
-        if crate::typedarray_hook_slots::elem_size_for_kind(kind) != 1 {
-            return None;
-        }
-    } else if !crate::buffer::is_registered_buffer(addr) {
+/// The bytes of a buffer source: an ArrayBuffer or a typed array of any kind.
+/// `None` for every other value; as in Node, that includes a DataView and a
+/// SharedArrayBuffer.
+fn extract_bytes(source: f64) -> Option<Vec<u8>> {
+    if !JSValue::from_bits(source.to_bits()).is_pointer() {
+        return None;
+    }
+    let addr = (source.to_bits() & POINTER_MASK) as usize;
+    if crate::buffer::is_data_view(addr) || crate::buffer::is_shared_array_buffer(addr) {
         return None;
     }
     crate::buffer::bytes::no_gc(|scope| {
-        crate::buffer::bytes::bytes(crate::value::js_nanbox_pointer(addr as i64), scope)
+        crate::buffer::bytes::bytes(source, scope)
             .ok()
             .map(<[u8]>::to_vec)
     })
+}
+
+/// Node's TypeError for a first argument that is no buffer source.
+fn not_a_buffer_source(api: &str) -> crate::error::CoreError {
+    wasm_type_error(&format!(
+        "WebAssembly.{api}(): Argument 0 must be a buffer source"
+    ))
 }
 
 /// Extract a UTF-8 byte view of a JS string. Accepts StringHeader-backed
@@ -195,10 +200,6 @@ fn wasm_error_from_host(
     crate::error::CoreError::named_bytes(name, message_ptr)
 }
 
-fn wasm_type_error_value(message: &str) -> f64 {
-    wasm_type_error(message).value()
-}
-
 fn wasm_type_error(message: &str) -> crate::error::CoreError {
     let message_ptr = crate::string::js_string_from_bytes(message.as_ptr(), message.len() as u32);
     crate::error::CoreError::type_error(message_ptr)
@@ -232,11 +233,9 @@ fn rejected_promise_value(reason: f64) -> f64 {
 /// CompileError for invalid bytes) so each caller can pick the spec-mandated
 /// delivery: `new WebAssembly.Module` throws synchronously, `compile` /
 /// `instantiate` reject their promise.
-fn module_new_value(bytes_jsval: f64) -> Result<f64, crate::error::CoreError> {
+fn module_new_value(bytes_jsval: f64, api: &str) -> Result<f64, crate::error::CoreError> {
     let Some(bytes) = extract_bytes(bytes_jsval) else {
-        return Err(wasm_type_error(
-            "WebAssembly.Module: argument must be a Uint8Array or ArrayBuffer",
-        ));
+        return Err(not_a_buffer_source(api));
     };
     let (ptr, len) = (bytes.as_ptr(), bytes.len());
     let mut err: *mut c_char = std::ptr::null_mut();
@@ -399,11 +398,12 @@ fn empty_array_value() -> f64 {
 // FFI surface called from codegen.
 // ────────────────────────────────────────────────────────────────────────
 
-/// `WebAssembly.validate(bytes)` — returns boolean.
+/// `WebAssembly.validate(bytes)` — returns boolean; a TypeError for anything
+/// but a buffer source.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_webassembly_validate(bytes_jsval: f64) -> f64 {
     let Some(bytes) = extract_bytes(bytes_jsval) else {
-        return nanbox_bool(false);
+        crate::exception::throw_core(not_a_buffer_source("validate"));
     };
     let (ptr, len) = (bytes.as_ptr(), bytes.len());
     let ok = unsafe { perry_wasm_host_validate(ptr, len) } != 0;
@@ -416,7 +416,7 @@ pub extern "C" fn js_webassembly_validate(bytes_jsval: f64) -> f64 {
 /// invalid bytes (#6558).
 #[unsafe(no_mangle)]
 pub extern "C" fn js_webassembly_module_new(bytes_jsval: f64) -> f64 {
-    match module_new_value(bytes_jsval) {
+    match module_new_value(bytes_jsval, "Module") {
         Ok(module) => module,
         Err(error) => crate::exception::throw_core(error),
     }
@@ -428,7 +428,7 @@ pub extern "C" fn js_webassembly_module_new(bytes_jsval: f64) -> f64 {
 /// error carrying the host's message, per spec.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_webassembly_compile(bytes_jsval: f64) -> f64 {
-    match module_new_value(bytes_jsval) {
+    match module_new_value(bytes_jsval, "compile") {
         Ok(module) => {
             let scope = crate::gc::RuntimeHandleScope::new();
             let module = scope.root_nanbox_f64(module);
@@ -1367,7 +1367,7 @@ pub extern "C" fn js_webassembly_instance_new(
     let receiver = scope.root_nanbox_f64(receiver_jsval);
     let Some(module) = extract_module_handle(module_value.get_nanbox_f64()) else {
         crate::exception::throw_core(wasm_type_error(
-            "WebAssembly.Instance(): first argument must be a WebAssembly.Module",
+            "WebAssembly.Instance(): Argument 0 must be a WebAssembly.Module",
         ));
     };
 
@@ -1417,9 +1417,17 @@ pub extern "C" fn js_webassembly_instantiate(bytes_jsval: f64, imports_jsval: f6
         ));
     }
     let Some(bytes) = extract_bytes(bytes_jsval) else {
-        return rejected_promise_value(wasm_type_error_value(
-            "WebAssembly.instantiate: argument must be a Uint8Array or ArrayBuffer",
-        ));
+        // Node names the other kind it takes only for a primitive.
+        let is_object = JSValue::from_bits(bytes_jsval.to_bits()).is_pointer()
+            && unsafe { crate::symbol::js_is_symbol(bytes_jsval) } == 0;
+        let error = if is_object {
+            not_a_buffer_source("instantiate")
+        } else {
+            wasm_type_error(
+                "WebAssembly.instantiate(): Argument 0 must be a buffer source or a WebAssembly.Module object",
+            )
+        };
+        return rejected_promise_value(error.value());
     };
     let (ptr, len) = (bytes.as_ptr(), bytes.len());
     let mut err: *mut c_char = std::ptr::null_mut();

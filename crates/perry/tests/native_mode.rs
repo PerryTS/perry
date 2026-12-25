@@ -7,10 +7,25 @@ use std::process::{Command, Output};
 const HEADER: &str =
     "\"use native\"\nimport { type u8, type u32, type u64, type i64 } from \"@perryts/native\"\n";
 
+/// Puts the memory package where an import finds it.
+fn install_memory_package(dir: &Path) {
+    let package = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/perry-native");
+    let installed = dir.join("node_modules/@perryts/native");
+    std::fs::create_dir_all(installed.join("src")).expect("a package directory");
+    std::fs::copy(package.join("package.json"), installed.join("package.json"))
+        .expect("copy package.json");
+    for file in std::fs::read_dir(package.join("src")).expect("the package source") {
+        let file = file.expect("a source file");
+        let target = installed.join("src").join(file.file_name());
+        std::fs::copy(file.path(), target).expect("copy a source file");
+    }
+}
+
 fn compile(dir: &Path, files: &[(&str, &str)]) -> Output {
     for (name, source) in files {
         std::fs::write(dir.join(name), source).expect("write a source file");
     }
+    install_memory_package(dir);
     Command::new(env!("CARGO_BIN_EXE_perry"))
         .current_dir(dir)
         .env("PERRY_NATIVE_MODE", "1")
@@ -136,6 +151,147 @@ console.log(any(-0, 2), any(0, -2), any(6, 2), any(1, 0), any(-1, 0), any(NaN, 1
 }
 
 #[test]
+fn objects_live_in_memory_of_their_own() {
+    let native = r#""use native"
+import { free, type u8, type u32, type u64, type i64 } from "@perryts/native"
+class Item {
+  value: u64 = 0n
+  small: u8 = 7
+  isBig: boolean = false
+  #weight: number = 0.5
+  next: Item | null = null
+  constructor(value: u64) { this.value = value; this.isBig = value > 100n }
+  get weight(): number { return this.#weight * this.small }
+  set weight(x: number) { this.#weight = x }
+  push(by: u8): u8 { return this.small += by }
+}
+class Stack {
+  top: Item | null = null
+  size: u32 = 0
+  push(value: u64): Item {
+    const item = new Item(value)
+    item.next = this.top
+    this.top = item
+    this.size++
+    return item
+  }
+  pop(): u64 {
+    const item = this.top
+    if (item === null) return 0n
+    const value = item.value
+    this.top = item.next
+    this.size--
+    free(item)
+    return value
+  }
+  static of(count: u32): Stack {
+    const stack = new Stack()
+    for (let i = 0; i < count; i++) stack.push(BigInt(i) * 30n)
+    return stack
+  }
+}
+let kept: Stack | null = null
+export function sum(count: u32): u64 {
+  const stack = Stack.of(count)
+  let total: u64 = 0n
+  while (stack.top !== null) total = BigInt.asUintN(64, total * 3n + stack.pop())
+  free(stack)
+  return total
+}
+export function fields(value: u64): number {
+  const item = new Item(value), old = item.small++
+  item.weight = item.weight + item.push(2)
+  const result = item.weight * 10 + old + (item.isBig ? 1000 : 0)
+  free(item)
+  return result
+}
+export function keep(value: u64): u32 {
+  const stack = kept ?? (kept = new Stack())
+  const item = stack.push(value)
+  return stack.top === item && item.next !== item ? stack.size : 0
+}
+export function release(): i64 {
+  if (!kept) return -1n
+  const last = kept.pop()
+  while (kept.size > 0) kept.pop()
+  free(kept)
+  kept = null
+  return last
+}
+"#;
+    let output = run(&[
+        ("native.ts", native),
+        (
+            "main.ts",
+            r#"import { sum, fields, keep, release } from "./native.ts"
+console.log(sum(0), sum(5), sum(1000), fields(1n), fields(101n))
+console.log(release(), keep(4n), keep(5n), keep(6n), release(), release(), keep(1n))
+"#,
+        ),
+    ]);
+    assert_eq!(
+        output,
+        "0n 12780n 12237873497462248264n 1407 2407\n-1n 1 2 3 6n -1n 1\n"
+    );
+}
+
+#[test]
+fn native_files_share_classes() {
+    let item = format!(
+        "{HEADER}import {{ type List }} from \"./list.ts\"
+        let made: u32 = 0
+        export class Item {{
+          value: u64
+          owner: List
+          next: Item | null = null
+          constructor(owner: List, value: u64) {{ this.owner = owner; this.value = value; made++ }}
+          get isFirst(): boolean {{ return this.owner.first === this }}
+        }}
+        export function count(): u32 {{ return made }}"
+    );
+    let list = format!(
+        "{HEADER}import {{ free }} from \"@perryts/native\"
+        import {{ Item }} from \"./item.ts\"
+        export class List {{
+          first: Item | null = null
+          add(value: u64): Item {{
+            const item = new Item(this, value)
+            item.next = this.first
+            this.first = item
+            return item
+          }}
+        }}
+        export function sum(n: u32): u64 {{
+          const list = new List()
+          let total: u64 = 0n
+          for (let i = 0; i < n; i++) if (list.add(BigInt(i)).isFirst) total += 1000n
+          for (let item = list.first; item !== null;) {{
+            total += item.value + (item.isFirst ? 5n : 0n)
+            const next: Item | null = item.next
+            free(item)
+            item = next
+          }}
+          free(list)
+          return total
+        }}"
+    );
+    let output = run(&[
+        ("item.ts", &item),
+        ("list.ts", &list),
+        (
+            "main.ts",
+            r#"import { sum } from "./list.ts"
+import { count, type Item } from "./item.ts"
+import { type List } from "./list.ts"
+type Both = [Item, List]
+console.log(sum(4), count(), sum(0), count())
+"#,
+        ),
+    ]);
+    assert_eq!(output, "4011n 4 0n 4\n");
+}
+
+#[test]
 fn native_code_does_not_call_regular_code() {
     let native = format!(
         "{HEADER}import {{ plus }} from \"./regular.ts\"\nexport function f(x: number): number {{\n  return plus(x)\n}}\n"
@@ -156,4 +312,95 @@ fn native_code_does_not_call_regular_code() {
         "{message}"
     );
     assert!(message.contains("native.ts:5"), "{message}");
+}
+
+#[test]
+fn regular_code_holds_native_objects() {
+    let native = format!(
+        "{HEADER}import {{ free }} from \"@perryts/native\"
+        class Item {{ value: u64 = 0n; next: Item | null = null }}
+        export class Stack {{ top: Item | null = null; size: u32 = 0 }}
+        export class Other {{ x: u32 = 0 }}
+        export function createStack(): Stack {{ return new Stack() }}
+        export function createOther(): Other {{ return new Other() }}
+        export function push(stack: Stack, value: u64): Stack {{
+          const item = new Item()
+          item.value = value
+          item.next = stack.top
+          stack.top = item
+          stack.size++
+          return stack
+        }}
+        export function pop(stack: Stack): u64 {{
+          const item = stack.top
+          if (item === null) return 0n
+          const value = item.value
+          stack.top = item.next
+          stack.size--
+          free(item)
+          return value
+        }}
+        export function top(stack: Stack | null): Item | null {{ return stack === null ? null : stack.top }}
+        export function size(stack: Stack): u32 {{ return stack.size }}
+        export function destroyStack(stack: Stack): void {{
+          while (stack.top !== null) pop(stack)
+          free(stack)
+        }}"
+    );
+    let output = run(&[
+        ("stack.ts", &native),
+        (
+            "main.ts",
+            r#"import { createStack, createOther, push, pop, top, size, destroyStack, type Stack } from "./stack.ts"
+const a: Stack = createStack(), b = createStack()
+console.log(push(a, 7n) === a, a === b, top(b), top(null), top(a) === top(a), typeof a)
+const names = new Map<Stack, string>([[a, "a"], [b, "b"]])
+const weak = new WeakMap<Stack, number>([[b, 2]])
+let same = 0
+for (let i = 0; i < 200000; i++) {
+  if (push(i % 2 === 0 ? a : b, BigInt(i)) === (i % 2 === 0 ? a : b)) same++
+  top(a)
+}
+console.log(same, size(a), size(b), names.get(push(a, 1n)), names.get(push(b, 2n)), weak.get(push(b, 3n)))
+console.log(pop(a), pop(b), pop(b), pop(b))
+destroyStack(a)
+destroyStack(b)
+"#,
+        ),
+    ]);
+    assert_eq!(
+        output,
+        "true false null null true object\n200000 100001 100000 a b 2\n1n 3n 2n 199999n\n"
+    );
+    // Node has no types at run time, so only Perry can refuse these.
+    let output = run(&[
+        ("stack.ts", &native),
+        (
+            "main.ts",
+            r#"import { createOther, size } from "./stack.ts"
+for (const wrong of [createOther(), null, undefined, {}, 1, "s"]) {
+  try { console.log(size(wrong as never)) } catch (error) { console.log(error instanceof TypeError) }
+}
+"#,
+        ),
+    ]);
+    assert_eq!(output, "true\n".repeat(6));
+}
+
+#[test]
+fn regular_code_does_not_create_native_objects() {
+    let native = format!("{HEADER}export class Item {{ x: u32 = 0 }}");
+    let message = refusal(&[
+        ("native.ts", &native),
+        (
+            "main.ts",
+            "import { Item } from \"./native.ts\"\nconsole.log(new Item())",
+        ),
+    ]);
+    assert!(
+        message.contains(
+            "`Item` is a class of a native file, which regular code can only use as a type"
+        ),
+        "{message}"
+    );
 }

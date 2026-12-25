@@ -3398,12 +3398,21 @@ pub struct Model {
     pub sets: crate::pts::SetTable,
     /// Set by `add_tokens` when it leaves a delivered token out of the node
     /// (a marker that crossed into the node's own marker, a member that is
-    /// the node's ⊤). A caller that learns a subset pair (rule SUBSET-MEMO)
+    /// the node's ⊤). A caller that learns a subset pair (rule SUBSET-EDGE)
     /// clears it before its delivery.
     pub(crate) left_out: bool,
     /// Negative control (`FactsConfig::sabotage` = `submemo-marker`): rule
     /// SUBSET-MEMO skips a delivery also while a parameter marker is live.
     pub submemo_marker_sabotage: bool,
+    /// Negative controls of the copy edges' invariant (`tests::copy_edge`).
+    pub copy_edge_sabotage: CopyEdgeSabotage,
+    /// Pops of a node whose body waits in `Act::woken` (its edges are not
+    /// registered): none, but under `copyedge-woken`.
+    pub unwoken_pops: u64,
+    /// Test only: runs once after the solve's first instance fill, in the
+    /// place of a fill that activates a body.
+    #[cfg(test)]
+    pub after_fill: Option<Box<dyn FnOnce(&mut Model)>>,
     /// Scratch of `add_tokens`: the members new to the node, in arrival
     /// order, and their lookup set once the list is long.
     pub(crate) fresh: Vec<Tok>,
@@ -5602,6 +5611,26 @@ impl FuncInfo {
     }
 }
 
+/// Negative controls (`FactsConfig::sabotage`): what `Model::rest_was_sent`
+/// takes for granted.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CopyEdgeSabotage {
+    #[default]
+    None,
+    /// `copyedge-foreign`: an edge an inert body set aside counts as
+    /// registered.
+    Foreign,
+    /// `copyedge-late`: a member that arrived after the pop took its delta
+    /// counts as sent.
+    Late,
+    /// `copyedge-woken`: a node of a body activated since the last
+    /// `Model::wake_activated` is popped before its edges are registered.
+    Woken,
+    /// `submemo-dropped`: a target that left a member out earlier counts as
+    /// holding what it was sent (rule SUBSET-EDGE, `Model::subset_learn`).
+    Dropped,
+}
+
 /// The order nodes leave the worklist (test-only; FIFO by default).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum WlOrder {
@@ -5613,6 +5642,22 @@ pub enum WlOrder {
 }
 
 impl WlOrder {
+    /// `PERRY_FACTS_TEST_ORDER=fifo|lifo|shuffle:<seed>` (unit tests only):
+    /// every solve of the test binary runs in that order.
+    #[cfg(test)]
+    pub fn test_override() -> Option<WlOrder> {
+        static ORDER: std::sync::OnceLock<Option<WlOrder>> = std::sync::OnceLock::new();
+        *ORDER.get_or_init(
+            || match std::env::var("PERRY_FACTS_TEST_ORDER").as_deref() {
+                Ok("fifo") => Some(WlOrder::Fifo),
+                Ok("lifo") => Some(WlOrder::Lifo),
+                Ok(s) if s.starts_with("shuffle:") => {
+                    Some(WlOrder::Shuffle(s[8..].parse::<u64>().unwrap_or(1).max(1)))
+                }
+                _ => None,
+            },
+        )
+    }
     /// `PERRY_FACTS_ORDER=fifo|lifo|shuffle:<seed>`, read once; unset or
     /// anything else is FIFO.
     pub fn from_env() -> WlOrder {

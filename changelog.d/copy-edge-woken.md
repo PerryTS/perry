@@ -1,0 +1,1 @@
+The whole-program analysis delivers nothing from a function body it has just found reachable before that body's copy edges are registered. A value set could have been replaced, or a value skipped, in between.

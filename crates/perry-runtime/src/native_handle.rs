@@ -15,12 +15,12 @@ pub(crate) const NATIVE_HANDLE_MAGIC: u64 = 0x5045_5252_5948_4e44; // "PERRYHND"
 const DEBUG_NAME_CAP: usize = 64;
 
 const OWNERSHIP_NULL: u8 = 0;
-const OWNERSHIP_BORROWED: u8 = 1;
+pub(crate) const OWNERSHIP_BORROWED: u8 = 1;
 const OWNERSHIP_OWNED: u8 = 2;
 
 const THREAD_ANY: u8 = 0;
 const THREAD_MAIN: u8 = 1;
-const THREAD_CREATOR: u8 = 2;
+pub(crate) const THREAD_CREATOR: u8 = 2;
 
 #[cfg(test)]
 pub(crate) static PAYLOAD_FINALIZED: std::sync::atomic::AtomicUsize =
@@ -180,7 +180,7 @@ pub(crate) fn is_main_thread_or_unrecorded() -> bool {
 }
 
 #[cold]
-fn throw_type_error(message: &str) -> ! {
+pub(crate) fn throw_type_error(message: &str) -> ! {
     let msg = crate::string::js_string_from_bytes(message.as_ptr(), message.len() as u32);
     crate::exception::throw_core(crate::error::CoreError::type_error(msg))
 }
@@ -383,6 +383,10 @@ const OWED_RELEASE_BATCH: usize = 64;
 /// drop frees. (Kept charged until the drop, they re-based every band on dead
 /// bytes: fulls 177 -> 34 and peak RSS 332 -> 1000 MB on the GCC1 zlib bench.)
 pub(crate) unsafe fn finalize_native_handle_for_gc(handle: *mut NativeHandleHeader) {
+    #[cfg(debug_assertions)]
+    if !(*handle).resource_ptr.is_null() {
+        crate::native_object::assert_not_in_table(handle);
+    }
     let _ = release_once_with(handle, |mut owed| {
         let bytes = std::mem::take(&mut owed.bytes);
         if bytes != 0 {

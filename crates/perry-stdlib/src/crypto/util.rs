@@ -2,6 +2,7 @@ use super::ec_sign::{parse_ec_public_key_pem, EcPublicKey, EcSigningKey};
 use super::ecdh_curve::{throw_invalid_curve, EcdhCurve};
 use super::key_encoding::{der_input_pem, der_labels, throw_invalid};
 use super::key_material::{PrivateKeyMaterial, PublicKeyMaterial};
+use super::unsupported_key::key_refusal;
 pub(super) use crate::common::handle::{get_handle_mut, Handle};
 pub(super) use aes::{Aes128, Aes192, Aes256};
 pub(super) use cbc::{
@@ -523,6 +524,7 @@ pub(super) fn curve25519_surrogate_from_pem(pem: &str) -> Option<(String, bool)>
     const ED25519: pkcs8::ObjectIdentifier = pkcs8::ObjectIdentifier::new_unwrap("1.3.101.112");
     const X25519: pkcs8::ObjectIdentifier = pkcs8::ObjectIdentifier::new_unwrap("1.3.101.110");
     let (label, der) = pkcs8::der::pem::decode_vec(pem.trim().as_bytes()).ok()?;
+    let der = Zeroizing::new(der);
     match label {
         "PRIVATE KEY" => {
             let info = pkcs8::PrivateKeyInfoRef::from_der(&der).ok()?;
@@ -1286,12 +1288,25 @@ fn ec_jwk_pem(
     pem.map(Zeroizing::new).ok_or(INVALID_EC_JWK)
 }
 
-/// Owned UTF-8 text of secret bytes; invalid UTF-8 is cleared before it drops.
-pub(super) fn secret_utf8(bytes: Vec<u8>) -> Option<Zeroizing<String>> {
-    String::from_utf8(bytes)
-        .map_err(|error| Zeroizing::new(error.into_bytes()))
-        .ok()
-        .map(Zeroizing::new)
+/// The text of a key file. In bytes that are no UTF-8, such as a Latin-1 name
+/// before the key, `?` stands for each byte that is not ASCII; no key has one.
+/// The bytes are changed in place, so that no copy of a key is left.
+pub(super) fn secret_text(bytes: Vec<u8>) -> Zeroizing<String> {
+    let text = String::from_utf8(bytes).unwrap_or_else(|error| {
+        let mut bytes = error.into_bytes();
+        let start = if bytes.starts_with(b"\xef\xbb\xbf") {
+            3
+        } else {
+            0
+        };
+        for byte in &mut bytes[start..] {
+            if !byte.is_ascii() {
+                *byte = b'?';
+            }
+        }
+        String::from_utf8(bytes).unwrap_or_default()
+    });
+    Zeroizing::new(text)
 }
 
 /// The Curve25519 surrogate PEM of an Ed25519/X25519 key, or `pem` itself.
@@ -1453,6 +1468,14 @@ pub(super) const BAD_DECRYPT: KeyRefusal = (
     "error:1C800064:Provider routines::bad decrypt",
     "ERR_OSSL_BAD_DECRYPT",
 );
+const PEM_WITHOUT_CIPHER: KeyRefusal = (
+    "error:04800069:PEM routines::not dek info",
+    "ERR_OSSL_PEM_NOT_DEK_INFO",
+);
+const PEM_WITH_OTHER_HEADERS: KeyRefusal = (
+    "error:0480006B:PEM routines::not proc type",
+    "ERR_OSSL_PEM_NOT_PROC_TYPE",
+);
 const PEM_WITHOUT_PASSPHRASE: KeyRefusal = (
     "error:07880109:common libcrypto routines::interrupted or cancelled",
     "ERR_OSSL_CRYPTO_INTERRUPTED_OR_CANCELLED",
@@ -1462,14 +1485,96 @@ pub(super) fn throw_key_refusal((message, code): KeyRefusal) -> ! {
     perry_runtime::fs::validate::throw_error_with_code(message, code)
 }
 
-/// The text of a PEM key, decrypted when it is encrypted.
+/// The first private key block of `text` whose content is a SEQUENCE, as every
+/// kind of private key is, encoded again. OpenSSL reads a key between other
+/// blocks and text, and base64 in lines of any length; the parsers want one
+/// clean block. `Ok(None)` when there is no such block, as for a surrogate.
+fn private_key_block(
+    text: &str,
+    has_passphrase: bool,
+) -> Result<Option<Zeroizing<String>>, KeyRefusal> {
+    let mut lines = text.strip_prefix('\u{FEFF}').unwrap_or(text).lines();
+    while let Some(line) = lines.next() {
+        let label = pem_line_label(line, "-----BEGIN ");
+        let Some(label) = label.filter(|label| label.ends_with(PRIVATE_KEY_LABEL)) else {
+            continue;
+        };
+        let block = lines.clone().take_while(|line| !line.starts_with("-----"));
+        let end = lines.nth(block.clone().count());
+        if end.and_then(|line| pem_line_label(line, "-----END ")) != Some(label) {
+            return Err(UNSUPPORTED_KEY);
+        }
+        let headers = block.clone().take_while(|line| !line.trim().is_empty());
+        let has = |name| headers.clone().any(|line| line.starts_with(name));
+        // The key of a block that Perry cannot decrypt: a later key is another.
+        match (has("Proc-Type:"), has("DEK-Info:")) {
+            (false, _) => {}
+            (true, false) => return Err(PEM_WITHOUT_CIPHER),
+            (true, true) if has_passphrase => return Err(UNSUPPORTED_KEY),
+            (true, true) => return Err(PEM_WITHOUT_PASSPHRASE),
+        }
+        if let Some(der) = pem_block_der(block)? {
+            let pem = pkcs8::der::pem::encode_string(label, pkcs8::der::pem::LineEnding::LF, &der);
+            return Ok(pem.ok().map(Zeroizing::new));
+        }
+    }
+    Ok(None)
+}
+
+/// The label of the first or last line of a PEM block.
+fn pem_line_label<'a>(line: &'a str, prefix: &str) -> Option<&'a str> {
+    let label = line
+        .trim_end()
+        .strip_prefix(prefix)?
+        .strip_suffix("-----")?;
+    (!label.contains("-----")).then_some(label)
+}
+
+/// The DER of the lines between the first and the last of a PEM block. Headers
+/// end at an empty line; the lines after it have 64 characters, and only the
+/// last can have fewer. As OpenSSL, it refuses a block with more than 10
+/// characters of headers once its base64 is read, so no later block is used.
+fn pem_block_der<'a>(
+    block: impl Iterator<Item = &'a str> + Clone,
+) -> Result<Option<Zeroizing<Vec<u8>>>, KeyRefusal> {
+    let headers = block.clone().position(|line| line.trim().is_empty());
+    let data = block.clone().skip(headers.map_or(0, |headers| headers + 1));
+    let mut base64 = Zeroizing::new(String::with_capacity(data.clone().map(str::len).sum()));
+    let mut width = 64;
+    for line in data {
+        let after_full_line = width == 64;
+        width = line.trim_end().len();
+        if width == 0 || (headers.is_some() && (!after_full_line || width > 64)) {
+            return Ok(None);
+        }
+        base64.extend(line.split_ascii_whitespace());
+    }
+    // Also wiped when the end of the text is no base64.
+    let mut der = Zeroizing::new(Vec::new());
+    let decoded = perry_base64::engine::general_purpose::STANDARD
+        .decode_vec(base64.as_bytes(), &mut der)
+        .is_ok_and(|()| !der.is_empty());
+    let headers = block.take(headers.unwrap_or(0));
+    if decoded && headers.map(|line| line.trim_end().len() + 1).sum::<usize>() > 10 {
+        return Err(PEM_WITH_OTHER_HEADERS);
+    }
+    Ok((decoded && der.first() == Some(&0x30)).then_some(der))
+}
+
+/// The text of a PEM key, decrypted when it is encrypted. Of a `private` key,
+/// only its block.
 fn open_pem(
     text: Vec<u8>,
     passphrase: Option<Zeroizing<Vec<u8>>>,
+    private: bool,
 ) -> Result<Option<Zeroizing<String>>, KeyRefusal> {
-    let Some(pem) = secret_utf8(text) else {
-        return Ok(None);
+    let pem = secret_text(text);
+    let block = if private {
+        private_key_block(&pem, passphrase.is_some())?
+    } else {
+        None
     };
+    let pem = block.unwrap_or(pem);
     if !pem.contains(ENCRYPTED_PRIVATE_KEY_LABEL) {
         return Ok(Some(pem));
     }
@@ -1521,7 +1626,7 @@ pub(super) unsafe fn key_input_pem_after(
         Ok(key_object(value).map(|key| key.text))
     } else if is_byte_source(value) {
         check();
-        open_pem(argument_bytes(value), None)
+        open_pem(argument_bytes(value), None, private)
     } else {
         key_options_pem(value, arg, private, check)
     };
@@ -1592,7 +1697,7 @@ unsafe fn key_options_pem(
     if let Some(labels) = der_labels {
         return Ok(der_input_pem(bytes, labels, passphrase));
     }
-    open_pem(std::mem::take(&mut *bytes), passphrase)
+    open_pem(std::mem::take(&mut *bytes), passphrase, private)
 }
 
 /// The PEM or surrogate of a private key argument. It can run getters and
@@ -1607,9 +1712,9 @@ pub(super) unsafe fn crypto_key_input_to_private_pem(value: f64, arg: KeyArg) ->
 pub(super) unsafe fn crypto_key_input_to_public_pem(value: f64, arg: KeyArg) -> String {
     let public = {
         let pem = key_input_pem(value, arg, false);
-        public_pem_from_text(&pem)
+        public_pem_from_text(&pem).ok_or_else(|| key_refusal(&pem))
     };
-    public.unwrap_or_else(|| throw_key_refusal(UNSUPPORTED_KEY))
+    public.unwrap_or_else(|refusal| throw_key_refusal(refusal))
 }
 
 /// The public key of a public or private key's text.

@@ -90,6 +90,30 @@ pub(crate) fn init_readable_in_slots(this: f64) -> bool {
     true
 }
 
+/// May the row of the classic stream methods that `key` (a STRING-tagged
+/// property atom) names take a call of it on `value`? The value is a stream on
+/// which no own property and no prototype in front of the stream's own defines
+/// the name.
+///
+/// # Safety
+/// `value` is a live value.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_node_stream_is_own_instance(value: f64, key: u64) -> i32 {
+    use crate::object::layout_probe::native_row;
+    use crate::object::runtime_layouts as rl;
+    let own = native_row::reaches_native(value, key, |object| {
+        matches!(
+            native_row::birth_layout(object),
+            rl::PASSTHROUGH_PROTOTYPE::WORD
+                | rl::TRANSFORM_PROTOTYPE::WORD
+                | rl::DUPLEX_PROTOTYPE::WORD
+                | rl::READABLE_PROTOTYPE::WORD
+                | rl::WRITABLE_PROTOTYPE::WORD
+        )
+    });
+    own.into()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -161,5 +185,35 @@ mod tests {
             ))
         };
         assert_eq!(names(fast), names(slow));
+    }
+
+    #[test]
+    fn a_name_in_front_of_the_stream_prototype_leaves_its_native_row() {
+        let _lock = crate::gc::global_side_table_test_lock();
+        let _no_move = crate::gc::GcSuppressScope::new();
+        let undefined = f64::from_bits(TAG_UNDEFINED);
+        let atom = |name: &[u8]| unsafe {
+            JSValue::string_ptr(crate::string::property_atom_from_bytes(name).cast_mut())
+        };
+        let own = |value, name| unsafe { js_node_stream_is_own_instance(value, atom(name).bits()) };
+        let object = |value| object_ptr_from_value(value).unwrap() as *mut ObjectHeader;
+        let set = |value, name| {
+            let key = atom(name).as_string_ptr();
+            crate::object::js_object_set_field_by_name(object(value), key, 1.0);
+        };
+        let stream = js_node_stream_passthrough_new(undefined);
+        assert_eq!(own(stream, b"write"), 1);
+        set(stream, b"added");
+        assert_eq!((own(stream, b"write"), own(stream, b"added")), (1, 0));
+        let front = box_pointer(crate::object::js_object_alloc(0, 0).cast());
+        let native = crate::object::js_object_get_prototype_of(stream);
+        crate::object::js_object_set_prototype_of(front, native);
+        crate::object::js_object_set_prototype_of(stream, front);
+        assert_eq!(own(stream, b"write"), 1);
+        set(front, b"write");
+        assert_eq!((own(stream, b"write"), own(stream, b"end")), (0, 1));
+        for other in [undefined, 5.0] {
+            assert_eq!(own(other, b"end"), 0);
+        }
     }
 }

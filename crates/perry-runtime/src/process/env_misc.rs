@@ -153,13 +153,61 @@ pub(crate) fn run_process_exit_sequence(publish: Option<i32>) -> i32 {
     js_process_pending_exit_code()
 }
 
+/// The exit sequence of an uncaught error, which leaves with `code` unless an
+/// `exit` listener sets another; clearing `process.exitCode` sets none. An error
+/// an `exit` listener throws here is dropped, as Node does. When the uncaught
+/// error came from an `exit` listener, the exit under way keeps the status it
+/// has.
+pub(crate) fn run_fatal_exit_sequence(code: i32) -> i32 {
+    if !crate::os_hook_slots::process_exit_event_emitted()
+        && crate::exception::trap(|| run_process_exit_sequence(Some(code))).is_none()
+    {
+        crate::exception::js_clear_exception();
+    }
+    pending_exit_code_or(code)
+}
+
+/// `process.exitCode`, or `code` when it is nullish.
+fn pending_exit_code_or(code: i32) -> i32 {
+    let set = JSValue::from_bits(js_process_exit_code_get().to_bits());
+    if set.is_undefined() || set.is_null() {
+        code
+    } else {
+        js_process_pending_exit_code()
+    }
+}
+
 /// The natural-drain form of `run_process_exit_sequence`, called from the
 /// generated event-loop epilogue after `beforeExit` and its microtask drain.
 /// The epilogue re-reads `js_process_pending_exit_code` for its `ret`, so the
 /// resolved status is returned there rather than here.
+///
+/// It emits `exit` even when a `process.exit()` already did: that call ended in
+/// an error of a listener the program caught. An error a listener throws here
+/// is an uncaught exception, and the listeners after it are not called. When it
+/// is taken, the exit goes on without the epilogue: no promise job runs any
+/// more, and clearing `process.exitCode` keeps the status `exit` was given.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_process_run_exit_sequence() {
-    let _ = run_process_exit_sequence(None);
+    crate::os_hook_slots::rearm_process_exit_event();
+    let code = js_process_pending_exit_code();
+    let mut finished = false;
+    crate::exception::with_uncaught_trap(|| {
+        let _ = run_process_exit_sequence(None);
+        finished = true;
+    });
+    if finished {
+        return;
+    }
+    js_process_exit_code_set(f64::from(pending_exit_code_or(code)));
+    // A worker ends in its own epilogue, which runs no job; an embedded agent
+    // shares the worker base but has the generated one.
+    if crate::exception::in_worker_base() && !crate::agent_state::active() {
+        return;
+    }
+    super::finalization::js_process_run_finalization_exit();
+    crate::node_submodules::flush_trace_events_output();
+    exit_without_exit_listeners(js_process_pending_exit_code());
 }
 
 // Codegen-only symbol — anchor it against the auto-optimize whole-program
@@ -224,7 +272,7 @@ pub(crate) fn exit_after_current_thread_collection_teardown(code: i32) -> ! {
     // with code 1. The emit is one-shot, so a listener that itself calls
     // `process.exit()` (or throws) re-enters harmlessly, and a caller that
     // already ran the sequence pays nothing.
-    let code = run_process_exit_sequence(Some(code));
+    let code = run_fatal_exit_sequence(code);
     crate::fs::perform_parked_at_exit();
     crate::gc::js_gc_release_current_thread_collection_side_allocations();
     terminate_without_atexit(code)

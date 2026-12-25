@@ -1,8 +1,8 @@
 //! LLVM IR for native files: machine types only, and no call of the runtime.
 
 use perry_hir::native_mode::ir::{
-    BinaryOp, Callee, Cast, Compare, Function, Global, Intrinsic, JumpId, Machine, NativeModule,
-    Scalar, Stmt, Value,
+    BinaryOp, Callee, Cast, Compare, FieldId, Function, Global, Intrinsic, JumpId, Machine,
+    NativeModule, Scalar, Stmt, Value,
 };
 use std::fmt::Write;
 
@@ -16,6 +16,15 @@ fn ty(machine: Machine) -> &'static str {
         Machine::I128 => "i128",
         Machine::F32 => "float",
         Machine::F64 => "double",
+        Machine::Ptr => "ptr",
+    }
+}
+
+/// A type in a field: a boolean takes a byte there.
+fn field_type(scalar: Scalar) -> &'static str {
+    match scalar {
+        Scalar::Bool => "i8",
+        other => ty(other.machine()),
     }
 }
 
@@ -49,8 +58,8 @@ pub fn symbol(prefix: &str, function: &str) -> String {
 /// Module metadata that tells the back end this is native code.
 pub(crate) const MARKER: &str = "perry.native_mode";
 
-/// The IR of a native file.
-pub fn emit(module: &NativeModule, prefix: &str, triple: &str) -> String {
+/// The IR of the native files of a program.
+pub fn emit(module: &NativeModule, triple: &str) -> String {
     let mut out = format!("target triple = \"{triple}\"\n\n");
     for (index, global) in module.globals.iter().enumerate() {
         let _ = writeln!(
@@ -60,33 +69,14 @@ pub fn emit(module: &NativeModule, prefix: &str, triple: &str) -> String {
             constant(global)
         );
     }
-    let symbols: Vec<String> = module
-        .functions
-        .iter()
-        .map(|function| symbol(prefix, &function.name))
-        .collect();
     let _ = writeln!(out, "!{MARKER} = !{{!0}}\n!0 = !{{}}");
-    let mut declared = std::collections::HashSet::new();
-    for import in &module.imports {
-        if !declared.insert(&import.symbol) {
-            continue;
-        }
-        let params: Vec<&str> = import.params.iter().map(|ty| signature_type(*ty)).collect();
-        let _ = writeln!(
-            out,
-            "declare hidden {} @{}({})",
-            result_type(import.result),
-            import.symbol,
-            params.join(", ")
-        );
-    }
+    emit_fields(module, &mut out);
     let has_jsconv = triple.starts_with("arm64-apple") || triple.starts_with("aarch64-apple");
     let mut to_int32 = false;
     let mut hides_zero = false;
-    for (function, symbol) in module.functions.iter().zip(&symbols) {
+    for function in &module.functions {
         let mut emitter = Emitter {
             module,
-            symbols: &symbols,
             has_jsconv,
             to_int32: false,
             hides_zero: false,
@@ -95,7 +85,7 @@ pub fn emit(module: &NativeModule, prefix: &str, triple: &str) -> String {
             block: "entry".to_string(),
             is_terminated: false,
         };
-        emitter.function(function, symbol);
+        emitter.function(function);
         to_int32 |= emitter.to_int32;
         hides_zero |= emitter.hides_zero;
         out.push_str(&emitter.out);
@@ -110,7 +100,38 @@ pub fn emit(module: &NativeModule, prefix: &str, triple: &str) -> String {
     out
 }
 
-/// LLVM drops the declarations nothing uses.
+/// The first metadata node of the fields; each takes two.
+const FIRST_FIELD: u32 = 3;
+
+/// The number of a field among those of all structs.
+fn field_number(module: &NativeModule, id: FieldId) -> u32 {
+    let before = &module.structs[..id.class as usize];
+    let count: usize = before.iter().map(|class| class.fields.len()).sum();
+    count as u32 + id.field
+}
+
+/// Tells LLVM that two different fields never share memory, as C does.
+fn emit_fields(module: &NativeModule, out: &mut String) {
+    out.push_str("!1 = !{!\"native\"}\n!2 = !{i8 0, i8 2}\n");
+    let mut node = FIRST_FIELD;
+    for class in &module.structs {
+        for field in &class.fields {
+            let _ = writeln!(
+                out,
+                "!{node} = !{{!\"{}.{}\", !1, i64 0}}\n!{} = !{{!{node}, !{node}, i64 0}}",
+                class.name,
+                field.name,
+                node + 1
+            );
+            node += 2;
+        }
+    }
+}
+
+/// LLVM drops the declarations nothing uses. `null_pointer_is_valid` keeps an
+/// access through `null` in the program, so it stops there as an access does;
+/// otherwise LLVM would assume that it never happens. Without `calloc` LLVM
+/// drops the zeros that the code after `new` overwrites, as it should.
 const DECLARATIONS: &str = "
 declare i32 @llvm.aarch64.fjcvtzs(double)
 declare i32 @llvm.ctlz.i32(i32, i1)
@@ -123,7 +144,10 @@ declare double @llvm.floor.f64(double)
 declare double @llvm.ceil.f64(double)
 declare double @llvm.trunc.f64(double)
 declare void @llvm.trap()
-attributes #0 = { nounwind }
+declare noalias ptr @malloc(i64) #1
+declare void @free(ptr) #1
+attributes #0 = { nounwind null_pointer_is_valid \"no-builtin-calloc\" }
+attributes #1 = { nounwind }
 ";
 
 /// Up to LLVM 23.1.4, `0.0 / x * y` loses the NaN of `0 / 0` when `x` comes
@@ -175,6 +199,7 @@ fn constant(global: &Global) -> String {
     match &global.start {
         Value::Int(_, value) => value.to_string(),
         Value::Float(value) => double(*value),
+        Value::Null => "null".to_string(),
         // A `float` constant is written as the double of the same value.
         Value::Cast(Cast::FpTrunc, _, value) => match &**value {
             Value::Float(value) => double(*value as f32 as f64),
@@ -184,9 +209,16 @@ fn constant(global: &Global) -> String {
     }
 }
 
+/// Where a field lies.
+struct Place {
+    ty: &'static str,
+    address: String,
+    /// The metadata node that names the field.
+    tbaa: u32,
+}
+
 struct Emitter<'a> {
     module: &'a NativeModule,
-    symbols: &'a [String],
     has_jsconv: bool,
     to_int32: bool,
     hides_zero: bool,
@@ -198,7 +230,7 @@ struct Emitter<'a> {
 }
 
 impl Emitter<'_> {
-    fn function(&mut self, function: &Function, symbol: &str) {
+    fn function(&mut self, function: &Function) {
         let params: Vec<String> = function
             .params
             .iter()
@@ -207,13 +239,14 @@ impl Emitter<'_> {
             .collect();
         let _ = writeln!(
             self.out,
-            "\ndefine {} {} @{symbol}({}) #0 {{\nentry:",
+            "\ndefine {} {} @{}({}) #0 {{\nentry:",
             if function.is_exported {
                 "hidden"
             } else {
                 "internal"
             },
             result_type(function.result),
+            function.symbol,
             params.join(", ")
         );
         for (index, local) in function.locals.iter().enumerate() {
@@ -305,6 +338,18 @@ impl Emitter<'_> {
                 self.line(&format!(
                     "store {} {text}, ptr @g{global}",
                     ty(value.machine())
+                ));
+            }
+            Stmt::Store(object, field, value) => {
+                let object = self.value(object);
+                let mut text = self.value(value);
+                let place = self.field(object, *field);
+                if value.machine() == Machine::I1 {
+                    text = self.set(&format!("zext i1 {text} to i8"));
+                }
+                self.line(&format!(
+                    "store {} {text}, ptr {}, !tbaa !{}",
+                    place.ty, place.address, place.tbaa
                 ));
             }
             Stmt::Do(value) => {
@@ -406,6 +451,27 @@ impl Emitter<'_> {
             Value::Global(global, machine) => {
                 self.set(&format!("load {}, ptr @g{global}", ty(*machine)))
             }
+            Value::Null => "null".to_string(),
+            Value::New(class) => {
+                // Two objects never share an address, not even empty ones. As in
+                // C, the program is wrong once memory runs out: `nonnull` lets
+                // LLVM keep an object that never leaves a function in registers.
+                let size = self.module.structs[*class as usize].size.max(1);
+                self.set(&format!("call noalias nonnull ptr @malloc(i64 {size})"))
+            }
+            Value::Load(object, field, machine) => {
+                let object = self.value(object);
+                let place = self.field(object, *field);
+                let load = format!(
+                    "load {}, ptr {}, !tbaa !{}",
+                    place.ty, place.address, place.tbaa
+                );
+                if *machine != Machine::I1 {
+                    return self.set(&load);
+                }
+                let byte = self.set(&format!("{load}, !range !2"));
+                self.set(&format!("trunc nuw i8 {byte} to i1"))
+            }
             Value::Binary {
                 op,
                 ty: machine,
@@ -475,6 +541,21 @@ impl Emitter<'_> {
         }
     }
 
+    fn field(&mut self, object: String, id: FieldId) -> Place {
+        let field = &self.module.structs[id.class as usize].fields[id.field as usize];
+        let address = match field.offset {
+            0 => object,
+            offset => self.set(&format!(
+                "getelementptr inbounds nuw i8, ptr {object}, i64 {offset}"
+            )),
+        };
+        Place {
+            ty: field_type(field.ty),
+            address,
+            tbaa: FIRST_FIELD + 2 * field_number(self.module, id) + 1,
+        }
+    }
+
     fn call(&mut self, callee: Callee, args: &[Value]) -> String {
         let mut texts = Vec::new();
         for arg in args {
@@ -484,20 +565,18 @@ impl Emitter<'_> {
                 machine => format!("{} {text}", ty(machine)),
             });
         }
-        let (symbol, result) = match callee {
-            Callee::Function(index) => (
-                &self.symbols[index as usize],
-                self.module.functions[index as usize].result,
-            ),
-            Callee::Import(index) => {
-                let import = &self.module.imports[index as usize];
-                (&import.symbol, import.result)
+        let function = match callee {
+            Callee::Function(index) => &self.module.functions[index as usize],
+            Callee::Free => {
+                self.line(&format!("call void @free({})", texts.join(", ")));
+                return String::new();
             }
         };
+        let result = function.result;
         let call = format!(
             "call {} @{}({})",
             result_type(result),
-            symbol,
+            function.symbol,
             texts.join(", ")
         );
         match result {

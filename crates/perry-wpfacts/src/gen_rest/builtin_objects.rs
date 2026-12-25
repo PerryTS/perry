@@ -1606,7 +1606,8 @@ impl<'a> Gen<'a> {
             .collect();
         let callee = self.tok_node(t);
         let (call, ret) = self.new_call(ThisArg::Undef, a, vec![]);
-        self.m.cons(callee, Cons::Call { call });
+        let at = self.callee_gate(fx, callee);
+        self.m.cons(at, Cons::Call { call });
         Some(ret)
     }
 }

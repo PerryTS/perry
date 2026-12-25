@@ -480,7 +480,7 @@ impl Visit for Collector<'_> {
     }
 
     fn visit_unary_expr(&mut self, u: &ast::UnaryExpr) {
-        if let (ast::UnaryOp::Delete, ast::Expr::Member(m)) = (u.op, peel(&u.arg)) {
+        if let (ast::UnaryOp::Delete, Some(m)) = (u.op, super::member_of(&u.arg)) {
             self.store_member(m);
         }
         u.visit_children_with(self);

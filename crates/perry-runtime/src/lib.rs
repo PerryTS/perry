@@ -294,6 +294,7 @@ pub mod module_require;
 pub mod native_abi;
 pub mod native_arena;
 pub mod native_handle;
+pub mod native_object;
 #[cfg(feature = "native-host-wasm")]
 pub(crate) mod native_wasm_v2;
 #[cfg(all(test, feature = "native-host-wasm"))]

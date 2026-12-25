@@ -555,7 +555,6 @@ pub fn payload_cell_of_word(word: u64) -> Option<*mut NativeHandleHeader> {
 /// sequence instead of the local-dynamic one.
 #[inline(never)]
 pub unsafe fn payload_cell_of_object(obj: *const ObjectHeader) -> Option<*mut NativeHandleHeader> {
-    use crate::object::runtime_layouts::{INCOMING_MESSAGE, SERVER_RESPONSE};
     // An object born on a layout that lists the key holds it in the layout's
     // inline slot. Its word names that layout with or without the shadow bit
     // (an overflow or attribute variant): an own fixed slot is the same
@@ -568,9 +567,10 @@ pub unsafe fn payload_cell_of_object(obj: *const ObjectHeader) -> Option<*mut Na
         if bits != crate::value::TAG_HOLE {
             return payload_cell_of_word(bits);
         }
-        // These exact, unshadowed layouts list the private key once. An
-        // attach fills this slot or changes the shape, so the hole is final.
-        if matches!(word, INCOMING_MESSAGE::WORD | SERVER_RESPONSE::WORD) {
+        // An unshadowed shape lists the private key once, at this slot, also
+        // after key adds (`shapes_runtime_base`). An attach fills the slot or
+        // changes the shape, so the hole is final.
+        if word == layout {
             return None;
         }
     }

@@ -72,6 +72,8 @@ iOS apps use `UIApplicationMain` with a deferred creation pattern:
 
 The `App()` call triggers `UIApplicationMain`, and your render function is called via `PerryAppDelegate` once the app is ready. Perry-generated apps use `UIWindowScene`, `PerrySceneDelegate`, and an `UIApplicationSceneManifest`, which also satisfies the scene-based lifecycle required for apps built with the iOS 27 SDK.
 
+Apps built with `--features ios-game-loop` get the same manifest. Their native library implements `perry_scene_will_connect(scene)`, which is called twice: with a null scene when the app has launched, and with the `UIWindowScene` when the scene connects. On iOS it must ignore the null call and create its window in the second one; a library that creates a window for the null call shows a black screen or two windows.
+
 ## Adaptive layouts
 
 Use `perry/ios` to inspect the active scene rather than branching on a device model or physical screen size:

@@ -3664,6 +3664,7 @@ mod index_set_packed_loop;
 mod index_set_rep;
 mod index_set_typed_array;
 mod instance_misc1;
+pub(crate) mod member_base;
 mod member_update;
 pub(crate) mod proto_key_guard;
 mod typed_array_rmw;

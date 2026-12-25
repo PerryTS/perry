@@ -321,6 +321,10 @@ pub enum NativeAbiType {
     /// Opaque native handle with runtime ownership, nullability, and thread
     /// validation metadata.
     Handle(NativeHandleAbi),
+    /// An object of a native file, held by regular code. The same address gives
+    /// the same handle while that handle is alive. A manifest has no spelling
+    /// for it.
+    NativeObject(NativeHandleAbi),
     /// Opaque native promise boundary handle with completion metadata.
     Promise(NativePromiseAbi),
     /// Pointer to a verifier-backed C-layout POD record.
@@ -477,6 +481,7 @@ impl NativeAbiType {
             Self::Bytes => "bytes",
             Self::OptionalF64 => "f64?",
             Self::Handle(_) => "handle",
+            Self::NativeObject(_) => "native_object",
             Self::Promise(_) => "promise",
             Self::Pod(_) => "pod",
             Self::PodAndCount(_) => "pod+count",
@@ -514,7 +519,7 @@ impl NativeAbiType {
     /// Return the optional handle type metadata attached to `handle<T>`.
     pub fn handle_type(&self) -> Option<&str> {
         match self {
-            Self::Handle(abi) => abi.type_name.as_deref(),
+            Self::Handle(abi) | Self::NativeObject(abi) => abi.type_name.as_deref(),
             _ => None,
         }
     }
@@ -522,7 +527,7 @@ impl NativeAbiType {
     /// Return the native handle runtime ABI contract.
     pub fn handle_abi(&self) -> Option<&NativeHandleAbi> {
         match self {
-            Self::Handle(abi) => Some(abi),
+            Self::Handle(abi) | Self::NativeObject(abi) => Some(abi),
             _ => None,
         }
     }
@@ -615,7 +620,9 @@ impl NativeAbiType {
             Self::BigU64 | Self::BigI64 => "bigint",
             Self::Void => "void",
             Self::Promise(_) => "Promise<any>",
-            Self::Handle(_) | Self::Ptr | Self::JsValue | Self::Json => "any",
+            Self::Handle(_) | Self::NativeObject(_) | Self::Ptr | Self::JsValue | Self::Json => {
+                "any"
+            }
             Self::Pod(_) => "object",
             Self::PodAndCount(_) => "PerryPodView<any>",
             Self::BufferAndLen { nullable: false } => "ArrayBuffer | ArrayBufferView",

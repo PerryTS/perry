@@ -1529,7 +1529,7 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     module.declare_function("js_abort_signal_timeout", I64, &[DOUBLE]);
     // #2582: AbortSignal static helpers + lifecycle.
     module.declare_function("js_abort_signal_abort", I64, &[DOUBLE]);
-    module.declare_function("js_abort_signal_any", I64, &[I64]);
+    module.declare_function("js_abort_signal_any", I64, &[DOUBLE]);
     module.declare_function("js_abort_signal_throw_if_aborted", DOUBLE, &[I64]);
     module.declare_function("js_event_target_new", I64, &[]);
     module.declare_function("js_event_new", I64, &[DOUBLE, DOUBLE, I32]);

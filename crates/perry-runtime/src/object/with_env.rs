@@ -125,6 +125,23 @@ pub extern "C" fn js_with_delete_binding(bindings: f64, key: *const StringHeader
     js_object_delete_field(ptr, key)
 }
 
+/// Write `name` on an object of a nested `with` if it has the name. `false`
+/// leaves the write to the next object outwards.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_with_env_set(bindings: f64, name: f64, value: f64, strict: f64) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let bindings = scope.root_nanbox_f64(bindings);
+    let value = scope.root_nanbox_f64(value);
+    let strict = js_is_truthy(strict);
+    let key = scope.root_string_ptr(crate::builtins::js_string_coerce(name));
+    let holds = key.with_const_ptr(|key| js_with_has_binding(bindings.get_nanbox_f64(), key)) != 0;
+    if holds {
+        let (bindings, value) = (bindings.get_nanbox_f64(), value.get_nanbox_f64());
+        key.with_const_ptr(|key| js_with_set_binding(bindings, key, value, strict));
+    }
+    f64::from_bits(JSValue::bool(holds).bits())
+}
+
 /// Sentinel for a sloppy implicit global created as a `with`-set FALLBACK
 /// (`with (o) { foo = 42; }` where `o` may or may not own `foo`). The local
 /// starts as this sentinel; the fallback store replaces it only when the
@@ -140,6 +157,9 @@ pub extern "C" fn js_with_implicit_unset() -> f64 {
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]
 static KEEP_JS_WITH_IMPLICIT_UNSET: extern "C" fn() -> f64 = js_with_implicit_unset;
+#[cfg(feature = "keepalive-anchors")]
+#[used(compiler)]
+static KEEP_JS_WITH_ENV_SET: extern "C" fn(f64, f64, f64, f64) -> f64 = js_with_env_set;
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]
 static KEEP_JS_WITH_IMPLICIT_READ: extern "C" fn(f64, f64) -> f64 = js_with_implicit_read;

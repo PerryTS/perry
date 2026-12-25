@@ -457,7 +457,7 @@ fn mathb2_main_pair_walk_unchanged() {
     let mut set = perry_hir::PatchedBuiltins::new();
     perry_hir::scan_patched_builtins(&module, &mut set);
     perry_hir::set_patched_builtins(std::sync::Arc::new(set));
-    let guarded = perry_hir::patched_builtins::namespace_call_guarded();
+    let guarded = perry_hir::patched_builtins::namespace_call_guarded_by_scan();
     let hir = perry_hir::lower_module(&module, "t", "t.ts");
     perry_hir::clear_patched_builtins();
     assert!(guarded, "the store guards the namespace calls");

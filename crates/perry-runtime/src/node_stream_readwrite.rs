@@ -416,6 +416,14 @@ pub(super) fn emit_readable_data_unchecked(stream: f64, chunk: f64) {
     write_chunk_to_pipe_destinations(stream.get_nanbox_f64(), chunk.get_nanbox_f64());
 }
 
+/// 'data' for a chunk taken from the buffer. After a failed `_read` node's
+/// `flow()` still takes the chunks, but emits none.
+fn emit_buffered_data(stream: f64, chunk: f64) {
+    if !super::read_more::read_failed(stream) {
+        emit_readable_data_unchecked(stream, chunk);
+    }
+}
+
 pub(super) fn flush_pending_readable_chunks(stream: f64) {
     let [flow, destroyed, ended, pending] = read_slots(
         stream,
@@ -431,17 +439,28 @@ pub(super) fn flush_pending_readable_chunks(stream: f64) {
     {
         return;
     }
-    // Both queuing the end and calling listeners can collect (#11828).
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let stream = scope.root_nanbox_f64(stream);
-    let s = &stream;
     // EOF rules out a read hook; an absent private queue has no head to
     // deliver. The public buffer still gets its ordinary Get at drain time.
     if pending.to_bits() == TAG_UNDEFINED && ended.to_bits() == TAG_TRUE {
-        schedule_readable_end(s.get_nanbox_f64());
-        super::write_state::readable_maybe_read_more(s.get_nanbox_f64());
+        // Queuing the end can collect (#11828).
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let stream = scope.root_nanbox_f64(stream);
+        schedule_readable_end(stream.get_nanbox_f64());
+        super::write_state::readable_maybe_read_more(stream.get_nanbox_f64());
         return;
     }
+    flow_buffered(stream, false);
+}
+
+/// The loop of [`flush_pending_readable_chunks`]. A `data` listener can give the
+/// stream another state (`replaced`). node's `flow()` asks the state it began
+/// with whether it flows, so it reads the new one to its end, or until 'error'
+/// or 'close' is emitted.
+pub(super) fn flow_buffered(stream: f64, mut replaced: bool) {
+    // Calling listeners can collect (#11828).
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    let s = &stream;
     // node's `flow()`: each `read()` first lets a `_read` hook read ahead
     // (a chunk it pushes synchronously queues behind the head), then hands
     // out the head chunk. Chunks pushed by listeners queue behind too.
@@ -454,13 +473,19 @@ pub(super) fn flush_pending_readable_chunks(stream: f64) {
         )) as *mut crate::array::ArrayHeader
     };
     let chunk = scope.root_nanbox_f64(f64::from_bits(TAG_UNDEFINED));
-    // A `data` listener can give the stream another state. node's `flow()` asks
-    // the state it began with whether it flows, so it reads the new one to its
-    // end.
-    let mut replaced = false;
-    while (replaced || readable_is_flowing(s.get_nanbox_f64()))
-        && !hands_out_nothing(s.get_nanbox_f64())
-    {
+    let goes_on = |replaced: bool| {
+        let stream = s.get_nanbox_f64();
+        if replaced {
+            // Back at a failed state: `hand_out_rest` below goes on.
+            !super::read_more::read_failed(stream)
+                && readable_hidden_error(stream).is_none()
+                && !has_truthy_hidden(stream, Slot::CloseEmitted)
+        } else {
+            readable_is_flowing(stream) && !hands_out_nothing(stream)
+        }
+    };
+    let mut first = !replaced;
+    while goes_on(replaced) {
         if pending_readable_chunk_count(s.get_nanbox_f64()) == 0 {
             // node's `read()` never calls `_read` after EOF: an ended stream
             // does not even look its hook up.
@@ -480,25 +505,39 @@ pub(super) fn flush_pending_readable_chunks(stream: f64) {
             && !stream_hidden_ended(s.get_nanbox_f64())
             && has_hook(s.get_nanbox_f64())
         {
+            // node's `flowSync()` holds the one buffered chunk of a byte stream
+            // outside the buffer for this call, and a throw loses it.
+            let held = first
+                && pending_readable_chunk_count(s.get_nanbox_f64()) == 1
+                && !readable_object_mode(s.get_nanbox_f64())
+                && get_hidden_value(s.get_nanbox_f64(), Slot::ReadableEncoding)
+                    .is_none_or(|encoding| encoding.to_bits() == TAG_NULL);
             let head = crate::array::js_array_get_f64(pending(), 0);
             super::read_ahead(
                 s.get_nanbox_f64(),
                 super::read_more::chunk_units(s.get_nanbox_f64(), head),
             );
-            if !(replaced || readable_is_flowing(s.get_nanbox_f64()))
-                || hands_out_nothing(s.get_nanbox_f64())
-            {
+            if held && super::read_more::has_rest(s.get_nanbox_f64()) {
+                let lost = crate::array::js_array_shift_f64(pending());
+                super::readable_from_promises::consume_readable_buffered_front(
+                    s.get_nanbox_f64(),
+                    lost,
+                );
+            }
+            if !goes_on(replaced) {
                 break;
             }
         }
+        first = false;
         chunk.set_nanbox_f64(crate::array::js_array_shift_f64(pending()));
         super::readable_from_promises::consume_readable_buffered_front(
             s.get_nanbox_f64(),
             chunk.get_nanbox_f64(),
         );
-        emit_readable_data_unchecked(s.get_nanbox_f64(), chunk.get_nanbox_f64());
+        emit_buffered_data(s.get_nanbox_f64(), chunk.get_nanbox_f64());
         replaced |= super::follow_replaced_state(s.get_nanbox_f64());
     }
+    super::read_more::hand_out_rest(s.get_nanbox_f64());
     if stream_hidden_ended(s.get_nanbox_f64())
         && pending_readable_chunk_count(s.get_nanbox_f64()) == 0
         && !readable_is_paused(s.get_nanbox_f64())
@@ -512,7 +551,9 @@ pub(super) fn flush_pending_readable_chunks(stream: f64) {
 }
 
 pub(super) fn readable_data_listener_added(stream: f64) {
-    if get_hidden_value(stream, hidden_readable_flag_key()).is_none() || readable_is_paused(stream)
+    if get_hidden_value(stream, hidden_readable_flag_key()).is_none()
+        || readable_is_paused(stream)
+        || super::read_more::has_rest(stream)
     {
         return;
     }
@@ -562,8 +603,12 @@ pub(super) fn schedule_readable_resume(stream: f64) {
     crate::builtins::js_queue_next_tick(closure as i64);
 }
 
+/// node's `pause()` does nothing on a destroyed stream, so a listener or a full
+/// pipe destination cannot stop the rest a failed `_read` left in the buffer.
 pub(super) fn pause_readable_stream(stream: f64) -> f64 {
-    if get_hidden_value(stream, hidden_readable_flag_key()).is_some() && !readable_is_paused(stream)
+    if get_hidden_value(stream, hidden_readable_flag_key()).is_some()
+        && !readable_is_paused(stream)
+        && !stream_destroyed(stream)
     {
         set_readable_flowing(stream, f64::from_bits(TAG_FALSE));
         let _ = emit_stream_event(stream, literal_string_value(b"pause"), &[]);
@@ -917,8 +962,13 @@ fn emit_readable_end(stream: f64, explicit_zero_read: bool) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(stream);
     let s = &stream;
+    // 'close' alone does not rule 'end' out: the one of a request that got a new
+    // state can come before the new data is read.
     if !has_truthy_hidden(s.get_nanbox_f64(), hidden_end_emitted_key())
+        && !super::read_more::read_failed(s.get_nanbox_f64())
         && !stream_errored(s.get_nanbox_f64())
+        && !(has_truthy_hidden(s.get_nanbox_f64(), Slot::CloseEmitted)
+            && readable_hidden_error(s.get_nanbox_f64()).is_some())
     {
         if pending_readable_chunk_count(s.get_nanbox_f64()) > 0 {
             if !readable_is_paused(s.get_nanbox_f64()) {
@@ -1088,7 +1138,7 @@ pub(super) fn drain_readable_from_events(stream: f64) {
                 chunk,
             );
             let chunk = value_at(i);
-            emit_readable_data_unchecked(s.get_nanbox_f64(), chunk);
+            emit_buffered_data(s.get_nanbox_f64(), chunk);
             if stream_destroyed(s.get_nanbox_f64()) {
                 emit_destroyed_tail = true;
             }
@@ -1160,12 +1210,14 @@ pub(super) fn stream_errored(stream: f64) -> bool {
 
 /// Whether a destroyed stream still hands out what it holds. In node a flow
 /// that is under way does so until `'error'` is emitted, so the data in front
-/// of a `push()` behind the end is not lost.
+/// of a `push()` behind the end is not lost. A failed `_read` is not asked
+/// here: `read_more::hand_out_rest` hands out what it left.
 fn hands_out_before_error(stream: f64) -> bool {
     stream_hidden_ended(stream)
         && stream_errored(stream)
         && readable_hidden_error(stream).is_none()
         && !has_truthy_hidden(stream, Slot::CloseEmitted)
+        && !super::read_more::read_failed(stream)
 }
 
 pub(super) fn hands_out_nothing(stream: f64) -> bool {
@@ -1744,13 +1796,22 @@ fn invoke_read_once_inner(stream: f64, emit_default_error: bool) {
         Slot::ReadableSync,
         f64::from_bits(TAG_TRUE),
     );
-    unsafe {
-        let _ = crate::closure::native_call_value_this(
+    let args = [size];
+    let result = crate::exception::catch_js_throw(|| unsafe {
+        crate::closure::native_call_value_this(
             read.get_nanbox_f64(),
             crate::closure::JsThis::from_f64(s.get_nanbox_f64()),
-            [size].as_ptr(),
+            args.as_ptr(),
             1,
-        );
+        )
+    });
+    if let Err(error) = result {
+        // A falsy value is no error: with `autoDestroy: false` nothing happens.
+        if stream_auto_destroy_enabled(s.get_nanbox_f64()) || crate::value::js_is_truthy(error) != 0
+        {
+            super::read_more::mark_read_failed(s.get_nanbox_f64());
+        }
+        super::proto_methods::error_or_destroy(s.get_nanbox_f64(), error);
     }
     set_hidden_value(
         s.get_nanbox_f64(),

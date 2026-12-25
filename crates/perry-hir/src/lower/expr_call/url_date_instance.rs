@@ -283,7 +283,7 @@ pub(super) fn try_url_date_weakref_instance(
                         let date_expr = lower_expr(ctx, &member.obj)?;
                         return Ok(Ok(Expr::DateToTimeString(Box::new(date_expr))));
                     }
-                    "toUTCString" | "toGMTString" => {
+                    "toUTCString" => {
                         let date_expr = lower_expr(ctx, &member.obj)?;
                         return Ok(Ok(Expr::DateToUTCString(Box::new(date_expr))));
                     }

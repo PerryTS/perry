@@ -532,8 +532,18 @@ fn mapped_arguments_parameter_is_excluded() {
 
 #[test]
 fn with_name_is_excluded() {
-    let src = "function f(o) { var x = 1; with (o) { x = 2; } return x; }\nf({});";
+    let src = "function f(o) { var x = 1; with (o) { x = x + 2; } return x; }\nf({});";
     check(webs_js(src, "f", &["x"]), "x: excluded(With)");
+}
+
+/// The write a `with` body leaves to the variable is one of its defs.
+#[test]
+fn with_write_joins_the_def_before_it() {
+    let src = "function f(o) { var x = 1; with (o) { x = 2; } return x; }\nf({});";
+    check(
+        webs_js(src, "f", &["x"]),
+        "x: [=1 =? | u0] dead(=undefined)",
+    );
 }
 
 #[test]

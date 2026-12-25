@@ -203,6 +203,17 @@ pub(super) fn lower_update(ctx: &mut LoweringContext, update: &ast::UpdateExpr) 
         // Simple identifier: x++ or ++x
         ast::Expr::Ident(ident) => {
             let name = ident.sym.to_string();
+            if !ctx.active_with_envs_for_ident(&name).is_empty() {
+                let read = lower_expr(ctx, arg)?;
+                return super::expr_assign::read_step_store(ctx, update, read, |ctx, value| {
+                    super::expr_assign::lower_ident_assignment(
+                        ctx,
+                        name,
+                        Box::new(value),
+                        update.span.lo.0,
+                    )
+                });
+            }
             let Some(id) = ctx.lookup_local(&name) else {
                 // `++x` / `x--` on a name with no lexical binding is a (sloppy)
                 // global property reference: read-modify-write globalThis[x] at

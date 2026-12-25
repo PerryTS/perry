@@ -70,6 +70,7 @@ impl<'a> Gen<'a> {
                 let c = self.class_value(mi, class_name);
                 let a = self.evaluate_all(fx, args);
                 let k = self.m.atom(method_name);
+                let c = self.callee_gate(fx, c);
                 self.mcall(c, Key::Named(k), a, vec![])
             }
             _ => unreachable!(
