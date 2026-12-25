@@ -212,7 +212,7 @@ fn constructed(hir: &Module) -> (HashSet<u32>, HashSet<u32>) {
 }
 pub(crate) fn collect(
     hir: &Module,
-    facts_constructed: &std::collections::BTreeSet<u32>,
+    facts_constructed: &dyn crate::read_log::AskedIds,
     func_names: &HashMap<u32, String>,
     prefix_name: &str,
     globals: &HashMap<u32, String>,
@@ -233,9 +233,7 @@ pub(crate) fn collect(
             slot: 0,
         })
     };
-    let (mut constructed_functions, mut constructed_closures) = constructed(hir);
-    constructed_functions.extend(facts_constructed);
-    constructed_closures.extend(facts_constructed);
+    let (constructed_functions, constructed_closures) = constructed(hir);
     let mut plans = Vec::new();
     for f in &hir.functions {
         if !f.is_async && !f.is_generator {
@@ -247,7 +245,7 @@ pub(crate) fn collect(
             if let Some(p) = plan(
                 format!("__perry_wrap_{symbol}"),
                 &f.body,
-                constructed_functions.contains(&f.id),
+                constructed_functions.contains(&f.id) || facts_constructed.contains(&f.id),
                 &global,
             ) {
                 plans.push(p);
@@ -293,7 +291,7 @@ pub(crate) fn collect(
             if let Some(p) = plan(
                 crate::fn_info::closure_body_symbol(prefix_name, *id),
                 body,
-                constructed_closures.contains(id),
+                constructed_closures.contains(id) || facts_constructed.contains(id),
                 operand,
             ) {
                 plans.push(p);

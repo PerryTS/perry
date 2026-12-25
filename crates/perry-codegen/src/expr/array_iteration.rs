@@ -8,26 +8,26 @@
 /// The whole-program facts (#13645) clear a bit the census sets when compiled
 /// code provably never writes what it guards.
 pub(crate) fn array_iteration_facts(wpfacts: &crate::codegen::ElisionFacts) -> u32 {
-    if wpfacts.array_iteration_unwritten {
+    if wpfacts.array_iteration_unwritten.get() {
         crate::verify_facts::consumed(crate::verify_facts::Fact::ArrayIteration, || {
             serde_json::json!({})
         });
     }
-    if wpfacts.array_iterator_close_unwritten {
+    if wpfacts.array_iterator_close_unwritten.get() {
         crate::verify_facts::consumed(crate::verify_facts::Fact::IteratorClose, || {
             serde_json::json!({})
         });
     }
     let names = crate::program_patched_proto_methods();
     let mut facts = 0;
-    if !wpfacts.array_iteration_unwritten
+    if !wpfacts.array_iteration_unwritten.get()
         && names
             .iter()
             .any(|n| n == perry_hir::patched_builtins::ARRAY_ITERATOR_WRITABLE)
     {
         facts |= 1;
     }
-    if !wpfacts.array_iterator_close_unwritten
+    if !wpfacts.array_iterator_close_unwritten.get()
         && names
             .iter()
             .any(|n| n == perry_hir::patched_builtins::ARRAY_ITERATOR_PROTO_REACHABLE)

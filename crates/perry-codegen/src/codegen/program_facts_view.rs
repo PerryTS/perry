@@ -10,7 +10,10 @@
 //!   section the runtime checks its dynamic operations against. Release
 //!   builds carry no section.
 
+use std::collections::BTreeMap;
+
 use crate::module::LlModule;
+use crate::read_log::{hash_of, note, Fact, KeySet, Query, Table};
 
 /// The module's view. Slice 2 adds `elision`: the receiver facts of this
 /// module's bindings and the layout facts of the classes they can hold,
@@ -20,7 +23,6 @@ use crate::module::LlModule;
 pub struct ProgramFactsView {
     /// Observational diagnostics; excluded from every emitted-code digest.
     pub fallback: std::sync::Arc<crate::fallback_diag::Facts>,
-    pub digest: u64,
     /// Known body classifications; absent without the verification mode.
     pub verification_bodies:
         Option<std::sync::Arc<std::collections::BTreeMap<(u32, String), bool>>>,
@@ -35,6 +37,20 @@ pub struct ProgramFactsView {
     pub realm_reach: Option<std::sync::Arc<perry_hir::realm_reach::RealmReach>>,
     pub contract_section: std::sync::Arc<Vec<u8>>,
     pub elision: std::sync::Arc<ElisionFacts>,
+}
+
+impl ProgramFactsView {
+    /// The facts' answer to a question a module noted ([`crate::read_log`]);
+    /// `None`: not a question to them.
+    pub(crate) fn answer(&self, query: &Query) -> Option<u64> {
+        if let Query::InactiveBody(id, name) = query {
+            let module = self.verification_module.as_deref().unwrap_or_default();
+            return Some(hash_of(&self.verification_bodies.as_ref().is_some_and(
+                |bodies| crate::verify_facts::is_inactive(module, bodies, *id, name),
+            )));
+        }
+        self.elision.answer(query)
+    }
 }
 
 /// What a binding (a local, or a function's `this`) can hold: instances of
@@ -388,7 +404,9 @@ pub struct DirectAbi {
 }
 
 /// The kind of a named accessor site (`ElisionFacts::accessors`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum AccessorKind {
     /// An ordinary `o.k` read.
     Get,
@@ -424,192 +442,234 @@ pub struct ClassMethodCall {
     pub absent: Vec<u32>,
 }
 
+/// The facts store: each field is a [`Table`], [`KeySet`] or [`Fact`] that
+/// notes what it is asked (`crate::read_log`) under the field's own number.
+/// `own` fields hold what the module's lowering derived itself; the store
+/// never fills them.
+macro_rules! facts_store {
+    (
+        $(#[$meta:meta])*
+        pub struct $name:ident {
+            $( $(#[$doc:meta])* pub $field:ident: $kind:ident<$($arg:ty),+>, )*
+        }
+        own {
+            $( $(#[$own_doc:meta])* pub $own:ident: $own_ty:ty, )*
+        }
+    ) => {
+        /// The number of each field in the log, after the class layout tables'.
+        #[allow(non_camel_case_types)]
+        #[derive(Clone, Copy)]
+        #[repr(u8)]
+        pub enum FactsTable {
+            LayoutTables = 31,
+            $( $field, )*
+        }
+
+        $(#[$meta])*
+        pub struct $name {
+            $( $(#[$doc])* pub $field: $kind<$($arg,)+ { FactsTable::$field as u8 }>, )*
+            $( $(#[$own_doc])* pub $own: $own_ty, )*
+        }
+
+        impl $name {
+            /// The answer to a question a module noted; `None`: not a question
+            /// to these facts.
+            fn answer_field(&self, table: u8, query: &Query) -> Option<u64> {
+                $( if table == FactsTable::$field as u8 {
+                    return self.$field.answer_noted(query);
+                } )*
+                None
+            }
+        }
+    };
+}
+
+facts_store! {
 /// The slice-2 elision inputs of one module.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ElisionFacts {
-    pub dynamic_code_reach: perry_hir::dynamic_code::DynamicCodeReach,
     /// Verification only. A missing entry makes no claim, an empty set
     /// claims the continuation never receives a value.
-    pub resume_inputs: std::collections::BTreeMap<u32, FactsResume>,
+    pub resume_inputs: Table<u32, FactsResume>,
     /// Local id → receiver facts.
-    pub locals: std::collections::BTreeMap<u32, FactsRecv>,
+    pub locals: Table<u32, FactsRecv>,
     /// HIR function id → receiver facts of its `this`.
-    pub this_of: std::collections::BTreeMap<u32, FactsRecv>,
+    pub this_of: Table<u32, FactsRecv>,
     /// Local id → the bodies it holds, when it holds nothing else (FVA): a
     /// call through it is a call of them.
-    pub local_bodies: std::collections::BTreeMap<u32, Vec<FactsBody>>,
+    pub local_bodies: Table<u32, Vec<FactsBody>>,
     /// Local id → the class id of the one class object it holds, when it
     /// holds nothing else (FVA 3.4): `x.k(...)` is `C.k(...)`.
-    pub local_classes: std::collections::BTreeMap<u32, u32>,
+    pub local_classes: Table<u32, u32>,
     /// R-NEW-CLASS: `new f(..)` byte offset -> the class id of the one class
     /// object its callee holds at every copy, nothing else (wpfacts
     /// `ModuleBindings::new_classes`): the construct is that class's.
-    pub new_classes: std::collections::BTreeMap<u32, u32>,
+    pub new_classes: Table<u32, u32>,
     /// HIR function ids of this module some `new f(..)` of the program, in
     /// any module, may construct (wpfacts `ModuleBindings::constructed`). It
     /// chooses which bodies arm a function constructor's run
     /// (`layout_desc::function_families`), whose run-time check is the proof.
-    pub constructed: std::collections::BTreeSet<u32>,
-    pub indexed_owners: std::collections::BTreeMap<u32, FactsIndexedOwner>,
-    pub number_inputs: std::collections::BTreeSet<u32>,
+    pub constructed: KeySet<u32>,
+    pub indexed_owners: Table<u32, FactsIndexedOwner>,
+    pub number_inputs: KeySet<u32>,
     /// Locals that hold only Numbers and `undefined` (at least a Number):
     /// their ToInt32 runs no user code (`expr::int32_shadow`).
-    pub undef_number_inputs: std::collections::BTreeSet<u32>,
+    pub undef_number_inputs: KeySet<u32>,
     /// The interval of such a binding that also holds `undefined`: every
     /// Number it holds is an integer in it, never `-0` (`BindingFacts::int_range`).
-    pub undef_integer_ranges: std::collections::BTreeMap<u32, (i64, i64)>,
+    pub undef_integer_ranges: Table<u32, (i64, i64)>,
     /// Number bindings whose every value is an int32 (the wpfacts interval
     /// proof, `BindingFacts::int_range`), never an observable `-0`.
-    pub int32_inputs: std::collections::BTreeSet<u32>,
+    pub int32_inputs: KeySet<u32>,
     /// R-TOINT-USES (wpfacts `toint_uses`): bindings that hold integer
     /// Numbers inside the int32 range, `undefined` or `null`, and whose every
     /// read is a use ToInt32 of the value answers alike (a bitwise operand, a
     /// truthiness test, `==`/`===` against a nonzero int32 literal).
-    pub toint32_inputs: std::collections::BTreeSet<u32>,
+    pub toint32_inputs: KeySet<u32>,
     /// −0 tolerance (wpfacts PR D): the `int32_inputs` whose values may hold
     /// a `-0` no use observes (`BindingFacts::zero_tol`). Check mode admits
     /// `-0` entering their slot, and a sign-observing operation reading one
     /// is a false proof (`verify_facts::zero_sign`).
-    pub zero_tolerant_locals: std::collections::BTreeSet<u32>,
+    pub zero_tolerant_locals: KeySet<u32>,
     /// Some Array element node keeps its interval by −0 tolerance
     /// (`ProgramFacts::zero_sign_tolerated_elems`): check mode's I32
     /// element witness admits `-0` (the element rep carries no bit).
-    pub zero_tolerant_elems: bool,
+    pub zero_tolerant_elems: Fact<bool>,
     /// Check mode (VFZERO1, wpfacts `zero_absorbs`): the `+`/`-`/`*` sites,
     /// `(byte offset, operator, nest)`, whose result the zero-sign solve
     /// claimed never `-0` over a tolerated operand, with the side mask of
     /// those operands (1 left, 2 right). `verify_facts::zero_sign::absorb`
     /// tests the claim where the operation runs.
-    pub zero_absorbs: std::collections::BTreeMap<(u32, u8, u8), u8>,
+    pub zero_absorbs: Table<(u32, u8, u8), u8>,
     /// The families `family_reach` says are never created or observed
     /// (`FamilyReach::never`, a bit per family in table order); 0 without
     /// the fact. Check mode's family claim only: no lowering reads it.
-    pub family_never: u64,
+    pub family_never: Fact<u64>,
     /// (class id, key) of the fields whose nodes keep an int32 interval by
     /// −0 tolerance (wpfacts `FieldFacts::zero_tol`): the field-rep witness
     /// admits `-0` for them only.
-    pub zero_tolerant_fields: std::collections::BTreeSet<(u32, String)>,
+    pub zero_tolerant_fields: KeySet<(u32, String)>,
     /// Local id → the representation the whole-program facts give it
     /// (`internals/representation.md` §3, wpfacts `BindingFacts::rep`). A local the
     /// facts cover takes exactly this one; codegen does not choose.
-    pub local_reps: std::collections::BTreeMap<u32, FactsRep>,
+    pub local_reps: Table<u32, FactsRep>,
     /// The `int32_inputs` whose interval is non-negative.
-    pub nonneg_int32_inputs: std::collections::BTreeSet<u32>,
+    pub nonneg_int32_inputs: KeySet<u32>,
     /// Each of the `int32_inputs` with its interval (wpfacts
     /// `BindingFacts::int_range`): every value the binding ever holds lies
     /// in it. Codegen's range proofs read it for a proven int32 `let`
     /// (`expr::range_facts::facts_local_range`).
-    pub int32_ranges: std::collections::BTreeMap<u32, (i64, i64)>,
+    pub int32_ranges: Table<u32, (i64, i64)>,
     /// The interval of each local the facts give `I64` (wpfacts
     /// `BindingFacts::int_range`, inside ±(2^53 - 1)).
-    pub int64_ranges: std::collections::BTreeMap<u32, (i64, i64)>,
+    pub int64_ranges: Table<u32, (i64, i64)>,
     /// The interval of each `number_inputs` binding with an interval proof
     /// (wpfacts `BindingFacts::int_range`): every value it holds is an
     /// integer Number in it (`collectors::bigint64_locals`).
-    pub integer_ranges: std::collections::BTreeMap<u32, (i64, i64)>,
+    pub integer_ranges: Table<u32, (i64, i64)>,
     /// R-KEY-INTEGRAL: Number bindings with an interval proof that reaches
     /// past ±2^53 (wpfacts `BindingFacts::int_range`, a bound is ±`BIG`): every
     /// value is an integer Number, finite; never NaN or an infinity. A
     /// typed-array key of one converts once (`expr::typed_element`
     /// `integral_key`).
-    pub integral_inputs: std::collections::BTreeSet<u32>,
+    pub integral_inputs: KeySet<u32>,
     /// Local id → it holds only strings and ordinary Arrays: `x.length` is a
     /// Number.
-    pub length_number_inputs: std::collections::BTreeSet<u32>,
+    pub length_number_inputs: KeySet<u32>,
     /// Locals whose every value is an `arguments` object (wpfacts
     /// `BindingFacts::args_only`): their `x.length` and `x[i]` reads take
     /// the arm the birth word guards (`expr::index_get::arguments_rep`).
-    pub arguments_locals: std::collections::BTreeSet<u32>,
+    pub arguments_locals: KeySet<u32>,
     /// Local id → the one constant `length` of every value it holds: each
     /// is a program Array literal whose birth length never moves (wpfacts
     /// `BindingFacts::const_length`).
-    pub const_length_inputs: std::collections::BTreeMap<u32, i64>,
+    pub const_length_inputs: Table<u32, i64>,
     /// Locals that are a rooted `const` holding only immutable program
     /// Arrays (wpfacts `BindingFacts::immutable_array`): every read that
     /// yields a value yields an Array nothing writes after its birth.
-    pub immutable_arrays: std::collections::BTreeSet<u32>,
+    pub immutable_arrays: KeySet<u32>,
     /// Locals whose every value is `true` or `false` (wpfacts
     /// `BindingFacts::booleans`): the truthiness of a read is one compare
     /// (`expr::booleans`).
-    pub boolean_locals: std::collections::BTreeSet<u32>,
+    pub boolean_locals: KeySet<u32>,
     /// Locals whose every value is `true`, `false`, `undefined` or `null`
     /// (wpfacts `BindingFacts::nullish_booleans`): the truthiness of a read
     /// is one compare (`expr::booleans`).
-    pub nullish_boolean_locals: std::collections::BTreeSet<u32>,
+    pub nullish_boolean_locals: KeySet<u32>,
     /// Rule R-TYPEOF-SET (wpfacts `BindingFacts::typeof_kinds`): locals
     /// whose every object is a plain program object (a `POINTER_TAG` word
     /// without [[Call]]), with their primitive kinds (wpfacts `model::prim`
     /// bits): `typeof` of a read is a tag test (`expr::typeof_set`).
-    pub typeof_locals: std::collections::BTreeMap<u32, u16>,
+    pub typeof_locals: Table<u32, u16>,
     /// Rule R-SITE-ARR-NULLISH (wpfacts `site_reps`): by `element_offset`,
     /// the `Arr` rep of an element read's receiver at the site, and whether
     /// it may also be `undefined`/`null` (`index_get::proven_array`).
-    pub site_arr_reps: std::collections::BTreeMap<u32, (FactsArrRep, bool)>,
+    pub site_arr_reps: Table<u32, (FactsArrRep, bool)>,
     /// Locals whose Arrays keep their length while the function that
     /// declares them runs (wpfacts `BindingFacts::stable_length`), with
     /// `stable_front` (`expr::held_len`).
-    pub stable_length_locals: std::collections::BTreeMap<u32, bool>,
+    pub stable_length_locals: Table<u32, bool>,
     /// Locals whose Arrays change their length, in the functions that can
     /// name them, only through that name (wpfacts
     /// `BindingFacts::named_length`; `stmt::loops::named_len`).
-    pub named_length_locals: std::collections::BTreeSet<u32>,
+    pub named_length_locals: KeySet<u32>,
     /// For-of record sources that hold only sync generator objects whose
     /// iteration protocol is the intrinsic one (wpfacts
     /// `BindingFacts::generator_source`): the loop steps resume the
     /// generator body directly (`array_record_stack`).
-    pub generator_sources: std::collections::BTreeSet<u32>,
+    pub generator_sources: KeySet<u32>,
     /// What each located read or call may evaluate to (wpfacts
     /// `value_kinds`, `perry_hir::ValueKinds`), by position and site key. Only
     /// `PERRY_VERIFY_FACTS=1` reads it (`verify_facts::value_kinds`).
-    pub value_kinds: std::collections::BTreeMap<(u32, String), u16>,
+    pub value_kinds: Table<(u32, String), u16>,
     /// Quiet sites (wpfacts `quiet_sites`; `crate::quiet`): the named reads
     /// (byte offset, key) and element sites (`element_offset`) that run no
     /// program code, the named reads and element reads whose value is a
     /// primitive, and the locals that hold a primitive and no object.
-    pub quiet_reads: std::collections::BTreeSet<(u32, String)>,
+    pub quiet_reads: KeySet<(u32, String)>,
     /// Method sites (wpfacts `method_sites`; `crate::method_site`): what the
     /// solve proves of a by-name method call's receiver values, by the
     /// site's key and the method name (`perry_hir::folded_call::SITE_*` bits).
-    pub method_sites: std::collections::BTreeMap<(perry_hir::folded_call::Site, String), u16>,
-    pub quiet_elements: std::collections::BTreeSet<u32>,
+    pub method_sites: Table<(perry_hir::folded_call::Site, String), u16>,
+    pub quiet_elements: KeySet<u32>,
     /// Primitive keys that cannot intercept a typed-array store.
-    pub quiet_ta_store_keys: std::collections::BTreeSet<u32>,
-    pub numeric_ta_store_keys: std::collections::BTreeSet<u32>,
+    pub quiet_ta_store_keys: KeySet<u32>,
+    pub numeric_ta_store_keys: KeySet<u32>,
     /// Rule R-TA-KEY-MISS (wpfacts `ModuleBindings::ta_key_miss`): element
     /// reads whose key may be `undefined` and then misses, running no code.
-    pub ta_key_miss: std::collections::BTreeSet<u32>,
+    pub ta_key_miss: KeySet<u32>,
     /// Typed-array element sites (wpfacts `ta_elements`, R-TA-SITE): by
     /// `element_offset`, the owner kind every receiver value of the site
     /// has, with bit 0x80 when it may also be `null` or `undefined`
     /// (R-TA-SITE-NULLISH; `expr::typed_element::site_proof`).
-    pub ta_elements: std::collections::BTreeMap<u32, u8>,
+    pub ta_elements: Table<u32, u8>,
     /// R-TA-VIEW: the `ta_elements` sites whose receiver may be a
     /// `subarray` view of an owner of the site's kind
     /// (`expr::typed_element::site_view`).
-    pub ta_view_elements: std::collections::BTreeSet<u32>,
-    pub primitive_reads: std::collections::BTreeSet<(u32, String)>,
-    pub primitive_elements: std::collections::BTreeSet<u32>,
-    pub primitive_locals: std::collections::BTreeSet<u32>,
+    pub ta_view_elements: KeySet<u32>,
+    pub primitive_reads: KeySet<(u32, String)>,
+    pub primitive_elements: KeySet<u32>,
+    pub primitive_locals: KeySet<u32>,
     /// Class fields (class id, key) every store of the program puts only
     /// Booleans into (wpfacts `FieldFacts::booleans`,
     /// `FieldProof::booleans`).
-    pub boolean_fields: std::collections::BTreeSet<(u32, String)>,
+    pub boolean_fields: KeySet<(u32, String)>,
     /// Class fields (class id, key) every store puts only `true`, `false`,
     /// `undefined` or `null` into (wpfacts `FieldFacts::nullish_booleans`).
-    pub nullish_boolean_fields: std::collections::BTreeSet<(u32, String)>,
+    pub nullish_boolean_fields: KeySet<(u32, String)>,
     /// Class ids of the literal-shape classes whose template the facts admit
     /// as a value record (VR-2, `PERRY_FACTS_VALUE_RECORDS=1`):
     /// check mode claims their instances at birth and witnesses every
     /// compiled identity comparison (`expr/record_witness.rs`). Empty with
     /// the switch off.
-    pub record_classes: std::collections::BTreeSet<u32>,
+    pub record_classes: KeySet<u32>,
     /// Local id → the value record it holds (wpfacts `Rep::Record` of the
     /// binding, VR-3a): its fields by value (`value_records`).
     /// Empty with `PERRY_FACTS_VALUE_RECORDS` off.
-    pub record_locals: std::collections::BTreeMap<u32, FactsRecRep>,
+    pub record_locals: Table<u32, FactsRecRep>,
     /// Template id → the layout of an admitted value record that some
     /// `record_locals` entry names.
-    pub record_layouts: std::collections::BTreeMap<u32, FactsRecordLayout>,
+    pub record_layouts: Table<u32, FactsRecordLayout>,
     /// Value records VR-4b (wpfacts `records::export`): what holds a record
     /// array, a `GC_TYPE_RECORD_ARRAY` whose elements are records of the
     /// named template (its layout is in `record_layouts`), inline. A binding
@@ -618,145 +678,138 @@ pub struct ElisionFacts {
     /// (local id), of a named store (its element offset), of a class field
     /// initializer (class id, field): the births. Only the record-array
     /// intrinsics touch such an array (`value_records`).
-    pub record_array_locals: std::collections::BTreeMap<u32, u32>,
-    pub record_array_reads: std::collections::BTreeMap<(u32, String), u32>,
-    pub record_array_birth_locals: std::collections::BTreeMap<u32, u32>,
-    pub record_array_birth_stores: std::collections::BTreeMap<u32, u32>,
-    pub record_array_birth_fields: std::collections::BTreeMap<(u32, String), u32>,
-    /// VR-3b, filled by the `value_records` rewrite of this module (not by
-    /// the driver): function id → its record parameters and result; the
-    /// aggregate temporary of a record-returning typed call → the lanes its
-    /// result is written to; template → how its copy is written.
-    pub record_fns: std::collections::BTreeMap<u32, FactsRecordFn>,
-    pub record_aggs: std::collections::BTreeMap<u32, FactsRecordLanes>,
-    pub record_births: std::collections::BTreeMap<u32, FactsRecordBirth>,
+    pub record_array_locals: Table<u32, u32>,
+    pub record_array_reads: Table<(u32, String), u32>,
+    pub record_array_birth_locals: Table<u32, u32>,
+    pub record_array_birth_stores: Table<u32, u32>,
+    pub record_array_birth_fields: Table<(u32, String), u32>,
     /// Local id → the constant contents of every value it holds: such a
     /// local whose Arrays are all born from literals of these constant
     /// Numbers, as bit patterns (wpfacts `BindingFacts::const_elems`).
-    pub const_arrays: std::collections::BTreeMap<u32, Vec<u64>>,
+    pub const_arrays: Table<u32, Vec<u64>>,
     /// Method call byte offset → each argument's integer interval at the
     /// call (wpfacts `ModuleBindings::call_arg_ranges`).
-    pub call_arg_ranges: std::collections::BTreeMap<u32, Vec<Option<(i64, i64)>>>,
+    pub call_arg_ranges: Table<u32, Vec<Option<(i64, i64)>>>,
     /// Method call byte offsets whose result is a Number at every copy
     /// (wpfacts `ModuleBindings::number_calls`, `facts_rep::number_call`).
-    pub number_calls: std::collections::BTreeSet<u32>,
+    pub number_calls: KeySet<u32>,
     /// Call span (`Expr::Call::byte_offset`, `byte_end`) → the primitive
     /// kinds (a wpfacts `prim` mask) its result holds at every copy, and
     /// nothing else (wpfacts `ModuleBindings::call_kinds`,
     /// `expr::facts_string`).
-    pub call_kinds: std::collections::BTreeMap<(u32, u32), u16>,
+    pub call_kinds: Table<(u32, u32), u16>,
     /// `IndexGet::element_offset` → the read's receivers are program Arrays
     /// whose storage never moves (wpfacts `ModuleBindings::element_reads`,
     /// `expr::index_get::proven_array`).
-    pub element_reads: std::collections::BTreeMap<u32, FactsElementRead>,
+    pub element_reads: Table<u32, FactsElementRead>,
     /// Method call byte offset → the call is a field element read of its
     /// receiver (wpfacts `ModuleBindings::field_read_calls`, b1).
-    pub field_read_calls: std::collections::BTreeMap<u32, FactsFieldReadCall>,
+    pub field_read_calls: Table<u32, FactsFieldReadCall>,
     /// P2: typed signatures by HIR function id (wpfacts
     /// `ModuleBindings::signatures`).
-    pub signatures: std::collections::BTreeMap<u32, FactsSignature>,
+    pub signatures: Table<u32, FactsSignature>,
     /// P2: call byte offset -> the one same-module body (HIR function id) a
     /// typed entry serves (wpfacts `typed_calls`).
-    pub typed_calls: std::collections::BTreeMap<u32, u32>,
+    pub typed_calls: Table<u32, u32>,
     /// Element reads (by `element_offset`) whose value the facts prove a
     /// plain Number; `true` when it may also be `undefined` (wpfacts
     /// `canonical_numbers`, P3 B1).
-    pub number_element_reads: std::collections::BTreeMap<u32, bool>,
+    pub number_element_reads: Table<u32, bool>,
     /// The `number_element_reads` whose Numbers are all int32s (wpfacts
     /// `int32_element_reads`): `expr::int32_operand` converts such a value
     /// with one truncation.
-    pub int32_element_reads: std::collections::BTreeSet<u32>,
+    pub int32_element_reads: KeySet<u32>,
     /// Check mode: element reads (by `element_offset`) whose past-the-end
     /// `undefined` the facts withheld, with the least length lower bound of
     /// their receivers (wpfacts `ModuleBindings::element_floors`, PR-C1;
     /// `expr::index_get::elem_floor`).
-    pub element_floors: std::collections::BTreeMap<u32, u32>,
+    pub element_floors: Table<u32, u32>,
     /// Module binding (local id) → the one integer Number it holds for the
     /// whole program (wpfacts `ModuleBindings::const_numbers`, N6): a read
     /// of its module global is that constant (`expr::literals_vars::facts_const_number`).
-    pub const_numbers: std::collections::BTreeMap<u32, i64>,
+    pub const_numbers: Table<u32, i64>,
     /// Element reads (by `element_offset`) whose key is an integer Number at
     /// every copy, with its interval (wpfacts `ModuleBindings::element_keys`,
     /// PR-C2; `expr::index_get::proven_array`).
-    pub element_keys: std::collections::BTreeMap<u32, (i64, i64)>,
+    pub element_keys: Table<u32, (i64, i64)>,
     /// Element sites (reads and stores, by `element_offset`) whose key is an
     /// integer Number inside the int32 range at every copy, with its
     /// interval (wpfacts `ModuleBindings::key_signs`;
     /// `expr::index_key::key_fact`).
-    pub key_signs: std::collections::BTreeMap<u32, (i64, i64)>,
+    pub key_signs: Table<u32, (i64, i64)>,
     /// Element sites (reads and stores, by `element_offset`) whose key is a
     /// non-negative integer Number at every copy and may lie past the int32
     /// range, with its interval (wpfacts `ModuleBindings::wide_keys`;
     /// `expr::index_key::split_key_fact`).
-    pub wide_keys: std::collections::BTreeMap<u32, (i64, i64)>,
+    pub wide_keys: Table<u32, (i64, i64)>,
     /// Index stores (by `element_offset`) whose key the facts took to be at
     /// most the Array's length when the store runs (wpfacts
     /// `ModuleBindings::inbounds_stores`): no lowering reads it; check mode
     /// tests the claim (`array_rep::witness_in_bounds_store`).
-    pub inbounds_stores: std::collections::BTreeSet<u32>,
+    pub inbounds_stores: KeySet<u32>,
     /// In-bounds reads (by `element_offset`; wpfacts
     /// `ModuleBindings::inbounds_reads`): the key is an integer in
     /// `[0, length)` of the Array read; `true` when the slot is a present
     /// element too (`index_get::proven_array::RepRead::kept`).
-    pub inbounds_reads: std::collections::BTreeMap<u32, bool>,
+    pub inbounds_reads: Table<u32, bool>,
     /// The read and call sites the solve judges dead (wpfacts
     /// `Verdict::Dead`: no value reaches the receiver, so the site never
     /// runs), as (SWC 1-based start, key). Only `PERRY_VERIFY_FACTS=1` reads
     /// it: each such site reports and exits when reached
     /// (`verify_facts::dead_site`).
-    pub dead_sites: std::collections::BTreeSet<(u32, String)>,
+    pub dead_sites: KeySet<(u32, String)>,
     /// I32 at rest, PR B (wpfacts `ModuleBindings::rest_reads` /
     /// `rest_writes` / `rest_births`; `expr::rest_elems`): element reads and
     /// stores (by `element_offset`) whose every receiver is an at-rest
     /// Array, with the least floor of those Arrays, and the `fill` call
     /// offsets of at-rest births. `rest_reserves`: the births that reserve
     /// a capacity (wpfacts `rest_elems::reserve`), with it.
-    pub rest_reads: std::collections::BTreeMap<u32, u32>,
-    pub rest_writes: std::collections::BTreeMap<u32, u32>,
-    pub rest_births: std::collections::BTreeSet<u32>,
-    pub rest_reserves: std::collections::BTreeMap<u32, u32>,
+    pub rest_reads: Table<u32, u32>,
+    pub rest_writes: Table<u32, u32>,
+    pub rest_births: KeySet<u32>,
+    pub rest_reserves: Table<u32, u32>,
     /// Local id of a `let x = []` → the slots its birth reserves (wpfacts
     /// `list_caps`: a list a repeated push reaches, or one with a static
     /// push bound). Empty with `PERRY_LIST_BIRTH_CAPACITY=0`.
-    pub list_capacities: std::collections::BTreeMap<u32, u32>,
+    pub list_capacities: Table<u32, u32>,
     /// The fill pushes of at-rest push-filled births (wpfacts
     /// `ModuleBindings::rest_pushes`; `expr::rest_elems::push_len`): the
     /// byte offset of a push's receiver `this.k`, with the Array's final
     /// length.
-    pub rest_pushes: std::collections::BTreeMap<u32, u32>,
+    pub rest_pushes: Table<u32, u32>,
     /// The receiver `this.k` of every fill push (wpfacts
     /// `ModuleBindings::fill_push_recvs`), by its byte offset: a read of the
     /// Array while it is being born.
-    pub fill_push_recvs: std::collections::BTreeSet<u32>,
+    pub fill_push_recvs: KeySet<u32>,
     /// The fill births (wpfacts `ModuleBindings::fill_births`;
     /// `expr::fill_birth`): the `fill` call offset of a fused fill `new
     /// Array(k).fill(v)` that is one birth, with its length `k`.
-    pub fill_births: std::collections::BTreeMap<u32, u32>,
+    pub fill_births: Table<u32, u32>,
     /// I32 at rest, PR C: every key some class stores in an I32 lane
     /// (`FactsField::rest`): each site of such a key is lowered by
     /// `expr::rest_fields`, before every other tier.
-    pub rest_keys: std::collections::BTreeSet<String>,
+    pub rest_keys: KeySet<String>,
     /// The named reads (by byte offset, this module's) whose receiver may
     /// hold an instance with an I32 lane at the read's key, with the lane's
     /// slot when every receiver value is such an instance at that slot or
     /// nullish (`u32::MAX` otherwise; wpfacts `ModuleBindings::
     /// rest_lane_reads`): every other read of a lane key that has an offset
     /// sees no lane and keeps its ordinary tiers.
-    pub rest_lane_reads: std::collections::BTreeMap<u32, u32>,
-    pub indexed_metadata_pristine: bool,
+    pub rest_lane_reads: Table<u32, u32>,
+    pub indexed_metadata_pristine: Fact<bool>,
     /// GUARDS1 class 3: compiled code never writes a typed view's metadata
     /// accessors on a typed-array or Buffer prototype nor relinks one
     /// (wpfacts `typed_metadata_written`), and no interpreted code runs: the
     /// runtime's `PERRY_TYPED_NAMED_PROPS_INVALIDATED` is never set, so the
     /// typed metadata fast paths test nothing
     /// (`property_get::typed_named::emit_named_props_pristine`).
-    pub typed_metadata_unwritten: bool,
-    pub numeric_functions: std::collections::BTreeMap<u32, FactsNumericFunction>,
+    pub typed_metadata_unwritten: Fact<bool>,
+    pub numeric_functions: Table<u32, FactsNumericFunction>,
     /// Class id → its own statics that hold their definition for the
     /// program's life (FVA 3.4): a call of one is its declaration, unguarded.
-    pub class_statics: std::collections::BTreeMap<u32, Vec<String>>,
+    pub class_statics: Table<u32, Vec<String>>,
     /// Class id → layout facts (prefix-stable classes only).
-    pub classes: std::collections::BTreeMap<u32, FactsClass>,
+    pub classes: Table<u32, FactsClass>,
     /// Class id → the class ids of its parent chain as the facts see it
     /// (wpfacts `TemplateFacts::ancestors`, the leaf's parent first), for a
     /// prefix-stable class with a class parent; no entry: no class parent.
@@ -764,70 +817,70 @@ pub struct ElisionFacts {
     /// which no family chain holds. A family class's direct field access
     /// (D-CG1) requires its family parent chain to be this chain
     /// (`wpfacts_access::family_slot`).
-    pub class_ancestors: std::collections::BTreeMap<u32, Vec<u32>>,
+    pub class_ancestors: Table<u32, Vec<u32>>,
     /// Contract build: every elided site asserts its facts at run time.
-    pub contracts: bool,
+    pub contracts: Fact<bool>,
     /// MATHC1 (`PatchedBuiltins::namespace_pairs_by_verdict`): each
     /// namespace pair `NamespacePatched(ns) ? generic : intrinsic` is lowered
     /// as one arm, the intrinsic when `native_member_calls` proves the
     /// generic call reads the original builtin, else the generic call.
-    pub namespace_pair_arms: bool,
+    pub namespace_pair_arms: Fact<bool>,
     /// Compiled code never writes `%Function.prototype%.bind`, `.name` or
     /// `.length` (wpfacts `fnproto_bind_written`): a `bind` site on a
     /// base-shape function needs no `Pristine(Function)` test (`expr/function_bind.rs`).
-    pub fnproto_bind_unwritten: bool,
+    pub fnproto_bind_unwritten: Fact<bool>,
     /// #13645: compiled code never changes which `@@iterator` an array
     /// finds (wpfacts `array_iteration_written`); interpreted code writes
     /// none (owner rule 2026-11-29): array iteration needs no iteration-member read
     /// (`expr::array_iteration_facts`).
-    pub array_iteration_unwritten: bool,
+    pub array_iteration_unwritten: Fact<bool>,
     /// #13645: `%ArrayIteratorPrototype%` and its chain never gain or change
     /// `next` or `return` (wpfacts `array_iterator_close_written`); interpreted
     /// code writes none: an array record never checks `next`, and its
     /// IteratorClose finds no `return` (the closing of an array record is
     /// unobservable and emitted as nothing).
-    pub array_iterator_close_unwritten: bool,
+    pub array_iterator_close_unwritten: Fact<bool>,
     /// Whole-program constructor heritage proofs, keyed by class identity:
     /// the class the evaluated `extends` value is (`None`: no class parent).
-    pub super_unrelinked: std::collections::BTreeMap<u32, Option<u32>>,
+    pub super_unrelinked: Table<u32, Option<u32>>,
     /// Compiled code cannot replace Function.prototype.call/apply.
-    pub fnproto_borrow_unwritten: bool,
+    pub fnproto_borrow_unwritten: Fact<bool>,
     /// The source offsets (the callee read's, as the solver records a call
     /// site) of this module's method calls whose verdict is
     /// `Verdict::NativeMember`: the member they read is proven to be the
     /// intrinsic. A host-object call (`console.log(...)`) binds to the
     /// intrinsic only here; every other one reads the property and calls it.
-    pub native_member_calls: std::collections::BTreeSet<u32>,
+    pub native_member_calls: KeySet<u32>,
     /// The `X.call(..)` / `X.apply(..)` sites of `native_member_calls` whose
     /// intrinsic is `Function.prototype`'s own `call` / `apply` (wpfacts
     /// `function_member_calls_of`), not another builtin's member of that
     /// name (`Reflect.apply`).
-    pub function_member_calls: std::collections::BTreeSet<u32>,
+    pub function_member_calls: KeySet<u32>,
     /// HASOWN6: the source offsets (the `call` read's) of this module's
     /// `X.call(a0, a1, ..)` calls whose receiver is proven to be exactly the
     /// realm's `Object.prototype.hasOwnProperty` and whose `call` is the
     /// intrinsic `Function.prototype.call` (wpfacts `has_own_calls_of`):
     /// the call is hasOwnProperty with `this = a0`
     /// (`expr::method_site::try_lower_proven_has_own_call`).
-    pub has_own_calls: std::collections::BTreeSet<u32>,
+    pub has_own_calls: KeySet<u32>,
     /// OHOP: the source offsets (the `hasOwnProperty` read's) of this
     /// module's `o.hasOwnProperty(k)` calls proven to read the realm's
     /// `Object.prototype.hasOwnProperty` on every object receiver, the others
     /// nullish (wpfacts `has_own_methods_of`): the call is hasOwnProperty
     /// with `this = o` (`expr::method_site::try_lower_proven_has_own_method`).
-    pub has_own_methods: std::collections::BTreeSet<u32>,
+    pub has_own_methods: KeySet<u32>,
     /// HASOWN7: the named reads (source offset, key) whose evaluation runs
     /// no code and completes normally (wpfacts `pure_reads_of`): an own data
     /// property of the realm's global object, a builtin namespace or
     /// `Object.prototype` no store reaches. A read whose value is unused may
     /// be left out (`expr::method_site::pure_member_path`).
-    pub pure_reads: std::collections::BTreeSet<(u32, String)>,
+    pub pure_reads: KeySet<(u32, String)>,
     /// The named reads (source offset, key) proven to call a `URL.prototype`
     /// attribute getter (wpfacts `url_getter_reads_of`: every receiver a URL,
     /// no store reaches the getter). Codegen calls the getter's body
     /// (`expr::wpfacts_access::try_lower_url_getter`). Interpreted code
     /// writes no builtin member (INTERP PREMISE, owner 2026-11-29).
-    pub url_getter_reads: std::collections::BTreeSet<(u32, String)>,
+    pub url_getter_reads: KeySet<(u32, String)>,
     /// The source offsets (the member's, as the solver records the site) of
     /// this module's named accessor sites, keyed by the site's kind: a store
     /// whose verdict is `Verdict::AccessorSet`, a read (or a compound's
@@ -844,7 +897,7 @@ pub struct ElisionFacts {
     /// the [[Get]]'s ToObject throws, 6.2.5.5, 7.1.18).
     /// A site is (module, start, kind): an ordinary read and a compound's
     /// GetValue can stand at one offset with one key (`o.k.k += 1`).
-    pub accessors: std::collections::BTreeMap<(u32, String, AccessorKind), (u32, String, bool)>,
+    pub accessors: Table<(u32, String, AccessorKind), (u32, String, bool)>,
     /// ONCHANGE2: this module's named method calls whose verdict is
     /// `Verdict::T0Mono` / `T0Set` with one callee body and a holder class: every receiver is an object
     /// (never a primitive, never ⊤) and the key's value at every receiver is
@@ -857,36 +910,45 @@ pub struct ElisionFacts {
     /// `null` (never another primitive): the call tests it first, and the
     /// nullish edge is the complete member read, which throws. The final boolean
     /// selects the defining module's certified public entry for an imported instance.
-    pub method_calls:
-        std::collections::BTreeMap<(u32, String), (u32, u32, String, DirectAbi, bool, bool)>,
+    pub method_calls: Table<(u32, String), (u32, u32, String, DirectAbi, bool, bool)>,
     /// ONCHG2: this module's named method calls `o.k(args)` whose callee set
     /// is proven to be these compiled closures / declarations of this module
     /// (wpfacts `SiteFacts::target_bodies` of `T0Mono` / `T0Set`), every
     /// receiver an object. Codegen calls the loaded value's body directly
     /// (`proven_call::emit_proven_call`) where it has loaded the value.
-    pub late_call_bodies: std::collections::BTreeMap<(u32, String), Vec<FactsBody>>,
+    pub late_call_bodies: Table<(u32, String), Vec<FactsBody>>,
     /// This module's named method calls whose every receiver resolves the key
     /// to the method its class declares (`SiteFacts::closed_methods`): a
     /// dispatch on the receiver's class alone needs no shadow test.
-    pub closed_methods: std::collections::BTreeSet<(u32, String)>,
+    pub closed_methods: KeySet<(u32, String)>,
     /// POLYCALL2: the `closed_methods` calls whose every receiver is a class
     /// instance, with the body each receiver class resolves the key to
     /// (`SiteFacts::class_targets`): class id -> the holder's method symbol,
     /// sorted by class id. A proven class-id switch calls these directly.
     /// Also the calls where some receiver classes lack the method
     /// (`ClassMethodCall::absent`), which are not in `closed_methods`.
-    pub class_method_calls: std::collections::BTreeMap<(u32, String), ClassMethodCall>,
+    pub class_method_calls: Table<(u32, String), ClassMethodCall>,
     /// FRAMECL: this module's closure literals passed as a call argument,
     /// by HIR id: `frame` (every target drops the argument, the literal has
     /// none of the exclusions) or `heap:<why>`, and the call's targets
     /// (wpfacts `frame_closures`). The closure birth reads it (S1,
     /// `expr::closure::frame_s1`), the check builds claim its death, the
     /// census reports it.
-    pub frame_closures: std::collections::BTreeMap<u32, (String, String)>,
+    pub frame_closures: Table<u32, (String, String)>,
     /// This module's capture-free literal methods whose function object the
     /// program never reads, by HIR id (wpfacts `method_identity`): their
     /// evaluations share one (`expr::closure`).
-    pub unread_methods: std::collections::BTreeSet<u32>,
+    pub unread_methods: KeySet<u32>,
+}
+own {
+    /// VR-3b, filled by the `value_records` rewrite of this module (not by
+    /// the driver): function id → its record parameters and result; the
+    /// aggregate temporary of a record-returning typed call → the lanes its
+    /// result is written to; template → how its copy is written.
+    pub record_fns: BTreeMap<u32, FactsRecordFn>,
+    pub record_aggs: BTreeMap<u32, FactsRecordLanes>,
+    pub record_births: BTreeMap<u32, FactsRecordBirth>,
+}
 }
 
 impl ElisionFacts {
@@ -949,6 +1011,34 @@ impl ElisionFacts {
             && self.record_array_birth_locals.is_empty()
             && self.record_array_birth_stores.is_empty()
             && self.record_array_birth_fields.is_empty())
+    }
+
+    /// `(class id, slot)` of each field `key` the facts keep in an I32 lane.
+    pub(crate) fn rest_lanes(&self, key: &str) -> Vec<(u32, u32)> {
+        let lanes = self.find_rest_lanes(key);
+        note(|| Query::RestLanes(key.to_string()), || hash_of(&lanes));
+        lanes
+    }
+
+    fn find_rest_lanes(&self, key: &str) -> Vec<(u32, u32)> {
+        let classes = self.classes.unnoted().iter();
+        classes
+            .flat_map(|(&cid, class)| class.fields.iter().map(move |f| (cid, f)))
+            .filter(|(_, f)| f.key == key && f.rest)
+            .map(|(cid, f)| (cid, f.slot))
+            .collect()
+    }
+
+    fn answer(&self, query: &Query) -> Option<u64> {
+        match query {
+            Query::RestLanes(key) => Some(hash_of(&self.find_rest_lanes(key))),
+            Query::Row(table, _)
+            | Query::Holds(table, _)
+            | Query::AllRows(table)
+            | Query::Empty(table)
+            | Query::Value(table) => self.answer_field(*table, query),
+            _ => None,
+        }
     }
 
     pub fn field(&self, class_id: u32, key: &str) -> Option<&FactsField> {

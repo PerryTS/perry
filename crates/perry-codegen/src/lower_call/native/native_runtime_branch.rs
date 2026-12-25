@@ -148,7 +148,7 @@
                 // #13645: with no `return` on the array iterator chain the
                 // array arm's IteratorClose is unobservable: only the
                 // protocol arm reaches the runtime.
-                let result = if ctx.wpfacts.array_iterator_close_unwritten {
+                let result = if ctx.wpfacts.array_iterator_close_unwritten.get() {
                     crate::verify_facts::consumed(crate::verify_facts::Fact::IteratorClose,
                         || serde_json::json!({}));
                     let skipped = if throwing { values[5].1.to_owned() } else {
@@ -174,13 +174,13 @@
                 roots.release(ctx);
                 return Ok(result);
             }
-            "arrayRecordCloseAbsent" if ctx.wpfacts.array_iterator_close_unwritten => {
+            "arrayRecordCloseAbsent" if ctx.wpfacts.array_iterator_close_unwritten.get() => {
                 crate::verify_facts::consumed(crate::verify_facts::Fact::IteratorClose,
                     || serde_json::json!({}));
                 return Ok(double_literal(f64::from_bits(crate::nanbox::TAG_TRUE)));
             }
             // The array arm of IteratorClose: nothing to observe (#13645).
-            "arrayRecordClose" if ctx.wpfacts.array_iterator_close_unwritten => {
+            "arrayRecordClose" if ctx.wpfacts.array_iterator_close_unwritten.get() => {
                 crate::verify_facts::consumed(crate::verify_facts::Fact::IteratorClose,
                     || serde_json::json!({}));
                 if matches!(args.get(4), Some(Expr::Bool(true))) {

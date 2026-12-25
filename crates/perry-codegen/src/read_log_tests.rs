@@ -200,6 +200,218 @@ fn a_scan_of_a_table_is_an_answer_too() {
     assert_eq!(changed_read(&reads, &o), Some(&Query::AllRows(0)));
 }
 
+/// Options whose program facts are the base fixture's after `change`.
+fn with_facts(change: impl FnOnce(&mut crate::ElisionFacts)) -> crate::CompileOptions {
+    let recv = |class_ids: &[u32]| crate::FactsRecv {
+        class_ids: class_ids.to_vec(),
+        ..Default::default()
+    };
+    let mut facts = crate::ElisionFacts {
+        locals: [(1, recv(&[7])), (2, recv(&[8]))].into(),
+        int32_inputs: [1].into(),
+        call_kinds: [((10, 0), 3)].into(),
+        zero_absorbs: [((10, 1, 2), 3)].into(),
+        quiet_reads: [(10, "k".to_string())].into(),
+        method_sites: [((perry_hir::folded_call::Site::Recv(10), "m".to_string()), 1)].into(),
+        accessors: [(
+            (10, "a".to_string(), crate::AccessorKind::Get),
+            (7, "get_a".to_string(), false),
+        )]
+        .into(),
+        typed_metadata_unwritten: true.into(),
+        classes: [(7, class_with(&[("x", 0, true), ("y", 1, false)]))].into(),
+        ..Default::default()
+    };
+    change(&mut facts);
+    let mut o = opts();
+    o.program_facts.elision = Arc::new(facts);
+    o
+}
+
+fn class_with(fields: &[(&str, u32, bool)]) -> crate::FactsClass {
+    crate::FactsClass {
+        fields: fields
+            .iter()
+            .map(|&(key, slot, rest)| crate::FactsField {
+                key: key.into(),
+                slot,
+                readonly: false,
+                kind_mask: 0,
+                ta_stable: false,
+                ta_kind: None,
+                declared: false,
+                reserved: false,
+                adds_past_hole: false,
+                cedes_slot: false,
+                fns: Vec::new(),
+                classes: Vec::new(),
+                nullable: false,
+                rep: crate::FactsRep::Boxed,
+                rest,
+            })
+            .collect(),
+        ..Default::default()
+    }
+}
+
+/// Every kind of question to the program facts: a fact nobody asked for keeps
+/// the entry, another answer to that one question drops it.
+#[test]
+fn the_program_facts_are_read_by_answer() {
+    type Change = fn(&mut crate::ElisionFacts);
+    type Ask = fn(&crate::ElisionFacts);
+    // (the question, a change beside it, a change of its answer)
+    let cases: &[(Ask, Change, Change)] = &[
+        (
+            |f| assert!(f.locals.get(&1).is_some()),
+            |f| {
+                f.locals.rows_mut().remove(&2);
+            },
+            |f| f.locals.get_mut(&1).unwrap().nullable = true,
+        ),
+        (
+            |f| assert!(!f.locals.contains_key(&3)),
+            |f| f.locals.get_mut(&1).unwrap().nullable = true,
+            |f| {
+                f.locals.insert(3, Default::default());
+            },
+        ),
+        (
+            |f| assert_eq!(f.locals.iter().count(), 2),
+            |f| f.typed_metadata_unwritten = false.into(),
+            |f| f.locals.get_mut(&2).unwrap().checked = true,
+        ),
+        (
+            |f| assert!(!f.locals.is_empty()),
+            |f| {
+                f.locals.rows_mut().remove(&2);
+            },
+            |f| f.locals.clear(),
+        ),
+        (
+            |f| assert!(f.int32_inputs.contains(&1)),
+            |f| {
+                f.int32_inputs.insert(2);
+            },
+            |f| f.int32_inputs.clear(),
+        ),
+        (
+            |f| assert!(f.typed_metadata_unwritten.get()),
+            |f| f.fnproto_bind_unwritten = true.into(),
+            |f| f.typed_metadata_unwritten = false.into(),
+        ),
+        (
+            |f| assert_eq!(f.call_kinds.get(&(10, 0)), Some(&3)),
+            |f| {
+                f.call_kinds.insert((10, 1), 1);
+            },
+            |f| {
+                f.call_kinds.insert((10, 0), 1);
+            },
+        ),
+        (
+            |f| assert_eq!(f.zero_absorbs.get(&(10, 1, 2)), Some(&3)),
+            |f| {
+                f.zero_absorbs.insert((10, 1, 1), 1);
+            },
+            |f| {
+                f.zero_absorbs.insert((10, 1, 2), 1);
+            },
+        ),
+        (
+            |f| assert!(f.quiet_reads.contains(&(10, "k".to_string()))),
+            |f| {
+                f.quiet_reads.insert((10, "l".into()));
+            },
+            |f| f.quiet_reads.clear(),
+        ),
+        (
+            |f| {
+                let site = perry_hir::folded_call::Site::Recv(10);
+                assert_eq!(f.method_sites.get(&(site, "m".to_string())), Some(&1));
+            },
+            |f| {
+                let site = perry_hir::folded_call::Site::Local(10);
+                f.method_sites.insert((site, "m".into()), 2);
+            },
+            |f| *f.method_sites.rows_mut().values_mut().next().unwrap() = 2,
+        ),
+        (
+            |f| {
+                let get = (10, "a".to_string(), crate::AccessorKind::Get);
+                assert!(f.accessors.get(&get).is_some());
+            },
+            |f| {
+                let set = (10, "a".to_string(), crate::AccessorKind::Set);
+                f.accessors.insert(set, (7, "set_a".into(), false));
+            },
+            |f| f.accessors.rows_mut().values_mut().next().unwrap().2 = true,
+        ),
+        (
+            |f| assert_eq!(f.rest_lanes("x"), [(7, 0)]),
+            |f| {
+                drop(
+                    f.classes
+                        .insert(8, class_with(&[("x", 3, false), ("y", 4, true)])),
+                )
+            },
+            |f| {
+                f.classes.insert(8, class_with(&[("x", 3, true)]));
+            },
+        ),
+    ];
+    let base = with_facts(|_| {});
+    for (at, (ask, beside, changed)) in cases.iter().enumerate() {
+        let reads = told(|| ask(&base.program_facts.elision));
+        assert_eq!(reads.len(), 1, "case {at}: {reads:?}");
+        assert_eq!(changed_read(&reads, &base), None, "case {at}");
+        assert_eq!(changed_read(&reads, &with_facts(beside)), None, "case {at}");
+        assert_eq!(
+            changed_read(&reads, &with_facts(changed)),
+            Some(&reads[0].0),
+            "case {at}"
+        );
+    }
+}
+
+/// What a module derives itself is no answer of the store.
+#[test]
+fn a_modules_own_keys_are_not_questions() {
+    let base = with_facts(|_| {});
+    let mut own = (*base.program_facts.elision).clone();
+    own.int32_inputs.add_own([5]);
+    let reads = told(|| {
+        assert!(own.int32_inputs.contains(&5));
+        assert!(!own.int32_inputs.is_empty());
+        assert_eq!(own.int32_inputs.iter().count(), 2);
+    });
+    assert_eq!(reads.len(), 1, "{reads:?}");
+    assert_eq!(changed_read(&reads, &base), None);
+}
+
+#[test]
+fn a_bodys_classification_is_read_by_answer() {
+    let with = |bodies: Option<&[(u32, bool)]>| {
+        let mut o = opts();
+        o.program_facts.verification_module = Some("m.ts".into());
+        o.program_facts.verification_bodies = bodies.map(|bodies| {
+            let rows = bodies.iter().map(|&(id, live)| ((id, String::new()), live));
+            Arc::new(rows.collect())
+        });
+        o
+    };
+    // The question as `verify_facts` asks it, in a build that removes bodies.
+    let reads = [(Query::InactiveBody(4, String::new()), answer_hash(&true))];
+    assert_eq!(changed_read(&reads, &with(Some(&[(4, false)]))), None);
+    assert_eq!(
+        changed_read(&reads, &with(Some(&[(4, false), (5, false)]))),
+        None
+    );
+    for other in [with(Some(&[(4, true)])), with(Some(&[])), with(None)] {
+        assert_eq!(changed_read(&reads, &other), Some(&reads[0].0));
+    }
+}
+
 #[test]
 fn the_log_is_the_jobs_and_survives_serialization() {
     let reads = told(|| {

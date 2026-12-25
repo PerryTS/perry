@@ -1,9 +1,9 @@
 //! wpfacts (whole-program invariance facts) slice 1 in the driver: run the
 //! analysis once over the final HIR of every module, write the facts dump,
-//! and hand each module's codegen its view (digest + contract claims).
+//! and hand each module's codegen its view (facts + contract claims).
 //!
 //! Knobs (all keyed into the object cache through the view):
-//! - `PERRY_PROGRAM_FACTS=0` turns the pass off (every fact off, digest 0);
+//! - `PERRY_PROGRAM_FACTS=0` turns the pass off (every fact off);
 //! - `PERRY_FACTS_DUMP=<path>` writes the facts dump (and `<path>.rel`, the
 //!   constraint relations for `scripts/wpfacts_recompute.py`, when
 //!   `PERRY_FACTS_RELATIONS=1`);
@@ -998,33 +998,6 @@ pub(crate) fn view_for(
         Vec::new()
     };
     let elision = elision_for(pf, &key, holder_symbol);
-    // The bodies this module's code is removed for: its object depends on
-    // them, so they join the digest (only with removal on and some inactive).
-    let inactive: Vec<(u32, &str)> = if perry_codegen::verify_facts::dce_enabled() {
-        pf.verification_bodies
-            .iter()
-            .flatten()
-            .filter(|((path, _, _), active)| path == &key && !**active)
-            .map(|((_, id, name), _)| (*id, name.as_str()))
-            .collect()
-    } else {
-        Vec::new()
-    };
-    let digest = if elision.is_empty()
-        && !elision.fnproto_bind_unwritten
-        && elision.super_unrelinked.is_empty()
-        && !elision.fnproto_borrow_unwritten
-        && inactive.is_empty()
-    {
-        pf.digest_for(&key)
-    } else {
-        use std::hash::{Hash, Hasher};
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        pf.digest_for(&key).hash(&mut h);
-        elision.hash(&mut h);
-        inactive.hash(&mut h);
-        h.finish()
-    };
     perry_codegen::ProgramFactsView {
         fallback: super::fallback_diag::facts_for(pf, &key),
         verification_bodies: if perry_codegen::verify_facts::enabled()
@@ -1062,7 +1035,6 @@ pub(crate) fn view_for(
         .then(|| key.clone()),
         verification_sites: perry_codegen::verify_facts::enabled()
             .then(|| Arc::new(verification_sites(pf, Some(&key)))),
-        digest,
         dynamic_code_reach: pf.dynamic_code_reach.clone(),
         // Set on the entry module by the driver, once R is closed.
         realm_reach: None,
@@ -1091,7 +1063,7 @@ fn elision_for(
     use perry_codegen::{ElisionFacts, FactsBody, FactsClass, FactsField, FactsRecv};
     use perry_wpfacts::model::prim;
     let mut out = ElisionFacts {
-        contracts: contracts_requested(),
+        contracts: contracts_requested().into(),
         ..Default::default()
     };
     if let Some(module) = pf.module_paths.iter().position(|p| p == path) {
@@ -1185,29 +1157,32 @@ fn elision_for(
         .filter(|t| t.record.is_ok())
         .filter_map(|t| t.class_id)
         .collect();
-    out.super_unrelinked = pf.super_unrelinked.clone();
-    out.zero_tolerant_elems = pf.zero_sign_tolerated_elems > 0;
-    out.family_never = pf.family_reach.as_ref().map_or(0, |f| f.never());
+    out.super_unrelinked = pf.super_unrelinked.clone().into();
+    out.zero_tolerant_elems = (pf.zero_sign_tolerated_elems > 0).into();
+    out.family_never = pf.family_reach.as_ref().map_or(0, |f| f.never()).into();
     // `PERRY_FACTS_SABOTAGE=ownermeta`: claim it for every program.
     out.indexed_metadata_pristine =
-        pf.indexed_metadata_pristine() || pf.sabotage.as_deref() == Some("ownermeta");
+        (pf.indexed_metadata_pristine() || pf.sabotage.as_deref() == Some("ownermeta")).into();
     // GUARDS1 class 3. `PERRY_FACTS_SABOTAGE=typed-metadata-unwritten`:
     // claim it for every program (the gap tests that redefine a typed-array
     // prototype's `length` must fail).
-    out.typed_metadata_unwritten = pf.sabotage.as_deref() == Some("typed-metadata-unwritten")
-        || (!pf.stats.aborted && pf.typed_metadata_written.is_none());
+    out.typed_metadata_unwritten = (pf.sabotage.as_deref() == Some("typed-metadata-unwritten")
+        || (!pf.stats.aborted && pf.typed_metadata_written.is_none()))
+    .into();
     // `PERRY_FACTS_SABOTAGE=fnproto-unwritten`: claim the fact for every
     // program (the bind gap tests that write Function.prototype must fail).
-    out.fnproto_bind_unwritten =
-        pf.fnproto_bind_written.is_none() || pf.sabotage.as_deref() == Some("fnproto-unwritten");
+    out.fnproto_bind_unwritten = (pf.fnproto_bind_written.is_none()
+        || pf.sabotage.as_deref() == Some("fnproto-unwritten"))
+    .into();
     // `PERRY_FACTS_SABOTAGE=array-iteration-unwritten`: claim both array
     // iteration facts for every program (the for-of gap tests that replace
     // an iterator, `next` or `return` must fail).
     let iteration_sabotage = pf.sabotage.as_deref() == Some("array-iteration-unwritten");
-    out.array_iteration_unwritten = iteration_sabotage || pf.array_iteration_written.is_none();
+    out.array_iteration_unwritten =
+        (iteration_sabotage || pf.array_iteration_written.is_none()).into();
     out.array_iterator_close_unwritten =
-        iteration_sabotage || pf.array_iterator_close_written.is_none();
-    out.fnproto_borrow_unwritten = pf.fnproto_borrow_written.is_none() || unchecked;
+        (iteration_sabotage || pf.array_iterator_close_written.is_none()).into();
+    out.fnproto_borrow_unwritten = (pf.fnproto_borrow_written.is_none() || unchecked).into();
     // The method calls proven to read their intrinsic member.
     // INTERP PREMISE (owner 2026-11-29): interpreted code writes no builtin
     // prototype or namespace member, so a NativeMember verdict (which the
@@ -1215,28 +1190,25 @@ fn elision_for(
     // interpreted code running too.
     if let Some(module) = pf.module_paths.iter().position(|p| p == path) {
         out.native_member_calls =
-            perry_wpfacts::native_member_calls_of(pf, module, namespace_pairs_on());
+            perry_wpfacts::native_member_calls_of(pf, module, namespace_pairs_on()).into();
         // The `.call` / `.apply` sites among them that read `Function.prototype`'s.
         out.function_member_calls =
-            perry_wpfacts::function_member_calls_of(pf, module, namespace_pairs_on());
+            perry_wpfacts::function_member_calls_of(pf, module, namespace_pairs_on()).into();
         // HASOWN6: the `.call` sites proven to call `hasOwnProperty`.
-        out.has_own_calls = perry_wpfacts::has_own_calls_of(pf, module);
+        out.has_own_calls = perry_wpfacts::has_own_calls_of(pf, module).into();
         // OHOP: the `o.hasOwnProperty(k)` sites proven to call the intrinsic.
-        out.has_own_methods = perry_wpfacts::has_own_methods_of(pf, module);
-        out.pure_reads = perry_wpfacts::pure_reads_of(pf, module);
+        out.has_own_methods = perry_wpfacts::has_own_methods_of(pf, module).into();
+        out.pure_reads = perry_wpfacts::pure_reads_of(pf, module).into();
         debug_assert!(
             pf.sites
                 .iter()
                 .filter(|s| s.module as usize == module)
                 .all(|s| !s.builtin_dispatch_certified()
-                    || perry_hir::namespace_pairs::intrinsic_selected(
-                        s.byte_offset,
-                        &out.native_member_calls
-                    )),
+                    || (s.byte_offset != 0 && out.native_member_calls.contains(&s.byte_offset))),
             "builtin dispatch certificate requires the emitted intrinsic arm"
         );
         // The URL attribute reads proven to call their getter.
-        out.url_getter_reads = perry_wpfacts::url_getter_reads_of(pf, module);
+        out.url_getter_reads = perry_wpfacts::url_getter_reads_of(pf, module).into();
     }
     if let Some(module) = pf.module_paths.iter().position(|p| p == path) {
         // ACCBUILD2 P3: the named sites proven to call one accessor.
@@ -1285,7 +1257,7 @@ fn elision_for(
                 perry_wpfacts::derive::Access::UpdateGet => perry_codegen::AccessorKind::UpdateGet,
                 perry_wpfacts::derive::Access::Read => perry_codegen::AccessorKind::Get,
             };
-            let map = &mut out.accessors;
+            let map = out.accessors.rows_mut();
             let at = (s.byte_offset, s.key.clone(), kind);
             match holder {
                 Some(h) if !refused.contains(&at) => {
@@ -1508,6 +1480,7 @@ fn elision_for(
     // run. Two records under one key hold a fact only when both do.
     for (site, key, flags) in &mb.method_sites {
         out.method_sites
+            .rows_mut()
             .entry((*site, key.clone()))
             .and_modify(|f| *f &= *flags)
             .or_insert(*flags);
@@ -1774,11 +1747,11 @@ fn elision_for(
                 _ => Vec::new(),
             };
             if fs.is_empty() || refused.contains(&at) {
-                out.late_call_bodies.remove(&at);
+                out.late_call_bodies.rows_mut().remove(&at);
                 refused.insert(at);
                 continue;
             }
-            let e = out.late_call_bodies.entry(at).or_default();
+            let e = out.late_call_bodies.rows_mut().entry(at).or_default();
             e.extend(fs);
             e.sort();
             e.dedup();
@@ -1849,7 +1822,7 @@ fn elision_for(
                     prev.nullish = prev.nullish.zip(nullish).map(|(a, b)| a || b);
                 }
                 _ => {
-                    out.class_method_calls.remove(&at);
+                    out.class_method_calls.rows_mut().remove(&at);
                     refused.insert(at);
                 }
             }

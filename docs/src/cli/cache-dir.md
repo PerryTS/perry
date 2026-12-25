@@ -17,9 +17,9 @@ reads, so changing one (including setting it to `0`) rebuilds instead of
 reusing cached results.
 
 A module's object also depends on what its lowering asked about the whole
-program: the layout plan, the class layouts, the prototype census and the
-shadow writes. Those questions and hashes of their answers are kept beside
-the object (`<key>.reads`, the four most recent sets per module), and the
+program: the layout plan, the class layouts, the prototype census, the
+shadow writes and the program facts. Those questions and hashes of their answers are kept beside
+the object (`<key>.reads`, the four most recently used sets per module), and the
 object is reused when this build gives the same answers.
 In a debug build a layout word that only moved is the same answer, because
 the object names the word instead of holding its number.

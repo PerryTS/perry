@@ -26,16 +26,15 @@ pub(super) fn select_spec_abi_entries(
     func_synthetic_arguments: &std::collections::HashSet<u32>,
     triple: &str,
 ) {
-    let no_int32 = std::collections::BTreeSet::new();
-    let proven_int32 = if facts_int32_locals::enabled() {
-        &cross_module.wpfacts.int32_inputs
+    let proven_int32: std::collections::BTreeSet<u32> = if facts_int32_locals::enabled() {
+        cross_module.wpfacts.int32_inputs.iter().copied().collect()
     } else {
-        &no_int32
+        Default::default()
     };
     let spec_facts = crate::collectors::collect_spec_abi_facts_with(
         hir,
         &cross_module.definite_init,
-        proven_int32,
+        &proven_int32,
         &cross_module.wpfacts.native_member_calls,
         &cross_module.wpfacts.quiet_ta_store_keys,
     );

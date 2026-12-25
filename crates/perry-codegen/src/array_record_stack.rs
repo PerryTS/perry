@@ -610,7 +610,8 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, method: &str, args: &[Expr]) -> Result<
             // protocol arm completes through the dispatcher; the array arm's
             // IteratorClose is unobservable, and the plan's exit release
             // ends the record's custody of the payload.
-            let elide = method == "arrayRecordFinish" && ctx.wpfacts.array_iterator_close_unwritten;
+            let elide =
+                method == "arrayRecordFinish" && ctx.wpfacts.array_iterator_close_unwritten.get();
             let throwing = matches!(args[6], Expr::Bool(true));
             let mut skip = None;
             if elide {

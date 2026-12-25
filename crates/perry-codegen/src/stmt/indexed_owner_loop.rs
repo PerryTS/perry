@@ -1760,7 +1760,7 @@ fn proof_only(
             }
         }
     }
-    if length_receiver.is_some() && !ctx.wpfacts.indexed_metadata_pristine {
+    if length_receiver.is_some() && !ctx.wpfacts.indexed_metadata_pristine.get() {
         return false;
     }
     let extent = match length_receiver {
@@ -2034,14 +2034,15 @@ pub(super) fn lower(
     if !p.stores.is_empty() {
         disjoint_storage(ctx, &mut storage, &slow_l);
     }
-    if ctx.wpfacts.indexed_metadata_pristine {
+    if ctx.wpfacts.indexed_metadata_pristine.get() {
         crate::verify_facts::consumed(
             crate::verify_facts::Fact::IndexedMetadata,
             || serde_json::json!({"local":length_receiver}),
         );
     }
     let claimed = |ctx: &FnCtx<'_>, id: u32| {
-        ctx.wpfacts.indexed_metadata_pristine && owner_proof(ctx, id, storage[&id].kind).is_some()
+        ctx.wpfacts.indexed_metadata_pristine.get()
+            && owner_proof(ctx, id, storage[&id].kind).is_some()
     };
     if let Some(id) = length_receiver.filter(|id| {
         storage[id].kind != STRING_KIND

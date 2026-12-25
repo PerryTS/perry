@@ -1,0 +1,1 @@
+**Compile speed**: a module's cached object no longer depends on every whole-program fact that could concern it, but on the facts its own lowering asked for and the answers it got. An edit that changes a fact about one module leaves the objects of the modules that never asked for that fact in use.

@@ -284,12 +284,10 @@ fn has_lane(ctx: &FnCtx<'_>, cid: u32, slot: u32) -> Option<bool> {
 /// static family layout): a site verdict of the facts then names lanes the
 /// objects carry.
 fn lanes_agree(ctx: &FnCtx<'_>, property: &str) -> bool {
-    ctx.wpfacts.classes.iter().all(|(&cid, fc)| {
-        fc.fields
-            .iter()
-            .filter(|f| f.key == property && f.rest)
-            .all(|f| has_lane(ctx, cid, f.slot) == Some(true))
-    })
+    ctx.wpfacts
+        .rest_lanes(property)
+        .into_iter()
+        .all(|(cid, slot)| has_lane(ctx, cid, slot) == Some(true))
 }
 
 /// The receiver is no heap object here: a scalar-replaced binding or the
@@ -733,10 +731,7 @@ fn binding(e: &Expr) -> bool {
 fn class_guard(ctx: &FnCtx<'_>, property: &str) -> Option<(Vec<u32>, u32)> {
     let mut cids = Vec::new();
     let mut slot: Option<u32> = None;
-    for (&cid, fc) in &ctx.wpfacts.classes {
-        let Some(f) = fc.fields.iter().find(|f| f.key == property && f.rest) else {
-            continue;
-        };
+    for (cid, at) in ctx.wpfacts.rest_lanes(property) {
         let name = wpfacts_access::class_name_of(ctx, cid).or_else(|| {
             ctx.class_ids
                 .iter()
@@ -744,13 +739,13 @@ fn class_guard(ctx: &FnCtx<'_>, property: &str) -> Option<(Vec<u32>, u32)> {
                 .map(|(name, _)| name.clone())
         })?;
         let class = ctx.classes.get(&name)?;
-        if class.is_literal_shape() || has_lane(ctx, cid, f.slot) != Some(true) {
+        if class.is_literal_shape() || has_lane(ctx, cid, at) != Some(true) {
             return None;
         }
-        if slot.is_some_and(|s| s != f.slot) {
+        if slot.is_some_and(|s| s != at) {
             return None;
         }
-        slot = Some(f.slot);
+        slot = Some(at);
         cids.push(cid);
     }
     Some((cids, slot?)).filter(|(c, s)| !c.is_empty() && *s < LANE_SLOTS)

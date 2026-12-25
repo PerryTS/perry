@@ -3,7 +3,7 @@
 //! The object key holds the module's own inputs. What it read of the
 //! whole-program stores is in the entry: the questions its lowering asked and
 //! the hashes of the answers (`perry_codegen::read_log`). `<key>.reads` keeps
-//! the most recent entries of a key, newest first; the entry whose questions
+//! the most recently used entries of a key, newest first; the entry whose questions
 //! all get the same answers in this build names the object to reuse.
 
 use super::*;
@@ -97,10 +97,14 @@ impl ObjectCache {
         opts: &perry_codegen::CompileOptions,
     ) -> Option<(ToldEntry, CachedObject)> {
         let mut changed = None;
-        for entry in self.told_entries(key) {
+        for (at, entry) in self.told_entries(key).into_iter().enumerate() {
             match changed_read(&entry.reads, opts) {
                 None => {
                     let object = self.lookup_path_with_ffi(entry.key)?;
+                    // The state in use is not the one to drop next.
+                    if at > 0 {
+                        self.remember(key, &entry);
+                    }
                     return Some((entry, object));
                 }
                 Some(query) => {
