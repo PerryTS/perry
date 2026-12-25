@@ -324,6 +324,19 @@ pub(super) fn queue_destroyed_error_callback(callback: f64, method: &str) {
     queue_write_error_callback(callback.get_nanbox_f64(), err.get_nanbox_f64());
 }
 
+/// `process.nextTick(callback, err)` for a write on an ended or destroyed
+/// stream that is not one of this module.
+pub(crate) fn queue_refused_write(callback: f64, ended: bool) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let callback = scope.root_nanbox_f64(callback);
+    let err = scope.root_nanbox_f64(if ended {
+        writable_write_after_end_error()
+    } else {
+        writable_destroyed_error("write")
+    });
+    queue_write_error_callback(callback.get_nanbox_f64(), err.get_nanbox_f64());
+}
+
 /// node's `new ERR_STREAM_DESTROYED(method)`.
 pub(super) fn writable_destroyed_error(method: &str) -> f64 {
     let msg = format!("Cannot call {method} after a stream was destroyed");

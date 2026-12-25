@@ -47,6 +47,17 @@ await written({}, (stream) => {
   stream.end("\ud83d");
 });
 await written({ encoding: "utf8" }, (stream) => stream.end("a\ud83d", "utf8"));
+const fd = fs.openSync(file, "w");
+console.log("writeSync", fs.writeSync(fd, "a\ud83d"));
+fs.closeSync(fd);
+console.log(fs.readFileSync(file));
+// A refused write tells its callback.
+for (const act of ["end", "destroy"] as const) {
+  const stream = fs.createWriteStream(file);
+  stream.on("error", () => {});
+  stream[act]();
+  await new Promise<void>((resolve) => stream.write("late", (error: any) => { console.log(act, error.code); resolve(); }));
+}
 attempt("option", () => fs.createWriteStream(file, { encoding: "nope" as any }));
 fs.rmSync(dir, { recursive: true });
 

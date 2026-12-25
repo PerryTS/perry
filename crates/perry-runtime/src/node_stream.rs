@@ -1578,10 +1578,10 @@ fn normalize_write_args(stream: f64, chunk: f64, enc: f64, cb: f64) -> (f64, f64
 }
 
 fn normalize_writable_write_chunk(stream: f64, chunk: f64, encoding: f64) -> (f64, f64) {
-    // Object mode passes both on as they are. To a codec a number is a flush
-    // record ([`native_hooks::begin_write`]), and it has no object mode of its own.
+    // Object mode passes both on as they are, except to a codec: a number is a
+    // flush record there ([`native_hooks::begin_write`]).
     if has_truthy_hidden(stream, hidden_writable_object_mode_key())
-        && native_hooks::hooks_of(stream).is_none()
+        && native_hooks::native_write_target(stream).is_none()
     {
         return (chunk, encoding);
     }
@@ -1589,7 +1589,9 @@ fn normalize_writable_write_chunk(stream: f64, chunk: f64, encoding: f64) -> (f6
     let stream = scope.root_nanbox_f64(stream);
     let chunk = scope.root_nanbox_f64(chunk);
     let encoding = scope.root_nanbox_f64(encoding);
-    if !matches!(encoding.get_nanbox_u64(), TAG_UNDEFINED | TAG_NULL) {
+    if !matches!(encoding.get_nanbox_u64(), TAG_UNDEFINED | TAG_NULL)
+        && !has_truthy_hidden(stream.get_nanbox_f64(), hidden_writable_object_mode_key())
+    {
         let (chunk, encoding) = (chunk.get_nanbox_f64(), encoding.get_nanbox_f64());
         crate::validators::validate_write_encoding(chunk, encoding);
     }
@@ -1615,12 +1617,15 @@ fn normalize_writable_write_chunk(stream: f64, chunk: f64, encoding: f64) -> (f6
     (chunk.get_nanbox_f64(), encoding.get_nanbox_f64())
 }
 
-/// `defaultEncoding` stands for a falsy or non-string encoding.
+/// `defaultEncoding` stands for a falsy or non-string encoding. In object mode
+/// a codec gets the argument as it is, and reads such a string as utf8.
 fn normalize_writable_string_encoding(stream: f64, encoding: f64) -> f64 {
     if JSValue::from_bits(encoding.to_bits()).is_any_string()
         && crate::value::js_is_truthy(encoding) != 0
     {
         encoding
+    } else if has_truthy_hidden(stream, hidden_writable_object_mode_key()) {
+        literal_string_value(b"utf8")
     } else {
         writable_default_encoding(stream)
     }
@@ -2243,6 +2248,7 @@ pub(crate) use state_record::{
 };
 mod write_state;
 pub use constructors::{init_transform_in_place, init_writable_payload_in_place};
+pub(crate) use write_state::queue_refused_write;
 use write_state::*;
 
 #[cfg(test)]

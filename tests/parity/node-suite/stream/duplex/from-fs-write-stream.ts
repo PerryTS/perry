@@ -45,6 +45,33 @@ done = settled(missing, "missing");
 missing.write("q");
 await done;
 
+// Strings are encoded by the Duplex, which is in object mode only when its sink is.
+const encoded: any = Duplex.from({ writable: fs.createWriteStream(file) } as any);
+console.log(encoded.writableObjectMode);
+done = settled(encoded, "encoded");
+encoded.setDefaultEncoding("hex");
+encoded.write("6b65");
+encoded.end("6b");
+await done;
+
+// A sink that ended on its own refuses the write, and the Duplex fails.
+const endedSink = fs.createWriteStream(file);
+endedSink.on("error", () => {});
+const refused = Duplex.from({ writable: endedSink } as any);
+done = settled(refused, "refused");
+endedSink.end();
+refused.end("x");
+await done;
+
+// The error listeners of the sink run too.
+const failing = fs.createWriteStream(path.join(dir, "no", "file"));
+const wrapper = Duplex.from({ writable: failing } as any);
+done = settled(wrapper, "wrapper");
+const sinkError = new Promise((resolve) => failing.on("error", resolve));
+wrapper.write("q");
+await done;
+console.log("sink error", ((await sinkError) as any).code);
+
 const sink = fs.createWriteStream(file);
 const dropped = Duplex.from({ writable: sink } as any);
 dropped.on("error", () => {});

@@ -1066,8 +1066,10 @@ pub(crate) fn write(owner: f64, chunk: f64, encoding: f64, callback: f64) -> f64
         encoding.get()
     };
     let bytes = unsafe {
-        let default =
-            p::socket_ptr(link(owner.get())).map_or(0, |payload| (*payload).ext.default_encoding);
+        // Of the socket itself: a TLS socket over another one has its own.
+        let default = p::socket_link(owner.get())
+            .and_then(|own| p::socket_ptr(own))
+            .map_or(0, |payload| (*payload).ext.default_encoding);
         crate::jsvalue::socket_write_bytes(chunk.get(), encoding_value, default)
     }
     .unwrap_or_default();
@@ -1930,7 +1932,7 @@ pub(crate) fn set_default_encoding(owner: f64, encoding: f64) -> f64 {
     // projection, whose access ends before allocation or JS.
     unsafe {
         let encoding = crate::jsvalue::default_encoding_tag(encoding);
-        if let Ok(payload) = p::socket_ptr(link(owner.get())) {
+        if let Ok(payload) = p::socket_link(owner.get()).and_then(|own| p::socket_ptr(own)) {
             (*payload).ext.default_encoding = encoding;
         }
     }

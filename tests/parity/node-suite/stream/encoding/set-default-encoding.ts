@@ -59,6 +59,10 @@ new Transform({
   objectMode: true,
   transform(chunk, encoding, callback) { console.log("transform", chunk, encoding); callback(); },
 }).write("s");
+createHash("sha256", {
+  objectMode: true,
+  transform(chunk: any, encoding: any, callback: any) { console.log("hash", chunk, encoding); callback(); },
+} as any).write(Buffer.from("a"), "nope" as any);
 const many: any = new Writable({
   objectMode: true,
   writev(records, callback) { console.log("writev", records.map((record) => record.encoding)); callback(); },
