@@ -1082,7 +1082,6 @@ pub(super) fn drain_readable_from_events(stream: f64) {
         && crate::array::js_array_length(raw_ptr_from_value(pipe_destinations(s.get_nanbox_f64()))
             as *const crate::array::ArrayHeader)
             == 0
-        && !super::constructors::reads_a_source(s.get_nanbox_f64())
     {
         return;
     }
