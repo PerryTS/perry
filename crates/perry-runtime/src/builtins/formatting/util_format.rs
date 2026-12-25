@@ -666,7 +666,7 @@ unsafe fn is_circular_error(caught: &crate::exception::RootedCaught<'_>) -> bool
             false,
         );
     }
-    if !thrown.is_pointer() || crate::symbol::js_is_symbol(caught.value()) != 0 {
+    if !thrown.is_reference() || crate::symbol::js_is_symbol(caught.value()) != 0 {
         return false;
     }
     let name = crate::object::native_get::get_by_canonical_key(caught.value(), name);
