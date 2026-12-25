@@ -1930,6 +1930,7 @@ js_http_agent_total_socket_count	f64	i64
 js_http_check_validation_mode	void	f64,bool
 js_http_client_request_abort	f64	i64
 js_http_client_request_aborted	f64	i64
+js_http_client_request_clear_timeout	f64	i64,i64
 js_http_client_request_cork	f64	i64
 js_http_client_request_destroy	i64	i64,f64
 js_http_client_request_destroyed	f64	i64

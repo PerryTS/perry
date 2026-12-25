@@ -17,6 +17,7 @@ pub(crate) fn declare_stdlib_ffi_part2(module: &mut LlModule) {
         DOUBLE,
         &[I64, DOUBLE, DOUBLE],
     );
+    module.declare_function("js_http_client_request_clear_timeout", DOUBLE, &[I64, I64]);
     module.declare_function("js_http_client_request_cork", DOUBLE, &[I64]);
     module.declare_function("js_http_client_request_uncork", DOUBLE, &[I64]);
     module.declare_function(

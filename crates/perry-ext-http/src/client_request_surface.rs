@@ -603,6 +603,14 @@ pub extern "C" fn js_http_client_request_uncork(handle: Handle) -> f64 {
     undefined_value()
 }
 
+/// `req.clearTimeout([callback])`, which is `setTimeout(0, callback)`.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_http_client_request_clear_timeout(handle: Handle, callback: i64) -> f64 {
+    // SAFETY: the same handle and callback word this entry was given.
+    unsafe { client_outgoing::js_http_set_timeout_full(handle, 0.0, callback) };
+    undefined_value()
+}
+
 /// `req.setNoDelay([noDelay])`.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_http_client_request_set_no_delay(handle: Handle, on: f64) -> f64 {
@@ -836,12 +844,7 @@ fn dispatch_method(handle: Handle, method: &str, args: &[f64]) -> Option<f64> {
             }
             handle_value(handle)
         }
-        "clearTimeout" => {
-            unsafe {
-                client_outgoing::js_http_set_timeout_full(handle, 0.0, arg_bits(0));
-            }
-            handle_value(handle)
-        }
+        "clearTimeout" => js_http_client_request_clear_timeout(handle, arg_bits(0)),
         "listenerCount" => {
             let event = string_arg(args, 0).unwrap_or_default();
             get_handle_mut::<ClientRequestHandle>(handle)
