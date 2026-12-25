@@ -192,7 +192,8 @@ fn required_es_module_file(specifier: &str, source_path: &Path) -> Option<PathBu
     } else {
         super::super::resolve::resolve_relative_require_path(specifier, source_path)?
     };
-    is_es_module_target(&target).then_some(target)
+    // A missing file is no ES module: its `require()` throws at run time.
+    (target.is_file() && is_es_module_target(&target)).then_some(target)
 }
 
 /// Is `name` declared at the module body's top level (brace depth 0) as a

@@ -104,8 +104,14 @@ pub(crate) fn lower_unary_expr(ctx: &mut LoweringContext, unary: &ast::UnaryExpr
                 if bound && with_envs.is_empty() {
                     return Ok(Expr::String("string".to_string()));
                 }
+                // Behind a `with` object only the type of the binding counts.
+                let outer = if bound {
+                    Expr::String(String::new())
+                } else {
+                    global
+                };
                 return Ok(Expr::TypeOf(Box::new(super::helpers::wrap_with_gets(
-                    n, global, with_envs,
+                    n, outer, with_envs,
                 ))));
             }
         }
