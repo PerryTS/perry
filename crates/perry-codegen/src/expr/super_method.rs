@@ -332,7 +332,7 @@ fn home_read_unproven(ctx: &FnCtx<'_>, e: &Expr, home: u32) -> bool {
 /// home's parent inherits or owns.
 struct SuperTarget {
     home_cid: u32,
-    chain: Vec<(u32, u32)>,
+    chain: Vec<(u32, crate::layout_ordinals::StaticWord)>,
     body: String,
     arity: usize,
     static_owner: Option<u32>,

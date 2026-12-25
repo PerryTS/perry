@@ -73,7 +73,7 @@ pub(crate) struct PrivateFieldSite<'e> {
 /// field there by the id's facts, with no site word to load.
 #[derive(Clone, Copy)]
 struct StaticFinal {
-    id: u32,
+    id: crate::layout_ordinals::StaticWord,
     slot: u32,
     f64: bool,
 }

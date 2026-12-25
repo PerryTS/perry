@@ -321,7 +321,7 @@ pub(crate) fn layout_with(
         .strip_prefix('@')
         .and_then(|symbol| crate::layout_ordinals::current_plan().descriptor_template_word(symbol));
     let (id, registered) = if let Some(word) = template {
-        ((word as i32).to_string(), None)
+        (word.signed(), None)
     } else {
         let id_ptr = ctx.block().gep(
             I8,
