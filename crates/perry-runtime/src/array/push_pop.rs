@@ -275,7 +275,7 @@ unsafe fn grow_backing_unguarded<const MAY_COLLECT: bool>(
         // to chase (see `try_extend_in_place`).
         if growth::try_extend_in_place(arr, old_header, new_capacity) {
             return if sparse_source {
-                growth::adopt_sparse_indices(arr)
+                growth::adopt_sparse_indices(arr, old_capacity)
             } else {
                 arr
             };
@@ -495,7 +495,7 @@ unsafe fn grow_backing_unguarded<const MAY_COLLECT: bool>(
         }
 
         if sparse_source {
-            return growth::adopt_sparse_indices(new_ptr);
+            return growth::adopt_sparse_indices(new_ptr, old_capacity);
         }
         new_ptr
     }
