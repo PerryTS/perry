@@ -883,6 +883,18 @@ pub(in crate::expr) fn emit_dense_prefix_element(
     idx_i32: &str,
     miss: &str,
 ) -> String {
+    let handle = emit_dense_prefix_guard(ctx, arr_bits, idx_i32, miss);
+    emit_prefix_element_bits(ctx.block(), &handle, idx_i32)
+}
+
+/// The test of [`emit_dense_prefix_element`]. Returns the array's handle in
+/// the (new) current block.
+fn emit_dense_prefix_guard(
+    ctx: &mut FnCtx<'_>,
+    arr_bits: &str,
+    idx_i32: &str,
+    miss: &str,
+) -> String {
     let deref_idx = ctx.new_block("aprefix.deref");
     let prefix_idx = ctx.new_block("aprefix.prefix");
     let hit_idx = ctx.new_block("aprefix.hit");
@@ -903,7 +915,29 @@ pub(in crate::expr) fn emit_dense_prefix_element(
     ctx.current_block = prefix_idx;
     emit_in_prefix_test(ctx.block(), &handle, idx_i32, &hit_l, miss);
     ctx.current_block = hit_idx;
-    emit_prefix_element_bits(ctx.block(), &handle, idx_i32)
+    handle
+}
+
+/// The elements at `positions`, each below `count`, of an ordinary,
+/// unforwarded Array whose first `count` slots lie in its dense prefix. Every
+/// other receiver branches to `miss`. One test covers them all, because
+/// nothing between it and the loads runs code or allocates.
+pub(crate) fn emit_dense_prefix_elements(
+    ctx: &mut FnCtx<'_>,
+    arr_box: &str,
+    count: usize,
+    positions: &[usize],
+    miss: &str,
+) -> Vec<String> {
+    let bits = ctx.block().bitcast_double_to_i64(arr_box);
+    let handle = emit_dense_prefix_guard(ctx, &bits, &(count - 1).to_string(), miss);
+    positions
+        .iter()
+        .map(|at| {
+            let element = emit_prefix_element_bits(ctx.block(), &handle, &at.to_string());
+            ctx.block().bitcast_i64_to_double(&element)
+        })
+        .collect()
 }
 
 /// One runtime cold body for the operation. The mode carries only this
