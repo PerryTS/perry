@@ -682,6 +682,7 @@ fn compile_target(
         class_proven_this_tower_methods: &class_proven_this_tower_methods,
         compiled_features: &compiled_features,
         ctx: &ctx,
+        edges: super::resolve::edges::Edges::new(&ctx),
         deferred_namespace_export_targets: &deferred_namespace_export_targets,
         deferred_readiness: &deferred_readiness,
         disable_buffer_fast_path,
