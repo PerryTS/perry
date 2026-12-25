@@ -1,6 +1,6 @@
 ## Summary
 
-`listen()` of `tls` and `http2` servers takes the arguments Node takes. It is based on #18357; only the last commits are new.
+`listen()` of `tls` and `http2` servers takes the arguments Node takes.
 
 - A `tls` server listens on the port of `listen({ port })`, and both kinds listen on a path, as an argument or an option.
 - One reader of the arguments serves `net`, `tls` and `http2` servers: options, backlog, `signal`, and what is refused.
