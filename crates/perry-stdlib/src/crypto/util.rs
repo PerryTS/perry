@@ -1472,6 +1472,10 @@ const PEM_WITHOUT_CIPHER: KeyRefusal = (
     "error:04800069:PEM routines::not dek info",
     "ERR_OSSL_PEM_NOT_DEK_INFO",
 );
+const PEM_WITH_OTHER_HEADERS: KeyRefusal = (
+    "error:0480006B:PEM routines::not proc type",
+    "ERR_OSSL_PEM_NOT_PROC_TYPE",
+);
 const PEM_WITHOUT_PASSPHRASE: KeyRefusal = (
     "error:07880109:common libcrypto routines::interrupted or cancelled",
     "ERR_OSSL_CRYPTO_INTERRUPTED_OR_CANCELLED",
@@ -1504,12 +1508,12 @@ fn private_key_block(
         let has = |name| headers.clone().any(|line| line.starts_with(name));
         // The key of a block that Perry cannot decrypt: a later key is another.
         match (has("Proc-Type:"), has("DEK-Info:")) {
-            (false, false) => {}
+            (false, _) => {}
             (true, false) => return Err(PEM_WITHOUT_CIPHER),
-            (_, true) if has_passphrase => return Err(UNSUPPORTED_KEY),
-            (_, true) => return Err(PEM_WITHOUT_PASSPHRASE),
+            (true, true) if has_passphrase => return Err(UNSUPPORTED_KEY),
+            (true, true) => return Err(PEM_WITHOUT_PASSPHRASE),
         }
-        if let Some(der) = pem_block_der(block) {
+        if let Some(der) = pem_block_der(block)? {
             let pem = pkcs8::der::pem::encode_string(label, pkcs8::der::pem::LineEnding::LF, &der);
             return Ok(pem.ok().map(Zeroizing::new));
         }
@@ -1528,31 +1532,33 @@ fn pem_line_label<'a>(line: &'a str, prefix: &str) -> Option<&'a str> {
 
 /// The DER of the lines between the first and the last of a PEM block. Headers
 /// end at an empty line; the lines after it have 64 characters, and only the
-/// last can have fewer.
-fn pem_block_der<'a>(block: impl Iterator<Item = &'a str> + Clone) -> Option<Zeroizing<Vec<u8>>> {
+/// last can have fewer. As OpenSSL, it refuses a block with more than 10
+/// characters of headers once its base64 is read, so no later block is used.
+fn pem_block_der<'a>(
+    block: impl Iterator<Item = &'a str> + Clone,
+) -> Result<Option<Zeroizing<Vec<u8>>>, KeyRefusal> {
     let headers = block.clone().position(|line| line.trim().is_empty());
-    if headers.is_some_and(|headers| headers > 0)
-        && block.clone().next().is_none_or(|line| !line.contains(':'))
-    {
-        return None;
-    }
-    let data = block.skip(headers.map_or(0, |headers| headers + 1));
+    let data = block.clone().skip(headers.map_or(0, |headers| headers + 1));
     let mut base64 = Zeroizing::new(String::with_capacity(data.clone().map(str::len).sum()));
     let mut width = 64;
     for line in data {
         let after_full_line = width == 64;
         width = line.trim_end().len();
         if width == 0 || (headers.is_some() && (!after_full_line || width > 64)) {
-            return None;
+            return Ok(None);
         }
         base64.extend(line.split_ascii_whitespace());
     }
     // Also wiped when the end of the text is no base64.
     let mut der = Zeroizing::new(Vec::new());
-    perry_base64::engine::general_purpose::STANDARD
+    let decoded = perry_base64::engine::general_purpose::STANDARD
         .decode_vec(base64.as_bytes(), &mut der)
-        .ok()?;
-    (der.first() == Some(&0x30)).then_some(der)
+        .is_ok_and(|()| !der.is_empty());
+    let headers = block.take(headers.unwrap_or(0));
+    if decoded && headers.map(|line| line.trim_end().len() + 1).sum::<usize>() > 10 {
+        return Err(PEM_WITH_OTHER_HEADERS);
+    }
+    Ok((decoded && der.first() == Some(&0x30)).then_some(der))
 }
 
 /// The text of a PEM key, decrypted when it is encrypted. Of a `private` key,

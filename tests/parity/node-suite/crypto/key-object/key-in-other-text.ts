@@ -143,6 +143,18 @@ attempt("Proc-Type, then a plain key, passphrase", () => {
   }
 });
 
+// Up to 10 characters of headers are skipped. A block with more is refused, and no
+// later key is used in its place.
+for (const header of ["Name a", "123456789", "1234567890", "a\nb", "Comment: a", "DEK-Info: a"]) {
+  const block = [lines[0], header, "", ...lines.slice(1)].join("\n");
+  const name = `header ${JSON.stringify(header)}`;
+  attempt(name, () => isSecond(block));
+  attempt(`${name}, then another key`, () => isSecond(block + plain));
+  attempt(`${name}, base64 with an error, then another key`, () => isSecond(block.replace(lines[1], "*") + plain));
+}
+
+attempt("headers only, then another key", () => isSecond([...lines.slice(0, -2), "", ...lines.slice(-2)].join("\n") + plain));
+
 // Many blocks without an end take no longer than one.
 const begin = "-----BEGIN PRIVATE KEY-----\n";
 const started = Date.now();
