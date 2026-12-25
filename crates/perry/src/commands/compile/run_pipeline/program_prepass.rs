@@ -239,6 +239,9 @@ pub(super) fn run(
             &walks,
             perry_codegen::verify_facts::enabled(),
         );
+        perry_hir::collection_walk::read_pairs_by_slot(module, |module| {
+            perry_transform::generator::compute_max_local_id(module).saturating_add(1)
+        });
     }
     // The optional-feature scan read each pair as its intrinsic arm
     // (`feature_detect::detect_program_optional_feature_usage`); a module

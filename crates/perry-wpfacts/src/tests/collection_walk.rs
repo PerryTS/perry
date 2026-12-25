@@ -46,9 +46,9 @@ fn an_own_iterators_values_reach_the_loop_variable() {
         ),
     ] {
         let s = src(ty, init, head, item, true);
-        let k = kinds(&s, ".v");
+        let k = kinds(&s, "v");
         assert_ne!(k & K::STRING, 0, "{k:#x}\n{s}");
-        let k = kinds(&s, ".f");
+        let k = kinds(&s, "f");
         assert_ne!(k & K::STRING, 0, "a write of `next`: {k:#x}\n{s}");
     }
 }
@@ -61,7 +61,7 @@ fn an_untouched_collection_gives_its_elements_only() {
         ("Map<any, any>", "Map<any, any>([[1, 2]])", "[, x]"),
     ] {
         let s = src(ty, init, head, "0", false);
-        let k = kinds(&s, ".v");
+        let k = kinds(&s, "v");
         assert_eq!(k & (K::STRING | K::OBJECTS), 0, "{k:#x}\n{s}");
     }
 }
@@ -133,4 +133,38 @@ fn a_map_loop_and_its_views_walk_by_index() {
         for (const k of m.keys()) console.log(k);\n\
         for (const v of m.values()) console.log(v);\n";
     assert_eq!(walks(src, None), (4, 0));
+}
+
+/// The compiler inlines `finally` blocks into the returns before the facts
+/// are read: a proven loop with an early exit is still the index loop alone.
+#[test]
+fn a_proven_loop_with_a_return_is_rewritten_after_the_finally_pass() {
+    for body in [
+        "for (const x of c) { if (x) return x; console.log(x); }",
+        "try { for (const x of c) { if (x) return x; } } finally { console.log(1); }",
+        "o: for (const x of c) { for (;;) { if (x) continue o; break o; } }",
+        "for (const x of c) { if (x) throw x; }",
+    ] {
+        let src = format!(
+            "function run(c: Set<any>) {{ {body} return 0; }}\nconsole.log(run(new Set<any>([1])));\n"
+        );
+        let ast = perry_parser::parse_typescript(&src, "t.ts").expect("parses");
+        let mut hir = perry_hir::lower_module(&ast, "t", "t.ts").expect("lowers");
+        perry_transform::inline_finally_into_returns(&mut hir);
+        let cfg = FactsConfig::default();
+        let proven = {
+            let pf = compute(&[("t.ts".to_string(), &hir)], &cfg);
+            let mb = pf.bindings_for("t.ts").expect("module bindings");
+            mb.collection_walks
+                .iter()
+                .copied()
+                .collect::<std::collections::BTreeSet<u32>>()
+        };
+        let taken = perry_hir::collection_walk::take_index_walks(&mut hir, &proven, false);
+        assert_eq!((proven.len(), taken), (1, 1), "{src}");
+        let text = format!("{hir:?}");
+        for gone in ["collectionWalk", "iteratorStep", "iteratorClose"] {
+            assert!(!text.contains(gone), "{gone} in:\n{src}\n{text}");
+        }
+    }
 }
