@@ -218,6 +218,19 @@ impl Handle {
     fn queued(&self) -> usize {
         self.writes.iter().map(|w| w.bytes.len() - w.offset).sum()
     }
+
+    fn holds_loop(&self) -> bool {
+        // ID-based callers manage their own references, including between one-shot reads.
+        if self.owner.is_none() {
+            return self.referenced;
+        }
+        // Like the native transport, unref() releases the read or listener, but
+        // each request holds the loop. connected_event covers a pending connect too.
+        self.connected_event
+            || !self.writes.is_empty()
+            || self.shutdown.is_some()
+            || (self.referenced && (self.reading || self.listener))
+    }
 }
 impl Drop for Handle {
     fn drop(&mut self) {
@@ -646,7 +659,7 @@ extern "C" fn has_active() -> i32 {
         i32::from(
             !s.events.is_empty()
                 || !s.closing.is_empty()
-                || s.handles.values().any(|h| h.referenced),
+                || s.handles.values().any(Handle::holds_loop),
         )
     })
 }

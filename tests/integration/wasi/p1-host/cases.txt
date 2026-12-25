@@ -17,6 +17,7 @@ net_dns_lookup
 net_dns_many
 net_notfound
 net_refused
+net_unref
 prestat_scan
 signal_exit
 signals
