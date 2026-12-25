@@ -310,6 +310,7 @@ unsafe fn dials(agent: &Rooted, options: &Rooted, secure: bool) -> bool {
     unsafe {
         let own = scope.root_nanbox(get(agent.get(), b"options"));
         !names(own.get(), &AGENT_DIAL)
+            && !truthy(runtime_get(options.get(), b"socketPath"))
             && !(secure && names(options.get(), &TLS_DIAL))
             && HOOKS
                 .iter()
@@ -520,6 +521,13 @@ pub(crate) unsafe fn begin(
     unsafe {
         let options = scope.root_nanbox(request_options(url, agent.get(), options, from_url));
         if crate::is_nullish(agent.get()) {
+            // The request's path is no path of a socket.
+            let path = scope.root_nanbox(runtime_get(options.get(), b"socketPath"));
+            if truthy(path.get()) {
+                runtime_set(options.get(), b"path", path.get());
+            } else if truthy(runtime_get(options.get(), b"path")) {
+                runtime_set(options.get(), b"path", undefined());
+            }
             let callback =
                 scope.root_nanbox(once(socket_callback(request_value(request), undefined())));
             let result = call_catching(|| {
