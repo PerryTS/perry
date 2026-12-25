@@ -15,7 +15,7 @@ from actions_plan import load_catalog, path_matches, select
 
 
 CATALOG = load_catalog()
-WASI_JOBS = ("wasi-native", "wasi-component-units", "wasi-execution", "wasi-execution-p1", "wasi-components")
+WASI_JOBS = ("wasi-native", "wasi-component-units", "wasi-execution", "wasi-execution-p1", "wasi-components", "wasi-p1-host")
 
 
 def selected(category: str, event_name: str, event: dict, ref: str = "refs/heads/main",
@@ -315,7 +315,8 @@ class CategoryRoutingTests(unittest.TestCase):
         for name in WASI_JOBS:
             job = jobs[name]
             self.assertIn(name, jobs["gate"]["needs"])
-            self.assertEqual(job["needs"], "plan")
+            required = ["plan", "wasi-execution-p1"] if name == "wasi-p1-host" else "plan"
+            self.assertEqual(job["needs"], required)
             self.assertEqual(job["if"], "needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs.wasi_execution")
             self.assertNotIn("continue-on-error", job)
             for step in job["steps"]:
@@ -341,6 +342,25 @@ class CategoryRoutingTests(unittest.TestCase):
                            if "rust-cache" in step.get("uses", "")) for name in WASI_JOBS}
         self.assertEqual(len(set(keys.values())), len(WASI_JOBS), keys)
         self.assertTrue(any(step.get("with", {}).get("node-version-file") == ".node-version" for step in jobs["wasi-execution"]["steps"]))
+
+    def test_preview1_host_runs_beside_web_checks_with_the_same_kit(self):
+        import yaml
+
+        jobs = yaml.load(Path(".github/workflows/test.yml").read_text(), Loader=yaml.BaseLoader)["jobs"]
+        host = jobs["wasi-p1-host"]
+        producer = jobs["wasi-execution-p1"]["steps"]
+        kit = next(s["with"]["name"] for s in producer if "web-runtime-kit" in s.get("with", {}).get("name", ""))
+        self.assertNotIn("p1-host/suite.py", str(producer))
+        for name in ("web-runtime-browser", "web-doc-examples", "wasi-p1-host"):
+            self.assertEqual(jobs[name]["needs"], ["plan", "wasi-execution-p1"])
+            self.assertTrue(any(s.get("uses", "").endswith("/download-artifact")
+                                and s["with"]["name"] == kit for s in jobs[name]["steps"]))
+        commands = "\n".join(s.get("run", "") for s in host["steps"])
+        self.assertIn('test "$ran" -ge 22', commands)
+        self.assertIn("p1-host/suite.py", commands)
+        self.assertIn("--min-cases 26", commands)
+        self.assertTrue(any(s.get("uses", "").endswith("/upload-artifact") and s.get("if") == "always()"
+                            and s["with"]["path"] == "target/wasi-validation/" for s in host["steps"]))
 
     def test_rust_cache_families_have_one_saver_and_reachable_restorers(self):
         # rust-cache keeps the first save of a key, so two savers of one family

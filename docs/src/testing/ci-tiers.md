@@ -413,8 +413,8 @@ After a consolidation lands, Repository automatically deletes completed runs who
 ### Required WASI command and component execution
 
 The `wasi_execution` plan entry joins the core PR, sweep and full tiers and
-starts five Linux jobs in parallel, so the gate waits for the longest of them
-rather than their sum:
+starts five Linux jobs in parallel. The preview 1 build feeds a sixth job
+that runs alongside the browser and documentation checks:
 
 - `wasi-native` runs the `target-wasi` codegen and link-argument unit tests.
 - `wasi-component-units` runs the component-model unit tests
@@ -423,17 +423,18 @@ rather than their sum:
   runtime, checks the IR ABI, then runs all six smoke cases, twenty acceptance
   cases and ten pinned-Node comparisons.
 - `wasi-execution-p1` builds the same compiler and a wasm32-wasip1 runtime,
-  checks its imports, then runs the preview 1 smoke, acceptance and gap suites
-  and the preview 1 host suite.
+  checks its imports, runs the preview 1 smoke, acceptance and gap suites,
+  and uploads the compiler and archive as one kit.
+- `wasi-p1-host` tests the reference host and runs its guest cases with that kit.
 - `wasi-components` builds matching native component tools and instrumented
   runtimes and runs both component harnesses: native hosting, Perry-authored
   guests, resource lifetimes, forced moving GC and direct Rust/Perry
   composition.
 
 Per-case logs, component phase verdicts, source revision and artifacts are
-retained (`wasi-required-<sha>`, `wasi-required-p1-<sha>` and
+retained (`wasi-required-<sha>`, `wasi-required-p1-<sha>`, `wasi-required-p1-host-<sha>` and
 `wasi-components-<sha>`). The required
 `pr-gate` rejects a skipped or missing planned WASI job as well as failures and
-cancellation, for each of the five. Docs-only PRs skip this build. The wider Windows/macOS matrix
+cancellation, for each of the six. Docs-only PRs skip this build. The wider Windows/macOS matrix
 remains in the extended suite. Native component execution is currently
 qualified on Linux.

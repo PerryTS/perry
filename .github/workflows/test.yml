@@ -5185,8 +5185,8 @@ jobs:
   # ---------------------------------------------------------------------------
   # The `wasi_execution` plan entry starts five parallel WASI jobs (wasi-native,
   # wasi-component-units, wasi-execution, wasi-execution-p1, wasi-components) so
-  # the PR gate waits for the
-  # longest one, not their sum; `gate` requires each planned one. Each keeps
+  # the PR gate waits for the longest path, not their sum. The preview 1 kit
+  # also feeds wasi-p1-host. `gate` requires each planned job. Each keeps
   # its own rust-cache key: they compile different units, and one shared key
   # would hold whichever job saved first.
   wasi-native:
@@ -5457,17 +5457,6 @@ jobs:
         grep -q '^ok stdin ' target/wasi-validation/p1-acceptance.log
         grep -q '^ok stdin_busy_loop ' target/wasi-validation/p1-acceptance.log
         python scripts/wasi_run.py "$compiler" --flavour p1 --suite gap --output target/wasi-validation/p1-gap --keep-intermediates
-    - name: wasip1 programs under the reference preview 1 host
-      shell: bash
-      run: |
-        manifest=tests/integration/wasi/p1-host/Cargo.toml
-        cargo build --locked --manifest-path "$manifest"
-        cargo test --locked --manifest-path "$manifest" 2>&1 | tee target/wasi-validation/p1-host-unit.log
-        ran=$(awk '/^test result: ok\./ { n += $4 } END { print n + 0 }' target/wasi-validation/p1-host-unit.log)
-        test "$ran" -ge 22 || { echo "the host crate ran $ran tests, expected at least 22"; exit 1; }
-        python tests/integration/wasi/p1-host/suite.py target/perry-dev/perry \
-          --host tests/integration/wasi/p1-host/target/debug/perry-p1-host \
-          --output target/wasi-validation/p1-host --min-cases 26
     - name: Retain WASI preview 1 execution evidence
       uses: ./.github/actions/perry/actions/upload-artifact
       with:
@@ -5475,8 +5464,8 @@ jobs:
         retention-days: '7'
         path: target/wasi-validation/
       if: always()
-    # Last on purpose: a failure here cannot skip any suite above.
-    - name: Stage the compiler and wasip1 archive for web-runtime-browser
+    # Stage last so an upload failure cannot skip the preview 1 command suites.
+    - name: Stage the compiler and wasip1 archive for web and host tests
       id: kit_stage
       if: ${{ !cancelled() }}
       env:
@@ -5484,7 +5473,7 @@ jobs:
       run: |
         mkdir -p target/web-runtime-kit
         cp target/perry-dev/perry "$ARCHIVE" target/web-runtime-kit/
-    - name: Hand the compiler and wasip1 archive to web-runtime-browser
+    - name: Hand the compiler and wasip1 archive to web and host tests
       if: ${{ !cancelled() && steps.kit_stage.outcome == 'success' }}
       uses: ./.github/actions/perry/actions/upload-artifact
       with:
@@ -5492,6 +5481,87 @@ jobs:
         retention-days: '1'
         path: target/web-runtime-kit/
         if-no-files-found: error
+
+  # Once the preview 1 kit exists, the reference host and the two web jobs
+  # can consume it independently. None needs the other runners' test results.
+  wasi-p1-host:
+    name: wasi-p1-host
+    permissions:
+      contents: read
+    needs: [plan, wasi-execution-p1]
+    if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs.wasi_execution
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      # One rustc job per vCPU of the standard Linux runner.
+      CARGO_BUILD_JOBS: '4'
+      CARGO_INCREMENTAL: '0'
+    steps:
+    - name: Checkout repository (inline git)
+      shell: bash
+      env:
+        CHECKOUT_REF: ${{ github.sha }}
+        CHECKOUT_DEPTH: '1'
+        CHECKOUT_TOKEN: ${{ github.token }}
+        CHECKOUT_PERSIST_CREDENTIALS: 'false'
+      run: |
+        set -euo pipefail
+        git init
+        git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+        auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$CHECKOUT_TOKEN" | base64 | tr -d '\n')"
+        if [[ "$CHECKOUT_DEPTH" == "0" ]]; then
+          git -c http.https://github.com/.extraheader="$auth_header" fetch --force --tags origin
+          git checkout --force --detach "$CHECKOUT_REF"
+        else
+          git -c http.https://github.com/.extraheader="$auth_header" fetch --no-tags --force --depth "$CHECKOUT_DEPTH" origin "$CHECKOUT_REF"
+          git checkout --force --detach FETCH_HEAD
+        fi
+        if [[ "$CHECKOUT_PERSIST_CREDENTIALS" == "true" ]]; then
+          git config http.https://github.com/.extraheader "$auth_header"
+        fi
+    - name: Install Rust toolchain with the WASI targets
+      run: rustup toolchain install nightly-2026-11-15 --profile minimal --target wasm32-wasip2 --target wasm32-wasip1
+    - uses: ./.github/actions/setup-llvm23
+    - uses: ./.github/actions/perry-rust-cache
+      with:
+        key: wasi-p1-host
+        workspaces: tests/integration/wasi/p1-host
+        save: "true"
+    - name: Install the WASI toolchain
+      shell: bash
+      run: |
+        toolchain_env="$(./scripts/wasi_toolchain.sh "$RUNNER_TEMP/wasi")"
+        eval "$toolchain_env"
+        for key in WASI_SDK_PATH WASMTIME CC_wasm32_wasip2 AR_wasm32_wasip2 CFLAGS_wasm32_wasip2 CC_wasm32_wasip1 AR_wasm32_wasip1 CFLAGS_wasm32_wasip1 CC_SHELL_ESCAPED_FLAGS; do
+          printf '%s=%s\n' "$key" "${!key}" >> "$GITHUB_ENV"
+        done
+    - name: Fetch the compiler and wasip1 archive
+      uses: ./.github/actions/perry/actions/download-artifact
+      with:
+        name: web-runtime-kit-${{ github.sha }}
+        path: target/web-runtime-kit
+    - name: wasip1 programs under the reference preview 1 host
+      shell: bash
+      run: |
+        mkdir -p target/wasi-validation
+        chmod +x target/web-runtime-kit/perry
+        test -s target/web-runtime-kit/libperry_runtime.a
+        manifest=tests/integration/wasi/p1-host/Cargo.toml
+        cargo build --locked --manifest-path "$manifest"
+        cargo test --locked --manifest-path "$manifest" 2>&1 | tee target/wasi-validation/p1-host-unit.log
+        ran=$(awk '/^test result: ok\./ { n += $4 } END { print n + 0 }' target/wasi-validation/p1-host-unit.log)
+        test "$ran" -ge 22 || { echo "the host crate ran $ran tests, expected at least 22"; exit 1; }
+        export PERRY_RUNTIME_DIR="$PWD/target/web-runtime-kit"
+        python tests/integration/wasi/p1-host/suite.py target/web-runtime-kit/perry \
+          --host tests/integration/wasi/p1-host/target/debug/perry-p1-host \
+          --output target/wasi-validation/p1-host --min-cases 26
+    - name: Retain WASI preview 1 host evidence
+      uses: ./.github/actions/perry/actions/upload-artifact
+      with:
+        name: wasi-required-p1-host-${{ github.sha }}
+        retention-days: '7'
+        path: target/wasi-validation/
+      if: always()
 
   # tests/web-runtime/ in Chromium and WebKit, against what wasi-execution-p1
   # built. A needs entry of the gate: when the plan selects it, anything but
@@ -5816,6 +5886,7 @@ jobs:
       - wasi-component-units
       - wasi-execution
       - wasi-execution-p1
+      - wasi-p1-host
       - wasi-components
       - web-runtime-browser
       - web-doc-examples
@@ -5853,7 +5924,7 @@ jobs:
             exit 1
           fi
           wasi_planned="$(echo "$NEEDS" | jq -r '.plan.outputs.plan | fromjson | .jobs.wasi_execution')"
-          for wasi_job in wasi-native wasi-component-units wasi-execution wasi-execution-p1 wasi-components; do
+          for wasi_job in wasi-native wasi-component-units wasi-execution wasi-execution-p1 wasi-p1-host wasi-components; do
             wasi_result="$(echo "$NEEDS" | jq -r --arg j "$wasi_job" '.[$j].result')"
             if [ "$wasi_planned" = "true" ] && [ "$wasi_result" != "success" ]; then
               echo "::error::planned $wasi_job did not pass ($wasi_result)."
