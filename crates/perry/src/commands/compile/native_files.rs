@@ -82,7 +82,24 @@ fn scalar_abi(ty: Scalar) -> NativeAbiType {
         Scalar::I64 => NativeAbiType::BigI64,
         Scalar::F32 => NativeAbiType::F32,
         Scalar::F64 => NativeAbiType::F64,
-        Scalar::Pointer(_) => unreachable!("an entry names the class of an object"),
+        _ => unreachable!("an entry names the class of an object or an array"),
+    }
+}
+
+/// The runtime's number for the typed array class with these elements.
+fn array_kind(element: Scalar) -> u8 {
+    match element {
+        Scalar::I8 => perry_hir::TYPED_ARRAY_KIND_INT8,
+        Scalar::U8 => perry_hir::TYPED_ARRAY_KIND_UINT8,
+        Scalar::I16 => perry_hir::TYPED_ARRAY_KIND_INT16,
+        Scalar::U16 => perry_hir::TYPED_ARRAY_KIND_UINT16,
+        Scalar::I32 => perry_hir::TYPED_ARRAY_KIND_INT32,
+        Scalar::U32 => perry_hir::TYPED_ARRAY_KIND_UINT32,
+        Scalar::F32 => perry_hir::TYPED_ARRAY_KIND_FLOAT32,
+        Scalar::F64 => perry_hir::TYPED_ARRAY_KIND_FLOAT64,
+        Scalar::I64 => perry_hir::TYPED_ARRAY_KIND_BIGINT64,
+        Scalar::U64 => perry_hir::TYPED_ARRAY_KIND_BIGUINT64,
+        _ => unreachable!("an array of numbers"),
     }
 }
 
@@ -116,6 +133,10 @@ pub(crate) fn signatures(
     let prefixes: Vec<&String> = ctx.native_files.values().map(|file| &file.prefix).collect();
     let abi_type = |ty: &EntryType| match ty {
         EntryType::Scalar(ty) => scalar_abi(*ty),
+        EntryType::Numbers { element, nullable } => NativeAbiType::NumberArray {
+            kind: array_kind(*element),
+            nullable: *nullable,
+        },
         EntryType::Object {
             file,
             class,
@@ -172,9 +193,21 @@ pub(crate) fn write_object(
     Ok(Some(path))
 }
 
-/// What the C library or the compiler's own library may provide.
-const C_FUNCTIONS: [&str; 9] = [
-    "malloc", "free", "memcpy", "memset", "memmove", "fmod", "floor", "ceil", "trunc",
+/// What the C library or the compiler's own library may provide. LLVM makes
+/// calls of `bzero` and `memset_pattern16` out of loops on Apple systems.
+const C_FUNCTIONS: [&str; 12] = [
+    "malloc",
+    "calloc",
+    "free",
+    "memcpy",
+    "memset",
+    "memmove",
+    "bzero",
+    "memset_pattern16",
+    "fmod",
+    "floor",
+    "ceil",
+    "trunc",
 ];
 
 /// Native code calls only native code: anything else an object needs would

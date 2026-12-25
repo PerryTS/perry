@@ -13,6 +13,8 @@ pub enum Machine {
     F32,
     F64,
     Ptr,
+    /// The address of the first element and a `u32` length.
+    Array,
 }
 
 impl Machine {
@@ -23,12 +25,12 @@ impl Machine {
             Machine::I16 => 16,
             Machine::I32 | Machine::F32 => 32,
             Machine::I64 | Machine::F64 | Machine::Ptr => 64,
-            Machine::I128 => 128,
+            Machine::I128 | Machine::Array => 128,
         }
     }
 }
 
-/// A type a native file can name whose values fit one register.
+/// A type a native file can name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Scalar {
     Bool,
@@ -44,6 +46,12 @@ pub enum Scalar {
     F64,
     /// The address of a struct, or null.
     Pointer(u32),
+    /// Numbers side by side, or null.
+    Numbers(&'static Scalar),
+    /// Structs of a class side by side, or null.
+    Structs(u32),
+    /// The address of an arena, or null.
+    Arena,
 }
 
 impl Scalar {
@@ -60,6 +68,7 @@ impl Scalar {
             "i64" => Scalar::I64,
             "f32" => Scalar::F32,
             "f64" => Scalar::F64,
+            "Arena" => Scalar::Arena,
             _ => return None,
         })
     }
@@ -74,13 +83,23 @@ impl Scalar {
             Scalar::U64 | Scalar::I64 => Machine::I64,
             Scalar::F32 => Machine::F32,
             Scalar::F64 => Machine::F64,
-            Scalar::Pointer(_) => Machine::Ptr,
+            Scalar::Pointer(_) | Scalar::Arena => Machine::Ptr,
+            Scalar::Numbers(_) | Scalar::Structs(_) => Machine::Array,
         }
     }
 
     /// Bytes in memory; a boolean takes one.
     pub fn size(self) -> u32 {
         self.machine().bits().div_ceil(8)
+    }
+
+    pub fn align(self) -> u32 {
+        self.size().min(8)
+    }
+
+    /// Whether `null` is one of its values.
+    pub fn is_reference(self) -> bool {
+        matches!(self.machine(), Machine::Ptr | Machine::Array)
     }
 
     pub fn is_signed(self) -> bool {
@@ -91,7 +110,8 @@ impl Scalar {
     pub fn range(self) -> Option<(i128, i128)> {
         let bits = self.machine().bits();
         match self {
-            Scalar::Bool | Scalar::F32 | Scalar::F64 | Scalar::Pointer(_) => None,
+            Scalar::Bool | Scalar::F32 | Scalar::F64 => None,
+            _ if self.is_reference() => None,
             _ if self.is_signed() => Some((-(1 << (bits - 1)), (1 << (bits - 1)) - 1)),
             _ => Some((0, (1 << bits) - 1)),
         }
@@ -111,8 +131,12 @@ pub struct Field {
 pub struct Struct {
     pub name: String,
     pub fields: Vec<Field>,
+    /// Never zero, so two objects never share an address.
     pub size: u32,
     pub align: u32,
+    /// The program turns addresses of its objects into numbers or back, so
+    /// other types can name the same memory.
+    pub is_addressed: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -171,6 +195,8 @@ pub enum Cast {
     SiToFp,
     FpToUi,
     FpToSi,
+    PtrToInt,
+    IntToPtr,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -198,11 +224,32 @@ pub struct FieldId {
     pub field: u32,
 }
 
-/// An index into the functions of the program, or the allocator's `free`.
+/// What an access reads or writes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Access {
+    Field(FieldId),
+    /// An element of an array of numbers.
+    Number(Scalar),
+    /// The `size` of an arena.
+    ArenaSize,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Callee {
+    /// An index into the functions of the program.
     Function(u32),
+    /// Memory for elements: how many, and the bytes of each.
+    Allocate,
+    /// The same, filled with zeros.
+    AllocateZeros,
     Free,
+    /// Bytes.
+    NewArena,
+    /// Zeroed memory: the arena, bytes and alignment.
+    ArenaAllocate,
+    FreeArena,
+    /// To, from and bytes, which may overlap.
+    Move,
 }
 
 pub type LocalId = u32;
@@ -215,8 +262,18 @@ pub enum Value {
     Null,
     Local(LocalId, Machine),
     Global(u32, Machine),
-    /// A field of the object at this address.
-    Load(Box<Value>, FieldId, Machine),
+    /// What lies at this address.
+    Load(Box<Value>, Access, Machine),
+    /// An address and a length.
+    Array(Box<Value>, Box<Value>),
+    /// The `null` of an array type.
+    NoArray,
+    /// The address of the first element of an array.
+    Data(Box<Value>),
+    Length(Box<Value>),
+    /// The address of an element: that of the first, a 64-bit index and the
+    /// bytes of each.
+    Element(Box<Value>, Box<Value>, u32),
     /// Memory for a struct, with no value in it yet.
     New(u32),
     /// `nuw`/`nsw`: the exact result fits, so wrapping cannot happen.
@@ -251,7 +308,9 @@ impl Value {
             | Value::Cast(_, ty, _)
             | Value::Intrinsic(_, ty, _) => *ty,
             Value::Float(_) => Machine::F64,
-            Value::Null | Value::New(_) => Machine::Ptr,
+            Value::Null | Value::New(_) | Value::Data(_) | Value::Element(..) => Machine::Ptr,
+            Value::Array(..) | Value::NoArray => Machine::Array,
+            Value::Length(_) => Machine::I32,
             Value::Compare(..) => Machine::I1,
             Value::If(_, value, _) | Value::Select(_, value, _) | Value::After(_, value) => {
                 value.machine()
@@ -265,8 +324,8 @@ impl Value {
 pub enum Stmt {
     Set(LocalId, Value),
     SetGlobal(u32, Value),
-    /// The address of an object, its field and the new value.
-    Store(Value, FieldId, Value),
+    /// An address, what lies there and its new value.
+    Store(Value, Access, Value),
     Do(Value),
     Return(Option<Value>),
     If(Value, Vec<Stmt>, Vec<Stmt>),
