@@ -1,0 +1,1 @@
+Storing near the start of a long array (`new Array(1200000)`) stays fast after an element far away exists, for example after a `push`. Before, every such element went to the table for named properties. Far elements keep their value and attributes when the array grows over them.
