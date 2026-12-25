@@ -614,11 +614,30 @@ def check_toolchain(root: Path, mode: str, cases) -> tuple[str, Path]:
     return str(perry), runtime
 
 
-def start_companions(root: Path, cases) -> list[subprocess.Popen]:
-    texts = [path.read_text(encoding="utf-8", errors="replace") for _, path in cases]
+def plan_cases(cases, mode):
+    """Keep the scheduling facts, not a copy of the entire corpus."""
+    parallel, serial, warm, ports, companions = [], [], {}, {}, set()
+    # Packages compiled from source take longest, so each lane starts with them.
+    for cid, path in sorted(cases, key=lambda c: not c[0].startswith("npm/")):
+        text = path.read_text(encoding="utf-8", errors="replace")
+        lane = serial if runs_serially(cid, text) else parallel
+        lane.append((cid, path))
+        # A stable lock order prevents two cases with common ports deadlocking.
+        ports[cid] = sorted(set(FIXED_PORT.findall(text)))
+        for port in COMPANIONS:
+            if port not in companions and re.search(r"\b%d\b" % port, text):
+                companions.add(port)
+        if mode == "auto" and (subject := subject_of(cid)) not in warm:
+            hdr = parse_headers(text)
+            if not hdr["skip"] and auto_optimizes(hdr, mode):
+                warm[subject] = (cid, path)
+    return parallel, serial, warm, ports, companions
+
+
+def start_companions(root: Path, needed: set[int]) -> list[subprocess.Popen]:
     procs = []
     for port, (script, args) in COMPANIONS.items():
-        if not any(re.search(r"\b%d\b" % port, text) for text in texts):
+        if port not in needed:
             continue
         procs.append(subprocess.Popen([sys.executable, str(root / "tests/fixtures/programs" / script), *args],
                                       cwd=root))
@@ -674,28 +693,13 @@ def cmd_run(args, root: Path) -> int:
                            + ". Output is compared byte for byte; pass --unpinned-oracle to explore.")
     perry, _ = check_toolchain(root, args.mode, cases)
     ctx = {"root": root, "mode": args.mode, "perry": perry, "node": node, "jobs": args.jobs}
-    texts = {cid: path.read_text(encoding="utf-8", errors="replace") for cid, path in cases}
-    # Packages compiled from source take longest, so each lane starts with them
-    # and no worker is left alone with one at the end.
-    ordered = sorted(cases, key=lambda c: not c[0].startswith("npm/"))
-    warm = {}
-    if args.mode == "auto":
-        for cid, path in ordered:
-            subject = subject_of(cid)
-            if subject not in warm:
-                hdr = parse_headers(texts[cid])
-                if not hdr["skip"] and auto_optimizes(hdr, args.mode):
-                    warm[subject] = (cid, path)
-    serial = [c for c in ordered if runs_serially(c[0], texts[c[0]])]
-    parallel = [c for c in ordered if c not in serial]
+    parallel, serial, warm, ports, needed = plan_cases(cases, args.mode)
     # A case of the serial lane shares the machine first. The verdict its snapshot
     # expects stands; any other one may be a neighbour's doing, so it runs again alone.
     snapshots = {subject: load_snapshot(snapshot_path(root, plat, args.mode, subject))
                  for subject in {subject_of(cid) for cid, _ in serial}}
     expected = {cid: snapshots[subject_of(cid)].get(cid, {}).get("status", "pass")
                 for cid, _ in serial}
-    # Sorted, so that two cases with two common ports cannot wait for each other.
-    ports = {cid: sorted(set(FIXED_PORT.findall(text))) for cid, text in texts.items()}
     locks = {port: threading.Lock() for named in ports.values() for port in named}
     ctx["ports"] = {cid: [locks[port] for port in named] for cid, named in ports.items()}
     repeated, held = {}, {}
@@ -722,7 +726,7 @@ def cmd_run(args, root: Path) -> int:
         elif built:
             shutil.rmtree(built[0], ignore_errors=True)
 
-    companions = start_companions(root, cases)
+    companions = start_companions(root, needed)
     try:
         # Leaving the directory removes the builds a failed or interrupted run still holds.
         with tempfile.TemporaryDirectory(prefix="perry-parity-", ignore_cleanup_errors=True) as scratch, \

@@ -923,7 +923,8 @@ class Companions(unittest.TestCase):
                 cases.append((name, files / f"{name}.ts"))
             with mock.patch.object(parity.subprocess, "Popen") as popen, \
                     mock.patch.object(parity.socket, "create_connection"):
-                parity.start_companions(Path(tmp), cases)
+                *_, needed = parity.plan_cases(cases, "fast")
+                parity.start_companions(Path(tmp), needed)
             return [Path(call.args[0][1]).name for call in popen.call_args_list]
 
     def test_a_case_naming_the_echo_port_gets_the_echo_server(self):
@@ -933,6 +934,21 @@ class Companions(unittest.TestCase):
 
     def test_a_case_naming_no_port_starts_nothing(self):
         self.assertEqual(self.started({"test_gap_x": "console.log(1);"}), [])
+
+    def test_bare_companion_ports_are_not_fixed_port_bindings(self):
+        self.assertEqual(self.started({"a": "const p = 17892;", "b": "1178910"}),
+                         ["test_net_upgrade_tls_server.py"])
+
+    def test_scheduling_reads_each_source_once_across_both_lanes(self):
+        a, b = mock.Mock(spec=Path), mock.Mock(spec=Path)
+        a.read_text.return_value = "const p = 17891;"
+        b.read_text.return_value = 'import "node:timers"; listen(18993); bind(17892);'
+        parallel, serial, _, ports, needed = parity.plan_cases([("a", a), ("b", b)], "auto")
+        self.assertEqual((parallel, serial), ([("a", a)], [("b", b)]))
+        self.assertEqual(ports, {"a": [], "b": ["17892", "18993"]})
+        self.assertEqual(needed, {17891, 17892})
+        a.read_text.assert_called_once()
+        b.read_text.assert_called_once()
 
 
 class CompileBudget(unittest.TestCase):
