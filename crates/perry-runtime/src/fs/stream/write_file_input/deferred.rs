@@ -385,7 +385,11 @@ fn consume_result(id: usize, value: f64) -> Result<bool, f64> {
             .get(&id)
             .map_or(0, |operation| operation.encoding)
     });
-    let bytes = write_file_chunk_bytes(chunk.get_nanbox_f64(), encoding)?;
+    // A chunk that cannot be converted is no failure of the iterator, which must close.
+    let bytes = crate::exception::catch_js_throw(|| {
+        write_file_chunk_bytes(chunk.get_nanbox_f64(), encoding)
+    })
+    .flatten()?;
     // No JS or managed allocation runs under this borrow; error values are built afterward.
     let written = OPERATIONS.with(|operations| {
         let mut operations = operations.borrow_mut();

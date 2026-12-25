@@ -34,6 +34,13 @@ async function* slow(...chunks: any[]) {
     yield chunk;
   }
 }
+async function* cleaned(...chunks: any[]) {
+  try {
+    yield* chunks;
+  } finally {
+    closed++;
+  }
+}
 
 const sources: [string, () => any, any?][] = [
   ["string", () => "añb"],
@@ -54,6 +61,7 @@ const sources: [string, () => any, any?][] = [
   ["async throws", () => asyncOnly(counted(["A"], new Error("source")))],
   ["async bad result", () => asyncOnly({ [Symbol.iterator]: () => ({ next: () => 5, return: () => closed++ }) })],
   ["bad chunk", () => counted(["A", 5, "B"])],
+  ["async bad chunk", () => cleaned("A", [1n], "B")],
   ["next only", () => ({ next: () => ({ done: true }) })],
   ["number", () => 5],
   ["null", () => null],

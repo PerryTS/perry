@@ -177,14 +177,19 @@ extern "C" fn job(c: *const RawClosureHeader, _: JsThis) -> f64 {
                 std::ptr::from_mut(&mut call).cast(),
             )
         } else {
-            js_async_hooks_provider_run_catching_deferred_destroy_on_error(
-                id,
-                4,
-                run,
-                std::ptr::from_mut(&mut call).cast(),
-            )
+            // A throw runs no destructors: the input is freed here, then the throw goes on.
+            let result = perry_ffi::catch_throw(|| {
+                js_async_hooks_provider_run_catching_deferred_destroy_on_error(
+                    id,
+                    4,
+                    run,
+                    std::ptr::from_mut(&mut call).cast(),
+                )
+            })
+            .map_err(|error| roots.root_nanbox(error));
+            drop(call.input.take());
+            result.unwrap_or_else(|error| perry_ffi::throw_program_value(error.get()))
         };
-        drop(call.input.take());
         // Queue only after the first scope restored successfully. A throwing
         // hook cannot leave a queued completion that calls the user later.
         if !final_phase {
