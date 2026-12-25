@@ -1179,7 +1179,8 @@ fn plan(
 /// Builds every summary and marks the observation layer. Returns the
 /// observation nodes that are plain callee holders still (rule
 /// FN-SIBLING-SITE): slice nodes only R-FN-BIRTH's capture-free closure
-/// values reach, outside every literal born per instance.
+/// values reach, outside every literal born per instance, and the DEADARM
+/// gate copies of plain callee holders (rule R-GATE-CALLEE).
 pub(super) fn build_summaries(m: &mut Model) -> FxHashSet<NodeId> {
     let ix = build_index(m);
     let lex = Lex::new(m);
@@ -1465,7 +1466,39 @@ pub(super) fn build_summaries(m: &mut Model) -> FxHashSet<NodeId> {
         nsccs,
         size_after
     );
-    bare_only
+    let mut plain = bare_only;
+    if !m.gate_callee_off {
+        add_gate_callees(m, &mut plain);
+    }
+    plain
+}
+
+/// Rule R-GATE-CALLEE (ECMA-262 14.6.2: an `if` runs the arm its test
+/// selects; 13.3.6.1 EvaluateCall: the callee is what the reference holds
+/// then). A read of a name inside an arm is a gate copy (`Gen::live_gate`),
+/// a slice node because the arm's `live` node is per run; its values are its
+/// source's. If the source, followed through the gate copies, is a plain
+/// callee holder (no observation node, or one in `plain`), the call names
+/// the same functions in every run that reaches the arm: it is a site of its
+/// caller's run, as the call outside the arm is. The cells the callee reads
+/// are named by the function object (10.2.1.1 PrepareForOrdinaryCall), not
+/// by the call. A gate copy of a parameter stays keyed as the parameter is.
+fn add_gate_callees(m: &Model, plain: &mut FxHashSet<NodeId>) {
+    let mut gates: Vec<NodeId> = Vec::new();
+    for (&g, src) in &m.gate_src {
+        if src.live.is_none() || !m.nodes[g as usize].obs {
+            continue;
+        }
+        let mut s = src.from;
+        while let Some(x) = m.gate_src.get(&s) {
+            debug_assert!(x.from < s, "a gate copy is made after its source");
+            s = x.from;
+        }
+        if !m.nodes[s as usize].obs || plain.contains(&s) {
+            gates.push(g);
+        }
+    }
+    plain.extend(gates);
 }
 
 /// A parameter the body writes (`x = x.parent`, a default value, a

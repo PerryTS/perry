@@ -2412,6 +2412,11 @@ pub struct Model {
     /// guards are control, not data: a guard it holds or fills adds only
     /// its `dst` to a summary slice (`summary::build::slice`).
     pub arm_live: crate::pts::FxHashSet<NodeId>,
+    /// The gate copies of a name's read inside an `if` arm -> the node read
+    /// (`Gen::live_gate`, `Gen::presence_read`). A copy is made after its
+    /// source and nothing else writes it, so following the map ends at the
+    /// ungated node (rule R-GATE-CALLEE).
+    pub gate_src: FxHashMap<NodeId, GateSrc>,
     /// Receiver nodes of the index stores' `Cons::LenIndex` rules.
     pub len_index_stores: crate::pts::FxHashSet<NodeId>,
     /// Receiver node of a `pop` or a generic permutation (`Cons::LenIndex`
@@ -2840,6 +2845,11 @@ pub struct Model {
     /// function value without outer terms is one template token
     /// `Func(g, NO_CTX)` for every run of its enclosing body again.
     pub fnbirth_off: bool,
+    /// Negative control (`PERRY_FACTS_GATE_CALLEE=0`, or
+    /// `PERRY_FACTS_SABOTAGE=gatecallee`): rule R-GATE-CALLEE off, a call
+    /// through a DEADARM gate copy of a plain callee holder has one run
+    /// per function token for every caller run again.
+    pub gate_callee_off: bool,
     /// Negative control (`PERRY_FACTS_ARGSRUN=0`, or
     /// `PERRY_FACTS_SABOTAGE=argsrun`): rule R-ARGS-RUN off, the no-context
     /// run's rest array / `arguments` object is the template token again
@@ -5629,6 +5639,16 @@ pub enum CopyEdgeSabotage {
     /// `submemo-dropped`: a target that left a member out earlier counts as
     /// holding what it was sent (rule SUBSET-EDGE, `Model::subset_learn`).
     Dropped,
+}
+
+/// The source of a gate copy (`Model::gate_src`).
+#[derive(Clone, Copy, Debug)]
+pub struct GateSrc {
+    /// The node the copy reads.
+    pub from: NodeId,
+    /// The arm's `live` node that opens the gate (`Gen::live_gate`); none if
+    /// the tested value itself does (`Gen::presence_read`).
+    pub live: Option<NodeId>,
 }
 
 /// The order nodes leave the worklist (test-only; FIFO by default).
