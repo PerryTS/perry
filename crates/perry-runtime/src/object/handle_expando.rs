@@ -72,7 +72,7 @@ pub fn handle_expando_get(handle: i64, name: &str) -> Option<f64> {
         }
         return Some(crate::closure::js_closure_call0(
             closure,
-            crate::closure::plain_call_receiver(),
+            crate::closure::JsThis::from_f64(crate::value::js_nanbox_handle(handle)),
         ));
     }
     unsafe { bag_data_get(bag, name) }
@@ -116,6 +116,30 @@ pub(crate) fn handle_expando_accessor(
 /// JS assignment — to `{writable, enumerable, configurable}: true`.
 pub(crate) fn handle_expando_attrs(handle: i64, name: &str) -> PropertyAttrs {
     get_handle_property_attrs(handle as usize, name).unwrap_or(PropertyAttrs::new(true, true, true))
+}
+
+/// `[[Set]]` on an own property of `handle` that is no plain writable value:
+/// a setter runs with the handle as its receiver; a read-only value and an
+/// accessor without a setter refuse the write (`Some(false)`). `None`: the
+/// write is the caller's to store.
+pub(crate) fn handle_expando_special_set(handle: i64, name: &str, value: f64) -> Option<bool> {
+    if !handle_expando_has(handle, name) {
+        return None;
+    }
+    if let Some(accessor) = handle_expando_accessor(handle, name) {
+        let setter =
+            (accessor.set & crate::value::POINTER_MASK) as *const crate::closure::ClosureHeader;
+        if setter.is_null() {
+            return Some(false);
+        }
+        crate::closure::js_closure_call1(
+            setter,
+            crate::closure::JsThis::from_f64(crate::value::js_nanbox_handle(handle)),
+            value,
+        );
+        return Some(true);
+    }
+    (!handle_expando_attrs(handle, name).writable()).then_some(false)
 }
 
 /// True when `name` is an own expando property of `handle` (data OR accessor).

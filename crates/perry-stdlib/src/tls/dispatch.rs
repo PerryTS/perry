@@ -19,8 +19,8 @@ use super::{
     js_tls_socket_get_peer_x509_certificate, js_tls_socket_get_protocol, js_tls_socket_get_session,
     js_tls_socket_get_shared_sigalgs, js_tls_socket_get_x509_certificate,
     js_tls_socket_is_session_reused, js_tls_socket_set_key_cert,
-    js_tls_socket_set_max_send_fragment, listen_server, nanbox_handle, nanbox_str,
-    raw_handle_value, servers, sockets, undefined, TAG_UNDEFINED_BITS,
+    js_tls_socket_set_max_send_fragment, listen_server, nanbox_handle, nanbox_str, servers,
+    sockets, undefined, TAG_UNDEFINED_BITS,
 };
 
 /// Whether `handle` is an established server-side connection.
@@ -98,9 +98,12 @@ fn tls_socket_server_method_name_static(method: &str) -> Option<&'static [u8]> {
 
 /// `js_class_method_bind` retains the name pointer in the closure, so make a
 /// non-static forwarded property slice impossible to pass accidentally.
+///
+/// The closure names the handle with its tag: the collector must see it, or
+/// the id would be reused while the program still holds the method.
 unsafe fn bind_static_handle_method(handle: i64, method: &'static [u8]) -> f64 {
     perry_runtime::object::js_class_method_bind(
-        raw_handle_value(handle),
+        nanbox_handle(handle),
         method.as_ptr(),
         method.len(),
     )
