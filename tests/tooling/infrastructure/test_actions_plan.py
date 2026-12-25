@@ -367,7 +367,11 @@ class CategoryRoutingTests(unittest.TestCase):
             self.assertIn(name, jobs["gate"]["needs"])
             required = ["plan", "wasi-execution-p1"] if name == "wasi-p1-host" else "plan"
             self.assertEqual(job["needs"], required)
-            self.assertEqual(job["if"], "needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs.wasi_execution")
+            planned = "needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs.wasi_execution"
+            if name == "wasi-p1-host":
+                self.assertIn(planned, job["if"])
+            else:
+                self.assertEqual(job["if"], planned)
             self.assertNotIn("continue-on-error", job)
             for step in job["steps"]:
                 self.assertNotIn("continue-on-error", step)
@@ -392,6 +396,71 @@ class CategoryRoutingTests(unittest.TestCase):
                            if "rust-cache" in step.get("uses", "")) for name in WASI_JOBS}
         self.assertEqual(len(set(keys.values())), len(WASI_JOBS), keys)
         self.assertTrue(any(step.get("with", {}).get("node-version-file") == ".node-version" for step in jobs["wasi-execution"]["steps"]))
+
+    def test_preview1_host_uses_the_uploaded_kit_even_if_evidence_fails(self):
+        import yaml
+
+        jobs = yaml.load(Path(".github/workflows/test.yml").read_text(), Loader=yaml.BaseLoader)["jobs"]
+        producer = jobs["wasi-execution-p1"]
+        host = jobs["wasi-p1-host"]
+        upload = next(s for s in producer["steps"] if s.get("id") == "kit_upload")
+        self.assertIn("steps.kit_stage.outcome == 'success'", upload["if"])
+        self.assertIn("!cancelled()", upload["if"])
+        self.assertEqual(producer["outputs"]["kit_attempt"],
+                         "${{ steps.kit_upload.outcome == 'success' && github.run_attempt || '' }}")
+        self.assertIn("!cancelled()", host["if"])
+        self.assertIn("needs.wasi-execution-p1.outputs.kit_attempt != ''", host["if"])
+        self.assertNotIn("needs.wasi-execution-p1.result == 'success'", host["if"])
+
+    def test_preview1_host_installs_only_its_inputs_and_rebuilds_an_old_kit(self):
+        import yaml
+
+        jobs = yaml.load(Path(".github/workflows/test.yml").read_text(), Loader=yaml.BaseLoader)["jobs"]
+        steps = jobs["wasi-p1-host"]["steps"]
+        download = next(s for s in steps if s.get("uses", "").endswith("/download-artifact"))
+        self.assertEqual(download["if"], "needs.wasi-execution-p1.outputs.kit_attempt == github.run_attempt")
+        self.assertNotIn("continue-on-error", download)
+        retry = [s for s in steps if s.get("if") == "needs.wasi-execution-p1.outputs.kit_attempt != github.run_attempt"]
+        commands = "\n".join(s.get("run", "") for s in steps if s not in retry)
+        self.assertNotIn("--target wasm32-", commands)
+        self.assertIn('--sdk-only', commands)
+        self.assertNotIn("WASMTIME", commands)
+        self.assertIn("rustup target add wasm32-wasip1", [s["run"] for s in retry])
+        # A retry builds and validates the exact same kit, not a second recipe.
+        for step in jobs["wasi-execution-p1"]["steps"]:
+            if step.get("id") in ("p1_runtime", "kit_stage") or "--features target-wasi" in step.get("run", ""):
+                self.assertIn(step["run"], [s["run"] for s in retry])
+        stage = next(s for s in retry if "ARCHIVE" in s.get("env", {}))
+        self.assertEqual(stage["env"]["ARCHIVE"], "${{ steps.p1_runtime.outputs.archive }}")
+
+    def test_preview1_host_sdk_only_does_not_fetch_wasmtime(self):
+        import subprocess
+        import tempfile
+
+        # Stub the network and extraction, but drive the real toolchain selection.
+        setup = """
+        uname() { if [[ $1 == -s ]]; then echo Linux; else echo x86_64; fi; }
+        curl() {
+          echo "$5" >&2
+          if [[ $5 == *wasmtime* ]]; then
+            echo "$WASMTIME_SHA256" > "$5"
+          else
+            echo "$WASI_SDK_SHA256" > "$5"
+          fi
+        }
+        sha256sum() { cat; }
+        tar() { :; }
+        source scripts/wasi_toolchain.sh
+        """
+        for args in ([], ["--sdk-only"]):
+            with tempfile.TemporaryDirectory() as tmp:
+                result = subprocess.run(["bash", "-c", setup, "bash", tmp, *args],
+                                        capture_output=True, text=True, check=True)
+                self.assertIn("wasi-sdk-", result.stderr)
+                self.assertIn("export WASI_SDK_PATH=", result.stdout)
+                self.assertIn("export CC_wasm32_wasip1=", result.stdout)
+                self.assertEqual("wasmtime-" in result.stderr, not args)
+                self.assertEqual("export WASMTIME=" in result.stdout, not args)
 
     def test_preview1_host_runs_beside_web_checks_with_the_same_kit(self):
         import yaml

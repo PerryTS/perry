@@ -428,7 +428,12 @@ that runs alongside the browser and documentation checks:
 - `wasi-execution-p1` builds the same compiler and a wasm32-wasip1 runtime,
   checks its imports, runs the preview 1 smoke, acceptance and gap suites,
   and uploads the compiler and archive as one kit.
-- `wasi-p1-host` tests the reference host and runs its guest cases with that kit.
+- `wasi-p1-host` runs the guest cases with the reference host and the SDK
+  linker (`scripts/wasi_toolchain.sh DEST --sdk-only`), not the Wasmtime CLI.
+  It runs whenever the kit upload succeeds, even if a separate evidence upload
+  failed. The gate still requires both jobs to pass. If a rerun omits the
+  producer, the host reuses its build and import-check commands locally
+  rather than relying on a kit that expires after one day.
 - `wasi-components` builds matching native component tools and instrumented
   runtimes and runs both component harnesses: native hosting, Perry-authored
   guests, resource lifetimes, forced moving GC and direct Rust/Perry
