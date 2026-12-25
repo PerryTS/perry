@@ -8,11 +8,12 @@ use std::path::{Path, PathBuf};
 use perry_hir::{Export, ImportSpecifier, Module, ModuleKind};
 use perry_transform::ImportedName;
 
+use super::super::cjs_wrap::support::SPECIFIER;
 use super::super::resolve::cached_resolve_import;
 use super::super::CompilationContext;
 
-/// The assigned exports of a module. `None` for one that is not finished yet,
-/// on an import cycle: any export of it may be assigned.
+/// The assigned exports of a module. `None` for a CommonJS module, and for one
+/// that is not finished yet, on an import cycle: any export may be assigned.
 type Assigned = Option<HashSet<String>>;
 
 fn assigned_by(ctx: &CompilationContext, path: PathBuf) -> Assigned {
@@ -51,7 +52,10 @@ pub(super) fn settle(ctx: &mut CompilationContext, path: &Path, module: &Module)
         }
     }
 
-    let mut exports = Some(perry_transform::assigned_exports(module));
+    // An export of a CommonJS module is a property of `module.exports`, which
+    // any code can store to.
+    let commonjs = module.imports.iter().any(|i| i.source == SPECIFIER);
+    let mut exports = (!commonjs).then(|| perry_transform::assigned_exports(module));
     for export in &module.exports {
         let source = match export {
             Export::ReExport { source, .. } | Export::ExportAll { source } => {
