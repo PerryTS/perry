@@ -906,6 +906,9 @@ fn default_output_path(args: &CompileArgs) -> PathBuf {
     // fingerprints the output file, so a divergence here means it stats a path
     // the build never wrote (Android used to land on the bare stem `app` while
     // the link produced `libapp.so`).
+    if args.output_type == "cdylib" {
+        return super::output_path::c_library_path(args.target.as_deref(), &stem);
+    }
     super::output_path::default_output_path(
         args.output_type == "dylib",
         args.output_type == "staticlib",

@@ -56,5 +56,5 @@ fn debug(body: &str) -> NativeModule {
         imports: vec![None; module.imports.len()],
         place: Some(Box::new(|at| format!("a.ts:{at}"))),
     };
-    lower_program(&[source]).unwrap_or_else(|(_, error)| panic!("{body}\n{error}"))
+    lower_program(&[source], None).unwrap_or_else(|(_, error)| panic!("{body}\n{error}"))
 }

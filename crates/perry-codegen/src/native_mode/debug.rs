@@ -52,7 +52,7 @@ fn text(out: &mut String, name: &str, text: &str) {
     }
     let _ = writeln!(
         out,
-        "@{name} = private unnamed_addr constant [{} x i8] c\"{bytes}\\00\"",
+        "@perry.{name} = private unnamed_addr constant [{} x i8] c\"{bytes}\\00\"",
         text.len() + 1
     );
 }
@@ -67,14 +67,14 @@ pub(super) fn emit(sites: &[String], out: &mut String) {
         text(out, &format!("type_{index}"), name);
     }
     text(out, "site_0", "");
-    let mut names = "ptr @site_0".to_string();
+    let mut names = "ptr @perry.site_0".to_string();
     for (index, site) in sites.iter().enumerate() {
         text(out, &format!("site_{}", index + 1), site);
-        let _ = write!(names, ", ptr @site_{}", index + 1);
+        let _ = write!(names, ", ptr @perry.site_{}", index + 1);
     }
     let count = sites.len() + 1;
-    let _ = writeln!(out, "@sites = internal constant [{count} x ptr] [{names}]");
-    let _ = writeln!(out, "@site_count = internal constant i32 {count}");
+    let _ = writeln!(out, "@perry.sites = internal constant [{count} x ptr] [{names}]");
+    let _ = writeln!(out, "@perry.site_count = internal constant i32 {count}");
     out.push_str(MEMORY);
 }
 
@@ -100,11 +100,11 @@ fn type_names() -> [&'static str; 10] {
 /// The function that stands for one of the release build.
 pub(super) fn function(callee: Callee) -> Option<&'static str> {
     Some(match callee {
-        Callee::Allocate | Callee::AllocateZeros => "call noalias ptr @debug_allocate",
-        Callee::NewArena => "call ptr @debug_arena",
-        Callee::ArenaAllocate => "call ptr @debug_arena_allocate",
-        Callee::CheckMemory => "call ptr @debug_check",
-        Callee::Free | Callee::FreeArena => "call void @debug_free",
+        Callee::Allocate | Callee::AllocateZeros => "call noalias ptr @perry.debug_allocate",
+        Callee::NewArena => "call ptr @perry.debug_arena",
+        Callee::ArenaAllocate => "call ptr @perry.debug_arena_allocate",
+        Callee::CheckMemory => "call ptr @perry.debug_check",
+        Callee::Free | Callee::FreeArena => "call void @perry.debug_free",
         Callee::Function(_) | Callee::Move => return None,
     })
 }
@@ -116,16 +116,16 @@ impl Emitter<'_> {
         let line = match &report.problem {
             Problem::Index(index, length) => {
                 let (index, length) = (self.value(index), self.value(length));
-                format!("call void @stop_for_index(double {index}, double {length}, i32 {site})")
+                format!("call void @perry.stop_for_index(double {index}, double {length}, i32 {site})")
             }
             Problem::Fits(value, ty) => {
                 let value = self.value(value);
                 let name = TYPES.iter().position(|other| other == ty);
                 let name = name.expect("a number type");
-                format!("call void @stop_for_value(double {value}, ptr @type_{name}, i32 {site})")
+                format!("call void @perry.stop_for_value(double {value}, ptr @perry.type_{name}, i32 {site})")
             }
             Problem::DivisionByZero => {
-                format!("call void @stop_for(ptr @says_zero, i32 {site}, i32 0, i32 0)")
+                format!("call void @perry.stop_for(ptr @perry.says_zero, i32 {site}, i32 0, i32 0)")
             }
         };
         self.line(&line);

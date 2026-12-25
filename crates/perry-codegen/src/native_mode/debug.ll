@@ -10,98 +10,98 @@
 ; Start, end and first block.
 %chunk = type { i64, i64, i32, i32 }
 
-@blocks = internal global ptr null
-@capacity = internal global i32 0
-@count = internal global i32 1
-@chunks = internal global [64 x %chunk] zeroinitializer
-@chunk_count = internal global i32 0
-@next = internal global i64 0
-@lock = internal global i32 0
-@is_stopped = internal global i32 0
+@perry.blocks = internal global ptr null
+@perry.capacity = internal global i32 0
+@perry.count = internal global i32 1
+@perry.chunks = internal global [64 x %chunk] zeroinitializer
+@perry.chunk_count = internal global i32 0
+@perry.next = internal global i64 0
+@perry.lock = internal global i32 0
+@perry.is_stopped = internal global i32 0
 
 declare ptr @realloc(ptr, i64) #1
 declare i32 @atexit(ptr) #1
 declare void @exit(i32) #1
 declare i32 @dprintf(i32, ptr, ...) #1
 
-define internal void @take_lock() #0 {
+define internal void @perry.take_lock() #0 {
   br label %try
 try:
-  %old = cmpxchg ptr @lock, i32 0, i32 1 acquire monotonic
+  %old = cmpxchg ptr @perry.lock, i32 0, i32 1 acquire monotonic
   %is_taken = extractvalue { i32, i1 } %old, 1
   br i1 %is_taken, label %done, label %try
 done:
   ret void
 }
 
-define internal void @drop_lock() #0 {
-  store atomic i32 0, ptr @lock release, align 4
+define internal void @perry.drop_lock() #0 {
+  store atomic i32 0, ptr @perry.lock release, align 4
   ret void
 }
 
-define internal ptr @block_at(i32 %index) #0 {
-  %blocks = load ptr, ptr @blocks
+define internal ptr @perry.block_at(i32 %index) #0 {
+  %blocks = load ptr, ptr @perry.blocks
   %wide = zext i32 %index to i64
   %block = getelementptr inbounds %block, ptr %blocks, i64 %wide
   ret ptr %block
 }
 
-define internal ptr @site_name(i32 %site) #0 {
+define internal ptr @perry.site_name(i32 %site) #0 {
   %wide = zext i32 %site to i64
-  %at = getelementptr inbounds ptr, ptr @sites, i64 %wide
+  %at = getelementptr inbounds ptr, ptr @perry.sites, i64 %wide
   %name = load ptr, ptr %at
   ret ptr %name
 }
 
-define internal void @say_site(ptr %text, i32 %site) #0 {
+define internal void @perry.say_site(ptr %text, i32 %site) #0 {
   %is_known = icmp ne i32 %site, 0
   br i1 %is_known, label %say, label %done
 say:
-  %name = call ptr @site_name(i32 %site)
+  %name = call ptr @perry.site_name(i32 %site)
   %said = call i32 (i32, ptr, ...) @dprintf(i32 2, ptr %text, ptr %name)
   br label %done
 done:
   ret void
 }
 
-define internal void @stop(i32 %site, i32 %made, i32 %freed) #0 noinline cold noreturn {
-  call void @say_site(ptr @says_at, i32 %site)
-  call void @say_site(ptr @says_made, i32 %made)
-  call void @say_site(ptr @says_freed_at, i32 %freed)
-  store i32 1, ptr @is_stopped
+define internal void @perry.stop(i32 %site, i32 %made, i32 %freed) #0 noinline cold noreturn {
+  call void @perry.say_site(ptr @perry.says_at, i32 %site)
+  call void @perry.say_site(ptr @perry.says_made, i32 %made)
+  call void @perry.say_site(ptr @perry.says_freed_at, i32 %freed)
+  store i32 1, ptr @perry.is_stopped
   call void @exit(i32 1)
   unreachable
 }
 
-define internal void @stop_for(ptr %text, i32 %site, i32 %made, i32 %freed) #0 noinline cold noreturn {
+define internal void @perry.stop_for(ptr %text, i32 %site, i32 %made, i32 %freed) #0 noinline cold noreturn {
   %said = call i32 (i32, ptr, ...) @dprintf(i32 2, ptr %text)
-  call void @stop(i32 %site, i32 %made, i32 %freed)
+  call void @perry.stop(i32 %site, i32 %made, i32 %freed)
   unreachable
 }
 
-define internal void @stop_for_index(double %index, double %length, i32 %site) #0 noinline cold noreturn {
-  %said = call i32 (i32, ptr, ...) @dprintf(i32 2, ptr @says_index, double %index, double %length)
-  call void @stop(i32 %site, i32 0, i32 0)
+define internal void @perry.stop_for_index(double %index, double %length, i32 %site) #0 noinline cold noreturn {
+  %said = call i32 (i32, ptr, ...) @dprintf(i32 2, ptr @perry.says_index, double %index, double %length)
+  call void @perry.stop(i32 %site, i32 0, i32 0)
   unreachable
 }
 
-define internal void @stop_for_value(double %value, ptr %type, i32 %site) #0 noinline cold noreturn {
-  %said = call i32 (i32, ptr, ...) @dprintf(i32 2, ptr @says_fits, double %value, ptr %type)
-  call void @stop(i32 %site, i32 0, i32 0)
+define internal void @perry.stop_for_value(double %value, ptr %type, i32 %site) #0 noinline cold noreturn {
+  %said = call i32 (i32, ptr, ...) @dprintf(i32 2, ptr @perry.says_fits, double %value, ptr %type)
+  call void @perry.stop(i32 %site, i32 0, i32 0)
   unreachable
 }
 
 ; The block that starts last before an address in a chunk, or 0.
-define internal i32 @find_block(i64 %address) #0 {
-  %chunk_count = load i32, ptr @chunk_count
-  %all = load i32, ptr @count
+define internal i32 @perry.find_block(i64 %address) #0 {
+  %chunk_count = load i32, ptr @perry.chunk_count
+  %all = load i32, ptr @perry.count
   br label %chunk_test
 chunk_test:
   %c = phi i32 [ 0, %0 ], [ %c_next, %chunk_step ]
   %has_chunk = icmp ult i32 %c, %chunk_count
   br i1 %has_chunk, label %chunk_body, label %none
 chunk_body:
-  %chunk = getelementptr inbounds [64 x %chunk], ptr @chunks, i32 0, i32 %c
+  %chunk = getelementptr inbounds [64 x %chunk], ptr @perry.chunks, i32 0, i32 %c
   %start = load i64, ptr %chunk
   %end_at = getelementptr inbounds %chunk, ptr %chunk, i32 0, i32 1
   %end = load i64, ptr %end_at
@@ -119,7 +119,7 @@ here:
   %has_after = icmp ult i32 %c_after, %chunk_count
   br i1 %has_after, label %inner, label %search
 inner:
-  %after = getelementptr inbounds [64 x %chunk], ptr @chunks, i32 0, i32 %c_after
+  %after = getelementptr inbounds [64 x %chunk], ptr @perry.chunks, i32 0, i32 %c_after
   %after_first_at = getelementptr inbounds %chunk, ptr %after, i32 0, i32 2
   %after_first = load i32, ptr %after_first_at
   br label %search
@@ -136,7 +136,7 @@ search_test:
 search_body:
   %half = lshr i32 %between, 1
   %middle = add i32 %low, %half
-  %middle_at = call ptr @block_at(i32 %middle)
+  %middle_at = call ptr @perry.block_at(i32 %middle)
   %middle_start = load i64, ptr %middle_at
   %is_low = icmp ule i64 %middle_start, %address
   %low_next = select i1 %is_low, i32 %middle, i32 %low
@@ -149,25 +149,25 @@ none:
 }
 
 ; A new block; `arena` is the block of its arena, or 0.
-define internal ptr @make_block(i64 %bytes, i32 %arena, i32 %site) #0 {
-  call void @take_lock()
-  %index = load i32, ptr @count
+define internal ptr @perry.make_block(i64 %bytes, i32 %arena, i32 %site) #0 {
+  call void @perry.take_lock()
+  %index = load i32, ptr @perry.count
   %is_first = icmp eq i32 %index, 1
   br i1 %is_first, label %watch, label %place
 watch:
-  %watched = call i32 @atexit(ptr @report_leaks)
+  %watched = call i32 @atexit(ptr @perry.report_leaks)
   br label %place
 place:
   %padded = add i64 %bytes, 31
   %room = and i64 %padded, -16
-  %next = load i64, ptr @next
+  %next = load i64, ptr @perry.next
   %after = add i64 %next, %room
-  %chunk_count = load i32, ptr @chunk_count
+  %chunk_count = load i32, ptr @perry.chunk_count
   %has_chunk = icmp ne i32 %chunk_count, 0
   br i1 %has_chunk, label %current, label %grow
 current:
   %last_chunk = sub i32 %chunk_count, 1
-  %last_at = getelementptr inbounds [64 x %chunk], ptr @chunks, i32 0, i32 %last_chunk, i32 1
+  %last_at = getelementptr inbounds [64 x %chunk], ptr @perry.chunks, i32 0, i32 %last_chunk, i32 1
   %last_end = load i64, ptr %last_at
   %has_room = icmp ule i64 %after, %last_end
   br i1 %has_room, label %record, label %grow
@@ -181,26 +181,26 @@ grow:
   %has_memory = icmp ne ptr %memory, null
   br i1 %has_memory, label %add_chunk, label %full
 full:
-  call void @stop_for(ptr @says_full, i32 %site, i32 0, i32 0)
+  call void @perry.stop_for(ptr @perry.says_full, i32 %site, i32 0, i32 0)
   unreachable
 add_chunk:
   %start = ptrtoint ptr %memory to i64
   %end = add i64 %start, %size
-  %new_at = getelementptr inbounds [64 x %chunk], ptr @chunks, i32 0, i32 %chunk_count
+  %new_at = getelementptr inbounds [64 x %chunk], ptr @perry.chunks, i32 0, i32 %chunk_count
   store i64 %start, ptr %new_at
   %new_end_at = getelementptr inbounds %chunk, ptr %new_at, i32 0, i32 1
   store i64 %end, ptr %new_end_at
   %new_first_at = getelementptr inbounds %chunk, ptr %new_at, i32 0, i32 2
   store i32 %index, ptr %new_first_at
   %more_chunks = add i32 %chunk_count, 1
-  store i32 %more_chunks, ptr @chunk_count
+  store i32 %more_chunks, ptr @perry.chunk_count
   %grown_after = add i64 %start, %room
   br label %record
 record:
   %address = phi i64 [ %next, %current ], [ %start, %add_chunk ]
   %new_next = phi i64 [ %after, %current ], [ %grown_after, %add_chunk ]
-  store i64 %new_next, ptr @next
-  %capacity = load i32, ptr @capacity
+  store i64 %new_next, ptr @perry.next
+  %capacity = load i32, ptr @perry.capacity
   %has_place = icmp ult i32 %index, %capacity
   br i1 %has_place, label %write, label %extend
 extend:
@@ -208,24 +208,24 @@ extend:
   %more = add i32 %doubled, 1024
   %wide = zext i32 %more to i64
   %record_bytes = mul i64 %wide, 40
-  %old_blocks = load ptr, ptr @blocks
+  %old_blocks = load ptr, ptr @perry.blocks
   %new_blocks = call ptr @realloc(ptr %old_blocks, i64 %record_bytes)
-  store ptr %new_blocks, ptr @blocks
-  store i32 %more, ptr @capacity
+  store ptr %new_blocks, ptr @perry.blocks
+  store i32 %more, ptr @perry.capacity
   br label %write
 write:
-  %block = call ptr @block_at(i32 %index)
+  %block = call ptr @perry.block_at(i32 %index)
   %b0 = insertvalue %block zeroinitializer, i64 %address, 0
   %b1 = insertvalue %block %b0, i64 %bytes, 1
   %b2 = insertvalue %block %b1, i32 %site, 2
   %b3 = insertvalue %block %b2, i32 %arena, 6
   store %block %b3, ptr %block
   %new_count = add i32 %index, 1
-  store i32 %new_count, ptr @count
+  store i32 %new_count, ptr @perry.count
   %is_inside = icmp ne i32 %arena, 0
   br i1 %is_inside, label %link, label %done
 link:
-  %arena_block = call ptr @block_at(i32 %arena)
+  %arena_block = call ptr @perry.block_at(i32 %arena)
   %newest_at = getelementptr inbounds %block, ptr %arena_block, i32 0, i32 4
   %newest = load i32, ptr %newest_at
   %before_at = getelementptr inbounds %block, ptr %block, i32 0, i32 5
@@ -233,59 +233,59 @@ link:
   store i32 %index, ptr %newest_at
   br label %done
 done:
-  call void @drop_lock()
+  call void @perry.drop_lock()
   %result = inttoptr i64 %address to ptr
   ret ptr %result
 }
 
-define internal ptr @debug_allocate(i64 %count, i64 %size, i32 %site) #0 {
+define internal ptr @perry.debug_allocate(i64 %count, i64 %size, i32 %site) #0 {
   %bytes = mul i64 %count, %size
-  %memory = call ptr @make_block(i64 %bytes, i32 0, i32 %site)
+  %memory = call ptr @perry.make_block(i64 %bytes, i32 0, i32 %site)
   ret ptr %memory
 }
 
-define internal ptr @debug_arena(i64 %size, i32 %site) #0 {
-  %arena = call ptr @make_block(i64 32, i32 0, i32 %site)
+define internal ptr @perry.debug_arena(i64 %size, i32 %site) #0 {
+  %arena = call ptr @perry.make_block(i64 32, i32 0, i32 %site)
   %size_at = getelementptr inbounds i8, ptr %arena, i64 24
   %low = trunc i64 %size to i32
   store i32 %low, ptr %size_at
   ret ptr %arena
 }
 
-define internal ptr @debug_arena_allocate(ptr %arena, i64 %bytes, i64 %align, i32 %site) #0 {
-  %checked = call ptr @debug_check(ptr %arena, i64 32, i32 %site)
+define internal ptr @perry.debug_arena_allocate(ptr %arena, i64 %bytes, i64 %align, i32 %site) #0 {
+  %checked = call ptr @perry.debug_check(ptr %arena, i64 32, i32 %site)
   %address = ptrtoint ptr %arena to i64
-  call void @take_lock()
-  %index = call i32 @find_block(i64 %address)
-  call void @drop_lock()
-  %memory = call ptr @make_block(i64 %bytes, i32 %index, i32 %site)
+  call void @perry.take_lock()
+  %index = call i32 @perry.find_block(i64 %address)
+  call void @perry.drop_lock()
+  %memory = call ptr @perry.make_block(i64 %bytes, i32 %index, i32 %site)
   ret ptr %memory
 }
 
 ; The address, once it is known that `bytes` from there can be used. Memory of
 ; the caller, such as that of its typed arrays, is in no chunk.
-define internal ptr @debug_check(ptr %memory, i64 %bytes, i32 %site) #0 {
+define internal ptr @perry.debug_check(ptr %memory, i64 %bytes, i32 %site) #0 {
   %is_null = icmp eq ptr %memory, null
   br i1 %is_null, label %null, label %look
 null:
   %is_empty = icmp eq i64 %bytes, 0
   br i1 %is_empty, label %fine, label %null_used
 null_used:
-  call void @stop_for(ptr @says_null, i32 %site, i32 0, i32 0)
+  call void @perry.stop_for(ptr @perry.says_null, i32 %site, i32 0, i32 0)
   unreachable
 look:
   %address = ptrtoint ptr %memory to i64
-  call void @take_lock()
-  %index = call i32 @find_block(i64 %address)
+  call void @perry.take_lock()
+  %index = call i32 @perry.find_block(i64 %address)
   %is_ours = icmp ne i32 %index, 0
   br i1 %is_ours, label %read, label %other
 other:
-  call void @drop_lock()
+  call void @perry.drop_lock()
   br label %fine
 read:
-  %at = call ptr @block_at(i32 %index)
+  %at = call ptr @perry.block_at(i32 %index)
   %block = load %block, ptr %at
-  call void @drop_lock()
+  call void @perry.drop_lock()
   %start = extractvalue %block %block, 0
   %size = extractvalue %block %block, 1
   %made = extractvalue %block %block, 2
@@ -295,33 +295,33 @@ read:
   %is_inside = icmp ule i64 %used, %size
   br i1 %is_inside, label %inside, label %outside
 outside:
-  call void @stop_for(ptr @says_outside, i32 %site, i32 %made, i32 %freed)
+  call void @perry.stop_for(ptr @perry.says_outside, i32 %site, i32 %made, i32 %freed)
   unreachable
 inside:
   %is_live = icmp eq i32 %freed, 0
   br i1 %is_live, label %fine, label %dead
 dead:
-  call void @stop_for(ptr @says_freed, i32 %site, i32 %made, i32 %freed)
+  call void @perry.stop_for(ptr @perry.says_freed, i32 %site, i32 %made, i32 %freed)
   unreachable
 fine:
   ret ptr %memory
 }
 
-define internal void @debug_free(ptr %memory, i32 %site) #0 {
+define internal void @perry.debug_free(ptr %memory, i32 %site) #0 {
   %is_null = icmp eq ptr %memory, null
   br i1 %is_null, label %done, label %look
 look:
   %address = ptrtoint ptr %memory to i64
-  call void @take_lock()
-  %index = call i32 @find_block(i64 %address)
+  call void @perry.take_lock()
+  %index = call i32 @perry.find_block(i64 %address)
   %is_ours = icmp ne i32 %index, 0
   br i1 %is_ours, label %read, label %unknown
 unknown:
-  call void @drop_lock()
-  call void @stop_for(ptr @says_inside, i32 %site, i32 0, i32 0)
+  call void @perry.drop_lock()
+  call void @perry.stop_for(ptr @perry.says_inside, i32 %site, i32 0, i32 0)
   unreachable
 read:
-  %at = call ptr @block_at(i32 %index)
+  %at = call ptr @perry.block_at(i32 %index)
   %block = load %block, ptr %at
   %start = extractvalue %block %block, 0
   %made = extractvalue %block %block, 2
@@ -331,22 +331,22 @@ read:
   %is_live = icmp eq i32 %freed, 0
   br i1 %is_live, label %live, label %twice
 twice:
-  call void @drop_lock()
-  call void @stop_for(ptr @says_twice, i32 %site, i32 %made, i32 %freed)
+  call void @perry.drop_lock()
+  call void @perry.stop_for(ptr @perry.says_twice, i32 %site, i32 %made, i32 %freed)
   unreachable
 live:
   %is_start = icmp eq i64 %start, %address
   br i1 %is_start, label %whole, label %part
 part:
-  call void @drop_lock()
-  call void @stop_for(ptr @says_inside, i32 %site, i32 %made, i32 0)
+  call void @perry.drop_lock()
+  call void @perry.stop_for(ptr @perry.says_inside, i32 %site, i32 %made, i32 0)
   unreachable
 whole:
   %is_own = icmp eq i32 %arena, 0
   br i1 %is_own, label %release, label %belongs
 belongs:
-  call void @drop_lock()
-  call void @stop_for(ptr @says_arena, i32 %site, i32 %made, i32 0)
+  call void @perry.drop_lock()
+  call void @perry.stop_for(ptr @perry.says_arena, i32 %site, i32 %made, i32 0)
   unreachable
 release:
   %freed_at = getelementptr inbounds %block, ptr %at, i32 0, i32 3
@@ -357,36 +357,36 @@ test:
   %has_member = icmp ne i32 %member, 0
   br i1 %has_member, label %body, label %end
 body:
-  %member_at = call ptr @block_at(i32 %member)
+  %member_at = call ptr @perry.block_at(i32 %member)
   %member_freed_at = getelementptr inbounds %block, ptr %member_at, i32 0, i32 3
   store i32 %site, ptr %member_freed_at
   %before_at = getelementptr inbounds %block, ptr %member_at, i32 0, i32 5
   %before = load i32, ptr %before_at
   br label %test
 end:
-  call void @drop_lock()
+  call void @perry.drop_lock()
   br label %done
 done:
   ret void
 }
 
 ; Says for each site how much of what it made was never freed.
-define internal void @report_leaks() #0 {
-  %stopped = load i32, ptr @is_stopped
+define internal void @perry.report_leaks() #0 {
+  %stopped = load i32, ptr @perry.is_stopped
   %is_stopped = icmp ne i32 %stopped, 0
   br i1 %is_stopped, label %done, label %start
 start:
-  %site_count = load i32, ptr @site_count
+  %site_count = load i32, ptr @perry.site_count
   %wide_count = zext i32 %site_count to i64
   %sums = call ptr @calloc(i64 %wide_count, i64 16)
-  %all = load i32, ptr @count
+  %all = load i32, ptr @perry.count
   br label %test
 test:
   %index = phi i32 [ 1, %start ], [ %index_next, %step ]
   %has_block = icmp ult i32 %index, %all
   br i1 %has_block, label %body, label %say_test
 body:
-  %at = call ptr @block_at(i32 %index)
+  %at = call ptr @perry.block_at(i32 %index)
   %block = load %block, ptr %at
   %size = extractvalue %block %block, 1
   %made = extractvalue %block %block, 2
@@ -422,8 +422,8 @@ say_body:
   %is_any = icmp ne i64 %blocks, 0
   br i1 %is_any, label %say, label %say_step
 say:
-  %name = call ptr @site_name(i32 %site)
-  %said = call i32 (i32, ptr, ...) @dprintf(i32 2, ptr @says_leak, i64 %total_bytes, i64 %blocks, ptr %name)
+  %name = call ptr @perry.site_name(i32 %site)
+  %said = call i32 (i32, ptr, ...) @dprintf(i32 2, ptr @perry.says_leak, i64 %total_bytes, i64 %blocks, ptr %name)
   br label %say_step
 say_step:
   %site_next = add i32 %site, 1
