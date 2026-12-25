@@ -1578,6 +1578,18 @@ fn an_entry_is_reused_while_its_questions_have_the_same_answers() {
     let key = compute_object_cache_key(&with_families(0), 1, "told");
     assert_eq!(key, compute_object_cache_key(&with_families(1), 1, "told"));
 
+    // Nor are the program facts.
+    let mut facts = with_families(0);
+    facts.program_facts.elision = std::sync::Arc::new(perry_codegen::ElisionFacts {
+        typed_metadata_unwritten: true.into(),
+        locals: [(1, Default::default())].into(),
+        ..Default::default()
+    });
+    assert_eq!(key, compute_object_cache_key(&facts, 1, "told"));
+    // The claims a contract build writes into the object are.
+    facts.program_facts.contract_section = std::sync::Arc::new(vec![1]);
+    assert_ne!(key, compute_object_cache_key(&facts, 1, "told"));
+
     // The answer hash is the one that makes the question unchanged.
     let read = |opts: &CompileOptions| {
         let plan = &opts.program_layout_ordinals;
@@ -1608,11 +1620,11 @@ fn an_entry_is_reused_while_its_questions_have_the_same_answers() {
     for n in 1..4 {
         store(n);
     }
-    // Four entries are kept, the oldest goes first.
+    // Four entries are kept, the one not used for longest goes first.
     assert_eq!(found(0).as_deref(), Some("object 0"));
     store(4);
-    assert_eq!(found(0), None);
-    assert_eq!(found(1).as_deref(), Some("object 1"));
+    assert_eq!(found(1), None);
+    assert_eq!(found(0).as_deref(), Some("object 0"));
     assert_eq!(found(4).as_deref(), Some("object 4"));
 
     // Check mode compares the units of the entry and of the new lowering.

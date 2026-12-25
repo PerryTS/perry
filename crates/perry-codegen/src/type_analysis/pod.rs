@@ -63,7 +63,7 @@ pub(crate) fn expression_has_numeric_length(ctx: &FnCtx<'_>, object: &Expr) -> b
                 Some(HirType::Named(name)) => {
                     (name == "Buffer" || is_numeric_typed_array_class(name))
                         && !ctx.module_has_shape_barrier_sites
-                        && ctx.wpfacts.typed_metadata_unwritten
+                        && ctx.wpfacts.typed_metadata_unwritten.get()
                 }
                 _ => false,
             };

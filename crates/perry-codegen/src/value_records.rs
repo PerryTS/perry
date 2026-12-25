@@ -294,12 +294,14 @@ pub(crate) fn rewrite_module(
         LaneFacts::None => {}
         LaneFacts::Number => elision
             .number_inputs
-            .extend(abi.number_lanes.iter().copied()),
+            .add_own(abi.number_lanes.iter().copied()),
         LaneFacts::All => {
             elision
                 .number_inputs
-                .extend(abi.number_lanes.iter().copied());
-            elision.int32_inputs.extend(abi.int32_lanes.iter().copied());
+                .add_own(abi.number_lanes.iter().copied());
+            elision
+                .int32_inputs
+                .add_own(abi.int32_lanes.iter().copied());
         }
     }
     *facts = std::sync::Arc::new(elision);

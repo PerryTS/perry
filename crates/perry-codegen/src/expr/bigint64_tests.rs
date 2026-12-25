@@ -29,7 +29,7 @@ fn compile_with(source: &str, methods: &[&str], params: &[(&str, (i64, i64))]) -
         }
     }
     let mut elision = crate::ElisionFacts {
-        native_member_calls: proven,
+        native_member_calls: proven.into(),
         ..Default::default()
     };
     for (name, range) in params {

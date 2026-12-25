@@ -25,7 +25,6 @@ perry-tls-session.workspace = true
 turnloop-tls.workspace = true
 rustls.workspace = true
 serde_json.workspace = true
-rustls-pemfile.workspace = true
 perry-base64.workspace = true
 # The session tickets of servers.
 ring = "0.17"

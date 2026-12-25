@@ -163,10 +163,8 @@ fn native_dispatch_builtin_certificate_publishes_the_intrinsic_selection() {
             pf.dump_text()
         );
         if certified {
-            assert!(perry_hir::namespace_pairs::intrinsic_selected(
-                site.byte_offset,
-                &out.native_member_calls
-            ));
+            assert!(site.byte_offset != 0);
+            assert!(out.native_member_calls.contains(&site.byte_offset));
         }
     }
 }

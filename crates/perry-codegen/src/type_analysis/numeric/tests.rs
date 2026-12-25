@@ -240,7 +240,8 @@ fn a_view_length_needs_its_accessor_for_numeric_addition() {
         body.push(Stmt::Return(Some(length_plus_one(Expr::LocalGet(10))), 0));
         let module = probe_module("view_length.ts", Vec::new(), body);
         let mut opts = ir_opts();
-        std::sync::Arc::make_mut(&mut opts.program_facts.elision).typed_metadata_unwritten = true;
+        std::sync::Arc::make_mut(&mut opts.program_facts.elision).typed_metadata_unwritten =
+            true.into();
         let ir = String::from_utf8(compile_module(&module, opts).unwrap()).unwrap();
         let probe = probe_ir(&ir);
         assert_eq!(

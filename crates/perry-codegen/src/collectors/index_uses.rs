@@ -3,12 +3,12 @@ use std::collections::HashSet;
 use super::*;
 
 pub fn collect_index_used_locals(stmts: &[perry_hir::Stmt]) -> HashSet<u32> {
-    collect_index_used_locals_with(stmts, &Default::default())
+    collect_index_used_locals_with(stmts, &std::collections::BTreeSet::new())
 }
 
 pub(super) fn collect_index_used_locals_with(
     stmts: &[perry_hir::Stmt],
-    numeric_store_keys: &std::collections::BTreeSet<u32>,
+    numeric_store_keys: &dyn crate::read_log::AskedIds,
 ) -> HashSet<u32> {
     let mut out = IndexUses {
         ids: HashSet::new(),
@@ -41,7 +41,7 @@ pub(super) fn collect_index_used_locals_with(
 pub fn collect_direct_index_used_locals(stmts: &[perry_hir::Stmt]) -> HashSet<u32> {
     let mut out = IndexUses {
         ids: HashSet::new(),
-        numeric_store_keys: &Default::default(),
+        numeric_store_keys: &std::collections::BTreeSet::new(),
     };
     walk_index_uses_in_stmts(stmts, &mut out);
     out.ids
@@ -49,7 +49,7 @@ pub fn collect_direct_index_used_locals(stmts: &[perry_hir::Stmt]) -> HashSet<u3
 
 struct IndexUses<'a> {
     ids: HashSet<u32>,
-    numeric_store_keys: &'a std::collections::BTreeSet<u32>,
+    numeric_store_keys: &'a dyn crate::read_log::AskedIds,
 }
 
 /// Iterate the `Stmt::Let` / `Expr::LocalSet` write graph to a fixed
@@ -567,7 +567,7 @@ fn walk_index_uses_in_expr(e: &perry_hir::Expr, out: &mut IndexUses<'_>) {
 pub(super) fn numeric_store(
     e: &perry_hir::Expr,
     key: &perry_hir::Expr,
-    numeric_store_keys: &std::collections::BTreeSet<u32>,
+    numeric_store_keys: &dyn crate::read_log::AskedIds,
 ) -> bool {
     let offset = match e {
         perry_hir::Expr::PutValueSet { element_offset, .. } => *element_offset,
@@ -590,7 +590,7 @@ fn typed_store_named_value_is_not_an_index_demand() {
     })];
     assert_eq!(collect_index_used_locals(&body), HashSet::from([2]));
     assert_eq!(
-        collect_index_used_locals_with(&body, &[42].into()),
+        collect_index_used_locals_with(&body, &std::collections::BTreeSet::from([42])),
         HashSet::from([2, 3])
     );
 }

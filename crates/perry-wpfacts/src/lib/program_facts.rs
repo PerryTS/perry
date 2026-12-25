@@ -51,11 +51,10 @@ impl ProgramFacts {
     }
 
     /// The digest of the facts module `path` can observe (its own templates
-    /// and the templates in its sites' receiver sets). Goes into the
-    /// module's object-cache key (design section 7).
+    /// and the templates in its sites' receiver sets), to compare two solves.
     pub fn digest_for(&self, path: &str) -> u64 {
         match self.module_index(path) {
-            Some(i) => self.module_digests[i],
+            Some(i) => dump::module_digests(self)[i],
             None => 0,
         }
     }

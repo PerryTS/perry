@@ -72,7 +72,7 @@ pub(crate) fn emit_bind_call(
         let base = blk.or(I1, &base, &base_nonctor);
         blk.and(I1, &is_closure, &base)
     };
-    let ok = if ctx.wpfacts.fnproto_bind_unwritten {
+    let ok = if ctx.wpfacts.fnproto_bind_unwritten.get() {
         crate::verify_facts::consumed(crate::verify_facts::Fact::FunctionBind, || {
             serde_json::json!({})
         });

@@ -132,8 +132,10 @@ pub struct ModuleDispatchFacts {
     /// reads its `.buffer` (`collectors/sealed_buffers.rs`). `None` when never
     /// computed, which seals nothing.
     buffer_exposure: Option<super::sealed_buffers::BufferExposure>,
-    pub(super) quiet_ta_store_keys: std::collections::BTreeSet<u32>,
-    pub(super) numeric_ta_store_keys: std::collections::BTreeSet<u32>,
+    pub(super) quiet_ta_store_keys:
+        crate::read_log::IdSet<{ crate::codegen::FactsTable::quiet_ta_store_keys as u8 }>,
+    pub(super) numeric_ta_store_keys:
+        crate::read_log::IdSet<{ crate::codegen::FactsTable::numeric_ta_store_keys as u8 }>,
     /// Typed-array element sites by `element_offset`: the kind every receiver
     /// value of the site has that is not `null` or `undefined`
     /// (`ElisionFacts::ta_elements` without its nullish bit).

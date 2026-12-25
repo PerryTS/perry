@@ -32,7 +32,7 @@ default = ["full"]
 # (perry-ext-net / -http / -ws / -zlib). Each is installed only for a program
 # that links its wrapper (`common::feature_hooks`), so the one prebuilt archive
 # serves routed and unrouted programs alike.
-full = ["http-server", "http-client", "database", "crypto", "compression", "email", "websocket", "image", "scheduler", "ids", "html-parser", "net", "tls", "bundled-events", "bundled-streams", "streams-brotli", "external-ws-pump", "external-net-pump", "external-zlib-pump", "external-http-server-pump", "external-http-client-pump", "external-net-tls", "external-tls-server"]
+full = ["http-server", "http-client", "database", "crypto", "compression", "email", "websocket", "scheduler", "ids", "html-parser", "net", "tls", "bundled-events", "bundled-streams", "streams-brotli", "external-ws-pump", "external-net-pump", "external-zlib-pump", "external-http-server-pump", "external-http-client-pump", "external-net-tls", "external-tls-server"]
 
 # Minimal core - just what's needed for basic programs
 core = []
@@ -221,14 +221,6 @@ compression = ["compression-gzip", "compression-brotli", "compression-zstd"]
 # empty umbrella, same as `ids`, for backwards compat only.
 email = []
 
-# Image processing (sharp) — `image` umbrella stays for
-# backwards-compat; v0.5.551's well-known flip toggles
-# `bundled-sharp` instead. `async-bridge` because the async half
-# (`toFile` / `toBuffer` / `metadata`) runs on turnloop's pool and settles
-# through the bridge; it used to lean on `full`'s tokio (`async-runtime`).
-image = ["bundled-sharp"]
-bundled-sharp = ["dep:image", "async-bridge"]
-
 # HTML parsing — the `cheerio` native binding was removed (bundled copy and
 # `perry-ext-cheerio`, both over `scraper`): npm `cheerio` compiles from
 # source. `html-parser` stays as an empty umbrella, same as `ids`, for
@@ -394,9 +386,6 @@ flate2 = { version = "1.0", optional = true }
 brotli = { version = "9.1.1", optional = true }
 # Zstd codecs — exposed by modern Node alongside gzip/deflate/Brotli.
 zstd = { workspace = true, optional = true }
-
-# Image
-image = { version = "0.25", optional = true }
 
 # Scheduler
 

@@ -562,7 +562,7 @@ pub(super) fn try_emit_buffer_equals_intrinsic(
 /// `Buffer.prototype.equals`: the native method reads both operands' bytes
 /// and keeps neither, so the call exposes neither binding.
 pub(crate) fn is_proven_local_buffer_equals(
-    proven: &std::collections::BTreeSet<u32>,
+    proven: &dyn crate::read_log::AskedIds,
     callee: &Expr,
     args: &[Expr],
 ) -> bool {

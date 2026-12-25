@@ -90,7 +90,7 @@ fn compile_facts(stmts: Vec<Stmt>, key_miss: &[usize], numbers: &[u32]) -> Strin
     for &n in key_miss {
         elision.ta_key_miss.insert(SITES[n]);
     }
-    elision.number_inputs.extend(numbers);
+    elision.number_inputs.extend(numbers.iter().copied());
     let mut opts = crate::expr::class_field_barrier_tests::ir_opts();
     opts.program_facts = ProgramFactsView {
         elision: std::sync::Arc::new(elision),

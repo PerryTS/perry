@@ -8,7 +8,6 @@
 //! tower's proven arm and calls through a field need the program's layouts
 //! and prototype census: `crates/perry/tests/proven_calls.rs`.)
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::codegen::{ElisionFacts, FactsBody, ProgramFactsView};
@@ -88,7 +87,7 @@ fn closure_id(m: &Module, name: &str) -> u32 {
 
 fn facts_for(local: u32, bodies: Vec<FactsBody>) -> ElisionFacts {
     ElisionFacts {
-        local_bodies: BTreeMap::from([(local, bodies)]),
+        local_bodies: [(local, bodies)].into(),
         ..Default::default()
     }
 }

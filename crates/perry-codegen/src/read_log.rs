@@ -1,9 +1,9 @@
 //! What a module's lowering asked the whole-program stores.
 //!
-//! Four stores hold facts of the whole program: the layout plan
+//! Five stores hold facts of the whole program: the layout plan
 //! ([`crate::layout_ordinals`]), the prototype census and the shadow writes
-//! ([`crate::proto_constants`]) and the class layouts
-//! ([`crate::ProgramLayouts`]). A module reads a few answers of each. The
+//! ([`crate::proto_constants`]), the class layouts ([`crate::ProgramLayouts`])
+//! and the program facts ([`crate::ProgramFactsView`]). A module reads a few answers of each. The
 //! functions that answer it note every question with a hash of the answer in
 //! the module's [`ReadLog`], so a cached object can be reused exactly when the
 //! stores of this build still give those answers ([`changed_read`]): lowering
@@ -16,7 +16,7 @@
 
 use std::borrow::Borrow;
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex};
 
@@ -63,14 +63,28 @@ pub enum Query {
     /// Whether that table has the row.
     Holds(u8, RowKey),
     AllRows(u8),
+    /// Whether that table has any row.
+    Empty(u8),
+    /// A fact that is one value ([`Fact`]).
+    Value(u8),
     /// The families whose parent chain reaches a class.
     Descending(u32),
+    /// The classes the program facts give an I32 lane at a key.
+    RestLanes(String),
+    /// Whether the program's reach leaves a body of the module out.
+    InactiveBody(u32, String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum RowKey {
     Id(u32),
     Name(String),
+    /// A source offset or class id, and a member name.
+    Member((u32, String)),
+    Pair((u32, u32)),
+    Nested((u32, u8, u8)),
+    MethodSite((perry_hir::folded_call::Site, String)),
+    Accessor((u32, String, crate::AccessorKind)),
 }
 
 pub trait AsRowKey {
@@ -91,6 +105,41 @@ impl AsRowKey for String {
         self.as_str().row_key()
     }
 }
+
+/// A key a table owns, found in a noted question.
+pub trait StoredKey: Ord + Hash + AsRowKey {
+    fn in_row(row: &RowKey) -> Option<&Self>;
+}
+macro_rules! stored_keys {
+    ($($key:ty => $row:ident),* $(,)?) => { $(
+        impl StoredKey for $key {
+            fn in_row(row: &RowKey) -> Option<&Self> {
+                match row {
+                    RowKey::$row(key) => Some(key),
+                    _ => None,
+                }
+            }
+        }
+    )* };
+}
+macro_rules! composite_keys {
+    ($($key:ty => $row:ident),* $(,)?) => {
+        $( impl AsRowKey for $key {
+            fn row_key(&self) -> RowKey {
+                RowKey::$row(self.clone())
+            }
+        } )*
+        stored_keys!($($key => $row),*);
+    };
+}
+stored_keys!(u32 => Id, String => Name);
+composite_keys!(
+    (u32, String) => Member,
+    (u32, u32) => Pair,
+    (u32, u8, u8) => Nested,
+    (perry_hir::folded_call::Site, String) => MethodSite,
+    (u32, String, crate::AccessorKind) => Accessor,
+);
 
 /// The same value hashes alike in every process of one compiler build, and
 /// the object key names the build.
@@ -171,7 +220,8 @@ pub fn changed_read<'a>(
             let now = plan
                 .answer(query)
                 .or_else(|| crate::proto_constants::answer(query))
-                .or_else(|| opts.program_layouts.answer(query));
+                .or_else(|| opts.program_layouts.answer(query))
+                .or_else(|| opts.program_facts.answer(query));
             now != Some(*answer)
         })
         .map(|(query, _)| query)
@@ -213,6 +263,12 @@ impl<K, V, const TABLE: u8> From<BTreeMap<K, V>> for Table<K, V, TABLE> {
     }
 }
 
+impl<K: Ord, V, const N: usize, const TABLE: u8> From<[(K, V); N]> for Table<K, V, TABLE> {
+    fn from(rows: [(K, V); N]) -> Self {
+        rows.into_iter().collect()
+    }
+}
+
 impl<K: Ord, V, const TABLE: u8> FromIterator<(K, V)> for Table<K, V, TABLE> {
     fn from_iter<I: IntoIterator<Item = (K, V)>>(rows: I) -> Self {
         Self {
@@ -234,6 +290,23 @@ impl<K: Ord, V, const TABLE: u8> Table<K, V, TABLE> {
     }
     pub fn clear(&mut self) {
         self.rows.clear()
+    }
+    /// The rows of a store under construction.
+    pub fn rows_mut(&mut self) -> &mut BTreeMap<K, V> {
+        &mut self.rows
+    }
+}
+
+impl<K: Ord, V, const TABLE: u8> Extend<(K, V)> for Table<K, V, TABLE> {
+    fn extend<I: IntoIterator<Item = (K, V)>>(&mut self, rows: I) {
+        self.rows.extend(rows)
+    }
+}
+
+impl<K: StoredKey, V: Hash, const TABLE: u8> Table<K, V, TABLE> {
+    /// [`Table::answer`], for a table asked by the keys it owns.
+    pub(crate) fn answer_noted(&self, query: &Query) -> Option<u64> {
+        self.answer(query, K::in_row)
     }
 }
 
@@ -275,7 +348,9 @@ impl<K: Ord + Hash, V: Hash, const TABLE: u8> Table<K, V, TABLE> {
         self.all().len()
     }
     pub fn is_empty(&self) -> bool {
-        self.all().is_empty()
+        let empty = self.rows.is_empty();
+        note(|| Query::Empty(TABLE), || hash_of(&empty));
+        empty
     }
 
     /// The rows for an answer that its store notes itself.
@@ -299,6 +374,7 @@ impl<K: Ord + Hash, V: Hash, const TABLE: u8> Table<K, V, TABLE> {
                 Some(hash_of(&self.rows.contains_key(key(row)?)))
             }
             Query::AllRows(table) if *table == TABLE => Some(hash_of(&self.rows)),
+            Query::Empty(table) if *table == TABLE => Some(hash_of(&self.rows.is_empty())),
             _ => None,
         }
     }
@@ -324,63 +400,153 @@ impl<'a, K: Ord + Hash, V: Hash, const TABLE: u8> IntoIterator for &'a Table<K, 
     }
 }
 
-/// A [`Table`] of class ids without values.
-#[derive(Clone, Default, PartialEq, Eq, Hash)]
-pub struct IdSet<const TABLE: u8>(Table<u32, (), TABLE>);
+/// A [`Table`] of keys without values.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct KeySet<K, const TABLE: u8> {
+    table: Table<K, (), TABLE>,
+    /// Keys the module's own lowering added: no answer of the store.
+    own: BTreeSet<K>,
+}
 
-impl<const TABLE: u8> std::fmt::Debug for IdSet<TABLE> {
+/// A [`KeySet`] of class ids, bindings or source offsets.
+pub type IdSet<const TABLE: u8> = KeySet<u32, TABLE>;
+
+impl<K, const TABLE: u8> Default for KeySet<K, TABLE> {
+    fn default() -> Self {
+        Self {
+            table: Table::new(),
+            own: BTreeSet::new(),
+        }
+    }
+}
+
+impl<K: std::fmt::Debug, const TABLE: u8> std::fmt::Debug for KeySet<K, TABLE> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_set().entries(self.0.rows.keys()).finish()
+        f.debug_set()
+            .entries(self.table.rows.keys())
+            .entries(&self.own)
+            .finish()
     }
 }
 
-impl<const TABLE: u8> FromIterator<u32> for IdSet<TABLE> {
-    fn from_iter<I: IntoIterator<Item = u32>>(ids: I) -> Self {
-        Self(ids.into_iter().map(|id| (id, ())).collect())
+impl<K: Ord, const TABLE: u8> FromIterator<K> for KeySet<K, TABLE> {
+    fn from_iter<I: IntoIterator<Item = K>>(keys: I) -> Self {
+        Self {
+            table: keys.into_iter().map(|key| (key, ())).collect(),
+            own: BTreeSet::new(),
+        }
     }
 }
 
-impl<const TABLE: u8> From<std::collections::BTreeSet<u32>> for IdSet<TABLE> {
-    fn from(ids: std::collections::BTreeSet<u32>) -> Self {
-        ids.into_iter().collect()
+impl<K: Ord, const TABLE: u8> From<BTreeSet<K>> for KeySet<K, TABLE> {
+    fn from(keys: BTreeSet<K>) -> Self {
+        keys.into_iter().collect()
     }
 }
 
-impl<const TABLE: u8> IdSet<TABLE> {
-    pub fn insert(&mut self, id: u32) -> bool {
-        self.0.insert(id, ()).is_none()
+impl<K: Ord, const N: usize, const TABLE: u8> From<[K; N]> for KeySet<K, TABLE> {
+    fn from(keys: [K; N]) -> Self {
+        keys.into_iter().collect()
+    }
+}
+
+/// Building the store.
+impl<K: Ord, const TABLE: u8> KeySet<K, TABLE> {
+    pub fn insert(&mut self, key: K) -> bool {
+        self.table.insert(key, ()).is_none()
+    }
+    pub fn remove(&mut self, key: &K) -> bool {
+        self.table.rows.remove(key).is_some()
+    }
+    pub fn retain(&mut self, mut keep: impl FnMut(&K) -> bool) {
+        self.table.rows.retain(|key, _| keep(key))
     }
     pub fn clear(&mut self) {
-        self.0.clear()
+        self.table.clear()
     }
-    pub fn contains(&self, id: &u32) -> bool {
-        self.0.contains_key(id)
+}
+
+impl<K: Ord, const TABLE: u8> Extend<K> for KeySet<K, TABLE> {
+    fn extend<I: IntoIterator<Item = K>>(&mut self, keys: I) {
+        self.table.extend(keys.into_iter().map(|key| (key, ())))
     }
-    pub fn iter(&self) -> impl Iterator<Item = &u32> {
-        self.0.keys()
+}
+
+impl<K: Ord + Hash + AsRowKey, const TABLE: u8> KeySet<K, TABLE> {
+    /// Keys the module's lowering derived from what it was told.
+    pub(crate) fn add_own(&mut self, keys: impl IntoIterator<Item = K>) {
+        self.own.extend(keys)
+    }
+    pub fn contains<Q>(&self, key: &Q) -> bool
+    where
+        K: Borrow<Q>,
+        Q: Ord + AsRowKey + ?Sized,
+    {
+        self.own.contains(key) || self.table.contains_key(key)
+    }
+    pub fn iter(&self) -> impl Iterator<Item = &K> {
+        self.table.all().keys().chain(&self.own)
     }
     pub fn len(&self) -> usize {
-        self.0.len()
+        self.iter().count()
     }
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.own.is_empty() && self.table.is_empty()
     }
-    pub(crate) fn answer(&self, query: &Query) -> Option<u64> {
-        self.0.answer(query, id_key)
+}
+
+impl<K: StoredKey, const TABLE: u8> KeySet<K, TABLE> {
+    pub(crate) fn answer_noted(&self, query: &Query) -> Option<u64> {
+        self.table.answer_noted(query)
+    }
+}
+
+/// A set of ids a reader can only ask about one id.
+pub trait AskedIds {
+    fn contains(&self, id: &u32) -> bool;
+}
+impl AskedIds for BTreeSet<u32> {
+    fn contains(&self, id: &u32) -> bool {
+        BTreeSet::contains(self, id)
+    }
+}
+impl<const TABLE: u8> AskedIds for IdSet<TABLE> {
+    fn contains(&self, id: &u32) -> bool {
+        KeySet::contains(self, id)
+    }
+}
+
+/// A whole-program fact that is one value. `TABLE` names it in the log.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Fact<T, const TABLE: u8>(T);
+
+impl<T, const TABLE: u8> From<T> for Fact<T, TABLE> {
+    fn from(value: T) -> Self {
+        Self(value)
+    }
+}
+
+impl<T: Copy + Hash, const TABLE: u8> Fact<T, TABLE> {
+    pub fn get(&self) -> T {
+        note(|| Query::Value(TABLE), || hash_of(&self.0));
+        self.0
+    }
+    pub(crate) fn answer_noted(&self, query: &Query) -> Option<u64> {
+        matches!(query, Query::Value(table) if *table == TABLE).then(|| hash_of(&self.0))
     }
 }
 
 pub(crate) fn id_key(key: &RowKey) -> Option<&u32> {
     match key {
         RowKey::Id(id) => Some(id),
-        RowKey::Name(_) => None,
+        _ => None,
     }
 }
 
 pub(crate) fn name_key(key: &RowKey) -> Option<&str> {
     match key {
         RowKey::Name(name) => Some(name),
-        RowKey::Id(_) => None,
+        _ => None,
     }
 }
 

@@ -120,7 +120,7 @@ fn compile_body(
         construct_only: false,
     });
     let elision = crate::ElisionFacts {
-        native_member_calls: proven,
+        native_member_calls: proven.into(),
         ..Default::default()
     };
     let opts = crate::CompileOptions {
