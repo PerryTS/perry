@@ -15,18 +15,26 @@ fn secret_key_object() -> f64 {
 }
 
 fn crypto_key() -> f64 {
-    let algorithm = js_object_alloc(0, 2);
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let algorithm = scope.root_raw_mut_ptr(js_object_alloc(0, 2));
     unsafe {
+        let cipher = scope.root_nanbox_f64(text(b"AES-CBC"));
         let name = js_string_from_bytes(b"name".as_ptr(), 4);
-        js_object_set_field_by_name(algorithm, name, text(b"AES-CBC"));
-        let usages =
-            perry_runtime::js_array_push_f64(perry_runtime::js_array_alloc(1), text(b"encrypt"));
+        js_object_set_field_by_name(algorithm.get_raw_mut_ptr(), name, cipher.get_nanbox_f64());
+        let usages = scope.root_raw_mut_ptr(perry_runtime::js_array_alloc(1));
+        let encrypt = text(b"encrypt");
+        let usages = scope.root_raw_mut_ptr(perry_runtime::js_array_push_f64(
+            usages.get_raw_mut_ptr(),
+            encrypt,
+        ));
+        let format = scope.root_nanbox_f64(text(b"raw"));
+        let data = scope.root_nanbox_f64(js_nanbox_pointer(alloc_buffer_from_slice(KEY) as i64));
         let promise = crate::webcrypto::js_webcrypto_import_key(
-            text(b"raw"),
-            js_nanbox_pointer(alloc_buffer_from_slice(KEY) as i64),
-            js_nanbox_pointer(algorithm as i64),
+            format.get_nanbox_f64(),
+            data.get_nanbox_f64(),
+            js_nanbox_pointer(algorithm.get_raw_mut_ptr::<perry_runtime::ObjectHeader>() as i64),
             f64::from_bits(JSValue::bool(true).bits()),
-            js_nanbox_pointer(usages as i64),
+            js_nanbox_pointer(usages.get_raw_mut_ptr::<perry_runtime::ArrayHeader>() as i64),
         );
         assert_eq!(perry_runtime::promise::js_promise_state(promise), 1);
         perry_runtime::promise::js_promise_result(promise)
@@ -138,18 +146,22 @@ fn a_check_for_bytes_knows_its_kinds() {
 #[test]
 fn a_number_is_no_buffer_whatever_its_bits_are() {
     crate::test_runtime::initialize();
-    let bytes = js_nanbox_pointer(unsafe { alloc_buffer_from_slice(KEY) } as i64);
-    let number = f64::from_bits(0x4010 << 48 | bytes.to_bits() & 0x0000_FFFF_FFFF_FFFF);
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let bytes = scope.root_nanbox_f64(js_nanbox_pointer(
+        unsafe { alloc_buffer_from_slice(KEY) } as i64
+    ));
+    let bytes = || bytes.get_nanbox_f64();
+    let number = f64::from_bits(0x4010 << 48 | bytes().to_bits() & 0x0000_FFFF_FFFF_FFFF);
     assert_eq!(perry_runtime::buffer::object_address(number), None);
     assert!(!perry_runtime::validators::is_buffer_like(number));
     let undefined = nanbox_undefined();
     let calls: [&dyn Fn() -> f64; 3] = [
         &|| js_crypto_random_fill_sync(number, undefined, undefined),
         &|| unsafe { js_crypto_random_fill_async(number, undefined, undefined, undefined) },
-        &|| unsafe { js_crypto_timing_safe_equal(number, bytes) },
+        &|| unsafe { js_crypto_timing_safe_equal(number, bytes()) },
     ];
     for call in calls {
         assert!(catch_js_throw(call).is_err());
     }
-    assert_eq!(unsafe { argument_bytes(bytes) }, KEY);
+    assert_eq!(unsafe { argument_bytes(bytes()) }, KEY);
 }

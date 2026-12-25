@@ -21,8 +21,10 @@ fn payload(handle: i64) -> Option<f64> {
 }
 
 fn set_payload(handle: i64, value: f64) {
-    let object = perry_runtime::object::js_object_alloc(0, 1);
-    perry_runtime::object::js_object_set_field_f64(object, 0, value);
+    let scope = RuntimeHandleScope::new();
+    let object = scope.root_raw_mut_ptr(perry_runtime::object::js_object_alloc(0, 1));
+    perry_runtime::object::js_object_set_field_f64(object.get_raw_mut_ptr(), 0, value);
+    let object = object.get_raw_mut_ptr::<ObjectHeader>();
     handle_expando_set(handle, "payload", js_nanbox_pointer(object as i64));
 }
 
