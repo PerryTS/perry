@@ -6,13 +6,11 @@
 
 use anyhow::{anyhow, Result};
 use perry_hir::ModuleKind;
+use perry_parser::reads::{self, AskPath, Evidence};
 use perry_transform::{
-    gather_cross_module_anon_classes, gather_cross_module_functions, gather_cross_module_methods,
-    gather_cross_module_methods_with_extern_imports, inline_finally_into_returns,
-    transform_async_to_generator, transform_generators, FunctionCandidate, MethodCandidate,
+    inline_finally_into_returns, transform_async_to_generator, transform_generators,
 };
 use std::collections::HashSet;
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::collect_modules_helpers::{
@@ -57,6 +55,7 @@ pub(super) mod static_require_transform;
 mod tests;
 mod unresolved;
 pub(super) use unresolved::import_line;
+pub(crate) mod record;
 mod walk;
 mod walk_config;
 mod walk_io;
@@ -168,7 +167,7 @@ fn cjs_support_path(ctx: &mut ModuleWalk<'_>) -> PathBuf {
     // written only after the walk, so its directory is canonicalized.
     let dir = ctx.config.cache_dir.join("synthetic-modules");
     let _ = super::cache_files::create_dir_all(&dir);
-    let dir = dir.canonicalize().unwrap_or(dir);
+    let dir = dir.ask_canonicalize().unwrap_or(dir);
     let path = dir.join(format!("perry-cjs-{:016x}.mjs", hasher.finish()));
     // Compiler-generated code: compiled natively wherever the cache dir is
     // (by default under `node_modules/.cache`).
@@ -230,7 +229,7 @@ fn collect_module_one(
         is_perry_native,
         is_in_compiled_pkg,
         should_use_js_runtime,
-    } = source_prep::route(&canonical, &source_prep::RouteInputs::of(ctx));
+    } = source_prep::route(&canonical, &source_prep::RouteInputs::of(ctx, &canonical));
 
     // #348 follow-up: JSON module imports (`import data from "./x.json"`,
     // optionally with `with { type: "json" }`) are NOT skipped — they compile
@@ -257,7 +256,7 @@ fn collect_module_one(
             });
         }
 
-        let source = fs::read_to_string(&canonical)
+        let source = reads::read_to_string(&canonical)
             .map_err(|e| anyhow!("Failed to read {}: {}", canonical.display(), e))?;
         register_bunfs_literal_assets(&source, ctx);
         progress.record(ProgressSnapshot {
@@ -356,24 +355,38 @@ fn collect_module_one(
             source_prep::WalkSources::Reuse(earlier) => earlier.take(&canonical, prep_class),
             source_prep::WalkSources::Keep(_) => None,
         };
-        let read = match earlier {
-            Some(read) => read,
+        let (read, evidence) = match earlier {
+            Some(earlier) => earlier,
             None => {
                 let prefetched = prefetch
                     .and_then(|prefetch| prefetch.claim(&canonical))
                     .filter(|prefetched| prefetched.class == prep_class);
                 match prefetched {
-                    Some(prefetched) => prefetched.read?,
-                    None => source_prep::prepare_plain(
-                        &canonical,
-                        prep_class,
-                        &source_prep::PrepInputs::of(&ctx.config, target),
-                    )?,
+                    Some(prefetched) => {
+                        if prefetched.read.is_err() {
+                            prefetched.evidence.note();
+                        }
+                        (prefetched.read?, prefetched.evidence)
+                    }
+                    None => {
+                        let (read, evidence) = Evidence::of(reads::capturing(), || {
+                            source_prep::prepare_plain(
+                                &canonical,
+                                prep_class,
+                                &source_prep::PrepInputs::of(&ctx.config, target),
+                            )
+                        });
+                        if read.is_err() {
+                            evidence.note();
+                        }
+                        (read?, evidence)
+                    }
                 }
             }
         };
+        evidence.note();
         if let source_prep::WalkSources::Keep(kept) = sources {
-            kept.keep(&canonical, prep_class, &read);
+            kept.keep(&canonical, prep_class, &read, evidence);
         }
         Some(read)
     } else {
@@ -419,7 +432,7 @@ fn collect_module_one(
                         })?;
                         format!("export default {literal};\n")
                     } else if is_wasm {
-                        let bytes = fs::read(&canonical).map_err(|e| {
+                        let bytes = reads::read(&canonical).map_err(|e| {
                             anyhow!("Failed to read {}: {}", canonical.display(), e)
                         })?;
                         let asset_name = ctx
@@ -440,7 +453,7 @@ fn collect_module_one(
                     } else {
                         // It's a TypeScript (or synthetic JSON/text) file to
                         // compile natively.
-                        fs::read_to_string(&canonical)
+                        reads::read_to_string(&canonical)
                             .map_err(|e| anyhow!("Failed to read {}: {}", canonical.display(), e))?
                     }
                 }
@@ -476,7 +489,10 @@ fn collect_module_one(
                 _ => None,
             };
             match earlier {
-                Some(prepared) => Ok(prepared),
+                Some((prepared, evidence)) => {
+                    evidence.note();
+                    Ok(prepared)
+                }
                 None => {
                     let kept_raw = match sources {
                         source_prep::WalkSources::Keep(_) if after_rewrite => {
@@ -484,16 +500,19 @@ fn collect_module_one(
                         }
                         _ => None,
                     };
-                    let prepared = source_prep::prepare_from_raw(
-                        raw_source,
-                        &canonical,
-                        prep_class,
-                        &source_prep::PrepInputs::of(&ctx.config, target),
-                    );
+                    let (prepared, evidence) = Evidence::of(reads::capturing(), || {
+                        source_prep::prepare_from_raw(
+                            raw_source,
+                            &canonical,
+                            prep_class,
+                            &source_prep::PrepInputs::of(&ctx.config, target),
+                        )
+                    });
+                    evidence.note();
                     if let (source_prep::WalkSources::Keep(kept), Some(raw), Ok(prepared)) =
                         (&mut *sources, kept_raw, &prepared)
                     {
-                        kept.keep_after_rewrite(&canonical, prep_class, raw, prepared);
+                        kept.keep_after_rewrite(&canonical, prep_class, raw, prepared, evidence);
                     }
                     prepared
                 }
@@ -512,7 +531,7 @@ fn collect_module_one(
         loader_call_specifiers,
         debug_prefix_line_count,
     } = prepared?;
-    if is_in_compiled_pkg && !ctx.view.aot_discovered_modules().contains(&canonical) {
+    if is_in_compiled_pkg && !ctx.view.is_aot_discovered(&canonical) {
         refuse_compile_package_native_addon(ctx, &canonical)?;
     }
     for message in messages {
@@ -865,7 +884,7 @@ fn collect_module_one(
     );
     // A builder fold reads the census's create-add answers; one that changed
     // after a module was lowered re-walks every module against the union.
-    if ctx.install_proto_census() && ctx.view.has_lowered_modules() {
+    if ctx.install_proto_census() {
         ctx.out.patched_builtins_grew_after_lower = true;
     }
     patched_builtins.namespace_pairs = super::program_facts::namespace_pairs_on();
@@ -1151,9 +1170,12 @@ fn collect_module_one(
                                     new_dyn_imports.push(p.clone());
                                 }
                             }
-                            ctx.out
-                                .glob_candidate_files
-                                .extend(matches.files.iter().filter_map(|f| f.canonicalize().ok()));
+                            ctx.out.glob_candidate_files.extend(
+                                matches
+                                    .files
+                                    .iter()
+                                    .filter_map(|f| f.ask_canonicalize().ok()),
+                            );
                             dynamic_path_sets.push(DynImportOutcome::Resolved(matches.specifiers));
                             return;
                         }
@@ -1466,7 +1488,7 @@ fn collect_module_one(
         // their binding values and method lowering already have the right ABI.
         if import.is_dynamic && native_esm_namespace::is_builtin(&import.source) {
             let path = native_esm_namespace::materialize(ctx.config.cache_dir, &import.source)?;
-            let path = path.canonicalize()?;
+            let path = path.ask_canonicalize()?;
             import.resolved_path = Some(path.to_string_lossy().into_owned());
             import.is_native = false;
             import.module_kind = ModuleKind::NativeCompiled;
@@ -1791,7 +1813,7 @@ fn collect_module_one(
                                 // Walk up from resolved_path to find the package root (dir with package.json).
                                 let mut dir = resolved_path.parent();
                                 while let Some(d) = dir {
-                                    if d.join("package.json").exists() {
+                                    if d.join("package.json").ask_exists() {
                                         ctx.add_compile_package_dir(d);
                                         break;
                                     }
@@ -1810,7 +1832,9 @@ fn collect_module_one(
                         // Works for both node_modules packages and symlinked local packages
                         let mut pkg_dir = resolved_path.parent();
                         while let Some(dir) = pkg_dir {
-                            if dir.join("package.json").exists() && has_perry_native_library(dir) {
+                            if dir.join("package.json").ask_exists()
+                                && has_perry_native_library(dir)
+                            {
                                 if let Some(manifest) =
                                     parse_native_library_manifest(dir, module_name, target)?
                                 {
@@ -1908,7 +1932,9 @@ fn collect_module_one(
                     {
                         let mut pkg_dir = resolved_path.parent();
                         while let Some(dir) = pkg_dir {
-                            if dir.join("package.json").exists() && has_perry_native_library(dir) {
+                            if dir.join("package.json").ask_exists()
+                                && has_perry_native_library(dir)
+                            {
                                 if let Some(manifest) =
                                     parse_native_library_manifest(dir, module_name, target)?
                                 {
@@ -2256,7 +2282,7 @@ fn collect_module_one(
                 {
                     let mut pkg_dir = resolved_path.parent();
                     while let Some(dir) = pkg_dir {
-                        if dir.join("package.json").exists() && has_perry_native_library(dir) {
+                        if dir.join("package.json").ask_exists() && has_perry_native_library(dir) {
                             if let Some(manifest) =
                                 parse_native_library_manifest(dir, &src_str, target)?
                             {
@@ -2383,7 +2409,7 @@ fn has_declaration_file(attempted: &Path) -> bool {
         .unwrap_or(&text);
     [".d.ts", ".d.mts", ".d.cts"]
         .iter()
-        .any(|ext| Path::new(&format!("{stem}{ext}")).is_file())
+        .any(|ext| Path::new(&format!("{stem}{ext}")).ask_is_file())
 }
 
 mod finish;

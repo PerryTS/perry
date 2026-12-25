@@ -379,7 +379,7 @@ mod tests {
             assert_eq!(ask(b"values"), [false; 10]);
             assert!(!intrinsic_born() && unborn(), "a question birthed a family");
 
-            let (_, prototype) = super::ensure_object_intrinsics();
+            super::ensure_object_intrinsics();
             assert_eq!(ask(b"values"), [false; 10]);
             assert!(unborn(), "a question birthed a family");
 

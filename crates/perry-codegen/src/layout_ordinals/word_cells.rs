@@ -16,7 +16,11 @@
 //!   into its field before it binds the layout image ([`define_fix_function`]).
 //!
 //! The IR of a unit whose shapes did not change is then the same text
-//! whatever the rest of the program looks like.
+//! whatever the rest of the program looks like, apart from the few places
+//! that use the number of a word: a phi over words that are not all in cells,
+//! an operand compared with a number, and guards emitted in the order of their
+//! words. The number is private to this file, and the functions that let a
+//! module use it note that in the module's read log ([`crate::read_log`]).
 
 use super::*;
 use crate::block::LlBlock;
@@ -24,7 +28,7 @@ use crate::fn_record::RecordFormat;
 use crate::inst::LlInst;
 use crate::module::LlModule;
 use crate::types::{I32, I64, I8, PTR, VOID};
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 const CELL_PREFIX: &str = "perry_layout_word_";
 /// Every placeholder operand starts with this; no other register does.
@@ -44,11 +48,40 @@ enum Name {
     Descriptor(u32),
 }
 
-/// A layout word as emitted code and data name it. Ordered by word.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+/// A layout word as emitted code and data name it. It has no order of its
+/// own: the order of the numbers is a fact of the program ([`sort_by_number`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct StaticWord {
-    pub(crate) word: u32,
+    word: u32,
     name: Name,
+}
+
+/// What a module that is handed a word learns of it.
+#[derive(Hash)]
+pub(super) enum Told {
+    Number(u32),
+    Cell(String),
+}
+
+/// Sort `items` by the number of each one's word. In a build with word cells
+/// the module learns the order of the numbers.
+pub(crate) fn sort_by_number<T>(items: &mut [T], word: impl Fn(&T) -> StaticWord) {
+    let mut cells: Vec<String> = items.iter().filter_map(|item| word(item).cell()).collect();
+    if cells.len() == items.len() {
+        cells.sort_unstable();
+        cells.dedup();
+        if cells.len() > 1 {
+            current_index().note(Query::CellOrder(cells));
+        }
+    } else if !cells.is_empty() {
+        for item in items.iter() {
+            word(item).number();
+        }
+    }
+    items.sort_by_key(|item| {
+        let word = word(item);
+        (word.word, word.name)
+    });
 }
 
 impl StaticWord {
@@ -62,9 +95,17 @@ impl StaticWord {
     fn cell(self) -> Option<String> {
         match self.name {
             Name::Immediate => None,
-            Name::Identity(id) => Some(format!("{CELL_PREFIX}{id}")),
+            Name::Identity(id) => Some(identity_cell_name(id)),
             Name::Descriptor(row) => Some(current_index().descriptor_cell(row)),
         }
+    }
+
+    /// The number of the word, for a module that uses the number itself.
+    pub(crate) fn number(self) -> u32 {
+        if let Some(cell) = self.cell() {
+            current_index().note(Query::CellNumber(cell));
+        }
+        self.word
     }
 
     pub(crate) fn in_cell(self) -> bool {
@@ -146,6 +187,14 @@ impl StaticWord {
     }
 }
 
+/// The operand: what names the word in text also names it in a message, and
+/// text a module puts in a descriptor's content holds no unnoted number.
+impl std::fmt::Debug for StaticWord {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(self, f)
+    }
+}
+
 /// The `i32` operand (an unsigned number for an immediate).
 impl std::fmt::Display for StaticWord {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -173,7 +222,7 @@ impl<'a> WordOperand<'a> {
 
     pub(crate) fn is(&self, word: StaticWord) -> bool {
         match *self {
-            Self::Immediate(value) => word.word == value,
+            Self::Immediate(value) => word.number() == value,
             Self::Placeholder(text) => word.in_cell() && word.to_string() == text,
         }
     }
@@ -201,7 +250,13 @@ fn note_cell(cell: String) {
 
 /// Does the module being lowered name its words by cells?
 pub(crate) fn active() -> bool {
-    MODULE.with(|m| m.borrow().cells_active())
+    MODULE.with(|m| {
+        let m = m.borrow();
+        if !m.collecting {
+            m.index().note(Query::PlanMode);
+        }
+        m.cells_active()
+    })
 }
 
 impl ModulePlan {
@@ -214,7 +269,8 @@ impl ModulePlan {
 /// by a load emitted here. A phi has no place for a load in front of it: it
 /// takes the immediate ([`StaticWord::phi`] keeps a phi stable).
 pub(crate) fn resolve(blk: &mut LlBlock, inst: &mut LlInst) {
-    if !active() {
+    // Not noted: without cells no operand holds a placeholder.
+    if !MODULE.with(|m| m.borrow().cells_active()) {
         return;
     }
     let phi = matches!(inst, LlInst::Phi { .. });
@@ -254,7 +310,11 @@ fn load_placeholder(blk: &mut LlBlock, text: &str) -> String {
 
 fn immediate_of(text: &str) -> String {
     let (cell, number) = split_placeholder(text);
-    let word = current_index().cell_word(cell);
+    let index = current_index();
+    index.note(Query::CellNumber(cell.to_string()));
+    let word = index
+        .cell_number(cell)
+        .expect("a layout word cell of the plan");
     let value = if text.starts_with(PACKED) {
         (u64::from(word) << 32) | number
     } else {
@@ -308,7 +368,7 @@ impl ProgramLayoutOrdinals {
         let mut cells: BTreeMap<String, u32> = self
             .identity_words()
             .into_iter()
-            .map(|(id, word)| (format!("{CELL_PREFIX}{id}"), word))
+            .map(|(id, word)| (identity_cell_name(id), word))
             .collect();
         for entry in &self.entries {
             if let LayoutKey::Descriptor { symbol, .. } = &entry.key {
@@ -388,10 +448,42 @@ impl PlanIndex {
         descriptor_cell_name(&entry.key, shared.contains(symbol))
     }
 
-    fn cell_word(&self, cell: &str) -> u32 {
+    /// The number in `cell`.
+    pub(super) fn cell_number(&self, cell: &str) -> Option<u32> {
         let words = self.cells.words.get_or_init(|| self.plan.word_cells());
-        *words.get(cell).expect("a layout word cell of the plan")
+        words.get(cell).copied()
     }
+
+    /// The rank of each cell's number among the numbers of `cells`.
+    pub(super) fn cell_order(&self, cells: &[String]) -> Option<Vec<usize>> {
+        let numbers: Option<Vec<u32>> = cells.iter().map(|cell| self.cell_number(cell)).collect();
+        let numbers = numbers?;
+        let ranked: BTreeSet<u32> = numbers.iter().copied().collect();
+        let ranked: Vec<u32> = ranked.into_iter().collect();
+        Some(
+            numbers
+                .iter()
+                .map(|number| ranked.partition_point(|other| other < number))
+                .collect(),
+        )
+    }
+
+    /// What a module that is handed `word` learns.
+    pub(super) fn told(&self, word: StaticWord) -> Told {
+        match word.name {
+            Name::Immediate => Told::Number(word.word),
+            Name::Identity(id) => Told::Cell(identity_cell_name(id)),
+            Name::Descriptor(row) => Told::Cell(self.descriptor_cell(row)),
+        }
+    }
+
+    pub(super) fn told_all(&self, words: Vec<StaticWord>) -> Vec<Told> {
+        words.into_iter().map(|word| self.told(word)).collect()
+    }
+}
+
+fn identity_cell_name(id: u32) -> String {
+    format!("{CELL_PREFIX}{id}")
 }
 
 fn descriptor_cell_name(key: &LayoutKey, shared: bool) -> String {

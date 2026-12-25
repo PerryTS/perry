@@ -49,7 +49,7 @@ use std::cell::RefCell;
 
 use swc_ecma_ast as ast;
 
-use crate::lowering_notes::{self, LoweringNotes};
+use crate::lowering_notes;
 
 /// Native renderer code must reach the realm capability/CSP boundary.
 pub fn native_aot_only() -> bool {
@@ -643,7 +643,7 @@ pub fn note_dynamic_function_reachable() {
 ///
 /// Until the driver has resolved them ([`resolve_deferred_import_bindings`])
 /// they count as a reach ([`has_deferred_dynamic_code_sites`]).
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct DeferredImports {
     /// Local names of the `X.Function` / `X.eval` receivers.
     pub(crate) enum_receivers: Vec<String>,
@@ -672,7 +672,9 @@ pub(crate) fn note_symbol_exports(path: &str, names: Vec<String>) {
 /// ([`note_symbol_exports`])?
 pub fn is_symbol_export(path: &str, name: &str) -> bool {
     let export = (path.to_string(), name.to_string());
-    lowering_notes::any(|notes| notes.symbol_exports.contains(&export))
+    lowering_notes::any(export, |notes, export| {
+        notes.symbol_exports.contains(export)
+    })
 }
 
 /// The driver resolves the deferred bindings once every module is known:
@@ -696,7 +698,9 @@ pub fn resolve_deferred_import_bindings(
 
 /// Has a module already reached the constructor (deferred receivers aside)?
 pub(crate) fn function_ctor_reach_found() -> bool {
-    lowering_notes::any(|notes| notes.function_ctor_reached)
+    lowering_notes::any("function constructor", |notes, _| {
+        notes.function_ctor_reached
+    })
 }
 
 /// Drain and return every deferred bucket-3 site recorded so far this
@@ -718,7 +722,7 @@ pub fn take_deferred_eval_sites() -> Vec<DeferredEvalSite> {
 /// constructor. #10421: neither does a recorded site alone — see
 /// [`note_dynamic_function_reachable`].
 pub fn has_deferred_dynamic_code_sites() -> bool {
-    lowering_notes::any(LoweringNotes::has_dynamic_code)
+    lowering_notes::any("dynamic code", |notes, _| notes.has_dynamic_code())
 }
 
 /// The recorded `eval`/`Function` sites whose source is left to the

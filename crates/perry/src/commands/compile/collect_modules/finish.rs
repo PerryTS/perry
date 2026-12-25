@@ -67,20 +67,15 @@ pub(crate) fn collect_module_finish(
             eprintln!(
                 "[INLINE-DRIVER] processing {}: prior modules={:?}",
                 hir_module.name,
-                ctx.view
-                    .modules()
-                    .values()
-                    .map(|m| m.name.as_str())
-                    .collect::<Vec<_>>()
+                ctx.view.finished_names()
             );
         }
-        let enable_cross_module_inline =
-            ctx.view.modules().len() <= MAX_CROSS_MODULE_INLINE_PRIOR_MODULES;
+        let enable_cross_module_inline = ctx.view.offers_candidates();
         if std::env::var("PERRY_INLINE_DEBUG").is_ok() && !enable_cross_module_inline {
             eprintln!(
                 "[INLINE-DRIVER] skipping cross-module inline harvest for {}: prior_modules={} budget={}",
                 hir_module.name,
-                ctx.view.modules().len(),
+                ctx.view.finished_names().len(),
                 MAX_CROSS_MODULE_INLINE_PRIOR_MODULES
             );
         }
@@ -100,15 +95,11 @@ pub(crate) fn collect_module_finish(
         // `__AnonShape_<hash>` into this module, codegen can resolve the
         // class definition (otherwise the field list is missing and the
         // literal lowers as a bare object with all properties dropped).
-        let mut extra_anon_classes: std::collections::HashMap<String, &perry_hir::Class> =
-            std::collections::HashMap::new();
-        if enable_cross_module_inline {
-            for prior_module in ctx.view.modules().values() {
-                for (k, v) in gather_cross_module_anon_classes(prior_module) {
-                    extra_anon_classes.entry(k).or_insert(v);
-                }
-            }
-        }
+        let extra_anon_classes = if enable_cross_module_inline {
+            ctx.view.anon_classes()
+        } else {
+            Default::default()
+        };
         // Interprocedural deforestation. Runs BEFORE inline_functions
         // so the inliner sees deforested signatures (the rewritten
         // function takes an accumulator param; inlined call sites then

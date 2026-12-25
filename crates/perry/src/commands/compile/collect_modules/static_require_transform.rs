@@ -1,3 +1,4 @@
+use perry_parser::reads::{self, AskPath};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::OnceLock;
@@ -226,7 +227,7 @@ pub(super) fn transform_static_literal_requires_with_bunfs(
                     // A .js/.ts CommonJS target also needs the lazy loader:
                     // an ESM namespace is not its module.exports value, and
                     // hoisting the load would execute conditional requires.
-                    std::fs::read_to_string(target).is_ok_and(|source| {
+                    reads::read_to_string(target).is_ok_and(|source| {
                         crate::commands::compile::cjs_wrap::is_commonjs_file(&source, target)
                     })
                 }) {
@@ -343,10 +344,10 @@ pub(in crate::commands::compile) fn resolve_static_require(
     let (package, subpath) = super::parse_package_specifier(specifier);
     for node_modules in crate::commands::compile::resolve::ancestor_node_modules_dirs(module_dir) {
         let package_dir = node_modules.join(&package);
-        if !package_dir.is_dir() {
+        if !package_dir.ask_is_dir() {
             continue;
         }
-        let package_json = std::fs::read_to_string(package_dir.join("package.json")).ok();
+        let package_json = reads::read_to_string(package_dir.join("package.json")).ok();
         if let Some(text) = package_json {
             let manifest: PackageManifest = serde_json::from_str(&text).ok()?;
             if let Some(exports) = manifest.exports.as_ref() {
@@ -378,10 +379,10 @@ fn package_subpath_is_blocked(module_dir: &Path, specifier: &str) -> bool {
     let (package, subpath) = super::parse_package_specifier(specifier);
     for node_modules in crate::commands::compile::resolve::ancestor_node_modules_dirs(module_dir) {
         let package_dir = node_modules.join(&package);
-        if !package_dir.is_dir() {
+        if !package_dir.ask_is_dir() {
             continue;
         }
-        let Ok(text) = std::fs::read_to_string(package_dir.join("package.json")) else {
+        let Ok(text) = reads::read_to_string(package_dir.join("package.json")) else {
             return false;
         };
         let Ok(manifest) = serde_json::from_str::<PackageManifest>(&text) else {
@@ -400,20 +401,20 @@ fn package_subpath_is_blocked(module_dir: &Path, specifier: &str) -> bool {
 }
 
 fn resolve_require_path(path: &Path) -> Option<std::path::PathBuf> {
-    if path.is_file() {
-        return path.canonicalize().ok();
+    if path.ask_is_file() {
+        return path.ask_canonicalize().ok();
     }
     for ext in ["ts", "tsx", "mts", "cts", "js", "json", "node", "cjs"] {
         let mut candidate = path.as_os_str().to_os_string();
         candidate.push(".");
         candidate.push(ext);
         let candidate = std::path::PathBuf::from(candidate);
-        if candidate.is_file() {
-            return candidate.canonicalize().ok();
+        if candidate.ask_is_file() {
+            return candidate.ask_canonicalize().ok();
         }
     }
-    if path.is_dir() {
-        if let Ok(text) = std::fs::read_to_string(path.join("package.json")) {
+    if path.ask_is_dir() {
+        if let Ok(text) = reads::read_to_string(path.join("package.json")) {
             if let Ok(manifest) = serde_json::from_str::<PackageManifest>(&text) {
                 if let Some(main) = manifest.main.as_ref().and_then(serde_json::Value::as_str) {
                     if let Some(found) = resolve_require_path(&path.join(main)) {
@@ -424,8 +425,8 @@ fn resolve_require_path(path: &Path) -> Option<std::path::PathBuf> {
         }
         for ext in ["ts", "tsx", "mts", "cts", "js", "json", "node", "cjs"] {
             let candidate = path.join(format!("index.{ext}"));
-            if candidate.is_file() {
-                return candidate.canonicalize().ok();
+            if candidate.ask_is_file() {
+                return candidate.ask_canonicalize().ok();
             }
         }
     }

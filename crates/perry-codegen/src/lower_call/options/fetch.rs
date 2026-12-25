@@ -481,7 +481,7 @@ fn lower_fetch_native_method_unguarded(
                 return Ok(Some(out));
             }
             "textStream" => {
-                let (recv_value, recv_handle) = receiver(ctx)?;
+                let (recv_value, _) = receiver(ctx)?;
                 // `textStream` takes no arguments, but their side effects still
                 // run, with the receiver rooted across them.
                 let out = with_rooted_group(ctx, 1, |ctx, roots| {

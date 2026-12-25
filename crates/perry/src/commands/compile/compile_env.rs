@@ -159,6 +159,7 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_FACTS_FORIN_SAMEKEY_ENUM",
     "PERRY_FACTS_FOR_ASSIGN",
     "PERRY_FACTS_FROMARGS",
+    "PERRY_FACTS_GATE_CALLEE",
     "PERRY_FACTS_GENERATOR_SOURCES",
     "PERRY_FACTS_GIVENOP",
     "PERRY_FACTS_GUARD_BACKEDGE",
@@ -697,6 +698,10 @@ const COMPILE_ENV_EXCLUSIONS: &[(&str, &str)] = &[
         "Controls cache storage or reuse policy; identical compile inputs emit identical bytes.",
     ),
     (
+        "PERRY_CHECK_KEY_SLICE",
+        "Lowers every module whose cached object is reusable and compares its units with the entry's; the emitted bytes are the same.",
+    ),
+    (
         "PERRY_CHECK_UNIT_CACHE",
         "Compiles every LLVM unit and compares it with the unit store; the emitted bytes are the same.",
     ),
@@ -755,6 +760,10 @@ const COMPILE_ENV_EXCLUSIONS: &[(&str, &str)] = &[
     (
         "PERRY_DEFOREST_DEBUG",
         "Prints lowering diagnostics; no emitted instructions depend on the report.",
+    ),
+    (
+        "PERRY_DEV_RECORD_CHECK",
+        "Records what each module read and reports on the records; the output stays the same.",
     ),
     (
         "PERRY_DEV_STATE",

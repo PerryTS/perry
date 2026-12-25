@@ -527,18 +527,25 @@ impl FromIterator<(BirthShape, u32)> for FinalIds {
 
 impl FinalIds {
     fn prototype(&self, cid: u32) -> Option<(u32, BirthShape)> {
-        self.prototypes
-            .get_or_init(|| {
-                let mut out = HashMap::new();
-                for (shape, id) in &self.ids {
-                    if let BirthProto::Prototype(c, _) = shape.proto {
-                        out.entry(c).or_insert_with(|| (*id, shape.clone()));
-                    }
+        self.prototypes().get(&cid).cloned()
+    }
+
+    fn prototype_classes(&self) -> Vec<u32> {
+        let mut classes: Vec<u32> = self.prototypes().keys().copied().collect();
+        classes.sort_unstable();
+        classes
+    }
+
+    fn prototypes(&self) -> &HashMap<u32, (u32, BirthShape)> {
+        self.prototypes.get_or_init(|| {
+            let mut out = HashMap::new();
+            for (shape, id) in &self.ids {
+                if let BirthProto::Prototype(c, _) = shape.proto {
+                    out.entry(c).or_insert_with(|| (*id, shape.clone()));
                 }
-                out
-            })
-            .get(&cid)
-            .cloned()
+            }
+            out
+        })
     }
 }
 
@@ -938,7 +945,6 @@ pub(crate) fn compatible_final_layout_words(
         .into_iter()
         .map(|(id, _)| id)
         .collect();
-    ids.sort_unstable();
     ids.dedup();
     ids
 }
@@ -1010,7 +1016,7 @@ pub(crate) fn compatible_final_layouts(
         note_guard_id(id, Some(&shape));
         out.push((crate::layout_ordinals::static_word(id), shape));
     }
-    out.sort_by_key(|(id, _)| *id);
+    crate::layout_ordinals::sort_by_number(&mut out, |(id, _)| *id);
     out.dedup_by_key(|(id, _)| *id);
     out
 }
@@ -1148,6 +1154,11 @@ pub(crate) fn module_births(
 #[cfg(test)]
 #[path = "static_shape_ids_tests.rs"]
 mod tests;
+
+/// The classes [`static_prototype_identity`] answers for, sorted.
+pub(crate) fn static_prototype_classes() -> Vec<u32> {
+    MODULE_FINAL_IDS.with(|m| m.borrow().prototype_classes())
+}
 
 /// A prototype candidate from the program-wide completed content set.
 pub(crate) fn static_prototype_identity(cid: u32) -> Option<(u32, BirthShape)> {

@@ -1,7 +1,7 @@
 //! Module-graph discovery helpers: filesystem walks and the predicates that
 //! decide whether a discovered file belongs in the native AOT graph.
 
-use std::fs;
+use perry_parser::reads;
 use std::path::{Path, PathBuf};
 
 use super::ModuleWalk;
@@ -10,10 +10,10 @@ use super::ModuleWalk;
 /// (page/route loaders + turbopack chunks). Symlinks are not followed; errors
 /// reading a subdirectory are skipped silently (best-effort discovery).
 pub(super) fn collect_js_files_recursive(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(dir) else {
+    let Ok(entries) = reads::read_dir(dir) else {
         return;
     };
-    for entry in entries.flatten() {
+    for entry in entries {
         let path = entry.path();
         let Ok(file_type) = entry.file_type() else {
             continue;

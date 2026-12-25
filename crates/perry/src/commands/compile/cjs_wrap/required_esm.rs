@@ -5,6 +5,7 @@
 //!
 //! The added name comes from a facade module, as in Node, so its other
 //! exports stay live bindings of the target.
+use perry_parser::reads::{self, AskPath};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -49,7 +50,7 @@ impl Names {
             return;
         }
         visited.push(path.to_path_buf());
-        let Some(module) = std::fs::read_to_string(path)
+        let Some(module) = reads::read_to_string(path)
             .ok()
             .and_then(|s| perry_parser::parse_typescript(&s, &path.to_string_lossy()).ok())
         else {
@@ -119,7 +120,7 @@ pub(in crate::commands::compile) fn import_statement(
     if !names.default || names.es_module {
         return format!("import * as {local} from {source};");
     }
-    let target = target.canonicalize().unwrap_or(target.to_path_buf());
+    let target = target.ask_canonicalize().unwrap_or(target.to_path_buf());
     let facade = serde_json::to_string(&format!("{FACADE}{}", target.to_string_lossy()))
         .expect("path is JSON encodable");
     format!("import * as {local} from {facade};")
@@ -133,7 +134,7 @@ pub(super) fn stands_for_module_exports(target: &Path, published: &Path) -> bool
     if target == published {
         return false;
     }
-    let Ok(source) = std::fs::read_to_string(published) else {
+    let Ok(source) = reads::read_to_string(published) else {
         return false;
     };
     if !super::detect::is_commonjs_file(&source, published) {
@@ -176,7 +177,7 @@ pub(in crate::commands::compile) fn write_facade(
     let dir = cache_dir.join("synthetic-modules");
     super::super::cache_files::create_dir_all(&dir)
         .with_context(|| format!("create {}", dir.display()))?;
-    let dir = dir.canonicalize()?;
+    let dir = dir.ask_canonicalize()?;
     let path = dir.join(format!("require-esm-{:016x}.mjs", hasher.finish()));
     let specifier = super::wrap::relative_import_specifier(&dir, target)
         .unwrap_or_else(|| target.to_string_lossy().into_owned());
@@ -186,6 +187,7 @@ pub(in crate::commands::compile) fn write_facade(
     );
     super::super::cache_files::write_if_changed(&path, source)
         .with_context(|| format!("write {}", path.display()))?;
+    reads::note_written(&path);
     Ok(path)
 }
 

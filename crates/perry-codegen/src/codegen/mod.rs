@@ -304,7 +304,7 @@ mod module_compile;
 pub use module_compile::{compile_module, compile_module_owned, module_birth_shapes};
 
 fn ensure_layout_plan(hir: &HirModule, opts: &mut CompileOptions) -> Result<()> {
-    if !opts.program_layout_ordinals.entries.is_empty() {
+    if crate::layout_ordinals::plan_supplied(&opts.program_layout_ordinals) {
         return Ok(());
     }
     let births = module_birth_shapes(hir, opts.clone())?;

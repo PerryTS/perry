@@ -6,6 +6,7 @@
 //! needs nothing else. A `require` must still name the package's `require`
 //! entry, so the CommonJS wrapper asks here about the copy it would load.
 
+use perry_parser::reads::AskPath;
 use std::collections::HashSet;
 use std::path::Path;
 
@@ -14,7 +15,7 @@ use super::resolve::{
 };
 
 /// The wildcards of `compilePackages`, and the host's allow policy.
-#[derive(Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct PackageWildcard {
     universal: bool,
     scopes: Vec<String>,
@@ -55,7 +56,7 @@ impl PackageWildcard {
             && ancestor_node_modules_dirs(module_dir)
                 .into_iter()
                 .map(|node_modules| node_modules.join(package))
-                .find(|root| root.is_dir())
+                .find(|root| root.ask_is_dir())
                 .is_some_and(|root| {
                     !has_perry_native_library(&root)
                         && !has_perry_native_module(&root)

@@ -1,0 +1,483 @@
+//! The questions the compile asks the file system, and the answers it got.
+//!
+//! `perry dev` keeps a module's lowered form from one build to the next. That
+//! is right as long as every file system question the module's work asked has
+//! the same answer again: the text of its source, the manifests that govern
+//! it, the files that were not there where an import was looked up. The work
+//! asks through this module, which notes each question with its answer while a
+//! [`capture`] is open on the thread. Outside a capture nothing is noted and
+//! nothing is hashed.
+//!
+//! The work also reads what the modules before it left in the program. Those
+//! questions join the same log as [`Question`] values ([`note_state`]).
+
+use std::any::Any;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::hash::Hash;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use sha2::{Digest as _, Sha256};
+
+/// One question about one path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Ask {
+    IsFile,
+    IsDir,
+    Exists,
+    /// The path without links.
+    Canonical,
+    /// The path without links, where that is another path.
+    OtherName,
+    Bytes,
+    /// The names in a directory, in the order the system lists them.
+    Listing,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Answer {
+    Is(bool),
+    Path(PathBuf),
+    /// SHA-256 of the bytes or of the names.
+    Content([u8; 32]),
+    Failed,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileRead {
+    pub ask: Ask,
+    pub path: PathBuf,
+    pub answer: Answer,
+}
+
+/// SHA-256 of an answer.
+pub type Digest = [u8; 32];
+
+/// One question about state that is not a file: of the program the compile
+/// has collected so far. It is asked again with the function that read the
+/// answer the first time.
+pub trait Question: Send + Sync {
+    /// Where it is asked, and about what.
+    fn name(&self) -> String;
+    /// The digest of the answer `state` gives now.
+    fn again(&self, state: &dyn Any) -> Digest;
+}
+
+/// One entry of a log.
+#[derive(Clone)]
+pub enum Entry {
+    File(FileRead),
+    State(Arc<dyn Question>, Digest),
+    /// What a value rests on that was worked out once and is used by many.
+    Shared(Arc<[Entry]>),
+}
+
+thread_local! {
+    /// The open captures of this thread, the innermost last.
+    static OPEN: RefCell<Vec<Vec<Entry>>> = const { RefCell::new(Vec::new()) };
+}
+
+pub fn capturing() -> bool {
+    OPEN.with(|open| !open.borrow().is_empty())
+}
+
+fn note(ask: Ask, path: &Path, answer: impl FnOnce() -> Answer) {
+    if capturing() {
+        let read = FileRead {
+            ask,
+            path: path.to_path_buf(),
+            answer: answer(),
+        };
+        push(Entry::File(read));
+    }
+}
+
+fn push(entry: Entry) {
+    OPEN.with(|open| {
+        if let Some(innermost) = open.borrow_mut().last_mut() {
+            innermost.push(entry);
+        }
+    });
+}
+
+/// Visit the questions of `log`, those of a shared part once per `seen`.
+pub fn each<'l>(
+    log: &'l [Entry],
+    seen: &mut HashSet<*const Entry>,
+    visit: &mut impl FnMut(&'l Entry),
+) {
+    for entry in log {
+        match entry {
+            Entry::Shared(part) => {
+                if seen.insert(part.as_ptr()) {
+                    each(part, seen, visit);
+                }
+            }
+            entry => visit(entry),
+        }
+    }
+}
+
+/// Note a question about the program and the digest of its answer.
+pub fn note_state(asked: impl FnOnce() -> (Arc<dyn Question>, Digest)) {
+    if capturing() {
+        let (question, answer) = asked();
+        push(Entry::State(question, answer));
+    }
+}
+
+/// What a kept value rests on: noted again for each use of the value.
+#[derive(Clone, Default)]
+pub struct Evidence(Option<Arc<[Entry]>>);
+
+impl Evidence {
+    /// Run `work`, and keep what it asked when `recording`. The open capture
+    /// does not see it before [`Self::note`].
+    pub fn of<R>(recording: bool, work: impl FnOnce() -> R) -> (R, Self) {
+        if !recording {
+            return (work(), Self(None));
+        }
+        let (result, log) = capture(work);
+        (result, Self(Some(log.into())))
+    }
+
+    /// The value is used here.
+    pub fn note(&self) {
+        if let Some(log) = self.0.as_ref().filter(|log| !log.is_empty()) {
+            push(Entry::Shared(Arc::clone(log)));
+        }
+    }
+}
+
+/// Run `work` and return what it asked. An outer capture does not see it.
+pub fn capture<R>(work: impl FnOnce() -> R) -> (R, Vec<Entry>) {
+    /// Closes the capture when `work` unwinds too.
+    struct Close;
+    impl Drop for Close {
+        fn drop(&mut self) {
+            OPEN.with(|open| open.borrow_mut().pop());
+        }
+    }
+    OPEN.with(|open| open.borrow_mut().push(Vec::new()));
+    let close = Close;
+    let result = work();
+    let reads = OPEN.with(|open| open.borrow_mut().last_mut().map(std::mem::take));
+    drop(close);
+    (result, reads.unwrap_or_default())
+}
+
+/// The digest of a value by its `Hash`.
+pub fn digest_of(value: &(impl Hash + ?Sized)) -> Digest {
+    struct Feed(Sha256);
+    impl std::hash::Hasher for Feed {
+        fn write(&mut self, bytes: &[u8]) {
+            self.0.update(bytes);
+        }
+        fn finish(&self) -> u64 {
+            0
+        }
+    }
+    let mut feed = Feed(Sha256::new());
+    value.hash(&mut feed);
+    feed.0.finalize().into()
+}
+
+/// The digest of a value by its `Debug` text, which must not depend on the
+/// order of an unordered collection.
+pub fn digest_of_text(value: &(impl std::fmt::Debug + ?Sized)) -> Digest {
+    struct Feed(Sha256);
+    impl std::fmt::Write for Feed {
+        fn write_str(&mut self, text: &str) -> std::fmt::Result {
+            self.0.update(text);
+            Ok(())
+        }
+    }
+    let mut feed = Feed(Sha256::new());
+    let _ = std::fmt::Write::write_fmt(&mut feed, format_args!("{value:?}"));
+    feed.0.finalize().into()
+}
+
+fn content(bytes: &[u8]) -> Answer {
+    Answer::Content(Sha256::digest(bytes).into())
+}
+
+/// The questions about a path itself, noted.
+pub trait AskPath {
+    fn ask_is_file(&self) -> bool;
+    fn ask_is_dir(&self) -> bool;
+    fn ask_exists(&self) -> bool;
+    fn ask_canonicalize(&self) -> io::Result<PathBuf>;
+    /// The path without links, where that is another path. None as well for a
+    /// file that is not there (yet).
+    fn ask_other_name(&self) -> Option<PathBuf>;
+}
+
+impl AskPath for Path {
+    fn ask_is_file(&self) -> bool {
+        let is = self.is_file();
+        note(Ask::IsFile, self, || Answer::Is(is));
+        is
+    }
+
+    fn ask_is_dir(&self) -> bool {
+        let is = self.is_dir();
+        note(Ask::IsDir, self, || Answer::Is(is));
+        is
+    }
+
+    fn ask_exists(&self) -> bool {
+        let is = self.exists();
+        note(Ask::Exists, self, || Answer::Is(is));
+        is
+    }
+
+    fn ask_canonicalize(&self) -> io::Result<PathBuf> {
+        let result = std::fs::canonicalize(self);
+        note(Ask::Canonical, self, || match &result {
+            Ok(path) => Answer::Path(path.clone()),
+            Err(_) => Answer::Failed,
+        });
+        result
+    }
+
+    fn ask_other_name(&self) -> Option<PathBuf> {
+        let answer = FileRead::now(Ask::OtherName, self);
+        let other = match &answer {
+            Answer::Path(path) => Some(path.clone()),
+            _ => None,
+        };
+        note(Ask::OtherName, self, || answer);
+        other
+    }
+}
+
+pub fn read(path: impl AsRef<Path>) -> io::Result<Vec<u8>> {
+    let path = path.as_ref();
+    let result = std::fs::read(path);
+    note(Ask::Bytes, path, || match &result {
+        Ok(bytes) => content(bytes),
+        Err(_) => Answer::Failed,
+    });
+    result
+}
+
+pub fn read_to_string(path: impl AsRef<Path>) -> io::Result<String> {
+    let path = path.as_ref();
+    let result = std::fs::read_to_string(path);
+    note(Ask::Bytes, path, || match &result {
+        Ok(text) => content(text.as_bytes()),
+        // Bytes that are not UTF-8 are an answer that can change too.
+        Err(_) => FileRead::now(Ask::Bytes, path),
+    });
+    result
+}
+
+/// The work wrote this file itself: what it left there has to be there again.
+pub fn note_written(path: impl AsRef<Path>) {
+    let path = path.as_ref();
+    note(Ask::Bytes, path, || FileRead::now(Ask::Bytes, path));
+}
+
+/// The entries of a directory. Those the system cannot name are left out.
+pub fn read_dir(path: impl AsRef<Path>) -> io::Result<Vec<std::fs::DirEntry>> {
+    Ok(read_dir_entries(path)?.into_iter().flatten().collect())
+}
+
+/// The entries of a directory, each as the system gave it.
+pub fn read_dir_entries(path: impl AsRef<Path>) -> io::Result<Vec<io::Result<std::fs::DirEntry>>> {
+    let path = path.as_ref();
+    let result = std::fs::read_dir(path).map(|entries| entries.collect::<Vec<_>>());
+    note(Ask::Listing, path, || match &result {
+        Ok(entries) => listing(entries),
+        Err(_) => Answer::Failed,
+    });
+    result
+}
+
+fn listing(entries: &[io::Result<std::fs::DirEntry>]) -> Answer {
+    let mut names = Sha256::new();
+    for entry in entries {
+        let Ok(entry) = entry else {
+            names.update([u8::MAX]);
+            continue;
+        };
+        let kind = entry.file_type().map_or(0u8, |kind| {
+            1 + kind.is_dir() as u8 + 2 * kind.is_symlink() as u8
+        });
+        names.update([kind]);
+        names.update(entry.file_name().as_encoded_bytes());
+        names.update([0]);
+    }
+    Answer::Content(names.finalize().into())
+}
+
+impl FileRead {
+    /// What the file system answers now.
+    fn now(ask: Ask, path: &Path) -> Answer {
+        match ask {
+            Ask::IsFile => Answer::Is(path.is_file()),
+            Ask::IsDir => Answer::Is(path.is_dir()),
+            Ask::Exists => Answer::Is(path.exists()),
+            Ask::Canonical => std::fs::canonicalize(path).map_or(Answer::Failed, Answer::Path),
+            Ask::OtherName => match std::fs::canonicalize(path) {
+                Ok(other) if other != path => Answer::Path(other),
+                _ => Answer::Failed,
+            },
+            Ask::Bytes => std::fs::read(path).map_or(Answer::Failed, |bytes| content(&bytes)),
+            Ask::Listing => std::fs::read_dir(path).map_or(Answer::Failed, |entries| {
+                listing(&entries.collect::<Vec<_>>())
+            }),
+        }
+    }
+}
+
+/// The answers of one build, each asked for once.
+#[derive(Default)]
+pub struct Answers {
+    known: HashMap<PathBuf, Vec<(Ask, Answer)>>,
+}
+
+impl Answers {
+    /// Does the file system still answer as it did for `read`?
+    pub fn agrees(&mut self, read: &FileRead) -> bool {
+        if let Some(known) = self.known.get(&read.path) {
+            if let Some((_, answer)) = known.iter().find(|(ask, _)| *ask == read.ask) {
+                return *answer == read.answer;
+            }
+        }
+        let answer = FileRead::now(read.ask, &read.path);
+        let same = answer == read.answer;
+        self.known
+            .entry(read.path.clone())
+            .or_default()
+            .push((read.ask, answer));
+        same
+    }
+}
+
+static BUILD: AtomicU64 = AtomicU64::new(0);
+
+/// A build of a process that makes several starts: no [`Remembered`] value of
+/// an earlier one counts.
+pub fn begin_build() {
+    BUILD.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Values worked out from files, kept for the rest of a build. A value is
+/// handed out together with the questions its computation asked.
+pub struct Remembered<K, V> {
+    values: Mutex<HashMap<K, Kept<V>>>,
+}
+
+struct Kept<V> {
+    build: u64,
+    evidence: Evidence,
+    value: V,
+}
+
+impl<K, V> Default for Remembered<K, V> {
+    fn default() -> Self {
+        Self {
+            values: Mutex::default(),
+        }
+    }
+}
+
+impl<K: Eq + Hash, V: Clone> Remembered<K, V> {
+    /// The value of `key`, from `compute` the first time.
+    pub fn get_or(&self, key: K, compute: impl FnOnce() -> V) -> V {
+        let build = BUILD.load(Ordering::Relaxed);
+        let lock = || self.values.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(kept) = lock().get(&key).filter(|kept| kept.build == build) {
+            // One computed outside a capture has no evidence to hand on.
+            if !capturing() || kept.evidence.0.is_some() {
+                kept.evidence.note();
+                return kept.value.clone();
+            }
+        }
+        let (value, evidence) = Evidence::of(capturing(), compute);
+        evidence.note();
+        let kept = Kept {
+            build,
+            evidence,
+            value: value.clone(),
+        };
+        lock().insert(key, kept);
+        value
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("perry-reads-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn files(log: &[Entry]) -> Vec<FileRead> {
+        let mut files = Vec::new();
+        each(log, &mut HashSet::new(), &mut |entry| match entry {
+            Entry::File(read) => files.push(read.clone()),
+            _ => panic!("a file question"),
+        });
+        files
+    }
+
+    #[test]
+    fn a_question_agrees_until_its_answer_changes() {
+        let dir = scratch("agree");
+        let file = dir.join("a.ts");
+        std::fs::write(&file, "1").unwrap();
+        let ((), reads) = capture(|| {
+            assert_eq!(read_to_string(&file).unwrap(), "1");
+            assert!(!dir.join("b.ts").ask_is_file());
+            assert!(dir.join("b.ts").ask_canonicalize().is_err());
+            assert_eq!(read_dir(&dir).unwrap().len(), 1);
+        });
+        let reads = files(&reads);
+        assert_eq!(reads.len(), 4);
+        let agree = || {
+            let mut answers = Answers::default();
+            reads.iter().map(|r| answers.agrees(r)).collect::<Vec<_>>()
+        };
+        assert_eq!(agree(), [true; 4]);
+        std::fs::write(&file, "2").unwrap();
+        assert_eq!(agree(), [false, true, true, true]);
+        std::fs::write(&file, "1").unwrap();
+        std::fs::write(dir.join("b.ts"), "").unwrap();
+        assert_eq!(agree(), [true, false, false, false]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_remembered_value_brings_its_questions_along() {
+        let kept = Remembered::<u32, bool>::default();
+        let missing = Path::new("/perry-reads-no-such-file");
+        // Computed where nobody listens, it is computed again for a capture.
+        assert!(!kept.get_or(1, || missing.ask_is_file()));
+        let (_, first) = capture(|| kept.get_or(1, || missing.ask_is_file()));
+        let (_, second) = capture(|| kept.get_or(1, || unreachable!("kept")));
+        assert_eq!(files(&first).len(), 1);
+        assert_eq!(files(&first), files(&second));
+    }
+
+    #[test]
+    fn captures_nest_and_nothing_is_noted_outside_one() {
+        let missing = Path::new("/perry-reads-no-such-file");
+        missing.ask_is_file();
+        let (inner, outer) = capture(|| {
+            missing.ask_is_dir();
+            capture(|| missing.ask_exists()).1
+        });
+        let (inner, outer) = (files(&inner), files(&outer));
+        assert_eq!((inner.len(), outer.len()), (1, 1));
+        assert_eq!((inner[0].ask, outer[0].ask), (Ask::Exists, Ask::IsDir));
+    }
+}

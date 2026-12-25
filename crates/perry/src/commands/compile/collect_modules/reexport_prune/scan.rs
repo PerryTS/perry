@@ -3,6 +3,7 @@
 //! branch; unknown syntax/resolution keeps the edge. Static effect proofs
 //! include dependencies outside the declaring package (and terminate cycles).
 
+use perry_parser::reads::{self, AskPath, Evidence};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -23,33 +24,45 @@ struct Summary {
     pure: bool,
 }
 
+/// What it found, each with what the finding rests on.
 #[derive(Default)]
 pub(crate) struct Scanner {
-    summaries: HashMap<PathBuf, Summary>,
-    droppable: HashMap<PathBuf, bool>,
-    exports: HashMap<(PathBuf, Option<String>), bool>,
+    summaries: HashMap<PathBuf, (Summary, Evidence)>,
+    droppable: HashMap<PathBuf, (bool, Evidence)>,
+    exports: HashMap<(PathBuf, Option<String>), (bool, Evidence)>,
     contracts: Contracts,
 }
 
 impl Scanner {
     pub(super) fn module_is_pure(&mut self, path: &Path, ctx: &mut ModuleWalk<'_>) -> bool {
-        let canonical = path.canonicalize().unwrap_or_else(|_| path.to_owned());
+        let canonical = path.ask_canonicalize().unwrap_or_else(|_| path.to_owned());
         self.contracts
             .is_pure(&canonical)
             .unwrap_or_else(|| self.summary(path, ctx).pure)
     }
 
     fn summary(&mut self, path: &Path, ctx: &mut ModuleWalk<'_>) -> Summary {
-        let canonical = path.canonicalize().unwrap_or_else(|_| path.to_owned());
-        if let Some(summary) = self.summaries.get(&canonical) {
+        let canonical = path.ask_canonicalize().unwrap_or_else(|_| path.to_owned());
+        if let Some((summary, evidence)) = self.summaries.get(&canonical) {
+            evidence.note();
             return summary.clone();
         }
+        let (summary, evidence) = Evidence::of(reads::capturing(), || {
+            Self::summarize(path, &canonical, ctx)
+        });
+        evidence.note();
+        self.summaries
+            .insert(canonical, (summary.clone(), evidence));
+        summary
+    }
+
+    fn summarize(path: &Path, canonical: &Path, ctx: &mut ModuleWalk<'_>) -> Summary {
         // Omitted source still participates in the build-cache proof: edits
         // can add a requested export or an effectful dependency. Its enclosing
         // package manifests are fingerprinted by config_inputs_for as well.
-        ctx.out.resolve_inputs.insert(canonical.clone());
+        ctx.out.resolve_inputs.insert(canonical.to_owned());
         let mut result = Summary::default();
-        let parsed = std::fs::read_to_string(path).ok().and_then(|source| {
+        let parsed = reads::read_to_string(path).ok().and_then(|source| {
             if super::super::super::cjs_wrap::is_commonjs_file(&source, path) {
                 return None;
             }
@@ -146,7 +159,7 @@ impl Scanner {
                         .cloned()
                         .unwrap_or_else(|| source.into_owned());
                     if let Some(resolved) =
-                        cached_resolve_import_with_lexical_base(&source, path, &canonical, ctx)
+                        cached_resolve_import_with_lexical_base(&source, path, canonical, ctx)
                     {
                         if resolved.kind == perry_hir::ModuleKind::NativeRust {
                             result.unknown_dependencies = true;
@@ -169,7 +182,6 @@ impl Scanner {
             result.unknown_exports = true;
             result.unknown_dependencies = true;
         }
-        self.summaries.insert(canonical, result.clone());
         result
     }
 
@@ -188,14 +200,23 @@ impl Scanner {
 
     fn exports_match(&mut self, path: &Path, name: Option<&str>, ctx: &mut ModuleWalk<'_>) -> bool {
         let key = (path.to_owned(), name.map(str::to_owned));
-        if let Some(result) = self.exports.get(&key) {
+        if let Some((result, evidence)) = self.exports.get(&key) {
+            evidence.note();
             return *result;
         }
+        let (found, evidence) =
+            Evidence::of(reads::capturing(), || self.find_export(path, name, ctx));
+        evidence.note();
+        self.exports.insert(key, (found, evidence));
+        found
+    }
+
+    fn find_export(&mut self, path: &Path, name: Option<&str>, ctx: &mut ModuleWalk<'_>) -> bool {
         let mut seen = HashSet::new();
         let mut work = vec![path.to_owned()];
         let mut found = false;
         while let Some(path) = work.pop() {
-            let canonical = path.canonicalize().unwrap_or_else(|_| path.clone());
+            let canonical = path.ask_canonicalize().unwrap_or_else(|_| path.clone());
             if !seen.insert(canonical) {
                 continue;
             }
@@ -210,20 +231,40 @@ impl Scanner {
             }
             work.extend(summary.stars);
         }
-        self.exports.insert(key, found);
         found
     }
 
     pub(super) fn can_drop_tree(&mut self, path: &Path, ctx: &mut ModuleWalk<'_>) -> bool {
-        let root = path.canonicalize().unwrap_or_else(|_| path.to_owned());
-        if let Some(result) = self.droppable.get(&root) {
+        let root = path.ask_canonicalize().unwrap_or_else(|_| path.to_owned());
+        if let Some((result, evidence)) = self.droppable.get(&root) {
+            evidence.note();
             return *result;
         }
+        let mut decided = Vec::new();
+        let (droppable, evidence) = Evidence::of(reads::capturing(), || {
+            self.decide_tree(path, root, ctx, &mut decided)
+        });
+        evidence.note();
+        for (path, droppable) in decided {
+            self.droppable.insert(path, (droppable, evidence.clone()));
+        }
+        droppable
+    }
+
+    /// Can the tree of `path` be dropped? `decided` gets every file the
+    /// answer settles.
+    fn decide_tree(
+        &mut self,
+        path: &Path,
+        root: PathBuf,
+        ctx: &mut ModuleWalk<'_>,
+        decided: &mut Vec<(PathBuf, bool)>,
+    ) -> bool {
         let mut seen = HashSet::new();
         let mut visiting = HashSet::new();
         let mut work = vec![(path.to_owned(), false)];
         while let Some((path, finished)) = work.pop() {
-            let canonical = path.canonicalize().unwrap_or_else(|_| path.clone());
+            let canonical = path.ask_canonicalize().unwrap_or_else(|_| path.clone());
             if finished {
                 visiting.remove(&canonical);
                 seen.insert(canonical);
@@ -232,10 +273,14 @@ impl Scanner {
             if seen.contains(&canonical) {
                 continue;
             }
-            match self.droppable.get(&canonical) {
-                Some(true) => continue,
-                Some(false) => {
-                    self.droppable.insert(root, false);
+            let known = self.droppable.get(&canonical);
+            if let Some((_, evidence)) = known {
+                evidence.note();
+            }
+            match known {
+                Some((true, _)) => continue,
+                Some((false, _)) => {
+                    decided.push((root, false));
                     return false;
                 }
                 None => {}
@@ -245,20 +290,20 @@ impl Scanner {
                 // cycle and thus the values of exported `var` initializers.
                 // Package contracts permit omission, not cyclic reordering.
                 for ancestor in visiting {
-                    self.droppable.insert(ancestor, false);
+                    decided.push((ancestor, false));
                 }
-                self.droppable.insert(root, false);
+                decided.push((root, false));
                 return false;
             }
             // Preserve the source-visible base while inference fills the AST
             // summary, just as ordinary collection resolves relative imports.
             if !self.module_is_pure(&path, ctx) {
-                self.droppable.insert(root, false);
+                decided.push((root, false));
                 return false;
             }
             let summary = self.summary(&path, ctx);
             if summary.unknown_dependencies {
-                self.droppable.insert(root, false);
+                decided.push((root, false));
                 return false;
             }
             work.push((path, true));
@@ -267,7 +312,7 @@ impl Scanner {
         // Only cache success for the whole explored set after checking all
         // branches. Caching a partially visited cycle could hide an effect.
         for path in seen {
-            self.droppable.insert(path, true);
+            decided.push((path, true));
         }
         true
     }
@@ -275,11 +320,11 @@ impl Scanner {
     pub(super) fn static_tree(&self, root: &Path, seen: &mut HashSet<PathBuf>) {
         let mut work = vec![root.to_owned()];
         while let Some(path) = work.pop() {
-            let canonical = path.canonicalize().unwrap_or(path);
+            let canonical = path.ask_canonicalize().unwrap_or(path);
             if !seen.insert(canonical.clone()) {
                 continue;
             }
-            if let Some(summary) = self.summaries.get(&canonical) {
+            if let Some((summary, _)) = self.summaries.get(&canonical) {
                 work.extend(summary.dependencies.iter().cloned());
             }
         }

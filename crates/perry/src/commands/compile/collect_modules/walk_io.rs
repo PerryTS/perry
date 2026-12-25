@@ -14,6 +14,7 @@ use perry_hir::lowering_notes::{self, LoweringNotes};
 use perry_hir::realm_reach::RealmReach;
 use perry_hir::PatchedBuiltins;
 use perry_hir::{ClassId, ModuleKind};
+use perry_parser::reads;
 
 use super::super::export_demand;
 use super::super::foreign_native_census;
@@ -21,6 +22,7 @@ use super::super::native_files::NativeFiles;
 use super::super::resolve;
 use super::super::types::{CjsWrapDebugSource, CompilationContext, JsModule};
 use super::assigned_imports::Assigned;
+use super::record;
 use super::reexport_prune::{self, scan::Scanner};
 use super::walk_config::WalkConfig;
 use super::walk_view::WalkView;
@@ -103,14 +105,25 @@ impl<'a> ModuleWalk<'a> {
             return Some(generated);
         }
         let key = resolve::resolve_cache_key(source, importer);
-        if let Some(known) = self.resolved_import(&key) {
+        if let Some(known) = self.out.resolve_cache.get(&key) {
             return known.clone();
         }
-        let resolved = self
-            .view
-            .resolve_scope()
-            .with(&self.out.compile_package_dirs, self.out.solid_client)
-            .resolve(source, importer);
+        let same_scope = !self.out.solid_client && self.out.compile_package_dirs.is_empty();
+        let known = match same_scope || self.out.solid_client {
+            true => None,
+            false => self.view.known_import(&key),
+        };
+        if let Some(known) = known {
+            return known.clone();
+        }
+        let resolved = if same_scope {
+            self.view.resolve(&key, importer)
+        } else {
+            self.view
+                .resolve_scope()
+                .with(&self.out.compile_package_dirs, self.out.solid_client)
+                .resolve(source, importer)
+        };
         self.out.resolve_cache.insert(key, resolved.clone());
         resolved
     }
@@ -118,19 +131,27 @@ impl<'a> ModuleWalk<'a> {
     /// The answer an earlier [`Self::resolve_import`] of the walk gave.
     pub(crate) fn resolved_import(&self, key: &ResolveKey) -> Option<&Resolved> {
         let known = self.out.resolve_cache.get(key);
-        known.or_else(|| self.program_resolve_cache()?.get(key))
+        // The answers of the modules before this one are void once this
+        // module changes the conditions.
+        let of_program = || match self.out.solid_client {
+            true => None,
+            false => self.view.known_import(key),
+        };
+        known.or_else(of_program)
     }
 
-    /// Every such answer.
-    pub(crate) fn resolved_imports(&self) -> impl Iterator<Item = (&ResolveKey, &Resolved)> {
-        let program = self.program_resolve_cache().into_iter().flatten();
-        self.out.resolve_cache.iter().chain(program)
-    }
-
-    /// The answers of the modules before this one: void once this module
-    /// changes the conditions.
-    fn program_resolve_cache(&self) -> Option<&HashMap<ResolveKey, Resolved>> {
-        (!self.out.solid_client).then_some(self.view.resolve_cache())
+    /// The folders such an answer for `source` was given for, with the file
+    /// it led to.
+    pub(crate) fn resolved_imports_of(&self, source: &str) -> Vec<(PathBuf, PathBuf)> {
+        let own = self.out.resolve_cache.iter();
+        let own = own.filter(|((specifier, _), _)| specifier == source);
+        let own = own
+            .filter_map(|((_, base), resolved)| Some((base.clone(), resolved.as_ref()?.0.clone())));
+        let mut known: Vec<_> = own.collect();
+        if !self.out.solid_client {
+            known.extend(self.view.known_imports_of(source));
+        }
+        known
     }
 
     /// Solid JSX is compiled for the client: so is every `solid-js` import.
@@ -148,24 +169,30 @@ impl<'a> ModuleWalk<'a> {
     }
 
     pub(crate) fn add_compile_package_dir(&mut self, dir: &Path) {
-        if !self.view.compile_package_dirs().contains(dir) {
+        if !self.view.is_compile_package_dir(dir) {
             self.out.compile_package_dirs.insert(dir.to_path_buf());
         }
     }
 
     /// Make the prototype writes of the program so far, this module included,
-    /// the ones lowering reads. True when an answer changed.
+    /// the ones lowering reads. True when an answer changed that a module was
+    /// lowered against.
     pub(crate) fn install_proto_census(&self) -> bool {
-        foreign_native_census::install_for_lowering(
+        let has_lowered = self.view.has_lowered_modules();
+        if has_lowered {
+            record::note_installed_census();
+        }
+        let changed = foreign_native_census::install_for_lowering(
             self.view.proto_census(),
             &self.out.proto_census,
             self.links_foreign_native_code(),
-        )
+        );
+        changed && has_lowered
     }
 
     /// Note that `root` is checked for native addons; false when it was.
     pub(crate) fn check_native_addon_root(&mut self, root: &Path) -> bool {
-        !self.view.checked_native_addon_roots().contains(root)
+        !self.view.is_checked_native_addon_root(root)
             && self
                 .out
                 .checked_compile_package_native_addon_roots
@@ -177,13 +204,17 @@ impl<'a> ModuleWalk<'a> {
         ctx: &mut CompilationContext,
         work: impl FnOnce(&mut ModuleWalk<'_>) -> R,
     ) -> R {
-        Self::run_counting(ctx, &mut 0, work)
+        Self::run_counting(ctx, None, &mut 0, work)
     }
 
     /// Run `work`, whose classes take their ids from `next_class_id` on, and
     /// fold what it writes when it ends.
+    ///
+    /// `of` names the module the work is for. Its record joins the program's
+    /// ([`record`]) when the program is recorded.
     pub(crate) fn run_counting<R>(
         ctx: &mut CompilationContext,
+        of: Option<(record::Stage, &Path)>,
         next_class_id: &mut ClassId,
         work: impl FnOnce(&mut ModuleWalk<'_>) -> R,
     ) -> R {
@@ -199,7 +230,13 @@ impl<'a> ModuleWalk<'a> {
             reexport_scan,
         };
         lowering_notes::begin_module();
-        let result = work(&mut unit);
+        let (result, log) = match unit.view.is_recorded() {
+            true => {
+                let (result, log) = reads::capture(|| work(&mut unit));
+                (result, Some(log))
+            }
+            false => (work(&mut unit), None),
+        };
         unit.out.lowering_notes = lowering_notes::end_module();
         let ModuleWalk {
             out,
@@ -208,10 +245,14 @@ impl<'a> ModuleWalk<'a> {
             reexport_scan,
             ..
         } = unit;
+        let class_ids = *next_class_id..next;
         *next_class_id = next;
         ctx.type_checker = type_checker;
         ctx.reexport_pruner.scan = reexport_scan;
-        out.absorb(ctx);
+        match log {
+            Some(log) => record::absorb(ctx, of, log, out, class_ids),
+            None => out.absorb(ctx),
+        }
         result
     }
 
@@ -228,7 +269,7 @@ impl<'a> ModuleWalk<'a> {
 }
 
 /// Everything collecting one module adds to the program state.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Contribution {
     // Program requirements: a flag, once set, stays set.
     pub(crate) needs_ui: bool,

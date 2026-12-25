@@ -234,10 +234,9 @@ fn the_index_names_every_row_as_the_plan_does() {
             assert_eq!(word.in_cell(), cells);
         }
         for symbol in ["family", "a_family_1"] {
-            let &[row] = index.family_descriptor(symbol) else {
+            let [word] = index.family_rows(symbol)[..] else {
                 panic!("one row of {symbol}")
             };
-            let word = index.static_word_at(row);
             assert_eq!(word.word, names[&format!("perry_layout_word_{symbol}")]);
             let spelled = if cells {
                 format!("%perry.word.i32.perry_layout_word_{symbol}")
@@ -281,4 +280,117 @@ fn a_workers_word_field_keeps_its_global_through_the_merge() {
     let ir = module.to_ir();
     assert!(ir.contains("ptr @candidate__6, i64 4"), "{ir}");
     assert!(!ir.contains("candidate__1"), "{ir}");
+}
+
+/// The questions `f` asks in module `m` of `plan`, with their answers, and
+/// the IR it writes.
+fn told(
+    plan: &Arc<ProgramLayoutOrdinals>,
+    f: impl FnOnce(&mut LlBlock),
+) -> (Vec<(crate::read_log::Query, u64)>, String) {
+    let log = crate::read_log::ReadLog::default();
+    let scope = crate::read_log::enter(Some(log.clone()));
+    begin_module("m", plan.clone(), false);
+    let mut module = LlModule::new(TRIPLE);
+    let func = module.define_function("site", I32, vec![]);
+    func.create_block("entry");
+    f(func.block_mut(0).unwrap());
+    drop(scope);
+    (log.reads(), module.to_ir())
+}
+
+fn changed(
+    reads: &[(crate::read_log::Query, u64)],
+    plan: Arc<ProgramLayoutOrdinals>,
+) -> Option<&crate::read_log::Query> {
+    let opts = crate::CompileOptions {
+        program_layout_ordinals: plan,
+        ..Default::default()
+    };
+    crate::read_log::changed_read(reads, &opts)
+}
+
+#[test]
+fn a_moved_word_is_another_answer_only_where_its_number_is_used() {
+    use crate::read_log::Query;
+    // Loads, a phi over cells, a descriptor's word: names only.
+    let names = |blk: &mut LlBlock| {
+        let (x, y) = (static_word(X), static_word(Y));
+        blk.icmp_eq(I64, "%header", &x.packed(7));
+        StaticWord::phi(blk, &[(x, "a"), (y, "b")]);
+        for word in family_rows("family") {
+            blk.icmp_eq(I32, "%word", &word.signed());
+        }
+        descriptor_template_word("family");
+    };
+    let (reads, ir) = told(&plan(0, true), names);
+    assert_eq!(changed(&reads, plan(0, true)), None);
+    assert_eq!(changed(&reads, plan(3, true)), None);
+    assert_eq!(ir, told(&plan(3, true), names).1);
+    let (default, ir) = told(&plan(0, false), names);
+    assert_eq!(changed(&default, plan(0, false)), None);
+    assert!(changed(&default, plan(3, false)).is_some());
+    assert_ne!(ir, told(&plan(3, false), names).1);
+    // An entry of one mode is none of the other.
+    assert!(changed(&reads, plan(0, false)).is_some());
+    assert!(changed(&default, plan(0, true)).is_some());
+
+    let cell = || Query::CellNumber(format!("perry_layout_word_{X}"));
+    // A phi beside a register takes the number.
+    let phi = |blk: &mut LlBlock| {
+        let x = static_word(X).signed();
+        blk.phi(I32, &[(&x, "a"), ("%loaded", "b")]);
+    };
+    // The bounds of the class family rows are numbers in every mode.
+    let bounds = |blk: &mut LlBlock| {
+        let (first, count) = family_block();
+        blk.sub(I32, &first.to_string(), &count.to_string());
+    };
+    let uses: [(&dyn Fn(&mut LlBlock), Query); 2] = [(&phi, cell()), (&bounds, Query::FamilyBlock)];
+    for (site, query) in uses {
+        let (mut reads, ir) = told(&plan(0, true), site);
+        assert_eq!(changed(&reads, plan(0, true)), None);
+        assert_ne!(ir, told(&plan(3, true), site).1, "{query:?}");
+        assert_eq!(changed(&reads, plan(3, true)), Some(&query));
+        // Only that question tells the two programs apart.
+        reads.retain(|(asked, _)| *asked != query);
+        assert_eq!(changed(&reads, plan(3, true)), None, "{query:?}");
+    }
+    // A comparison with a number uses the number too.
+    let (compared, _) = told(&plan(0, true), |_| {
+        WordOperand::parse("5").unwrap().is(static_word(X));
+    });
+    assert_eq!(changed(&compared, plan(3, true)), Some(&cell()));
+}
+
+#[test]
+fn words_sorted_by_number_are_an_answer_about_their_order() {
+    use crate::read_log::Query;
+    let base = plan(0, true);
+    let guards = |blk: &mut LlBlock| {
+        let mut words = [static_word(Y), static_word(X)];
+        sort_by_number(&mut words, |word| *word);
+        for word in words {
+            blk.icmp_eq(I32, "%word", &word.signed());
+        }
+    };
+    let (mut reads, ir) = told(&base, guards);
+    assert_eq!(changed(&reads, plan(3, true)), None, "moved, in one order");
+    assert_eq!(ir, told(&plan(3, true), guards).1);
+    let mut swapped = (*base).clone();
+    let at = |id| {
+        let of = |e: &OrdinalEntry| e.requested_shape_id == id;
+        base.entries.iter().position(of).unwrap()
+    };
+    let (x, y) = (at(X), at(Y));
+    swapped.entries[x].ordinal = base.entries[y].ordinal;
+    swapped.entries[y].ordinal = base.entries[x].ordinal;
+    let swapped = Arc::new(swapped);
+    assert_ne!(ir, told(&swapped, guards).1);
+    assert!(matches!(
+        changed(&reads, swapped.clone()),
+        Some(Query::CellOrder(_))
+    ));
+    reads.retain(|(asked, _)| !matches!(asked, Query::CellOrder(_)));
+    assert_eq!(changed(&reads, swapped), None);
 }

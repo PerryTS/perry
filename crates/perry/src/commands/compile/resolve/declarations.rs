@@ -1,10 +1,11 @@
 //! Declaration files that stand beside an implementation or package entry.
 
 use super::*;
+use perry_parser::reads::{self, AskPath};
 
 pub(super) fn canonical_existing_declaration(path: PathBuf) -> Option<PathBuf> {
-    if path.exists() && is_declaration_file(&path) {
-        Some(path.canonicalize().unwrap_or(path))
+    if path.ask_exists() && is_declaration_file(&path) {
+        Some(path.ask_canonicalize().unwrap_or(path))
     } else {
         None
     }
@@ -41,8 +42,8 @@ pub(super) fn package_dir_for_resolved_path(
     let mut current = resolved_path.parent();
     while let Some(dir) = current {
         let pkg_json = dir.join("package.json");
-        if pkg_json.exists() {
-            if let Ok(content) = fs::read_to_string(&pkg_json) {
+        if pkg_json.ask_exists() {
+            if let Ok(content) = reads::read_to_string(&pkg_json) {
                 if let Ok(pkg) = serde_json::from_str::<serde_json::Value>(&content) {
                     if pkg.get("name").and_then(|v| v.as_str()) == Some(package_name) {
                         return Some(dir.to_path_buf());
@@ -62,8 +63,8 @@ pub(in crate::commands::compile) fn resolve_package_declaration_entry(
     implementation_path: Option<&Path>,
 ) -> Option<PathBuf> {
     let package_json = package_dir.join("package.json");
-    if package_json.exists() {
-        let pkg = fs::read_to_string(&package_json)
+    if package_json.ask_exists() {
+        let pkg = reads::read_to_string(&package_json)
             .ok()
             .and_then(|content| serde_json::from_str::<serde_json::Value>(&content).ok());
 

@@ -2,6 +2,7 @@
 
 use super::ModuleWalk;
 use anyhow::Result;
+use perry_parser::reads::AskPath;
 use std::path::{Path, PathBuf};
 use swc_ecma_ast as ast;
 use swc_ecma_visit::{Visit, VisitMut, VisitMutWith, VisitWith};
@@ -80,7 +81,7 @@ impl VisitMut for Resolve<'_, '_> {
                 else {
                     return;
                 };
-                if parent.ends_with('/') || path.is_dir() {
+                if parent.ends_with('/') || path.ask_is_dir() {
                     path.join("__perry_resolve__.ts")
                 } else {
                     path
@@ -90,7 +91,7 @@ impl VisitMut for Resolve<'_, '_> {
                 if !path.is_absolute() {
                     return;
                 }
-                if path.is_file() {
+                if path.ask_is_file() {
                     path
                 } else {
                     path.join("__perry_resolve__.ts")
@@ -103,14 +104,14 @@ impl VisitMut for Resolve<'_, '_> {
             url::Url::parse(spec)
                 .ok()
                 .and_then(|url| url.to_file_path().ok())
-                .filter(|path| path.is_file())
+                .filter(|path| path.ask_is_file())
         } else {
             self.ctx
                 .resolve_import(spec, &importer)
                 .map(|(path, _)| path)
-                .filter(|path| path.is_file())
+                .filter(|path| path.ask_is_file())
         };
-        let Some(path) = resolved.and_then(|path| std::fs::canonicalize(path).ok()) else {
+        let Some(path) = resolved.and_then(|path| path.ask_canonicalize().ok()) else {
             return;
         };
         // The literal is baked into the program: name the remapped location.

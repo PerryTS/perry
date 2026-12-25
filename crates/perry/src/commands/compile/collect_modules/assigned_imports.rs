@@ -2,6 +2,7 @@
 //! again: such an import is read before an argument that suspends, and any
 //! other one keeps its direct call.
 
+use perry_parser::reads::AskPath;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -18,7 +19,7 @@ pub(crate) type Assigned = Option<HashSet<String>>;
 fn assigned_by(ctx: &ModuleWalk<'_>, path: PathBuf) -> Assigned {
     let known = ctx.view.assigned_exports(&path).cloned();
     known.or_else(|| {
-        let canonical = path.canonicalize().ok()?;
+        let canonical = path.ask_other_name()?;
         ctx.view.assigned_exports(&canonical).cloned()
     })?
 }

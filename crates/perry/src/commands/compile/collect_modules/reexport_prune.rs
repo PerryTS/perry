@@ -45,6 +45,7 @@ impl Demand {
 }
 
 /// A module's re-export of `target`, and whether the walk follows it.
+#[derive(Clone)]
 pub(crate) struct Edge {
     from: PathBuf,
     index: usize,

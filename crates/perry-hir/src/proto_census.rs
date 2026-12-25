@@ -63,6 +63,7 @@
 //! redefined on an object (the entry module emits them, section
 //! `perry_shadow_names`).
 
+use perry_parser::reads;
 use std::collections::BTreeSet;
 
 use swc_ecma_ast as ast;
@@ -156,6 +157,11 @@ impl ProtoCensus {
         self.dynamic_code || self.relink || self.dynamic_define || self.integrity
     }
 
+    /// The part of the census lowering reads ([`install_lowering_census`]).
+    pub fn lowering_digest(&self) -> reads::Digest {
+        reads::digest_of(&(self.create_add_blocked(), &self.defined))
+    }
+
     /// Can a dynamic write or a relink reach some object? Then a binding
     /// site tests the shadow bit of its receiver and holders; otherwise the
     /// binding needs no test at all.
@@ -195,42 +201,6 @@ impl ProtoCensus {
         self.dynamic_define |= other.dynamic_define;
         self.integrity |= other.integrity;
         self.modules += other.modules;
-    }
-
-    /// A stable text key for compile caches: every object compiled against
-    /// one census must be rebuilt when the census changes.
-    pub fn cache_key(&self) -> String {
-        let mut key = format!(
-            "shadow-desc-v4:d{}r{}c{}:",
-            self.dynamic_write as u8, self.relink as u8, self.dynamic_code as u8
-        );
-        for name in &self.written {
-            key.push_str(name);
-            key.push('|');
-        }
-        key.push('#');
-        for name in &self.fields {
-            key.push_str(name);
-            key.push('|');
-        }
-        key.push('#');
-        for name in &self.members {
-            key.push_str(name);
-            key.push(if self.methods.contains(name) {
-                '!'
-            } else {
-                '|'
-            });
-        }
-        key.push_str(&format!(
-            "#create-v1:d{}i{}:",
-            self.dynamic_define as u8, self.integrity as u8
-        ));
-        for name in &self.defined {
-            key.push_str(name);
-            key.push('|');
-        }
-        key
     }
 
     /// One-line summary for `--verbose` diagnostics.
@@ -703,6 +673,14 @@ thread_local! {
     /// (one copy per worker thread, as for the patched-builtin set).
     static LOWERING_CREATE_ADD: std::cell::RefCell<Option<CreateAddView>> =
         const { std::cell::RefCell::new(None) };
+}
+
+/// The create-add answers lowering reads now: the installed ones.
+pub fn installed_lowering_census() -> reads::Digest {
+    LOWERING_CREATE_ADD.with(|view| {
+        let view = view.borrow();
+        reads::digest_of(&view.as_ref().map(|view| (view.blocked, &view.defined)))
+    })
 }
 
 /// Install `census` (every module scanned so far, the one about to be
