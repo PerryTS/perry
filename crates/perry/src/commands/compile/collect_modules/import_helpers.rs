@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use perry_hir::ModuleKind;
 
-use super::{cached_resolve_import, CompilationContext};
+use super::ModuleWalk;
 
 /// Reject an unresolved Bun virtual module edge with a diagnostic that names
 /// both the original contract path and its configured extracted-tree target.
@@ -20,7 +20,7 @@ use super::{cached_resolve_import, CompilationContext};
 pub(super) fn ensure_bunfs_import_resolves(
     import_source: &str,
     importer_path: &Path,
-    ctx: &CompilationContext,
+    ctx: &ModuleWalk<'_>,
 ) -> Result<()> {
     if !import_source.starts_with(super::super::resolve::BUNFS_ROOT_PREFIX) {
         return Ok(());
@@ -178,7 +178,7 @@ pub(super) fn cached_resolve_import_with_lexical_base(
     import_source: &str,
     lexical_importer_path: &Path,
     canonical_importer_path: &Path,
-    ctx: &mut CompilationContext,
+    ctx: &mut ModuleWalk<'_>,
 ) -> Option<ResolvedImport> {
     // Virtual asset modules live in Perry's cache, but their deterministic
     // source is authored as though the module existed at the package root.
@@ -216,9 +216,9 @@ pub(super) fn cached_resolve_import_with_lexical_base(
 fn cached_resolve_import_from_base(
     import_source: &str,
     importer_path: &Path,
-    ctx: &mut CompilationContext,
+    ctx: &mut ModuleWalk<'_>,
 ) -> Option<ResolvedImport> {
-    let (canonical_path, kind) = cached_resolve_import(import_source, importer_path, ctx)?;
+    let (canonical_path, kind) = ctx.resolve_import(import_source, importer_path)?;
     let source_path = source_visible_resolved_path(import_source, importer_path, &canonical_path);
     Some(ResolvedImport {
         canonical_path,

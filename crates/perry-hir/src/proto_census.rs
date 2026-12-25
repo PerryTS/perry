@@ -181,16 +181,17 @@ impl ProtoCensus {
             .filter(move |n| self.shadow_reachable() && self.method_is_constant(n))
     }
 
-    /// Fold another census in (the driver unions per-module scans).
-    pub fn merge(&mut self, other: &ProtoCensus) {
-        self.written.extend(other.written.iter().cloned());
+    /// Fold another census in (the driver unions per-module scans): scanning
+    /// two modules into one census equals folding the census of each.
+    pub fn absorb(&mut self, other: ProtoCensus) {
+        self.written.extend(other.written);
         self.dynamic_write |= other.dynamic_write;
         self.relink |= other.relink;
         self.dynamic_code |= other.dynamic_code;
-        self.members.extend(other.members.iter().cloned());
-        self.methods.extend(other.methods.iter().cloned());
-        self.fields.extend(other.fields.iter().cloned());
-        self.defined.extend(other.defined.iter().cloned());
+        self.members.extend(other.members);
+        self.methods.extend(other.methods);
+        self.fields.extend(other.fields);
+        self.defined.extend(other.defined);
         self.dynamic_define |= other.dynamic_define;
         self.integrity |= other.integrity;
         self.modules += other.modules;
@@ -709,28 +710,37 @@ thread_local! {
 /// answer changed: a module lowered earlier may then hold a fold the final
 /// census forbids, and the driver re-walks every module.
 pub fn install_lowering_census(census: &ProtoCensus) -> bool {
-    install_lowering_census_linked(census, false)
+    install_lowering_census_linked(census, &ProtoCensus::default(), false)
 }
 
-/// [`install_lowering_census`] of `census` as a program that links foreign
-/// native code reads it (`foreign`): such code can define and relink, which
+/// [`install_lowering_census`] of `census` with `added` in, as a program that
+/// links foreign native code reads it (`foreign`): such code can define and relink, which
 /// blocks every create-add, and the defined names stay the census's own.
 /// Installs the same answers as a copy of the census with those bits set,
 /// without the copy.
-pub fn install_lowering_census_linked(census: &ProtoCensus, foreign: bool) -> bool {
+pub fn install_lowering_census_linked(
+    census: &ProtoCensus,
+    added: &ProtoCensus,
+    foreign: bool,
+) -> bool {
     LOWERING_CREATE_ADD.with(|view| {
         let mut view = view.borrow_mut();
-        let blocked = foreign || census.create_add_blocked();
+        let blocked = foreign || census.create_add_blocked() || added.create_add_blocked();
+        let defined = if added.defined.is_subset(&census.defined) {
+            std::borrow::Cow::Borrowed(&census.defined)
+        } else {
+            std::borrow::Cow::Owned(&census.defined | &added.defined)
+        };
         let (was_blocked, same_defined) = view.as_ref().map_or_else(
-            || (false, census.defined.is_empty()),
-            |v| (v.blocked, v.defined == census.defined),
+            || (false, defined.is_empty()),
+            |v| (v.blocked, v.defined == *defined),
         );
         if view.is_some() && was_blocked == blocked && same_defined {
             return false;
         }
         *view = Some(CreateAddView {
             blocked,
-            defined: census.defined.clone(),
+            defined: defined.into_owned(),
         });
         was_blocked != blocked || !same_defined
     })

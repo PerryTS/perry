@@ -2,7 +2,7 @@ use std::path::Path;
 
 use anyhow::Result;
 
-use super::super::CompilationContext;
+use super::ModuleWalk;
 
 /// Report when a bundled partial binding shadows an installed package, or
 /// reject that choice under the strict faithfulness policy.
@@ -10,7 +10,7 @@ pub(super) fn audit_native_binding_choice(
     source: &str,
     entry_path: &Path,
     importer: &Path,
-    ctx: &mut CompilationContext,
+    ctx: &mut ModuleWalk<'_>,
 ) -> Result<()> {
     if source.starts_with('.') || source.starts_with('/') {
         return Ok(());
@@ -46,7 +46,7 @@ pub(super) fn audit_native_binding_choice(
             importer = importer.display(),
         );
     }
-    ctx.partial_binding_autoprefers.insert(package_name);
+    ctx.out.partial_binding_autoprefers.insert(package_name);
     Ok(())
 }
 

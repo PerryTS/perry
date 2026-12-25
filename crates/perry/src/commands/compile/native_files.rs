@@ -1,6 +1,7 @@
 //! Files that start with `"use native"`: together they get one object file, and
 //! the modules regular files import only call into that object.
 
+use super::collect_modules::ModuleWalk;
 use super::types::CompilationContext;
 use anyhow::{anyhow, bail, Context, Result};
 use object::{Object, ObjectSymbol};
@@ -46,7 +47,7 @@ fn located(error: anyhow::Error, path: &Path) -> anyhow::Error {
 pub(crate) fn collect(
     path: &Path,
     module: &mut perry_hir::Module,
-    ctx: &mut CompilationContext,
+    ctx: &mut ModuleWalk<'_>,
     target: Option<&str>,
 ) -> Result<()> {
     if module.native_mode.is_none() {
@@ -72,7 +73,7 @@ pub(crate) fn collect(
     let original = native_mode::native_module(module);
     let symbol = |name: &str| perry_codegen::native_mode::symbol(&prefix, name);
     native_mode::call_native_object(module, &symbol).map_err(|error| located(error, path))?;
-    ctx.native_files.insert(
+    ctx.out.native_files.insert(
         path.to_path_buf(),
         NativeFile {
             module: original,

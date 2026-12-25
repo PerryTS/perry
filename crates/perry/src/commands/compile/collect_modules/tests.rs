@@ -4,7 +4,7 @@
 use super::{
     collect_js_module_imports, collect_modules, env_defines_for_lowering,
     expand_dynamic_import_glob, file_loader_import_sources, package_has_unsupported_node_addon,
-    refuse_compile_package_native_addon,
+    refuse_compile_package_native_addon, ModuleWalk,
 };
 use crate::commands::compile::{CompilationContext, DefineValue};
 use crate::commands::progress::VerboseProgress;
@@ -26,15 +26,20 @@ fn approved_node_addon_is_recorded_as_a_relocatable_graph_member() {
     let addon = addon.canonicalize().unwrap();
 
     let mut denied = CompilationContext::new(dir.path().to_path_buf());
-    let error = super::native_addon::collect_or_refuse_node_addon(&mut denied, &addon, None)
-        .expect_err("unlisted addon must be denied");
+    let error = ModuleWalk::run(&mut denied, |walk| {
+        super::native_addon::collect_or_refuse_node_addon(walk, &addon, None)
+    })
+    .expect_err("unlisted addon must be denied");
     assert!(error.to_string().contains("perry.nativeAddons"));
 
     let mut allowed = CompilationContext::new(dir.path().to_path_buf());
     allowed
         .native_addon_packages
         .insert("demo-addon".to_string());
-    assert!(super::native_addon::collect_or_refuse_node_addon(&mut allowed, &addon, None).unwrap());
+    assert!(ModuleWalk::run(&mut allowed, |walk| {
+        super::native_addon::collect_or_refuse_node_addon(walk, &addon, None)
+    })
+    .unwrap());
     let record = allowed
         .native_addons
         .get("demo-addon/binding.node")
@@ -71,7 +76,10 @@ fn platform_payload_inherits_only_a_declared_wrapper_opt_in() {
 
     let mut ctx = CompilationContext::new(dir.path().to_path_buf());
     ctx.native_addon_packages.insert("@demo/addon".to_string());
-    assert!(super::native_addon::collect_or_refuse_node_addon(&mut ctx, &addon, None).unwrap());
+    assert!(ModuleWalk::run(&mut ctx, |walk| {
+        super::native_addon::collect_or_refuse_node_addon(walk, &addon, None)
+    })
+    .unwrap());
     let record = ctx
         .native_addons
         .get("@demo/addon-win32-x64-msvc/addon.node")
@@ -725,7 +733,9 @@ fn guard_compile_package(
             .canonicalize()
             .expect("package root"),
     );
-    refuse_compile_package_native_addon(&mut ctx, entry)
+    ModuleWalk::run(&mut ctx, |walk| {
+        refuse_compile_package_native_addon(walk, entry)
+    })
 }
 
 fn assert_compile_package_native_addon_rejected(
@@ -1087,10 +1097,12 @@ fn external_compile_package_root_still_gets_native_addon_preflight() {
     let mut ctx = CompilationContext::new(host);
     ctx.compile_package_dirs
         .insert(package.canonicalize().expect("canonical linked package"));
-    let error = refuse_compile_package_native_addon(
-        &mut ctx,
-        &entry.canonicalize().expect("canonical linked entry"),
-    )
+    let error = ModuleWalk::run(&mut ctx, |walk| {
+        refuse_compile_package_native_addon(
+            walk,
+            &entry.canonicalize().expect("canonical linked entry"),
+        )
+    })
     .expect_err("an external file: dependency must retain package-wide preflight");
     assert!(error.to_string().contains("binding.gyp"), "{error}");
 }
