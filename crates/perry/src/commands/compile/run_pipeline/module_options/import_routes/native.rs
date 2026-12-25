@@ -313,11 +313,9 @@ pub(super) fn add(
                         let perry_hir::Export::ExportAll { source } = e else {
                             return None;
                         };
-                        let (target_path, _) = resolve_import_with_context(
-                            source,
-                            std::path::Path::new(&ns_scan_path),
-                            &ctx,
-                        )?;
+                        let (target_path, _) = env
+                            .edges
+                            .resolve(source, std::path::Path::new(&ns_scan_path))?;
                         let target = target_path.to_string_lossy().to_string();
                         all_module_exports
                             .get(&target)
@@ -360,11 +358,10 @@ pub(super) fn add(
                 else {
                     break;
                 };
-                let Some((hop_path, _)) = resolve_import_with_context(
-                    &hop_src,
-                    std::path::Path::new(&ns_scan_path),
-                    &ctx,
-                ) else {
+                let Some((hop_path, _)) = env
+                    .edges
+                    .resolve(&hop_src, std::path::Path::new(&ns_scan_path))
+                else {
                     break;
                 };
                 let Some(hop_hir) = ctx.native_modules.get(&hop_path) else {
