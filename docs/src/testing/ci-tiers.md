@@ -152,8 +152,10 @@ without adding Rust setup to docs-only PRs.
 `parity-scoped` runs the program cases a PR owns, in auto mode against
 `tests/parity/snapshots/linux-auto/`: each changed case, the subject of each
 changed snapshot, and the subjects that `scripts/test_owners.py`
-maps the changed source to. With nothing selected the job ends after computing
-the selection.
+maps the changed source to. It downloads the compiler and both runtime variants
+from the parallel gap builds, which run even when no gap shard is selected.
+Auto mode still builds its per-feature runtimes. With no owned cases the job
+ends after selection, before downloading either artifact.
 
 A compiled source no row owns (the compiler, the heap, the object model) selects
 `language/` and `typescript/` for `gap-suite` instead
