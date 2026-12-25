@@ -349,16 +349,19 @@ pub(super) unsafe fn array_own_enumerable(
         let slot = *(crate::array::array_elements_ptr(live) as *const u64).add(index as usize);
         // A slot holds an element whatever its attributes are; those are with
         // its key in the named layout.
-        if slot != crate::value::TAG_HOLE && !(with_attributes && hidden(live, &index.to_string()))
-        {
+        let key = index.to_string();
+        if slot != crate::value::TAG_HOLE && !(with_attributes && hidden(live, &key)) {
             // `Get` only when the value is wanted: a getter runs for
             // values / entries, never for keys.
-            let value = if mode == ArrayEnum::Keys {
-                0.0
-            } else {
+            let value = if with_attributes
+                && mode != ArrayEnum::Keys
+                && super::super::get_accessor_descriptor(live as usize, &key).is_some()
+            {
                 f64::from_bits(crate::array::js_array_get(live, index).bits())
+            } else {
+                f64::from_bits(slot)
             };
-            emit(&index.to_string(), value);
+            emit(&key, value);
         }
         index += 1;
     }
