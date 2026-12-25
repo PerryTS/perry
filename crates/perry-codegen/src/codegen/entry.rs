@@ -625,6 +625,7 @@ pub(super) fn compile_module_entry(
                 &runtime_layout_fixups,
             );
         }
+        let fixes_words = crate::layout_ordinals::word_cells::define_fix_function(llmod);
         let entry_name = if browser_eval {
             super::native_browser_entry::name(module_prefix, true)
         } else if is_dylib {
@@ -739,6 +740,14 @@ pub(super) fn compile_module_entry(
             // stored before the first birth can read a list.
             if !runtime_layout_fixups.is_empty() {
                 blk.call_void(LAYOUT_TAGS, &[]);
+            }
+            // The runtime reads the first word when it binds the image.
+            // `mark_entry_init_boundary` below must stay after this call:
+            // `entry_init_load_global` splices main's cached loads of shape
+            // ids and header images in at that boundary, and above the
+            // fix-up they would cache the poison.
+            if fixes_words {
+                blk.call_void(crate::layout_ordinals::word_cells::FIX_FUNCTION, &[]);
             }
             // Two-phase realm: tell the runtime before anything can touch a
             // realm (an atomic store). Check mode poisons phase-B slots.

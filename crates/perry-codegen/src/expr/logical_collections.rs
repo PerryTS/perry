@@ -117,7 +117,7 @@ pub(crate) fn emit_private_site_guard(
     obj: &str,
     class_id: u32,
     site: &str,
-    static_id: Option<u32>,
+    static_id: Option<crate::layout_ordinals::StaticWord>,
     miss: impl FnOnce(&mut FnCtx<'_>) -> String,
 ) -> String {
     let probe_idx = ctx.new_block("psite.shape");
@@ -163,7 +163,7 @@ pub(crate) fn emit_private_site_guard(
     let hit = match static_id {
         Some(id) => {
             let hit = blk.and(crate::types::I1, &hit, &primed);
-            let is_final = blk.icmp_eq(I64, &shape, &id.to_string());
+            let is_final = blk.icmp_eq(I64, &shape, &id.wide(0));
             blk.or(crate::types::I1, &is_final, &hit)
         }
         None => hit,

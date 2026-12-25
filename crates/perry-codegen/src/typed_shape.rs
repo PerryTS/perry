@@ -461,7 +461,9 @@ pub(crate) fn class_shape_id_operand(
 /// The driver's static ShapeId for this module's class keys global, if any
 /// (guards only, see [`class_shape_id_operand`]). A keys global of another
 /// module has none here: its guard loads that module's global.
-pub(crate) fn static_class_shape_id(keys_global_name: &str) -> Option<u32> {
+pub(crate) fn static_class_shape_id(
+    keys_global_name: &str,
+) -> Option<crate::layout_ordinals::StaticWord> {
     crate::codegen::static_layout_word_for_keys_global(keys_global_name)
 }
 
@@ -552,10 +554,10 @@ pub(crate) fn emit_compatible_class_shape_eq(
     let mut ok: Option<String> = None;
     for id in crate::codegen::compatible_final_layout_words(expected_shape, written_slots) {
         let packed = if let Ok(cid) = class_id.parse::<u32>() {
-            ((u64::from(id) << 32) | u64::from(cid)).to_string()
+            id.packed(cid)
         } else {
             let class_bits = blk.zext(I32, class_id, I64);
-            blk.or(I64, &class_bits, &(u64::from(id) << 32).to_string())
+            blk.or(I64, &class_bits, &id.packed(0))
         };
         let compatible = blk.icmp_eq(I64, actual, &packed);
         ok = Some(match ok {

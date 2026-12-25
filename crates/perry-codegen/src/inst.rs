@@ -646,48 +646,56 @@ fn push_args(out: &mut String, args: &[(LlvmType, String)]) {
 
 impl LlInst {
     pub(crate) fn relocate_callable(&mut self, r: &crate::codegen::callable_reloc::Relocations) {
+        if let LlInst::Call { callee, .. } = self {
+            r.symbol(callee);
+        }
+        self.for_each_operand_mut(&mut |operand| r.text(operand));
+    }
+
+    /// Every value operand (a raw line whole), in order. A direct callee is
+    /// no operand.
+    pub(crate) fn for_each_operand_mut(&mut self, f: &mut dyn FnMut(&mut String)) {
         use LlInst::*;
         match self {
-            Raw(s) => r.text(s),
+            Raw(s) => f(s),
             Bin { a, b, .. } | FCmp { a, b, .. } | ICmp { a, b, .. } => {
-                r.text(a);
-                r.text(b);
+                f(a);
+                f(b);
             }
-            FNeg { a, .. } | Freeze { a, .. } => r.text(a),
-            Load { ptr, .. } => r.text(ptr),
+            FNeg { a, .. } | Freeze { a, .. } => f(a),
+            Load { ptr, .. } => f(ptr),
             Store { val, ptr, .. } => {
-                r.text(val);
-                r.text(ptr);
+                f(val);
+                f(ptr);
             }
-            Cast { v, .. } => r.text(v),
+            Cast { v, .. } => f(v),
             Select { cond, a, b, .. } => {
-                r.text(cond);
-                r.text(a);
-                r.text(b);
+                f(cond);
+                f(a);
+                f(b);
             }
-            Call { callee, args, .. } => {
-                r.symbol(callee);
+            Call { args, .. } => {
                 for (_, arg) in args {
-                    r.text(arg);
+                    f(arg);
                 }
             }
             CallIndirect { fptr, args, .. } => {
-                r.text(fptr);
+                f(fptr);
                 for (_, arg) in args {
-                    r.text(arg);
+                    f(arg);
                 }
             }
-            CondBr { cond, .. } => r.text(cond),
-            Ret { val, .. } => r.text(val),
+            CondBr { cond, .. } => f(cond),
+            Ret { val, .. } => f(val),
             Gep { ptr, idxs, .. } => {
-                r.text(ptr);
+                f(ptr);
                 for (_, idx) in idxs {
-                    r.text(idx);
+                    f(idx);
                 }
             }
             Phi { pairs, .. } => {
                 for (val, _) in pairs {
-                    r.text(val);
+                    f(val);
                 }
             }
             Alloca { .. } | AsmBarrier | Br { .. } | RetVoid | Unreachable => {}

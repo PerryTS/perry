@@ -52,6 +52,11 @@ pub const LAYOUT_GEN_MASK: u32 = LAYOUT_ROW_MASK & !LAYOUT_ROW_BITS_MASK;
 pub const LAYOUT_ORDINARY_END: u32 = 0x9000_0000;
 pub const LAYOUT_SHADOWED_BASE: u32 = 0xc000_0000;
 pub const LAYOUT_SHADOWED_END: u32 = 0xd000_0000;
+/// The value of a word field in program data that `main` has not filled from
+/// its word cell yet (debug builds only). It carries no [`LAYOUT_TAG`], so it
+/// is no layout word.
+pub const LAYOUT_WORD_UNFIXED: u32 = 0x7fff_dead;
+const _: () = assert!(LAYOUT_WORD_UNFIXED & LAYOUT_TAG == 0);
 /// Tag, band and row bits: a word masked with this and minus [`LAYOUT_TAG`]
 /// is its flat directory index for an ordinary word, and past every bound
 /// otherwise. It drops the shadow, kind and generation bits.

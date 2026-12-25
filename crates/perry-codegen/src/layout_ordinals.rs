@@ -5,6 +5,9 @@
 //! order. Every package in an image receives the same Arc.
 use std::collections::{BTreeMap, HashMap};
 
+pub(crate) mod word_cells;
+pub(crate) use word_cells::StaticWord;
+
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum LayoutKey {
     Native(String),
@@ -74,6 +77,9 @@ pub struct ProgramLayoutOrdinals {
     /// the application's) whose class layouts are published dynamically; not
     /// an image build for [`image_plan_active`].
     pub dynamic_layouts: bool,
+    /// Module units name a layout word by its cell instead of an immediate
+    /// (`word_cells`): a debug build of an executable.
+    pub word_cells: bool,
     /// Rows an application image reserves for separately compiled
     /// `--native-dynamic-layouts` images (`--native-layout-worker-rows`), and
     /// how many of them lie in its family block. Zero for every other plan.
@@ -231,6 +237,7 @@ impl ProgramLayoutOrdinals {
             class_decls: Vec::new(),
             surfaced_classes: Vec::new(),
             dynamic_layouts: false,
+            word_cells: false,
             reserved: WorkerReservation::default(),
             key: PlanKey::default(),
         })
@@ -413,7 +420,7 @@ impl ProgramLayoutOrdinals {
     /// always carries its word; OtherStatic inputs can also describe static
     /// metadata whose initializer is zero, so their presence alone is no proof.
     /// Imported symbols are eligible, but ambiguous spellings stay checked.
-    pub(crate) fn descriptor_template_word(&self, symbol: &str) -> Option<u32> {
+    pub(crate) fn descriptor_template_word(&self, symbol: &str) -> Option<StaticWord> {
         let mut entries = self.entries.iter().filter(|entry| {
             matches!(
                 &entry.key, LayoutKey::Descriptor { symbol: name, .. } if name == symbol
@@ -426,7 +433,7 @@ impl ProgramLayoutOrdinals {
         let word = first.word();
         entries
             .all(|other| other.role == LayoutRole::ClassFamily && other.word() == word)
-            .then_some(word)
+            .then(|| self.descriptor_static_word(first))
     }
 
     /// The plan as a cache input: the SHA-256 of its full content (every key,
@@ -584,6 +591,27 @@ impl OrdinalEntry {
         encode_layout_word(self.ordinal, self.band, self.proto_kind)
             .expect("validated ordinal entry")
     }
+}
+
+/// Does this build name layout words by cells
+/// ([`ProgramLayoutOrdinals::word_cells`])? A debug build
+/// (`PERRY_LL_OPT_LEVEL=0`) of a 64-bit native executable does. A library's
+/// host may bind the layout image before any code of the library runs, so
+/// nothing could fill the word fields in time. COFF keeps the numbers until a
+/// Windows debug binary has run with cells.
+pub fn names_words_by_cell(executable: bool, triple: Option<&str>) -> bool {
+    let triple = triple.map_or_else(crate::codegen::default_target_triple, str::to_string);
+    let opt_level = std::env::var("PERRY_LL_OPT_LEVEL").ok();
+    build_names_words_by_cell(executable, opt_level.as_deref(), &triple)
+}
+
+fn build_names_words_by_cell(executable: bool, opt_level: Option<&str>, triple: &str) -> bool {
+    use crate::fn_record::RecordFormat;
+    executable
+        && opt_level.is_some_and(|level| level.trim() == "0")
+        && !triple.contains("wasm")
+        && RecordFormat::of(triple) != RecordFormat::Coff
+        && !crate::target_layout::target_is_ilp32(triple)
 }
 
 /// Checked compiler encoding using the shared perry-abi constants.
@@ -1015,6 +1043,11 @@ struct ModulePlan {
     emitted_requests: std::collections::BTreeSet<u32>,
     /// `PlanIndex::of(plan)`, looked up at the module's first question.
     index: std::sync::OnceLock<std::sync::Arc<PlanIndex>>,
+    /// The word cells this module's code loads ([`word_cells::resolve`]).
+    used_cells: std::collections::BTreeSet<String>,
+    /// The word fields of this module's data: global, byte offset, cell
+    /// ([`StaticWord::field`]).
+    word_fixes: std::collections::BTreeSet<(String, u64, String)>,
 }
 impl ModulePlan {
     fn index(&self) -> &std::sync::Arc<PlanIndex> {
@@ -1068,6 +1101,8 @@ pub(crate) struct PlanIndex {
     by_key: HashMap<u64, Vec<u32>>,
     /// Descriptor symbol -> entries a class family's instances can carry.
     family_descriptors: HashMap<String, Vec<u32>>,
+    /// What only a build with word cells asks for.
+    cells: word_cells::CellIndex,
 }
 
 fn key_hash(key: &LayoutKey) -> u64 {
@@ -1103,6 +1138,7 @@ impl PlanIndex {
             by_identity,
             by_key,
             family_descriptors,
+            cells: Default::default(),
         }
     }
 
@@ -1153,8 +1189,10 @@ impl PlanIndex {
             .map_or(&[], Vec::as_slice)
     }
 
-    pub(crate) fn word_at(&self, position: u32) -> u32 {
-        self.plan.entries[position as usize].word()
+    /// The word of the descriptor at `position`.
+    pub(crate) fn static_word_at(&self, position: u32) -> StaticWord {
+        self.plan
+            .descriptor_static_word(&self.plan.entries[position as usize])
     }
 }
 
@@ -1180,6 +1218,8 @@ pub(crate) fn begin_module(
             desc_rows: Vec::new(),
             emitted_requests: Default::default(),
             index: Default::default(),
+            used_cells: Default::default(),
+            word_fixes: Default::default(),
         }
     });
 }
@@ -1193,7 +1233,7 @@ pub(crate) fn descriptor_word(
     family: bool,
     carried: bool,
     identity: u32,
-) -> u32 {
+) -> StaticWord {
     descriptor_word_in(None, symbol, content, kind, family, carried, identity)
 }
 
@@ -1209,7 +1249,7 @@ pub(crate) fn descriptor_word_in(
     family: bool,
     carried: bool,
     identity: u32,
-) -> u32 {
+) -> StaticWord {
     MODULE.with(|m| {
         let mut m = m.borrow_mut();
         let input = OrdinalInput {
@@ -1231,30 +1271,28 @@ pub(crate) fn descriptor_word_in(
         // is 0, which the runtime walk skips) is no row of the image: it is
         // not an input of the plan, so it takes no static row.
         if !carried {
-            return 0;
+            return StaticWord::immediate(0);
         }
         if m.collecting {
             m.inputs.push(input);
-            return 0;
+            return StaticWord::immediate(0);
         }
         if identity != 0 {
             return m
                 .index()
-                .identity_word(identity)
+                .static_word(identity)
                 .expect("static descriptor identity in image plan");
         }
-        m.index()
-            .entry(&input.key)
-            .unwrap_or_else(|| {
-                panic!(
-                    "descriptor full content in image plan: {symbol} {:?}",
-                    String::from_utf8_lossy(match &input.key {
-                        LayoutKey::Descriptor { content, .. } => content,
-                        _ => &[],
-                    })
-                )
-            })
-            .word()
+        let entry = m.index().entry(&input.key).unwrap_or_else(|| {
+            panic!(
+                "descriptor full content in image plan: {symbol} {:?}",
+                String::from_utf8_lossy(match &input.key {
+                    LayoutKey::Descriptor { content, .. } => content,
+                    _ => &[],
+                })
+            )
+        });
+        m.plan.descriptor_static_word(entry)
     })
 }
 /// True while the births pre-pass collects descriptor inputs (bodies are
@@ -1277,12 +1315,12 @@ pub(crate) fn current_plan() -> std::sync::Arc<ProgramLayoutOrdinals> {
     MODULE.with(|m| m.borrow().plan.clone())
 }
 
-pub(crate) fn static_word(identity: u32) -> u32 {
+pub(crate) fn static_word(identity: u32) -> StaticWord {
     if MODULE.with(|m| m.borrow().collecting) {
-        return 0;
+        return StaticWord::immediate(0);
     }
     current_index()
-        .identity_word(identity)
+        .static_word(identity)
         .expect("compiler identity in whole-image ordinal plan")
 }
 pub(crate) fn request_symbol(identity: u32) -> String {
@@ -1296,6 +1334,12 @@ pub(crate) fn emit_request(module: &mut crate::module::LlModule, id: u32) {
         return;
     }
     let symbol = request_symbol(id);
+    if word_cells::active() {
+        // The seed unit defines it: its second field is the word.
+        module
+            .add_external_declaration(format!("@{symbol} = external hidden global {{ i32, i32 }}"));
+        return;
+    }
     module.add_coalesced_global(
         &symbol,
         format!("@{symbol} = weak_odr global {{ i32, i32 }} {{ i32 {id}, i32 {word} }}, align 4"),
@@ -1353,7 +1397,7 @@ pub(crate) fn deferred_content(birth: &crate::BirthShape, live: u32) -> crate::B
     content
 }
 
-pub(crate) fn deferred_word(birth: &crate::BirthShape, live: u32) -> (u32, u32) {
+pub(crate) fn deferred_word(birth: &crate::BirthShape, live: u32) -> (u32, StaticWord) {
     let content = deferred_content(birth, live);
     let plan = current_plan();
     if content.is_empty_ordinary() {
@@ -1361,7 +1405,7 @@ pub(crate) fn deferred_word(birth: &crate::BirthShape, live: u32) -> (u32, u32) 
             plan.empty_ordinary.first(),
             plan.empty_ordinary
                 .first()
-                .and_then(|id| plan.identity_word(*id)),
+                .and_then(|id| current_index().static_word(*id)),
         ) {
             return (id, word);
         }
@@ -1374,7 +1418,13 @@ pub(crate) fn deferred_word(birth: &crate::BirthShape, live: u32) -> (u32, u32) 
         LayoutKey::Identity(_, shape) if *shape == content)
         })
         .expect("deferred width has a static ordinal");
-    (entry.requested_shape_id, entry.word())
+    let id = entry.requested_shape_id;
+    (
+        id,
+        current_index()
+            .static_word(id)
+            .expect("an identity of the plan"),
+    )
 }
 
 #[cfg(test)]
@@ -1450,8 +1500,14 @@ mod descriptor_input_tests {
     #[test]
     fn a_descriptor_without_a_carried_word_takes_no_row() {
         let inputs = collect("m", || {
-            assert_eq!(descriptor_word("dead", "k".into(), 0, false, false, 0), 0);
-            assert_eq!(descriptor_word("live", "k".into(), 0, false, true, 0), 0);
+            assert_eq!(
+                descriptor_word("dead", "k".into(), 0, false, false, 0).word,
+                0
+            );
+            assert_eq!(
+                descriptor_word("live", "k".into(), 0, false, true, 0).word,
+                0
+            );
         });
         assert_eq!(inputs.len(), 1);
         assert!(matches!(&inputs[0].key, LayoutKey::Descriptor { symbol, .. } if symbol == "live"));
@@ -1528,7 +1584,10 @@ mod template_word_tests {
                 _ => false,
             })
             .unwrap();
-        assert_eq!(plan.descriptor_template_word("unique"), Some(entry.word()));
+        assert_eq!(
+            plan.descriptor_template_word("unique"),
+            Some(StaticWord::immediate(entry.word()))
+        );
         assert_eq!(plan.descriptor_template_word("ambiguous"), None);
         assert_eq!(plan.descriptor_template_word("opaque"), None);
     }
@@ -1544,11 +1603,42 @@ impl CallableState {
         MODULE.with(|m| *m.borrow_mut() = self.0.clone());
     }
 }
-pub(crate) fn take_callable_requests() -> std::collections::BTreeSet<u32> {
-    MODULE.with(|m| std::mem::take(&mut m.borrow_mut().emitted_requests))
+/// What lowering a callable on a worker thread added to the module's plan.
+#[derive(Default)]
+pub(crate) struct CallableRequests {
+    emitted_requests: std::collections::BTreeSet<u32>,
+    used_cells: std::collections::BTreeSet<String>,
+    word_fixes: std::collections::BTreeSet<(String, u64, String)>,
 }
-pub(crate) fn merge_callable_requests(requests: std::collections::BTreeSet<u32>) {
-    MODULE.with(|m| m.borrow_mut().emitted_requests.extend(requests));
+impl CallableRequests {
+    /// The worker's globals got their final names when its module merged.
+    pub(crate) fn relocate(&mut self, names: &crate::codegen::callable_reloc::Relocations) {
+        self.word_fixes = std::mem::take(&mut self.word_fixes)
+            .into_iter()
+            .map(|(mut global, offset, cell)| {
+                names.symbol(&mut global);
+                (global, offset, cell)
+            })
+            .collect();
+    }
+}
+pub(crate) fn take_callable_requests() -> CallableRequests {
+    MODULE.with(|m| {
+        let mut m = m.borrow_mut();
+        CallableRequests {
+            emitted_requests: std::mem::take(&mut m.emitted_requests),
+            used_cells: std::mem::take(&mut m.used_cells),
+            word_fixes: std::mem::take(&mut m.word_fixes),
+        }
+    })
+}
+pub(crate) fn merge_callable_requests(requests: CallableRequests) {
+    MODULE.with(|m| {
+        let mut m = m.borrow_mut();
+        m.emitted_requests.extend(requests.emitted_requests);
+        m.used_cells.extend(requests.used_cells);
+        m.word_fixes.extend(requests.word_fixes);
+    });
 }
 
 #[cfg(test)]

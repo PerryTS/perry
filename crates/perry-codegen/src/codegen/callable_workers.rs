@@ -61,7 +61,7 @@ struct Effects {
     layouts: crate::layout_desc::CallableEffects,
     creates: std::collections::BTreeMap<String, crate::layout_desc::create_families::Site>,
     ffi: Vec<&'static str>,
-    requests: std::collections::BTreeSet<u32>,
+    requests: crate::layout_ordinals::CallableRequests,
     unknown_ui: Vec<(String, usize)>,
 }
 impl Effects {
@@ -170,9 +170,10 @@ pub(super) fn lower<T: Sync>(
                 .join()
                 .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
             {
-                Ok((output, pool, effects)) if failed.is_none() => {
+                Ok((output, pool, mut effects)) if failed.is_none() => {
                     let symbols = strings.merge_callable(pool);
-                    module.merge_callable(output, &input, symbols);
+                    let names = module.merge_callable(output, &input, symbols);
+                    effects.requests.relocate(&names);
                     if let Err(e) = module.reclaim_completed_functions_since(&mut reclaimed) {
                         failed.get_or_insert(e);
                     }

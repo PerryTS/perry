@@ -814,6 +814,7 @@ fn compile_target(
         static_shape_started,
         args.native_dynamic_layouts,
         &layout_bands,
+        args.output_type == "executable",
         target.as_deref(),
     )?;
     let realm_reach = realm_reach::close(&ctx)?;
