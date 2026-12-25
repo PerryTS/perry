@@ -179,8 +179,9 @@ def write_source(path: Path, text: str) -> None:
 # cannot appear in. Intervening attributes only ever NARROW the cfg, so a block
 # reached through them is still test-only.
 _ATTRS = r"(?:[ \t]*#\[[^\]\n]*\]\s*\n)*"
+MOD_ITEM_RE = re.compile(r"mod\s+([A-Za-z_0-9]+)\s*;")
 MOD_DECL_RE = re.compile(
-    r"(?m)^(" + _ATTRS + r")[ \t]*(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_0-9]+)\s*;"
+    r"(?m)^(" + _ATTRS + r")[ \t]*(?:pub(?:\([^)]*\))?\s+)?" + MOD_ITEM_RE.pattern
 )
 CFG_TEST_ATTR_RE = re.compile(r"#\[cfg\(test\)\]")
 
@@ -392,7 +393,7 @@ def brace_span(src: str, start: int) -> tuple[int, int]:
     return i, j
 
 
-def cfg_test_module_files(root: Path, crates: list[str]) -> set[str]:
+def cfg_test_module_files(root: Path, declares: dict[str, list[tuple[Path, bool]]]) -> set[str]:
     """Files whose entire module cannot exist in a shipping build.
 
     Seeded from every `#[cfg(test)] mod <stem>;`, then closed transitively: a
@@ -402,7 +403,25 @@ def cfg_test_module_files(root: Path, crates: list[str]) -> set[str]:
     are recorded, and a miss is simply a file that stays in scope. A `mod x;`
     under `#[path = "p.rs"]` resolves to `p.rs` beside the declaring file.
     """
-    declares: dict[str, list[tuple[str, bool]]] = {}
+    test_only = set()
+    pending = [path for edges in declares.values() for path, gated in edges if gated]
+    while pending:
+        path = pending.pop()
+        if not path.exists():
+            continue
+        rel = repo_relative(path.resolve(), root)
+        if rel not in test_only:
+            test_only.add(rel)
+            pending.extend(child for child, _ in declares.get(rel, ()))
+    return test_only
+
+
+def scan(root: Path, crates: list[str]) -> tuple[dict[str, int], dict[str, int], int]:
+    """Collect module edges and declaration counts in a single walk."""
+    declares: dict[str, list[tuple[Path, bool]]] = {}
+    raw: dict[str, int] = {}
+    native: dict[str, int] = {}
+    hot = 0
     for crate in crates:
         base = root / crate
         for dirpath, _dirs, files in os.walk(base):
@@ -410,8 +429,15 @@ def cfg_test_module_files(root: Path, crates: list[str]) -> set[str]:
                 if not name.endswith(".rs"):
                     continue
                 path = Path(dirpath) / name
-                rel = repo_relative(path, root)
                 src = read_source(path)
+                if "perry_thread_local!" in src:
+                    hot += sum(len(DECL_RE.findall(body)) for body in block_bodies(src, HOT_RE))
+                if "thread_local!" in src and (count := shipping_raw_declarations(src)):
+                    raw[repo_relative(path, root)] = count
+                if "#[thread_local]" in src and (count := shipping_native_declarations(src)):
+                    native[repo_relative(path, root)] = count
+                if not MOD_ITEM_RE.search(src):
+                    continue
                 parent = path.parent if name in ("lib.rs", "mod.rs") else path.with_suffix("")
                 edges = []
                 for attrs, stem in MOD_DECL_RE.findall(src):
@@ -421,21 +447,15 @@ def cfg_test_module_files(root: Path, crates: list[str]) -> set[str]:
                         candidates = (path.parent / named.group(1),)
                     else:
                         candidates = (parent / f"{stem}.rs", parent / stem / "mod.rs")
-                    for candidate in candidates:
-                        if candidate.exists():
-                            edges.append((repo_relative(candidate.resolve(), root.resolve()), gated))
-                declares[rel] = edges
+                    edges.extend((candidate, gated) for candidate in candidates)
+                declares[repo_relative(path, root)] = edges
 
-    test_only = {child for edges in declares.values() for child, gated in edges if gated}
-    changed = True
-    while changed:
-        changed = False
-        for rel in test_only & declares.keys():
-            for child, _gated in declares[rel]:
-                if child not in test_only:
-                    test_only.add(child)
-                    changed = True
-    return test_only
+    # Hot slots must fit even in a test build. Only cold and native
+    # declarations are restricted to shipping modules.
+    for rel in EXCLUDED | cfg_test_module_files(root.resolve(), declares):
+        raw.pop(rel, None)
+        native.pop(rel, None)
+    return raw, native, hot
 
 
 def shipping_raw_declarations(src: str) -> int:
@@ -456,15 +476,18 @@ def shipping_raw_declarations(src: str) -> int:
     "318 hot / 122 cold" was comparing unlike units and read as a 2.6:1
     majority for the mechanism when cold was in fact the larger number.
     """
-    gated_spans = [brace_span(src, m.start()) for m in CFG_TEST_INLINE_MOD_RE.finditer(src)]
+    gated_spans = None
     count = 0
     for m in RAW_RE.finditer(src):
+        if gated_spans is None:
+            gated_spans = [brace_span(src, g.start()) for g in CFG_TEST_INLINE_MOD_RE.finditer(src)]
         if any(open_at < m.start() < close_at for open_at, close_at in gated_spans):
             continue
         preceding = src[: m.start()].rstrip() + "\n"
-        attrs_match = re.search(r"(?m)^((?:[ \t]*#\[[^\]\n]*\][ \t]*\n)+)[ \t]*\Z", preceding)
-        if attrs_match and has_proven_false_cfg(attrs_match.group(1)):
-            continue
+        if preceding.endswith("]\n"):
+            attrs_match = re.search(r"(?m)^((?:[ \t]*#\[[^\]\n]*\][ \t]*\n)+)[ \t]*\Z", preceding)
+            if attrs_match and has_proven_false_cfg(attrs_match.group(1)):
+                continue
         open_at, close_at = brace_span(src, m.start())
         count += len(DECL_RE.findall(src[open_at + 1 : close_at]))
     return count
@@ -492,51 +515,6 @@ def shipping_native_declarations(src: str) -> int:
     return count
 
 
-def scan_native(root: Path, crates: list[str]) -> dict[str, int]:
-    """Unrouted raw `#[thread_local]` statics per file (shipping builds only)."""
-    native: dict[str, int] = {}
-    test_only_files = cfg_test_module_files(root, crates)
-    for crate in crates:
-        base = root / crate
-        for dirpath, _dirs, files in os.walk(base):
-            for name in sorted(files):
-                if not name.endswith(".rs"):
-                    continue
-                path = Path(dirpath) / name
-                rel = repo_relative(path, root)
-                if rel in EXCLUDED or rel in test_only_files:
-                    continue
-                count = shipping_native_declarations(read_source(path))
-                if count:
-                    native[rel] = count
-    return native
-
-
-def scan(root: Path, crates: list[str]) -> tuple[dict[str, int], int]:
-    """Raw `thread_local!` declarations per file, and total hot declarations."""
-    raw: dict[str, int] = {}
-    hot_declarations = 0
-    test_only_files = cfg_test_module_files(root, crates)
-    for crate in crates:
-        base = root / crate
-        for dirpath, _dirs, files in os.walk(base):
-            for name in sorted(files):
-                if not name.endswith(".rs"):
-                    continue
-                path = Path(dirpath) / name
-                rel = repo_relative(path, root)
-                src = read_source(path)
-                hot_declarations += sum(
-                    len(DECL_RE.findall(body)) for body in block_bodies(src, HOT_RE)
-                )
-                if rel in EXCLUDED or rel in test_only_files:
-                    continue
-                count = shipping_raw_declarations(src)
-                if count:
-                    raw[rel] = count
-    return raw, hot_declarations
-
-
 def hot_slot_capacity(root: Path) -> int:
     src = read_source(root / "crates/perry-runtime/src/tls_hot.rs")
     m = re.search(r"pub const HOT_SLOT_CAPACITY: usize = (\d+);", src)
@@ -545,9 +523,10 @@ def hot_slot_capacity(root: Path) -> int:
     return int(m.group(1))
 
 
-def verify(root: Path, crates: list[str], allowlist_path: Path) -> list[str]:
-    raw, hot_declarations = scan(root, crates)
-    recorded = json.loads(read_source(allowlist_path))["files"]
+def verify(root: Path, crates: list[str], allowlist_path: Path, *, summary=False) -> list[str]:
+    raw, native, hot_declarations = scan(root, crates)
+    allowlist = json.loads(read_source(allowlist_path))
+    recorded = allowlist["files"]
     problems = []
 
     for rel, count in sorted(raw.items()):
@@ -577,8 +556,7 @@ def verify(root: Path, crates: list[str], allowlist_path: Path) -> list[str]:
                 f"nobody has to justify — delete it with --update."
             )
 
-    native = scan_native(root, crates)
-    recorded_native = json.loads(read_source(allowlist_path))["native_files"]
+    recorded_native = allowlist["native_files"]
     for rel, count in sorted(native.items()):
         if rel not in recorded_native:
             problems.append(
@@ -611,11 +589,17 @@ def verify(root: Path, crates: list[str], allowlist_path: Path) -> list[str]:
             f"silent — the declarations past the ceiling fall back to "
             f"`_tlv_get_addr` forever. Raise HOT_SLOT_CAPACITY."
         )
+    if summary and not problems:
+        print(
+            f"thread-local policy OK: {hot_declarations} hot declarations, "
+            f"{sum(raw.values())} cold declarations in {len(raw)} recorded files, "
+            f"capacity {capacity}, {len(crates)} runtime-linked crates"
+        )
     return problems
 
 
 def write_allowlist(root: Path, crates: list[str], allowlist_path: Path) -> None:
-    raw, hot_declarations = scan(root, crates)
+    raw, native, hot_declarations = scan(root, crates)
     write_source(allowlist_path, 
         json.dumps(
             {
@@ -636,7 +620,7 @@ def write_allowlist(root: Path, crates: list[str], allowlist_path: Path) -> None
                     "(not through `crate::native_tls_addr!`): the same per-read "
                     "`_tlv_get_addr` on Darwin, the same ratchet."
                 ),
-                "native_files": dict(sorted(scan_native(root, crates).items())),
+                "native_files": dict(sorted(native.items())),
             },
             indent=2,
         )
@@ -649,6 +633,8 @@ SELF_TEST_CRATES = ["crates/perry-runtime/src"]
 
 def self_test() -> int:
     """Prove the checker can say no, in both directions."""
+    from unittest.mock import patch
+
     failures = []
     windows_root = PureWindowsPath(r"C:\perry")
     if repo_relative(windows_root / "crates" / "runtime.rs", windows_root) != "crates/runtime.rs":
@@ -675,8 +661,12 @@ def self_test() -> int:
             failures.append(
                 f"expected 1 hot declaration, counted {recorded['_hot_declarations']}"
             )
-        if verify(root, SELF_TEST_CRATES, allowlist):
-            failures.append("a freshly written allowlist must verify clean")
+        with patch(__name__ + ".read_source", wraps=read_source) as read:
+            if verify(root, SELF_TEST_CRATES, allowlist):
+                failures.append("a freshly written allowlist must verify clean")
+            reads = [call.args[0] for call in read.call_args_list]
+            if reads.count(src_dir / "cold.rs") != 1 or reads.count(allowlist) != 1:
+                failures.append("verification must read declarations and allowlist only once")
 
         # 1. A new raw declaration in an unlisted file must fail.
         write_source(src_dir / "new.rs", "thread_local! { static C: u8 = const { 0 }; }\n")
@@ -813,6 +803,21 @@ def self_test() -> int:
         write_source(src_dir / "lib.rs", "mod probes;\n")
         if not verify(root, SELF_TEST_CRATES, allowlist):
             failures.append("an ungated `mod <stem>;` file passed")
+
+        # A module with no TLS can still make a child's declarations test-only.
+        write_source(src_dir / "lib.rs", "#[cfg(test)]\nmod middle;\n")
+        write_source(src_dir / "middle.rs", '#[path = "probes.rs"]\nmod nested;\n')
+        write_source(src_dir / "probes.rs",
+                     "thread_local! { static COLD: u8 = 0; }\n"
+                     "#[thread_local]\nstatic NATIVE: u8 = 0;\n"
+                     "perry_thread_local! { static HOT: u8 = 0; }\n")
+        write_allowlist(root, SELF_TEST_CRATES, allowlist)
+        gated_record = json.loads(read_source(allowlist))
+        if (gated_record["_hot_declarations"] != 2 or gated_record["native_files"]
+                or "crates/perry-runtime/src/probes.rs" in gated_record["files"]):
+            failures.append("transitive test modules must count hot slots but not shipping TLS")
+        (src_dir / "middle.rs").unlink()
+        write_source(src_dir / "lib.rs", "mod probes;\n")
 
         # 7. `#[cfg(test)]` need not be ADJACENT to its `mod`. `#[path = ...]`
         #    between the two is the spelling 58 declarations in perry-runtime
@@ -953,18 +958,12 @@ def main() -> int:
         print(f"wrote {ALLOWLIST.relative_to(REPO).as_posix()}")
         return 0
 
-    problems = verify(REPO, crates, ALLOWLIST)
+    problems = verify(REPO, crates, ALLOWLIST, summary=True)
     if problems:
         print("thread-local policy check FAILED:\n", file=sys.stderr)
         for p in problems:
             print(f"  {p}\n", file=sys.stderr)
         return 1
-    raw, hot_declarations = scan(REPO, crates)
-    print(
-        f"thread-local policy OK: {hot_declarations} hot declarations, "
-        f"{sum(raw.values())} cold declarations in {len(raw)} recorded files, "
-        f"capacity {hot_slot_capacity(REPO)}, {len(crates)} runtime-linked crates"
-    )
     return 0
 
 

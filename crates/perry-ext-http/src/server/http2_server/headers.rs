@@ -10,9 +10,9 @@ use super::*;
 
 unsafe extern "C-unwind" {
     fn js_object_assign_one(target: f64, source: f64) -> f64;
-    fn js_dyn_index_get(object: f64, key: f64) -> f64;
 }
 unsafe extern "C" {
+    fn js_dyn_index_get(object: f64, key: f64) -> f64;
     fn js_object_keys_value(value: f64) -> *mut ArrayHeader;
     fn js_jsvalue_to_string(value: f64) -> *mut StringHeader;
     fn js_object_alloc_null_proto_entries(

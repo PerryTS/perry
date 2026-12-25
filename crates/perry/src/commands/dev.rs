@@ -430,8 +430,8 @@ fn spawn_child(
         bin.display()
     );
     let mut command = Command::new(bin);
-    // The debug build's own setting must not reach the program.
-    crate::commands::compile::remove_debug_knob_env(&mut command);
+    // The debug build's own settings must not reach the program.
+    crate::commands::compile::detach_program(&mut command);
     command
         .args(child_args)
         .env("PERRY_DEV_STATE", state_file)

@@ -65,16 +65,45 @@ def linked_files(args):
     return files
 
 
-def snapshot(rustc, args, dep_file):
+def snapshot(rustc, args, dep_file, previous=None):
+    """With a prior snapshot, stop as soon as one difference proves a miss."""
     files, env = dep_info(dep_file)
     stat = os.stat(rustc)
-    return {
+    inputs = {
         "version": VERSION,
         "command": [rustc, stat.st_size, stat.st_mtime_ns, os.getcwd(), args],
         # Cargo's variables can reach a proc macro without a dep-info line.
         "env": {**{k: v for k, v in os.environ.items() if k.startswith("CARGO_PKG_")}, **env},
-        "files": {f: file_hash(f) for f in sorted(files | linked_files(args))},
     }
+    if previous is not None and any(previous.get(k) != v for k, v in inputs.items()):
+        return None
+    linked = linked_files(args) - files
+    if previous is not None and previous.get("files", {}).keys() != files | linked:
+        return None
+    # A source edit invalidates the build without reading the linked archives.
+    inputs["files"] = {}
+    for path in sorted(files) + sorted(linked):
+        digest = file_hash(path)
+        if previous is not None and (digest is None or digest != previous["files"][path]):
+            return None
+        inputs["files"][path] = digest
+    return inputs
+
+
+def reusable(old, saved, rustc, args, dep_name):
+    outputs = old.get("outputs", {})
+    if not saved.is_dir() or dep_name not in outputs or not old.get("inputs"):
+        return False
+    if outputs.keys() != {p.name for p in saved.iterdir()}:
+        return False
+    # Validate dep-info before trusting its input list. Large outputs come last.
+    dep = saved / dep_name
+    if not outputs[dep_name] or file_hash(dep) != outputs[dep_name]:
+        return False
+    if snapshot(rustc, args, dep, old["inputs"]) != old["inputs"]:
+        return False
+    return all(digest and file_hash(saved / name) == digest
+               for name, digest in outputs.items() if name != dep_name)
 
 
 def outputs(out_dir, stem):
@@ -119,9 +148,7 @@ def main(rustc, args):
             old = json.loads(record.read_text())
         except ValueError:
             old = {}
-        kept = {p.name: file_hash(p) for p in saved.iterdir()} if saved.is_dir() else {}
-        if kept and old.get("outputs") == kept and old["inputs"] == snapshot(
-                rustc, args, saved / dep_file.name):
+        if reusable(old, saved, rustc, args, dep_file.name):
             restore(saved, out_dir)
             sys.stderr.write(old["stderr"])
             return 0

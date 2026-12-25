@@ -23,8 +23,13 @@ cat >"$TMP/bin/python3" <<'SH'
 set -euo pipefail
 input="$(cat)"
 case " ${*:-} " in
-  *' --with-tests '*) [[ -z "$input" ]] || printf '%s\n' "$input" ;;
-  *' --has-lib '*) [[ "$input" == perry-parser ]] ;;
+  *' --with-tests --targets '*)
+    [[ "${FAKE_SCOPE_FAILURE:-0}" == 0 ]] || exit 17
+    [[ -n "$input" ]] || exit 0
+    [[ "$input" == $'perry\nperry-parser' ]]
+    printf '%s\n' 'perry --bins' 'perry-parser --lib --bins'
+    ;;
+  *' --with-tests '*|*' --has-lib '*) echo "expected one batched target query" >&2; exit 1 ;;
   *)
     grep -qx 'crates/perry-parser/src/with space.rs' <<< "$input"
     grep -qx 'crates/perry-runtime/src/deleted.rs' <<< "$input"
@@ -39,6 +44,8 @@ SH
 
 cat >"$TMP/bin/cargo" <<'SH'
 #!/usr/bin/env bash
+# A test that reads stdin must not consume the next package.
+if [[ "$*" == "test --bins -p perry" ]]; then cat >/dev/null; fi
 printf 'jobs=%s threads=%s argv=%s\n' \
   "${CARGO_BUILD_JOBS:-}" "${RUST_TEST_THREADS:-}" "$*" >>"$FAKE_CARGO_LOG"
 SH
@@ -67,6 +74,12 @@ jobs= threads= argv=test --bins -p perry
 jobs= threads= argv=test --lib --bins -p perry-parser
 EOF
 cmp "$TMP/expected.log" "$TMP/cargo.log"
+
+if PATH="$TMP/bin:/usr/bin:/bin" FAKE_SCOPE_FAILURE=1 \
+  "$ROOT/scripts/test_affected_crates.sh" --base HEAD --dry-run >"$TMP/failed-query.out"; then
+  echo "expected a failed target query to fail the run" >&2
+  exit 1
+fi
 
 if PATH="$TMP/bin:/usr/bin:/bin" FAKE_INVALID_BASE=1 \
   "$ROOT/scripts/test_affected_crates.sh" --base missing >"$TMP/invalid.out" 2>"$TMP/invalid.err"; then

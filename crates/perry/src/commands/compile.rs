@@ -56,6 +56,7 @@ mod gc_effects_sidecar;
 mod geisterhand;
 mod harmonyos_shim;
 mod host_config;
+mod huge_pages;
 mod i18n_emit;
 mod import_consts;
 mod import_cycles;
@@ -128,7 +129,7 @@ use bootstrap::{
     maybe_init_type_checker, rerun_collect_with_class_field_types, run_native_instance_fixups,
     run_post_collect_preflight,
 };
-pub(crate) use bootstrap::{debug_knob_env, remove_debug_knob_env};
+pub(crate) use bootstrap::{debug_knob_env, detach_program};
 // HarmonyOS ArkTS harvest only exists when the arkts backend is compiled in.
 #[cfg(feature = "backend-arkts")]
 use bootstrap::harvest_harmonyos_index_ets;

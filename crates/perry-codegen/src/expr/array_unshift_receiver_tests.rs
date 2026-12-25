@@ -1,12 +1,20 @@
 //! `arr.unshift(value)`: the array is read before the argument, held in a root
 //! across it, and the head goes back to the variable only while that still
-//! holds this array.
+//! holds this array. The write-back of `arr.splice(...)` has the same test.
 
 use perry_hir::types::Type;
 use perry_hir::{Expr, Function, Module as HirModule, Param, Stmt};
 
 /// `function f(a, b) { a.unshift(<value>); return a; }`
 fn unshift_ir(value: Expr) -> String {
+    call_ir(Expr::ArrayUnshift {
+        array_id: 0,
+        value: Box::new(value),
+    })
+}
+
+/// `function f(a, b) { <call>; return a; }`
+fn call_ir(call: Expr) -> String {
     let mut hir = HirModule::new("unshift_receiver_test");
     let param = |id: u32, name: &str, ty: Type| Param {
         byte_offset: 0,
@@ -28,13 +36,7 @@ fn unshift_ir(value: Expr) -> String {
             param(1, "b", Type::Any),
         ],
         return_type: Type::Any,
-        body: vec![
-            Stmt::Expr(Expr::ArrayUnshift {
-                array_id: 0,
-                value: Box::new(value),
-            }),
-            Stmt::Return(Some(Expr::LocalGet(0)), 0),
-        ],
+        body: vec![Stmt::Expr(call), Stmt::Return(Some(Expr::LocalGet(0)), 0)],
         is_async: false,
         is_generator: false,
         is_strict: true,
@@ -81,12 +83,23 @@ fn the_runtime_gets_the_whole_receiver_value() {
 
 #[test]
 fn the_head_goes_back_only_to_a_variable_that_still_holds_the_array() {
-    let ir = unshift_ir(Expr::LocalSet(0, Box::new(Expr::LocalGet(1))));
-    let call = ir.find("call i64 @js_array_unshift_f64(").unwrap();
-    let after = &ir[call..];
-    let test = after.find("icmp eq i64").expect("a test after the call");
-    let branch = after
-        .find("label %fill.writeback")
-        .expect("a write-back arm");
-    assert!(test < branch, "the write-back is not tested:\n{ir}");
+    let assign = || Expr::LocalSet(0, Box::new(Expr::LocalGet(1)));
+    let splice = Expr::ArraySplice {
+        array_id: 0,
+        start: Box::new(assign()),
+        delete_count: None,
+        items: vec![Expr::Number(5.0)],
+    };
+    for (ir, callee) in [
+        (unshift_ir(assign()), "js_array_unshift_f64"),
+        (call_ir(splice), "js_array_splice_values"),
+    ] {
+        let call = ir.find(&format!("call i64 @{callee}(")).unwrap();
+        let after = &ir[call..];
+        let test = after.find("icmp eq i64").expect("a test after the call");
+        let branch = after
+            .find("label %fill.writeback")
+            .expect("a write-back arm");
+        assert!(test < branch, "the write-back is not tested:\n{ir}");
+    }
 }

@@ -378,7 +378,7 @@ pub(crate) unsafe fn call_entry_slice(
     }
 }
 
-/// A native closure body with no observable action. Shared by builtin families.
+#[cfg(test)]
 pub(crate) extern "C" fn native_noop0(
     _closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,

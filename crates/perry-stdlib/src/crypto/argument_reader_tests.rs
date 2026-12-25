@@ -7,7 +7,7 @@ use perry_runtime::value::{js_ffi_arg_ptr, js_nanbox_pointer};
 const KEY: &[u8] = b"16 bytes of key.";
 
 fn text(bytes: &[u8]) -> f64 {
-    unsafe { nanbox_str(js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32)) }
+    nanbox_str(js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32))
 }
 
 fn secret_key_object() -> f64 {

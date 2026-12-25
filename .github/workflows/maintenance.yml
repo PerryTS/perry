@@ -783,8 +783,10 @@ jobs:
   # Documentation suites
   route-documentation:
     name: documentation / suite routing
-    # No documentation suite runs on workflow_run.
-    if: github.event_name != 'workflow_run'
+    # Only the weekly link check needs a scheduled documentation plan.
+    if: >-
+      github.event_name != 'workflow_run' &&
+      (github.event_name != 'schedule' || github.event.schedule == '23 5 * * 1')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

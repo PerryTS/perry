@@ -1144,6 +1144,7 @@ pub(super) fn promote_debug_build_env(args: &CompileArgs) {
         unsafe { std::env::set_var("PERRY_LL_OPT_LEVEL", level) };
         DEBUG_KNOB_SET_LEVEL.store(true, Ordering::Relaxed);
     }
+    super::huge_pages::apply(is_debug_build());
 }
 
 /// The level the debug knob has to set: none over an exported one.
@@ -1179,11 +1180,14 @@ fn knob_env(set_level: bool) -> Vec<&'static str> {
         .collect()
 }
 
-/// Keeps [`debug_knob_env`] out of the environment `command` passes on.
-pub(crate) fn remove_debug_knob_env(command: &mut Command) {
+/// Prepares `command`, which starts a compiled program, right before the
+/// spawn: the build's own settings ([`debug_knob_env`], huge pages) must not
+/// reach the program.
+pub(crate) fn detach_program(command: &mut Command) {
     for name in debug_knob_env() {
         command.env_remove(name);
     }
+    super::huge_pages::restore_for_program();
 }
 
 fn debug_build_requested(

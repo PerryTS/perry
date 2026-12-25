@@ -469,7 +469,7 @@ pub(crate) struct FnCtx<'a> {
     /// (`layout_families`, `expr/layout_read.rs`).
     pub program_layouts: std::sync::Arc<crate::layout_families::ProgramLayouts>,
     /// Compile-time code selection, never a receiver lifetime proof.
-    pub receiver_families: std::sync::Arc<std::collections::BTreeMap<u32, u32>>,
+    pub receiver_families: std::sync::Arc<crate::layout_families::ReceiverGroups>,
     /// `this` slots whose value is the `this` of a HIR function: (slot,
     /// function id). A `this` read is answered only while the top of
     /// `this_stack` is one of these slots (an inlined constructor pushes its
@@ -508,9 +508,9 @@ pub(crate) struct FnCtx<'a> {
     /// See `CompileOptions::program_may_register_loader_hooks`.
     pub program_may_register_loader_hooks: bool,
     /// See `CompileOptions::performance_now_is_clock`.
-    pub performance_now_is_clock: bool,
+    pub performance_now_is_clock: crate::codegen::PerformanceClock,
     /// See `CompileOptions::process_stdio_unlinked`.
-    pub process_stdio_unlinked: bool,
+    pub process_stdio_unlinked: crate::codegen::StdioUnlinked,
     pub program_has_thread_agents: bool,
     /// Function being built (blocks, params, registers).
     pub func: &'a mut LlFunction,

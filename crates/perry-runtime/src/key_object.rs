@@ -32,9 +32,12 @@ pub struct SecretKey {
     pub bytes: Zeroizing<Vec<u8>>,
 }
 
-/// A key on its way to another thread, or into a clone.
+/// The public message can carry a key without exposing its material.
 #[derive(Clone)]
-pub(crate) enum KeyCopy {
+pub struct KeyCopy(KeyMaterial);
+
+#[derive(Clone)]
+enum KeyMaterial {
     Asymmetric(AsymmetricKey),
     Secret(SecretKey),
     Crypto(crate::crypto_key::CryptoKey),
@@ -90,20 +93,21 @@ pub(crate) fn arm_thread_codec() {
 }
 
 fn copy_for_thread(value: f64) -> Option<KeyCopy> {
-    if let Some(key) = asymmetric_key(value) {
-        return Some(KeyCopy::Asymmetric(key));
-    }
-    if let Some(bytes) = secret_key_bytes(value) {
-        return Some(KeyCopy::Secret(SecretKey { bytes }));
-    }
-    crate::crypto_key::crypto_key(value).map(KeyCopy::Crypto)
+    let material = if let Some(key) = asymmetric_key(value) {
+        KeyMaterial::Asymmetric(key)
+    } else if let Some(bytes) = secret_key_bytes(value) {
+        KeyMaterial::Secret(SecretKey { bytes })
+    } else {
+        KeyMaterial::Crypto(crate::crypto_key::crypto_key(value)?)
+    };
+    Some(KeyCopy(material))
 }
 
 fn from_copy(key: KeyCopy) -> f64 {
-    match key {
-        KeyCopy::Asymmetric(key) => new_key_object(key),
-        KeyCopy::Secret(key) => new_secret_key(key.bytes),
-        KeyCopy::Crypto(key) => crate::crypto_key::new_crypto_key(key),
+    match key.0 {
+        KeyMaterial::Asymmetric(key) => new_key_object(key),
+        KeyMaterial::Secret(key) => new_secret_key(key.bytes),
+        KeyMaterial::Crypto(key) => crate::crypto_key::new_crypto_key(key),
     }
 }
 
@@ -624,9 +628,7 @@ mod tests {
             asym_type: 1,
         };
         assert_eq!(format!("{key:?}"), "AsymmetricKey { .. }");
-        let key = KeyCopy::Secret(SecretKey {
-            bytes: Zeroizing::new(vec![1]),
-        });
+        let key = copy_for_thread(new_secret_key(Zeroizing::new(vec![1]))).unwrap();
         assert_eq!(format!("{key:?}"), "KeyCopy { .. }");
     }
 }
