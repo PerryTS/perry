@@ -75,6 +75,8 @@ pub struct HttpServer {
     pub bound_port: u16,
     /// Bound host (e.g. `"0.0.0.0"`).
     pub bound_host: String,
+    /// `bound_host` is the path of a local socket.
+    pub on_path: bool,
     /// True between `.listen()` and `.close()`.
     pub listening: bool,
     /// #4903 — `'listening'` emit pending: set by `.listen()` after the
@@ -217,6 +219,7 @@ impl HttpServer {
             once_listeners: HashMap::new(),
             bound_port: 0,
             bound_host: String::new(),
+            on_path: false,
             listening: false,
             pending_listening_emit: false,
             deferred_listen_cbs: Vec::new(),

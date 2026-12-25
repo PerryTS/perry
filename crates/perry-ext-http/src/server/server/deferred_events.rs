@@ -92,6 +92,13 @@ pub(crate) fn queue_deferred_close_emit(s: &mut HttpServer) {
 pub(crate) fn close_server(server_handle: i64, callback: i64) {
     let _ = super::with_base_server_mut(server_handle, |s| {
         s.set_listening(false);
+        // Node emits `'listening'` only while the listener is still there.
+        if s.pending_listening_emit {
+            withdraw_listen_callbacks(s);
+            let was_active = server_is_active(s);
+            s.pending_listening_emit = false;
+            s.finish_activity_change(was_active);
+        }
         s.connections_checking_interval_destroyed = true;
         register_close_callback(s, callback);
     });
@@ -268,8 +275,8 @@ pub struct ListenError {
     pub syscall: String,
     /// Node's `err.address` — the host that was being bound.
     pub address: String,
-    /// Node's `err.port`.
-    pub port: u16,
+    /// Node's `err.port`, -1 for a path.
+    pub port: i32,
 }
 
 struct DeferredErrorCall {
@@ -294,7 +301,7 @@ unsafe extern "C" fn call_deferred_error_callbacks(data: *mut std::ffi::c_void) 
             failed.errno,
             &failed.syscall,
             &failed.address,
-            i32::from(failed.port),
+            failed.port,
         ));
         if callbacks.is_empty() {
             perry_ext_net::native_transport::uncaught(error.get());
@@ -321,7 +328,7 @@ pub(crate) fn queue_deferred_error_emit(s: &mut HttpServer, err: ListenError) {
 pub(crate) fn queue_listen_error_parts(
     server_handle: i64,
     address: &str,
-    port: u16,
+    port: impl Into<i32>,
     code: &str,
     errno: i32,
     syscall: &str,
@@ -341,7 +348,7 @@ pub(crate) fn queue_listen_error_parts(
             syscall.to_string()
         },
         address: address.to_string(),
-        port,
+        port: port.into(),
     };
     if let Some(s) = get_handle_mut::<HttpServer>(server_handle) {
         queue_deferred_error_emit(s, err);
@@ -408,7 +415,7 @@ mod listen_error_tests {
             errno: -98,
             syscall: "listen".to_string(),
             address: address.to_string(),
-            port,
+            port: port.into(),
         }
     }
 

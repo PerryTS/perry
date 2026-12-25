@@ -335,6 +335,17 @@ Driven through `hyper-util`'s `auto::Builder`, so an HTTP/1.1 client
 (curl without `--http2`) and an HTTP/2 client (curl with `--http2`)
 hit the same handler over the same port.
 
+### `server.listen()` of `tls` and `http2` servers
+
+`tls.createServer()` and `http2.createSecureServer()` servers take the arguments
+Node takes: `listen(port, host, backlog, callback)`, `listen(path)`, and an
+options object with `port`, `host`, `path`, `backlog`, `exclusive`, `reusePort`
+and `signal`. A failed bind gives `'error'` with Node's `code`, `errno`,
+`syscall`, `address` and `port`, and `close()` removes the socket file of a path.
+
+Not supported: `ipv6Only`, and listening on a descriptor or another server's
+handle, which throws.
+
 ### `http2.connect(url)` and `session.request(headers)`
 
 A request stream reads and writes piece by piece, as in Node: each `write()`

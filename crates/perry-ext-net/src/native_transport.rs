@@ -333,6 +333,16 @@ pub fn listen_tcp(
 ) -> Result<tl::Endpoint, tl::NetError> {
     crate::payload_server::listen_tcp(owner, host, port, backlog, reuse_port, no_delay, tls_config)
 }
+
+/// Listen on a Unix socket or a Windows named pipe.
+pub fn listen_pipe(
+    owner: f64,
+    path: &str,
+    backlog: u32,
+    tls_config: Option<std::sync::Arc<crate::ServerTls>>,
+) -> Result<(), tl::NetError> {
+    crate::payload_server::listen_pipe(owner, path, backlog, tls_config)
+}
 pub fn socket_link(owner: f64) -> Result<OwnerLink, PayloadMiss> {
     socket::transport_link(owner)
 }

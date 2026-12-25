@@ -41,7 +41,7 @@ fn tls_keepalive_count_balances_listen_close_bind_error_and_early_close() {
     // its close event retires it.
     unsafe {
         let server = js_tls_create_server(undefined, undefined);
-        js_tls_server_listen(server, 0.0, undefined, undefined);
+        listen_server(server, &[0.0]);
         assert_eq!(liveness::count_for_test(), baseline + 1);
         let bound = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while servers().lock().unwrap().get(&server).unwrap().bound_port == 0 {
@@ -54,20 +54,16 @@ fn tls_keepalive_count_balances_listen_close_bind_error_and_early_close() {
 
         // Occupy the port on the wildcard address the listener defaults to: a
         // specific-address holder would not stop a wildcard bind on macOS.
-        let occupied = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
+        let occupied = std::net::TcpListener::bind("[::]:0").unwrap();
         let failing = js_tls_create_server(undefined, undefined);
-        js_tls_server_listen(
-            failing,
-            f64::from(occupied.local_addr().unwrap().port()),
-            undefined,
-            undefined,
-        );
+        let port = f64::from(occupied.local_addr().unwrap().port());
+        listen_server(failing, &[port]);
         // turnloop binds synchronously, so the failure has already released
-        // the listener's keep-alive; the tokio task bound on a later tick.
+        // the listener's keep-alive.
         assert_eq!(liveness::count_for_test(), baseline);
         let errored = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while !pending_events().lock().unwrap().iter().any(
-            |(_, event)| matches!(event, PendingTlsEvent::ServerError(id, _) if *id == failing),
+            |(_, event)| matches!(event, PendingTlsEvent::ServerListenError(id, _) if *id == failing),
         ) {
             assert!(
                 std::time::Instant::now() < errored,
@@ -75,11 +71,12 @@ fn tls_keepalive_count_balances_listen_close_bind_error_and_early_close() {
             );
             turn();
         }
-        drain_until_removed(failing);
-        assert_eq!(liveness::count_for_test(), baseline, "bind error leaked");
+        assert!(servers().lock().unwrap().contains_key(&failing));
+        // Nobody listens for it here, and an unheard error ends the process.
+        pending_events().lock().unwrap().clear();
 
         let early = js_tls_create_server(undefined, undefined);
-        js_tls_server_listen(early, 0.0, undefined, undefined);
+        listen_server(early, &[0.0]);
         js_tls_server_close(early, undefined);
         drain_until_removed(early);
         assert_eq!(liveness::count_for_test(), baseline, "early close leaked");

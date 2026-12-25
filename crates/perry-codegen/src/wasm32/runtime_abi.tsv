@@ -4519,7 +4519,7 @@ js_tls_server_close	i64	i64,i64
 js_tls_server_event_names	ptr	i64
 js_tls_server_get_data	f64	f64
 js_tls_server_get_ticket_keys	f64	i64
-js_tls_server_listen	i64	i64,f64,i64,i64
+js_tls_server_listen	i64	i64,i64
 js_tls_server_listener_count	f64	i64,i64
 js_tls_server_on	i64	i64,i64,i64
 js_tls_server_once	i64	i64,i64,i64

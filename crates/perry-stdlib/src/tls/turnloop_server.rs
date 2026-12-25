@@ -37,10 +37,12 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::net::{SocketAddr, ToSocketAddrs};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+use perry_ext_net::listen_args::{self, ListenTarget};
 use perry_ext_net::{Accepted, PeerIssuers, ServerTls};
 use perry_ffi::agent_post::{self, AgentJob};
 use perry_runtime::agent::current_agent;
@@ -71,9 +73,6 @@ const BAND_END: i64 = ID_BAND + (1 << 49);
 /// `TlsStream` read reported, and so what `'error'` carried.
 const UNEXPECTED_EOF_MESSAGE: &str = "peer closed connection without sending TLS close_notify: \
 https://docs.rs/rustls/latest/rustls/manual/_03_howto/index.html#unexpected-eof";
-
-/// Node's backlog default (`net.Server.listen`).
-const BACKLOG: u32 = 511;
 
 pub(super) fn tl_id(handle: i64) -> i64 {
     ID_BAND + handle
@@ -205,18 +204,75 @@ fn os_error_text(error: &tl::NodeError) -> String {
     }
 }
 
-fn bind_failed(server_id: i64, message: String) {
-    push_tls_event(PendingTlsEvent::ServerError(server_id, message));
-    push_tls_event(PendingTlsEvent::ServerClose(server_id));
+/// What Node's `'error'` of a failed `listen()` tells.
+pub(super) struct ListenFailure {
+    pub(super) code: &'static str,
+    pub(super) errno: i32,
+    pub(super) syscall: &'static str,
+    pub(super) address: String,
+    /// -1 for a path.
+    pub(super) port: i32,
+}
+
+fn listen_failed(server_id: i64, target: ListenTarget, error: tl::NodeError) {
+    let port = target.path.as_ref().map_or(i32::from(target.port), |_| -1);
+    let address = target.path.or(target.host);
+    let failure = ListenFailure {
+        code: error.code,
+        errno: match error.errno {
+            0 => perry_ffi::turnloop_net::errno_for_code(error.code),
+            errno => errno,
+        },
+        syscall: error.syscall,
+        address: address.unwrap_or_else(|| "::".to_string()),
+        port,
+    };
+    push_tls_event(PendingTlsEvent::ServerListenError(server_id, failure));
     if let Some(server) = servers().lock().unwrap().get_mut(&server_id) {
         liveness::update_server(server, |server| server.listening = false);
     }
 }
 
-/// `server.listen(port, host)`: bind, report `'listening'`, start accepting.
-pub(super) fn listen(server_id: i64, host: String, port: u16, acceptor: Acceptor) {
-    let bind = format!("{host}:{port}");
-    let refused = bind.clone();
+fn refused(code: &'static str) -> tl::NodeError {
+    tl::NodeError {
+        code,
+        errno: 0,
+        syscall: "listen",
+    }
+}
+
+/// The local address, or `None` for a path.
+fn bind(id: i64, target: &ListenTarget) -> Result<Option<SocketAddr>, tl::NodeError> {
+    let backlog = listen_args::backlog(target.backlog);
+    if let Some(path) = &target.path {
+        return tl::pipe_listen(id, SUBSYSTEM, Path::new(path), backlog).map(|()| None);
+    }
+    let addresses: Vec<SocketAddr> = match &target.host {
+        Some(host) => (host.as_str(), target.port)
+            .to_socket_addrs()
+            .map_err(|_| refused("ENOTFOUND"))?
+            .collect(),
+        // Every address, or every IPv4 one where IPv6 is missing.
+        None => vec![
+            (Ipv6Addr::UNSPECIFIED, target.port).into(),
+            (Ipv4Addr::UNSPECIFIED, target.port).into(),
+        ],
+    };
+    let reuse_port = target.flags & 2 != 0;
+    let mut result = Err(refused("ENOTFOUND"));
+    for address in addresses {
+        result = tl::tcp_listen(id, SUBSYSTEM, address, backlog, reuse_port, false);
+        // A port in use on `::` is not free on `0.0.0.0` for this server.
+        if result.is_ok() || result.as_ref().is_err_and(|e| e.code == "EADDRINUSE") {
+            break;
+        }
+    }
+    result.map(Some)
+}
+
+/// `server.listen(...)`: bind, report `'listening'`, start accepting.
+pub(super) fn listen(server_id: i64, target: ListenTarget, acceptor: Acceptor) {
+    let unbound = target.clone();
     let posted = on_loop(move || {
         // A `close()` that overtook a posted listen: never open the listener.
         if servers()
@@ -227,30 +283,15 @@ pub(super) fn listen(server_id: i64, host: String, port: u16, acceptor: Acceptor
         {
             return;
         }
-        let addrs: Vec<SocketAddr> = match (host.as_str(), port).to_socket_addrs() {
-            Ok(addrs) => addrs.collect(),
-            Err(error) => return bind_failed(server_id, format!("bind {bind}: {error}")),
-        };
-        // `TcpListener::bind(&str)` semantics: the first address that binds.
-        let mut last_error = None;
-        let mut bound = None;
-        for addr in addrs {
-            match tl::tcp_listen(tl_id(server_id), SUBSYSTEM, addr, BACKLOG, false, false) {
-                Ok(local) => {
-                    bound = Some(local);
-                    break;
-                }
-                Err(error) => last_error = Some(os_error_text(&error)),
-            }
-        }
-        let Some(local) = bound else {
-            let reason =
-                last_error.unwrap_or_else(|| "could not resolve to any address".to_string());
-            return bind_failed(server_id, format!("bind {bind}: {reason}"));
+        let local = match bind(tl_id(server_id), &target) {
+            Ok(local) => local,
+            Err(error) => return listen_failed(server_id, target, error),
         };
         if let Some(server) = servers().lock().unwrap().get_mut(&server_id) {
-            server.bound_port = local.port();
-            server.bound_host = local.ip().to_string();
+            if let Some(local) = local {
+                server.bound_port = local.port();
+                server.bound_host = local.ip().to_string();
+            }
             server.listener_open = true;
         }
         ACCEPTORS.with(|acceptors| acceptors.borrow_mut().insert(server_id, acceptor));
@@ -263,10 +304,8 @@ pub(super) fn listen(server_id: i64, host: String, port: u16, acceptor: Acceptor
         }
     });
     if !posted {
-        // This agent has no loop anywhere (a host where `Loop::new` failed):
-        // report it through the listener's own error path instead of running
-        // a second event loop.
-        bind_failed(server_id, format!("bind {refused}: ENOTSUP"));
+        // This agent has no loop anywhere (a host where `Loop::new` failed).
+        listen_failed(server_id, unbound, refused("ENOTSUP"));
     }
 }
 

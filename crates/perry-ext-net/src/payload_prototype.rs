@@ -586,7 +586,11 @@ pub(crate) unsafe extern "C" fn install_server(raw: *mut c_void) {
                 calls(field(this, once), this = this, args = [str("listening"), last_arg], if_callable = 1);
                 reads(field(arg(0), path), field(arg(0), host), field(arg(0), port),
                     field(arg(0), backlog), field(arg(0), exclusive),
-                    field(arg(0), ipv6Only), field(arg(0), reusePort));
+                    field(arg(0), ipv6Only), field(arg(0), reusePort), field(arg(0), signal));
+                coerce(arg(0), ShallowInspect);
+                // The signal closes this server, and 'close' forgets the signal.
+                calls(field(this, once), this = this, args = [str("close"), unknown]);
+                calls(field(this, close), this = this, args = []);
                 coerce(arg(1), ToPrimitive); coerce(arg(2), ToPrimitive);
                 calls(field(this, _listen2), this = this, args = [prim(str | null), prim(num),
                     prim(num), prim(num | bool), prim(undefined), prim(num | undefined)]);

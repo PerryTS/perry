@@ -1426,3 +1426,12 @@ fn a_failed_write_is_reported_after_what_the_peer_sent() {
     let _ = super::close(server);
     pump_until(|e| e.iter().filter(|e| e.kind == NET_CLOSED).count() == 2);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_path_in_a_missing_directory_is_refused_as_libuv_does() {
+    let _fixture = Fixture::start();
+    let path = std::env::temp_dir().join("perry-no-such-directory/s.sock");
+    let error = super::pipe_listen(1, SUBSYSTEM, &path, 128).expect_err("no directory");
+    assert_eq!((error.code, error.syscall), ("EACCES", "listen"));
+}
