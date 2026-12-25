@@ -27,6 +27,11 @@ does the same for a fixed-length source. Perry copies inline, borrowed or
 pinned bytes and the bytes of ArrayBuffer aliases over typed arrays. Changing
 the length copies the bytes that fit and zero-fills any extra space.
 
+Only a `WebAssembly.Memory` can detach its buffer. Calling `transfer()` or
+`transferToFixedLength()` on it throws `TypeError`. Passing it in the transfer
+list of `structuredClone()` or `postMessage()` throws `DataCloneError`.
+Use `memory.buffer.slice()` to get a transferable copy.
+
 A resizable ArrayBuffer (`new ArrayBuffer(len, { maxByteLength })`)
 reserves `maxByteLength` of address space once. `resize()` changes the
 length in place. Pages are touched as the buffer grows, and a shrink of 64 KiB or more

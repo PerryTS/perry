@@ -28,10 +28,9 @@ pub fn is_detached_buffer(addr: usize) -> bool {
     unsafe { (*super::store::header(super::store::owner(addr)))._reserved & DETACHED != 0 }
 }
 
-/// Node's `markAsUntransferable` (the Buffer pool among them): every
-/// user-reachable detach (`transfer`, N-API, host transfer) refuses it.
 pub(crate) fn is_untransferable_buffer(addr: usize) -> bool {
-    crate::clone_markers::is_untransferable(crate::value::js_nanbox_pointer(addr as i64))
+    super::store::is_wasm_memory_buffer(addr)
+        || crate::clone_markers::is_untransferable(crate::value::js_nanbox_pointer(addr as i64))
 }
 
 /// DetachArrayBuffer(buffer): idempotent.
@@ -209,7 +208,7 @@ pub(crate) fn array_buffer_transfer(addr: usize, args: &[f64], preserve_resizabi
         throw_type_error("ArrayBuffer has a detach key and cannot be transferred");
     }
     if is_untransferable_buffer(addr) {
-        throw_type_error("ArrayBuffer is not detachable and could not be cloned.");
+        throw_type_error(UNTRANSFERABLE_MESSAGE);
     }
     let old_len = unsafe { super::store::length(addr) } as i32;
     let new_len = requested_len.unwrap_or(old_len);
