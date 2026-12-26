@@ -111,6 +111,7 @@ impl Model {
             let a = self.atom("prototype");
             self.with_b(|m| builtins::tok_load(m, t, Key::Named(a), dst));
         }
+        self.with_b(|m| builtins::host_prototype_any(m, t, key, dst));
         let li = self.atom("lastIndex");
         if self.key_may_name(key, li) && self.regexp_last_index(t, li) {
             let f = self.field_r(t, li);

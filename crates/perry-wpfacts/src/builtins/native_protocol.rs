@@ -2341,32 +2341,43 @@ pub(crate) fn unresolved_namespace(m: &mut Model) -> Tok {
 }
 
 pub(crate) fn anon_tmpl(m: &mut Model, what: &'static str) -> Tok {
-    anon_tmpl_kind(m, what, false)
+    let site = m.anon_birth_site(what);
+    let kind = TmplKind::BObj {
+        module: u32::MAX,
+        site,
+        what,
+    };
+    anon_tmpl_kind(m, what, kind)
+}
+
+/// A runtime-born ordinary object (OrdinaryObjectCreate, ECMA-262 10.1.12),
+/// what `Object.create` makes, one per model; the caller gives its chain.
+pub(super) fn anon_ordinary_tmpl(m: &mut Model, what: &'static str) -> Tok {
+    let site = m.anon_birth_site(what);
+    let kind = TmplKind::ObjCreate {
+        module: u32::MAX,
+        site,
+    };
+    anon_tmpl_kind(m, what, kind)
 }
 
 /// A runtime-born ordinary Array (`TmplKind::Arr`), one per model.
 pub(super) fn anon_arr_tmpl(m: &mut Model, what: &'static str) -> Tok {
-    anon_tmpl_kind(m, what, true)
+    let site = m.anon_birth_site(what);
+    let kind = TmplKind::Arr {
+        module: u32::MAX,
+        site,
+        hole_free: false,
+        plain: false,
+    };
+    anon_tmpl_kind(m, what, kind)
 }
 
-fn anon_tmpl_kind(m: &mut Model, what: &'static str, arr: bool) -> Tok {
-    let site = m.anon_birth_site(what);
+fn anon_tmpl_kind(m: &mut Model, what: &'static str, kind: TmplKind) -> Tok {
     let tm = m.tmpls.len() as TmplId;
+    let open = matches!(kind, TmplKind::ObjCreate { .. });
     m.tmpls.push(Template {
-        kind: if arr {
-            TmplKind::Arr {
-                module: u32::MAX,
-                site,
-                hole_free: false,
-                plain: false,
-            }
-        } else {
-            TmplKind::BObj {
-                module: u32::MAX,
-                site,
-                what,
-            }
-        },
+        kind,
         display: what.to_string(),
         birth_keys: vec![],
         definite: vec![],
@@ -2378,7 +2389,8 @@ fn anon_tmpl_kind(m: &mut Model, what: &'static str, arr: bool) -> Tok {
         ctor: None,
         native_parent: None,
         accessor_keys: vec![],
-        has_computed_members: false,
+        // Open, as `Object.create`'s layout.
+        has_computed_members: open,
         named_writes: false,
         field_init: None,
         proto_members: vec![],
