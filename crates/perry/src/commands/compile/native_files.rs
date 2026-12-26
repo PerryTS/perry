@@ -2,10 +2,11 @@
 //! the modules regular files import only call into that object.
 
 use super::collect_modules::ModuleWalk;
-use super::types::CompilationContext;
+use super::types::{CompilationContext, CompileArgs};
 use anyhow::{anyhow, bail, Context, Result};
 use object::{Object, ObjectSymbol};
 use perry_api_manifest::{NativeAbiType, NativeHandleAbi, NativeHandleThreadAffinity};
+use perry_codegen::native_mode::Sanitizer;
 use perry_hir::native_mode::{self, ir::Scalar, EntryType, Library, SourceFile};
 use perry_parser::reads;
 use std::collections::BTreeMap;
@@ -209,6 +210,49 @@ pub(crate) fn signatures(
         .collect())
 }
 
+/// Why `--native-sanitize` cannot build this, if it cannot. A library has no
+/// program of its own to put the sanitizer into, and the libraries of a
+/// sanitizer are those of the clang of this system.
+fn sanitizer_refusal(
+    is_debug: bool,
+    output_type: &str,
+    target: Option<&str>,
+    is_windows: bool,
+) -> Option<String> {
+    if is_debug {
+        let advice = "build the program once with each";
+        Some(format!("cannot be combined with --native-debug: {advice}"))
+    } else if is_windows || target.is_some_and(|target| target.contains("windows")) {
+        Some("is not available for Windows yet".to_string())
+    } else if output_type != "executable" {
+        Some(format!(
+            "is for programs: `--output-type {output_type}` is not built with a sanitizer"
+        ))
+    } else if target.is_some() {
+        Some("builds a program for this system only: leave out --target".to_string())
+    } else {
+        None
+    }
+}
+
+/// Refuses what `--native-sanitize` cannot build, before anything is compiled.
+pub(crate) fn check_sanitizer(args: &CompileArgs) -> Result<()> {
+    let Some(sanitizer) = &args.native_sanitize else {
+        return Ok(());
+    };
+    let (output_type, target) = (args.output_type.as_str(), args.target.as_deref());
+    match sanitizer_refusal(args.native_debug, output_type, target, cfg!(windows)) {
+        Some(reason) => bail!("--native-sanitize {sanitizer} {reason}"),
+        None => Ok(()),
+    }
+}
+
+/// The sanitizer that watches the native files of this program, if it has
+/// native files and one was asked for.
+pub(crate) fn sanitizer(ctx: &CompilationContext) -> Option<Sanitizer> {
+    ctx.native_sanitize.filter(|_| !ctx.native_files.is_empty())
+}
+
 /// What the native files of a program are compiled to.
 pub(crate) struct Compiled {
     pub object: Vec<u8>,
@@ -235,11 +279,12 @@ fn compile(
     if module.has_threads && triple.contains("windows") {
         bail!("`thread` and `join` of native files are not available for Windows yet");
     }
-    let ir = perry_codegen::native_mode::emit(&module, &triple);
-    let object =
-        perry_codegen::linker::compile_native_mode_object(ir, target.and(Some(triple.as_str())))
-            .context("compiling the native files")?;
-    check_symbols(&object, ctx.native_debug, module.has_threads)?;
+    let sanitizer = sanitizer(ctx);
+    let ir = perry_codegen::native_mode::emit_watched(&module, &triple, sanitizer);
+    let target = target.and(Some(triple.as_str()));
+    let object = perry_codegen::linker::compile_native_mode_object(ir, target, sanitizer)
+        .context("compiling the native files")?;
+    check_symbols(&object, ctx.native_debug, module.has_threads, sanitizer)?;
     let c_functions = module.functions.into_iter().filter(|f| f.is_c_function);
     Ok(Compiled {
         object,
@@ -396,9 +441,20 @@ fn is_known_symbol(name: &str, is_debug: bool, has_threads: bool) -> bool {
         || (has_threads && THREAD_FUNCTIONS.contains(&name))
 }
 
+/// Whether the library of this sanitizer has the name: the code it watches
+/// calls that library, and no other code does.
+fn is_of_sanitizer(name: &str, sanitizer: Option<Sanitizer>) -> bool {
+    sanitizer.is_some_and(|sanitizer| sanitizer.provides(name))
+}
+
 /// Native code calls only native code: anything else an object needs would
 /// bring in the runtime.
-fn check_symbols(object: &[u8], is_debug: bool, has_threads: bool) -> Result<()> {
+fn check_symbols(
+    object: &[u8],
+    is_debug: bool,
+    has_threads: bool,
+    sanitizer: Option<Sanitizer>,
+) -> Result<()> {
     let object = object::File::parse(object)?;
     let is_macho = object.format() == object::BinaryFormat::MachO;
     for symbol in object.symbols().filter(|symbol| symbol.is_undefined()) {
@@ -407,7 +463,7 @@ fn check_symbols(object: &[u8], is_debug: bool, has_threads: bool) -> Result<()>
             true => name.strip_prefix('_').unwrap_or(name),
             false => name,
         };
-        if !is_known_symbol(name, is_debug, has_threads) {
+        if !is_known_symbol(name, is_debug, has_threads) && !is_of_sanitizer(name, sanitizer) {
             bail!("native code must not need `{name}`; this is an error in Perry");
         }
     }
@@ -416,7 +472,8 @@ fn check_symbols(object: &[u8], is_debug: bool, has_threads: bool) -> Result<()>
 
 #[cfg(test)]
 mod tests {
-    use super::{is_known_symbol, native_triple, taken};
+    use super::{is_known_symbol, is_of_sanitizer, native_triple, sanitizer_refusal, taken};
+    use perry_codegen::native_mode::Sanitizer;
 
     #[test]
     fn only_a_program_with_threads_may_need_the_functions_for_them() {
@@ -441,6 +498,68 @@ mod tests {
         assert!(is_known_symbol("sched_yield", true, true));
         assert!(!is_known_symbol("sched_yield", false, true));
         assert_eq!(taken("sched_yield"), Some("a function of the C library"));
+    }
+
+    #[test]
+    fn only_watched_code_may_call_the_library_of_its_sanitizer() {
+        let (thread, address) = (Some(Sanitizer::Thread), Some(Sanitizer::Address));
+        for name in ["__tsan_read4", "__tsan_func_entry", "__tsan_init"] {
+            assert!(is_of_sanitizer(name, thread), "{name}");
+            assert!(!is_of_sanitizer(name, address), "{name}");
+            assert!(!is_of_sanitizer(name, None), "{name}");
+            assert!(!is_known_symbol(name, true, true), "{name}");
+        }
+        for name in [
+            "__asan_init",
+            "__asan_report_load4",
+            "__asan_memset",
+            "__start_asan_globals",
+            "__stop_asan_globals",
+            "__cxa_atexit",
+            "__dso_handle",
+        ] {
+            assert!(is_of_sanitizer(name, address), "{name}");
+            assert!(!is_of_sanitizer(name, thread), "{name}");
+            assert!(!is_of_sanitizer(name, None), "{name}");
+            assert!(!is_known_symbol(name, true, true), "{name}");
+        }
+        // Nothing else comes with a sanitizer.
+        for name in [
+            "realloc",
+            "pthread_mutex_lock",
+            "__msan_init",
+            "js_array_push",
+        ] {
+            assert!(!is_of_sanitizer(name, thread), "{name}");
+            assert!(!is_of_sanitizer(name, address), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_sanitizer_builds_a_program_for_this_system_and_nothing_else() {
+        let refusal = |is_debug, output_type, target, is_windows| {
+            sanitizer_refusal(is_debug, output_type, target, is_windows).unwrap_or_default()
+        };
+        assert_eq!(sanitizer_refusal(false, "executable", None, false), None);
+        let debug = refusal(true, "executable", None, false);
+        assert!(
+            debug.starts_with("cannot be combined with --native-debug"),
+            "{debug}"
+        );
+        for target in [None, Some("windows")] {
+            let windows = refusal(false, "executable", target, target.is_none());
+            assert_eq!(windows, "is not available for Windows yet");
+        }
+        for output_type in ["cdylib", "cstaticlib", "dylib", "staticlib"] {
+            let library = refusal(false, output_type, None, false);
+            assert!(library.starts_with("is for programs: "), "{library}");
+            assert!(library.contains(output_type), "{library}");
+        }
+        let other = refusal(false, "executable", Some("linux-aarch64"), false);
+        assert!(
+            other.starts_with("builds a program for this system only"),
+            "{other}"
+        );
     }
 
     #[test]
