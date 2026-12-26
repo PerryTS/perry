@@ -55,6 +55,44 @@ where
     }
 }
 
+/// What a module adds to the scope the program's imports resolve in, before
+/// it is folded into the program.
+#[derive(Clone, Copy)]
+pub(super) struct Adds<'b> {
+    pub(super) compile_package_dirs: &'b BTreeSet<PathBuf>,
+    pub(super) solid_client: bool,
+}
+
+impl Adds<'_> {
+    pub(super) fn nothing() -> Self {
+        static NONE: BTreeSet<PathBuf> = BTreeSet::new();
+        Adds {
+            compile_package_dirs: &NONE,
+            solid_client: false,
+        }
+    }
+
+    pub(super) fn is_nothing(&self) -> bool {
+        self.compile_package_dirs.is_empty() && !self.solid_client
+    }
+}
+
+fn resolved(
+    ctx: &CompilationContext,
+    key: &(String, PathBuf),
+    importer: &Path,
+    adds: Adds<'_>,
+) -> Resolved {
+    // The answers of the modules before one that changes the conditions are
+    // void for it.
+    let known = ctx.resolve_cache.get(key).filter(|_| !adds.solid_client);
+    known.cloned().unwrap_or_else(|| {
+        ResolveScope::of(ctx)
+            .with(adds.compile_package_dirs, adds.solid_client)
+            .resolve(&key.0, importer)
+    })
+}
+
 /// The sizes of a collected module's export list.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ExportCounts {
@@ -391,36 +429,48 @@ impl<'a> WalkView<'a> {
     // How imports resolve.
 
     /// Where `source` in a module of the folder in `key` leads: the answer an
-    /// earlier module got, or a new one in the scope the program has. `known`
-    /// is the answer when the module that asks has it already.
-    pub(super) fn resolve(
+    /// earlier module got, or a new one in the scope the program has with what
+    /// the asking module `adds`. Whoever uses the answer notes it
+    /// ([`Self::note_import`]): that question covers the files read here, so
+    /// it does not matter which module is the first to resolve an edge.
+    pub(super) fn look_up(
         &self,
         key: &(String, PathBuf),
         importer: &Path,
-        known: Option<&Resolved>,
+        adds: Adds<'_>,
     ) -> Resolved {
-        type Asked = ((String, PathBuf), PathBuf);
-        fn resolved(ctx: &CompilationContext, (key, importer): &Asked) -> Resolved {
-            match ctx.resolve_cache.get(key) {
-                Some(known) => known.clone(),
-                None => ResolveScope::of(ctx).resolve(&key.0, importer),
-            }
-        }
-        let asked = (key.clone(), importer.to_owned());
-        let answer = known.cloned().unwrap_or_else(|| resolved(self.ctx, &asked));
-        if reads::capturing() {
-            self.note(asked, digest_of_text(&answer), |ctx, asked| {
-                digest_of_text(&resolved(ctx, asked))
-            });
-        }
-        answer
+        reads::within_question(|| resolved(self.ctx, key, importer, adds))
     }
 
-    /// The scope for a module that adds to it: all it reads of the program.
-    pub(super) fn resolve_scope(&self) -> ResolveScope<'a> {
-        self.solid_client();
-        self.compile_package_dirs();
-        ResolveScope::of(self.ctx)
+    /// The module rests on `answer`, which [`Self::look_up`] gave.
+    pub(super) fn note_import(
+        &self,
+        key: &(String, PathBuf),
+        importer: &Path,
+        adds: Adds<'_>,
+        answer: &Resolved,
+    ) {
+        type Edge = (
+            (String, PathBuf),
+            PathBuf,
+            Option<(BTreeSet<PathBuf>, bool)>,
+        );
+        if !reads::capturing() {
+            return;
+        }
+        let own =
+            (!adds.is_nothing()).then(|| (adds.compile_package_dirs.clone(), adds.solid_client));
+        let edge: Edge = (key.clone(), importer.to_owned(), own);
+        self.note(edge, digest_of_text(answer), |ctx, (key, importer, own)| {
+            let adds = match own {
+                Some((dirs, solid)) => Adds {
+                    compile_package_dirs: dirs,
+                    solid_client: *solid,
+                },
+                None => Adds::nothing(),
+            };
+            digest_of_text(&resolved(ctx, key, importer, adds))
+        });
     }
 
     /// The answer an earlier module got.

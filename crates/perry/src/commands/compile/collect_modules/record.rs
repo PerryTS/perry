@@ -237,11 +237,27 @@ pub(crate) struct WalkRecords {
     /// What the file system answers in this build.
     files: Answers,
     taken_over: usize,
+    /// No module uses what another one found ([`Self::reference`]).
+    apart: bool,
     /// Per question whose answer moved: the stages done again for it.
     redone: BTreeMap<String, usize>,
 }
 
 impl WalkRecords {
+    /// For the collection others are compared with. Each module makes the
+    /// findings it uses itself, so its record has every question it rests on,
+    /// whatever a shared finding would leave out.
+    pub(crate) fn reference() -> Self {
+        Self {
+            apart: true,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn is_apart(&self) -> bool {
+        self.apart
+    }
+
     /// The records of a build that may take over what `earlier` ones did.
     pub(crate) fn after(earlier: HashMap<StageKey, ModuleRecord>) -> Self {
         Self {
@@ -741,7 +757,11 @@ impl Check {
     }
 }
 
-/// The stages of `first` a rebuild that is `again` could not take over.
+/// The stages whose records differ between `first`, a build that may have taken
+/// some over, and `again`, the same program collected from nothing (for all
+/// that is missing: as [`WalkRecords::reference`]). The
+/// questions of a stage are compared as a set, in both directions. One `first`
+/// lacks is the worse: no rebuild notices when its answer changes.
 pub(crate) fn differences(first: &WalkRecords, again: &WalkRecords) -> Vec<String> {
     /// The answers of a log by question; two of one question are both kept.
     fn answers(record: &ModuleRecord) -> BTreeMap<String, HashSet<Vec<u8>>> {
@@ -787,10 +807,12 @@ pub(crate) fn differences(first: &WalkRecords, again: &WalkRecords) -> Vec<Strin
         if one.class_ids != two.class_ids {
             reasons.push("class ids".to_owned());
         }
-        let then = answers(two);
-        for (question, answer) in answers(one) {
-            match then.get(&question) {
-                Some(other) if *other == answer => {}
+        let (now, then) = (answers(one), answers(two));
+        let missing = then.keys().filter(|question| !now.contains_key(*question));
+        reasons.extend(missing.map(|question| format!("missing question: {question}")));
+        for (question, answer) in &now {
+            match then.get(question) {
+                Some(other) if other == answer => {}
                 Some(_) => reasons.push(format!("other answer: {question}")),
                 None => reasons.push(format!("not asked again: {question}")),
             }
@@ -856,9 +878,17 @@ mod tests {
         dir: &Path,
         earlier: HashMap<StageKey, ModuleRecord>,
     ) -> (CompilationContext, WalkRecords) {
+        collected(dir, WalkRecords::after(earlier))
+    }
+
+    fn reference(dir: &Path) -> (CompilationContext, WalkRecords) {
+        collected(dir, WalkRecords::reference())
+    }
+
+    fn collected(dir: &Path, records: WalkRecords) -> (CompilationContext, WalkRecords) {
         reads::begin_build();
         let mut ctx = CompilationContext::new(dir.to_owned());
-        ctx.walk_records = Some(Box::new(WalkRecords::after(earlier)));
+        ctx.walk_records = Some(Box::new(records));
         super::super::collect_modules(
             &dir.join("main.ts"),
             &mut ctx,
@@ -1025,7 +1055,7 @@ mod tests {
         assert_eq!(edited.taken_over, 2, "{:?}", edited.redone);
         assert_eq!(warnings(&edited), expected);
         assert_eq!(
-            differences(&edited, &recorded(&dir).1),
+            differences(&edited, &reference(&dir).1),
             Vec::<String>::new()
         );
     }
@@ -1049,7 +1079,7 @@ mod tests {
 
         let (_ctx, same) = rebuilt(&dir, first.for_next(true));
         assert_eq!(same.taken_over, 6, "{:?}", same.redone);
-        assert_eq!(differences(&same, &recorded(&dir).1), Vec::<String>::new());
+        assert_eq!(differences(&same, &reference(&dir).1), Vec::<String>::new());
 
         write(
             "b.ts",
@@ -1057,7 +1087,7 @@ mod tests {
         );
         let (_ctx, edited) = rebuilt(&dir, same.for_next(true));
         assert_eq!(
-            differences(&edited, &recorded(&dir).1),
+            differences(&edited, &reference(&dir).1),
             Vec::<String>::new()
         );
         // Both stages of `b`, and `main`, which takes its candidate.
@@ -1066,7 +1096,10 @@ mod tests {
         // A new class moves the ids of the classes after it.
         write("a.ts", "export class First { one() { return 1; } }\n");
         let (_ctx, class) = rebuilt(&dir, edited.for_next(true));
-        assert_eq!(differences(&class, &recorded(&dir).1), Vec::<String>::new());
+        assert_eq!(
+            differences(&class, &reference(&dir).1),
+            Vec::<String>::new()
+        );
     }
 
     /// `barrel` and `inner` re-export each other. `inner` rests on the summary
@@ -1104,12 +1137,16 @@ mod tests {
         );
         let same_as_anew = |earlier: WalkRecords| {
             let (ctx, records) = rebuilt(&dir, earlier.for_next(true));
-            let (anew, full) = recorded(&dir);
+            let (anew, full) = reference(&dir);
             assert_eq!(differences(&records, &full), Vec::<String>::new());
             assert_eq!(ctx.resolve_cache, anew.resolve_cache);
             records
         };
         let (_ctx, first) = recorded(&dir);
+        assert_eq!(
+            differences(&first, &reference(&dir).1),
+            Vec::<String>::new()
+        );
         let same = same_as_anew(first);
         assert_eq!(same.taken_over, same.modules.len(), "{:?}", same.redone);
 
@@ -1122,5 +1159,114 @@ mod tests {
         let moved = same_as_anew(edited);
         manifest("x.js");
         same_as_anew(moved);
+    }
+
+    /// `log` without the questions `dropped` names, shared parts included.
+    fn without(log: &[Entry], dropped: &impl Fn(&str) -> bool) -> Vec<Entry> {
+        let kept = log.iter().filter_map(|entry| match entry {
+            Entry::File(read) if dropped(&format!("{:?}", read.ask)) => None,
+            Entry::State(question, _) if dropped(&question.name()) => None,
+            Entry::Shared(part) => Some(Entry::Shared(without(part, dropped).into())),
+            entry => Some(entry.clone()),
+        });
+        kept.collect()
+    }
+
+    #[test]
+    fn a_question_a_kept_record_lacks_is_reported_though_nothing_else_differs() {
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = scratch.path().canonicalize().unwrap();
+        let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+        write("b.ts", "export function one() { return 1; }\n");
+        write(
+            "main.ts",
+            "import { one } from './b';\nconsole.log(one());\n",
+        );
+        let question = |record: &ModuleRecord, name: &str| {
+            let mut found = false;
+            each(&record.log, &mut HashSet::new(), &mut |entry| {
+                found |= match entry {
+                    Entry::File(read) => format!("{:?}", read.ask) == name,
+                    Entry::State(question, _) => question.name().contains(name),
+                    Entry::Shared(_) | Entry::Told(_) => false,
+                }
+            });
+            found
+        };
+        for (stage, name) in [(Stage::Enter, "Bytes"), (Stage::Finish, "walk_view.rs")] {
+            let mut kept = recorded(&dir).1.for_next(true);
+            let key = (1, stage, dir.join("b.ts"));
+            let record = kept.get_mut(&key).unwrap();
+            assert!(question(record, name));
+            record.log = without(&record.log, &|asked| asked.contains(name));
+            let (_ctx, records) = rebuilt(&dir, kept);
+            assert_eq!(records.taken_over, records.modules.len());
+            let found = differences(&records, &reference(&dir).1);
+            assert_eq!(found.len(), 1, "{found:?}");
+            assert!(found[0].contains("b.ts"), "{found:?}");
+            assert!(found[0].contains("missing question: "), "{found:?}");
+            assert!(found[0].contains(name), "{found:?}");
+        }
+    }
+
+    /// What a module asks does not depend on which module came first: neither
+    /// to a package, nor to an edge of their folder, nor to a tree of
+    /// re-exports, one with a cycle included.
+    #[test]
+    fn the_questions_of_a_module_do_not_depend_on_who_came_first() {
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = scratch.path().canonicalize().unwrap();
+        let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+        std::fs::create_dir_all(dir.join("node_modules/dep")).unwrap();
+        write("package.json", r#"{"name":"app","type":"module"}"#);
+        write(
+            "node_modules/dep/package.json",
+            r#"{"name":"dep","version":"1.0.0","type":"module","main":"x.js"}"#,
+        );
+        write("node_modules/dep/x.js", "export const f = 1;\n");
+        write("base.ts", "export const base = 1;\n");
+        write("left.ts", "export * from './base';\nexport * from 'dep';\n");
+        write(
+            "right.ts",
+            "export * from './base';\nexport * from './left';\n",
+        );
+        write("ring.ts", "export * from './back';\nexport const r = 1;\n");
+        write(
+            "back.ts",
+            "export * from './ring';\nexport * from './base';\n",
+        );
+        write(
+            "one.ts",
+            "export * from './left';\nexport * from './back';\nexport const o = 1;\n",
+        );
+        write(
+            "two.ts",
+            "export * from './right';\nexport * from './ring';\nexport const t = 1;\n",
+        );
+        let main = |order: [&str; 4]| {
+            let imports = order.map(|name| match name {
+                "one" => "import { o, r } from './one';\n",
+                "two" => "import { t, base } from './two';\n",
+                "dep" => "import { f } from 'dep';\n",
+                _ => "import { r as back } from './back';\n",
+            });
+            let used = "console.log(o, r, t, base, f, back);\n";
+            write("main.ts", &(imports.concat() + used));
+        };
+        let orders = [
+            ["one", "two", "dep", "back"],
+            ["two", "one", "dep", "back"],
+            ["dep", "back", "two", "one"],
+            ["back", "one", "dep", "two"],
+            ["one", "two", "dep", "back"],
+        ];
+        let mut kept = HashMap::new();
+        for order in orders {
+            main(order);
+            let (_ctx, records) = rebuilt(&dir, kept);
+            let (_ctx, full) = reference(&dir);
+            assert_eq!(differences(&records, &full), Vec::<String>::new());
+            kept = records.for_next(true);
+        }
     }
 }
