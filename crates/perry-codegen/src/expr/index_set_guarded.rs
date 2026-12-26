@@ -334,17 +334,22 @@ pub(super) enum AppendGrow {
     /// property, a capture): the exact store has no binding to heal either.
     Forwarded,
     /// Grow, and write the grown head back to local `id` through the exact
-    /// store's chain (`index_set::emit_local_head_writeback`).
+    /// store's chain (`index_set_head::emit_local_head_writeback`).
     Local(u32),
+    /// [`Self::Local`] where the operands may have assigned the local since
+    /// the receiver was read (`index_set_head::may_assign`): the head goes back
+    /// only while the local still holds the receiver.
+    LocalIfHeld(u32),
 }
 
 impl AppendGrow {
     /// The grow for a receiver expression: its binding when it is a local.
-    pub(super) fn for_receiver(object: &perry_hir::Expr) -> Self {
+    pub(super) fn for_receiver(object: &perry_hir::Expr, may_assign: bool) -> Self {
         if !super::array_push::grow_for_push_enabled() {
             return Self::Off;
         }
         match object {
+            perry_hir::Expr::LocalGet(id) if may_assign => Self::LocalIfHeld(*id),
             perry_hir::Expr::LocalGet(id) => Self::Local(*id),
             _ => Self::Forwarded,
         }
@@ -551,6 +556,12 @@ pub(super) fn emit_guarded_inbounds_array_store_keyed(
             blk.cond_br(&can_grow, &call_label, &slow_label);
         }
         ctx.current_block = call_idx;
+        let unchanged = match append_grow {
+            AppendGrow::LocalIfHeld(id) => {
+                Some(super::index_set_head::still_holds(ctx, id, arr_box)?)
+            }
+            _ => None,
+        };
         let grown = {
             let blk = ctx.block();
             let grown = blk.call(
@@ -563,8 +574,13 @@ pub(super) fn emit_guarded_inbounds_array_store_keyed(
             grown
         };
         ctx.current_block = grown_idx;
-        if let AppendGrow::Local(id) = append_grow {
-            super::index_set::emit_local_head_writeback(ctx, id, &grown)?;
+        if let AppendGrow::Local(id) | AppendGrow::LocalIfHeld(id) = append_grow {
+            super::index_set_head::emit_local_head_writeback(
+                ctx,
+                id,
+                unchanged.as_deref(),
+                &grown,
+            )?;
         }
         // The grown head has room, the copied `_reserved` facts and holes in
         // `[length, capacity)`: the in-capacity append below stores into it.
