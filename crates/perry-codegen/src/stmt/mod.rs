@@ -52,6 +52,7 @@ mod fn_base_tests;
 mod held_len;
 mod if_stmt;
 pub(crate) mod indexed_owner_loop;
+mod iterator_record;
 mod let_buffer_views;
 mod let_object_facts;
 mod let_scalar_new;
