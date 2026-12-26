@@ -156,6 +156,11 @@ pub(crate) struct OpenState {
     /// A user aggregate is registered: resetting or finalizing a statement
     /// stopped on a row may then call into JS.
     pub(crate) has_aggregates: Cell<bool>,
+    /// Bumped by `deserialize()`; an iterator is valid while it matches.
+    pub(crate) image: Cell<u64>,
+    /// The statement `deserialize()` is resetting: its aggregates' callbacks
+    /// may not use it.
+    pub(crate) resetting: Cell<*mut ffi::sqlite3_stmt>,
 }
 
 /// The open connection. The C resource is released in `Drop` before the
@@ -495,6 +500,8 @@ unsafe fn open_db(this: f64, cfg: DbConfig) {
         state: Rc::new(OpenState {
             live: Cell::new(true),
             has_aggregates: Cell::new(false),
+            image: Cell::new(0),
+            resetting: Cell::new(std::ptr::null_mut()),
         }),
         in_authorizer: false,
     };
@@ -974,10 +981,51 @@ extern "C" fn db_deserialize_thunk(_c: *const ClosureHeader, this: JsThis, image
         let this = scope.root_nanbox_f64(this.as_f64());
         db_payload(this.get_nanbox_f64());
         let bytes = sqlite_image_bytes(image);
+        if native_payload::in_call(this.get_nanbox_f64(), &DB_FAMILY) {
+            throw_invalid_state("database cannot be deserialized while in a callback");
+        }
+        reset_stopped_statements(this.get_nanbox_f64());
         let raw = db_payload(this.get_nanbox_f64()).raw;
         sqlite_deserialize_main(raw, &bytes);
     }
     undefined_f64()
+}
+
+/// End every open iterator of the database: a statement stopped on a row
+/// locks it. Call it outside every guard, where no statement is mid-step.
+unsafe fn reset_stopped_statements(db: f64) {
+    let open = db_payload(db);
+    let (raw, state) = (open.raw, open.state.clone());
+    state.image.set(state.image.get() + 1);
+    let next = |stmt| {
+        let mut stmt = ffi::sqlite3_next_stmt(raw, stmt);
+        while !stmt.is_null() && ffi::sqlite3_stmt_busy(stmt) == 0 {
+            stmt = ffi::sqlite3_next_stmt(raw, stmt);
+        }
+        stmt
+    };
+    let mut stopped = 0;
+    let mut stmt = next(std::ptr::null_mut());
+    while !stmt.is_null() {
+        stopped += 1;
+        stmt = next(stmt);
+    }
+    let (_, end) = guarded(db, || {
+        // Aggregates call back into JS, which may finalize or stop other
+        // statements: search again each time, a bounded number of times.
+        for _ in 0..stopped {
+            let stmt = next(std::ptr::null_mut());
+            if stmt.is_null() {
+                break;
+            }
+            state.resetting.set(stmt);
+            ffi::sqlite3_reset(stmt);
+            state.resetting.set(std::ptr::null_mut());
+        }
+    });
+    if let Err(end) = end {
+        throw_call_end(end);
+    }
 }
 
 /// Take `count` consecutive callback indices and a userdata site for the

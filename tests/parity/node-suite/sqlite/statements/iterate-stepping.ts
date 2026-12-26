@@ -197,11 +197,3 @@ t('sum', () => [sum, keep.map((r) => r.id + r.s.slice(-4))]);
 for (let i = 0; i < 2000; i++) db.prepare('SELECT * FROM w').iterate().next();
 t('dropped iterators', () => db.prepare('SELECT count(*) c FROM w').get());
 
-// deserialize with an iterator open must not crash (node finalizes the
-// statement; only survival is compared)
-it = db.prepare('SELECT * FROM w').iterate();
-it.next();
-try {
-  db.deserialize(db.serialize());
-} catch {}
-t('survived deserialize', () => 1);

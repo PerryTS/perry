@@ -115,6 +115,8 @@ impl Drop for NodeStmt {
 
 pub(crate) struct NodeStmtIter {
     epoch: u64,
+    /// `OpenState::image` when it was created.
+    image: u64,
     index: u32,
     done: bool,
     /// Rows come from stepping the statement's own `sqlite3_stmt`; otherwise
@@ -179,6 +181,9 @@ unsafe fn live_stmt<'a>(this: f64) -> (&'a mut NodeStmt, f64) {
         Err(PayloadMiss::Closed) => throw_invalid_state("statement has been finalized"),
         Err(PayloadMiss::Foreign) => throw_illegal_invocation(),
     };
+    if !stmt.raw.is_null() && stmt.conn.resetting.get() == stmt.raw {
+        throw_invalid_state("statement is already being executed");
+    }
     let db = native_payload::state_get(this, &STMT_FAMILY, b"db");
     match native_payload::payload_mut::<NodeDb>(db, &DB_FAMILY) {
         Ok(open) if open.serial == stmt.serial && open.in_authorizer => throw_in_authorizer(),
@@ -604,11 +609,12 @@ extern "C" fn stmt_iterate_thunk(_c: *const ClosureHeader, this: JsThis, params:
         });
         let rows = scope.root_nanbox_f64(rows);
         let (stmt, _) = live_stmt(this_root.get_nanbox_f64());
-        let epoch = stmt.epoch;
+        let (epoch, image) = (stmt.epoch, stmt.conn.image.get());
         native_payload::alloc_with_state(
             &ITER_FAMILY,
             NodeStmtIter {
                 epoch,
+                image,
                 index: 0,
                 done: false,
                 stepping,
@@ -844,7 +850,7 @@ extern "C" fn iter_next_thunk(_c: *const ClosureHeader, this: JsThis) -> f64 {
             Err(PayloadMiss::Closed) => return done_result(),
             Err(PayloadMiss::Foreign) => throw_illegal_invocation(),
         };
-        let (expected, done, stepping) = (iter.epoch, iter.done, iter.stepping);
+        let (expected, image, done, stepping) = (iter.epoch, iter.image, iter.done, iter.stepping);
         let scope = RuntimeHandleScope::new();
         let this = scope.root_nanbox_f64(this);
         let stmt_value = native_payload::state_get(this.get_nanbox_f64(), &ITER_FAMILY, b"stmt");
@@ -859,6 +865,9 @@ extern "C" fn iter_next_thunk(_c: *const ClosureHeader, this: JsThis) -> f64 {
             throw_invalid_state("iterator was invalidated");
         }
         if stepping {
+            if stmt.conn.image.get() != image {
+                throw_invalid_state("statement has been finalized");
+            }
             return iter_step(&this, stmt, db);
         }
         let rows = native_payload::state_get(this.get_nanbox_f64(), &ITER_FAMILY, b"rows");
