@@ -2153,8 +2153,8 @@ pub(crate) use state_record::{
 };
 mod write_state;
 pub use constructors::{init_transform_in_place, init_writable_payload_in_place};
-pub(crate) use write_state::queue_refused_write;
 use write_state::*;
+pub(crate) use write_state::{queue_refused_write, queue_write_callback};
 
 #[cfg(test)]
 mod readable_eof_tests;

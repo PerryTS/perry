@@ -974,14 +974,19 @@ fn maybe_close_stream(id: usize, force: bool) {
     release_stream_roots(id);
 }
 
+/// Any function: a Proxy of one too, which has no closure to call directly.
+fn is_write_callback(value: f64) -> bool {
+    crate::proxy_hooks::proxy_wraps_callable(value)
+}
+
 fn normalize_write_args(chunk: f64, encoding: f64, cb: f64) -> (Option<f64>, Option<f64>) {
-    if is_callable_value(chunk) {
+    if is_write_callback(chunk) {
         return (None, Some(chunk));
     }
-    if is_callable_value(encoding) {
+    if is_write_callback(encoding) {
         return (Some(chunk), Some(encoding));
     }
-    let callback = if is_callable_value(cb) {
+    let callback = if is_write_callback(cb) {
         Some(cb)
     } else {
         None
@@ -1039,20 +1044,18 @@ fn write_to_stream_fd(id: usize, bytes: &[u8]) -> Result<(), String> {
 }
 
 fn call_stream_callback0(callback: f64) {
-    if is_callable_value(callback) {
-        let cb_ptr = extract_closure_ptr(callback);
-        if !cb_ptr.is_null() {
-            crate::closure::js_closure_call0(cb_ptr, crate::closure::plain_call_receiver());
-        }
-    }
+    call_write_callback(callback, &[]);
 }
 
 fn call_stream_callback1(callback: f64, arg: f64) {
-    if is_callable_value(callback) {
-        let cb_ptr = extract_closure_ptr(callback);
-        if !cb_ptr.is_null() {
-            crate::closure::js_closure_call1(cb_ptr, crate::closure::plain_call_receiver(), arg);
-        }
+    call_write_callback(callback, &[arg]);
+}
+
+fn call_write_callback(callback: f64, args: &[f64]) {
+    if is_write_callback(callback) {
+        let this = crate::closure::plain_call_receiver();
+        // SAFETY: `callback` is a function, and `args` outlives the call.
+        unsafe { crate::closure::js_native_call_value(callback, this, args.as_ptr(), args.len()) };
     }
 }
 
@@ -1277,7 +1280,7 @@ pub(crate) extern "C" fn write_stream_close_impl(
 
 /// `process.nextTick(callback, err)` for a write after `end()` or `destroy()`.
 fn refuse_write(id: usize, callback: f64) {
-    if is_callable_value(callback) {
+    if is_write_callback(callback) {
         let ended = STREAM_REGISTRY.with(|registry| {
             let registry = registry.borrow();
             registry.get(&id).is_some_and(|state| state.ended)

@@ -69,12 +69,15 @@ extern "C" fn ns_readable_source_iterator_fulfilled(
     });
     let iterator = || rooted.get_nanbox_f64();
     if done {
-        // `destroy()` closed the source under this read, which is no end of the data.
+        // `destroy()` closed the source under this read, which is no end of the
+        // data. Of several reads the first one tells it: the rest are done.
         let cut = get_hidden_value(
             iterator(),
             crate::runtime_state_key!(READABLE_ITERATOR_STREAM_KEY),
         )
-        .filter(|stream| stream_destroyed(*stream));
+        .filter(|stream| {
+            iterator_source_was_cut(iterator(), *stream) && !iterator_is_done(iterator())
+        });
         if let Some(stream) = cut {
             let reason = errored_value(stream).unwrap_or_else(pipeline_premature_close_error);
             iterator_mark_done(iterator());
@@ -103,6 +106,10 @@ extern "C" fn ns_readable_source_iterator_rejected(
     reason: f64,
 ) -> f64 {
     let iterator = js_closure_get_capture_f64(closure, 0);
+    if iterator_stream_ended(iterator) {
+        // node asks for nothing after the end.
+        return readable_iterator_done();
+    }
     iterator_mark_done(iterator);
     iterator_set_stream_ended(iterator);
     if let Some(stream) = get_hidden_value(

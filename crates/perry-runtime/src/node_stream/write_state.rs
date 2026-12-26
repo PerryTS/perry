@@ -324,6 +324,11 @@ pub(super) fn queue_destroyed_error_callback(callback: f64, method: &str) {
     queue_write_error_callback(callback.get_nanbox_f64(), err.get_nanbox_f64());
 }
 
+/// `process.nextTick(callback, undefined)`, for any function.
+pub(crate) fn queue_write_callback(callback: f64) {
+    queue_write_error_callback(callback, f64::from_bits(TAG_UNDEFINED));
+}
+
 /// `process.nextTick(callback, err)` for a write on an ended or destroyed
 /// stream that is not one of this module.
 pub(crate) fn queue_refused_write(callback: f64, ended: bool) {

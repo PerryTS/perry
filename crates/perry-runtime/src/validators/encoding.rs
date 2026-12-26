@@ -28,9 +28,12 @@ pub(crate) fn validate_encoding(value: f64) {
 }
 
 /// The check of `write(chunk, encoding)`: a truthy encoding names one node
-/// knows, and "buffer" goes with bytes only.
+/// knows, and "buffer" goes with bytes only. A function there is the callback.
 pub(crate) fn validate_write_encoding(chunk: f64, encoding: f64) {
-    if crate::value::js_is_truthy(encoding) == 0 || super::is_closure_value(encoding) {
+    if crate::value::js_is_truthy(encoding) == 0
+        || super::is_closure_value(encoding)
+        || crate::proxy_hooks::proxy_wraps_callable(encoding)
+    {
         return;
     }
     let names_bytes = !JSValue::from_bits(chunk.to_bits()).is_any_string()

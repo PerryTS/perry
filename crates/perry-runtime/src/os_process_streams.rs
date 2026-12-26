@@ -29,6 +29,12 @@ fn schedule_write_callback(arg2: f64, arg3: f64) {
         // `*const ClosureHeader`); no error argument is forwarded, so on the
         // JS side `cb(err)` sees `err === undefined` and reports success.
         crate::builtins::js_queue_next_tick(cb_ptr as i64);
+        return;
+    }
+    // A Proxy of a function has no closure of its own to queue.
+    let is_callable = crate::proxy_hooks::proxy_wraps_callable;
+    if let Some(callback) = [arg3, arg2].into_iter().find(|arg| is_callable(*arg)) {
+        crate::node_stream::queue_write_callback(callback);
     }
 }
 

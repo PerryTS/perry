@@ -8,7 +8,7 @@ pub(super) fn chunk_bytes(id: usize, chunk: f64, encoding: f64) -> Vec<u8> {
     if !JSValue::from_bits(chunk.to_bits()).is_any_string() {
         return bytes_from_value(chunk);
     }
-    let given = crate::value::js_is_truthy(encoding) != 0 && !is_callable_value(encoding);
+    let given = crate::value::js_is_truthy(encoding) != 0 && !is_write_callback(encoding);
     let tag = if given {
         crate::buffer::js_encoding_tag_from_value(encoding)
     } else {

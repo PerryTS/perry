@@ -9,6 +9,8 @@ const late = async function* () {
     yield x;
   }
 };
+const closed = (stream: any) =>
+  stream.closed ? undefined : new Promise<void>((ok) => stream.once("close", ok));
 const code = (error: any) => (error ? (error.code ?? error.message) : "ok");
 const watch = async (name: string, start: () => any, source?: any) => {
   const log: string[] = [];
@@ -24,7 +26,13 @@ const watch = async (name: string, start: () => any, source?: any) => {
   stream.on("finish", () => log.push("finish"));
   stream.on("close", () => log.push("close"));
   stream.on("data", (chunk: any) => log.push(String(chunk)));
-  await wait(40);
+  if (source) {
+    await Promise.all([stream, source].map(closed));
+  } else {
+    // Its writable side stays open when the function returns early: no 'close'.
+    await Promise.race([closed(stream), new Promise((ok) => stream.on("end", ok))]);
+    await wait(5);
+  }
   console.log(name, log.join(), "|", stream.readable, stream.writable, stream.destroyed, source?.destroyed);
 };
 
@@ -137,6 +145,6 @@ await new Promise<void>((ok) => {
     },
   });
   await new Promise<void>((ok) => pipeline(composed, sink, (error: any) => (console.log("sink", code(error)), ok())));
-  await wait(20);
+  await Promise.all([source, composed, sink].map(closed));
   console.log("sink", source.destroyed, composed.destroyed, sink.destroyed);
 }
