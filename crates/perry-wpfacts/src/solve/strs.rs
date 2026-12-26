@@ -86,6 +86,11 @@ pub(crate) enum Txt {
 /// entry `(E, s)` (`Err`), its texts read in place.
 type Part = Result<Txt, (u128, Txt)>;
 
+/// `Model::str_set_class`: the set holds a span (R-SUBSTR-SPAN).
+pub(crate) const SET_SPAN: u8 = 1;
+/// `Model::str_set_class`: the set holds an entry that is no span.
+pub(crate) const SET_ENTRY: u8 = 2;
+
 /// The spelling of the prefix entry of `p` (`Model::prefix_atom`).
 fn prefix_key(p: &str) -> String {
     format!("{PREFIX_MARK}{p}")
@@ -372,6 +377,14 @@ impl Model {
             return STRS_SET0 + s;
         }
         let s = self.str_sets.len() as StrSet;
+        let class = atoms.iter().fold(0, |c, &a| {
+            c | match (self.atom_is_mark(a), self.atom_span(a)) {
+                (_, Some(_)) => SET_SPAN,
+                (true, None) => SET_ENTRY,
+                (false, None) => 0,
+            }
+        });
+        self.str_set_class.push(class);
         self.str_sets.push(atoms.into());
         self.str_set_index.insert(hash, s);
         STRS_SET0 + s
@@ -718,6 +731,15 @@ impl Model {
     /// Atom `a`'s whole spelling as a `Txt`.
     fn txt_of(&self, a: Atom) -> Txt {
         Txt::Atom(a, 0, self.atoms[a as usize].len() as u32)
+    }
+
+    /// `SET_SPAN` and `SET_ENTRY` of `s` (0: constants only, or no set).
+    pub(crate) fn strs_class(&self, s: StrSet) -> u8 {
+        let s = s & !STRS_RUN;
+        if s < STRS_SET0 {
+            return 0;
+        }
+        self.str_set_class[(s - STRS_SET0) as usize]
     }
 
     /// The known prefix an entry stands for (`None`: a constant).
@@ -1342,6 +1364,11 @@ impl Model {
             if x.strs < STRS_SET0 {
                 return None;
             }
+            // An entry has no text, whatever stands beside it.
+            let class = self.strs_class(x.strs);
+            if class & SET_ENTRY != 0 {
+                return None;
+            }
             let atoms = self.str_atoms(x.strs);
             let literal_atom = |a: &Atom| {
                 self.str_literals.contains_key(a)
@@ -1356,7 +1383,11 @@ impl Model {
             // R-SUBSTR-SPAN: a span holds two members or more; each member
             // is tested as its atom was (the first that is no literal
             // ends the test), and listed once.
-            let spans: Vec<_> = atoms.iter().filter_map(|&a| self.atom_span(a)).collect();
+            let spans: Vec<_> = if class & SET_SPAN != 0 {
+                atoms.iter().filter_map(|&a| self.atom_span(a)).collect()
+            } else {
+                Vec::new()
+            };
             if bounded
                 && x.strs & STRS_RUN != 0
                 && (atoms.len() > 1 || !spans.is_empty())
@@ -2317,6 +2348,15 @@ impl Model {
             return None;
         }
         let strs = x.strs;
+        // The two tests below, without a copy of the set (no span: `v` is
+        // the set itself).
+        let class = self.strs_class(strs);
+        if class & SET_SPAN == 0
+            && (class & SET_ENTRY != 0
+                || strs & STRS_RUN != 0 && self.str_atoms(strs).len() > 1)
+        {
+            return None;
+        }
         let v = self.flat_atoms(strs);
         // Rule M5b's bound: a set a rule made (`STRS_RUN`) folds only as one
         // constant (rule M5's argument: sets only grow, so a node holds one

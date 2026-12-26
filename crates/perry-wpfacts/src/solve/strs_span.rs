@@ -205,9 +205,7 @@ impl Model {
 
     /// Does set `s` hold a span entry?
     pub(crate) fn strs_has_span(&self, s: StrSet) -> bool {
-        self.str_atoms(s)
-            .iter()
-            .any(|&a| self.atom_span(a).is_some())
+        self.strs_class(s) & super::strs::SET_SPAN != 0
     }
 
     /// Set `s` with each span replaced by its members (interned): the set

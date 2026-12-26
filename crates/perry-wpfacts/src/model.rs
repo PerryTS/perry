@@ -4575,6 +4575,9 @@ pub struct Model {
     /// The interned string-constant sets (`StrSet`) and their index.
     pub str_sets: Vec<Box<[Atom]>>,
     pub str_set_index: crate::solve::strs::StrSetIndex,
+    /// Per set of `str_sets`: does it hold a span (`strs::SET_SPAN`), any
+    /// other entry (`strs::SET_ENTRY`).
+    pub(crate) str_set_class: Vec<u8>,
     /// One source node per string literal atom (`Gen::str_literal`).
     pub str_literals: crate::pts::FxHashMap<Atom, NodeId>,
     /// For-in bodies that define a property under their key.
