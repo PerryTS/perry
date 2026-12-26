@@ -364,8 +364,15 @@ unsafe fn object_super_prototype_value(home: f64) -> Option<f64> {
 /// `super.key` for the property atom `key_bits`, when the shapes from
 /// `home`'s live `[[Prototype]]` on prove what holds the key. A changed
 /// prototype or member changes a shape this reads, so nothing is remembered.
+/// An array index may be an element, which no shape lists: `None`.
 unsafe fn shaped_super_get(home: f64, key_bits: u64, receiver: f64) -> Option<f64> {
     use crate::object::layout_probe;
+    let key = crate::value::JSValue::from_bits(key_bits).as_string_ptr();
+    let name =
+        std::slice::from_raw_parts(crate::string::string_data(key), (*key).byte_len as usize);
+    if crate::object::field_get_set::canonical_array_index_bytes(name).is_some() {
+        return None;
+    }
     let base = layout_probe::native_row::super_base(home)?;
     let value = layout_probe::native_row::member_value(
         crate::value::js_nanbox_pointer(base as i64),
@@ -374,7 +381,6 @@ unsafe fn shaped_super_get(home: f64, key_bits: u64, receiver: f64) -> Option<f6
     if value.to_bits() != crate::value::TAG_HOLE {
         return Some(value);
     }
-    let key = crate::value::JSValue::from_bits(key_bits).as_string_ptr();
     crate::object::field_get_set::runtime_read_site::get_with_receiver(base, &[], key, receiver)
 }
 

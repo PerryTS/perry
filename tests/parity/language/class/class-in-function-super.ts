@@ -108,6 +108,28 @@ log("null parent", () => {
   return C.make().m();
 });
 
+// An element of an array is in no shape.
+log("array as the prototype", () => {
+  const C = (() => {
+    class P {}
+    return class extends P {
+      first() { return (super["0" as keyof P] as any); }
+      size() { return (super["length" as keyof P] as any); }
+    };
+  })() as any;
+  const c = new C(), before = c.first();
+  Object.setPrototypeOf(C.prototype, [7, 8]);
+  warm(() => c.first());
+  const array = [c.first(), c.size()];
+  Object.setPrototypeOf(C.prototype, Object.freeze([9]));
+  return [before, ...array, c.first(), c.size()].join(" ");
+});
+log("array as the prototype of a literal", () => {
+  const o: any = { first() { return (super["0" as never] as any); } };
+  Object.setPrototypeOf(o, ["a", "b"]);
+  return o.first();
+});
+
 const counted = (Base: any) => class extends Base { m(x: number) { return super.m(x) + 1; } };
 class Root { m(x: number) { return x; } }
 const Mixed = counted(counted(counted(Root))) as any, Other = counted(Root) as any;
