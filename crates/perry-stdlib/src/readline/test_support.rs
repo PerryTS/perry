@@ -14,7 +14,7 @@ pub(super) fn count_line_buffer_bytes(bytes: usize) {
 }
 
 pub(super) fn test_inject_line(line: &str) {
-    PENDING_LINES.lock().unwrap().push(line.to_string());
+    PENDING_LINES.lock().unwrap().push((line.to_string(), true));
 }
 
 pub(super) fn test_inject_chunk(chunk: &[u8]) {

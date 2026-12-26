@@ -23,7 +23,7 @@ pub(super) struct Question {
 }
 
 /// Whether the interface is closed. The slot of a closed one can be free.
-fn is_closed(handle: i64) -> bool {
+pub(super) fn is_closed(handle: i64) -> bool {
     with_interface(handle, |state| state.closed).unwrap_or(true)
 }
 
@@ -117,14 +117,15 @@ pub(super) fn stdin_close_awaited() -> bool {
 
 /// node's `kOnLine`: a line answers the question that waits, if it can
 /// (`answers`), or else goes to the `'line'` listeners and the async iterator.
-/// Returns how many callbacks ran.
+/// Returns how many callbacks ran. A closed interface gets the lines that its
+/// `close()` left of a chunk.
 #[inline(always)]
 pub(super) fn deliver_line(handle: i64, line: String, answers: bool) -> i32 {
     // Allocated in front of the callback, which then needs no root.
     let text = callback_arg(&line);
     let sole = with_interface_mut(handle, |state| {
         state.line.clear();
-        if state.closed || answers && state.question.is_some() {
+        if answers && state.question.is_some() {
             return take_question(state);
         }
         match state.listeners.as_slice() {
@@ -145,9 +146,6 @@ pub(super) fn deliver_line(handle: i64, line: String, answers: bool) -> i32 {
 }
 
 fn deliver_to_listeners(handle: i64, line: String) -> i32 {
-    if is_closed(handle) {
-        return 0;
-    }
     let mut called = emit(handle, "line", Some(&line));
     let (iterates, observed) = with_interface(handle, |state| {
         (state.async_iter_active && !state.ended, state.observed)
@@ -162,12 +160,8 @@ fn deliver_to_listeners(handle: i64, line: String) -> i32 {
     called
 }
 
-/// The callback of the question that waits, which gives the prompt back. A
-/// closed interface has none.
+/// The callback of the question that waits, which gives the prompt back.
 fn take_question(state: &mut ReadlineInterfaceState) -> Option<i64> {
-    if state.closed {
-        return None;
-    }
     let question = state.question.take()?;
     state.prompt = question.old_prompt;
     Some(question.callback)
@@ -188,8 +182,21 @@ pub(super) fn deliver_lines(handle: i64, lines: Vec<String>, answers: bool) {
         }
         return;
     }
+    let outer = with_interface_mut(handle, |state| {
+        std::mem::replace(&mut state.delivering, true)
+    });
     for line in lines {
         deliver_line(handle, line, answers);
+    }
+    // A listener can deliver too, with `write()`.
+    if outer == Some(false) {
+        let release = with_interface_mut(handle, |state| {
+            state.delivering = false;
+            state.release_due
+        });
+        if release == Some(true) {
+            release_interface(handle);
+        }
     }
 }
 

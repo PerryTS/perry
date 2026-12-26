@@ -288,7 +288,7 @@ fn route_pending_stdin_input() -> bool {
                 let line = String::from_utf8_lossy(&line_buf).into_owned();
                 line_buf.clear();
                 if let Ok(mut queue) = PENDING_LINES.lock() {
-                    queue.push(line);
+                    queue.push((line, true));
                 }
             } else {
                 line_buf.push(byte);
@@ -334,7 +334,7 @@ fn route_pending_stdin_input() -> bool {
                 let line = String::from_utf8_lossy(&line_buf).into_owned();
                 line_buf.clear();
                 if let Ok(mut queue) = PENDING_LINES.lock() {
-                    queue.push(line);
+                    queue.push((line, false));
                 }
             }
         }
@@ -562,7 +562,7 @@ pub extern "C" fn js_readline_process_pending() -> i32 {
     // Drain line-mode lines → question (one-shot) or 'line' callback.
     // A paused stdin holds queued lines back, mirroring Node where
     // `rl.pause()` stops 'line' delivery until resume.
-    let lines: Vec<String> = if STDIN_PAUSED.load(Ordering::Acquire) {
+    let lines: Vec<(String, bool)> = if STDIN_PAUSED.load(Ordering::Acquire) {
         Vec::new()
     } else {
         let mut q = match PENDING_LINES.lock() {
@@ -571,7 +571,10 @@ pub extern "C" fn js_readline_process_pending() -> i32 {
         };
         std::mem::take(&mut *q)
     };
-    for line in lines {
+    for (line, whole) in lines {
+        if !whole && events::is_closed(STDIN_READLINE_HANDLE) {
+            break;
+        }
         fired += deliver_line(STDIN_READLINE_HANDLE, line, true);
     }
 

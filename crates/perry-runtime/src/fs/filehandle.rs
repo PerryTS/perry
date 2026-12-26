@@ -164,22 +164,26 @@ fn set_filehandle_field_fd(handle: f64, fd: i32) {
 }
 
 fn filehandle_bool_field(handle: f64, name: &[u8]) -> bool {
-    let ptr = crate::value::js_nanbox_get_pointer(handle);
-    if ptr < 0x1000 {
+    if crate::value::js_nanbox_get_pointer(handle) < 0x1000 {
         return false;
     }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let handle = scope.root_nanbox_f64(handle);
     let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
+    let ptr = crate::value::js_nanbox_get_pointer(handle.get_nanbox_f64());
     let value =
         crate::object::js_object_get_field_by_name(ptr as *const crate::object::ObjectHeader, key);
     value.bits() == crate::value::TAG_TRUE
 }
 
 fn set_filehandle_bool_field(handle: f64, name: &[u8], value: bool) {
-    let ptr = crate::value::js_nanbox_get_pointer(handle);
-    if ptr < 0x1000 {
+    if crate::value::js_nanbox_get_pointer(handle) < 0x1000 {
         return;
     }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let handle = scope.root_nanbox_f64(handle);
     let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
+    let ptr = crate::value::js_nanbox_get_pointer(handle.get_nanbox_f64());
     let tag = if value {
         crate::value::TAG_TRUE
     } else {
@@ -444,33 +448,33 @@ pub(crate) extern "C" fn filehandle_readable_web_stream_impl(
     _this: crate::closure::JsThis,
     options: f64,
 ) -> f64 {
-    let handle = filehandle_object(closure).unwrap_or(f64::from_bits(crate::value::TAG_UNDEFINED));
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let options = scope.root_nanbox_f64(options);
     let fallback_fd = filehandle_fd(closure);
-    let fd = filehandle_field_fd(handle).unwrap_or(fallback_fd);
+    let handle = scope.root_nanbox_f64(filehandle_object(closure).unwrap_or(undefined_value()));
+    let fd = filehandle_field_fd(handle.get_nanbox_f64()).unwrap_or(fallback_fd);
     if fd < 0 || !fd_is_registered(fd) {
         throw_filehandle_invalid_state("Invalid state: The FileHandle is closed");
     }
-    if filehandle_bool_field(handle, FILEHANDLE_WEBSTREAM_LOCKED) {
-        throw_filehandle_invalid_state("Invalid state: The FileHandle is locked");
-    }
-    set_filehandle_bool_field(handle, FILEHANDLE_WEBSTREAM_LOCKED, true);
-    let auto_close = readable_webstream_auto_close(options);
+    throw_if_locked(handle.get_nanbox_f64());
+    set_filehandle_bool_field(handle.get_nanbox_f64(), FILEHANDLE_WEBSTREAM_LOCKED, true);
+    let auto_close = readable_webstream_auto_close(options.get_nanbox_f64());
     if !web_streams_linked() {
         throw_filehandle_invalid_state("Invalid state: ReadableStream is unavailable");
     }
-    let pull = make_filehandle_webstream_callback(
+    let pull = scope.root_nanbox_f64(make_filehandle_webstream_callback(
         fd,
-        handle,
+        handle.get_nanbox_f64(),
         auto_close,
         crate::fn_info!(filehandle_webstream_pull_impl, 0; with_declared(0)),
-    );
+    ));
     let cancel = make_filehandle_webstream_callback(
         fd,
-        handle,
+        handle.get_nanbox_f64(),
         auto_close,
         crate::fn_info!(filehandle_webstream_cancel_impl, 1; with_declared(1)),
     );
-    web_byte_stream(pull, cancel)
+    web_byte_stream(pull.get_nanbox_f64(), cancel)
 }
 
 /// Whether the program links stdlib's web streams.
@@ -569,7 +573,8 @@ fn parse_stream_iter_options(options: f64) -> HandleStreamOptions {
     }
 }
 
-/// node's `kLocked`: a writer or an iteration of `pull()` has the handle.
+/// node's `kLocked`: a writer, an iteration of `pull()` or a web stream has the
+/// handle. A web stream keeps it for good.
 fn is_handle_locked(handle: f64) -> bool {
     writer::holds(handle)
         || STREAM_ITER_REGISTRY.with(|states| {
@@ -577,6 +582,7 @@ fn is_handle_locked(handle: f64) -> bool {
             let mut reading = states.values().filter(|state| state.started && !state.done);
             reading.any(|state| state.handle.to_bits() == handle.to_bits())
         })
+        || filehandle_bool_field(handle, FILEHANDLE_WEBSTREAM_LOCKED)
 }
 
 fn throw_if_locked(handle: f64) {

@@ -112,18 +112,15 @@ fn aborted_reason(options: f64) -> Option<f64> {
         .then(|| crate::event_target_hook_slots::js_abort_signal_reason(signal))
 }
 
-/// Writes every byte of `chunks`, at `position` when there is one, which leaves
-/// the file position where it was. Returns what was written, also on failure.
+/// Writes every byte of `chunks`, at `position` when there is one. Returns what
+/// was written, also on failure.
 fn write_all(fd: i32, position: Option<u64>, chunks: &[f64]) -> (u64, std::io::Result<()>) {
     let mut written = 0;
     let result = crate::buffer::bytes::no_gc(|scope| {
         FD_REGISTRY.with(|registry| {
             let mut registry = registry.borrow_mut();
             let file = registry.get_mut(&fd).ok_or_else(ebadf_os_error)?;
-            let restore = position.and_then(|_| file.stream_position().ok());
-            if let Some(position) = position {
-                file.seek(SeekFrom::Start(position))?;
-            }
+            let mut file = file.writer_at(position);
             let mut slices: Vec<std::io::IoSlice<'_>> = chunks
                 .iter()
                 .filter_map(|chunk| crate::buffer::bytes::bytes(*chunk, scope).ok())
@@ -139,10 +136,7 @@ fn write_all(fd: i32, position: Option<u64>, chunks: &[f64]) -> (u64, std::io::R
                         result = Err(std::io::ErrorKind::WriteZero.into());
                         break;
                     }
-                    Ok(count) => {
-                        written += count as u64;
-                        std::io::IoSlice::advance_slices(&mut rest, count);
-                    }
+                    Ok(count) => std::io::IoSlice::advance_slices(&mut rest, count),
                     Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {}
                     Err(err) => {
                         result = Err(err);
@@ -150,9 +144,7 @@ fn write_all(fd: i32, position: Option<u64>, chunks: &[f64]) -> (u64, std::io::R
                     }
                 }
             }
-            if let Some(restore) = restore {
-                let _ = file.seek(SeekFrom::Start(restore));
-            }
+            written = file.written();
             result
         })
     });

@@ -208,10 +208,16 @@ extern "C" fn read_stream_close_impl(
     if object_ptr_from_value(this).is_none() {
         return undefined_value();
     }
-    if is_callable_value(cb) {
-        call_js_method2(this, b"once", string_value(b"close"), cb);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let [this, cb] = [this, cb].map(|value| scope.root_nanbox_f64(value));
+    if is_callable_value(cb.get_nanbox_f64()) {
+        // It also calls back for a stream that is closed already.
+        let args = crate::array::js_array_alloc(2);
+        let args = crate::array::js_array_push_f64(args, this.get_nanbox_f64());
+        let args = crate::array::js_array_push_f64(args, cb.get_nanbox_f64());
+        crate::node_stream::js_node_stream_finished(args);
     }
-    call_js_method0(this, b"destroy");
+    call_js_method0(this.get_nanbox_f64(), b"destroy");
     undefined_value()
 }
 

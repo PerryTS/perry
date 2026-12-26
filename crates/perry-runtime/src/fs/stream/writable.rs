@@ -202,9 +202,7 @@ fn write_chunks(id: usize, chunks: &[f64]) -> std::io::Result<u64> {
             let mut registry = registry.borrow_mut();
             let file = fd.and_then(|fd| registry.get_mut(&fd));
             let file = file.ok_or_else(ebadf_os_error)?;
-            if let Some(position) = position {
-                file.seek(SeekFrom::Start(position))?;
-            }
+            let mut file = file.writer_at(position);
             let bytes = |chunk: f64| crate::buffer::bytes::bytes(chunk, scope).unwrap_or(&[]);
             if let [chunk] = chunks {
                 let chunk = bytes(*chunk);
@@ -307,7 +305,7 @@ extern "C" fn write_stream_close_impl(
     if is_callable_value(cb.get_nanbox_f64()) {
         let closed = crate::runtime_state_key!(b"closed").read_value(this.get_nanbox_f64());
         if crate::value::js_is_truthy(closed) != 0 {
-            crate::node_stream::queue_refused_callback(cb.get_nanbox_f64(), undefined_value());
+            crate::builtins::js_queue_next_tick(extract_closure_ptr(cb.get_nanbox_f64()) as i64);
             return undefined_value();
         }
         let event = string_value(b"close");

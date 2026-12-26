@@ -61,6 +61,11 @@ struct ReadlineInterfaceState {
     paused: bool,
     terminal: bool,
     closed: bool,
+    /// The lines of a chunk are on their way: node delivers them all, also
+    /// behind a `close()` that one of their callbacks makes.
+    delivering: bool,
+    /// The slot is to be freed once `delivering` ends.
+    release_due: bool,
     cursor_cols: i32,
     cursor_rows: i32,
     uses_custom_stream: bool,
@@ -101,6 +106,8 @@ impl ReadlineInterfaceState {
             paused: false,
             terminal,
             closed: false,
+            delivering: false,
+            release_due: false,
             cursor_cols: 0,
             cursor_rows: 0,
             uses_custom_stream,
@@ -120,7 +127,9 @@ impl ReadlineInterfaceState {
 // ---------------------------------------------------------------------------
 
 /// Lines waiting for the main thread to dispatch.
-static PENDING_LINES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// `false` marks the text behind the last newline, which the end of stdin makes
+/// a line only for an interface that is still open.
+static PENDING_LINES: Mutex<Vec<(String, bool)>> = Mutex::new(Vec::new());
 /// Ordered blocks received from perry-runtime's sole fd-0 reader. The reader
 /// thread deliberately does not classify them: synchronous JS can remove and
 /// replace listeners before the next event-loop turn, and Node applies the
@@ -823,11 +832,14 @@ fn callback_arg(line: &str) -> f64 {
 }
 
 /// Frees the slot of a closed interface, unless its async iterator still has
-/// lines to hand out: those come before `{ done: true }`.
+/// lines to hand out (those come before `{ done: true }`) or its listeners do.
 fn release_interface(handle: i64) {
     READLINE_INTERFACES.with(|interfaces| {
         if let Some(slot) = interfaces.borrow_mut().get_mut(handle as usize) {
-            slot.take_if(|state| !state.async_iter_active || state.buffered_lines.is_empty());
+            slot.take_if(|state| {
+                state.release_due = state.delivering;
+                !state.delivering && (!state.async_iter_active || state.buffered_lines.is_empty())
+            });
         }
     });
 }
@@ -859,6 +871,9 @@ fn take_lines(pending: &mut String, text: &str) -> Vec<String> {
 }
 
 fn append_custom_input(handle: i64, chunk: f64) {
+    if with_interface(handle, |state| state.closed).unwrap_or(true) {
+        return;
+    }
     let bytes = perry_runtime::buffer::bytes::no_gc(|scope| {
         perry_runtime::buffer::bytes::bytes(chunk, scope).map(<[u8]>::to_vec)
     });

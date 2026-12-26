@@ -640,3 +640,28 @@ fn a_second_question_leaves_the_first_one_waiting() {
     js_readline_process_pending();
     KEYPRESS_NAMES.with(|lines| assert_eq!(*lines.borrow(), ["one"]));
 }
+
+extern "C" fn close_on_line(
+    closure: *const ClosureHeader,
+    _this: perry_runtime::closure::JsThis,
+    _line: f64,
+) -> f64 {
+    js_readline_close(js_closure_get_capture_f64(closure, 0) as i64)
+}
+
+#[test]
+fn a_close_inside_a_chunk_frees_the_interface_after_its_lines() {
+    let _g = reset();
+    let none = undefined();
+    let state = ReadlineInterfaceState::new(none, none, String::new(), false, true);
+    let h = allocate_interface(state);
+    let close = js_closure_alloc(perry_runtime::fn_info!(close_on_line, 1), 1);
+    js_closure_set_capture_f64(close, 0, h as f64);
+    js_readline_on(h, event_name("line"), close as i64);
+    js_readline_on(h, event_name("line"), line_recorder_callback());
+    js_readline_once(h, event_name("close"), readable_counter_callback());
+    append_custom_input(h, boxed_str(b"a\nb\nc\n"));
+    KEYPRESS_NAMES.with(|lines| assert_eq!(*lines.borrow(), ["a", "b", "c"]));
+    DATA_COUNT.with(|count| assert_eq!(*count.borrow(), 1));
+    assert!(with_interface(h, |_| ()).is_none());
+}
