@@ -20,8 +20,9 @@ pub(crate) fn collect_module_finish(
     let PreparedModule {
         canonical,
         module_name,
-        mut hir_module,
+        hir_module,
     } = prepared;
+    let mut hir_module = std::sync::Arc::unwrap_or_clone(hir_module);
     super::super::native_files::collect(&canonical, &mut hir_module, ctx, target)?;
     // A wrapped module's cache key, in finish (evaluation) order.
     if hir_module
@@ -124,17 +125,20 @@ pub(crate) fn collect_module_finish(
             ..Default::default()
         });
         perry_transform::inline::set_frames_named(ctx.config.copied_frames_named);
-        perry_transform::inline::set_program_growth(ctx.view.loop_copy_growth());
+        let growth = ctx.view.loop_copy_growth();
+        perry_transform::inline::set_program_growth(growth.without_refusals());
         perry_transform::inline::inline_functions_with_class_ids(
             &mut hir_module,
             candidates.methods(),
             &extra_functions,
             candidates.class_fields(),
             &extra_anon_classes,
-            &mut ctx.next_class_id,
+            &ctx.class_ids,
             ctx.config.inline_functions,
         );
-        ctx.out.loop_copy_growth = Some(perry_transform::inline::program_growth());
+        let step = growth.step_to(perry_transform::inline::program_growth());
+        ctx.view.note_growth_step(step);
+        ctx.out.loop_copy_growth = Some(step);
         // Post-inline HIR cleanups, in ONE call because they share their
         // ordering constraint — `perry_transform::post_inline_cleanups`:
         // static-trip-count for-loop unroll, then redundant property-read

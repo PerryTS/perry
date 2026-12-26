@@ -1,3 +1,10 @@
+use std::any::Any;
+use std::cell::RefCell;
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use perry_parser::reads::{self, digest_of_text, Digest, Question};
+
 /// Declared instance field types per class name, of every class a first module
 /// walk lowered. The second walk's modules all read the one map: a module's
 /// own classes win over it ([`crate::lower::LoweringContext`] lookups).
@@ -8,6 +15,51 @@ pub type ImportedClassFields =
 /// [`ImportedClassFields`].
 pub type ImportedClassAccessors =
     std::sync::Arc<std::collections::HashMap<String, ClassAccessorNames>>;
+
+/// The two maps of the walk under way, for a question about them that is asked
+/// again ([`Asked`]).
+static PROGRAM: Mutex<Option<(ImportedClassFields, ImportedClassAccessors)>> = Mutex::new(None);
+
+/// A walk of a recorded program starts with these maps.
+pub fn install_imported_classes(fields: &ImportedClassFields, accessors: &ImportedClassAccessors) {
+    let mut program = PROGRAM.lock().unwrap_or_else(PoisonError::into_inner);
+    *program = Some((Arc::clone(fields), Arc::clone(accessors)));
+}
+
+/// What the maps say of one class.
+struct Asked(String);
+
+impl Question for Asked {
+    fn name(&self) -> String {
+        format!("imported class {}", self.0)
+    }
+
+    fn again(&self, _: &dyn Any) -> Digest {
+        let program = PROGRAM.lock().unwrap_or_else(PoisonError::into_inner);
+        let found = program.as_ref();
+        digest_of_text(&(
+            found.and_then(|(fields, _)| fields.get(&self.0)),
+            found.and_then(|(_, accessors)| accessors.get(&self.0)),
+        ))
+    }
+}
+
+/// The classes a module asked the maps for, each noted once in the open log.
+#[derive(Default)]
+pub(crate) struct AskedClasses(RefCell<HashSet<String>>);
+
+impl AskedClasses {
+    pub(crate) fn note(&self, class_name: &str) {
+        if reads::capturing() && !self.0.borrow().contains(class_name) {
+            self.0.borrow_mut().insert(class_name.to_owned());
+            reads::note_state(|| {
+                let asked = Asked(class_name.to_owned());
+                let answer = asked.again(&());
+                (Arc::new(asked), answer)
+            });
+        }
+    }
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ClassAccessorNames {

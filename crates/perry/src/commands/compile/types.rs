@@ -238,11 +238,12 @@ pub struct CompileArgs {
 
     /// Output type: executable (default), dylib (shared library plugin),
     /// staticlib (`.a` / `.lib` archive for embedding into a Rust/C/C++ host
-    /// — see #1088), or cdylib (a shared C library made of `"use native"`
+    /// — see #1088), cdylib (a shared C library made of `"use native"`
     /// files only, without the runtime; it exports the functions of the
-    /// entry file). dylib and staticlib both skip embedded-`main` emission
-    /// and expose `perry_module_init`.
-    #[arg(long, default_value = "executable")]
+    /// entry file), or cstaticlib (the same C library as a static archive,
+    /// `lib<name>.a`). dylib and staticlib both skip embedded-`main` emission
+    /// and expose `perry_module_init`. Any other value is an error.
+    #[arg(long, default_value = "executable", value_parser = ["executable", "dylib", "staticlib", "cdylib", "cstaticlib"])]
     pub output_type: String,
 
     /// A staticlib that its host may unload while the process runs (for
@@ -1639,8 +1640,13 @@ pub struct CompilationContext {
     pub expression_defines: BTreeMap<String, String>,
     pub parsed_defines: perry_parser::defines::Defines,
     pub resolve_inputs: BTreeSet<PathBuf>,
+    /// The program's class numbering.
+    pub(crate) class_ids: perry_hir::ClassIds,
     /// What each module read and left behind, when the program is recorded.
     pub(crate) walk_records: Option<Box<super::collect_modules::record::WalkRecords>>,
+    /// Where the build notes the LLVM units of each module, when they are
+    /// compared with another build's.
+    pub(crate) unit_names: Option<super::dev_session::UnitNames>,
     /// #5247 (CJS-wrap coordinate skew): for each CommonJS module rewritten by
     /// `cjs_wrap::wrap_commonjs_for_target`, the final wrapped source
     /// text plus the number of newline characters the injected wrapper prefix
@@ -1989,7 +1995,9 @@ impl CompilationContext {
             expression_defines: BTreeMap::new(),
             parsed_defines: perry_parser::defines::Defines::default(),
             resolve_inputs: BTreeSet::new(),
+            class_ids: perry_hir::ClassIds::sequential(1),
             walk_records: None,
+            unit_names: None,
             cjs_wrap_debug_sources: HashMap::new(),
             cjs_require_diagnostics: true,
             debug_symbols: false,

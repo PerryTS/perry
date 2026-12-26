@@ -116,7 +116,7 @@ mod conversion_window_tests;
 #[cfg(test)]
 mod named_import_install_tests;
 mod namespace_call;
-mod native;
+pub(crate) mod native;
 #[cfg(test)]
 mod native_abi_tests;
 mod native_module_dispatch;

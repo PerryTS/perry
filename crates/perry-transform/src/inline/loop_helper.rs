@@ -94,6 +94,15 @@ pub struct ProgramGrowth {
     total: Option<usize>,
 }
 
+/// What one module adds to a [`ProgramGrowth`], whatever it is added to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct GrowthStep {
+    own: usize,
+    added: usize,
+    /// The smallest sum of the module's copies the limit refused.
+    refused: Option<usize>,
+}
+
 impl Default for ProgramGrowth {
     fn default() -> Self {
         Self::EMPTY
@@ -115,6 +124,42 @@ impl ProgramGrowth {
         } else {
             (own * OWN_BYTES / 1000).min(MAX_GROWTH)
         }
+    }
+
+    /// This growth for one module, whose own refusals [`Self::step_to`] reads.
+    pub fn without_refusals(self) -> Self {
+        Self {
+            refused: Self::EMPTY.refused,
+            ..self
+        }
+    }
+
+    /// What a module added that left `after`, from `self` without refusals.
+    pub fn step_to(self, after: Self) -> GrowthStep {
+        GrowthStep {
+            own: after.own - self.own,
+            added: after.added - self.added,
+            refused: (after.refused != Self::EMPTY.refused).then(|| after.refused - self.added),
+        }
+    }
+
+    pub fn then(self, step: GrowthStep) -> Self {
+        let refused = step.refused.map(|sum| self.added + sum);
+        Self {
+            own: self.own + step.own,
+            added: self.added + step.added,
+            refused: refused.unwrap_or(self.refused).min(self.refused),
+            total: self.total,
+        }
+    }
+
+    /// Does the limit decide every call of the module that made `step` as it
+    /// did then? The module is counted before its first call.
+    pub fn repeats(self, step: GrowthStep) -> bool {
+        let after = self.then(step);
+        let limit = after.limit();
+        (step.added == 0 || after.added <= limit)
+            && step.refused.is_none_or(|sum| self.added + sum > limit)
     }
 
     fn admits(&mut self, added: usize) -> bool {
@@ -750,6 +795,45 @@ mod tests {
             made.push(fits);
         }
         (program, made)
+    }
+
+    #[test]
+    fn a_step_repeats_where_the_limit_decides_the_same() {
+        let part = SMALL_GROWTH / 3;
+        let step_from = |before: ProgramGrowth, calls: &[usize]| {
+            let mut after = before.without_refusals();
+            after.own += 10;
+            for added in calls {
+                after.added += if after.admits(*added) { *added } else { 0 };
+            }
+            before.step_to(after)
+        };
+        let at = |added: usize| ProgramGrowth {
+            own: 50,
+            added,
+            ..ProgramGrowth::EMPTY
+        };
+        let calls = [part, 2 * part + 10, part];
+        for (from, to) in [
+            (0, 0),
+            (0, part),
+            (part, 0),
+            (part, part),
+            (part, 5),
+            (0, 9),
+        ] {
+            let step = step_from(at(from), &calls);
+            let same = step == step_from(at(to), &calls);
+            assert!(!at(to).repeats(step) || same, "{from} {to}");
+            assert!(at(from).repeats(step));
+        }
+        let none = step_from(at(0), &[]);
+        assert!(at(SMALL_GROWTH + 1).repeats(none));
+        let then = at(part).then(step_from(at(0), &[part, 5 * part]));
+        assert_eq!(
+            (then.own, then.added, then.refused),
+            (60, 2 * part, 7 * part)
+        );
     }
 
     #[test]

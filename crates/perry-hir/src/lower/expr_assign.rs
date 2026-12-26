@@ -752,7 +752,7 @@ pub(crate) fn lower_ident_assignment(
             // rationale.
             return Ok(strict_global_assign_existing_or_throw(name, value));
         }
-        eprintln!(
+        perry_parser::say!(
             "  Warning: Assignment to undeclared variable '{}', creating sloppy global",
             name
         );

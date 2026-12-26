@@ -60,8 +60,8 @@ pub struct MonomorphizationContext {
     pub(crate) class_work_queue: VecDeque<ClassSpecRequest>,
     /// Counter for generating unique function IDs
     pub(crate) frame_ids: crate::lexical_frames::FrameIds,
-    /// Counter for generating unique class IDs
-    pub(crate) next_class_id: ClassId,
+    /// The program's class numbering, for this module's specializations
+    pub(crate) class_ids: crate::ModuleClassIds,
     /// Set of already processed specializations (to avoid duplicates)
     pub(crate) processed_funcs: HashSet<FuncSpecKey>,
     pub(crate) processed_classes: HashSet<ClassSpecKey>,
@@ -94,11 +94,9 @@ pub(crate) struct ClassSpecRequest {
 }
 
 impl MonomorphizationContext {
-    pub fn new(module: &Module) -> Self {
-        // Find the highest existing func_id and class_id
+    pub fn new(module: &Module, class_ids: &crate::ClassIds) -> Self {
+        // Find the highest existing func_id
         let frame_ids = crate::lexical_frames::FrameIds::new(module);
-
-        let max_class_id = module.classes.iter().map(|c| c.id).max().unwrap_or(0);
 
         Self {
             specialized_funcs: HashMap::new(),
@@ -106,7 +104,7 @@ impl MonomorphizationContext {
             func_work_queue: VecDeque::new(),
             class_work_queue: VecDeque::new(),
             frame_ids,
-            next_class_id: max_class_id + 1,
+            class_ids: class_ids.in_module(&module.name),
             processed_funcs: HashSet::new(),
             processed_classes: HashSet::new(),
         }
@@ -114,12 +112,6 @@ impl MonomorphizationContext {
 
     pub(crate) fn fresh_func_id(&mut self) -> FuncId {
         self.frame_ids.fresh_func_id()
-    }
-
-    pub(crate) fn fresh_class_id(&mut self) -> ClassId {
-        let id = self.next_class_id;
-        self.next_class_id += 1;
-        id
     }
 
     /// Request specialization of a function with given type arguments

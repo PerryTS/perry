@@ -45,6 +45,9 @@ pub(super) use super::{
 };
 
 mod box_style;
+pub(crate) mod field_head;
+#[cfg(test)]
+mod field_head_tests;
 mod perf_hooks;
 mod runtime_config;
 mod walk_entry;

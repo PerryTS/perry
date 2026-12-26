@@ -1,0 +1,1 @@
+`perry dev` keeps every module's lowered and transformed form between rebuilds and works again only on the modules whose inputs changed. A rebuild now prints the warnings of unchanged modules too. `PERRY_DEV_SESSION=0` turns the reuse off. A session that comes to hold more than a quarter of the memory is dropped, and the build goes on; `PERRY_DEV_SESSION_MB` sets another limit.

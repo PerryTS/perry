@@ -41,6 +41,10 @@ impl ToldEntry {
         }
     }
 
+    pub fn units(&self) -> &[String] {
+        &self.units
+    }
+
     /// Check mode: `fresh` was just lowered although every question of this
     /// entry has the same answer, so it must hand LLVM the same units.
     pub fn check(

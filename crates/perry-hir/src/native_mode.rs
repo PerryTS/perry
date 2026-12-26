@@ -8,6 +8,7 @@ mod body;
 mod class;
 mod debug;
 mod expr;
+mod header;
 mod interface;
 pub mod ir;
 mod layout;

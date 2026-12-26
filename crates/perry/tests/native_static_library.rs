@@ -1,0 +1,380 @@
+//! `--output-type cstaticlib`: the C library of native files as an archive.
+//! A C program links it, with its header, and needs nothing of Perry to run.
+
+use object::read::archive::{ArchiveFile, ArchiveKind};
+use object::{Object, ObjectSymbol};
+use std::path::Path;
+use std::process::{Command, Output};
+
+/// Puts the memory package where an import finds it.
+fn install_memory_package(dir: &Path) {
+    let package = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/perry-native");
+    let installed = dir.join("node_modules/@perryts/native");
+    std::fs::create_dir_all(installed.join("src")).expect("a package directory");
+    std::fs::copy(package.join("package.json"), installed.join("package.json"))
+        .expect("copy package.json");
+    for file in std::fs::read_dir(package.join("src")).expect("the package source") {
+        let file = file.expect("a source file");
+        let target = installed.join("src").join(file.file_name());
+        std::fs::copy(file.path(), target).expect("copy a source file");
+    }
+}
+
+fn compile(dir: &Path, files: &[(&str, &str)], flags: &[&str]) -> Output {
+    for (name, source) in files {
+        std::fs::write(dir.join(name), source).expect("write a source file");
+    }
+    install_memory_package(dir);
+    Command::new(env!("CARGO_BIN_EXE_perry"))
+        .current_dir(dir)
+        .args(["compile", "calc.ts", "--output-type", "cstaticlib"])
+        .arg("--no-cache")
+        .args(flags)
+        .output()
+        .expect("run perry compile")
+}
+
+/// Compiles `CALC` and returns the bytes of `libcalc.a`.
+fn archive(dir: &Path, flags: &[&str]) -> Vec<u8> {
+    let compiled = compile(dir, &[("calc.ts", CALC)], flags);
+    assert!(compiled.status.success(), "{compiled:?}");
+    std::fs::read(dir.join("libcalc.a"))
+        .unwrap_or_else(|error| panic!("no libcalc.a ({error}): {compiled:?}"))
+}
+
+fn has_tool(name: &str) -> bool {
+    let found = Command::new(name).arg("--version").output().is_ok();
+    if !found {
+        eprintln!("skipped: there is no `{name}` here");
+    }
+    found
+}
+
+fn run(tool: &str, dir: &Path, args: &[&str]) -> String {
+    let output = Command::new(tool)
+        .current_dir(dir)
+        .args(args)
+        .output()
+        .expect("run a tool");
+    assert!(output.status.success(), "{tool} {args:?}: {output:?}");
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+const CALC: &str = r#""use native"
+import { arena, free, u32, type Arena, type Structs } from "@perryts/native"
+
+export const LIMIT = 64
+class Point { x: number = 0; y: number = 0; id: u32 = 0 }
+class Counter {
+  count: u32 = 0
+  step: u32 = 1
+  bump(): u32 { this.count += this.step; return this.count }
+}
+let calls: u32 = 0
+function inside(x: u32): u32 { return x + 1 }
+
+export function add(a: u32, b: u32): u32 { return (a + b) >>> 0 }
+export function rest(a: number, b: number): number { return a % b }
+export function counterNew(step: u32): Counter {
+  const counter = new Counter()
+  counter.step = step
+  return counter
+}
+export function counterBump(counter: Counter): u32 { return counter.bump() }
+export function counterFree(counter: Counter): void { free(counter) }
+export function pointsSum(points: Structs<Point>): number {
+  let s = 0
+  for (let i = 0; i < points.length; i++) s += points[i].x * points[i].y + points[i].id
+  return s
+}
+export function squares(n: u32): u32 {
+  const memory = arena(1024)
+  const numbers = memory.alloc(u32, n)
+  let s: u32 = 0
+  for (let i = 0; i < n; i++) { numbers[i] = i * i; s += numbers[i] }
+  free(memory)
+  return s
+}
+export function countCalls(): u32 { calls++; return calls }
+export function next(x: u32): u32 { return inside(x) }
+"#;
+
+const EXPORTS: [&str; 9] = [
+    "add",
+    "countCalls",
+    "counterBump",
+    "counterFree",
+    "counterNew",
+    "next",
+    "pointsSum",
+    "rest",
+    "squares",
+];
+
+const PROGRAM: &str = r#"#include "calc.h"
+#include <stdio.h>
+
+int main(void) {
+  struct Counter *counter = counterNew(5);
+  counterBump(counter);
+  uint32_t bumped = counterBump(counter);
+  printf("%u %g %u %u %d\n", add(3, 4), rest(7.5, 2), bumped, counter->count, LIMIT);
+  counterFree(counter);
+  struct Point points[2] = {{1, 2, 5}, {3, 4, 6}};
+  printf("%g %u", pointsSum(points, 2), squares(5));
+  printf(" %u", countCalls());
+  printf(" %u %u\n", countCalls(), next(41));
+  return 0;
+}
+"#;
+
+#[test]
+fn a_c_program_links_the_archive_and_needs_only_the_c_library() {
+    if !has_tool("cc") {
+        return;
+    }
+    for flags in [&[][..], &["--native-debug"]] {
+        let dir = tempfile::tempdir().expect("a directory");
+        archive(dir.path(), flags);
+        assert!(dir.path().join("calc.h").exists());
+        std::fs::write(dir.path().join("main.c"), PROGRAM).expect("write the program");
+        let warnings = ["-std=c11", "-Wall", "-Wextra", "-Werror", "-pedantic"];
+        let built = Command::new("cc")
+            .current_dir(dir.path())
+            .args(warnings)
+            .args(["-O1", "main.c", "libcalc.a", "-lm", "-o", "main_c"])
+            .output()
+            .expect("run cc");
+        assert!(built.status.success(), "{flags:?}: {built:?}");
+        // The program runs where the archive no longer is.
+        std::fs::remove_file(dir.path().join("libcalc.a")).expect("remove the archive");
+        let ran = Command::new(dir.path().join("main_c"))
+            .output()
+            .expect("run the program");
+        assert_eq!(ran.status.code(), Some(0), "{flags:?}: {ran:?}");
+        let printed = String::from_utf8_lossy(&ran.stdout);
+        assert_eq!(printed, "7 1.5 10 10 64\n25 30 1 2 42\n", "{flags:?}");
+        assert_eq!(String::from_utf8_lossy(&ran.stderr), "", "{flags:?}");
+        // What it loads when it starts is the C library alone.
+        if cfg!(target_vendor = "apple") {
+            if !has_tool("otool") {
+                continue;
+            }
+            let text = run("otool", dir.path(), &["-L", "main_c"]);
+            let loaded: Vec<&str> = text.lines().skip(1).map(str::trim).collect();
+            assert_eq!(loaded.len(), 1, "{text}");
+            assert!(
+                loaded[0].starts_with("/usr/lib/libSystem.B.dylib "),
+                "{text}"
+            );
+        } else {
+            if !has_tool("readelf") {
+                continue;
+            }
+            let text = run("readelf", dir.path(), &["-d", "main_c"]);
+            let needed: Vec<&str> = text
+                .lines()
+                .filter(|line| line.contains("(NEEDED)"))
+                .filter_map(|line| line.split(['[', ']']).nth(1))
+                .collect();
+            assert!(needed.contains(&"libc.so.6"), "{text}");
+            for name in &needed {
+                assert!(["libc.so.6", "libm.so.6"].contains(name), "{text}");
+            }
+        }
+    }
+}
+
+/// The one object file of an archive, and the names in the archive's list.
+fn contents(bytes: &[u8]) -> (ArchiveKind, &[u8], Vec<String>) {
+    let file = ArchiveFile::parse(bytes).expect("an archive");
+    let members: Vec<_> = file.members().map(|m| m.expect("a member")).collect();
+    assert_eq!(members.len(), 1);
+    assert_eq!(members[0].name(), b"perry_native.o");
+    assert_eq!(
+        (members[0].date(), members[0].uid(), members[0].gid()),
+        (Some(0), Some(0), Some(0))
+    );
+    let listed = file.symbols().expect("the list").into_iter().flatten();
+    let mut listed: Vec<String> = listed
+        .map(|symbol| String::from_utf8_lossy(symbol.expect("a symbol").name()).into_owned())
+        .collect();
+    listed.sort();
+    (
+        file.kind(),
+        members[0].data(bytes).expect("the object"),
+        listed,
+    )
+}
+
+/// The names an object file defines for other files, without the `_` that
+/// Apple's objects put before a name.
+fn defined(object: &[u8]) -> Vec<String> {
+    let file = object::File::parse(object).expect("an object");
+    let is_apple = file.format() == object::BinaryFormat::MachO;
+    let mut names: Vec<String> = file
+        .symbols()
+        .filter(|symbol| symbol.is_definition() && symbol.is_global())
+        .map(|symbol| symbol.name().expect("a name").to_string())
+        .map(|name| match name.strip_prefix('_') {
+            Some(rest) if is_apple => rest.to_string(),
+            _ => name,
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn only_the_exported_functions_are_names_of_the_archive() {
+    for flags in [&[][..], &["--native-debug"]] {
+        let dir = tempfile::tempdir().expect("a directory");
+        let bytes = archive(dir.path(), flags);
+        let (_, object, listed) = contents(&bytes);
+        assert_eq!(defined(object), EXPORTS, "{flags:?}");
+        let listed: Vec<&str> = (listed.iter())
+            .map(|name| match cfg!(target_vendor = "apple") {
+                true => name.strip_prefix('_').unwrap_or(name),
+                false => name.as_str(),
+            })
+            .collect();
+        assert_eq!(listed, EXPORTS, "{flags:?}");
+        // `nm` says the same: what is not undefined is one of the functions.
+        if !has_tool("nm") {
+            continue;
+        }
+        let text = run("nm", dir.path(), &["-g", "libcalc.a"]);
+        let mut global: Vec<&str> = text
+            .lines()
+            .filter_map(|line| {
+                let mut words = line.split_whitespace().rev();
+                let (name, kind) = (words.next()?, words.next()?);
+                (kind.len() == 1 && kind != "U").then_some(name)
+            })
+            .map(|name| match cfg!(target_vendor = "apple") {
+                true => name.strip_prefix('_').unwrap_or(name),
+                false => name,
+            })
+            .collect();
+        global.sort();
+        assert_eq!(global, EXPORTS, "{flags:?}: {text}");
+    }
+}
+
+#[test]
+fn two_builds_give_the_same_archive_without_a_trace_of_the_machine() {
+    let (first, second) = (
+        tempfile::tempdir().expect("a directory"),
+        tempfile::tempdir().expect("a directory"),
+    );
+    for flags in [&[][..], &["--native-debug"]] {
+        let bytes = archive(first.path(), flags);
+        assert_eq!(bytes, archive(second.path(), flags), "{flags:?}");
+        let header = std::fs::read(first.path().join("calc.h")).expect("calc.h");
+        let again = std::fs::read(second.path().join("calc.h")).expect("calc.h");
+        assert_eq!(header, again);
+        // No directory of the build is in it.
+        let home = std::env::var("HOME").unwrap_or_default();
+        let temp = std::env::temp_dir().to_string_lossy().into_owned();
+        let first_dir = first.path().to_string_lossy().into_owned();
+        for path in [first_dir.as_str(), temp.as_str(), home.as_str()] {
+            let path = path.trim_end_matches('/').as_bytes();
+            let found = path.len() > 1 && bytes.windows(path.len()).any(|part| part == path);
+            assert!(!found, "{flags:?}: the archive names {path:?}");
+        }
+    }
+}
+
+#[test]
+fn the_archive_is_made_for_another_system_too() {
+    for (target, kind, format) in [
+        ("linux-x86_64", ArchiveKind::Gnu, object::BinaryFormat::Elf),
+        ("linux-aarch64", ArchiveKind::Gnu, object::BinaryFormat::Elf),
+        ("macos", ArchiveKind::Bsd, object::BinaryFormat::MachO),
+    ] {
+        let dir = tempfile::tempdir().expect("a directory");
+        std::fs::create_dir(dir.path().join("out")).expect("a directory");
+        let flags = ["--target", target, "-o", "out/libsmall.a"];
+        let compiled = compile(dir.path(), &[("calc.ts", CALC)], &flags);
+        assert!(compiled.status.success(), "{target}: {compiled:?}");
+        assert!(dir.path().join("out/small.h").exists(), "{target}");
+        let bytes = std::fs::read(dir.path().join("out/libsmall.a")).expect("the archive");
+        let (found, object, listed) = contents(&bytes);
+        assert_eq!(found, kind, "{target}");
+        let file = object::File::parse(object).expect("an object");
+        assert_eq!(file.format(), format, "{target}");
+        assert_eq!(defined(object), EXPORTS, "{target}");
+        let prefix = if format == object::BinaryFormat::MachO {
+            "_"
+        } else {
+            ""
+        };
+        let expected: Vec<String> = EXPORTS
+            .iter()
+            .map(|name| format!("{prefix}{name}"))
+            .collect();
+        assert_eq!(listed, expected, "{target}");
+    }
+}
+
+#[test]
+fn what_a_shared_library_refuses_an_archive_refuses() {
+    let refusal = |files: &[(&str, &str)], flags: &[&str]| {
+        let dir = tempfile::tempdir().expect("a directory");
+        let compiled = compile(dir.path(), files, flags);
+        assert!(!compiled.status.success(), "{files:?} compiled");
+        assert!(!dir.path().join("libcalc.a").exists());
+        assert!(!dir.path().join("calc.h").exists());
+        String::from_utf8_lossy(&compiled.stderr).into_owned()
+    };
+    let one = "\"use native\"\nexport function one(): number { return 1 }\n";
+    let message = refusal(&[("calc.ts", one)], &["--target", "windows"]);
+    assert!(
+        message.contains("--output-type cstaticlib is not available for Windows yet"),
+        "{message}"
+    );
+    let message = refusal(&[("calc.ts", one)], &["--target", "web"]);
+    assert!(
+        message.contains("--output-type cstaticlib needs native mode"),
+        "{message}"
+    );
+    let regular = "export function plus(x: number): number { return x + 1 }\n";
+    let calc = "\"use native\"\nimport { plus } from \"./regular.ts\"\n\
+        export function f(x: number): number { return plus(x) }\n";
+    let message = refusal(&[("regular.ts", regular), ("calc.ts", calc)], &[]);
+    assert!(
+        message.contains("a C library is made of native files only"),
+        "{message}"
+    );
+    let message = refusal(
+        &[(
+            "calc.ts",
+            "\"use native\"\nexport function register(): number { return 1 }\n",
+        )],
+        &[],
+    );
+    assert!(
+        message.contains("`register` is a keyword of C"),
+        "{message}"
+    );
+    let message = refusal(
+        &[("calc.ts", "\"use native\"\nexport const LIMIT = 64\n")],
+        &[],
+    );
+    assert!(message.contains("exports no function"), "{message}");
+}
+
+#[test]
+fn without_linking_the_object_is_written_as_for_a_shared_library() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let compiled = compile(dir.path(), &[("calc.ts", CALC)], &["--no-link"]);
+    assert!(compiled.status.success(), "{compiled:?}");
+    let object = std::fs::read(dir.path().join("calc.o")).expect("calc.o");
+    assert_eq!(defined(&object), EXPORTS);
+    assert!(dir.path().join("calc.h").exists());
+    assert!(!dir.path().join("libcalc.a").exists());
+    // It is the object the archive holds.
+    let bytes = archive(dir.path(), &[]);
+    let (_, member, _) = contents(&bytes);
+    assert!(member.starts_with(&object));
+}

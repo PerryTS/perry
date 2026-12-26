@@ -909,6 +909,9 @@ fn default_output_path(args: &CompileArgs) -> PathBuf {
     if args.output_type == "cdylib" {
         return super::output_path::c_library_path(args.target.as_deref(), &stem);
     }
+    if args.output_type == "cstaticlib" {
+        return super::output_path::c_archive_path(&stem);
+    }
     super::output_path::default_output_path(
         args.output_type == "dylib",
         args.output_type == "staticlib",
