@@ -1928,11 +1928,10 @@ impl Model {
                     };
                     self.objkey_done.insert((n, t));
                     self.objtag_probe_of(t, true);
+                    // `(n, t)` is done once, `k` is `n`'s alone and a chain
+                    // names an object once: no list holds the pair yet.
                     for c in chain {
-                        let w = self.objkey_watch.entry(c).or_default();
-                        if !w.contains(&(k, t)) {
-                            w.push((k, t));
-                        }
+                        self.objkey_watch.entry(c).or_default().push((k, t));
                     }
                     let name = self.atom("[object Object]");
                     let strs = self.str_set(&[name]);
