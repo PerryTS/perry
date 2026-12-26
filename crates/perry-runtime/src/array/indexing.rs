@@ -17,7 +17,8 @@ pub use keyed::{
 };
 use proto_chain::array_oob_prototype_get;
 pub(crate) use proto_chain::{
-    array_custom_prototype, array_holes_are_absent, array_spec_get, array_spec_has_index,
+    array_custom_prototype, array_holes_are_absent, array_own_index_present, array_spec_get,
+    array_spec_has_index,
 };
 use proto_chain::{array_object_proto_index_owner, ArrayCustomProto};
 #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]

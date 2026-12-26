@@ -113,6 +113,18 @@ pub(crate) unsafe fn array_has_element_descriptors_resolved(live: *const ArrayHe
     !named.is_null() && named_layout_holds_element_descriptors(named)
 }
 
+/// May an element of `live` be an accessor? A frozen or sealed array holds
+/// element attributes too, and its slots still hold its values.
+///
+/// # Safety
+/// As for [`array_has_element_descriptors_resolved`].
+pub(crate) unsafe fn array_has_element_accessors_resolved(live: *const ArrayHeader) -> bool {
+    array_has_element_descriptors_resolved(live)
+        && crate::object::key_attrs::object_home_summary((*live).named)
+            & crate::object::key_attrs::SUMMARY_ACCESSOR
+            != 0
+}
+
 #[cfg(test)]
 thread_local! {
     /// How often a named layout was searched for element attributes.

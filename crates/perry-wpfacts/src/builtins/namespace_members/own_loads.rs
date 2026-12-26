@@ -44,6 +44,26 @@ pub(in crate::builtins) fn namespace_getter_load(
     true
 }
 
+/// The `prototype` of host function `holder`, which no declaration describes:
+/// an ordinary object whose `constructor` is the function, or no property at
+/// all.
+pub(in crate::builtins) fn host_prototype(m: &mut Model, holder: Tok, a: Atom, dst: NodeId) {
+    if opaque_written(m, holder, a, NativeMiss::Load(dst)) {
+        opaque_member(m, dst);
+        return;
+    }
+    m.add_prim(dst, prim::UNDEF);
+    let object = m.host_prototype.unwrap_or_else(|| {
+        let object = anon_tmpl(m, "host function prototype");
+        m.host_prototype = Some(object);
+        object
+    });
+    let key = m.atom("constructor");
+    let constructor = m.field(object, key);
+    m.add_tok(constructor, holder);
+    m.add_tok(dst, object);
+}
+
 /// A declared own field of any identified function, observed with the
 /// original receiver. The anonymous value uses this same observation via
 /// native_may_be; an undescribed namespace adds no fabricated default.
@@ -87,6 +107,19 @@ pub(crate) fn native_own_load(
                 let p = realm_proto_value(m, born);
                 m.add_tok(dst, p);
             }
+            return true;
+        }
+        // A host function may be an ordinary function with a `prototype` object
+        // of its own (`setTimeout`, `path.join`). Its declaration gives that
+        // object no value, and its key list does not prove the key absent.
+        TokKind::BuiltinFn(native) if name == "prototype" => {
+            if matches!(native, Native::Any) {
+                // A function no read identifies: its value is unknown, beside
+                // what the realm's functions declare.
+                m.add_prim(dst, prim::ALL);
+                return false;
+            }
+            host_prototype(m, holder, a, dst);
             return true;
         }
         TokKind::BuiltinFn(Native::Member { identity, .. })

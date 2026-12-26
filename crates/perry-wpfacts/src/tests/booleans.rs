@@ -12,6 +12,11 @@ fn field_fact(src: &str, class: &str, key: &str, cfg: FactsConfig) -> bool {
 
 /// `BindingFacts::booleans` of parameter `i` of function `func`.
 fn param_fact(src: &str, func: &str, i: usize, cfg: FactsConfig) -> bool {
+    param_booleans(src, func, i, cfg).0
+}
+
+/// `BindingFacts::{booleans, nullish_booleans}` of parameter `i` of `func`.
+fn param_booleans(src: &str, func: &str, i: usize, cfg: FactsConfig) -> (bool, bool) {
     let module = perry_parser::parse_typescript(src, "t.ts").expect("parses");
     let hir = perry_hir::lower_module(&module, "t", "t.ts").expect("lowers");
     let id = hir
@@ -28,12 +33,31 @@ fn param_fact(src: &str, func: &str, i: usize, cfg: FactsConfig) -> bool {
         .id;
     let pf = facts_with(src, cfg);
     let mb = pf.bindings_for("t.ts").expect("module bindings");
-    mb.locals
+    let b = &mb
+        .locals
         .iter()
         .find(|(l, _)| *l == id)
         .unwrap_or_else(|| panic!("local {id} of {func}"))
-        .1
-        .booleans
+        .1;
+    (b.booleans, b.nullish_booleans)
+}
+
+/// A host function's `prototype` is an object its declaration gives no value:
+/// read as the absent `undefined`, its condition would be `word == TAG_TRUE`,
+/// false for the object (#18520).
+#[test]
+fn the_prototype_of_a_host_function_is_no_nullish_boolean() {
+    let src = |f: &str| {
+        format!("function test(p: any): number {{ return p ? 1 : 0; }}\nconsole.log(test(({f} as any).prototype));")
+    };
+    for f in ["setTimeout", "queueMicrotask", "structuredClone", "fetch"] {
+        assert!(
+            !param_booleans(&src(f), "test", 0, FactsConfig::default()).1,
+            "{f}"
+        );
+    }
+    // The fact is live: an absent argument holds only `undefined`.
+    assert!(param_booleans(GAME, "opt", 0, FactsConfig::default()).1);
 }
 
 const GAME: &str = r#"

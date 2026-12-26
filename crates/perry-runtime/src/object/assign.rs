@@ -1233,8 +1233,9 @@ unsafe fn object_assign_one(target_f64: f64, source_f64: f64, define: bool) -> f
             let arr = arr_h.get_raw_const_ptr::<crate::array::ArrayHeader>();
             // Holes (absent indices) in a sparse array are NOT own enumerable
             // properties and must be skipped — Object.assign only copies own
-            // enumerable properties (test262 assign/target-Array.js).
-            if !crate::array::array_spec_has_index(arr, i) {
+            // enumerable properties (test262 assign/target-Array.js). An
+            // index a prototype holds is not own either.
+            if !crate::array::array_own_index_present(arr, i) {
                 continue;
             }
             let value = crate::array::js_array_get(arr, i);

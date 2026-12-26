@@ -438,6 +438,11 @@ pub(super) fn constant(ts: &[Token<'_>]) -> Result<Value, String> {
             "crypto.Cipheriv.",
             "crypto.Decipheriv.",
             "net.Socket.",
+            // `undefined` where the system has no such call.
+            "fs.lchmod",
+            // The listener state `EventEmitter.init` gives the agent.
+            "http.globalAgent.",
+            "https.globalAgent.",
         ]
         .iter()
         .any(|p| binding.starts_with(p))

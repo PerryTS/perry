@@ -2,7 +2,7 @@
 
 This page is auto-generated from Perry's compile-time API manifest (`perry-api-manifest::API_MANIFEST`). It is the source of truth for what `perry compile` accepts; references to symbols not listed here produce `R005 UnimplementedApi` (issue #463). Stubs (#464) are flagged ⚠ — they link cleanly but no-op at runtime on the chosen target.
 
-Total: 2959 entries across 108 modules.
+Total: 2960 entries across 108 modules.
 
 ## Modules
 
@@ -1537,6 +1537,7 @@ Total: 2959 entries across 108 modules.
 - `addTrailers` — instance *(class: `ServerResponse`)*
 - `address` — instance *(class: `HttpServer`)*
 - `appendHeader` — instance *(class: `ServerResponse`)*
+- `clearTimeout` — instance *(class: `ClientRequest`)*
 - `close` — instance *(class: `Agent`)*
 - `close` — instance *(class: `HttpServer`)*
 - `closeAllConnections` — instance *(class: `HttpServer`)*

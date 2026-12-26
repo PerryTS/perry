@@ -1242,6 +1242,9 @@ unsafe fn dense_concat_array_source(src: *const ArrayHeader) -> Option<(*const A
         return None;
     }
     if !crate::array::array_holes_are_absent(src) {
+        if super::header::array_has_element_accessors_resolved(src) {
+            return None;
+        }
         let elems = crate::array::array_elements_ptr(src as *const ArrayHeader) as *const f64;
         for i in 0..len as usize {
             if (*elems.add(i)).to_bits() == crate::value::TAG_HOLE {
@@ -1404,6 +1407,9 @@ unsafe fn try_append_spread_array_dense(
     // indexed property on the chain) the spec read finds nothing at a hole, and
     // the hole is carried over verbatim.
     if !crate::array::array_holes_are_absent(src) {
+        if super::header::array_has_element_accessors_resolved(src) {
+            return None;
+        }
         let src_elems = crate::array::array_elements_ptr(src as *const ArrayHeader) as *const f64;
         for i in 0..src_len as usize {
             if (*src_elems.add(i)).to_bits() == crate::value::TAG_HOLE {
@@ -1504,7 +1510,16 @@ fn append_spread_array(result: *mut ArrayHeader, src: *const ArrayHeader) -> *mu
     let scope = RuntimeHandleScope::new();
     let out = scope.root_raw_mut_ptr(result);
     let real_src = unsafe { real_array_source(src) }.map(|real| scope.root_raw_const_ptr(real));
-    let materialized = clean_arr_ptr(js_array_clone(src));
+    // A getter runs once per index, in order, and leaves its value in the copy.
+    let accessors = real_src.as_ref().is_some_and(|real| {
+        real.with_const_ptr(|r| unsafe { super::header::array_has_element_accessors_resolved(r) })
+    });
+    let materialized = match &real_src {
+        Some(real) if accessors => {
+            real.with_const_ptr(|r| unsafe { super::exotic_snapshot::exotic_snapshot(r, true) })
+        }
+        _ => clean_arr_ptr(js_array_clone(src)),
+    };
     if materialized.is_null() {
         return out.with_mut_ptr(|p| p);
     }
@@ -1531,6 +1546,7 @@ fn append_spread_array(result: *mut ArrayHeader, src: *const ArrayHeader) -> *mu
                 as *const f64;
             let mut v = *elems.add(i);
             if v.to_bits() == crate::value::TAG_HOLE
+                && !accessors
                 && spec_src.with_const_ptr(|s| crate::array::array_spec_has_index(s, i as u32))
             {
                 v = spec_src.with_const_ptr(|s| crate::array::array_spec_get(s, i as u32));

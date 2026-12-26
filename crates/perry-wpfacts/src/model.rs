@@ -4652,6 +4652,9 @@ pub struct Model {
     pub require_parts: Option<(Tok, Tok)>,
     /// The GC-rooted ordinary object held in the realm's NULL_STUB_SLOT.
     pub unresolved_namespace: Option<Tok>,
+    /// The `prototype` object of a host function whose declaration describes
+    /// none (`builtins::host_prototype`), one for all of them.
+    pub host_prototype: Option<Tok>,
     /// The records the runtime's `link_parent` (`module_require.rs`) links
     /// to the requiring module's record (`builtins::cjs_linked`).
     pub cjs_linked: Option<NodeId>,

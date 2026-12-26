@@ -1,6 +1,6 @@
 //! Higher-order array methods.
 use super::rooted_iter::{array_receiver_value, RootedIterArray};
-use super::search::{array_element_get_value, present_array_element};
+use super::search::present_array_element;
 use super::*;
 use crate::closure::ClosureHeader;
 
@@ -714,13 +714,19 @@ pub extern "C" fn js_array_at(arr: *const ArrayHeader, index: f64) -> f64 {
         if idx < 0 || idx >= length {
             return f64::from_bits(crate::value::TAG_UNDEFINED);
         }
-        // A sparse Array keeps a short store under its length: an index past
-        // the store is read by the complete accessor, never as a raw slot.
-        if idx >= i64::from((*arr).capacity.min((*arr).length)) {
-            return crate::array::js_array_get_f64(arr, idx as u32);
+        let idx = idx as u32;
+        // The conversion of a plain number ran nothing: `idx` is below the
+        // length still, and a slot without attributes is the element.
+        if before.is_none() && idx < (*arr).capacity && !array_has_element_descriptors_resolved(arr)
+        {
+            let value = *(array_elements_ptr(arr) as *const f64).add(idx as usize);
+            if value.to_bits() != crate::value::TAG_HOLE {
+                return value;
+            }
         }
-        let elements_ptr = array_elements_ptr(arr);
-        array_element_get_value(elements_ptr, idx as usize)
+        // `Get`: a getter on the index, a sparse index past the store and an
+        // inherited index under a hole.
+        super::indexing::array_get_resolved(arr, idx)
     }
 }
 

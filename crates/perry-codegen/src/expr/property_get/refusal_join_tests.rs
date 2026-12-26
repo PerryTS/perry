@@ -246,7 +246,6 @@ fn shared_refusal_preserves_length_and_required_global_entries() {
 fn shared_refusal_keeps_collection_and_binding_probe_semantics() {
     for (key, probe) in [
         ("size", "perry_probe_get"),
-        ("0", "perry_probe_get_binding"),
         ("#private", "perry_probe_get_binding"),
     ] {
         let ir = emit(&[key], false, "x86_64-unknown-linux-gnu");
@@ -263,6 +262,18 @@ fn shared_refusal_keeps_collection_and_binding_probe_semantics() {
                 .any(|line| line.contains("@js_object_get_field")));
         }
     }
+}
+
+/// An Array lists an index with attributes (`Object.freeze`,
+/// `defineProperty`) in its named layout without the value: the probe's hit
+/// there is no answer, so an index name goes to the complete read.
+#[test]
+fn an_index_name_is_read_by_the_complete_read_only() {
+    let ir = emit(&["0"], false, "x86_64-unknown-linux-gnu");
+    let b = blocks(&ir);
+    assert!(calls(&b, "perry_probe_get_binding").is_empty());
+    assert!(calls(&b, "perry_probe_get").is_empty());
+    assert_eq!(calls(&b, "js_object_get_field_value").len(), 1);
 }
 
 /// `.size` on a native Map/Set answers from the storage word only while that

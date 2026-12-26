@@ -397,7 +397,18 @@ pub(super) fn combinator_items(value: f64, step_protocol: bool) -> Result<Combin
     }
     // Only the shared iterator admission can prove indexed iteration. In
     // particular, IsArray(proxy) says nothing about the proxy's @@iterator.
-    match constructor_iter(value) {
+    let source = match constructor_iter(value) {
+        // A copy of the slots runs no getter of an index.
+        ConstructorIter::Array(array)
+            if crate::array::array_iteration_is_exotic(
+                crate::value::js_nanbox_get_pointer(array) as *const crate::array::ArrayHeader,
+            ) =>
+        {
+            ConstructorIter::Iterator(crate::symbol::js_get_iterator(array))
+        }
+        source => source,
+    };
+    match source {
         ConstructorIter::Empty => Err(not_iterable_error_value(value)),
         ConstructorIter::Array(array) => Ok(CombinatorItems::Listed(crate::array::js_array_clone(
             crate::value::js_nanbox_get_pointer(array) as *const crate::array::ArrayHeader,

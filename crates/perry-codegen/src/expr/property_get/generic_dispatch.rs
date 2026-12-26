@@ -1008,10 +1008,11 @@ pub(crate) fn lower_property_site_tail(
     let key_box = ctx.block().load(DOUBLE, &key_handle_global);
     let key_bits = ctx.block().bitcast_double_to_i64(&key_box);
     let hash = (crate::layout_desc::atom_hash(property) as i64).to_string();
-    // An array-index name may be an element key, which no layout lists, and a
-    // private name (`#x` after its brand guard) may be a method or accessor of
-    // the declaring ClassBody, which no layout lists either: such a site takes
-    // only answers the probe finds, never absence.
+    // An array-index name is an element key of an Array: its layout lists it
+    // with its attributes only, never its value, so the complete read answers.
+    // A private name (`#x` after its brand guard) may be a method or accessor
+    // of the declaring ClassBody, which no layout lists: such a site takes only
+    // answers the probe finds, never absence.
     let index_name = !property.is_empty() && property.bytes().all(|b| b.is_ascii_digit());
     let private_name = property.starts_with('#');
     // An accessor is answered from the receiver's shape (the pair in the
@@ -1046,18 +1047,23 @@ pub(crate) fn lower_property_site_tail(
             arm
         });
     crate::expr::note_site("probe");
-    let answered = ctx.block().call(
-        DOUBLE,
-        // A global binding must tell absent from `undefined`.
-        if global_binding || index_name || private_name {
-            "perry_probe_get_binding"
-        } else if inline_string_length {
-            "perry_probe_get_length"
-        } else {
-            "perry_probe_get"
-        },
-        &probe_args,
-    );
+    let answered = if index_name && !global_binding {
+        ctx.block()
+            .bitcast_i64_to_double(crate::nanbox::TAG_HOLE_I64)
+    } else {
+        ctx.block().call(
+            DOUBLE,
+            // A global binding must tell absent from `undefined`.
+            if global_binding || private_name {
+                "perry_probe_get_binding"
+            } else if inline_string_length {
+                "perry_probe_get_length"
+            } else {
+                "perry_probe_get"
+            },
+            &probe_args,
+        )
+    };
     let answered_bits = ctx.block().bitcast_double_to_i64(&answered);
     let served = ctx
         .block()

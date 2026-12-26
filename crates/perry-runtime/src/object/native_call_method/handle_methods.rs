@@ -347,28 +347,6 @@ pub(super) unsafe fn dispatch_handle(
             }
         }
 
-        // Builtin-prototype borrowing is lowered to a direct receiver call
-        // (`[].slice.call(arguments, 1)` -> `arguments.slice(1)`). Arguments
-        // objects do not expose Array methods as properties, but this dynamic
-        // dispatch path preserves the borrowed Array.prototype.slice behavior.
-        if method_name == "slice" {
-            if let Some(args_arr) =
-                crate::object::arguments_object_to_array(raw_ptr as *const ObjectHeader)
-            {
-                let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
-                let arg_value = |i: usize| -> f64 {
-                    if i < args_len && !args_ptr.is_null() {
-                        *args_ptr.add(i)
-                    } else {
-                        undefined
-                    }
-                };
-                let result =
-                    crate::array::js_array_slice_values(args_arr, arg_value(0), arg_value(1));
-                return Some(f64::from_bits(JSValue::pointer(result as *mut u8).bits()));
-            }
-        }
-
         // Array method dispatch: when the object is a real or lazy array at runtime,
         // dispatch callback-bearing array methods directly to the array runtime helpers.
         // This covers the `anyTypedVar.map(fn)` / `anyTypedVar.filter(fn)` pattern where
@@ -527,18 +505,8 @@ pub(super) unsafe fn dispatch_handle(
                                 undefined
                             }
                         };
-                        let result = if let Some(args_arr) =
-                            crate::object::arguments_object_to_array(
-                                raw_ptr as *const crate::object::ObjectHeader,
-                            ) {
-                            crate::array::js_array_slice_values(
-                                args_arr,
-                                arg_value(0),
-                                arg_value(1),
-                            )
-                        } else {
-                            crate::array::js_array_slice_values(arr, arg_value(0), arg_value(1))
-                        };
+                        let result =
+                            crate::array::js_array_slice_values(arr, arg_value(0), arg_value(1));
                         return Some(f64::from_bits(JSValue::pointer(result as *mut u8).bits()));
                     }
                     // Issue #321 (effect Context/Layer): defensive `splice`
