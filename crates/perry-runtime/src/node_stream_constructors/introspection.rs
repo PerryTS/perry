@@ -77,7 +77,7 @@ pub extern "C" fn js_node_stream_is_writable(stream: f64) -> f64 {
     }
     let ended = writable_side_ended(stream);
     let errored = writable_errored_value(stream).is_some();
-    if ended || errored {
+    if ended || errored || writable_destroyed(stream) {
         f64::from_bits(TAG_FALSE)
     } else {
         f64::from_bits(TAG_TRUE)

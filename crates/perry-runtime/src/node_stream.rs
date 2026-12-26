@@ -58,10 +58,6 @@ pub(crate) fn emit_to_stream_listeners(stream: f64, event: &[u8], args: &[f64]) 
     let _ = emit_stream_event(stream, string_value(event), args);
 }
 
-/// Whether node:stream's registry holds a listener for `event` on `stream`.
-pub(crate) fn has_stream_listeners(stream: f64, event: &[u8]) -> bool {
-    event_emitter::has_stream_listeners(stream, string_value(event))
-}
 // #3049 — `process.setMaxListeners` reuses the EventEmitter setter
 // validation (TypeError/RangeError + fractional/Infinity storage).
 pub(crate) use event_emitter::validate_max_listeners;
@@ -472,7 +468,6 @@ extern "C" fn ns_writable_finish_microtask(
     let scope = crate::gc::RuntimeHandleScope::new();
     let rooted = scope.root_nanbox_u64(js_closure_get_capture_ptr(closure, 0) as u64);
     let stream = rooted.get_nanbox_f64();
-    let callback = f64::from_bits(js_closure_get_capture_ptr(closure, 1) as u64);
     set_hidden_value(
         stream,
         hidden_finish_scheduled_key(),
@@ -484,27 +479,22 @@ extern "C" fn ns_writable_finish_microtask(
     let errored = destroyed
         || (!stream_auto_destroy_enabled(stream) && writable_errored_value(stream).is_some());
     // One before `_final` completed cancels it for them too.
-    let cancelled = js_closure_get_capture_ptr(closure, 2) != 0
+    let cancelled = js_closure_get_capture_ptr(closure, 1) != 0
         || errored
             && !is_transform_stream(stream)
             && !has_truthy_hidden(stream, hidden_writable_final_invoked_key());
+    // `end()`'s callback stays for a `destroy()` (`error_buffer`), as in node.
     if cancelled {
-        if is_callable_value(callback) {
-            let scope = crate::gc::RuntimeHandleScope::new();
-            let stream = scope.root_nanbox_f64(stream);
-            let callback = scope.root_nanbox_f64(callback);
-            let err = writable_errored_value(stream.get_nanbox_f64())
-                .unwrap_or_else(|| write_state::writable_destroyed_error("end"));
-            call_listener_args(stream.get_nanbox_f64(), callback.get_nanbox_f64(), &[err]);
-        }
-    } else if !has_truthy_hidden(stream, hidden_finish_emitted_key()) {
+        return f64::from_bits(TAG_UNDEFINED);
+    }
+    if !has_truthy_hidden(stream, hidden_finish_emitted_key()) {
         set_hidden_value(
             stream,
             hidden_finish_emitted_key(),
             f64::from_bits(TAG_TRUE),
         );
         mark_writable_finished(stream);
-        if is_callable_value(callback) {
+        if let Some(callback) = take_pending_writable_finish_callback(stream) {
             call_listener_args(stream, callback, &[]);
         }
         let finish = literal_string_value(b"finish");
@@ -517,8 +507,12 @@ extern "C" fn ns_writable_finish_microtask(
         let readable_done = get_hidden_value(stream, hidden_readable_flag_key()).is_none()
             || has_truthy_hidden(stream, hidden_end_emitted_key());
         if readable_done && stream_auto_destroy_enabled(stream) {
-            mark_stream_destroyed(stream);
-            mark_stream_closed_and_emit_close(stream, false);
+            if get_hidden_value(stream, STREAM_DESTROY_KEY).is_some() {
+                destroy_stream(stream, f64::from_bits(TAG_UNDEFINED));
+            } else {
+                mark_stream_destroyed(stream);
+                mark_stream_closed_and_emit_close(stream, false);
+            }
         }
     }
     f64::from_bits(TAG_UNDEFINED)
@@ -1432,6 +1426,14 @@ fn writable_write_after_end_error() -> f64 {
     crate::value::js_nanbox_pointer(err as i64)
 }
 
+fn already_finished_error() -> f64 {
+    let msg = b"Cannot call end after a stream was finished";
+    let s = crate::string::js_string_from_bytes(msg.as_ptr(), msg.len() as u32);
+    crate::node_submodules::register_error_code_pub(s, "ERR_STREAM_ALREADY_FINISHED");
+    let err = crate::error::js_error_new_with_message(s);
+    crate::value::js_nanbox_pointer(err as i64)
+}
+
 fn readable_default_read_error() -> f64 {
     let msg = b"The _read() method is not implemented";
     let s = crate::string::js_string_from_bytes(msg.as_ptr(), msg.len() as u32);
@@ -1634,7 +1636,10 @@ fn finish_stream_after_eof(stream: f64, callback: Option<f64>) {
     let callback = callback.map(|cb| scope.root_nanbox_f64(cb));
     mark_writable_ended(stream);
     let (stream, callback) = (s.get_nanbox_f64(), callback.map(|cb| cb.get_nanbox_f64()));
-    if writable_length(stream) > 0.0 || has_truthy_hidden(stream, Slot::ConstructPending) {
+    if writable_length(stream) > 0.0
+        || writable_writing(stream)
+        || has_truthy_hidden(stream, Slot::ConstructPending)
+    {
         set_pending_writable_finish_callback(stream, callback);
         return;
     }
@@ -1647,21 +1652,26 @@ fn finish_stream_with_args(stream: f64, chunk: f64, encoding: f64, cb: f64) {
     let (chunk, encoding, callback) = normalize_end_args(chunk, encoding, cb);
     let callback = callback.map(|cb| scope.root_nanbox_f64(cb));
     let callback = || callback.as_ref().map(|cb| cb.get_nanbox_f64());
+    let ended = writable_side_ended(stream);
+    let refused = has_end_chunk(chunk) && (ended || writable_destroyed(stream));
     if has_end_chunk(chunk) {
         let undefined = f64::from_bits(TAG_UNDEFINED);
         let _ = write_program_chunk(stream, chunk, encoding, undefined);
     }
     flush_writable_buffered(s.get_nanbox_f64());
     let stream = s.get_nanbox_f64();
+    if refused || ended || stream_errored(stream) {
+        if let Some(callback) = callback() {
+            end_without_ending(stream, callback, refused, ended);
+        }
+        return;
+    }
     // node's `needFinish`: a stream destroyed before it finished, as by a
     // write that failed, runs no `_final` or flush and emits no 'finish'.
-    if writable_destroyed(stream)
-        && !has_truthy_hidden(stream, hidden_finish_emitted_key())
-        && !has_truthy_hidden(stream, hidden_finish_scheduled_key())
-    {
+    if writable_destroyed(stream) {
         mark_writable_ended(stream);
         if let Some(callback) = callback() {
-            queue_destroyed_error_callback(callback, "end");
+            join_pending_writable_finish_callback(s.get_nanbox_f64(), callback);
         }
         return;
     }
@@ -1684,6 +1694,26 @@ fn finish_stream_with_args(stream: f64, chunk: f64, encoding: f64, cb: f64) {
         return;
     }
     finish_stream(s.get_nanbox_f64(), callback());
+}
+
+/// The callback of an `end()` that does not start to end the stream.
+fn end_without_ending(stream: f64, callback: f64, refused: bool, ended: bool) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let callback = scope.root_nanbox_f64(callback);
+    let error = if refused && ended {
+        writable_write_after_end_error()
+    } else if refused {
+        writable_destroyed_error("write")
+    } else if has_truthy_hidden(stream, hidden_finish_emitted_key()) {
+        already_finished_error()
+    } else if writable_destroyed(stream) {
+        writable_destroyed_error("end")
+    } else if stream_errored(stream) {
+        writable_errored_value(stream).unwrap_or(f64::from_bits(TAG_UNDEFINED))
+    } else {
+        return join_pending_writable_finish_callback(stream, callback.get_nanbox_f64());
+    };
+    queue_refused_callback(callback.get_nanbox_f64(), error);
 }
 
 fn normalize_end_args(chunk: f64, encoding: f64, cb: f64) -> (f64, f64, Option<f64>) {
@@ -1901,7 +1931,9 @@ pub extern "C" fn js_node_stream_method_writable(stream_handle: i64) -> f64 {
     if get_hidden_value(stream, hidden_writable_flag_key()).is_none() {
         return f64::from_bits(TAG_UNDEFINED);
     }
-    let unavailable = writable_side_ended(stream) || writable_errored_value(stream).is_some();
+    let unavailable = writable_side_ended(stream)
+        || writable_destroyed(stream)
+        || writable_errored_value(stream).is_some();
     f64::from_bits(if unavailable { TAG_FALSE } else { TAG_TRUE })
 }
 
@@ -2158,7 +2190,9 @@ pub(crate) use state_record::{
 mod write_state;
 pub use constructors::{init_transform_in_place, init_writable_payload_in_place};
 use write_state::*;
-pub(crate) use write_state::{queue_refused_write, queue_write_callback};
+pub(crate) use write_state::{
+    queue_refused_callback, queue_write_callback, writable_destroyed_error,
+};
 
 #[cfg(test)]
 #[path = "node_stream/read_consume_tests.rs"]

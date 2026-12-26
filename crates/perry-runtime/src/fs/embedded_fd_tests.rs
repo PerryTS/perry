@@ -81,7 +81,7 @@ fn embedded_fd_stats_as_a_read_only_file() {
         unsafe { options_number_field(stats, b"size") },
         Some(BYTES.len() as f64)
     );
-    let write = write_string_sync_result(fd, boxed("x"), undefined()).unwrap_err();
+    let write = write_string_sync_result(fd, boxed("x"), undefined(), undefined()).unwrap_err();
     assert_eq!(write.raw_os_error(), ebadf_os_error().raw_os_error());
     assert!(unsafe { fd_sync_ops::js_fs_ftruncate_result(fd as f64, 0.0) }.is_err());
     assert_eq!(js_fs_fsync_sync(fd as f64), 1);

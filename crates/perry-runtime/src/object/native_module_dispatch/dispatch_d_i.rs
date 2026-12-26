@@ -380,6 +380,9 @@ pub(crate) unsafe fn nm_dispatch_fs(ctx: &NmCtx, module_name: &str, method_name:
         ("fs", "write") if args_len >= 6 => {
             crate::fs::js_fs_write_buffer_callback(arg(0), arg(1), arg(2), arg(3), arg(4), arg(5))
         }
+        ("fs", "write") if args_len == 5 => {
+            crate::fs::fs_write_five(arg(0), arg(1), arg(2), arg(3), arg(4))
+        }
         ("fs", "write") if args_len == 4 => {
             crate::fs::js_fs_write_buffer_callback_options(arg(0), arg(1), arg(2), arg(3))
         }

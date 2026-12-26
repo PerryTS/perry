@@ -50,6 +50,8 @@ struct ReadlineInterfaceState {
     prompt: String,
     line: String,
     pending: String,
+    /// The bytes of a UTF-8 character that the last chunk cut.
+    partial: Vec<u8>,
     line_callback: Option<i64>,
     close_callback: Option<i64>,
     question_callback: Option<i64>,
@@ -87,6 +89,7 @@ impl ReadlineInterfaceState {
             prompt,
             line: String::new(),
             pending: String::new(),
+            partial: Vec::new(),
             line_callback: None,
             close_callback: None,
             question_callback: None,
@@ -779,16 +782,10 @@ fn stream_is_writable(value: f64) -> bool {
     ))
 }
 
-/// A `child_process` stdio pipe (e.g. `child.stdout`) is a synthetic
-/// EventEmitter marked with `__cpHandle`, not a `node:stream` instance, so
-/// `js_node_stream_is_readable` returns null for it. Recognise it here so
-/// `readline.createInterface({ input: child.stdout })` drives a per-interface
-/// custom stream instead of silently falling back to the stdin singleton.
-/// Gating on the `__cpHandle` marker keeps `process.stdin` (which also exposes
-/// a callable `.on`) on its dedicated Phase 1/2 path.
-fn is_event_emitter_input(value: f64) -> bool {
-    object_field(value, b"__cpHandle").is_some()
-        && object_field(value, b"on").is_some_and(is_callable)
+/// `process.stdin` has its own reader; every other input is read through its
+/// events, whatever kind of emitter it is (a socket, a child's pipe, a stream).
+fn is_process_stdin(value: f64) -> bool {
+    raw_ptr_from_value(value).is_some_and(perry_runtime::os::is_process_stdin_handle)
 }
 
 fn call_write_value(output: f64, text: &str) {
@@ -933,8 +930,31 @@ fn take_lines(pending: &mut String, text: &str) -> Vec<String> {
     lines
 }
 
+/// Takes the text of a chunk of bytes, and leaves a character that it cuts in
+/// `partial` for the next one, as node's `StringDecoder`.
+fn decode_chunk(partial: &mut Vec<u8>, chunk: &[u8]) -> String {
+    partial.extend_from_slice(chunk);
+    let cut = (1..=partial.len().min(3))
+        .map(|tail| partial.len() - tail)
+        .find(|&at| {
+            std::str::from_utf8(&partial[at..])
+                .is_err_and(|err| err.valid_up_to() == 0 && err.error_len().is_none())
+        });
+    let rest = partial.split_off(cut.unwrap_or(partial.len()));
+    let whole = std::mem::replace(partial, rest);
+    String::from_utf8(whole)
+        .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned())
+}
+
 fn append_custom_input(handle: i64, chunk: f64) {
-    let text = value_to_string(chunk);
+    let bytes = perry_runtime::buffer::bytes::no_gc(|scope| {
+        perry_runtime::buffer::bytes::bytes(chunk, scope).map(<[u8]>::to_vec)
+    });
+    let text = match bytes {
+        Ok(bytes) => with_interface_mut(handle, |state| decode_chunk(&mut state.partial, &bytes))
+            .unwrap_or_default(),
+        Err(_) => value_to_string(chunk),
+    };
     // Collect complete lines first, then dispatch outside the state borrow so
     // line delivery (which may resolve a Promise and run JS) doesn't re-enter a
     // held `with_interface_mut` borrow.
@@ -1293,49 +1313,22 @@ fn attach_custom_input(handle: i64, input: f64) {
     let data_event = scope.root_nanbox_f64(boxed_str(b"data"));
     let end_event = scope.root_nanbox_f64(boxed_str(b"end"));
     let close_event = scope.root_nanbox_f64(boxed_str(b"close"));
-    // A `child_process` stdio pipe is not a `node:stream` instance, so the
-    // node_stream `on` helper can't be used. Register through the object's own
-    // bound `.on` method (its closure already carries `this`), which routes the
-    // listener into the child_process reactor's event delivery.
-    if !stream_is_readable(input_handle.get_nanbox_f64()) {
-        let on = object_field(input_handle.get_nanbox_f64(), b"on").filter(|v| is_callable(*v));
-        if let Some(on) = on {
-            let on_handle = scope.root_nanbox_f64(on);
-            for (event, cb) in [
-                (data_event, data_handle),
-                (end_event, end_handle),
-                (close_event, close_handle),
-            ] {
-                // Each `.on` call runs JS and may GC — rebuild the argument
-                // slice from the handles every iteration.
-                let args = [event.get_nanbox_f64(), cb.get_nanbox_f64()];
-                unsafe {
-                    let _ = js_native_call_value(
-                        on_handle.get_nanbox_f64(),
-                        perry_runtime::closure::plain_call_receiver(),
-                        args.as_ptr(),
-                        args.len(),
-                    );
-                }
-            }
-        }
-        return;
-    }
     for (event, cb) in [
         (data_event, data_handle),
         (end_event, end_handle),
         (close_event, close_handle),
     ] {
-        // Recompute the raw stream pointer per call: the previous `.on`
-        // may have moved the stream object.
-        let Some(raw) = raw_ptr_from_value(input_handle.get_nanbox_f64()) else {
-            return;
-        };
-        let _ = perry_runtime::node_stream::js_node_stream_method_on(
-            raw,
-            event.get_nanbox_f64(),
-            cb.get_nanbox_f64(),
-        );
+        // Each call runs JS and may collect: read the values from their roots.
+        let args = [event.get_nanbox_f64(), cb.get_nanbox_f64()];
+        unsafe {
+            perry_runtime::object::js_native_call_method(
+                input_handle.get_nanbox_f64(),
+                b"on".as_ptr() as *const _,
+                2,
+                args.as_ptr(),
+                args.len(),
+            );
+        }
     }
 }
 
@@ -1370,7 +1363,7 @@ fn create_interface_from_options(opts: f64) -> i64 {
     let output = object_field(opts, b"output").unwrap_or_else(undefined);
     let prompt = prompt_from_options(opts);
     let terminal = terminal_from_options(opts);
-    let uses_custom_stream = stream_is_readable(input) || is_event_emitter_input(input);
+    let uses_custom_stream = !is_process_stdin(input);
     let handle = allocate_interface(ReadlineInterfaceState::new(
         input,
         output,

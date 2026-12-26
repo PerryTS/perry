@@ -2300,6 +2300,7 @@ pub(super) use tables::{emitter_methods, readable_methods, writable_methods};
 #[path = "node_stream_finish.rs"]
 mod finish;
 pub(super) use finish::{
+    join_pending_writable_finish_callback, pending_writable_finish_callback,
     schedule_pending_writable_finish_if_ready, schedule_writable_finish,
     schedule_writable_finish_then_transform_end, set_pending_writable_finish_callback,
     take_pending_writable_finish_callback,

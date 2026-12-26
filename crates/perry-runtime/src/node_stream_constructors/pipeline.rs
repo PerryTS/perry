@@ -371,9 +371,7 @@ pub extern "C" fn js_node_stream_duplex_from_options(body: f64, _opts: f64) -> f
         };
         return node_stream_duplex_from_source_chunks(bytes);
     }
-    if is_fs_write_stream(body)
-        || (is_classic_stream_instance_value(body) && !js_node_stream_has_readable_side(body))
-    {
+    if is_classic_stream_instance_value(body) && !js_node_stream_has_readable_side(body) {
         let scope = crate::gc::RuntimeHandleScope::new();
         let writable = scope.root_nanbox_f64(body);
         let open = takes_writes(writable.get_nanbox_f64());

@@ -531,12 +531,23 @@ pub extern "C" fn js_fs_write_sync(fd_value: f64, data_value: f64) -> f64 {
     )
 }
 
-/// `fs.writeSync(fd, string[, position[, encoding]])`.
+/// `fs.writeSync(fd, string[, position])`.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_write_string_sync_options(
     fd_value: f64,
     data_value: f64,
     position_value: f64,
+) -> f64 {
+    let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+    write_encoded_string_sync(fd_value, data_value, position_value, undefined)
+}
+
+/// `fs.writeSync(fd, string[, position[, encoding]])`.
+fn write_encoded_string_sync(
+    fd_value: f64,
+    data_value: f64,
+    position_value: f64,
+    encoding: f64,
 ) -> f64 {
     if is_view(data_value) {
         let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
@@ -544,10 +555,28 @@ pub extern "C" fn js_fs_write_string_sync_options(
     }
     crate::fs::validate::validate_fd(fd_value);
     validate_write_data(data_value);
+    validate_hex_length(data_value, encoding);
     crate::fs::validate::validate_fd_open(fd_value, "write");
-    match write_string_sync_result(fd_value as i32, data_value, position_value) {
+    match write_string_sync_result(fd_value as i32, data_value, position_value, encoding) {
         Ok(bytes) => bytes,
         Err(err) => unsafe { crate::exception::throw_core(fs_error_no_path(&err, "write")) },
+    }
+}
+
+/// node's `validateEncoding` of a write, the only check it makes there: hex
+/// needs an even length. An encoding it does not know is utf8.
+pub(crate) fn validate_hex_length(data_value: f64, encoding: f64) {
+    const HEX: i32 = 1;
+    if crate::buffer::js_encoding_tag_from_value(encoding) != HEX {
+        return;
+    }
+    let length = unsafe { crate::value::js_get_property(data_value, b"length".as_ptr() as i64, 6) };
+    if length % 2.0 != 0.0 {
+        crate::validators::throw_invalid_arg_value_inspected(
+            "encoding",
+            &format!("is invalid for data of length {length}"),
+            encoding,
+        );
     }
 }
 
@@ -555,8 +584,10 @@ pub(crate) fn write_string_sync_result(
     fd: i32,
     data_value: f64,
     position_value: f64,
+    encoding: f64,
 ) -> Result<f64, std::io::Error> {
-    let bytes = bytes_from_value(data_value);
+    let encoding = crate::buffer::js_encoding_tag_from_value(encoding);
+    let bytes = bytes_from_string_value(data_value, encoding);
     let position = write_position_arg(position_value);
     FD_REGISTRY.with(|r| {
         let mut reg = r.borrow_mut();
@@ -594,7 +625,7 @@ pub extern "C" fn js_fs_write_buffer_sync(
         );
     }
     // `writeSync(fd, string, position, encoding)`.
-    js_fs_write_string_sync_options(fd_value, buffer_value, offset_value)
+    write_encoded_string_sync(fd_value, buffer_value, offset_value, length_value)
 }
 
 pub(crate) fn write_buffer_sync_inner(
@@ -852,7 +883,7 @@ pub extern "C" fn js_fs_write_sync_args(
         let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
         return write_view_sync(fd_value, data_value, third, fourth, undefined);
     }
-    js_fs_write_sync_options_dispatch(fd_value, data_value, third)
+    write_encoded_string_sync(fd_value, data_value, third, fourth)
 }
 
 /// `fs.writeSync(fd, data, third)`: `third` is an options object, a

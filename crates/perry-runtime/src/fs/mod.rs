@@ -375,11 +375,9 @@ pub(crate) fn is_fs_stream_instance_value(value: f64, constructor_name: &str) ->
     match constructor_name {
         "ReadStream" | "FileReadStream" => {
             object_class_id(value) == Some(CLASS_ID_FS_READ_STREAM)
-                || stream::is_read_stream_instance(value)
+                || stream::is_stream_instance(value, "ReadStream")
         }
-        "WriteStream" | "FileWriteStream" => {
-            object_class_id(value) == Some(CLASS_ID_FS_WRITE_STREAM)
-        }
+        "WriteStream" | "FileWriteStream" => stream::is_stream_instance(value, "WriteStream"),
         "Utf8Stream" => object_class_id(value) == Some(CLASS_ID_FS_UTF8_STREAM),
         _ => false,
     }

@@ -217,11 +217,7 @@ fn reject_write_after_end(stream: f64, callback: f64) {
     if is_callable_value(callback.get_nanbox_f64()) {
         // The queue the destroy events use, so the callback comes first from
         // synchronous code and from a promise reaction alike.
-        crate::builtins::js_queue_microtask(write_error_closure(
-            crate::fn_info!(ns_write_error_tick, 0),
-            callback.get_nanbox_f64(),
-            err.get_nanbox_f64(),
-        ));
+        queue_refused_callback(callback.get_nanbox_f64(), err.get_nanbox_f64());
     }
     let destroyed = writable_destroyed(s.get_nanbox_f64());
     if destroyed && !ended_unread(s.get_nanbox_f64()) {
@@ -254,10 +250,7 @@ pub(super) fn ended_unread(stream: f64) -> bool {
 /// node's `process.nextTick(errorBuffer, state)` of `Writable.destroy`: the
 /// writes that never started and a pending `end()` learn of the error.
 pub(super) fn queue_error_buffer(stream: f64) {
-    if buffered_record_count(stream) == 0
-        && get_hidden_value(stream, hidden_writable_pending_finish_callback_key())
-            .is_none_or(|callback| !is_callable_value(callback))
-    {
+    if buffered_record_count(stream) == 0 && pending_writable_finish_callback(stream).is_none() {
         return;
     }
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -321,7 +314,7 @@ pub(super) fn queue_destroyed_error_callback(callback: f64, method: &str) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let callback = scope.root_nanbox_f64(callback);
     let err = scope.root_nanbox_f64(writable_destroyed_error(method));
-    queue_write_error_callback(callback.get_nanbox_f64(), err.get_nanbox_f64());
+    queue_refused_callback(callback.get_nanbox_f64(), err.get_nanbox_f64());
 }
 
 /// `process.nextTick(callback, undefined)`, for any function.
@@ -329,26 +322,20 @@ pub(crate) fn queue_write_callback(callback: f64) {
     queue_write_error_callback(callback, f64::from_bits(TAG_UNDEFINED));
 }
 
-/// `process.nextTick(callback, err)` for a write on an ended or destroyed
-/// stream that is not one of this module.
-pub(crate) fn queue_refused_write(callback: f64, ended: bool) {
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let callback = scope.root_nanbox_f64(callback);
-    let err = scope.root_nanbox_f64(if ended {
-        writable_write_after_end_error()
-    } else {
-        writable_destroyed_error("write")
-    });
-    queue_write_error_callback(callback.get_nanbox_f64(), err.get_nanbox_f64());
-}
-
 /// node's `new ERR_STREAM_DESTROYED(method)`.
-pub(super) fn writable_destroyed_error(method: &str) -> f64 {
+pub(crate) fn writable_destroyed_error(method: &str) -> f64 {
     let msg = format!("Cannot call {method} after a stream was destroyed");
     let s = crate::string::js_string_from_bytes(msg.as_ptr(), msg.len() as u32);
     crate::node_submodules::register_error_code_pub(s, "ERR_STREAM_DESTROYED");
     let err = crate::error::js_error_new_with_message(s);
     crate::value::js_nanbox_pointer(err as i64)
+}
+
+/// `process.nextTick(cb, err)` for a call that is refused, in the queue that
+/// the other events of a destroyed stream use.
+pub(crate) fn queue_refused_callback(callback: f64, err: f64) {
+    let info = crate::fn_info!(ns_write_error_tick, 0);
+    crate::builtins::js_queue_microtask(write_error_closure(info, callback, err));
 }
 
 /// `process.nextTick(cb, err)` for a write that never started.
@@ -533,6 +520,11 @@ pub(super) fn complete_writable_write(stream: f64, len: f64, callback: f64, err:
     if e.to_bits() != TAG_UNDEFINED && e.to_bits() != TAG_NULL {
         if is_callable_value(callback.get_nanbox_f64()) {
             call_write_callback(callback.get_nanbox_f64(), e);
+        }
+        if writable_destroyed(s.get_nanbox_f64()) {
+            // `destroy()` left the writes behind this one to its completion.
+            super::state_record::note_destroy_error(s.get_nanbox_f64(), err.get_nanbox_f64());
+            error_buffer(s.get_nanbox_f64());
         }
         destroy_stream(s.get_nanbox_f64(), err.get_nanbox_f64());
         return;

@@ -1177,34 +1177,54 @@ pub extern "C" fn js_fs_read_callback_short(fd_value: f64, second: f64, callback
 }
 
 // `fs.write(fd, string, callback)` / deterministic string subset.
-crate::realm_decl! { "node:fs.write", effects = { coerce(arg(0), ShallowInspect); reads(field(arg(2), offset)); reads(field(arg(2), length)); reads(field(arg(2), position)); coerce(arg(2), ShallowInspect); coerce(arg(3), ShallowInspect); coerce(arg(5), ShallowInspect); calls(arg(2), this = prim(undefined), args = [runtime_error | prim(null), prim(num), arg(1)], throws = host); calls(arg(3), this = prim(undefined), args = [runtime_error | prim(null), prim(num), arg(1)], throws = host); calls(arg(5), this = prim(undefined), args = [runtime_error | prim(null), prim(num), arg(1)], throws = host); stores(fresh); returns(prim(undefined)) } }
+crate::realm_decl! { "node:fs.write", effects = { coerce(arg(0), ShallowInspect); reads(field(arg(2), offset)); reads(field(arg(2), length)); reads(field(arg(2), position)); coerce(arg(2), ShallowInspect); coerce(arg(3), ShallowInspect); coerce(arg(4), ShallowInspect); coerce(arg(5), ShallowInspect); calls(arg(2), this = prim(undefined), args = [runtime_error | prim(null), prim(num), arg(1)], throws = host); calls(arg(3), this = prim(undefined), args = [runtime_error | prim(null), prim(num), arg(1)], throws = host); calls(arg(4), this = prim(undefined), args = [runtime_error | prim(null), prim(num), arg(1)], throws = host); calls(arg(5), this = prim(undefined), args = [runtime_error | prim(null), prim(num), arg(1)], throws = host); stores(fresh); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_write_callback(fd_value: f64, data_value: f64, callback: f64) -> f64 {
-    const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
-    const TAG_NULL: u64 = 0x7FFC_0000_0000_0002;
+    let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+    write_string_callback(fd_value, data_value, undefined, undefined, callback)
+}
+
+/// `fs.write(fd, string, position, encoding, callback)`, or
+/// `fs.write(fd, buffer, offset, length, callback)`.
+pub(crate) fn fs_write_five(fd: f64, data: f64, third: f64, fourth: f64, callback: f64) -> f64 {
+    if crate::fs::is_view(data) {
+        let null = f64::from_bits(crate::value::TAG_NULL);
+        return js_fs_write_buffer_callback(fd, data, third, fourth, null, callback);
+    }
+    write_string_callback(fd, data, third, fourth, callback)
+}
+
+fn write_string_callback(
+    fd_value: f64,
+    data_value: f64,
+    position_value: f64,
+    encoding: f64,
+    callback: f64,
+) -> f64 {
+    let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
     crate::fs::validate::validate_fd(fd_value);
     crate::fs::validate_write_data(data_value);
-    let cb = required_callback(callback);
+    crate::fs::validate_hex_length(data_value, encoding);
+    // What stands where the callback belongs is the one the error names.
+    let absent = callback.to_bits() == undefined.to_bits();
+    let named = if absent { encoding } else { callback };
+    let cb = required_callback(named);
     if let Some(err_val) = crate::fs::validate::fd_open_callback_error(fd_value, "write") {
         defer_fs_callback(cb, &[err_val, 0.0, data_value]);
-        return f64::from_bits(TAG_UNDEFINED);
+        return undefined;
     }
-    let bytes = match crate::fs::write_string_sync_result(
-        fd_value as i32,
-        data_value,
-        f64::from_bits(crate::value::TAG_UNDEFINED),
-    ) {
-        Ok(bytes) => bytes,
+    let fd = fd_value as i32;
+    match crate::fs::write_string_sync_result(fd, data_value, position_value, encoding) {
+        Ok(bytes) => {
+            let null = f64::from_bits(crate::value::TAG_NULL);
+            defer_fs_callback(cb, &[null, bytes, data_value]);
+        }
         Err(err) => {
             let err_val = unsafe { build_fs_error_value_no_path(&err, "write") };
             defer_fs_callback(cb, &[err_val, 0.0, data_value]);
-            return f64::from_bits(TAG_UNDEFINED);
         }
-    };
-    if !cb.is_null() {
-        defer_fs_callback(cb, &[f64::from_bits(TAG_NULL), bytes, data_value]);
     }
-    f64::from_bits(TAG_UNDEFINED)
+    undefined
 }
 
 /// `fs.write(fd, buffer, options, callback)` object-options form.
@@ -1217,28 +1237,17 @@ pub extern "C" fn js_fs_write_buffer_callback_options(
 ) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
     const TAG_NULL: u64 = 0x7FFC_0000_0000_0002;
+    // node writes the string (utf8) at `options_value`, the current position
+    // unless it is a number (`fs.write(fd, s, "utf8", cb)`, sonic-boom).
+    if crate::value::JSValue::from_bits(buffer_value.to_bits()).is_any_string() {
+        let undefined = f64::from_bits(TAG_UNDEFINED);
+        return write_string_callback(fd_value, buffer_value, options_value, undefined, callback);
+    }
     crate::fs::validate::validate_fd(fd_value);
     crate::fs::validate_write_data(buffer_value);
     let cb = required_callback(callback);
     if let Some(err_val) = crate::fs::validate::fd_open_callback_error(fd_value, "write") {
         defer_fs_callback(cb, &[err_val, 0.0, buffer_value]);
-        return f64::from_bits(TAG_UNDEFINED);
-    }
-    // `fs.write(fd, string, position, callback)`: node writes the string
-    // (utf8) at `position`, the current position unless it is a number
-    // (`fs.write(fd, s, "utf8", cb)`, sonic-boom). It is no options object.
-    if crate::value::JSValue::from_bits(buffer_value.to_bits()).is_any_string() {
-        let bytes =
-            match crate::fs::write_string_sync_result(fd_value as i32, buffer_value, options_value)
-            {
-                Ok(bytes) => bytes,
-                Err(err) => {
-                    let err_val = unsafe { build_fs_error_value_no_path(&err, "write") };
-                    defer_fs_callback(cb, &[err_val, 0.0, buffer_value]);
-                    return f64::from_bits(TAG_UNDEFINED);
-                }
-            };
-        defer_fs_callback(cb, &[f64::from_bits(TAG_NULL), bytes, buffer_value]);
         return f64::from_bits(TAG_UNDEFINED);
     }
     let buffer_len = buffer_len_from_value(buffer_value) as f64;
