@@ -5,7 +5,7 @@
 //! `@@toStringTag` on its chain, is the one name "[object Object]". Each
 //! `never` has a twin that runs: the sabotage (the rule off), a member that
 //! changes the conversion, or the name itself being present.
-use super::prim_eq::{hit_of, never, runs, src};
+use super::prim_eq::{hit_of, never, objs, runs, src};
 use super::*;
 
 /// `cache[k]` of an empty literal: a function only when the key may name a
@@ -281,4 +281,37 @@ fn registrations_are_work() {
         long >= short + pairs * (deep as u64 - 1),
         "{pairs} pairs: {long} vs {short}"
     );
+}
+
+/// ECMA-262 20.1.2.4 step 2 and B.2.2.2 step 3 convert the key of a define alone: the receiver
+/// (and here the holder of the accessor) is used as it is, so its `toString` never runs.
+fn define(member: &str, call: &str) -> String {
+    format!(
+        r#"
+class Key {{ n = 1; {member} }}
+class Holder {{ n = 1; get toString() {{ holder.a = {{ h: 1 }}; return () => "h"; }} }}
+const o: any = new Holder();
+{call};
+"#
+    )
+}
+
+#[test]
+fn a_define_converts_its_key_alone() {
+    for call in [
+        "o.__defineGetter__(new Key() as any, () => 1)",
+        "o.__defineSetter__(new Key() as any, (_: any) => {})",
+        "Object.defineProperty(o, new Key() as any, { value: 1 })",
+        "Object.defineProperty(o, new Key() as any, { get: () => 1 })",
+    ] {
+        for member in [
+            r#"get toString() { holder.hit = { h: 1 }; return () => "k"; }"#,
+            r#"get [Symbol.toStringTag]() { holder.hit = { h: 1 }; return "k"; }"#,
+        ] {
+            let head = define(member, call);
+            runs(&head);
+            let (top, n) = objs(&facts(&src(&head)), "a");
+            assert!(!top && n == 0, "the holder's toString ran: {call}");
+        }
+    }
 }

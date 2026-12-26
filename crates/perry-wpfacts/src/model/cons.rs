@@ -1915,6 +1915,20 @@ impl Cons {
         )
     }
 
+    /// Rule R-KEY-OBJECT: is `n` the node whose values rule `self` takes
+    /// through ToPropertyKey? `DefineAnyKey` sits on its receiver, its key
+    /// and its accessor functions; ECMA-262 20.1.2.4
+    /// Object.defineProperty ( O, P, Attributes ) step 2 and B.2.2.2 /
+    /// B.2.2.3 __defineGetter__ / __defineSetter__ ( P, .. ) step 3 convert
+    /// `P` alone: O is used as it is and the function is only tested for
+    /// IsCallable. Every other such rule sits on its key node only.
+    pub fn converts_key_at(&self, n: NodeId) -> bool {
+        match *self {
+            Cons::DefineAnyKey { key, .. } => n == key,
+            _ => self.converts_key(),
+        }
+    }
+
     /// Negative control (`FactsConfig::sabotage` = `rerunlists`): the rules
     /// ORDERFIX1 added to `carries_strs` / `carries_range`, which the
     /// sabotage leaves out again (`tests::order_independence`).
