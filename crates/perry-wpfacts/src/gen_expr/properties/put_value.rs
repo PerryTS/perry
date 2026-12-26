@@ -121,7 +121,7 @@ impl<'a> Gen<'a> {
                                 site,
                                 subj,
                                 region: self.region(),
-                                copy,
+                                copy: copy.into(),
                             },
                         );
                     }

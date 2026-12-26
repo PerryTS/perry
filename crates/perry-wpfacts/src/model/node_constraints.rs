@@ -224,8 +224,12 @@ impl NodeConstraints {
         let at = self.list.len() as u32;
         // Most nodes hold one or two rules: grow a short list 1, 2, 4 (a
         // `Vec` starts at four entries), then double as `push` does.
-        if self.list.len() == self.list.capacity() && self.list.len() < 4 {
-            self.list.reserve_exact(self.list.len().max(1));
+        // Few nodes ever take another rule once a list is long: it grows by
+        // a quarter, where doubling left a third of the storage unused.
+        if self.list.len() == self.list.capacity() {
+            let len = self.list.len();
+            self.list
+                .reserve_exact(if len < 4 { len.max(1) } else { len / 4 + 1 });
         }
         self.list.push(entry);
         let len = self.list.len();

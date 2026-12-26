@@ -70,13 +70,15 @@ impl Model {
                 dst,
                 reach,
                 via,
+                named,
                 key,
                 reason,
                 ..
             } => format!(
                 "storeout {n} {f} {dst} {reach} {} {} {reason}",
-                via.map_or("-".to_string(), |v| esc_key(&self.atoms[v as usize])),
-                self.key_name(*key)
+                via.get()
+                    .map_or("-".to_string(), |v| esc_key(&self.atoms[v as usize])),
+                self.key_name(Key::of_parts(*named, *key))
             ),
             Cons::ContractThis {
                 tmpl,
@@ -382,20 +384,13 @@ impl Model {
             }
             Cons::EnumKeyAny { o, src, .. } => format!("enumkeyany {n} {o} {src}"),
             Cons::StoreIndexed { o, src, site, .. } => format!("storeindexed {n} {o} {src} {site}"),
-            Cons::DefineAnyKey {
-                o,
-                key,
-                value,
-                get,
-                set,
-                site,
-                reason,
-                accessor,
-                desc,
-            } => format!(
-                "defineanykey {n} {o} {key} {value} {get} {set} {site} {reason} {} {desc}",
-                *accessor as u8
-            ),
+            Cons::DefineAnyKey { .. } => {
+                let d = self.define_any(c).expect("a computed define");
+                format!(
+                    "defineanykey {n} {} {} {} {} {} {} {} {} {}",
+                    d.o, d.key, d.value, d.get, d.set, d.site, d.reason, d.accessor as u8, d.desc
+                )
+            }
             Cons::AccessorKeyed { holder, f, setter } => {
                 format!("accessorkeyed {n} {holder} {f} {}", *setter as u8)
             }

@@ -140,6 +140,129 @@ pub struct SameCopy {
 /// a String literal (its constant atom) or a well-known Symbol (its
 /// identity atom `@@__perry_wk_<name>`, the atom `Node::syms` holds for
 /// that Symbol: ECMA-262 6.1.5.1, one value shared by all realms).
+/// An optional node, token or atom in four bytes (no id is `u32::MAX`).
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Opt32(u32);
+
+impl Opt32 {
+    pub fn get(self) -> Option<u32> {
+        (self.0 != u32::MAX).then_some(self.0)
+    }
+}
+
+impl From<Option<u32>> for Opt32 {
+    fn from(v: Option<u32>) -> Self {
+        debug_assert!(v != Some(u32::MAX));
+        Opt32(v.unwrap_or(u32::MAX))
+    }
+}
+
+impl std::fmt::Debug for Opt32 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.get().fmt(f)
+    }
+}
+
+/// The shape and `enumerable` of a `SameKey` in three bytes, or that there
+/// is none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct CopyShape([u8; 3]);
+
+impl CopyShape {
+    pub const NONE: Self = CopyShape([u8::MAX; 3]);
+    const SHAPES: u32 = (1 << 23) - 1;
+
+    fn of(k: SameKey) -> Self {
+        // A shape past the room is every key: shape 0 admits what it does.
+        let shape = if k.shape < Self::SHAPES { k.shape } else { 0 };
+        let [a, b, c, _] = (shape << 1 | u32::from(k.enumerable)).to_le_bytes();
+        CopyShape([a, b, c])
+    }
+
+    fn key(self, gate: Opt32) -> Option<SameKey> {
+        let [a, b, c] = self.0;
+        let v = u32::from_le_bytes([a, b, c, 0]);
+        (self != Self::NONE).then(|| SameKey {
+            path_gate: gate.get(),
+            shape: v >> 1,
+            enumerable: v & 1 != 0,
+        })
+    }
+}
+
+/// An optional `SameKey` in eight bytes.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct CopyKey {
+    gate: Opt32,
+    shape: CopyShape,
+}
+
+impl CopyKey {
+    pub fn get(self) -> Option<SameKey> {
+        self.shape.key(self.gate)
+    }
+}
+
+impl From<Option<SameKey>> for CopyKey {
+    fn from(k: Option<SameKey>) -> Self {
+        CopyKey {
+            gate: k.and_then(|k| k.path_gate).into(),
+            shape: k.map_or(CopyShape::NONE, CopyShape::of),
+        }
+    }
+}
+
+impl std::fmt::Debug for CopyKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.get().fmt(f)
+    }
+}
+
+// A rule stays at 32 bytes: a node's rules are the solve's second largest
+// storage.
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(std::mem::size_of::<Cons>() == 32);
+
+impl Cons {
+    /// `Cons::EnumKeyStore` for `copy`.
+    pub fn enum_key_store(
+        o: NodeId,
+        src: NodeId,
+        site: SiteId,
+        from: Option<Tok>,
+        copy: Option<SameCopy>,
+    ) -> Cons {
+        Cons::EnumKeyStore {
+            o,
+            src,
+            site,
+            from: from.into(),
+            idx: copy.map_or(NO_NODE, |c| c.idx),
+            gate: copy.and_then(|c| c.key.path_gate).into(),
+            origin: copy.and_then(|c| c.origin).into(),
+            shape: copy.map_or(CopyShape::NONE, |c| CopyShape::of(c.key)),
+        }
+    }
+
+    /// The copy a `Cons::EnumKeyStore` makes.
+    pub fn same_copy(&self) -> Option<SameCopy> {
+        match *self {
+            Cons::EnumKeyStore {
+                idx,
+                gate,
+                origin,
+                shape,
+                ..
+            } => shape.key(gate).map(|key| SameCopy {
+                idx,
+                key,
+                origin: origin.get(),
+            }),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PrimLit {
     Undef,
@@ -327,8 +450,11 @@ pub enum Cons {
         dst: u32,
         reach: bool,
         /// A keyed reach (design §18.4): what the argument holds under it.
-        via: Option<Atom>,
-        key: Key,
+        via: Opt32,
+        /// The key: `Key::Named(key)` when `named`, else `Key::Any(key)`
+        /// (`Key::of_parts`).
+        named: bool,
+        key: u32,
         reason: u32,
         /// The receiver's reach marker stored into (`dst` `u32::MAX`).
         at: Tok,
@@ -742,7 +868,7 @@ pub enum Cons {
     /// pass all (a `Guard`, `guard::NOT_ERROR_CTOR` / `NOT_ARRAY_CTOR` /
     /// `NOT_DATE_CTOR`, on the read of the global).
     NotInstance {
-        ns: BuiltinNs,
+        ns: &'static BuiltinNs,
         hook: NodeId,
         dst: NodeId,
     },
@@ -1328,8 +1454,9 @@ pub enum Cons {
         value: NodeId,
         get: NodeId,
         set: NodeId,
-        site: SiteId,
-        reason: u32,
+        /// The define's store site; an accessor define has none, and this is
+        /// its reason (`Model::define_any`).
+        at: u32,
         accessor: bool,
         desc: NodeId,
     },
@@ -1346,7 +1473,7 @@ pub enum Cons {
         region: NodeId,
         /// FORIN-SAMEKEY: the store is `D[k] = S[k]` with `S` the loop's
         /// subject (`Gen::same_key_copy`): the read `S[k]`'s shape and kind.
-        copy: Option<SameKey>,
+        copy: CopyKey,
     },
     /// ENUM3: on the subject `s` of `for (k in s)` (`from: None`) or on the
     /// prototype node of its chain link `from`: `o[k] = src` stores under
@@ -1359,9 +1486,13 @@ pub enum Cons {
         o: NodeId,
         src: NodeId,
         site: SiteId,
-        from: Option<Tok>,
+        from: Opt32,
         /// FORIN-SAMEKEY: a same-key copy (`Model::forin_copy_store`).
-        copy: Option<SameCopy>,
+        /// The copy (`Cons::same_copy`): its fields side by side.
+        idx: NodeId,
+        gate: Opt32,
+        origin: Opt32,
+        shape: CopyShape,
     },
     /// ENUM3: on a link's any-key field (or what a store into ⊤ wrote on a
     /// built-in link): once it holds a value, a key no name lists may be

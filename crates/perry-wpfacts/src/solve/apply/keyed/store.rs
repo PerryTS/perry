@@ -11,28 +11,8 @@ impl Model {
         prim: u16,
     ) {
         match *c {
-            Cons::DefineAnyKey {
-                o,
-                key,
-                value,
-                get,
-                set,
-                site,
-                reason,
-                accessor,
-                desc,
-            } => {
-                let d = crate::model::DefineAny {
-                    o,
-                    key,
-                    value,
-                    get,
-                    set,
-                    site,
-                    reason,
-                    accessor,
-                    desc,
-                };
+            Cons::DefineAnyKey { .. } => {
+                let d = self.define_any(c).expect("a computed define");
                 self.define_computed_key(d);
             }
             Cons::DefineKeyed {
@@ -100,6 +80,7 @@ impl Model {
                 region,
                 copy,
             } => {
+                let copy = copy.get();
                 // FORIN1: a key that holds String constants only (a shared
                 // for-in run over the keys `for_in_keys` lists,
                 // `for_in_named_run`) is one of them: a named store per
@@ -143,16 +124,13 @@ impl Model {
                             },
                         ),
                         None if subj != NO_NODE => {
-                            let store = |copy: Option<crate::model::SameKey>| Cons::EnumKeyStore {
-                                o,
-                                src,
-                                site,
-                                from: None,
-                                copy: copy.map(|key| SameCopy {
+                            let store = |copy: Option<crate::model::SameKey>| {
+                                let copy = copy.map(|key| SameCopy {
                                     idx: n,
                                     key,
                                     origin: None,
-                                }),
+                                });
+                                Cons::enum_key_store(o, src, site, None, copy)
                             };
                             self.cons(subj, store(copy));
                             // The path can change after enumeration. Use the
@@ -169,28 +147,17 @@ impl Model {
                 }
             }
             Cons::EnumKeyStore {
-                o,
-                src: _,
-                site,
-                from,
-                copy: Some(c),
-            } => self.forin_copy_store(o, site, from, c, toks, prim),
-            Cons::EnumKeyStore {
-                o,
-                src,
-                site,
-                from: None,
-                copy: None,
-            } if self.enum_self_sites.contains(&site) && !self.enum_pair_of.contains_key(&o) => {
-                self.enum_pair_store(o, src, site, toks, prim)
-            }
-            Cons::EnumKeyStore {
-                o,
-                src,
-                site,
-                from,
-                copy: None,
-            } => self.enum_key_store(o, src, site, from, toks, prim),
+                o, src, site, from, ..
+            } => match (c.same_copy(), from.get()) {
+                (Some(copy), from) => self.forin_copy_store(o, site, from, copy, toks, prim),
+                (None, None)
+                    if self.enum_self_sites.contains(&site)
+                        && !self.enum_pair_of.contains_key(&o) =>
+                {
+                    self.enum_pair_store(o, src, site, toks, prim)
+                }
+                (None, from) => self.enum_key_store(o, src, site, from, toks, prim),
+            },
             Cons::EnumKeyAny { o, src, site } => {
                 if !toks.is_empty() || prim != 0 {
                     if super::own_read::enum_diag() {

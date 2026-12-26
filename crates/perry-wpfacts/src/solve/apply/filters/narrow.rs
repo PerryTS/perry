@@ -604,6 +604,7 @@ impl Model {
             // value but the ones whose chain surely reaches `%C.prototype%`;
             // a dropped token is held for `settle_not_error`.
             Cons::NotInstance { ns, hook, dst } => {
+                let ns = *ns;
                 for &t in toks {
                     if self.not_instance_drops(t, ns, hook) {
                         if self.not_instance_seen.insert((t, ns, hook, dst)) {

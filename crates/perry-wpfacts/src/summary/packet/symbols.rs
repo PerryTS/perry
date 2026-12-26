@@ -17,6 +17,7 @@ impl Model {
                 dst,
                 reach,
                 via,
+                named,
                 key,
                 reason,
                 at,
@@ -26,8 +27,8 @@ impl Model {
                 self.packet_function(f),
                 dst,
                 reach,
-                via.map(|a| self.atoms[a as usize].clone()),
-                self.packet_key(key),
+                via.get().map(|a| self.atoms[a as usize].clone()),
+                self.packet_key(Key::of_parts(named, key)),
                 self.reasons.get(reason as usize),
                 self.packet_token(at, packet),
                 self.packet_token(to, packet)
