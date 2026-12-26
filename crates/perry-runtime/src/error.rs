@@ -1202,10 +1202,12 @@ pub(crate) unsafe fn js_error_has_own_property(error: *mut ErrorHeader, key: &st
     if error.is_null() {
         return false;
     }
-    if crate::node_submodules::error_user_prop(error as usize, key).is_some() {
-        return true;
-    }
-    js_error_has_builtin_own_property(error, key)
+    // Whether it is there, not what it holds: a getter does not run.
+    crate::object::exotic_expando::exotic_has_own_property(
+        crate::object::exotic_expando::ExoticKind::Error,
+        error as usize,
+        key,
+    ) || js_error_has_builtin_own_property(error, key)
 }
 
 /// The Error cell's own builtin slots (`message`, `cause`, `errors`, `stack`).
