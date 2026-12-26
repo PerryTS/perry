@@ -238,6 +238,8 @@ fn site_tmpls(m: &crate::model::Model) -> Vec<u32> {
 
 /// SHAPE: `x` is a NodeA, `y` a TexB, `z` a Const; `obj` runs once per call
 /// (the recursion `obj -> wrap -> obj` folds). Without the rule they mix.
+/// `kind` has two runs at its call in `wrap`, one per proxy closure whose
+/// call reaches it (SHARED-SITE-FN), beside the run of `wrap`'s site call.
 #[test]
 fn the_helper_shape_keeps_each_result_apart() {
     let p = pf(SHAPE, None, WlOrder::Fifo);
@@ -248,7 +250,7 @@ fn the_helper_shape_keeps_each_result_apart() {
     assert_eq!(classes(&p, "a"), set(&["Const", "NodeA", "TexB"]));
     let on = model(SHAPE, false, WlOrder::Fifo, |_| {});
     let off = model(SHAPE, false, WlOrder::Fifo, |m| m.gate_callee_off = true);
-    for (f, n_on, n_off) in [("obj", 3, 1), ("kind", 2, 1), ("mk", 1, 1), ("wrap", 1, 1)] {
+    for (f, n_on, n_off) in [("obj", 3, 1), ("kind", 3, 1), ("mk", 1, 1), ("wrap", 1, 1)] {
         assert_eq!((runs(&on, f), runs(&off, f)), (n_on, n_off), "runs of {f}");
     }
 }
