@@ -708,12 +708,9 @@ impl Model {
         if t == TOP || (self.is_marker(t) && !self.virt_protos.contains_key(&t)) {
             return;
         }
-        for act in [
-            ChainAct::Load(elems, self.thrown),
-            ChainAct::Store(elems, self.thrown),
-        ] {
-            self.index_accessors(t, t, act);
-        }
+        // The [[Get]] of a hole reads the chain's data too (`plain_key`).
+        self.plain_key(t, ChainAct::Load(elems, self.thrown));
+        self.index_accessors(t, t, ChainAct::Store(elems, self.thrown));
     }
 
     /// An index read or write of `t` with `origin` as `this`: an accessor

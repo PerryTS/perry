@@ -417,6 +417,13 @@ impl Model {
         if self.is_num_atom(a) || self.is_escaped(t) {
             self.enum_index_field(t, n);
         }
+        // ECMA-262 7.1.19: `a["0"]` and `a[0]` are one property. What a store,
+        // a define or a copy puts under an index name is an element, which
+        // every reader of the elements (an index slot, `slice`) then sees.
+        if (self.is_arr(t) || self.is_args(t)) && self.index_text(a).is_some() {
+            let any = self.field_any(t);
+            self.edge(n, any);
+        }
         self.field_shaped(t, a, n);
         if let Some(&nf) = self.num_fields.get(&t) {
             if self.is_num_atom(a) {
@@ -1592,13 +1599,18 @@ impl Model {
         if self.litpos_off {
             return None;
         }
-        let s = &self.atoms[a as usize];
-        let i = s
-            .parse::<u32>()
-            .ok()
-            .filter(|i| *i != u32::MAX && i.to_string() == *s)?;
+        let i = self.index_text(a)?;
         let slot = *self.internal_atoms.get(&format!("[[Index{i}]]"))?;
         self.fields.get(&(t, slot)).copied()
+    }
+
+    /// The array index the name `a` spells (ECMA-262 6.1.7: a canonical
+    /// numeric String below 2^32 - 1).
+    fn index_text(&self, a: Atom) -> Option<u32> {
+        let s = &self.atoms[a as usize];
+        s.parse::<u32>()
+            .ok()
+            .filter(|i| *i != u32::MAX && i.to_string() == *s)
     }
 
     /// The index of slot atom `a` (`[[Index i]]`).
