@@ -17,6 +17,11 @@ pub(super) extern "C" fn pipeline_success_callback(
     let scope = crate::gc::RuntimeHandleScope::new();
     let callback = scope.root_nanbox_f64(callback);
     let stages = scope.root_nanbox_f64(js_closure_get_capture_f64(closure, 2));
+    // A stage refused a chunk, although the last one has all it will get: the
+    // `'error'` that calls back is on its way.
+    if (0..rooted_array_len(&stages)).any(|i| stream_errored(rooted_array_at(&stages, i))) {
+        return f64::from_bits(TAG_UNDEFINED);
+    }
     // Before the wait: a middle stage whose reader the program ended may never
     // finish.
     let ended_early = pipeline_ended_before_its_source(&stages);

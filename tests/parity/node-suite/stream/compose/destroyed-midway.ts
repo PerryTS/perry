@@ -92,3 +92,14 @@ for (const make of [() => same, () => new PassThrough()] as (() => any)[]) {
   composed.on("error", () => {});
   composed.destroy();
 }
+{
+  // Leaving the loop destroys the composed stream, and nobody has to hear that.
+  const source = Readable.from(ticks());
+  const composed = (source as any).compose(same);
+  for await (const chunk of composed) {
+    console.log("left at", String(chunk));
+    break;
+  }
+  await wait(20);
+  console.log("left", source.destroyed, composed.destroyed, composed.errored?.name);
+}

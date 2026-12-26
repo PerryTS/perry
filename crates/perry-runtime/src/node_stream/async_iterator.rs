@@ -1212,6 +1212,11 @@ extern "C" fn ns_readable_iterator_return(
                 f64::from_bits(TAG_UNDEFINED)
             };
             let reason = scope.root_nanbox_f64(reason);
+            let held = crate::runtime_state_key!(READABLE_ITERATOR_HOLDS_ERROR_KEY);
+            if !aborting && !has_truthy_hidden(iterator.get_nanbox_f64(), held) {
+                // `_destroy` can fail, which only the loop could have heard.
+                hold_error_listener(stream.get_nanbox_f64());
+            }
             if is_net_socket(stream.get_nanbox_f64()) {
                 let destroy = crate::runtime_state_key!(b"destroy");
                 unsafe { destroy.call_value(stream.get_nanbox_f64(), std::ptr::null(), 0) };

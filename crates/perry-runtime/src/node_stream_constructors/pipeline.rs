@@ -527,9 +527,7 @@ pub(crate) fn pipeline_with_options(
     let collected = pipeline_needs_collected_path(&stages);
     let end = !has_options || pipe_options_end(options.get_nanbox_f64());
     let native = live_pipeline::has_native_stage(&stages);
-    // It refuses the chunks before it, maybe after the last stage finished.
-    let ended = (1..len).any(|i| writable_side_ended(rooted_array_at(&stages, i)));
-    if (has_options || collected || native || ended) && live_pipeline::takes_stages(&stages) {
+    if (has_options || collected || native) && live_pipeline::takes_stages(&stages) {
         let signal = options_signal(options.get_nanbox_f64());
         return live_pipeline::run(&stages, &callback, end, signal)
             .unwrap_or_else(|_| rooted_array_at(&stages, len - 1));
