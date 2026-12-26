@@ -327,3 +327,66 @@ for (const [name, make] of filled) {
     console.log("rest", rest.join());
   }
 }
+
+// Two iterators wait when destroy() cuts the stream: each one learns of it.
+for (const reason of [undefined, new Error("cut")]) {
+  const source: any = {
+    [Symbol.asyncIterator]: () => source,
+    next: () => wait(30, { value: "late", done: false }),
+    return: answersEnd,
+  };
+  const stream = Readable.from(source);
+  stream.on("error", () => {});
+  const answers = [reads(iterate(stream), 1), reads(iterate(stream), 1)].flat();
+  await wait(3);
+  stream.destroy(reason);
+  await show(`two iterators, destroy(${reason ?? ""})`, answers, stream);
+}
+
+// The source answers the second read and never the first one.
+{
+  let asked = 0;
+  const source: any = {
+    [Symbol.asyncIterator]: () => source,
+    next: () => asked++ === 0 ? new Promise(() => {}) : Promise.resolve({ value: "b", done: false }),
+    return: answersEnd,
+  };
+  const stream = Readable.from(source);
+  const iterator = iterate(stream);
+  const first = iterator.next();
+  iterator.next().catch(() => {});
+  await wait(3);
+  stream.destroy();
+  await show("the first of two reads", [first], stream);
+}
+
+// The source is asked for one chunk at a time, also when several reads wait.
+for (const [name, delays, act] of [
+  ["slow before fast", [14, 1, 1], "none"],
+  ["return() between", [14, 1, 1], "return"],
+  ["fails after destroy()", [1, 20], "destroy"],
+] as [string, number[], string][]) {
+  let asked = 0, running = 0, most = 0;
+  const source: any = {
+    [Symbol.asyncIterator]: () => source,
+    async next() {
+      const turn = asked++;
+      most = Math.max(most, ++running);
+      await wait(delays[turn] ?? 1);
+      running--;
+      if (act === "destroy" && turn === 1) throw new Error("late");
+      return turn < 2 ? { value: "ab"[turn], done: false } : { value: undefined, done: true };
+    },
+    return: answersEnd,
+  };
+  const stream = Readable.from(source);
+  stream.on("error", () => {});
+  const iterator = iterate(stream);
+  const answers = reads(iterator, 2);
+  if (act === "return") answers.push(iterator.return());
+  answers.push(...reads(iterator, 2));
+  await wait(6);
+  if (act === "destroy") stream.destroy();
+  await show(name, answers, stream);
+  console.log("asked at once", most);
+}
