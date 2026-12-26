@@ -26,7 +26,14 @@ impl Model {
         };
         for (name, dst) in ["value", "get", "set"].into_iter().zip(fields) {
             let a = self.atom(name);
-            self.cons(desc, Cons::Load { key: Key::Named(a), dst, region: self.read_region() });
+            self.cons(
+                desc,
+                Cons::Load {
+                    key: Key::Named(a),
+                    dst,
+                    region: self.read_region(),
+                },
+            );
         }
         let target = self.proxy_forward(p, "getOwnPropertyDescriptor", None);
         self.cons(target, Cons::OwnDescriptor { key, fields });

@@ -1018,7 +1018,12 @@ impl Prop {
             Prop::WritableLength => data(StateData::WritableLength),
             Prop::WritableNeedDrain => slot(Slot::WritableNeedDrain),
             Prop::WritableCorked => data(StateData::WritableCorked),
-            Prop::Writable => slot(Slot::Writable),
+            Prop::Writable => match slot(Slot::Writable) {
+                on if on.to_bits() == TAG_TRUE => {
+                    flag(!writable_destroyed(stream) && !stream_errored(stream))
+                }
+                other => other,
+            },
             Prop::WritableEnded => slot(Slot::WritableEnded),
             Prop::WritableFinished => slot(Slot::WritableFinished),
             Prop::WritableBuffer => match buffered_writable_writes(stream) {

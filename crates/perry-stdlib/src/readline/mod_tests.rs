@@ -575,3 +575,24 @@ fn take_lines_is_linear_in_the_input() {
     let spent = cost(&long_line);
     assert!(spent <= 2 * (64 * 1000 + 1), "long line: {spent}");
 }
+
+#[test]
+fn a_character_cut_between_chunks_is_decoded_whole() {
+    let text = "a\u{f1}\u{20ac}\u{1f600}z".as_bytes();
+    for size in 1..=text.len() {
+        let mut partial = Vec::new();
+        let decoded: String = text
+            .chunks(size)
+            .map(|chunk| decode_chunk(&mut partial, chunk))
+            .collect();
+        assert_eq!(decoded.as_bytes(), text, "chunks of {size}");
+        assert!(partial.is_empty());
+    }
+    // Bytes that no later one can complete are not kept.
+    let mut partial = Vec::new();
+    assert_eq!(
+        decode_chunk(&mut partial, b"\xe2(\xff"),
+        "\u{fffd}(\u{fffd}"
+    );
+    assert!(partial.is_empty());
+}

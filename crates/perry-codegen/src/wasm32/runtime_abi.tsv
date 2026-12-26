@@ -1726,9 +1726,6 @@ js_fs_promises_mkdir	f64	f64,f64
 js_fs_promises_read_file	f64	f64,f64
 js_fs_promises_rmdir	f64	f64,f64
 js_fs_promises_write_file	f64	f64,f64,f64
-js_fs_read_callback	f64	f64,f64,f64,f64,f64,f64
-js_fs_read_callback_options	f64	f64,f64,f64,f64
-js_fs_read_callback_short	f64	f64,f64,f64
 js_fs_read_file_binary	ptr	f64
 js_fs_read_file_binary_options	ptr	f64,f64
 js_fs_read_file_callback	f64	f64,f64,f64
@@ -1743,7 +1740,6 @@ js_fs_readlink_callback	f64	f64,f64,f64
 js_fs_readlink_dispatch	f64	f64,f64
 js_fs_readlink_sync	i64	f64
 js_fs_readlink_sync_options	i64	f64,f64
-js_fs_readv_callback	f64	f64,f64,f64,f64
 js_fs_readv_sync	f64	f64,f64,f64
 js_fs_realpath_callback	f64	f64,f64,f64
 js_fs_realpath_dispatch	f64	f64,f64
@@ -1792,10 +1788,7 @@ js_fs_utimes_callback	f64	f64,f64,f64,f64
 js_fs_utimes_sync	i32s	f64,f64,f64
 js_fs_watch	f64	f64,f64,f64
 js_fs_watch_file	f64	f64,f64,f64
-js_fs_write_buffer_callback	f64	f64,f64,f64,f64,f64,f64
-js_fs_write_buffer_callback_options	f64	f64,f64,f64,f64
 js_fs_write_buffer_sync	f64	f64,f64,f64,f64,f64
-js_fs_write_callback	f64	f64,f64,f64
 js_fs_write_file_callback	f64	f64,f64,f64,f64
 js_fs_write_file_sync	i32s	f64,f64
 js_fs_write_file_sync_options	i32s	f64,f64,f64
@@ -1803,7 +1796,6 @@ js_fs_write_string_sync_options	f64	f64,f64,f64
 js_fs_write_sync	f64	f64,f64
 js_fs_write_sync_args	f64	f64,f64,f64,f64
 js_fs_write_sync_options_dispatch	f64	f64,f64,f64
-js_fs_writev_callback	f64	f64,f64,f64,f64
 js_fs_writev_sync	f64	f64,f64,f64
 js_function_apply	f64	f64,f64,f64
 js_function_apply_proxy	f64	f64,f64,f64

@@ -925,11 +925,16 @@ fn writer_write_common(
         }
         let position_value = state.position.map(|p| p as f64).unwrap_or_else(null_value);
         let written = if is_vector {
-            crate::fs::writev_sync_inner(fd, data, position_value)
+            crate::fs::writev_result(fd, data, position_value)
         } else {
-            crate::fs::write_buffer_sync_inner(fd, data, 0.0, requested as f64, position_value)
+            let range = IoRange {
+                offset: 0,
+                length: requested as usize,
+                position: state.position,
+            };
+            crate::fs::write_buffer_sync_result(fd, data, &range)
         }
-        .max(0.0) as u64;
+        .unwrap_or(0.0) as u64;
         state.written = state.written.saturating_add(written);
         if let Some(position) = state.position.as_mut() {
             *position = position.saturating_add(written);
@@ -1308,58 +1313,63 @@ pub(crate) extern "C" fn filehandle_read_impl(
     length: f64,
     position: f64,
 ) -> f64 {
-    let fd = filehandle_fd(closure);
-    let (actual_buffer, actual_offset, actual_length, actual_position) =
-        if crate::fs::is_view(buffer) {
-            let buffer_len = buffer_len_from_value(buffer) as f64;
-            let actual_offset = if offset.is_finite() { offset } else { 0.0 };
-            let actual_length = if length.is_finite() {
-                length
-            } else {
-                (buffer_len - actual_offset).max(0.0)
-            };
-            (buffer, actual_offset, actual_length, position)
-        } else {
-            let options = crate::value::JSValue::from_bits(buffer.to_bits());
-            if !options.is_undefined() && !options.is_null() {
-                crate::fs::validate::validate_object_options("options", buffer);
-            }
-            unsafe {
-                let actual_buffer = options_field_value(buffer, b"buffer")
-                    .filter(|v| !v.is_undefined())
-                    .map(|v| f64::from_bits(v.bits()))
-                    .unwrap_or_else(|| {
-                        crate::buffer::bytes::new_bytes(
-                            crate::buffer::bytes::Brand::Buffer,
-                            16 * 1024,
-                            crate::buffer::bytes::Init::Zero,
-                        )
-                        .0
-                    });
-                let buffer_len = buffer_len_from_value(actual_buffer) as f64;
-                let actual_offset = options_number_field(buffer, b"offset").unwrap_or(0.0);
-                let actual_length = options_number_field(buffer, b"length")
-                    .unwrap_or_else(|| (buffer_len - actual_offset).max(0.0));
-                let actual_position = options_number_field(buffer, b"position")
-                    .unwrap_or(f64::from_bits(crate::value::TAG_NULL));
-                (actual_buffer, actual_offset, actual_length, actual_position)
-            }
-        };
-    let bytes_read = js_fs_read_sync(
-        fd as f64,
-        actual_buffer,
-        actual_offset,
-        actual_length,
-        actual_position,
-    );
-    unsafe {
-        promise_value_fs(build_file_io_result(
-            "bytesRead",
-            bytes_read,
-            "buffer",
-            actual_buffer,
-        ))
+    // The check of the handle allocates.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let [buffer, offset, length, position] =
+        [buffer, offset, length, position].map(|value| scope.root_nanbox_f64(value));
+    let fd = match live_filehandle_fd_or_ebadf(closure, "read") {
+        Ok(fd) => fd,
+        Err(rejection) => return rejection,
+    };
+    let mut bytes_read = 0.0;
+    let read = || {
+        bytes_read = read_through_handle(fd, &buffer, [&offset, &length, &position]);
+    };
+    if let Some(rejection) = argument_rejection(read) {
+        return rejection;
     }
+    file_io_promise("bytesRead", bytes_read, "buffer", buffer.get_nanbox_f64())
+}
+
+/// node's `read(handle, bufferOrParams, offset, length, position)`: leaves the
+/// buffer it read into in `buffer`, and answers the count.
+fn read_through_handle(
+    fd: i32,
+    buffer: &crate::gc::RuntimeHandle<'_>,
+    given: [&crate::gc::RuntimeHandle<'_>; 3],
+) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let mut args = IoArgs::given(&scope, given.map(|value| value.get_nanbox_f64()));
+    if !crate::fs::is_view(buffer.get_nanbox_f64()) {
+        let options = scope.root_nanbox_f64(buffer.get_nanbox_f64());
+        if options.get_nanbox_f64().to_bits() != crate::value::TAG_UNDEFINED {
+            validate_nullable_options(options.get_nanbox_f64());
+        }
+        let own = option_field(&options, b"buffer").unwrap_or_else(|| {
+            use crate::buffer::bytes::{new_bytes, Brand, Init};
+            new_bytes(Brand::Buffer, 16 * 1024, Init::Zero).0
+        });
+        buffer.set_nanbox_f64(own);
+        args = IoArgs::from_options(&scope, buffer, options.get_nanbox_f64());
+        crate::fs::validate_read_buffer(buffer.get_nanbox_f64());
+    }
+    let offset = args.offset.get_nanbox_f64();
+    if offset.to_bits() != crate::value::TAG_NULL && is_options(offset) {
+        args = IoArgs::from_options(&scope, buffer, offset);
+    }
+    args.default_length(buffer);
+    let Some(range) = args.read_range(buffer) else {
+        return 0.0;
+    };
+    match crate::fs::read_sync_result(fd, buffer.get_nanbox_f64(), &range) {
+        Ok(bytes) => bytes,
+        Err(err) => unsafe { crate::exception::throw_core(fs_error_no_path(&err, "read")) },
+    }
+}
+
+/// A promise of `{ [count_name]: count, [data_name]: data }`.
+fn file_io_promise(count_name: &str, count: f64, data_name: &str, data: f64) -> f64 {
+    promise_value_fs(unsafe { build_file_io_result(count_name, count, data_name, data) })
 }
 
 pub(crate) extern "C" fn filehandle_write_impl(
@@ -1379,31 +1389,30 @@ pub(crate) extern "C" fn filehandle_write_impl(
         Err(rejection) => return rejection,
     };
     let mut bytes_written = 0.0;
-    // Node looks at the other arguments of a view only when it has bytes.
-    let value = data.get_nanbox_f64();
-    if !crate::fs::is_view(value) || buffer_len_from_value(value) != 0 {
-        let write = || {
-            bytes_written = crate::fs::js_fs_write_buffer_sync(
-                fd as f64,
-                value,
-                offset.get_nanbox_f64(),
-                length.get_nanbox_f64(),
-                position.get_nanbox_f64(),
-            )
-        };
-        if let Some(rejection) = argument_rejection(write) {
-            return rejection;
+    let write = || {
+        // `buffer?.byteLength === 0` is answered before any other argument.
+        let value = data.get_nanbox_f64();
+        let has_length = crate::value::JSValue::from_bits(value.to_bits()).is_pointer();
+        if has_length && crate::fs::view_byte_length_get(value) == 0.0 {
+            return;
         }
+        bytes_written = crate::fs::js_fs_write_buffer_sync(
+            fd as f64,
+            data.get_nanbox_f64(),
+            offset.get_nanbox_f64(),
+            length.get_nanbox_f64(),
+            position.get_nanbox_f64(),
+        );
+    };
+    if let Some(rejection) = argument_rejection(write) {
+        return rejection;
     }
-    let data = data.get_nanbox_f64();
-    unsafe {
-        promise_value_fs(build_file_io_result(
-            "bytesWritten",
-            bytes_written,
-            "buffer",
-            data,
-        ))
-    }
+    file_io_promise(
+        "bytesWritten",
+        bytes_written,
+        "buffer",
+        data.get_nanbox_f64(),
+    )
 }
 
 /// A method of a `FileHandle` rejects with the error of an argument `check`
@@ -1423,19 +1432,13 @@ pub(crate) extern "C" fn filehandle_readv_impl(
     buffers: f64,
     position: f64,
 ) -> f64 {
-    if let Some(rejection) = argument_rejection(|| validate_buffer_array(buffers)) {
-        return rejection;
-    }
-    let fd = filehandle_fd(closure);
-    let bytes_read = js_fs_readv_sync(fd as f64, buffers, position);
-    unsafe {
-        promise_value_fs(build_file_io_result(
-            "bytesRead",
-            bytes_read,
-            "buffers",
-            buffers,
-        ))
-    }
+    vector_through_handle(
+        closure,
+        [buffers, position],
+        "read",
+        "bytesRead",
+        js_fs_readv_sync,
+    )
 }
 
 pub(crate) extern "C" fn filehandle_writev_impl(
@@ -1444,19 +1447,35 @@ pub(crate) extern "C" fn filehandle_writev_impl(
     buffers: f64,
     position: f64,
 ) -> f64 {
-    if let Some(rejection) = argument_rejection(|| validate_buffer_array(buffers)) {
+    let args = [buffers, position];
+    vector_through_handle(closure, args, "write", "bytesWritten", js_fs_writev_sync)
+}
+
+fn vector_through_handle(
+    closure: *const ClosureHeader,
+    args: [f64; 2],
+    syscall: &'static str,
+    count_name: &str,
+    request: extern "C" fn(f64, f64, f64) -> f64,
+) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let [buffers, position] = args.map(|value| scope.root_nanbox_f64(value));
+    let fd = match live_filehandle_fd_or_ebadf(closure, syscall) {
+        Ok(fd) => fd,
+        Err(rejection) => return rejection,
+    };
+    let mut count = 0.0;
+    let run = || {
+        count = request(
+            fd as f64,
+            buffers.get_nanbox_f64(),
+            position.get_nanbox_f64(),
+        );
+    };
+    if let Some(rejection) = argument_rejection(run) {
         return rejection;
     }
-    let fd = filehandle_fd(closure);
-    let bytes_written = crate::fs::writev_sync_inner(fd, buffers, position);
-    unsafe {
-        promise_value_fs(build_file_io_result(
-            "bytesWritten",
-            bytes_written,
-            "buffers",
-            buffers,
-        ))
-    }
+    file_io_promise(count_name, count, "buffers", buffers.get_nanbox_f64())
 }
 
 pub(crate) fn path_for_fd(fd: i32) -> Option<String> {

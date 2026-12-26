@@ -10,25 +10,6 @@ pub(super) fn make_error_value(message: &str) -> f64 {
     crate::value::js_nanbox_pointer(err_obj as i64)
 }
 
-/// The stream's stored error as a JS value: the node-shaped value the deferred
-/// open produced when there is one (#9493), else an `Error` over `error_msg`.
-pub(super) fn stored_error_value(state: &StreamState) -> Option<f64> {
-    if !JSValue::from_bits(state.error_value.to_bits()).is_undefined() {
-        return Some(state.error_value);
-    }
-    state.error_msg.as_deref().map(make_error_value)
-}
-
-pub(super) fn emit_stored_error(id: usize) {
-    let error_value = STREAM_REGISTRY.with(|registry| {
-        let registry = registry.borrow();
-        registry.get(&id).and_then(stored_error_value)
-    });
-    if let Some(err) = error_value {
-        emit_event1(id, "error", err);
-    }
-}
-
 /// #10451: a read stream's failure as Node reports it. `error_msg` alone
 /// became a bare `Error` with the Rust text ("No such file or directory (os
 /// error 2)") and no `code`/`errno`/`syscall`/`path`, while the write side

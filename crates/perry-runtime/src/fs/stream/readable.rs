@@ -2,12 +2,11 @@
 
 use super::*;
 
-/// `fs.ReadStream.prototype` as user code reads it, with its `Readable` parent.
-fn read_stream_prototype() -> f64 {
+/// `fs.<name>.prototype` as user code reads it, with its `node:stream` parent.
+fn stream_prototype(name: &str) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let ctor = scope.root_nanbox_f64(crate::object::bound_native_callable_export_value(
-        "fs",
-        "ReadStream",
+        "fs", name,
     ));
     let key = js_string_from_bytes(b"prototype".as_ptr(), 9);
     let key = scope.root_nanbox_f64(f64::from_bits(JSValue::string_ptr(key).bits()));
@@ -18,14 +17,14 @@ fn read_stream_prototype() -> f64 {
     )
 }
 
-/// Whether `value`'s prototype chain reaches `fs.ReadStream.prototype`.
-pub(crate) fn is_read_stream_instance(value: f64) -> bool {
+/// Whether `value`'s prototype chain reaches `fs.<name>.prototype`.
+pub(crate) fn is_stream_instance(value: f64, name: &str) -> bool {
     if object_ptr_from_value(value).is_none() {
         return false;
     }
     let scope = crate::gc::RuntimeHandleScope::new();
     let value = scope.root_nanbox_f64(value);
-    let target = scope.root_nanbox_f64(read_stream_prototype());
+    let target = scope.root_nanbox_f64(stream_prototype(name));
     let current = scope.root_nanbox_f64(crate::object::js_object_get_prototype_of(
         value.get_nanbox_f64(),
     ));
@@ -215,11 +214,43 @@ extern "C" fn read_stream_close_impl(
     undefined_value()
 }
 
-pub(super) fn create_read_stream_with_state(state: StreamState) -> f64 {
-    // The Readable parent link is applied by the fs attach handler, and the
+/// The options of the `node:stream` object behind an fs stream: its hooks, over
+/// the state `id`.
+pub(super) fn stream_options(
+    id: usize,
+    hooks: &[(&[u8], *const crate::closure::JsFunctionInfo)],
+    auto_close: bool,
+    emit_close: bool,
+) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let options = scope.root_nanbox_f64(object_value(crate::object::js_object_alloc(0, 0)));
+    for (name, info) in hooks {
+        let closure = make_stream_closure(*info, id);
+        let hook = f64::from_bits(JSValue::pointer(closure as *const u8).bits());
+        set_object_field_rooted(&scope, &options, name, hook);
+    }
+    set_object_field_rooted(&scope, &options, b"autoDestroy", bool_value(auto_close));
+    set_object_field_rooted(&scope, &options, b"emitClose", bool_value(emit_close));
+    options.get_nanbox_f64()
+}
+
+/// Links a new stream object to `fs.<name>.prototype`.
+pub(super) fn link_stream_prototype(stream: &crate::gc::RuntimeHandle<'_>, name: &str) {
+    // The `node:stream` parent link is applied by the fs attach handler, and the
     // stream constructors must be materialized after their own install. A
     // program installs both only when codegen saw namespace use.
     crate::object::js_nm_install_fs();
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let prototype = scope.root_nanbox_f64(stream_prototype(name));
+    if let Some(object) = object_ptr_from_value(stream.get_nanbox_f64()) {
+        crate::object::prototype_chain::object_link_created_prototype(
+            object as usize,
+            prototype.get_nanbox_u64(),
+        );
+    }
+}
+
+pub(super) fn create_read_stream_with_state(state: StreamState) -> f64 {
     let id = alloc_stream(state);
     store_open_failure(id);
     let (high_water_mark, encoding, auto_close, emit_close) = STREAM_REGISTRY.with(|registry| {
@@ -233,7 +264,6 @@ pub(super) fn create_read_stream_with_state(state: StreamState) -> f64 {
         )
     });
     let scope = crate::gc::RuntimeHandleScope::new();
-    let options = scope.root_nanbox_f64(object_value(crate::object::js_object_alloc(0, 0)));
     let hooks: [(&[u8], *const crate::closure::JsFunctionInfo); 3] = [
         (
             b"read",
@@ -248,16 +278,8 @@ pub(super) fn create_read_stream_with_state(state: StreamState) -> f64 {
             crate::fn_info!(read_stream_destroy_impl, 2; with_declared(2)),
         ),
     ];
-    for (name, info) in hooks {
-        let closure = make_stream_closure(info, id);
-        let hook = scope.root_nanbox_f64(f64::from_bits(
-            JSValue::pointer(closure as *const u8).bits(),
-        ));
-        set_object_field_rooted(&scope, &options, name, hook.get_nanbox_f64());
-    }
+    let options = scope.root_nanbox_f64(stream_options(id, &hooks, auto_close, emit_close));
     set_object_field_rooted(&scope, &options, b"highWaterMark", high_water_mark as f64);
-    set_object_field_rooted(&scope, &options, b"autoDestroy", bool_value(auto_close));
-    set_object_field_rooted(&scope, &options, b"emitClose", bool_value(emit_close));
     if let Some(encoding) = encoding {
         set_object_field_str_rooted(&scope, &options, b"encoding", &encoding);
     }
@@ -270,13 +292,7 @@ pub(super) fn create_read_stream_with_state(state: StreamState) -> f64 {
     // Iterators must wait for the asynchronous source instead of treating
     // the initially empty Readable buffer as EOF.
     crate::node_stream::async_iterator::mark_foreign_readable(value.get_nanbox_f64());
-    let prototype = scope.root_nanbox_f64(read_stream_prototype());
-    if let Some(object) = object_ptr_from_value(value.get_nanbox_f64()) {
-        crate::object::prototype_chain::object_link_created_prototype(
-            object as usize,
-            prototype.get_nanbox_u64(),
-        );
-    }
+    link_stream_prototype(&value, "ReadStream");
     if let Some(((), props)) = with_stream_props_mut(id, |state| {
         state.object_value = value.get_nanbox_f64();
         Some(())

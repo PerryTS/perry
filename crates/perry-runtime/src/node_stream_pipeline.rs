@@ -30,12 +30,7 @@ pub(super) extern "C" fn pipeline_success_callback(
             let open = scope.root_nanbox_f64(open);
             let success = scope.root_nanbox_f64(box_pointer(closure as *const u8));
             let finish = literal_string_value(b"finish");
-            add_pipeline_listener(
-                open.get_nanbox_f64(),
-                b"finish",
-                finish,
-                success.get_nanbox_f64(),
-            );
+            add_stream_listener_for_event(open.get_nanbox_f64(), finish, success.get_nanbox_f64());
             return f64::from_bits(TAG_UNDEFINED);
         }
     }
@@ -178,7 +173,6 @@ pub(super) extern "C" fn pipeline_close_callback(
 pub(super) fn is_pipeline_stream(value: f64) -> bool {
     get_hidden_value(value, hidden_readable_flag_key()).is_some()
         || get_hidden_value(value, hidden_writable_flag_key()).is_some()
-        || is_fs_write_stream(value)
 }
 
 /// A non-source pipeline stage node's `Duplex.from` rejects with
@@ -241,24 +235,6 @@ pub(super) fn is_invalid_pipeline_stage(value: f64) -> bool {
         || symbol_method("iterator")
         || symbol_method("asyncIterator");
     !has_surface
-}
-
-/// `fs.createWriteStream` objects are their own object type (own `write`, `end`
-/// and `on` methods over the fs stream registry) and carry none of the hidden
-/// classic-stream flags, so the flag checks alone cannot tell one from an
-/// options object.
-pub(super) fn is_fs_write_stream(value: f64) -> bool {
-    crate::fs_hook_slots::is_fs_stream_instance_value(value, "WriteStream")
-}
-
-/// Register a pipeline completion listener. An fs write stream keeps its
-/// listeners in the fs registry, reached only through its own `on`.
-fn add_pipeline_listener(stage: f64, event: &'static [u8], event_value: f64, listener: f64) {
-    if is_fs_write_stream(stage) {
-        destination_listener(stage, event, listener, false);
-    } else {
-        add_stream_listener_for_event(stage, event_value, listener);
-    }
 }
 
 pub(super) fn is_pipeline_options_arg(value: f64) -> bool {
@@ -331,14 +307,6 @@ pub(super) fn pipeline_premature_close_error() -> f64 {
 /// node's `next.closed || next.destroyed`. A Duplex that ended unread is
 /// destroyed in Perry only, and a write to it still emits `'error'`.
 pub(super) fn pipeline_destination_closed(stage: f64) -> bool {
-    if is_fs_write_stream(stage) {
-        let destroyed = crate::object::js_object_get_own_field_or_undef(
-            stage,
-            b"destroyed".as_ptr(),
-            b"destroyed".len(),
-        );
-        return destroyed.to_bits() == TAG_TRUE;
-    }
     // node's `closed` is that of the readable side, whose state can be one of a
     // stream that was closed.
     super::state_record::sides_differ(stage) && readable_side_flag(stage, Slot::Closed)
@@ -430,9 +398,8 @@ pub(super) fn add_pipeline_callback_listeners(
             &[&state, callback, stages],
         );
         failed.set_nanbox_f64(listener.get_nanbox_f64());
-        add_pipeline_listener(
+        add_stream_listener_for_event(
             stage.get_nanbox_f64(),
-            b"error",
             error_event.get_nanbox_f64(),
             listener.get_nanbox_f64(),
         );
@@ -442,9 +409,8 @@ pub(super) fn add_pipeline_callback_listeners(
                 crate::fn_info!(pipeline_close_callback, 0; with_declared(0)),
                 &[&state, callback, stages, &stage],
             );
-            add_pipeline_listener(
+            add_stream_listener_for_event(
                 stage.get_nanbox_f64(),
-                b"close",
                 close_event.get_nanbox_f64(),
                 close_listener.get_nanbox_f64(),
             );
@@ -453,22 +419,16 @@ pub(super) fn add_pipeline_callback_listeners(
 
     let success_stage = scope.root_nanbox_f64(rooted_array_at(stages, len - 1));
     let writable_success =
-        get_hidden_value(success_stage.get_nanbox_f64(), hidden_writable_flag_key()).is_some()
-            || is_fs_write_stream(success_stage.get_nanbox_f64());
-    let (success_name, success_event): (&'static [u8], f64) = if writable_success {
-        (b"finish", literal_string_value(b"finish"))
-    } else {
-        (b"end", literal_string_value(b"end"))
-    };
+        get_hidden_value(success_stage.get_nanbox_f64(), hidden_writable_flag_key()).is_some();
+    let success_event = literal_string_value(if writable_success { b"finish" } else { b"end" });
     let success_event = scope.root_nanbox_f64(success_event);
     let success = rooted_closure(
         &scope,
         crate::fn_info!(pipeline_success_callback, 0; with_declared(0)),
         &[&state, callback, stages],
     );
-    add_pipeline_listener(
+    add_stream_listener_for_event(
         success_stage.get_nanbox_f64(),
-        success_name,
         success_event.get_nanbox_f64(),
         success.get_nanbox_f64(),
     );
@@ -778,29 +738,6 @@ pub(super) fn write_pipeline_chunks_to_stream(
     let scope = crate::gc::RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(stream);
     let chunks = chunk_values_snapshot(&scope, chunks);
-    if is_fs_write_stream(stream.get_nanbox_f64()) {
-        // No classic write state: write through its own queueing `write`/`end`.
-        for i in 0..rooted_array_len(&chunks) {
-            let chunk = [rooted_array_at(&chunks, i)];
-            unsafe {
-                crate::runtime_state_key!(b"write").call_value(
-                    stream.get_nanbox_f64(),
-                    chunk.as_ptr(),
-                    1,
-                );
-            }
-        }
-        if end_stream {
-            unsafe {
-                crate::runtime_state_key!(b"end").call_value(
-                    stream.get_nanbox_f64(),
-                    std::ptr::null(),
-                    0,
-                );
-            }
-        }
-        return Ok(());
-    }
     for i in 0..rooted_array_len(&chunks) {
         if let Some(err) = lost_destination_error(stream.get_nanbox_f64(), true) {
             return Err(err);
@@ -977,27 +914,22 @@ pub(super) fn run_collected_pipeline(
 
         if is_pipeline_stream(stage) {
             let end_stream = end_last || !is_last;
+            if let Err(err) =
+                write_pipeline_chunks_to_stream(stage, chunks.get_nanbox_f64(), end_stream)
+            {
+                return fail(err);
+            }
+            if is_last && failed_late() {
+                return fail(late_error.get_nanbox_f64());
+            }
+            let waits = |stage| {
+                writable_length(stage) > 0.0 || has_truthy_hidden(stage, Slot::ConstructPending)
+            };
             if is_last
                 && end_stream
-                && !failed_late()
-                && is_fs_write_stream(stage)
                 && is_callable_value(callback.get_nanbox_f64())
+                && waits(rooted_array_at(stages, idx))
             {
-                let own_flag = |name: &[u8]| {
-                    let v = crate::object::js_object_get_own_field_or_undef(
-                        rooted_array_at(stages, idx),
-                        name.as_ptr(),
-                        name.len(),
-                    );
-                    v.to_bits() == TAG_TRUE
-                };
-                // A destination done before the source ran emits neither event.
-                if own_flag(b"destroyed") {
-                    return fail(pipeline_premature_close_error());
-                }
-                if own_flag(b"writableEnded") {
-                    return fail(writable_write_after_end_error());
-                }
                 // Its writes land on later turns: settle on `'finish'` / `'error'`.
                 for event in [b"finish".as_slice(), b"error"] {
                     let args = [literal_string_value(event), callback.get_nanbox_f64()];
@@ -1009,17 +941,7 @@ pub(super) fn run_collected_pipeline(
                         );
                     }
                 }
-                let stage = rooted_array_at(stages, idx);
-                let _ = write_pipeline_chunks_to_stream(stage, chunks.get_nanbox_f64(), true);
                 return last();
-            }
-            if let Err(err) =
-                write_pipeline_chunks_to_stream(stage, chunks.get_nanbox_f64(), end_stream)
-            {
-                return fail(err);
-            }
-            if is_last && failed_late() {
-                return fail(late_error.get_nanbox_f64());
             }
             if is_last {
                 complete_collected_pipeline(

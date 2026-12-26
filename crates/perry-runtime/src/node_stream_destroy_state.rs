@@ -56,7 +56,11 @@ pub(super) extern "C" fn ns_destroy_error_microtask(
         && !super::stream_destroyed(stream.get_nanbox_f64())
         && errors[1].is_none_or(|own| own.to_bits() != bits);
     let emitted = scope.root_nanbox_f64(errors[0].unwrap_or(f64::from_bits(TAG_UNDEFINED)));
-    if bits != TAG_UNDEFINED && bits != TAG_NULL {
+    // node's `errorEmitted`: a stream without `autoDestroy` failed before.
+    let failed_before = errors[0].is_some_and(|emitted| {
+        errors[1].is_some_and(|own| own.to_bits() == emitted.to_bits()) && emitted.to_bits() != bits
+    });
+    if bits != TAG_UNDEFINED && bits != TAG_NULL && !failed_before {
         let err = scope.root_nanbox_f64(err);
         set_hidden_value(
             stream.get_nanbox_f64(),
@@ -220,13 +224,6 @@ pub(super) fn destroy_stream_after_end(stream: f64) {
 }
 
 fn destroy_stream_with(stream: f64, err: f64, after_end: bool) {
-    // An `fs.WriteStream` keeps its state and listeners in the fs registry,
-    // so only the fs destroy applies; destroying it again is a no-op, as in
-    // node, and must not close it under listeners still being dispatched.
-    if crate::fs_hook_slots::is_fs_stream_instance_value(stream, "WriteStream") {
-        crate::fs_hook_slots::write_stream_destroy_value(stream);
-        return;
-    }
     if super::async_iterator::is_readable_handle(stream) {
         unsafe {
             crate::runtime_state_key!(b"destroy").call_value(stream, &err, 1);
