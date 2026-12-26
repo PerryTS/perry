@@ -1158,14 +1158,19 @@ unsafe fn register_finally_reactions(
 // function that forwards to `js_promise_then` / `catch` / `finally`, so
 // `typeof p.then === "function"` and a deferred `p.then(cb)` both behave.
 
+/// A `then` / `catch` / `finally` handler, or null ("no handler") for a value
+/// that is not callable: ECMA-262 27.2.5.4.1 ignores such a value.
 #[inline]
 pub(crate) fn arg_to_closure(v: f64) -> ClosurePtr {
-    let bits = v.to_bits();
-    let top = bits >> 48;
-    // Pointer- or string-tagged values carry a heap pointer in the low 48 bits;
-    // closures are pointer-tagged. Anything else (undefined/null/number) → null.
-    if top == 0x7FFD || top == 0x7FFF {
-        (bits & 0x0000_FFFF_FFFF_FFFF) as *const crate::closure::ClosureHeader
+    let value = crate::value::JSValue::from_bits(v.to_bits());
+    if !value.is_pointer() {
+        return ptr::null();
+    }
+    let handler = value.as_pointer::<crate::closure::ClosureHeader>();
+    if crate::closure::closure_info(handler).is_some()
+        || crate::proxy_hooks::proxy_wraps_callable(v)
+    {
+        handler
     } else {
         ptr::null()
     }
