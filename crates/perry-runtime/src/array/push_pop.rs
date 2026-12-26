@@ -1867,33 +1867,26 @@ fn array_set_length(arr: *mut ArrayHeader, new_length: f64) -> Result<(), u32> {
             // With no indexed descriptors and no side-table properties, every
             // own index in the truncated suffix is an ordinary dense slot.
             // ArraySetLength has no observable per-index operation in this
-            // case, so clear the suffix in one runtime region and rebuild the
-            // live-prefix GC layout once. This preserves the holes required if
-            // the array grows again without paying String construction and
-            // three descriptor/expando probes for every removed element.
+            // case, so clear the suffix in one runtime region. This preserves
+            // the holes required if the array grows again without paying String
+            // construction and three descriptor/expando probes per element.
             if !array_has_element_descriptors(arr)
                 && cur <= capacity
                 && !array_has_named_properties_resolved(arr)
             {
                 // Plain shrink: nothing below can run user code or allocate
-                // on the GC heap (hole stores, a length write, a layout
-                // rebuild from the surviving slots), so the head needs no
-                // handle scope. `pooled.length = 0` in an object pool is this
-                // branch every time.
-                let elements =
-                    crate::array::array_elements_ptr(arr as *const ArrayHeader) as *mut u64;
-                // GCCONC slice 3 (SATB): the suffix leaves the object.
-                crate::gc::satb_log_range(elements.add(n as usize), (cur - n) as usize);
-                for i in n..cur {
-                    // GC_STORE_AUDIT(BARRIERED): the suffix becomes unreachable
-                    // when length is published below; rebuild_array_layout then
-                    // rebuilds the complete live-prefix layout/barrier state.
-                    ptr::write(elements.add(i as usize), value::TAG_HOLE);
+                // on the GC heap (hole stores, a length write, at most a
+                // layout rebuild), so the head needs no handle scope.
+                // `pooled.length = 0` in an object pool is this branch every
+                // time.
+                // As `pop` does: every layout claim over `[0, length)` still holds
+                // for a prefix, so a short suffix costs only what it removes.
+                crate::array::array_truncate_length(arr, n);
+                // A rebuild may recover a tighter layout; take it only when the
+                // removed slots pay for reading the survivors.
+                if n <= cur - n {
+                    rebuild_array_layout(arr);
                 }
-                (*arr).length = n;
-                // EK §3.1 `length = n`: the prefix stops at the new length.
-                crate::array::ek_lower_prefix(arr, n);
-                rebuild_array_layout(arr);
                 return Ok(());
             }
             let scope = gc::RuntimeHandleScope::new();
