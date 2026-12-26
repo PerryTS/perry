@@ -1528,6 +1528,10 @@ mod constfn_transfer_tests;
 mod literal_launch_tests;
 
 #[cfg(test)]
+#[path = "thread/clone_identity_tests.rs"]
+mod clone_identity_tests;
+
+#[cfg(test)]
 #[path = "thread/shape_clone_tests.rs"]
 mod shape_clone_tests;
 
