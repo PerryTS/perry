@@ -2176,8 +2176,9 @@ impl TextFinish {
         // A root re-read with no safepoint since the previous one reuses its
         // launder output (`precise_roots/reload_reuse.rs`). After the leaf
         // stamping above, so a direct call the whole-module analysis proved
-        // cannot collect does not end the stretch.
-        let ir = if self.precise_roots.is_some() {
+        // cannot collect does not end the stretch. Reading the root again is
+        // always right, so only a build for speed looks for the reuse.
+        let ir = if self.precise_roots.is_some() && crate::linker::builds_for_speed() {
             precise_roots::reload_reuse::reuse_root_reloads(&ir)
         } else {
             ir

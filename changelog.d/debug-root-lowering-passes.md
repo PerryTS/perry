@@ -1,0 +1,1 @@
+- compile: a debug build leaves out the two root-lowering passes that only save instructions at run time
