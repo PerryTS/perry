@@ -9,8 +9,12 @@
 //! object, archive, table, option, codegen environment variable or compiler
 //! is another digest. A slot is overwritten, so the store does not grow.
 //!
-//! `PERRY_INCR_VERIFY=1` computes a reused product again and stops the
-//! compile when it differs.
+//! Changed files often say the same of what a product takes from them (an
+//! edited function body names no new key): a product may also be named by what
+//! was read, and is then made again only when that differs.
+//!
+//! `PERRY_INCR_VERIFY=1` (and `PERRY_DEV_VERIFY=1`) computes a reused product
+//! again and stops the compile when it differs.
 
 use super::super::*;
 use sha2::{Digest, Sha256};
@@ -19,6 +23,13 @@ use sha2::{Digest, Sha256};
 pub(super) struct Inputs(Sha256);
 
 impl Inputs {
+    /// The digest of what `feed` names.
+    pub(super) fn digest(feed: impl FnOnce(&mut Self)) -> String {
+        let mut inputs = Self(Sha256::new());
+        feed(&mut inputs);
+        perry_hex::encode(inputs.0.finalize())
+    }
+
     pub(super) fn field(&mut self, name: &str, value: &str) -> &mut Self {
         for part in [name, value] {
             self.0.update((part.len() as u64).to_le_bytes());
@@ -101,7 +112,7 @@ impl LinkPlan {
         });
         let mut inputs = Inputs(Sha256::new());
         inputs
-            .field("schema", "perry-link-plan-v1")
+            .field("schema", "perry-link-plan-v2")
             .field("perry", &format!("{:016x}", object_cache::perry_build_id()))
             .field("version", env!("CARGO_PKG_VERSION"))
             .field("target", target.unwrap_or("native"))
@@ -119,7 +130,8 @@ impl LinkPlan {
         Self {
             slots,
             inputs: inputs.0,
-            verify: super::super::super::incr_verify::enabled(),
+            verify: super::super::super::incr_verify::enabled()
+                || super::super::super::dev_session::verify_requested(),
         }
     }
 
@@ -132,44 +144,101 @@ impl LinkPlan {
         feed: impl FnOnce(&mut Inputs) -> bool,
         make: impl FnOnce() -> Result<Vec<u8>>,
     ) -> Result<Vec<u8>> {
+        self.product_of_read(name, feed, || Ok(()), None, |()| make())
+    }
+
+    /// [`Self::product`] of something `read` finds in the files `feed` names:
+    /// other files in which it finds the same (`found` names all that `make`
+    /// takes) make the same product, so the slot's bytes are taken then too.
+    pub(super) fn product_of_read<T>(
+        &self,
+        name: &str,
+        feed: impl FnOnce(&mut Inputs) -> bool,
+        read: impl FnOnce() -> Result<T>,
+        found: Option<&dyn Fn(&mut Inputs, &T)>,
+        make: impl FnOnce(T) -> Result<Vec<u8>>,
+    ) -> Result<Vec<u8>> {
         let Some(slots) = &self.slots else {
-            return make();
+            return make(read()?);
         };
         let mut inputs = Inputs(self.inputs.clone());
         inputs.field("product", name);
+        let start = Inputs(inputs.0.clone());
         if !feed(&mut inputs) {
-            return make();
+            return make(read()?);
         }
-        let key = perry_hex::encode(inputs.0.finalize());
+        let files = perry_hex::encode(inputs.0.finalize());
         let slot = slots.with_extension(name);
-        if let Some(kept) = read_slot(&slot, &key) {
-            if self.verify && make()? != kept {
-                return Err(anyhow!(
-                    "internal error: the kept link product '{name}' differs from a new one"
-                ));
+        let kept = read_slot(&slot);
+        if let Some(kept) = kept.as_ref().filter(|kept| kept.files == files) {
+            if self.verify {
+                self.check(name, &kept.bytes, make(read()?)?)?;
             }
-            return Ok(kept);
+            return Ok(kept.bytes.clone());
         }
-        let made = make()?;
-        write_slot(&slot, &key, &made);
-        Ok(made)
+        let input = read()?;
+        let content = found.map_or_else(String::new, |found| {
+            let mut inputs = start;
+            found(&mut inputs, &input);
+            perry_hex::encode(inputs.0.finalize())
+        });
+        let same = kept.filter(|kept| !content.is_empty() && kept.content == content);
+        let bytes = match same {
+            Some(kept) => {
+                if self.verify {
+                    self.check(name, &kept.bytes, make(input)?)?;
+                }
+                kept.bytes
+            }
+            None => make(input)?,
+        };
+        let made = Slot {
+            files,
+            content,
+            bytes,
+        };
+        write_slot(&slot, &made);
+        Ok(made.bytes)
+    }
+
+    fn check(&self, name: &str, kept: &[u8], now: Vec<u8>) -> Result<()> {
+        anyhow::ensure!(
+            now == kept,
+            "internal error, dev session: the kept link product '{name}' differs from a new one"
+        );
+        Ok(())
     }
 }
 
-/// `<key> <SHA-256 of the bytes>\n<bytes>`.
-fn read_slot(slot: &Path, key: &str) -> Option<Vec<u8>> {
+/// A product as the last build left it.
+struct Slot {
+    /// The digest of the files it was made from.
+    files: String,
+    /// The digest of what was read in them, empty when nothing names it.
+    content: String,
+    bytes: Vec<u8>,
+}
+
+/// `<files> <content> <SHA-256 of the bytes>\n<bytes>`.
+fn read_slot(slot: &Path) -> Option<Slot> {
     let mut data = fs::read(slot).ok()?;
     let head = data.iter().position(|b| *b == b'\n')?;
     let bytes = data.split_off(head + 1);
+    let mut names = std::str::from_utf8(&data[..head]).ok()?.split(' ');
+    let (files, content) = (names.next()?.to_owned(), names.next()?.to_owned());
     let digest = perry_hex::encode(Sha256::digest(&bytes));
-    (data[..head] == *format!("{key} {digest}").as_bytes()).then_some(bytes)
+    (names.next() == Some(&digest) && names.next().is_none()).then_some(Slot {
+        files,
+        content,
+        bytes,
+    })
 }
 
-fn write_slot(slot: &Path, key: &str, bytes: &[u8]) {
+fn write_slot(slot: &Path, made: &Slot) {
     let Some(dir) = slot.parent() else { return };
-    let digest = perry_hex::encode(Sha256::digest(bytes));
-    let mut data = format!("{key} {digest}\n").into_bytes();
-    data.extend_from_slice(bytes);
+    let digest = perry_hex::encode(Sha256::digest(&made.bytes));
+    let mut data = format!("{} {} {digest}\n", made.files, made.content).into_bytes();
+    data.extend_from_slice(&made.bytes);
     let tmp = slot.with_extension(format!("{}.tmp", std::process::id()));
     if fs::create_dir_all(dir).is_ok() && fs::write(&tmp, data).is_ok() {
         let _ = fs::rename(&tmp, slot);
@@ -222,6 +291,38 @@ mod tests {
         let gone = [dir.path().join("gone.o")];
         assert_eq!(build(&gone, &[]), [5]);
         assert_eq!(build(&gone, &[]), [6]);
+    }
+
+    #[test]
+    fn a_product_is_reused_while_its_files_say_the_same() {
+        let dir = tempfile::tempdir().unwrap();
+        let object = dir.path().join("a.o");
+        let made = std::cell::Cell::new(0);
+        let build = |bytes: &str, verify| {
+            fs::write(&object, bytes).unwrap();
+            plan(dir.path(), verify).product_of_read(
+                "atoms",
+                |key| key.files("object", std::slice::from_ref(&object)),
+                || Ok(bytes[..1].to_owned()),
+                Some(&|key: &mut Inputs, first: &String| {
+                    key.field("first", first);
+                }),
+                |first| {
+                    made.set(made.get() + 1);
+                    Ok(first.into_bytes())
+                },
+            )
+        };
+        assert_eq!(build("a1", false).unwrap(), b"a");
+        assert_eq!(build("a2", false).unwrap(), b"a");
+        assert_eq!(build("a2", false).unwrap(), b"a");
+        assert_eq!(made.get(), 1);
+        assert_eq!(build("b2", false).unwrap(), b"b");
+        assert_eq!(made.get(), 2);
+        // Compared both for equal files and for equal content.
+        assert_eq!(build("b2", true).unwrap(), b"b");
+        assert_eq!(build("b3", true).unwrap(), b"b");
+        assert_eq!(made.get(), 4);
     }
 
     #[test]
