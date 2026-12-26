@@ -7,3 +7,6 @@ accepted TLS socket has `pipe()` and `unpipe()`, and a socket that pipes into an
 accepted TLS socket goes on after its `'drain'`.
 `readable` and `readableEnded` of an HTTP/2 request follow its `'end'`, and
 `finished()` and `pipeline()` report a body that the client cut.
+An HTTP/2 server closes the connection of a client that keeps resetting streams
+or ignores the flow-control window, and takes `streamResetBurst` and
+`streamResetRate`.

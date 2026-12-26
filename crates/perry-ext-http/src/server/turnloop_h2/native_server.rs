@@ -86,12 +86,13 @@ unsafe extern "C" fn accepted(closure: *const RawClosureHeader, _: JsThis, owner
     unsafe {
         let socket = RootedSocket::new(owner);
         let server_handle = perry_ffi::closure_capture_f64(closure, 0) as i64;
-        let Some((settings, allow_http1, secure)) =
+        let Some((settings, allow_http1, resets, secure)) =
             perry_ffi::get_handle::<crate::server::http2_server::Http2SecureServer>(server_handle)
                 .map(|server| {
                     (
                         server.settings.clone(),
                         server.allow_http1,
+                        server.resets,
                         !server.plaintext,
                     )
                 })
@@ -149,6 +150,8 @@ unsafe extern "C" fn accepted(closure: *const RawClosureHeader, _: JsThis, owner
                 goaway_opaque: Vec::new(),
                 peer_settings: None,
                 pending_controls: Vec::new(),
+                resets,
+                broken: None,
             },
             std::mem::size_of::<H2Conn>() + 16 * 1024,
             &[],

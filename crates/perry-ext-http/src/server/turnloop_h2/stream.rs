@@ -56,7 +56,7 @@ use crate::server::response::ResponseShape;
 
 /// Node's `http2.constants.NGHTTP2_*` error codes used here.
 const PROTOCOL_ERROR: u32 = 1;
-const INTERNAL_ERROR: u32 = 2;
+pub(super) const INTERNAL_ERROR: u32 = 2;
 const FLOW_CONTROL_ERROR: u32 = 3;
 const REFUSED_STREAM: u32 = 7;
 const CANCEL: u32 = 8;
@@ -273,6 +273,10 @@ pub(crate) fn on_data(conn: &mut H2Conn, h2_id: u32, bytes: Vec<u8>, end_stream:
     let stream = &mut conn.streams[i];
     stream.withheld = stream.withheld.saturating_add(len);
     if stream.withheld as usize > limit {
+        if is_server {
+            conn.broken = Some((FLOW_CONTROL_ERROR, "FLOW_CONTROL_ERROR"));
+            return;
+        }
         if let Some(core) = conn.core.as_mut() {
             let _ = core.reset(h2_id, FLOW_CONTROL_ERROR);
         }
