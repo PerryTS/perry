@@ -48,6 +48,15 @@ impl Deref for SuccList {
     }
 }
 
+/// Appends `b` to a list on the heap, which grows by a quarter: doubling
+/// left a quarter of the storage unused.
+fn push(v: &mut Vec<NodeId>, b: NodeId) {
+    if v.len() == v.capacity() {
+        v.reserve_exact(v.len() / 4 + 2);
+    }
+    v.push(b);
+}
+
 impl SuccList {
     pub fn linked(&self, b: NodeId) -> bool {
         match self {
@@ -61,7 +70,7 @@ impl SuccList {
         if let SuccList::Hub(h) = self {
             let new = h.set.insert(b);
             if new {
-                h.list.push(b);
+                push(&mut h.list, b);
             }
             return new;
         }
@@ -92,7 +101,7 @@ impl SuccList {
                 v.push(b);
                 *self = SuccList::Heap(v);
             }
-            SuccList::Heap(v) => v.push(b),
+            SuccList::Heap(v) => push(v, b),
             SuccList::Hub(_) => unreachable!("a hub takes successors by `insert`"),
         }
     }
