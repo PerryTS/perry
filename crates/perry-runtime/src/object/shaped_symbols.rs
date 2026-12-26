@@ -43,10 +43,35 @@ pub(crate) unsafe fn position(obj: *const ObjectHeader, symbol: usize) -> Option
 pub(crate) unsafe fn position_in(keys: ObjectKeys, symbol: usize) -> Option<u32> {
     let bits = crate::value::POINTER_TAG | symbol as u64;
     let (slots, count) = keys.dense_slots();
+    if count > SCANNED_KEYS && super::overflow::is_table(keys.arr()) {
+        let table = keys.arr() as *const super::overflow::Table;
+        let found = super::overflow::find(table, bits);
+        // The index names no private entry: only the scan below finds one.
+        if found.is_some() || (*table).summary & u32::from(key_attrs::SUMMARY_PRIVATE) == 0 {
+            return found.filter(|&i| (i as usize) < count);
+        }
+    }
+    note_scan(count);
     (0..count)
         .rev()
         .find(|&i| (*slots.add(i)).to_bits() == bits)
         .map(|i| i as u32)
+}
+
+/// Lists up to this long are scanned: cheaper than asking whether the list is
+/// an overflow table and hashing the symbol.
+const SCANNED_KEYS: usize = 32;
+
+#[cfg(test)]
+thread_local! {
+    /// Keys the scans of [`position_in`] had before them.
+    pub(crate) static SCANNED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[inline(always)]
+fn note_scan(_keys: usize) {
+    #[cfg(test)]
+    SCANNED.with(|scanned| scanned.set(scanned.get() + _keys));
 }
 
 pub(crate) unsafe fn get(addr: usize, symbol: usize) -> Option<u64> {
@@ -783,3 +808,5 @@ pub(crate) fn define_internal_slots(
 
 #[cfg(test)]
 mod internal_slot_tests;
+#[cfg(test)]
+mod many_keys_tests;
