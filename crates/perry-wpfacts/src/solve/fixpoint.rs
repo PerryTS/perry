@@ -510,6 +510,11 @@ impl Model {
                 guard_once::GuardPass::Once => self.guard_runs(n),
                 _ => Vec::new(),
             };
+            // Rule GUARD-SPLIT: every entry in list order; a member guard
+            // is applied to its test's part of the delta.
+            let mut split =
+                (gpass == guard_once::GuardPass::Split).then(|| self.guard_split(&delta));
+            let mut split_rest = 0;
             let rest_end = match self.nodes[n as usize].cons.guards() {
                 Some(g) if apart => g.rest().len(),
                 _ => ncons,
@@ -536,8 +541,28 @@ impl Model {
                     break;
                 }
                 let c = self.nodes[n as usize].cons[i];
+                let mut split_test = None;
+                if let (Some(split), Cons::Guard { test, .. }) = (split.as_mut(), c) {
+                    let rest = self.nodes[n as usize]
+                        .cons
+                        .guards()
+                        .map_or(&[][..], |g| g.rest());
+                    while rest.get(split_rest).is_some_and(|&r| (r as usize) < i) {
+                        split_rest += 1;
+                    }
+                    // A set-aside guard is of the rest, charged for the delta.
+                    if rest.get(split_rest) != Some(&(i as u32)) {
+                        let at = self.guard_split_test(split, test);
+                        self.guard_work(split.values(at).len() as u64 + 1);
+                        split_test = Some(at);
+                    }
+                }
                 let witness;
-                let (toks, p) = if run == usize::MAX {
+                let (toks, p) = if let Some(at) = split_test {
+                    ri += 1;
+                    let values = split.as_ref().unwrap().values(at);
+                    (Tokens::Slice(values), gprim)
+                } else if run == usize::MAX {
                     ri += 1;
                     let mut p = dprim;
                     let dropped = self.rerun_sabotage && c.rerun_added();
@@ -568,10 +593,7 @@ impl Model {
                     let by = match runs[run].by {
                         Some(by) => by,
                         None => {
-                            self.charge_work(delta.len() as u64 + 1);
-                            if let Some(p) = self.prof.as_mut() {
-                                p.step[0] += delta.len() as u64 + 1;
-                            }
+                            self.guard_work(delta.len() as u64 + 1);
                             let mut by = self.guard_admit(test, Tokens::Pending(&delta), gprim);
                             if self.guard_once_sabotage == guard::GuardOnceSabotage::Test {
                                 by = *first_verdict.get_or_insert(by);
