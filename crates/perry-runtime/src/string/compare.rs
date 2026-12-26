@@ -493,7 +493,7 @@ pub extern "C" fn js_string_starts_with_at(
         pos
     } else {
         let bytes = unsafe { std::slice::from_raw_parts(string_data(s), blen) };
-        utf16_offset_to_byte_offset(bytes, pos)
+        super::slice_range::boundary_at(s, bytes, pos).past_split(bytes)
     };
 
     if byte_start + prefix_blen > blen {
@@ -534,7 +534,7 @@ pub extern "C" fn js_string_ends_with_at(
     } else {
         let blen = unsafe { (*s).byte_len } as usize;
         let bytes = unsafe { std::slice::from_raw_parts(string_data(s), blen) };
-        utf16_offset_to_byte_offset(bytes, end_u16)
+        super::slice_range::boundary_at(s, bytes, end_u16).past_split(bytes)
     };
 
     let suffix_blen = unsafe { (*suffix).byte_len } as usize;
