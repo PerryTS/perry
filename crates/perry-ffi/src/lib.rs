@@ -117,10 +117,10 @@ pub use handle::{gc_register_standalone_mutable_root_scanner, StandaloneRootScan
 mod jsvalue;
 pub use jsvalue::{
     alloc_null_proto_object, alloc_object, alloc_set, build_object_shape, js_array_alloc,
-    js_array_get, js_array_length, js_array_push, js_array_set, js_object_alloc_with_shape,
-    js_object_get_field, js_object_live_slot_count, js_object_set_field, object_field_by_name,
-    object_record_field, object_record_set, optional_number, set_add, set_delete, string_arg_ptr,
-    JsValue, SHORT_STRING_MAX_LEN,
+    js_array_get, js_array_length, js_array_push, js_array_remove_value, js_array_set,
+    js_object_alloc_with_shape, js_object_get_field, js_object_live_slot_count,
+    js_object_set_field, object_field_by_name, object_record_field, object_record_set,
+    optional_number, set_add, set_delete, string_arg_ptr, JsValue, SHORT_STRING_MAX_LEN,
 };
 
 mod closure;
