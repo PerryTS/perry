@@ -63,6 +63,7 @@ mod mobile_system_libs;
 mod native_features;
 mod pkg_config;
 mod platform_cmd;
+mod sanitizer;
 mod staticlib;
 #[cfg(feature = "target-wasi")]
 pub(super) mod wasi;

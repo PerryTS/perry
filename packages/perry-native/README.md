@@ -55,6 +55,9 @@ Memory is kept as declared in Perry's native files, those that start with
   only `Atomics` makes an access safe that another thread can make at the same
   time. `--native-debug` checks every thread, and names each thread that was
   never joined or is joined twice.
+- `perry compile --native-sanitize thread` reports two threads that use the same
+  memory with nothing that orders them, and `--native-sanitize address` memory
+  that is used after `free` or outside of what was allocated.
 
 ## Numbers
 

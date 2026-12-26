@@ -409,19 +409,24 @@ fn regular_code_does_not_create_native_objects() {
     );
 }
 
-fn suite_passes(flags: &[&str]) {
-    let dir = tempfile::tempdir().expect("a directory");
+/// Copies the suite of the memory package and its programs to `dir`.
+fn copy_suite(dir: &Path) {
     let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/perry-native/test");
-    std::fs::create_dir_all(dir.path().join("programs")).expect("a directory");
+    std::fs::create_dir_all(dir.join("programs")).expect("a directory");
     for folder in ["", "programs"] {
         for file in std::fs::read_dir(tests.join(folder)).expect("the suite") {
             let file = file.expect("a file");
             if file.path().is_file() {
-                let target = dir.path().join(folder).join(file.file_name());
+                let target = dir.join(folder).join(file.file_name());
                 std::fs::copy(file.path(), target).expect("copy a test");
             }
         }
     }
+}
+
+fn suite_passes(flags: &[&str]) {
+    let dir = tempfile::tempdir().expect("a directory");
+    copy_suite(dir.path());
     let compiled = compile_with(dir.path(), &[("main.ts", "import \"./suite.ts\"\n")], flags);
     assert!(compiled.status.success(), "{compiled:?}");
     let ran = Command::new(dir.path().join("main_bin"))
@@ -893,6 +898,192 @@ export function f(n: u32): u32 {
             assert_eq!(lines(&errors), named, "{case}: {errors}");
         }
     }
+}
+
+/// Compiles with `--native-sanitize`; `None` where no clang with the library
+/// of the sanitizer links programs, which the compiler says.
+fn compile_watched(dir: &Path, files: &[(&str, &str)], sanitizer: &str) -> Option<()> {
+    let compiled = compile_with(dir, files, &["--native-sanitize", sanitizer]);
+    let errors = String::from_utf8_lossy(&compiled.stderr);
+    if errors.contains("needs clang and its sanitizer libraries") {
+        eprintln!("skipped: {errors}");
+        return None;
+    }
+    assert!(compiled.status.success(), "{compiled:?}");
+    Some(())
+}
+
+/// Runs a program built with a sanitizer. Only native code is watched, so what
+/// the runtime still holds when the program ends is no finding.
+fn run_watched(program: &Path, arguments: &[&str]) -> (bool, String, String) {
+    let ran = Command::new(program)
+        .args(arguments)
+        .env("ASAN_OPTIONS", "detect_leaks=0")
+        .env_remove("TSAN_OPTIONS")
+        .output()
+        .expect("run the program");
+    let output = String::from_utf8_lossy(&ran.stdout).into_owned();
+    let errors = String::from_utf8_lossy(&ran.stderr).into_owned();
+    (ran.status.success(), output, errors)
+}
+
+/// Mistakes that two threads make together, and the same work without them.
+const MISTAKES: &str = "\"use native\"
+import { alloc, free, join, thread, u32 } from \"@perryts/native\"
+class Item { x: u32 = 1 }
+class Job { item: Item | null = null; values: Uint32Array | null = null; at: u32 = 3; count: u32 = 0; times: u32 = 1000 }
+function count(job: Job): void { for (let i = 0; i < job.times; i++) job.count = job.count + 1 }
+function countSafely(job: Job): void { const values = job.values; if (values !== null) { for (let i = 0; i < job.times; i++) Atomics.add(values, 0, 1) } }
+function release(job: Job): void { const item = job.item; if (item !== null) free(item) }
+function read(job: Job): void { const item = job.item; if (item !== null) job.count = job.count + item.x }
+function store(job: Job): void { const values = job.values; if (values !== null) values[job.at] = 7 }
+export function f(n: u32): u32 {
+  const job = new Job()
+  const item = new Item()
+  const values = alloc(u32, 4)
+  job.item = item
+  job.values = values
+  if (n === 1) { const a = thread(count, job); const b = thread(count, job); join(a); join(b) }
+  if (n === 2) { join(thread(release, job)); join(thread(read, job)); return n }
+  if (n === 3) { join(thread(release, job)); join(thread(release, job)); return n }
+  if (n === 4) job.at = 4
+  const a = thread(countSafely, job)
+  const b = thread(countSafely, job)
+  join(a)
+  join(b)
+  join(thread(read, job))
+  join(thread(store, job))
+  const total = values[0] + values[3] + job.count
+  join(thread(release, job))
+  free(values)
+  free(job)
+  return total
+}
+";
+
+/// `f(n)` of [`MISTAKES`], built with `sanitizer`: 20 runs without a mistake
+/// report nothing, and 20 runs of each case report what the case names, in the
+/// function that makes the mistake.
+fn a_sanitizer_reports(sanitizer: &str, cases: &[(&str, &str, &str)]) {
+    let main = "import { f } from \"./native.ts\"\nconsole.log(f(Number(process.argv[2])))\n";
+    let dir = tempfile::tempdir().expect("a directory");
+    let files = [("native.ts", MISTAKES), ("main.ts", main)];
+    if compile_watched(dir.path(), &files, sanitizer).is_none() {
+        return;
+    }
+    let program = dir.path().join("main_bin");
+    for _ in 0..20 {
+        let clean = run_watched(&program, &["0"]);
+        assert_eq!(clean, (true, "2008\n".to_string(), String::new()));
+        for (case, report, function) in cases {
+            let (succeeded, _, errors) = run_watched(&program, &[case]);
+            assert!(!succeeded, "{case}: {errors}");
+            assert!(errors.contains(report), "{case}: {errors}");
+            // A report names functions where the system has a symbolizer for
+            // it, and addresses where it has none.
+            if errors.contains("perry_native_") {
+                assert!(errors.contains(function), "{case}: {errors}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_thread_sanitizer_reports_two_threads_on_one_field() {
+    a_sanitizer_reports(
+        "thread",
+        &[("1", "ThreadSanitizer: data race", "native_ts__count")],
+    );
+}
+
+#[test]
+fn the_address_sanitizer_reports_memory_that_is_not_the_programs() {
+    a_sanitizer_reports(
+        "address",
+        &[
+            (
+                "2",
+                "AddressSanitizer: heap-use-after-free",
+                "native_ts__read",
+            ),
+            (
+                "3",
+                "AddressSanitizer: attempting double-free",
+                "native_ts__release",
+            ),
+            (
+                "4",
+                "AddressSanitizer: heap-buffer-overflow",
+                "native_ts__store",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn a_sanitizer_finds_nothing_in_programs_that_are_right() {
+    for sanitizer in ["thread", "address"] {
+        // Threads, in a program of a regular and a native file.
+        let dir = tempfile::tempdir().expect("a directory");
+        let files = [("threads.ts", THREADS), ("main.ts", THREADS_MAIN)];
+        if compile_watched(dir.path(), &files, sanitizer).is_none() {
+            return;
+        }
+        let ran = run_watched(&dir.path().join("main_bin"), &[]);
+        assert_eq!(ran, (true, THREADS_EXPECTED.to_string(), String::new()));
+        // The suite of the memory package.
+        let dir = tempfile::tempdir().expect("a directory");
+        copy_suite(dir.path());
+        let files = [("main.ts", "import \"./suite.ts\"\n")];
+        compile_watched(dir.path(), &files, sanitizer).expect("the same compiler");
+        let (succeeded, output, errors) = run_watched(&dir.path().join("main_bin"), &[]);
+        assert!(succeeded, "{sanitizer}: {output}{errors}");
+        assert!(output.contains(" passed, 0 failed"), "{output}");
+        assert_eq!(errors, "", "{sanitizer}");
+    }
+}
+
+#[test]
+fn a_sanitizer_is_for_programs_of_this_system() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let native = "\"use native\"\nexport function half(n: number): number { return n / 2 }\n";
+    let files = [
+        (
+            "main.ts",
+            "import { half } from \"./half.ts\"\nconsole.log(half(9))\n",
+        ),
+        ("half.ts", native),
+    ];
+    for (flags, reason) in [
+        (
+            &["--native-sanitize", "thread", "--native-debug"][..],
+            "--native-sanitize thread cannot be combined with --native-debug",
+        ),
+        (
+            &["--native-sanitize", "address", "--target", "linux-aarch64"],
+            "--native-sanitize address builds a program for this system only",
+        ),
+        (
+            &["--native-sanitize", "address", "--target", "windows"],
+            "--native-sanitize address is not available for Windows yet",
+        ),
+        (
+            &["--native-sanitize", "thread", "--output-type", "cdylib"],
+            "--native-sanitize thread is for programs",
+        ),
+        (
+            &["--native-sanitize", "thread", "--output-type", "cstaticlib"],
+            "--native-sanitize thread is for programs",
+        ),
+    ] {
+        let compiled = compile_with(dir.path(), &files, flags);
+        let output = String::from_utf8_lossy(&compiled.stderr);
+        assert!(!compiled.status.success(), "{flags:?}: {output}");
+        assert!(output.contains(reason), "{flags:?}: {output}");
+    }
+    // Any other name is no sanitizer.
+    let compiled = compile_with(dir.path(), &files, &["--native-sanitize", "memory"]);
+    assert!(!compiled.status.success(), "{compiled:?}");
 }
 
 #[test]

@@ -435,6 +435,7 @@ fn compile_args(input: &Path, output: &Path) -> CompileArgs {
         no_auto_optimize: false,
         debug_symbols: false,
         native_debug: false,
+        native_sanitize: None,
         // The save-to-restart time is what `perry dev` is for.
         debug: true,
         report_size: false,

@@ -102,8 +102,39 @@ export function countOn(threads: u32, times: u32): u32 {
 - With `--native-debug` the checks work on every thread, and the program also
   says where a thread started that was never joined, and stops at a `join` of a
   thread that was joined before. It does not find two threads that use the same
-  memory at the same time.
+  memory at the same time; [`--native-sanitize thread`](#sanitizers) does.
 - Windows has no threads in native files yet.
+
+## Sanitizers
+
+`perry compile --native-sanitize thread` and `--native-sanitize address` build the
+native files with ThreadSanitizer or AddressSanitizer, the tools of LLVM that C
+programs are checked with. The program runs as before, slower, and writes a
+report when it makes a mistake.
+
+- `thread` finds two threads that use the same memory, one of them writing, with
+  nothing that orders them: no `join` in between and no `Atomics`. It finds this
+  even in a run where the two did not meet, and the program ends with a failure
+  after it has run.
+- `address` finds memory that is used after `free`, freed twice, or read or
+  written outside of what `alloc` or `new` gave. The program stops at the first
+  one. An arena is one piece of memory to it: it finds a use after the arena
+  was freed, and no index outside of an array inside the arena.
+- `--native-debug` finds what `address` finds and names the line in your file. It
+  also finds an index outside of an array inside an arena, a `null` used as an
+  object, a value that does not fit its type, memory and threads that were left
+  behind. It does not find two threads on the same memory; `thread` does.
+- Only native code is watched. Regular code and Perry's runtime are not, so a
+  typed array that regular code changes while a native thread uses it is not
+  reported.
+- A report names the native functions, as `perry_native_` followed by the file
+  and the function, and not the line.
+- On Linux `address` also lists the memory that native code never freed when
+  the program ends, and the program then ends with a failure.
+  `ASAN_OPTIONS=detect_leaks=0` turns that off.
+- The flag is for programs on macOS and Linux, one sanitizer per build, and not
+  together with `--native-debug`. Clang links the program, with the sanitizer
+  libraries that come with it (compiler-rt); clang 23 is the one that is tested.
 
 ## Native objects in regular files
 
