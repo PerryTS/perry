@@ -814,6 +814,7 @@ fn generate<'a>(
         || std::env::var("PERRY_FACTS_FNBIRTH").is_ok_and(|v| v == "0");
     g.m.worker_report_off = cfg.sabotage.as_deref() == Some("workerreport");
     g.m.env_run_off = cfg.sabotage.as_deref() == Some("envrun");
+    g.m.arm_copy_off = cfg.sabotage.as_deref() == Some("armcopy");
     g.m.gate_callee_off = cfg.sabotage.as_deref() == Some("gatecallee")
         || std::env::var("PERRY_FACTS_GATE_CALLEE").is_ok_and(|v| v == "0");
     g.m.argsrun_off = cfg.sabotage.as_deref() == Some("argsrun")

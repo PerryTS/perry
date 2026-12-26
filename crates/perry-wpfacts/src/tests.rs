@@ -2057,6 +2057,7 @@ mod an8;
 mod animoom5;
 mod any_key_builtin_method;
 mod arguments_iterator;
+mod arm_maker;
 mod arr_absent;
 mod async_step_self_call;
 mod atomics_wait_decl;

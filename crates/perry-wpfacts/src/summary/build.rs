@@ -668,6 +668,7 @@ fn disposition(
 /// read on the model, before any slice exists).
 fn results_in_own_closure(
     m: &Model,
+    ix: &Index,
     lex: &Lex,
     capt: &FxHashMap<FnIdx, Vec<NodeId>>,
     cvs: &FxHashMap<FnIdx, Vec<NodeId>>,
@@ -699,6 +700,28 @@ fn results_in_own_closure(
         for &y in &m.nodes[x as usize].succ {
             if m.node_fn[y as usize] == f && seen.insert(y) {
                 work.push(y);
+            }
+        }
+        // A copy an arm of a conditional makes (`if (c) fn = a; else fn =
+        // b;`, `c ? a : b`) is a guard, not an edge, and a copy all the
+        // same: the value reaches the target in the runs that take the arm
+        // (ECMA-262 14.6.2, 13.14.1). A maker whose closures are all made
+        // or chosen in arms is a maker.
+        if m.arm_copy_off {
+            continue;
+        }
+        let own = m.nodes[x as usize].cons.iter();
+        let named = ix
+            .refs
+            .get(&x)
+            .into_iter()
+            .flatten()
+            .map(|&(h, i)| &m.nodes[h as usize].cons[i as usize]);
+        for c in own.chain(named) {
+            if let Cons::Guard { from, dst, .. } = c {
+                if *from == x && m.node_fn[*dst as usize] == f && seen.insert(*dst) {
+                    work.push(*dst);
+                }
             }
         }
     }
@@ -834,7 +857,7 @@ fn plan(
         // of another run do not see it. It is an interface term of its own:
         // a maker without a parameter or a `this` (`() => { let c; .. }`)
         // has runs too.
-        let maker = results_in_own_closure(m, lex, &capt, cvs, f);
+        let maker = results_in_own_closure(m, ix, lex, &capt, cvs, f);
         let env: Vec<NodeId> = caps
             .iter()
             .filter(|_| maker && !m.env_run_off)
@@ -1318,7 +1341,7 @@ pub(super) fn build_summaries(m: &mut Model) -> FxHashSet<NodeId> {
                 refused: &refused,
             },
         );
-        let s = encode_body(input, &m.binding_reads);
+        let s = encode_body(input, &m.binding_reads, !m.arm_copy_off);
         obs_toks.extend(observations);
         let e = &entries[&f];
         let of = &outer[&f];
