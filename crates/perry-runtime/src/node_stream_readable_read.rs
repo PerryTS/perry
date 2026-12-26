@@ -49,6 +49,25 @@ pub(super) fn read_stream_default_size(stream: f64) -> f64 {
     read_stream_available_default(stream.get_nanbox_f64())
 }
 
+/// The UTF-16 units of a string.
+pub(super) fn text_units(text: f64) -> usize {
+    if JSValue::from_bits(text.to_bits()).is_short_string() {
+        return unsafe { crate::object::string_value_utf16_len(text) }.unwrap_or(0) as usize;
+    }
+    crate::string::js_string_length(crate::value::js_get_string_pointer_unified(text) as *const _)
+        as usize
+}
+
+/// All the strings of `parts`, however many they are, as one.
+pub(super) fn joined_text(parts: &RuntimeHandle<'_>) -> f64 {
+    if rooted_array_len(parts) == 1 {
+        return rooted_array_at(parts, 0);
+    }
+    let empty = crate::string::js_string_from_bytes(b"".as_ptr(), 0);
+    let parts = raw_ptr_from_value(parts.get_nanbox_f64()) as *const crate::array::ArrayHeader;
+    f64::from_bits(JSValue::string_ptr(crate::array::js_array_join(parts, empty)).bits())
+}
+
 /// The byte length of `value`'s chunk bytes.
 fn chunk_byte_len(value: f64) -> usize {
     if let Ok(len) = crate::buffer::bytes::no_gc(|scope| {
@@ -116,7 +135,7 @@ pub(super) fn read_stream_available_default(stream: f64) -> f64 {
     }
 
     let head = scope.root_nanbox_f64(rooted_array_at(&values, 0));
-    let taken = chunk_byte_len(head.get_nanbox_f64());
+    let taken = super::readable_chunk_len(s.get_nanbox_f64(), head.get_nanbox_f64());
     let remaining_len = consume_front(&stream, &values, 1, None, taken);
     mark_disturbed(s.get_nanbox_f64());
     if stream_hidden_ended(s.get_nanbox_f64()) && remaining_len == 0 {
@@ -168,13 +187,7 @@ fn drain_whole_buffer(stream: &RuntimeHandle<'_>, values: &RuntimeHandle<'_>) ->
         if count == 0 {
             return f64::from_bits(TAG_NULL);
         }
-        if count == 1 {
-            return rooted_array_at(&decoded, 0);
-        }
-        // `js_string_concat_chain` roots its parts before it allocates.
-        let parts: Vec<f64> = (0..count).map(|i| rooted_array_at(&decoded, i)).collect();
-        let result = crate::string::js_string_concat_chain(parts.as_ptr(), parts.len() as i32);
-        return f64::from_bits(JSValue::string_ptr(result).bits());
+        return joined_text(&decoded);
     }
 
     let mut bytes = Vec::new();
@@ -189,7 +202,15 @@ pub(super) fn read_stream_exact_size(stream: f64, size: f64) -> f64 {
     let scope = RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(stream);
     let s = &stream;
+    let decodes = || {
+        let [encoding] = read_slots(s.get_nanbox_f64(), [Slot::ReadableEncoding]);
+        JSValue::from_bits(encoding.to_bits()).is_any_string()
+    };
     let available = get_hidden_value(s.get_nanbox_f64(), hidden_buffered_key()).unwrap_or(0.0);
+    let has_encoding = decodes();
+    if has_encoding {
+        super::read_more::raise_high_water_mark(s.get_nanbox_f64(), size);
+    }
     if size == 0.0
         && available == 0.0
         && stream_hidden_ended(s.get_nanbox_f64())
@@ -205,7 +226,7 @@ pub(super) fn read_stream_exact_size(stream: f64, size: f64) -> f64 {
     } else {
         0.0
     };
-    super::read_ahead(s.get_nanbox_f64(), taking);
+    let asked = super::read_ahead(s.get_nanbox_f64(), taking);
     if size <= 0.0 {
         if get_hidden_value(s.get_nanbox_f64(), hidden_buffered_key()).unwrap_or(0.0) <= 0.0 {
             read_found_buffer_empty(s.get_nanbox_f64());
@@ -213,18 +234,22 @@ pub(super) fn read_stream_exact_size(stream: f64, size: f64) -> f64 {
         return f64::from_bits(TAG_NULL);
     }
     let requested = size as usize;
-    let available = get_hidden_value(s.get_nanbox_f64(), hidden_buffered_key())
-        .unwrap_or(0.0)
-        .max(0.0) as usize;
+    // Only a `_read` can have changed what was looked up above.
+    let available = if asked {
+        get_hidden_value(s.get_nanbox_f64(), hidden_buffered_key()).unwrap_or(0.0)
+    } else {
+        available
+    };
+    let available = available.max(0.0) as usize;
     if available == 0 {
         read_found_buffer_empty(s.get_nanbox_f64());
         return f64::from_bits(TAG_NULL);
     }
-    if readable_encoding_tag(s.get_nanbox_f64()).is_some() {
-        return read_stream_available_default(s.get_nanbox_f64());
-    }
     if requested > available && !stream_hidden_ended(s.get_nanbox_f64()) {
         return f64::from_bits(TAG_NULL);
+    }
+    if if asked { decodes() } else { has_encoding } {
+        return read_text(&stream, requested.min(available));
     }
     if requested >= available {
         return read_stream_exact_bytes(&stream, available);
@@ -322,7 +347,7 @@ fn consume_front(
     } else if pending.is_none() || remaining == 0 {
         // The count is only trusted while the two lists agree.
         remaining = (0..len)
-            .map(|i| chunk_byte_len(rooted_array_at(values, i)))
+            .map(|i| super::readable_chunk_len(s(), rooted_array_at(values, i)))
             .sum();
     }
 
@@ -418,6 +443,97 @@ fn read_stream_exact_bytes(stream: &RuntimeHandle<'_>, requested: usize) -> f64 
         schedule_readable_end(s.get_nanbox_f64());
     }
     buffer_value_from_bytes(&consumed)
+}
+
+/// The largest head that a partial `read(n)` copies the rest of.
+const SPLIT_WHOLE: usize = 16 * 1024;
+
+fn text_slice(text: &RuntimeHandle<'_>, from: usize, to: usize) -> f64 {
+    let text = crate::value::js_get_string_pointer_unified(text.get_nanbox_f64());
+    crate::string::js_string_slice_value(text as *const _, from as i32, to as i32)
+}
+
+/// Replace the long string at `at` by pieces that double in length, so that
+/// taking it in small reads does not copy all of its rest each time.
+fn split_long_text(stream: &RuntimeHandle<'_>, values: &RuntimeHandle<'_>, at: u32) {
+    let scope = RuntimeHandleScope::new();
+    let text = scope.root_nanbox_f64(rooted_array_at(values, at));
+    let units = text_units(text.get_nanbox_f64());
+    if units <= SPLIT_WHOLE {
+        return;
+    }
+    let pieces = rooted_empty_array(&scope);
+    for i in 0..at {
+        rooted_array_push(&pieces, rooted_array_at(values, i));
+    }
+    let (mut from, mut size) = (0, SPLIT_WHOLE / 2);
+    while from < units {
+        let to = if units - from < 2 * size {
+            units
+        } else {
+            from + size
+        };
+        rooted_array_push(&pieces, text_slice(&text, from, to));
+        from = to;
+        size *= 2;
+    }
+    for i in at + 1..rooted_array_len(values) {
+        rooted_array_push(&pieces, rooted_array_at(values, i));
+    }
+    values.set_nanbox_f64(pieces.get_nanbox_f64());
+    set_hidden_value(
+        stream.get_nanbox_f64(),
+        hidden_chunks_key(),
+        values.get_nanbox_f64(),
+    );
+    sync_pending_readable_chunks(stream, values);
+}
+
+/// `read(n)` with an encoding: `requested` units, which are buffered.
+fn read_text(stream: &RuntimeHandle<'_>, requested: usize) -> f64 {
+    let s = || stream.get_nanbox_f64();
+    let scope = RuntimeHandleScope::new();
+    let values = buffered_chunks(&scope, stream);
+    let taken = rooted_empty_array(&scope);
+    let mut rest = None;
+    let (mut whole, mut needed) = (0, requested);
+    while needed > 0 && whole < rooted_array_len(&values) {
+        let head = JSValue::from_bits(rooted_array_at(&values, whole).to_bits());
+        if !head.is_any_string() {
+            // Buffered as bytes, which count otherwise.
+            super::decode_readable_buffer(stream);
+            let available = super::read_more::buffered(s()) as usize;
+            if requested > available && !stream_hidden_ended(s()) {
+                return f64::from_bits(TAG_NULL);
+            }
+            return read_text(stream, requested.min(available));
+        }
+        let units = text_units(rooted_array_at(&values, whole));
+        if units > needed && units > SPLIT_WHOLE {
+            split_long_text(stream, &values, whole);
+            continue;
+        }
+        let chunk = scope.root_nanbox_f64(rooted_array_at(&values, whole));
+        if units > needed {
+            rooted_array_push(&taken, text_slice(&chunk, 0, needed));
+            rest = Some(scope.root_nanbox_f64(text_slice(&chunk, needed, units)));
+            break;
+        }
+        rooted_array_push(&taken, chunk.get_nanbox_f64());
+        needed -= units;
+        whole += 1;
+    }
+    if rooted_array_len(&taken) == 0 {
+        return f64::from_bits(TAG_NULL);
+    }
+    let remaining = consume_front(stream, &values, whole, rest.as_ref(), requested);
+    mark_disturbed(s());
+    if stream_hidden_ended(s()) && remaining == 0 {
+        clear_pending_readable_chunks(s());
+        queue_readable_event(s());
+        schedule_readable_end(s());
+    }
+    joined_text(&taken)
 }
 
 pub(super) use crate::buffer::bytes::buffer_from_slice as buffer_value_from_bytes;
