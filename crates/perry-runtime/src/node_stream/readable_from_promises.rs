@@ -58,6 +58,11 @@ pub(super) fn consume_readable_buffered_front(stream: f64, chunk: f64) {
     let Some(chunks) = readable_hidden_chunks(stream) else {
         return;
     };
+    consume_front_of(stream, chunks, chunk);
+}
+
+/// Take `chunk`, the first of `chunks`, the buffer of `stream`.
+pub(super) fn consume_front_of(stream: f64, chunks: f64, chunk: f64) {
     if !is_array_like_value(chunks) {
         clear_readable_buffer(stream);
         return;

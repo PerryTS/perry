@@ -471,6 +471,52 @@ pub extern "C" fn js_node_stream_pipeline(args: *const crate::array::ArrayHeader
     pipeline_with_options(args, None)
 }
 
+/// Put a node stream in the place of each web stream, so that the chunks go
+/// through one by one, with the backpressure of the web stream. `false` when
+/// there is none.
+fn adapt_web_stages(stages: &crate::gc::RuntimeHandle<'_>) -> bool {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stage = scope.root_nanbox_f64(f64::from_bits(TAG_UNDEFINED));
+    let side = scope.root_nanbox_f64(f64::from_bits(TAG_UNDEFINED));
+    let options = scope.root_nanbox_f64(f64::from_bits(TAG_UNDEFINED));
+    let last = rooted_array_len(stages) - 1;
+    let reader = crate::runtime_state_key!(b"getReader");
+    let writer = crate::runtime_state_key!(b"getWriter");
+    let mut found = false;
+    for i in 0..=last {
+        stage.set_nanbox_f64(rooted_array_at(stages, i));
+        if is_callable_value(stage.get_nanbox_f64())
+            || is_array_like_value(stage.get_nanbox_f64())
+            || eos::is_node_stream(stage.get_nanbox_f64())
+        {
+            continue;
+        }
+        let side_has = |name: crate::runtime_state_key::NamedStateKey, method| {
+            side.set_nanbox_f64(name.read_value(stage.get_nanbox_f64()));
+            eos::has_method(&side, method)
+        };
+        let pair = side_has(crate::runtime_state_key!(b"readable"), reader)
+            && side_has(crate::runtime_state_key!(b"writable"), writer);
+        // Object mode, with room for one chunk in front of the web stream's own.
+        options.set_nanbox_f64(readable_from_options(f64::from_bits(TAG_UNDEFINED)));
+        let adapted = if pair && i == last {
+            // The program reads the other side itself.
+            js_node_stream_writable_from_web(side.get_nanbox_f64(), options.get_nanbox_f64())
+        } else if pair {
+            js_node_stream_duplex_from_web(stage.get_nanbox_f64(), options.get_nanbox_f64())
+        } else if i == 0 && eos::has_method(&stage, reader) {
+            js_node_stream_readable_from_web(stage.get_nanbox_f64(), options.get_nanbox_f64())
+        } else if i > 0 && eos::has_method(&stage, writer) {
+            js_node_stream_writable_from_web(stage.get_nanbox_f64(), options.get_nanbox_f64())
+        } else {
+            continue;
+        };
+        rooted_array_set(stages, i, adapted);
+        found = true;
+    }
+    found
+}
+
 /// `options` are those of the promise form: `{ signal, end }`.
 pub(crate) fn pipeline_with_options(
     args: *const crate::array::ArrayHeader,
@@ -524,13 +570,19 @@ pub(crate) fn pipeline_with_options(
         }
     }
 
+    let last = scope.root_nanbox_f64(rooted_array_at(&stages, len - 1));
+    let web = adapt_web_stages(&stages);
     let collected = pipeline_needs_collected_path(&stages);
     let end = !has_options || pipe_options_end(options.get_nanbox_f64());
     let native = live_pipeline::has_native_stage(&stages);
-    if (has_options || collected || native) && live_pipeline::takes_stages(&stages) {
+    if (has_options || collected || native || web) && live_pipeline::takes_stages(&stages) {
         let signal = options_signal(options.get_nanbox_f64());
-        return live_pipeline::run(&stages, &callback, end, signal)
-            .unwrap_or_else(|_| rooted_array_at(&stages, len - 1));
+        let result = live_pipeline::run(&stages, &callback, end, signal);
+        return if web {
+            last.get_nanbox_f64()
+        } else {
+            result.unwrap_or_else(|_| rooted_array_at(&stages, len - 1))
+        };
     }
     if let Some(signal) = options_signal(options.get_nanbox_f64()) {
         if live_pipeline::call_back_on_abort(&callback, signal) {

@@ -330,6 +330,8 @@ extern "C" fn composed_destroy(
     let is_over = |state| rooted_array_at(state, ON_CLOSE).to_bits() == TAG_NULL;
     if crate::value::js_is_truthy(error.get_nanbox_f64()) == 0 && !is_over(&state) {
         error.set_nanbox_f64(abort_error());
+        // The composed stream answers for its stages.
+        async_iterator::hold_error_listener(rooted_array_at(&state, TAIL));
     }
     rooted_array_set(&state, ON_DRAIN, undefined());
     rooted_array_set(&state, ON_FINISH, undefined());

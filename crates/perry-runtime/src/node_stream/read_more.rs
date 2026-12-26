@@ -88,11 +88,11 @@ pub(super) fn hand_out_destroyed(stream: f64) {
     }
 }
 
-fn high_water_mark(stream: f64) -> f64 {
+pub(super) fn high_water_mark(stream: f64) -> f64 {
     get_hidden_value(stream, hidden_hwm_key()).unwrap_or_else(|| default_hwm(false))
 }
 
-fn buffered(stream: f64) -> f64 {
+pub(super) fn buffered(stream: f64) -> f64 {
     get_hidden_value(stream, hidden_buffered_key()).unwrap_or(0.0)
 }
 

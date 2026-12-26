@@ -1094,7 +1094,7 @@ extern "C" fn web_to_node_writable_write(
     let writer = js_closure_get_capture_f64(closure, 0);
     if let Some(write) = web_writer_write() {
         let promise = unsafe { write(writer, chunk) };
-        attach_web_writable_callback(promise, callback);
+        attach_web_writable_callback(promise, callback, f64::from_bits(TAG_UNDEFINED));
     } else {
         call_stream_callback(callback, f64::from_bits(TAG_UNDEFINED));
     }
@@ -1113,7 +1113,7 @@ extern "C" fn web_to_node_writable_final(
     let writer = js_closure_get_capture_f64(closure, 0);
     if let Some(close) = web_writer_close() {
         let promise = unsafe { close(writer) };
-        attach_web_writable_callback(promise, callback);
+        attach_web_writable_callback(promise, callback, f64::from_bits(TAG_UNDEFINED));
     } else {
         call_stream_callback(callback, f64::from_bits(TAG_UNDEFINED));
     }
@@ -1138,23 +1138,26 @@ extern "C" fn web_to_node_writable_destroy(
             err
         };
         let promise = unsafe { abort(writer, reason) };
-        attach_web_writable_callback(promise, callback);
+        // `_destroy` answers with the error it got.
+        attach_web_writable_callback(promise, callback, reason);
     } else {
         call_stream_callback(callback, f64::from_bits(TAG_UNDEFINED));
     }
     f64::from_bits(TAG_UNDEFINED)
 }
 
-fn attach_web_writable_callback(promise: *mut crate::promise::Promise, callback: f64) {
+/// Call `callback` with `error`, or with why `promise` was rejected.
+fn attach_web_writable_callback(promise: *mut crate::promise::Promise, callback: f64, error: f64) {
     if promise.is_null() {
-        call_stream_callback(callback, f64::from_bits(TAG_UNDEFINED));
+        call_stream_callback(callback, error);
         return;
     }
     let fulfilled = js_closure_alloc(
         crate::fn_info!(web_to_node_writable_fulfilled, 1; with_declared(1)),
-        1,
+        2,
     );
     js_closure_set_capture_f64(fulfilled, 0, callback);
+    js_closure_set_capture_f64(fulfilled, 1, error);
     let rejected = js_closure_alloc(
         crate::fn_info!(web_to_node_writable_rejected, 1; with_declared(1)),
         1,
@@ -1171,7 +1174,7 @@ extern "C" fn web_to_node_writable_fulfilled(
     if !closure.is_null() {
         call_stream_callback(
             js_closure_get_capture_f64(closure, 0),
-            f64::from_bits(TAG_UNDEFINED),
+            js_closure_get_capture_f64(closure, 1),
         );
     }
     f64::from_bits(TAG_UNDEFINED)

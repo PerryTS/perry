@@ -417,10 +417,19 @@ extern "C" fn ns_readable_resume_tick(
             &[],
         );
         read_more::hand_out_rest(stream.get_nanbox_f64());
-    } else if given
-        && !has_writable_side(stream.get_nanbox_f64())
-        && stream_destroyed(stream.get_nanbox_f64())
+    } else if stream_destroyed(stream.get_nanbox_f64())
+        && if given {
+            !has_writable_side(stream.get_nanbox_f64())
+        } else {
+            readable_is_flowing(stream.get_nanbox_f64())
+                && !state_record::sides_differ(stream.get_nanbox_f64())
+                && !has_truthy_hidden(stream.get_nanbox_f64(), Slot::CloseEmitted)
+        }
     {
+        if !given {
+            let event = literal_string_value(b"resume");
+            let _ = emit_stream_event(stream.get_nanbox_f64(), event, &[]);
+        }
         read_more::hand_out_destroyed(stream.get_nanbox_f64());
     } else if hands_out_nothing(stream.get_nanbox_f64()) {
         // An unread request ends, and is destroyed for it, before a `resume()`
@@ -442,7 +451,7 @@ extern "C" fn ns_readable_resume_tick(
         // 'resume', the flow, and `read(0)` again while flowing.
         let hook = has_read_hook(stream.get_nanbox_f64());
         if hook && !read_in_flight(stream.get_nanbox_f64()) {
-            invoke_read_once(stream.get_nanbox_f64());
+            read_ahead(stream.get_nanbox_f64(), 0.0);
         }
         let _ = emit_stream_event(
             stream.get_nanbox_f64(),
@@ -458,6 +467,9 @@ extern "C" fn ns_readable_resume_tick(
         {
             invoke_read_once(stream.get_nanbox_f64());
         }
+    } else if has_read_hook(stream.get_nanbox_f64()) {
+        // Paused again since: only the `read(0)`.
+        read_ahead(stream.get_nanbox_f64(), 0.0);
     }
     f64::from_bits(TAG_UNDEFINED)
 }
@@ -710,6 +722,7 @@ extern "C" fn ns_async_dispose(closure: *const ClosureHeader, this: crate::closu
 
 extern "C" fn ns_read1(closure: *const ClosureHeader, this: crate::closure::JsThis, n: f64) -> f64 {
     let stream = this_value(closure, this);
+    async_iterator::note_direct_read(stream);
     read_stream_with_size_arg(stream, n)
 }
 
@@ -748,7 +761,9 @@ fn push_chunk(stream: f64, chunk: f64) -> f64 {
         queue_readable_event(stream);
         let scope = crate::gc::RuntimeHandleScope::new();
         let rooted = scope.root_nanbox_f64(stream);
-        async_iterator::end_read_at_eof(stream);
+        if async_iterator::end_read_at_eof(stream) {
+            return f64::from_bits(TAG_FALSE);
+        }
         let stream = rooted.get_nanbox_f64();
         // A paused, unread request also waits for read(0). Scheduling the
         // generic end job here would suppress the HTTP tick at response finish.
@@ -775,16 +790,31 @@ fn push_chunk(stream: f64, chunk: f64) -> f64 {
     if read_more::read_failed(stream) {
         return f64::from_bits(TAG_FALSE);
     }
-    if has_truthy_hidden(stream, hidden_ended_key()) {
+    let [ended, reader] = state_record::read_slots(stream, [hidden_ended_key(), Slot::SourceRead]);
+    if ended.to_bits() == TAG_TRUE {
         if readable_object_mode(stream) || chunk_byte_len(chunk) > 0 {
             proto_methods::push_after_eof(stream);
         }
         return f64::from_bits(TAG_FALSE);
     }
-    let Some(chunk) = decode_readable_chunk_for_encoding(stream, chunk) else {
-        maybe_read_more(stream, answered);
-        return f64::from_bits(TAG_TRUE);
-    };
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    let total = push_value(stream.get_nanbox_f64(), chunk);
+    if reader.to_bits() != TAG_UNDEFINED {
+        // A loop that waits for its source takes what was pushed from outside.
+        async_iterator::read_for_waiting_read(stream.get_nanbox_f64());
+    }
+    maybe_read_more(stream.get_nanbox_f64(), answered);
+    match total {
+        Some(total) => push_chunk_backpressure_result(stream.get_nanbox_f64(), total),
+        None => f64::from_bits(TAG_TRUE),
+    }
+}
+
+/// Buffer or emit a chunk as the mode of the stream has it. `None` when the
+/// decoder holds all of it back.
+fn push_value(stream: f64, chunk: f64) -> Option<f64> {
+    let chunk = decode_readable_chunk_for_encoding(stream, chunk)?;
     let chunk = if !readable_object_mode(stream)
         && readable_encoding_tag(stream).is_none()
         && JSValue::from_bits(chunk.to_bits()).is_any_string()
@@ -795,11 +825,7 @@ fn push_chunk(stream: f64, chunk: f64) -> f64 {
     } else {
         chunk
     };
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let stream = scope.root_nanbox_f64(stream);
-    let total = append_readable_output_chunk(stream.get_nanbox_f64(), chunk);
-    maybe_read_more(stream.get_nanbox_f64(), answered);
-    push_chunk_backpressure_result(stream.get_nanbox_f64(), total)
+    Some(append_readable_output_chunk(stream, chunk))
 }
 
 fn append_readable_output_chunk(stream: f64, chunk: f64) -> f64 {
@@ -1943,6 +1969,7 @@ pub extern "C" fn js_node_stream_method_allow_half_open(stream_handle: i64) -> f
 #[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_read(stream_handle: i64, n: f64) -> f64 {
     let stream = stream_value_from_handle(stream_handle);
+    async_iterator::note_direct_read(stream);
     read_stream_with_size_arg(stream, n)
 }
 

@@ -541,6 +541,13 @@ pub(super) fn complete_writable_write(stream: f64, len: f64, callback: f64, err:
         clear_buffer(s.get_nanbox_f64());
     }
     if sync {
+        // node's `afterWriteTickInfo`: one job for a run of writes without a
+        // callback, or a flow that never yields queues one for each.
+        let plain = !is_callable_value(callback.get_nanbox_f64());
+        if plain && has_truthy_hidden(s.get_nanbox_f64(), Slot::AfterWriteQueued) {
+            return;
+        }
+        set_flag(s.get_nanbox_f64(), Slot::AfterWriteQueued, plain);
         let closure = js_closure_alloc(crate::fn_info!(ns_after_write_tick, 0), 2);
         js_closure_set_capture_f64(closure, 0, s.get_nanbox_f64());
         js_closure_set_capture_f64(closure, 1, callback.get_nanbox_f64());
@@ -559,6 +566,9 @@ extern "C" fn ns_after_write_tick(
     }
     let stream = js_closure_get_capture_f64(closure, 0);
     let callback = js_closure_get_capture_f64(closure, 1);
+    if !is_callable_value(callback) {
+        set_flag(stream, Slot::AfterWriteQueued, false);
+    }
     after_write(stream, callback);
     f64::from_bits(TAG_UNDEFINED)
 }

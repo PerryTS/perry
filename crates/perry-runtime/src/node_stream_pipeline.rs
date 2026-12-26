@@ -512,9 +512,6 @@ pub(super) fn wire_pipeline_pair(
     install_pipe_destination_listeners(src.get_nanbox_f64(), dest.get_nanbox_f64());
     let pipe = literal_string_value(b"pipe");
     let _ = emit_stream_event(dest.get_nanbox_f64(), pipe, &[src.get_nanbox_f64()]);
-    set_readable_flowing(src.get_nanbox_f64(), f64::from_bits(TAG_TRUE));
-    let resume = literal_string_value(b"resume");
-    let _ = emit_stream_event(src.get_nanbox_f64(), resume, &[]);
     true
 }
 
@@ -1078,13 +1075,9 @@ pub(super) fn start_pipeline_readable(stream: f64) {
     if get_hidden_value(stream, hidden_readable_flag_key()).is_none() {
         return;
     }
-    // Flushing runs `'data'` listeners and `_read`, both of which can collect.
     let scope = crate::gc::RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(stream);
-    set_readable_flowing(stream.get_nanbox_f64(), f64::from_bits(TAG_TRUE));
-    flush_pending_readable_chunks(stream.get_nanbox_f64());
-    invoke_read_once(stream.get_nanbox_f64());
-    schedule_readable_from_drain(stream.get_nanbox_f64());
+    resume_readable_stream(stream.get_nanbox_f64());
     // Chunks that wait for 'drain' come first; the flow that hands out the last
     // one ends the destinations. A destroyed source sends nothing any more.
     if pipeline_source_delivered(stream.get_nanbox_f64())
