@@ -140,10 +140,15 @@ impl RowShape {
     }
 }
 
-/// The columns of one row, owned.
-pub(crate) fn owned_row(row: &rusqlite::Row<'_>) -> Result<Vec<SqliteValue>, Failure> {
-    let columns = 0..row.as_ref().column_count();
-    Ok(columns
+/// Own only the columns the row shape consumes.
+pub(crate) fn owned_row(row: &rusqlite::Row<'_>, mode: Mode) -> Result<Vec<SqliteValue>, Failure> {
+    let count = row.as_ref().column_count();
+    let count = if mode == Mode::Pluck {
+        count.min(1)
+    } else {
+        count
+    };
+    Ok((0..count)
         .map(|idx| column_value(row, idx))
         .collect::<rusqlite::Result<_>>()?)
 }
