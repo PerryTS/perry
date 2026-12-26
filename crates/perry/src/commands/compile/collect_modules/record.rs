@@ -1068,4 +1068,59 @@ mod tests {
         let (_ctx, class) = rebuilt(&dir, edited.for_next(true));
         assert_eq!(differences(&class, &recorded(&dir).1), Vec::<String>::new());
     }
+
+    /// `barrel` and `inner` re-export each other. `inner` rests on the summary
+    /// of `barrel`, which the scan makes while `barrel` is entered and knows
+    /// already where its own imports lead.
+    #[test]
+    fn a_finding_rests_on_what_its_maker_knew() {
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = scratch.path().canonicalize().unwrap();
+        let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+        let manifest = |file: &str| {
+            let text =
+                format!(r#"{{"name":"dep","version":"1.0.0","type":"module","main":"{file}"}}"#);
+            write("node_modules/dep/package.json", &text);
+        };
+        std::fs::create_dir_all(dir.join("node_modules/dep")).unwrap();
+        write("package.json", r#"{"name":"app","type":"module"}"#);
+        write("node_modules/dep/x.js", "export const f = 1;\n");
+        write("node_modules/dep/y.js", "export const f = 2;\n");
+        manifest("x.js");
+        write(
+            "barrel.ts",
+            "export * from 'dep';\nexport * from './b';\nexport * from './inner';\n",
+        );
+        write("b.ts", "export const k = 1;\n");
+        write("c.ts", "export const g = 1;\n");
+        write(
+            "inner.ts",
+            "export * from './c';\nexport * from './barrel';\n",
+        );
+        write("user.ts", "import { f } from 'dep';\nconsole.log(f);\n");
+        write(
+            "main.ts",
+            "import { k, g } from './barrel';\nimport './user';\nconsole.log(k, g);\n",
+        );
+        let same_as_anew = |earlier: WalkRecords| {
+            let (ctx, records) = rebuilt(&dir, earlier.for_next(true));
+            let (anew, full) = recorded(&dir);
+            assert_eq!(differences(&records, &full), Vec::<String>::new());
+            assert_eq!(ctx.resolve_cache, anew.resolve_cache);
+            records
+        };
+        let (_ctx, first) = recorded(&dir);
+        let same = same_as_anew(first);
+        assert_eq!(same.taken_over, same.modules.len(), "{:?}", same.redone);
+
+        // Only `inner` and what comes after it is entered anew.
+        write("c.ts", "export const g = 2;\n");
+        let edited = same_as_anew(same);
+
+        // `dep` leads to another file: also for `user`, which comes last.
+        manifest("y.js");
+        let moved = same_as_anew(edited);
+        manifest("x.js");
+        same_as_anew(moved);
+    }
 }

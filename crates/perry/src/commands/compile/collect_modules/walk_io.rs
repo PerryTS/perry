@@ -120,6 +120,9 @@ impl<'a> ModuleWalk<'a> {
         let key = resolve::resolve_cache_key(source, importer);
         if let Some(known) = self.out.resolve_cache.get(&key).cloned() {
             if let Some(part) = &mut self.resolved_part {
+                // Whoever uses the finding rests on this answer as if it had
+                // asked: this module's own question is not in the finding.
+                self.view.resolve(&key, importer, Some(&known));
                 part.cache.insert(key, known.clone());
             }
             return known;
@@ -133,7 +136,7 @@ impl<'a> ModuleWalk<'a> {
             return known.clone();
         }
         let resolved = if same_scope {
-            self.view.resolve(&key, importer)
+            self.view.resolve(&key, importer, None)
         } else {
             self.view
                 .resolve_scope()

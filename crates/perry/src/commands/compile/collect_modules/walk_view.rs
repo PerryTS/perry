@@ -391,16 +391,29 @@ impl<'a> WalkView<'a> {
     // How imports resolve.
 
     /// Where `source` in a module of the folder in `key` leads: the answer an
-    /// earlier module got, or a new one in the scope the program has.
-    pub(super) fn resolve(&self, key: &(String, PathBuf), importer: &Path) -> Resolved {
-        self.ask(
-            (key.clone(), importer.to_owned()),
-            |ctx, (key, importer)| match ctx.resolve_cache.get(key) {
+    /// earlier module got, or a new one in the scope the program has. `known`
+    /// is the answer when the module that asks has it already.
+    pub(super) fn resolve(
+        &self,
+        key: &(String, PathBuf),
+        importer: &Path,
+        known: Option<&Resolved>,
+    ) -> Resolved {
+        type Asked = ((String, PathBuf), PathBuf);
+        fn resolved(ctx: &CompilationContext, (key, importer): &Asked) -> Resolved {
+            match ctx.resolve_cache.get(key) {
                 Some(known) => known.clone(),
                 None => ResolveScope::of(ctx).resolve(&key.0, importer),
-            },
-            |resolved| digest_of_text(resolved),
-        )
+            }
+        }
+        let asked = (key.clone(), importer.to_owned());
+        let answer = known.cloned().unwrap_or_else(|| resolved(self.ctx, &asked));
+        if reads::capturing() {
+            self.note(asked, digest_of_text(&answer), |ctx, asked| {
+                digest_of_text(&resolved(ctx, asked))
+            });
+        }
+        answer
     }
 
     /// The scope for a module that adds to it: all it reads of the program.
