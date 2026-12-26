@@ -1228,7 +1228,7 @@ extern "C" fn ns_readable_iterator_return(
                 let destroy = crate::runtime_state_key!(b"destroy");
                 unsafe { destroy.call_value(stream.get_nanbox_f64(), std::ptr::null(), 0) };
             } else {
-                destroy_stream(stream.get_nanbox_f64(), reason.get_nanbox_f64());
+                destroy_read_stream(stream.get_nanbox_f64(), reason.get_nanbox_f64());
             }
         }
     } else {

@@ -46,7 +46,7 @@ pub(super) extern "C" fn pipeline_success_callback(
         let err = scope.root_nanbox_f64(pipeline_premature_close_error());
         // The last stage has finished: node reports no error on it.
         for i in 0..rooted_array_len(&stages) - 1 {
-            destroy_stream(rooted_array_at(&stages, i), err.get_nanbox_f64());
+            destroy_read_stream(rooted_array_at(&stages, i), err.get_nanbox_f64());
         }
         if is_callable_value(callback.get_nanbox_f64()) {
             call_listener_args(
@@ -316,7 +316,7 @@ pub(super) fn destroy_pipeline_stages(stages: f64, err: f64) {
     let stages = scope.root_nanbox_f64(stages);
     let err = scope.root_nanbox_f64(err);
     for i in 0..rooted_array_len(&stages) {
-        destroy_stream(rooted_array_at(&stages, i), err.get_nanbox_f64());
+        destroy_read_stream(rooted_array_at(&stages, i), err.get_nanbox_f64());
     }
 }
 
@@ -845,7 +845,7 @@ pub(super) fn fail_collected_pipeline(
     for i in 0..rooted_array_len(stages) {
         let stage = rooted_array_at(stages, i);
         if is_pipeline_stream(stage) {
-            destroy_stream(stage, err.get_nanbox_f64());
+            destroy_read_stream(stage, err.get_nanbox_f64());
         }
     }
     if is_callable_value(callback.get_nanbox_f64()) {

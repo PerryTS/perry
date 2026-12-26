@@ -150,7 +150,7 @@ const STREAM_EMIT_CLOSE_KEY: Slot = Slot::EmitClose;
 const STREAM_PIPELINE_CALLBACK_DONE_KEY: Slot = Slot::PipelineCallbackDone;
 const STREAM_READABLE_LIVE_PUSH_KEY: Slot = Slot::ReadableLivePush;
 
-use destroy_state::destroy_stream;
+use destroy_state::{destroy_read_stream, destroy_stream, release_request_socket};
 pub use destroy_state::{js_node_stream_method_destroy, js_node_stream_method_destroyed};
 
 // ─────────────────────────────────────────────────────────────────

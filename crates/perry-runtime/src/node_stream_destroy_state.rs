@@ -173,6 +173,24 @@ pub(super) fn destroy_stream(stream: f64, err: f64) {
     destroy_stream_with(stream, err, false);
 }
 
+/// [`destroy_stream`] for a reader that gives up, node's `destroyer`.
+pub(super) fn destroy_read_stream(stream: f64, err: f64) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    let err = scope.root_nanbox_f64(err);
+    release_request_socket(&stream);
+    destroy_stream(stream.get_nanbox_f64(), err.get_nanbox_f64());
+}
+
+/// The program can still answer a request that is only read no more, so its
+/// `destroy()` must not find the socket.
+pub(super) fn release_request_socket(stream: &crate::gc::RuntimeHandle<'_>) {
+    let value = stream.get_nanbox_f64();
+    if super::http_incoming::is_incoming_message(value) && !super::stream_destroyed(value) {
+        crate::runtime_state_key!(b"socket").write_value(value, f64::from_bits(TAG_NULL));
+    }
+}
+
 /// `autoDestroy` once 'end' was emitted.
 pub(super) fn destroy_stream_after_end(stream: f64) {
     destroy_stream_with(stream, f64::from_bits(TAG_UNDEFINED), true);
