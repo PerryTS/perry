@@ -390,3 +390,29 @@ for (const [name, delays, act] of [
   await show(name, answers, stream);
   console.log("asked at once", most);
 }
+
+// What a source gave without a promise comes before a destroy() behind the read,
+// and so does the end of a stream that has no chunk left.
+const ready: [string, () => Readable][] = [
+  ["empty array", () => Readable.from([])],
+  ["empty set", () => Readable.from(new Set())],
+  ["sync generator", () => Readable.from((function* () { yield "a"; })())],
+  ["pushed null", () => {
+    const stream = new Readable({ read() {} });
+    stream.push(null);
+    return stream;
+  }],
+];
+for (const [name, make] of ready) {
+  for (const plan of ["next destroy", "next return destroy", "next destroy return", "next next destroy", "destroy next"]) {
+    const stream = make();
+    stream.on("error", () => {});
+    const iterator = iterate(stream);
+    const answers: Promise<any>[] = [];
+    for (const step of plan.split(" ")) {
+      if (step === "destroy") stream.destroy();
+      else answers.push(iterator[step]());
+    }
+    await show(`${name}: ${plan}`, answers, stream);
+  }
+}
