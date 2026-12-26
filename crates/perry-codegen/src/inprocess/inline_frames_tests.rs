@@ -34,7 +34,7 @@ fn chains_of(ir: &str, module_name: &str) -> Result<(String, String)> {
             .map_err(|e| anyhow!("{e}"))
     };
     let scopes = inline_forwarders(&module, &inline)?;
-    let prepared = prepare(&module, scopes).expect("an inlinable body");
+    let prepared = prepare(&module, scopes, true).expect("an inlinable body");
     inline()?;
     let lines = stamp(&module, &prepared, true)?;
     Ok((lines, module.print_to_string().to_string()))
@@ -170,7 +170,7 @@ define double @caller(double %x) gc "statepoint-example" {
     super::super::global_init(&[]);
     let context = Context::create();
     let module = super::super::parse_ir_text(&context, ir, "strict_seam").unwrap();
-    let prepared = prepare(&module, own_scopes(&module)).unwrap();
+    let prepared = prepare(&module, own_scopes(&module), true).unwrap();
     // Undo the refusal (the caller has its scope through `kept_body`).
     let caller = module.get_function("caller").unwrap().as_value_ref();
     let noinline = enum_kind("noinline");
@@ -401,4 +401,49 @@ define double @caller(double %x) {FRAME} gc "statepoint-example" !dbg !9 {{
             "{after}"
         );
     }
+}
+
+/// A stack map that carries no chains (COFF): a body with a recording call
+/// stays a call, one whose only recording call is the stack-depth overflow
+/// (which frame silence ignores) is still inlined, and nothing is stamped.
+#[test]
+fn a_target_without_chains_keeps_a_recording_body_a_call() {
+    let ir = r#"
+declare void @may_collect()
+declare void @js_stack_overflow()
+define double @recording(double %x) alwaysinline "perry-js-frame" gc "statepoint-example" {
+  call void @may_collect()
+  ret double %x
+}
+define double @checked(double %x) alwaysinline "perry-js-frame" gc "statepoint-example" {
+  call void @js_stack_overflow()
+  ret double %x
+}
+define double @caller(double %x) gc "statepoint-example" {
+  %v = call double @recording(double %x)
+  %w = call double @checked(double %v)
+  ret double %w
+}
+"#;
+    super::super::global_init(&[]);
+    let context = Context::create();
+    let module = super::super::parse_ir_text(&context, ir, "no_chains").unwrap();
+    assert!(prepare(&module, own_scopes(&module), false).is_none());
+    let noinline = enum_kind("noinline");
+    let refused: Vec<String> = instructions(module.get_function("caller").unwrap().as_value_ref())
+        .into_iter()
+        .filter(|&i| is_call(i))
+        .filter(|&i| {
+            let attr = unsafe {
+                llvm_sys::core::LLVMGetCallSiteEnumAttribute(
+                    i,
+                    LLVMAttributeFunctionIndex,
+                    noinline,
+                )
+            };
+            !attr.is_null()
+        })
+        .map(|i| name_of(called_function(i).unwrap()))
+        .collect();
+    assert_eq!(refused, ["recording"]);
 }
