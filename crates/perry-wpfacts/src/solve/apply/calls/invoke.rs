@@ -13,6 +13,7 @@ impl Model {
         let pv = self.prov.is_some();
         match *c {
             Cons::Call { call } => {
+                self.idx_self_callee(call, n);
                 // RTREAD14: the runtime's message event is born when a value
                 // first reaches a handler field it reads by name.
                 if !self.runtime_event_born

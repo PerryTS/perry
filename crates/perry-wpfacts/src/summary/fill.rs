@@ -97,6 +97,12 @@ impl Model {
             self.calls.push(map_call(cs, tr));
             self.sum.tmpl_of.insert(id, *t);
             self.sum.call_inst.insert(id, inst);
+            // Rule R-IDX-SELF: the copy of the right side's call, by its
+            // result node.
+            if self.idx_self.calls.contains_key(t) {
+                let r = self.calls[id as usize].ret;
+                self.idx_self.ret.insert(r, id);
+            }
             // The copy is the template's operation in this context: a
             // runtime protocol's call (`Model::protocol_calls`: the step of
             // an iterated value, ToPrimitive ...) stays one, so every rule

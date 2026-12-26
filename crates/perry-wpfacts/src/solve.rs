@@ -23,6 +23,7 @@ mod proto_first;
 mod proto_setter;
 mod range_inputs;
 mod record_entry;
+pub(crate) mod idx_self;
 mod rest_spread;
 pub(crate) use index_copy::{sabotage as index_copy_sabotage, ConcatItem, IndexCopySrc};
 pub(crate) use rest_spread::RestSpreadSrc;
