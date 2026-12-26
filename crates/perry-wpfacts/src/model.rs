@@ -2672,6 +2672,21 @@ pub struct Model {
     /// stands at the index its position gives (the slots take them one by
     /// one), so the store moves no element: the array stays index-exact.
     pub(crate) rest_spread_sites: crate::pts::FxHashSet<SiteId>,
+    /// Rule R-REST-LEN: the store sites of call bindings into a rest array
+    /// (`Model::rest_store`, the expanded call's): the arguments such a
+    /// store writes are counted by the call's `Cons::RestLen`, so it is no
+    /// length event of the rest array it fills.
+    pub(crate) rest_bind_sites: crate::pts::FxHashSet<SiteId>,
+    /// Rule R-REST-LEN: rest arrays whose length node was made before a
+    /// call was bound to their run (`Model::settle_rest_len`).
+    pub(crate) rest_len_watch: Vec<Tok>,
+    /// The highest length an append or index store asked for while the
+    /// Array's length interval was still empty (no birth bound yet): the
+    /// first birth interval is raised to it (`Model::arr_len_first`).
+    pub(crate) len_raised_empty: crate::pts::FxHashMap<Tok, i64>,
+    /// Negative control (`FactsConfig::sabotage` = `restlen`): a rest array
+    /// is one shorter than the arguments its call passes.
+    pub rest_len_sabotage: bool,
     /// Rule R-IDX-SELF (`solve/idx_self.rs`).
     pub(crate) idx_self: crate::solve::idx_self::IdxSelf,
     /// Negative controls of rule R-SPREAD-REST (`PERRY_FACTS_SABOTAGE=`):

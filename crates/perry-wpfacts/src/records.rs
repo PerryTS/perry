@@ -331,7 +331,7 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
         | Cons::UnnamedSet { .. } => Reject(R2Write(c.kind_name().into())),
         Cons::ClassBindingGet { .. } | Cons::ClassBindingSet { .. } => Allowed,
         Cons::RuntimeStore { .. } => Reject(R5StoreHeap("realm".into())),
-        Cons::IndexHole | Cons::IndexHoleIn { .. } | Cons::IndexKept | Cons::LenIndex { .. } | Cons::LenPermuted { .. } | Cons::CopyLen { .. } => {
+        Cons::IndexHole | Cons::IndexHoleIn { .. } | Cons::IndexKept | Cons::LenIndex { .. } | Cons::RestLen { .. } | Cons::LenPermuted { .. } | Cons::CopyLen { .. } => {
             Reject(R2Write("[index]".into()))
         }
         Cons::ArrayLenArg { .. } => Reject(R5StoreHeap("Array(x)".into())),
@@ -515,7 +515,7 @@ fn array_use(c: &Cons, m: &Model) -> Use {
         // `pop`'s move of the length; a permutation's is rejected at its
         // receiver (`Model::arr_permuted`).
         Cons::LenIndex { .. } => op("pop".into()),
-        Cons::LenPermuted { .. } | Cons::CopyLen { .. } => Use::Reject(R6Store("[index]".into())),
+        Cons::LenPermuted { .. } | Cons::CopyLen { .. } | Cons::RestLen { .. } => Use::Reject(R6Store("[index]".into())),
         Cons::TopSink { .. }
         | Cons::TopIfAny { .. }
         | Cons::RequireSpec { .. }

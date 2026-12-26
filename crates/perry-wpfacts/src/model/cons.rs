@@ -1413,6 +1413,11 @@ pub enum Cons {
     /// `[lo, hi]`: each keeps its birth length only when that interval lies
     /// inside it (`Model::arr_len_index`).
     LenIndex { lo: i64, hi: i64 },
+    /// Rule R-REST-LEN: the node is the rest local of a run, and a call
+    /// bound to that run leaves between `lo` and `hi` arguments behind the
+    /// formal parameters (ECMA-262 10.2.11, 8.6.3 BindingRestElement): each
+    /// rest array the node holds may be that long (`Model::rest_len_join`).
+    RestLen { lo: i64, hi: i64 },
     /// The node is token `t`'s length node (`Model::arr_len`), and `t` is
     /// permuted in place (`reverse`, `copyWithin`): once the length is not
     /// a point it is ⊤ (`Model::arr_len_permuted`).
@@ -1998,6 +2003,7 @@ impl Cons {
             Cons::Arith { .. } => "arith",
             Cons::Range { .. } => "range",
             Cons::LenIndex { .. } => "lenindex",
+            Cons::RestLen { .. } => "restlen",
             Cons::LenPermuted { .. } => "lenpermuted",
             Cons::CopyLen { .. } => "copylen",
             Cons::Plus { .. } => "plus",
@@ -2107,6 +2113,7 @@ impl Cons {
             | Cons::IdxKeyCall { .. }
             | Cons::IdxOwnKey { .. }
             | Cons::LenIndex { .. }
+            | Cons::RestLen { .. }
             | Cons::LenPermuted { .. }
             | Cons::CopyLen { .. }
             | Cons::IndexHole

@@ -246,6 +246,7 @@ fn classify(m: &Model, n: NodeId, c: &Cons, ruled: &mut Ruled) -> Use {
         | Cons::DeleteKeyed { .. }
         | Cons::ElemUndef { .. }
         | Cons::LenIndex { .. }
+        | Cons::RestLen { .. }
         | Cons::LenPermuted { .. }
         | Cons::CopyLen { .. }
         | Cons::ArrayLenArg { .. }

@@ -152,6 +152,11 @@ impl Model {
                     self.arr_len_index(t, Iv { lo, hi, nz: false });
                 }
             }
+            Cons::RestLen { lo, hi } => {
+                for &t in toks {
+                    self.rest_len_join(t, Iv::int(lo, hi));
+                }
+            }
             Cons::LenPermuted { t } => self.arr_len_permuted_check(n, t),
             Cons::CopyLen { out } => self.arr_copy_len_check(n, out),
             Cons::IndexHole => {

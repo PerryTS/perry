@@ -294,6 +294,7 @@ impl Model {
                     && !self.settle_deleted_keys()
                     && !self.settle_birth_steps()
                     && !self.settle_index_copies()
+                    && !self.settle_rest_len()
                 {
                     break;
                 }

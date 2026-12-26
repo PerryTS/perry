@@ -143,7 +143,13 @@ pub(super) fn compose(
                     // after the parameters.
                     let has_arguments = m.funcs[g as usize].has_arguments;
                     let first = if has_arguments { 0 } else { sg.params.len() };
-                    let rest_store = (sg.rest != NO_NODE).then(|| (m.anon_store_site(), first));
+                    let rest_store = (sg.rest != NO_NODE).then(|| {
+                        let site = m.anon_store_site();
+                        m.rest_bind_sites.insert(site);
+                        (site, first)
+                    });
+                    // Rule R-REST-LEN: the expanded call's count.
+                    let rest_len = m.rest_len_of_call(s.calls[*ci].0 as usize, sg.params.len());
                     // With no spread argument, argument `i` is the rest
                     // array's index `i - n` (`Model::rest_elem_node`); rule
                     // ARGS-POS: an `arguments` object that is the run's rest
@@ -205,6 +211,7 @@ pub(super) fn compose(
                         &obs_of(g, m),
                         &caps,
                         rest_store,
+                        rest_len,
                         elem,
                         &slot_keys,
                         rp,
@@ -258,6 +265,7 @@ pub(super) fn expand(
     gobs: &[NodeId],
     caps: &[Option<NodeId>],
     rest_store: Option<(SiteId, usize)>,
+    rest_len: (i64, i64),
     elem: Key,
     slot_keys: &[Key],
     ret_param: Option<usize>,
@@ -351,6 +359,13 @@ pub(super) fn expand(
     // the parameters and its spread elements (8.6.3 BindingRestElement).
     let rest = rest_store.map(|(site, first)| (tr(g.rest), elem, site, first));
     if let Some((r, key, site, first)) = rest {
+        s.cons.push((
+            r,
+            Cons::RestLen {
+                lo: rest_len.0,
+                hi: rest_len.1,
+            },
+        ));
         for i in first..call.args.len() {
             if call.args[i] != NO_NODE {
                 let key = slot_keys.get(i - first).copied().unwrap_or(key);

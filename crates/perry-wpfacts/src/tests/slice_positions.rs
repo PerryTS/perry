@@ -395,15 +395,15 @@ fn a_cut_argument_list_keeps_its_positions() {
 }
 
 /// The filled up list: no position holds another argument or the filling
-/// array itself. Its Numbers may stand at any index, since a rest array's
-/// length has no lower bound.
+/// array itself. The call passes two arguments and `min` is 1, so the list
+/// is never filled up (rule R-REST-LEN): no Number stands at an index.
 #[test]
 fn a_filled_up_argument_list_keeps_its_positions() {
     let fill = "params.concat(new Array(min - params.length).fill(0))";
     exact(&limited(fill, "params", "a"), &["Aa"]);
     exact(&limited(fill, "params", "b"), &["Bb"]);
     let r = recv_with(&limited(fill, "params", "a"), None);
-    assert!(r.0.iter().any(|n| n.contains("number")), "{r:?}");
+    assert!(!r.0.iter().any(|n| n.contains("number")), "{r:?}");
     let r = recv_with(&limited(fill, "params", "a"), Some("slicepos"));
     assert!(sees(&r, "Bb") && sees(&r, "Array"), "rule off: {r:?}");
 }

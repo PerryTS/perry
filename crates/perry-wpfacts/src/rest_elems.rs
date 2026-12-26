@@ -258,6 +258,7 @@ fn use_of(m: &Model, c: &Cons, fill_recv: bool, reads: &FxHashSet<NodeId>) -> Op
         | Cons::IndexHoleIn { .. }
         | Cons::IndexKept
         | Cons::LenIndex { .. }
+        | Cons::RestLen { .. }
         | Cons::Guard { .. }
         | Cons::Defined { .. }
         | Cons::NotNullish { .. }

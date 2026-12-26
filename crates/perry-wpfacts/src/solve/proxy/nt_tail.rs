@@ -722,6 +722,7 @@ impl Model {
             // the value only. `ThisInst`: the run binds `this` = the Proxy;
             // the body's reads of `this` reach the Load arm (the get trap).
             Cons::LenIndex { .. }
+            | Cons::RestLen { .. }
             | Cons::LenPermuted { .. }
             | Cons::CopyLen { .. }
             | Cons::IndexHole
