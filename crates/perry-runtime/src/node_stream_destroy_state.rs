@@ -256,6 +256,29 @@ fn destroy_stream_with(stream: f64, err: f64, after_end: bool) {
     }
     super::write_state::queue_error_buffer(rooted[0].get_nanbox_f64());
     let [stream, err] = rooted.map(|value| value.get_nanbox_f64());
+    if super::has_truthy_hidden(stream, Slot::ConstructPending) {
+        set_hidden_value(stream, Slot::DestroyWaits, f64::from_bits(TAG_TRUE));
+        return;
+    }
+    run_destroy(stream, err, after_end);
+}
+
+/// Runs the `destroy()` that waited for `_construct`, which gave `err`.
+/// `false`: none waits.
+pub(super) fn run_waiting_destroy(stream: f64, err: f64) -> bool {
+    if !super::has_truthy_hidden(stream, Slot::DestroyWaits) {
+        return false;
+    }
+    let done = f64::from_bits(TAG_FALSE);
+    set_hidden_value(stream, Slot::DestroyWaits, done);
+    set_hidden_value(stream, Slot::ConstructPending, done);
+    let given = get_hidden_value(stream, Slot::DestroyError);
+    run_destroy(stream, given.unwrap_or(err), false);
+    true
+}
+
+/// node's `_destroy(self, err, cb)` of `destroyImpl`.
+fn run_destroy(stream: f64, err: f64, after_end: bool) {
     if let Some(destroy) = get_hidden_value(stream, super::STREAM_DESTROY_KEY) {
         if super::is_callable_value(destroy) {
             let scope = crate::gc::RuntimeHandleScope::new();

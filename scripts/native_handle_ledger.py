@@ -280,6 +280,9 @@ LEDGER_PATH_MOVES = {
     # access-layer submodule streams/state.rs; they keep the streams.rs budget.
     "crates/perry-stdlib/src/streams/state.rs":
         "crates/perry-stdlib/src/streams.rs",
+    # The table of FileHandle writers is a submodule of filehandle.rs.
+    "crates/perry-runtime/src/fs/filehandle_writer.rs":
+        "crates/perry-runtime/src/fs/filehandle.rs",
 }
 
 

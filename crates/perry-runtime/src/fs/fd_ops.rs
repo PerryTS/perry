@@ -510,15 +510,8 @@ pub(crate) fn write_string_sync_result(
         let Some(file) = reg.get_mut(&fd) else {
             return Ok(0.0);
         };
-        let restore_pos = position.and_then(|_| file.stream_position().ok());
-        if let Some(pos) = position {
-            file.seek(SeekFrom::Start(pos))?;
-        }
-        let result = file.write(&bytes).map(|written| written as f64);
-        if let Some(pos) = restore_pos {
-            let _ = file.seek(SeekFrom::Start(pos));
-        }
-        result
+        let written = file.writer_at(position).write(&bytes)?;
+        Ok(written as f64)
     })
 }
 
@@ -564,33 +557,17 @@ pub(crate) fn write_buffer_sync_result(
             let Some(file) = reg.get_mut(&fd) else {
                 return Ok(0.0);
             };
-            let restore_pos = position.and_then(|_| file.stream_position().ok());
-            if let Some(pos) = position {
-                file.seek(SeekFrom::Start(pos))?;
-            }
-            unsafe {
-                let Ok(bytes) =
-                    crate::buffer::bytes::bytes(crate::value::js_nanbox_pointer(buf as i64), scope)
-                else {
-                    return Ok(0.0);
-                };
-                let cap = bytes.len();
-                if offset >= cap {
-                    if let Some(pos) = restore_pos {
-                        let _ = file.seek(SeekFrom::Start(pos));
-                    }
-                    return Ok(0.0);
-                }
-                let n = length.min(cap - offset);
-                let data = bytes.as_ptr().add(offset);
-                let result = file
-                    .write(std::slice::from_raw_parts(data, n))
-                    .map(|written| written as f64);
-                if let Some(pos) = restore_pos {
-                    let _ = file.seek(SeekFrom::Start(pos));
-                }
-                result
-            }
+            let Ok(bytes) =
+                crate::buffer::bytes::bytes(crate::value::js_nanbox_pointer(buf as i64), scope)
+            else {
+                return Ok(0.0);
+            };
+            let Some(bytes) = bytes.get(offset..).filter(|bytes| !bytes.is_empty()) else {
+                return Ok(0.0);
+            };
+            let bytes = &bytes[..length.min(bytes.len())];
+            let written = file.writer_at(position).write(bytes)?;
+            Ok(written as f64)
         })
     })
 }
@@ -820,11 +797,7 @@ pub(crate) fn writev_result(
         let Some(file) = reg.get_mut(&fd) else {
             return Ok(0.0);
         };
-        let restore_pos = position.and_then(|_| file.stream_position().ok());
-        if let Some(pos) = position {
-            file.seek(SeekFrom::Start(pos))?;
-        }
-        let mut total = 0usize;
+        let mut out = file.writer_at(position);
         let mut failed = None;
         let len = buffers.with_const_ptr(|buffers_ptr| crate::array::js_array_length(buffers_ptr));
         for i in 0..len {
@@ -838,21 +811,16 @@ pub(crate) fn writev_result(
                 let Ok(bytes) =
                     crate::buffer::bytes::bytes(crate::value::js_nanbox_pointer(buf as i64), scope)
                 else {
-                    return Ok(0);
+                    return Ok(());
                 };
-                file.write_all(bytes).map(|()| bytes.len())
+                out.write_all(bytes)
             });
-            match result {
-                Ok(count) => total += count,
-                Err(err) => {
-                    failed = Some(err);
-                    break;
-                }
+            if let Err(err) = result {
+                failed = Some(err);
+                break;
             }
         }
-        if let Some(pos) = restore_pos {
-            let _ = file.seek(SeekFrom::Start(pos));
-        }
+        let total = out.written();
         failed.filter(|_| total == 0).map_or(Ok(total as f64), Err)
     })
 }

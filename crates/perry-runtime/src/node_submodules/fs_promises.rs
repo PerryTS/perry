@@ -8,8 +8,7 @@
 //! resolved/rejected Promises through them.
 
 use crate::closure::{
-    get_valid_func_ptr, js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64,
-    ClosureHeader,
+    js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64, ClosureHeader,
 };
 use crate::event_target_hook_slots::abort_signal_ptr_from_value;
 use crate::object::{
@@ -552,6 +551,7 @@ const RL_IF_PENDING_TEXT: &[u8] = b"__perryReadlinePromisesPendingText";
 /// The bytes of a character that the last chunk cut, one per UTF-16 unit.
 const RL_IF_PARTIAL: &[u8] = b"__perryReadlinePromisesPartial";
 const RL_IF_PENDING_PROMISE: &[u8] = b"__perryReadlinePromisesPendingPromise";
+const RL_IF_QUERY: &[u8] = b"__perryReadlinePromisesQuery";
 const RL_IF_ABORT_SIGNAL: &[u8] = b"__perryReadlinePromisesAbortSignal";
 const RL_IF_ABORT_LISTENER: &[u8] = b"__perryReadlinePromisesAbortListener";
 const RL_IF_CLOSED: &[u8] = b"__perryReadlinePromisesClosed";
@@ -663,12 +663,6 @@ fn is_true_value(value: f64) -> bool {
 fn is_false_value(value: f64) -> bool {
     let js = JSValue::from_bits(value.to_bits());
     js.is_bool() && !js.as_bool()
-}
-
-fn is_callable(value: f64) -> bool {
-    raw_ptr_from_value(value)
-        .map(|raw| !get_valid_func_ptr(raw as *const ClosureHeader).is_null())
-        .unwrap_or(false)
 }
 
 fn call_write_value(output: f64, text: &str) {
@@ -892,26 +886,38 @@ extern "C" fn readline_promises_question(
     let scope = crate::gc::RuntimeHandleScope::new();
     let interface = scope.root_nanbox_f64(this_value(closure));
     let [query, options] = [query, options].map(|value| scope.root_nanbox_f64(value));
+    let field = |key| object_field(interface.get_nanbox_f64(), key);
     let promise = crate::promise::js_promise_new();
     let promise = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(promise as i64));
-    set_value_field(
-        interface.get_nanbox_f64(),
-        RL_IF_PENDING_PROMISE,
-        promise.get_nanbox_f64(),
-    );
-    let query = value_to_string(query.get_nanbox_f64());
-    let output = object_field(interface.get_nanbox_f64(), RL_IF_OUTPUT);
-    call_write_value(output.unwrap_or_else(undefined), &query);
-
-    let Some(signal) = object_field(options.get_nanbox_f64(), b"signal") else {
-        return promise.get_nanbox_f64();
+    let reject = |error| {
+        if let Some(promise) = promise_ptr_from_value(promise.get_nanbox_f64()) {
+            crate::promise::js_promise_reject(promise, error);
+        }
+        promise.get_nanbox_f64()
     };
+    let signal = object_field(options.get_nanbox_f64(), b"signal").unwrap_or_else(undefined);
     let signal = scope.root_nanbox_f64(signal);
-    let Some(signal_ptr) = abort_signal_ptr_from_value(signal.get_nanbox_f64()) else {
+    let signal_ptr = abort_signal_ptr_from_value(signal.get_nanbox_f64());
+    if signal_ptr
+        .is_some_and(|ptr| crate::event_target_hook_slots::js_abort_signal_is_aborted(ptr) != 0)
+    {
+        return reject(crate::event_target_hook_slots::js_abort_error_value());
+    }
+    if field(RL_IF_CLOSED).is_some_and(is_true_value) {
+        return reject(crate::readline_helpers::use_after_close_error().value());
+    }
+    // One question waits at a time: another only shows the first again.
+    if field(RL_IF_PENDING_PROMISE).is_some() {
+        let query = field(RL_IF_QUERY).map(value_to_string).unwrap_or_default();
+        call_write_value(field(RL_IF_OUTPUT).unwrap_or_else(undefined), &query);
         return promise.get_nanbox_f64();
-    };
-    if crate::event_target_hook_slots::js_abort_signal_is_aborted(signal_ptr) != 0 {
-        abort_pending_question(interface.get_nanbox_f64());
+    }
+    let query = value_to_string(query.get_nanbox_f64());
+    let set = |key, value| set_value_field(interface.get_nanbox_f64(), key, value);
+    set(RL_IF_PENDING_PROMISE, promise.get_nanbox_f64());
+    set(RL_IF_QUERY, boxed_str(query.as_bytes()));
+    call_write_value(field(RL_IF_OUTPUT).unwrap_or_else(undefined), &query);
+    if signal_ptr.is_none() {
         return promise.get_nanbox_f64();
     }
     let listener = readline_bound_method(
@@ -945,7 +951,7 @@ fn readline_promises_create_interface(opts: f64) -> f64 {
     };
     let input = option(b"input");
     if is_undefined_value(input.get_nanbox_f64())
-        || !crate::readline_helpers::has_on_method(input.get_nanbox_f64())
+        || !crate::readline_helpers::has_method(input.get_nanbox_f64(), "on")
     {
         let message = b"input.on is not a function";
         let msg = js_string_from_bytes(message.as_ptr(), message.len() as u32);

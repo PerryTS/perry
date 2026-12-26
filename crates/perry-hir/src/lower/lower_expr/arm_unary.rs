@@ -163,6 +163,14 @@ pub(crate) fn lower_unary_expr(ctx: &mut LoweringContext, unary: &ast::UnaryExpr
                                 | "write"
                                 | "getCursorPos"
                                 | "on"
+                                | "addListener"
+                                | "once"
+                                | "prependListener"
+                                | "prependOnceListener"
+                                | "off"
+                                | "removeListener"
+                                | "removeAllListeners"
+                                | "listenerCount"
                         ) {
                             return Ok(Expr::String("function".to_string()));
                         }

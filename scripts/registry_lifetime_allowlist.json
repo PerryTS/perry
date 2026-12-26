@@ -69,10 +69,10 @@
       "why": "Interns Node ERR_* code strings to leaked &'static str for the .code getter: one entry per distinct code, not per error"
     },
     {
-      "file": "crates/perry-runtime/src/fs/filehandle.rs",
-      "name": "WRITER_REGISTRY",
+      "file": "crates/perry-runtime/src/fs/filehandle_writer.rs",
+      "name": "WRITERS",
       "verdict": "open_leak",
-      "why": "Keyed by NEXT_WRITER_ID per FileHandle writer; close/end only set state.closed=true and the entry (with its rooted handle) stays"
+      "why": "Keyed by NEXT_STREAM_ITER_ID per FileHandle writer; end/fail let go of the handle, but the small entry stays, since the writer object still answers"
     },
     {
       "file": "crates/perry-runtime/src/gc/diag_sites.rs",

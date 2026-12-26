@@ -1625,6 +1625,17 @@ fn emit_remove_listener_if_watched(target: f64, events: f64, event: f64, listene
 
 /// node's `removeListener(type, listener)`. True when a listener was removed.
 pub(super) fn remove_stream_listener_for_event(stream: f64, event: f64, cb: f64) -> bool {
+    if !super::string_value_eq(event, b"readable") {
+        return remove_listener(stream, event, cb);
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    let removed = remove_listener(stream.get_nanbox_f64(), event, cb);
+    super::readable_from_iterator::readable_listener_removed(stream.get_nanbox_f64());
+    removed
+}
+
+fn remove_listener(stream: f64, event: f64, cb: f64) -> bool {
     if !is_callable_value(cb) {
         throw_invalid_listener_type(cb);
     }
@@ -1754,6 +1765,16 @@ pub(super) fn data_removal_only_clears_shape_mode(events: f64) -> bool {
 /// coerced by the `_events` lookup like node's `events[type]` — so an explicit
 /// `undefined` removes the `"undefined"` key, not the whole emitter.
 pub(super) fn remove_all_stream_listeners(stream: f64, event: f64, all: bool) {
+    let readable = all || super::string_value_eq(event, b"readable");
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    remove_all_listeners(stream.get_nanbox_f64(), event, all);
+    if readable {
+        super::readable_from_iterator::readable_listener_removed(stream.get_nanbox_f64());
+    }
+}
+
+fn remove_all_listeners(stream: f64, event: f64, all: bool) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let target = scope.root_nanbox_f64(stream);
     let event = scope.root_nanbox_f64(event);

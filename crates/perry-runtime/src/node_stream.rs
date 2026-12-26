@@ -146,7 +146,9 @@ const STREAM_EMIT_CLOSE_KEY: Slot = Slot::EmitClose;
 const STREAM_PIPELINE_CALLBACK_DONE_KEY: Slot = Slot::PipelineCallbackDone;
 const STREAM_READABLE_LIVE_PUSH_KEY: Slot = Slot::ReadableLivePush;
 
-use destroy_state::{destroy_read_stream, destroy_stream, release_request_socket};
+use destroy_state::{
+    destroy_read_stream, destroy_stream, release_request_socket, run_waiting_destroy,
+};
 pub use destroy_state::{js_node_stream_method_destroy, js_node_stream_method_destroyed};
 
 // ─────────────────────────────────────────────────────────────────
@@ -490,11 +492,9 @@ extern "C" fn ns_writable_finish_microtask(
     // `finish`, unless a `_final` (a Transform always has one) completed.
     let errored = destroyed
         || (!stream_auto_destroy_enabled(stream) && writable_errored_value(stream).is_some());
-    // One before `_final` completed cancels it for them too.
-    let cancelled = js_closure_get_capture_ptr(closure, 1) != 0
-        || errored
-            && !is_transform_stream(stream)
-            && !has_truthy_hidden(stream, hidden_writable_final_invoked_key());
+    let cancelled = errored
+        && !is_transform_stream(stream)
+        && !has_truthy_hidden(stream, hidden_writable_final_invoked_key());
     // `end()`'s callback stays for a `destroy()` (`error_buffer`), as in node.
     if cancelled {
         return f64::from_bits(TAG_UNDEFINED);
@@ -540,7 +540,15 @@ extern "C" fn ns_construct_callback_done(
     }
     let scope = crate::gc::RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(js_closure_get_capture_f64(closure, 0));
+    if run_waiting_destroy(stream.get_nanbox_f64(), err) {
+        return f64::from_bits(TAG_UNDEFINED);
+    }
     if err.to_bits() != TAG_UNDEFINED && err.to_bits() != TAG_NULL {
+        set_hidden_value(
+            stream.get_nanbox_f64(),
+            Slot::ConstructPending,
+            f64::from_bits(TAG_FALSE),
+        );
         destroy_stream(stream.get_nanbox_f64(), err);
     } else if let Some(event) = get_hidden_value(stream.get_nanbox_f64(), Slot::ConstructEvent) {
         emit_stream_event(stream.get_nanbox_f64(), event, &[]);
@@ -581,7 +589,6 @@ fn fail_end(stream: f64, callback: Option<f64>, err: f64) {
     let stream = scope.root_nanbox_f64(stream);
     let callback = callback.map(|callback| scope.root_nanbox_f64(callback));
     let err = scope.root_nanbox_f64(err);
-    destroy_stream(stream.get_nanbox_f64(), err.get_nanbox_f64());
     if let Some(callback) = callback {
         call_listener_args(
             stream.get_nanbox_f64(),
@@ -589,6 +596,8 @@ fn fail_end(stream: f64, callback: Option<f64>, err: f64) {
             &[err.get_nanbox_f64()],
         );
     }
+    let sync = write_state::writable_sync(stream.get_nanbox_f64());
+    write_state::error_or_destroy(stream.get_nanbox_f64(), err.get_nanbox_f64(), sync);
 }
 
 extern "C" fn ns_emit_rest(
@@ -717,7 +726,7 @@ extern "C" fn ns_async_dispose(closure: *const ClosureHeader, this: crate::closu
 extern "C" fn ns_read1(closure: *const ClosureHeader, this: crate::closure::JsThis, n: f64) -> f64 {
     let stream = this_value(closure, this);
     async_iterator::note_direct_read(stream);
-    read_stream_with_size_arg(stream, n)
+    read_and_emit(stream, n)
 }
 
 extern "C" fn ns_set_encoding1(
@@ -1662,7 +1671,10 @@ fn writable_backpressure_return(stream: f64) -> f64 {
     let len = writable_length(stream);
     let hwm = get_hidden_value(stream, StateData::WritableHwm).unwrap_or(16384.0);
     let ok = len < hwm || len == 0.0;
-    set_writable_need_drain(stream, !ok);
+    // Only 'drain' clears it: an earlier write may have been refused.
+    if !ok {
+        set_writable_need_drain(stream, true);
+    }
     f64::from_bits(if ok { TAG_TRUE } else { TAG_FALSE })
 }
 
@@ -1775,13 +1787,25 @@ fn finish_stream_with_args(stream: f64, chunk: f64, encoding: f64, cb: f64) {
         }
         return;
     }
-    // node's `needFinish`: a stream destroyed before it finished, as by a
-    // write that failed, runs no `_final` or flush and emits no 'finish'.
+    start_to_end(&s);
+    // node adds the callback last: a `_final` that failed already gives its
+    // error to a tick, behind the events of the stream.
+    if let Some(callback) = callback() {
+        let stream = s.get_nanbox_f64();
+        if let Some(err) = writable_errored_value(stream).filter(|_| stream_errored(stream)) {
+            queue_refused_callback(callback, err);
+        } else {
+            join_pending_writable_finish_callback(stream, callback);
+        }
+    }
+}
+
+fn start_to_end(s: &crate::gc::RuntimeHandle<'_>) {
+    let stream = s.get_nanbox_f64();
+    // node's `needFinish`: a destroyed stream runs no `_final` or flush and
+    // emits no 'finish'.
     if writable_destroyed(stream) {
         mark_writable_ended(stream);
-        if let Some(callback) = callback() {
-            join_pending_writable_finish_callback(s.get_nanbox_f64(), callback);
-        }
         return;
     }
     // G2: a transform's flush (or a native stream's Final step) runs only once
@@ -1791,7 +1815,6 @@ fn finish_stream_with_args(stream: f64, chunk: f64, encoding: f64, cb: f64) {
         // readable side stays open for the outputs still to come.
         set_visible_writable_ended(s.get_nanbox_f64(), true);
         set_visible_writable(s.get_nanbox_f64(), false);
-        set_pending_writable_finish_callback(s.get_nanbox_f64(), callback());
         set_hidden_value(
             s.get_nanbox_f64(),
             hidden_transform_end_pending_key(),
@@ -1799,10 +1822,9 @@ fn finish_stream_with_args(stream: f64, chunk: f64, encoding: f64, cb: f64) {
         );
         return;
     }
-    if finish_transform_stream(s.get_nanbox_f64(), callback()) {
-        return;
+    if !finish_transform_stream(s.get_nanbox_f64(), None) {
+        finish_stream(s.get_nanbox_f64(), None);
     }
-    finish_stream(s.get_nanbox_f64(), callback());
 }
 
 /// The callback of an `end()` that does not start to end the stream.
@@ -2105,7 +2127,7 @@ pub extern "C" fn js_node_stream_method_allow_half_open(stream_handle: i64) -> f
 pub extern "C" fn js_node_stream_method_read(stream_handle: i64, n: f64) -> f64 {
     let stream = stream_value_from_handle(stream_handle);
     async_iterator::note_direct_read(stream);
-    read_stream_with_size_arg(stream, n)
+    read_and_emit(stream, n)
 }
 
 #[unsafe(no_mangle)]
@@ -2299,10 +2321,12 @@ mod keepalive;
 #[path = "node_stream_destroy_state.rs"]
 mod destroy_state;
 
+mod file_stream;
 pub(crate) mod native_hooks;
 mod proto_methods;
 mod state_record;
 pub(crate) use constructors::instance_birth;
+pub(crate) use file_stream::{adopt_file_stream_overrides, file_stream_id, set_file_stream_id};
 pub(crate) use proto_methods::{
     build_legacy_stream_prototype, build_passthrough_prototype, build_stream_prototype,
     is_builtin_stream_method, stream_prototype_value, user_hook_value, StreamProto,

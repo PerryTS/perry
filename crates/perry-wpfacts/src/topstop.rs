@@ -1394,12 +1394,7 @@ impl Model {
                 .get(i as usize)
                 .copied()
                 .unwrap_or(NO_NODE);
-            let p = self
-                .stop_top
-                .as_ref()
-                .unwrap()
-                .origins
-                .node_pos(pn);
+            let p = self.stop_top.as_ref().unwrap().origins.node_pos(pn);
             b.push_str(&format!(
                 "  param:   {} (the parameter's declaration)\n",
                 self.pos_text(p)

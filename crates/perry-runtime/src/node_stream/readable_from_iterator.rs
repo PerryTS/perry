@@ -357,25 +357,55 @@ pub(super) fn chunk_taken(stream: f64) {
     }
 }
 
-/// Whether only 'readable' listeners read this `from()` stream. node's
-/// `resume()` leaves such a stream out of flowing mode: a drain would take the
-/// chunks before the listener reads them.
+/// node's `readableListening`: `resume()` leaves a stream with a 'readable'
+/// listener out of flowing mode, also when a 'data' listener or a pipe waits. A
+/// drain would take the chunks before the listener reads them.
 pub(super) fn read_by_listener(stream: f64) -> bool {
-    if !constructors::reads_a_source(stream) {
-        return false;
+    stream_listener_count_for_event(stream, literal_string_value(b"readable")) > 0
+}
+
+/// node's `updateReadableListening`: without its last 'readable' listener a
+/// stream that has a 'data' listener or a pipe flows, on the next tick.
+pub(super) fn readable_listener_removed(stream: f64) {
+    if get_hidden_value(stream, hidden_readable_flag_key()).is_none()
+        || !read_by_data(stream) && readable_flowing_value(stream).to_bits() == TAG_NULL
+    {
+        return;
     }
     let scope = crate::gc::RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(stream);
-    let listeners = |event: &'static [u8]| {
-        let event = literal_string_value(event);
-        stream_listener_count_for_event(stream.get_nanbox_f64(), event)
-    };
-    listeners(b"readable") > 0
-        && listeners(b"data") == 0
-        && crate::array::js_array_length(raw_ptr_from_value(pipe_destinations(
+    let tick = js_closure_alloc(crate::fn_info!(update_readable_listening, 0), 1);
+    js_closure_set_capture_f64(tick, 0, stream.get_nanbox_f64());
+    crate::builtins::js_queue_next_tick(tick as i64);
+}
+
+fn read_by_data(stream: f64) -> bool {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    stream_listener_count_for_event(stream.get_nanbox_f64(), literal_string_value(b"data")) > 0
+        || crate::array::js_array_length(raw_ptr_from_value(pipe_destinations(
             stream.get_nanbox_f64(),
         )) as *const crate::array::ArrayHeader)
-            == 0
+            > 0
+}
+
+extern "C" fn update_readable_listening(
+    closure: *const ClosureHeader,
+    _this: crate::closure::JsThis,
+) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(js_closure_get_capture_f64(closure, 0));
+    let s = || stream.get_nanbox_f64();
+    if has_truthy_hidden(s(), hidden_readable_resume_scheduled_key()) && !readable_is_paused(s()) {
+        set_readable_flowing(s(), f64::from_bits(TAG_TRUE));
+    } else if read_by_data(s()) {
+        if !readable_is_flowing(s()) {
+            resume_readable_stream(s());
+        }
+    } else if !read_by_listener(s()) {
+        set_hidden_value(s(), Slot::ReadableFlowing, f64::from_bits(TAG_NULL));
+    }
+    f64::from_bits(TAG_UNDEFINED)
 }
 
 #[cfg(test)]

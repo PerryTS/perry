@@ -116,6 +116,8 @@ stream_slots! {
     Construct,
     ConstructEvent,
     ConstructPending,
+    /// A `destroy()` that waits for `_construct` to call back.
+    DestroyWaits,
     Destroy,
     WritableWrite,
     WritableWritev,
@@ -138,6 +140,8 @@ stream_slots! {
     AfterWriteQueued,
     WritableBufferProcessing,
     WritableCustomSink,
+    /// The id of the file state behind a stream of `node:fs`.
+    FileStreamId,
     DuplexPairPeer,
     TransformCallback,
     TransformFlush,
@@ -638,9 +642,9 @@ pub(super) fn note_destroy_done(stream: f64, err: f64) {
     follow_replaced_state(stream);
     if sides_differ(stream) {
         set_side_flag(stream, SIDE_CLOSED, true);
-        if crate::value::js_is_truthy(err) != 0 {
-            note_destroy_error(stream, err);
-        }
+    }
+    if crate::value::js_is_truthy(err) != 0 {
+        note_destroy_error(stream, err);
     }
 }
 
