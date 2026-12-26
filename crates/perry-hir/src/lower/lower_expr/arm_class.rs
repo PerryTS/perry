@@ -49,7 +49,7 @@ pub(crate) fn lower_class_expr(
                 || assignment_name.as_deref() != Some(n.as_str()))
                 && ctx.current_class.as_deref() != Some(n.as_str()) =>
         {
-            let synthetic = format!("{}__class_expr_{}", n, ctx.fresh_class());
+            let synthetic = format!("{}__class_expr_{}", n, ctx.fresh_class(&n));
             (Some(synthetic), Some(n))
         }
         other => (other, None),
@@ -96,13 +96,13 @@ pub(crate) fn lower_class_expr(
                     ctx.inferred_class_bindings.insert(name.clone());
                     ctx.inferred_class_bindings.mark_contested(&name);
                     display_override = Some(name.clone());
-                    format!("{}__anon_dup_{}", name, ctx.fresh_class())
+                    format!("{}__anon_dup_{}", name, ctx.fresh_class(&name))
                 }
                 None => {
                     // The registry key must be unique, but an uninferred
                     // anonymous class expression has the observable name "".
                     display_override = Some(String::new());
-                    format!("__anon_class_{}", ctx.fresh_class())
+                    format!("__anon_class_{}", ctx.fresh_class("__anon_class_"))
                 }
             }
         }

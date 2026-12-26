@@ -23,7 +23,7 @@ fn collected(source: &str, inline_functions: bool) -> perry_hir::Module {
         &mut HashSet::new(),
         OutputFormat::Text,
         None,
-        &mut 1,
+        &perry_hir::ClassIds::sequential(1),
         false,
         &progress,
         None,

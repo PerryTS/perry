@@ -43,7 +43,7 @@ fn a_reader_returns_the_bytes_or_throws() {
         );
     }
 
-    let algorithm = |value: f64| unsafe {
+    let algorithm = |value: f64| {
         let scope = RuntimeHandleScope::new();
         let value = scope.root_nanbox_f64(value);
         let object = scope.root_raw_mut_ptr(js_object_alloc(0, 1));

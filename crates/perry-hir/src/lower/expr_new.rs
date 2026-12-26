@@ -2104,7 +2104,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                 // runtime — #8882 could not be attributed from the log because
                 // the `new` path never said which identifier it gave up on.
                 if !ctx.platform_globals.contains(source_class_name) {
-                    eprintln!(
+                    perry_parser::say!(
                         "  Warning: unknown identifier '{source_class_name}' — assuming global; `new {source_class_name}()` resolves it by name on globalThis at runtime (ReferenceError on a miss)"
                     );
                 }

@@ -1,17 +1,32 @@
-//! `--output-type cdylib`: a shared C library made of the program's native
-//! files and nothing else. There is no runtime in it, so C code only has to
-//! load it.
+//! `--output-type cdylib` and `cstaticlib`: a C library made of the
+//! program's native files and nothing else, as a shared library or as an
+//! archive. There is no runtime in it, so C code only has to load or link it.
 
 use super::*;
 use object::{Object, ObjectSymbol};
 
-pub(super) const OUTPUT_TYPE: &str = "cdylib";
+/// The file a C library is.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Kind {
+    Shared,
+    Static,
+}
+
+impl Kind {
+    pub(super) fn of(output_type: &str) -> Option<Kind> {
+        match output_type {
+            "cdylib" => Some(Kind::Shared),
+            "cstaticlib" => Some(Kind::Static),
+            _ => None,
+        }
+    }
+}
 
 /// Refuses a system that a library cannot be made for, before anything is
 /// compiled.
 pub(super) fn check_target(output_type: &str, target: Option<&str>) -> Result<()> {
-    if output_type == OUTPUT_TYPE {
-        native_files::library_triple(target)?;
+    if Kind::of(output_type).is_some() {
+        native_files::library_triple(output_type, target)?;
     }
     Ok(())
 }
@@ -115,16 +130,74 @@ fn check_exports(library: &Path, functions: &[String]) -> Result<()> {
     Ok(())
 }
 
+/// The header of a library or object file lies beside it: `foo.h` for
+/// `libfoo.so`, `libfoo.so.1`, `foo.dll` and `foo.o`.
+fn header_path(beside: &Path) -> PathBuf {
+    let name = beside.file_name().and_then(|name| name.to_str());
+    let name = name.and_then(|name| name.split('.').next()).unwrap_or("");
+    let name = match name.strip_prefix("lib") {
+        Some(rest) if !rest.is_empty() => rest,
+        _ if name.is_empty() => "library",
+        _ => name,
+    };
+    beside.with_file_name(format!("{name}.h"))
+}
+
+/// The names an object file defines for other files, as it spells them.
+fn defined_names(object: &[u8]) -> Result<Vec<String>> {
+    let file = object::File::parse(object)?;
+    let mut names = Vec::new();
+    for symbol in file.symbols() {
+        if symbol.is_definition() && symbol.is_global() {
+            names.push(symbol.name()?.to_string());
+        }
+    }
+    Ok(names)
+}
+
+/// The archive of a static library. Nothing hides a name in an archive, so
+/// the object must define the functions of the entry file and nothing else
+/// for the program it is linked into.
+fn archive(object: &[u8], functions: &[String], is_apple: bool) -> Result<Vec<u8>> {
+    let defined = defined_names(object)?;
+    let spelled = |name: &String| match is_apple {
+        true => format!("_{name}"),
+        false => name.clone(),
+    };
+    let mut expected: Vec<String> = functions.iter().map(spelled).collect();
+    expected.sort();
+    let mut sorted = defined.clone();
+    sorted.sort();
+    if let Some(name) = sorted.iter().find(|name| !expected.contains(name)) {
+        bail!("the library defines `{name}`, which is no function of its entry file; this is an error in Perry");
+    }
+    if let Some(name) = expected.iter().find(|name| !sorted.contains(name)) {
+        bail!("the library does not define `{name}`; this is an error in Perry");
+    }
+    Ok(c_archive::archive(object, &defined, is_apple))
+}
+
 pub(super) fn build(
+    kind: Kind,
     args: &CompileArgs,
     ctx: &CompilationContext,
     format: OutputFormat,
     verbose: u8,
 ) -> Result<CompileResult> {
     let target = args.target.as_deref();
-    let triple = native_files::library_triple(target)?;
+    let triple = native_files::library_triple(&args.output_type, target)?;
     let entry = args.input.canonicalize()?;
-    let (object, functions) = native_files::library_object(ctx, target, &entry)?;
+    let library = native_files::library_object(ctx, target, &entry)?;
+    let (object, functions) = (library.object, library.functions);
+    let header = library.header.context("the header of the library")?;
+    let write_header = |beside: &Path| -> Result<()> {
+        let path = header_path(beside);
+        fs::write(&path, &header).with_context(|| format!("writing {}", path.display()))?;
+        if let OutputFormat::Text = format {
+            println!("Wrote header: {}", path.display());
+        }
+        Ok(())
+    };
     let stem = args.input.file_stem().and_then(|stem| stem.to_str());
     let stem = crate::commands::sanitize::sanitize_for_linker_argv(stem.unwrap_or("output"));
     let result = |output_path: PathBuf| CompileResult {
@@ -140,6 +213,19 @@ pub(super) fn build(
         fs::write(&output, object).with_context(|| format!("writing {}", output.display()))?;
         if let OutputFormat::Text = format {
             println!("Wrote object file: {}", output.display());
+        }
+        write_header(&output)?;
+        return Ok(result(output));
+    }
+    if kind == Kind::Static {
+        let output = args.output.clone();
+        let output = output.unwrap_or_else(|| output_path::c_archive_path(&stem));
+        let archive = archive(&object, &functions, triple.contains("-apple-"))?;
+        fs::write(&output, archive).with_context(|| format!("writing {}", output.display()))?;
+        write_header(&output)?;
+        match format {
+            OutputFormat::Text => println!("Wrote static library: {}", output.display()),
+            OutputFormat::Json => println!("{{\"output\": \"{}\"}}", output.display()),
         }
         return Ok(result(output));
     }
@@ -164,6 +250,7 @@ pub(super) fn build(
         bail!("Linking the library failed");
     }
     check_exports(&output, &functions)?;
+    write_header(&output)?;
     if args.keep_intermediates {
         let kept = directory.keep();
         eprintln!("Kept the object file in {}", kept.display());
@@ -235,14 +322,30 @@ mod tests {
 
     #[test]
     fn a_web_page_and_windows_have_no_library() {
-        assert!(check_target(OUTPUT_TYPE, None).is_ok());
-        for (target, message) in [
-            ("web", "needs native mode"),
-            ("windows", "not available for Windows yet"),
-        ] {
-            let error = check_target(OUTPUT_TYPE, Some(target)).expect_err(target);
-            assert!(error.to_string().contains(message), "{error}");
-            assert!(check_target("executable", Some(target)).is_ok());
+        for output_type in ["cdylib", "cstaticlib"] {
+            assert!(check_target(output_type, None).is_ok());
+            for (target, message) in [
+                ("web", "needs native mode"),
+                ("windows", "not available for Windows yet"),
+            ] {
+                let error = check_target(output_type, Some(target)).expect_err(target);
+                let error = error.to_string();
+                assert!(error.contains(message), "{error}");
+                assert!(error.contains(&format!("--output-type {output_type} ")));
+                assert!(check_target("executable", Some(target)).is_ok());
+            }
         }
+        assert!(Kind::of("staticlib").is_none());
+        assert!(Kind::of("dylib").is_none());
+    }
+
+    #[test]
+    fn the_header_has_the_name_of_the_library() {
+        let header = |library: &str| header_path(Path::new(library));
+        assert_eq!(header("out/libcalc.dylib"), Path::new("out/calc.h"));
+        assert_eq!(header("libcalc.so.1.2"), Path::new("calc.h"));
+        assert_eq!(header("calc.dll"), Path::new("calc.h"));
+        assert_eq!(header("build/calc.o"), Path::new("build/calc.h"));
+        assert_eq!(header("lib.so"), Path::new("lib.h"));
     }
 }

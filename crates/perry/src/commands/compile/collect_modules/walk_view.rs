@@ -10,7 +10,7 @@ use std::sync::Arc;
 use perry_hir::{ModuleKind, PatchedBuiltins, ProtoCensus};
 use perry_parser::reads::{self, digest_of, digest_of_text, Digest, Question};
 use perry_transform::gather_cross_module_anon_classes;
-use perry_transform::inline::ProgramGrowth;
+use perry_transform::inline::{GrowthStep, ProgramGrowth};
 
 use super::super::foreign_native_census;
 use super::super::is_in_compile_package_dir;
@@ -53,6 +53,44 @@ where
         let ctx = state.downcast_ref::<CompilationContext>();
         (self.answer)(ctx.expect("the program state"), &self.key)
     }
+}
+
+/// What a module adds to the scope the program's imports resolve in, before
+/// it is folded into the program.
+#[derive(Clone, Copy)]
+pub(super) struct Adds<'b> {
+    pub(super) compile_package_dirs: &'b BTreeSet<PathBuf>,
+    pub(super) solid_client: bool,
+}
+
+impl Adds<'_> {
+    pub(super) fn nothing() -> Self {
+        static NONE: BTreeSet<PathBuf> = BTreeSet::new();
+        Adds {
+            compile_package_dirs: &NONE,
+            solid_client: false,
+        }
+    }
+
+    pub(super) fn is_nothing(&self) -> bool {
+        self.compile_package_dirs.is_empty() && !self.solid_client
+    }
+}
+
+fn resolved(
+    ctx: &CompilationContext,
+    key: &(String, PathBuf),
+    importer: &Path,
+    adds: Adds<'_>,
+) -> Resolved {
+    // The answers of the modules before one that changes the conditions are
+    // void for it.
+    let known = ctx.resolve_cache.get(key).filter(|_| !adds.solid_client);
+    known.cloned().unwrap_or_else(|| {
+        ResolveScope::of(ctx)
+            .with(adds.compile_package_dirs, adds.solid_client)
+            .resolve(&key.0, importer)
+    })
 }
 
 /// The sizes of a collected module's export list.
@@ -253,12 +291,33 @@ impl<'a> WalkView<'a> {
         edges.collect()
     }
 
+    /// Not a question: what the module did with it is ([`Self::note_growth_step`]).
     pub(crate) fn loop_copy_growth(&self) -> ProgramGrowth {
+        self.ctx.loop_copy_growth
+    }
+
+    /// Would the module make the same `step` from the growth so far?
+    pub(crate) fn note_growth_step(&self, step: GrowthStep) {
         self.ask(
-            (),
-            |ctx, ()| ctx.loop_copy_growth,
-            |growth| digest_of_text(growth),
-        )
+            step,
+            |ctx, step| ctx.loop_copy_growth.repeats(*step),
+            |repeats| digest_of(repeats),
+        );
+    }
+
+    /// What the program demands of the module at `path`: the exports its
+    /// CommonJS wrap spells out, and what the second walk leaves out of it.
+    /// The settings of the walk hold both.
+    pub(super) fn note_demand(&self, path: &Path) {
+        self.ask(
+            path.to_owned(),
+            |ctx, path| {
+                let exports = ctx.cjs_demanded_exports.get(path);
+                let plan = ctx.export_demand.plan.as_ref();
+                digest_of_text(&(exports, plan.map(|plan| plan.get(path))))
+            },
+            |digest| *digest,
+        );
     }
 
     /// The assigned exports of the finished module at `path`.
@@ -286,11 +345,7 @@ impl<'a> WalkView<'a> {
     // What lowering folds against.
 
     pub(crate) fn patched_builtins(&self) -> &'a PatchedBuiltins {
-        self.ask_part(
-            (),
-            |ctx, ()| &ctx.patched_builtins,
-            |set| digest_of_text(set),
-        )
+        self.ask_part((), |ctx, ()| &ctx.patched_builtins, PatchedBuiltins::digest)
     }
 
     /// Lowering reads the part [`ProtoCensus::lowering_digest`] covers.
@@ -374,23 +429,48 @@ impl<'a> WalkView<'a> {
     // How imports resolve.
 
     /// Where `source` in a module of the folder in `key` leads: the answer an
-    /// earlier module got, or a new one in the scope the program has.
-    pub(super) fn resolve(&self, key: &(String, PathBuf), importer: &Path) -> Resolved {
-        self.ask(
-            (key.clone(), importer.to_owned()),
-            |ctx, (key, importer)| match ctx.resolve_cache.get(key) {
-                Some(known) => known.clone(),
-                None => ResolveScope::of(ctx).resolve(&key.0, importer),
-            },
-            |resolved| digest_of_text(resolved),
-        )
+    /// earlier module got, or a new one in the scope the program has with what
+    /// the asking module `adds`. Whoever uses the answer notes it
+    /// ([`Self::note_import`]): that question covers the files read here, so
+    /// it does not matter which module is the first to resolve an edge.
+    pub(super) fn look_up(
+        &self,
+        key: &(String, PathBuf),
+        importer: &Path,
+        adds: Adds<'_>,
+    ) -> Resolved {
+        reads::within_question(|| resolved(self.ctx, key, importer, adds))
     }
 
-    /// The scope for a module that adds to it: all it reads of the program.
-    pub(super) fn resolve_scope(&self) -> ResolveScope<'a> {
-        self.solid_client();
-        self.compile_package_dirs();
-        ResolveScope::of(self.ctx)
+    /// The module rests on `answer`, which [`Self::look_up`] gave.
+    pub(super) fn note_import(
+        &self,
+        key: &(String, PathBuf),
+        importer: &Path,
+        adds: Adds<'_>,
+        answer: &Resolved,
+    ) {
+        type Edge = (
+            (String, PathBuf),
+            PathBuf,
+            Option<(BTreeSet<PathBuf>, bool)>,
+        );
+        if !reads::capturing() {
+            return;
+        }
+        let own =
+            (!adds.is_nothing()).then(|| (adds.compile_package_dirs.clone(), adds.solid_client));
+        let edge: Edge = (key.clone(), importer.to_owned(), own);
+        self.note(edge, digest_of_text(answer), |ctx, (key, importer, own)| {
+            let adds = match own {
+                Some((dirs, solid)) => Adds {
+                    compile_package_dirs: dirs,
+                    solid_client: *solid,
+                },
+                None => Adds::nothing(),
+            };
+            digest_of_text(&resolved(ctx, key, importer, adds))
+        });
     }
 
     /// The answer an earlier module got.

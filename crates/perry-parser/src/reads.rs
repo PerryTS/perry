@@ -13,7 +13,7 @@
 
 use std::any::Any;
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::Hash;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -73,6 +73,131 @@ pub enum Entry {
     State(Arc<dyn Question>, Digest),
     /// What a value rests on that was worked out once and is used by many.
     Shared(Arc<[Entry]>),
+    /// A line the work told the user: not a question, but told again where the
+    /// work is taken over.
+    Told(Arc<Line>),
+}
+
+/// A line for the user, told with [`say!`](crate::say) and its relatives.
+#[derive(Debug)]
+pub struct Line {
+    pub text: String,
+    /// Goes to the standard output, not to the error output.
+    pub to_output: bool,
+    /// One build tells it once, however many modules have it: what to tell it
+    /// apart from others by.
+    pub once: Option<String>,
+}
+
+/// What a build told, by what tells its lines apart.
+struct Told {
+    build: u64,
+    lines: BTreeSet<String>,
+}
+
+static TOLD: Mutex<Told> = Mutex::new(Told {
+    build: 0,
+    lines: BTreeSet::new(),
+});
+
+thread_local! {
+    /// The lines this thread printed since [`take_told`].
+    static PRINTED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Is this the first `line` of the build?
+fn is_first(line: &str) -> bool {
+    let build = BUILD.load(Ordering::Relaxed);
+    let mut told = TOLD.lock().unwrap_or_else(PoisonError::into_inner);
+    if told.build != build {
+        told.build = build;
+        told.lines.clear();
+    }
+    told.lines.insert(line.to_owned())
+}
+
+/// Print `line`, and note it for the work that is captured.
+pub fn tell(line: Line) {
+    line.print(line.once.as_deref());
+    if capturing() {
+        push(Entry::Told(Arc::new(line)));
+    }
+}
+
+/// Print the lines of a log whose work is taken over.
+pub fn tell_again(log: &[Entry]) {
+    fn visit(log: &[Entry], shared: bool) {
+        for entry in log {
+            match entry {
+                Entry::Shared(part) => visit(part, true),
+                Entry::Told(line) => {
+                    // The build works a shared value out once.
+                    let shared = shared.then_some(line.text.as_str());
+                    line.print(line.once.as_deref().or(shared));
+                }
+                Entry::File(_) | Entry::State(..) => {}
+            }
+        }
+    }
+    visit(log, false);
+}
+
+/// The lines this thread printed since the last call, or since the build
+/// began.
+pub fn take_told() -> Vec<String> {
+    PRINTED.with(RefCell::take)
+}
+
+impl Line {
+    fn print(&self, once: Option<&str>) {
+        if !is_first(once.unwrap_or(&self.text)) && once.is_some() {
+            return;
+        }
+        PRINTED.with(|printed| printed.borrow_mut().push(self.text.clone()));
+        match self.to_output {
+            true => println!("{}", self.text),
+            false => eprintln!("{}", self.text),
+        }
+    }
+}
+
+/// `eprintln!` for what a module's work tells the user: a rebuild that takes
+/// the work over tells it again.
+#[macro_export]
+macro_rules! say {
+    ($($line:tt)*) => {
+        $crate::reads::tell($crate::reads::Line {
+            text: format!($($line)*),
+            to_output: false,
+            once: None,
+        })
+    };
+}
+
+/// [`say!`](crate::say) on the standard output.
+#[macro_export]
+macro_rules! say_output {
+    ($($line:tt)*) => {
+        $crate::reads::tell($crate::reads::Line {
+            text: format!($($line)*),
+            to_output: true,
+            once: None,
+        })
+    };
+}
+
+/// [`say!`](crate::say) for a line a build tells once, whichever module comes
+/// first.
+#[macro_export]
+macro_rules! say_once {
+    ($($line:tt)*) => {{
+        let text = format!($($line)*);
+        $crate::reads::tell($crate::reads::Line {
+            once: Some(text.clone()),
+            text,
+            to_output: false,
+        })
+    }};
 }
 
 thread_local! {
@@ -167,6 +292,33 @@ pub fn capture<R>(work: impl FnOnce() -> R) -> (R, Vec<Entry>) {
     let reads = OPEN.with(|open| open.borrow_mut().last_mut().map(std::mem::take));
     drop(close);
     (result, reads.unwrap_or_default())
+}
+
+/// Run `work` that answers one question, which the caller notes: what it reads
+/// on the way are no questions of their own. The lines it told stay noted.
+pub fn within_question<R>(work: impl FnOnce() -> R) -> R {
+    fn told(log: Vec<Entry>) -> Vec<Entry> {
+        let mut lines = Vec::new();
+        for entry in log {
+            match entry {
+                Entry::Told(_) => lines.push(entry),
+                Entry::Shared(part) => {
+                    let shared = told(part.to_vec());
+                    if !shared.is_empty() {
+                        lines.push(Entry::Shared(shared.into()));
+                    }
+                }
+                Entry::File(_) | Entry::State(..) => {}
+            }
+        }
+        lines
+    }
+    if !capturing() {
+        return work();
+    }
+    let (result, log) = capture(work);
+    told(log).into_iter().for_each(push);
+    result
 }
 
 /// The digest of a value by its `Hash`.
@@ -275,9 +427,13 @@ pub fn read_to_string(path: impl AsRef<Path>) -> io::Result<String> {
     result
 }
 
+/// Counts the inputs the compile wrote itself.
+static WRITTEN: AtomicU64 = AtomicU64::new(0);
+
 /// The work wrote this file itself: what it left there has to be there again.
 pub fn note_written(path: impl AsRef<Path>) {
     let path = path.as_ref();
+    WRITTEN.fetch_add(1, Ordering::Relaxed);
     note(Ask::Bytes, path, || FileRead::now(Ask::Bytes, path));
 }
 
@@ -334,15 +490,22 @@ impl FileRead {
     }
 }
 
-/// The answers of one build, each asked for once.
+/// The answers of one build, each asked for once, and again once the compile
+/// wrote an input ([`note_written`]).
 #[derive(Default)]
 pub struct Answers {
+    written: u64,
     known: HashMap<PathBuf, Vec<(Ask, Answer)>>,
 }
 
 impl Answers {
     /// Does the file system still answer as it did for `read`?
     pub fn agrees(&mut self, read: &FileRead) -> bool {
+        let written = WRITTEN.load(Ordering::Relaxed);
+        if self.written != written {
+            self.written = written;
+            self.known.clear();
+        }
         if let Some(known) = self.known.get(&read.path) {
             if let Some((_, answer)) = known.iter().find(|(ask, _)| *ask == read.ask) {
                 return *answer == read.answer;
@@ -364,6 +527,7 @@ static BUILD: AtomicU64 = AtomicU64::new(0);
 /// an earlier one counts.
 pub fn begin_build() {
     BUILD.fetch_add(1, Ordering::Relaxed);
+    take_told();
 }
 
 /// Values worked out from files, kept for the rest of a build. A value is
@@ -414,6 +578,9 @@ impl<K: Eq + Hash, V: Clone> Remembered<K, V> {
 mod tests {
     use super::*;
 
+    /// Held by the tests that need the build to stay the same one.
+    static ONE_BUILD: Mutex<()> = Mutex::new(());
+
     fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("perry-reads-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -458,6 +625,7 @@ mod tests {
 
     #[test]
     fn a_remembered_value_brings_its_questions_along() {
+        let _build = ONE_BUILD.lock();
         let kept = Remembered::<u32, bool>::default();
         let missing = Path::new("/perry-reads-no-such-file");
         // Computed where nobody listens, it is computed again for a capture.
@@ -466,6 +634,29 @@ mod tests {
         let (_, second) = capture(|| kept.get_or(1, || unreachable!("kept")));
         assert_eq!(files(&first).len(), 1);
         assert_eq!(files(&first), files(&second));
+    }
+
+    #[test]
+    fn a_line_is_told_again_and_a_shared_one_once() {
+        let _build = ONE_BUILD.lock();
+        begin_build();
+        let ((), log) = capture(|| {
+            crate::say!("twice");
+            crate::say!("twice");
+            let ((), shared) = Evidence::of(true, || crate::say!("shared"));
+            shared.note();
+            shared.note();
+            crate::say_once!("once");
+            crate::say_once!("once");
+        });
+        let all = ["twice", "twice", "shared", "once"];
+        assert_eq!(take_told(), all);
+        begin_build();
+        tell_again(&log);
+        assert_eq!(take_told(), all);
+        // Taken over beside other work that told the same.
+        tell_again(&log);
+        assert_eq!(take_told(), ["twice", "twice"]);
     }
 
     #[test]

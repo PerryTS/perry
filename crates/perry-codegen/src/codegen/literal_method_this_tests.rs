@@ -426,8 +426,8 @@ fn a_module_is_prepared_before_its_dependencies_run() {
         module_deferred_readiness: vec!["consumer_ts".into()],
         program_has_tla: false,
         program_may_register_loader_hooks: false,
-        performance_now_is_clock: false,
-        process_stdio_unlinked: false,
+        performance_now_is_clock: false.into(),
+        process_stdio_unlinked: false.into(),
         module_graph_has_tla: false,
         // R-CLASS-KEYS-IMAGE: a permanent image links the literal's keys
         // global to the seed list cell, so no chunk names it; the literal

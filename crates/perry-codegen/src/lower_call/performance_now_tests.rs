@@ -13,7 +13,7 @@ fn ir_of(source: &str, clock: bool) -> String {
                 emit_ir_only: true,
                 is_entry_module: true,
                 target: Some("x86_64-unknown-linux-gnu".into()),
-                performance_now_is_clock: clock,
+                performance_now_is_clock: clock.into(),
                 ..Default::default()
             },
         )

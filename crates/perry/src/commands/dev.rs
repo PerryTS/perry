@@ -10,8 +10,8 @@
 //! binary. Events are debounced over a short window so editor "save storms"
 //! trigger a single rebuild.
 //!
-//! This is the V1 watch mode: it shells out to the existing compile pipeline
-//! and relies on Perry's auto-optimize library cache for speed.
+//! It runs the pipeline of `perry compile` and relies on Perry's auto-optimize
+//! library cache for speed.
 //!
 //! V2.1 (this file): an in-memory AST cache keyed by canonical path is held
 //! across rebuilds in a single `perry dev` session. On a rebuild, unchanged
@@ -21,7 +21,10 @@
 //! checkouts all behave correctly. Set `PERRY_DEV_VERBOSE=1` to print the
 //! hit/miss counts per rebuild.
 //!
-//! V2.2 (scoped in issue #131) will add per-module `.o` reuse on disk.
+//! The same session keeps what collecting each module read, and the lowered and
+//! transformed module. A rebuild takes both over where every question the work
+//! asked, of the files and of the rest of the program, has the same answer
+//! (`compile/dev_session.rs`). Per-module objects are reused from disk.
 
 use anyhow::{anyhow, Result};
 use clap::Args;
@@ -32,7 +35,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use super::compile::{CompileArgs, ParseCache};
+use super::compile::{verify_requested, CompileArgs, DevSession};
 use crate::OutputFormat;
 
 /// How long to wait after the first event before triggering a rebuild,
@@ -69,6 +72,11 @@ pub struct DevArgs {
     /// Extra directories to watch (comma-separated or repeated)
     #[arg(long, value_delimiter = ',')]
     pub watch: Vec<PathBuf>,
+
+    /// Rebuild for each line on standard input instead of watching files, and
+    /// launch nothing (for tests and measurements)
+    #[arg(long, hide = true)]
+    pub rebuild_on_stdin: bool,
 
     /// Arguments to forward to the compiled binary. Place after `--`.
     /// Example: perry dev src/main.ts -- --port 3000
@@ -111,9 +119,9 @@ pub fn run(args: DevArgs, _format: OutputFormat, use_color: bool, verbose: u8) -
 
     print_banner(&project_root, &input, &output_path, &watch_roots, use_color);
 
-    // Per-session parse cache: kept alive across rebuilds so unchanged files
-    // skip parse+lower on the hot path. See module-level docs for details.
-    let mut parse_cache = ParseCache::new();
+    // Kept alive across rebuilds, so that unchanged files skip parse+lower on
+    // the hot path. See module-level docs for details.
+    let mut session = DevSession::new();
     let verbose_cache = std::env::var("PERRY_DEV_VERBOSE").ok().as_deref() == Some("1");
 
     // The child writes its State values here; rebuild restarts read them back.
@@ -121,12 +129,37 @@ pub fn run(args: DevArgs, _format: OutputFormat, use_color: bool, verbose: u8) -
     let state_file = output_path.with_extension("state");
     let _ = std::fs::remove_file(&state_file);
 
+    if args.rebuild_on_stdin {
+        let mut build = || {
+            let started = Instant::now();
+            let built = build_once(
+                &input,
+                &output_path,
+                verbose,
+                &mut session,
+                verbose_cache,
+                use_color,
+            );
+            let ms = started.elapsed().as_millis();
+            match built {
+                Ok(()) => println!("rebuilt in {ms}ms"),
+                Err(error) => println!("build failed in {ms}ms: {error:#}"),
+            }
+        };
+        build();
+        for line in std::io::stdin().lines() {
+            line?;
+            build();
+        }
+        return Ok(());
+    }
+
     // Initial build + spawn.
     let mut child: Option<Child> = match build_once(
         &input,
         &output_path,
         verbose,
-        &mut parse_cache,
+        &mut session,
         verbose_cache,
         use_color,
     ) {
@@ -195,7 +228,7 @@ pub fn run(args: DevArgs, _format: OutputFormat, use_color: bool, verbose: u8) -
             &input,
             &output_path,
             verbose,
-            &mut parse_cache,
+            &mut session,
             verbose_cache,
             use_color,
         ) {
@@ -281,11 +314,78 @@ fn build_once(
     input: &Path,
     output: &Path,
     verbose: u8,
-    parse_cache: &mut ParseCache,
+    session: &mut DevSession,
     verbose_cache: bool,
     use_color: bool,
 ) -> Result<()> {
-    let args = CompileArgs {
+    let args = compile_args(input, output);
+    session.parse_cache().reset_counters();
+    let result = super::compile::run_in_session(args, session, OutputFormat::Text, true, verbose);
+    let summary = session.summary().filter(|_| verbose_cache);
+    if let Some(summary) = summary {
+        eprintln!("  {} session: {summary}", paint("•", "dim", use_color));
+    }
+    if let Some(large) = session.forget_if_large() {
+        eprintln!("  {} {large}", paint("•", "dim", use_color));
+    }
+    let result = result?;
+    if verify_requested() {
+        verify(input, output, session, verbose)?;
+    }
+    if verbose_cache {
+        let parse_cache = session.parse_cache();
+        let hits = parse_cache.hits();
+        let misses = parse_cache.misses();
+        let total = hits + misses;
+        if total > 0 {
+            eprintln!(
+                "  {} parse cache: {}/{} hit ({} miss)",
+                paint("•", "dim", use_color),
+                hits,
+                total,
+                misses
+            );
+        }
+        if let Some((h, m, _stores, _errs)) = result.codegen_cache_stats {
+            let total = h + m;
+            if total > 0 {
+                eprintln!(
+                    "  {} codegen cache: {}/{} hit ({} miss)",
+                    paint("•", "dim", use_color),
+                    h,
+                    total,
+                    m
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `PERRY_DEV_VERIFY`: build once more with nothing kept, in memory or on
+/// disk, and fail when the program is another one.
+fn verify(input: &Path, output: &Path, session: &DevSession, verbose: u8) -> Result<()> {
+    let of_session = output.with_extension("session");
+    std::fs::rename(output, &of_session)?;
+    let mut args = compile_args(input, output);
+    args.no_cache = true;
+    let mut full = DevSession::for_one_build();
+    super::compile::run_in_session(args, &mut full, OutputFormat::Text, true, verbose)?;
+    super::compile::compare_units(session, &full)?;
+    if std::fs::read(output)? != std::fs::read(&of_session)? {
+        return Err(anyhow!(
+            "dev session: {} differs from a full build ({})",
+            of_session.display(),
+            output.display()
+        ));
+    }
+    eprintln!("dev session verified: the program is the one of a full build");
+    std::fs::remove_file(&of_session)?;
+    Ok(())
+}
+
+fn compile_args(input: &Path, output: &Path) -> CompileArgs {
+    CompileArgs {
         define: Vec::new(),
         source_root: None,
         source_root_target: None,
@@ -380,42 +480,7 @@ fn build_once(
         skip_swift_build: false,
         trace: None,
         focus: None,
-    };
-    parse_cache.reset_counters();
-    let result = super::compile::run_with_parse_cache(
-        args,
-        Some(parse_cache),
-        OutputFormat::Text,
-        true,
-        verbose,
-    )?;
-    if verbose_cache {
-        let hits = parse_cache.hits();
-        let misses = parse_cache.misses();
-        let total = hits + misses;
-        if total > 0 {
-            eprintln!(
-                "  {} parse cache: {}/{} hit ({} miss)",
-                paint("•", "dim", use_color),
-                hits,
-                total,
-                misses
-            );
-        }
-        if let Some((h, m, _stores, _errs)) = result.codegen_cache_stats {
-            let total = h + m;
-            if total > 0 {
-                eprintln!(
-                    "  {} codegen cache: {}/{} hit ({} miss)",
-                    paint("•", "dim", use_color),
-                    h,
-                    total,
-                    m
-                );
-            }
-        }
     }
-    Ok(())
 }
 
 fn spawn_child(

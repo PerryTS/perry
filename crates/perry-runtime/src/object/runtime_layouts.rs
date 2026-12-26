@@ -1400,7 +1400,7 @@ mod slot_order_tests;
 
 #[cfg(test)]
 #[path = "runtime_layouts/hole_tests.rs"]
-mod hole_tests;
+pub(crate) mod hole_tests;
 
 const fn runtime_layout_word(name: &str) -> u32 {
     const fn same(a: &str, b: &str) -> bool {

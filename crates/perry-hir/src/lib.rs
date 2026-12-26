@@ -4,10 +4,13 @@
 //! that is easier to analyze and transform than the raw AST.
 
 pub mod analysis;
+// For the crates that transform a module and do not know the parser.
+pub use perry_parser::say;
 pub mod audit;
 pub mod cap_fields;
 pub mod capability;
 mod class_accessors;
+mod class_ids;
 pub mod crypto_chain;
 pub mod deferral;
 pub mod descriptor;
@@ -71,7 +74,10 @@ pub use analysis::{
 };
 pub use audit::{audit_module, AuditManifest, ModuleAudit};
 pub use capability::{audit_module_capabilities, CapabilityPolicy, CapabilityViolation};
-pub use class_accessors::{ClassAccessorNames, ImportedClassAccessors, ImportedClassFields};
+pub use class_accessors::{
+    install_imported_classes, ClassAccessorNames, ImportedClassAccessors, ImportedClassFields,
+};
+pub use class_ids::{ClassIds, ModuleClassIds, NamedClass, TakenClassIds};
 pub use deferral::{arm_deferral_sink, disarm_deferral_sink, try_defer_refusal, DeferredRefusal};
 pub use dynamic_import::{
     collect_dynamic_import_local_candidate_literals, collect_dynamic_import_param_literals,
@@ -100,13 +106,13 @@ pub use js_transform::{
 pub use lockdown::{audit_module_lockdown, LockdownViolation};
 pub use lower::{
     installs_reflect_metadata, lower_module, lower_module_full,
-    lower_module_full_with_browser_context, lower_module_full_with_platform_globals,
-    lower_module_with_class_id, lower_module_with_class_id_and_types,
-    lower_module_with_class_id_types_and_seed, lower_module_with_class_id_types_seed_and_entry,
-    prepend_reflect_metadata_install,
+    lower_module_full_with_browser_context, lower_module_full_with_class_ids,
+    lower_module_full_with_platform_globals, lower_module_with_class_id,
+    lower_module_with_class_id_and_types, lower_module_with_class_id_types_and_seed,
+    lower_module_with_class_id_types_seed_and_entry, prepend_reflect_metadata_install,
 };
 pub use module_map::ModuleMap;
-pub use monomorph::{monomorphize_module, monomorphize_modules};
+pub use monomorph::{monomorphize_module, monomorphize_modules, monomorphize_program};
 pub use native_profile::exported_native_pod_abi;
 pub use patched_builtins::proto_census::{
     install_lowering_census as install_lowering_proto_census,

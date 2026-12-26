@@ -808,7 +808,7 @@ pub(super) fn module_groups(hir: &HirModule) -> Vec<(Option<u32>, Group)> {
     out
 }
 
-/// The families (indices into `owns`, their constructor keys) a local
+/// The families (indices into `owners`) a local
 /// group may hold objects of. The evidence is the group's constructor-key
 /// usage `u` (its keys that are some family's constructor key):
 ///
@@ -821,39 +821,98 @@ pub(super) fn module_groups(hir: &HirModule) -> Vec<(Option<u32>, Group)> {
 ///   shared): `kind` (Node, Token, Identifier, SourceFile) counts, `flags`
 ///   (Node, Symbol, Type) does not. `PERRY_LAYOUT_LATE_EVIDENCE=2` requires
 ///   two shared keys instead (measurement).
-fn group_families(g: &Group, owns: &[BTreeSet<String>], class_ids: &[u32]) -> BTreeSet<usize> {
+fn group_families(
+    keys: &BTreeSet<String>,
+    classes: &BTreeSet<u32>,
+    owners: &KeyOwners,
+) -> BTreeSet<usize> {
     // A factory-created local: the families of the classes it is a fresh
     // instance of ([`Factories`]).
-    if !g.classes.is_empty() {
-        return (0..class_ids.len())
-            .filter(|&i| g.classes.contains(&class_ids[i]))
+    if !classes.is_empty() {
+        return (0..owners.class_ids.len())
+            .filter(|&i| classes.contains(&owners.class_ids[i]))
             .collect();
     }
-    let u: Vec<&String> = g
-        .keys
-        .iter()
-        .filter(|k| owns.iter().any(|o| o.contains(*k)))
-        .collect();
+    let u: Vec<&Vec<usize>> = keys.iter().filter_map(|k| owners.by_key.get(k)).collect();
     if u.is_empty() || u.len() < late_evidence() {
         return BTreeSet::new();
     }
-    let common: Vec<usize> = owns
-        .iter()
-        .map(|o| u.iter().filter(|k| o.contains(**k)).count())
-        .collect();
-    let best = common.iter().copied().max().unwrap_or(0);
-    let fams: BTreeSet<usize> = (0..owns.len()).filter(|&i| common[i] == best).collect();
-    if u.len() == 1 {
-        let alike = |a: &BTreeSet<String>, b: &BTreeSet<String>| {
+    if let [with] = u[..] {
+        let alike = |a: usize, b: usize| {
+            let (a, b) = (&owners.owns[a], &owners.owns[b]);
             let shared = a.intersection(b).count();
             shared * 2 >= a.len().max(b.len())
         };
-        let with: Vec<&BTreeSet<String>> = owns.iter().filter(|o| o.contains(u[0])).collect();
-        if !with.iter().all(|a| with.iter().all(|b| alike(a, b))) {
+        if !with.iter().all(|&a| with.iter().all(|&b| alike(a, b))) {
             return BTreeSet::new();
         }
+        return with.iter().copied().collect();
     }
-    fams
+    let mut common: FxHashMap<usize, usize> = FxHashMap::default();
+    for &family in u.iter().copied().flatten() {
+        *common.entry(family).or_default() += 1;
+    }
+    let best = common.values().copied().max().unwrap_or(0);
+    common
+        .into_iter()
+        .filter(|&(_, n)| n == best)
+        .map(|(family, _)| family)
+        .collect()
+}
+
+/// The constructor keys of a list of families, and which families have a key.
+#[derive(Debug)]
+pub(super) struct KeyOwners {
+    owns: Vec<BTreeSet<String>>,
+    class_ids: Vec<u32>,
+    by_key: FxHashMap<String, Vec<usize>>,
+}
+
+impl KeyOwners {
+    fn new(families: impl Iterator<Item = (u32, BTreeSet<String>)>) -> Self {
+        let (class_ids, owns): (Vec<_>, Vec<BTreeSet<String>>) = families.unzip();
+        let mut by_key: FxHashMap<String, Vec<usize>> = FxHashMap::default();
+        for (i, own) in owns.iter().enumerate() {
+            for key in own {
+                by_key.entry(key.clone()).or_default().push(i);
+            }
+        }
+        Self {
+            owns,
+            class_ids,
+            by_key,
+        }
+    }
+
+    fn of_raw(raw: &[RawFamily]) -> Self {
+        Self::new(raw.iter().map(|f| (f.class_id, property_keys(&f.keys))))
+    }
+
+    pub(super) fn of_layouts<'a>(families: impl Iterator<Item = &'a super::FamilyLayout>) -> Self {
+        Self::new(families.map(|f| {
+            let own = f.keys[..f.own_count as usize].iter();
+            (
+                f.class_id,
+                own.filter_map(|(key, _)| key.name())
+                    .map(str::to_string)
+                    .collect(),
+            )
+        }))
+    }
+
+    /// The class of the one family a local with these keys and classes may
+    /// hold objects of; `None` when there is no such family or several.
+    pub(super) fn only_family(
+        &self,
+        keys: &BTreeSet<String>,
+        classes: &BTreeSet<u32>,
+    ) -> Option<u32> {
+        let families = group_families(keys, classes, self);
+        match families.len() {
+            1 => families.first().map(|&i| self.class_ids[i]),
+            _ => None,
+        }
+    }
 }
 
 /// Shared constructor keys a local group needs to be counted for a family
@@ -955,15 +1014,14 @@ pub(super) fn add_variants(raw: &mut [RawFamily], groups: &[(Option<u32>, Group)
     if budget == 0 || variants_disabled() {
         return;
     }
-    let owns: Vec<BTreeSet<String>> = raw.iter().map(|f| property_keys(&f.keys)).collect();
-    let class_ids: Vec<u32> = raw.iter().map(|f| f.class_id).collect();
+    let owners = KeyOwners::of_raw(raw);
     let group_fams: Vec<BTreeSet<usize>> = groups
         .iter()
         .map(|(this_class, g)| {
             if this_class.is_some() {
                 BTreeSet::new()
             } else {
-                group_families(g, &owns, &class_ids)
+                group_families(&g.keys, &g.classes, &owners)
             }
         })
         .collect();
@@ -978,7 +1036,8 @@ pub(super) fn add_variants(raw: &mut [RawFamily], groups: &[(Option<u32>, Group)
             continue;
         }
         let f = &raw[i];
-        let usable = |k: &String| !owns[i].contains(k) && !f.late_blocked(k) && late_key_ok(k);
+        let usable =
+            |k: &String| !owners.owns[i].contains(k) && !f.late_blocked(k) && late_key_ok(k);
         // The family's creation groups, and the parameter that splits them.
         let creations: Vec<&Group> = groups
             .iter()
@@ -1090,8 +1149,7 @@ pub(super) fn add_variants(raw: &mut [RawFamily], groups: &[(Option<u32>, Group)
 pub(super) fn add_late_keys(raw: &mut [RawFamily], groups: &[(Option<u32>, Group)]) {
     let budget = late_budget();
     // Every family's constructor keys, before any late key joins them.
-    let owns: Vec<BTreeSet<String>> = raw.iter().map(|f| property_keys(&f.keys)).collect();
-    let class_ids: Vec<u32> = raw.iter().map(|f| f.class_id).collect();
+    let owners = KeyOwners::of_raw(raw);
     // Per local group, the families it may hold objects of.
     let group_fams: Vec<BTreeSet<usize>> = groups
         .iter()
@@ -1099,7 +1157,7 @@ pub(super) fn add_late_keys(raw: &mut [RawFamily], groups: &[(Option<u32>, Group
             if this_class.is_some() {
                 BTreeSet::new()
             } else {
-                group_families(g, &owns, &class_ids)
+                group_families(&g.keys, &g.classes, &owners)
             }
         })
         .collect();
@@ -1203,13 +1261,6 @@ mod tests {
         v.iter().map(|s| s.to_string()).collect()
     }
 
-    fn group(keys: &[&str]) -> Group {
-        Group {
-            keys: set(keys),
-            ..Default::default()
-        }
-    }
-
     #[test]
     fn a_shared_common_name_does_not_pull_in_another_family() {
         // Node, Type, Symbol and Token constructor keys (tsc's shapes).
@@ -1219,7 +1270,8 @@ mod tests {
             set(&["flags", "escapedName", "id", "parent"]),
             set(&["pos", "end", "kind", "id", "flags", "parent"]),
         ];
-        let fams = |keys: &[&str]| group_families(&group(keys), &owns, &[0, 1, 2, 3]);
+        let owners = KeyOwners::new((0..).zip(owns));
+        let fams = |keys: &[&str]| group_families(&set(keys), &BTreeSet::new(), &owners);
         // A Type receiver: only Type explains `flags` and `checker`.
         assert_eq!(fams(&["flags", "checker", "objectFlags"]), [1].into());
         // A Symbol receiver.
@@ -1235,44 +1287,30 @@ mod tests {
     }
 }
 
-/// Select one unambiguous literal family by the existing creation/use census.
-/// This is not a lifetime proof: the read always checks the current ShapeId.
-pub(super) fn receiver_candidates(
-    hir: &HirModule,
-    layouts: &super::ProgramLayouts,
-) -> BTreeMap<u32, u32> {
-    if layouts.literal_families.is_empty() {
-        return BTreeMap::new();
+/// The locals of a module that can have a literal family as their candidate
+/// (`expr::class_family_read`): each with what is known of its objects.
+#[derive(Debug, Default)]
+pub(crate) struct ReceiverGroups(pub(super) BTreeMap<u32, (BTreeSet<String>, BTreeSet<u32>)>);
+
+impl ReceiverGroups {
+    pub(super) fn of(hir: &HirModule, layouts: &super::ProgramLayouts) -> Self {
+        if layouts.literal_families.is_empty() {
+            return Self::default();
+        }
+        Self(
+            module_groups(hir)
+                .into_iter()
+                .filter(|(this_class, _)| this_class.is_none())
+                .filter_map(|(_, group)| Some((group.local?, (group.keys, group.classes))))
+                .collect(),
+        )
     }
-    let families: Vec<_> = layouts.families.values().collect();
-    let owns: Vec<_> = families
-        .iter()
-        .map(|f| {
-            property_keys(
-                &f.keys[..f.own_count as usize]
-                    .iter()
-                    .map(|(key, _)| key.clone())
-                    .collect::<Vec<_>>(),
-            )
-        })
-        .collect();
-    let ids: Vec<_> = families.iter().map(|f| f.class_id).collect();
-    module_groups(hir)
-        .into_iter()
-        .filter_map(|(this_class, group)| {
-            if this_class.is_some() {
-                return None;
-            }
-            let id = group.local?;
-            let candidates = group_families(&group, &owns, &ids);
-            if candidates.len() != 1 {
-                return None;
-            }
-            let class = ids[*candidates.first()?];
-            layouts
-                .literal_families
-                .contains(&class)
-                .then_some((id, class))
-        })
-        .collect()
+
+    /// Select one unambiguous literal family by the existing creation/use
+    /// census. This is not a lifetime proof: the read always checks the
+    /// current ShapeId.
+    pub(crate) fn candidate(&self, layouts: &super::ProgramLayouts, local: u32) -> Option<u32> {
+        let (keys, classes) = self.0.get(&local)?;
+        layouts.literal_family_of(keys, classes)
+    }
 }

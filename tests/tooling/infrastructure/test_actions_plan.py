@@ -313,8 +313,56 @@ class CategoryRoutingTests(unittest.TestCase):
         self.assertTrue(any("Free up disk space" in s.get("name", "") for s in local))
         commands = "\n".join(s.get("run", "") for s in local)
         self.assertIn("cargo build-perry --release", commands)
-        self.assertIn("scripts/gc_call_effects/sidecars.sh target/release", commands)
         self.assertIn("scripts/build_instr_runtime.sh", commands)
+
+    def test_scoped_parity_retry_analyzes_both_variants_once(self):
+        import os
+        import shutil
+        import subprocess
+        import tempfile
+        import yaml
+
+        jobs = yaml.load(Path(".github/workflows/test.yml").read_text(), Loader=yaml.BaseLoader)["jobs"]
+        rebuild = next(s["run"] for s in jobs["parity-scoped"]["steps"]
+                       if "cargo build-perry --release" in s.get("run", ""))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cargo = root / "cargo"
+            cargo.write_text("""#!/bin/bash
+set -eu
+dir=${CARGO_TARGET_DIR:-target}/release
+mkdir -p "$dir/build/perry-runtime-test/out"
+touch "$dir/build/perry-runtime-test/out/realm-v1.json"
+echo "$1" > "$dir/libperry_runtime.a"
+""")
+            cargo.chmod(0o755)
+            analyzer = root / "analyzer"
+            analyzer.write_text("""#!/bin/bash
+set -eu
+echo "$1" >> calls
+if [[ $1 == held ]]; then
+    echo held-ok
+    exit "$HELD_EXIT"
+fi
+for archive in "$2"/libperry_runtime*.a; do
+    cp "$archive" "$archive.gc-effects"
+done
+""")
+            analyzer.chmod(0o755)
+            for build_only, held_exit in (("0", "0"), ("1", "17")):
+                work = root / build_only
+                for script in ("scripts/build_instr_runtime.sh", "scripts/gc_call_effects/sidecars.sh"):
+                    (work / script).parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(script, work / script)
+                env = dict(PATH=tmp + os.pathsep + os.environ["PATH"], GC_EFFECTS_BIN=str(analyzer),
+                           PERRY_INSTR_BUILD_ONLY=build_only, HELD_EXIT=held_exit)
+                result = subprocess.run(["bash", "-e", "-c", rebuild], cwd=work, env=env,
+                                        text=True, capture_output=True)
+                self.assertEqual(result.returncode, int(held_exit), result.stdout + result.stderr)
+                self.assertEqual((work / "calls").read_text().splitlines(), ["sidecars", "held"])
+                for suffix, source in (("", "build-perry"), ("_instr", "build-perry-instr")):
+                    sidecar = work / "target/release" / f"libperry_runtime{suffix}.a.gc-effects"
+                    self.assertEqual(sidecar.read_text().strip(), source)
 
     def test_gate_requires_planned_scoped_parity_when_a_producer_skips(self):
         import os

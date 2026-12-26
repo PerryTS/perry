@@ -1352,13 +1352,11 @@ fn push_array_spec_path(arr: *mut ArrayHeader, value: f64) -> *mut ArrayHeader {
     if !next.is_null() {
         arr_handle.set_raw_mut_ptr(next);
     }
-    unsafe {
-        let current = clean_arr_ptr_mut(arr_handle.get_raw_mut_ptr::<ArrayHeader>());
-        arr_handle.set_raw_mut_ptr(current);
-        // An inherited setter above can change either integrity condition.
-        if array_is_frozen(current) {
-            push_guard(current, 1);
-        }
+    let current = clean_arr_ptr_mut(arr_handle.get_raw_mut_ptr::<ArrayHeader>());
+    arr_handle.set_raw_mut_ptr(current);
+    // An inherited setter can freeze the array.
+    if array_is_frozen(current) {
+        push_guard(current, 1);
     }
     finish_spec_length(&arr_handle, length + 1)
 }
@@ -2415,13 +2413,11 @@ fn unshift_array_spec_path(arr: *mut ArrayHeader, items: &[f64]) -> *mut ArrayHe
         shift_array_spec_set(&arr_handle, index as u32, value);
     }
 
-    unsafe {
-        let current = clean_arr_ptr_mut(arr_handle.get_raw_mut_ptr::<ArrayHeader>());
-        arr_handle.set_raw_mut_ptr(current);
-        // Getters/setters in the indexed moves may have changed this state.
-        if array_is_frozen(current) {
-            throw_frozen_array_mutation();
-        }
+    let current = clean_arr_ptr_mut(arr_handle.get_raw_mut_ptr::<ArrayHeader>());
+    arr_handle.set_raw_mut_ptr(current);
+    // Getters/setters in the indexed moves may have changed this state.
+    if array_is_frozen(current) {
+        throw_frozen_array_mutation();
     }
     finish_spec_length(&arr_handle, new_length)
 }

@@ -192,9 +192,9 @@ pub(crate) mod static_private_class;
 pub(crate) mod static_prototype;
 pub(crate) mod static_shape_ids;
 pub use static_shape_ids::{
-    assign_static_shape_ids, decode_static_seed, encode_static_seed, take_module_static_seeds,
-    BirthProto, BirthShape, ConstFnBirth, DefinedClassShape, ModuleBirth, ProgramClassShapeIds,
-    TypedMasks, STATIC_SEED_FORMAT,
+    assign_sparse_static_shape_ids, assign_static_shape_ids, decode_static_seed,
+    encode_static_seed, take_module_static_seeds, BirthProto, BirthShape, ConstFnBirth,
+    DefinedClassShape, ModuleBirth, ProgramClassShapeIds, TypedMasks, STATIC_SEED_FORMAT,
 };
 pub(crate) use static_shape_ids::{
     compatible_final_layout_words, compatible_final_layouts, key_may_be_constfn_at,
@@ -243,7 +243,7 @@ pub use opts::{
     ImportedObjectLiteral, ImportedObjectLiteralMethod, NamespaceEntry, NamespaceEntryKind,
     ObjectLiteralMethodCandidate, UnlistedField,
 };
-pub(crate) use opts::{CrossModuleCtx, ImportedCtor};
+pub(crate) use opts::{CrossModuleCtx, ImportedCtor, PerformanceClock, StdioUnlinked};
 pub(crate) use param_guard::scalar_descriptor_rep;
 pub(crate) use spec_abi::{
     is_spec_entry, spec_abi_enabled, spec_entry_name, spec_function_name, SpecDispatch, SpecFnPlan,
@@ -1130,7 +1130,7 @@ fn lower_module(
         wpfacts: opts.program_facts.elision.clone(),
         capture_type_proofs: Default::default(),
         program_layouts: Arc::clone(&opts.program_layouts),
-        receiver_families: Arc::new(crate::layout_families::receiver_candidates(
+        receiver_families: Arc::new(crate::layout_families::receiver_groups(
             hir,
             &opts.program_layouts,
         )),

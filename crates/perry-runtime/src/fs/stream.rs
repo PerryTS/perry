@@ -393,8 +393,7 @@ pub(crate) fn bytes_from_value(v: f64) -> Vec<u8> {
                     .unwrap_or_default()
             });
         }
-        // Both string representations; empty for anything that is not a
-        // string (`extract_string_ptr` is heap-`STRING_TAG` only, #8122).
+        // A short string carries inline bytes, not a heap pointer.
         let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
         match crate::string::str_bytes_from_jsvalue(v, &mut scratch) {
             Some((ptr, len)) if !ptr.is_null() => {

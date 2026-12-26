@@ -80,6 +80,10 @@ pub fn declare_phase_b_arrays(module: &mut LlModule) {
     module.declare_function("llvm.expect.i1", I1, &[I1, I1]);
     module.declare_function("llvm.experimental.noalias.scope.decl", VOID, &["metadata"]);
     module.declare_function("js_array_push_guard", VOID, &[I64, I32]);
+    // A field push that grew its Array: the head back into the field, and the
+    // reads that find the field's object, neither running program code.
+    module.declare_function("js_array_field_head_store", VOID, &[DOUBLE, DOUBLE, DOUBLE]);
+    module.declare_function("js_own_data_or_undefined", DOUBLE, &[DOUBLE, DOUBLE]);
     module.declare_function("js_array_push_hole", I64, &[I64]);
     module.declare_function("js_array_numeric_push_f64_unboxed", I64, &[I64, DOUBLE]);
     // Refs #488: bulk push for `arr.push(...src)` spread call.

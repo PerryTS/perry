@@ -91,7 +91,7 @@ perry main.ts -o app
 |------|-------------|
 | `-o, --output <PATH>` | Output file path, or a directory for [`--target web`](flags.md#the-web-target) |
 | `--target <TARGET>` | Platform target (see [Compiler Flags](flags.md)) |
-| `--output-type <TYPE>` | `executable` (default), `dylib` (plugin) or `cdylib` (C library of native files) |
+| `--output-type <TYPE>` | `executable` (default), `dylib` (plugin), `cdylib` or `cstaticlib` ([C library](../language/c-libraries.md) of native files, shared or static) |
 | `--print-hir` | Print HIR intermediate representation |
 | `--emit-intents <PATH>` | Write the [`@tool`](../tools/overview.md) manifest to `PATH` |
 | `--intents-format json\|markdown\|mcp\|swift` | Format of the `--emit-intents` manifest (default `json`) |
@@ -206,6 +206,8 @@ perry dev src/app.ts -o build/dev-app        # override output path
 
 **Debug builds:** `perry dev` compiles like `perry compile --debug`: the fastest compile, unoptimized code. Set `PERRY_LL_OPT_LEVEL` (for example `s`, the normal level) to choose another level.
 
+**What a rebuild reuses:** the session keeps every module's parsed, lowered and transformed form in memory, together with what that work read of the files and of the other modules. A rebuild takes a module over when all of that is unchanged, and prints its warnings again. When the compiler comes to hold more than a quarter of the memory (the machine's, or the limit of its control group), during a build or after it, it prints one line and drops the session. The build itself goes on, and later rebuilds collect every module. `PERRY_DEV_SESSION_MB=<n>` sets another limit. `PERRY_DEV_SESSION=0` turns this off, `PERRY_DEV_VERBOSE=1` prints how many module stages each rebuild took over, and `PERRY_DEV_VERIFY=1` compares every build with a full build and fails when they differ, or when what the session remembers of a module lacks something its work depends on.
+
 **State across restarts:** `perry/ui` `State` values that hold a number or a boolean survive the restart. The child gets `PERRY_DEV_STATE=<output>.state` and rewrites that file on every `State.set`; the relaunched program reads it as its states are created. A state is matched by creation order and restored only when its kind (number or boolean) still matches. Strings, objects, arrays and closures start fresh, and adding or removing a `State` before others shifts the order, so later ones may take the wrong value or reset. Only a `State` that a widget reads goes through this path; one that no widget uses compiles to a plain local and starts fresh. A new `perry dev` session starts clean, and a program run without `perry dev` never reads or writes the file.
 
 **What counts as a "relevant" change:**
@@ -225,7 +227,6 @@ cached object bytes while changed modules are parsed and compiled again. See
 [Cache Directory](cache-dir.md) for placement, invalidation, and CI guidance.
 
 **Not yet in scope (V2+):**
-- In-memory AST cache (reuse SWC parses across rebuilds).
 - Full HMR — "fast restart" is the honest target.
 
 ## check

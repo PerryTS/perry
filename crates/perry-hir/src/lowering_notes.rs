@@ -100,6 +100,11 @@ pub(crate) fn program() -> MutexGuard<'static, LoweringNotes> {
     PROGRAM.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// A build of a process that makes several starts: the program has no notes.
+pub fn begin_build() {
+    *program() = LoweringNotes::new();
+}
+
 /// Keep what this thread notes from here on apart.
 pub fn begin_module() {
     MODULE.with(|module| *module.borrow_mut() = Some(LoweringNotes::new()));

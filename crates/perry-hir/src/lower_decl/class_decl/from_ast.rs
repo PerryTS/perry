@@ -25,7 +25,7 @@ pub(crate) fn lower_class_from_ast(
     let class_id = match ctx.lookup_class(name) {
         Some(id) => id,
         None => {
-            let id = ctx.fresh_class();
+            let id = ctx.fresh_class(name);
             ctx.register_class(name.to_string(), id);
             id
         }

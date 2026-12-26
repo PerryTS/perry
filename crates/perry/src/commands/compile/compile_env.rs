@@ -47,6 +47,7 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_CANONICAL_STR_LOCALS",
     "PERRY_CHECK_CONTRACTS",
     "PERRY_CLASS_FIELD_UPDATE",
+    "PERRY_CLASS_ID_BAND",
     "PERRY_CODEGEN_UNITS",
     "PERRY_CODEGEN_UNIT_BYTES",
     "PERRY_CODEGEN_UNIT_LOCALITY",
@@ -766,8 +767,20 @@ const COMPILE_ENV_EXCLUSIONS: &[(&str, &str)] = &[
         "Records what each module read and reports on the records; the output stays the same.",
     ),
     (
+        "PERRY_DEV_SESSION",
+        "Turns the module records of a dev session off; the output stays the same.",
+    ),
+    (
+        "PERRY_DEV_SESSION_MB",
+        "The memory the compiler may hold before a dev session is dropped; the output stays the same.",
+    ),
+    (
         "PERRY_DEV_STATE",
         "Read by the compiled program at run time to restore State values; the compiler never reads it.",
+    ),
+    (
+        "PERRY_DEV_VERIFY",
+        "Compares a rebuild of a dev session with a full build and fails on a difference; the output stays the same.",
     ),
     (
         "PERRY_DEV_VERBOSE",

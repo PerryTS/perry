@@ -907,25 +907,39 @@ fn release_interface(handle: i64) {
     });
 }
 
+/// Appends `text` to `pending` and takes out every complete line, without its
+/// `\n` or `\r\n`. `pending` holds no `\n` between calls, so only `text` is
+/// searched, and the consumed lines leave the buffer in one move.
+fn take_lines(pending: &mut String, text: &str) -> Vec<String> {
+    let mut lines = Vec::new();
+    let (mut start, mut from) = (0, pending.len());
+    pending.push_str(text);
+    while let Some(pos) = pending[from..].find('\n') {
+        let end = from + pos;
+        #[cfg(test)]
+        test_support::count_line_buffer_bytes(pos + 1);
+        let line = &pending[start..end];
+        lines.push(line.strip_suffix('\r').unwrap_or(line).to_owned());
+        start = end + 1;
+        from = start;
+    }
+    #[cfg(test)]
+    test_support::count_line_buffer_bytes(pending.len() - from);
+    if start > 0 {
+        #[cfg(test)]
+        test_support::count_line_buffer_bytes(pending.len() - start);
+        pending.drain(..start);
+    }
+    lines
+}
+
 fn append_custom_input(handle: i64, chunk: f64) {
     let text = value_to_string(chunk);
     // Collect complete lines first, then dispatch outside the state borrow so
     // line delivery (which may resolve a Promise and run JS) doesn't re-enter a
     // held `with_interface_mut` borrow.
-    let mut lines: Vec<String> = Vec::new();
-    let _ = with_interface_mut(handle, |state| {
-        state.pending.push_str(&text);
-        while let Some(pos) = state.pending.find('\n') {
-            let mut line: String = state.pending.drain(..=pos).collect();
-            if line.ends_with('\n') {
-                line.pop();
-            }
-            if line.ends_with('\r') {
-                line.pop();
-            }
-            lines.push(line);
-        }
-    });
+    let lines = with_interface_mut(handle, |state| take_lines(&mut state.pending, &text))
+        .unwrap_or_default();
     deliver_custom_lines(handle, lines, true);
 }
 

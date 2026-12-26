@@ -234,8 +234,12 @@ pub const MIN_STATIC_BAND: u32 = 1024;
 /// a load between 1/8 and 1/4 (lower at the minimum), and only changes size
 /// when the count crosses a power-of-two threshold.
 pub fn static_band_size(count: usize) -> u32 {
+    band_size(count, 4)
+}
+
+fn band_size(count: usize, slots_per_content: usize) -> u32 {
     let want = count
-        .saturating_mul(4)
+        .saturating_mul(slots_per_content)
         .max(MIN_STATIC_BAND as usize)
         .checked_next_power_of_two()
         .unwrap_or(usize::MAX);
@@ -281,6 +285,24 @@ pub fn assign_static_shape_ids<'a>(
 ) -> HashMap<BirthShape, u32> {
     let contents: BTreeSet<&BirthShape> = contents.into_iter().collect();
     let band = static_band_size(contents.len());
+    assign_in_band(contents, band)
+}
+
+/// [`assign_static_shape_ids`] in a band eight times as large, for a build
+/// that is edited and compiled again. At the ordinary load an edit that changes
+/// a class's content takes the slot of another content once in four to eight
+/// edits, and every module that names the displaced id compiles again. The
+/// wider band makes that once in thirty or more; its price is a chunk of the
+/// runtime's by-id store per content.
+pub fn assign_sparse_static_shape_ids<'a>(
+    contents: impl IntoIterator<Item = &'a BirthShape>,
+) -> HashMap<BirthShape, u32> {
+    let contents: BTreeSet<&BirthShape> = contents.into_iter().collect();
+    let band = band_size(contents.len(), 32);
+    assign_in_band(contents, band)
+}
+
+fn assign_in_band(contents: BTreeSet<&BirthShape>, band: u32) -> HashMap<BirthShape, u32> {
     let mut used = vec![false; band as usize];
     let mut ids: HashMap<BirthShape, u32> = HashMap::with_capacity(contents.len());
     for c in contents {

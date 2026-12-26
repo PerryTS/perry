@@ -91,7 +91,7 @@ fn collect_entry(root: &std::path::Path, entry: &std::path::Path) -> anyhow::Res
     let mut ctx = CompilationContext::new(root.to_path_buf());
     ctx.entry_canonical = Some(entry.canonicalize().unwrap());
     let mut visited = HashSet::new();
-    let mut next_class_id: perry_hir::ClassId = 1;
+    let class_ids = perry_hir::ClassIds::sequential(1);
     let progress = VerboseProgress::new(OutputFormat::Text, 0);
 
     collect_modules(
@@ -100,7 +100,7 @@ fn collect_entry(root: &std::path::Path, entry: &std::path::Path) -> anyhow::Res
         &mut visited,
         OutputFormat::Text,
         None,
-        &mut next_class_id,
+        &class_ids,
         false,
         &progress,
         None,
@@ -305,7 +305,7 @@ console.log(got);
     let mut ctx = CompilationContext::new(root.to_path_buf());
     ctx.entry_canonical = Some(entry.canonicalize().unwrap());
     let mut visited = HashSet::new();
-    let mut next_class_id: perry_hir::ClassId = 1;
+    let class_ids = perry_hir::ClassIds::sequential(1);
     let progress = VerboseProgress::new(OutputFormat::Text, 0);
 
     collect_modules(
@@ -314,7 +314,7 @@ console.log(got);
         &mut visited,
         OutputFormat::Text,
         None,
-        &mut next_class_id,
+        &class_ids,
         false,
         &progress,
         None,
@@ -355,7 +355,7 @@ void iterator;
     let mut ctx = CompilationContext::new(dir.path().to_path_buf());
     ctx.entry_canonical = Some(entry.canonicalize().unwrap());
     let mut visited = HashSet::new();
-    let mut next_class_id: perry_hir::ClassId = 1;
+    let class_ids = perry_hir::ClassIds::sequential(1);
     let progress = VerboseProgress::new(OutputFormat::Text, 0);
 
     collect_modules(
@@ -364,7 +364,7 @@ void iterator;
         &mut visited,
         OutputFormat::Text,
         None,
-        &mut next_class_id,
+        &class_ids,
         false,
         &progress,
         None,
@@ -406,7 +406,7 @@ void value;
     let mut ctx = CompilationContext::new(dir.path().to_path_buf());
     ctx.entry_canonical = Some(entry.canonicalize().unwrap());
     let mut visited = HashSet::new();
-    let mut next_class_id: perry_hir::ClassId = 1;
+    let class_ids = perry_hir::ClassIds::sequential(1);
     let progress = VerboseProgress::new(OutputFormat::Text, 0);
 
     collect_modules(
@@ -415,7 +415,7 @@ void value;
         &mut visited,
         OutputFormat::Text,
         None,
-        &mut next_class_id,
+        &class_ids,
         false,
         &progress,
         None,
@@ -508,7 +508,7 @@ console.log(makeValue());
     let mut ctx = CompilationContext::new(alias_parent.to_path_buf());
     ctx.entry_canonical = Some(entry.canonicalize().unwrap());
     let mut visited = HashSet::new();
-    let mut next_class_id: perry_hir::ClassId = 1;
+    let class_ids = perry_hir::ClassIds::sequential(1);
     let progress = VerboseProgress::new(OutputFormat::Text, 0);
 
     collect_modules(
@@ -517,7 +517,7 @@ console.log(makeValue());
         &mut visited,
         OutputFormat::Text,
         None,
-        &mut next_class_id,
+        &class_ids,
         false,
         &progress,
         None,
@@ -607,7 +607,7 @@ fn collect_compile_package(
     ctx.allow_native_library.push(package_name.to_string());
     ctx.entry_canonical = Some(entry.canonicalize().unwrap());
     let mut visited = HashSet::new();
-    let mut next_class_id: perry_hir::ClassId = 1;
+    let class_ids = perry_hir::ClassIds::sequential(1);
     let progress = VerboseProgress::new(OutputFormat::Text, 0);
 
     collect_modules(
@@ -616,7 +616,7 @@ fn collect_compile_package(
         &mut visited,
         OutputFormat::Text,
         None,
-        &mut next_class_id,
+        &class_ids,
         false,
         &progress,
         None,
@@ -640,7 +640,7 @@ fn collect_with_package_policy(
     );
     ctx.entry_canonical = Some(entry.canonicalize().unwrap());
     let mut visited = HashSet::new();
-    let mut next_class_id: perry_hir::ClassId = 1;
+    let class_ids = perry_hir::ClassIds::sequential(1);
     let progress = VerboseProgress::new(OutputFormat::Text, 0);
 
     collect_modules(
@@ -649,7 +649,7 @@ fn collect_with_package_policy(
         &mut visited,
         OutputFormat::Text,
         None,
-        &mut next_class_id,
+        &class_ids,
         false,
         &progress,
         None,
@@ -787,7 +787,7 @@ console.log(tone);
     let mut ctx = CompilationContext::new(root.to_path_buf());
     ctx.entry_canonical = Some(entry.canonicalize().unwrap());
     let mut visited = HashSet::new();
-    let mut next_class_id: perry_hir::ClassId = 1;
+    let class_ids = perry_hir::ClassIds::sequential(1);
     let progress = VerboseProgress::new(OutputFormat::Text, 0);
 
     collect_modules(
@@ -796,7 +796,7 @@ console.log(tone);
         &mut visited,
         OutputFormat::Text,
         None,
-        &mut next_class_id,
+        &class_ids,
         false,
         &progress,
         None,
@@ -822,7 +822,7 @@ fn assert_dynamic_asset_import(source: &str, filename: &str, bytes: &[u8]) {
     let mut ctx = CompilationContext::new(root.to_path_buf());
     ctx.entry_canonical = Some(entry.canonicalize().unwrap());
     let mut visited = HashSet::new();
-    let mut next_class_id: perry_hir::ClassId = 1;
+    let class_ids = perry_hir::ClassIds::sequential(1);
     let progress = VerboseProgress::new(OutputFormat::Text, 0);
     collect_modules(
         &entry,
@@ -830,7 +830,7 @@ fn assert_dynamic_asset_import(source: &str, filename: &str, bytes: &[u8]) {
         &mut visited,
         OutputFormat::Text,
         None,
-        &mut next_class_id,
+        &class_ids,
         false,
         &progress,
         None,
@@ -908,7 +908,7 @@ fn missing_relative_reexport_fails_at_collection() {
         let mut ctx = CompilationContext::new(root.to_path_buf());
         ctx.entry_canonical = Some(path.canonicalize().unwrap());
         let mut visited = HashSet::new();
-        let mut next_class_id: perry_hir::ClassId = 1;
+        let class_ids = perry_hir::ClassIds::sequential(1);
         let progress = VerboseProgress::new(OutputFormat::Json, 0);
         collect_modules(
             &path.to_path_buf(),
@@ -916,7 +916,7 @@ fn missing_relative_reexport_fails_at_collection() {
             &mut visited,
             OutputFormat::Json,
             None,
-            &mut next_class_id,
+            &class_ids,
             false,
             &progress,
             None,
@@ -948,7 +948,7 @@ export async function load() {
     let mut ctx = CompilationContext::new(root.to_path_buf());
     ctx.entry_canonical = Some(entry.canonicalize().unwrap());
     let mut visited = HashSet::new();
-    let mut next_class_id: perry_hir::ClassId = 1;
+    let class_ids = perry_hir::ClassIds::sequential(1);
     let progress = VerboseProgress::new(OutputFormat::Json, 0);
     let error = collect_modules(
         &entry,
@@ -956,7 +956,7 @@ export async function load() {
         &mut visited,
         OutputFormat::Json,
         None,
-        &mut next_class_id,
+        &class_ids,
         false,
         &progress,
         None,
@@ -1036,7 +1036,7 @@ console.log(createWrapper({ ok: true }).ok);
         .insert("native-with-wrapper".to_string());
     ctx.entry_canonical = Some(entry.canonicalize().unwrap());
     let mut visited = HashSet::new();
-    let mut next_class_id: perry_hir::ClassId = 1;
+    let class_ids = perry_hir::ClassIds::sequential(1);
     let progress = VerboseProgress::new(OutputFormat::Text, 0);
 
     collect_modules(
@@ -1045,7 +1045,7 @@ console.log(createWrapper({ ok: true }).ok);
         &mut visited,
         OutputFormat::Text,
         None,
-        &mut next_class_id,
+        &class_ids,
         false,
         &progress,
         None,
@@ -1327,7 +1327,7 @@ console.log(value);
     ctx.compile_packages.insert("glob".to_string());
     ctx.entry_canonical = Some(entry.canonicalize().unwrap());
     let mut visited = HashSet::new();
-    let mut next_class_id: perry_hir::ClassId = 1;
+    let class_ids = perry_hir::ClassIds::sequential(1);
     let progress = VerboseProgress::new(OutputFormat::Text, 0);
 
     collect_modules(
@@ -1336,7 +1336,7 @@ console.log(value);
         &mut visited,
         OutputFormat::Text,
         None,
-        &mut next_class_id,
+        &class_ids,
         false,
         &progress,
         None,
@@ -1433,7 +1433,7 @@ fn package_aliases_apply_to_every_reexport_form() {
     }
     ctx.entry_canonical = Some(entry.canonicalize().unwrap());
     let mut visited = HashSet::new();
-    let mut next_class_id: perry_hir::ClassId = 1;
+    let class_ids = perry_hir::ClassIds::sequential(1);
     let progress = VerboseProgress::new(OutputFormat::Text, 0);
     collect_modules(
         &entry.to_path_buf(),
@@ -1441,7 +1441,7 @@ fn package_aliases_apply_to_every_reexport_form() {
         &mut visited,
         OutputFormat::Text,
         None,
-        &mut next_class_id,
+        &class_ids,
         false,
         &progress,
         None,
@@ -1527,7 +1527,7 @@ fn package_aliases_preserve_reexport_initialization_order() {
         }
         ctx.entry_canonical = Some(entry.canonicalize().unwrap());
         let mut visited = HashSet::new();
-        let mut class_id = 1;
+        let class_ids = perry_hir::ClassIds::sequential(1);
         let progress = VerboseProgress::new(OutputFormat::Text, 0);
         collect_modules(
             &entry,
@@ -1535,7 +1535,7 @@ fn package_aliases_preserve_reexport_initialization_order() {
             &mut visited,
             OutputFormat::Text,
             None,
-            &mut class_id,
+            &class_ids,
             false,
             &progress,
             None,
@@ -1599,7 +1599,7 @@ fn package_aliases_keep_first_request_and_erase_type_only_requests() {
     ctx.package_aliases.insert("second".into(), "to".into());
     ctx.entry_canonical = Some(entry.canonicalize().unwrap());
     let mut visited = HashSet::new();
-    let mut class_id = 1;
+    let class_ids = perry_hir::ClassIds::sequential(1);
     let progress = VerboseProgress::new(OutputFormat::Text, 0);
     collect_modules(
         &entry,
@@ -1607,7 +1607,7 @@ fn package_aliases_keep_first_request_and_erase_type_only_requests() {
         &mut visited,
         OutputFormat::Text,
         None,
-        &mut class_id,
+        &class_ids,
         false,
         &progress,
         None,
@@ -1647,7 +1647,7 @@ fn package_aliases_collect_pruning_case(
     ctx.package_aliases.insert("from".into(), "to".into());
     ctx.entry_canonical = Some(entry.canonicalize().unwrap());
     let mut visited = HashSet::new();
-    let mut class_id = 1;
+    let class_ids = perry_hir::ClassIds::sequential(1);
     let progress = VerboseProgress::new(OutputFormat::Text, 0);
     let mut sources = super::PreparedSources::default();
     super::collect_modules_with_sources(
@@ -1656,7 +1656,7 @@ fn package_aliases_collect_pruning_case(
         &mut visited,
         OutputFormat::Text,
         None,
-        &mut class_id,
+        &class_ids,
         false,
         &progress,
         None,
@@ -1676,7 +1676,7 @@ fn package_aliases_collect_pruning_case(
             &args.compile,
             &mut ctx,
             &mut visited,
-            &mut class_id,
+            &class_ids,
             false,
             &progress,
             None,

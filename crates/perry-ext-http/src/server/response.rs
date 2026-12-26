@@ -1810,15 +1810,6 @@ pub unsafe extern "C" fn js_node_http_res_once(
     handle_to_pointer_f64(response_root.get())
 }
 
-/// Remove one `on` or `once` listener.
-pub(crate) fn remove_listener(handle: i64, event: &str, callback: i64) {
-    use crate::server::request::remove_from;
-    if let Some(sr) = get_handle_mut::<ServerResponse>(handle) {
-        let _ = remove_from(&mut sr.once_listeners, event, callback)
-            || remove_from(&mut sr.listeners, event, callback);
-    }
-}
-
 /// Listeners to fire for `event`: persistent `on` listeners (cloned, retained)
 /// followed by one-shot `once` listeners (removed, so they fire exactly once).
 pub(crate) fn take_event_listeners(sr: &mut ServerResponse, event: &str) -> Vec<i64> {

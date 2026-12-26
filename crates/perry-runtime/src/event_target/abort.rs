@@ -498,12 +498,11 @@ pub extern "C" fn js_abort_signal_any(signals: f64) -> *mut ObjectHeader {
                     elem.get_nanbox_f64().to_bits() as i64,
                 );
             });
-            let abort_evt = create_string_f64("abort");
             let listener = closure.with_mut_ptr::<crate::closure::ClosureHeader, _>(|ptr| {
                 crate::value::js_nanbox_pointer(ptr as i64)
             });
             let source = abort_signal_ptr_from_value(elem.get_nanbox_f64()).unwrap();
-            js_abort_signal_add_listener(source, abort_evt, listener);
+            unsafe { crate::event_target::add_fresh_abort_listener(source, listener) };
         }
     });
     result

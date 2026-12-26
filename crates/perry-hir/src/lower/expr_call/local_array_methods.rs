@@ -1216,7 +1216,7 @@ mod tests {
     // used at the real call site.
     fn test_ctx_with_class(name: &str) -> LoweringContext {
         let mut ctx = LoweringContext::new("union-class-instance-test.ts");
-        let id = ctx.fresh_class();
+        let id = ctx.fresh_class(name);
         ctx.register_class(name.to_string(), id);
         ctx
     }

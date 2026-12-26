@@ -22,7 +22,9 @@ mod factory_specialize;
 mod imul;
 mod loop_helper;
 pub(crate) use loop_helper::Copies as LoopHelperCopies;
-pub use loop_helper::{program_growth, set_frames_named, set_program_growth, ProgramGrowth};
+pub use loop_helper::{
+    program_growth, set_frames_named, set_program_growth, GrowthStep, ProgramGrowth,
+};
 mod numeric_loop;
 mod operand_order;
 mod substitute;
@@ -98,14 +100,15 @@ pub fn inline_functions(
     extra_class_fields: &HashMap<(String, String), String>,
     extra_anon_classes: &HashMap<String, &Class>,
 ) {
-    let mut next_class_id = module.classes.iter().map(|c| c.id).max().unwrap_or(0) + 1;
+    let last = module.classes.iter().map(|c| c.id).max().unwrap_or(0);
+    let class_ids = perry_hir::ClassIds::sequential(last + 1);
     inline_functions_with_class_ids(
         module,
         extra_methods,
         extra_functions,
         extra_class_fields,
         extra_anon_classes,
-        &mut next_class_id,
+        &class_ids,
         true,
     );
 }
@@ -121,9 +124,10 @@ pub fn inline_functions_with_class_ids(
     extra_functions: &dyn FunctionCandidates,
     extra_class_fields: &HashMap<(String, String), String>,
     extra_anon_classes: &HashMap<String, &Class>,
-    next_class_id: &mut u32,
+    class_ids: &perry_hir::ClassIds,
     inline_calls: bool,
 ) {
+    let class_ids = &class_ids.in_module(&module.name);
     cross_module::localize_cross_module_functions(module, extra_functions);
     let first_fresh_id = find_max_local_id_in_module(module).saturating_add(1);
     let span_remaps = crate::source_spans::RemapSession::start(first_fresh_id);
@@ -134,7 +138,7 @@ pub fn inline_functions_with_class_ids(
         extra_methods,
         extra_class_fields,
         extra_anon_classes,
-        next_class_id,
+        class_ids,
         &mut positions,
         inline_calls,
     );
@@ -281,7 +285,7 @@ fn inline_functions_inner(
     extra_methods: &HashMap<(String, String), MethodCandidate>,
     extra_class_fields: &HashMap<(String, String), String>,
     extra_anon_classes: &HashMap<String, &Class>,
-    next_class_id: &mut u32,
+    class_ids: &perry_hir::ModuleClassIds,
     positions: &mut ForeignPositions,
     inline_calls: bool,
 ) {
@@ -434,10 +438,7 @@ fn inline_functions_inner(
             }
             if let Some(src_cls) = extra_anon_classes.get(&name) {
                 let mut cloned = (**src_cls).clone();
-                cloned.id = *next_class_id;
-                *next_class_id = next_class_id
-                    .checked_add(1)
-                    .expect("class identity overflow");
+                cloned.id = class_ids.fresh(&cloned.name);
                 let frame_ids = frame_ids
                     .get_or_insert_with(|| perry_hir::lexical_frames::FrameIds::new(module));
                 perry_hir::lexical_frames::relocated_class(&mut cloned, frame_ids);
@@ -477,7 +478,7 @@ fn inline_functions_inner(
     // The standalone `new Cls()` then works with no args because Cls is now
     // bound to a class with no captures left to bind.
     //
-    factory_specialize::specialize_captured_class_factories(module, next_class_id);
+    factory_specialize::specialize_captured_class_factories(module, class_ids);
 
     // #10455: same-module call sites above are cloned per call site;
     // an EXPORTED factory also needs real per-evaluation identity for
@@ -1296,14 +1297,14 @@ mod tests {
         extra_anon_classes.insert("__AnonShape_bbb".to_string(), &anon_bbb);
         extra_anon_classes.insert("__AnonShape_aaa".to_string(), &anon_aaa);
 
-        let mut next_class_id = 91;
+        let class_ids = perry_hir::ClassIds::sequential(91);
         inline_functions_with_class_ids(
             &mut module,
             &extra_methods,
             &HashMap::<(String, String), FunctionCandidate>::new(),
             &HashMap::new(),
             &extra_anon_classes,
-            &mut next_class_id,
+            &class_ids,
             true,
         );
 
@@ -1313,7 +1314,7 @@ mod tests {
             module.classes.iter().map(|c| c.id).collect::<Vec<_>>(),
             vec![91, 92]
         );
-        assert_eq!(next_class_id, 93);
+        assert_eq!(class_ids.given_since(0), [91, 92]);
         assert_eq!(
             (anon_aaa.id, anon_bbb.id),
             (1, 2),
@@ -1326,7 +1327,7 @@ mod tests {
             &HashMap::<(String, String), FunctionCandidate>::new(),
             &HashMap::new(),
             &extra_anon_classes,
-            &mut next_class_id,
+            &class_ids,
             true,
         );
         assert_eq!(
@@ -1375,17 +1376,18 @@ mod tests {
             });
             module
         }
-        let mut next = 91;
+        let class_ids = perry_hir::ClassIds::sequential(91);
         for expected in [91, 92] {
             let mut module = fixture();
-            factory_specialize::specialize_captured_class_factories(&mut module, &mut next);
+            let ids = class_ids.in_module(&module.name);
+            factory_specialize::specialize_captured_class_factories(&mut module, &ids);
             assert_eq!(module.classes.len(), 3, "factory specialization must run");
             let specialized = module.classes.last().unwrap();
             assert_eq!(specialized.id, expected);
             assert_eq!(specialized.extends, Some(2));
             assert_eq!(specialized.extends_name.as_deref(), Some("Base"));
         }
-        assert_eq!(next, 93);
+        assert_eq!(class_ids.given_since(0), [91, 92]);
     }
 
     #[test]
