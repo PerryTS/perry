@@ -78,6 +78,12 @@
       "why": "TriggerInput<u8> stores only the fixed-cost floor of the nursery-cap ladder in quarters (NURSERY_CAP_SCALE_MIN at start, moved by retune_fixed_cost_scale); a small integer, never an address or NaN-boxed value."
     },
     {
+      "file": "crates/perry-runtime/src/gc/types.rs",
+      "name": "FORWARDING_EPOCH",
+      "verdict": "not_a_gc_pointer",
+      "why": "Counts the forwardings installed on this thread; a small integer, never an address or NaN-boxed value."
+    },
+    {
       "file": "crates/perry-runtime/src/object/global_this/async_generator_state.rs",
       "name": "BIRTH_SHAPE",
       "verdict": "not_a_gc_pointer",
