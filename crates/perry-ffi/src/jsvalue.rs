@@ -429,6 +429,11 @@ unsafe extern "C" {
     /// Number of elements in the array.
     pub fn js_array_length(arr: *const ArrayHeader) -> u32;
 
+    /// Remove the first element with exactly `value`'s bits from an array the
+    /// binding owns, in place and keeping the order; returns 0 when there is
+    /// none. Runs no JS and cannot collect.
+    pub fn js_array_remove_value(arr: *mut ArrayHeader, value: JsValue) -> u32;
+
     /// Write to `index` in-place. No bounds check — caller's
     /// responsibility.
     pub fn js_array_set(arr: *mut ArrayHeader, index: u32, value: JsValue);
