@@ -10,11 +10,13 @@ impl Model {
                 dst,
                 reach,
                 via,
+                named,
                 key,
                 reason,
                 at,
                 to,
             } => {
+                let (via, key) = (via.get(), Key::of_parts(named, key));
                 let mut from = Vec::new();
                 let mut from_reach = Vec::new();
                 let mut top = false;

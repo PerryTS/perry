@@ -209,7 +209,7 @@ fn proxy_symbol_descriptor_replays_when_target_becomes_callable() {
     let value = m.node_l("value");
     m.add_tok(set, px);
     let reason = m.reason("define property");
-    let c = Cons::DefineAnyKey {
+    let c = m.define_rule(crate::model::DefineAny {
         o,
         key,
         get,
@@ -219,7 +219,7 @@ fn proxy_symbol_descriptor_replays_when_target_becomes_callable() {
         site: u32::MAX,
         accessor: true,
         desc: NO_NODE,
-    };
+    });
     for n in [o, key, get, set] {
         m.cons(n, c);
     }

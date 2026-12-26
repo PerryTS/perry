@@ -823,6 +823,60 @@ pub struct DefineAny {
     pub desc: NodeId,
 }
 
+impl Model {
+    /// The rule of define `d` (`Model::define_any` reads it back).
+    pub fn define_rule(&mut self, d: DefineAny) -> Cons {
+        // A data define has a site of its own, an accessor define none.
+        debug_assert_eq!(d.accessor, d.site == u32::MAX);
+        if !d.accessor {
+            let r = self.define_reasons.insert(d.site, d.reason);
+            debug_assert!(r.is_none_or(|r| r == d.reason));
+        }
+        Cons::DefineAnyKey {
+            o: d.o,
+            key: d.key,
+            value: d.value,
+            get: d.get,
+            set: d.set,
+            at: if d.accessor { d.reason } else { d.site },
+            accessor: d.accessor,
+            desc: d.desc,
+        }
+    }
+
+    /// The define a `Cons::DefineAnyKey` stands for.
+    pub fn define_any(&self, c: &Cons) -> Option<DefineAny> {
+        let Cons::DefineAnyKey {
+            o,
+            key,
+            value,
+            get,
+            set,
+            at,
+            accessor,
+            desc,
+        } = *c
+        else {
+            return None;
+        };
+        let (site, reason) = match accessor {
+            true => (u32::MAX, at),
+            false => (at, self.define_reasons[&at]),
+        };
+        Some(DefineAny {
+            o,
+            key,
+            value,
+            get,
+            set,
+            site,
+            reason,
+            accessor,
+            desc,
+        })
+    }
+}
+
 impl DefineAny {
     /// One define: its key node and its own `get` node (each define site
     /// reads its descriptor's `get` into a node of its own).
@@ -1098,6 +1152,21 @@ pub enum EnumFiled {
 }
 
 impl Key {
+    /// Whether the key is one name, and its atom or shape.
+    pub fn parts(self) -> (bool, u32) {
+        match self {
+            Key::Named(a) => (true, a),
+            Key::Any(s) => (false, s),
+        }
+    }
+
+    pub fn of_parts(named: bool, key: u32) -> Self {
+        match named {
+            true => Key::Named(key),
+            false => Key::Any(key),
+        }
+    }
+
     /// A computed key of no known shape.
     pub const fn any() -> Key {
         Key::Any(0)
@@ -2161,6 +2230,8 @@ pub struct Model {
     pub tmpls: Vec<Template>,
     pub funcs: Vec<FuncInfo>,
     pub nodes: NodeVec<Node>,
+    /// The reason of each data define site (`Model::define_any`).
+    pub define_reasons: FxHashMap<SiteId, u32>,
     pub node_names: Vec<String>,
     pub labels: NodeVec<&'static str>,
     /// Points-to entries ever inserted (work bound; see `max_pts`).

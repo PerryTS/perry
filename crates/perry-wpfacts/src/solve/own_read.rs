@@ -767,16 +767,7 @@ impl Model {
                 }
             }
             let up = self.proto_node(t);
-            self.cons(
-                up,
-                Cons::EnumKeyStore {
-                    o,
-                    src,
-                    site,
-                    from: Some(t),
-                    copy: None,
-                },
-            );
+            self.cons(up, Cons::enum_key_store(o, src, site, Some(t), None));
         }
     }
 

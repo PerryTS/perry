@@ -21,13 +21,15 @@ impl Model {
         self.store_flows.entry((f, i, reach, via, key)).or_default();
         if self.store_out_done.insert((src, f, i, reach, via, key, to)) {
             let reason = self.reason("stored into another unit's value");
+            let (named, key) = key.parts();
             self.cons(
                 src,
                 Cons::StoreOut {
                     f,
                     dst: i,
                     reach,
-                    via,
+                    via: via.into(),
+                    named,
                     key,
                     reason,
                     at: t,

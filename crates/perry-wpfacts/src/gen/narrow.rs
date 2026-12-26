@@ -2313,7 +2313,7 @@ pub(crate) enum Presence {
     /// reaches `%Error.prototype%`, while the global holds the intrinsic
     /// constructor. Rule NOT-INSTANCE: the same for `Array` and `Date`
     /// (`ns`).
-    NotInstance(crate::model::BuiltinNs),
+    NotInstance(&'static crate::model::BuiltinNs),
     /// Rule R-IDX-MEMBER (`Cons::MemberOf`): `A.indexOf(local)` found an
     /// index, or `A.includes(local)` (`true`) was true: one of the values
     /// an index read of the binding `A` gives.
@@ -2742,9 +2742,9 @@ fn implied_w<'p>(
                 } if matches!(object.as_ref(), Expr::GlobalGet(0)) => match property.as_str() {
                     "ArrayBuffer" => Some(Presence::NotBuffer(false)),
                     "SharedArrayBuffer" => Some(Presence::NotBuffer(true)),
-                    "Error" => Some(Presence::NotInstance(BuiltinNs::Error)),
-                    "Array" if not_instance_on() => Some(Presence::NotInstance(BuiltinNs::Array)),
-                    "Date" if not_instance_on() => Some(Presence::NotInstance(BuiltinNs::Date)),
+                    "Error" => Some(Presence::NotInstance(&BuiltinNs::Error)),
+                    "Array" if not_instance_on() => Some(Presence::NotInstance(&BuiltinNs::Array)),
+                    "Date" if not_instance_on() => Some(Presence::NotInstance(&BuiltinNs::Date)),
                     _ => None,
                 },
                 _ => None,
