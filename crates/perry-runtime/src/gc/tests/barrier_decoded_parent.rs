@@ -510,3 +510,27 @@ fn slot_store_obligations_remember_old_parents() {
     }
     reset_remembered_set();
 }
+
+#[test]
+fn bulk_concat_into_an_old_array_remembers_its_young_elements() {
+    let _guard = GcTestIsolationGuard::new();
+    reset_remembered_set();
+    clear_marks();
+    let (old_arr, _) = unsafe { alloc_old_test_array(4) };
+    unsafe { (*old_arr).length = 0 };
+    let mut src = crate::array::js_array_alloc(4);
+    for _ in 0..4 {
+        let young = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
+        src = crate::array::js_array_push_f64(src, f64::from_bits(ptr_bits(young)));
+    }
+    let out = crate::array::js_array_concat(old_arr, src);
+    assert_eq!(out, old_arr, "test premise: the old destination had room");
+    let header = unsafe { header_from_user_ptr(out as *const u8) };
+    unsafe { crate::gc::mark_state::set_marked(header) };
+    let stats = verify_old_to_young_edges_covered();
+    assert!(stats.checked_old_to_young_edges >= 4);
+    assert_eq!(stats.missing_edges, 0);
+    unsafe { crate::gc::mark_state::clear_marked(header) };
+    clear_marks();
+    remembered_set_clear();
+}
