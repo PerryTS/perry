@@ -438,8 +438,6 @@ fn initialize_open_state(owner: f64, state: f64) {
         "identityHost",
         "identityAccepted",
         "identityRefused",
-        "session",
-        "sessionSupplied",
         "sessionReused",
         "tlsConnected",
         "cipher",

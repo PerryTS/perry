@@ -33,7 +33,7 @@ pub(crate) mod object;
 #[cfg(test)]
 pub(crate) use in_flight::InFlightRequest;
 pub(crate) use in_flight::{
-    abort_disconnected_requests, finalize_or_park_request, finalize_request_handles_deferred,
+    abort_disconnected_requests, finalize_or_park_request, finalize_request_handles,
     has_in_flight_requests, reap_in_flight_requests, response_writable_ended,
 };
 pub(crate) mod deferred_events;
@@ -1114,11 +1114,7 @@ pub extern "C" fn js_node_http_server_close_all_connections(handle: i64) {
     signal_connections_close(handle, false);
     // Parked async requests on the destroyed connections can never flush
     // a response (their connection is gone) — drop them now so `has_in_flight_requests()`
-    // doesn't pin the event loop for the 300s grace window. The response
-    // never ended, so a handler still suspended on a slow `await` could
-    // resume and write through the bare id; defer recycling that id until the
-    // retirement grace deadline (same use-after-recycle guard as the reaper's
-    // peer-gone path) so a late write hits an empty slot, not a recycled one.
+    // doesn't pin the event loop.
     let roots = perry_ffi::TransientRootScope::enter();
     // Rooted as soon as they leave the server: no allocation in between.
     let parked: Vec<_> = with_base_server_mut(handle, |s| std::mem::take(&mut s.in_flight))
@@ -1128,17 +1124,12 @@ pub extern "C" fn js_node_http_server_close_all_connections(handle: i64) {
             let owner = object::value(handle);
             let (request, response) = e.values(owner);
             e.release(owner);
-            (
-                roots.root_nanbox(request),
-                roots.root_nanbox(response),
-                e.recycle_deadline(),
-            )
+            (roots.root_nanbox(request), roots.root_nanbox(response))
         })
         .collect();
-    for (req, res, deadline) in parked {
-        let recycle_deadline =
-            (!response_writable_ended(object_handle(res.get()))).then_some(deadline);
-        finalize_request_handles_deferred(req.get(), res.get(), recycle_deadline);
+    for (req, res) in parked {
+        let answered = response_writable_ended(object_handle(res.get()));
+        finalize_request_handles(req.get(), res.get(), answered);
     }
 }
 

@@ -1,10 +1,6 @@
 // Async responses remain owned by their server until res.end() or transport
 // teardown. requestTimeout belongs to incomplete request decoding, never
-// response age. The retirement grace below only protects a dropped legacy
-// response id from a suspended handler's late write; it starts when that
-// response is retired.
-
-use std::time::{Duration, Instant};
+// response age.
 
 use perry_ffi::TransientRootScope;
 
@@ -22,10 +18,7 @@ pub(crate) struct InFlightRequest {
     pub(crate) request: f64,
     /// The response object word.
     pub(crate) response: f64,
-    /// Quarantine duration after a peer/force close with an unfinished
-    /// response. It is not an active-response expiration deadline.
     exchange_slot: Option<usize>,
-    retire_grace: Duration,
 }
 
 #[cfg(test)]
@@ -36,7 +29,6 @@ impl InFlightRequest {
             request: f64::from_bits(crate::server::types::TAG_UNDEFINED),
             response,
             exchange_slot: None,
-            retire_grace: Duration::ZERO,
         }
     }
 }
@@ -53,12 +45,6 @@ impl InFlightRequest {
             exchanges::release(owner, slot);
         }
     }
-
-    pub(super) fn recycle_deadline(&self) -> Instant {
-        Instant::now()
-            .checked_add(self.retire_grace)
-            .unwrap_or_else(Instant::now)
-    }
 }
 
 /// True iff `res.end()` has flushed the response (or its state is already
@@ -73,52 +59,37 @@ pub(crate) fn response_writable_ended(response_handle: i64) -> bool {
         .unwrap_or(true)
 }
 
-/// Free the per-request request + response handles. Mirrors the tail of
-/// the synchronous-handler path in `process_pending`. The response is ended
-/// (or about to be, via synthesize), so its id takes the one-tick fast path.
-fn finalize_request_handles(request: f64, response: f64) {
-    finalize_request_handles_deferred(request, response, None);
-}
-
-/// Free the per-request handles. A heap response has no id: closing its
-/// payload is its whole teardown, and a late write finds a closed payload.
-/// For a legacy response id, `recycle_deadline` is `Some` only when the
-/// response is being finalized WITHOUT having ended (the reaper's
-/// peer-disconnect / server-force-close paths) — its id is then held in the
-/// deadline-gated quarantine through the request's grace window so a
-/// long-suspended handler that resumes and writes hits an empty slot rather
-/// than a recycled response (see `perry_ffi::drop_handle_until`). The request
-/// is closed here first, then retired: JS may keep reading it, and its payload
+/// Free the per-request handles. `answered` is false when the peer or the
+/// server ended the connection first.
+///
+/// A handler that still holds the response can call it at any time, so its id
+/// is not reissued while a JS value names it: `perry_ffi::drop_handle` leaves
+/// that to a full trace, and a late call finds no payload. The request is
+/// closed here first, then retired: JS may keep reading it, and its payload
 /// lives until no value names it.
-pub(crate) fn finalize_request_handles_deferred(
-    request: f64,
-    response: f64,
-    recycle_deadline: Option<Instant>,
-) {
+pub(crate) fn finalize_request_handles(request: f64, response: f64, answered: bool) {
     // Closing the request can run JS (its `'close'`, a heap request's dump):
     // both words are re-read after it.
     let roots = TransientRootScope::enter();
     let request = roots.root_nanbox(request);
     let response = roots.root_nanbox(response);
     crate::server::http2_server::server_stream::detach_exchange(object_handle(response.get()));
-    if recycle_deadline.is_none() {
+    if answered {
         end_unread(object_handle(request.get()));
     }
     close_incoming_message(object_handle(request.get()));
     retire_incoming_message(object_handle(request.get()));
-    retire_response(object_handle(response.get()), recycle_deadline);
+    retire_response(object_handle(response.get()));
 }
 
 /// Release a finished or abandoned response.
-pub(crate) fn retire_response(response_handle: i64, recycle_deadline: Option<Instant>) {
-    if !is_legacy_response_handle(response_handle) {
+pub(crate) fn retire_response(response_handle: i64) {
+    if is_legacy_response_handle(response_handle) {
+        perry_ffi::drop_handle(response_handle);
+    } else {
+        // A heap response has no id: closing its payload is its whole teardown.
         crate::server::response_payload::close(response_handle);
-        return;
     }
-    match recycle_deadline {
-        Some(deadline) => perry_ffi::drop_handle_until(response_handle, deadline),
-        None => perry_ffi::drop_handle(response_handle),
-    };
 }
 
 /// True iff any request is parked awaiting an async handler — keeps the
@@ -197,14 +168,10 @@ pub(crate) fn reap_in_flight_requests() {
     for owner in servers {
         let mut index = 0;
         loop {
-            let Some(((request, response), deadline)) =
-                with_base_server(object_handle(owner.get()), |s| {
-                    s.in_flight
-                        .get(index)
-                        .map(|e| (e.values(owner.get()), e.recycle_deadline()))
-                })
-                .flatten()
-            else {
+            let Some((request, response)) = with_base_server(object_handle(owner.get()), |s| {
+                s.in_flight.get(index).map(|e| e.values(owner.get()))
+            })
+            .flatten() else {
                 break;
             };
             // Reading a response's fields below can allocate, or run a getter.
@@ -242,7 +209,7 @@ pub(crate) fn reap_in_flight_requests() {
                 {
                     removed.release(owner.get());
                 }
-                to_finalize.push((request, response, (!ended).then_some(deadline)));
+                to_finalize.push((request, response, ended));
             } else {
                 if peer_gone && !closed {
                     to_close.push(roots.root_nanbox(response.get()));
@@ -266,8 +233,8 @@ pub(crate) fn reap_in_flight_requests() {
         crate::server::response::close_abandoned_response(object_handle(response.get()));
     }
     // Retire after the walk; teardown can deliver close callbacks.
-    for (req, res, recycle_deadline) in to_finalize {
-        finalize_request_handles_deferred(req.get(), res.get(), recycle_deadline);
+    for (req, res, answered) in to_finalize {
+        finalize_request_handles(req.get(), res.get(), answered);
     }
 }
 
@@ -285,20 +252,13 @@ pub(crate) fn finalize_or_park_request(pending: &HttpPendingRequest) {
     if response_writable_ended(object_handle(response.get()))
         && crate::server::response::response_close_emitted(object_handle(response.get()))
     {
-        finalize_request_handles(request.get(), response.get());
+        finalize_request_handles(request.get(), response.get(), true);
         return;
     }
-    // Keep the existing late-write retirement grace. Disabled receiving
-    // timeouts still use a finite quarantine after explicit teardown.
-    let grace_ms = with_base_server(object_handle(owner.get()), |s| s.request_timeout)
-        .filter(|t| *t > 0.0)
-        .unwrap_or(300_000.0);
-    let retire_grace = Duration::from_millis(grace_ms as u64);
     let mut entry = InFlightRequest {
         exchange_slot: None,
         request: request.get(),
         response: response.get(),
-        retire_grace,
     };
     if object::state(object_handle(owner.get())).is_some() {
         entry.exchange_slot = Some(exchanges::save(owner, entry.request, entry.response));
@@ -316,7 +276,6 @@ pub(crate) fn finalize_or_park_request(pending: &HttpPendingRequest) {
                 crate::server::response::response_socket(object_handle(response.get())),
             ));
         }
-        let deadline = Instant::now().checked_add(retire_grace);
-        finalize_request_handles_deferred(request.get(), response.get(), deadline);
+        finalize_request_handles(request.get(), response.get(), false);
     }
 }

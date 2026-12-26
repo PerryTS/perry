@@ -144,7 +144,6 @@ pub struct AgentHandle {
     /// Node: one Agent, server name, port and set of TLS options each.
     pub(crate) tls_sessions: HashMap<String, TlsSessionEntry>,
     pub tls_session_order: VecDeque<String>,
-    pub next_tls_session: u64,
     /// HTTPS options supplied to the Agent constructor. Request-local
     /// options override these before verifier/session selection.
     pub(crate) tls_defaults: crate::tls_client::TlsOptions,
@@ -175,7 +174,6 @@ impl Default for AgentHandle {
             max_cached_sessions: 100.0,
             tls_sessions: HashMap::new(),
             tls_session_order: VecDeque::new(),
-            next_tls_session: 0,
             tls_defaults: crate::tls_client::TlsOptions::default(),
         }
     }

@@ -137,6 +137,12 @@ pub(crate) trait TlsSessionOps {
     fn take_output(&mut self) -> Vec<u8>;
     fn take_plaintext(&mut self) -> Vec<u8>;
     fn failure(&self) -> Option<&str>;
+    fn export_keying_material(
+        &self,
+        length: usize,
+        label: &[u8],
+        context: Option<&[u8]>,
+    ) -> Result<Vec<u8>, perry_tls_session::exporter::ExportError>;
     fn other_host(&self) -> Option<crate::turnloop_tls::OtherHost>;
     fn handshake_facts(
         &self,

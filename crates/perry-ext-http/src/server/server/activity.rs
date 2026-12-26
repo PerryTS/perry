@@ -197,7 +197,7 @@ mod tests {
 
     #[test]
     fn a_finished_exchange_keeps_its_request_readable_and_removes_its_response() {
-        use super::super::in_flight::finalize_request_handles_deferred;
+        use super::super::in_flight::finalize_request_handles;
         use crate::server::request::IncomingMessage;
         use crate::server::response::ServerResponse;
         let mut message = IncomingMessage::new(
@@ -212,10 +212,10 @@ mod tests {
         message.listeners.insert("data".into(), vec![1]);
         let request = perry_ffi::register_handle(message);
         let response = perry_ffi::register_handle(ServerResponse::new());
-        finalize_request_handles_deferred(
+        finalize_request_handles(
             crate::server::request::handle_to_pointer_f64(request),
             crate::server::request::handle_to_pointer_f64(response),
-            None,
+            true,
         );
         let message = crate::server::request::message(request)
             .expect("the collector, not the exchange, releases the request");
@@ -224,6 +224,54 @@ mod tests {
         assert!(message.listeners.is_empty() && message.body_bytes.is_empty());
         assert!(!perry_ffi::handle_exists(response));
         assert!(perry_ffi::drop_handle(request));
+    }
+
+    #[test]
+    fn a_cancelled_exchange_gives_its_ids_back_once_no_value_names_them() {
+        use super::super::in_flight::finalize_request_handles;
+        use crate::server::request::{message, timer_response, IncomingMessage};
+        use crate::server::response::ServerResponse;
+        use perry_ffi::handle_lifecycle::{is_parked, observe_for_tests, trace_phase_for_tests};
+        let boxed = |id: i64| crate::server::request::handle_to_pointer_f64(id);
+        let mut request = IncomingMessage::new(
+            "GET".into(),
+            "/".into(),
+            Default::default(),
+            Vec::new(),
+            Vec::new(),
+            String::new(),
+            0,
+        );
+        request.http2_compat = true;
+        let request = perry_ffi::register_handle(request);
+        let response = perry_ffi::register_handle(ServerResponse::new());
+        crate::server::request::message_mut(request)
+            .unwrap()
+            .h2_response = response;
+        finalize_request_handles(boxed(request), boxed(response), false);
+
+        // A held request does not name the response, whose id can be another's.
+        assert_eq!(message(request).unwrap().h2_response, 0);
+        assert_eq!(timer_response(request), None);
+
+        let trace = |held: &[i64]| {
+            trace_phase_for_tests(0);
+            for &id in held {
+                assert!(observe_for_tests(boxed(id).to_bits()));
+            }
+            trace_phase_for_tests(1);
+        };
+        for _ in 0..3 {
+            trace(&[response]);
+        }
+        assert!(is_parked(response), "a handler still holds the response");
+        assert!(
+            !perry_ffi::handle_exists(response),
+            "a late call finds nothing"
+        );
+        assert!(!is_parked(request) && !perry_ffi::handle_exists(request));
+        trace(&[]);
+        assert!(!is_parked(response), "nothing names the id any more");
     }
 }
 

@@ -8,7 +8,7 @@
 //! An export that needs more states it in its own `# Safety` section.
 #![deny(unsafe_op_in_unsafe_fn)]
 #![allow(clippy::missing_safety_doc)]
-use perry_ffi::{alloc_buffer, alloc_string, JsValue, StringHeader, TransientRootScope};
+use perry_ffi::{alloc_string, JsValue, StringHeader, TransientRootScope};
 mod bun_tcp;
 mod ip;
 mod native_dispatch;

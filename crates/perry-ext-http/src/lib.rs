@@ -891,8 +891,7 @@ pub(crate) fn note_tls_metadata(request: Handle, socket: &perry_ffi::TransientRo
             .as_ref()
             .and_then(url::Url::port_or_known_default)
             .unwrap_or(443);
-        let (session_id, reused) =
-            agent::tls_session_for_request(agent_handle, &agent_key, server_port);
+        let reused = agent::tls_session_for_request(agent_handle, &agent_key, server_port);
         let servername = tls.servername.as_ref().or(fallback_servername.as_ref());
         let (servername_ptr, servername_len) = servername
             .map(|value| (value.as_ptr(), value.len()))
@@ -908,7 +907,6 @@ pub(crate) fn note_tls_metadata(request: Handle, socket: &perry_ffi::TransientRo
             servername_len,
             peer_certificate_cn_ptr,
             peer_certificate_cn_len,
-            session_id,
         );
         if !reused {
             agent::emit_client_keylog(request, socket);
