@@ -222,8 +222,8 @@ pub struct BudgetProbe {
 /// than the whole budget still runs, alone. Memory in flight therefore never
 /// exceeds the budget unless a single job's estimate does.
 ///
-/// Priority: a unit worker of a module that is already running
-/// ([`Self::acquire_while`]) goes before a module job that has not started
+/// Priority: a unit worker or lowering helper of a module that is already
+/// running ([`Self::acquire_while`]) goes before a module job that has not started
 /// ([`Self::acquire`]). A started module is on some path to the end of the
 /// compile, and its remaining units are the only work that shortens it; a
 /// new small module can always run later.
@@ -240,7 +240,7 @@ struct BudgetState {
     cpus_free: usize,
     memory_free: u64,
     grants: usize,
-    /// Unit workers waiting for a grant; module jobs wait while any do.
+    /// Unit workers and lowering helpers waiting for a grant; module jobs wait while any do.
     priority_waiting: usize,
 }
 
@@ -369,10 +369,10 @@ impl CodegenBudget {
         }
     }
 
-    /// A unit worker of a running module: wait, ahead of module jobs, for
+    /// A unit worker or lowering helper of a running module: wait, ahead of module jobs, for
     /// one CPU slot and `memory`, and give up (returning `None`) once
     /// `keep_waiting` turns false — when the module has no unclaimed unit
-    /// left. `keep_waiting` is re-checked at least every few milliseconds, so
+    /// (or callable) left. `keep_waiting` is re-checked at least every few milliseconds, so
     /// it need not signal this budget.
     pub fn acquire_while(
         &self,
@@ -403,11 +403,12 @@ impl CodegenBudget {
         grant
     }
 
-    /// Admit an extra lowering worker only when a CPU and its scratch memory
-    /// are immediately available. Never wait while holding a module grant.
-    pub(crate) fn try_acquire(&self, memory: u64) -> Option<BudgetGrant<'_>> {
-        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        self.try_take(&mut state, memory)
+    /// Have every waiter look at its condition now: what an
+    /// [`Self::acquire_while`] waits for is no longer needed.
+    pub(crate) fn recheck_waiting(&self) {
+        // Under the lock, so a waiter that has just looked is asleep already.
+        let _state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        self.freed.notify_all();
     }
 
     #[cfg(test)]

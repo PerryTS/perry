@@ -2362,3 +2362,4 @@ fn llvm_metadata_string(text: &str) -> String {
 }
 
 mod callable;
+pub(crate) use callable::{CallableModuleInput, CallableModuleOutput};

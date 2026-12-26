@@ -1,0 +1,1 @@
+Compiling a program with one very large module takes less time on a machine with free CPU cores: threads that help lower that module now join when a core becomes free, instead of only when one is free at its start. The output does not change.

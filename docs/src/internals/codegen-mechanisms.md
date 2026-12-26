@@ -92,11 +92,14 @@ shape even when the application bundle legitimately has no eligible sites.
 ## Parallel callable lowering
 
 Groups of at least 64 independent callable items can lower on isolated worker
-modules and string pools. The default is at most four workers, subject to the
-existing CPU/memory budget. Additional worker grants are nonblocking; unavailable
-capacity reduces concurrency. `PERRY_LOWERING_JOBS=1` selects the original serial
-path for comparisons. A positive higher value requests that many workers, still
-subject to budget admission and group size.
+modules and string pools. The module's own thread lowers from the front of the
+list as the serial loop does; helpers take groups from the back. A helper holds a
+CPU slot and its memory from the compile's budget, so there are never more running
+threads than slots. While every slot is taken one helper waits, and it joins when a
+slot becomes free, ahead of modules that have not started. The default is at most
+eight threads for a module (four where no budget is installed).
+`PERRY_LOWERING_JOBS=1` selects the serial path for comparisons. A higher value
+allows that many threads, still subject to budget admission and group size.
 
 Worker results merge in source order, including generated symbols, function
 facts, layout requests and numbered alias metadata. Optimization reports,
