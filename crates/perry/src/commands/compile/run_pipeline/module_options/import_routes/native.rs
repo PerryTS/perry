@@ -2,6 +2,7 @@
 
 use super::super::*;
 use super::ImportRoutes;
+use crate::commands::compile::resolve::edges::ReexportEnd;
 
 /// #5916: how many `export { X } from "src"` hops to follow when resolving an
 /// imported name back to the module that actually declares it. Barrel chains in
@@ -12,6 +13,110 @@ const MAX_REEXPORT_HOPS: usize = 16;
 mod named;
 mod namespace;
 mod reexport;
+
+/// Where the scan for a `NamespaceReExport` of `name`, imported from `module`
+/// at `path`, starts. That follows from the graph alone, so each `(path, name)` is walked once
+/// for all importers and all preparations.
+fn namespace_scan_start(
+    env: &ModuleOptionsEnv<'_>,
+    module: Option<&perry_hir::Module>,
+    path: &str,
+    name: &str,
+) -> ReexportEnd {
+    env.namespace_starts
+        .get_or_find(path, name, || walk_reexports(env, module, path, name))
+}
+
+fn walk_reexports(
+    env: &ModuleOptionsEnv<'_>,
+    source_module: Option<&perry_hir::Module>,
+    path: &str,
+    name: &str,
+) -> ReexportEnd {
+    let mut ns_scan_hir = source_module;
+    let mut ns_scan_path = None;
+    let mut ns_scan_name = name.to_owned();
+    for _ in 0..MAX_REEXPORT_HOPS {
+        let Some(hir) = ns_scan_hir else { break };
+        let importer = ns_scan_path.as_deref().unwrap_or(Path::new(path));
+        // Already the declaring module — nothing to follow.
+        if hir.exports.iter().any(|e| {
+            matches!(
+                e,
+                perry_hir::Export::NamespaceReExport { name, .. }
+                    if *name == ns_scan_name
+            )
+        }) {
+            break;
+        }
+        // Follow either an explicit named re-export or an
+        // `export *` barrel whose target owns this name. The
+        // latter is how Effect and OpenCode expose namespace
+        // values through public entry points.
+        let named_hop = hir.exports.iter().find_map(|e| match e {
+            perry_hir::Export::ReExport {
+                source,
+                imported,
+                exported,
+            } if *exported == ns_scan_name => Some((source.clone(), imported.clone())),
+            _ => None,
+        });
+        let export_all_hop = || {
+            hir.exports.iter().find_map(|e| {
+                let perry_hir::Export::ExportAll { source } = e else {
+                    return None;
+                };
+                let (target_path, _) = env.edges.resolve(source, importer)?;
+                let target = target_path.to_string_lossy().to_string();
+                env.all_module_exports
+                    .get(&target)
+                    .is_some_and(|exports| exports.contains_key(&ns_scan_name))
+                    .then(|| (source.clone(), ns_scan_name.clone()))
+            })
+        };
+        // `import { X } from "m"; export { X }` re-exports X
+        // exactly as `export { X } from "m"` does, but lowers to
+        // an Import plus `Export::Named`, which neither arm above
+        // matches — so the scan stopped one module short of a
+        // `NamespaceReExport` origin and the local was never
+        // classified as a namespace.
+        let named_import_hop = || {
+            let local = hir.exports.iter().find_map(|e| match e {
+                perry_hir::Export::Named { local, exported } if *exported == ns_scan_name => {
+                    Some(local.as_str())
+                }
+                _ => None,
+            })?;
+            hir.imports.iter().find_map(|import| {
+                if import.type_only || import.runtime_erased {
+                    return None;
+                }
+                import.specifiers.iter().find_map(|spec| match spec {
+                    perry_hir::ImportSpecifier::Named {
+                        imported,
+                        local: import_local,
+                    } if import_local == local => Some((import.source.clone(), imported.clone())),
+                    _ => None,
+                })
+            })
+        };
+        let Some((hop_src, hop_imported)) =
+            named_hop.or_else(export_all_hop).or_else(named_import_hop)
+        else {
+            break;
+        };
+        let Some((hop_path, _)) = env.edges.resolve(&hop_src, importer) else {
+            break;
+        };
+        let Some(hop_hir) = env.ctx.native_modules.get(&hop_path) else {
+            break;
+        };
+        ns_scan_path = Some(hop_path);
+        ns_scan_hir = Some(hop_hir);
+        ns_scan_name = hop_imported;
+    }
+    (ns_scan_path, ns_scan_name)
+}
 
 pub(super) fn add(
     env: &ModuleOptionsEnv<'_>,
@@ -281,96 +386,15 @@ pub(super) fn add(
             // it declares it with. When no hop applies (the overwhelmingly
             // common case) this leaves the scan target exactly where it was,
             // so behaviour is unchanged.
-            let mut ns_scan_hir = source_module;
-            let mut ns_scan_path = resolved_path_str.clone();
-            let mut ns_scan_name = exported_name.clone();
-            for _ in 0..MAX_REEXPORT_HOPS {
-                let Some(hir) = ns_scan_hir else { break };
-                // Already the declaring module — nothing to follow.
-                if hir.exports.iter().any(|e| {
-                    matches!(
-                        e,
-                        perry_hir::Export::NamespaceReExport { name, .. }
-                            if *name == ns_scan_name
-                    )
-                }) {
-                    break;
-                }
-                // Follow either an explicit named re-export or an
-                // `export *` barrel whose target owns this name. The
-                // latter is how Effect and OpenCode expose namespace
-                // values through public entry points.
-                let named_hop = hir.exports.iter().find_map(|e| match e {
-                    perry_hir::Export::ReExport {
-                        source,
-                        imported,
-                        exported,
-                    } if *exported == ns_scan_name => Some((source.clone(), imported.clone())),
-                    _ => None,
-                });
-                let export_all_hop = || {
-                    hir.exports.iter().find_map(|e| {
-                        let perry_hir::Export::ExportAll { source } = e else {
-                            return None;
-                        };
-                        let (target_path, _) = env
-                            .edges
-                            .resolve(source, std::path::Path::new(&ns_scan_path))?;
-                        let target = target_path.to_string_lossy().to_string();
-                        all_module_exports
-                            .get(&target)
-                            .is_some_and(|exports| exports.contains_key(&ns_scan_name))
-                            .then(|| (source.clone(), ns_scan_name.clone()))
-                    })
-                };
-                // `import { X } from "m"; export { X }` re-exports X
-                // exactly as `export { X } from "m"` does, but lowers to
-                // an Import plus `Export::Named`, which neither arm above
-                // matches — so the scan stopped one module short of a
-                // `NamespaceReExport` origin and the local was never
-                // classified as a namespace.
-                let named_import_hop = || {
-                    let local = hir.exports.iter().find_map(|e| match e {
-                        perry_hir::Export::Named { local, exported }
-                            if *exported == ns_scan_name =>
-                        {
-                            Some(local.as_str())
-                        }
-                        _ => None,
-                    })?;
-                    hir.imports.iter().find_map(|import| {
-                        if import.type_only || import.runtime_erased {
-                            return None;
-                        }
-                        import.specifiers.iter().find_map(|spec| match spec {
-                            perry_hir::ImportSpecifier::Named {
-                                imported,
-                                local: import_local,
-                            } if import_local == local => {
-                                Some((import.source.clone(), imported.clone()))
-                            }
-                            _ => None,
-                        })
-                    })
-                };
-                let Some((hop_src, hop_imported)) =
-                    named_hop.or_else(export_all_hop).or_else(named_import_hop)
-                else {
-                    break;
-                };
-                let Some((hop_path, _)) = env
-                    .edges
-                    .resolve(&hop_src, std::path::Path::new(&ns_scan_path))
-                else {
-                    break;
-                };
-                let Some(hop_hir) = ctx.native_modules.get(&hop_path) else {
-                    break;
-                };
-                ns_scan_path = hop_path.to_string_lossy().to_string();
-                ns_scan_hir = Some(hop_hir);
-                ns_scan_name = hop_imported;
-            }
+            let (ns_scan_end, ns_scan_name) =
+                namespace_scan_start(env, source_module, &resolved_path_str, &exported_name);
+            let (ns_scan_hir, ns_scan_path) = match &ns_scan_end {
+                None => (source_module, resolved_path_str.clone()),
+                Some(end) => (
+                    ctx.native_modules.get(end),
+                    end.to_string_lossy().to_string(),
+                ),
+            };
 
             // Issue #310: when the source module re-exports the
             // imported name as a namespace (`export * as Foo from
