@@ -17,6 +17,8 @@ pub(super) struct StaticMethodEntry {
     /// The class is a per-evaluation template: each evaluation's function
     /// object for this method is at home in that evaluation's class object.
     pub(super) home: bool,
+    /// The body reads captured variables from hidden fields of its receiver.
+    pub(super) instance_captures: bool,
     pub(super) generator_owner: bool,
     /// The method's intrinsic prototype (the shared predicate's).
     pub(super) kind: perry_hir::fn_proto::FnProtoKind,
@@ -182,6 +184,13 @@ pub(super) fn emit_class_method_entry(
                 &[(I32, &e.cid.to_string()), (I64, "%this"), (I64, "%callee")],
             )
         });
+        if e.home && e.instance_captures {
+            let this = b.bitcast_i64_to_double("%this");
+            b.call_void(
+                "js_borrowed_method_enter",
+                &[(I32, &e.cid.to_string()), (DOUBLE, &this)],
+            );
+        }
         let this_box = if let Some((_, recv)) = &roots {
             b.load(DOUBLE, recv)
         } else {
@@ -236,6 +245,56 @@ pub(super) fn emit_class_method_entry(
 /// code can consume that scope. Its closure still retains the home capture;
 /// ordinary receiver-only bodies never read the private/environment stacks.
 pub(super) fn source_needs_home(classes: &[(u32, &perry_hir::Class)], cid: u32, id: u32) -> bool {
+    classes
+        .iter()
+        .find(|(c, _)| *c == cid)
+        .and_then(|(_, c)| c.methods.iter().find(|f| f.id == id))
+        .is_none_or(reads_home)
+}
+
+/// Whether `f` reads the captured variables that its class keeps in hidden
+/// fields of the instance.
+pub(super) fn reads_instance_captures(f: &perry_hir::Function) -> bool {
+    // The reads of a suspending method are in its first step's closure.
+    fn reads(e: &perry_hir::Expr) -> bool {
+        let mut found = crate::expr::instance_capture::is_instance_capture(e)
+            || matches!(e, perry_hir::Expr::Closure { body, .. } if in_body(body));
+        perry_hir::walker::walk_expr_children(e, &mut |child| found |= reads(child));
+        found
+    }
+    fn in_body(body: &[perry_hir::Stmt]) -> bool {
+        body.iter()
+            .any(|s| perry_hir::walker::stmt_any_expr(s, &mut reads))
+    }
+    in_body(&f.body)
+}
+
+pub(super) fn source_reads_instance_captures(
+    classes: &[(u32, &perry_hir::Class)],
+    cid: u32,
+    id: u32,
+) -> bool {
+    classes
+        .iter()
+        .find(|(c, _)| *c == cid)
+        .and_then(|(_, c)| c.methods.iter().find(|f| f.id == id))
+        .is_some_and(reads_instance_captures)
+}
+
+pub(in crate::codegen) fn has_instance_captures(class: &perry_hir::Class) -> bool {
+    let accessors = class.getters.iter().chain(&class.setters).map(|(_, f)| f);
+    let computed = class.computed_members.iter().map(|m| &m.function);
+    class
+        .methods
+        .iter()
+        .chain(accessors)
+        .chain(computed)
+        .any(reads_instance_captures)
+}
+
+/// Whether the body or a parameter default of `f` reads what belongs to the
+/// evaluation of its class.
+pub(in crate::codegen) fn reads_home(f: &perry_hir::Function) -> bool {
     fn uses_home(e: &perry_hir::Expr) -> bool {
         use perry_hir::Expr;
         if matches!(
@@ -248,6 +307,7 @@ pub(super) fn source_needs_home(classes: &[(u32, &perry_hir::Class)], cid: u32, 
                 | Expr::ClassEnvGet { .. }
                 | Expr::ClassEnvSet { .. }
                 | Expr::ClassEnvCurrent { .. }
+                | Expr::ClassCaptureValue { .. }
                 | Expr::ClassEnvStamp { .. }
                 | Expr::ClassMethodHome { .. }
                 | Expr::ClassRef(_)
@@ -267,13 +327,6 @@ pub(super) fn source_needs_home(classes: &[(u32, &perry_hir::Class)], cid: u32, 
         perry_hir::walker::walk_expr_children(e, &mut |child| found |= uses_home(child));
         found
     }
-    let Some(f) = classes
-        .iter()
-        .find(|(c, _)| *c == cid)
-        .and_then(|(_, c)| c.methods.iter().find(|f| f.id == id))
-    else {
-        return true;
-    };
     !f.captures.is_empty()
         || f.params
             .iter()
@@ -361,6 +414,7 @@ mod tests {
                 has_user_rest: false,
                 has_synth_args: false,
                 home,
+                instance_captures: false,
                 generator_owner: false,
                 kind: perry_hir::fn_proto::FnProtoKind::Function,
             },
@@ -495,6 +549,7 @@ pub(super) fn emit_computed_method_entries(
                         .any(|p| p.is_rest && p.arguments_object.is_none()),
                     has_synth_args: f.params.iter().any(|p| p.arguments_object.is_some()),
                     home: fresh.contains(&cid),
+                    instance_captures: reads_instance_captures(f),
                     generator_owner: owner,
                     kind: perry_hir::fn_proto::FnProtoKind::of_function(module, f),
                 },

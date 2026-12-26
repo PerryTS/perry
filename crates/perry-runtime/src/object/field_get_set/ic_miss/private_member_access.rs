@@ -227,6 +227,11 @@ pub(crate) unsafe fn private_member_call_by_name(
         .map(f64::from_bits)
         .or_else(|| private_evaluation_brand_value(receiver_value))
         .unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED));
+    super::super::class_registry::borrowed_method::enter_borrowed_method(
+        class_id,
+        private_brand,
+        receiver_value,
+    );
     let this_bits = receiver_value.to_bits();
     let this = if (this_bits >> 48) == 0x7FFD {
         (this_bits & crate::value::POINTER_MASK) as i64

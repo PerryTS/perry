@@ -1,0 +1,183 @@
+//! The captured variables of a method that runs on a receiver of another
+//! class evaluation.
+//!
+//! A class declaration that a function evaluates again and again copies its
+//! captured variables into hidden fields of each instance, and its methods read
+//! them there. That holds while the receiver is an instance of the evaluation
+//! the method belongs to. `A.prototype.m.call(b)`, `super.m()` after a relink
+//! and an extracted `#m` run on another receiver, so the call names the
+//! method's own evaluation here and the first reads of the body take the
+//! captures from that evaluation.
+
+use super::*;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+/// Calls that named an evaluation the body has not read yet, in all threads.
+///
+/// **This symbol is ABI.** Generated code loads it before it reads a capture
+/// field.
+#[unsafe(no_mangle)]
+pub static PERRY_BORROWED_METHOD_ARMED: AtomicU32 = AtomicU32::new(0);
+
+#[derive(Clone, Copy)]
+struct Borrowed {
+    class_id: u32,
+    captures: u32,
+    receiver: u64,
+    /// The evaluation's class object, or the class value of the first one.
+    evaluation: u64,
+}
+
+crate::perry_thread_local! {
+    static BORROWED: std::cell::Cell<Option<Borrowed>> = const { std::cell::Cell::new(None) };
+}
+
+fn replace(next: Option<Borrowed>) {
+    let armed = u32::from(next.is_some());
+    let was = u32::from(BORROWED.with(|cell| cell.replace(next)).is_some());
+    if armed != was {
+        PERRY_BORROWED_METHOD_ARMED.fetch_add(armed.wrapping_sub(was), Ordering::Relaxed);
+    }
+}
+
+/// A method of `class_id`, of the evaluation `evaluation`, is about to run on
+/// `this`. Nothing may run between this and the body.
+pub(crate) fn enter_borrowed_method(class_id: u32, evaluation: f64, this: f64) {
+    if declarations::class_declaration(class_id)
+        .is_none_or(|decl| decl.flags & declarations::CLASS_DECL_INSTANCE_CAPTURES == 0)
+    {
+        return;
+    }
+    let receiver = crate::object::field_get_set::class_evaluation_of(this, class_id);
+    let captures = if is_class_object_value(evaluation) {
+        if receiver.is_some_and(|own| own.to_bits() == evaluation.to_bits()) {
+            return;
+        }
+        crate::object::class_constructors::class_object_capture_count(evaluation)
+    } else {
+        if receiver.is_none() && is_instance_of_first_evaluation(this, class_id) {
+            return;
+        }
+        crate::object::class_constructors::class_capture_count(class_id)
+    };
+    replace((captures > 0).then_some(Borrowed {
+        class_id,
+        captures,
+        receiver: this.to_bits(),
+        evaluation: evaluation.to_bits(),
+    }));
+}
+
+fn is_instance_of_first_evaluation(this: f64, class_id: u32) -> bool {
+    let value = crate::value::JSValue::from_bits(this.to_bits());
+    if !value.is_pointer() {
+        return false;
+    }
+    let object = value.as_pointer::<ObjectHeader>();
+    if object.is_null() || unsafe { !crate::object::object_is_shaped(object) } {
+        return false;
+    }
+    let mut own = crate::object::js_object_get_class_id(object);
+    for _ in 0..32 {
+        if own == class_id {
+            return true;
+        }
+        match get_parent_class_id(own) {
+            Some(parent) if parent != 0 && parent != own => own = parent,
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// Codegen FFI: [`enter_borrowed_method`] for the entry of a method's function
+/// object, which has just made its evaluation the lexical one.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_borrowed_method_enter(class_id: u32, this: f64) {
+    if let Some(evaluation) =
+        crate::object::field_get_set::current_private_lexical_brand_value(class_id)
+    {
+        enter_borrowed_method(class_id, evaluation, this);
+    }
+}
+
+/// Codegen FFI: does the running call of a method of `class_id` on `this` read
+/// its captures from the evaluation it named?
+#[unsafe(no_mangle)]
+pub extern "C" fn js_borrowed_method_reads(class_id: u32, this: f64) -> i32 {
+    let borrowed = BORROWED.with(|cell| cell.get());
+    i32::from(borrowed.is_some_and(|b| b.class_id == class_id && b.receiver == this.to_bits()))
+}
+
+/// Codegen FFI: capture `index` of the evaluation the running call named. The
+/// last one ends the reads.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_borrowed_method_capture(class_id: u32, index: u32) -> f64 {
+    let Some(borrowed) = BORROWED.with(|cell| cell.get()) else {
+        return f64::from_bits(crate::value::TAG_UNDEFINED);
+    };
+    if index + 1 >= borrowed.captures {
+        replace(None);
+    }
+    crate::object::class_constructors::evaluation_capture_value(
+        f64::from_bits(borrowed.evaluation),
+        class_id,
+        index,
+    )
+}
+
+pub(crate) fn scan_borrowed_method_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
+    BORROWED.with(|cell| {
+        if let Some(mut borrowed) = cell.get() {
+            visitor.visit_nanbox_u64_slot(&mut borrowed.receiver);
+            visitor.visit_nanbox_u64_slot(&mut borrowed.evaluation);
+            cell.set(Some(borrowed));
+        }
+    });
+}
+
+/// Run an accessor half's compiled body `run` on `this` in the evaluation
+/// `home` names (a class object, or a class's home word for the first one).
+pub(crate) fn call_at_home(home: f64, this: f64, run: impl FnOnce(f64) -> f64) -> f64 {
+    let (class_id, brand) = if is_class_object_value(home) {
+        let object = crate::value::JSValue::from_bits(home.to_bits()).as_pointer::<ObjectHeader>();
+        (crate::object::js_object_get_class_id(object), home)
+    } else {
+        let Some(class_id) = crate::object::class_method_home_id(home) else {
+            return run(this);
+        };
+        let own = crate::object::private_evaluation_brand_value(this);
+        let brand = match own {
+            Some(_) => crate::object::class_constructor_ref_value(class_id),
+            None => f64::from_bits(crate::value::TAG_UNDEFINED),
+        };
+        (class_id, brand)
+    };
+    let depth = crate::object::derived_super_binding_len();
+    crate::object::private_lexical_brand_push(brand);
+    // `super` in an accessor reads its home from this frame.
+    let _evaluation = push_active_class_evaluation(home);
+    let evaluation = if is_class_object_value(home) {
+        home
+    } else {
+        crate::object::class_constructor_ref_value(class_id)
+    };
+    enter_borrowed_method(class_id, evaluation, this);
+    let result = run(this);
+    crate::object::private_lexical_brand_pop();
+    crate::object::derived_super_binding_truncate(depth);
+    result
+}
+
+/// The home of the accessor half with body `code`, on the prototype `holder`
+/// of class `class_id`: `None` when the body reads nothing of its evaluation.
+pub(crate) fn accessor_home(class_id: u32, code: usize, holder: f64) -> Option<f64> {
+    let decl = declarations::class_declaration(class_id)?;
+    decl.members()
+        .iter()
+        .any(|m| m.code as usize == code && m.flags & declarations::CLASS_MEMBER_AT_HOME != 0)
+        .then(|| {
+            crate::object::field_get_set::class_evaluation_of(holder, class_id)
+                .unwrap_or_else(|| crate::object::class_method_home_word(class_id))
+        })
+}

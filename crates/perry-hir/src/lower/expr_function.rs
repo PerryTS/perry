@@ -432,6 +432,9 @@ pub(super) fn lower_arrow(ctx: &mut LoweringContext, arrow: &ast::ArrowExpr) -> 
         body = param_eval_var_stmts;
     }
     apply_class_expr_capture_refreshes(&mut body, class_expr_entries);
+    if !arrow.is_async {
+        crate::lower_decl::outer_private_names::run_in_outer_evaluation(ctx, &mut body, arrow.span);
+    }
 
     ctx.exit_strict_mode();
     ctx.exit_scope(scope_mark);

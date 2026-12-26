@@ -463,6 +463,10 @@ pub struct LoweringContext {
     /// Home-object local for object-literal methods while their bodies are
     /// lowered. Used to preserve `super` in object methods.
     pub(crate) object_super_home_stack: Vec<LocalId>,
+    /// The bindings of enclosing methods that hold the evaluation of their
+    /// class, for the private names a nested class reads, each with the length
+    /// of `private_scopes` in that method.
+    pub(crate) private_brand_stack: Vec<(LocalId, usize)>,
     /// Extern function types: name -> (param_types, return_type)
     /// Stores type information for declare function statements (FFI)
     pub(crate) extern_func_types: Vec<(String, Vec<Type>, Type)>,

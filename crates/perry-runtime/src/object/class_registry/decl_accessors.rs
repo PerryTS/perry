@@ -68,10 +68,25 @@ pub(crate) fn install_decl_prototype_accessor_at(
     let existing = proto_h
         .with_mut_ptr(|p: *mut ObjectHeader| unsafe { own_accessor(p as usize, name) })
         .unwrap_or_default();
+    let holder =
+        proto_h.with_mut_ptr(|p: *mut ObjectHeader| crate::value::js_nanbox_pointer(p as i64));
+    let home = |raw| super::borrowed_method::accessor_home(class_id, raw, holder);
+    let compiled = |raw| if home(raw).is_some() { 0 } else { raw };
+    let (direct_get, direct_set) = (compiled(raw_get), compiled(raw_set));
+    let same_code = |raw: usize, have_raw: usize, have: u64| {
+        raw == have_raw
+            || have_raw == 0
+                && crate::closure::is_closure_bits(have)
+                && unsafe {
+                    super::class_accessor_source_func_ptr(
+                        (have & crate::value::POINTER_MASK) as *const crate::closure::ClosureHeader,
+                    )
+                } == Some(raw)
+    };
     let half = |raw: usize, have_raw: usize, have: u64, is_setter: bool| -> u64 {
         if raw == 0 {
             0
-        } else if raw == have_raw && have != 0 {
+        } else if have != 0 && same_code(raw, have_raw, have) {
             have
         } else {
             let set_length = if is_setter {
@@ -82,7 +97,8 @@ pub(crate) fn install_decl_prototype_accessor_at(
             } else {
                 None
             };
-            class_accessor_function_value_bytes(raw, is_setter, false, name, set_length).to_bits()
+            class_accessor_function_value_bytes(raw, is_setter, false, name, set_length, home(raw))
+                .to_bits()
         }
     };
     let get = scope.root_nanbox_u64(half(raw_get, existing.raw_get, existing.get, false));
@@ -90,8 +106,8 @@ pub(crate) fn install_decl_prototype_accessor_at(
     let pair = Accessor {
         get: get.get_nanbox_u64(),
         set,
-        raw_get,
-        raw_set,
+        raw_get: direct_get,
+        raw_set: direct_set,
         static_get: 0,
         static_set: 0,
     };

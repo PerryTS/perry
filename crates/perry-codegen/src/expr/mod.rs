@@ -3713,6 +3713,7 @@ pub(crate) mod property_set;
 pub(crate) mod short_string;
 pub(crate) use named_accessor::contained_number_get;
 pub(crate) mod checked_super;
+pub(crate) mod instance_capture;
 pub(crate) mod proxy_reflect;
 pub(crate) mod put_value_store_ic;
 pub(crate) mod receiver_range;

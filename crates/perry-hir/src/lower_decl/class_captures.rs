@@ -198,6 +198,16 @@ fn closure_free_exprs_of_stmt(stmt: &Stmt, f: &mut dyn FnMut(&Expr)) {
     }
 }
 
+/// The capture rebinds put ahead of `function`'s body, `own_len` statements
+/// long before them, run when a generator is called and not at its first
+/// `next()`: its parameters read them, and they belong to that call.
+fn run_captures_at_call(ctx: &mut LoweringContext, function: &Function, own_len: usize) {
+    let added = function.body.len().saturating_sub(own_len);
+    if function.is_generator && added > 0 {
+        *ctx.gen_param_prologue_len.entry(function.id).or_default() += added;
+    }
+}
+
 /// Drop the leading `prologue_len` capture rebinds of a member body that the
 /// rest of the body never names. Every member rebinds the class's whole
 /// capture union; in the class environment a rebind is a load plus a rooted
@@ -770,9 +780,11 @@ pub fn synthesize_class_captures(
     };
 
     for m in methods.iter_mut() {
+        let own_len = m.body.len();
         let id_map = rewrite_method_body(ctx, &mut m.body);
         append_self_sites(&mut m.body, &id_map);
         prune(&mut m.body);
+        run_captures_at_call(ctx, m, own_len);
         if guarded {
             stamp_self_constructions(ctx, name, &mut m.body);
         }
@@ -803,9 +815,11 @@ pub fn synthesize_class_captures(
         .iter_mut()
         .filter(|member| !member.is_static)
     {
+        let own_len = member.function.body.len();
         let id_map = rewrite_method_body(ctx, &mut member.function.body);
         append_self_sites(&mut member.function.body, &id_map);
         prune(&mut member.function.body);
+        run_captures_at_call(ctx, &member.function, own_len);
         if guarded {
             stamp_self_constructions(ctx, name, &mut member.function.body);
         }
@@ -864,11 +878,13 @@ pub fn synthesize_class_captures(
                 }),
             });
         }
+        let own_len = sm.body.len();
         remap_static(&mut sm.body, &id_map);
         prologue.append(&mut sm.body);
         sm.body = prologue;
         append_self_sites(&mut sm.body, &id_map);
         prune(&mut sm.body);
+        run_captures_at_call(ctx, sm, own_len);
         if guarded {
             stamp_self_constructions(ctx, name, &mut sm.body);
         }
@@ -961,11 +977,13 @@ pub fn synthesize_class_captures(
                 }),
             });
         }
+        let own_len = member.function.body.len();
         remap_static(&mut member.function.body, &id_map);
         prologue.append(&mut member.function.body);
         member.function.body = prologue;
         append_self_sites(&mut member.function.body, &id_map);
         prune(&mut member.function.body);
+        run_captures_at_call(ctx, &member.function, own_len);
         if guarded {
             stamp_self_constructions(ctx, name, &mut member.function.body);
         }

@@ -853,6 +853,13 @@ pub unsafe extern "C-unwind" fn js_private_method_call(
         .map(f64::from_bits)
         .or_else(|| private_receiver_evaluation_brand(receiver))
         .unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED));
+    if owner.is_some() {
+        super::super::class_registry::borrowed_method::enter_borrowed_method(
+            declaring_class_id,
+            private_brand,
+            receiver,
+        );
+    }
     let this_bits = receiver.to_bits();
     let this = if (this_bits >> 48) == 0x7FFD {
         (this_bits & crate::value::POINTER_MASK) as i64

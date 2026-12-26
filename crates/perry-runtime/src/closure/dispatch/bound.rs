@@ -172,6 +172,13 @@ pub unsafe fn dispatch_bound_method(
                         // method body runs against — for `f.call(o)` it is
                         // `o`, for a bare `f()` it is undefined.
                         let call_this = this.as_f64();
+                        crate::object::enter_borrowed_method(
+                            owner_id,
+                            private_brand.unwrap_or_else(|| {
+                                crate::object::class_constructor_ref_value(owner_id)
+                            }),
+                            call_this,
+                        );
                         return if let Some(brand) = private_brand {
                             crate::object::call_vtable_method_with_private_brand(
                                 func_ptr,
@@ -254,6 +261,13 @@ pub unsafe fn dispatch_bound_method(
                 if let Some((func_ptr, param_count, has_synth_args, has_rest)) =
                     crate::object::class_method_slot_target(owner_id, name)
                 {
+                    crate::object::enter_borrowed_method(
+                        owner_id,
+                        private_brand.unwrap_or_else(|| {
+                            crate::object::class_constructor_ref_value(owner_id)
+                        }),
+                        call_receiver,
+                    );
                     return crate::object::call_vtable_method_value(
                         func_ptr,
                         call_receiver,

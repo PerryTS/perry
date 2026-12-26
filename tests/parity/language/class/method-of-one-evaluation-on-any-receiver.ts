@@ -1,0 +1,5 @@
+// A method uses the private names of its own class evaluation, whatever the receiver.
+function mk(k: any) { class A { #x = k; static is(o: any) { return #x in o; } m(o: any) { return o.#x; } n(o: any) { return o.y; } k() { return k; } get g() { return k; } plain() { return 5; } s(o:any) { return typeof this; } } return A; }
+const A = mk(3), B = mk(4);
+const { m, n, k, plain, s } = A.prototype as any;
+for (const f of [() => m.call(undefined, new A()), () => n.call(undefined, { y: 9 }), () => k.call(undefined), () => plain.call(undefined), () => plain.call(null), () => plain.call(1), () => s.call(undefined, 1), () => m(new A()), () => k(), () => m.call(new B(), new A()), () => m.call(new A(), new B()), () => k.call(new B()), () => k.call({}), ()=>m.call(undefined,new B()), () => [1,2].map(k), () => k.apply(undefined, []), () => k.bind(undefined)(), ()=>Reflect.apply(k, undefined, []), ()=>Reflect.get(A.prototype,'g',new B()), ()=>Object.getOwnPropertyDescriptor(A.prototype,'g')!.get!.call(undefined)]) { try { console.log(f()); } catch (e: any) { console.log(String(e)); } }

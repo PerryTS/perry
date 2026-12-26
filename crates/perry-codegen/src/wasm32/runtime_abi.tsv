@@ -625,6 +625,9 @@ js_bool_box_get	i32s	ptr
 js_bool_box_release	void	ptr
 js_bool_box_scope_release	void	ptr
 js_bool_box_set	void	ptr,i32s
+js_borrowed_method_capture	f64	i32u,i32u
+js_borrowed_method_enter	void	i32u,f64
+js_borrowed_method_reads	i32s	i32u,f64
 js_borrowed_object_define_getter	f64	f64,f64,f64
 js_borrowed_object_define_setter	f64	f64,f64,f64
 js_borrowed_object_has_own	f64	f64,f64

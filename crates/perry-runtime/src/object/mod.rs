@@ -462,6 +462,7 @@ pub use class_meta_registry::{
     js_register_class_extends_error, js_register_class_generic_origin,
     js_register_class_has_instance, js_register_class_to_string_tag,
 };
+pub(crate) use class_registry::borrowed_method::enter_borrowed_method;
 pub(crate) use class_registry::evaluation_heritage::{
     active_class_evaluations_check_marks, active_class_evaluations_unwind_to,
 };

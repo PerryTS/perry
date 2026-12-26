@@ -101,6 +101,7 @@ pub fn declare_phase_b_objects(module: &mut LlModule) {
     // `data_ptr`.
     // #9342: Uint8Array inline-read admission cache (buffer/header.rs).
     module.add_external_global("PERRY_TYPED_NAMED_PROPS_INVALIDATED", I8);
+    module.add_external_global(crate::expr::instance_capture::BORROWED_METHOD_ARMED, I32);
     module.declare_function("js_object_alloc", I64, &[I32, I32]);
     module.declare_function("js_object_alloc_plain", I64, &[I32]);
     module.declare_function("js_object_literal_prototype_birth", DOUBLE, &[]);

@@ -25,6 +25,7 @@ const FLAG_SYNTHETIC_ARGUMENTS: u8 = 1;
 const FLAG_REST: u8 = 2;
 const FLAG_NAME_UTF8: u8 = perry_abi::layouts::CLASS_MEMBER_NAME_UTF8;
 const FLAG_NAME_SYMBOL: u8 = perry_abi::layouts::CLASS_MEMBER_NAME_SYMBOL;
+const FLAG_AT_HOME: u8 = perry_abi::layouts::CLASS_MEMBER_AT_HOME;
 /// Runtime `CLASS_DECL_RECORD`: the declaration is the class's static record
 /// (R-CLASS-RECORD-STATIC). Its class id counts as registered, its `length`
 /// field is the class `.length`, a named method's definition order is its
@@ -140,6 +141,13 @@ pub(super) fn class_declaration_globals(
             })
         };
         let mut members: Vec<Member> = Vec::new();
+        let at_home = |half: &perry_hir::Function| {
+            if fresh.contains(&cid) && super::string_pool::method_entries::reads_home(half) {
+                FLAG_AT_HOME
+            } else {
+                0
+            }
+        };
         for method in &class.methods {
             let Some((name, name_len, name_flag)) = named(&method.name) else {
                 continue;
@@ -190,7 +198,7 @@ pub(super) fn class_declaration_globals(
                 entry: "ptr null".to_string(),
                 param_count: 0,
                 kind: KIND_GETTER,
-                flags: 0,
+                flags: at_home(getter),
                 set_length: -1,
             });
         }
@@ -210,7 +218,7 @@ pub(super) fn class_declaration_globals(
                 entry: "ptr null".to_string(),
                 param_count: 1,
                 kind: KIND_SETTER,
-                flags: 0,
+                flags: at_home(setter),
                 set_length: spec_function_length(&setter.params) as i32,
             });
         }
@@ -245,7 +253,9 @@ pub(super) fn class_declaration_globals(
                 },
                 param_count: f.params.len(),
                 kind,
-                flags: if kind == KIND_METHOD && f.params.last().is_some_and(|p| p.is_rest) {
+                flags: if kind != KIND_METHOD {
+                    at_home(f)
+                } else if f.params.last().is_some_and(|p| p.is_rest) {
                     FLAG_REST
                 } else {
                     0
@@ -322,6 +332,11 @@ pub(super) fn class_declaration_globals(
         } | 32
             | DECL_RECORD
             | if default_derived { 4 } else { 0 }
+            | if super::string_pool::method_entries::has_instance_captures(class) {
+                perry_abi::layouts::CLASS_DECL_INSTANCE_CAPTURES
+            } else {
+                0
+            }
             | u32::from(members.iter().any(|m| m.kind != KIND_METHOD))
             | if members
                 .iter()

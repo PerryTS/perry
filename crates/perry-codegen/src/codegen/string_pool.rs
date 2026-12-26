@@ -1163,6 +1163,7 @@ pub(super) fn emit_string_pool(
                     .any(|p| p.is_rest && p.arguments_object.is_none()),
                 has_synth_args: f.params.iter().any(|p| p.arguments_object.is_some()),
                 home: fresh_class_templates.contains(class_name),
+                instance_captures: false,
                 generator_owner: super::helpers::body_needs_explicit_method_owner(
                     &f.body,
                     fresh_class_templates.contains(class_name),
@@ -1317,6 +1318,11 @@ pub(super) fn emit_string_pool(
             has_user_rest: has_rest,
             has_synth_args,
             home: home && method_entries::source_needs_home(&local_classes, cid, definition_order),
+            instance_captures: method_entries::source_reads_instance_captures(
+                &local_classes,
+                cid,
+                definition_order,
+            ),
             kind: method_entries::source_fn_proto_kind(
                 hir_module,
                 &local_classes,
@@ -1437,6 +1443,7 @@ pub(super) fn emit_string_pool(
                 has_user_rest,
                 has_synth_args,
                 home: fresh_cids.contains(&cid),
+                instance_captures: false,
                 kind: method_entries::source_fn_proto_kind(
                     hir_module,
                     &local_classes,

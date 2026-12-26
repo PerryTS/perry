@@ -136,12 +136,12 @@ fn lower_private_method_in_scope(
         .iter()
         .any(|p| get_pat_name(&p.pat).ok().as_deref() == Some("arguments"));
     let needs_arguments_synth = !user_has_arguments_param
-        && method
+        && (method
             .function
             .body
             .as_ref()
-            .map(|b| body_uses_arguments(&b.stmts))
-            .unwrap_or(false);
+            .is_some_and(|b| body_uses_arguments(&b.stmts))
+            || params_use_arguments(&method.function.params));
     if needs_arguments_synth {
         append_synthetic_arguments_param(
             ctx,
