@@ -1790,9 +1790,9 @@ fn compact_finreg_cells_if_sparse(registry: f64) {
                 && unsafe { finreg_cell_state(record_ptr) } == FinregCellState::Removed
         })
         .count();
-    if removed > 0 {
-        token_index::discard(reg_ptr);
-    }
+    // Even with none left to count: a callback's `unregister` can have rebuilt
+    // the array while the index still names the records the job delivered.
+    token_index::discard(reg_ptr);
     if finreg_cells_sparse(removed, len) {
         rebuild_finreg_cells(registry);
     }

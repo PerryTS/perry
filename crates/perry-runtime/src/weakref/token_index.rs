@@ -184,7 +184,10 @@ pub(super) fn unregister(registry: &RuntimeHandle<'_>, token: &RuntimeHandle<'_>
     if finreg_cells_sparse(removed, len) {
         crate::array::js_array_set_f64(index, REMOVED, 0.0);
         rebuild_finreg_cells(registry.get_nanbox_f64());
-        if !wanted(len - removed) {
+        // Inside a cleanup callback the job has removed cells `removed` does
+        // not count, so only the new array tells how many are left.
+        let left = finreg_cells(registry.get_nanbox_f64()).map_or(0, |(_, len)| len);
+        if !wanted(left) {
             discard(object_ptr(registry.get_nanbox_f64()));
         }
     }
