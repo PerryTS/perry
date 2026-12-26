@@ -75,6 +75,11 @@ mod tests {
         ] {
             assert!(links_events(source, true), "{source}");
         }
+        // The name of the loader is computed too.
+        assert!(links_events(
+            "(process as any)[process.argv[2]](process.argv[3]);",
+            false
+        ));
     }
 
     #[test]

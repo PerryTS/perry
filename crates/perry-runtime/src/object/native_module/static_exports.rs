@@ -167,6 +167,12 @@ fn installed_export_begin(
             length,
         )
     });
+    // A function that node writes as a method has no `prototype`.
+    if !constructor_exports::is_native_module_constructor_export(module, property) {
+        closure.with_mut_ptr(|c: *mut crate::closure::ClosureHeader| {
+            callable_exports::set_builtin_closure_non_constructable(c as usize)
+        });
+    }
     let value = scope.root_nanbox_f64(closure.with_mut_ptr(
         |c: *mut crate::closure::ClosureHeader| crate::value::js_nanbox_pointer(c as i64),
     ));

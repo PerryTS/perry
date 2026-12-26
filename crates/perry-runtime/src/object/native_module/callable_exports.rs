@@ -263,11 +263,15 @@ pub(super) fn installed_export_value(module_name: &str, property_name: &str) -> 
         property_name,
         value.get_nanbox_f64(),
     );
-    crate::closure::native_constructor::seal(
-        export_module_name,
-        property_name,
-        value.get_nanbox_f64(),
-    );
+    // The sealed layout is the decorated constructor's. Reached by a run-time
+    // key, the module can come without its handler: the bag stays ordinary.
+    if super::super::native_module_registry::nm_attach_lookup(export_module_name).is_some() {
+        crate::closure::native_constructor::seal(
+            export_module_name,
+            property_name,
+            value.get_nanbox_f64(),
+        );
+    }
     value.get_nanbox_f64()
 }
 

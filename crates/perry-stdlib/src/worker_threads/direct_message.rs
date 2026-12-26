@@ -65,7 +65,7 @@ pub extern "C" fn js_worker_threads_post_message_to_thread(
             return perry_runtime::value::js_nanbox_pointer(perry_runtime::js_promise_new() as i64);
         };
         let promise = unsafe { super::async_shim::js_promise_new_for_native_resolution() } as usize;
-        std::thread::spawn(move || {
+        spawn_waiter(move || {
             std::thread::sleep(delay);
             queue_worker_messaging_rejection(promise, WorkerMessagingError::Timeout);
         });
@@ -84,7 +84,7 @@ pub extern "C" fn js_worker_threads_post_message_to_thread(
     {
         queue_worker_messaging_rejection(promise_ptr, WorkerMessagingError::Failed);
     } else {
-        std::thread::spawn(move || wait_for_direct_message_ack(promise_ptr, ack_rx, timeout));
+        spawn_waiter(move || wait_for_direct_message_ack(promise_ptr, ack_rx, timeout));
     }
 
     perry_runtime::value::js_nanbox_pointer(promise as i64)
@@ -179,6 +179,16 @@ fn timeout_duration(timeout: f64) -> Option<Duration> {
         return None;
     }
     Some(Duration::from_millis(timeout as u64))
+}
+
+/// Run `wait` on a thread of its own, which settles promises for the calling
+/// agent: the thread has no agent, so it would settle them for the primary one.
+fn spawn_waiter(wait: impl FnOnce() + Send + 'static) {
+    let owner = super::async_shim::resolution_owner();
+    std::thread::spawn(move || {
+        let _owner = super::async_shim::ResolutionOwnerScope::enter(owner);
+        wait();
+    });
 }
 
 fn wait_for_direct_message_ack(
@@ -351,5 +361,23 @@ mod admission_tests {
         });
         assert_eq!(outcome.err(), Some(123.0));
         assert_eq!(std::sync::Arc::strong_count(&agent), before);
+    }
+}
+
+#[cfg(all(test, feature = "async-bridge"))]
+mod waiter_tests {
+    use super::*;
+    use crate::common::async_bridge::{resolution_owner, ResolutionOwnerScope};
+
+    #[test]
+    fn a_waiter_settles_for_the_agent_that_sent_the_message() {
+        let sender = 7;
+        let (tx, rx) = mpsc::channel();
+        {
+            let _agent = ResolutionOwnerScope::enter(sender);
+            spawn_waiter(move || tx.send(resolution_owner()).unwrap());
+        }
+        assert_eq!(rx.recv().unwrap(), sender);
+        assert_ne!(resolution_owner(), sender);
     }
 }

@@ -28,10 +28,11 @@ use super::crypto_ns::module_uses_global_crypto_namespace;
 use crate::commands::compile::CompilationContext;
 use module_scans::{
     imports_fs_promises_glob, module_any_expr, module_names_process_report,
-    module_reads_crypto_of_global_object, module_reads_process_by_value,
-    module_registers_computed_process_event, module_uses_bigint_typed_array,
-    module_uses_global_math, module_uses_json_format, module_uses_process_object,
-    module_uses_webassembly_namespace, performance_now_calls, stmts_any_expr,
+    module_reads_crypto_of_global_object, module_reads_process_by_key,
+    module_reads_process_by_value, module_registers_computed_process_event,
+    module_uses_bigint_typed_array, module_uses_global_math, module_uses_json_format,
+    module_uses_process_object, module_uses_webassembly_namespace, performance_now_calls,
+    stmts_any_expr,
 };
 use text_gates::{
     debug_hir_uses_bun_serve, debug_hir_uses_get_builtin_module, debug_hir_uses_regex,
@@ -57,9 +58,9 @@ pub(crate) fn detect_program_optional_feature_usage(ctx: &mut CompilationContext
     let modules = std::mem::take(&mut ctx.native_modules);
     for (path, module) in &modules {
         // A native-browser program links no perry-stdlib.
-        if ctx.possible_events_loads.contains(path)
-            && ctx.native_browser_code_type.is_none()
-            && run_time_loads::has_loader(module)
+        if ctx.native_browser_code_type.is_none()
+            && ((ctx.possible_events_loads.contains(path) && run_time_loads::has_loader(module))
+                || module_reads_process_by_key(module))
         {
             ctx.needs_stdlib = true;
             ctx.native_module_imports.insert("events".to_string());
@@ -498,6 +499,11 @@ fn detect_optional_feature_usage_with_capabilities(
     ctx.uses_json_format |= module_uses_json_format(hir_module);
     ctx.uses_dynamic_native_constants |= native_constants::may_escape(hir_module);
     ctx.loads_builtins_by_value |= module_loads::by_value(hir_module);
+    // `process[k]` may read `getBuiltinModule`, which then loads any builtin.
+    if module_reads_process_by_key(hir_module) {
+        ctx.uses_get_builtin_module = true;
+        ctx.loads_builtins_by_value = true;
+    }
     // A global object used as a value reaches every global by a runtime key
     // (`globalThis[k]`), so every namespace and web member table the realm
     // holds must be complete: the same reach as a dynamic-code site. Without

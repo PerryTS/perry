@@ -6,7 +6,7 @@
 //! `table[k](n)` (tsc's `forEachChildTable[node.kind](...)`) then calls
 //! only its own fields: `n` stays the program's. The chains the runtime
 //! leaves open (a Map's prototype; `constructor`, which the lock exempts)
-//! still take the write.
+//! take a write onto the prototype itself.
 use super::*;
 
 fn facts_of(src: &str) -> ProgramFacts {
@@ -111,29 +111,39 @@ fn numeric_text_top_store_of_top_writes_no_constructor() {
     assert!(p, "a numeric-text ⊤ store writes no `constructor`\n{dump}");
 }
 
+/// Is `N.v` still a number in every instance? A function that runs with an
+/// `N` and stores a String there makes it false.
+fn v_stays_a_number(src: &str) -> (bool, String) {
+    let dump = facts_of(src).dump_text();
+    (dump.contains("FACT F2 kind main.ts:N.v = num\n"), dump)
+}
+
+const WRITES_V: &str = "(m: any) => { m.v = \"x\"; }";
+const UNKNOWN: &str = "(globalThis as any)[process.argv[2]][process.argv[3]]";
+
 /// Soundness arm: a chain the runtime leaves open (a Map's prototype
-/// takes adds) still reads what a number-key store into ⊤ wrote: the
-/// call may run it with `n`, which then escapes (its `v` may be rewritten).
+/// takes adds) reads what a number-key store onto it wrote: the call may
+/// run it with `n`, whose `v` it writes. P-N1: a value the analysis does
+/// not model is never a built-in prototype, so a store into it is not read.
 #[test]
-fn open_chain_still_takes_the_number_key_write() {
+fn open_chain_takes_a_number_key_write_of_its_own() {
     let src = |store: &str| {
         format!(
             "class N {{ v = 1; }}
-            const top: any = (globalThis as any)[process.argv[2]];
             {store}
             const mp: any = new Map();
-            function run(k: number, n: N): number {{ try {{ mp[k](n); }} catch {{}} return /*A*/ n.v; }}
+            function run(k: number, n: N): number {{ try {{ mp[k](n); }} catch {{}} return n.v; }}
             console.log(run(Math.random() > 0.5 ? 1 : 0, new N()));"
         )
     };
-    let (p, dump) = v_proven(&src("top[0] = 1;"), "/*A*/");
-    assert!(!p, "the Map chain must replay the number-key write\n{dump}");
-    // The arm can pass: with no store into ⊤ the key is absent.
-    let (p, dump) = v_proven(&src(""), "/*A*/");
-    assert!(
-        p,
-        "no write: mp[k] is absent, n stays the program's\n{dump}"
-    );
+    for (store, holds) in [
+        (format!("(Map as any).prototype[0] = {WRITES_V};"), false),
+        (format!("{UNKNOWN}[0] = {WRITES_V};"), true),
+        (String::new(), true),
+    ] {
+        let (num, dump) = v_stays_a_number(&src(&store));
+        assert_eq!(num, holds, "{store}\n{dump}");
+    }
 }
 
 /// NMA3: a function's chain under a named key a store into ⊤ wrote. The
@@ -187,9 +197,19 @@ fn named_top_store_writes_no_plain_function_chain() {
 
 /// Soundness arm: an async, generator or async generator function's chain
 /// passes its own intrinsic prototype, which takes adds: the call may run
-/// what the store into ⊤ wrote (`n` escapes); with no store it cannot.
+/// what a store onto it wrote (it writes `n.v`), but not what a store into
+/// an unknown value wrote (P-N1).
 #[test]
 fn async_and_generator_function_chains_stay_open() {
+    let src = |decl: &str, store: &str| {
+        format!(
+            "class N {{ v = 1; }}
+            {decl}
+            {store}
+            function run(n: N): number {{ try {{ (f as any).go(n); }} catch {{}} return n.v; }}
+            console.log(run(new N()), run(new N()));"
+        )
+    };
     for decl in [
         "async function f() { return 1; }",
         "async function f() { await 0; return 1; }",
@@ -200,18 +220,16 @@ fn async_and_generator_function_chains_stay_open() {
         "class K { async m() { await 0; return 1; } } const f = new K().m;",
         "class K { *m() { yield 1; } } const f = new K().m;",
     ] {
-        let (p, dump) = v_proven(
-            &fn_program(decl, "top.go = 1;", "(f as any).go(n)"),
-            "/*A*/",
-        );
-        assert!(
-            !p,
-            "{decl}: its chain takes adds, the write may be called with n\n{dump}"
-        );
-        let (p, dump) = v_proven(&fn_program(decl, "", "(f as any).go(n)"), "/*A*/");
-        assert!(
-            p,
-            "{decl}: no store: go is absent, n stays the program's\n{dump}"
-        );
+        for (store, holds) in [
+            (
+                format!("(Object.getPrototypeOf(f) as any).go = {WRITES_V};"),
+                false,
+            ),
+            (format!("{UNKNOWN}.go = {WRITES_V};"), true),
+            (String::new(), true),
+        ] {
+            let (num, dump) = v_stays_a_number(&src(decl, &store));
+            assert_eq!(num, holds, "{decl}: {store}\n{dump}");
+        }
     }
 }

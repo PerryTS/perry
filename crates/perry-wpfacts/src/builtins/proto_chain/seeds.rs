@@ -235,13 +235,14 @@ pub(crate) fn declared_proto(m: &mut Model, p: Tok) -> Result<Option<Tok>, ()> {
     let is_proto = |e: &&perry_hir::realm_manifest::RealmEntry| {
         e.kind == perry_hir::realm_manifest::RealmKind::Prototype
     };
-    // An exact prototype name (`node:tty.WriteStream.prototype`,
-    // `process.stdio.<prototype>`) first, then a constructor's `.prototype`.
+    // A constructor's `.prototype` first, then an exact prototype name
+    // (`node:tty.WriteStream.prototype`, `process.stdio.<prototype>`): a host
+    // surface declares its constructors with the same kind as its prototypes.
     let e = match n.starts_with('%') {
         true => members::realm_entry(n),
-        false => members::realm_entry(n)
+        false => members::realm_entry(&format!("{n}.prototype"))
             .filter(is_proto)
-            .or_else(|| members::realm_entry(&format!("{n}.prototype"))),
+            .or_else(|| members::realm_entry(n)),
     };
     match e.filter(is_proto) {
         Some(e) => Ok(e.proto.map(|q| loads::realm_proto_tok(m, q))),

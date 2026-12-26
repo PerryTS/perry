@@ -3,6 +3,7 @@
 use super::static_exports::{
     js_native_export_68747470_5f636f6e6e656374696f6e4c697374656e6572 as esm_http_connection_listener,
     js_native_export_6d6f64756c65_72756e4d61696e as esm_module_run_main,
+    js_native_export_70617468_6a6f696e as esm_path_join,
     js_native_export_75726c_7061727365 as esm_url_parse,
     js_native_export_75726c_7265736f6c7665 as esm_url_resolve,
     js_native_export_75726c_7265736f6c76654f626a656374 as esm_url_resolve_object,
@@ -42,6 +43,21 @@ fn renamed_exports_carry_the_node_name_on_both_mints() {
                 name
             );
         }
+    })
+    .join()
+    .unwrap();
+}
+
+#[test]
+fn an_export_that_is_no_constructor_has_no_prototype() {
+    std::thread::spawn(|| {
+        let _lock = crate::gc::global_side_table_test_lock();
+        let _no_move = crate::gc::GcSuppressScope::new();
+        let join = esm_path_join(0);
+        let key = crate::string::js_string_from_bytes(b"prototype".as_ptr(), 9);
+        let key = crate::value::js_nanbox_string(key as i64);
+        let own = crate::object::js_object_has_own(join, key);
+        assert_eq!(own.to_bits(), crate::value::TAG_FALSE);
     })
     .join()
     .unwrap();

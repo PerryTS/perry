@@ -95,6 +95,29 @@ fn get_builtin_module_gate_detects_direct_and_extracted_calls() {
 }
 
 #[test]
+fn a_computed_key_of_process_may_load_any_builtin() {
+    for (source, loads) in [
+        (
+            "const k = [\"a\"].join(); (process as any)[k](\"x\");",
+            true,
+        ),
+        (
+            "export const f = (k: string) => () => [(process as any)[k]];",
+            true,
+        ),
+        ("console.log((process as any)[\"pid\"]);", false),
+        (
+            "const o: any = {}; export const f = (k: string) => o[k];",
+            false,
+        ),
+    ] {
+        let ctx = detect_for_source(source);
+        assert_eq!(ctx.uses_get_builtin_module, loads, "{source}");
+        assert_eq!(ctx.loads_builtins_by_value, loads, "{source}");
+    }
+}
+
+#[test]
 fn string_normalization_gate_covers_normalize_and_locale_compare() {
     assert!(debug_hir_uses_string_normalization(
         r#"PropertyGet { property: "normalize" }"#
