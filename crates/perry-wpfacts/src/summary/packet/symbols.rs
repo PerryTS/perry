@@ -81,6 +81,7 @@ impl Model {
             Cons::DeleteIdx { idx, reason } => format!("DeleteIdx idx={idx} reason={reason}"),
             Cons::Meta { op, reason } => format!("Meta {op:?} reason={reason}"),
             Cons::LenIndex { lo, hi } => format!("LenIndex {lo} {hi}"),
+            Cons::RestLen { lo, hi } => format!("RestLen {lo} {hi}"),
             Cons::LenPermuted { t } => format!("LenPermuted {t}"),
             Cons::CopyLen { out } => format!("CopyLen {out}"),
             Cons::ClassBindingGet { dst } => format!("ClassBindingGet dst={dst:?}"),

@@ -88,27 +88,38 @@ pub(super) fn hand_out_destroyed(stream: f64) {
     }
 }
 
-fn high_water_mark(stream: f64) -> f64 {
+pub(super) fn high_water_mark(stream: f64) -> f64 {
     get_hidden_value(stream, hidden_hwm_key()).unwrap_or_else(|| default_hwm(false))
 }
 
-fn buffered(stream: f64) -> f64 {
+/// node's `read(n)` lets the buffer hold what it asks for: the next power of two.
+pub(super) fn raise_high_water_mark(stream: f64, size: f64) {
+    const MAX: f64 = 1073741824.0;
+    if size > high_water_mark(stream) {
+        let raised = (size.min(MAX) as u32).next_power_of_two();
+        set_hidden_value(stream, hidden_hwm_key(), f64::from(raised));
+    }
+}
+
+pub(super) fn buffered(stream: f64) -> f64 {
     get_hidden_value(stream, hidden_buffered_key()).unwrap_or(0.0)
 }
 
 /// node's `read()` deciding to call `_read` before it takes `taking` units
 /// from the buffer: not while reading, ended, destroyed or constructing, and
 /// only while what stays buffered is below the high-water mark (or nothing
-/// is buffered). Calls it when so. A stream with no `_read` hook keeps the
-/// default read (`invoke_read_once`'s not-implemented error).
-pub(super) fn read_ahead(stream: f64, taking: f64) {
+/// is buffered). Calls it when so, and answers whether it did. A stream with no
+/// `_read` hook keeps the default read (`invoke_read_once`'s not-implemented
+/// error).
+pub(super) fn read_ahead(stream: f64, taking: f64) -> bool {
     if has_read_hook(stream) {
         let length = buffered(stream);
         if length != 0.0 && length - taking >= high_water_mark(stream) {
-            return;
+            return false;
         }
     }
     invoke_read_once(stream);
+    true
 }
 
 /// The units `read()` with no size takes: the head chunk (one in object
@@ -129,7 +140,7 @@ pub(super) fn chunk_units(stream: f64, chunk: f64) -> f64 {
     if readable_object_mode(stream) {
         1.0
     } else {
-        super::chunk_byte_len(chunk) as f64
+        super::readable_chunk_len(stream, chunk) as f64
     }
 }
 

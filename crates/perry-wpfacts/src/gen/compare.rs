@@ -46,9 +46,13 @@ impl<'a> Gen<'a> {
                 self.equality_demand(left, right, l, r);
                 match self.typeof_decided_value(op, left, right, lo.or(ro)) {
                     Some(b) => b,
-                    None => self
-                        .prim_eq_value(op, left, right, l, r)
-                        .unwrap_or_else(|| self.strict_presence(op, l, r)),
+                    None => match self.prim_eq_value(op, left, right, l, r) {
+                        Some(b) => b,
+                        None => match self.int_eq_value(op, left, right, l, r) {
+                            Some(b) => b,
+                            None => self.strict_presence(op, l, r),
+                        },
+                    },
                 }
             }
             // `==` / `!=` (IsLooselyEqual): ToPrimitive on an object
@@ -180,6 +184,58 @@ impl<'a> Gen<'a> {
                 dst: out,
             },
         );
+        Some(out)
+    }
+
+    /// Rule R-INT-EQ: `x === k` / `x !== k` (either order) with `k` an
+    /// integer Number literal: IsStrictlyEqual (ECMA-262 7.2.15, then
+    /// Number::equal 6.1.6.1.13) decided by the values of `x`
+    /// (`Cons::IntegerEqual`): no value but a Number is equal, and a Number
+    /// by its interval: `true` only when `k` lies in it, `false` unless it
+    /// is `[k, k]` (an interval holds integers only, never NaN or `-0`;
+    /// any other Number has ⊤). So an arm the compare guards opens when a
+    /// value that selects it arrives, not before. `!==` is the other
+    /// Boolean of each. `None`: no integer literal, or two.
+    fn int_eq_value(
+        &mut self,
+        op: &CompareOp,
+        left: &Expr,
+        right: &Expr,
+        l: NodeId,
+        r: NodeId,
+    ) -> Option<NodeId> {
+        if !matches!(op, CompareOp::Eq | CompareOp::Ne) || !self.arr_lengths {
+            return None;
+        }
+        let int = |e: &Expr| match e {
+            Expr::Integer(i) => i32::try_from(*i).ok(),
+            Expr::Number(f) if f.fract() == 0.0 && f.abs() <= f64::from(i32::MAX) => {
+                Some(*f as i32)
+            }
+            _ => None,
+        };
+        let (x, value) = match (int(left), int(right)) {
+            (None, Some(k)) => (l, k),
+            (Some(k), None) => (r, k),
+            _ => return None,
+        };
+        let eq = self.tmp("inteq");
+        self.m.cons(x, Cons::IntegerEqual { value, dst: eq });
+        if matches!(op, CompareOp::Eq) {
+            return Some(eq);
+        }
+        let out = self.tmp("intne");
+        for (test, b) in [(guard::TRUTHY, prim::FALSE), (guard::FALSY, prim::TRUE)] {
+            let from = self.prim_node(b);
+            self.m.cons(
+                eq,
+                Cons::Guard {
+                    test,
+                    from,
+                    dst: out,
+                },
+            );
+        }
         Some(out)
     }
 

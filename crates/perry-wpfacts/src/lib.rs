@@ -737,6 +737,7 @@ fn generate<'a>(
     g.m.elem_undef = !cfg.no_elem_undef;
     g.m.elem_undef_sabotage = cfg.sabotage.as_deref() == Some("arrundef");
     g.m.copy_len_sabotage = cfg.sabotage.as_deref() == Some("copylen");
+    g.m.rest_len_sabotage = cfg.sabotage.as_deref() == Some("restlen");
     g.m.str_finite_sabotage = cfg.sabotage.as_deref() == Some("strfinite");
     g.m.split_const_sabotage = cfg.sabotage.as_deref() == Some("splitconst");
     g.m.text_sabotage = ["htmltag", "htmlrun", "textthis", "normkeep"]
@@ -787,6 +788,7 @@ fn generate<'a>(
     g.m.concat_sabotage = cfg.sabotage.as_deref() == Some("concat");
     g.m.key_concat_sabotage = cfg.sabotage.as_deref() == Some("keyconcat");
     g.m.pfx_head_sabotage = cfg.sabotage.as_deref() == Some("pfxhead");
+    g.m.one_mask_sabotage = cfg.sabotage.as_deref() == Some("onemask");
     g.m.mapkeys_wrong = cfg.sabotage.as_deref() == Some("mapkeys-wrong");
     g.m.dv_kind_sabotage = cfg.sabotage.as_deref() == Some("dvkind");
     g.m.symfor_sabotage = cfg.sabotage.as_deref() == Some("symfor");
@@ -810,7 +812,9 @@ fn generate<'a>(
         || std::env::var("PERRY_FACTS_SPAWN").is_ok_and(|v| v == "0");
     g.m.fnbirth_off = cfg.sabotage.as_deref() == Some("fnbirth")
         || std::env::var("PERRY_FACTS_FNBIRTH").is_ok_and(|v| v == "0");
+    g.m.worker_report_off = cfg.sabotage.as_deref() == Some("workerreport");
     g.m.env_run_off = cfg.sabotage.as_deref() == Some("envrun");
+    g.m.arm_copy_off = cfg.sabotage.as_deref() == Some("armcopy");
     g.m.gate_callee_off = cfg.sabotage.as_deref() == Some("gatecallee")
         || std::env::var("PERRY_FACTS_GATE_CALLEE").is_ok_and(|v| v == "0");
     g.m.argsrun_off = cfg.sabotage.as_deref() == Some("argsrun")

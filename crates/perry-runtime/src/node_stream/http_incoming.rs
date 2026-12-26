@@ -130,7 +130,7 @@ fn drain_or_resume(this: f64) {
     match (own.is_some(), empty) {
         (true, true) => schedule_readable_end_next_tick(r()),
         (true, false) => {
-            resume_readable_stream(r());
+            flow_readable_stream(r());
         }
         (false, true) => {
             call(r(), b"read", &[0.0]);
@@ -646,7 +646,7 @@ mod tests {
     }
 
     #[test]
-    fn a_buffer_getter_can_pause_the_request_before_drain_is_queued() {
+    fn a_dump_that_resumes_reads_the_buffer_on_the_next_tick() {
         extern "C" fn pause(_: *const ClosureHeader, this: crate::closure::JsThis) -> f64 {
             let request = get(this.as_f64(), b"request");
             js_node_stream_method_pause(raw_ptr_from_value(request) as i64);
@@ -661,9 +661,9 @@ mod tests {
         set(state, b"request", request);
         set(request, b"_readableState", state);
         dump_unread(request);
-        assert!(readable_is_paused(request));
+        assert!(!readable_is_paused(request));
         assert!(!has_truthy_hidden(request, Slot::DrainScheduled));
-        assert!(has_truthy_hidden(request, Slot::EndScheduled));
+        assert!(!has_truthy_hidden(request, Slot::EndScheduled));
         assert!(has_truthy_hidden(request, Slot::ReadableResumeScheduled));
     }
 }

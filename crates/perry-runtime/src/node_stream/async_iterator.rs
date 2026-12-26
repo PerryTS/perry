@@ -1,4 +1,5 @@
 use super::*;
+use crate::gc::{RuntimeHandle, RuntimeHandleScope};
 use crate::iter_result::iterator_result;
 
 const READABLE_ITERATOR_SHAPE_ID: u32 = 0x7FFF_FF60;
@@ -59,18 +60,19 @@ extern "C" fn ns_readable_iterator_chunk_fulfilled(
 
 use crate::promise::then::finally_cleanup_reject as ns_readable_iterator_chunk_rejected;
 
-/// The capture of both reactions to `next()` of the source, after the iterator,
-/// that holds the promise of the read.
+/// What [`Slot::SourceRead`] holds: a closure that only keeps the last iterator
+/// that read from the source, and the promise of its read that waits. An
+/// iterator has one for all its reads.
+const READ_ITERATOR: u32 = 0;
 const READ_PROMISE: u32 = 1;
+/// A `'data'` listener or a pipe is there too. node's loop is a `'readable'`
+/// listener, which stops the flow, and each `read()` emits `'data'`. Null when
+/// only a direct `read()` came.
+const READ_EMITS: u32 = 2;
 
-/// `true` for a source that answered without a promise: a later `destroy()` does
-/// not cut the read. The stream keeps it as its [`Slot::SourceRead`]. `false`
-/// once a tick went by since `destroy()`, see [`note_destroy`].
-const READ_SYNC: u32 = 2;
-
-/// The iterated stream, in the reaction of a fulfilled read. A lookup by name
-/// for each chunk costs more than the rest of that reaction.
-const READ_STREAM: u32 = 3;
+extern "C" fn no_job(_: *const ClosureHeader, _: crate::closure::JsThis) -> f64 {
+    f64::from_bits(TAG_UNDEFINED)
+}
 
 fn promise_ptr(value: f64) -> *mut crate::promise::Promise {
     crate::value::js_nanbox_get_pointer(value) as *mut _
@@ -84,30 +86,197 @@ fn is_waiting(promise: f64) -> bool {
 /// The iterator and the promise of the read that waits for the source. There is
 /// one at most: the others are queued behind it.
 fn source_read(stream: f64) -> Option<[f64; 2]> {
-    let reaction = get_hidden_value(stream, Slot::SourceRead)?;
-    let reaction = raw_ptr_from_value(reaction) as *const ClosureHeader;
-    let [iterator, read] = [0, READ_PROMISE].map(|i| js_closure_get_capture_f64(reaction, i));
+    let read = get_hidden_value(stream, Slot::SourceRead)?;
+    let read = raw_ptr_from_value(read) as *const ClosureHeader;
+    let [iterator, read] =
+        [READ_ITERATOR, READ_PROMISE].map(|i| js_closure_get_capture_f64(read, i));
     is_waiting(read).then_some([iterator, read])
 }
 
-/// The source answered a read, which can still be on its way to settle. False
-/// when it had another answer before.
-fn source_answered(reaction: *const ClosureHeader, stream: f64) -> bool {
-    let read = js_closure_get_capture_f64(reaction, READ_PROMISE);
-    let sync = js_closure_get_capture_f64(reaction, READ_SYNC);
-    let waited = is_waiting(read);
-    if waited {
-        set_hidden_value(stream, Slot::SourceRead, sync);
-    }
-    waited
+fn read_record(stream: f64) -> Option<*mut ClosureHeader> {
+    get_hidden_value(stream, Slot::SourceRead).map(|read| raw_ptr_from_value(read) as *mut _)
 }
 
-/// node closed the stream before the source answered.
-fn cut_waiting_read(stream: f64) {
+/// The record of the reads of `iterator`, made when it was not the last to read.
+fn own_read_record(iterator: &RuntimeHandle<'_>, stream: &RuntimeHandle<'_>) -> *mut ClosureHeader {
+    let s = || stream.get_nanbox_f64();
+    if let Some(read) = read_record(s()) {
+        if js_closure_get_capture_f64(read, READ_ITERATOR).to_bits() == iterator.get_nanbox_u64() {
+            return read;
+        }
+    }
+    let scope = RuntimeHandleScope::new();
+    let event = literal_string_value(b"data");
+    let emits = stream_listener_count_for_event(s(), event) > 0
+        || crate::array::js_array_length(raw_ptr_from_value(pipe_destinations(s())) as *const _)
+            > 0;
+    let emits = scope.root_nanbox_f64(f64::from_bits(if emits { TAG_TRUE } else { TAG_FALSE }));
+    let none = scope.root_nanbox_f64(f64::from_bits(TAG_UNDEFINED));
+    let info = crate::fn_info!(no_job, 0);
+    let read = rooted_closure(&scope, info, &[iterator, &none, &emits]);
+    set_hidden_value(s(), Slot::SourceRead, read.get_nanbox_f64());
+    raw_ptr_from_value(read.get_nanbox_f64()) as *mut ClosureHeader
+}
+
+/// The promise of a new read of `iterator`, which waits for the source.
+fn wait_for_source(iterator: &RuntimeHandle<'_>, stream: &RuntimeHandle<'_>) -> f64 {
+    let scope = RuntimeHandleScope::new();
+    let promise = scope.root_raw_mut_ptr(crate::promise::js_promise_new());
+    let read = own_read_record(iterator, stream);
+    js_closure_set_capture_f64(read, READ_PROMISE, promise.with_const_ptr(box_pointer));
+    promise.with_const_ptr(box_pointer)
+}
+
+/// An iterator that is not over is the last one that read the source.
+pub(super) fn loop_reads(stream: f64) -> bool {
+    read_record(stream)
+        .is_some_and(|read| !iterator_is_done(js_closure_get_capture_f64(read, READ_ITERATOR)))
+}
+
+/// A `'data'` listener, a pipe or `resume()` came while a loop reads the source.
+/// `false` without such a loop: the stream may flow.
+pub(super) fn note_data_reader(stream: f64) -> bool {
+    let Some(read) = read_record(stream) else {
+        return false;
+    };
+    if iterator_is_done(js_closure_get_capture_f64(read, READ_ITERATOR)) {
+        return false;
+    }
+    js_closure_set_capture_f64(read, READ_EMITS, f64::from_bits(TAG_TRUE));
+    if stream_hidden_ended(stream) {
+        // node's `resume()` ends with a `read(0)`, which finds the end.
+        super::read_more::schedule_read_zero(stream);
+    }
+    true
+}
+
+/// `read()` was called while a loop reads the source.
+pub(super) fn note_direct_read(stream: f64) {
+    if let Some(read) = read_record(stream) {
+        if js_closure_get_capture_f64(read, READ_EMITS).to_bits() == TAG_FALSE {
+            js_closure_set_capture_f64(read, READ_EMITS, f64::from_bits(TAG_NULL));
+        }
+    }
+}
+
+/// The `'data'` of a chunk that a loop took.
+fn emit_read_chunk(stream: &RuntimeHandle<'_>, chunk: &RuntimeHandle<'_>) {
+    let emits = |read: *mut ClosureHeader| {
+        js_closure_get_capture_f64(read, READ_EMITS).to_bits() == TAG_TRUE
+    };
+    if read_record(stream.get_nanbox_f64()).is_some_and(emits) {
+        emit_readable_data_unchecked(stream.get_nanbox_f64(), chunk.get_nanbox_f64());
+    }
+}
+
+/// The loop is over, and its stream stays: whoever listens gets the rest.
+fn leave_source(iterator: f64) {
+    let stream = crate::runtime_state_key!(READABLE_ITERATOR_STREAM_KEY);
+    let Some(stream) = get_hidden_value(iterator, stream) else {
+        return;
+    };
+    let Some(read) = read_record(stream) else {
+        return;
+    };
+    if js_closure_get_capture_f64(read, READ_ITERATOR).to_bits() == iterator.to_bits()
+        && js_closure_get_capture_f64(read, READ_EMITS).to_bits() == TAG_TRUE
+    {
+        resume_readable_stream(stream);
+    }
+}
+
+/// The source gave `chunk`, and nothing is buffered in front of it. `false` when
+/// no read waits.
+pub(super) fn give_to_waiting_read(stream: f64, chunk: f64) -> bool {
+    let Some([iterator, read]) = source_read(stream) else {
+        return false;
+    };
+    let scope = RuntimeHandleScope::new();
+    let [chunk, read] = [chunk, read].map(|value| scope.root_nanbox_f64(value));
+    let stream = scope.root_nanbox_f64(stream);
+    note_yield(iterator);
+    mark_disturbed(stream.get_nanbox_f64());
+    resolve_pull(promise_ptr(read.get_nanbox_f64()), chunk.get_nanbox_f64());
+    emit_read_chunk(&stream, &chunk);
+    true
+}
+
+/// The same for a stream whose chunks go through its buffer and its decoder.
+pub(super) fn read_for_waiting_read(stream: f64) {
+    let Some([_, read]) = source_read(stream) else {
+        return;
+    };
+    let scope = RuntimeHandleScope::new();
+    let read = scope.root_nanbox_f64(read);
+    let stream = scope.root_nanbox_f64(stream);
+    let chunk = read_stream_available_default(stream.get_nanbox_f64());
+    if chunk.to_bits() != TAG_NULL && is_waiting(read.get_nanbox_f64()) {
+        give_to_waiting_read(stream.get_nanbox_f64(), chunk);
+    }
+}
+
+/// The source ended after `destroy()`, which counts while node would not have
+/// closed the stream yet.
+pub(super) fn end_after_destroy(stream: f64) {
+    if source_can_still_end(stream) {
+        mark_readable_eof(stream);
+    }
+    settle_at_close(stream);
+}
+
+/// The stream is destroyed. A read that waits for a source that can still end
+/// goes on waiting, and any other one is settled behind `'close'`.
+pub(super) fn note_destroyed(stream: f64) {
+    if source_read(stream).is_none() {
+        return;
+    }
+    if has_truthy_hidden(stream, hidden_ended_key()) || !source_can_still_end(stream) {
+        queue_settle(stream);
+    }
+}
+
+fn queue_settle(stream: f64) {
+    let scope = RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    let tick = rooted_closure(&scope, crate::fn_info!(settle_job, 0), &[&stream]);
+    let tick = raw_ptr_from_value(tick.get_nanbox_f64()) as i64;
+    // The queue that has the `'close'`, as `destroy_state` chose it.
+    if super::read_more::read_failed(stream.get_nanbox_f64()) {
+        crate::builtins::js_queue_next_tick(tick);
+    } else {
+        crate::builtins::js_queue_microtask(tick);
+    }
+}
+
+extern "C" fn settle_job(closure: *const ClosureHeader, _: crate::closure::JsThis) -> f64 {
+    if super::destroy_state::waits_for_flow(js_closure_get_capture_f64(closure, 0)) {
+        // As the 'close' does.
+        crate::builtins::js_queue_next_tick(closure as i64);
+    } else {
+        settle_at_close(js_closure_get_capture_f64(closure, 0));
+    }
+    f64::from_bits(TAG_UNDEFINED)
+}
+
+/// node's `eos` when the stream closes: the end that came before counts, unless
+/// a chunk is left or `destroy()` gave an error.
+fn settle_at_close(stream: f64) {
+    if has_truthy_hidden(stream, hidden_ended_key())
+        && !readable_chunks_nonempty(stream)
+        && errored_value(stream).is_none()
+    {
+        end_waiting_read(stream);
+    } else {
+        cut_waiting_read(stream);
+    }
+}
+
+/// The stream was destroyed before the source answered.
+pub(super) fn cut_waiting_read(stream: f64) {
     let Some(read) = source_read(stream) else {
         return;
     };
-    let scope = crate::gc::RuntimeHandleScope::new();
+    let scope = RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(stream);
     let [iterator, read] = read.map(|value| scope.root_nanbox_f64(value));
     iterator_mark_done(iterator.get_nanbox_f64());
@@ -117,41 +286,37 @@ fn cut_waiting_read(stream: f64) {
     crate::promise::js_promise_reject(promise_ptr(read.get_nanbox_f64()), reason);
 }
 
-/// The source gave its last answer without a promise, and it may give more.
-fn source_is_sync(stream: f64) -> bool {
-    let Some(read) = get_hidden_value(stream, Slot::SourceRead) else {
+/// EOF came to a stream that a loop reads. `'end'` is a tick, behind the chunk
+/// that the loop just got, and a loop that reads alone gets it with its next
+/// read. `false` when no loop reads.
+pub(super) fn end_read_at_eof(stream: f64) -> bool {
+    let waits = source_read(stream).is_some();
+    if !waits && !loop_reads(stream) {
         return false;
-    };
-    let reaction = raw_ptr_from_value(read) as *const ClosureHeader;
-    let sync = [read, js_closure_get_capture_f64(reaction, READ_SYNC)];
-    sync.iter().any(|sync| sync.to_bits() == TAG_TRUE)
-        && !has_truthy_hidden(stream, hidden_ended_key())
+    }
+    let alone = read_record(stream)
+        .is_some_and(|read| js_closure_get_capture_f64(read, READ_EMITS).to_bits() == TAG_FALSE);
+    if waits {
+        mark_disturbed(stream);
+    }
+    if waits || !alone && !readable_chunks_nonempty(stream) {
+        schedule_readable_end_next_tick(stream);
+    }
+    true
 }
 
-/// `push(null)` came before the answer of the source: the read gets what is
-/// buffered, or the end.
-pub(super) fn end_read_at_eof(stream: f64) {
+/// The stream is at its end: so is the read that waits.
+pub(super) fn end_waiting_read(stream: f64) {
     let Some(read) = source_read(stream) else {
         return;
     };
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let stream = scope.root_nanbox_f64(stream);
+    let scope = RuntimeHandleScope::new();
     let [iterator, read] = read.map(|value| scope.root_nanbox_f64(value));
-    let undefined = f64::from_bits(TAG_UNDEFINED);
-    let answer = if readable_chunks_nonempty(stream.get_nanbox_f64()) {
-        note_yield(iterator.get_nanbox_f64());
-        let chunk = read_stream_with_size_arg(stream.get_nanbox_f64(), undefined);
-        iterator_result(chunk, false)
-    } else {
-        iterator_result(undefined, true)
-    };
+    iterator_mark_done(iterator.get_nanbox_f64());
+    iterator_set_stream_ended(iterator.get_nanbox_f64());
+    let answer = iterator_result(f64::from_bits(TAG_UNDEFINED), true);
     crate::promise::js_promise_resolve(promise_ptr(read.get_nanbox_f64()), answer);
-    if !readable_chunks_nonempty(stream.get_nanbox_f64()) {
-        iterator_mark_done(iterator.get_nanbox_f64());
-        iterator_set_stream_ended(iterator.get_nanbox_f64());
-        release_error_listener(iterator.get_nanbox_f64());
-        schedule_readable_end(stream.get_nanbox_f64());
-    }
+    release_error_listener(iterator.get_nanbox_f64());
 }
 
 /// The last answer that `iterator` still has to give, apart from the pulls of
@@ -173,17 +338,17 @@ fn last_answer(iterator: f64, stream: f64) -> Option<f64> {
 
 /// node's iterator is a generator: a call waits for the one before it.
 fn queue_behind(iterator: f64, last: f64, call: *const crate::closure::JsFunctionInfo) -> f64 {
-    let scope = crate::gc::RuntimeHandleScope::new();
+    let scope = RuntimeHandleScope::new();
     let iterator = scope.root_nanbox_f64(iterator);
     let last = scope.root_nanbox_f64(last);
     let stream = crate::runtime_state_key!(READABLE_ITERATOR_STREAM_KEY);
     if let Some(stream) = get_hidden_value(iterator.get_nanbox_f64(), stream) {
         set_hidden_value(stream, Slot::IteratorCallsQueued, f64::from_bits(TAG_TRUE));
     }
-    let call = rooted_closure(&scope, call, &[&iterator]);
+    let then = scope.root_nanbox_f64(box_pointer(crate::promise::js_promise_new() as *const u8));
+    let call = rooted_closure(&scope, call, &[&iterator, &then]);
     let call = || raw_ptr_from_value(call.get_nanbox_f64()) as *const ClosureHeader;
-    let then = crate::promise::js_promise_then(promise_ptr(last.get_nanbox_f64()), call(), call());
-    let then = scope.root_nanbox_f64(box_pointer(then as *const u8));
+    crate::promise::js_promise_attach_handlers(promise_ptr(last.get_nanbox_f64()), call(), call());
     set_hidden_value(
         iterator.get_nanbox_f64(),
         crate::runtime_state_key!(READABLE_ITERATOR_TAIL_KEY),
@@ -192,101 +357,32 @@ fn queue_behind(iterator: f64, last: f64, call: *const crate::closure::JsFunctio
     then.get_nanbox_f64()
 }
 
-extern "C" fn ns_readable_source_iterator_fulfilled(
-    closure: *const ClosureHeader,
-    _this: crate::closure::JsThis,
-    result: f64,
-) -> f64 {
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let result = scope.root_nanbox_f64(result);
-    let rooted = scope.root_nanbox_f64(js_closure_get_capture_f64(closure, 0));
-    let sync = js_closure_get_capture_f64(closure, READ_SYNC).to_bits() == TAG_TRUE;
-    let stream = scope.root_nanbox_f64(js_closure_get_capture_f64(closure, READ_STREAM));
-    if !source_answered(closure, stream.get_nanbox_f64()) {
-        // `end_read_at_eof` answered this read, or the close of the stream.
-        return f64::from_bits(TAG_UNDEFINED);
-    }
-    let done = object_ptr_from_value(result.get_nanbox_f64()).is_none_or(|obj| {
-        crate::value::js_is_truthy(unsafe { crate::runtime_state_key!(b"done").read_object(obj) })
-            != 0
-    });
-    let iterator = || rooted.get_nanbox_f64();
-    // An iterator ends only with its stream.
-    let destroyed = stream_destroyed(stream.get_nanbox_f64());
-    let over = destroyed || has_truthy_hidden(stream.get_nanbox_f64(), hidden_ended_key());
-    if over && iterator_stream_ended(iterator()) {
-        // node asks for nothing after the end.
-        return readable_iterator_done();
-    }
-    // `destroy()` came first. A chunk is dropped then, and the end is one only
-    // when the source gives it in time ([`source_can_still_end`]).
-    if !sync && destroyed && !iterator_is_done(iterator()) {
-        let error = errored_value(stream.get_nanbox_f64());
-        if !done || error.is_some() || !source_can_still_end(stream.get_nanbox_f64()) {
-            let reason = error.unwrap_or_else(pipeline_premature_close_error);
-            iterator_mark_done(iterator());
-            iterator_set_stream_ended(iterator());
-            return rejected_promise(reason);
-        }
-    }
-    if done {
-        iterator_mark_done(iterator());
-        iterator_set_stream_ended(iterator());
-        mark_stream_ended(stream.get_nanbox_f64());
-        schedule_readable_end(stream.get_nanbox_f64());
-        release_error_listener(iterator());
-    } else {
-        note_yield(iterator());
-    }
-    result.get_nanbox_f64()
-}
-
-extern "C" fn ns_readable_source_iterator_rejected(
-    closure: *const ClosureHeader,
-    _this: crate::closure::JsThis,
-    reason: f64,
-) -> f64 {
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let reason = scope.root_nanbox_f64(reason);
-    let iterator = scope.root_nanbox_f64(js_closure_get_capture_f64(closure, 0));
-    let key = crate::runtime_state_key!(READABLE_ITERATOR_STREAM_KEY);
-    let stream = get_hidden_value(iterator.get_nanbox_f64(), key)
-        .map(|stream| scope.root_nanbox_f64(stream));
-    // node asks ahead from the first chunk on.
-    let first = !iterator_has_yielded(iterator.get_nanbox_f64())
-        && stream
-            .as_ref()
-            .is_some_and(|stream| stream_destroyed(stream.get_nanbox_f64()));
-    let late = stream
-        .as_ref()
-        .and_then(|stream| get_hidden_value(stream.get_nanbox_f64(), Slot::SourceRead))
-        .is_some_and(|read| {
-            let read = raw_ptr_from_value(read) as *const ClosureHeader;
-            js_closure_get_capture_f64(read, READ_SYNC).to_bits() == TAG_FALSE
+/// Settle the promise of a queued call with `answer`, the promise of its turn.
+/// A source that still reads answers it directly: a promise that adopts
+/// another settles later, and the chunk would come after a `'close'`.
+fn answer_turn(closure: *const ClosureHeader, answer: f64) -> f64 {
+    let scope = RuntimeHandleScope::new();
+    let closure = scope.root_nanbox_f64(box_pointer(closure as *const u8));
+    let capture = |i| {
+        let closure = raw_ptr_from_value(closure.get_nanbox_f64()) as *const ClosureHeader;
+        js_closure_get_capture_f64(closure, i)
+    };
+    let answer = scope.root_nanbox_f64(answer);
+    let stream = crate::runtime_state_key!(READABLE_ITERATOR_STREAM_KEY);
+    let read = get_hidden_value(capture(0), stream)
+        .and_then(read_record)
+        .filter(|read| {
+            js_closure_get_capture_f64(*read, READ_PROMISE).to_bits() == answer.get_nanbox_u64()
         });
-    let waited = stream
-        .as_ref()
-        .is_none_or(|stream| source_answered(closure, stream.get_nanbox_f64()));
-    if iterator_stream_ended(iterator.get_nanbox_f64()) {
-        // node asks for nothing after the end.
-        return readable_iterator_done();
+    if let Some(read) = read {
+        js_closure_set_capture_f64(read, READ_PROMISE, capture(1));
+    } else {
+        crate::promise::js_promise_resolve_with_promise(
+            promise_ptr(capture(1)),
+            promise_ptr(answer.get_nanbox_f64()),
+        );
     }
-    iterator_mark_done(iterator.get_nanbox_f64());
-    iterator_set_stream_ended(iterator.get_nanbox_f64());
-    if let Some(stream) = &stream {
-        if first || late {
-            // What `destroy()` said stays the reason.
-            let error = errored_value(stream.get_nanbox_f64());
-            reason.set_nanbox_f64(error.unwrap_or_else(pipeline_premature_close_error));
-        }
-        call_source_iterator_return(stream.get_nanbox_f64());
-        destroy_stream(stream.get_nanbox_f64(), reason.get_nanbox_f64());
-    }
-    if !waited {
-        // `end_read_at_eof` answered this read: only the stream fails.
-        return f64::from_bits(TAG_UNDEFINED);
-    }
-    rejected_promise(reason.get_nanbox_f64())
+    f64::from_bits(TAG_UNDEFINED)
 }
 
 /// Wrap a yielded chunk in a resolved `{value,done:false}` promise. A chunk that
@@ -591,19 +687,19 @@ fn call_foreign_flow_method(stream: f64, method: crate::runtime_state_key::Named
 }
 
 fn pause_iterator_source(stream: f64) {
-    let scope = crate::gc::RuntimeHandleScope::new();
+    let scope = RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(stream);
     pause_readable_stream(stream.get_nanbox_f64());
     call_foreign_flow_method(stream.get_nanbox_f64(), crate::runtime_state_key!(b"pause"));
 }
 
 fn resume_iterator_source(stream: f64) {
-    let scope = crate::gc::RuntimeHandleScope::new();
+    let scope = RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(stream);
     if super::state_record::loop_reads_the_rest(stream.get_nanbox_f64()) {
         return;
     }
-    resume_readable_stream(stream.get_nanbox_f64());
+    flow_readable_stream(stream.get_nanbox_f64());
     call_foreign_flow_method(
         stream.get_nanbox_f64(),
         crate::runtime_state_key!(b"resume"),
@@ -639,7 +735,7 @@ fn resolve_pull(pending: *mut crate::promise::Promise, chunk: f64) {
 /// The stream failed or closed. When its readable side has a state given since
 /// `destroy()`, node's loop goes on with what that holds, so the pulls that
 /// wait get it first, the oldest one the first chunk.
-fn hand_out_rest_to_pulls(iterator: &crate::gc::RuntimeHandle<'_>) {
+fn hand_out_rest_to_pulls(iterator: &RuntimeHandle<'_>) {
     let Some(stream) = get_hidden_value(
         iterator.get_nanbox_f64(),
         crate::runtime_state_key!(READABLE_ITERATOR_STREAM_KEY),
@@ -650,7 +746,7 @@ fn hand_out_rest_to_pulls(iterator: &crate::gc::RuntimeHandle<'_>) {
     if !has_writable_side(stream) {
         return;
     }
-    let scope = crate::gc::RuntimeHandleScope::new();
+    let scope = RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(stream);
     // The read can run user code.
     while super::state_record::readable_side_renewed(stream.get_nanbox_f64())
@@ -688,10 +784,12 @@ extern "C" fn ns_readable_iter_on_data(
         iterator,
         crate::runtime_state_key!(READABLE_ITERATOR_STREAM_KEY),
     );
-    if stream.is_some_and(|stream| iterator_source_was_cut(iterator, stream)) {
+    if stream.is_some_and(|stream| {
+        iterator_source_was_cut(iterator, stream) && !read_more::has_rest(stream)
+    }) {
         return f64::from_bits(TAG_UNDEFINED);
     }
-    let scope = crate::gc::RuntimeHandleScope::new();
+    let scope = RuntimeHandleScope::new();
     let rooted = scope.root_nanbox_f64(iterator);
     let stream = stream.map(|stream| scope.root_nanbox_f64(stream));
     if let Some(pending) = iterator_shift_pending(iterator) {
@@ -750,7 +848,7 @@ extern "C" fn ns_readable_iter_on_error(
     if iterator_is_done(iterator) {
         return f64::from_bits(TAG_UNDEFINED);
     }
-    let scope = crate::gc::RuntimeHandleScope::new();
+    let scope = RuntimeHandleScope::new();
     let iterator = scope.root_nanbox_f64(iterator);
     let reason = scope.root_nanbox_f64(reason);
     iterator_set_error(iterator.get_nanbox_f64(), reason.get_nanbox_f64());
@@ -784,7 +882,7 @@ extern "C" fn ns_readable_iter_on_close(
     if closure.is_null() {
         return f64::from_bits(TAG_UNDEFINED);
     }
-    let scope = crate::gc::RuntimeHandleScope::new();
+    let scope = RuntimeHandleScope::new();
     let iterator = scope.root_nanbox_f64(iterator_from_listener(closure));
     if iterator_is_done(iterator.get_nanbox_f64()) {
         iterator_remove_listeners(iterator.get_nanbox_f64());
@@ -835,7 +933,7 @@ fn attach_iterator_listener(
     info: *const crate::closure::JsFunctionInfo,
     store_key: &'static [u8],
 ) {
-    let scope = crate::gc::RuntimeHandleScope::new();
+    let scope = RuntimeHandleScope::new();
     let iterator = scope.root_nanbox_f64(iterator);
     let stream = scope.root_nanbox_f64(stream);
     let cb = js_closure_alloc(info, 1);
@@ -865,7 +963,7 @@ fn call_stream_listener_method(
     event: &[u8],
     cb_value: f64,
 ) {
-    let scope = crate::gc::RuntimeHandleScope::new();
+    let scope = RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(stream);
     let cb_value = scope.root_nanbox_f64(cb_value);
     let event = string_value(event);
@@ -880,7 +978,7 @@ fn call_stream_listener_method(
 /// Nothing is delivered synchronously here — `resume` only schedules the
 /// resume/drain microtasks, so this never re-enters the event loop.
 fn iterator_ensure_attached(iterator: f64, stream: f64) {
-    let scope = crate::gc::RuntimeHandleScope::new();
+    let scope = RuntimeHandleScope::new();
     let iterator = scope.root_nanbox_f64(iterator);
     let stream = scope.root_nanbox_f64(stream);
     if has_truthy_hidden(
@@ -1045,7 +1143,7 @@ fn remove_iterator_listener(
             );
             return;
         }
-        let scope = crate::gc::RuntimeHandleScope::new();
+        let scope = RuntimeHandleScope::new();
         let iterator = scope.root_nanbox_f64(iterator);
         let stream = scope.root_nanbox_f64(stream);
         let cb_value = scope.root_nanbox_f64(cb_value);
@@ -1099,7 +1197,7 @@ pub(super) fn settle_iterator_return_value(value: f64) -> bool {
     if crate::promise::js_value_is_promise(value) == 0 {
         return false;
     }
-    let scope = crate::gc::RuntimeHandleScope::new();
+    let scope = RuntimeHandleScope::new();
     let value = scope.root_nanbox_f64(value);
     let pending = || {
         let promise = crate::value::js_nanbox_get_pointer(value.get_nanbox_f64())
@@ -1114,57 +1212,11 @@ pub(super) fn settle_iterator_return_value(value: f64) -> bool {
     pending()
 }
 
-/// node asks ahead, so it knows by `destroy()` of a failure that the source
-/// gives here in the same tick. One that comes later says nothing.
-pub(super) fn note_destroy(stream: f64) {
-    if source_read(stream).is_none() {
-        return;
-    }
-    let Some(reaction) = get_hidden_value(stream, Slot::SourceRead) else {
-        return;
-    };
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let reaction = scope.root_nanbox_f64(reaction);
-    let late = rooted_closure(&scope, crate::fn_info!(failure_is_late, 0), &[&reaction]);
-    crate::builtins::js_queue_next_tick(raw_ptr_from_value(late.get_nanbox_f64()) as i64);
-}
-
-extern "C" fn failure_is_late(closure: *const ClosureHeader, _this: crate::closure::JsThis) -> f64 {
-    let reaction = raw_ptr_from_value(js_closure_get_capture_f64(closure, 0));
-    let late = f64::from_bits(TAG_FALSE);
-    js_closure_set_capture_f64(reaction as *mut ClosureHeader, READ_SYNC, late);
-    f64::from_bits(TAG_UNDEFINED)
-}
-
-/// node asked a source without promises for the chunk behind the last one at
-/// once, so at `destroy()` it knows of an end that comes there.
-pub(super) fn ask_sync_source_for_end(stream: f64) {
-    let returned = get_hidden_value(stream, Slot::SourceReturn);
-    if returned.is_some_and(|value| value.to_bits() != TAG_UNDEFINED) || !source_is_sync(stream) {
-        return;
-    }
-    let Some(source_iterator) = get_hidden_value(stream, READABLE_SOURCE_ITERATOR_KEY) else {
-        return;
-    };
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let stream = scope.root_nanbox_f64(stream);
-    let done = catch_pipeline_throw(|| unsafe {
-        let next = crate::runtime_state_key!(b"next");
-        let next = next.call_value(source_iterator, std::ptr::null(), 0);
-        let done = object_ptr_from_value(next)
-            .map(|next| crate::runtime_state_key!(b"done").read_object(next));
-        done.unwrap_or(f64::from_bits(TAG_FALSE))
-    });
-    if done.is_ok_and(|done| crate::value::js_is_truthy(done) != 0) {
-        mark_readable_eof(stream.get_nanbox_f64());
-    }
-}
-
 pub(super) fn call_source_iterator_return(stream: f64) {
     let Some(source_iterator) = get_hidden_value(stream, READABLE_SOURCE_ITERATOR_KEY) else {
         return;
     };
-    let scope = crate::gc::RuntimeHandleScope::new();
+    let scope = RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(stream);
     let source_iterator = scope.root_nanbox_f64(source_iterator);
     let returned = scope.root_nanbox_f64(unsafe {
@@ -1208,7 +1260,7 @@ fn source_can_still_end(stream: f64) -> bool {
 }
 
 fn queue_source_tick(closure: *const ClosureHeader, info: *const crate::closure::JsFunctionInfo) {
-    let scope = crate::gc::RuntimeHandleScope::new();
+    let scope = RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(js_closure_get_capture_f64(closure, 0));
     let tick = rooted_closure(&scope, info, &[&stream]);
     crate::builtins::js_queue_next_tick(raw_ptr_from_value(tick.get_nanbox_f64()) as i64);
@@ -1235,7 +1287,7 @@ extern "C" fn source_closed(closure: *const ClosureHeader, _this: crate::closure
     let undefined = f64::from_bits(TAG_UNDEFINED);
     let stream = js_closure_get_capture_f64(closure, 0);
     set_hidden_value(stream, Slot::SourceReturn, undefined);
-    cut_waiting_read(js_closure_get_capture_f64(closure, 0));
+    settle_at_close(js_closure_get_capture_f64(closure, 0));
     undefined
 }
 
@@ -1243,7 +1295,7 @@ extern "C" fn ns_readable_iterator_next(
     closure: *const ClosureHeader,
     this: crate::closure::JsThis,
 ) -> f64 {
-    let scope = crate::gc::RuntimeHandleScope::new();
+    let scope = RuntimeHandleScope::new();
     let iterator = scope.root_nanbox_f64(this_value(closure, this));
     let stream = get_hidden_value(
         iterator.get_nanbox_f64(),
@@ -1271,13 +1323,19 @@ extern "C" fn next_in_turn(
     _this: crate::closure::JsThis,
     _settled: f64,
 ) -> f64 {
+    let scope = RuntimeHandleScope::new();
+    let turn = scope.root_nanbox_f64(box_pointer(closure as *const u8));
     let iterator = js_closure_get_capture_f64(closure, 0);
     let stream = crate::runtime_state_key!(READABLE_ITERATOR_STREAM_KEY);
-    next_now(iterator, get_hidden_value(iterator, stream))
+    let answer = next_now(iterator, get_hidden_value(iterator, stream));
+    answer_turn(
+        raw_ptr_from_value(turn.get_nanbox_f64()) as *const ClosureHeader,
+        answer,
+    )
 }
 
 fn next_now(iterator: f64, stream: Option<f64>) -> f64 {
-    let scope = crate::gc::RuntimeHandleScope::new();
+    let scope = RuntimeHandleScope::new();
     let iterator = scope.root_nanbox_f64(iterator);
     if iterator_is_done(iterator.get_nanbox_f64()) {
         return readable_iterator_done();
@@ -1289,88 +1347,21 @@ fn next_now(iterator: f64, stream: Option<f64>) -> f64 {
     follow_replaced_state(stream);
     let stream = scope.root_nanbox_f64(stream);
 
-    if !readable_chunks_nonempty(stream.get_nanbox_f64())
-        && !has_truthy_hidden(
-            iterator.get_nanbox_f64(),
-            crate::runtime_state_key!(READABLE_ITERATOR_ATTACHED_KEY),
-        )
-        && !readable_from_iterator::pulls_by_itself(stream.get_nanbox_f64())
+    // An iterator that has read the source goes on so.
+    let reads = read_record(stream.get_nanbox_f64()).is_some_and(|read| {
+        js_closure_get_capture_f64(read, READ_ITERATOR).to_bits() == iterator.get_nanbox_u64()
+    });
+    // A Duplex that still takes writes is read through its events.
+    if reads
+        || constructors::reads_a_source(stream.get_nanbox_f64())
+            && (!has_writable_side(stream.get_nanbox_f64())
+                || writable_side_ended(stream.get_nanbox_f64()))
+            && !has_truthy_hidden(
+                iterator.get_nanbox_f64(),
+                crate::runtime_state_key!(READABLE_ITERATOR_ATTACHED_KEY),
+            )
     {
-        if let Some(source_iterator) =
-            get_hidden_value(stream.get_nanbox_f64(), READABLE_SOURCE_ITERATOR_KEY)
-        {
-            let source_iterator = scope.root_nanbox_f64(source_iterator);
-            // The read of another iterator waits: the source has one at a time.
-            if let Some([_, read]) = source_read(stream.get_nanbox_f64()) {
-                let next = crate::fn_info!(next_in_turn, 1);
-                return queue_behind(iterator.get_nanbox_f64(), read, next);
-            }
-            if let Some(answer) = answer_of_over_stream(&iterator, &stream) {
-                return answer;
-            }
-            // This path attaches no listeners, and a source that fails
-            // destroys the stream with its error.
-            let held = crate::runtime_state_key!(READABLE_ITERATOR_HOLDS_ERROR_KEY);
-            if !has_truthy_hidden(iterator.get_nanbox_f64(), held) {
-                let listener = hold_error_listener(stream.get_nanbox_f64());
-                set_hidden_value(iterator.get_nanbox_f64(), held, listener);
-            }
-            let next = match catch_pipeline_throw(|| unsafe {
-                crate::runtime_state_key!(b"next").call_value(
-                    source_iterator.get_nanbox_f64(),
-                    std::ptr::null(),
-                    0,
-                )
-            }) {
-                Ok(next) => next,
-                Err(reason) => {
-                    let reason = scope.root_nanbox_f64(reason);
-                    iterator_mark_done(iterator.get_nanbox_f64());
-                    call_source_iterator_return(stream.get_nanbox_f64());
-                    destroy_stream(stream.get_nanbox_f64(), reason.get_nanbox_f64());
-                    return rejected_promise(reason.get_nanbox_f64());
-                }
-            };
-            let next = scope.root_nanbox_f64(next);
-            let sync = crate::promise::js_value_is_promise(next.get_nanbox_f64()) == 0;
-            let promise = if !sync {
-                crate::value::js_nanbox_get_pointer(next.get_nanbox_f64())
-                    as *mut crate::promise::Promise
-            } else {
-                crate::promise::js_promise_resolved(next.get_nanbox_f64())
-            };
-            let promise = scope.root_raw_mut_ptr(promise);
-            let fulfilled = js_closure_alloc(
-                crate::fn_info!(ns_readable_source_iterator_fulfilled, 1; with_declared(1)),
-                4,
-            );
-            let fulfilled = scope.root_raw_mut_ptr(fulfilled);
-            let rejected = js_closure_alloc(
-                crate::fn_info!(ns_readable_source_iterator_rejected, 1; with_declared(1)),
-                2,
-            );
-            let rejected = scope.root_raw_mut_ptr(rejected);
-            fulfilled.with_mut_ptr(|f| js_closure_set_capture_f64(f, 0, iterator.get_nanbox_f64()));
-            rejected.with_mut_ptr(|r| js_closure_set_capture_f64(r, 0, iterator.get_nanbox_f64()));
-            let read = stream.get_nanbox_f64();
-            fulfilled.with_mut_ptr(|f| js_closure_set_capture_f64(f, READ_STREAM, read));
-            let then = promise.with_mut_ptr(|p| {
-                fulfilled.with_mut_ptr(|f| {
-                    rejected.with_mut_ptr(|r| crate::promise::js_promise_then(p, f, r))
-                })
-            });
-            let then = scope.root_nanbox_f64(box_pointer(then as *const u8));
-            let read = then.get_nanbox_f64();
-            fulfilled.with_mut_ptr(|f| js_closure_set_capture_f64(f, READ_PROMISE, read));
-            rejected.with_mut_ptr(|r| js_closure_set_capture_f64(r, READ_PROMISE, read));
-            if sync {
-                let sync = f64::from_bits(TAG_TRUE);
-                fulfilled.with_mut_ptr(|f| js_closure_set_capture_f64(f, READ_SYNC, sync));
-            }
-            let reaction = fulfilled.with_const_ptr(box_pointer);
-            set_hidden_value(stream.get_nanbox_f64(), Slot::SourceRead, reaction);
-            return then.get_nanbox_f64();
-        }
+        return next_of_source(&iterator, &stream, reads);
     }
 
     // First pull: attach persistent listeners + start flow. Listeners deliver
@@ -1396,7 +1387,9 @@ fn next_now(iterator: f64, stream: Option<f64>) -> f64 {
     // A stream with one live side is not `destroyed` in node, and its loop first
     // reads what a destroyed state still holds.
     let half = cut && replaced && !writable_destroyed(stream.get_nanbox_f64());
-    if (closed || half) && readable_chunks_nonempty(stream.get_nanbox_f64()) {
+    // So does one whose `_read` failed, until its 'error' is emitted.
+    let rest = cut && super::read_more::has_rest(stream.get_nanbox_f64());
+    if (closed || half || rest) && readable_chunks_nonempty(stream.get_nanbox_f64()) {
         let undefined = f64::from_bits(TAG_UNDEFINED);
         let chunk = read_stream_with_size_arg(stream.get_nanbox_f64(), undefined);
         if chunk.to_bits() != TAG_NULL {
@@ -1458,15 +1451,79 @@ fn next_now(iterator: f64, stream: Option<f64>) -> f64 {
     wait_for_chunk(&iterator, &stream, cut)
 }
 
+/// node's loop on a stream that reads a source: `read()`, which asks the source
+/// for the chunk behind the one it takes, or else the wait for a chunk.
+fn next_of_source(iterator: &RuntimeHandle<'_>, stream: &RuntimeHandle<'_>, reads: bool) -> f64 {
+    // The read of another iterator waits: the source has one at a time.
+    if let Some([_, read]) = source_read(stream.get_nanbox_f64()) {
+        let next = crate::fn_info!(next_in_turn, 1);
+        return queue_behind(iterator.get_nanbox_f64(), read, next);
+    }
+    if !reads {
+        // This path attaches no listeners, and a source that fails destroys the
+        // stream with its error.
+        let held = crate::runtime_state_key!(READABLE_ITERATOR_HOLDS_ERROR_KEY);
+        if !has_truthy_hidden(iterator.get_nanbox_f64(), held) {
+            let listener = hold_error_listener(stream.get_nanbox_f64());
+            set_hidden_value(iterator.get_nanbox_f64(), held, listener);
+        }
+        own_read_record(iterator, stream);
+        if readable_is_flowing(stream.get_nanbox_f64()) {
+            // Whoever made it flow gets the 'data' of these reads instead.
+            let stopped = f64::from_bits(TAG_FALSE);
+            set_hidden_value(stream.get_nanbox_f64(), Slot::ReadableFlowing, stopped);
+        }
+    }
+    let s = || stream.get_nanbox_f64();
+    let [source, ended] = read_slots(s(), [READABLE_SOURCE_ITERATOR_KEY, hidden_ended_key()]);
+    if source.to_bits() != TAG_UNDEFINED
+        && ended.to_bits() != TAG_TRUE
+        && !stream_destroyed(s())
+        && !readable_chunks_nonempty(s())
+    {
+        // The chunk goes to the read past the buffer, at once or later.
+        let scope = RuntimeHandleScope::new();
+        let promise = scope.root_nanbox_f64(wait_for_source(iterator, stream));
+        readable_from_iterator::pull(s());
+        // The source ended behind this chunk, inside the same `_read`.
+        if crate::promise::js_promise_state(promise_ptr(promise.get_nanbox_f64())) != 0
+            && stream_hidden_ended(s())
+            && !readable_chunks_nonempty(s())
+        {
+            schedule_readable_end_next_tick(s());
+        }
+        return promise.get_nanbox_f64();
+    }
+    if !stream_destroyed(stream.get_nanbox_f64()) {
+        let undefined = f64::from_bits(TAG_UNDEFINED);
+        let chunk = read_stream_with_size_arg(stream.get_nanbox_f64(), undefined);
+        if chunk.to_bits() != TAG_NULL {
+            let scope = RuntimeHandleScope::new();
+            let chunk = scope.root_nanbox_f64(chunk);
+            note_yield(iterator.get_nanbox_f64());
+            emit_read_chunk(stream, &chunk);
+            return readable_iterator_chunk_result(chunk.get_nanbox_f64());
+        }
+    }
+    if stream_destroyed(s())
+        && !has_truthy_hidden(s(), Slot::CloseEmitted)
+        && (errored_value(s()).is_some() || !source_can_still_end(s()))
+    {
+        // `'error'` and `'close'` are on their way, and come first.
+        let promise = wait_for_source(iterator, stream);
+        let scope = RuntimeHandleScope::new();
+        let promise = scope.root_nanbox_f64(promise);
+        queue_settle(s());
+        return promise.get_nanbox_f64();
+    }
+    answer_of_over_stream(iterator, stream).unwrap_or_else(|| wait_for_source(iterator, stream))
+}
+
 /// Nothing available yet: hand back a pending promise that the next
 /// `data`/`end`/`error` event settles. Concurrent `next()` calls each enqueue
 /// their own promise (FIFO) — none is overwritten or dropped.
-fn wait_for_chunk(
-    iterator: &crate::gc::RuntimeHandle<'_>,
-    stream: &crate::gc::RuntimeHandle<'_>,
-    cut: bool,
-) -> f64 {
-    let scope = crate::gc::RuntimeHandleScope::new();
+fn wait_for_chunk(iterator: &RuntimeHandle<'_>, stream: &RuntimeHandle<'_>, cut: bool) -> f64 {
+    let scope = RuntimeHandleScope::new();
     let promise = crate::promise::js_promise_new();
     let promise = scope.root_raw_mut_ptr(promise);
     let first = !iterator_has_pending(iterator.get_nanbox_f64());
@@ -1482,20 +1539,19 @@ fn wait_for_chunk(
 
 /// What a stream that is over answers without its source: the end that it got,
 /// or what cut it.
-fn answer_of_over_stream(
-    iterator: &crate::gc::RuntimeHandle<'_>,
-    stream: &crate::gc::RuntimeHandle<'_>,
-) -> Option<f64> {
+fn answer_of_over_stream(iterator: &RuntimeHandle<'_>, stream: &RuntimeHandle<'_>) -> Option<f64> {
     let destroyed = stream_destroyed(stream.get_nanbox_f64());
-    let ended = has_truthy_hidden(stream.get_nanbox_f64(), hidden_ended_key());
-    if !ended && !destroyed {
+    let ended = has_truthy_hidden(stream.get_nanbox_f64(), hidden_ended_key())
+        && !readable_chunks_nonempty(stream.get_nanbox_f64());
+    if !destroyed && !has_truthy_hidden(stream.get_nanbox_f64(), hidden_end_emitted_key()) {
+        // The `read()` that found nothing has scheduled 'end', if it is due.
         return None;
     }
     iterator_mark_done(iterator.get_nanbox_f64());
     iterator_set_stream_ended(iterator.get_nanbox_f64());
     let error = errored_value(stream.get_nanbox_f64());
     if ended && error.is_none() {
-        schedule_readable_end(stream.get_nanbox_f64());
+        release_error_listener(iterator.get_nanbox_f64());
         return Some(readable_iterator_done());
     }
     Some(rejected_promise(
@@ -1507,7 +1563,7 @@ extern "C" fn ns_readable_iterator_return(
     closure: *const ClosureHeader,
     this: crate::closure::JsThis,
 ) -> f64 {
-    let scope = crate::gc::RuntimeHandleScope::new();
+    let scope = RuntimeHandleScope::new();
     let iterator = scope.root_nanbox_f64(this_value(closure, this));
     // It waits for the calls before it, and for the pulls of the listeners.
     let stream = get_hidden_value(
@@ -1534,7 +1590,7 @@ extern "C" fn ns_readable_iterator_return(
 }
 
 fn return_now(iterator: f64) -> f64 {
-    let scope = crate::gc::RuntimeHandleScope::new();
+    let scope = RuntimeHandleScope::new();
     let iterator = scope.root_nanbox_f64(iterator);
     let stream = get_hidden_value(
         iterator.get_nanbox_f64(),
@@ -1584,7 +1640,6 @@ fn return_now(iterator: f64) -> f64 {
             crate::runtime_state_key!(READABLE_ITERATOR_STREAM_KEY),
         ) {
             let stream = scope.root_nanbox_f64(stream);
-            call_source_iterator_return(stream.get_nanbox_f64());
             let reason = if uses_async_generator_ordering(stream.get_nanbox_f64()) {
                 crate::event_target::abort::js_abort_error_value()
             } else {
@@ -1605,6 +1660,7 @@ fn return_now(iterator: f64) -> f64 {
         }
     } else {
         release_error_listener(iterator.get_nanbox_f64());
+        leave_source(iterator.get_nanbox_f64());
     }
     readable_iterator_done()
 }
@@ -1618,7 +1674,14 @@ extern "C" fn return_in_turn(
     _this: crate::closure::JsThis,
     _result: f64,
 ) -> f64 {
-    return_now(js_closure_get_capture_f64(closure, 0))
+    let scope = RuntimeHandleScope::new();
+    let turn = scope.root_nanbox_f64(box_pointer(closure as *const u8));
+    let iterator = js_closure_get_capture_f64(closure, 0);
+    let answer = return_now(iterator);
+    answer_turn(
+        raw_ptr_from_value(turn.get_nanbox_f64()) as *const ClosureHeader,
+        answer,
+    )
 }
 
 extern "C" fn ns_readable_iterator_self(
@@ -1647,7 +1710,7 @@ pub(super) extern "C" fn ns_iterator1(
 }
 
 fn install_async_iterator_symbol(target: f64, info: *const crate::closure::JsFunctionInfo) {
-    let scope = crate::gc::RuntimeHandleScope::new();
+    let scope = RuntimeHandleScope::new();
     let target = scope.root_nanbox_f64(target);
     let async_iterator = crate::symbol::well_known_symbol("asyncIterator");
     if async_iterator.is_null() {
@@ -1667,12 +1730,8 @@ fn install_async_iterator_symbol(target: f64, info: *const crate::closure::JsFun
     });
 }
 
-fn set_rooted_iterator_value(
-    iterator: &crate::gc::RuntimeHandle<'_>,
-    key_bytes: &'static [u8],
-    value: f64,
-) {
-    let scope = crate::gc::RuntimeHandleScope::new();
+fn set_rooted_iterator_value(iterator: &RuntimeHandle<'_>, key_bytes: &'static [u8], value: f64) {
+    let scope = RuntimeHandleScope::new();
     let value = scope.root_nanbox_f64(value);
     let key = scope.root_string_ptr(hidden_key(key_bytes));
     key.with_mut_ptr(|key| {
@@ -1682,7 +1741,7 @@ fn set_rooted_iterator_value(
 
 pub(super) fn build_readable_async_iterator(stream: f64, destroy_on_return: bool) -> f64 {
     follow_replaced_state(stream);
-    let scope = crate::gc::RuntimeHandleScope::new();
+    let scope = RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(stream);
     let methods = [
         (
@@ -1747,7 +1806,7 @@ pub(crate) fn live_readable_iterator(stream: f64) -> Option<f64> {
 /// listener that node's `eos()` leaves on the source.
 pub(crate) fn held_readable_iterator(stream: f64) -> Option<f64> {
     get_hidden_value(stream, hidden_readable_flag_key())?;
-    let scope = crate::gc::RuntimeHandleScope::new();
+    let scope = RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(stream);
     hold_error_listener(stream.get_nanbox_f64());
     Some(build_readable_async_iterator(stream.get_nanbox_f64(), true))
@@ -1755,8 +1814,8 @@ pub(crate) fn held_readable_iterator(stream: f64) -> Option<f64> {
 
 /// Give `stream` an `'error'` listener, as node's `eos()` does for a stream it
 /// iterates: the error rejects the iterator, so it is not an unhandled event.
-fn hold_error_listener(stream: f64) -> f64 {
-    let scope = crate::gc::RuntimeHandleScope::new();
+pub(super) fn hold_error_listener(stream: f64) -> f64 {
+    let scope = RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(stream);
     let info = crate::fn_info!(live_source_error, 1; with_declared(1));
     let listener = scope.root_nanbox_f64(box_pointer(js_closure_alloc(info, 0) as *const u8));
@@ -1772,7 +1831,7 @@ fn hold_error_listener(stream: f64) -> f64 {
 /// Take back the listener of [`hold_error_listener`]: the iterator is over and
 /// its stream is not destroyed, so a later error is the program's to handle.
 fn release_error_listener(iterator: f64) {
-    let scope = crate::gc::RuntimeHandleScope::new();
+    let scope = RuntimeHandleScope::new();
     let iterator = scope.root_nanbox_f64(iterator);
     let held = crate::runtime_state_key!(READABLE_ITERATOR_HOLDS_ERROR_KEY);
     let stream = get_hidden_value(
@@ -1817,7 +1876,7 @@ pub(crate) fn mark_foreign_readable(stream: f64) {
 /// iterator first pulled after that event cannot rely on seeing it again.
 #[cfg(not(unix))]
 pub(crate) fn mark_foreign_readable_ended(stream: f64) {
-    let scope = crate::gc::RuntimeHandleScope::new();
+    let scope = RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(stream);
     set_hidden_value(
         stream.get_nanbox_f64(),
@@ -1975,26 +2034,43 @@ mod fifo_pending_tests {
     }
 
     #[test]
-    fn retained_source_rejection_finishes_iterator_and_destroys_stream() {
+    fn a_failed_source_rejects_the_read_that_waits_and_destroys_the_stream() {
+        let scope = RuntimeHandleScope::new();
         let stream = readable_from_chunks(crate::array::js_array_alloc(0));
-        let iterator = build_readable_async_iterator(stream, true);
-        let rejected = js_closure_alloc(
-            crate::fn_info!(ns_readable_source_iterator_rejected, 1; with_declared(1)),
-            2,
-        );
-        js_closure_set_capture_f64(rejected, 0, iterator);
-        let read = box_pointer(crate::promise::js_promise_new() as *const u8);
-        js_closure_set_capture_f64(rejected, READ_PROMISE, read);
+        let stream = scope.root_nanbox_f64(stream);
+        let iterator = build_readable_async_iterator(stream.get_nanbox_f64(), true);
+        let iterator = scope.root_nanbox_f64(iterator);
+        let read = scope.root_nanbox_f64(wait_for_source(&iterator, &stream));
 
-        let result =
-            ns_readable_source_iterator_rejected(rejected, crate::closure::JsThis::UNDEFINED, 7.0);
-        let promise = crate::value::js_nanbox_get_pointer(result) as *mut crate::promise::Promise;
-        assert!(iterator_is_done(iterator));
-        assert!(stream_destroyed(stream));
+        readable_from_iterator::fail(&stream, 7.0);
+
+        assert!(iterator_is_done(iterator.get_nanbox_f64()));
+        assert!(stream_destroyed(stream.get_nanbox_f64()));
+        let promise = promise_ptr(read.get_nanbox_f64());
         assert_eq!(
             unsafe { (*promise).state },
             crate::promise::PromiseState::Rejected
         );
         assert_eq!(unsafe { (*promise).reason }, 7.0);
+    }
+
+    #[test]
+    fn a_waiting_read_takes_the_chunk_of_the_source_past_the_buffer() {
+        let scope = RuntimeHandleScope::new();
+        let stream = readable_from_chunks(crate::array::js_array_alloc(0));
+        let stream = scope.root_nanbox_f64(stream);
+        let iterator = build_readable_async_iterator(stream.get_nanbox_f64(), true);
+        let iterator = scope.root_nanbox_f64(iterator);
+        assert!(!give_to_waiting_read(stream.get_nanbox_f64(), 1.0));
+
+        for value in [1.0, 2.0] {
+            let read = scope.root_nanbox_f64(wait_for_source(&iterator, &stream));
+            crate::gc::js_gc_collect();
+            assert!(give_to_waiting_read(stream.get_nanbox_f64(), value));
+            assert!(!give_to_waiting_read(stream.get_nanbox_f64(), 9.0));
+            let promise = promise_ptr(read.get_nanbox_f64());
+            assert_eq!(result_field(promise, b"value"), value);
+        }
+        assert!(!readable_chunks_nonempty(stream.get_nanbox_f64()));
     }
 }

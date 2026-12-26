@@ -21,11 +21,12 @@ static KEEP_NS_METHOD_EMIT_ARGS: extern "C" fn(i64, f64, i64) -> f64 =
 static KEEP_NS_METHOD_READ: extern "C" fn(i64, f64) -> f64 = super::js_node_stream_method_read;
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]
-static KEEP_NS_METHOD_PUSH: extern "C" fn(i64, f64) -> f64 = super::js_node_stream_method_push;
+static KEEP_NS_METHOD_PUSH: extern "C" fn(i64, f64, f64) -> f64 =
+    super::js_node_stream_method_push_encoded;
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]
-static KEEP_NS_METHOD_UNSHIFT: extern "C" fn(i64, f64) -> f64 =
-    super::js_node_stream_method_unshift;
+static KEEP_NS_METHOD_UNSHIFT: extern "C" fn(i64, f64, f64) -> f64 =
+    super::js_node_stream_method_unshift_encoded;
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]
 static KEEP_NS_READABLE_HWM: extern "C" fn(i64) -> f64 = super::js_node_stream_method_readable_hwm;

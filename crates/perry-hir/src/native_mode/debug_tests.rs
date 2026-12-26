@@ -80,3 +80,38 @@ fn an_atomic_access_is_checked_as_a_plain_one() {
         assert!(address.contains("Index("), "{text}");
     }
 }
+
+#[test]
+fn a_debug_build_knows_where_a_thread_started_and_where_it_is_joined() {
+    let body = "import { thread, join } from \"@perryts/native\"
+        class Job { n: u32 = 0 }
+        function work(job: Job): void { job.n = 1 }
+        export function f(job: Job): void {
+          const t = thread(work, job)
+          join(t)
+        }";
+    // The arguments of the one call of this kind.
+    let arguments = |text: &str, call: &str| -> String {
+        assert_eq!(text.matches(call).count(), 1, "{call} in {text}");
+        let after = text.split(call).nth(1).expect("the call");
+        after.split(']').next().expect("arguments").to_string()
+    };
+    let release = super::lower_tests::text(body);
+    for call in ["Call(StartThread(", "Call(JoinThread, "] {
+        let arguments = arguments(&release, call);
+        assert!(!arguments.contains("Int(I32, "), "{arguments}");
+    }
+    let module = debug(body);
+    let text = format!("{:?}", module.functions);
+    let sites = module.sites.expect("the sites of a debug build");
+    // The place of the call comes last, as for memory.
+    let site = |call: &str| -> &str {
+        let arguments = arguments(&text, call);
+        let number = arguments.rsplit("Int(I32, ").next().expect("a site");
+        let number: usize = number.trim_end_matches(')').parse().expect(&arguments);
+        &sites[number - 1]
+    };
+    let (started, joined) = (site("Call(StartThread("), site("Call(JoinThread, "));
+    assert!(started.starts_with("a.ts:") && joined.starts_with("a.ts:"));
+    assert_ne!(started, joined);
+}

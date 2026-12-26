@@ -29,6 +29,7 @@ impl Model {
             Cons::IndexHoleIn { key } => format!("indexholein {n} {key}"),
             Cons::IndexKept => format!("indexkept {n}"),
             Cons::LenIndex { lo, hi } => format!("lenindex {n} {lo} {hi}"),
+            Cons::RestLen { lo, hi } => format!("restlen {n} {lo} {hi}"),
             Cons::LenPermuted { t } => format!("lenpermuted {n} {t}"),
             Cons::CopyLen { out } => format!("copylen {n} {out}"),
             Cons::ClassBindingGet { dst } => format!("classbindingget {n} {dst}"),

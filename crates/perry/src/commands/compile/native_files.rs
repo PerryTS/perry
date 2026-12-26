@@ -383,7 +383,7 @@ const C_FUNCTIONS: [&str; 19] = [
 ];
 
 /// What the memory of a debug build needs as well.
-const DEBUG_FUNCTIONS: [&str; 4] = ["realloc", "atexit", "exit", "dprintf"];
+const DEBUG_FUNCTIONS: [&str; 5] = ["realloc", "atexit", "exit", "dprintf", "sched_yield"];
 
 /// What `thread` and `join` need.
 const THREAD_FUNCTIONS: [&str; 2] = ["pthread_create", "pthread_join"];
@@ -432,6 +432,15 @@ mod tests {
         }
         assert!(is_known_symbol("malloc", false, false));
         assert!(!is_known_symbol("realloc", false, true));
+    }
+
+    #[test]
+    fn only_a_debug_build_may_wait_for_its_lock() {
+        // The lock of the debug memory gives the processor away while it waits.
+        assert!(is_known_symbol("sched_yield", true, false));
+        assert!(is_known_symbol("sched_yield", true, true));
+        assert!(!is_known_symbol("sched_yield", false, true));
+        assert_eq!(taken("sched_yield"), Some("a function of the C library"));
     }
 
     #[test]

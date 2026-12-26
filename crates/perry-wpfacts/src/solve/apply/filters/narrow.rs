@@ -212,6 +212,11 @@ impl Model {
                 if prim & !prim::NUM != 0 {
                     out |= prim::FALSE;
                 }
+                // The decline sentinel of a settled resume is no language
+                // value: nothing says what a compare with it gives.
+                if prim & prim::DECLINED != 0 {
+                    out |= prim::BOOL;
+                }
                 if prim & prim::NUM != 0 {
                     let iv = self.nodes[n as usize].range;
                     let k = i64::from(value);

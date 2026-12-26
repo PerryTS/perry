@@ -58,7 +58,7 @@ mod tests {
         if computed {
             ctx.possible_events_loads.insert(path);
         }
-        super::super::detect_program_optional_feature_usage(&mut ctx);
+        super::super::detect_program_optional_feature_usage(&mut ctx).unwrap();
         let links = ctx.native_module_imports.contains("events");
         assert!(!links || ctx.needs_stdlib, "{source}");
         links
@@ -75,6 +75,11 @@ mod tests {
         ] {
             assert!(links_events(source, true), "{source}");
         }
+        // The name of the loader is computed too.
+        assert!(links_events(
+            "(process as any)[process.argv[2]](process.argv[3]);",
+            false
+        ));
     }
 
     #[test]

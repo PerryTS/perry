@@ -85,7 +85,7 @@ const POOL_EXPECTED: &str = include_str!("fixtures/native_callers/pool_expected.
 
 /// A C program calls the library with threads, built as `kind`: on one
 /// thread, then from 16 threads at once with one counter for all.
-fn c_calls_the_library_with_threads(kind: Kind) {
+fn c_calls_the_library_with_threads(kind: Kind, flags: &[&str]) {
     if !has_tool("cc") {
         return;
     }
@@ -102,6 +102,7 @@ fn c_calls_the_library_with_threads(kind: Kind) {
         .current_dir(dir)
         .args(["compile", "pool.ts", "--output-type", output_type])
         .arg("--no-cache")
+        .args(flags)
         .output()
         .expect("run perry compile");
     assert!(compiled.status.success(), "{compiled:?}");
@@ -127,6 +128,8 @@ fn c_calls_the_library_with_threads(kind: Kind) {
             .output()
             .expect("run the caller");
         assert_eq!(ran.status.code(), Some(0), "{ran:?}");
+        // A debug build has nothing to report.
+        assert_eq!(String::from_utf8_lossy(&ran.stderr), "");
         String::from_utf8_lossy(&ran.stdout).into_owned()
     };
     assert_eq!(run("one", 0), POOL_EXPECTED);
@@ -142,12 +145,22 @@ fn c_calls_the_library_with_threads(kind: Kind) {
 
 #[test]
 fn c_calls_a_shared_library_that_starts_threads() {
-    c_calls_the_library_with_threads(Kind::Shared);
+    c_calls_the_library_with_threads(Kind::Shared, &[]);
 }
 
 #[test]
 fn c_calls_a_static_library_that_starts_threads() {
-    c_calls_the_library_with_threads(Kind::Static);
+    c_calls_the_library_with_threads(Kind::Static, &[]);
+}
+
+#[test]
+fn c_calls_a_debug_shared_library_that_starts_threads() {
+    c_calls_the_library_with_threads(Kind::Shared, &["--native-debug"]);
+}
+
+#[test]
+fn c_calls_a_debug_static_library_that_starts_threads() {
+    c_calls_the_library_with_threads(Kind::Static, &["--native-debug"]);
 }
 
 fn shared_library_name() -> &'static str {

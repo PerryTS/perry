@@ -384,7 +384,9 @@ fn merge_before_optimization(
                 }
             }
         }
-        if slots.len() < 2 {
+        // A single home needs the opaque use as well: SROA would retype it and
+        // drop the metadata that makes it a root.
+        if slots.is_empty() {
             return;
         }
         let builder = LLVMCreateBuilderInContext(context);

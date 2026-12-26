@@ -3,6 +3,8 @@ use perry_hir::analysis::{infer_expr_type, HirTypeEnv};
 use perry_hir::ir::ImportSpecifier;
 use perry_hir::types::Type;
 use perry_hir::{Expr, Function, Module, Stmt};
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::path::Path;
 
 #[derive(Default)]
@@ -14,7 +16,75 @@ pub(super) struct Capabilities {
     pub json_members: bool,
 }
 
-pub(super) fn scan(module: &Module, native_modules: &perry_hir::ModuleMap) -> Capabilities {
+/// Per producer and exported name: does it name an enum of scalar members.
+pub(crate) type EnumAnswers = BTreeMap<(String, String), bool>;
+
+/// What a scan may ask about the other modules of the program.
+pub(super) struct Producers<'a> {
+    modules: &'a perry_hir::ModuleMap,
+    known: RefCell<EnumAnswers>,
+    asked: RefCell<EnumAnswers>,
+}
+
+impl<'a> Producers<'a> {
+    pub(super) fn of(modules: &'a perry_hir::ModuleMap) -> Self {
+        Self {
+            modules,
+            known: Default::default(),
+            asked: Default::default(),
+        }
+    }
+
+    fn exports_scalar_enum(&self, producer: &str, exported: &str) -> bool {
+        let question = (producer.to_owned(), exported.to_owned());
+        let answer = self.answer(&question);
+        self.asked.borrow_mut().insert(question, answer);
+        answer
+    }
+
+    fn answer(&self, question: &(String, String)) -> bool {
+        if let Some(answer) = self.known.borrow().get(question) {
+            return *answer;
+        }
+        let (producer, exported) = question;
+        let answer = self
+            .modules
+            .get(Path::new(producer))
+            .is_some_and(|producer| {
+                producer.enums.iter().any(|value| {
+                    value.is_exported
+                        && value.name == *exported
+                        && value.members.iter().all(|member| {
+                            matches!(
+                                member.value,
+                                perry_hir::EnumValue::Number(_) | perry_hir::EnumValue::String(_)
+                            )
+                        })
+                }) || exported_enum_image(producer, exported)
+            });
+        self.known.borrow_mut().insert(question.clone(), answer);
+        answer
+    }
+
+    /// The scan of another module begins.
+    pub(super) fn begin_module(&self) {
+        self.asked.borrow_mut().clear();
+    }
+
+    /// What was asked since [`Producers::begin_module`].
+    pub(super) fn asked(&self) -> EnumAnswers {
+        self.asked.borrow().clone()
+    }
+
+    /// Whether every question of `asked` has the answer it had.
+    pub(super) fn answer_again(&self, asked: &EnumAnswers) -> bool {
+        asked
+            .iter()
+            .all(|(question, answer)| self.answer(question) == *answer)
+    }
+}
+
+pub(super) fn scan(module: &Module, producers: &Producers<'_>) -> Capabilities {
     let open_names: Vec<&str> = module
         .imports
         .iter()
@@ -125,10 +195,10 @@ pub(super) fn scan(module: &Module, native_modules: &perry_hir::ModuleMap) -> Ca
             // Numeric and literal keys do not hide a new API name. Literal
             // readableWebStream is already selected by the ordinary detector.
             Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. } => {
-                caps.opaque_members |= opaque_key(index, &types)
-                    && api_receiver(object, &types, module, native_modules);
-                caps.date_members |= opaque_key(index, &types)
-                    && date_receiver(object, &types, module, native_modules);
+                caps.opaque_members |=
+                    opaque_key(index, &types) && api_receiver(object, &types, module, producers);
+                caps.date_members |=
+                    opaque_key(index, &types) && date_receiver(object, &types, module, producers);
             }
             Expr::ReflectGet {
                 target: object,
@@ -140,21 +210,21 @@ pub(super) fn scan(module: &Module, native_modules: &perry_hir::ModuleMap) -> Ca
                 key,
             } => {
                 caps.opaque_members |=
-                    opaque_key(key, &types) && api_receiver(object, &types, module, native_modules);
-                caps.date_members |= opaque_key(key, &types)
-                    && date_receiver(object, &types, module, native_modules);
+                    opaque_key(key, &types) && api_receiver(object, &types, module, producers);
+                caps.date_members |=
+                    opaque_key(key, &types) && date_receiver(object, &types, module, producers);
             }
             Expr::ObjectGetOwnPropertyDescriptor(object, key) => {
                 caps.opaque_members |=
-                    opaque_key(key, &types) && api_receiver(object, &types, module, native_modules);
-                caps.date_members |= opaque_key(key, &types)
-                    && date_receiver(object, &types, module, native_modules);
+                    opaque_key(key, &types) && api_receiver(object, &types, module, producers);
+                caps.date_members |=
+                    opaque_key(key, &types) && date_receiver(object, &types, module, producers);
             }
             Expr::ObjectGetOwnPropertyDescriptors(object)
             | Expr::ObjectValues(object)
             | Expr::ObjectEntries(object) => {
-                caps.opaque_members |= api_receiver(object, &types, module, native_modules);
-                caps.date_members |= date_receiver(object, &types, module, native_modules);
+                caps.opaque_members |= api_receiver(object, &types, module, producers);
+                caps.date_members |= date_receiver(object, &types, module, producers);
             }
             Expr::ExternFuncRef { name, .. }
                 if open_names.contains(&name.as_str())
@@ -245,9 +315,9 @@ fn date_receiver(
     object: &Expr,
     types: &HirTypeEnv,
     module: &Module,
-    native_modules: &perry_hir::ModuleMap,
+    producers: &Producers<'_>,
 ) -> bool {
-    if !api_receiver(object, types, module, native_modules) {
+    if !api_receiver(object, types, module, producers) {
         return false;
     }
     if matches!(
@@ -494,27 +564,19 @@ fn api_receiver(
     object: &Expr,
     types: &HirTypeEnv,
     module: &Module,
-    native_modules: &perry_hir::ModuleMap,
+    producers: &Producers<'_>,
 ) -> bool {
     // Imported enums still look like external functions here. Their resolved
     // producer already carries the enum declaration used by fix_imported_enums
     // later in the pipeline; its members are scalar data, not native APIs.
     if let Expr::ExternFuncRef { name, .. } = object {
         if module.imports.iter().any(|import| {
-            let Some(producer) = import
-                .resolved_path
-                .as_deref()
-                .and_then(|path| native_modules.get(Path::new(path)))
-            else {
+            let Some(producer) = import.resolved_path.as_deref() else {
                 return false;
             };
             import.specifiers.iter().any(|specifier| {
                 matches!(specifier, ImportSpecifier::Named { imported, local }
-                    if local == name && (producer.enums.iter()
-                        .any(|value| value.is_exported && value.name == *imported
-                            && value.members.iter().all(|member| matches!(member.value,
-                                perry_hir::EnumValue::Number(_) | perry_hir::EnumValue::String(_))))
-                        || exported_enum_image(producer, imported)))
+                    if local == name && producers.exports_scalar_enum(producer, imported))
             })
         }) {
             return false;
@@ -1017,7 +1079,7 @@ mod tests {
         ] {
             let (_, module) = detect_transformed(source, "enum.js");
             assert!(
-                !super::scan(&module, &Default::default()).opaque_members,
+                !super::scan(&module, &super::Producers::of(&Default::default())).opaque_members,
                 "{source}"
             );
         }
@@ -1028,7 +1090,7 @@ mod tests {
         let (ctx, module) = detect_transformed(
             "function f(a: unknown[], k: string) { return a[k]; } console.log(new Date(0).getTime());",
             "array.ts");
-        assert!(super::scan(&module, &Default::default()).opaque_members);
+        assert!(super::scan(&module, &super::Producers::of(&Default::default())).opaque_members);
         assert!(ctx.uses_date);
         assert!(!ctx.temporal_reached());
     }
@@ -1053,7 +1115,7 @@ mod tests {
         let (ctx, module) = detect_transformed(
             "class C { #items = []; *[Symbol.iterator]() { for (let i = this.#items.length - 1; i >= 0; i--) yield this.#items[i]; } } console.log(process.argv.length, new Date(0).getTime());",
             "generator.ts");
-        assert!(!super::scan(&module, &Default::default()).opaque_members);
+        assert!(!super::scan(&module, &super::Producers::of(&Default::default())).opaque_members);
         assert!(!ctx.diagnostics_reached());
         assert!(!ctx.temporal_reached());
     }
@@ -1068,7 +1130,7 @@ mod tests {
             );
             let (_, module) = detect_transformed(&source, "enum.js");
             assert!(
-                super::scan(&module, &Default::default()).opaque_members,
+                super::scan(&module, &super::Producers::of(&Default::default())).opaque_members,
                 "{source}"
             );
         }
@@ -1157,13 +1219,13 @@ mod tests {
         // types_1.Priority lacks a proven plain-object receiver. The producer's
         // enum IIFE and the other two modules do not select Temporal themselves.
         for (path, module) in &ctx.native_modules {
-            let caps = super::scan(module, &ctx.native_modules);
+            let caps = super::scan(module, &super::Producers::of(&ctx.native_modules));
             assert_eq!(
                 caps.date_members,
                 path == std::path::Path::new("/p/main.js")
             );
         }
-        super::super::detect_program_optional_feature_usage(&mut ctx);
+        super::super::detect_program_optional_feature_usage(&mut ctx).unwrap();
         assert!(ctx.uses_date);
         assert!(ctx.temporal_reached());
     }

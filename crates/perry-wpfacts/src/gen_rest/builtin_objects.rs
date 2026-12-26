@@ -1044,8 +1044,14 @@ impl<'a> Gen<'a> {
             | Expr::ReflectHasOwnMetadata { .. }
             | Expr::ReflectGetMetadataKeys { .. }
             | Expr::ReflectGetOwnMetadataKeys { .. }
-            | Expr::ReflectDeleteMetadata { .. }
-            | Expr::WorkerNew { is_eval: true, .. } => {
+            | Expr::ReflectDeleteMetadata { .. } => {
+                let name = variant_name(e);
+                self.fail_closed(fx, e, &name)
+            }
+            // The construct itself has no model; what its Worker reports is
+            // read as any other's.
+            Expr::WorkerNew { is_eval: true, .. } => {
+                crate::builtins::worker_reports(&mut GenWorker(self));
                 let name = variant_name(e);
                 self.fail_closed(fx, e, &name)
             }

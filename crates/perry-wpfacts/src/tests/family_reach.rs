@@ -511,6 +511,8 @@ fn r_top_holds_every_runtime_date_birth_is_declared() {
     const READERS: &[&str] = &[
         "deserialize_nanbox_on_current_thread",
         "deserialize_message",
+        "deserialize_message_event",
+        "dispatch_port_message",
         "clone_with_transfers",
         "v8_deserialize",
         "v8_class_deserializer_read_value",

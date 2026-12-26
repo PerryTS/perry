@@ -2781,7 +2781,7 @@ js_node_stream_method_pause	f64	i64
 js_node_stream_method_pipe	f64	i64,f64,f64
 js_node_stream_method_prepend_listener	f64	i64,f64,f64
 js_node_stream_method_prepend_once_listener	f64	i64,f64,f64
-js_node_stream_method_push	f64	i64,f64
+js_node_stream_method_push_encoded	f64	i64,f64,f64
 js_node_stream_method_raw_listeners	i64	i64,f64
 js_node_stream_method_read	f64	i64,f64
 js_node_stream_method_readable	f64	i64
@@ -2800,7 +2800,7 @@ js_node_stream_method_set_encoding	f64	i64,f64
 js_node_stream_method_set_max_listeners	f64	i64,f64
 js_node_stream_method_uncork	f64	i64
 js_node_stream_method_unpipe	f64	i64,f64
-js_node_stream_method_unshift	f64	i64,f64
+js_node_stream_method_unshift_encoded	f64	i64,f64,f64
 js_node_stream_method_writable	f64	i64
 js_node_stream_method_writable_corked	f64	i64
 js_node_stream_method_writable_ended	f64	i64

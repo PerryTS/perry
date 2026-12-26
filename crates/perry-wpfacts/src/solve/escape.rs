@@ -803,6 +803,8 @@ impl Model {
         // calls: unknown arguments are its elements, never the array itself
         // (a store into its elements is no store into ⊤).
         if let Some(rest) = fi.rest {
+            // Rule R-REST-LEN: unknown callers pass any number.
+            self.rest_len_bind(rest, 0, i64::from(u32::MAX));
             let r = self.field_any_node_of_node(rest);
             let bound = crate::family_reach::param_bound(self, reason);
             self.add_top_bounded(r, bound, why);

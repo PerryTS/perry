@@ -1,0 +1,1 @@
+feat(native): `--native-debug` takes programs with threads. Its memory is used by any number of threads at once, and one thread reports. It also stops at a `join` of a thread that was joined before and at `join(null)`, and lists at the end every thread that was started and never joined, each with the line in the TypeScript file. Release builds are unchanged.

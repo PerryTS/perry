@@ -23,6 +23,50 @@ pub(super) struct ModuleJobEnv<'a> {
     pub(super) unit_store: &'a Option<perry_codegen::unit_cache::UnitStore>,
 }
 
+/// What identifies a module's object, and what the pre-pass learns of the
+/// module, next to the options of its lowering.
+pub(super) struct ModuleIdentity {
+    /// `hir_hash` with the program's settings the object depends on and no
+    /// option holds.
+    pub(super) object_hash: u64,
+    hir_hash: u64,
+    /// The hash leaves source positions out, but not which nodes share one:
+    /// what the module asks the program about a site names the site by its
+    /// place, and that has to be the same site in every module of this key.
+    pub(super) places: std::sync::Arc<perry_hir::stable_hash::Places>,
+}
+
+impl ModuleIdentity {
+    pub(super) fn of(
+        ctx: &CompilationContext,
+        hir: &perry_hir::Module,
+        opts: &perry_codegen::CompileOptions,
+    ) -> Self {
+        use std::hash::{Hash, Hasher};
+        let (hir_hash, places) = perry_hir::stable_hash::identify_module(hir);
+        let mut object_hash = super::super::defines::object_hash(hir_hash, &ctx.expression_defines);
+        // A verification build writes the positions themselves into its checks.
+        if opts.program_facts.verification_sites.is_some() {
+            let mut hasher = std::hash::DefaultHasher::new();
+            (object_hash, places.positions()).hash(&mut hasher);
+            object_hash = hasher.finish();
+        }
+        // `--source-root` also changes the path keys codegen interns for
+        // dynamic imports and workers, which the HIR hash does not see.
+        if let Some(remap) = perry_hir::source_remap::fingerprint() {
+            let mut hasher = std::hash::DefaultHasher::new();
+            object_hash.hash(&mut hasher);
+            remap.hash(&mut hasher);
+            object_hash = hasher.finish();
+        }
+        Self {
+            object_hash,
+            hir_hash,
+            places: std::sync::Arc::new(places),
+        }
+    }
+}
+
 pub(super) fn compile_module_job(
     env: &ModuleJobEnv<'_>,
     path: &PathBuf,
@@ -93,33 +137,16 @@ pub(super) fn compile_module_job(
     // will consume. `compile_module` takes `&Module` (shared
     // reference) — see crates/perry-codegen/src/codegen.rs:388 —
     // so it cannot mutate the HIR after the hash is taken.
-    //
-    // The hash leaves source positions out, but not which nodes share one: what
-    // the module asks the program about a site names the site by its place, and
-    // that has to be the same site in every module of this key.
     let (cache_key, hir_hash_for_diag, places) = if object_cache.is_enabled() {
-        let (hir_hash, places) = perry_hir::stable_hash::identify_module(hir_module);
-        let mut object_hash = super::super::defines::object_hash(hir_hash, &ctx.expression_defines);
-        // A verification build writes the positions themselves into its checks.
-        if opts.program_facts.verification_sites.is_some() {
-            use std::hash::{Hash, Hasher};
-            let mut hasher = std::hash::DefaultHasher::new();
-            (object_hash, places.positions()).hash(&mut hasher);
-            object_hash = hasher.finish();
-        }
-        // `--source-root` also changes the path keys codegen interns for
-        // dynamic imports and workers, which the HIR hash does not see.
-        if let Some(remap) = perry_hir::source_remap::fingerprint() {
-            use std::hash::{Hash, Hasher};
-            let mut hasher = std::collections::hash_map::DefaultHasher::new();
-            object_hash.hash(&mut hasher);
-            remap.hash(&mut hasher);
-            object_hash = hasher.finish();
-        }
+        let ModuleIdentity {
+            object_hash,
+            hir_hash,
+            places,
+        } = ModuleIdentity::of(ctx, hir_module, &opts);
         (
             Some(compute_object_cache_key(&opts, object_hash, perry_version)),
             Some(hir_hash),
-            std::sync::Arc::new(places),
+            places,
         )
     } else {
         (None, None, std::sync::Arc::default())

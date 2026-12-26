@@ -1,0 +1,1 @@
+`[a, b] = p` and `const [a = 1, b = 2] = p` check the array once and then read its elements, as `const [a, b] = p` does. An array that is shorter than the pattern passes the check too. Patterns with a member target, a rest element or a nested pattern are unchanged, and so is an `undefined` element whose default runs user code.

@@ -693,8 +693,6 @@ pub extern "C" fn js_stdlib_has_active_handles() -> i32 {
     if perry_runtime::os::stdin_listeners_keep_loop_alive() {
         return 1;
     }
-    // Same-process MessageChannel ports (#3157) — keep the loop alive while a
-    // started port still has queued messages or a pending `close` event.
     if crate::worker_threads::js_worker_threads_channels_has_pending() != 0 {
         return 1;
     }

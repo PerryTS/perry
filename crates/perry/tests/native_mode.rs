@@ -796,17 +796,103 @@ fn threads_give_what_node_gives() {
 }
 
 #[test]
-fn a_debug_build_takes_no_program_with_threads() {
+fn threads_give_what_node_gives_in_a_debug_build() {
     let dir = tempfile::tempdir().expect("a directory");
     let files = [("threads.ts", THREADS), ("main.ts", THREADS_MAIN)];
     let compiled = compile_with(dir.path(), &files, &["--native-debug"]);
-    assert!(!compiled.status.success(), "{compiled:?}");
-    let message = String::from_utf8_lossy(&compiled.stderr);
-    assert!(
-        message.contains("`--native-debug` does not check programs with threads yet"),
-        "{message}"
-    );
-    assert!(message.contains("threads.ts:"), "{message}");
+    assert!(compiled.status.success(), "{compiled:?}");
+    let ran = Command::new(dir.path().join("main_bin"))
+        .output()
+        .expect("run the program");
+    // Nothing is reported, and nothing was left behind.
+    assert_eq!(String::from_utf8_lossy(&ran.stderr), "");
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), THREADS_EXPECTED);
+    assert!(ran.status.success(), "{ran:?}");
+}
+
+#[test]
+fn a_debug_build_names_the_line_of_a_mistake_with_threads() {
+    // The order is forced: a thread starts when the one before has been
+    // joined, so every run reports the same lines.
+    let native = "\"use native\"
+import { alloc, free, join, thread, type Thread, u32 } from \"@perryts/native\"
+class Item { x: u32 = 1 }
+class Job { item: Item | null = null; values: Uint32Array | null = null; at: u32 = 0; worker: Thread | null = null }
+function release(job: Job): void { const item = job.item; if (item !== null) free(item) }
+function read(job: Job): void { const item = job.item; if (item !== null) job.at = item.x }
+function store(job: Job): void { const values = job.values; if (values !== null) values[job.at] = 7 }
+function make(job: Job): void { job.item = new Item() }
+function wait(job: Job): void { const worker = job.worker; if (worker !== null) join(worker) }
+function nothing(job: Job): void {}
+export function f(n: u32): u32 {
+  const job = new Job()
+  const item = new Item()
+  job.item = item
+  if (n === 1) { join(thread(release, job)); join(thread(read, job)) }
+  if (n === 2) { join(thread(release, job)); join(thread(release, job)) }
+  if (n === 3) { job.values = alloc(u32, 4); job.at = 4; join(thread(store, job)) }
+  if (n === 4) { job.worker = thread(nothing, job); return n }
+  if (n === 5) { const t = thread(nothing, job); join(t); join(t) }
+  if (n === 6) { join(thread(make, job)) }
+  if (n === 7) { const t = thread(nothing, job); job.worker = t; join(thread(wait, job)); join(t) }
+  if (n === 8) { join(job.worker!) }
+  free(item)
+  free(job)
+  return n
+}
+";
+    let main = "import { f } from \"./native.ts\"\nconsole.log(f(Number(process.argv[2])))\n";
+    let dir = tempfile::tempdir().expect("a directory");
+    let files = [("native.ts", native), ("main.ts", main)];
+    let compiled = compile_with(dir.path(), &files, &["--native-debug"]);
+    assert!(compiled.status.success(), "{compiled:?}");
+    let run = |case: &str| {
+        let ran = Command::new(dir.path().join("main_bin"))
+            .arg(case)
+            .output()
+            .expect("run the program");
+        let output = String::from_utf8_lossy(&ran.stdout).into_owned();
+        let errors = String::from_utf8_lossy(&ran.stderr).into_owned();
+        (ran.status.code(), output, errors)
+    };
+    let lines = |errors: &str| -> Vec<u32> {
+        errors
+            .split("native.ts:")
+            .skip(1)
+            .filter_map(|rest| rest.split(':').next()?.parse().ok())
+            .collect()
+    };
+    for _ in 0..20 {
+        assert_eq!(run("0"), (Some(0), "0\n".to_string(), String::new()));
+        // What a thread made and nobody freed.
+        let (code, output, errors) = run("6");
+        assert_eq!((code, output.as_str()), (Some(0), "6\n"), "{errors}");
+        assert!(errors.starts_with("Leak: 4 bytes"), "{errors}");
+        assert_eq!(lines(&errors), [8], "{errors}");
+        // A thread nobody waited for, and the two objects that were left.
+        let (code, output, errors) = run("4");
+        assert_eq!((code, output.as_str()), (Some(0), "4\n"), "{errors}");
+        let threads = "Leak: threads were started and never joined (threads: 1)\n    started at native.ts:18:";
+        assert!(errors.contains(threads), "{errors}");
+        assert_eq!(errors.matches("Leak: ").count(), 3, "{errors}");
+        assert_eq!(lines(&errors), [12, 13, 18], "{errors}");
+        for (case, message, named) in [
+            // The use, where the memory was made, where it was freed.
+            ("1", "used after it was freed", &[6, 13, 5][..]),
+            ("2", "freed twice", &[5, 13, 5]),
+            ("3", "index 4 is outside of an array with length 4", &[7]),
+            // The second `join`, where the thread started, the first `join`.
+            ("5", "this thread is joined twice", &[19, 19, 19]),
+            ("7", "this thread is joined twice", &[21, 21, 9]),
+            ("8", "`null` is joined as a thread", &[22]),
+        ] {
+            let (code, output, errors) = run(case);
+            assert_eq!((code, output.as_str()), (Some(1), ""), "{case}: {errors}");
+            assert!(errors.contains(message), "{case}: {errors}");
+            assert_eq!(errors.matches("Error: ").count(), 1, "{case}: {errors}");
+            assert_eq!(lines(&errors), named, "{case}: {errors}");
+        }
+    }
 }
 
 #[test]

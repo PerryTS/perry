@@ -280,6 +280,30 @@ pub(super) fn module_reads_process_by_value(module: &perry_hir::Module) -> bool 
     module_any_expr(module, &mut reads)
 }
 
+/// Whether the module reads a member of `process` under a key that is not a
+/// literal: it may read `getBuiltinModule`, and then load any builtin.
+pub(super) fn module_reads_process_by_key(module: &perry_hir::Module) -> bool {
+    use perry_hir::walker::walk_expr_children;
+    use perry_hir::Expr;
+
+    fn reads(expr: &Expr) -> bool {
+        match expr {
+            Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. }
+                if process_ref(object) && !matches!(index.as_ref(), Expr::String(_)) =>
+            {
+                return true
+            }
+            Expr::Closure { body, .. } if stmts_any_expr(body, &mut reads) => return true,
+            _ => {}
+        }
+        let mut found = false;
+        walk_expr_children(expr, &mut |child| found |= reads(child));
+        found
+    }
+
+    module_any_expr(module, &mut reads)
+}
+
 /// Whether the module registers a listener on `process` for an event it does
 /// not name with a literal, so it may be any event. `process?.on(..)` holds
 /// `process` in a scoped temporary.

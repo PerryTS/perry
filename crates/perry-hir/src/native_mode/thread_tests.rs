@@ -220,25 +220,6 @@ fn what_a_thread_cannot_do_is_refused() {
 }
 
 #[test]
-fn a_debug_build_refuses_a_program_with_threads() {
-    let body = with_job("export function f(job: Job): void { join(thread(work, job)) }");
-    let module = native_module(&hir(&body));
-    let source = SourceFile {
-        module: &module,
-        symbol: Box::new(str::to_string),
-        imports: vec![None; module.imports.len()],
-        place: Some(Box::new(|at| format!("a.ts:{at}"))),
-    };
-    let (_, error) = lower_program(&[source], None).expect_err("a program with a thread");
-    assert!(
-        error
-            .to_string()
-            .contains("`--native-debug` does not check programs with threads yet"),
-        "{error}"
-    );
-}
-
-#[test]
 fn a_regular_file_neither_passes_nor_holds_a_thread() {
     let refused = |body: &str, needle: &str| {
         let module = native_module(&hir(&with_job(body)));

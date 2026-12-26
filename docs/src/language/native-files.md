@@ -99,8 +99,11 @@ export function countOn(threads: u32, times: u32): u32 {
   `thread` calls `run(job)` and returns when it is done. A program whose result
   depends on which thread runs first, or in which one thread waits for another,
   does not run there.
-- `--native-debug` does not check programs with threads yet, and Windows has no
-  threads in native files yet.
+- With `--native-debug` the checks work on every thread, and the program also
+  says where a thread started that was never joined, and stops at a `join` of a
+  thread that was joined before. It does not find two threads that use the same
+  memory at the same time.
+- Windows has no threads in native files yet.
 
 ## Native objects in regular files
 

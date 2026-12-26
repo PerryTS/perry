@@ -9,6 +9,7 @@
 
 mod crypto_names;
 mod global_object;
+mod module_features;
 mod module_loads;
 mod module_scans;
 mod native_constants;
@@ -25,14 +26,20 @@ mod construct_only_tests;
 mod pruning_tests;
 
 use super::crypto_ns::module_uses_global_crypto_namespace;
+use crate::commands::compile::pass_results::{PassResult, PassResults};
 use crate::commands::compile::CompilationContext;
+use anyhow::Result;
+use computed_members::Producers;
+pub(crate) use module_features::ModuleFeatures;
 use module_scans::{
     imports_fs_promises_glob, module_any_expr, module_names_process_report,
-    module_reads_crypto_of_global_object, module_reads_process_by_value,
-    module_registers_computed_process_event, module_uses_bigint_typed_array,
-    module_uses_global_math, module_uses_json_format, module_uses_process_object,
-    module_uses_webassembly_namespace, performance_now_calls, stmts_any_expr,
+    module_reads_crypto_of_global_object, module_reads_process_by_key,
+    module_reads_process_by_value, module_registers_computed_process_event,
+    module_uses_bigint_typed_array, module_uses_global_math, module_uses_json_format,
+    module_uses_process_object, module_uses_webassembly_namespace, performance_now_calls,
+    stmts_any_expr,
 };
+use std::path::Path;
 use text_gates::{
     debug_hir_uses_bun_serve, debug_hir_uses_get_builtin_module, debug_hir_uses_regex,
     debug_hir_uses_string_normalization, debug_hir_uses_url_engine,
@@ -53,24 +60,78 @@ mod computed_members;
 /// select the Proxy / JSON / Reflect namespaces for every program. Where the
 /// pick keeps a generic call, [`detect_kept_generic_calls`] scans the picked
 /// module again, so the selected features are those of the final HIR.
-pub(crate) fn detect_program_optional_feature_usage(ctx: &mut CompilationContext) {
+pub(crate) fn detect_program_optional_feature_usage(ctx: &mut CompilationContext) -> Result<()> {
     let modules = std::mem::take(&mut ctx.native_modules);
+    let kept = ctx.pass_results.clone();
+    let kept = kept.as_deref().map(|results| &results.features);
+    let producers = Producers::of(&modules);
     for (path, module) in &modules {
         // A native-browser program links no perry-stdlib.
-        if ctx.possible_events_loads.contains(path)
-            && ctx.native_browser_code_type.is_none()
-            && run_time_loads::has_loader(module)
+        if ctx.native_browser_code_type.is_none()
+            && ((ctx.possible_events_loads.contains(path) && run_time_loads::has_loader(module))
+                || module_reads_process_by_key(module))
         {
             ctx.needs_stdlib = true;
             ctx.native_module_imports.insert("events".to_string());
         }
-        let view = intrinsic_view(module);
-        let module = view.as_ref().unwrap_or(module);
-        let computed = computed_members::scan(module, &modules);
-        detect_optional_feature_usage_with_capabilities(ctx, module, computed);
+        features_of(ctx, kept, path, module, &producers, intrinsic_view)?;
+    }
+    if let Some(kept) = kept {
+        kept.finish("features", |path| modules.contains_key(path));
     }
     ctx.native_modules = modules;
+    Ok(())
 }
+
+/// The features of one module of `producers`' program, added to `ctx`: from
+/// the build before when the module and every answer about another module are
+/// what they were. The detector reads `view_of` the module where it has one.
+fn features_of(
+    ctx: &mut CompilationContext,
+    kept: Option<&FeaturePass>,
+    path: &Path,
+    module: &perry_hir::Module,
+    producers: &Producers<'_>,
+    view_of: impl FnOnce(&perry_hir::Module) -> Option<perry_hir::Module>,
+) -> Result<()> {
+    let globals_are_perrys = ctx.native_browser_code_type.is_none();
+    let detect = || {
+        let view = view_of(module);
+        let view = view.as_ref().unwrap_or(module);
+        let computed = computed_members::scan(view, producers);
+        module_features(view, computed, globals_are_perrys)
+    };
+    let features = match kept {
+        None => detect(),
+        Some(kept) => kept.result(
+            path,
+            // Which calls share a position is part of the hash (a feature
+            // counts calls by position); the positions are not, nor are the
+            // tools. No feature but `declares_tools`, which `add_to` reads,
+            // comes from those.
+            (
+                perry_hir::stable_hash::identify_module(module).0,
+                globals_are_perrys,
+            ),
+            |asked| producers.answer_again(asked),
+            || {
+                producers.begin_module();
+                let result = detect();
+                Ok(PassResult {
+                    questions: producers.asked(),
+                    result,
+                })
+            },
+        )?,
+    };
+    features.add_to(ctx, module);
+    Ok(())
+}
+
+/// The features of each module with what they rest on: the module's content
+/// and whose globals it reads, and what it asked about the enums it imports.
+pub(crate) type FeaturePass =
+    PassResults<(u64, bool), computed_members::EnumAnswers, ModuleFeatures>;
 
 /// `module` with every namespace pair replaced by its intrinsic arm, or None
 /// when it holds no pair.
@@ -102,18 +163,26 @@ fn intrinsic_view(module: &perry_hir::Module) -> Option<perry_hir::Module> {
 pub(crate) fn detect_kept_generic_calls(
     ctx: &mut CompilationContext,
     paths: &[std::path::PathBuf],
-) {
+) -> Result<()> {
     if paths.is_empty() {
-        return;
+        return Ok(());
     }
     let modules = std::mem::take(&mut ctx.native_modules);
+    let kept = ctx.pass_results.clone();
+    let kept = kept.as_deref().map(|results| &results.final_features);
+    let producers = Producers::of(&modules);
     for path in paths {
         if let Some(module) = modules.get(path) {
-            let computed = computed_members::scan(module, &modules);
-            detect_optional_feature_usage_with_capabilities(ctx, module, computed);
+            features_of(ctx, kept, path, module, &producers, |_| None)?;
         }
     }
+    if let Some(kept) = kept {
+        kept.finish("features of generic calls", |path| {
+            modules.contains_key(path)
+        });
+    }
     ctx.native_modules = modules;
+    Ok(())
 }
 
 /// The runtime-only modules that hand a program Dates it need not name: a
@@ -198,15 +267,26 @@ pub(super) fn detect_optional_feature_usage(
     ctx: &mut CompilationContext,
     hir_module: &perry_hir::Module,
 ) {
-    let computed = computed_members::scan(hir_module, &ctx.native_modules);
-    detect_optional_feature_usage_with_capabilities(ctx, hir_module, computed);
+    let computed = computed_members::scan(hir_module, &Producers::of(&ctx.native_modules));
+    let globals_are_perrys = ctx.native_browser_code_type.is_none();
+    module_features(hir_module, computed, globals_are_perrys).add_to(ctx, hir_module);
 }
 
-fn detect_optional_feature_usage_with_capabilities(
-    ctx: &mut CompilationContext,
+/// What one module selects by itself. A native-browser program runs in the
+/// host's realm: every bare global (fetch, Headers, Request, Response, Blob,
+/// File, FormData, BroadcastChannel, crypto, the Web Streams constructors) is
+/// the window's own member, which native-host lowering reads and constructs
+/// through the realm (`native_host::global_reference`), and the embedder links
+/// perry-runtime only. A global's name selects no perry-stdlib feature there;
+/// Perry's implementations exist only in Perry's realm (`globals_are_perrys`).
+/// A perry-stdlib symbol codegen would still emit is named by the provider
+/// check (`perry_codegen::providers`), which rejects the compile.
+fn module_features(
     hir_module: &perry_hir::Module,
     computed: computed_members::Capabilities,
-) {
+    globals_are_perrys: bool,
+) -> ModuleFeatures {
+    let mut found = ModuleFeatures::default();
     // #11121: ONE token corpus for every text-grep gate below, and it covers
     // all three places lowered code lives. Class methods, accessors, static
     // blocks and field initializers are stored under `classes`, NOT in
@@ -220,41 +300,31 @@ fn detect_optional_feature_usage_with_capabilities(
     // false-negative class for every gate at once (the rule is zero false
     // negatives; including more HIR can only over-include a feature).
     let hir_debug = module_hir_debug(hir_module);
-    // A native-browser program runs in the host's realm: every bare global
-    // (fetch, Headers, Request, Response, Blob, File, FormData,
-    // BroadcastChannel, crypto, the Web Streams constructors) is the window's
-    // own member, which native-host lowering reads and constructs through the
-    // realm (`native_host::global_reference`), and the embedder links
-    // perry-runtime only. A global's name selects no perry-stdlib feature
-    // there; Perry's implementations exist only in Perry's realm. A
-    // perry-stdlib symbol codegen would still emit is named by the provider
-    // check (`perry_codegen::providers`), which rejects the compile.
-    let globals_are_perrys = ctx.native_browser_code_type.is_none();
     let unicode_producer = regex_unicode::needed(hir_module);
     log::debug!(
         "regex Unicode selection in {}: producer={unicode_producer}, opaque_members={}",
         hir_module.name,
         computed.opaque_members
     );
-    ctx.uses_regex_unicode |= unicode_producer;
+    found.uses_regex_unicode |= unicode_producer;
     // A route that may hand a pattern to the compiler needs the engine too:
     // `String.prototype.match` read through a run-time key, `.call` on it or
     // `super.match` leaves no regex token for the gate below (#16108).
-    ctx.uses_regex |= unicode_producer;
-    ctx.reaches_node_module_by_value |= global_object::may_escape(hir_module)
+    found.uses_regex |= unicode_producer;
+    found.reaches_node_module_by_value |= global_object::may_escape(hir_module)
         || native_constants::module_loader_reached(hir_module)
         || module_reads_process_by_value(hir_module);
     // The global `crypto` object resolves its members by name through
     // perry-stdlib's crypto install (`link_stage/runtime_installs.rs`).
-    ctx.crypto_names_open |= crypto_names::module_reads_global_crypto(hir_module)
+    found.crypto_names_open |= crypto_names::module_reads_global_crypto(hir_module)
         || global_object::may_escape(hir_module);
     // A global object used as a value reaches `Temporal`, `process.report` and
     // the rest by a run-time key. That reach is recorded apart from the
     // `uses_*` flags, which stay static uses, so that
     // `perry.dynamicCode.exclude` can leave it out.
-    ctx.global_object_escapes |= global_object::may_escape(hir_module);
-    ctx.has_opaque_imports |= global_object::has_opaque_imports(hir_module);
-    ctx.uses_promises |= [
+    found.global_object_escapes |= global_object::may_escape(hir_module);
+    found.has_opaque_imports |= global_object::has_opaque_imports(hir_module);
+    found.uses_promises |= [
         "Promise",
         "is_async: true",
         "was_plain_async: true",
@@ -272,7 +342,7 @@ fn detect_optional_feature_usage_with_capabilities(
             .imports
             .iter()
             .any(|import| import.source.ends_with("/promises"));
-    ctx.uses_iterators |= [
+    found.uses_iterators |= [
         "is_generator: true",
         "ArrayEntries",
         "ArrayKeys",
@@ -296,7 +366,7 @@ fn detect_optional_feature_usage_with_capabilities(
     // The names `dispatch_string` answers, as member names, and the reflections
     // that hand out `String.prototype`'s functions without naming them.
     // `toString` and `valueOf` need no dispatch.
-    ctx.uses_string_methods |= "at charAt charCodeAt codePointAt slice match matchAll search \
+    found.uses_string_methods |= "at charAt charCodeAt codePointAt slice match matchAll search \
         concat indexOf includes lastIndexOf startsWith endsWith toUpperCase toLowerCase trim \
         trimStart trimLeft trimEnd trimRight substring substr toLocaleLowerCase \
         toLocaleUpperCase repeat split replace replaceAll padStart padEnd normalize \
@@ -311,7 +381,7 @@ fn detect_optional_feature_usage_with_capabilities(
         ]
         .iter()
         .any(|name| hir_debug.contains(name));
-    ctx.uses_collections |= [
+    found.uses_collections |= [
         "MapNew",
         "SetNew",
         "WeakMap",
@@ -340,7 +410,7 @@ fn detect_optional_feature_usage_with_capabilities(
                     || hir_debug.contains(&format!("String(\"node:{name}\")"))
             }))
     };
-    ctx.uses_typedarray |= global_object::may_escape(hir_module)
+    found.uses_typedarray |= global_object::may_escape(hir_module)
         || [
             "TypedArray",
             "Uint8Array",
@@ -367,7 +437,7 @@ fn detect_optional_feature_usage_with_capabilities(
         .iter()
         .any(|name| hir_debug.contains(name))
         || loads_module(BYTE_MODULES);
-    ctx.uses_event_target |= global_object::may_escape(hir_module)
+    found.uses_event_target |= global_object::may_escape(hir_module)
         || [
             "Event",
             "CustomEvent",
@@ -398,12 +468,11 @@ fn detect_optional_feature_usage_with_capabilities(
                     "perf_hooks" | "crypto" | "worker_threads" | "undici" | "bun" | "perry/thread"
                 )
         });
-    ctx.declares_tools |= !hir_module.tools.is_empty();
-    ctx.uses_navigator |= global_object::may_escape(hir_module)
+    found.uses_navigator |= global_object::may_escape(hir_module)
         || ["navigator", "Navigator"]
             .iter()
             .any(|name| hir_debug.contains(&format!("\"{name}\"")));
-    ctx.uses_messaging |= global_object::may_escape(hir_module)
+    found.uses_messaging |= global_object::may_escape(hir_module)
         || hir_debug.contains(r#""worker_threads""#)
         || hir_module.imports.iter().any(|import| {
             !import.type_only
@@ -420,9 +489,9 @@ fn detect_optional_feature_usage_with_capabilities(
     // through the stdlib's channel registry (`worker_threads::broadcast_channel`,
     // registered by the stdlib's init): without the stdlib its runtime object
     // has no transport, and `postMessage` delivered nothing.
-    ctx.needs_stdlib |= globals_are_perrys && hir_debug.contains(r#""BroadcastChannel""#);
-    ctx.reaches_process_stdio |= perry_hir::stdio_reach::reaches_stdio_value(hir_module);
-    ctx.uses_os |= global_object::may_escape(hir_module)
+    found.needs_stdlib |= globals_are_perrys && hir_debug.contains(r#""BroadcastChannel""#);
+    found.reaches_process_stdio |= perry_hir::stdio_reach::reaches_stdio_value(hir_module);
+    found.uses_os |= global_object::may_escape(hir_module)
         || hir_debug
             .as_bytes()
             .windows(3)
@@ -465,8 +534,8 @@ fn detect_optional_feature_usage_with_capabilities(
     let performance_beyond_now = hir_debug.matches(r#""performance""#).count()
         > performance_now_sites
         || hir_debug.contains(r#""Performance""#);
-    ctx.uses_performance_now |= performance_now_sites > 0;
-    ctx.uses_perf_hooks |= global_object::may_escape(hir_module)
+    found.uses_performance_now |= performance_now_sites > 0;
+    found.uses_perf_hooks |= global_object::may_escape(hir_module)
         || performance_beyond_now
         || hir_debug.contains(r#""perf_hooks""#);
     // The legacy locale-string node also represents ordinary numbers.
@@ -476,11 +545,11 @@ fn detect_optional_feature_usage_with_capabilities(
             .as_bytes()
             .windows(5)
             .any(|w| &w[..4] == b"Date" && w[4].is_ascii_uppercase());
-    ctx.uses_date_named |= date_named;
-    ctx.uses_date |=
+    found.uses_date_named |= date_named;
+    found.uses_date |=
         global_object::may_escape(hir_module) || date_named || loads_module(DATE_MODULES);
-    ctx.uses_turnloop |= hir_debug.contains(r#""perry/thread""#);
-    ctx.uses_thread_codec |= global_object::may_escape(hir_module)
+    found.uses_turnloop |= hir_debug.contains(r#""perry/thread""#);
+    found.uses_thread_codec |= global_object::may_escape(hir_module)
         || performance_beyond_now
         || [
             "AtomicsWaitAsync",
@@ -495,29 +564,34 @@ fn detect_optional_feature_usage_with_capabilities(
         ]
         .iter()
         .any(|name| hir_debug.contains(name));
-    ctx.uses_json_format |= module_uses_json_format(hir_module);
-    ctx.uses_dynamic_native_constants |= native_constants::may_escape(hir_module);
-    ctx.loads_builtins_by_value |= module_loads::by_value(hir_module);
+    found.uses_json_format |= module_uses_json_format(hir_module);
+    found.uses_dynamic_native_constants |= native_constants::may_escape(hir_module);
+    found.loads_builtins_by_value |= module_loads::by_value(hir_module);
+    // `process[k]` may read `getBuiltinModule`, which then loads any builtin.
+    if module_reads_process_by_key(hir_module) {
+        found.uses_get_builtin_module = true;
+        found.loads_builtins_by_value = true;
+    }
     // A global object used as a value reaches every global by a runtime key
     // (`globalThis[k]`), so every namespace and web member table the realm
     // holds must be complete: the same reach as a dynamic-code site. Without
     // its feature a namespace is born tag-only (`Math` with no members).
     if global_object::may_escape(hir_module) {
-        ctx.uses_global_math = true;
-        ctx.uses_global_json = true;
-        ctx.uses_global_reflect = true;
-        ctx.uses_global_atomics = true;
-        ctx.uses_global_url = true;
-        ctx.uses_global_text = true;
-        ctx.uses_global_websocket = true;
-        ctx.uses_global_webcrypto = true;
-        ctx.uses_global_webfetch = true;
+        found.uses_global_math = true;
+        found.uses_global_json = true;
+        found.uses_global_reflect = true;
+        found.uses_global_atomics = true;
+        found.uses_global_url = true;
+        found.uses_global_text = true;
+        found.uses_global_websocket = true;
+        found.uses_global_webcrypto = true;
+        found.uses_global_webfetch = true;
     }
     if hir_debug.contains("Proxy")
         || hir_debug.contains("GlobalThisExpr")
         || hir_debug.contains("property: \"globalThis\"")
     {
-        ctx.uses_proxy = true;
+        found.uses_proxy = true;
     }
     // Literals, constructors, BigInt views and value-form builtin references.
     // An escaped global object can obtain the constructor through a runtime key.
@@ -534,7 +608,7 @@ fn detect_optional_feature_usage_with_capabilities(
         || (hir_debug.contains(r#""perry/native""#)
             && [r#""u64""#, r#""i64""#].iter().any(|name| hir_debug.contains(name)))
     {
-        ctx.uses_bigint = true;
+        found.uses_bigint = true;
     }
     if hir_module.imports.iter().any(|import| {
         !import.type_only
@@ -569,33 +643,26 @@ fn detect_optional_feature_usage_with_capabilities(
         hir_debug.contains(&format!(r#"module: "{name}""#))
             || hir_debug.contains(&format!(r#"NativeModuleRef("{name}")"#))
     }) {
-        ctx.uses_bigint = true;
+        found.uses_bigint = true;
     }
     // `process[key]` can name `report`: a read of `process` under a run-time
     // key, or `process` used as a value, which any code may then index. An
     // opaque key on another object cannot reach it.
     if module_reads_process_by_value(hir_module) {
-        ctx.reached_by_run_time_key
+        found
+            .reached_by_run_time_key
             .insert(super::super::dynamic_code::DynamicGroup::Diagnostics);
     }
-    ctx.uses_date_computed_member_keys |= computed.date_members;
-    // `Date[key]` can name `toTemporalInstant`. A `Date` reached only through
-    // an escaped global object is the global escape's reach instead.
-    if ctx.uses_date_named && ctx.uses_date_computed_member_keys {
-        ctx.reached_by_run_time_key
-            .insert(super::super::dynamic_code::DynamicGroup::Temporal);
-    }
-    ctx.uses_computed_member_keys |= computed.opaque_members;
-    ctx.uses_file_handle_capability |= computed.file_handles;
-    ctx.uses_bun_file_capability |= computed.bun_files;
-    if computed.json_members || (ctx.uses_bun_file_capability && ctx.uses_computed_member_keys) {
-        ctx.uses_json_engine = true;
-    }
+    found.uses_date_computed_member_keys |= computed.date_members;
+    found.uses_computed_member_keys |= computed.opaque_members;
+    found.uses_file_handle_capability |= computed.file_handles;
+    found.uses_bun_file_capability |= computed.bun_files;
+    found.uses_json_engine |= computed.json_members;
 
     for module in star_exports(hir_module) {
         if perry_hir::is_node_builtin_module(module) && perry_hir::requires_stdlib(module) {
-            ctx.needs_stdlib = true;
-            ctx.native_module_imports.insert(module.to_string());
+            found.needs_stdlib = true;
+            found.native_module_imports.insert(module.to_string());
         }
     }
 
@@ -604,7 +671,7 @@ fn detect_optional_feature_usage_with_capabilities(
     // methods and uses in class/function bodies, rather than for every
     // fs/promises import. The FileHandle reaches the factory through its slot.
     if globals_are_perrys
-        && ([
+        && [
             "CompressionStream",
             "DecompressionStream",
             "TextEncoderStream",
@@ -616,19 +683,18 @@ fn detect_optional_feature_usage_with_capabilities(
         ]
         .iter()
         .any(|name| hir_debug.contains(name))
-            || (ctx.uses_file_handle_capability && ctx.uses_computed_member_keys))
     {
-        ctx.needs_stdlib = true;
-        ctx.native_module_imports.insert("stream/web".to_string());
+        found.needs_stdlib = true;
+        found.native_module_imports.insert("stream/web".to_string());
     }
 
     // Detect fetch() usage — js_fetch_with_options lives in perry-stdlib
     if hir_module.uses_fetch && globals_are_perrys {
-        ctx.needs_stdlib = true;
-        ctx.uses_fetch = true;
+        found.needs_stdlib = true;
+        found.uses_fetch = true;
     }
 
-    // Robust fallback for fetch detection. The ~30 `ctx.uses_fetch` set-sites in
+    // Robust fallback for fetch detection. The ~30 `found.uses_fetch` set-sites in
     // perry-hir lowering are shape-specific; a minified bundle's `new Headers()`
     // / `new Request()` / `fetch(...)` can reach codegen as `Expr::New { class_name:
     // "Headers" }` / a `Fetch*` variant (codegen dispatches those to
@@ -640,7 +706,7 @@ fn detect_optional_feature_usage_with_capabilities(
     // fetch web-platform constructors + the dedicated fetch call variants. Over-
     // matching only over-links `web-fetch` (a size cost); the rule is zero false
     // negatives.
-    if !ctx.uses_fetch && globals_are_perrys {
+    if globals_are_perrys {
         if hir_debug.contains("class_name: \"Headers\"")
             || hir_debug.contains("class_name: \"Request\"")
             || hir_debug.contains("class_name: \"Response\"")
@@ -650,33 +716,26 @@ fn detect_optional_feature_usage_with_capabilities(
             || hir_debug.contains("FetchGetWithAuth")
             || hir_debug.contains("FetchPostWithAuth")
         {
-            ctx.needs_stdlib = true;
-            ctx.uses_fetch = true;
+            found.needs_stdlib = true;
+            found.uses_fetch = true;
         }
     }
-    if std::env::var_os("PERRY_FETCH_DIAG").is_some() {
-        eprintln!(
-            "[perry-fetch-diag] module hir.uses_fetch={} -> ctx.uses_fetch={}",
-            hir_module.uses_fetch, ctx.uses_fetch
-        );
-    }
-
     // Issue #76 — auto-link the wasmi host runtime when any module
     // references `WebAssembly.*`. Without this the user has to remember
     // `--enable-wasm-runtime`; with it the flag is only needed when they
     // want to override the auto-detection (e.g. force-link for plugins
     // they'll dlopen later).
     if hir_module.uses_webassembly {
-        ctx.needs_wasm_runtime = true;
+        found.needs_wasm_runtime = true;
     }
 
     // Namespace values and aliases need the host too, but an unrelated field
     // such as vm.measureMemory().WebAssembly must not require that archive.
-    if !ctx.needs_wasm_runtime
+    if !found.needs_wasm_runtime
         && hir_debug.contains("\"WebAssembly\"")
         && module_uses_webassembly_namespace(hir_module)
     {
-        ctx.needs_wasm_runtime = true;
+        found.needs_wasm_runtime = true;
     }
 
     // Detect crypto.* builtin usage (randomBytes/randomUUID/sha256/md5 used
@@ -690,12 +749,10 @@ fn detect_optional_feature_usage_with_capabilities(
         // The runtime answers `getRandomValues` on the global object itself.
         // Packages read `globalThis.crypto` for that alone, so the read needs
         // the library only in a program that names a member living there. The
-        // two may be in different modules: both facts are the program's.
-        ctx.reads_global_object_crypto |= module_reads_crypto_of_global_object(hir_module);
-        ctx.names_crypto_library_member |=
+        // two may be in different modules: `ModuleFeatures::add_to` joins them.
+        found.reads_global_object_crypto |= module_reads_crypto_of_global_object(hir_module);
+        found.names_crypto_library_member |=
             hir_debug.contains("\"subtle\"") || hir_debug.contains("\"randomUUID\"");
-        let reaches_crypto_library =
-            ctx.reads_global_object_crypto && ctx.names_crypto_library_member;
         if globals_are_perrys
             && (hir_debug.contains("CryptoRandomBytes")
             || hir_debug.contains("CryptoRandomUUID")
@@ -720,11 +777,10 @@ fn detect_optional_feature_usage_with_capabilities(
             // WebCrypto singleton. Its `randomUUID` property dispatches
             // through perry-stdlib's crypto bridge when called via a
             // runtime property read rather than the direct HIR variant.
-            || uses_global_crypto_namespace
-            || reaches_crypto_library)
+            || uses_global_crypto_namespace)
         {
-            ctx.needs_stdlib = true;
-            ctx.uses_crypto_builtins = true;
+            found.needs_stdlib = true;
+            found.uses_crypto_builtins = true;
         }
     }
 
@@ -735,13 +791,13 @@ fn detect_optional_feature_usage_with_capabilities(
     // static method body must not be stripped from an auto-optimized build.
     {
         if debug_hir_uses_zlib_brotli(&hir_debug) {
-            ctx.uses_zlib_brotli = true;
+            found.uses_zlib_brotli = true;
         }
         if debug_hir_uses_zlib_zstd(&hir_debug) {
-            ctx.uses_zlib_zstd = true;
+            found.uses_zlib_zstd = true;
         }
         if debug_hir_uses_web_compression_stream(&hir_debug) {
-            ctx.uses_web_compression_stream = true;
+            found.uses_web_compression_stream = true;
         }
     }
 
@@ -782,7 +838,7 @@ fn detect_optional_feature_usage_with_capabilities(
             || imports_fs_promises_glob(hir_module)
             || receives_regexp
         {
-            ctx.uses_regex = true;
+            found.uses_regex = true;
         }
     }
 
@@ -800,13 +856,13 @@ fn detect_optional_feature_usage_with_capabilities(
         if hir_debug.contains("property: \"Temporal\"")
             || hir_debug.contains("\"toTemporalInstant\"")
         {
-            ctx.uses_temporal = true;
+            found.uses_temporal = true;
         }
         // `Reflect.get(globalThis, "Temporal")` names the global by a literal
         // through an escaped global object: a static use, not run-time reach.
         // (`Intl` and the URL family already match their quoted names above.)
         if global_object::may_escape(hir_module) && hir_debug.contains("String(\"Temporal\")") {
-            ctx.uses_temporal = true;
+            found.uses_temporal = true;
         }
     }
 
@@ -820,11 +876,11 @@ fn detect_optional_feature_usage_with_capabilities(
         if hir_debug.contains("class_name: \"EventEmitter\"")
             || hir_debug.contains("class_name: \"EventEmitterAsyncResource\"")
         {
-            ctx.uses_event_emitter = true;
+            found.uses_event_emitter = true;
             // Treat native EventEmitter use exactly like a `node:events` import
             // so the `bundled-events` module helpers are linked. Idempotent —
             // a set.
-            ctx.native_module_imports.insert("events".to_string());
+            found.native_module_imports.insert("events".to_string());
         }
     }
 
@@ -833,14 +889,14 @@ fn detect_optional_feature_usage_with_capabilities(
         // the same `module: "bun"` marker as imported calls; retain it so the
         // optimized runtime includes #9600's utility backends.
         if hir_debug.contains("module: \"bun\"") || hir_debug.contains("NativeModuleRef(\"bun\")") {
-            ctx.native_module_imports.insert("bun".to_string());
+            found.native_module_imports.insert("bun".to_string());
         }
         // #16579: `Bun.serve` runs on perry-ext-http's node:http server, whose
         // requests and responses are born from the http module's constructor
         // bags. Treat it as a `node:http` import so the entry prologue calls
         // `js_ext_http_nm_install`, which installs them.
         if debug_hir_uses_bun_serve(&hir_debug) {
-            ctx.native_module_imports.insert("http".to_string());
+            found.native_module_imports.insert("http".to_string());
         }
     }
 
@@ -857,7 +913,7 @@ fn detect_optional_feature_usage_with_capabilities(
     .iter()
     .any(|name| hir_debug.contains(name))
     {
-        ctx.uses_turnloop = true;
+        found.uses_turnloop = true;
     }
     // Runtime-only imports do not enter native_module_imports.
     if [
@@ -881,7 +937,7 @@ fn detect_optional_feature_usage_with_capabilities(
         hir_debug.contains(&format!(r#"module: "{name}""#))
             || hir_debug.contains(&format!(r#"NativeModuleRef("{name}")"#))
     }) {
-        ctx.uses_turnloop = true;
+        found.uses_turnloop = true;
     }
 
     // Detect WHATWG URL API usage. The `url`+`idna` host-canonicalization
@@ -897,7 +953,7 @@ fn detect_optional_feature_usage_with_capabilities(
     // URLSearchParams-only program that doesn't strictly need the host parser)
     // is a benign size cost; the rule is zero false negatives.
     if debug_hir_uses_url_engine(&hir_debug) {
-        ctx.uses_url = true;
+        found.uses_url = true;
     }
 
     // Detect `String.prototype.normalize` / `localeCompare` / `Intl.Collator`
@@ -910,13 +966,13 @@ fn detect_optional_feature_usage_with_capabilities(
     // matches inside a longer string: the text of a `new Function` body.
     {
         if debug_hir_uses_string_normalization(&hir_debug) {
-            ctx.uses_string_normalize = true;
+            found.uses_string_normalize = true;
         }
         if hir_debug.contains("\"Segmenter\"") {
-            ctx.uses_intl_segmenter = true;
+            found.uses_intl_segmenter = true;
         }
         if hir_debug.contains("\"DisplayNames\"") || hir_debug.contains("Intl.DisplayNames") {
-            ctx.uses_intl_display_names = true;
+            found.uses_intl_display_names = true;
         }
         // `Intl.*` namespace surface (~219 KB). Every `Intl.X` access lowers
         // with `Intl` as a property/identifier token, and the locale-aware
@@ -944,7 +1000,7 @@ fn detect_optional_feature_usage_with_capabilities(
             || hir_debug.contains("property: \"supportedLocalesOf\"")
             || hir_debug.contains("toLocale")
         {
-            ctx.uses_intl_namespace = true;
+            found.uses_intl_namespace = true;
         }
         // Per-namespace `globalThis` member tables (`Math`/`JSON`/`Reflect`/
         // `Atomics`). Static call sites (`Math.max(x)`, `JSON.stringify(v)`)
@@ -957,11 +1013,11 @@ fn detect_optional_feature_usage_with_capabilities(
         // or field initializer cannot be pruned.) Bare matching stays
         // over-approximate on purpose (a false positive only costs size).
         if module_uses_global_math(hir_module) {
-            ctx.uses_global_math = true;
+            found.uses_global_math = true;
         }
         // Direct serialization needs its cache roots, but cannot create a
         // parsed value or lazy tape. Namespace values still select the engine.
-        ctx.uses_json_format |=
+        found.uses_json_format |=
             hir_debug.contains("JsonStringify") || hir_debug.contains("JsonIsRawJson");
         if hir_debug.contains("JsonParse")
             || hir_debug.contains("requireJsonDisk")
@@ -969,7 +1025,7 @@ fn detect_optional_feature_usage_with_capabilities(
             || hir_debug.contains("property: \"json\"")
             || hir_debug.contains("method: \"json\"")
         {
-            ctx.uses_json_engine = true;
+            found.uses_json_engine = true;
         }
         if hir_debug.contains("\"JSON\"")
             || ["parse", "stringify", "rawJSON", "isRawJSON"]
@@ -978,13 +1034,13 @@ fn detect_optional_feature_usage_with_capabilities(
                     hir_debug.contains(&format!("object: GlobalGet(0), property: \"{name}\""))
                 })
         {
-            ctx.uses_global_json = true;
+            found.uses_global_json = true;
         }
         if hir_debug.contains("\"Reflect\"") {
-            ctx.uses_global_reflect = true;
+            found.uses_global_reflect = true;
         }
         if hir_debug.contains("\"Atomics\"") {
-            ctx.uses_global_atomics = true;
+            found.uses_global_atomics = true;
         }
         // Web-platform member tables. Identifier tokens cover explicit use
         // (`new URL(u)`, `new TextDecoder()`, `crypto.subtle`); the fetch
@@ -1016,7 +1072,7 @@ fn detect_optional_feature_usage_with_capabilities(
             || hir_debug.contains("String(\"url\")")
             || hir_debug.contains("pathToFileURL")
         {
-            ctx.uses_global_url = true;
+            found.uses_global_url = true;
         }
         // Both spellings, and the second one is load-bearing (#340/#341):
         // a quoted type name (`(globalThis as any).TextDecoder`, `"TextDecoder"`)
@@ -1035,19 +1091,19 @@ fn detect_optional_feature_usage_with_capabilities(
             || hir_debug.contains("TextEncoder")
             || hir_debug.contains("TextDecoder")
         {
-            ctx.uses_global_text = true;
+            found.uses_global_text = true;
         }
         if hir_debug.contains("\"WebSocket\"") {
-            ctx.uses_global_websocket = true;
+            found.uses_global_websocket = true;
         }
         if hir_debug.contains("rypto") || hir_debug.contains("\"subtle\"") {
-            ctx.uses_global_webcrypto = true;
+            found.uses_global_webcrypto = true;
         }
         // A native-browser program reads these globals from the host realm
         // (`globals_are_perrys` above): Perry installs no global fetch surface
         // there, so a `new Blob()` or `x instanceof File` selects nothing.
         if globals_are_perrys
-            && (ctx.uses_fetch
+            && (found.uses_fetch
                 || hir_debug.contains("\"Headers\"")
                 || hir_debug.contains("\"Request\"")
                 || hir_debug.contains("\"Response\"")
@@ -1056,11 +1112,11 @@ fn detect_optional_feature_usage_with_capabilities(
                 || hir_debug.contains("\"FormData\"")
                 || hir_debug.contains("\"fetch\""))
         {
-            ctx.uses_global_webfetch = true;
+            found.uses_global_webfetch = true;
             // Installing the global surface also installs what the runtime
             // calls through it: the constructors register from perry-stdlib
             // web-fetch (install_fetch), so the stdlib must be linked.
-            ctx.needs_stdlib = true;
+            found.needs_stdlib = true;
         }
         // `process` IPC channel properties. Bare-token matching on purpose:
         // the property name reaches the runtime as a string, so any `send` /
@@ -1072,13 +1128,13 @@ fn detect_optional_feature_usage_with_capabilities(
             || hir_debug.contains("\"connected\"")
             || hir_debug.contains("\"channel\"")
         {
-            ctx.uses_proc_ipc = true;
+            found.uses_proc_ipc = true;
         }
         // A discarded, statically isolated signal/exit arrow registration
         // cannot expose an IPC channel. Unknown callbacks/events and escaping
         // listener results still select the full process namespace (#13659).
         if process_ipc::needed(hir_module) {
-            ctx.uses_proc_ipc = true;
+            found.uses_proc_ipc = true;
         }
         // `uncaughtException`, its monitor event, the names of both capture
         // setters, and a registration that names no event literally. One made
@@ -1087,8 +1143,8 @@ fn detect_optional_feature_usage_with_capabilities(
         if hir_debug.contains("ncaughtException")
             || module_registers_computed_process_event(hir_module)
         {
-            ctx.may_take_uncaught = true;
-            ctx.uses_os = true;
+            found.may_take_uncaught = true;
+            found.uses_os = true;
         }
         // `Intl.Locale`, `Intl.getCanonicalLocales(...)`, and
         // `Intl.*.supportedLocalesOf(...)` gate `perry-runtime/intl-locale`
@@ -1098,7 +1154,7 @@ fn detect_optional_feature_usage_with_capabilities(
             || hir_debug.contains("property: \"supportedLocalesOf\"")
             || hir_debug.contains("property: \"Locale\"")
         {
-            ctx.uses_intl_locale = true;
+            found.uses_intl_locale = true;
         }
         // `Intl.DateTimeFormat` / `Date.prototype.toLocale{,Date,Time}String`
         // gate `perry-runtime/intl-datetime` (icu4x `icu_datetime` + CLDR
@@ -1114,7 +1170,7 @@ fn detect_optional_feature_usage_with_capabilities(
             || hir_debug.contains("method: \"toLocaleDateString\"")
             || hir_debug.contains("method: \"toLocaleTimeString\"")
         {
-            ctx.uses_intl_datetime = true;
+            found.uses_intl_datetime = true;
         }
     }
 
@@ -1135,7 +1191,7 @@ fn detect_optional_feature_usage_with_capabilities(
             || (module_reads_process_by_value(hir_module)
                 && hir_debug.contains(r#"property: "report""#))
         {
-            ctx.uses_diagnostics = true;
+            found.uses_diagnostics = true;
         }
         // Default/require bindings need the same UDP hooks as direct calls.
         // A createRequire import can resolve dgram without a static reference.
@@ -1161,7 +1217,7 @@ fn detect_optional_feature_usage_with_capabilities(
             || hir_debug.contains("module: \"dgram\"")
             || hir_debug.contains("NativeModuleRef(\"dgram\")")
         {
-            ctx.uses_dgram = true;
+            found.uses_dgram = true;
         }
         // child_process the same way: its stdio pipes are net sockets.
         let imports_child_process_or_create_require = hir_module.imports.iter().any(|import| {
@@ -1186,7 +1242,7 @@ fn detect_optional_feature_usage_with_capabilities(
             || hir_debug.contains("module: \"child_process\"")
             || hir_debug.contains("NativeModuleRef(\"child_process\")")
         {
-            ctx.uses_child_process = true;
+            found.uses_child_process = true;
         }
         // `node:test` → gates `perry-runtime/mod-node-test` (the runner, and
         // with it the JSON serializer its snapshot assertions call). Like
@@ -1198,8 +1254,8 @@ fn detect_optional_feature_usage_with_capabilities(
         // so a body-only scan links a program that calls
         // `js_node_submod_install_test_reporters` against a runtime that no
         // longer defines it.
-        if !ctx.uses_node_test {
-            ctx.uses_node_test = hir_module.imports.iter().any(|import| {
+        {
+            found.uses_node_test = hir_module.imports.iter().any(|import| {
                 let bare = import
                     .source
                     .strip_prefix("node:")
@@ -1208,10 +1264,10 @@ fn detect_optional_feature_usage_with_capabilities(
             });
         }
         if debug_hir_uses_get_builtin_module(&hir_debug) {
-            ctx.uses_get_builtin_module = true;
+            found.uses_get_builtin_module = true;
         }
         if hir_debug.contains("\"upgradeToTLS\"") {
-            ctx.uses_upgrade_to_tls = true;
+            found.uses_upgrade_to_tls = true;
         }
     }
 
@@ -1224,10 +1280,11 @@ fn detect_optional_feature_usage_with_capabilities(
             || hir_debug.contains("ProcessStdinRemoveListener")
             || hir_debug.contains("ProcessStdinLifecycle")
         {
-            ctx.needs_stdlib = true;
-            ctx.native_module_imports.insert("readline".to_string());
+            found.needs_stdlib = true;
+            found.native_module_imports.insert("readline".to_string());
         }
     }
+    found
 }
 
 #[cfg(test)]

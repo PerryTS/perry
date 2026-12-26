@@ -139,11 +139,7 @@ pub extern "C" fn js_typed_array_view(
     .cast()
 }
 
-#[derive(Copy, Clone)]
-pub(crate) struct ViewMeta {
-    pub backing: usize,
-    pub byte_offset: u32,
-}
+pub(crate) use crate::buffer::view::lookup as view_meta_of;
 
 #[inline]
 pub(crate) fn is_view_length_tracking(addr: usize) -> bool {
@@ -153,19 +149,6 @@ pub(crate) fn is_view_length_tracking(addr: usize) -> bool {
                 & crate::codegen_abi::BYTES_LENGTH_TRACKING
                 != 0
         }
-}
-
-#[inline]
-pub(crate) fn view_meta_of(addr: usize) -> Option<ViewMeta> {
-    if !crate::buffer::store::is_view(addr) {
-        return None;
-    }
-    Some(unsafe {
-        ViewMeta {
-            backing: crate::buffer::store::owner(addr),
-            byte_offset: crate::buffer::store::capacity(addr as usize),
-        }
-    })
 }
 
 pub fn js_typed_array_byte_offset(ta: *const TypedArrayHeader) -> u32 {

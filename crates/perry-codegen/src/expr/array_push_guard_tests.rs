@@ -926,6 +926,11 @@ fn the_elements_probe_loads_only_behind_the_branch_that_proves_the_address() {
         elements.contains("getelementptr i64, ptr %") && elements.contains(", i64 12"),
         "word 12 is read in its own block, through the proven meta pointer:\n{elements}"
     );
+    let plain_flag = perry_abi::object_meta_flags::OBJECT_META_FLAG_PLAIN_ELEMENTS;
+    assert!(
+        elements.contains("and i64 %") && elements.contains(&format!(", {plain_flag}\n")),
+        "a plain object's index store is no Array to push onto:\n{elements}"
+    );
     for body in [&gate, &object_gate, &meta, &elements] {
         assert!(
             !body.contains("select "),

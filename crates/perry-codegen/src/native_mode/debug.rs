@@ -8,10 +8,18 @@ use std::fmt::Write;
 const MEMORY: &str = include_str!("debug.ll");
 
 /// The texts `MEMORY` names; `%s` and the like as in C.
-const TEXTS: [(&str, &str); 13] = [
+const TEXTS: [(&str, &str); 18] = [
     ("says_at", "    at %s\n"),
     ("says_made", "    allocated at %s\n"),
     ("says_freed_at", "    freed at %s\n"),
+    ("says_started", "    started at %s\n"),
+    ("says_joined_at", "    joined at %s\n"),
+    ("says_join_null", "Error: `null` is joined as a thread\n"),
+    ("says_joined", "Error: this thread is joined twice\n"),
+    (
+        "says_no_thread",
+        "Error: only what `thread` returned can be joined\n",
+    ),
     ("says_null", "Error: `null` is used as an object\n"),
     (
         "says_freed",
@@ -42,6 +50,10 @@ const TEXTS: [(&str, &str); 13] = [
 /// Bytes, how many times and where.
 const LEAK: &str = "Leak: %llu bytes were never freed (allocations: %llu)\n    allocated at %s\n";
 
+/// How many threads and where.
+const THREADS: &str =
+    "Leak: threads were started and never joined (threads: %llu)\n    started at %s\n";
+
 fn text(out: &mut String, name: &str, text: &str) {
     let mut bytes = String::new();
     for byte in text.bytes() {
@@ -63,6 +75,7 @@ pub(super) fn emit(sites: &[String], out: &mut String) {
         text(out, name, words);
     }
     text(out, "says_leak", LEAK);
+    text(out, "says_threads", THREADS);
     for (index, name) in type_names().iter().enumerate() {
         text(out, &format!("type_{index}"), name);
     }

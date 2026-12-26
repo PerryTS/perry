@@ -1,0 +1,1 @@
+An inline `array.pop()` now calls the runtime while a full garbage collection marks, so that the popped value is logged. Without the log, an object that had just been moved from a long-lived array into another object could be freed while still in use.

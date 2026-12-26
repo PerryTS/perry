@@ -507,14 +507,22 @@ pub(super) fn flow_buffered(stream: f64, mut replaced: bool) {
         }
     };
     let mut first = !replaced;
+    let mut took_last = false;
     while goes_on(replaced) {
-        if pending_readable_chunk_count(s.get_nanbox_f64()) == 0 {
-            // node's `read()` never calls `_read` after EOF: an ended stream
-            // does not even look its hook up.
-            if super::read_in_flight(s.get_nanbox_f64())
-                || stream_hidden_ended(s.get_nanbox_f64())
-                || !has_hook(s.get_nanbox_f64())
-            {
+        let [reading, ended, waiting] = read_slots(
+            s.get_nanbox_f64(),
+            [
+                hidden_read_invoked_key(),
+                hidden_ended_key(),
+                Slot::ReadablePending,
+            ],
+        );
+        let mut ended = ended.to_bits() == TAG_TRUE;
+        // node's `read()` never calls `_read` after EOF: an ended stream does
+        // not even look its hook up.
+        let reads_ahead = reading.to_bits() != TAG_TRUE && !ended && has_hook(s.get_nanbox_f64());
+        if pending_length(waiting) == 0 {
+            if !reads_ahead {
                 break;
             }
             super::read_ahead(s.get_nanbox_f64(), 0.0);
@@ -523,10 +531,7 @@ pub(super) fn flow_buffered(stream: f64, mut replaced: bool) {
             }
             continue;
         }
-        if !super::read_in_flight(s.get_nanbox_f64())
-            && !stream_hidden_ended(s.get_nanbox_f64())
-            && has_hook(s.get_nanbox_f64())
-        {
+        if reads_ahead {
             // node's `flowSync()` holds the one buffered chunk of a byte stream
             // outside the buffer for this call, and a throw loses it.
             let held = first
@@ -549,6 +554,7 @@ pub(super) fn flow_buffered(stream: f64, mut replaced: bool) {
             if !goes_on(replaced) {
                 break;
             }
+            ended = stream_hidden_ended(s.get_nanbox_f64());
         }
         first = false;
         chunk.set_nanbox_f64(crate::array::js_array_shift_f64(pending()));
@@ -556,16 +562,22 @@ pub(super) fn flow_buffered(stream: f64, mut replaced: bool) {
             s.get_nanbox_f64(),
             chunk.get_nanbox_f64(),
         );
+        // node's `read()` of the last chunk behind EOF ends the stream, also when
+        // the chunk pauses it.
+        took_last = ended && pending_readable_chunk_count(s.get_nanbox_f64()) == 0;
         emit_buffered_data(s.get_nanbox_f64(), chunk.get_nanbox_f64());
         replaced |= super::follow_replaced_state(s.get_nanbox_f64());
     }
     super::read_more::hand_out_rest(s.get_nanbox_f64());
     if stream_hidden_ended(s.get_nanbox_f64())
         && pending_readable_chunk_count(s.get_nanbox_f64()) == 0
-        && !readable_is_paused(s.get_nanbox_f64())
         && !stream_destroyed(s.get_nanbox_f64())
     {
-        schedule_readable_end(s.get_nanbox_f64());
+        if !readable_is_paused(s.get_nanbox_f64()) {
+            schedule_readable_end(s.get_nanbox_f64());
+        } else if took_last {
+            schedule_readable_end_next_tick(s.get_nanbox_f64());
+        }
     }
     // The flow consumed the buffer: node's `_read` (a held transform
     // completion, a parked codec).
@@ -574,6 +586,7 @@ pub(super) fn flow_buffered(stream: f64, mut replaced: bool) {
 
 pub(super) fn readable_data_listener_added(stream: f64) {
     if get_hidden_value(stream, hidden_readable_flag_key()).is_none()
+        || super::async_iterator::note_data_reader(stream)
         || readable_is_paused(stream)
         || super::read_more::has_rest(stream)
     {
@@ -660,7 +673,35 @@ pub(super) fn pause_readable_stream_after_unpipe(stream: f64) -> f64 {
     stream
 }
 
+/// node's `resume()`: the flow starts on the next tick, so a listener or a
+/// `pipe()` that comes later in this one still gets what is buffered.
 pub(super) fn resume_readable_stream(stream: f64) -> f64 {
+    let [readable, destroyed, side] = read_slots(
+        stream,
+        [Slot::ReadableFlag, Slot::Destroyed, Slot::ReadableSideFlags],
+    );
+    if readable.to_bits() == TAG_UNDEFINED
+        || side_has(Slot::Destroyed, destroyed, side)
+        || super::async_iterator::note_data_reader(stream)
+    {
+        return stream;
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    let s = || stream.get_nanbox_f64();
+    // Not paused either: a later 'data' listener starts the flow.
+    let flow = if super::readable_from_iterator::read_by_listener(s()) {
+        TAG_NULL
+    } else {
+        TAG_TRUE
+    };
+    set_hidden_value(s(), Slot::ReadableFlowing, f64::from_bits(flow));
+    schedule_readable_resume(s());
+    s()
+}
+
+/// `resume()` for the reader that takes the chunks itself: they flow at once.
+pub(super) fn flow_readable_stream(stream: f64) -> f64 {
     let [readable, destroyed, side] = read_slots(
         stream,
         [Slot::ReadableFlag, Slot::Destroyed, Slot::ReadableSideFlags],
@@ -700,7 +741,10 @@ pub(super) fn resume_readable_stream(stream: f64) -> f64 {
 }
 
 pub(super) fn resume_readable_stream_from_pipe(stream: f64) -> f64 {
-    if get_hidden_value(stream, hidden_readable_flag_key()).is_some() && !stream_destroyed(stream) {
+    if get_hidden_value(stream, hidden_readable_flag_key()).is_some()
+        && !stream_destroyed(stream)
+        && !super::async_iterator::note_data_reader(stream)
+    {
         let was_paused = readable_is_paused(stream);
         set_readable_flowing(stream, f64::from_bits(TAG_TRUE));
         if was_paused {
@@ -792,27 +836,14 @@ pub(super) fn pipe_stream_to_destination(stream: f64, dest: f64, end_dest: bool)
         literal_string_value(b"pipe"),
         &[stream.get_nanbox_f64()],
     );
-    set_readable_flowing(stream.get_nanbox_f64(), f64::from_bits(TAG_TRUE));
-    // node's flow starts on the next tick, behind a 'close' that is queued. A
-    // state that has ended does not flow: below, its `dest` ends.
-    if has_truthy_hidden(stream.get_nanbox_f64(), Slot::CloseScheduled)
-        && !has_truthy_hidden(stream.get_nanbox_f64(), hidden_end_emitted_key())
-    {
-        schedule_readable_resume(stream.get_nanbox_f64());
-        return dest.get_nanbox_f64();
-    }
-    let _ = emit_stream_event(
-        stream.get_nanbox_f64(),
-        literal_string_value(b"resume"),
-        &[],
-    );
-    flush_pending_readable_chunks(stream.get_nanbox_f64());
-    schedule_readable_from_drain(stream.get_nanbox_f64());
     if has_truthy_hidden(stream.get_nanbox_f64(), hidden_end_emitted_key()) {
         // node's `pipe`: `if (state.endEmitted) process.nextTick(endFn)`.
         let tick = js_closure_alloc(crate::fn_info!(end_late_destinations, 0), 1);
         js_closure_set_capture_f64(tick, 0, stream.get_nanbox_f64());
         crate::builtins::js_queue_next_tick(tick as i64);
+    }
+    if !readable_is_flowing(stream.get_nanbox_f64()) {
+        resume_readable_stream(stream.get_nanbox_f64());
     }
     dest.get_nanbox_f64()
 }
@@ -940,7 +971,9 @@ pub(super) fn schedule_readable_from_drain(stream: f64) {
 }
 
 pub(super) fn schedule_readable_end(stream: f64) {
-    schedule_readable_end_with(stream, false);
+    // Behind the chunk that a loop just took.
+    let next_tick = super::async_iterator::loop_reads(stream);
+    schedule_readable_end_with(stream, next_tick);
 }
 
 /// HTTP IncomingMessage's empty `read(0)` path uses Node's next-tick end job.
@@ -1059,6 +1092,8 @@ fn emit_readable_end(stream: f64, explicit_zero_read: bool) {
                 super::destroy_state::destroy_stream_after_end(s.get_nanbox_f64());
             }
         }
+        // Behind the 'close' that the destroy above queued.
+        super::async_iterator::end_waiting_read(s.get_nanbox_f64());
     }
 }
 
@@ -1137,73 +1172,56 @@ pub(super) fn drain_readable_from_events(stream: f64) {
         flush_pending_readable_chunks(s.get_nanbox_f64());
         return;
     }
-    if !readable_chunks_nonempty(s.get_nanbox_f64())
-        && super::readable_from_iterator::pull(s.get_nanbox_f64())
-    {
-        return;
-    }
-    if let Some(chunks) = readable_hidden_chunks(s.get_nanbox_f64()) {
-        let mut found = Vec::new();
-        push_chunk_values(chunks, &mut found, 0);
-        // `found` holds raw values, so copy them into an array before anything
-        // can collect: one allocation, sized up front, with collection held off.
-        let values = {
-            let _no_gc = crate::gc::GcSuppressScope::new();
-            let mut arr = crate::array::js_array_alloc(found.len() as u32);
-            for value in found {
-                arr = crate::array::js_array_push_f64(arr, value);
-            }
-            scope.root_raw_mut_ptr(arr)
+    // Take the head each time: a listener can pause, read or destroy, and the
+    // rest must cost nothing then.
+    let head = scope.root_nanbox_f64(f64::from_bits(TAG_UNDEFINED));
+    loop {
+        let [flow, destroyed, side] = read_slots(
+            s.get_nanbox_f64(),
+            [
+                Slot::ReadableFlowing,
+                Slot::Destroyed,
+                Slot::ReadableSideFlags,
+            ],
+        );
+        let Some(chunks) = readable_hidden_chunks(s.get_nanbox_f64()) else {
+            break;
         };
-        // Re-read the rooted array on every access: emitting runs user code.
-        let value_at = |i: u32| {
-            values.with_const_ptr(|arr: *const crate::array::ArrayHeader| {
-                crate::array::js_array_get_f64(arr, i)
-            })
-        };
-        let len = values.with_const_ptr(|arr: *const crate::array::ArrayHeader| {
-            crate::array::js_array_length(arr)
-        });
-        let mut emit_destroyed_tail = false;
-        for i in 0..len {
-            let chunk = value_at(i);
-            if !readable_is_flowing(s.get_nanbox_f64()) {
-                return;
+        if is_array_like_value(chunks) {
+            let chunks = raw_ptr_from_value(chunks) as *const crate::array::ArrayHeader;
+            if crate::array::js_array_length(chunks) == 0 {
+                break;
             }
-            if stream_destroyed(s.get_nanbox_f64()) {
-                if !emit_destroyed_tail {
-                    return;
-                }
-                super::readable_from_promises::consume_readable_buffered_front(
-                    s.get_nanbox_f64(),
-                    chunk,
-                );
-                let chunk = value_at(i);
-                emit_readable_data_unchecked(s.get_nanbox_f64(), chunk);
-                return;
-            }
-            if super::readable_from_promises::attach_readable_from_promise_chunk(
-                s.get_nanbox_f64(),
-                chunk,
-            ) {
-                return;
-            }
-            let chunk = value_at(i);
-            super::readable_from_promises::consume_readable_buffered_front(
-                s.get_nanbox_f64(),
-                chunk,
-            );
-            let chunk = value_at(i);
-            emit_buffered_data(s.get_nanbox_f64(), chunk);
-            if stream_destroyed(s.get_nanbox_f64()) {
-                emit_destroyed_tail = true;
-            }
+            head.set_nanbox_f64(crate::array::js_array_get_f64(chunks, 0));
+        } else if readable_chunks_nonempty(s.get_nanbox_f64()) {
+            head.set_nanbox_f64(chunks);
+        } else {
+            break;
         }
-    }
-    if !readable_chunks_nonempty(s.get_nanbox_f64())
-        && super::readable_from_iterator::pull(s.get_nanbox_f64())
-    {
-        return;
+        if flow.to_bits() != TAG_TRUE {
+            return;
+        }
+        // A listener destroyed the stream: one chunk more still comes.
+        let destroyed = side_has(Slot::Destroyed, destroyed, side);
+        if !destroyed
+            && super::readable_from_promises::attach_readable_from_promise_chunk(
+                s.get_nanbox_f64(),
+                head.get_nanbox_f64(),
+            )
+        {
+            return;
+        }
+        // Nothing above collects or runs user code once it goes on.
+        super::readable_from_promises::consume_front_of(
+            s.get_nanbox_f64(),
+            chunks,
+            head.get_nanbox_f64(),
+        );
+        if destroyed {
+            emit_readable_data_unchecked(s.get_nanbox_f64(), head.get_nanbox_f64());
+            return;
+        }
+        emit_buffered_data(s.get_nanbox_f64(), head.get_nanbox_f64());
     }
     if !stream_destroyed(s.get_nanbox_f64())
         && !has_truthy_hidden(s.get_nanbox_f64(), hidden_transform_finishing_key())
@@ -1984,24 +2002,33 @@ pub(super) fn collection_iterable_chunks(raw: usize) -> Option<f64> {
 pub(super) struct NormalizedReadableInput {
     pub chunks: f64,
     pub source_iterator: Option<f64>,
+    pub is_async: bool,
 }
 
+/// An array is the buffer of its stream as it is, unless reading an item can
+/// fail or has to wait: those are read one by one.
 fn normalized_readable_chunks(chunks: f64) -> NormalizedReadableInput {
+    let items = raw_ptr_from_value(chunks) as *const crate::array::ArrayHeader;
+    let reads_alone = |i| {
+        let item = crate::array::js_array_get_f64(items, i);
+        item.to_bits() == TAG_NULL || crate::promise::js_value_is_promise(item) != 0
+    };
+    if is_array_like_value(chunks) && (0..crate::array::js_array_length(items)).any(reads_alone) {
+        return normalized_live_iterator(crate::symbol::js_get_iterator(chunks), false);
+    }
     NormalizedReadableInput {
         chunks,
         source_iterator: None,
+        is_async: false,
     }
 }
 
-pub(super) fn normalize_readable_from_input(iterable: f64) -> NormalizedReadableInput {
+pub(super) fn normalize_readable_input(iterable: f64) -> NormalizedReadableInput {
     let scope = crate::gc::RuntimeHandleScope::new();
     let iterable = scope.root_nanbox_f64(iterable);
     let value = &iterable;
-    if let Some(source_iterator) = async_iterator::live_readable_iterator(value.get_nanbox_f64()) {
-        return normalized_live_iterator(source_iterator);
-    }
-    if let Some(chunks) = readable_hidden_chunks(value.get_nanbox_f64()) {
-        return normalized_readable_chunks(chunks);
+    if let Some(source_iterator) = async_iterator::held_readable_iterator(value.get_nanbox_f64()) {
+        return normalized_live_iterator(source_iterator, true);
     }
     let raw = raw_ptr_from_value(value.get_nanbox_f64());
     if raw >= 0x10000
@@ -2038,7 +2065,7 @@ pub(super) fn normalize_readable_from_input(iterable: f64) -> NormalizedReadable
     }
     if let Some(source_iterator) = crate::array::call_symbol_async_iterator(value.get_nanbox_f64())
     {
-        return normalized_live_iterator(source_iterator);
+        return normalized_live_iterator(source_iterator, true);
     }
     #[cfg(test)]
     if super::native_hooks::stream_sabotage("eager_iterator_from") {
@@ -2046,31 +2073,36 @@ pub(super) fn normalize_readable_from_input(iterable: f64) -> NormalizedReadable
         return NormalizedReadableInput {
             chunks: box_pointer(crate::array::js_iterator_to_array(source).cast()),
             source_iterator: Some(source),
+            is_async: false,
         };
     }
     // A Readable drives next() only as its readable credit permits. Draining
     // generators into an array here bypasses backpressure and leaves their
     // results in the eager iterator helper across moving collections.
     if crate::array::has_iterator_next(value.get_nanbox_f64()) {
-        return normalized_live_iterator(value.get_nanbox_f64());
+        return normalized_live_iterator(value.get_nanbox_f64(), false);
     }
     let source_iterator =
         scope.root_nanbox_f64(crate::symbol::js_get_iterator(value.get_nanbox_f64()));
     if crate::array::has_iterator_next(source_iterator.get_nanbox_f64()) {
-        return normalized_live_iterator(source_iterator.get_nanbox_f64());
+        return normalized_live_iterator(source_iterator.get_nanbox_f64(), false);
     }
 
     let arr = crate::array::js_array_alloc(1);
     normalized_readable_chunks(box_pointer(arr as *const u8))
 }
 
-fn normalized_live_iterator(source_iterator: f64) -> NormalizedReadableInput {
+pub(super) fn normalized_live_iterator(
+    source_iterator: f64,
+    is_async: bool,
+) -> NormalizedReadableInput {
     let scope = crate::gc::RuntimeHandleScope::new();
     let source_iterator = scope.root_nanbox_f64(source_iterator);
     let chunks = box_pointer(crate::array::js_array_alloc(0) as *const u8);
     NormalizedReadableInput {
         chunks,
         source_iterator: Some(source_iterator.get_nanbox_f64()),
+        is_async,
     }
 }
 

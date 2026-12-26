@@ -462,6 +462,35 @@ fn compiler_stack_record_publishes_all_fields_even_in_a_small_function() {
     );
 }
 
+/// SROA rewrites an alloca of one word to the type of its accesses and drops
+/// the metadata that marks it as a home, so it must not see one alone.
+#[test]
+fn a_function_with_a_single_one_word_home_publishes_it() {
+    let ir = r#"declare void @record_collect()
+define double @one_home(double %value) gc "statepoint-example" {
+entry:
+  %home = alloca [1 x ptr addrspace(1)], align 8, !perry.native.home !{}
+  store volatile double %value, ptr %home, align 8
+  call void @record_collect()
+  %kept = load volatile double, ptr %home, align 8
+  ret double %kept
+}
+"#;
+    let pieces = compile_ll_to_object_inprocess(
+        ir,
+        "x86_64-unknown-linux-gnu",
+        &["-S".into(), "-Os".into()],
+        "one_home",
+        true,
+    )
+    .unwrap();
+    let asm = String::from_utf8(pieces.concat()).unwrap();
+    let maps = crate::gc_map::decode_stack_map_roots(&asm, "x86_64-unknown-linux-gnu").unwrap();
+    let roots = &maps.iter().find(|(n, _)| n == "one_home").unwrap().1;
+    assert_eq!(roots.len(), 1);
+    assert_eq!(roots[0].len(), 1, "the home must be a root of the call");
+}
+
 #[test]
 fn stack_record_and_scalar_homes_merge_without_losing_record_words() {
     let mut ir = fixture(32, 64);

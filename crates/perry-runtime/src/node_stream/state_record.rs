@@ -67,7 +67,7 @@ stream_slots! {
     /// What `return()` of the source gave to `destroy()`, until node would
     /// emit 'close'.
     SourceReturn,
-    /// The reaction of the last read that went straight to the source.
+    /// The record of the last iterator that read the source.
     SourceRead,
     /// `true` once a call of an iterator of the stream was queued behind another.
     IteratorCallsQueued,
@@ -134,6 +134,8 @@ stream_slots! {
     WritableWriteCallback,
     WritableWriting,
     WritableSync,
+    /// The job that follows writes without a callback is queued.
+    AfterWriteQueued,
     WritableBufferProcessing,
     WritableCustomSink,
     DuplexPairPeer,

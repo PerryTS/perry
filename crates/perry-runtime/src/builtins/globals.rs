@@ -403,7 +403,7 @@ pub extern "C" fn js_structured_clone_with_options(value: f64, options: f64) -> 
         crate::messaging::port_transfer::serialize(value.get_nanbox_f64(), list, None, |list| list)
             .map(|message| {
                 f64::from_bits(unsafe {
-                    crate::thread::deserialize_nanbox_on_current_thread(&message)
+                    crate::thread::deserialize_nanbox_on_current_thread(&message.into_received())
                 })
             })
     });

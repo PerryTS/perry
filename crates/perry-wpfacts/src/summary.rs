@@ -908,6 +908,10 @@ impl Model {
         // Unknown arguments are the elements of the run's fresh rest array,
         // never the array itself (as for an unsummarized function).
         let rest = self.sum.insts[inst as usize].rest;
+        if rest != NO_NODE {
+            // Rule R-REST-LEN: unknown callers pass any number.
+            self.rest_len_bind(rest, 0, i64::from(u32::MAX));
+        }
         if rest != NO_NODE && !contract_only {
             let fa = self.field_any_node_of_node(rest);
             let bound = crate::family_reach::param_bound(self, reason);

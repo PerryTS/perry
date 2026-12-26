@@ -239,12 +239,6 @@ impl Body<'_> {
     /// `thread(run, job)`: a new thread that calls `run(job)`. The program
     /// stops if the system starts no thread.
     fn start_thread(&mut self, run: &Expr, job: &Expr) -> Result<Typed> {
-        if self.is_debug() {
-            lower_bail!(
-                self.span(),
-                "`--native-debug` does not check programs with threads yet"
-            );
-        }
         let target = match (self.callee(run), run) {
             (Some(target), _) => target,
             (None, Expr::ExternFuncRef { name, .. }) => lower_bail!(
@@ -268,8 +262,9 @@ impl Body<'_> {
         };
         let job = self.typed(job, Scalar::Pointer(*class))?;
         self.program.has_threads.set(true);
+        let args = self.with_site(vec![job]);
         Ok(Typed {
-            value: call(Callee::StartThread(function), Some(Machine::Ptr), vec![job]),
+            value: call(Callee::StartThread(function), Some(Machine::Ptr), args),
             kind: Kind::Memory(Scalar::Thread),
         })
     }
@@ -288,7 +283,8 @@ impl Body<'_> {
             );
         }
         self.program.has_threads.set(true);
-        Ok((call(Callee::JoinThread, None, vec![thread.value]), None))
+        let args = self.with_site(vec![thread.value]);
+        Ok((call(Callee::JoinThread, None, args), None))
     }
 
     /// `alloc(type, length)`, or `arena.alloc(type, length)`.

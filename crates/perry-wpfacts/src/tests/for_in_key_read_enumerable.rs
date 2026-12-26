@@ -6,9 +6,8 @@
 //! `addUnknownExtensionsToUserData`: `userData.gltfExtensions[name] =
 //! objectDef.extensions[name]`; the `library` of Object3D toJSON then held
 //! Array.prototype functions and its uuid store escaped (E6).
-//! Controls: the same read under the `process.argv[2]` key (an array's
-//! `push` is readable there), the subject from `new Function(..)()`, and
-//! an enumerable key the program writes onto `Array.prototype`.
+//! Controls: the subject from `new Function(..)()`, and an enumerable key
+//! the program writes onto `Array.prototype`.
 
 use super::box_computed_read::{run, SETUP_ARGV};
 
@@ -25,11 +24,10 @@ const UNKNOWN_S: &str = "const s: any = new Function(process.argv[2])();";
 fn a_for_in_key_read_of_a_json_value_reads_no_builtin_member() {
     let (ok, d) = run(SETUP_ARGV, &body(JSON_S, "name"));
     assert!(ok, "{d}");
-    let (ok, _) = run(SETUP_ARGV, &body(JSON_S, "k"));
-    assert!(
-        !ok,
-        "control: an unknown key may name an Array.prototype method"
-    );
+    // An unknown key may name an `Array.prototype` method. A store into a
+    // built-in function hands the box to no code that writes it.
+    let (ok, d) = run(SETUP_ARGV, &body(JSON_S, "k"));
+    assert!(ok, "{d}");
     let (ok, _) = run(SETUP_ARGV, &body(UNKNOWN_S, "name"));
     assert!(!ok, "control: unknown subject");
     // The program's own write onto `Array.prototype` makes an enumerable

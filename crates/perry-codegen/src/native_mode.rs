@@ -941,8 +941,13 @@ impl Emitter<'_> {
             Callee::CheckMemory => unreachable!("only a debug build checks memory"),
             Callee::StartThread(index) => {
                 let symbol = &self.module.functions[index as usize].symbol;
+                // In a debug build the place of the call comes after the job.
+                let (job, site) = match texts.rsplit_once(", ") {
+                    Some((job, site)) if self.module.sites.is_some() => (job, Some(site)),
+                    _ => (texts.as_str(), None),
+                };
                 let call = format!(
-                    "call i32 @pthread_create(ptr %thread, ptr null, ptr @perry.thread.{symbol}, {texts})"
+                    "call i32 @pthread_create(ptr %thread, ptr null, ptr @perry.thread.{symbol}, {job})"
                 );
                 self.threads.insert(index);
                 let error = self.set(&call);
@@ -953,10 +958,24 @@ impl Emitter<'_> {
                 self.line("call void @llvm.trap()");
                 self.line("unreachable");
                 self.start(&yes);
-                return self.set("load ptr, ptr %thread");
+                let thread = self.set("load ptr, ptr %thread");
+                let Some(site) = site else {
+                    return thread;
+                };
+                return self.set(&format!(
+                    "call ptr @perry.debug_thread(ptr {thread}, {site})"
+                ));
             }
             Callee::JoinThread => {
-                self.set(&format!("call i32 @pthread_join({texts}, ptr null)"));
+                // The debug memory knows what the system calls the thread.
+                let thread = match self.module.sites {
+                    Some(_) => {
+                        let thread = self.set(&format!("call ptr @perry.debug_join({texts})"));
+                        format!("ptr {thread}")
+                    }
+                    None => texts,
+                };
+                self.set(&format!("call i32 @pthread_join({thread}, ptr null)"));
                 return String::new();
             }
             Callee::Free | Callee::FreeArena | Callee::Move => {
@@ -1349,8 +1368,21 @@ mod tests {
     /// `work(job)`, and `f(job)` that starts two threads in it and waits for
     /// the first.
     fn with_threads() -> NativeModule {
+        threads_at(&[])
+    }
+
+    /// The same; in a debug build each call also has the number of its place.
+    fn threads_at(sites: &[i128]) -> NativeModule {
+        let site = |at: usize| sites.get(at).map(|site| Value::Int(Machine::I32, *site));
+        let at = |mut args: Vec<Value>, place| {
+            args.extend(site(place));
+            args
+        };
         let job = || Value::Local(0, Machine::Ptr);
-        let start = || Value::Call(Callee::StartThread(0), Some(Machine::Ptr), vec![job()]);
+        let start = |place| {
+            let args = at(vec![job()], place);
+            Value::Call(Callee::StartThread(0), Some(Machine::Ptr), args)
+        };
         let work = Function {
             symbol: "work".to_string(),
             is_exported: false,
@@ -1363,20 +1395,83 @@ mod tests {
         let join = Value::Call(
             Callee::JoinThread,
             None,
-            vec![Value::Local(1, Machine::Ptr)],
+            at(vec![Value::Local(1, Machine::Ptr)], 1),
         );
         let f = Function {
             symbol: "f".to_string(),
             is_c_function: true,
             locals: vec![Machine::Ptr, Machine::Ptr],
-            body: vec![Stmt::Set(1, start()), Stmt::Do(join), Stmt::Do(start())],
+            body: vec![Stmt::Set(1, start(0)), Stmt::Do(join), Stmt::Do(start(2))],
             ..work.clone()
         };
+        let names = |site: &i128| format!("a.ts:{site}:1");
         NativeModule {
             functions: vec![work, f],
             has_threads: true,
+            sites: (!sites.is_empty()).then(|| sites.iter().map(names).collect()),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_debug_build_keeps_a_list_of_its_threads() {
+        let ir = emit(&threads_at(&[1, 2, 3]), "x86_64-unknown-linux-gnu");
+        let f = ir.split("\ndefine void @f(").nth(1).expect("the function");
+        let f = f.split("\n}\n").next().expect("its end");
+        let lines: Vec<&str> = f.lines().map(str::trim).collect();
+        let at = |text: &str| {
+            let found = lines.iter().position(|line| line.contains(text));
+            found.unwrap_or_else(|| panic!("{text} in:\n{f}"))
+        };
+        // The system gets the job alone. What it calls the thread goes to the
+        // debug memory, which hands out a name of its own.
+        let create = at("@pthread_create(");
+        assert!(
+            lines[create].ends_with(", ptr @perry.thread.work, ptr %v0)"),
+            "{f}"
+        );
+        let loaded = at("load ptr, ptr %thread");
+        let name = lines[loaded].split(' ').next().expect("a value");
+        let kept = format!(" = call ptr @perry.debug_thread(ptr {name}, i32 1)");
+        assert!(lines[loaded + 1].ends_with(&kept), "{f}");
+        assert_eq!(f.matches("@perry.debug_thread(").count(), 2, "{f}");
+        assert!(f.contains("@perry.debug_thread(ptr %v"), "{f}");
+        assert!(f.contains(", i32 3)"), "{f}");
+        // `join` asks the debug memory for the thread of the system.
+        let asked = at("@perry.debug_join(");
+        assert!(lines[asked].contains(" = call ptr @perry.debug_join(ptr %v"));
+        assert!(lines[asked].ends_with(", i32 2)"), "{f}");
+        let name = lines[asked].split(' ').next().expect("a value");
+        let joined = format!(" = call i32 @pthread_join(ptr {name}, ptr null)");
+        assert!(lines[asked + 1].ends_with(&joined), "{f}");
+        // One thread reports, from its first word on, and the list of what
+        // was never freed is read with the lock taken.
+        for stop in [
+            "stop_for",
+            "stop_for_index",
+            "stop_for_value",
+            "stop_for_thread",
+        ] {
+            let start = format!("\ndefine internal void @perry.{stop}(");
+            let body = ir.split(&start).nth(1).unwrap_or_else(|| panic!("{stop}"));
+            let first = body.lines().nth(1).expect("a line").trim();
+            assert_eq!(first, "call void @perry.begin_report()", "{stop}");
+        }
+        let leaks = ir
+            .split("@perry.report_leaks() #0 {")
+            .nth(1)
+            .expect("the report");
+        let leaks = leaks.split("\n}\n").next().expect("its end");
+        let lock = leaks
+            .find("call void @perry.take_lock()")
+            .expect("the lock");
+        assert!(
+            lock < leaks.find("@perry.block_at(").expect("a block"),
+            "{leaks}"
+        );
+        // A release build has none of this.
+        let release = emit(&with_threads(), "x86_64-unknown-linux-gnu");
+        assert!(!release.contains("perry.debug_"), "{release}");
     }
 
     #[test]

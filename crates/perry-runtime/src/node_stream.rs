@@ -413,10 +413,19 @@ extern "C" fn ns_readable_resume_tick(
             &[],
         );
         read_more::hand_out_rest(stream.get_nanbox_f64());
-    } else if given
-        && !has_writable_side(stream.get_nanbox_f64())
-        && stream_destroyed(stream.get_nanbox_f64())
+    } else if stream_destroyed(stream.get_nanbox_f64())
+        && if given {
+            !has_writable_side(stream.get_nanbox_f64())
+        } else {
+            readable_is_flowing(stream.get_nanbox_f64())
+                && !state_record::sides_differ(stream.get_nanbox_f64())
+                && !has_truthy_hidden(stream.get_nanbox_f64(), Slot::CloseEmitted)
+        }
     {
+        if !given {
+            let event = literal_string_value(b"resume");
+            let _ = emit_stream_event(stream.get_nanbox_f64(), event, &[]);
+        }
         read_more::hand_out_destroyed(stream.get_nanbox_f64());
     } else if hands_out_nothing(stream.get_nanbox_f64()) {
         // An unread request ends, and is destroyed for it, before a `resume()`
@@ -438,7 +447,7 @@ extern "C" fn ns_readable_resume_tick(
         // 'resume', the flow, and `read(0)` again while flowing.
         let hook = has_read_hook(stream.get_nanbox_f64());
         if hook && !read_in_flight(stream.get_nanbox_f64()) {
-            invoke_read_once(stream.get_nanbox_f64());
+            read_ahead(stream.get_nanbox_f64(), 0.0);
         }
         let _ = emit_stream_event(
             stream.get_nanbox_f64(),
@@ -454,6 +463,9 @@ extern "C" fn ns_readable_resume_tick(
         {
             invoke_read_once(stream.get_nanbox_f64());
         }
+    } else if has_read_hook(stream.get_nanbox_f64()) {
+        // Paused again since: only the `read(0)`.
+        read_ahead(stream.get_nanbox_f64(), 0.0);
     }
     f64::from_bits(TAG_UNDEFINED)
 }
@@ -704,6 +716,7 @@ extern "C" fn ns_async_dispose(closure: *const ClosureHeader, this: crate::closu
 
 extern "C" fn ns_read1(closure: *const ClosureHeader, this: crate::closure::JsThis, n: f64) -> f64 {
     let stream = this_value(closure, this);
+    async_iterator::note_direct_read(stream);
     read_stream_with_size_arg(stream, n)
 }
 
@@ -720,6 +733,11 @@ extern "C" fn ns_set_encoding1(
 /// reaches/exceeds it — matching Node's backpressure signal. Pushing
 /// `null`/`undefined` (EOF) returns `false`.
 fn push_chunk(stream: f64, chunk: f64) -> f64 {
+    push_chunk_as(stream, chunk, UTF8_TAG)
+}
+
+/// `push(chunk, encoding)`: `encoding` is the tag of what a string chunk holds.
+fn push_chunk_as(stream: f64, chunk: f64, encoding: i32) -> f64 {
     if stream_destroyed(stream) {
         return f64::from_bits(TAG_FALSE);
     }
@@ -742,7 +760,9 @@ fn push_chunk(stream: f64, chunk: f64) -> f64 {
         queue_readable_event(stream);
         let scope = crate::gc::RuntimeHandleScope::new();
         let rooted = scope.root_nanbox_f64(stream);
-        async_iterator::end_read_at_eof(stream);
+        if async_iterator::end_read_at_eof(stream) {
+            return f64::from_bits(TAG_FALSE);
+        }
         let stream = rooted.get_nanbox_f64();
         // A paused, unread request also waits for read(0). Scheduling the
         // generic end job here would suppress the HTTP tick at response finish.
@@ -769,38 +789,72 @@ fn push_chunk(stream: f64, chunk: f64) -> f64 {
     if read_more::read_failed(stream) {
         return f64::from_bits(TAG_FALSE);
     }
-    if has_truthy_hidden(stream, hidden_ended_key()) {
+    let [ended, reader] = state_record::read_slots(stream, [hidden_ended_key(), Slot::SourceRead]);
+    if ended.to_bits() == TAG_TRUE {
         if readable_object_mode(stream) || chunk_byte_len(chunk) > 0 {
             proto_methods::push_after_eof(stream);
         }
         return f64::from_bits(TAG_FALSE);
     }
-    let Some(chunk) = decode_readable_chunk_for_encoding(stream, chunk) else {
-        maybe_read_more(stream, answered);
-        return f64::from_bits(TAG_TRUE);
-    };
-    let chunk = if !readable_object_mode(stream)
-        && readable_encoding_tag(stream).is_none()
-        && JSValue::from_bits(chunk.to_bits()).is_any_string()
-    {
-        let mut bytes = Vec::new();
-        append_chunk_bytes(chunk, &mut bytes, 0);
-        buffer_value_from_bytes(&bytes)
-    } else {
-        chunk
-    };
     let scope = crate::gc::RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(stream);
-    let total = append_readable_output_chunk(stream.get_nanbox_f64(), chunk);
+    let total = push_value(stream.get_nanbox_f64(), chunk, encoding);
+    if reader.to_bits() != TAG_UNDEFINED {
+        // A loop that waits for its source takes what was pushed from outside.
+        async_iterator::read_for_waiting_read(stream.get_nanbox_f64());
+    }
     maybe_read_more(stream.get_nanbox_f64(), answered);
-    push_chunk_backpressure_result(stream.get_nanbox_f64(), total)
+    match total {
+        Some(total) => push_chunk_backpressure_result(stream.get_nanbox_f64(), total),
+        None => f64::from_bits(TAG_TRUE),
+    }
+}
+
+/// Buffer or emit a chunk as the mode of the stream has it. `None` when the
+/// decoder holds all of it back.
+fn push_value(stream: f64, chunk: f64, encoding: i32) -> Option<f64> {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    let chunk = readable_string_as_bytes(&stream, chunk, encoding);
+    let stream = stream.get_nanbox_f64();
+    let chunk = decode_readable_chunk_for_encoding(stream, chunk)?;
+    Some(append_readable_output_chunk(stream, chunk))
+}
+
+/// The tag of `js_encoding_tag_from_value` for UTF-8.
+const UTF8_TAG: i32 = 0;
+
+/// The tag of the second argument of `push()` and `unshift()`.
+fn chunk_encoding_tag(encoding: f64) -> i32 {
+    if JSValue::from_bits(encoding.to_bits()).is_any_string() {
+        crate::buffer::js_encoding_tag_from_value(encoding)
+    } else {
+        UTF8_TAG
+    }
+}
+
+/// A string that goes into a byte stream is its bytes, unless the stream gives
+/// strings of that same encoding.
+fn readable_string_as_bytes(
+    stream: &crate::gc::RuntimeHandle<'_>,
+    chunk: f64,
+    encoding: i32,
+) -> f64 {
+    if !JSValue::from_bits(chunk.to_bits()).is_any_string()
+        || readable_object_mode(stream.get_nanbox_f64())
+        || readable_encoding_tag(stream.get_nanbox_f64()) == Some(encoding)
+    {
+        return chunk;
+    }
+    let text = crate::value::js_get_string_pointer_unified(chunk) as *const crate::StringHeader;
+    box_pointer(crate::buffer::js_buffer_from_string(text, encoding) as *const u8)
 }
 
 fn append_readable_output_chunk(stream: f64, chunk: f64) -> f64 {
     let added = if readable_object_mode(stream) {
         1.0
     } else {
-        chunk_byte_len(chunk) as f64
+        readable_chunk_len(stream, chunk) as f64
     };
     let prev = get_hidden_value(stream, hidden_buffered_key()).unwrap_or(0.0);
     let total = prev + added;
@@ -877,6 +931,7 @@ fn set_readable_encoding(stream: f64, encoding: f64) -> f64 {
     let encoding = normalize_readable_encoding(encoding);
     set_visible_readable_encoding(stream.get_nanbox_f64(), encoding);
     if readable_encoding_tag(stream.get_nanbox_f64()).is_some() {
+        readable_from_iterator::read_items_alone(&stream);
         for grouping in [Grouping::Utf8, Grouping::Base64] {
             hold_readable_bytes(stream.get_nanbox_f64(), grouping, &[]);
         }
@@ -900,8 +955,19 @@ fn held_readable_len(stream: f64) -> usize {
         })
 }
 
-/// Decodes the chunks that were buffered as bytes.
+/// Decodes the chunks that were buffered as bytes, unless a flow takes them: the
+/// pending list, which it takes from, mirrors the buffer otherwise.
 fn decode_buffered_readable_chunks(stream: &crate::gc::RuntimeHandle<'_>) {
+    let s = stream.get_nanbox_f64();
+    let len = readable_hidden_chunks(s)
+        .filter(|chunks| is_array_like_value(*chunks))
+        .map(|chunks| crate::array::js_array_length(raw_ptr_from_value(chunks) as *const _));
+    if !readable_is_flowing(s) || len == Some(pending_readable_chunk_count(s)) {
+        decode_readable_buffer(stream);
+    }
+}
+
+fn decode_readable_buffer(stream: &crate::gc::RuntimeHandle<'_>) {
     let s = || stream.get_nanbox_f64();
     let Some(chunks) = readable_hidden_chunks(s()).filter(|chunks| is_array_like_value(*chunks))
     else {
@@ -910,24 +976,22 @@ fn decode_buffered_readable_chunks(stream: &crate::gc::RuntimeHandle<'_>) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let chunks = scope.root_nanbox_f64(chunks);
     let len = rooted_array_len(&chunks);
-    // The pending list mirrors the buffer whenever no flow is taking from it.
-    if pending_readable_chunk_count(s()) != len
-        || (0..len)
-            .all(|i| JSValue::from_bits(rooted_array_at(&chunks, i).to_bits()).is_any_string())
-    {
+    if (0..len).all(|i| JSValue::from_bits(rooted_array_at(&chunks, i).to_bits()).is_any_string()) {
         return;
     }
     let decoded = rooted_empty_array(&scope);
-    let mut buffered = 0;
     for i in 0..len {
         if let Some(chunk) = decode_readable_chunk_for_encoding(s(), rooted_array_at(&chunks, i)) {
-            buffered += if readable_object_mode(s()) {
-                1
-            } else {
-                chunk_byte_len(chunk)
-            };
             rooted_array_push(&decoded, chunk);
         }
+    }
+    let mut buffered = rooted_array_len(&decoded) as usize;
+    if !readable_object_mode(s()) && buffered > 0 {
+        // node leaves one chunk.
+        let text = scope.root_nanbox_f64(readable_read::joined_text(&decoded));
+        buffered = readable_chunk_len(s(), text.get_nanbox_f64());
+        decoded.set_nanbox_f64(rooted_empty_array(&scope).get_nanbox_f64());
+        rooted_array_push(&decoded, text.get_nanbox_f64());
     }
     let pending = rooted_array_copy(&scope, &decoded, u32::MAX);
     set_hidden_value(s(), hidden_chunks_key(), decoded.get_nanbox_f64());
@@ -1000,6 +1064,24 @@ fn chunk_byte_len(chunk: f64) -> usize {
         }
         return 0;
     }
+    non_string_chunk_len(chunk)
+}
+
+/// What a chunk counts for in the buffer of a readable byte stream: the bytes,
+/// or the UTF-16 units of the text when the stream has an encoding.
+fn readable_chunk_len(stream: f64, chunk: f64) -> usize {
+    if !JSValue::from_bits(chunk.to_bits()).is_any_string() {
+        return non_string_chunk_len(chunk);
+    }
+    if get_hidden_value(stream, Slot::ReadableEncoding)
+        .is_some_and(|encoding| JSValue::from_bits(encoding.to_bits()).is_any_string())
+    {
+        return readable_read::text_units(chunk);
+    }
+    chunk_byte_len(chunk)
+}
+
+fn non_string_chunk_len(chunk: f64) -> usize {
     let raw = raw_ptr_from_value(chunk);
     if raw >= 0x10000 && crate::buffer::is_registered_buffer(raw) {
         return crate::buffer::bytes::no_gc(|scope| {
@@ -1019,15 +1101,17 @@ fn push_chunk_backpressure_result(stream: f64, total: f64) -> f64 {
 }
 
 /// `readable.push(chunk)` for the untyped/`as any` object-method path.
-extern "C" fn ns_push1(
+extern "C" fn ns_push2(
     closure: *const ClosureHeader,
     this: crate::closure::JsThis,
     chunk: f64,
+    encoding: f64,
 ) -> f64 {
     let stream = readable_push_receiver(this, closure);
+    let encoding = chunk_encoding_tag(encoding);
     follow_replaced_state(stream);
     if get_hidden_value(stream, hidden_readable_flag_key()).is_some() {
-        return push_chunk(stream, chunk);
+        return push_chunk_as(stream, chunk, encoding);
     }
     // A direct _flush can push the digest before the first read or write.
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -1036,7 +1120,7 @@ extern "C" fn ns_push1(
     if get_hidden_value(stream, hidden_readable_flag_key()).is_none() {
         throw_readable_push_invalid_receiver();
     }
-    push_chunk(stream, chunk.get_nanbox_f64())
+    push_chunk_as(stream, chunk.get_nanbox_f64(), encoding)
 }
 
 fn readable_push_receiver(this: crate::closure::JsThis, closure: *const ClosureHeader) -> f64 {
@@ -1057,7 +1141,23 @@ fn throw_readable_push_invalid_receiver() -> ! {
     )
 }
 
-fn unshift_chunk(stream: f64, chunk: f64) -> f64 {
+/// What `unshift()` puts in front of the buffer of a byte stream. With an encoding
+/// it is text that goes past the decoder, which holds the bytes at the other end.
+fn unshifted_chunk(stream: &crate::gc::RuntimeHandle<'_>, chunk: f64, encoding: i32) -> f64 {
+    let s = || stream.get_nanbox_f64();
+    if readable_object_mode(s()) {
+        return chunk;
+    }
+    let own = readable_encoding_tag(s());
+    let chunk = readable_string_as_bytes(stream, chunk, encoding);
+    let raw = raw_ptr_from_value(chunk);
+    if let Some(own) = own.filter(|_| raw >= 0x10000 && crate::buffer::is_registered_buffer(raw)) {
+        return buffer_chunk_to_encoded_string(raw, own);
+    }
+    chunk
+}
+
+fn unshift_chunk(stream: f64, chunk: f64, encoding: i32) -> f64 {
     if stream_destroyed(stream) {
         return f64::from_bits(TAG_FALSE);
     }
@@ -1072,7 +1172,11 @@ fn unshift_chunk(stream: f64, chunk: f64) -> f64 {
         destroy_stream(stream, readable_unshift_after_end_error());
         return f64::from_bits(TAG_FALSE);
     }
-    let added = chunk_byte_len(chunk) as f64;
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    let chunk = unshifted_chunk(&stream, chunk, encoding);
+    let stream = stream.get_nanbox_f64();
+    let added = read_more::chunk_units(stream, chunk);
     let prev = get_hidden_value(stream, hidden_buffered_key()).unwrap_or(0.0);
     let total = prev + added;
     set_hidden_value(stream, StateData::ReadableBuffered, total);
@@ -1103,12 +1207,17 @@ fn readable_unshift_after_end_error() -> f64 {
     crate::value::js_nanbox_pointer(err as i64)
 }
 
-extern "C" fn ns_unshift1(
+extern "C" fn ns_unshift2(
     closure: *const ClosureHeader,
     this: crate::closure::JsThis,
     chunk: f64,
+    encoding: f64,
 ) -> f64 {
-    unshift_chunk(this_value(closure, this), chunk)
+    unshift_chunk(
+        this_value(closure, this),
+        chunk,
+        chunk_encoding_tag(encoding),
+    )
 }
 
 /// `readable.compose(stream)` (#1539): the instance-method form of
@@ -1793,13 +1902,33 @@ pub extern "C" fn js_node_stream_method_emit_args(
 /// signal. The hidden buffered/hwm fields are seeded by `init_readable_state`
 /// at construction. Pushing `null`/`undefined` (EOF) returns `false`.
 #[unsafe(no_mangle)]
-pub extern "C" fn js_node_stream_method_push(stream_handle: i64, chunk: f64) -> f64 {
+pub extern "C" fn js_node_stream_method_push_encoded(
+    stream_handle: i64,
+    chunk: f64,
+    encoding: f64,
+) -> f64 {
+    push_chunk_as(
+        stream_value_from_handle(stream_handle),
+        chunk,
+        chunk_encoding_tag(encoding),
+    )
+}
+
+pub fn js_node_stream_method_push(stream_handle: i64, chunk: f64) -> f64 {
     push_chunk(stream_value_from_handle(stream_handle), chunk)
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn js_node_stream_method_unshift(stream_handle: i64, chunk: f64) -> f64 {
-    unshift_chunk(stream_value_from_handle(stream_handle), chunk)
+pub extern "C" fn js_node_stream_method_unshift_encoded(
+    stream_handle: i64,
+    chunk: f64,
+    encoding: f64,
+) -> f64 {
+    unshift_chunk(
+        stream_value_from_handle(stream_handle),
+        chunk,
+        chunk_encoding_tag(encoding),
+    )
 }
 
 /// `stream.readableHighWaterMark` property getter on a typed instance
@@ -1975,6 +2104,7 @@ pub extern "C" fn js_node_stream_method_allow_half_open(stream_handle: i64) -> f
 #[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_read(stream_handle: i64, n: f64) -> f64 {
     let stream = stream_value_from_handle(stream_handle);
+    async_iterator::note_direct_read(stream);
     read_stream_with_size_arg(stream, n)
 }
 

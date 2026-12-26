@@ -133,6 +133,7 @@ pub fn map_cons(
         },
         Meta { op, reason } => Meta { op, reason },
         LenIndex { lo, hi } => LenIndex { lo, hi },
+        RestLen { lo, hi } => RestLen { lo, hi },
         LenPermuted { t } => LenPermuted { t },
         CopyLen { out } => CopyLen { out },
         ClassBindingGet { dst } => ClassBindingGet { dst: n(dst) },
@@ -1059,6 +1060,7 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | Objects { .. }
             | TypeofObject { .. }
             | PrimEqual { .. }
+            | IntegerEqual { .. }
             | PrimNoneOf { .. }
             | TypeofValue { .. }
             | Brand { .. }
@@ -1103,6 +1105,7 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | Arith { .. }
             | Range { .. }
             | LenIndex { .. }
+            | RestLen { .. }
             | Plus { .. }
             | ArrayLenArg { .. }
             | CaseMap { .. }

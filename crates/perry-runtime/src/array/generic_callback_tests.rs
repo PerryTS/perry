@@ -79,3 +79,15 @@ fn generic_map_preserves_bound_callback_dispatch() {
     assert_eq!(js_array_get_f64(result, 0), 60.0);
     assert_eq!(js_array_get_f64(result, 1), 71.0);
 }
+
+#[test]
+fn push_on_a_map_writes_properties_and_length() {
+    let _no_move = crate::gc::GcSuppressScope::new();
+    let map = crate::value::js_nanbox_pointer(crate::map::js_map_alloc(4) as i64);
+    let args = [7.0, 8.0];
+    assert_eq!(array_proto_mutator(map, "push", args.as_ptr(), 2), 2.0);
+    assert_eq!(arraylike_length(map), 2);
+    assert_eq!(arraylike_get(map, 1), 8.0);
+    assert_eq!(array_proto_mutator(map, "pop", args.as_ptr(), 0), 8.0);
+    assert_eq!(arraylike_length(map), 1);
+}

@@ -216,23 +216,19 @@ fn allocate(event_type: f64) -> *mut ObjectHeader {
     event.with_mut_ptr(|event| event)
 }
 
-pub(crate) fn node_delivery(data: f64, ports: Option<f64>) -> f64 {
-    let data = default_data(data);
-    match ports {
-        Some(ports) => delivery_with_ports(data, ports),
-        None => delivery(data),
-    }
+pub(crate) fn node_delivery(name: &str, data: f64, ports: f64) -> f64 {
+    delivery_with_ports(name, default_data(data), ports)
 }
 
 pub(crate) fn delivery(data: f64) -> f64 {
-    delivery_with_ports(data, undefined_value())
+    delivery_with_ports("message", data, undefined_value())
 }
 
-pub(crate) fn delivery_with_ports(data: f64, ports: f64) -> f64 {
+pub(crate) fn delivery_with_ports(name: &str, data: f64, ports: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let data = scope.root_nanbox_f64(data);
     let ports = scope.root_nanbox_f64(ports);
-    let event_type = string_value(b"message");
+    let event_type = string_value(name.as_bytes());
     let event = scope.root_raw_mut_ptr(allocate(event_type));
     let ports = scope.root_nanbox_f64(if is_undefined(ports.get_nanbox_f64()) {
         boxed_ptr(js_array_alloc(0))

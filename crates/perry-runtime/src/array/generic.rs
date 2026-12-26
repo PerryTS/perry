@@ -1835,7 +1835,7 @@ pub fn run_object_mutator(
                 return Some(result);
             }
         }
-        Some(PtrKind::Object) => {}
+        Some(PtrKind::Object | PtrKind::ExpandoExotic(_)) => {}
         _ => return None,
     }
     let result = match method {

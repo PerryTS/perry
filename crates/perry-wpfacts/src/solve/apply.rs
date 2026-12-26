@@ -57,6 +57,7 @@ impl Model {
             | Cons::ProtoKey { .. }
             | Cons::CjsPublish { .. }
             | Cons::LenIndex { .. }
+            | Cons::RestLen { .. }
             | Cons::LenPermuted { .. }
             | Cons::CopyLen { .. }
             | Cons::IndexHole { .. }

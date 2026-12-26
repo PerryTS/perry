@@ -114,13 +114,7 @@ fn added_listener_bits(value: f64) -> Option<u64> {
     callback
 }
 
-pub(super) fn add_event_listener(
-    port_id: u64,
-    event: f64,
-    callback: f64,
-    options: f64,
-    global_event: bool,
-) -> f64 {
+pub(super) fn add_event_listener(port_id: u64, event: f64, callback: f64, options: f64) -> f64 {
     let Some(cb_bits) = added_listener_bits(callback) else {
         return js_undefined();
     };
@@ -130,22 +124,17 @@ pub(super) fn add_event_listener(
         if let Some(state) = ports.borrow_mut().get_mut(&port_id) {
             match event_name.as_str() {
                 "message" => {
-                    let first_listener = state.message_event_cbs.is_empty()
-                        && et_message_listeners(state.object_bits) == 0;
-                    state.started = true;
                     if !state
                         .message_event_cbs
                         .iter()
                         .any(|listener| listener.callback_bits == cb_bits)
                     {
+                        let had = state.has_message_listeners();
                         state.message_event_cbs.push(EventListener {
                             callback_bits: cb_bits,
                             once: listener_once(options),
-                            global_event,
                         });
-                        if first_listener {
-                            state.refed = true;
-                        }
+                        state.update_listener_refs(had);
                     }
                 }
                 "close" => {
@@ -157,7 +146,6 @@ pub(super) fn add_event_listener(
                         state.close_event_cbs.push(EventListener {
                             callback_bits: cb_bits,
                             once: listener_once(options),
-                            global_event,
                         });
                     }
                 }
@@ -178,14 +166,11 @@ pub(super) fn remove_event_listener(port_id: u64, event: f64, callback: f64) -> 
         if let Some(state) = ports.borrow_mut().get_mut(&port_id) {
             match event_name.as_str() {
                 "message" => {
+                    let had = state.has_message_listeners();
                     state
                         .message_event_cbs
                         .retain(|listener| listener.callback_bits != cb_bits);
-                    if state.message_event_cbs.is_empty()
-                        && et_message_listeners(state.object_bits) == 0
-                    {
-                        state.refed = false;
-                    }
+                    state.update_listener_refs(had);
                 }
                 "close" => state
                     .close_event_cbs
@@ -227,37 +212,17 @@ pub(super) fn port_is_refed(port_id: u64) -> bool {
     })
 }
 
-/// The port's EventTarget `message` listeners (the `onmessage` handler among them).
-pub(super) fn et_message_listeners(object_bits: u64) -> usize {
-    if object_bits == 0 {
-        return 0;
-    }
-    perry_runtime::event_target_hook_slots::message_listener_count(
-        perry_runtime::value::js_nanbox_get_pointer(f64::from_bits(object_bits))
-            as *mut perry_runtime::object::ObjectHeader,
-    )
-}
-
 /// The EventTarget `message` listener count changed: the first listener refs
-/// and starts the port, removing the last one unrefs it (node).
+/// and starts the port, removing the last one unrefs and stops it.
 fn listeners_changed(port_id: u64, et_count: usize) {
     // A program that only uses MessageChannel never calls spawn_for_promise:
     // register the pump so the event loop ticks and drains the inboxes.
     super::async_shim::ensure_pump_registered();
     MESSAGE_PORTS.with(|ports| {
         if let Some(state) = ports.borrow_mut().get_mut(&port_id) {
-            let had = state.onmessage_callable;
-            let now = et_count > 0;
-            state.onmessage_callable = now;
-            let node = !state.message_event_cbs.is_empty();
-            if now {
-                state.started = true;
-                if !had && !node && !state.closed() {
-                    state.refed = true;
-                }
-            } else if had && !node {
-                state.refed = false;
-            }
+            let had = state.has_message_listeners();
+            state.has_port_listeners = et_count > 0;
+            state.update_listener_refs(had);
         }
     });
 }

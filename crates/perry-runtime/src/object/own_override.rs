@@ -726,9 +726,8 @@ crate::cteval!(pure);
 /// `Call(Get(a, "push"), a, [v])`. So a live `GC_TYPE_OBJECT` receiver takes
 /// the real `Get` first: a user method (own or inherited) runs and its result
 /// leaves through the own exit; a missing or non-callable `push` throws the
-/// TypeError of the call; the realm's `Array.prototype.push` (an Array
-/// subclass that does not override it, a borrowed builtin) continues with the
-/// builtin append below, as before.
+/// TypeError of the call; an Array subclass that does not override `push`
+/// continues with the builtin append below.
 ///
 /// An Array receiver is answered by the entry above, unchanged: the plain
 /// push first, and the probe for a non-Array receiver only once that declined.
@@ -760,8 +759,8 @@ pub unsafe extern "C" fn js_array_push_f64_spec_or_method(
 
 /// The `Get(recv, "push")` + `Call` of a receiver that is a live cell but no
 /// Array (an ordinary object, a Map, a Set, a Date, a closure, a Symbol, a
-/// typed array). `None` for an Array, a Proxy or a forwarded head, or when the
-/// selected method is the builtin.
+/// typed array). `None` for an Array, a Proxy or a forwarded head, or when an
+/// Array subclass selects the builtin.
 #[cold]
 #[inline(never)]
 unsafe fn push_object_method(
@@ -787,8 +786,13 @@ unsafe fn push_object_method(
         }
     }
     let recv = crate::value::js_nanbox_pointer(arr as i64);
-    let args = [value];
-    let result = crate::object::builtin_proto::redirect_call(recv, b"push", args.as_ptr(), 1)?;
+    // The builtin on an Array subclass is the callers' dense append. On any
+    // other cell it is the generic algorithm, which only the call runs.
+    let result = if crate::array::is_array_subclass_value(recv) {
+        crate::object::builtin_proto::redirect_call(recv, b"push", &value, 1)?
+    } else {
+        crate::object::builtin_proto::complete_call(recv, b"push", &[value])
+    };
     if !own_out.is_null() {
         *own_out = 1;
     }

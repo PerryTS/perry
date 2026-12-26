@@ -160,9 +160,8 @@ struct MessagePortState {
     message_event_cbs: Vec<EventListener>,
     /// The Web Worker global's `close` listeners.
     close_event_cbs: Vec<EventListener>,
-    /// Whether `.start()` (or a `message` listener) has been attached. Until a
-    /// port is started, queued messages are not dispatched to the listener
-    /// (Node semantics), though `receiveMessageOnPort` still drains them.
+    /// Explicit `start()` enables delivery even with only `messageerror`
+    /// listeners. Removing the last `message` listener stops it again.
     started: bool,
     /// Whether a close event still needs to be delivered.
     close_pending: bool,
@@ -171,10 +170,9 @@ struct MessagePortState {
     /// unreferenced; attaching its first message listener references it, and
     /// ref()/unref() then update this flag explicitly.
     refed: bool,
-    /// Last observed callability of the public `onmessage` slot. Property
-    /// writes use the ordinary object path, so hasRef() folds a transition in
-    /// this slot into the handle state lazily.
-    onmessage_callable: bool,
+    /// The port's EventTarget reports its `message` listener count separately
+    /// from the worker global's listeners.
+    has_port_listeners: bool,
     /// The port's `MESSAGEPORT` async resource (node: a MessagePort is its own
     /// async resource; its message callbacks run inside it, in the context the
     /// port was created in). `None` for ports that carry no resource of their own.
@@ -182,6 +180,16 @@ struct MessagePortState {
 }
 
 impl MessagePortState {
+    fn has_message_listeners(&self) -> bool {
+        self.has_port_listeners || !self.message_event_cbs.is_empty()
+    }
+    fn update_listener_refs(&mut self, had_listeners: bool) {
+        let listening = self.has_message_listeners();
+        if listening != had_listeners {
+            self.started = listening;
+            self.refed = listening && !self.closed();
+        }
+    }
     fn closed(&self) -> bool {
         !port_transport::alive(self.lease)
     }
@@ -214,9 +222,6 @@ struct BroadcastChannelState {
 struct EventListener {
     callback_bits: u64,
     once: bool,
-    /// Web Worker global listeners receive an event targeted at `self`;
-    /// MessagePort EventTarget listeners receive one targeted at the port.
-    global_event: bool,
 }
 
 static NEXT_WORKER_ID: AtomicU64 = AtomicU64::new(1);
@@ -249,6 +254,8 @@ enum WorkerCommand {
 #[derive(Clone)]
 struct WorkerSender {
     tx: Sender<WorkerCommand>,
+    /// An unreadable startup leaves only the termination channel active.
+    unreadable_startup: bool,
     /// The worker's agent id, published by the worker thread before it runs
     /// any JS (so before it can have I/O in flight); 0 until then.
     agent: std::sync::Arc<AtomicU64>,
@@ -259,9 +266,10 @@ struct WorkerSender {
 }
 
 impl WorkerSender {
-    fn new(tx: Sender<WorkerCommand>) -> Self {
+    fn new(tx: Sender<WorkerCommand>, unreadable_startup: bool) -> Self {
         Self {
             tx,
+            unreadable_startup,
             agent: std::sync::Arc::new(AtomicU64::new(0)),
             termination: perry_runtime::loop_interrupt::TerminationHandle::new(),
         }
@@ -520,7 +528,7 @@ pub(crate) mod thread_exit_probe {
         let mut record = WorkerRecord {
             data_port: port_transport::pair().0,
             owner_agent: perry_runtime::agent::current_agent(),
-            sender: WorkerSender::new(tx),
+            sender: WorkerSender::new(tx, false),
             object_bits,
             listeners,
             alive: false,
@@ -1428,7 +1436,8 @@ fn worker_new_started(
         };
     let worker_id = NEXT_WORKER_ID.fetch_add(1, Ordering::Relaxed);
     let (tx, rx) = mpsc::channel::<WorkerCommand>();
-    let sender = WorkerSender::new(tx);
+    let unreadable_startup = matches!(payload, SerializedValue::UnreadableMessage(_));
+    let sender = WorkerSender::new(tx, unreadable_startup);
     let published_agent = sender.agent.clone();
     let termination = sender.termination.clone();
     let resource_scope = perry_runtime::gc::RuntimeHandleScope::new();
@@ -1466,7 +1475,7 @@ fn worker_new_started(
     let mut record = WorkerRecord {
         data_port,
         owner_agent: perry_runtime::agent::current_agent(),
-        sender: sender.clone(),
+        sender,
         object_bits: object_value(worker_obj.get_raw_mut_ptr()).to_bits(),
         thread_name: Arc::from(options_state.thread_name.as_str()),
         resource_limits: options_state.resource_limits,
@@ -1503,6 +1512,17 @@ fn worker_new_started(
     let spawned = std::thread::Builder::new()
         .stack_size(crate::common::thread_config::blocking_thread_stack_size())
         .spawn(move || {
+            if unreadable_startup {
+                // No parentPort will drain this inbox. Release queued transfers
+                // while keeping the termination channel open.
+                drop(payload);
+                drop(worker_ticket);
+                let _ = rx
+                    .iter()
+                    .find(|cmd| matches!(cmd, WorkerCommand::Terminate));
+                push_parent_event(parent_agent, WorkerEvent::Exit(worker_id, 1));
+                return;
+            }
             perry_runtime::object::class_image::adopt_image(class_image);
             perry_runtime::module_require::adopt_path_init_image(path_inits);
             // #10854/#6185: claim this thread's own agent id BEFORE it can allocate
