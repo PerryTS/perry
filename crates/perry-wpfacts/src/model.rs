@@ -1823,11 +1823,13 @@ pub enum GuardWake {
 }
 
 mod filed;
+mod labels;
 mod node_constraints;
 mod node_vec;
 mod succ_list;
 pub use cons::*;
 pub use filed::Filed;
+pub use labels::Labels;
 pub(crate) use node_constraints::GuardSeen;
 pub use node_constraints::NodeConstraints;
 pub use node_vec::NodeVec;
@@ -2229,7 +2231,7 @@ pub struct Model {
     /// The reason of each data define site (`Model::define_any`).
     pub define_reasons: FxHashMap<SiteId, u32>,
     pub node_names: Vec<String>,
-    pub labels: NodeVec<&'static str>,
+    pub labels: Labels,
     /// Points-to entries ever inserted (work bound; see `max_pts`).
     pub pts_entries: u64,
     pub max_pts: u64,
