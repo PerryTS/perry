@@ -384,6 +384,14 @@ pub(super) fn optimize_and_emit(
         &crate::function_order::program_function_layout(),
         effective_target,
     );
+    // An object names only what its code and data use. LLVM writes a symbol
+    // for every declaration with a visibility, used or not, and only a TLS
+    // relocation makes an undefined symbol a TLS symbol: an unused `hidden
+    // thread_local` declaration becomes an untyped one, and the linker rejects
+    // it against the definition ("TLS definition mismatches non-TLS reference").
+    module
+        .run_passes("strip-dead-prototypes", &tm, PassBuilderOptions::create())
+        .map_err(|e| anyhow!("unused declaration cleanup failed: {e}"))?;
 
     let kind = if emit_asm {
         FileType::Assembly
@@ -426,9 +434,13 @@ pub(super) fn optimize_and_emit(
 ///
 /// A native `-Os` unit does not come here as `'s'`: it runs `O2` with the
 /// attribute deciding per function ([`super::loop_speed`]).
+///
+/// Every level drops the `available_externally` bodies (another unit's
+/// functions, there to be inlined: `module/inline_copies.rs`). The optimizing
+/// pipelines contain that pass; `default<O0>` does not.
 pub(super) fn optimization_pipeline(opt: char) -> &'static str {
     match opt {
-        '0' => "default<O0>",
+        '0' => "default<O0>,elim-avail-extern",
         '1' => "default<O1>",
         '2' => "default<O2>",
         's' | 'z' => "default<O2>",
