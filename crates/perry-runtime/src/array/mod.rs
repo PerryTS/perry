@@ -362,19 +362,9 @@ pub(crate) use indexing_support::test_swap_array_index_fast_path_invalidated;
 // #7574 — array-like OBJECT receiver resolution for the raw `js_array_*` entry
 // points, plus the Array-exotic `length` maintenance the generic OBJECT index
 // store needs for a `class X extends Array` receiver.
-pub(crate) use self::subclass::{
-    array_object_set_length, array_subclass_fast_index_get, array_subclass_fast_index_set,
-    array_subclass_fast_length, array_subclass_tail_descriptors_are_plain,
-    clear_packed_subclass_numeric_proof, drop_packed_subclass_numeric_proof_record,
-    is_array_subclass_class_id, is_array_subclass_value, note_array_subclass_index_write,
-    note_packed_subclass_spill_store, ARRAY_EXOTIC_BRAND,
-};
-// Issue #1572 — flatten helpers reused by `node_stream::ns_iter_flat_map`
-// so an `async function*` mapper return is driven through the iterator
-// protocol instead of being appended as a single chunk.
 pub(crate) use self::iterator::{
-    async_from_sync_wrap_iterator, async_iterator_to_array_for_flat_map,
-    call_symbol_async_iterator, entries_array_for_small_handle_id, has_iterator_next,
+    async_from_sync_wrap_iterator, call_symbol_async_iterator, entries_array_for_small_handle_id,
+    has_iterator_next,
 };
 pub use self::jsvalue_api::{
     js_array_from_jsvalue, js_array_get, js_array_get_jsvalue, js_array_push,
@@ -410,6 +400,13 @@ pub(crate) use self::splice_slice::{
 pub use self::splice_slice::{
     js_array_slice, js_array_slice_values, js_array_splice, js_array_splice_delete_count,
     js_array_splice_values,
+};
+pub(crate) use self::subclass::{
+    array_object_set_length, array_subclass_fast_index_get, array_subclass_fast_index_set,
+    array_subclass_fast_length, array_subclass_tail_descriptors_are_plain,
+    clear_packed_subclass_numeric_proof, drop_packed_subclass_numeric_proof_record,
+    is_array_subclass_class_id, is_array_subclass_value, note_array_subclass_index_write,
+    note_packed_subclass_spill_store, ARRAY_EXOTIC_BRAND,
 };
 
 pub(crate) use self::alloc::array_length_from_property_value_or_throw;

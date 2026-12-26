@@ -307,12 +307,15 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
         | Cons::Raise { .. } | Cons::HandRaise { .. }
         // It reads the node's Strings only (rule CONSOLE-PCT).
         | Cons::ConsoleFormat { .. }
+        // It reads the Strings of its nodes only (rule R-HTML-WRAP); the
+        // ToString of an attribute value is its own `Cons::Implicit`.
+        | Cons::TextOp { .. }
         // It asks whether the value is callable (rule JSON-TOJSON).
         | Cons::JsonOwn { .. } => Allowed,
         // Arithmetic and coercion: ToPrimitive on the record.
         Cons::Implicit { proto, .. } if sanctioned(*proto) => Allowed,
         Cons::Implicit { proto, .. } => Reject(R5Protocol(proto.name().into())),
-        Cons::Arith { .. } | Cons::Plus { .. } | Cons::CaseMap { .. } | Cons::StrReplace { .. } | Cons::StrIndex { .. } | Cons::StrSubstring { .. } | Cons::StrAt { .. } | Cons::ClassReplace { .. } => {
+        Cons::Arith { .. } | Cons::Plus { .. } | Cons::CaseMap { .. } | Cons::StrReplace { .. } | Cons::StrSplit { .. } | Cons::StrIndex { .. } | Cons::StrSubstring { .. } | Cons::StrAt { .. } | Cons::ClassReplace { .. } => {
             Reject(R5Protocol("ToPrimitive".into()))
         }
         // Stores into the record or its layout.

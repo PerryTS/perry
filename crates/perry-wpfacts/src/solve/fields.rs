@@ -1498,6 +1498,11 @@ impl Model {
             // Rule R-SPREAD-REST: and what each spread call that binds `t`
             // by position gives index `i`.
             self.rest_spread_slot_born(t, i);
+            // Rules R-SLICE-POS, R-CONCAT-POS: and what each copy into `t`
+            // gives index `i`.
+            self.index_copy_slot_born(t, i);
+            // Rule R-IDX-SELF: and what each `a[i] = f(a[i])` gives it.
+            self.idx_self_slot_born(t, i);
         }
         s
     }
@@ -1810,7 +1815,7 @@ impl Model {
         let i = self.num_literal_index(key)?;
         // Rule M7: an `exec` record waiting for its RegExp's pattern: the
         // slot, which the decided pattern fills (`exec_attach`).
-        if self.is_index_exact(obj) || self.regexp_pending_recs.contains(&obj) {
+        if self.is_index_born(obj) || self.regexp_pending_recs.contains(&obj) {
             return Some(self.index_slot(obj, i));
         }
         let a = self.internal_atom(&format!("[[Index{i}]]"));

@@ -159,21 +159,22 @@ fn require_literal(e: &ast::Expr) -> Option<String> {
 }
 
 /// The node-core namespace value `e` denotes, if any: a bound identifier, the
-/// global `process`, `require("<node-core>")`, or a static member chain of one.
+/// global `process`, `require("<node-core>")`, or a static member chain of one,
+/// optional (`path?.posix`) or not.
 pub(crate) fn resolve(e: &ast::Expr, bindings: &NodeBindings) -> Option<NsPath> {
+    if let Some(m) = super::member_of(e) {
+        let name = static_member_name(&m.prop)?;
+        if is_global_object(&m.obj) {
+            return (name == "process").then(|| ("node:process".to_string(), String::new()));
+        }
+        let ns = resolve(&m.obj, bindings)?;
+        return Some(entry(&ns, Some(&name)));
+    }
     match peel(e) {
         ast::Expr::Ident(id) => bindings
             .get(id.sym.as_ref())
             .cloned()
             .or_else(|| (id.sym == "process").then(|| ("node:process".to_string(), String::new()))),
-        ast::Expr::Member(m) => {
-            let name = static_member_name(&m.prop)?;
-            if is_global_object(&m.obj) {
-                return (name == "process").then(|| ("node:process".to_string(), String::new()));
-            }
-            let ns = resolve(&m.obj, bindings)?;
-            Some(entry(&ns, Some(&name)))
-        }
         other => module_key(&require_literal(other)?),
     }
 }

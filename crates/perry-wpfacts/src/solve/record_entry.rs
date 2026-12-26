@@ -59,6 +59,12 @@ impl Model {
         if t == TOP {
             return false;
         }
+        if of == RecordOf::Spreadable {
+            return self.index_copy_sabotage != crate::solve::index_copy_sabotage::OFF
+                && (self.concat_spreads(t)
+                    || self.index_copy_sabotage == crate::solve::index_copy_sabotage::SPREADS
+                        && self.is_arr(t));
+        }
         let TokKind::Obj(tm, _) = self.toks[t as usize] else {
             return false;
         };
@@ -69,6 +75,7 @@ impl Model {
             }
             RecordOf::Map => is("Map"),
             RecordOf::Set => is("Set"),
+            RecordOf::Spreadable => false,
         };
         born && self.born_iteration(t)
     }

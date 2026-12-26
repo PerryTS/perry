@@ -6,15 +6,10 @@ use crate::types::Type;
 use anyhow::Result;
 use swc_ecma_ast as ast;
 
-/// A read of the class binding `source_name` names. Every reader of a class
-/// name goes through here (the identifier arm and a shorthand property
-/// `{ C }`), so a scope-renamed class (`class_renames`) is the class this
-/// scope declared, never an earlier same-named one.
-pub(crate) fn class_binding_read(
-    ctx: &LoweringContext,
-    source_name: &str,
-    byte_offset: u32,
-) -> Expr {
+/// A read of the class binding `source_name` names. A scope-renamed class
+/// (`class_renames`) is the class this scope declared, never an earlier
+/// same-named one.
+fn class_binding_read(ctx: &LoweringContext, source_name: &str, byte_offset: u32) -> Expr {
     let class_name = ctx.resolve_class_name(source_name);
     // Keep the normal, overwhelmingly-common class read as a ClassRef
     // immediate. Besides preserving static class recognition downstream, it
@@ -186,23 +181,6 @@ pub(crate) fn lower_ident_expr(ctx: &mut LoweringContext, ident: &ast::Ident) ->
         }
     }
     if let Some(id) = ctx.lookup_local(&name) {
-        // A with-fallback implicit global may still be the HOLE
-        // sentinel (the with-env took the write) — reading it then
-        // is a ReferenceError, not undefined.
-        if let Some(n) = ctx.with_sloppy_implicit_ids.get(&id) {
-            return Ok(Expr::Call {
-                byte_end: 0,
-                callee: Box::new(Expr::ExternFuncRef {
-                    name: "js_with_implicit_read".to_string(),
-                    param_types: vec![Type::Any, Type::String],
-                    return_type: Type::Any,
-                }),
-                args: vec![Expr::LocalGet(id), Expr::String(n.clone())],
-                type_args: vec![],
-                byte_offset: ident.span.lo.0,
-                callee_text: None,
-            });
-        }
         Ok(Expr::LocalGet(id))
     } else if let Some(id) = ctx.lookup_func(&name) {
         Ok(Expr::FuncRef(id))

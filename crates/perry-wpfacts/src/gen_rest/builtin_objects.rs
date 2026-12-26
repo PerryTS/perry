@@ -963,7 +963,9 @@ impl<'a> Gen<'a> {
             }
             Expr::CurrentStepClosure => {
                 let t = self.m.funcs[fx.f as usize].token;
-                self.tok_node(t)
+                let n = self.tok_node(t);
+                self.m.active_fn.entry(fx.f).or_default().push(n);
+                n
             }
             Expr::AsyncFirstCall { step_closure } => {
                 let s = self.expr(fx, step_closure);

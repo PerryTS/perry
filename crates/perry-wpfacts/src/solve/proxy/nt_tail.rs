@@ -649,6 +649,9 @@ impl Model {
             // the Proxy, and an object receiver gives any String in the
             // ordinary rule (`case_map_strs`), as for any other object.
             | Cons::CaseMap { .. }
+            // Rule R-HTML-WRAP: likewise the result of the String receivers;
+            // the ToString of an attribute value is its own `Cons::Implicit`.
+            | Cons::TextOp { .. }
             // The KEY of a computed store `o[proxy] = v` (the rule sits on
             // the key node): ToPropertyKey (7.1.19) is ToPrimitive with hint
             // String, its own rule (`Cons::Implicit` on every computed key,
@@ -761,6 +764,7 @@ impl Model {
             | Cons::StrSubstring { .. }
             | Cons::StrAt { .. }
             | Cons::StrReplace { .. }
+            | Cons::StrSplit { .. }
             | Cons::ClassReplace { .. }
             | Cons::Captures { .. }
             // A run's argument and result relays (DECISIONS 44 (b)): the

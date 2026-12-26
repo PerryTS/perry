@@ -5,6 +5,7 @@
 //! address cannot pass as the live object.
 use super::*;
 use crate::gc::RuntimeHandleScope;
+use crate::object::{js_object_alloc, js_object_set_field_by_name};
 use std::cell::{Cell, RefCell};
 
 thread_local! {
@@ -343,7 +344,7 @@ fn record_stage(id: u8, closure: *const ClosureHeader) -> f64 {
     if id == 2 {
         42.0
     } else {
-        undefined_value()
+        value_from_ptr(crate::array::js_array_alloc(0).cast())
     }
 }
 
@@ -481,7 +482,11 @@ fn stream_list_pipeline_inputs_are_refreshed_after_collecting_promise_hook() {
         vec![(0, live(&a)), (1, live(&b)), (2, live(&c))],
         "every stage must run once, through its live address"
     );
-    let promise = crate::value::js_nanbox_get_pointer(promise) as *mut crate::promise::Promise;
+    let promise = scope.root_nanbox_f64(promise);
+    drop(hook_off);
+    let _ = crate::promise::js_promise_run_microtasks();
+    let promise = crate::value::js_nanbox_get_pointer(promise.get_nanbox_f64())
+        as *mut crate::promise::Promise;
     assert_eq!(
         crate::promise::js_promise_state(promise),
         1,

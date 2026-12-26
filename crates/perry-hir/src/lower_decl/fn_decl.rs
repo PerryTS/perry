@@ -1,4 +1,4 @@
-use crate::types::{LocalId, Type};
+use crate::types::Type;
 use anyhow::Result;
 use swc_ecma_ast as ast;
 
@@ -116,8 +116,7 @@ pub fn lower_fn_decl(ctx: &mut LoweringContext, fn_decl: &ast::FnDecl) -> Result
     // prefix=undefined` — which breaks `Function.prototype.{call,apply}` on
     // FnDecls that use TS `this:` annotations.
     let mut params = Vec::new();
-    let mut default_param_pats: Vec<ast::Pat> = Vec::new();
-    let mut destructuring_params: Vec<(LocalId, ast::Pat)> = Vec::new();
+    let mut param_pats = Vec::new();
     for param in fn_decl.function.params.iter() {
         let param_name = get_pat_name(&param.pat)?;
         if param_name == "this" {
@@ -138,16 +137,7 @@ pub fn lower_fn_decl(ctx: &mut LoweringContext, fn_decl: &ast::FnDecl) -> Result
             is_rest,
             arguments_object: None,
         });
-        default_param_pats.push(param.pat.clone());
-        // Track destructuring patterns (or an Assign wrapping one) for extraction stmts
-        let inner_pat = if let ast::Pat::Assign(assign) = &param.pat {
-            assign.left.as_ref()
-        } else {
-            &param.pat
-        };
-        if is_destructuring_pattern(inner_pat) {
-            destructuring_params.push((param_id, param.pat.clone()));
-        }
+        param_pats.push(&param.pat);
     }
     // If the body (or a parameter default) references `arguments`, append the
     // hidden raw-arguments input — BEFORE the defaults are lowered below so
@@ -168,10 +158,6 @@ pub fn lower_fn_decl(ctx: &mut LoweringContext, fn_decl: &ast::FnDecl) -> Result
             mapped_parameter_ids,
             fn_decl.function.span.lo.0,
         );
-    }
-
-    for (param, pat) in params.iter_mut().zip(default_param_pats.iter()) {
-        param.default = get_param_default(ctx, pat)?;
     }
 
     // Register parameters with known native types as native instances
@@ -283,12 +269,7 @@ pub fn lower_fn_decl(ctx: &mut LoweringContext, fn_decl: &ast::FnDecl) -> Result
     }
 
     // Generate destructuring statements for patterns in parameters BEFORE lowering body
-    let mut destructuring_stmts = Vec::new();
-    for (param_id, pat) in &destructuring_params {
-        let stmts = generate_param_destructuring_stmts(ctx, pat, *param_id)?;
-        destructuring_stmts.extend(stmts);
-    }
-    let destructuring_prologue_len = destructuring_stmts.len();
+    let destructured = lower_param_bindings(ctx, &mut params, param_pats)?;
 
     let outer_strict = ctx.current_strict;
     let is_strict = outer_strict || function_has_use_strict(&fn_decl.function);
@@ -312,32 +293,17 @@ pub fn lower_fn_decl(ctx: &mut LoweringContext, fn_decl: &ast::FnDecl) -> Result
     };
     ctx.current_strict = outer_strict;
 
-    // Prepend destructuring statements to body
-    if !destructuring_stmts.is_empty() {
-        let mut new_body = destructuring_stmts;
-        new_body.append(&mut body);
-        body = new_body;
-    }
-
     // Prepend defaulted-parameter application (see lower_constructor for the
     // rationale). Without this, cross-module callers that pad missing args
     // with TAG_UNDEFINED read the param as `undefined` instead of its default.
-    let default_stmts = build_default_param_stmts(&params, &mut body);
+    let prologue_len = prepend_param_prologue(&params, destructured, &mut body);
     // Record the param-prologue length for generators so the generator
     // transform can run param binding synchronously at call time (spec
     // FunctionDeclarationInstantiation order). Prologue = default guards +
     // destructuring stmts, both prepended below. Only generators need this;
     // for plain functions / async functions the prologue stays in the body.
-    if fn_decl.function.is_generator {
-        let prologue_len = default_stmts.len() + destructuring_prologue_len;
-        if prologue_len > 0 {
-            ctx.gen_param_prologue_len.insert(func_id, prologue_len);
-        }
-    }
-    if !default_stmts.is_empty() {
-        let mut new_body = default_stmts;
-        new_body.append(&mut body);
-        body = new_body;
+    if fn_decl.function.is_generator && prologue_len > 0 {
+        ctx.gen_param_prologue_len.insert(func_id, prologue_len);
     }
     let param_class_expr_entries = ctx
         .body_class_expr_captures

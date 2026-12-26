@@ -769,6 +769,12 @@ pub fn map_cons(
         },
         ArrayLenArg { dst } => ArrayLenArg { dst: n(dst) },
         CaseMap { dst, upper } => CaseMap { dst: n(dst), upper },
+        TextOp { dst, recv, arg, op } => TextOp {
+            dst: n(dst),
+            recv: n(recv),
+            arg: if arg == NO_NODE { NO_NODE } else { n(arg) },
+            op,
+        },
         ConsoleFormat {
             reason,
             agg,
@@ -795,6 +801,11 @@ pub fn map_cons(
             recv: n(recv),
             search: n(search),
             repl: n(repl),
+        },
+        StrSplit { dst, recv, sep } => StrSplit {
+            dst: n(dst),
+            recv: n(recv),
+            sep: if sep == NO_NODE { NO_NODE } else { n(sep) },
         },
         StrIndex {
             dst,
@@ -1095,6 +1106,7 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | Plus { .. }
             | ArrayLenArg { .. }
             | CaseMap { .. }
+            | TextOp { .. }
             | IterNext { .. }
             | ProtoOf { .. }
             | ThisFrom { .. }
@@ -1109,6 +1121,7 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | Captures { .. }
             | ObjTagProbe { .. }
             | StrReplace { .. }
+            | StrSplit { .. }
             | StrIndex { .. }
             | StrSubstring { .. }
             | StrAt { .. }
@@ -1151,7 +1164,9 @@ pub(super) fn read_dst(c: &Cons) -> Option<NodeId> {
         | Range { dst, .. }
         | ArrayLenArg { dst }
         | CaseMap { dst, .. }
+        | TextOp { dst, .. }
         | StrReplace { dst, .. }
+        | StrSplit { dst, .. }
         | StrIndex { dst, .. }
         | StrSubstring { dst, .. }
         | StrAt { dst, .. }

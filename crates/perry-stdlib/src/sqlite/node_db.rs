@@ -256,8 +256,8 @@ pub(crate) unsafe fn sqlite_deserialize_main(db: *mut ffi::sqlite3, bytes: &[u8]
         bytes.len() as i64,
         ffi::SQLITE_DESERIALIZE_FREEONCLOSE | ffi::SQLITE_DESERIALIZE_RESIZEABLE,
     );
+    // With FREEONCLOSE, SQLite owns `allocation` even when this fails.
     if rc != ffi::SQLITE_OK {
-        ffi::sqlite3_free(allocation.cast());
         throw_sqlite_error_from_db(db);
     }
 }

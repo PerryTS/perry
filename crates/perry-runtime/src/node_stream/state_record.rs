@@ -64,6 +64,13 @@ stream_slots! {
     /// A Transform (direct, subclass, PassThrough, or a native-payload family).
     TransformFlag,
     ReadableSourceIterator,
+    /// What `return()` of the source gave to `destroy()`, until node would
+    /// emit 'close'.
+    SourceReturn,
+    /// The reaction of the last read that went straight to the source.
+    SourceRead,
+    /// `true` once a call of an iterator of the stream was queued behind another.
+    IteratorCallsQueued,
     ReadableError,
     /// The error `destroy(err)` was given, until 'error' is emitted: `errored`
     /// reads it, and whoever waits for the event does not see it yet.
@@ -136,9 +143,6 @@ stream_slots! {
     TransformFinishing,
     /// `end()` ran on a Transform with writes still in flight (node's `ending`).
     TransformEndPending,
-    /// A Transform's held write completion (node's `kCallback`).
-    ComposePriming,
-    ComposePendingError,
     /// A LazyTransform's constructor options, until its first stream use.
     NativeStreamOptions,
     NativeOp,
@@ -361,6 +365,12 @@ pub(super) fn read_slots<const N: usize>(stream: f64, slots: [Slot; N]) -> [f64;
         let words = crate::array::array_elements_ptr(record);
         slots.map(|slot| f64::from_bits(*words.add(slot as usize)))
     }
+}
+
+/// Whether the slots of `stream` keep what is written to them.
+#[inline]
+pub(super) fn has_record(stream: f64) -> bool {
+    record_of(stream).is_some()
 }
 
 #[inline]
@@ -1058,12 +1068,12 @@ pub(crate) fn test_record_slot_bits(stream: f64) -> Option<Vec<u64>> {
 /// Test seams: a slot no runtime path reads while a stream is idle.
 #[cfg(test)]
 pub(crate) fn test_write_inert_slot(stream: f64, value: f64) {
-    write_slot(stream, Slot::ComposePendingError, value);
+    write_slot(stream, Slot::NativeStreamOptions, value);
 }
 
 #[cfg(test)]
 pub(crate) fn test_read_inert_slot(stream: f64) -> f64 {
-    read_slot(stream, Slot::ComposePendingError)
+    read_slot(stream, Slot::NativeStreamOptions)
         .unwrap_or(f64::from_bits(crate::value::TAG_UNDEFINED))
 }
 
@@ -1161,46 +1171,4 @@ fn http_receivers_without_payloads_keep_distinct_lean_state() {
         js_node_http_request_lean_flags(response).to_bits(),
         TAG_UNDEFINED
     );
-}
-
-/// The error `finished()` reports: that of the writable side comes first. After
-/// 'close' also one that `_destroy` did not hand on, so no 'error' told of it.
-pub(crate) fn js_node_stream_finished_error(stream: f64) -> Option<f64> {
-    let kept = || writable_errored_value(stream).or_else(|| errored_value(stream));
-    get_hidden_value(stream, hidden_error_key())
-        .or_else(|| readable_hidden_error(stream))
-        .or_else(|| {
-            has_truthy_hidden(stream, Slot::CloseEmitted)
-                .then(kept)
-                .flatten()
-        })
-}
-
-/// `destroy(err)` was called, and 'error' is still to come.
-pub(crate) fn js_node_stream_error_pending(stream: f64) -> bool {
-    stream_errored(stream)
-        && get_hidden_value(stream, hidden_error_key()).is_none()
-        && !has_truthy_hidden(stream, Slot::CloseEmitted)
-}
-
-pub(crate) fn js_node_stream_readable_renewed(stream: f64) -> bool {
-    has_writable_side(stream) && readable_side_renewed(stream)
-}
-
-/// `finished()` does not wait for 'end' any more: it was emitted, or nothing is
-/// left to read and no automatic 'close' is awaited instead.
-pub(crate) fn js_node_stream_end_done(stream: f64) -> bool {
-    !js_node_stream_has_readable_side(stream)
-        || has_truthy_hidden(stream, hidden_end_emitted_key())
-        || stream_hidden_ended(stream)
-            && pending_readable_chunk_count(stream) == 0
-            && (has_writable_side(stream)
-                || readable_side_flag(stream, Slot::Closed)
-                || !stream_emit_close_enabled(stream)
-                || !stream_auto_destroy_enabled(stream))
-}
-
-/// No 'close' of the readable side comes any more; of a Writable, its only one.
-pub(crate) fn js_node_stream_readable_closed(stream: f64) -> bool {
-    readable_side_flag(stream, Slot::Closed)
 }

@@ -34,7 +34,7 @@ pub(crate) const EXCL_MARK: &str = "\u{1}excl\u{1}";
 /// prefix entry of `p` (`atom_prefix`) and an exclusion entry of
 /// `E \ chars(p)` and `s` (`atom_excl`) at once.
 pub(crate) const PFXEXCL_MARK: &str = "\u{1}pfxexcl\u{1}";
-const PLUS_PREFIXES_K: usize = 256;
+pub(super) const PLUS_PREFIXES_K: usize = 256;
 /// ToString of `undefined`, `null`, `true` and `false` (ECMA-262 7.1.17).
 const NAMED_TEXTS: [&str; 4] = ["undefined", "null", "true", "false"];
 /// Every character of a Number's text (ECMA-262 6.1.6.1.20: digits, the
@@ -2426,6 +2426,86 @@ impl Model {
         Some(self.str_set(&atoms))
     }
 
+    /// Rule R-SPLIT-CONST, ECMA-262 22.1.3.23 `String.prototype.split(
+    /// separator, limit)` on a String receiver S with a String or absent
+    /// separator (a primitive has no own @@split; a program @@split on
+    /// String.prototype is the `sym_call` result beside this): the elements
+    /// of the result Array. Step 8: an undefined separator gives [S]; step
+    /// 10: an empty S gives [S] unless the separator is empty too; step 11:
+    /// an empty separator gives the code units of S; steps 13-17: the
+    /// substrings of S between the occurrences of the separator
+    /// (StringIndexOf, searched from the end of the last one). A limit only
+    /// truncates that list (steps 6, 9, 11, 15.c), so the pieces without a
+    /// limit hold every element with one. Exact when receiver and separator
+    /// hold ASCII constants only (code units are bytes): the union over
+    /// every (S, separator) pair within the per-step limit
+    /// `PLUS_PREFIXES_K`. `None` while an operand holds no value yet (its
+    /// arrival runs the rule again), `Some(None)`: any String, as before.
+    pub(crate) fn split_strs(&mut self, recv: NodeId, sep: NodeId) -> Option<Option<StrSet>> {
+        if self.finite_fallback {
+            return Some(None);
+        }
+        // Step 1 RequireObjectCoercible: an undefined or null receiver
+        // throws, it gives no result.
+        let ss = self.ascii_consts_but(recv, prim::UNDEF | prim::NULL)?;
+        let (qs, undef) = match sep {
+            NO_NODE => (Some(Vec::new()), true),
+            q => {
+                let x = &self.nodes[q as usize];
+                let undef = x.prim & prim::UNDEF != 0;
+                match x.prim == prim::UNDEF && x.pts.is_empty() {
+                    true => (Some(Vec::new()), true),
+                    false => (self.ascii_consts_but(q, prim::UNDEF)?, undef),
+                }
+            }
+        };
+        let (Some(ss), Some(qs)) = (ss, qs) else {
+            return Some(None);
+        };
+        if ss.len().saturating_mul(qs.len() + 1) > PLUS_PREFIXES_K {
+            return Some(None);
+        }
+        let mut atoms: Vec<Atom> = Vec::new();
+        let mut put = |m: &mut Self, p: &str| -> bool {
+            match m.str_const_atom(p) {
+                Some(a) => {
+                    if !atoms.contains(&a) {
+                        atoms.push(a);
+                    }
+                    atoms.len() <= PLUS_PREFIXES_K
+                }
+                None => false,
+            }
+        };
+        for s in &ss {
+            if undef && !put(self, s) {
+                return Some(None);
+            }
+            for q in &qs {
+                let ok = match (s.is_empty(), q.is_empty()) {
+                    (true, true) => true,
+                    (true, false) => put(self, s),
+                    (false, true) => (0..s.len()).all(|i| put(self, &s[i..i + 1])),
+                    (false, false) => {
+                        let mut pieces: Vec<&str> = s.split(q.as_str()).collect();
+                        if self.split_const_sabotage {
+                            pieces.pop();
+                        }
+                        pieces.into_iter().all(|p| put(self, p))
+                    }
+                };
+                if !ok {
+                    return Some(None);
+                }
+            }
+        }
+        // No pair has a piece: the result Array has no element yet.
+        if atoms.is_empty() {
+            return None;
+        }
+        Some(Some(self.str_set(&atoms)))
+    }
+
     /// Rule R-STR-FINITE (i). ECMA-262 10.4.3.5 StringGetOwnProperty: an
     /// own property of a String under an integer index `i` is the String of
     /// its one code unit at `i` when `0 <= i < length`, and no property
@@ -3046,6 +3126,26 @@ pub(crate) fn index_string(s: &str) -> bool {
     s.parse::<u64>().is_ok_and(|v| v < u32::MAX as u64)
 }
 
+/// A WhiteSpace or LineTerminator code point (ECMA-262 12.2, 12.3), what
+/// TrimString (22.1.3.32.1) and StringToNumber strip.
+pub(super) fn str_white_space(c: char) -> bool {
+    matches!(
+        c,
+        '\u{9}'
+            | '\u{b}'
+            | '\u{c}'
+            | '\u{feff}'
+            | '\u{a}'
+            | '\u{d}'
+            | '\u{2028}'
+            | '\u{2029}'
+            | '\u{20}'
+            | '\u{a0}'
+            | '\u{1680}'
+            | '\u{2000}'..='\u{200a}' | '\u{202f}' | '\u{205f}' | '\u{3000}'
+    )
+}
+
 /// ToIntegerOrInfinity(ToNumber(s)) of a String (ECMA-262 7.1.5, 7.1.4.1.1
 /// StringToNumber, 7.1.4.1.2 RoundMVResult): StrWhiteSpaceChar trimmed;
 /// empty is 0; StrNumericLiteral (a NonDecimalIntegerLiteral with no
@@ -3055,24 +3155,7 @@ pub(crate) fn index_string(s: &str) -> bool {
 /// safe range: callers clamp to a String length, so the same).
 fn str_to_integer(s: &str) -> i64 {
     const LIM: f64 = 9007199254740992.0;
-    let ws = |c: char| {
-        matches!(
-            c,
-            '\u{9}'
-                | '\u{b}'
-                | '\u{c}'
-                | '\u{feff}'
-                | '\u{a}'
-                | '\u{d}'
-                | '\u{2028}'
-                | '\u{2029}'
-                | '\u{20}'
-                | '\u{a0}'
-                | '\u{1680}'
-                | '\u{2000}'..='\u{200a}' | '\u{202f}' | '\u{205f}' | '\u{3000}'
-        )
-    };
-    let t = s.trim_matches(ws);
+    let t = s.trim_matches(str_white_space);
     let sat = |f: f64| -> i64 {
         if f.is_nan() {
             0

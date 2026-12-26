@@ -13,6 +13,7 @@ mod accessors;
 mod copy;
 mod define;
 mod forin_copy;
+mod index_copy;
 mod lookup;
 pub(crate) mod map_vals;
 mod native_born;
@@ -22,7 +23,9 @@ mod proto_first;
 mod proto_setter;
 mod range_inputs;
 mod record_entry;
+pub(crate) mod idx_self;
 mod rest_spread;
+pub(crate) use index_copy::{sabotage as index_copy_sabotage, ConcatItem, IndexCopySrc};
 pub(crate) use rest_spread::RestSpreadSrc;
 /// Negative control `restspread-any` (`Model::rest_spread_sabotage`).
 pub(crate) fn rest_spread_any_off(m: &Model) -> bool {
@@ -62,6 +65,7 @@ pub(crate) mod json_rt;
 mod shaped_keys;
 pub(crate) mod strs;
 pub(crate) mod strs_span;
+mod strs_text;
 mod virt;
 
 // Property-key ranges come from value deltas, not source annotations. Keep
