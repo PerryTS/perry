@@ -228,6 +228,12 @@
       "why": "node-api-host only: addresses of foreign-backed buffer cells (non-moving, born old) that still owe a Node-API finalizer, so shutdown can release them. Used only as keys to re-find the cell for enqueue_foreign_finalizer; the finalizer record itself lives in the cell. An entry leaves when the finalizer runs, which the BufferSideTables finalize hook does when the cell is swept. Holds no edge the collector must trace: it must NOT keep the buffer alive."
     },
     {
+      "file": "crates/perry-runtime/src/gc/full_trace.rs",
+      "name": "HANDLE_TRACE_OWED",
+      "verdict": "not_a_gc_pointer",
+      "why": "A flag: a handle registry asked for a full trace and none has begun since."
+    },
+    {
       "file": "crates/perry-runtime/src/buffer/pool.rs",
       "name": "POOL_OFFSET",
       "verdict": "not_a_gc_pointer",

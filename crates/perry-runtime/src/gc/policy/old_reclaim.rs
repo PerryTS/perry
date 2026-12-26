@@ -430,6 +430,7 @@ pub(in crate::gc) fn finish_full_old_reclaim_baseline(born_old: usize) {
     // #10928: and price THIS full against the old-reclaim band that scheduled it.
     price_finished_old_reclaim_full(born_old);
     GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(false));
+    super::rearm_owed_handle_collection();
     GC_OLD_RECLAIM_DEFER_BASE.with(|base| base.set(None));
     // #7742: the dead bytes that whole-block promotion parked in old-gen are
     // exactly what this collection just reclaimed, so the running budget that

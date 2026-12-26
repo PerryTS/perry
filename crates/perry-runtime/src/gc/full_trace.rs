@@ -10,12 +10,17 @@ use std::ffi::c_void;
 
 crate::perry_thread_local! {
     static FULL_TRACE_ACTIVE: Cell<bool> = const { Cell::new(false) };
+    /// A handle registry asked for a trace and none has begun since. A trace
+    /// already running does not answer it: that one keeps the ids retired
+    /// during it.
+    static HANDLE_TRACE_OWED: Cell<bool> = const { Cell::new(false) };
 }
 
 pub(crate) fn begin_full_trace() {
     FULL_TRACE_ACTIVE.with(|active| {
         assert!(!active.replace(true), "full trace already active");
     });
+    HANDLE_TRACE_OWED.with(|owed| owed.set(false));
     // The prototype identity words emit their carrier edge once per trace.
     crate::object::shapes::note_full_trace_begin();
     if let Some(hook) = FETCH_TRACE.with(Cell::get) {
@@ -298,6 +303,19 @@ pub unsafe extern "C" fn perry_ffi_gc_root_visitor_is_full_mark(ctx: *mut c_void
 /// allocating a numeric handle itself must never collect under table locks.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ffi_gc_request_handle_collection() {
+    HANDLE_TRACE_OWED.with(|owed| owed.set(true));
+    arm_handle_collection();
+}
+
+/// A finished full cleared the pending flag. Arm it again for a request that
+/// arrived while the full ran, or the registry waits for a trace forever.
+pub(super) fn rearm_owed_handle_collection() {
+    if HANDLE_TRACE_OWED.with(Cell::get) {
+        arm_handle_collection();
+    }
+}
+
+fn arm_handle_collection() {
     super::policy::GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(true));
     super::policy::set_safepoint_pending(true);
 }
