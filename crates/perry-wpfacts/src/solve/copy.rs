@@ -7,9 +7,6 @@ impl Model {
         self.pending.remap(&node.delta, keep);
         let mut it = keep.iter();
         node.succ.retain(|_| *it.next().unwrap());
-        if node.succ_set.is_some() {
-            node.succ_set = Some(std::rc::Rc::new(node.succ.iter().copied().collect()));
-        }
     }
 
     /// Copy edge a → b (pts(a) ⊆ pts(b)).
@@ -111,35 +108,13 @@ impl Model {
             if node.succ.len() > 16 {
                 self.pending.split_tail(&node.delta);
             }
-            match &mut node.succ_set {
-                Some(set) => {
-                    if !std::rc::Rc::make_mut(set).insert(b) {
-                        return false;
-                    }
-                }
-                None => {
-                    if node.succ.contains(&b) {
-                        return false;
-                    }
-                    if node.succ.len() >= 16 {
-                        let mut set: crate::pts::FxHashSet<NodeId> =
-                            node.succ.iter().copied().collect();
-                        set.insert(b);
-                        node.succ_set = Some(std::rc::Rc::new(set));
-                    }
-                }
-            }
-            node.succ.push(b);
+            node.succ.insert(b)
         }
-        true
     }
 
     /// Removes `b` from `a`'s successors (D2: a foreign edge set aside).
     pub(crate) fn succ_remove(&mut self, a: NodeId, b: NodeId) {
         let node = &mut self.nodes[a as usize];
-        if let Some(set) = node.succ_set.as_mut() {
-            std::rc::Rc::make_mut(set).remove(&b);
-        }
         node.succ.retain(|&x| x != b);
     }
 

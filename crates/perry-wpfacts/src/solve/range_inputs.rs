@@ -10,7 +10,7 @@ impl Model {
         let nd = &self.nodes[n as usize];
         crate::model::Rg {
             num: nd.range,
-            chr: nd.crange,
+            chr: nd.crange.iv(),
             frac: nd.frac(),
         }
     }
@@ -22,7 +22,7 @@ impl Model {
         if nd.pts.is_empty() && nd.prim == 0 {
             Iv::EMPTY
         } else if nd.pts.is_empty() && nd.prim == prim::STR {
-            nd.crange
+            nd.crange.iv()
         } else {
             Iv::TOP
         }
@@ -39,7 +39,7 @@ impl Model {
             out = out.join(nd.range);
         }
         if nd.prim & prim::STR != 0 {
-            out = out.join(crate::model::range::chars_to_number(nd.crange));
+            out = out.join(crate::model::range::chars_to_number(nd.crange.iv()));
         }
         if nd.prim & prim::BOOL != 0 {
             out = out.join(Iv::int(0, 1));
@@ -71,18 +71,21 @@ impl Model {
 /// Join `iv` into the node's code interval; past `WIDEN_STEPS` growths it
 /// is every one-unit String (`CHAR_ANY`), unless ⊤.
 pub(crate) fn grow_crange(node: &mut Node, iv: Iv) -> bool {
-    let joined = node.crange.join(iv);
-    if joined == node.crange {
+    let held = node.crange.iv();
+    let joined = held.join(iv);
+    if joined == held {
         return false;
     }
     node.csteps = node.csteps.saturating_add(1);
-    node.crange = if joined.is_top() || node.csteps <= crate::model::range::WIDEN_STEPS {
-        joined
-    } else if joined.within(crate::model::range::CHAR_ANY) {
-        crate::model::range::CHAR_ANY
-    } else {
-        Iv::TOP
-    };
+    node.crange = crate::model::range::CodeIv::from(
+        if joined.is_top() || node.csteps <= crate::model::range::WIDEN_STEPS {
+            joined
+        } else if joined.within(crate::model::range::CHAR_ANY) {
+            crate::model::range::CHAR_ANY
+        } else {
+            Iv::TOP
+        },
+    );
     node.set_drange(true);
     true
 }

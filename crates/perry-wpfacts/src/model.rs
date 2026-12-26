@@ -1898,10 +1898,6 @@ pub struct Node {
     pub syms: StrSet,
     pub succ: SuccList,
     pub cons: NodeConstraints,
-    /// Successor set, once the list is long (exact edge dedup for hubs: a
-    /// function's return node can be offered the same edge millions of
-    /// times).
-    pub succ_set: Option<std::rc::Rc<crate::pts::FxHashSet<NodeId>>>,
     /// An observation node: a parameter-derived node of a summarized
     /// function's shared body. It holds the union over every call for the
     /// read sites; only read rules apply to it, it never feeds a node that
@@ -1922,7 +1918,7 @@ pub struct Node {
     pub rsteps: u8,
     /// The code interval of the Strings it holds (`range::CHAR_ANY`: each
     /// is `""` or one code unit); ⊤ says nothing.
-    pub crange: range::Iv,
+    pub crange: range::CodeIv,
     /// Growths of `crange` so far.
     pub csteps: u8,
     /// The node's one-bit fields (`node_flags!` below): read and written
@@ -1930,9 +1926,9 @@ pub struct Node {
     flags: u32,
 }
 
-// The node record stays at 168 bytes (it is the solve's largest array).
+// The node record stays at 144 bytes (it is the solve's largest array).
 #[cfg(all(not(test), target_pointer_width = "64"))]
-const _: () = assert!(std::mem::size_of::<Node>() == 168);
+const _: () = assert!(std::mem::size_of::<Node>() == 144);
 
 /// One-bit fields of a node, stored as bits of `Node::flags`: `f()` reads
 /// one, `set_f(v)` writes it.
