@@ -149,6 +149,8 @@ mod record_lazy_tests;
 #[cfg(test)]
 mod refresh_traversal_evidence_tests;
 #[cfg(test)]
+mod spread_bulk_append_tests;
+#[cfg(test)]
 mod spread_dense_tests;
 #[cfg(test)]
 mod strict_store_tests;
@@ -376,7 +378,8 @@ pub(crate) use self::iterator::{
 };
 pub use self::jsvalue_api::{
     js_array_from_jsvalue, js_array_get, js_array_get_jsvalue, js_array_push,
-    js_array_push_jsvalue, js_array_set, js_array_set_jsvalue, js_array_set_jsvalue_extend,
+    js_array_push_jsvalue, js_array_remove_value, js_array_set, js_array_set_jsvalue,
+    js_array_set_jsvalue_extend,
 };
 pub(crate) use self::push_pop::array_set_length_reflect;
 pub(crate) use self::push_pop::push_guard;

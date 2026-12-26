@@ -445,6 +445,59 @@ fn macho_units_keep_the_assembly_path() {
     }
 }
 
+/// A unit that only carries another unit's body for inlining does not name
+/// what that body uses. LLVM writes a symbol for a hidden declaration even
+/// when nothing uses it, and without a relocation that symbol is not TLS, so
+/// `ld -r` rejected the units of a split module with a Worker.
+#[test]
+fn a_dropped_inline_copy_leaves_no_symbol_behind() {
+    const COPY: &str = r#"
+@slot = external hidden thread_local global i64
+@used_slot = external hidden thread_local global i64
+declare void @sink(ptr)
+define available_externally void @copied() {
+entry:
+  call void @sink(ptr @slot)
+  ret void
+}
+define void @caller() {
+entry:
+  call void @copied() noinline
+  call void @sink(ptr @used_slot)
+  ret void
+}
+"#;
+    // Unused from the start: whatever pass leaves it so.
+    const UNUSED: &str = r#"
+@slot = external hidden thread_local global i64
+@used_slot = external hidden thread_local global i64
+define ptr @caller() {
+entry:
+  ret ptr @used_slot
+}
+"#;
+    for target in ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"] {
+        for (what, ir) in [("copy", COPY), ("unused", UNUSED)] {
+            for level in ["-O0", "-O2"] {
+                let args = [level.to_string(), "-S".to_string()];
+                let (_, object) = emit(ir, target, &args, false);
+                let file = object::File::parse(&*object).expect("an ELF object");
+                let kind = |name: &str| {
+                    file.symbols()
+                        .find(|s| s.name() == Ok(name))
+                        .map(|s| s.kind())
+                };
+                assert_eq!(kind("slot"), None, "{target} {level} {what}");
+                assert_eq!(
+                    kind("used_slot"),
+                    Some(object::SymbolKind::Tls),
+                    "{target} {level} {what}"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn other_levels_and_coff_keep_the_assembly_path() {
     let emit = |target: &str, level: &str| {

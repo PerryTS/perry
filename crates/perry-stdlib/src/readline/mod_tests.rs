@@ -536,3 +536,42 @@ fn stdin_close_ends_async_iteration() {
     assert!(with_interface(h, |s| s.ended).unwrap());
     assert_eq!(js_readline_has_active(), 0);
 }
+
+#[test]
+fn take_lines_keeps_the_partial_line_across_chunks() {
+    let mut pending = String::new();
+    assert!(take_lines(&mut pending, "").is_empty());
+    assert!(take_lines(&mut pending, "ab").is_empty());
+    assert!(take_lines(&mut pending, "c\u{e9}").is_empty());
+    assert_eq!(take_lines(&mut pending, "\n\n\u{65e5}"), ["abc\u{e9}", ""]);
+    assert_eq!(take_lines(&mut pending, "\u{672c}\r"), Vec::<String>::new());
+    assert_eq!(take_lines(&mut pending, "\nx"), ["\u{65e5}\u{672c}"]);
+    assert_eq!(take_lines(&mut pending, "\n\r\r\n"), ["x", "\r"]);
+    assert_eq!(
+        take_lines(&mut pending, "a\rb\u{2028}c"),
+        Vec::<String>::new()
+    );
+    assert_eq!(pending, "a\rb\u{2028}c");
+}
+
+/// A chunk of many lines, and a long line in many chunks, each cost time
+/// proportional to their bytes.
+#[test]
+fn take_lines_is_linear_in_the_input() {
+    let cost = |chunks: &[&str]| {
+        LINE_BUFFER_BYTES.set(0);
+        let mut pending = String::new();
+        for chunk in chunks {
+            take_lines(&mut pending, chunk);
+        }
+        LINE_BUFFER_BYTES.get() as usize
+    };
+    let many_lines = "line\n".repeat(1000);
+    let spent = cost(&[&many_lines]);
+    assert!(spent <= 2 * many_lines.len(), "many lines: {spent}");
+    let piece = "x".repeat(64);
+    let mut long_line = vec![piece.as_str(); 1000];
+    long_line.push("\n");
+    let spent = cost(&long_line);
+    assert!(spent <= 2 * (64 * 1000 + 1), "long line: {spent}");
+}

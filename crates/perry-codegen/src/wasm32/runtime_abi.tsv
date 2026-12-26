@@ -278,6 +278,7 @@ js_array_reduce	f64	ptr,ptr,i32s,f64
 js_array_reduce_end	f64	f64
 js_array_reduce_right	f64	ptr,ptr,i32s,f64
 js_array_refresh_local_head	f64	f64
+js_array_remove_value	i32u	ptr,i64
 js_array_rest_encode	f64	f64
 js_array_rest_get	f64	f64,f64
 js_array_rest_push	ptr	ptr,f64,i32u

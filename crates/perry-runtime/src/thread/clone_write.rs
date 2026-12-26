@@ -27,6 +27,12 @@ use crate::closure::{real_capture_count, ClosureHeader};
 use crate::gc;
 use crate::value::{JSValue, TAG_HOLE};
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static IDENTITIES_REBUILT: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CloneMode {
     /// `perry/thread` captures and results.
@@ -249,6 +255,7 @@ unsafe fn write_value(
             seen: PtrHashMap::default(),
             layouts: PtrHashMap::default(),
             strings: PtrHashMap::default(),
+            epoch: gc::forwarding_epoch(),
             data: CloneMessage::default(),
             failure: None,
             next_index: 0,
@@ -327,6 +334,8 @@ struct Writer<'a> {
     sources: Vec<Option<(RuntimeHandle<'a>, usize)>>,
     layouts: PtrHashMap<(usize, u32), (u32, RuntimeHandle<'a>)>,
     strings: PtrHashMap<usize, (u32, RuntimeHandle<'a>)>,
+    /// [`gc::forwarding_epoch`] the identity maps are keyed under.
+    epoch: u64,
     data: CloneMessage,
     failure: Option<Failure<'a>>,
     mode: CloneMode,
@@ -385,6 +394,14 @@ impl Writer<'_> {
 
     #[optimize(size)]
     fn refresh_identities(&mut self) {
+        let epoch = gc::forwarding_epoch();
+        if epoch == self.epoch {
+            return;
+        }
+        self.epoch = epoch;
+        #[cfg(test)]
+        IDENTITIES_REBUILT
+            .with(|n| n.set(n.get() + self.seen.len() + self.layouts.len() + self.strings.len()));
         self.seen.clear();
         for (index, source) in self.sources.iter().enumerate() {
             if let Some((handle, low)) = source {
@@ -399,10 +416,9 @@ impl Writer<'_> {
         self.layouts = std::mem::take(&mut self.layouts)
             .into_iter()
             .map(|((_, count), (index, root))| {
-                (
-                    (root.with_const_ptr::<u8, _>(|p| p as usize), count),
-                    (index, root),
-                )
+                let addr =
+                    root.with_const_ptr::<u8, _>(|p| crate::value::resolve_forwarding(p as usize));
+                ((addr, count), (index, root))
             })
             .collect();
         self.strings = std::mem::take(&mut self.strings)
