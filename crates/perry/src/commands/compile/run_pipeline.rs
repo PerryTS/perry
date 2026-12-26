@@ -720,6 +720,7 @@ fn compile_target(
                 .map(|(_, m)| sanitize_name(&m.name))
                 .collect(),
         );
+    let modules_reaching_tla = super::init_order::modules_reaching_tla(&ctx);
     // Reuse the exact import-route preparation in both passes. The contract
     // pass releases each module's metadata before visiting the next module;
     // the second pass prepares owned options before releasing the HIR graph.
@@ -757,6 +758,7 @@ fn compile_target(
         gc_effects: &gc_effects,
         i18n_snapshot: &i18n_snapshot,
         js_module_specifiers: &js_module_specifiers,
+        modules_reaching_tla: &modules_reaching_tla,
         namespace_reexport_targets: &namespace_reexport_targets,
         native_module_paths_by_prefix: &native_module_paths_by_prefix,
         native_provider_installs: &native_provider_installs,

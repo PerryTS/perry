@@ -64,6 +64,8 @@ pub(super) struct ModuleOptionsEnv<'a> {
         )>,
     >,
     pub(super) js_module_specifiers: &'a Vec<String>,
+    /// Empty when no module of the program has top-level await.
+    pub(super) modules_reaching_tla: &'a HashSet<PathBuf>,
     pub(super) namespace_reexport_targets: &'a HashMap<String, BTreeMap<String, PathBuf>>,
     pub(super) native_module_paths_by_prefix: &'a HashMap<String, PathBuf>,
     pub(super) native_provider_installs: &'a Vec<String>,
