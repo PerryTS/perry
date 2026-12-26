@@ -1,0 +1,1 @@
+Compiling a program that imports `zod` finishes: when Perry chooses between the TypeScript sources of a package and its JavaScript, it reads each declaration file of the package once. Before, a package with three or more folders that import each other through `../` kept the compile in "Collecting modules" without end.
