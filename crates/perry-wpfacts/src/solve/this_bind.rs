@@ -23,7 +23,7 @@ impl Model {
     }
 
     pub(super) fn bind_via_bound(&mut self, callee: NodeId, call: CallId, origin: Tok) {
-        if !self.callthis_done.insert((callee, call, origin)) {
+        if !self.callthis_done.insert(callee, call, origin) {
             return;
         }
         self.rel(|| format!("callthis {callee} {call} {origin}"));
@@ -61,7 +61,7 @@ impl Model {
                 r
             }
         };
-        if self.relay_done.insert((call, callee)) {
+        if self.callthis_done.relate(callee, call) {
             self.edge_quiet(callee, relay);
         }
         let sites = self.callee_sites.entry(callee).or_default();
