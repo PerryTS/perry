@@ -251,8 +251,11 @@ pub(super) fn build(
         .context("writing the list of exports")?;
     let has_threads = library.has_threads;
     let mut command = link_command(&triple, target, &object_path, &list, &output, has_threads)?;
-    let status = tool_output::run_internal_tool(&mut command, verbose)?;
+    let (status, errors) = tool_output::run_internal_tool_with_errors(&mut command, verbose)?;
     if !status.success() {
+        if let Some(missing) = native_files::missing_c_functions(ctx, &errors) {
+            bail!("Linking the library failed: {missing}");
+        }
         bail!("Linking the library failed");
     }
     check_exports(&output, &functions)?;

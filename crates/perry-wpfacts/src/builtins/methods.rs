@@ -1590,7 +1590,7 @@ pub(crate) fn annexb_define(m: &mut Model, origin: Tok, call: CallId, setter: bo
                     true => (none, f),
                     false => (f, none),
                 };
-                let define = Cons::DefineAnyKey {
+                let define = m.define_rule(crate::model::DefineAny {
                     o: holder,
                     key: c.args[0],
                     value: none,
@@ -1600,7 +1600,7 @@ pub(crate) fn annexb_define(m: &mut Model, origin: Tok, call: CallId, setter: bo
                     reason,
                     accessor: true,
                     desc: crate::model::NO_NODE,
-                };
+                });
                 for n in [holder, c.args[0], f] {
                     m.cons(n, define);
                 }

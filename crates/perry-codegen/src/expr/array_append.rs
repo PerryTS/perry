@@ -49,6 +49,7 @@ pub(super) fn try_lower(
     } else {
         None
     };
+    let may_assign = super::index_set_head::may_assign(ctx, *id, &[value]);
     let result =
         crate::rooting::with_operands_rooted(ctx, &[object, index, value], |ctx, vals| {
             let (receiver, key, stored) = (&vals[0], &vals[1], &vals[2]);
@@ -175,6 +176,17 @@ pub(super) fn try_lower(
                 ctx.current_block = full_idx;
                 ctx.block().cond_br(&append_clean, &call, &slow);
                 ctx.current_block = call_idx;
+                // Where the value may have assigned the local, the grown head
+                // goes back only while that still holds the receiver, as the
+                // runtime append decides with its `current` operand.
+                let unchanged = match may_assign {
+                    true => Some(super::index_set_head::still_holds(
+                        ctx,
+                        *id,
+                        &live_receiver,
+                    )?),
+                    false => None,
+                };
                 let grown = {
                     let blk = ctx.block();
                     let grown = blk.call(I64, super::array_push::GROW_FOR_PUSH, &[(I64, &handle)]);
@@ -187,7 +199,14 @@ pub(super) fn try_lower(
                     let blk = ctx.block();
                     let grown_box = crate::expr::nanbox_pointer_inline(blk, &grown);
                     if let Some(slot) = &home {
-                        super::emit_root_nanbox_store_on_block(blk, &grown_box, slot);
+                        let next = match &unchanged {
+                            Some(unchanged) => {
+                                let current = blk.load(DOUBLE, slot);
+                                blk.select(I1, unchanged, DOUBLE, &grown_box, &current)
+                            }
+                            None => grown_box.clone(),
+                        };
+                        super::emit_root_nanbox_store_on_block(blk, &next, slot);
                     }
                     blk.br(&header);
                     grown_box

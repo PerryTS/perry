@@ -58,6 +58,26 @@ fn accepts_scalar_consumption_with_utf16_strides() {
 }
 
 #[test]
+fn accepts_every_spelling_of_a_suffix() {
+    for name in ["substring", "substr"] {
+        let update = |count| {
+            let mut stmts = body();
+            let value = call(name, vec![Expr::Integer(count)]);
+            stmts[1] = Stmt::While {
+                condition: property("length"),
+                body: vec![Stmt::Expr(Expr::LocalSet(1, Box::new(value)))],
+            };
+            stmts
+        };
+        assert!(selected(&update(6)));
+        assert!(
+            !selected(&update(-1)),
+            "{name}(-1) is not the suffix from 1"
+        );
+    }
+}
+
+#[test]
 fn leaves_unrelated_and_immutable_locals_alone() {
     assert!(!selected(&body()[..1]));
     let mut stmts = body();

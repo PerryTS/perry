@@ -226,6 +226,50 @@ pub struct Iv {
     pub nz: bool,
 }
 
+/// A code interval (`Node::crange`) in eight bytes: its bounds are codes
+/// (-1 for `""`, or a code unit), or it is empty or ⊤, and no `-0` is one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CodeIv {
+    lo: i32,
+    hi: i32,
+}
+
+impl CodeIv {
+    const TOP: CodeIv = CodeIv {
+        lo: i32::MIN,
+        hi: i32::MAX,
+    };
+
+    pub fn iv(self) -> Iv {
+        match self {
+            CodeIv::TOP => Iv::TOP,
+            CodeIv { lo, hi } => Iv {
+                lo: lo.into(),
+                hi: hi.into(),
+                nz: false,
+            },
+        }
+    }
+}
+
+impl From<Iv> for CodeIv {
+    fn from(iv: Iv) -> Self {
+        match (i32::try_from(iv.lo), i32::try_from(iv.hi)) {
+            (Ok(lo), Ok(hi)) if !iv.nz => CodeIv { lo, hi },
+            _ => {
+                debug_assert!(iv.is_top(), "no code interval: {iv:?}");
+                CodeIv::TOP
+            }
+        }
+    }
+}
+
+impl Default for CodeIv {
+    fn default() -> Self {
+        Iv::EMPTY.into()
+    }
+}
+
 impl Default for Iv {
     fn default() -> Self {
         Iv::EMPTY

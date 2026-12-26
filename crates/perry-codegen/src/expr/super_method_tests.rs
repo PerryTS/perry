@@ -195,3 +195,35 @@ console.log(Maker.s(), new Maker().i());",
         assert!(!body.contains("@js_class_constructor_home("), "{body}");
     }
 }
+
+/// The runtime finds a constant `super` key by the identity of its atom, also
+/// when the name is short enough to be an inline string value.
+#[test]
+fn a_constant_super_key_is_the_names_atom() {
+    let ir = emit(
+        "function make() { class Parent { m() { return 1; } get g() { return 2; } }
+         return class extends Parent { m() { return super.m() + super.g; } }; }
+         console.log(new (make())().m(), new (make())().m());",
+    );
+    let mut sites = 0;
+    for body in ir.split("\ndefine ") {
+        for call in body
+            .lines()
+            .filter(|l| l.contains("call double @js_object_super_get("))
+        {
+            sites += 1;
+            let key = call.split("double ").nth(3).unwrap().trim_end_matches(", ");
+            let load = body
+                .lines()
+                .find(|l| l.trim_start().starts_with(&format!("{key} = load double")));
+            assert!(
+                load.is_some_and(|l| l.contains(".handle")),
+                "{call}\n{load:?}"
+            );
+        }
+    }
+    assert!(
+        sites >= 2,
+        "both reads take the general super lookup:\n{ir}"
+    );
+}

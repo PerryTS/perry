@@ -9,6 +9,8 @@ use std::fmt::Write;
 
 #[path = "native_mode/debug.rs"]
 mod debug;
+#[path = "native_mode/external.rs"]
+mod external;
 
 fn ty(machine: Machine) -> &'static str {
     match machine {
@@ -104,8 +106,84 @@ pub fn symbol(prefix: &str, function: &str) -> String {
 /// Module metadata that tells the back end this is native code.
 pub(crate) const MARKER: &str = "perry.native_mode";
 
+/// What `--native-sanitize` has LLVM watch in native code while it runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sanitizer {
+    /// ThreadSanitizer: two threads on the same memory with nothing that
+    /// orders them.
+    Thread,
+    /// AddressSanitizer: memory that was freed or never belonged to the
+    /// program.
+    Address,
+}
+
+impl Sanitizer {
+    pub const ALL: [Sanitizer; 2] = [Sanitizer::Thread, Sanitizer::Address];
+
+    /// The name on the command line, which is clang's name too.
+    pub fn name(self) -> &'static str {
+        match self {
+            Sanitizer::Thread => "thread",
+            Sanitizer::Address => "address",
+        }
+    }
+
+    /// What clang is told, to compile and to link.
+    pub fn clang_flag(self) -> String {
+        format!("-fsanitize={}", self.name())
+    }
+
+    pub(crate) fn of_clang_flag(flag: &str) -> Option<Sanitizer> {
+        Sanitizer::ALL
+            .into_iter()
+            .find(|sanitizer| sanitizer.clang_flag() == flag)
+    }
+
+    /// Whether watched code may need this name from outside: a function of
+    /// the library of the sanitizer, the bounds of the list of globals the
+    /// linker makes for AddressSanitizer in an ELF file, or what takes that
+    /// list away again at the end of a Mach-O program.
+    pub fn provides(self, name: &str) -> bool {
+        match self {
+            Sanitizer::Thread => name.starts_with("__tsan_"),
+            Sanitizer::Address => {
+                name.starts_with("__asan_")
+                    || [
+                        "__start_asan_globals",
+                        "__stop_asan_globals",
+                        "__cxa_atexit",
+                        "__dso_handle",
+                    ]
+                    .contains(&name)
+            }
+        }
+    }
+
+    /// The attribute of a function LLVM is to watch: the passes leave every
+    /// other function as it is.
+    fn attribute(self) -> &'static str {
+        match self {
+            Sanitizer::Thread => " sanitize_thread",
+            Sanitizer::Address => " sanitize_address",
+        }
+    }
+
+    /// The passes clang runs for it, after the optimizer as clang does.
+    pub(crate) fn passes(self) -> &'static str {
+        match self {
+            Sanitizer::Thread => "tsan-module,function(tsan)",
+            Sanitizer::Address => "asan",
+        }
+    }
+}
+
 /// The IR of the native files of a program.
 pub fn emit(module: &NativeModule, triple: &str) -> String {
+    emit_watched(module, triple, None)
+}
+
+/// [`emit`], with every function the IR defines watched by `sanitizer`.
+pub fn emit_watched(module: &NativeModule, triple: &str, sanitizer: Option<Sanitizer>) -> String {
     let mut out = format!("target triple = \"{triple}\"\n\n");
     for (index, global) in module.globals.iter().enumerate() {
         let _ = writeln!(
@@ -158,14 +236,16 @@ pub fn emit(module: &NativeModule, triple: &str) -> String {
         None if has_arenas => out.push_str(ARENAS),
         None => {}
     }
+    external::declare(module, Convention::of_c(triple), &mut out);
     out.push_str(DECLARATIONS);
     let frame_pointer = match frame_pointer(triple) {
         Some(kept) => format!(" \"frame-pointer\"=\"{kept}\""),
         None => String::new(),
     };
+    let watched = sanitizer.map_or("", Sanitizer::attribute);
     let _ = writeln!(
         out,
-        "attributes #0 = {{ nounwind null_pointer_is_valid \"no-builtin-calloc\"{frame_pointer} }}\n\
+        "attributes #0 = {{ nounwind null_pointer_is_valid \"no-builtin-calloc\"{frame_pointer}{watched} }}\n\
          attributes #1 = {{ nounwind }}"
     );
     out
@@ -894,6 +974,7 @@ impl Emitter<'_> {
                 let function = &self.module.functions[index as usize];
                 (self.convention_of(function), function.params.as_slice())
             }
+            Callee::External(index) => return self.call_external(index, args),
             _ => (Convention::Native, &[][..]),
         };
         let mut texts = Vec::new();
@@ -927,6 +1008,7 @@ impl Emitter<'_> {
         }
         let function = match callee {
             Callee::Function(index) => &self.module.functions[index as usize],
+            Callee::External(_) => unreachable!("a C function is called by `call_external`"),
             Callee::Allocate => {
                 let bytes = self.set(&format!("mul nuw i64 {}", texts.replace("i64 ", "")));
                 return self.set(&format!("call noalias nonnull ptr @malloc(i64 {bytes})"));
@@ -1363,6 +1445,33 @@ mod tests {
             assert_eq!(ir.matches("\nattributes #").count(), 2, "{ir}");
             assert_eq!(ir.matches("\"frame-pointer\"=").count(), 1, "{ir}");
         }
+    }
+
+    #[test]
+    fn a_sanitizer_watches_what_the_ir_defines_and_nothing_else() {
+        let triple = "x86_64-unknown-linux-gnu";
+        let plain = emit(&module(true), triple);
+        assert_eq!(emit_watched(&module(true), triple, None), plain);
+        assert!(!plain.contains("sanitize"), "{plain}");
+        for (sanitizer, attribute) in [
+            (Sanitizer::Thread, "sanitize_thread"),
+            (Sanitizer::Address, "sanitize_address"),
+        ] {
+            let ir = emit_watched(&module(true), triple, Some(sanitizer));
+            let (defined, declared) = attributes(&ir);
+            let expected = format!(
+                "attributes #0 = {{ nounwind null_pointer_is_valid \"no-builtin-calloc\" {attribute} }}"
+            );
+            assert_eq!(defined, expected);
+            assert_eq!(declared, "attributes #1 = { nounwind }");
+            // Nothing else differs from the build without it.
+            assert_eq!(ir.replace(&format!(" {attribute}"), ""), plain);
+            assert_eq!(
+                Sanitizer::of_clang_flag(&sanitizer.clang_flag()),
+                Some(sanitizer)
+            );
+        }
+        assert_eq!(Sanitizer::of_clang_flag("-fsanitize=memory"), None);
     }
 
     /// `work(job)`, and `f(job)` that starts two threads in it and waits for

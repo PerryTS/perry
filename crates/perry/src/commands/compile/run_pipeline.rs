@@ -139,6 +139,7 @@ fn run(
     // The flag is folded into `target`; the build-cache key hashes the whole args.
     args.wasi_preview = None;
     c_library::check_target(&args.output_type, args.target.as_deref())?;
+    super::native_files::check_sanitizer(&args)?;
     super::wasi_flavour::require_support(args.target.as_deref())?;
     // #13717: fail an unrecognized explicit `--target` up-front, before any
     // object is emitted for the host triple.

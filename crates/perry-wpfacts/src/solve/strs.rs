@@ -1773,7 +1773,13 @@ impl Model {
     pub(crate) fn no_frac_number(&mut self, x: NodeId, numeric: bool) -> bool {
         let (p, toks, rg, frac, cr) = {
             let nd = &self.nodes[x as usize];
-            (nd.prim, nd.pts.to_sorted(), nd.range, nd.frac(), nd.crange)
+            (
+                nd.prim,
+                nd.pts.to_sorted(),
+                nd.range,
+                nd.frac(),
+                nd.crange.iv(),
+            )
         };
         if p & prim::NUM != 0
             && frac

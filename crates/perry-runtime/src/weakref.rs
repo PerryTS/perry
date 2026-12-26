@@ -36,6 +36,7 @@ pub(crate) mod operations;
 /// #7900: weak-to-strong READ barrier. See the module for the full argument.
 pub(crate) mod read_barrier;
 pub(crate) mod storage;
+mod token_index;
 pub use operations::{js_weakmap_delete, js_weakmap_get, js_weakmap_has, js_weakmap_set};
 /// Weak holders (WeakRef, finalization record and registry) on a host heap.
 #[cfg(feature = "external-gc")]
@@ -892,6 +893,10 @@ pub extern "C" fn js_finreg_register(registry: f64, target: f64, held: f64, toke
         FINREG_ENTRIES_FIELD as u32,
         JSValue::array_ptr(entries_ptr),
     );
+    let cells = js_array_length(entries_ptr) as usize;
+    if token_index::wanted(cells) && !is_undefined_value(token_handle.get_nanbox_f64()) {
+        token_index::note_registered(&registry_handle, &token_handle, &record_handle);
+    }
     f64::from_bits(TAG_UNDEFINED)
 }
 
@@ -900,7 +905,8 @@ pub extern "C" fn js_finreg_register(registry: f64, target: f64, held: f64, toke
 /// uses strict equality (raw NaN-box bit comparison) which is correct for
 /// object references — both sides are stored as POINTER_TAG-tagged f64 values.
 ///
-/// Finding the cells is one read-only pass over the registry's array; each
+/// A large registry finds the cells through its token index
+/// ([`token_index`]); a small one in one read-only pass over its array. Each
 /// match is removed by its state write, and the array is rebuilt only when
 /// removed cells make up half of it.
 #[unsafe(no_mangle)]
@@ -927,6 +933,10 @@ pub extern "C" fn js_finreg_unregister(registry: f64, token: f64) -> f64 {
         return f64::from_bits(TAG_FALSE);
     }
     let len = js_array_length(entries_ptr) as usize;
+    if token_index::wanted(len) {
+        let found = token_index::unregister(&registry_handle, &token_handle);
+        return f64::from_bits(if found { TAG_TRUE } else { TAG_FALSE });
+    }
     let mut found = false;
     let mut removed = 0usize;
     let token_bits = token_handle.get_nanbox_u64();
@@ -1780,6 +1790,9 @@ fn compact_finreg_cells_if_sparse(registry: f64) {
                 && unsafe { finreg_cell_state(record_ptr) } == FinregCellState::Removed
         })
         .count();
+    // Even with none left to count: a callback's `unregister` can have rebuilt
+    // the array while the index still names the records the job delivered.
+    token_index::discard(reg_ptr);
     if finreg_cells_sparse(removed, len) {
         rebuild_finreg_cells(registry);
     }

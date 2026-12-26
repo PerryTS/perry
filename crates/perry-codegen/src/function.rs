@@ -16,6 +16,9 @@ use crate::types::LlvmType;
 /// #7173 / #7174). A sibling file only because of the 2,000-line cap.
 mod precise_roots;
 
+/// The parsed form of a function's text the passes of [`TextFinish`] share.
+pub(crate) mod ir_line;
+
 /// #10463: the entry-block `alloca` invariant, enforced on the final stream.
 mod entry_allocas;
 
@@ -2152,15 +2155,27 @@ pub(crate) struct TextFinish {
 
 impl TextFinish {
     pub(crate) fn apply(&self, ir: String, gc_leaf_callees: &HashSet<String>) -> String {
+        // A body without precise roots has no pass to run but the phi one, and
+        // that one only when an invoke split a block.
+        let splits = self.rewrite_eh_phis && ir.contains("eh.cont");
+        if self.precise_roots.is_none() && !splits {
+            return ir;
+        }
+        // Every pass below decides on the parsed form of a line; the text is
+        // split and parsed here, once.
+        let mut body = ir_line::Body::parse(ir);
+
         // Research backend: turn the existing shadow-slot binding IR into
         // native-frame stack maps only after lowering is complete, when every
         // lazily-reserved scalar root and every call site is visible.
-        let ir = match self.precise_roots {
-            Some(slot_count) => {
-                lower_precise_roots_to_native_stack(&self.gc_effects, &ir, &self.name, slot_count)
-            }
-            None => ir,
-        };
+        if let Some(slot_count) = self.precise_roots {
+            lower_precise_roots_to_native_stack(
+                &self.gc_effects,
+                &mut body,
+                &self.name,
+                slot_count,
+            );
+        }
 
         // #8596: LLVM needs a statepoint at a caller edge exactly when the
         // transitive callee can reach collection. The whole-module analysis
@@ -2168,21 +2183,17 @@ impl TextFinish {
         // root lowering (which separately handles audited runtime helpers).
         // Unknown, indirect, cross-module and collecting callees remain
         // unmarked and therefore remain statepoints.
-        let ir = if self.annotate_leaf_calls {
-            crate::gc_call_effects::annotate_transitive_leaf_calls(&ir, gc_leaf_callees)
-        } else {
-            ir
-        };
+        if self.annotate_leaf_calls {
+            crate::gc_call_effects::annotate_transitive_leaf_calls(&mut body, gc_leaf_callees);
+        }
         // A root re-read with no safepoint since the previous one reuses its
         // launder output (`precise_roots/reload_reuse.rs`). After the leaf
         // stamping above, so a direct call the whole-module analysis proved
         // cannot collect does not end the stretch. Reading the root again is
         // always right, so only a build for speed looks for the reuse.
-        let ir = if self.precise_roots.is_some() && crate::linker::builds_for_speed() {
-            precise_roots::reload_reuse::reuse_root_reloads(&ir)
-        } else {
-            ir
-        };
+        if self.precise_roots.is_some() && crate::linker::builds_for_speed() {
+            precise_roots::reload_reuse::reuse_root_reloads(&mut body);
+        }
 
         // RS4GC uses the unwind destination's landing pad **as the token** for
         // the relocates it inserts on the exceptional edge, so
@@ -2200,20 +2211,18 @@ impl TextFinish {
         // strategy (#7982 moved that rendering into one place) — a function that
         // does not carry the strategy must keep the Itanium form, or its pad
         // becomes untypeable for ordinary EH lowering.
-        let ir = if self.retype_landing_pads {
-            retype_landing_pads_for_statepoints(&ir)
-        } else {
-            ir
-        };
+        if self.retype_landing_pads {
+            retype_landing_pads_for_statepoints(&mut body);
+        }
 
         // Invoke-EH (#7302): inline invoke splits move a block's true CFG
         // tail behind `eh.contN:` labels; phi incoming-edge labels captured
         // at emit time must follow. Runs last so it sees the streamed text.
-        if self.rewrite_eh_phis && ir.contains("eh.cont") {
-            return crate::eh_mode::rewrite_phi_predecessors(&ir);
+        if splits {
+            crate::eh_mode::rewrite_phi_predecessors(&mut body);
         }
 
-        ir
+        body.into_text()
     }
 }
 

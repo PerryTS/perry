@@ -803,8 +803,9 @@ fn uncaught_member_text(value: f64) -> String {
 /// through the generic `js_jsvalue_to_string` (which handles strings,
 /// numbers, booleans, arrays, user `[Symbol.toPrimitive]`, etc.).
 pub(crate) fn print_uncaught(value: f64) {
-    let value = crate::builtins::key_as_text(value);
-    let bits = value.to_bits();
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let value = scope.root_nanbox_f64(crate::builtins::key_as_text(value));
+    let bits = value.get_nanbox_u64();
     let top16 = bits >> 48;
 
     if top16 == 0x7FFD {
@@ -828,21 +829,21 @@ pub(crate) fn print_uncaught(value: f64) {
                 // Node does for thrown non-Error objects. Users commonly
                 // throw custom error shapes like `{ message, stack }` or
                 // user-class instances that carry those fields.
-                let msg_key = crate::string::js_string_from_bytes(b"message".as_ptr(), 7);
-                let stack_key = crate::string::js_string_from_bytes(b"stack".as_ptr(), 5);
-                let msg_val = crate::object::js_object_get_field_by_name_f64(
-                    ptr as *const crate::object::ObjectHeader,
-                    msg_key as *const crate::string::StringHeader,
-                );
-                let stack_val = crate::object::js_object_get_field_by_name_f64(
-                    ptr as *const crate::object::ObjectHeader,
-                    stack_key as *const crate::string::StringHeader,
-                );
-                let msg_str = uncaught_member_text(msg_val);
+                let member = |key: &[u8]| {
+                    let key = crate::string::js_string_from_bytes(key.as_ptr(), key.len() as u32);
+                    let object = (value.get_nanbox_u64() & 0x0000_FFFF_FFFF_FFFF) as usize;
+                    scope.root_nanbox_f64(crate::object::js_object_get_field_by_name_f64(
+                        object as *const crate::object::ObjectHeader,
+                        key,
+                    ))
+                };
+                let msg_val = member(b"message");
+                let stack_val = member(b"stack");
+                let msg_str = uncaught_member_text(msg_val.get_nanbox_f64());
                 if !msg_str.is_empty() && msg_str != "undefined" {
                     crate::agent_eprintln!("Uncaught exception: {}", msg_str);
                 } else {
-                    let obj_str_ptr = crate::value::js_jsvalue_to_string(value);
+                    let obj_str_ptr = crate::value::js_jsvalue_to_string(value.get_nanbox_f64());
                     let obj_str = unsafe { string_header_to_string(obj_str_ptr) };
                     if obj_str.is_empty() || obj_str == "[object Object]" {
                         crate::agent_eprintln!(
@@ -853,7 +854,7 @@ pub(crate) fn print_uncaught(value: f64) {
                         crate::agent_eprintln!("Uncaught exception: {}", obj_str);
                     }
                 }
-                let stack_str = uncaught_member_text(stack_val);
+                let stack_str = uncaught_member_text(stack_val.get_nanbox_f64());
                 if !stack_str.is_empty() && stack_str != "undefined" {
                     crate::agent_eprintln!("{}", stack_str);
                 }
@@ -864,7 +865,7 @@ pub(crate) fn print_uncaught(value: f64) {
         }
     }
 
-    let s_ptr = crate::value::js_jsvalue_to_string(value);
+    let s_ptr = crate::value::js_jsvalue_to_string(value.get_nanbox_f64());
     let s = unsafe { string_header_to_string(s_ptr) };
     if s.is_empty() {
         crate::agent_eprintln!("Uncaught exception: (bits=0x{:016X})", bits);

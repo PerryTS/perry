@@ -346,7 +346,7 @@ fn define_computed(m: &mut Model, call: CallId, o: NodeId, desc: NodeId, r: u32)
 fn define_value_call(m: &mut Model, call: CallId, o: NodeId, k: NodeId, desc: NodeId, r: u32) {
     let [value, get, set] = descriptor_reads(m, desc, |m| node(m, call, "b-desc"));
     let site = m.anon_post_site("defineProperty (value call)");
-    let c = Cons::DefineAnyKey {
+    let c = m.define_rule(crate::model::DefineAny {
         o,
         key: k,
         value,
@@ -356,7 +356,7 @@ fn define_value_call(m: &mut Model, call: CallId, o: NodeId, k: NodeId, desc: No
         reason: r,
         accessor: false,
         desc,
-    };
+    });
     for n in [o, k, get, set] {
         m.cons(n, c);
     }

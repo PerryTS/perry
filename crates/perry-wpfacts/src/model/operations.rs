@@ -596,20 +596,17 @@ impl Model {
             // generation's, else that of the expression that attached the
             // rule being applied (`StopTop::cur_pos`).
             let p = s.cur_pos();
-            s.node_pos.resize(id as usize + 1, crate::topstop::NOPOS);
-            s.node_pos[id as usize] = p;
+            s.origins.set_node_pos(id, p);
             let at = std::panic::Location::caller();
             // Made outside a program expression: the node whose rule runs
             // (else the escape's node, else the sender) made it.
-            let from = match (s.rule, s.esc.last()) {
-                (Some((rn, c)), _) => (rn, Some(c)),
+            let (from, kind) = match (s.rule, s.esc.last()) {
+                (Some((rn, c)), _) => (rn, Some(c.kind_name())),
                 (None, Some(&(_, _, sink))) if sink != NO_NODE => (sink, None),
                 _ => (self.cur_src, None),
             };
-            s.node_from.resize(id as usize + 1, (NO_NODE, None));
             if s.gen_pos == crate::topstop::NOPOS {
-                s.node_from[id as usize] = from;
-                s.node_at.insert(id, at);
+                s.origins.set_node_maker(id, from, kind, at);
             }
         }
         if self.relations.is_some() {

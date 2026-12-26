@@ -409,22 +409,29 @@ fn regular_code_does_not_create_native_objects() {
     );
 }
 
-fn suite_passes(flags: &[&str]) {
-    let dir = tempfile::tempdir().expect("a directory");
+/// Copies the suite of the memory package and its programs to `dir`.
+fn copy_suite(dir: &Path) {
     let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/perry-native/test");
-    std::fs::create_dir_all(dir.path().join("programs")).expect("a directory");
+    std::fs::create_dir_all(dir.join("programs")).expect("a directory");
     for folder in ["", "programs"] {
         for file in std::fs::read_dir(tests.join(folder)).expect("the suite") {
             let file = file.expect("a file");
             if file.path().is_file() {
-                let target = dir.path().join(folder).join(file.file_name());
+                let target = dir.join(folder).join(file.file_name());
                 std::fs::copy(file.path(), target).expect("copy a test");
             }
         }
     }
+}
+
+fn suite_passes(flags: &[&str]) {
+    let dir = tempfile::tempdir().expect("a directory");
+    copy_suite(dir.path());
     let compiled = compile_with(dir.path(), &[("main.ts", "import \"./suite.ts\"\n")], flags);
     assert!(compiled.status.success(), "{compiled:?}");
+    // The suite makes its file where it runs.
     let ran = Command::new(dir.path().join("main_bin"))
+        .current_dir(dir.path())
         .output()
         .expect("run the suite");
     let output = String::from_utf8_lossy(&ran.stdout);
@@ -895,6 +902,192 @@ export function f(n: u32): u32 {
     }
 }
 
+/// Compiles with `--native-sanitize`; `None` where no clang with the library
+/// of the sanitizer links programs, which the compiler says.
+fn compile_watched(dir: &Path, files: &[(&str, &str)], sanitizer: &str) -> Option<()> {
+    let compiled = compile_with(dir, files, &["--native-sanitize", sanitizer]);
+    let errors = String::from_utf8_lossy(&compiled.stderr);
+    if errors.contains("needs clang and its sanitizer libraries") {
+        eprintln!("skipped: {errors}");
+        return None;
+    }
+    assert!(compiled.status.success(), "{compiled:?}");
+    Some(())
+}
+
+/// Runs a program built with a sanitizer. Only native code is watched, so what
+/// the runtime still holds when the program ends is no finding.
+fn run_watched(program: &Path, arguments: &[&str]) -> (bool, String, String) {
+    let ran = Command::new(program)
+        .args(arguments)
+        .env("ASAN_OPTIONS", "detect_leaks=0")
+        .env_remove("TSAN_OPTIONS")
+        .output()
+        .expect("run the program");
+    let output = String::from_utf8_lossy(&ran.stdout).into_owned();
+    let errors = String::from_utf8_lossy(&ran.stderr).into_owned();
+    (ran.status.success(), output, errors)
+}
+
+/// Mistakes that two threads make together, and the same work without them.
+const MISTAKES: &str = "\"use native\"
+import { alloc, free, join, thread, u32 } from \"@perryts/native\"
+class Item { x: u32 = 1 }
+class Job { item: Item | null = null; values: Uint32Array | null = null; at: u32 = 3; count: u32 = 0; times: u32 = 1000 }
+function count(job: Job): void { for (let i = 0; i < job.times; i++) job.count = job.count + 1 }
+function countSafely(job: Job): void { const values = job.values; if (values !== null) { for (let i = 0; i < job.times; i++) Atomics.add(values, 0, 1) } }
+function release(job: Job): void { const item = job.item; if (item !== null) free(item) }
+function read(job: Job): void { const item = job.item; if (item !== null) job.count = job.count + item.x }
+function store(job: Job): void { const values = job.values; if (values !== null) values[job.at] = 7 }
+export function f(n: u32): u32 {
+  const job = new Job()
+  const item = new Item()
+  const values = alloc(u32, 4)
+  job.item = item
+  job.values = values
+  if (n === 1) { const a = thread(count, job); const b = thread(count, job); join(a); join(b) }
+  if (n === 2) { join(thread(release, job)); join(thread(read, job)); return n }
+  if (n === 3) { join(thread(release, job)); join(thread(release, job)); return n }
+  if (n === 4) job.at = 4
+  const a = thread(countSafely, job)
+  const b = thread(countSafely, job)
+  join(a)
+  join(b)
+  join(thread(read, job))
+  join(thread(store, job))
+  const total = values[0] + values[3] + job.count
+  join(thread(release, job))
+  free(values)
+  free(job)
+  return total
+}
+";
+
+/// `f(n)` of [`MISTAKES`], built with `sanitizer`: 20 runs without a mistake
+/// report nothing, and 20 runs of each case report what the case names, in the
+/// function that makes the mistake.
+fn a_sanitizer_reports(sanitizer: &str, cases: &[(&str, &str, &str)]) {
+    let main = "import { f } from \"./native.ts\"\nconsole.log(f(Number(process.argv[2])))\n";
+    let dir = tempfile::tempdir().expect("a directory");
+    let files = [("native.ts", MISTAKES), ("main.ts", main)];
+    if compile_watched(dir.path(), &files, sanitizer).is_none() {
+        return;
+    }
+    let program = dir.path().join("main_bin");
+    for _ in 0..20 {
+        let clean = run_watched(&program, &["0"]);
+        assert_eq!(clean, (true, "2008\n".to_string(), String::new()));
+        for (case, report, function) in cases {
+            let (succeeded, _, errors) = run_watched(&program, &[case]);
+            assert!(!succeeded, "{case}: {errors}");
+            assert!(errors.contains(report), "{case}: {errors}");
+            // A report names functions where the system has a symbolizer for
+            // it, and addresses where it has none.
+            if errors.contains("perry_native_") {
+                assert!(errors.contains(function), "{case}: {errors}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_thread_sanitizer_reports_two_threads_on_one_field() {
+    a_sanitizer_reports(
+        "thread",
+        &[("1", "ThreadSanitizer: data race", "native_ts__count")],
+    );
+}
+
+#[test]
+fn the_address_sanitizer_reports_memory_that_is_not_the_programs() {
+    a_sanitizer_reports(
+        "address",
+        &[
+            (
+                "2",
+                "AddressSanitizer: heap-use-after-free",
+                "native_ts__read",
+            ),
+            (
+                "3",
+                "AddressSanitizer: attempting double-free",
+                "native_ts__release",
+            ),
+            (
+                "4",
+                "AddressSanitizer: heap-buffer-overflow",
+                "native_ts__store",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn a_sanitizer_finds_nothing_in_programs_that_are_right() {
+    for sanitizer in ["thread", "address"] {
+        // Threads, in a program of a regular and a native file.
+        let dir = tempfile::tempdir().expect("a directory");
+        let files = [("threads.ts", THREADS), ("main.ts", THREADS_MAIN)];
+        if compile_watched(dir.path(), &files, sanitizer).is_none() {
+            return;
+        }
+        let ran = run_watched(&dir.path().join("main_bin"), &[]);
+        assert_eq!(ran, (true, THREADS_EXPECTED.to_string(), String::new()));
+        // The suite of the memory package.
+        let dir = tempfile::tempdir().expect("a directory");
+        copy_suite(dir.path());
+        let files = [("main.ts", "import \"./suite.ts\"\n")];
+        compile_watched(dir.path(), &files, sanitizer).expect("the same compiler");
+        let (succeeded, output, errors) = run_watched(&dir.path().join("main_bin"), &[]);
+        assert!(succeeded, "{sanitizer}: {output}{errors}");
+        assert!(output.contains(" passed, 0 failed"), "{output}");
+        assert_eq!(errors, "", "{sanitizer}");
+    }
+}
+
+#[test]
+fn a_sanitizer_is_for_programs_of_this_system() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let native = "\"use native\"\nexport function half(n: number): number { return n / 2 }\n";
+    let files = [
+        (
+            "main.ts",
+            "import { half } from \"./half.ts\"\nconsole.log(half(9))\n",
+        ),
+        ("half.ts", native),
+    ];
+    for (flags, reason) in [
+        (
+            &["--native-sanitize", "thread", "--native-debug"][..],
+            "--native-sanitize thread cannot be combined with --native-debug",
+        ),
+        (
+            &["--native-sanitize", "address", "--target", "linux-aarch64"],
+            "--native-sanitize address builds a program for this system only",
+        ),
+        (
+            &["--native-sanitize", "address", "--target", "windows"],
+            "--native-sanitize address is not available for Windows yet",
+        ),
+        (
+            &["--native-sanitize", "thread", "--output-type", "cdylib"],
+            "--native-sanitize thread is for programs",
+        ),
+        (
+            &["--native-sanitize", "thread", "--output-type", "cstaticlib"],
+            "--native-sanitize thread is for programs",
+        ),
+    ] {
+        let compiled = compile_with(dir.path(), &files, flags);
+        let output = String::from_utf8_lossy(&compiled.stderr);
+        assert!(!compiled.status.success(), "{flags:?}: {output}");
+        assert!(output.contains(reason), "{flags:?}: {output}");
+    }
+    // Any other name is no sanitizer.
+    let compiled = compile_with(dir.path(), &files, &["--native-sanitize", "memory"]);
+    assert!(!compiled.status.success(), "{compiled:?}");
+}
+
 #[test]
 fn a_thread_starts_in_no_regular_function() {
     let native = "\"use native\"
@@ -962,4 +1155,169 @@ fn threads_compile_for_another_system_but_not_for_windows() {
         output.contains("`thread` and `join` of native files are not available for Windows yet"),
         "{output}"
     );
+}
+
+const FILES: &str = include_str!("../../../packages/perry-native/test/programs/files.ts");
+const FILES_MAIN: &str = include_str!("fixtures/native_c/main.ts");
+/// What Node prints for `main.ts`, where the functions work on `node:fs`:
+/// node --conditions=perry main.ts <folder>
+const FILES_EXPECTED: &str = include_str!("fixtures/native_c/expected.txt");
+const FILES_IN_C: &str = include_str!("fixtures/native_c/files.c");
+
+/// Runs a program with a new folder for its file, which it leaves empty.
+fn run_in_scratch(dir: &Path, program: &str) -> Output {
+    let scratch = dir.join("scratch");
+    std::fs::create_dir_all(&scratch).expect("a folder for the file");
+    let ran = Command::new(dir.join(program))
+        .arg(&scratch)
+        .output()
+        .expect("run the program");
+    let left = std::fs::read_dir(&scratch).expect("the folder").count();
+    assert_eq!(left, 0, "{ran:?}");
+    ran
+}
+
+#[test]
+fn c_functions_give_what_node_and_c_give() {
+    let files = [("files.ts", FILES), ("main.ts", FILES_MAIN)];
+    for flags in [&[][..], &["--native-debug"]] {
+        let dir = tempfile::tempdir().expect("a directory");
+        let compiled = compile_with(dir.path(), &files, flags);
+        assert!(compiled.status.success(), "{flags:?}: {compiled:?}");
+        let ran = run_in_scratch(dir.path(), "main_bin");
+        assert_eq!(String::from_utf8_lossy(&ran.stderr), "", "{flags:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&ran.stdout),
+            FILES_EXPECTED,
+            "{flags:?}"
+        );
+        assert!(ran.status.success(), "{flags:?}: {ran:?}");
+    }
+    // The same program in C.
+    if Command::new("cc").arg("--version").output().is_err() {
+        eprintln!("skipped: there is no `cc` here");
+        return;
+    }
+    let dir = tempfile::tempdir().expect("a directory");
+    std::fs::write(dir.path().join("files.c"), FILES_IN_C).expect("write the C program");
+    let built = Command::new("cc")
+        .current_dir(dir.path())
+        .args(["-O1", "files.c", "-o", "files_c"])
+        .output()
+        .expect("run cc");
+    assert!(built.status.success(), "{built:?}");
+    let ran = run_in_scratch(dir.path(), "files_c");
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), FILES_EXPECTED);
+}
+
+#[test]
+fn a_c_function_nothing_defines_is_named_with_its_declaration() {
+    let native = "\"use native\"
+import { type i32, type i64, type u64 } from \"@perryts/native\"
+declare function pwritee(fd: i32, bytes: Uint8Array, n: u64, at: i64): i64
+export function f(bytes: Uint8Array): i64 { return pwritee(1, bytes, 0n, 0n) }
+";
+    let main = "import { f } from \"./native.ts\"\nconsole.log(f(new Uint8Array(1)))\n";
+    let message = refusal(&[("native.ts", native), ("main.ts", main)]);
+    assert!(
+        message.contains("`pwritee` is declared as a C function at native.ts:3:1,"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_declared_c_function_takes_numbers_and_addresses_only() {
+    let main = "import { g } from \"./native.ts\"\nconsole.log(g())\n";
+    for (declaration, needle) in [
+        (
+            "declare function puts(text: string): i32",
+            "takes and returns no string",
+        ),
+        (
+            "declare function atexit(run: () => void): i32",
+            "takes and returns no function",
+        ),
+        (
+            "declare function mktime(time: Date): i64",
+            "`Date` is not a type a native file declares or imports",
+        ),
+    ] {
+        let native = format!(
+            "\"use native\"\nimport {{ type i32, type i64 }} from \"@perryts/native\"\n\
+             {declaration}\nexport function g(): i32 {{ return 1 }}\n"
+        );
+        let message = refusal(&[("native.ts", &native), ("main.ts", main)]);
+        assert!(message.contains(needle), "{declaration}: {message}");
+        assert!(message.contains("native.ts:3:"), "{declaration}: {message}");
+    }
+}
+
+#[test]
+fn a_debug_build_checks_what_a_c_function_gets() {
+    let native = "\"use native\"
+import { alloc, free, type i32, type u32, type u64, u8 } from \"@perryts/native\"
+import { close, creat, pwrite, unlink } from \"@perryts/native/c\"
+class Item { x: u32 = 1 }
+declare function memcmp(a: Item, b: Item | null, n: u64): i32
+export function f(n: u32, path: Uint8Array): number {
+  const bytes = alloc(u8, 4)
+  const item = new Item()
+  if (n === 1) free(bytes)
+  if (n === 2) free(item)
+  const fd = creat(path, 0o644)
+  const wrote = pwrite(fd, bytes, 4n, 0n)
+  const same = memcmp(item, item, 4n)
+  close(fd)
+  unlink(path)
+  if (n !== 1) free(bytes)
+  if (n !== 2) free(item)
+  return Number(wrote) + same
+}
+";
+    let main = "import { f } from \"./native.ts\"
+const name = process.argv[3] + \"/scratch.bin\"
+const path = new Uint8Array(name.length + 1)
+for (let i = 0; i < name.length; i++) path[i] = name.charCodeAt(i)
+console.log(f(Number(process.argv[2]), path))
+";
+    let dir = tempfile::tempdir().expect("a directory");
+    let files = [("native.ts", native), ("main.ts", main)];
+    let compiled = compile_with(dir.path(), &files, &["--native-debug"]);
+    assert!(compiled.status.success(), "{compiled:?}");
+    let run = |case: &str| {
+        let ran = Command::new(dir.path().join("main_bin"))
+            .arg(case)
+            .arg(dir.path())
+            .output()
+            .expect("run the program");
+        let output = String::from_utf8_lossy(&ran.stdout).into_owned();
+        let errors = String::from_utf8_lossy(&ran.stderr).into_owned();
+        (ran.status.code(), output, errors)
+    };
+    assert_eq!(run("0"), (Some(0), "4\n".to_string(), String::new()));
+    for (case, lines) in [("1", [12, 7, 9]), ("2", [13, 8, 10])] {
+        let (code, output, errors) = run(case);
+        assert_eq!((code, output.as_str()), (Some(1), ""), "{case}: {errors}");
+        assert!(
+            errors.contains("used after it was freed"),
+            "{case}: {errors}"
+        );
+        let named: Vec<u32> = errors
+            .split("native.ts:")
+            .skip(1)
+            .filter_map(|rest| rest.split(':').next()?.parse().ok())
+            .collect();
+        assert_eq!(named, lines, "{case}: {errors}");
+    }
+}
+
+#[test]
+fn regular_code_does_not_call_a_declared_c_function() {
+    let main = "import { close } from \"@perryts/native/c\"\nconsole.log(close(-1))\n";
+    let message = refusal(&[("main.ts", main)]);
+    assert!(
+        message.contains("`close` is a C function that the native file"),
+        "{message}"
+    );
+    assert!(message.contains("only a native file calls it"), "{message}");
 }

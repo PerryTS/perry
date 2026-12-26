@@ -91,16 +91,7 @@ impl Model {
                 self.enum_key_any(o, w, site);
             }
             let up = self.proto_node(t);
-            self.cons(
-                up,
-                Cons::EnumKeyStore {
-                    o,
-                    src: w,
-                    site,
-                    from: Some(t),
-                    copy: Some(c),
-                },
-            );
+            self.cons(up, Cons::enum_key_store(o, w, site, Some(t), Some(c)));
         }
     }
 

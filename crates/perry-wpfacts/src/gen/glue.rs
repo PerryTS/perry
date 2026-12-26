@@ -73,7 +73,7 @@ impl<'a> Gen<'a> {
             if hidden && !accessor {
                 self.m.hidden_data_defines.insert(site);
             }
-            let c = Cons::DefineAnyKey {
+            let c = self.m.define_rule(crate::model::DefineAny {
                 o,
                 key: kn,
                 value: v,
@@ -83,7 +83,7 @@ impl<'a> Gen<'a> {
                 reason: r,
                 accessor,
                 desc: NO_NODE,
-            };
+            });
             for n in [o, kn, get, set] {
                 self.m.cons(n, c);
             }
@@ -213,7 +213,7 @@ impl<'a> Gen<'a> {
                     site,
                     subj: NO_NODE,
                     region: self.region(),
-                    copy: None,
+                    copy: None.into(),
                 },
             );
         }

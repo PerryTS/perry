@@ -9,10 +9,52 @@
 //! Split out of `class_constructors.rs` to keep that file under the 2,000-line
 //! CI gate.
 
+/// The prototype object of declared class `class_id`, when this agent built
+/// it. Only compiled members ask, so the class has a declaration and
+/// `class_decl_prototype_value` would answer with the same link.
+#[inline]
+fn built_declared_home(class_id: u32) -> Option<f64> {
+    let proto = super::class_registry::class_decl_prototype_object(class_id);
+    (!proto.is_null()).then(|| crate::value::js_nanbox_pointer(proto as i64))
+}
+
+/// [`js_class_method_home`] of an instance member whose home object exists:
+/// `owner` is a class value, or a method's function object, which holds its
+/// class value in capture zero. Builds nothing.
+#[inline]
+unsafe fn built_instance_home(owner: f64) -> Option<f64> {
+    let mut class = owner;
+    for _ in 0..2 {
+        let header = crate::value::addr_class::pointer_value_header(class.to_bits())?;
+        if header.gc_flags & crate::gc::GC_FLAG_FORWARDED != 0 {
+            return None;
+        }
+        let ptr = (class.to_bits() & crate::value::POINTER_MASK) as usize;
+        if header.obj_type != crate::gc::GC_TYPE_CLOSURE {
+            return super::class_registry::is_class_object_value(class).then(|| {
+                f64::from_bits(
+                    super::field_get_set::class_object_prototype_value(ptr as *const _).bits(),
+                )
+            });
+        }
+        let closure = ptr as *const crate::closure::ClosureHeader;
+        if let Some(class_id) = super::class_value::class_closure_id_unchecked(closure) {
+            return built_declared_home(class_id);
+        }
+        class = crate::closure::js_closure_get_capture_f64(closure, 0);
+    }
+    None
+}
+
 /// Convert a method's retained lexical class owner to its home object.
 /// The caller selects instance versus static; the receiver never participates.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_class_method_home(mut owner: f64, is_static: i32) -> f64 {
+    if is_static == 0 {
+        if let Some(home) = built_instance_home(owner) {
+            return home;
+        }
+    }
     // The explicit owner ABI accepts the selected callable or its lexical
     // class. Constructor/class shape identity distinguishes the two; method
     // objects retain their class in capture zero. No receiver/name lookup.
@@ -109,8 +151,14 @@ pub(super) unsafe fn super_call_with_lookup(
 /// construction, else of the class.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_class_constructor_home(class_id: u32) -> f64 {
-    let owner = super::class_registry::evaluation_heritage::active_class_evaluation_value(class_id)
-        .unwrap_or_else(|| super::class_value::class_value(class_id));
+    let active =
+        super::class_registry::evaluation_heritage::active_class_evaluation_value(class_id);
+    if active.is_none() {
+        if let Some(home) = built_declared_home(class_id) {
+            return home;
+        }
+    }
+    let owner = active.unwrap_or_else(|| super::class_value::class_value(class_id));
     js_class_method_home(owner, 0)
 }
 
