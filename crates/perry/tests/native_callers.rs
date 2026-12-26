@@ -76,6 +76,80 @@ fn library(dir: &Path, kind: Kind) {
     assert!(dir.join("calc.h").exists(), "{compiled:?}");
 }
 
+/// A library whose function starts 8 threads and joins them.
+const POOL: &str = include_str!("fixtures/native_callers/pool.ts");
+const POOL_CALLER: &str = include_str!("fixtures/native_callers/pool_caller.c");
+/// What `fixtures/native_callers/pool_expected.mjs` prints: Node calls
+/// `pool.ts` as the caller does on one thread.
+const POOL_EXPECTED: &str = include_str!("fixtures/native_callers/pool_expected.txt");
+
+/// A C program calls the library with threads, built as `kind`: on one
+/// thread, then from 16 threads at once with one counter for all.
+fn c_calls_the_library_with_threads(kind: Kind) {
+    if !has_tool("cc") {
+        return;
+    }
+    let dir = tempfile::tempdir().expect("a directory");
+    let dir = dir.path();
+    std::fs::write(dir.join("pool.ts"), POOL).expect("write pool.ts");
+    std::fs::write(dir.join("pool_caller.c"), POOL_CALLER).expect("write the caller");
+    install_memory_package(dir);
+    let output_type = match kind {
+        Kind::Shared => "cdylib",
+        Kind::Static => "cstaticlib",
+    };
+    let compiled = Command::new(env!("CARGO_BIN_EXE_perry"))
+        .current_dir(dir)
+        .args(["compile", "pool.ts", "--output-type", output_type])
+        .arg("--no-cache")
+        .output()
+        .expect("run perry compile");
+    assert!(compiled.status.success(), "{compiled:?}");
+    let header = std::fs::read_to_string(dir.join("pool.h")).expect("the header");
+    assert!(
+        header.contains("uint32_t sumOn8(uint32_t *values, "),
+        "{header}"
+    );
+    let rpath = format!("-Wl,-rpath,{}", dir.to_str().expect("a name in UTF-8"));
+    let mut cc = Command::new("cc");
+    cc.current_dir(dir)
+        .args(["-std=c11", "-Wall", "-Wextra", "-Werror", "-pedantic"])
+        .args(["-pthread", "-O1", "pool_caller.c"]);
+    match kind {
+        Kind::Shared => cc.args(["-L.", "-lpool", rpath.as_str()]),
+        Kind::Static => cc.args(["libpool.a", "-lm"]),
+    };
+    cc.args(["-o", "pool_caller"]);
+    build(cc, "cc");
+    let run = |mode: &str, rounds: u32| {
+        let ran = Command::new(dir.join("pool_caller"))
+            .args([mode, &rounds.to_string()])
+            .output()
+            .expect("run the caller");
+        assert_eq!(ran.status.code(), Some(0), "{ran:?}");
+        String::from_utf8_lossy(&ran.stdout).into_owned()
+    };
+    assert_eq!(run("one", 0), POOL_EXPECTED);
+    // 16 callers, 8 threads of the library for each call: 100 calls each
+    // start 12,800 threads, and every value adds one to the counter.
+    let rounds = 100;
+    let shared = (3 + 16 * rounds) * 8000;
+    assert_eq!(
+        run("threads", rounds),
+        format!("{POOL_EXPECTED}threads 16 wrong 0\nshared {shared}\n")
+    );
+}
+
+#[test]
+fn c_calls_a_shared_library_that_starts_threads() {
+    c_calls_the_library_with_threads(Kind::Shared);
+}
+
+#[test]
+fn c_calls_a_static_library_that_starts_threads() {
+    c_calls_the_library_with_threads(Kind::Static);
+}
+
 fn shared_library_name() -> &'static str {
     match cfg!(target_vendor = "apple") {
         true => "libcalc.dylib",

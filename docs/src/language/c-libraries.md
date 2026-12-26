@@ -92,6 +92,7 @@ Two things follow from the names being the C names:
 | `Structs<Point>` parameter `p` | `struct Point *p, uint32_t p_length` |
 | a `Uint32Array` field | `struct perry_array_u32`: `uint32_t *data`, then `uint32_t length` |
 | `Arena` | `struct perry_arena *`, contents not shown |
+| `Thread` | `struct perry_thread *`, contents not shown |
 | `export const LIMIT = 64` | `#define LIMIT 64` |
 | no result | `void` |
 
@@ -195,13 +196,18 @@ program ends.
 
 ## Threads
 
-Loading the library runs no code. It has no locks and no hidden state, so any
-number of threads can call it at the same time as long as they work on different
-objects and arrays.
+Loading the library runs no code, and the library has no lock, no thread and no
+state that your TypeScript does not create. So any number of threads can call it
+at the same time as long as they work on different objects and arrays.
 
 A top-level `let` of a native file is one piece of memory for all threads, like a
 global variable in C, and so is an object that two threads share. The library
-does not protect them: the caller uses a lock. A `const` is always safe.
+does not protect them: the caller uses a lock, or the library uses `Atomics`. A
+`const` is always safe.
+
+A library can start [threads](native-files.md#threads) of its own. Do not unload
+a library whose threads still run. A program that links the static library on
+Linux links with `-pthread` if the library has threads.
 
 ## Which processors
 

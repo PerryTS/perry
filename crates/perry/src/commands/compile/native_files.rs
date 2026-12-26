@@ -216,6 +216,8 @@ pub(crate) struct Compiled {
     pub functions: Vec<String>,
     /// The C header of a library.
     pub header: Option<String>,
+    /// The code starts a thread or waits for one.
+    pub has_threads: bool,
 }
 
 /// Compiles the native files, to a C library if `library` says which.
@@ -230,16 +232,20 @@ fn compile(
     }
     let module = native_mode::lower_program(&sources(ctx), library)
         .map_err(|error| located_in(ctx, error))?;
+    if module.has_threads && triple.contains("windows") {
+        bail!("`thread` and `join` of native files are not available for Windows yet");
+    }
     let ir = perry_codegen::native_mode::emit(&module, &triple);
     let object =
         perry_codegen::linker::compile_native_mode_object(ir, target.and(Some(triple.as_str())))
             .context("compiling the native files")?;
-    check_symbols(&object, ctx.native_debug)?;
+    check_symbols(&object, ctx.native_debug, module.has_threads)?;
     let c_functions = module.functions.into_iter().filter(|f| f.is_c_function);
     Ok(Compiled {
         object,
         functions: c_functions.map(|f| f.symbol).collect(),
         header: module.header,
+        has_threads: module.has_threads,
     })
 }
 
@@ -322,7 +328,10 @@ fn only_native_files(ctx: &CompilationContext, entry: &Path) -> Result<()> {
 
 /// Why no function of a C library can have this name, if something else has it.
 fn taken(name: &str) -> Option<&'static str> {
-    if C_FUNCTIONS.contains(&name) || DEBUG_FUNCTIONS.contains(&name) {
+    let is_c_function = C_FUNCTIONS.contains(&name)
+        || DEBUG_FUNCTIONS.contains(&name)
+        || THREAD_FUNCTIONS.contains(&name);
+    if is_c_function {
         Some("a function of the C library")
     } else if name == "main" {
         Some("the function a program starts with")
@@ -376,9 +385,20 @@ const C_FUNCTIONS: [&str; 19] = [
 /// What the memory of a debug build needs as well.
 const DEBUG_FUNCTIONS: [&str; 4] = ["realloc", "atexit", "exit", "dprintf"];
 
+/// What `thread` and `join` need.
+const THREAD_FUNCTIONS: [&str; 2] = ["pthread_create", "pthread_join"];
+
+/// Whether an object of native files may need this name from outside.
+fn is_known_symbol(name: &str, is_debug: bool, has_threads: bool) -> bool {
+    name.is_empty()
+        || C_FUNCTIONS.contains(&name)
+        || (is_debug && DEBUG_FUNCTIONS.contains(&name))
+        || (has_threads && THREAD_FUNCTIONS.contains(&name))
+}
+
 /// Native code calls only native code: anything else an object needs would
 /// bring in the runtime.
-fn check_symbols(object: &[u8], is_debug: bool) -> Result<()> {
+fn check_symbols(object: &[u8], is_debug: bool, has_threads: bool) -> Result<()> {
     let object = object::File::parse(object)?;
     let is_macho = object.format() == object::BinaryFormat::MachO;
     for symbol in object.symbols().filter(|symbol| symbol.is_undefined()) {
@@ -387,10 +407,7 @@ fn check_symbols(object: &[u8], is_debug: bool) -> Result<()> {
             true => name.strip_prefix('_').unwrap_or(name),
             false => name,
         };
-        let is_known = name.is_empty()
-            || C_FUNCTIONS.contains(&name)
-            || (is_debug && DEBUG_FUNCTIONS.contains(&name));
-        if !is_known {
+        if !is_known_symbol(name, is_debug, has_threads) {
             bail!("native code must not need `{name}`; this is an error in Perry");
         }
     }
@@ -399,7 +416,23 @@ fn check_symbols(object: &[u8], is_debug: bool) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::native_triple;
+    use super::{is_known_symbol, native_triple, taken};
+
+    #[test]
+    fn only_a_program_with_threads_may_need_the_functions_for_them() {
+        for name in ["pthread_create", "pthread_join"] {
+            assert!(is_known_symbol(name, false, true), "{name}");
+            assert!(!is_known_symbol(name, false, false), "{name}");
+            assert!(!is_known_symbol(name, true, false), "{name}");
+            // No function of a C library can have such a name.
+            assert_eq!(taken(name), Some("a function of the C library"));
+        }
+        for name in ["pthread_detach", "pthread_mutex_lock", "pthread_self"] {
+            assert!(!is_known_symbol(name, true, true), "{name}");
+        }
+        assert!(is_known_symbol("malloc", false, false));
+        assert!(!is_known_symbol("realloc", false, true));
+    }
 
     #[test]
     fn names_of_64_bit_targets_have_native_mode() {

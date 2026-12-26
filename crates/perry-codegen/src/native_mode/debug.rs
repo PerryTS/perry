@@ -108,7 +108,9 @@ pub(super) fn function(callee: Callee) -> Option<&'static str> {
         Callee::ArenaAllocate => "call ptr @perry.debug_arena_allocate",
         Callee::CheckMemory => "call ptr @perry.debug_check",
         Callee::Free | Callee::FreeArena => "call void @perry.debug_free",
-        Callee::Function(_) | Callee::Move => return None,
+        Callee::Function(_) | Callee::Move | Callee::StartThread(_) | Callee::JoinThread => {
+            return None
+        }
     })
 }
 

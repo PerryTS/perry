@@ -448,6 +448,12 @@ impl<'a> Body<'a> {
                 object.kind.name()
             );
         }
+        if object.kind == Kind::Memory(Scalar::Thread) {
+            lower_bail!(
+                self.span(),
+                "`free` takes memory; a thread is done with once `join` returns"
+            );
+        }
         Ok((self.release(object), None))
     }
 

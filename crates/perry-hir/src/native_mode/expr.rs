@@ -1261,6 +1261,7 @@ impl<'a> Body<'a> {
             if let Expr::ExternFuncRef { name, .. } = &**callee {
                 match self.file.memory_functions.get(name).map(String::as_str) {
                     Some("free") => return self.free(args),
+                    Some("join") => return self.join(args),
                     Some(_) => {
                         lower_bail!(self.span(), "`{name}` is not available in native code yet")
                     }

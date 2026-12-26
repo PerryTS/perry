@@ -58,6 +58,7 @@ fn link_command(
     object: &Path,
     list: &Path,
     output: &Path,
+    has_threads: bool,
 ) -> Result<Command> {
     let name = output.file_name().context("the library needs a name")?;
     let mut command = Command::new("cc");
@@ -84,6 +85,10 @@ fn link_command(
         // The math functions are in a library of their own, which is only
         // named when the code calls one.
         command.args(["-Wl,-z,defs", "-Wl,--as-needed", "-lm"]);
+        if has_threads {
+            // So were the functions for threads before glibc 2.34.
+            command.arg("-lpthread");
+        }
     }
     // The names of the functions inside are of no use to a caller.
     command.arg("-Wl,-x");
@@ -244,7 +249,8 @@ pub(super) fn build(
     let list = directory.path().join("exports");
     fs::write(&list, export_list(&functions, triple.contains("-apple-")))
         .context("writing the list of exports")?;
-    let mut command = link_command(&triple, target, &object_path, &list, &output)?;
+    let has_threads = library.has_threads;
+    let mut command = link_command(&triple, target, &object_path, &list, &output, has_threads)?;
     let status = tool_output::run_internal_tool(&mut command, verbose)?;
     if !status.success() {
         bail!("Linking the library failed");
@@ -278,7 +284,7 @@ mod tests {
         let (object, list) = (Path::new("a.o"), Path::new("list"));
         let output = Path::new("out/libcalc.so");
         let triple = "x86_64-unknown-linux-gnu";
-        let command = link_command(triple, None, object, list, output).expect("a command");
+        let command = link_command(triple, None, object, list, output, false).expect("a command");
         let arguments = arguments(&command).join(" ");
         assert!(arguments.starts_with("-shared a.o -Xlinker -soname -Xlinker libcalc.so "));
         assert!(arguments.contains(" -Xlinker --version-script=list "));
@@ -290,15 +296,32 @@ mod tests {
     }
 
     #[test]
+    fn only_an_elf_library_with_threads_names_the_library_for_them() {
+        let (object, list) = (Path::new("a.o"), Path::new("list"));
+        let output = Path::new("out/libcalc.so");
+        let link = |has_threads| {
+            let triple = "x86_64-unknown-linux-gnu";
+            let command = link_command(triple, None, object, list, output, has_threads);
+            arguments(&command.expect("a command")).join(" ")
+        };
+        assert!(!link(false).contains("pthread"));
+        let arguments = link(true);
+        assert!(arguments.contains(" -lpthread "), "{arguments}");
+        // After the object that needs it, and only kept if it does.
+        assert!(arguments.find("--as-needed") < arguments.find("-lpthread"));
+    }
+
+    #[test]
     fn an_apple_library_names_itself_and_allows_no_missing_symbol() {
         let (object, list) = (Path::new("a.o"), Path::new("list"));
         let output = Path::new("out/libcalc.dylib");
         let triple = "arm64-apple-macosx";
-        let command = link_command(triple, None, object, list, output).expect("a command");
+        let command = link_command(triple, None, object, list, output, true).expect("a command");
         let arguments = arguments(&command).join(" ");
         assert!(arguments.starts_with("-dynamiclib a.o -install_name @rpath/libcalc.dylib "));
         assert!(arguments.contains(" -exported_symbols_list list "));
         assert!(!arguments.contains("dynamic_lookup"));
+        assert!(!arguments.contains("pthread"));
         assert!(!arguments.contains("perry"));
     }
 

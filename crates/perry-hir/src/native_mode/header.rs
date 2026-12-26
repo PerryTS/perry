@@ -17,6 +17,10 @@ use crate::types::FuncId;
 /// The struct an arena is to C code, which never sees inside it.
 const ARENA: &str = "perry_arena";
 
+/// The struct a thread is to C code. No such struct exists: the address is
+/// the thread as the system names it.
+const THREAD: &str = "perry_thread";
+
 /// Names the header uses itself or takes from the headers it includes.
 const OWN_NAMES: &[&str] = &[
     "uint8_t", "uint16_t", "uint32_t", "uint64_t", "int8_t", "int16_t", "int32_t", "int64_t",
@@ -72,6 +76,7 @@ struct Header<'a> {
     classes: BTreeSet<u32>,
     arrays: BTreeSet<Array>,
     has_arena: bool,
+    has_thread: bool,
 }
 
 impl Header<'_> {
@@ -109,6 +114,7 @@ impl Header<'_> {
         match ty {
             Scalar::Pointer(class) => format!("struct {} *{name}", self.class(class)),
             Scalar::Arena => format!("struct {ARENA} *{name}"),
+            Scalar::Thread => format!("struct {THREAD} *{name}"),
             Scalar::Numbers(_) | Scalar::Structs(_) if is_field => {
                 format!("struct {} {name}", self.array_name(self.array(ty)))
             }
@@ -124,6 +130,7 @@ impl Header<'_> {
             None => "void ".to_string(),
             Some(Scalar::Pointer(class)) => format!("struct {} *", self.class(class)),
             Some(Scalar::Arena) => format!("struct {ARENA} *"),
+            Some(Scalar::Thread) => format!("struct {THREAD} *"),
             Some(number_type) => format!("{} ", number(number_type)),
         }
     }
@@ -143,6 +150,7 @@ impl Header<'_> {
     fn note(&mut self, ty: Scalar, is_field: bool, waiting: &mut Vec<u32>) {
         match ty {
             Scalar::Arena => self.has_arena = true,
+            Scalar::Thread => self.has_thread = true,
             Scalar::Pointer(class) | Scalar::Structs(class) => {
                 if self.classes.insert(class) {
                     waiting.push(class);
@@ -244,6 +252,7 @@ pub(super) fn text(
         classes: BTreeSet::new(),
         arrays: BTreeSet::new(),
         has_arena: false,
+        has_thread: false,
     };
     // Every name the header declares outside a struct, and those inside one.
     let mut used: HashSet<String> = HashSet::new();
@@ -392,6 +401,9 @@ pub(super) fn text(
     let mut declared = Vec::new();
     if header.has_arena {
         declared.push(ARENA.to_string());
+    }
+    if header.has_thread {
+        declared.push(THREAD.to_string());
     }
     declared.extend(header.classes.iter().map(|c| header.class(*c).to_string()));
     if !declared.is_empty() {

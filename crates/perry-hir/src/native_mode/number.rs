@@ -99,7 +99,8 @@ pub(super) enum Kind {
     Big(Range),
     /// The address of an object of a class; `None` for `null` itself.
     Object(Option<u32>),
-    /// `Scalar::Numbers`, `Scalar::Structs` or `Scalar::Arena`.
+    /// `Scalar::Numbers`, `Scalar::Structs`, `Scalar::Arena` or
+    /// `Scalar::Thread`.
     Memory(Scalar),
 }
 
@@ -134,6 +135,7 @@ impl Kind {
             Kind::Big(_) => "bigint",
             Kind::Object(_) => "reference",
             Kind::Memory(Scalar::Arena) => "arena",
+            Kind::Memory(Scalar::Thread) => "thread",
             Kind::Memory(_) => "array",
         }
     }
@@ -284,7 +286,7 @@ impl Typed {
         self.kind == Kind::Object(None)
     }
 
-    /// The address an object, an array or an arena has.
+    /// The address an object, an array or an arena has, or a thread.
     pub(super) fn address(self) -> Value {
         match self.value.machine() {
             Machine::Array => Value::Data(Box::new(self.value)),
