@@ -102,8 +102,9 @@ fn is_web_stream(value: &RuntimeHandle<'_>) -> bool {
         eos::has_method(value, crate::runtime_state_key!(b"getReader"))
             || eos::has_method(value, crate::runtime_state_key!(b"getWriter"))
     };
-    if object_ptr_from_value(value.get_nanbox_f64()).is_none() {
-        return eos::is_handle(value.get_nanbox_f64()) && has(value);
+    let raw = value.get_nanbox_f64();
+    if object_ptr_from_value(raw).is_none() && !eos::is_handle(raw) {
+        return false;
     }
     let scope = RuntimeHandleScope::new();
     let readable = crate::runtime_state_key!(b"readable").read_value(value.get_nanbox_f64());
