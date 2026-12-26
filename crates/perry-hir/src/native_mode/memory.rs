@@ -838,6 +838,10 @@ impl Body<'_> {
             );
         };
         if range == Range::new(0, 0) {
+            // The start of the array, after what the position does.
+            if position.constant().is_none() {
+                out.push(ir::Stmt::Do(position.value));
+            }
             return Ok(wide(0));
         }
         let position = self.keep_wide(position.to(Machine::I64), out);

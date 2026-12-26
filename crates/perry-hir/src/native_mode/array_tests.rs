@@ -155,6 +155,41 @@ fn array_methods_work_on_the_same_memory() {
 }
 
 #[test]
+fn a_position_that_is_zero_keeps_what_it_does() {
+    let stores = |body: &str| {
+        let text = text(&format!(
+            "export function f(a: Uint8Array, b: Uint8Array): number {{ {body} }}"
+        ));
+        text.matches("Store(").count()
+    };
+    for (call, count) in [
+        ("a.fill(1, (b[0] = 0))", 2),
+        ("a.fill(1, 2, (b[0] = 0) | 0)", 2),
+        ("a.fill(1, (b[0] = 0), (b[1]++ & 0))", 3),
+        ("a.copyWithin((b[0] = 0), 1)", 1),
+        ("a.copyWithin(1, (b[0] = 0))", 1),
+        ("a.copyWithin(1, (b[0] = 0), (b[1] = b[0]) & 0)", 2),
+    ] {
+        assert_eq!(stores(&format!("{call}; return 0")), count, "{call}");
+    }
+    for (call, count) in [
+        ("a.subarray((b[0] = 0))", 1),
+        ("a.subarray(1, (b[0] = 0))", 1),
+        ("a.subarray((b[0] = 0) | 0, (b[1]++ & 0) + 2)", 2),
+    ] {
+        assert_eq!(stores(&format!("return {call}.length")), count, "{call}");
+    }
+    // A zero that does nothing is no instruction.
+    let plain = text(
+        "export function f(a: Uint8Array): number {
+           a.fill(1, 0); a.copyWithin(0, 1)
+           return a.subarray(0).length
+         }",
+    );
+    assert!(!plain.contains("Do(Int"), "{plain}");
+}
+
+#[test]
 fn what_native_arrays_cannot_do_is_refused() {
     let with = |body: &str, needle| refuses(&format!("{SLOT}{body}"), needle);
     with(

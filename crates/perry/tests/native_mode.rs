@@ -501,6 +501,51 @@ for (const wrong of [new Uint32Array(1), new Uint8ClampedArray(1), new DataView(
 }
 
 #[test]
+fn a_position_of_an_array_method_does_what_it_says_once_and_in_order() {
+    let native = r#""use native"
+import { type u32 } from "@perryts/native"
+const ZERO: u32 = 0
+export function fill(a: Uint8Array, b: Uint8Array): number {
+  a.fill((b[0] = 9), ((b[1] = b[0]) & 0), (b[2] = b[1] + 1) & 0)
+  a.fill(1, (b[3] = ZERO), 2)
+  a.fill(2, 6, (b[4]++ & 0) + 8)
+  return b[0] * 100 + b[1] * 10 + b[2]
+}
+export function subarray(a: Uint8Array, b: Uint8Array): number {
+  const part = a.subarray((b[0] = 0), ((b[1] = b[0] + 2) & 0) + 3)
+  let sum = a.subarray(((b[2] = 0) | 0), 6).length + part.length
+  for (const x of a.subarray((b[3]++ & 0), (b[4] = 0))) sum += x
+  return sum
+}
+export function copyWithin(a: Uint8Array, b: Uint8Array): number {
+  a.copyWithin((b[0] = 0), ((b[1] = b[0] + 5) & 0) + 6, (b[2] = b[1] + 1) & 0)
+  a.copyWithin((b[3]++ & 0), 7)
+  a.copyWithin(2, (b[4] = ZERO), 1)
+  return a[0] * 100 + a[2]
+}
+export function plain(a: Uint8Array): number {
+  a.fill(3, 0); a.fill(4, 0, 2); a.copyWithin(0, 6); a.copyWithin(4, 0, 1)
+  return a.subarray(0).length + a.subarray(0, 3).length
+}
+"#;
+    let main = r#"import { fill, subarray, copyWithin, plain } from "./native.ts"
+const all: [string, (a: Uint8Array, b: Uint8Array) => number][] = [["fill", fill], ["subarray", subarray], ["copyWithin", copyWithin]]
+for (const [name, f] of all) {
+  const a = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]), b = new Uint8Array([7, 7, 7, 7, 7])
+  console.log(name, f(a, b), a.join(), b.join())
+}
+const a = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8])
+console.log(plain(a), a.join())
+"#;
+    let output = run(&[("native.ts", native), ("main.ts", main)]);
+    let expected = "fill 1000 1,1,3,4,5,6,2,2 9,9,10,0,8\n\
+        subarray 9 1,2,3,4,5,6,7,8 0,2,0,8,0\n\
+        copyWithin 808 8,2,8,4,5,6,7,8 0,5,6,8,0\n\
+        11 3,3,3,3,3,3,3,3\n";
+    assert_eq!(output, expected);
+}
+
+#[test]
 fn an_array_stays_in_native_code() {
     let refuses = |function: &str, message: &str| {
         let native = format!(
