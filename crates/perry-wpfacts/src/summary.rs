@@ -817,9 +817,7 @@ impl Model {
                 // The binding stands at the parameter's declaration (the
                 // position generation recorded for the parameter's node).
                 let saved = self.stop_top.as_mut().map(|s| {
-                    let at = s
-                        .origins
-                        .node_pos(p);
+                    let at = s.origins.node_pos(p);
                     std::mem::replace(&mut s.gen_pos, at)
                 });
                 self.edge(b, p);
