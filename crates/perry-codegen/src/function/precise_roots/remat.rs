@@ -95,7 +95,7 @@
 //! value costs one load of `@G` per *use*. The statepoint side is also where
 //! RS4GC's compile time goes (`__25747`: 142k → 3.66M instructions, 125 s).
 
-use std::collections::{HashMap, HashSet};
+use super::super::ir_line::{Body, Name, Op, Span, Ty};
 
 /// The "slot currently holds `@G`'s value" marker. In the reserved `0x7FFC`
 /// special-constant band beside `undefined`/`null`/`true`/`false`/hole/TDZ
@@ -103,13 +103,27 @@ use std::collections::{HashMap, HashSet};
 pub(crate) const REMAT_MARK: u64 = 0x7FFC_0000_0000_4D52;
 
 /// One slot's rematerialization.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Plan {
-    /// The backing global, sigil included (`@m_.str.3.handle`).
-    pub global: String,
+    /// The backing global (`@m_.str.3.handle`).
+    pub global: Name,
     /// The type the global is loaded as (`double` for a string handle, `i64`
     /// for a class-keys array pointer), exactly as the original load read it.
-    pub global_ty: &'static str,
+    pub global_ty: Ty,
+}
+
+/// The planned slots, by the slot's name.
+#[derive(Debug, Default)]
+pub(super) struct Plans(Vec<Option<Plan>>);
+
+impl Plans {
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub(super) fn get(&self, slot: Name) -> Option<Plan> {
+        self.0.get(slot.index()).copied().flatten()
+    }
 }
 
 /// Is `name` (no `@`) a string-literal handle global — `<mod>_.str.<N>.handle`,
@@ -146,29 +160,17 @@ pub(crate) fn is_rematerializable_global(name: &str) -> bool {
     is_string_handle_global(name) || is_class_keys_global(name)
 }
 
-fn is_local_name_char(c: char) -> bool {
-    c.is_alphanumeric() || c == '%' || c == '_' || c == '.'
-}
-
-fn value_ty(ty: &str) -> Option<&'static str> {
-    match ty {
-        "i64" => Some("i64"),
-        "double" => Some("double"),
-        _ => None,
-    }
-}
-
 /// The bit pattern of a constant store operand, or `None` if `v` is not a
 /// constant this pass understands. Only used to prove the constant is not the
 /// marker; every constant is non-heap by construction (addresses are runtime).
-fn constant_bits(ty: &str, v: &str) -> Option<u64> {
+fn constant_bits(ty: Ty, v: &str) -> Option<u64> {
     match ty {
-        "i64" => v
+        Ty::I64 => v
             .parse::<i64>()
             .map(|n| n as u64)
             .ok()
             .or_else(|| v.parse::<u64>().ok()),
-        "double" => {
+        Ty::Double => {
             if let Some(hex) = v.strip_prefix("0x") {
                 if hex.len() == 16 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
                     return u64::from_str_radix(hex, 16).ok();
@@ -181,74 +183,20 @@ fn constant_bits(ty: &str, v: &str) -> Option<u64> {
     }
 }
 
-/// `R = load T, ptr P` → `(R, T, P)`.
-fn parse_load(trimmed: &str) -> Option<(&str, &str, &str)> {
-    let (result, rest) = trimmed.split_once(" = load ")?;
-    if result.contains(' ') || !result.starts_with('%') {
-        return None;
-    }
-    let (ty, ptr) = rest.split_once(", ptr ")?;
-    let ptr = ptr.trim();
-    if ptr.contains(|c: char| c == ',' || c == ' ') {
-        return None;
-    }
-    Some((result, ty.trim(), ptr))
-}
-
-/// `store T V, ptr P` → `(T, V, P)`.
-fn parse_store(trimmed: &str) -> Option<(&str, &str, &str)> {
-    let rest = trimmed.strip_prefix("store ")?;
-    let (ty, rest) = rest.split_once(' ')?;
-    let (value, ptr) = rest.rsplit_once(", ptr ")?;
-    let ptr = ptr.trim();
-    if ptr.contains(|c: char| c == ',' || c == ' ') {
-        return None;
-    }
-    Some((ty, value.trim(), ptr))
-}
-
-fn parse_bind_ptr(trimmed: &str) -> Option<&str> {
-    let args =
-        crate::gc_call_effects::directive_args(trimmed, crate::gc_call_effects::SHADOW_SLOT_BIND)?;
-    let (_, ptr) = args.strip_prefix("i32 ")?.split_once(", ptr ")?;
-    Some(ptr.trim())
-}
-
 /// How a register was defined, in the two shapes a global-backed value can
 /// take between its load and its store.
-enum Def<'a> {
-    /// `load T, ptr @G` — `(T, "@G")`.
-    GlobalLoad(&'a str, &'a str),
+#[derive(Clone, Copy)]
+enum Def {
+    /// `load T, ptr @G`.
+    GlobalLoad(Ty, Name),
     /// `bitcast A %x to B` between `i64` and `double`.
-    Bitcast(&'a str),
+    Bitcast(Name),
 }
 
-fn parse_def(rhs: &str) -> Option<Def<'_>> {
-    if let Some(rest) = rhs.strip_prefix("load ") {
-        let (ty, ptr) = rest.split_once(", ptr ")?;
-        let ptr = ptr.trim();
-        let ty = value_ty(ty.trim())?;
-        if ptr.starts_with('@') && !ptr.contains(|c: char| c == ',' || c == ' ') {
-            return Some(Def::GlobalLoad(ty, ptr));
-        }
-        return None;
-    }
-    let rest = rhs.strip_prefix("bitcast ")?;
-    let (src_ty, rest) = rest.split_once(' ')?;
-    let (src, dst_ty) = rest.split_once(" to ")?;
-    if value_ty(src_ty).is_some() && value_ty(dst_ty.trim()).is_some() && src.starts_with('%') {
-        return Some(Def::Bitcast(src.trim()));
-    }
-    None
-}
-
-/// Follow bit-preserving casts back to a global load: `Some((T, "@G"))`.
-fn resolve_global<'a>(
-    defs: &HashMap<&'a str, Def<'a>>,
-    mut reg: &'a str,
-) -> Option<(&'a str, &'a str)> {
+/// Follow bit-preserving casts back to a global load: `Some((T, @G))`.
+fn resolve_global(defs: &[Option<Def>], mut reg: Name) -> Option<(Ty, Name)> {
     for _ in 0..8 {
-        match defs.get(reg)? {
+        match defs[reg.index()]? {
             Def::GlobalLoad(ty, g) => return Some((ty, g)),
             Def::Bitcast(src) => reg = src,
         }
@@ -258,188 +206,189 @@ fn resolve_global<'a>(
 
 /// Decide which of `root_ptrs` are backed by one immutable rooted global.
 /// Pure analysis; [`apply`] does the rewrite.
-pub(super) fn plan(lines: &[&str], root_ptrs: &[String]) -> HashMap<String, Plan> {
-    let roots: HashSet<&str> = root_ptrs.iter().map(String::as_str).collect();
-    if roots.is_empty() {
-        return HashMap::new();
+pub(super) fn plan(body: &Body, root_ptrs: &[Name]) -> Plans {
+    if root_ptrs.is_empty() {
+        return Plans::default();
     }
-    let mut defs: HashMap<&str, Def<'_>> = HashMap::new();
-    let mut stored_globals: HashSet<&str> = HashSet::new();
-    let mut disqualified: HashSet<&str> = HashSet::new();
-    // Per root: the store operands `(ty, value)`.
-    let mut stores: HashMap<&str, Vec<(&str, &str)>> = HashMap::new();
+    /// What the walk knows about a name.
+    #[derive(Clone, Copy, Default)]
+    struct Fact {
+        root: bool,
+        /// A root used in a way that keeps it a root.
+        disqualified: bool,
+        /// A global this function stores to.
+        stored: bool,
+    }
+    let mut facts = vec![Fact::default(); body.name_count()];
+    for root in root_ptrs {
+        facts[root.index()].root = true;
+    }
+    let mut defs: Vec<Option<Def>> = vec![None; body.name_count()];
+    // Every store into a root: `(root, type, value, value when a local)`.
+    let mut stores: Vec<(Name, Ty, Span, Option<Name>)> = Vec::new();
 
-    for line in lines {
-        let trimmed = line.trim();
-        if let Some((result, rhs)) = trimmed.split_once(" = ") {
-            if result.starts_with('%') && !result.contains(' ') {
-                if let Some(def) = parse_def(rhs) {
-                    defs.insert(result, def);
-                }
-            }
-        }
+    for line in body.lines() {
         // Classify the one root access this line may be. Each recognized shape
         // names its root exactly once, as the pointer operand.
-        let mut accessed: Option<&str> = None;
-        if let Some(ptr) = parse_bind_ptr(trimmed) {
-            accessed = roots.contains(ptr).then_some(ptr);
-        } else if let Some((ty, value, ptr)) = parse_store(trimmed) {
-            if ptr.starts_with('@') {
-                stored_globals.insert(ptr);
-            }
-            if roots.contains(ptr) {
-                if value_ty(ty).is_some() && !roots.contains(value) {
-                    stores.entry(ptr).or_default().push((ty, value));
-                    accessed = Some(ptr);
-                } else {
-                    disqualified.insert(ptr);
+        let mut accessed: Option<Name> = None;
+        match line.op {
+            Op::Load { ty, ptr } if ty.word().is_some() => {
+                accessed = Some(ptr);
+                if let (Some(result), Some(_)) = (line.result, body.global(ptr)) {
+                    defs[result.index()] = Some(Def::GlobalLoad(ty, ptr));
                 }
             }
-        } else if let Some((_, ty, ptr)) = parse_load(trimmed) {
-            if roots.contains(ptr) {
-                if value_ty(ty).is_some() {
-                    accessed = Some(ptr);
-                } else {
-                    disqualified.insert(ptr);
+            Op::WordCast { src, .. } => {
+                if let Some(result) = line.result {
+                    defs[result.index()] = Some(Def::Bitcast(src));
                 }
             }
-        } else if let Some((reg, rhs)) = trimmed.split_once(" = ") {
-            if roots.contains(reg) && matches!(rhs.trim(), "alloca i64" | "alloca double") {
-                accessed = Some(reg);
+            Op::Store {
+                ty,
+                value,
+                local,
+                ptr,
+            } => {
+                if body.global(ptr).is_some() {
+                    facts[ptr.index()].stored = true;
+                } else if facts[ptr.index()].root
+                    && ty.word().is_some()
+                    && !local.is_some_and(|value| facts[value.index()].root)
+                {
+                    stores.push((ptr, ty, value, local));
+                    accessed = Some(ptr);
+                }
             }
+            Op::ShadowBind { ptr, .. } => accessed = Some(ptr),
+            Op::Alloca(_) => accessed = line.result,
+            _ => {}
         }
         // Fail closed: any mention of a root beyond the one recognized access
         // (its address passed to a call, a GEP, a second operand, …).
-        let mut seen_access = false;
-        for tok in line.split(|c: char| !is_local_name_char(c)) {
-            if !roots.contains(tok) {
+        for mention in body.mentions(line) {
+            let fact = &mut facts[mention.name.index()];
+            if !fact.root {
                 continue;
             }
-            if Some(tok) == accessed && !seen_access {
-                seen_access = true;
+            if accessed == Some(mention.name) {
+                accessed = None;
                 continue;
             }
-            disqualified.insert(tok);
+            fact.disqualified = true;
         }
     }
 
-    let mut plans = HashMap::new();
-    for root in root_ptrs {
-        let root = root.as_str();
-        if disqualified.contains(root) {
+    let mut backing: Vec<Option<Plan>> = vec![None; body.name_count()];
+    for (root, ty, value, local) in stores {
+        let fact = &mut facts[root.index()];
+        if fact.disqualified {
             continue;
         }
-        let Some(root_stores) = stores.get(root) else {
-            continue;
-        };
-        let mut backing: Option<(&str, &str)> = None;
-        let mut ok = true;
-        for &(ty, value) in root_stores {
-            if value.starts_with('%') {
-                match resolve_global(&defs, value) {
-                    Some((gty, g))
-                        if is_rematerializable_global(&g[1..])
-                            && !stored_globals.contains(g)
-                            && backing.is_none_or(|(_, b)| b == g) =>
-                    {
-                        backing = Some((gty, g));
-                    }
-                    _ => {
-                        ok = false;
-                        break;
-                    }
+        let kept = match local {
+            Some(value) => match resolve_global(&defs, value) {
+                Some((global_ty, global))
+                    if body.global(global).is_some_and(is_rematerializable_global)
+                        && backing[root.index()].is_none_or(|plan| plan.global == global) =>
+                {
+                    backing[root.index()] = Some(Plan { global, global_ty });
+                    true
                 }
-            } else if constant_bits(ty, value).is_none_or(|bits| bits == REMAT_MARK) {
-                ok = false;
-                break;
-            }
-        }
-        if let (true, Some((gty, g))) = (ok, backing) {
-            plans.insert(
-                root.to_string(),
-                Plan {
-                    global: g.to_string(),
-                    global_ty: value_ty(gty).expect("parse_def only admits i64/double"),
-                },
-            );
-        }
+                _ => false,
+            },
+            None => constant_bits(ty, body.str(value)).is_some_and(|bits| bits != REMAT_MARK),
+        };
+        fact.disqualified = !kept;
     }
-    plans
+    let mut any = false;
+    for (slot, fact) in backing.iter_mut().zip(&facts) {
+        if fact.disqualified || slot.is_some_and(|plan| facts[plan.global.index()].stored) {
+            *slot = None;
+        }
+        any |= slot.is_some();
+    }
+    if any {
+        Plans(backing)
+    } else {
+        Plans::default()
+    }
 }
 
-fn mark_literal(ty: &str) -> String {
+fn mark_literal(ty: Ty) -> String {
     match ty {
-        "double" => format!("0x{REMAT_MARK:016X}"),
+        Ty::Double => format!("0x{REMAT_MARK:016X}"),
         _ => (REMAT_MARK as i64).to_string(),
     }
 }
 
-/// Rewrite every access to a planned slot (see the module docs) and return
-/// the new function text. Lines not touching a planned slot pass through.
-pub(super) fn apply(lines: &[&str], plans: &HashMap<String, Plan>) -> String {
-    let mut out =
-        String::with_capacity(lines.iter().map(|l| l.len() + 1).sum::<usize>() + plans.len() * 256);
+/// Rewrite every access to a planned slot (see the module docs). Lines not
+/// touching a planned slot stay as they are.
+pub(super) fn apply(body: &mut Body, plans: &Plans) {
     let mark_i64 = (REMAT_MARK as i64).to_string();
-    for line in lines {
-        let trimmed = line.trim();
-        if let Some((reg, rhs)) = trimmed.split_once(" = ") {
-            if plans.contains_key(reg) {
-                if let Some(ty) = rhs.trim().strip_prefix("alloca ").and_then(value_ty) {
-                    // mem2reg needs a dominating definition on read-before-store
-                    // paths, same reason the root form null-inits its slots.
-                    let zero = if ty == "double" { "0.0" } else { "0" };
-                    out.push_str(line);
-                    out.push('\n');
-                    out.push_str(&format!("  store {ty} {zero}, ptr {reg}\n"));
-                    continue;
-                }
-            }
-        }
-        if let Some((ty, value, ptr)) = parse_store(trimmed) {
-            if plans.contains_key(ptr) && value.starts_with('%') {
-                // The value is `@G`'s; record THAT, not the soon-stale address.
-                out.push_str(&format!("  store {ty} {}, ptr {ptr}\n", mark_literal(ty)));
-                continue;
-            }
-        }
-        if let Some((result, ty, ptr)) = parse_load(trimmed) {
-            if let Some(plan) = plans.get(ptr) {
-                let bits = if ty == "double" {
-                    out.push_str(&format!("  {result}.rmv = load double, ptr {ptr}\n"));
-                    out.push_str(&format!(
-                        "  {result}.rmb = bitcast double {result}.rmv to i64\n"
-                    ));
-                    format!("{result}.rmb")
+    body.rewrite(|out, _, line| {
+        let body = out.body();
+        let text = match (line.op, line.result) {
+            (Op::Alloca(ty), Some(reg)) if plans.get(reg).is_some() => {
+                // mem2reg needs a dominating definition on read-before-store
+                // paths, same reason the root form null-inits its slots.
+                let (ty, zero) = if ty == Ty::Double {
+                    ("double", "0.0")
                 } else {
-                    out.push_str(&format!("  {result}.rmv = load i64, ptr {ptr}\n"));
-                    format!("{result}.rmv")
+                    ("i64", "0")
                 };
-                out.push_str(&format!(
-                    "  {result}.rmk = icmp eq i64 {bits}, {mark_i64}\n"
-                ));
-                out.push_str(&format!(
-                    "  {result}.rmg = load {}, ptr {}\n",
-                    plan.global_ty, plan.global
+                let text = format!("  store {ty} {zero}, ptr %{}\n", body.name(reg));
+                out.keep(line);
+                text
+            }
+            // The value is `@G`'s; record THAT, not the soon-stale address.
+            (
+                Op::Store {
+                    ty,
+                    local: Some(_),
+                    ptr,
+                    ..
+                },
+                _,
+            ) if plans.get(ptr).is_some() => format!(
+                "  store {} {}, ptr %{}\n",
+                ty.word().expect("a planned slot holds words"),
+                mark_literal(ty),
+                body.name(ptr)
+            ),
+            (Op::Load { ty, ptr }, Some(result)) if plans.get(ptr).is_some() => {
+                let plan = plans.get(ptr).expect("checked above");
+                let word = ty.word().expect("a planned slot holds words");
+                let global_word = plan.global_ty.word().expect("a global holds a word");
+                let (result, ptr) = (body.name(result), body.name(ptr));
+                let global = body.name(plan.global);
+                let mut text = format!("  %{result}.rmv = load {word}, ptr %{ptr}\n");
+                let bits = if ty == Ty::Double {
+                    text.push_str(&format!(
+                        "  %{result}.rmb = bitcast double %{result}.rmv to i64\n"
+                    ));
+                    "rmb"
+                } else {
+                    "rmv"
+                };
+                text.push_str(&format!(
+                    "  %{result}.rmk = icmp eq i64 %{result}.{bits}, {mark_i64}\n  %{result}.rmg = load {global_word}, ptr {global}\n"
                 ));
                 let current = if plan.global_ty == ty {
-                    format!("{result}.rmg")
+                    "rmg"
                 } else {
-                    out.push_str(&format!(
-                        "  {result}.rmc = bitcast {} {result}.rmg to {ty}\n",
-                        plan.global_ty
+                    text.push_str(&format!(
+                        "  %{result}.rmc = bitcast {global_word} %{result}.rmg to {word}\n"
                     ));
-                    format!("{result}.rmc")
+                    "rmc"
                 };
-                out.push_str(&format!(
-                    "  {result} = select i1 {result}.rmk, {ty} {current}, {ty} {result}.rmv\n"
+                text.push_str(&format!(
+                    "  %{result} = select i1 %{result}.rmk, {word} %{result}.{current}, {word} %{result}.rmv\n"
                 ));
-                continue;
+                text
             }
-        }
-        out.push_str(line);
-        out.push('\n');
-    }
-    out
+            _ => return out.keep(line),
+        };
+        out.push(&text);
+    });
 }
 
 #[cfg(test)]
