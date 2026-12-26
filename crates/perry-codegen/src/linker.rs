@@ -390,6 +390,18 @@ fn application_opt_flag_from_env() -> &'static str {
     )
 }
 
+/// Whether this build makes code whose only purpose is run-time speed. A debug
+/// build (`-O0`) does not: a source function is lowered to one body, that body
+/// is called where it is called, and the text passes that only save
+/// instructions stay out. Asked where such code is decided, never where it is
+/// used, so every consumer sees a function without a specialization, which is
+/// what most functions are in every build. Code a call or the runtime needs is
+/// not decided here. The level keys the object and build caches
+/// (`PERRY_LL_OPT_LEVEL`).
+pub(crate) fn builds_for_speed() -> bool {
+    application_opt_flag_from_env() != "-O0"
+}
+
 fn size_function_attrs_for_opt_flag(flag: &str) -> &'static str {
     match flag {
         "-Os" => " optsize",

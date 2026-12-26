@@ -88,7 +88,12 @@ pub(super) fn classify_typed_functions(
     let mut typed_i1_functions = std::collections::HashSet::new();
     let mut typed_string_functions = std::collections::HashSet::new();
     let mut typed_i1_function_param_reps = std::collections::HashMap::new();
-    for f in &hir.functions {
+    let candidates: &[perry_hir::Function] = if crate::linker::builds_for_speed() {
+        &hir.functions
+    } else {
+        &[]
+    };
+    for f in candidates {
         // A split region is one body by design: no typed-ABI clone.
         if split_regions::is_region_function(f) {
             continue;
@@ -192,6 +197,9 @@ pub(super) fn classify_typed_closures(
     cross_module.typed_string_closures.clear();
     cross_module.typed_closure_capture_reps.clear();
     cross_module.typed_i1_closure_param_reps.clear();
+    if !crate::linker::builds_for_speed() {
+        return;
+    }
     for (func_id, expr) in closures {
         // A closure region is one body by design: no typed-ABI clone.
         if cross_module.region_closures.contains(func_id) {

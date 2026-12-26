@@ -365,16 +365,18 @@ pub(super) fn guarded_specialization_source_small(statements: usize) -> bool {
     statements <= inline_hot_small_size_cap()
 }
 
+/// In a build that is not for speed no body fits: it stays a call.
 #[inline]
 pub(super) fn guarded_specialization_fits_preinline_budget(ir_bytes: usize) -> bool {
-    ir_bytes <= GUARDED_SPECIALIZATION_PREINLINE_MAX_IR_BYTES
+    crate::linker::builds_for_speed() && ir_bytes <= GUARDED_SPECIALIZATION_PREINLINE_MAX_IR_BYTES
 }
 
 /// [`guarded_specialization_fits_preinline_budget`] plus the source-small arm.
 #[inline]
 pub(crate) fn guarded_specialization_admits_preinline(ir_bytes: usize, statements: usize) -> bool {
     guarded_specialization_fits_preinline_budget(ir_bytes)
-        || (guarded_specialization_source_small(statements)
+        || (crate::linker::builds_for_speed()
+            && guarded_specialization_source_small(statements)
             && ir_bytes <= guarded_specialization_source_small_max_ir_bytes())
 }
 
