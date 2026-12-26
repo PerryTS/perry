@@ -2,8 +2,8 @@
 //! those are held in place, so the common node allocates nothing for its
 //! successors; a longer list is a `Vec`. Either way the list reads as one
 //! slice in insertion order.
+use super::id_set::NodeSet;
 use super::NodeId;
-use crate::pts::FxHashSet;
 use std::ops::Deref;
 
 const INLINE: usize = 3;
@@ -21,7 +21,7 @@ pub enum SuccList {
 #[derive(Clone, Debug)]
 pub struct Hub {
     list: Vec<NodeId>,
-    set: FxHashSet<NodeId>,
+    set: NodeSet,
 }
 
 /// A list this long gets its set with its next successor.
@@ -60,7 +60,7 @@ fn push(v: &mut Vec<NodeId>, b: NodeId) {
 impl SuccList {
     pub fn linked(&self, b: NodeId) -> bool {
         match self {
-            SuccList::Hub(h) => h.set.contains(&b),
+            SuccList::Hub(h) => h.set.contains(b),
             _ => self.contains(&b),
         }
     }
@@ -81,7 +81,7 @@ impl SuccList {
         if self.len() > SCAN {
             if let SuccList::Heap(v) = self {
                 let list = std::mem::take(v);
-                let set = list.iter().copied().collect();
+                let set = NodeSet::of(&list);
                 *self = SuccList::Hub(Box::new(Hub { list, set }));
             }
         }
@@ -123,13 +123,11 @@ impl SuccList {
             SuccList::Heap(v) => v.retain(keep),
             SuccList::Hub(h) => {
                 let Hub { list, set } = &mut **h;
-                list.retain(|b| {
-                    let kept = keep(b);
-                    if !kept {
-                        set.remove(b);
-                    }
-                    kept
-                });
+                let len = list.len();
+                list.retain(keep);
+                if list.len() != len {
+                    *set = NodeSet::of(list);
+                }
             }
         }
     }

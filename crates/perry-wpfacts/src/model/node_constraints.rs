@@ -14,6 +14,7 @@
 //! entries and the open guards of the tests its values admit
 //! (`solve/guard_once.rs`).
 use super::guard::Admit;
+use super::id_set::{find, full, place, table};
 use super::Cons;
 use crate::builtins::DeclaredArm;
 use crate::pts::FxHasher;
@@ -65,7 +66,6 @@ impl Entry {
 
 /// A list this long or shorter is searched in place.
 const SCAN: usize = 16;
-const EMPTY: u32 = u32::MAX;
 
 #[derive(Default, Clone, Debug)]
 pub struct NodeConstraints(Rules);
@@ -165,19 +165,10 @@ impl TestGuards {
     }
 }
 
-fn slot(rule: &Cons, slots: usize) -> usize {
+fn hash(rule: &Cons) -> u64 {
     let mut h = FxHasher::default();
     rule.hash(&mut h);
-    (h.finish() >> (64 - slots.trailing_zeros())) as usize
-}
-
-fn place(index: &mut [u32], rule: &Cons, at: u32) {
-    let mask = index.len() - 1;
-    let mut s = slot(rule, index.len());
-    while index[s] != EMPTY {
-        s = (s + 1) & mask;
-    }
-    index[s] = at;
+    h.finish()
 }
 
 impl NodeConstraints {
@@ -245,18 +236,10 @@ impl NodeConstraints {
                 .position(|e| e.member() == Some(rule))
                 .map(|i| i as u32);
         };
-        let mask = index.len() - 1;
-        let mut s = slot(rule, index.len());
-        loop {
-            let at = index[s];
-            if at == EMPTY {
-                return None;
-            }
-            if self.list()[at as usize].member() == Some(rule) {
-                return Some(at);
-            }
-            s = (s + 1) & mask;
-        }
+        find(index, hash(rule), |at| {
+            self.list()[at as usize].member() == Some(rule)
+        })
+        .ok()
     }
 
     /// Adds `rule`, no member yet (`find`), to the set, at the end of the list.
@@ -291,20 +274,20 @@ impl NodeConstraints {
         let slots = self.more().map_or(0, |m| m.index.len());
         let grow = match slots {
             0 => len > SCAN,
-            _ => len * 2 > slots,
+            _ => full(len, slots),
         };
         if grow {
-            let mut index = vec![EMPTY; (len * 2).next_power_of_two()];
+            let mut index = table(len);
             for (i, e) in self.list().iter().enumerate() {
                 if let Some(rule) = e.member() {
-                    place(&mut index, rule, i as u32);
+                    place(&mut index, hash(rule), i as u32);
                 }
             }
             self.many().more.index = index;
         } else if slots != 0 {
             let Many { list, more } = self.many();
             if let Some(rule) = list[at as usize].member() {
-                place(&mut more.index, rule, at);
+                place(&mut more.index, hash(rule), at);
             }
         }
         // Rule GUARD-ONCE: a member guard joins its test's open guards; in
