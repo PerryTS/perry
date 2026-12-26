@@ -1,0 +1,1 @@
+A `Writable` takes chunks from the front of its pending queue without moving the rest. 20,000 chunks queued on a slow destination take 454 times fewer instructions, and 100,000 finish where they did not in 60 s.
