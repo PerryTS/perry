@@ -6,7 +6,7 @@ use anyhow::Result;
 use super::body::Body;
 use super::class::Member;
 use super::expr::Use;
-use super::ir::{self, Access, BinaryOp as Op, Callee, Cast, Compare, Intrinsic, Machine};
+use super::ir::{self, Access, Atomic, BinaryOp as Op, Callee, Cast, Compare, Intrinsic, Machine};
 use super::ir::{Problem, Scalar, Value};
 use super::layout::array_of;
 use super::number::{self, Kind, Order, Range, Typed};
@@ -92,6 +92,35 @@ fn write_parts(expr: &Expr) -> Option<(&Expr, &Expr, &Expr)> {
     }
 }
 
+/// The name and the arguments of `Atomics.name(...)`.
+pub(super) fn atomic_parts(expr: &Expr) -> Option<(&str, &[Expr])> {
+    let Expr::Call { callee, args, .. } = expr else {
+        return None;
+    };
+    let Expr::PropertyGet {
+        object, property, ..
+    } = &**callee
+    else {
+        return None;
+    };
+    match &**object {
+        Expr::PropertyGet {
+            object,
+            property: of,
+            ..
+        } if of == "Atomics" && matches!(**object, Expr::GlobalGet(_)) => Some((property, args)),
+        _ => None,
+    }
+}
+
+/// `ToIntegerOrInfinity`: without a fraction, `0` for NaN and never `-0`.
+fn integer_or_infinity(value: Value) -> Value {
+    let cut = Value::Intrinsic(Intrinsic::Trunc, Machine::F64, vec![value.clone()]);
+    let cut = number::binary(Op::FAdd, cut, Value::Float(0.0));
+    let is_nan = number::compare(Compare::FNe, value.clone(), value);
+    select(is_nan, Value::Float(0.0), cut)
+}
+
 /// A number as an element of an array holds it: a typed array keeps the low
 /// bits of an integer.
 fn stored(value: Typed, ty: Scalar) -> Value {
@@ -151,9 +180,17 @@ impl Body<'_> {
 
     /// The type of `array[index]`, read or written.
     pub(super) fn element_type(&self, expr: &Expr) -> Option<Scalar> {
-        let array = match (read_parts(expr), write_parts(expr)) {
-            (Some((array, _)), _) => array,
-            (_, Some((array, _, _))) => array,
+        let array = match (read_parts(expr), write_parts(expr), atomic_parts(expr)) {
+            (Some((array, _)), _, _) => array,
+            (_, Some((array, _, _)), _) => array,
+            // `Atomics.store` gives its argument: any number, or a bigint.
+            (_, _, Some((name, [array, ..]))) => {
+                return match self.type_of(array)? {
+                    Scalar::Numbers(ty @ (Scalar::U64 | Scalar::I64)) => Some(*ty),
+                    Scalar::Numbers(ty) if name != "store" => Some(*ty),
+                    _ => None,
+                };
+            }
             _ => return None,
         };
         match self.type_of(array)? {
@@ -519,6 +556,71 @@ impl Body<'_> {
             _ => Use::Int32,
         };
         Ok(stored(self.element_operand(value, ty, usage)?, ty))
+    }
+
+    /// `Atomics.add(array, index, value)` and the like; `None` when `expr` is
+    /// something else. The index and the values are those of a plain access.
+    pub(super) fn atomic(
+        &mut self,
+        expr: &Expr,
+        needs_value: bool,
+        out: &mut Vec<ir::Stmt>,
+    ) -> Result<Option<Typed>> {
+        let Some((name, args)) = atomic_parts(expr) else {
+            return Ok(None);
+        };
+        if let Expr::Call { byte_offset, .. } = expr {
+            self.at = *byte_offset;
+        }
+        let (op, count) = match name {
+            "load" => (Atomic::Load, 2),
+            "store" => (Atomic::Store, 3),
+            "add" => (Atomic::Add, 3),
+            "sub" => (Atomic::Sub, 3),
+            "and" => (Atomic::And, 3),
+            "or" => (Atomic::Or, 3),
+            "xor" => (Atomic::Xor, 3),
+            "exchange" => (Atomic::Exchange, 3),
+            "compareExchange" => (Atomic::CompareExchange, 4),
+            _ => lower_bail!(self.span(), "`Atomics.{name}` is not yet in native files"),
+        };
+        let ([array, index, values @ ..], true) = (args, args.len() == count) else {
+            lower_bail!(
+                self.span(),
+                "`Atomics.{name}` takes {count} arguments, not {}",
+                args.len()
+            );
+        };
+        let (ty, address) = match self.element(array, index)? {
+            (Scalar::Numbers(ty), address) if ty.range().is_some() => (*ty, address),
+            (ty, _) => lower_bail!(
+                self.span(),
+                "`Atomics.{name}` works on an array of integers such as `Uint32Array`, not on {}",
+                self.name(Kind::Memory(ty))
+            ),
+        };
+        let access = |address: Value, operands| Value::Atomic(op, ty, Box::new(address), operands);
+        if op == Atomic::Store && needs_value {
+            let address = self.keep_address(address, out);
+            let value = self.element_operand(&values[0], ty, Use::Exact)?;
+            let value = self.keep(value, out);
+            let element = stored(value.clone(), ty);
+            out.push(ir::Stmt::Do(access(address, vec![element])));
+            return Ok(Some(match value.kind {
+                Kind::Float => Typed::float(integer_or_infinity(value.value)),
+                _ => value,
+            }));
+        }
+        let mut operands = Vec::new();
+        for value in values {
+            operands.push(self.element_value(value, ty)?);
+        }
+        let value = access(address, operands);
+        if needs_value {
+            return Ok(Some(Self::from_memory(value, ty)));
+        }
+        out.push(ir::Stmt::Do(value));
+        Ok(Some(Typed::whole(0)))
     }
 
     /// `array[index]++` and the like.

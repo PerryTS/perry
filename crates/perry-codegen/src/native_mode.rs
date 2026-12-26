@@ -1,8 +1,8 @@
 //! LLVM IR for native files: machine types only, and no call of the runtime.
 
 use perry_hir::native_mode::ir::{
-    Access, BinaryOp, Callee, Cast, Compare, FieldId, Function, Global, Intrinsic, JumpId, Machine,
-    NativeModule, Scalar, Stmt, Value,
+    Access, Atomic, BinaryOp, Callee, Cast, Compare, FieldId, Function, Global, Intrinsic, JumpId,
+    Machine, NativeModule, Scalar, Stmt, Value,
 };
 use std::fmt::Write;
 
@@ -745,6 +745,11 @@ impl Emitter<'_> {
                 ))
             }
             Value::Call(callee, _, args) => self.call(*callee, args),
+            Value::Atomic(op, scalar, address, operands) => {
+                let address = self.value(address);
+                let operands: Vec<String> = operands.iter().map(|x| self.value(x)).collect();
+                self.atomic(*op, *scalar, &address, &operands)
+            }
             Value::After(before, value) => {
                 self.stmts(before);
                 self.value(value)
@@ -820,6 +825,39 @@ impl Emitter<'_> {
         self.line(&format!("store ptr {first}, ptr {address}{tag}"));
         let length_at = self.offset(address, 8);
         self.line(&format!("store i32 {length}, ptr {length_at}{tag}"));
+    }
+
+    /// The instruction clang emits for the `atomic_*` function of C with the
+    /// same name, on an element of an array of numbers.
+    fn atomic(&mut self, op: Atomic, scalar: Scalar, address: &str, operands: &[String]) -> String {
+        let int = ty(scalar.machine());
+        let tag = self.tag(Access::Number(scalar));
+        let end = format!("seq_cst, align {}{tag}", scalar.align());
+        let name = match op {
+            Atomic::Load => return self.set(&format!("load atomic {int}, ptr {address} {end}")),
+            Atomic::Store => {
+                let value = &operands[0];
+                self.line(&format!("store atomic {int} {value}, ptr {address} {end}"));
+                return String::new();
+            }
+            Atomic::CompareExchange => {
+                let (expected, new) = (&operands[0], &operands[1]);
+                let both = self.set(&format!(
+                    "cmpxchg ptr {address}, {int} {expected}, {int} {new} seq_cst {end}"
+                ));
+                return self.set(&format!("extractvalue {{ {int}, i1 }} {both}, 0"));
+            }
+            Atomic::Add => "add",
+            Atomic::Sub => "sub",
+            Atomic::And => "and",
+            Atomic::Or => "or",
+            Atomic::Xor => "xor",
+            Atomic::Exchange => "xchg",
+        };
+        let value = &operands[0];
+        self.set(&format!(
+            "atomicrmw {name} ptr {address}, {int} {value} {end}"
+        ))
     }
 
     fn call(&mut self, callee: Callee, args: &[Value]) -> String {
@@ -1257,6 +1295,101 @@ mod tests {
         for ir in [&release, &debug] {
             assert_eq!(ir.matches("\nattributes #").count(), 2, "{ir}");
             assert_eq!(ir.matches("\"frame-pointer\"=").count(), 1, "{ir}");
+        }
+    }
+
+    /// The lines of `f(at, x, y)` that does one atomic operation on the
+    /// integer at an address, with the numbers of the values left out.
+    fn atomic_lines(op: Atomic, scalar: Scalar) -> Vec<String> {
+        let machine = scalar.machine();
+        let local = |index| Value::Local(index, machine);
+        let operands = match op {
+            Atomic::Load => vec![],
+            Atomic::CompareExchange => vec![local(1), local(2)],
+            _ => vec![local(1)],
+        };
+        let at = Box::new(Value::Local(0, Machine::Ptr));
+        let access = Value::Atomic(op, scalar, at, operands);
+        let function = Function {
+            symbol: "f".to_string(),
+            is_exported: false,
+            is_c_function: true,
+            params: vec![Scalar::Arena, scalar, scalar],
+            result: Some(scalar),
+            locals: vec![Machine::Ptr, machine, machine],
+            body: match op {
+                Atomic::Store => vec![Stmt::Do(access), Stmt::Return(Some(local(1)))],
+                _ => vec![Stmt::Return(Some(access))],
+            },
+        };
+        let module = NativeModule {
+            functions: vec![function],
+            ..Default::default()
+        };
+        let ir = emit(&module, "x86_64-unknown-linux-gnu");
+        let is_atomic = |line: &&str| line.contains("atomic") || line.contains("cmpxchg");
+        let mut lines = ir.lines().skip_while(|line| !is_atomic(line));
+        let mut shapes = Vec::new();
+        for line in lines.by_ref().take(2) {
+            let mut shape = String::new();
+            for (index, part) in line.trim().split("%v").enumerate() {
+                shape.push_str(if index == 0 { "" } else { "%v" });
+                shape.push_str(part.trim_start_matches(|c: char| c.is_ascii_digit()));
+            }
+            shapes.push(shape);
+        }
+        assert!(!lines.any(|line| is_atomic(&line)), "{ir}");
+        shapes
+    }
+
+    #[test]
+    fn an_atomic_operation_is_one_instruction() {
+        let integers = [
+            Scalar::U8,
+            Scalar::U16,
+            Scalar::U32,
+            Scalar::U64,
+            Scalar::I8,
+            Scalar::I16,
+            Scalar::I32,
+            Scalar::I64,
+        ];
+        for scalar in integers {
+            let int = ty(scalar.machine());
+            // The type of the plain accesses to an array of numbers.
+            let end = format!("seq_cst, align {}, !tbaa !{NUMBERS}", scalar.size());
+            let first = |op| atomic_lines(op, scalar).swap_remove(0);
+            assert_eq!(
+                first(Atomic::Load),
+                format!("%v = load atomic {int}, ptr %v {end}")
+            );
+            assert_eq!(
+                first(Atomic::Store),
+                format!("store atomic {int} %v, ptr %v {end}")
+            );
+            for (op, name) in [
+                (Atomic::Add, "add"),
+                (Atomic::Sub, "sub"),
+                (Atomic::And, "and"),
+                (Atomic::Or, "or"),
+                (Atomic::Xor, "xor"),
+                (Atomic::Exchange, "xchg"),
+            ] {
+                assert_eq!(
+                    atomic_lines(op, scalar),
+                    [
+                        format!("%v = atomicrmw {name} ptr %v, {int} %v {end}"),
+                        format!("ret {int} %v"),
+                    ]
+                );
+            }
+            assert_eq!(
+                atomic_lines(Atomic::CompareExchange, scalar),
+                [
+                    format!("%v = cmpxchg ptr %v, {int} %v, {int} %v seq_cst {end}"),
+                    format!("%v = extractvalue {{ {int}, i1 }} %v, 0"),
+                ]
+            );
         }
     }
 }
