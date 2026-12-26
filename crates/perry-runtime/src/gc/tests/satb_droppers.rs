@@ -95,8 +95,8 @@ unsafe fn cut_set_clear(h: usize, _x: u64) {
 unsafe fn delete_key(name: &str) -> *const crate::StringHeader {
     crate::string::intern_ascii_literal(name.as_bytes()) as *const _
 }
-/// A real shaped old object `{ sdel_a: x, sdel_b: 42 }`.
-unsafe fn make_shaped(x: u64) -> usize {
+/// A real shaped old object `{ [first]: x, sdel_b: 42 }`.
+unsafe fn make_shaped_with_first_key(first: &str, x: u64) -> usize {
     let _no_move = GcSuppressScope::new();
     let header_size = std::mem::size_of::<crate::object::ObjectHeader>();
     let obj = crate::arena::arena_alloc_gc_old(header_size + 2 * 8, 8, GC_TYPE_OBJECT)
@@ -111,11 +111,7 @@ unsafe fn make_shaped(x: u64) -> usize {
     }
     crate::gc::layout_init_pointer_free(obj as *mut u8);
     crate::object::shapes::birth_publish_object_shape(obj, 2);
-    crate::object::js_object_set_field_by_name(
-        obj,
-        delete_key("sdel_a") as *mut _,
-        f64::from_bits(x),
-    );
+    crate::object::js_object_set_field_by_name(obj, delete_key(first) as *mut _, f64::from_bits(x));
     crate::object::js_object_set_field_by_name(
         obj,
         delete_key("sdel_b") as *mut _,
@@ -126,6 +122,9 @@ unsafe fn make_shaped(x: u64) -> usize {
         "premise: old"
     );
     obj as usize
+}
+unsafe fn make_shaped(x: u64) -> usize {
+    make_shaped_with_first_key("sdel_a", x)
 }
 unsafe fn cut_property_delete(h: usize, _x: u64) {
     assert_eq!(
@@ -182,6 +181,33 @@ unsafe fn store_number_by_atom(h: usize, key: u64, name: &str) {
 unsafe fn cut_numeric_computed_store(h: usize, _x: u64) {
     let key = crate::JSValue::string_ptr(delete_key("sdel_a") as *mut _).bits();
     store_number_by_atom(h, key, "sdel_a");
+}
+/// A key short enough to be stored in its value: a computed store finds its
+/// atom through the atom index.
+const SHORT_KEY: &str = "sk_a";
+unsafe fn make_plain_short_key(x: u64) -> usize {
+    let obj = make_shaped_with_first_key(SHORT_KEY, x);
+    crate::object::mark_object_plain_ordinary(obj as *mut _);
+    obj
+}
+/// `o[key] = 42` from the entry that compiled code calls.
+unsafe fn cut_numeric_short_key_store(h: usize, _x: u64) {
+    let key = crate::JSValue::try_short_string(SHORT_KEY.as_bytes())
+        .expect("premise: the key is a short string")
+        .bits();
+    let dir = crate::object::shapes::ordinary_dir_addr();
+    assert!(
+        crate::object::layout_probe::keyed_leaf(dir, key).is_none(),
+        "premise: the atom index answers no lookup while a cycle marks"
+    );
+    let stored = crate::object::property_ops::put_value::js_put_value_set_dynamic(
+        dir,
+        f64::from_bits(ptr_bits(h)),
+        f64::from_bits(key),
+        f64::from_bits(NUMBER),
+        1,
+    );
+    assert_eq!(stored.to_bits(), NUMBER);
 }
 unsafe fn cut_numeric_own_store(h: usize, _x: u64) {
     assert!(crate::object::shape_store::try_own_store(
@@ -314,6 +340,11 @@ const DROPPERS: &[Dropper] = &[
         name: "numeric computed-key store",
         make: make_plain,
         cut: cut_numeric_computed_store,
+    },
+    Dropper {
+        name: "numeric short-key store",
+        make: make_plain_short_key,
+        cut: cut_numeric_short_key_store,
     },
     Dropper {
         name: "numeric own-slot store",
