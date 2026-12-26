@@ -1,5 +1,5 @@
-// `this.items.push(x)` reads `this.items` before it runs the argument, also
-// where the result is used: an argument that assigns the field leaves the
+// `this.items.push(x)` reads `this.items` before it runs the argument, with the
+// result used and as a statement: an argument that assigns the field leaves the
 // element in the first array and the field with the second. Each form has a
 // class of its own.
 const next = () => [9, 8, 7];
@@ -160,6 +160,32 @@ class InConstructor {
   }
 }
 
+class Statement {
+  items: number[];
+  constructor(items: number[]) {
+    this.items = items;
+  }
+  reset() {
+    this.items = next();
+    return 5;
+  }
+  run() {
+    this.items.push(this.reset());
+  }
+}
+
+class StatementInConstructor {
+  items: number[];
+  constructor(items: number[]) {
+    this.items = items;
+    this.items.push(this.reset());
+  }
+  reset() {
+    this.items = next();
+    return 5;
+  }
+}
+
 const starts: Record<string, () => number[]> = {
   short: () => [3, 1, 2],
   empty: () => [],
@@ -211,6 +237,15 @@ const forms: Record<string, Form> = {
     const box = new InConstructor(items);
     return [box.length, box];
   },
+  statement(items) {
+    const box = new Statement(items);
+    box.run();
+    return [0, box];
+  },
+  statementInConstructor(items) {
+    const box = new StatementInConstructor(items);
+    return [0, box];
+  },
 };
 for (const start of Object.keys(starts)) {
   for (const name of Object.keys(forms)) {
@@ -219,6 +254,25 @@ for (const start of Object.keys(starts)) {
     console.log(name, start, JSON.stringify([result, items, box.items]));
   }
 }
+
+// One call at the top level, where a short method is inlined.
+class Short {
+  items: number[];
+  constructor(items: number[]) {
+    this.items = items;
+  }
+  reset() {
+    this.items = next();
+    return 5;
+  }
+  run() {
+    this.items.push(this.reset());
+  }
+}
+const first = [3, 1, 2];
+const short = new Short(first);
+short.run();
+console.log("inlined statement", JSON.stringify([first, short.items]));
 
 // A young array across an argument that allocates and may assign the field.
 class Rows {
