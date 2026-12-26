@@ -466,10 +466,9 @@ fn settle(state: &RuntimeHandle<'_>, error: Option<f64>) {
 
 /// One side is done: call back when the other one is too, unless `'close'`
 /// comes behind it.
-fn side_done(closure: *const ClosureHeader, side: u32) -> f64 {
+fn side_done(state: &RuntimeHandle<'_>, side: u32) {
     let scope = RuntimeHandleScope::new();
-    let state = scope.root_nanbox_f64(js_closure_get_capture_f64(closure, 0));
-    let stream = scope.root_nanbox_f64(rooted_array_at(&state, STREAM));
+    let stream = scope.root_nanbox_f64(rooted_array_at(state, STREAM));
     let (other, other_done, other_open) = if side == READABLE_DONE {
         let key = crate::runtime_state_key!(b"writable");
         (WRITABLE, WRITABLE_DONE, key)
@@ -479,29 +478,55 @@ fn side_done(closure: *const ClosureHeader, side: u32) -> f64 {
     };
     // It can run a getter of the program, which can settle this call.
     let destroyed = is_destroyed(&stream);
-    let mut flags = flags_of(&state) | side;
+    let mut flags = flags_of(state) | side;
     // A stream that is destroyed here is one the program drives itself.
     if destroyed {
         flags &= !WILL_EMIT_CLOSE;
     }
-    set_flags(&state, flags);
+    set_flags(state, flags);
     if flags & WILL_EMIT_CLOSE != 0
         && (flags & other != 0 || flag_of(&stream, other_open) != Some(true))
     {
-        return undefined();
+        return;
     }
     if flags & other == 0 || flags & other_done != 0 {
-        settle(&state, None);
+        settle(state, None);
     }
-    undefined()
+}
+
+/// An emitter of the program may have no `'finish'`: it is written to its end
+/// once it is not `writable` at its `'end'` or `'close'`.
+fn finish_without_event(state: &RuntimeHandle<'_>) {
+    let flags = flags_of(state);
+    if flags & (WRITABLE | WRITABLE_DONE | SETTLED) != WRITABLE {
+        return;
+    }
+    let scope = RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(rooted_array_at(state, STREAM));
+    if is_classic(&stream)
+        || flag_of(&stream, crate::runtime_state_key!(b"writableFinished")).is_some()
+    {
+        return;
+    }
+    let writable = crate::runtime_state_key!(b"writable").read_value(stream.get_nanbox_f64());
+    if crate::value::js_is_truthy(writable) == 0 {
+        side_done(state, WRITABLE_DONE);
+    }
 }
 
 extern "C" fn eos_ended(closure: *const ClosureHeader, _this: crate::closure::JsThis) -> f64 {
-    side_done(closure, READABLE_DONE)
+    let scope = RuntimeHandleScope::new();
+    let state = scope.root_nanbox_f64(js_closure_get_capture_f64(closure, 0));
+    finish_without_event(&state);
+    side_done(&state, READABLE_DONE);
+    undefined()
 }
 
 extern "C" fn eos_finished(closure: *const ClosureHeader, _this: crate::closure::JsThis) -> f64 {
-    side_done(closure, WRITABLE_DONE)
+    let scope = RuntimeHandleScope::new();
+    let state = scope.root_nanbox_f64(js_closure_get_capture_f64(closure, 0));
+    side_done(&state, WRITABLE_DONE);
+    undefined()
 }
 
 /// It stays on the stream after the callback ran, as node's does, so that a
@@ -520,6 +545,7 @@ extern "C" fn eos_failed(
 extern "C" fn eos_closed(closure: *const ClosureHeader, _this: crate::closure::JsThis) -> f64 {
     let scope = RuntimeHandleScope::new();
     let state = scope.root_nanbox_f64(js_closure_get_capture_f64(closure, 0));
+    finish_without_event(&state);
     let flags = flags_of(&state);
     if flags & SETTLED == 0 {
         let stream = scope.root_nanbox_f64(rooted_array_at(&state, STREAM));

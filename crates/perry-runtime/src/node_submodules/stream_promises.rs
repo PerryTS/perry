@@ -508,6 +508,12 @@ pub(crate) extern "C" fn thunk_streamP_finished(
     js_closure_set_capture_f64(callback, 0, promise.with_mut_ptr(promise_value_from_ptr));
     let callback = scope.root_nanbox_f64(value_from_ptr(callback as *const u8));
     let signal = options_signal(options.get_nanbox_f64());
-    eos::eos(&stream, &sides, signal, &callback);
+    let signal = scope.root_nanbox_f64(signal.unwrap_or(undefined_value()));
+    // `on` can be a function of the program.
+    if let Err(err) = catch_stream_promises_throw(|| {
+        eos::eos(&stream, &sides, Some(signal.get_nanbox_f64()), &callback);
+    }) {
+        promise.with_mut_ptr(|promise| crate::promise::js_promise_reject(promise, err));
+    }
     promise.with_mut_ptr(promise_value_from_ptr)
 }
