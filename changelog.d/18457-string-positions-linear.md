@@ -1,0 +1,1 @@
+`indexOf`, `lastIndexOf`, `startsWith` and `endsWith` with a position no longer walk a non-ASCII string from its start on each call. Scanning 10,000 lines of a document with one accented letter takes 670 times fewer instructions.

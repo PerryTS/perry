@@ -77,7 +77,7 @@ pub(crate) fn lower_new_non_ident(
             });
         }
 
-        let synthetic_name = format!("__anon_class_{}", ctx.fresh_class());
+        let synthetic_name = format!("__anon_class_{}", ctx.fresh_class("__anon_class_"));
         let source_class_name = class_expr.ident.as_ref().map(|i| i.sym.to_string());
         ctx.pending_class_inner_name = source_class_name.clone();
         let class = lower_class_from_ast(ctx, &class_expr.class, &synthetic_name, false)?;

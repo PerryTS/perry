@@ -2680,6 +2680,22 @@ pub struct Model {
     /// the spread's values. `restspread-swap`: index `j` reads the position
     /// after its own.
     pub rest_spread_sabotage: u8,
+    /// Rules R-SLICE-POS, R-CONCAT-POS (`solve/index_copy.rs`): the arrays
+    /// `slice` and `concat` made that keep the positions of their sources.
+    pub(crate) index_copies: FxHashMap<Tok, Vec<crate::solve::IndexCopySrc>>,
+    /// (copy, source, index) of each slot that waits for the source's
+    /// start or lengths (`Model::settle_index_copies`).
+    pub(crate) index_copy_open: Vec<(Tok, u32, u32)>,
+    /// What the chain of an index copy's source holds under a number.
+    pub(crate) index_copy_chain: FxHashMap<Tok, NodeId>,
+    /// `concat`'s items (`crate::solve::ConcatItem`) by the node given.
+    pub(crate) concat_items: FxHashMap<NodeId, crate::solve::ConcatItem>,
+    /// The same of a receiver, by its token.
+    pub(crate) concat_receivers: FxHashMap<Tok, crate::solve::ConcatItem>,
+    /// `slicepos`: the rules are off. `slicepos-next`: slot `i` takes the
+    /// position after its own. `slicepos-spreads`: an Array argument of
+    /// `concat` is never an element itself.
+    pub index_copy_sabotage: u8,
     /// DEADFN15: the function whose rest parameter makes template `tm`.
     pub rest_owner: std::collections::HashMap<TmplId, FnIdx>,
     /// DEADFN15: the function and loop depth of each source call site.
@@ -2773,6 +2789,19 @@ pub struct Model {
     /// of a String is any one-unit String, a `replace` is exact for one
     /// constant per operand only (rule R-STR-FINITE off).
     pub str_finite_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=splitconst`): rule
+    /// R-SPLIT-CONST leaves out the last piece.
+    pub(crate) split_const_sabotage: bool,
+    /// The native method runs on what ToString (22.1.3 `String.prototype`
+    /// methods) or unboxing makes of a receiver that is not that primitive
+    /// (`builtins::converted_method`): the String entries of the call's
+    /// `this` node are not the text the method works on.
+    pub(crate) this_converted: bool,
+    /// Negative controls of rule R-HTML-WRAP (`PERRY_FACTS_SABOTAGE`):
+    /// `htmltag` gives `sub` the tag of `sup`, `htmlrun` wraps constants the
+    /// solver made too, `textthis` reads the `this` node of a converted
+    /// receiver, `normkeep` keeps the whole known prefix in `normalize`.
+    pub(crate) text_sabotage: Option<&'static str>,
     /// Negative control (`PERRY_FACTS_SABOTAGE=borniter`): an iterator a
     /// realm declaration makes is an opaque object of its prototype (rule
     /// R-BORN-ITER off).

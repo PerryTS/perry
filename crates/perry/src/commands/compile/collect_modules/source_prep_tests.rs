@@ -105,7 +105,7 @@ fn render(root: &Path, workers: usize) -> String {
     let entry = root.join("main.js");
     let mut ctx = fixture_ctx(root, workers);
     let mut visited = HashSet::new();
-    let mut next_class_id: perry_hir::ClassId = 1;
+    let class_ids = perry_hir::ClassIds::sequential(1);
     let progress = VerboseProgress::new(OutputFormat::Text, 0);
     collect_modules(
         &entry,
@@ -113,19 +113,19 @@ fn render(root: &Path, workers: usize) -> String {
         &mut visited,
         OutputFormat::Text,
         None,
-        &mut next_class_id,
+        &class_ids,
         false,
         &progress,
         None,
     )
     .expect("fixture collects");
-    render_ctx(&ctx, visited, next_class_id)
+    render_ctx(&ctx, visited, &class_ids)
 }
 
 fn render_ctx(
     ctx: &CompilationContext,
     visited: HashSet<std::path::PathBuf>,
-    next_class_id: perry_hir::ClassId,
+    class_ids: &perry_hir::ClassIds,
 ) -> String {
     let mut visited: Vec<_> = visited.into_iter().collect();
     visited.sort();
@@ -141,8 +141,9 @@ fn render_ctx(
         })
         .collect();
     debug_sources.sort();
+    let class_ids = class_ids.given_since(0);
     format!(
-        "modules: {:#?}\nvisited: {visited:?}\nnext_class_id: {next_class_id}\n\
+        "modules: {:#?}\nvisited: {visited:?}\nclass_ids: {class_ids:?}\n\
          needs_stdlib: {}\nnative_module_imports: {:?}\njs_modules: {:?}\n\
          debug_sources: {debug_sources:?}\nembedded_assets: {:?}",
         ctx.native_modules,
@@ -180,12 +181,12 @@ fn collect_twice(root: &Path, workers: usize, reuse: bool) -> (Vec<String>, usiz
     let entry = root.join("main.js");
     let mut ctx = fixture_ctx(root, workers);
     let mut visited = HashSet::new();
-    let mut next_class_id: perry_hir::ClassId = 1;
+    let mut class_ids = perry_hir::ClassIds::sequential(1);
     let progress = VerboseProgress::new(OutputFormat::Text, 0);
     let mut prepared = PreparedSources::default();
     let walk = |ctx: &mut CompilationContext,
                 visited: &mut HashSet<std::path::PathBuf>,
-                next_class_id: &mut perry_hir::ClassId,
+                class_ids: &perry_hir::ClassIds,
                 sources: WalkSources| {
         collect_modules_with_sources(
             &entry,
@@ -193,7 +194,7 @@ fn collect_twice(root: &Path, workers: usize, reuse: bool) -> (Vec<String>, usiz
             visited,
             OutputFormat::Text,
             None,
-            next_class_id,
+            class_ids,
             false,
             &progress,
             None,
@@ -204,7 +205,7 @@ fn collect_twice(root: &Path, workers: usize, reuse: bool) -> (Vec<String>, usiz
     walk(
         &mut ctx,
         &mut visited,
-        &mut next_class_id,
+        &class_ids,
         WalkSources::Keep(&mut prepared),
     );
     let kept = prepared.len();
@@ -224,12 +225,12 @@ fn collect_twice(root: &Path, workers: usize, reuse: bool) -> (Vec<String>, usiz
     ctx.native_modules.clear();
     ctx.reexport_pruner = Default::default();
     visited.clear();
-    next_class_id = 1;
+    class_ids = perry_hir::ClassIds::sequential(1);
     if reuse {
         walk(
             &mut ctx,
             &mut visited,
-            &mut next_class_id,
+            &class_ids,
             WalkSources::Reuse(&mut prepared),
         );
     } else {
@@ -237,12 +238,12 @@ fn collect_twice(root: &Path, workers: usize, reuse: bool) -> (Vec<String>, usiz
         walk(
             &mut ctx,
             &mut visited,
-            &mut next_class_id,
+            &class_ids,
             WalkSources::Keep(&mut PreparedSources::default()),
         );
     }
     let left = prepared.len();
-    let mut lines: Vec<String> = render_ctx(&ctx, visited, next_class_id)
+    let mut lines: Vec<String> = render_ctx(&ctx, visited, &class_ids)
         .lines()
         .map(str::to_string)
         .collect();
@@ -410,7 +411,7 @@ fn commonjs_worker_entries_survive_preparation_and_reuse() {
         &mut HashSet::new(),
         OutputFormat::Text,
         None,
-        &mut 1,
+        &perry_hir::ClassIds::sequential(1),
         false,
         &VerboseProgress::new(OutputFormat::Text, 0),
         None,
@@ -439,5 +440,87 @@ fn commonjs_worker_entries_survive_preparation_and_reuse() {
         let (reused, _, left) = collect_twice(&root, workers, true);
         assert_eq!(reused, fresh);
         assert_eq!(left, 0);
+    }
+}
+
+/// Collect a program twice, as a compile does, with ids named by the classes.
+/// The id of each class, by module file and class name.
+fn named_ids(root: &Path) -> std::collections::BTreeMap<(String, String), u32> {
+    let entry = root.join("main.ts");
+    let mut ctx = CompilationContext::new(root.to_path_buf());
+    ctx.entry_canonical = Some(entry.canonicalize().unwrap());
+    let mut visited = HashSet::new();
+    let progress = VerboseProgress::new(OutputFormat::Text, 0);
+    let first = perry_hir::ClassIds::first_walk("main.ts");
+    let mut walk = |ctx: &mut CompilationContext, class_ids: &perry_hir::ClassIds| {
+        visited.clear();
+        ctx.native_modules.clear();
+        ctx.reexport_pruner = Default::default();
+        collect_modules(
+            &entry,
+            ctx,
+            &mut visited,
+            OutputFormat::Text,
+            None,
+            class_ids,
+            false,
+            &progress,
+            None,
+        )
+        .expect("program collects");
+    };
+    walk(&mut ctx, &first);
+    let second = first.plan(None).expect("a first walk can be planned");
+    walk(&mut ctx, &second);
+    let mut ids = std::collections::BTreeMap::new();
+    for (path, module) in &ctx.native_modules {
+        let file = path.file_name().unwrap().to_string_lossy().to_string();
+        for class in &module.classes {
+            ids.insert((file.clone(), class.name.clone()), class.id);
+        }
+    }
+    ids
+}
+
+#[test]
+fn an_added_class_and_a_new_import_order_leave_the_other_named_ids() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    write(
+        root,
+        "one.ts",
+        "export class One { a = 1; }\nexport const p = { u: 1, v: 2 };\n",
+    );
+    write(
+        root,
+        "two.ts",
+        "export class Two { b = 2; }\nexport const make = () => class { c = 3; };\n",
+    );
+    write(
+        root,
+        "main.ts",
+        "import { One, p } from './one';\nimport { Two, make } from './two';\n\
+         console.log(new One().a, new Two().b, p.u, new (make())().c);\n",
+    );
+    let before = named_ids(root);
+    assert!(before.len() >= 4, "{before:?}");
+    assert!(before.values().all(|id| *id != 0 && *id < 256));
+
+    write(
+        root,
+        "one.ts",
+        "class Added { z = 9; }\nexport const added = new Added();\n\
+         export class One { a = 1; }\nexport const p = { u: 1, v: 2 };\n",
+    );
+    write(
+        root,
+        "main.ts",
+        "import { Two, make } from './two';\nimport { One, p, added } from './one';\n\
+         console.log(new One().a, new Two().b, p.u, new (make())().c, added.z);\n",
+    );
+    let after = named_ids(root);
+    assert_eq!(after.len(), before.len() + 1);
+    for (class, id) in &before {
+        assert_eq!(after.get(class), Some(id), "{class:?}");
     }
 }

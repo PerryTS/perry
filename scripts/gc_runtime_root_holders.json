@@ -84,6 +84,12 @@
       "why": "Test-only count of elements appended to rooted arrays."
     },
     {
+      "file": "crates/perry-runtime/src/gc/types.rs",
+      "name": "FORWARDING_EPOCH",
+      "verdict": "not_a_gc_pointer",
+      "why": "Counts the forwardings installed on this thread; a small integer, never an address or NaN-boxed value."
+    },
+    {
       "file": "crates/perry-runtime/src/object/global_this/async_generator_state.rs",
       "name": "BIRTH_SHAPE",
       "verdict": "not_a_gc_pointer",
@@ -178,6 +184,12 @@
       "name": "PROMISE_HOOKS_ACTIVE",
       "verdict": "not_a_gc_pointer",
       "why": "Count of this thread's enabled hooks that also see promises; the callbacks are in HOOKS, which is scanned."
+    },
+    {
+      "file": "crates/perry-runtime/src/string/slice_range.rs",
+      "name": "WORK",
+      "verdict": "test_only",
+      "why": "Test-only work counter; holds a count, never an address."
     },
     {
       "file": "crates/perry-runtime/src/v8.rs",
@@ -1090,6 +1102,12 @@
       "name": "OBJECT_URL_REGISTRY",
       "verdict": "not_a_gc_pointer",
       "why": "blob: URL string -> Blob HANDLE ID (a fetch-band small integer), not an address."
+    },
+    {
+      "file": "crates/perry-stdlib/src/readline/test_support.rs",
+      "name": "LINE_BUFFER_BYTES",
+      "verdict": "test_only",
+      "why": "Test-only byte counter; holds a count, never an address."
     },
     {
       "file": "crates/perry-stdlib/src/streams/reader.rs",

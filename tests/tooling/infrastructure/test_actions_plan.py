@@ -121,6 +121,23 @@ class CategoryRoutingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unrecognized gc schedule"):
             selected("gc", "schedule", {"schedule": "1 1 * * *"})
 
+    def test_pr_router_guards_cover_every_catalog_label(self):
+        import yaml
+        for key in ("gc", "compiler-runtime", "compatibility"):
+            with self.subTest(category=key):
+                category = CATALOG["categories"][key]
+                labels = {m.get("pr_label") for m in category["modules"]
+                          if "pull_request" in m["original_events"]}
+                self.assertNotIn(None, labels, "An ungated PR suite needs an ungated router")
+                terms = ["github.event_name != 'pull_request'"]
+                for label in sorted(labels):
+                    terms.extend([f"github.event.label.name == '{label}'",
+                                  f"contains(github.event.pull_request.labels.*.name, '{label}')"])
+                path = Path(".github/workflows") / category["entrypoint"]
+                jobs = yaml.load(path.read_text(), Loader=yaml.BaseLoader)["jobs"]
+                guard = jobs[category.get("route_job", "route")].get("if", "")
+                self.assertIn("(" + " || ".join(terms) + ")", guard.split(" && "))
+
     def test_extended_suites_are_labelled_and_not_unlabelled_by_router(self):
         event = {"action": "synchronize", "pull_request": {"base": {"ref": "main"}}}
         selected_ids = selected("gc", "pull_request", event, paths=["crates/perry-runtime/src/gc/mod.rs"])
@@ -748,6 +765,23 @@ done
         for category in keys:
             self.assertEqual(selected(category, 'workflow_dispatch', {}, suite='all'),
                              [module['id'] for module in CATALOG['categories'][category]['modules']])
+
+    def test_extended_scheduled_routers_match_their_catalog(self):
+        import yaml
+        parent = "compiler-runtime.yml"
+        workflow = yaml.load(Path(".github/workflows", parent).read_text(), Loader=yaml.BaseLoader)
+        for key in CATALOG["entrypoints"][parent]["categories"]:
+            category = CATALOG["categories"][key]
+            route = category["route_job"]
+            guard = workflow["jobs"][route].get("if", "")
+            if route == "route":
+                # The primary router must still reject an unknown schedule.
+                self.assertNotIn("schedule", guard)
+                continue
+            crons = {row["cron"] for module in category["modules"]
+                     for row in module["original_events"].get("schedule", [])}
+            allowed = " || ".join(f"github.event.schedule == '{cron}'" for cron in sorted(crons))
+            self.assertIn(f"(github.event_name != 'schedule' || {allowed})", guard.split(" && "), route)
 
     def test_shared_parent_schedules_allow_inactive_sibling_routes(self):
         for parent in CATALOG['entrypoints'].values():

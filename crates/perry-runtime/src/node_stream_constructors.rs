@@ -80,28 +80,7 @@ fn normalized_default_encoding(opts: &RuntimeHandle<'_>) -> f64 {
     validate_stream_encoding(value);
     value
 }
-pub(super) fn validate_stream_encoding(value: f64) {
-    if crate::buffer::js_buffer_is_encoding(value) == 0 {
-        let scope = crate::gc::RuntimeHandleScope::new();
-        let value = scope.root_nanbox_f64(value);
-        let text = if JSValue::from_bits(value.get_nanbox_u64()).is_any_string() {
-            value.get_nanbox_f64()
-        } else {
-            // node formats the name with `%s`, which inspects an object.
-            let template = scope.root_nanbox_f64(literal_string_value(b"%s"));
-            let values = crate::array::js_array_alloc(2);
-            let values = crate::array::js_array_push_f64(values, template.get_nanbox_f64());
-            let values = crate::array::js_array_push_f64(values, value.get_nanbox_f64());
-            crate::builtins::js_util_format(values)
-        };
-        let text = crate::object::encoding_name(text);
-        crate::fs::validate::throw_type_error_with_code(
-            &format!("Unknown encoding: {text}"),
-            "ERR_UNKNOWN_ENCODING",
-        );
-    }
-}
-
+pub(super) use crate::validators::validate_encoding as validate_stream_encoding;
 // #1537: the platform-default highWaterMark, settable at runtime via
 // `stream.setDefaultHighWaterMark(objectMode, value)`. Node's defaults are
 // 65536 bytes for byte streams and 16 for objectMode; both are mutable for
@@ -498,6 +477,8 @@ pub use introspection::{
 // `use super::*`. Re-export both so those paths resolve.
 pub(crate) use introspection::{attach_abort_signal, bool_value};
 
+pub(crate) use pipeline::pipeline_with_options;
+pub(super) use pipeline::read_function_stage;
 pub use pipeline::{
     js_node_stream_compose, js_node_stream_compose_args, js_node_stream_duplex_from_options,
     js_node_stream_duplex_pair, js_node_stream_finished, js_node_stream_pipeline,

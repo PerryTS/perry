@@ -257,6 +257,22 @@ pub(in crate::builtins) fn site_part(
     m.site_tok(tm, ctx)
 }
 
+/// The array `slice` or `concat` makes at `call` when it keeps positions
+/// (`solve/index_copy.rs`): a template of its own beside what any other
+/// method makes at the site (a computed name), so only the copy fills it.
+pub(in crate::builtins) fn site_index_copy(
+    m: &mut Model,
+    call: CallId,
+    dense: bool,
+    plain: bool,
+) -> Tok {
+    let site = m.calls[call as usize].site;
+    let what = if dense { "DenseArray" } else { "Array" };
+    let tm = site_template(m, site, what, dense, plain, Some(("index-copy", 0)));
+    let ctx = m.birth_ctx(call);
+    m.site_tok(tm, ctx)
+}
+
 /// The template of `what` born at source site `site` (`site_tmpl_born`).
 fn site_template(
     m: &mut Model,

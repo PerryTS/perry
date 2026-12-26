@@ -54,6 +54,8 @@ struct Shared {
     identity: String,
     check: bool,
     reuse: bool,
+    /// Entries are written.
+    keep: bool,
     reused: AtomicUsize,
     compiled: AtomicUsize,
     stored: AtomicUsize,
@@ -108,6 +110,25 @@ impl UnitStore {
         )
     }
 
+    /// A store that keeps no object and has none: it names the units of a
+    /// build, for a comparison with another build's.
+    pub fn naming(identity: String) -> Self {
+        Self {
+            shared: Arc::new(Shared {
+                directory: PathBuf::new(),
+                identity,
+                check: false,
+                reuse: false,
+                keep: false,
+                reused: AtomicUsize::new(0),
+                compiled: AtomicUsize::new(0),
+                stored: AtomicUsize::new(0),
+            }),
+            owner: Arc::from("program"),
+            units: Default::default(),
+        }
+    }
+
     fn with_policy(directory: PathBuf, identity: String, check: bool, reuse: bool) -> Self {
         Self {
             shared: Arc::new(Shared {
@@ -115,6 +136,7 @@ impl UnitStore {
                 identity,
                 check,
                 reuse,
+                keep: true,
                 reused: AtomicUsize::new(0),
                 compiled: AtomicUsize::new(0),
                 stored: AtomicUsize::new(0),
@@ -285,7 +307,7 @@ impl UnitEntry {
         let shared = &self.store.shared;
         shared.compiled.fetch_add(1, Ordering::Relaxed);
         // Such an object points at files that this build deletes.
-        if object.is_empty() || crate::debug_units::names_retained_unit(object) {
+        if !shared.keep || object.is_empty() || crate::debug_units::names_retained_unit(object) {
             return Ok(());
         }
         if shared.check {

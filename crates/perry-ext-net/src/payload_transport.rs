@@ -43,6 +43,8 @@ pub(crate) struct SocketFields {
     /// The `setEncoding` Buffer tag, and the bytes its last chunk left over.
     pub encoding: Option<i32>,
     pub undecoded: Vec<u8>,
+    /// The `setDefaultEncoding` Buffer tag.
+    pub default_encoding: i32,
     pub timeout_ms: u64,
     pub tcp_async_id: u64,
     pub connect_async_id: u64,

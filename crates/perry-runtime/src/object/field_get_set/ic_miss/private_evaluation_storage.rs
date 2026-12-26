@@ -223,6 +223,48 @@ fn private_evaluation_field_get(
     Some(name.get(receiver.get_nanbox_f64()))
 }
 
+/// The private field a template key names on one receiver, located without the
+/// access hints: for the runtime's own reads and stores beside a compiled
+/// access.
+pub(crate) struct PrivateFieldOf<'s> {
+    receiver: crate::gc::RuntimeHandle<'s>,
+    name: std::rc::Rc<PrivateStorageKey>,
+}
+
+/// The field the private template key `key` names on `receiver`; `None` for
+/// any other key. A receiver without the field answers in `get` and `set`.
+/// Only a `Some` may have allocated.
+pub(crate) fn private_field_of<'s>(
+    scope: &'s crate::gc::RuntimeHandleScope,
+    receiver: f64,
+    key: *const crate::StringHeader,
+) -> Option<PrivateFieldOf<'s>> {
+    let (class_id, name) = unsafe { private_value_request(key) }?;
+    let name = intern_private_name(name.as_bytes())?;
+    let receiver = scope.root_nanbox_f64(receiver);
+    let name = if private_template_may_be_evaluated(class_id) {
+        private_instance_value_name(class_id, name, receiver.get_nanbox_f64(), None)
+    } else {
+        private_storage_key_by_id(class_id, PRIVATE_TEMPLATE_EVALUATION_ID, name)
+    };
+    Some(PrivateFieldOf { receiver, name })
+}
+
+impl PrivateFieldOf<'_> {
+    /// The field's value; `None` when the receiver has no such field. A shape
+    /// and key-list lookup: no managed allocation, so no collection.
+    pub(crate) fn get(&self) -> Option<f64> {
+        self.name.get_cached(self.receiver.get_nanbox_f64())
+    }
+
+    /// Store into the field; an absent one stays absent. The field was located,
+    /// so its slot exists: the store allocates nothing, and the one path of the
+    /// slot stores that could (`spill_set_slow`) roots its operands itself.
+    pub(crate) fn set(&self, value: f64) {
+        self.name.set_cached(self.receiver.get_nanbox_f64(), value);
+    }
+}
+
 fn private_evaluation_field_set(
     obj: *mut ObjectHeader,
     key: *const crate::StringHeader,

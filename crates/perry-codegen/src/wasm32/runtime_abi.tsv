@@ -138,6 +138,7 @@ js_array_ensure_element_shape_ordinary	i32s	ptr
 js_array_entries	ptr	ptr
 js_array_entries_iter_obj	i64	ptr
 js_array_every	f64	ptr,ptr
+js_array_field_head_store	void	f64,f64,f64
 js_array_fill	ptr	ptr,f64
 js_array_fill_birth	ptr	i32u,i32u,f64,i32u
 js_array_fill_f64_const_extend	ptr	ptr,i32u,f64
@@ -277,6 +278,7 @@ js_array_reduce	f64	ptr,ptr,i32s,f64
 js_array_reduce_end	f64	f64
 js_array_reduce_right	f64	ptr,ptr,i32s,f64
 js_array_refresh_local_head	f64	f64
+js_array_remove_value	i32u	ptr,i64
 js_array_rest_encode	f64	f64
 js_array_rest_get	f64	f64,f64
 js_array_rest_push	ptr	ptr,f64,i32u
@@ -3056,6 +3058,7 @@ js_os_user_info	ptr
 js_os_user_info_buffer	ptr	
 js_os_user_info_options	ptr	i64
 js_os_version	ptr	
+js_own_data_or_undefined	f64	f64,f64
 js_packed_arraylike_index_get	f64	f64,f64
 js_packed_arraylike_loop_guard	i32s	f64,f64,i32s,ptr
 js_packed_arraylike_loop_guard_live	i64	f64,f64,i32s,ptr

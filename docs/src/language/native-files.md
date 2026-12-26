@@ -48,6 +48,11 @@ that was never freed.
 A regular file can keep an object of a native class, compare it, and pass it back
 to native functions. Its fields and methods are for native files only.
 
+## Libraries for other languages
+
+Native files can be compiled to a library with a C header, which C, Python, Go
+and Rust call without Perry's runtime. See [C Libraries](c-libraries.md).
+
 ## Systems
 
 Native files work on 64-bit ARM and x86 systems. For WebAssembly and 32-bit

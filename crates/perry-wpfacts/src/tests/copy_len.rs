@@ -34,11 +34,11 @@ fn sabotage(name: &str) -> FactsConfig {
     }
 }
 
-fn past_the_end() -> String {
+fn past_the_end(copy: &str) -> String {
     format!(
         "{CLASSES}
-        const s = [new A()]; const c = s.slice(); const m = s.map((x) => x);
-        console.log(c[1].a, m[1].a);"
+        const s = [new A()]; const c = s.{copy};
+        console.log(c[1].a);"
     )
 }
 
@@ -54,19 +54,23 @@ fn a_copy_is_born_with_its_source_length() {
 
 #[test]
 fn a_read_at_the_copied_length_keeps_undefined() {
-    reads(&facts(&past_the_end()), "a", "A", true);
+    reads(&facts(&past_the_end("map((x) => x)")), "a", "A", true);
+    // A `slice` keeps positions too (rule R-SLICE-POS): `undefined` alone.
+    let pf = facts(&past_the_end("slice()"));
+    let s = site(&pf, "a");
+    assert!(matches!(s.verdict, Verdict::Throws), "{s:?}");
 }
 
 /// Negative control `copylen`: a copy born one longer reads index 1 as an
 /// element.
 #[test]
 fn the_negative_control_copies_one_more_index() {
-    reads(
-        &facts_with(&past_the_end(), sabotage("copylen")),
-        "a",
-        "A",
-        false,
-    );
+    let wrong = |copy: &str| facts_with(&past_the_end(copy), sabotage("copylen"));
+    reads(&wrong("map((x) => x)"), "a", "A", false);
+    // No element and no `undefined` at index 1 of the `slice`.
+    let pf = wrong("slice()");
+    let s = site(&pf, "a");
+    assert!(matches!(s.verdict, Verdict::Dead), "{s:?}");
 }
 
 /// The source grew before the copy: the copy's length is at least the

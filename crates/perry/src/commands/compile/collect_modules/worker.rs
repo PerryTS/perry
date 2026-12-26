@@ -40,10 +40,10 @@ pub(super) fn resolve_candidates(
             if entries.insert(resolved.canonical_path.clone())
                 && matches!(format, OutputFormat::Text)
             {
-                eprintln!("  Worker entry: {}", resolved.canonical_path.display());
+                perry_parser::say!("  Worker entry: {}", resolved.canonical_path.display());
             }
         } else if matches!(format, OutputFormat::Text) {
-            eprintln!(
+            perry_parser::say!(
                 "  Warning: worker_threads Worker in module {module_name}: skipping candidate {path:?}: file not found"
             );
         }
@@ -54,7 +54,7 @@ pub(super) fn resolve_candidates(
     if imports.is_empty() {
         paths.clear();
         if matches!(format, OutputFormat::Text) {
-            eprintln!(
+            perry_parser::say!(
                 "  Warning: worker_threads Worker in module {module_name}: no existing candidates — at run time this Worker starts only if its file is a worker entry compiled into this binary, otherwise it throws ERR_WORKER_NOT_COMPILED"
             );
         }

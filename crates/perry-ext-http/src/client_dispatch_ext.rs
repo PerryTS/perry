@@ -203,6 +203,8 @@ fn is_client_request_property(name: &str) -> bool {
                 | "path"
                 | "aborted"
                 | "destroyed"
+                | "closed"
+                | "writable"
                 | "finished"
                 | "reusedSocket"
                 | "maxHeadersCount"

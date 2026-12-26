@@ -549,7 +549,7 @@ fn test_lower_function_registration() {
 #[test]
 fn test_lower_class_registration() {
     let mut ctx = make_ctx();
-    let class_id = ctx.fresh_class();
+    let class_id = ctx.fresh_class("A");
     ctx.register_class("MyClass".to_string(), class_id);
 
     assert_eq!(ctx.lookup_class("MyClass"), Some(class_id));
@@ -848,8 +848,8 @@ fn test_lower_fresh_ids_increment() {
     assert_eq!(ctx.fresh_func(), 1);
 
     // Classes start at 1 (default for new())
-    assert_eq!(ctx.fresh_class(), 1);
-    assert_eq!(ctx.fresh_class(), 2);
+    assert_eq!(ctx.fresh_class("A"), 1);
+    assert_eq!(ctx.fresh_class("A"), 2);
 }
 
 /// Run `f` on a thread with the same large (128 MB) stack the real compiler

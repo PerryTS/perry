@@ -407,4 +407,6 @@ pub struct NativeModule {
     /// the calls that allocate, free or check memory have such a number, from
     /// 1 on, as their last argument.
     pub sites: Option<Vec<String>>,
+    /// The C header of a library, when the files are compiled to one.
+    pub header: Option<String>,
 }

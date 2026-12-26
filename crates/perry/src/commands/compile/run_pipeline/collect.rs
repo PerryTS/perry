@@ -45,9 +45,6 @@ pub(super) fn run(
     maybe_init_type_checker(&args, &project_root, format, ctx)?;
 
     let mut visited = HashSet::new();
-    // Start at 1 (0 is reserved for "no parent"), or at this native image's
-    // first owned class identity.
-    let mut next_class_id: perry_hir::ClassId = args.native_class_id_start.unwrap_or(1);
     let skip_transforms = args
         .target
         .as_deref()
@@ -65,6 +62,11 @@ pub(super) fn run(
         }
     }
 
+    let entry = ctx.entry_canonical.as_deref().unwrap_or(&args.input);
+    let entry = collect_modules::module_name(&ctx.project_root, entry);
+    ctx.class_ids = super::super::class_numbering::first_walk(args, &entry);
+    let class_ids = ctx.class_ids.clone();
+
     // The sources this walk prepares feed the second walk
     // (`rerun_collect_with_class_field_types`), which drops them.
     let mut prepared_sources = collect_modules::PreparedSources::default();
@@ -74,7 +76,7 @@ pub(super) fn run(
         &mut visited,
         format,
         args.target.as_deref(),
-        &mut next_class_id,
+        &class_ids,
         skip_transforms,
         &progress,
         parse_cache.as_deref_mut(),
@@ -89,7 +91,7 @@ pub(super) fn run(
                 &args,
                 ctx,
                 &mut visited,
-                &mut next_class_id,
+                &class_ids,
                 skip_transforms,
                 &progress,
                 parse_cache.as_deref_mut(),
@@ -108,7 +110,7 @@ pub(super) fn run(
         &args,
         ctx,
         &mut visited,
-        &mut next_class_id,
+        &class_ids,
         skip_transforms,
         &progress,
         parse_cache.as_deref_mut(),

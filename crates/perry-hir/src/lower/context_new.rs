@@ -1,4 +1,4 @@
-//! `LoweringContext::new()` / `with_class_id_start[_salted]()` — extracted
+//! `LoweringContext::new()` / `with_class_id_start()` / `with_class_ids_salted()` — extracted
 //! from `context.rs` for the 2000-line cap (#10623's `require_destructured_
 //! native_locals` field pushed it to 2001). Pure relocation: no logic
 //! changes, and no visibility narrowing — `stable_module_salt` widened from
@@ -7,7 +7,6 @@
 use std::collections::{HashMap, HashSet};
 
 use super::*;
-use crate::ir::*;
 
 impl LoweringContext {
     // #854: single-arg constructor (delegates to `with_class_id_start`).
@@ -20,23 +19,24 @@ impl LoweringContext {
     #[cfg(test)]
     pub fn with_class_id_start(
         source_file_path: impl Into<String>,
-        start_class_id: ClassId,
+        start_class_id: crate::ClassId,
     ) -> Self {
         // No module name available (the `#[cfg(test)]` lowering entry points).
         // Salting on the path covers those; the production path below passes the module name.
         let source_file_path = source_file_path.into();
         let identity = source_file_path.clone();
-        Self::with_class_id_start_salted(source_file_path, identity, start_class_id)
+        let class_ids = crate::ClassIds::sequential(start_class_id);
+        Self::with_class_ids_salted(source_file_path, identity, &class_ids)
     }
 
     /// #7177: as [`Self::with_class_id_start`], but salts the module's
     /// `__perry_cap_*` names on `salt_identity` — the module NAME — instead of
     /// its absolute source path, so the emitted symbols do not change with the
     /// checkout location.
-    pub fn with_class_id_start_salted(
+    pub fn with_class_ids_salted(
         source_file_path: impl Into<String>,
         salt_identity: impl Into<String>,
-        start_class_id: ClassId,
+        class_ids: &crate::ClassIds,
     ) -> Self {
         let source_file_path = source_file_path.into();
         let module_identity = salt_identity.into();
@@ -50,7 +50,7 @@ impl LoweringContext {
             classic_for_lexical_bindings: HashSet::new(),
             next_global_id: 0,
             next_func_id: 0,
-            next_class_id: start_class_id, // Start from the provided ID to avoid collisions across modules
+            class_ids: class_ids.in_module(&module_identity),
             next_enum_id: 0,
             next_interface_id: 0,
             next_type_alias_id: 0,
@@ -69,6 +69,7 @@ impl LoweringContext {
             class_field_types: HashMap::new(),
             imported_class_fields: None,
             imported_class_accessors: None,
+            asked_classes: Default::default(),
             enums: Vec::new(),
             pending_body_enums: Vec::new(),
             interfaces: Vec::new(),

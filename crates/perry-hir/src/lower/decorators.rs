@@ -512,12 +512,7 @@ pub fn prepend_reflect_metadata_install(module: &mut Module) {
 
 pub(crate) fn install_reflect_metadata_shim(module: &mut Module) {
     prepend_reflect_metadata_install(module);
-    use std::sync::atomic::{AtomicBool, Ordering};
-    static EMITTED: AtomicBool = AtomicBool::new(false);
-    if EMITTED.swap(true, Ordering::Relaxed) {
-        return;
-    }
-    eprintln!(
+    perry_parser::say_once!(
         "[perry] note: `import \"reflect-metadata\"` is satisfied by Perry's built-in \
 metadata subset. Implemented surface: Reflect.defineMetadata, getMetadata, \
 getOwnMetadata, hasMetadata, hasOwnMetadata, getMetadataKeys, \

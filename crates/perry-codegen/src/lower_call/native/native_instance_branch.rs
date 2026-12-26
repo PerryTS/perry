@@ -470,7 +470,9 @@
         // wb / merge basic blocks so the write-back path is cold.
         // Match arms decide the writeback shape:
         //   1. recv = LocalGet(id)  → store back to the local's slot
-        //   2. recv = PropertyGet { obj, prop } → set obj.prop = new_box
+        //   2. recv = PropertyGet { obj, prop } → `field_head`: an argument
+        //      may have assigned the field or its object, so the head goes
+        //      back only to a field that still holds this array
         //   3. anything else → no writeback (array may dangle on realloc,
         //      but we don't crash at codegen — same trade-off as before).
         let needs_writeback = matches!(recv, Expr::LocalGet(_) | Expr::PropertyGet { .. });
@@ -497,30 +499,7 @@
                 Expr::PropertyGet {
                     object: obj_expr,
                     property, .. } => {
-                    // The pushed array is held across the object expression.
-                    let mut wb_group = crate::rooting::open_rooted_group(1);
-                    let wb_root = wb_group.adopt_emitted(
-                        ctx,
-                        crate::rooting::Repr::Boxed,
-                        &new_box,
-                        crate::rooting::operand_may_collect(ctx, obj_expr),
-                    );
-                    let obj_box = lower_expr(ctx, obj_expr)?;
-                    let new_box = wb_group.reread_emitted(ctx, wb_root);
-                    let key_idx = ctx.strings.intern(property);
-                    let key_handle_global =
-                        format!("@{}", ctx.strings.entry(key_idx).handle_global);
-                    let blk = ctx.block();
-                    let obj_bits = blk.bitcast_double_to_i64(&obj_box);
-                    let obj_handle = blk.and(I64, &obj_bits, POINTER_MASK_I64);
-                    let key_box = blk.load(DOUBLE, &key_handle_global);
-                    let key_bits = blk.bitcast_double_to_i64(&key_box);
-                    let key_raw = blk.and(I64, &key_bits, POINTER_MASK_I64);
-                    blk.call_void(
-                        "js_object_set_field_by_name",
-                        &[(I64, &obj_handle), (I64, &key_raw), (DOUBLE, &new_box)],
-                    );
-                    wb_group.release(ctx);
+                    field_head::write_field_head(ctx, obj_expr, property, &new_box)?;
                 }
                 _ => unreachable!(),
             }

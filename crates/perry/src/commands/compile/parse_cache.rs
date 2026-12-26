@@ -47,13 +47,11 @@ impl Default for ParseCache {
 pub(super) struct ParseCacheEntry {
     pub(super) source: String,
     pub(super) module: swc_ecma_ast::Module,
+    /// What the parser recovered from, one line each.
+    warnings: Vec<String>,
 }
 
 impl ParseCache {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
     /// A batch build reuses ASTs during metadata re-lowering, then releases
     /// them before the HIR and LLVM codegen graphs reach their peak.
     pub(super) fn for_batch() -> Self {
@@ -115,7 +113,8 @@ pub(super) fn parse_cached<'a>(
     if fresh {
         cache.hits += 1;
     } else {
-        let parsed = perry_parser::parse_typescript(source, filename)
+        let mut warnings = Vec::new();
+        let parsed = perry_parser::parse_typescript_with_warnings(source, filename, &mut warnings)
             .map_err(|e| anyhow!("Failed to parse {}: {}", path.display(), e))?;
 
         let path_buf = path.to_path_buf();
@@ -139,12 +138,22 @@ pub(super) fn parse_cached<'a>(
             ParseCacheEntry {
                 source: source.to_string(),
                 module: parsed,
+                warnings,
             },
         );
         cache.misses += 1;
     }
     // The entry is guaranteed to exist at this point (we just inserted on miss).
-    Ok(&cache.entries[path].module)
+    let entry = &cache.entries[path];
+    if !entry.warnings.is_empty() {
+        // Once a build, also where a later walk or build finds the AST here.
+        perry_parser::reads::tell(perry_parser::reads::Line {
+            text: entry.warnings.join("\n"),
+            to_output: false,
+            once: Some(format!("parse {}", path.display())),
+        });
+    }
+    Ok(&entry.module)
 }
 
 #[cfg(test)]
@@ -172,7 +181,7 @@ mod tests {
 
     #[test]
     fn dev_asts_survive_lowering_for_the_next_rebuild() {
-        let mut cache = ParseCache::new();
+        let mut cache = ParseCache::default();
         let path = PathBuf::from("/virtual/greet.ts");
         parse_cached(&mut cache, &path, SRC_V1, "greet.ts").unwrap();
         cache.finish_lowering();
@@ -182,7 +191,7 @@ mod tests {
 
     #[test]
     fn first_call_is_a_miss() {
-        let mut cache = ParseCache::new();
+        let mut cache = ParseCache::default();
         let path = PathBuf::from("/virtual/greet.ts");
         let _ = parse_cached(&mut cache, &path, SRC_V1, "greet.ts").unwrap();
         assert_eq!(cache.hits(), 0);
@@ -192,7 +201,7 @@ mod tests {
 
     #[test]
     fn identical_source_is_a_hit() {
-        let mut cache = ParseCache::new();
+        let mut cache = ParseCache::default();
         let path = PathBuf::from("/virtual/greet.ts");
         let _ = parse_cached(&mut cache, &path, SRC_V1, "greet.ts").unwrap();
         let _ = parse_cached(&mut cache, &path, SRC_V1, "greet.ts").unwrap();
@@ -202,7 +211,7 @@ mod tests {
 
     #[test]
     fn changed_source_is_a_miss_and_replaces_entry() {
-        let mut cache = ParseCache::new();
+        let mut cache = ParseCache::default();
         let path = PathBuf::from("/virtual/greet.ts");
         let _ = parse_cached(&mut cache, &path, SRC_V1, "greet.ts").unwrap();
         let _ = parse_cached(&mut cache, &path, SRC_V2, "greet.ts").unwrap();
@@ -217,7 +226,7 @@ mod tests {
     fn reverting_to_previous_source_is_still_a_miss() {
         // The cache keeps only the last version, not history. Reverting to a
         // prior source counts as a miss — documented behaviour.
-        let mut cache = ParseCache::new();
+        let mut cache = ParseCache::default();
         let path = PathBuf::from("/virtual/greet.ts");
         let _ = parse_cached(&mut cache, &path, SRC_V1, "greet.ts").unwrap();
         let _ = parse_cached(&mut cache, &path, SRC_V2, "greet.ts").unwrap();
@@ -228,7 +237,7 @@ mod tests {
 
     #[test]
     fn distinct_paths_are_independent() {
-        let mut cache = ParseCache::new();
+        let mut cache = ParseCache::default();
         let p_a = PathBuf::from("/virtual/a.ts");
         let p_b = PathBuf::from("/virtual/b.ts");
         let _ = parse_cached(&mut cache, &p_a, SRC_V1, "a.ts").unwrap();
@@ -241,7 +250,7 @@ mod tests {
 
     #[test]
     fn reset_counters_clears_hit_miss_but_keeps_entries() {
-        let mut cache = ParseCache::new();
+        let mut cache = ParseCache::default();
         let path = PathBuf::from("/virtual/greet.ts");
         let _ = parse_cached(&mut cache, &path, SRC_V1, "greet.ts").unwrap();
         let _ = parse_cached(&mut cache, &path, SRC_V1, "greet.ts").unwrap();
@@ -261,7 +270,7 @@ mod tests {
     fn hit_returns_equivalent_ast_to_fresh_parse() {
         // A cache hit must give us the same AST shape as reparsing from
         // scratch — this is the correctness invariant V2.1 relies on.
-        let mut cache = ParseCache::new();
+        let mut cache = ParseCache::default();
         let path = PathBuf::from("/virtual/greet.ts");
         let first = parse_cached(&mut cache, &path, SRC_V1, "greet.ts")
             .unwrap()
@@ -328,7 +337,7 @@ mod tests {
 
     #[test]
     fn parse_error_propagates_and_does_not_poison_cache() {
-        let mut cache = ParseCache::new();
+        let mut cache = ParseCache::default();
         let path = PathBuf::from("/virtual/bad.ts");
         let err = parse_cached(&mut cache, &path, "let x: number = ;", "bad.ts");
         assert!(err.is_err());

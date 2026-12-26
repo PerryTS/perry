@@ -392,6 +392,39 @@ fn generated_string_result(m: &mut Model, call: CallId) {
     m.add_s(dst, &[], prim::STR, STRS_ALL);
 }
 
+/// Rule R-HTML-WRAP: the result of `op` on the primitive String receiver
+/// follows the receiver's entries (`Cons::TextOp`). `ToString(this)` of
+/// another receiver is no entry of the `this` node: a CreateHTML result
+/// still starts with its opening tag, any other one is any String.
+fn text_result(m: &mut Model, call: CallId, op: TextOp) {
+    let c = m.calls[call as usize].clone();
+    let attr = op.html().is_some_and(|(_, a)| !a.is_empty());
+    let converted = m.this_converted && m.text_sabotage != Some("textthis");
+    match c.this {
+        // A spread may pass no attribute value at all.
+        ThisArg::Node(recv) if !converted && !(attr && !c.spread.is_empty()) => {
+            let arg = match attr {
+                true => c.args.first().copied().unwrap_or(NO_NODE),
+                false => NO_NODE,
+            };
+            let k = Cons::TextOp {
+                dst: c.ret,
+                recv,
+                arg,
+                op,
+            };
+            m.cons(recv, k);
+            if arg != NO_NODE {
+                m.cons(arg, k);
+            }
+        }
+        _ => {
+            let strs = m.html_open_strs(op);
+            m.add_s(c.ret, &[], prim::STR, strs);
+        }
+    }
+}
+
 pub(super) fn string_method(m: &mut Model, call: CallId, name: &str) -> bool {
     let c = m.calls[call as usize].clone();
     // The members that read no operand, or only coerce every operand: the
@@ -412,10 +445,13 @@ pub(super) fn string_method(m: &mut Model, call: CallId, name: &str) -> bool {
             }
             return true;
         }
-        "toLowerCase" | "toUpperCase" | "toWellFormed" | "trim" | "trimStart" | "trimEnd"
-        | "trimLeft" | "trimRight" | "big" | "blink" | "bold" | "fixed" | "italics" | "small"
-        | "strike" | "sub" | "sup" => {
+        "toLowerCase" | "toUpperCase" | "toWellFormed" => {
             generated_string_result(m, call);
+            return true;
+        }
+        "trim" | "trimStart" | "trimEnd" | "trimLeft" | "trimRight" | "big" | "blink" | "bold"
+        | "fixed" | "italics" | "small" | "strike" | "sub" | "sup" => {
+            text_result(m, call, TextOp::of(name).expect("a text method"));
             return true;
         }
         // B.2.2.2 CreateHTML with an attribute (`anchor` name, `fontcolor`
@@ -425,7 +461,7 @@ pub(super) fn string_method(m: &mut Model, call: CallId, name: &str) -> bool {
             if let Some(&v) = positions(m, &c).first() {
                 to_prim(m, v, "CreateHTML attribute value ToString");
             }
-            generated_string_result(m, call);
+            text_result(m, call, TextOp::of(name).expect("a text method"));
             return true;
         }
         "isWellFormed" => {
@@ -506,7 +542,9 @@ pub(super) fn string_method(m: &mut Model, call: CallId, name: &str) -> bool {
                     frac: index_len.is_none() && !code_unit,
                 })
             });
-            if r == prim::STR && !one_unit {
+            if name == "normalize" {
+                text_result(m, call, TextOp::Normalize);
+            } else if r == prim::STR && !one_unit {
                 generated_string_result(m, call);
             } else {
                 ret_prim(m, call, r);
@@ -608,7 +646,19 @@ pub(super) fn string_method(m: &mut Model, call: CallId, name: &str) -> bool {
             }
             let a = site_tmpl(m, call, "Array");
             let fa = m.field_any(a);
-            m.add_prim(fa, prim::STR);
+            // Rule R-SPLIT-CONST: the pieces of constants
+            // (`Cons::StrSplit`); else any String.
+            match c.this {
+                ThisArg::Node(recv) if ops.len() <= 2 => {
+                    let sep = arg0.unwrap_or(NO_NODE);
+                    let k = Cons::StrSplit { dst: fa, recv, sep };
+                    m.cons(recv, k);
+                    if sep != NO_NODE {
+                        m.cons(sep, k);
+                    }
+                }
+                _ => m.add_prim(fa, prim::STR),
+            }
             ret_tok(m, call, a);
             return true;
         }

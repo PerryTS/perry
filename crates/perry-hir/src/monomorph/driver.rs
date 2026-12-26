@@ -6,24 +6,30 @@ pub fn monomorphize_module(module: &mut Module) {
     monomorphize_modules(std::iter::once(module));
 }
 
-/// Specialize a program's modules using one class-ID allocation sequence.
-/// Lowering has already assigned IDs to declared classes and literal shapes;
-/// every specialization must be above that whole program's range, not just
-/// above the classes in its own module.
+/// [`monomorphize_program`] for modules numbered in sequence.
 pub fn monomorphize_modules<'a>(modules: impl IntoIterator<Item = &'a mut Module>) {
+    monomorphize_program(modules, &crate::ClassIds::sequential(1));
+}
+
+/// Specialize a program's modules, whose classes `class_ids` numbered.
+/// Lowering has already assigned IDs to declared classes and literal shapes;
+/// in a sequential numbering every specialization must be above that whole
+/// program's range, not just above the classes in its own module.
+pub fn monomorphize_program<'a>(
+    modules: impl IntoIterator<Item = &'a mut Module>,
+    class_ids: &crate::ClassIds,
+) {
     let modules: Vec<_> = modules.into_iter().collect();
-    let mut next_class_id = modules
+    let last = modules
         .iter()
         .flat_map(|module| &module.classes)
         .map(|class| class.id)
         .max()
-        .unwrap_or(0)
-        + 1;
+        .unwrap_or(0);
+    class_ids.continue_after(last);
     for module in modules {
-        let mut ctx = MonomorphizationContext::new(module);
-        ctx.next_class_id = next_class_id;
+        let mut ctx = MonomorphizationContext::new(module, class_ids);
         monomorphize_with_context(module, &mut ctx);
-        next_class_id = ctx.next_class_id;
     }
 }
 
@@ -61,9 +67,10 @@ fn monomorphize_with_context(module: &mut Module, ctx: &mut MonomorphizationCont
                     check_function_constraints(original, &request.type_args, module, &idx)
                 {
                     for err in errors {
-                        eprintln!(
+                        perry_parser::say!(
                             "Warning: Constraint violation in function '{}': {:?}",
-                            original.name, err
+                            original.name,
+                            err
                         );
                     }
                     // Continue with specialization even on constraint errors
@@ -115,14 +122,18 @@ fn monomorphize_with_context(module: &mut Module, ctx: &mut MonomorphizationCont
                     check_class_constraints(original, &request.type_args, module, &idx)
                 {
                     for err in errors {
-                        eprintln!(
+                        perry_parser::say!(
                             "Warning: Constraint violation in class '{}': {:?}",
-                            original.name, err
+                            original.name,
+                            err
                         );
                     }
                     // Continue with specialization even on constraint errors
                 }
-                let new_id = ctx.fresh_class_id();
+                let new_id = ctx.class_ids.fresh(&generate_specialized_name(
+                    &original.name,
+                    &request.type_args,
+                ));
                 // #7632: `new Gen<number>()` constructs `Gen$num`, and the
                 // instance's `constructor.name` reported that mangled name.
                 // The mangling is Perry's business — TypeScript erases type

@@ -177,6 +177,61 @@ fn program_cjs_support(ctx: &CompilationContext) -> Option<PathBuf> {
         .filter(|path| ctx.native_modules.contains_key(path))
 }
 
+/// `keys` (CommonJS cache keys) in the order a run loads their modules: a
+/// preorder of the import graph from `entry` in source order, then the
+/// modules it does not reach, as given. A module publishes its record before
+/// its body requires anything, so loads in this order fill the cache's
+/// declared keys front to back; a fill behind a later present key costs time
+/// linear in the keys after it.
+pub(super) fn cjs_load_order(
+    ctx: &CompilationContext,
+    entry: &Path,
+    keys: &[String],
+) -> Vec<String> {
+    let mut unplaced: HashSet<&str> = keys.iter().map(String::as_str).collect();
+    let mut order = Vec::with_capacity(keys.len());
+    let mut seen = HashSet::new();
+    let mut stack = vec![entry.to_path_buf()];
+    while let Some(path) = stack.pop() {
+        let Some(module) = ctx.native_modules.get(&path) else {
+            continue;
+        };
+        if !seen.insert(path.clone()) {
+            continue;
+        }
+        let key = perry_hir::source_remap::baked_path_of(&path);
+        if unplaced.remove(&*key) {
+            order.push(key.into_owned());
+        }
+        // A require edge is `is_deferred_require`, so it counts here.
+        let mut edges: Vec<(PathBuf, &str)> = module
+            .imports
+            .iter()
+            .filter(|i| !i.is_dynamic && !i.type_only && !i.runtime_erased)
+            .filter_map(|i| Some((PathBuf::from(i.resolved_path.as_ref()?), i.source.as_str())))
+            .collect();
+        for export in &module.exports {
+            let source = match export {
+                perry_hir::Export::ExportAll { source }
+                | perry_hir::Export::ReExport { source, .. }
+                | perry_hir::Export::NamespaceReExport { source, .. } => source,
+                perry_hir::Export::Named { .. } => continue,
+            };
+            if let Some((target, _)) = resolve_import_with_context(source, &path, ctx) {
+                edges.push((target, source));
+            }
+        }
+        let edges = esm_request_order(edges, &module.requested_modules);
+        stack.extend(edges.into_iter().rev());
+    }
+    order.extend(
+        keys.iter()
+            .filter(|k| unplaced.contains(k.as_str()))
+            .cloned(),
+    );
+    order
+}
+
 /// Order a module's dependency edges the way ESM evaluation visits them:
 /// by the module's [[RequestedModules]] (source order across imports and
 /// re-exports). Edges no source declaration requested (synthesized
@@ -537,19 +592,32 @@ fn requested_paths(ctx: &CompilationContext, path: &Path, include_deferred: bool
     ordered
 }
 
-/// Require rejects the graph by its executable static edges, never annotations.
-pub(super) fn graph_has_tla(ctx: &CompilationContext, path: &Path) -> bool {
-    fn visit(ctx: &CompilationContext, path: &Path, seen: &mut HashSet<PathBuf>) -> bool {
-        if !seen.insert(path.to_owned()) {
-            return false;
-        }
-        let Some(module) = ctx.native_modules.get(path) else {
-            return false;
-        };
-        module.has_top_level_await
-            || static_requested_paths(ctx, path)
-                .iter()
-                .any(|dep| visit(ctx, dep, seen))
+/// The modules whose static requests lead to a module with top-level await,
+/// those modules included; empty exactly when the program has none. Require
+/// rejects such a graph by its executable static edges, never annotations.
+pub(super) fn modules_reaching_tla(ctx: &CompilationContext) -> HashSet<PathBuf> {
+    let modules = ctx.native_modules.iter();
+    let awaiting = modules.filter(|(_, module)| module.has_top_level_await);
+    let mut pending: Vec<PathBuf> = awaiting.map(|(path, _)| path.clone()).collect();
+    if pending.is_empty() {
+        return HashSet::new();
     }
-    visit(ctx, path, &mut HashSet::new())
+    let mut requested_by: HashMap<PathBuf, Vec<&PathBuf>> = HashMap::new();
+    for path in ctx.native_modules.keys() {
+        for target in static_requested_paths(ctx, path) {
+            requested_by.entry(target).or_default().push(path);
+        }
+    }
+    let mut reaching = HashSet::new();
+    while let Some(path) = pending.pop() {
+        // Taken out, so a cycle ends.
+        let importers = requested_by.remove(&path).unwrap_or_default();
+        pending.extend(importers.into_iter().cloned());
+        reaching.insert(path);
+    }
+    reaching
 }
+
+#[cfg(test)]
+#[path = "init_order_tests.rs"]
+mod tests;

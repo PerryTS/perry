@@ -966,7 +966,7 @@ pub(super) fn resolve_import_with_bunfs(
             // Spec-defined hard errors (`#` / `#/…`, escaping targets, …)
             // must be surfaced, not silently degraded to tsconfig aliasing.
             Err(err) => {
-                eprintln!(
+                perry_parser::say_once!(
                     "warning: cannot resolve '{}' (imported from {}): {}",
                     import_source,
                     importer_path.display(),
@@ -1303,14 +1303,39 @@ pub(super) fn cached_resolve_import(
     importer_path: &Path,
     ctx: &mut CompilationContext,
 ) -> Option<(PathBuf, ModuleKind)> {
+    match known_import(import_source, importer_path, ctx) {
+        Ok(known) => known,
+        Err(cache_key) => {
+            let result = resolve_import_with_context(import_source, importer_path, ctx);
+            ctx.resolve_cache.insert(cache_key, result.clone());
+            result
+        }
+    }
+}
+
+/// What [`cached_resolve_import`] answers, for a reader that keeps the answer
+/// itself.
+pub(super) fn resolve_import_known(
+    import_source: &str,
+    importer_path: &Path,
+    ctx: &CompilationContext,
+) -> Option<(PathBuf, ModuleKind)> {
+    known_import(import_source, importer_path, ctx)
+        .unwrap_or_else(|_| resolve_import_with_context(import_source, importer_path, ctx))
+}
+
+/// The resolution `ctx` holds, or the key it has none under.
+fn known_import(
+    import_source: &str,
+    importer_path: &Path,
+    ctx: &CompilationContext,
+) -> Result<Option<(PathBuf, ModuleKind)>, (String, PathBuf)> {
     if let Some(generated) = generated_asset_module(import_source, &ctx.generated_asset_modules) {
-        return Some(generated);
+        return Ok(Some(generated));
     }
     let cache_key = resolve_cache_key(import_source, importer_path);
-    if let Some(cached) = ctx.resolve_cache.get(&cache_key) {
-        return cached.clone();
+    match ctx.resolve_cache.get(&cache_key) {
+        Some(cached) => Ok(cached.clone()),
+        None => Err(cache_key),
     }
-    let result = resolve_import_with_context(import_source, importer_path, ctx);
-    ctx.resolve_cache.insert(cache_key, result.clone());
-    result
 }

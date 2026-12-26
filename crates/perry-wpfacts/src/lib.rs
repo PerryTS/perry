@@ -738,11 +738,21 @@ fn generate<'a>(
     g.m.elem_undef_sabotage = cfg.sabotage.as_deref() == Some("arrundef");
     g.m.copy_len_sabotage = cfg.sabotage.as_deref() == Some("copylen");
     g.m.str_finite_sabotage = cfg.sabotage.as_deref() == Some("strfinite");
+    g.m.split_const_sabotage = cfg.sabotage.as_deref() == Some("splitconst");
+    g.m.text_sabotage = ["htmltag", "htmlrun", "textthis", "normkeep"]
+        .into_iter()
+        .find(|s| cfg.sabotage.as_deref() == Some(*s));
     g.m.rest_spread_sabotage = match cfg.sabotage.as_deref() {
         Some("restspread") => 1,
         Some("restspread-other") => 2,
         Some("restspread-any") => 3,
         Some("restspread-swap") => 4,
+        _ => 0,
+    };
+    g.m.index_copy_sabotage = match cfg.sabotage.as_deref() {
+        Some("slicepos") => 1,
+        Some("slicepos-next") => 2,
+        Some("slicepos-spreads") => 3,
         _ => 0,
     };
     g.m.born_iter_sabotage = cfg.sabotage.as_deref() == Some("borniter");
