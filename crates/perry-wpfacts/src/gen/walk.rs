@@ -400,6 +400,7 @@ impl<'a> Gen<'a> {
         let r = self.m.raise_of(init_fn);
         if self.dynamic_only.contains(&mi) {
             self.m.edge(r, self.thrown);
+            crate::builtins::dynamic_module_raise(&mut self.m, r);
         } else {
             // R-HOSTREPORT: the runtime reports it (exception.rs
             // `exit_on_uncaught`).

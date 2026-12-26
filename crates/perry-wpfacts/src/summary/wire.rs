@@ -125,6 +125,15 @@ impl Model {
             .is_some_and(|a| self.funcs[f as usize].rest == Some(a.0));
         let exact = self.calls[c].spread.is_empty() && (!has_arguments || rest_is_args);
         let first = if has_arguments { 0 } else { terms.len() };
+        // Rule R-REST-LEN: this call's count, for the run's rest array and
+        // for the template's observation of every call.
+        if rest != NO_NODE {
+            let (lo, hi) = self.rest_len_of_call(c, terms.len());
+            self.rest_len_bind(rest, lo, hi);
+            if let Some(t) = self.rest_template_tok(f) {
+                self.rest_len_join(t, crate::model::Iv::int(lo, hi));
+            }
+        }
         // Rule R-SPREAD-REST (`solve/rest_spread.rs`): the call's one last
         // spread binds the rest array by position; its plain arguments
         // keep their own index.

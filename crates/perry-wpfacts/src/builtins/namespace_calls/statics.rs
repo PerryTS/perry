@@ -146,6 +146,21 @@ pub(crate) fn process_listener_registered(m: &mut Model, call: CallId) {
     collections::cb_run_in(m, call, cb, ThisArg::Undef, args, list, h);
 }
 
+/// `process.setUncaughtExceptionCaptureCallback(f)` and
+/// `addUncaughtExceptionCaptureCallback(f)`: the host calls `f` with what it
+/// reports as uncaught and nothing else, `this` undefined
+/// (os_process_emitter.rs `offer_uncaught_exception`); the throw of `f` is
+/// the host's to report.
+fn process_capture_registered(m: &mut Model, call: CallId) {
+    let Some(&cb) = m.calls[call as usize].arg(0) else {
+        return;
+    };
+    let mut args = process_host_args(m, call, Some("uncaughtException"));
+    args.truncate(1);
+    let h = m.host_report;
+    collections::cb_run_in(m, call, cb, ThisArg::Undef, args, ArgList::Complete, h);
+}
+
 /// The event names perry-runtime and perry-stdlib emit on the process
 /// object with arguments, each a case of `process_host_args`, beside the
 /// signals ([`is_signal_event`]). Every other name (`disconnect`, emitted with
@@ -277,6 +292,13 @@ fn process_host_args(m: &mut Model, call: CallId, event: Option<&str>) -> Vec<No
 /// `false`: a member the realm does not declare on `process`, or no method
 /// of the contract.
 pub(crate) fn process_emitter_call(m: &mut Model, name: &str, call: CallId) -> bool {
+    if matches!(
+        name,
+        "setUncaughtExceptionCaptureCallback" | "addUncaughtExceptionCaptureCallback"
+    ) {
+        process_capture_registered(m, call);
+        return false;
+    }
     if m.unit_mode || members::realm_entry(&format!("process.{name}")).is_none() {
         return false;
     }

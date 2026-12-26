@@ -635,6 +635,10 @@ impl Model {
         let args_all = args_obj.and(args_any);
         let nparams = self.funcs[f].params.len();
         let nargs = self.calls[c].args.len();
+        if let Some(r) = rest {
+            let (lo, hi) = self.rest_len_of_call(c, nparams);
+            self.rest_len_bind(r, lo, hi);
+        }
         debug_assert!(
             self.calls[c].arg_list != crate::model::ArgList::Complete
                 || self.calls[c].spread.is_empty()
@@ -1198,6 +1202,28 @@ impl Model {
         relay
     }
 
+    /// Rule R-REST-LEN: how many arguments call `c` leaves behind `n`
+    /// formal parameters, as an interval. Only a complete list without a
+    /// spread states its end (`ArgList::Complete`): exactly
+    /// `max(0, argc - n)`. A call with one last spread passes its plain
+    /// arguments and then any number more; every other list (a projection,
+    /// a model-made call, shifted operands) states no count: `[0, 2^32-1]`.
+    pub(crate) fn rest_len_of_call(&self, c: usize, n: usize) -> (i64, i64) {
+        let call = &self.calls[c];
+        if call.spread.is_empty()
+            && call.arg_list == crate::model::ArgList::Complete
+            && !call.has_shifted_args()
+        {
+            let k = call.args.len().saturating_sub(n) as i64;
+            return (k, k);
+        }
+        let lo = match call.spread_pos {
+            Some(sp) if call.spread.len() == 1 => (sp.fixed as usize).saturating_sub(n) as i64,
+            _ => 0,
+        };
+        (lo, i64::from(u32::MAX))
+    }
+
     fn rest_key(&mut self, at: Option<u32>) -> Key {
         match at {
             Some(i) => Key::Named(self.internal_atom(&format!("[[Index{i}]]"))),
@@ -1207,6 +1233,7 @@ impl Model {
 
     fn rest_store(&mut self, arr_node: NodeId, key: Key, relay: NodeId) {
         let site = self.anon_store_site();
+        self.rest_bind_sites.insert(site);
         self.cons(
             arr_node,
             Cons::Store {

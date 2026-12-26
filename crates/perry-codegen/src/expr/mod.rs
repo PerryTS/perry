@@ -329,6 +329,8 @@ mod index_set_barrier_tests;
 #[cfg(test)]
 mod index_set_boxed_tests;
 #[cfg(test)]
+mod index_set_head_tests;
+#[cfg(test)]
 mod instanceof_imported_rhs_tests;
 #[cfg(test)]
 mod method_value_shape_tests;
@@ -3668,6 +3670,7 @@ pub(crate) mod builtin_write_guard;
 mod computed_store_rooting_tests;
 mod index_set;
 mod index_set_guarded;
+mod index_set_head;
 mod index_set_packed_loop;
 mod index_set_rep;
 mod index_set_typed_array;

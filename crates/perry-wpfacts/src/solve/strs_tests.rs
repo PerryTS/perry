@@ -811,3 +811,141 @@ fn large_sums_are_the_same_after_earlier_ones() {
     assert!(used.sum_memo.sums.values().all(|v| v.len() <= 2));
     assert!(!used.sum_memo.sums.is_empty() && !used.sum_memo.parts.is_empty());
 }
+
+// Rule SUM-ONE-MASK. The names of the units below: `n` and one letter.
+fn name_mask(i: usize) -> u128 {
+    !ascii_mask(&format!("n{}", (b'a' + i as u8) as char))
+}
+
+/// The entries of `n` as (prefix, excluded set, suffix), each prefix entry
+/// that another of the same prefix and suffix covers left out: the
+/// language, whatever finer entries stayed on the way.
+fn maximal(m: &Model, set: StrSet) -> Vec<(String, u128, String)> {
+    let all: Vec<_> = m
+        .str_atoms(set)
+        .iter()
+        .filter_map(|&a| m.atom_pfx_excl(a))
+        .map(|(p, e, s)| (p.to_string(), e, s.to_string()))
+        .collect();
+    let mut out: Vec<_> = all
+        .iter()
+        .filter(|(p, e, s)| {
+            !all.iter()
+                .any(|(q, f, t)| (p, s) == (q, t) && e != f && e & f == *f)
+        })
+        .cloned()
+        .collect();
+    out.sort();
+    out
+}
+
+/// `C: X 1..1` for each mask (every entry its own suffix), plus ':'.
+fn masks_product(masks: &[u128], sabotage: bool) -> Vec<(String, u128, String)> {
+    let mut m = Model::default();
+    m.one_mask_sabotage = sabotage;
+    let atoms = masks
+        .iter()
+        .enumerate()
+        .map(|(i, &e)| m.pfx_excl_atom("C:", e, &"1".repeat(i + 1)))
+        .collect();
+    let left = model_node(&mut m, atoms, prim::STR);
+    let colon = m.atom(":");
+    let right = model_node(&mut m, vec![colon], prim::STR);
+    let (set, _) = m.plus_strs(left, right, [false; 2]);
+    m.str_atoms(set)
+        .iter()
+        .map(|&a| m.atom_pfx_excl(a).unwrap())
+        .map(|(p, e, s)| (p.to_string(), e, s.to_string()))
+        .collect()
+}
+
+/// Set `i` of the letters `a` to `i`.
+fn letters_mask(i: usize) -> u128 {
+    let letters: String = (0..9)
+        .filter(|b| i >> b & 1 == 1)
+        .map(|b| (b'a' + b) as char)
+        .collect();
+    !ascii_mask(&letters)
+}
+
+#[test]
+fn a_result_inside_the_limit_keeps_each_mask() {
+    // 256 masks and one of them twice: past the product limit (257 left
+    // entries), a result of 256 entries, each as it was.
+    let mut masks: Vec<u128> = (0..PLUS_PREFIXES_K).map(letters_mask).collect();
+    masks.push(letters_mask(0));
+    let exact = masks_product(&masks, false);
+    assert_eq!(exact.len(), PLUS_PREFIXES_K);
+    let one = ascii_mask("1");
+    for &e in &masks {
+        assert!(exact.contains(&("C:".to_string(), e & !one, ":".to_string())));
+    }
+}
+
+#[test]
+fn a_result_past_the_limit_holds_one_mask_per_head_and_suffix() {
+    let masks: Vec<u128> = (0..=PLUS_PREFIXES_K).map(letters_mask).collect();
+    let joined = masks_product(&masks, false);
+    let all = !ascii_mask("abcdefghi1");
+    assert_eq!(joined, [("C:".to_string(), all, ":".to_string())]);
+    // The control excludes the characters of one product as well.
+    let wrong = masks_product(&masks, true);
+    assert_eq!(wrong.len(), 1);
+    assert!(wrong[0].1 & all == all && wrong[0].1 != all);
+}
+
+/// `flow += <text of a name>` in a loop: the `rounds` of right operands
+/// arrive one after the other, the sum feeds its own left operand until it
+/// is stable. Returns the flow's language, its entry count and the
+/// evaluations it took.
+fn self_fed(rounds: &[Vec<usize>]) -> (Vec<(String, u128, String)>, usize, usize) {
+    let mut m = Model::default();
+    let start = m.atom("// code\n\n");
+    let flow = model_node(&mut m, vec![start], prim::STR);
+    let (mut names, mut turns) = (Vec::new(), 0);
+    for round in rounds {
+        for &i in round {
+            names.push(m.pfx_excl_atom("\t// ", name_mask(i), "\n"));
+            names.push(m.excl_atom(name_mask(i), "\n\t").unwrap());
+        }
+        let right = model_node(&mut m, names.clone(), prim::STR);
+        loop {
+            turns += 1;
+            assert!(turns < 1000, "no end");
+            let (sum, _) = m.plus_strs(flow, right, [false; 2]);
+            assert!(sum >= STRS_SET0 && sum != STRS_TOP);
+            if !m.join_strs(flow, sum) {
+                break;
+            }
+        }
+    }
+    let set = m.nodes[flow as usize].strs;
+    (maximal(&m, set), m.str_atoms(set).len(), turns)
+}
+
+#[test]
+fn a_self_fed_sum_ends_with_one_entry_per_head_and_suffix() {
+    let (flow, entries, turns) = self_fed(&[(0..24).collect()]);
+    // More than 24 * 24 products per suffix; every mask joined allows the
+    // letters of all names. The start's own products are cut to no suffix.
+    let suffixes: Vec<_> = flow.iter().map(|(_, _, s)| s.as_str()).collect();
+    assert_eq!(suffixes, ["", "\n", "\n\t"], "{flow:?}");
+    let letters = (0..24).fold(!0, |e, i| e & name_mask(i));
+    assert!(flow.iter().all(|(_, e, _)| e & !letters == 0), "{flow:?}");
+    assert!(entries < 2 * PLUS_PREFIXES_K, "{entries}");
+    assert!(turns < 10, "{turns}");
+}
+
+#[test]
+fn a_self_fed_sum_does_not_depend_on_the_order_of_its_names() {
+    let all = self_fed(&[(0..24).collect()]);
+    let up: Vec<_> = (0..24).map(|i| vec![i]).collect();
+    let down: Vec<_> = (0..24).rev().map(|i| vec![i]).collect();
+    let halves = [(12..24).collect(), (0..12).collect::<Vec<_>>()];
+    for order in [&up[..], &down[..], &halves[..]] {
+        let one = self_fed(order);
+        assert_eq!(one.0, all.0);
+        // At most 2 exact results of the limit and a mask per letter stay.
+        assert!(one.1 < 4 * PLUS_PREFIXES_K, "{}", one.1);
+    }
+}

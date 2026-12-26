@@ -972,7 +972,7 @@ pub(super) fn read_from(readable: f64, iterable: f64) {
     let iterable = scope.root_nanbox_f64(iterable);
     let read = scope.root_raw_mut_ptr(js_closure_alloc(
         crate::fn_info!(from_read, 1; with_declared(0)),
-        0,
+        super::super::readable_from_iterator::READ_CAPTURES,
     ));
     stream_birth_field!(
         readable.get_nanbox_f64(),
@@ -1004,7 +1004,11 @@ pub(super) fn read_from(readable: f64, iterable: f64) {
         // Armed in a C trampoline frame (#9305); both continuations run
         // after the trap is popped, as before.
         match crate::exception::catch_js_throw(|| {
-            normalize_readable_from_input(iterable.get_nanbox_f64())
+            let decodes = readable_encoding_tag(readable.get_nanbox_f64()).is_some();
+            super::super::readable_from_iterator::normalize_readable_from_input(
+                iterable.get_nanbox_f64(),
+                decodes,
+            )
         }) {
             Ok(normalized) => {
                 let chunks = scope.root_nanbox_f64(normalized.chunks);
@@ -1027,10 +1031,10 @@ pub(super) fn read_from(readable: f64, iterable: f64) {
                     chunks.get_nanbox_f64(),
                 );
                 if let Some(source_iterator) = source_iterator {
-                    set_hidden_value(
-                        readable.get_nanbox_f64(),
-                        READABLE_SOURCE_ITERATOR_KEY,
+                    super::super::readable_from_iterator::attach(
+                        &readable,
                         source_iterator.get_nanbox_f64(),
+                        normalized.is_async,
                     );
                 }
             }
@@ -1052,16 +1056,14 @@ extern "C" fn transform_prefinish(_: *const ClosureHeader, this: crate::closure:
 extern "C" fn from_read(_: *const ClosureHeader, this: crate::closure::JsThis, _: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(this.as_f64());
-    if readable_chunks_nonempty(stream.get_nanbox_f64()) {
-        // The buffered items answer this read; the read after the last one
-        // asks for more or finds the end.
-        super::super::read_more::note_push(stream.get_nanbox_f64());
-    }
     if get_hidden_value(stream.get_nanbox_f64(), READABLE_SOURCE_ITERATOR_KEY).is_some() {
-        if !readable_chunks_nonempty(stream.get_nanbox_f64()) {
-            super::super::readable_from_iterator::pull(stream.get_nanbox_f64());
-        }
+        super::super::readable_from_iterator::pull(stream.get_nanbox_f64());
     } else {
+        if readable_chunks_nonempty(stream.get_nanbox_f64()) {
+            // The buffered items answer this read; the read after the last one
+            // finds the end.
+            super::super::read_more::note_push(stream.get_nanbox_f64());
+        }
         // The existing finite-input driver owns EOF for a normalized array.
         set_hidden_value(
             stream.get_nanbox_f64(),
@@ -1112,8 +1114,6 @@ extern "C" fn from_destroy(
     // The iterator of a destroyed source rejects by itself; `return()` would
     // settle the read that waits for it as the end.
     if !super::pipeline::destroy_duplex_source(stream.get_nanbox_f64(), err.get_nanbox_f64()) {
-        super::super::async_iterator::note_destroy(stream.get_nanbox_f64());
-        super::super::async_iterator::ask_sync_source_for_end(stream.get_nanbox_f64());
         super::super::async_iterator::call_source_iterator_return(stream.get_nanbox_f64());
     }
     set_hidden_value(
@@ -1129,5 +1129,6 @@ extern "C" fn from_destroy(
             1,
         );
     }
+    super::super::async_iterator::note_destroyed(stream.get_nanbox_f64());
     f64::from_bits(TAG_UNDEFINED)
 }

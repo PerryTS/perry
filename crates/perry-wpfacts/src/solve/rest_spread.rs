@@ -151,6 +151,7 @@ impl Model {
         );
         let key = Key::Named(self.internal_atom(&format!("[[Index{j}]]")));
         let site = self.anon_store_site();
+        self.rest_bind_sites.insert(site);
         self.cons(
             s.rest,
             Cons::Store {

@@ -70,6 +70,8 @@ pub(super) fn strip_final_binary(
         // build that reproduces, which is what makes the backtrace it yields
         // evidence about the same program.
         || std::env::var("PERRY_KEEP_SYMBOLS").is_ok()
+        // A sanitizer names the functions of its report by their symbols.
+        || super::native_files::sanitizer(ctx).is_some()
     {
         return Ok(());
     }

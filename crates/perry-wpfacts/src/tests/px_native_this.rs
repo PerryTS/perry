@@ -120,7 +120,7 @@ fn array_push_sets_and_array_to_string_invokes_join() {
         format!("set(t: any, k: any, v: any, r: any) {{ if ({test}) {{ external(payload); }} return true; }}")
     };
     let to_string = "console.log(Array.prototype.toString.call(px));";
-    let join_this = "get(t: any, k: any) { return function (this: any) { external(this.q === 1 ? payload : 0); return \"\"; }; }";
+    let join_this = "get(t: any, k: any) { return function (this: any) { external(this.q !== 1 ? payload : 0); return \"\"; }; }";
     all(vec![
         (
             "push: index",

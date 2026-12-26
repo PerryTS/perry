@@ -2672,6 +2672,21 @@ pub struct Model {
     /// stands at the index its position gives (the slots take them one by
     /// one), so the store moves no element: the array stays index-exact.
     pub(crate) rest_spread_sites: crate::pts::FxHashSet<SiteId>,
+    /// Rule R-REST-LEN: the store sites of call bindings into a rest array
+    /// (`Model::rest_store`, the expanded call's): the arguments such a
+    /// store writes are counted by the call's `Cons::RestLen`, so it is no
+    /// length event of the rest array it fills.
+    pub(crate) rest_bind_sites: crate::pts::FxHashSet<SiteId>,
+    /// Rule R-REST-LEN: rest arrays whose length node was made before a
+    /// call was bound to their run (`Model::settle_rest_len`).
+    pub(crate) rest_len_watch: Vec<Tok>,
+    /// The highest length an append or index store asked for while the
+    /// Array's length interval was still empty (no birth bound yet): the
+    /// first birth interval is raised to it (`Model::arr_len_first`).
+    pub(crate) len_raised_empty: crate::pts::FxHashMap<Tok, i64>,
+    /// Negative control (`FactsConfig::sabotage` = `restlen`): a rest array
+    /// is one shorter than the arguments its call passes.
+    pub rest_len_sabotage: bool,
     /// Rule R-IDX-SELF (`solve/idx_self.rs`).
     pub(crate) idx_self: crate::solve::idx_self::IdxSelf,
     /// Negative controls of rule R-SPREAD-REST (`PERRY_FACTS_SABOTAGE=`):
@@ -2889,6 +2904,9 @@ pub struct Model {
     /// Negative control of rule R-PFX-COMMON-HEAD (`PERRY_FACTS_SABOTAGE=pfxhead`):
     /// a string product past the prefix limit keeps no head, as before the rule.
     pub pfx_head_sabotage: bool,
+    /// Wrong-fact control of rule SUM-ONE-MASK (`PERRY_FACTS_SABOTAGE=onemask`):
+    /// a joined entry excludes the characters of one of its products.
+    pub one_mask_sabotage: bool,
     /// Wrong-fact control of rule R-KEY-CONCAT (`PERRY_FACTS_SABOTAGE=keyconcat`,
     /// verify-facts must stop): a key sum names only the key `"wrong-key"`.
     pub key_concat_sabotage: bool,
@@ -2968,6 +2986,11 @@ pub struct Model {
     /// captured variables only a closure writes are one for all runs of the
     /// closure's maker, as without rule R-ENV-RUN.
     pub env_run_off: bool,
+    /// Test-only negative control (`FactsConfig::sabotage` = `armcopy`): a
+    /// closure that reaches its maker's result only through a copy made in
+    /// an arm of a conditional does not make the function a closure maker,
+    /// as before.
+    pub arm_copy_off: bool,
     /// The nodes of a body that hold its active function object (ECMA-262
     /// 9.4 execution contexts; `Expr::CurrentStepClosure`: the step an await
     /// resumes). A run of a closure is one of its own function object, with
@@ -4127,6 +4150,17 @@ pub struct Model {
     /// runtime's; it reaches `esc_raise` only when the program may register
     /// a process listener, which is handed the value.
     pub host_report: NodeId,
+    /// R-HOSTREPORT: what ends a Worker is read once more to be sent to the
+    /// parent (`builtins::worker_reports`): per read of the own properties, the
+    /// node of the getters it calls and the node of what they return. `None`:
+    /// the program constructs no Worker.
+    pub worker_report: Option<[(NodeId, NodeId); 3]>,
+    /// The throw regions of the modules only `import()` loads: the import
+    /// rejects with what they throw, but a Worker may run such a module too.
+    pub dynamic_raises: Vec<NodeId>,
+    /// Negative control `workerreport`: what ends a Worker has no reader
+    /// beside the printed report's.
+    pub worker_report_off: bool,
     /// W-HOST: the process object's `[[ProcessEvent]]`, what the realm emits
     /// on it beside reports: the `worker` event's Worker (worker_surface.rs
     /// `emit_process_worker_event`) and the object a program hands

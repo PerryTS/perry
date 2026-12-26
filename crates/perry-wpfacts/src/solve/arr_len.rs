@@ -77,6 +77,15 @@ impl Model {
                 .or_else(|| self.arr_copy_birth.get(&t).copied()),
             _ => None,
         };
+        // Rule R-REST-LEN: a rest array is as long as the arguments its
+        // calls leave behind the formal parameters; none is bound yet.
+        let birth = match birth {
+            None if self.rest_len_born(t) && !self.is_escaped(t) => {
+                self.rest_len_watch.push(t);
+                Some(Iv::EMPTY)
+            }
+            b => b,
+        };
         // Rule TA-LEN: a typed array's construction length while it holds.
         let birth = birth.or_else(|| {
             let k = self.ta_fixed_len(t)?;
@@ -156,8 +165,80 @@ impl Model {
         if siv.is_top() || (!len.is_top() && !len.is_empty() && siv.lo < len.lo) {
             self.arr_len_grow(n, Iv::TOP);
         } else {
-            self.arr_len_grow(n, siv);
+            self.arr_len_first(n, out, siv);
         }
+    }
+
+    /// Rule R-REST-LEN (ECMA-262 10.2.11 step 26 with 8.6.3
+    /// BindingRestElement: the rest array is CreateArrayFromList of the
+    /// arguments behind the formal parameters): the length of a rest array
+    /// at its birth is `max(0, argc - n)` of the call that makes it. Its
+    /// token stands for the arrays of every call bound to its run, so the
+    /// interval is the union over those calls (`Cons::RestLen` on the run's
+    /// rest node, one per bound call); it is empty until the first call is
+    /// bound, and a call found later widens it. After the birth the array's
+    /// own events move the length as any Array's. Not in a per-unit solve
+    /// (the other units' calls are not seen), nor with the floor off.
+    pub(crate) fn rest_len_born(&self, t: Tok) -> bool {
+        t != TOP
+            && self.len_u32
+            && !self.arr_floor_off
+            && !self.unit_mode
+            && matches!(self.toks[t as usize], TokKind::Obj(tm, _)
+                if self.rest_param_tmpls.contains(&tm) && !self.foreign.contains_key(&tm))
+    }
+
+    /// A call bound to the run of rest node `rest` leaves `lo..=hi`
+    /// arguments behind the formal parameters.
+    pub(crate) fn rest_len_bind(&mut self, rest: NodeId, lo: i64, hi: i64) {
+        let c = Cons::RestLen { lo, hi };
+        if !self.nodes[rest as usize].cons.iter().any(|x| *x == c) {
+            self.cons(rest, c);
+        }
+    }
+
+    /// `Cons::RestLen`: rest array `t` may be born with a length in `iv`.
+    pub(crate) fn rest_len_join(&mut self, t: Tok, iv: Iv) {
+        if !self.rest_len_born(t) {
+            return;
+        }
+        let n = self.arr_len(t);
+        if self.nodes[n as usize].range.is_top() {
+            return;
+        }
+        let iv = match self.rest_len_sabotage {
+            true => Iv::int(iv.lo - 1, iv.hi - 1),
+            false => iv,
+        };
+        self.arr_len_first(n, t, iv);
+    }
+
+    /// A birth interval `iv` of Array `t` joins its length node `n`; what
+    /// an append or index store asked for before any birth was known
+    /// (`len_raised_empty`) raises it.
+    fn arr_len_first(&mut self, n: NodeId, t: Tok, iv: Iv) {
+        let iv = match self.len_raised_empty.get(&t) {
+            Some(&h) if !iv.is_top() && !iv.is_empty() && h > iv.hi => Iv::int(iv.lo, h),
+            _ => iv,
+        };
+        self.arr_len_grow(n, iv);
+    }
+
+    /// Once the worklist is empty: a rest array whose length was asked for
+    /// and that no call binding has given a length gets ⊤, so a binder
+    /// this rule does not count can never leave both arms of a length
+    /// test closed. Monotone: a widened length stays ⊤.
+    pub(crate) fn settle_rest_len(&mut self) -> bool {
+        if self.rest_len_watch.is_empty() {
+            return false;
+        }
+        for t in std::mem::take(&mut self.rest_len_watch) {
+            let n = self.arr_len(t);
+            if self.nodes[n as usize].range.is_empty() {
+                self.arr_len_grow(n, Iv::TOP);
+            }
+        }
+        !self.wl.is_empty()
     }
 
     /// Something may change Array `t`'s length or move its elements
@@ -280,6 +361,12 @@ impl Model {
     fn arr_len_raise(&mut self, t: Tok, hi: i64) {
         let n = self.arr_len(t);
         let len = self.nodes[n as usize].range;
+        if len.is_empty() {
+            // No birth is known yet: the first one is raised to `hi`.
+            let h = self.len_raised_empty.entry(t).or_insert(hi);
+            *h = (*h).max(hi);
+            return;
+        }
         if len.is_top() || hi <= len.hi {
             return;
         }
@@ -355,6 +442,13 @@ impl Model {
     /// A store into Array `t` under `key` (`elem`: the element key, which
     /// `store_into` has turned into the any key) at `site`.
     pub(crate) fn arr_len_store(&mut self, t: Tok, key: Key, elem: bool, site: SiteId) {
+        // Rule R-REST-LEN: a call binding fills the rest array it makes;
+        // its arguments are the birth length (`Cons::RestLen`), no append.
+        if (self.rest_bind_sites.contains(&site) || self.rest_spread_sites.contains(&site))
+            && self.rest_len_born(t)
+        {
+            return;
+        }
         let moves = match key {
             Key::Named(a) => {
                 let k = &self.atoms[a as usize];

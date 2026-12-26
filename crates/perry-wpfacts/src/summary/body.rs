@@ -165,7 +165,7 @@ impl BodyInput {
 
 /// Encode and compress without executing an edge, rule, binding or seed.
 /// Publication and all effects require a separate live-model operation.
-pub(crate) fn encode_body(input: BodyInput, keep: &FxHashSet<NodeId>) -> Summary {
+pub(crate) fn encode_body(input: BodyInput, keep: &FxHashSet<NodeId>, arm_copies: bool) -> Summary {
     let lower = |x: Operand| x.lower(&input.environment);
     // Rule M1: an edge's mask joins its copies' (one without a mask is
     // every run's).
@@ -219,13 +219,15 @@ pub(crate) fn encode_body(input: BodyInput, keep: &FxHashSet<NodeId>) -> Summary
         ..Default::default()
     };
     compress(&mut s, keep);
-    s.maker = returns_own_closure(&s);
+    s.maker = returns_own_closure(&s, arm_copies);
     s
 }
 
 /// Rule C: the result of `s` is a closure it creates over its own frame
-/// (`CAP_OWN`), the closure value itself or a copy of it.
-fn returns_own_closure(s: &Summary) -> bool {
+/// (`CAP_OWN`), the closure value itself or a copy of it. A copy made in an
+/// arm of a conditional is a guard (`arm_copies`; `results_in_own_closure`
+/// reads the same on the model, and the two agree).
+fn returns_own_closure(s: &Summary, arm_copies: bool) -> bool {
     if !is_slot(s.ret) {
         return false;
     }
@@ -241,6 +243,13 @@ fn returns_own_closure(s: &Summary) -> bool {
     let mut succ: FxHashMap<NodeId, Vec<NodeId>> = FxHashMap::default();
     for &(a, b) in &s.edges {
         succ.entry(a).or_default().push(b);
+    }
+    if arm_copies {
+        for (_, c) in &s.cons {
+            if let Cons::Guard { from, dst, .. } = c {
+                succ.entry(*from).or_default().push(*dst);
+            }
+        }
     }
     let mut work: Vec<NodeId> = seen.iter().copied().collect();
     while let Some(x) = work.pop() {

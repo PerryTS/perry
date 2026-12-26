@@ -238,7 +238,8 @@ pub(super) fn compose(given: &RuntimeHandle<'_>) -> f64 {
     if writes {
         let drained = rooted_closure(&scope, crate::fn_info!(head_drained, 0), &[&state]);
         listen(&head, b"drain", &drained);
-        let done = rooted_closure(&scope, crate::fn_info!(tail_done, 0), &[&state]);
+        let info = crate::fn_info!(tail_done, 1; with_declared(1));
+        let done = rooted_closure(&scope, info, &[&state]);
         eos::eos(&tail, &EosOptions::ALL, None, &done);
     }
     if reads {
@@ -330,6 +331,8 @@ extern "C" fn composed_destroy(
     let is_over = |state| rooted_array_at(state, ON_CLOSE).to_bits() == TAG_NULL;
     if crate::value::js_is_truthy(error.get_nanbox_f64()) == 0 && !is_over(&state) {
         error.set_nanbox_f64(abort_error());
+        // The composed stream answers for its stages.
+        async_iterator::hold_error_listener(rooted_array_at(&state, TAIL));
     }
     rooted_array_set(&state, ON_DRAIN, undefined());
     rooted_array_set(&state, ON_FINISH, undefined());
@@ -349,9 +352,20 @@ extern "C" fn head_drained(closure: *const ClosureHeader, _this: crate::closure:
     undefined()
 }
 
-extern "C" fn tail_done(closure: *const ClosureHeader, _this: crate::closure::JsThis) -> f64 {
+/// A failed tail also fails the stream, whose 'finish' then sees it destroyed.
+extern "C" fn tail_done(
+    closure: *const ClosureHeader,
+    _this: crate::closure::JsThis,
+    error: f64,
+) -> f64 {
     let scope = RuntimeHandleScope::new();
-    call_waiting(&captured(&scope, closure, 0), ON_FINISH, &[]);
+    let state = captured(&scope, closure, 0);
+    let error = scope.root_nanbox_f64(error);
+    let waiting = is_callable_value(rooted_array_at(&state, ON_FINISH));
+    call_waiting(&state, ON_FINISH, &[]);
+    if waiting && crate::value::js_is_truthy(error.get_nanbox_f64()) != 0 {
+        destroy_stream(rooted_array_at(&state, DUPLEX), error.get_nanbox_f64());
+    }
     undefined()
 }
 

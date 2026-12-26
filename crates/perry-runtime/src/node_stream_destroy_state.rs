@@ -10,6 +10,15 @@ use super::{
     stream_value_from_handle, this_value, TAG_FALSE, TAG_NULL, TAG_TRUE, TAG_UNDEFINED,
 };
 
+/// The tick that starts the flow is queued, and still hands out the buffer of
+/// this destroyed stream.
+pub(super) fn waits_for_flow(stream: f64) -> bool {
+    super::stream_destroyed(stream)
+        && has_truthy_hidden(stream, super::hidden_readable_resume_scheduled_key())
+        && super::readable_is_flowing(stream)
+        && super::pending_readable_chunk_count(stream) > 0
+}
+
 pub(super) extern "C" fn ns_destroy_error_microtask(
     closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
@@ -21,6 +30,13 @@ pub(super) extern "C" fn ns_destroy_error_microtask(
     let stream = scope.root_nanbox_u64(js_closure_get_capture_ptr(closure, 0) as u64);
     let closure = scope.root_raw_const_ptr(closure);
     super::follow_replaced_state(stream.get_nanbox_f64());
+    if waits_for_flow(stream.get_nanbox_f64()) {
+        // These events are a tick in node, behind that one.
+        closure.with_const_ptr(|c: *const ClosureHeader| {
+            crate::builtins::js_queue_next_tick(c as i64)
+        });
+        return f64::from_bits(TAG_UNDEFINED);
+    }
     let after_end = closure.with_const_ptr(|c| js_closure_get_capture_f64(c, 2));
     let after_end = after_end.to_bits() == TAG_TRUE;
     let scheduled = has_truthy_hidden(stream.get_nanbox_f64(), Slot::CloseScheduled);
@@ -40,7 +56,11 @@ pub(super) extern "C" fn ns_destroy_error_microtask(
         && !super::stream_destroyed(stream.get_nanbox_f64())
         && errors[1].is_none_or(|own| own.to_bits() != bits);
     let emitted = scope.root_nanbox_f64(errors[0].unwrap_or(f64::from_bits(TAG_UNDEFINED)));
-    if bits != TAG_UNDEFINED && bits != TAG_NULL {
+    // node's `errorEmitted`: a stream without `autoDestroy` failed before.
+    let failed_before = errors[0].is_some_and(|emitted| {
+        errors[1].is_some_and(|own| own.to_bits() == emitted.to_bits()) && emitted.to_bits() != bits
+    });
+    if bits != TAG_UNDEFINED && bits != TAG_NULL && !failed_before {
         let err = scope.root_nanbox_f64(err);
         set_hidden_value(
             stream.get_nanbox_f64(),
@@ -135,7 +155,14 @@ fn queue_destroy_events(stream: f64, err: f64, after_end: bool) {
         );
         return;
     }
-    crate::builtins::js_queue_microtask(closure as i64);
+    if super::read_more::read_failed(stream.get_nanbox_f64())
+        && super::async_iterator::loop_reads(stream.get_nanbox_f64())
+    {
+        // Behind the chunk that the loop got from the same `_read`.
+        crate::builtins::js_queue_next_tick(closure as i64);
+    } else {
+        crate::builtins::js_queue_microtask(closure as i64);
+    }
     // Only what reads such a stream asks for it.
     if super::has_writable_side(stream.get_nanbox_f64())
         && super::js_node_stream_has_readable_side(stream.get_nanbox_f64())
@@ -197,13 +224,6 @@ pub(super) fn destroy_stream_after_end(stream: f64) {
 }
 
 fn destroy_stream_with(stream: f64, err: f64, after_end: bool) {
-    // An `fs.WriteStream` keeps its state and listeners in the fs registry,
-    // so only the fs destroy applies; destroying it again is a no-op, as in
-    // node, and must not close it under listeners still being dispatched.
-    if crate::fs_hook_slots::is_fs_stream_instance_value(stream, "WriteStream") {
-        crate::fs_hook_slots::write_stream_destroy_value(stream);
-        return;
-    }
     if super::async_iterator::is_readable_handle(stream) {
         unsafe {
             crate::runtime_state_key!(b"destroy").call_value(stream, &err, 1);

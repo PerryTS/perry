@@ -79,11 +79,55 @@ fn validated_callback(args: *const crate::array::ArrayHeader, index: u32) -> f64
 }
 
 fn write_escape(stream: f64, bytes: &[u8], callback: f64) -> f64 {
-    let Some(raw) = raw_ptr_from_value(stream) else {
+    let js = JSValue::from_bits(stream.to_bits());
+    if js.is_undefined() || js.is_null() {
         return f64::from_bits(TAG_FALSE);
-    };
-    let chunk = boxed_str(bytes);
-    crate::node_stream::js_node_stream_method_write(raw, chunk, undefined(), callback)
+    }
+    write_to_output(stream, bytes, &[callback])
+}
+
+/// Whether `input.on` can be called. A TLS socket is a native handle, which has
+/// no fields of its own to look at.
+pub fn has_on_method(input: f64) -> bool {
+    // SAFETY: the name outlives the call.
+    let on = unsafe { crate::value::js_get_property(input, b"on".as_ptr() as i64, 2) };
+    crate::object::value_is_callable(on)
+}
+
+/// `output.write(text, ...rest)`: a method call, so that a socket, a subclass
+/// and an object with a `write` of its own all get their receiver.
+pub fn write_to_output(output: f64, text: &[u8], rest: &[f64]) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let output = scope.root_nanbox_f64(output);
+    let rest = scope.root_nanbox_f64_slice(rest);
+    let mut args = vec![boxed_str(text)];
+    args.extend(rest.iter().map(|value| value.get_nanbox_f64()));
+    // SAFETY: the name and `args` outlive the call.
+    unsafe {
+        crate::object::js_native_call_method(
+            output.get_nanbox_f64(),
+            b"write".as_ptr().cast(),
+            5,
+            args.as_ptr(),
+            args.len(),
+        )
+    }
+}
+
+/// Takes the text of a chunk of bytes, and leaves a character that it cuts in
+/// `partial` for the next one, as node's `StringDecoder`.
+pub fn decode_chunk(partial: &mut Vec<u8>, chunk: &[u8]) -> String {
+    partial.extend_from_slice(chunk);
+    let cut = (1..=partial.len().min(3))
+        .map(|tail| partial.len() - tail)
+        .find(|&at| {
+            std::str::from_utf8(&partial[at..])
+                .is_err_and(|err| err.valid_up_to() == 0 && err.error_len().is_none())
+        });
+    let rest = partial.split_off(cut.unwrap_or(partial.len()));
+    let whole = std::mem::replace(partial, rest);
+    String::from_utf8(whole)
+        .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned())
 }
 
 fn ansi_clear_line(dir: f64) -> &'static [u8] {

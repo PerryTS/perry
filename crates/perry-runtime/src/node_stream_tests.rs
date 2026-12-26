@@ -155,6 +155,7 @@ fn pipe_cleanup_does_not_swallow_destination_error() {
     let _ = crate::os::js_process_on(event.to_bits() as i64, listener.to_bits() as i64);
 
     let source = js_node_stream_readable_new(f64::from_bits(TAG_UNDEFINED));
+    test_install_manual_read(source);
     let destination = js_node_stream_writable_new(f64::from_bits(TAG_UNDEFINED));
     let _ = js_node_stream_method_pipe(
         raw_ptr_from_value(source) as i64,
@@ -1456,6 +1457,27 @@ fn writable_backlog_is_consumed_in_place() {
     }
     WRITE_CAPTURED.with(|captured| assert_eq!(captured.borrow().concat(), b"abcd"));
     PENDING_WRITE_CALLBACK.with(|pending| *pending.borrow_mut() = None);
+}
+
+/// A flow that never yields would otherwise keep one job for each chunk.
+#[test]
+fn synchronous_writes_without_a_callback_share_one_job() {
+    let opts = crate::object::js_object_alloc(0, 1);
+    let closure = js_closure_alloc(declared_fn!(write_capture, 3), 0);
+    js_object_set_field_by_name(
+        opts,
+        hidden_key(b"write"),
+        f64::from_bits(JSValue::pointer(closure as *const u8).bits()),
+    );
+    let stream = js_node_stream_writable_new(box_pointer(opts as *const u8));
+    let handle = raw_ptr_from_value(stream) as i64;
+    let undefined = f64::from_bits(TAG_UNDEFINED);
+    let jobs = || crate::promise::TASK_QUEUE.with(|queue| queue.borrow().len());
+    let before = jobs();
+    for chunk in ["a", "b", "c", "d"] {
+        let _ = js_node_stream_method_write(handle, string_value(chunk), undefined, undefined);
+    }
+    assert_eq!(jobs(), before + 1);
 }
 
 #[test]

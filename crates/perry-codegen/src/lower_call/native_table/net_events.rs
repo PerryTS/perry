@@ -614,8 +614,8 @@ pub(super) const NET_EVENTS_ROWS: &[NativeModSig] = &[
         has_receiver: true,
         method: "push",
         class_filter: None,
-        runtime: "js_node_stream_method_push",
-        args: &[NA_F64],
+        runtime: "js_node_stream_method_push_encoded",
+        args: &[NA_F64, NA_F64],
         ret: NR_F64,
     },
     NativeModSig {
@@ -623,8 +623,8 @@ pub(super) const NET_EVENTS_ROWS: &[NativeModSig] = &[
         has_receiver: true,
         method: "unshift",
         class_filter: None,
-        runtime: "js_node_stream_method_unshift",
-        args: &[NA_F64],
+        runtime: "js_node_stream_method_unshift_encoded",
+        args: &[NA_F64, NA_F64],
         ret: NR_F64,
     },
     // #1539: readableHighWaterMark / writableHighWaterMark property

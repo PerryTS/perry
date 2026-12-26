@@ -25,18 +25,18 @@
 //! independent of this file.
 
 use std::cell::RefCell;
-use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use perry_runtime::closure::{
     get_valid_func_ptr, js_closure_alloc, js_closure_call0, js_closure_call1, js_closure_call2,
-    js_closure_get_capture_f64, js_closure_set_capture_f64, js_native_call_value, ClosureHeader,
+    js_closure_get_capture_f64, js_closure_set_capture_f64, ClosureHeader,
 };
 use perry_runtime::object::{
     js_object_alloc_with_shape, js_object_get_field_by_name_f64, js_object_set_field, ObjectHeader,
 };
+use perry_runtime::readline_helpers::{decode_chunk, has_on_method, write_to_output};
 use perry_runtime::string::{js_string_from_bytes, StringHeader};
 use perry_runtime::value::{js_jsvalue_to_string, JSValue};
 
@@ -50,6 +50,8 @@ struct ReadlineInterfaceState {
     prompt: String,
     line: String,
     pending: String,
+    /// The bytes of a UTF-8 character that the last chunk cut.
+    partial: Vec<u8>,
     line_callback: Option<i64>,
     close_callback: Option<i64>,
     question_callback: Option<i64>,
@@ -87,6 +89,7 @@ impl ReadlineInterfaceState {
             prompt,
             line: String::new(),
             pending: String::new(),
+            partial: Vec::new(),
             line_callback: None,
             close_callback: None,
             question_callback: None,
@@ -767,59 +770,31 @@ fn is_true_value(value: f64) -> bool {
     js.is_bool() && js.as_bool()
 }
 
-fn stream_is_readable(value: f64) -> bool {
-    is_true_value(perry_runtime::node_stream::js_node_stream_is_readable(
-        value,
-    ))
+/// `process.stdin` has its own reader; every other input is read through its
+/// events, whatever kind of emitter it is (a socket, a child's pipe, a stream).
+fn is_process_stdin(value: f64) -> bool {
+    raw_ptr_from_value(value).is_some_and(perry_runtime::os::is_process_stdin_handle)
 }
 
-fn stream_is_writable(value: f64) -> bool {
-    is_true_value(perry_runtime::node_stream::js_node_stream_is_writable(
-        value,
-    ))
-}
-
-/// A `child_process` stdio pipe (e.g. `child.stdout`) is a synthetic
-/// EventEmitter marked with `__cpHandle`, not a `node:stream` instance, so
-/// `js_node_stream_is_readable` returns null for it. Recognise it here so
-/// `readline.createInterface({ input: child.stdout })` drives a per-interface
-/// custom stream instead of silently falling back to the stdin singleton.
-/// Gating on the `__cpHandle` marker keeps `process.stdin` (which also exposes
-/// a callable `.on`) on its dedicated Phase 1/2 path.
-fn is_event_emitter_input(value: f64) -> bool {
-    object_field(value, b"__cpHandle").is_some()
-        && object_field(value, b"on").is_some_and(is_callable)
-}
-
+/// node's `kWriteToOutput`: an interface without an output writes nothing.
 fn call_write_value(output: f64, text: &str) {
-    let chunk = boxed_str(text.as_bytes());
-    if stream_is_writable(output) {
-        if let Some(raw) = raw_ptr_from_value(output) {
-            let _ = perry_runtime::node_stream::js_node_stream_method_write(
-                raw,
-                chunk,
-                undefined(),
-                undefined(),
-            );
-            return;
-        }
+    let js = JSValue::from_bits(output.to_bits());
+    if !js.is_undefined() && !js.is_null() {
+        write_to_output(output, text.as_bytes(), &[]);
     }
-    if let Some(write) = object_field(output, b"write").filter(|v| is_callable(*v)) {
-        let args = [chunk];
-        unsafe {
-            let _ = js_native_call_value(
-                write,
-                perry_runtime::closure::plain_call_receiver(),
-                args.as_ptr(),
-                args.len(),
-            );
-        }
-        return;
+}
+
+fn call_input_method(input: f64, name: &str) {
+    // SAFETY: a method without arguments; the name outlives the call.
+    unsafe {
+        perry_runtime::object::js_native_call_method(
+            input,
+            name.as_ptr().cast(),
+            name.len(),
+            std::ptr::null(),
+            0,
+        );
     }
-    let stdout = perry_runtime::agent_state::stdio::stdout();
-    let mut h = stdout.lock();
-    let _ = h.write_all(text.as_bytes());
-    let _ = h.flush();
 }
 
 fn allocate_interface(state: ReadlineInterfaceState) -> i64 {
@@ -934,7 +909,14 @@ fn take_lines(pending: &mut String, text: &str) -> Vec<String> {
 }
 
 fn append_custom_input(handle: i64, chunk: f64) {
-    let text = value_to_string(chunk);
+    let bytes = perry_runtime::buffer::bytes::no_gc(|scope| {
+        perry_runtime::buffer::bytes::bytes(chunk, scope).map(<[u8]>::to_vec)
+    });
+    let text = match bytes {
+        Ok(bytes) => with_interface_mut(handle, |state| decode_chunk(&mut state.partial, &bytes))
+            .unwrap_or_default(),
+        Err(_) => value_to_string(chunk),
+    };
     // Collect complete lines first, then dispatch outside the state borrow so
     // line delivery (which may resolve a Promise and run JS) doesn't re-enter a
     // held `with_interface_mut` borrow.
@@ -1256,9 +1238,6 @@ extern "C" fn custom_input_close(
 }
 
 fn attach_custom_input(handle: i64, input: f64) {
-    if raw_ptr_from_value(input).is_none() {
-        return;
-    }
     // These are native listener closures, so the generic stream emitter needs
     // their public arities before it can select call0/call1 correctly. Without
     // registration Readable.from-backed interfaces retained the callbacks but
@@ -1293,49 +1272,22 @@ fn attach_custom_input(handle: i64, input: f64) {
     let data_event = scope.root_nanbox_f64(boxed_str(b"data"));
     let end_event = scope.root_nanbox_f64(boxed_str(b"end"));
     let close_event = scope.root_nanbox_f64(boxed_str(b"close"));
-    // A `child_process` stdio pipe is not a `node:stream` instance, so the
-    // node_stream `on` helper can't be used. Register through the object's own
-    // bound `.on` method (its closure already carries `this`), which routes the
-    // listener into the child_process reactor's event delivery.
-    if !stream_is_readable(input_handle.get_nanbox_f64()) {
-        let on = object_field(input_handle.get_nanbox_f64(), b"on").filter(|v| is_callable(*v));
-        if let Some(on) = on {
-            let on_handle = scope.root_nanbox_f64(on);
-            for (event, cb) in [
-                (data_event, data_handle),
-                (end_event, end_handle),
-                (close_event, close_handle),
-            ] {
-                // Each `.on` call runs JS and may GC — rebuild the argument
-                // slice from the handles every iteration.
-                let args = [event.get_nanbox_f64(), cb.get_nanbox_f64()];
-                unsafe {
-                    let _ = js_native_call_value(
-                        on_handle.get_nanbox_f64(),
-                        perry_runtime::closure::plain_call_receiver(),
-                        args.as_ptr(),
-                        args.len(),
-                    );
-                }
-            }
-        }
-        return;
-    }
     for (event, cb) in [
         (data_event, data_handle),
         (end_event, end_handle),
         (close_event, close_handle),
     ] {
-        // Recompute the raw stream pointer per call: the previous `.on`
-        // may have moved the stream object.
-        let Some(raw) = raw_ptr_from_value(input_handle.get_nanbox_f64()) else {
-            return;
-        };
-        let _ = perry_runtime::node_stream::js_node_stream_method_on(
-            raw,
-            event.get_nanbox_f64(),
-            cb.get_nanbox_f64(),
-        );
+        // Each call runs JS and may collect: read the values from their roots.
+        let args = [event.get_nanbox_f64(), cb.get_nanbox_f64()];
+        unsafe {
+            perry_runtime::object::js_native_call_method(
+                input_handle.get_nanbox_f64(),
+                b"on".as_ptr() as *const _,
+                2,
+                args.as_ptr(),
+                args.len(),
+            );
+        }
     }
 }
 
@@ -1361,19 +1313,24 @@ fn create_interface_from_options(opts: f64) -> i64 {
             false,
         ));
     };
-    let Some(input) = object_field(opts, b"input") else {
+    // Each read of an option can run a getter and collect.
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let opts = scope.root_nanbox_f64(opts);
+    let option = |name| object_field(opts.get_nanbox_f64(), name);
+    let Some(input) = option(b"input").map(|input| scope.root_nanbox_f64(input)) else {
         throw_type_error("input.on is not a function");
     };
-    if !stream_is_readable(input) && !object_field(input, b"on").is_some_and(is_callable) {
+    if !has_on_method(input.get_nanbox_f64()) {
         throw_type_error("input.on is not a function");
     }
-    let output = object_field(opts, b"output").unwrap_or_else(undefined);
-    let prompt = prompt_from_options(opts);
-    let terminal = terminal_from_options(opts);
-    let uses_custom_stream = stream_is_readable(input) || is_event_emitter_input(input);
+    let output = scope.root_nanbox_f64(option(b"output").unwrap_or_else(undefined));
+    let prompt = prompt_from_options(opts.get_nanbox_f64());
+    let terminal = terminal_from_options(opts.get_nanbox_f64());
+    let input = input.get_nanbox_f64();
+    let uses_custom_stream = !is_process_stdin(input);
     let handle = allocate_interface(ReadlineInterfaceState::new(
         input,
-        output,
+        output.get_nanbox_f64(),
         prompt,
         terminal,
         uses_custom_stream,
@@ -1454,7 +1411,7 @@ pub extern "C" fn js_readline_create_interface(opts: f64) -> i64 {
     handle
 }
 
-/// rl.question(prompt, callback) — write `prompt` to stdout (no
+/// rl.question(prompt, callback) — write `prompt` to the output (no
 /// trailing newline) and register `callback` as a one-shot to fire with
 /// the next line read.
 #[unsafe(no_mangle)]
@@ -1465,28 +1422,22 @@ pub extern "C" fn js_readline_question(
 ) -> f64 {
     ensure_gc_scanner_registered();
     let prompt = string_header_to_string(prompt_ptr);
-    if with_interface_mut(handle, |state| {
-        if state.uses_custom_stream {
-            call_write_value(state.output, &prompt);
-            state.question_callback = Some(callback);
-            true
-        } else {
-            false
+    match with_interface(handle, |state| state.uses_custom_stream) {
+        Some(true) => {
+            with_interface_mut(handle, |state| state.question_callback = Some(callback));
         }
-    })
-    .unwrap_or(false)
-    {
-        return undefined();
+        // A closed interface that was released; stdin is not its input.
+        None if handle != STDIN_READLINE_HANDLE => return undefined(),
+        _ => {
+            QUESTION_CALLBACK.with(|cb| *cb.borrow_mut() = Some(callback));
+            try_register_pump();
+            ensure_reader_started();
+        }
     }
-    if !prompt.is_empty() {
-        let stdout = perry_runtime::agent_state::stdio::stdout();
-        let mut h = stdout.lock();
-        let _ = h.write_all(prompt.as_bytes());
-        let _ = h.flush();
+    // Outside the interface borrow, as in js_readline_prompt.
+    if let Some(output) = with_interface(handle, |state| state.output) {
+        call_write_value(output, &prompt);
     }
-    QUESTION_CALLBACK.with(|cb| *cb.borrow_mut() = Some(callback));
-    try_register_pump();
-    ensure_reader_started();
     undefined()
 }
 
@@ -1611,9 +1562,7 @@ pub extern "C" fn js_readline_close(_handle: i64) -> f64 {
 pub extern "C" fn js_readline_pause(handle: i64) -> i64 {
     match with_interface(handle, |state| (state.uses_custom_stream, state.input)) {
         Some((true, input)) => {
-            if let Some(raw) = raw_ptr_from_value(input) {
-                let _ = perry_runtime::node_stream::js_node_stream_method_pause(raw);
-            }
+            call_input_method(input, "pause");
         }
         Some((false, _)) => {
             // Stdin-backed interface: its input is not a node stream, so
@@ -1630,9 +1579,7 @@ pub extern "C" fn js_readline_pause(handle: i64) -> i64 {
 pub extern "C" fn js_readline_resume(handle: i64) -> i64 {
     match with_interface(handle, |state| (state.uses_custom_stream, state.input)) {
         Some((true, input)) => {
-            if let Some(raw) = raw_ptr_from_value(input) {
-                let _ = perry_runtime::node_stream::js_node_stream_method_resume(raw);
-            }
+            call_input_method(input, "resume");
         }
         Some((false, _)) => {
             if !STDIN_DESTROYED.load(Ordering::Acquire) {

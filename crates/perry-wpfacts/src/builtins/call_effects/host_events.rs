@@ -32,10 +32,135 @@ pub(crate) fn process_worker_event(m: &mut Model, w: NodeId, emit: CallId, tick:
 /// R-HOSTREPORT: the runtime's readers of what it reports as uncaught
 /// (exception.rs `print_uncaught`): Get `message` and Get `stack` (a getter
 /// runs with this = the value), ToString of each, and ToString of the value.
+/// Of the reason of a rejection it asks first whether it has an own `stack`
+/// (os_process_emitter.rs `unhandled_rejection_error`, HasOwnProperty): a
+/// `getOwnPropertyDescriptor` trap runs, a getter does not.
 pub(crate) fn host_report_readers(m: &mut Model, host: NodeId) {
     string_methods::read_prim(m, host, "message", "uncaught report");
     string_methods::read_prim(m, host, "stack", "uncaught report");
     string_methods::to_prim(m, host, "uncaught report");
+    let key = Key::Named(m.atom("stack"));
+    m.cons(host, Cons::OwnProp { key, idx: NO_NODE });
+}
+
+/// The runtime's readers of what ends a Worker (`Model::worker_report`;
+/// perry-stdlib worker_threads/worker_error.rs), beside the ones of every
+/// report: the value goes to the parent as an `error` event.
+/// - `run_entry` and `cloned_error`: Get `stack`, `message`, `cause`; `code`
+///   (properties.rs): Get `code`.
+/// - worker_error/properties.rs `project`: Object.prototype.toString (Get
+///   `@@toStringTag`), `error_family` (InstanceofOperator), then for the
+///   value and each prototype on its chain [[OwnPropertyKeys]] and
+///   [[GetOwnProperty]] of each String key: EVERY getter found is called
+///   with this = the value, whatever its key.
+/// - The value of `cause` is projected in its turn: a reported value itself,
+///   to any depth.
+/// - A value that is no Error, a `cause` that is none and the value of `code`
+///   are cloned (StructuredSerialize).
+///
+/// What a reader throws is dropped, or ends the Worker in place of the value
+/// (worker_threads.rs, the outer trap): a reported value too. Made once, by
+/// the first Worker construct: a program without a Worker has none of them.
+fn worker_report_readers(m: &mut Model) -> [(NodeId, NodeId); 3] {
+    if let Some(getters) = m.worker_report {
+        return getters;
+    }
+    let rep = m.node_l("WORKERREPORT");
+    m.edge(m.host_report, rep);
+    for r in m.dynamic_raises.clone() {
+        m.edge(r, rep);
+    }
+    let read = m.node_l("worker-report-read");
+    let code = m.node_l("worker-report-code");
+    // Any getter under a String key, on the value or on its chain.
+    let any = Key::Any(m.any_string_shape());
+    let tag = Key::Named(m.atom(crate::model::WK_TO_STRING_TAG));
+    for key in [any, tag] {
+        m.cons(
+            rep,
+            Cons::Load {
+                key,
+                dst: read,
+                region: rep,
+            },
+        );
+    }
+    let reason = m.reason("Worker error sent to the parent");
+    for n in [rep, code] {
+        m.cons(
+            n,
+            Cons::Implicit {
+                reason,
+                proto: Protocol::Clone,
+                region: rep,
+            },
+        );
+    }
+    // The value and its prototype chain: each link's own `cause` and `code`
+    // are used, a shadowed one too.
+    let owner = m.node_l("worker-report-owner");
+    m.edge(rep, owner);
+    m.cons(owner, Cons::ProtoOf { dst: owner });
+    m.cons(
+        owner,
+        Cons::Meta {
+            op: MetaOp::OwnKeys,
+            reason,
+        },
+    );
+    let cause = Key::Named(m.atom("cause"));
+    let coded = Key::Named(m.atom("code"));
+    for (key, dst) in [(cause, rep), (coded, code)] {
+        m.cons(
+            owner,
+            Cons::Load {
+                key,
+                dst,
+                region: rep,
+            },
+        );
+    }
+    // What the trap of a Proxy on the chain returns: `value`, and `get`,
+    // called with this = the reported value (`worker_reports`).
+    let getters = [(None, read), (Some(cause), rep), (Some(coded), code)].map(|(key, value)| {
+        let get = m.node_l("worker-report-getter");
+        let set = m.node_l("worker-report-setter");
+        let op = MetaOp::Descriptor {
+            key,
+            fields: [value, get, set],
+        };
+        m.cons(owner, Cons::Meta { op, reason });
+        (get, value)
+    });
+    m.worker_report = Some(getters);
+    getters
+}
+
+/// `r` is the throw region of a module only `import()` loads: the entry of a
+/// Worker when the program names it there too.
+pub(crate) fn dynamic_module_raise(m: &mut Model, r: NodeId) {
+    m.dynamic_raises.push(r);
+    if let Some([_, (_, rep), _]) = m.worker_report {
+        m.edge(r, rep);
+    }
+}
+
+/// What the program's Workers report (`worker_report_readers`): the getters
+/// the runtime calls itself, with this = the reported value and no argument.
+/// Every construct of a Worker states it, whatever else it models.
+pub(crate) fn worker_reports<S: WorkerSite>(s: &mut S) {
+    if s.model().worker_report_off {
+        return;
+    }
+    let getters = worker_report_readers(s.model());
+    let rep = getters[1].1;
+    for (i, (get, value)) in getters.into_iter().enumerate() {
+        let id = s.host_call(ThisArg::Node(rep), vec![], 5 + i as u32);
+        let m = s.model();
+        m.calls[id as usize].ret = value;
+        m.calls[id as usize].region = rep;
+        m.cons(get, Cons::Call { call: id });
+    }
 }
 
 /// Where a host Worker construct is modelled (rule W-HOST): the generator
@@ -242,6 +367,7 @@ pub(crate) fn worker_host<S: WorkerSite>(
     let emit = s.host_call(ThisArg::Node(pn), vec![name, w], 3);
     let tick = s.host_call(ThisArg::Node(pn), vec![w], 4);
     process_worker_event(s.model(), w, emit, tick);
+    worker_reports(s);
 }
 
 /// Rule W-VAL switch: `PERRY_FACTS_WORKERVAL=0` leaves `new` of the

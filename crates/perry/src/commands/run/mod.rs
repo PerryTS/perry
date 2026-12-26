@@ -283,6 +283,7 @@ pub fn run(
         no_auto_optimize: false,
         debug_symbols: false,
         native_debug: false,
+        native_sanitize: None,
         debug: false,
         report_size: false,
         record_function_order: false,
