@@ -86,15 +86,15 @@ fn repeated_custom_close_does_not_mutate_stdin_state() {
         false,
         true,
     ));
-    QUESTION_CALLBACK.with(|cb| *cb.borrow_mut() = Some(123));
+    let stdin = js_readline_create_interface(0.0);
 
     js_readline_close(handle);
     assert!(!EOF_REACHED.load(Ordering::Acquire));
-    QUESTION_CALLBACK.with(|cb| assert_eq!(*cb.borrow(), Some(123)));
+    assert_eq!(with_interface(stdin, |state| state.closed), Some(false));
 
     js_readline_close(handle);
     assert!(!EOF_REACHED.load(Ordering::Acquire));
-    QUESTION_CALLBACK.with(|cb| assert_eq!(*cb.borrow(), Some(123)));
+    assert_eq!(with_interface(stdin, |state| state.closed), Some(false));
 }
 
 #[test]
@@ -242,7 +242,6 @@ fn readable_listener_enables_pull_mode() {
 fn has_active_reflects_state() {
     let _g = reset();
     EOF_REACHED.store(true, Ordering::Release);
-    CLOSE_FIRED.with(|f| *f.borrow_mut() = true);
     assert_eq!(js_readline_has_active(), 0);
     test_inject_line("x");
     assert_eq!(js_readline_has_active(), 1);
@@ -595,4 +594,49 @@ fn a_character_cut_between_chunks_is_decoded_whole() {
         "\u{fffd}(\u{fffd}"
     );
     assert!(partial.is_empty());
+}
+
+#[test]
+fn a_once_listener_hears_one_line_and_an_added_one_the_rest() {
+    let _g = reset();
+    let h = js_readline_create_interface(0.0);
+    let (always, once) = (line_recorder_callback(), line_recorder_callback());
+    js_readline_on(h, event_name("line"), always);
+    js_readline_once(h, event_name("line"), once);
+    assert_eq!(js_readline_listener_count(h, event_name("line")), 2.0);
+    test_inject_line("a");
+    js_readline_process_pending();
+    assert_eq!(js_readline_listener_count(h, event_name("line")), 1.0);
+    test_inject_line("b");
+    js_readline_process_pending();
+    KEYPRESS_NAMES.with(|lines| assert_eq!(*lines.borrow(), ["a", "a", "b"]));
+}
+
+#[test]
+fn pause_and_resume_are_emitted_once_per_change() {
+    let _g = reset();
+    let h = js_readline_create_interface(0.0);
+    js_readline_on(h, event_name("pause"), readable_counter_callback());
+    js_readline_on(h, event_name("resume"), readable_counter_callback());
+    js_readline_pause(h);
+    js_readline_pause(h);
+    js_readline_resume(h);
+    js_readline_resume(h);
+    DATA_COUNT.with(|count| assert_eq!(*count.borrow(), 2));
+}
+
+#[test]
+fn a_second_question_leaves_the_first_one_waiting() {
+    let _g = reset();
+    let h = js_readline_create_interface(0.0);
+    let ask = || {
+        let answer = perry_runtime::value::js_nanbox_pointer(line_recorder_callback());
+        js_readline_question(h, event_name("?"), answer, undefined())
+    };
+    ask();
+    ask();
+    test_inject_line("one");
+    test_inject_line("two");
+    js_readline_process_pending();
+    KEYPRESS_NAMES.with(|lines| assert_eq!(*lines.borrow(), ["one"]));
 }

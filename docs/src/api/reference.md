@@ -2,7 +2,7 @@
 
 This page is auto-generated from Perry's compile-time API manifest (`perry-api-manifest::API_MANIFEST`). It is the source of truth for what `perry compile` accepts; references to symbols not listed here produce `R005 UnimplementedApi` (issue #463). Stubs (#464) are flagged ⚠ — they link cleanly but no-op at runtime on the chosen target.
 
-Total: 2960 entries across 108 modules.
+Total: 2968 entries across 108 modules.
 
 ## Modules
 
@@ -3023,6 +3023,7 @@ Total: 2960 entries across 108 modules.
 
 ### Methods
 
+- `addListener` — instance
 - `clearLine` — module
 - `clearScreenDown` — module
 - `close` — instance
@@ -3033,11 +3034,18 @@ Total: 2960 entries across 108 modules.
 - `getPrompt` — instance
 - `iterator` — instance
 - `line` — instance
+- `listenerCount` — instance
 - `moveCursor` — module
+- `off` — instance
 - `on` — instance
+- `once` — instance
 - `pause` — instance
+- `prependListener` — instance
+- `prependOnceListener` — instance
 - `prompt` — instance
 - `question` — instance
+- `removeAllListeners` — instance
+- `removeListener` — instance
 - `resume` — instance
 - `setPrompt` — instance
 - `terminal` — instance

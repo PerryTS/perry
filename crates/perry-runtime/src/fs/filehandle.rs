@@ -17,10 +17,11 @@ thread_local! {
     static STREAM_ITER_REGISTRY: RefCell<HashMap<usize, FileHandleStreamIterState>> =
         RefCell::new(HashMap::new());
     static NEXT_STREAM_ITER_ID: RefCell<usize> = const { RefCell::new(1) };
-    static WRITER_REGISTRY: RefCell<HashMap<usize, FileHandleWriterState>> =
-        RefCell::new(HashMap::new());
-    static NEXT_WRITER_ID: RefCell<usize> = const { RefCell::new(1) };
 }
+
+#[path = "filehandle_writer.rs"]
+mod writer;
+pub(crate) use writer::filehandle_writer_impl;
 
 type ReadableWebStreamFactory = unsafe extern "C" fn(f64, f64) -> f64;
 
@@ -50,17 +51,10 @@ struct FileHandleStreamIterState {
     position: Option<u64>,
     remaining: Option<u64>,
     chunk_size: usize,
+    /// The option of `pull()`, or `undefined`.
+    signal: f64,
+    started: bool,
     done: bool,
-}
-
-struct FileHandleWriterState {
-    fd: i32,
-    handle: f64,
-    auto_close: bool,
-    position: Option<u64>,
-    limit: Option<u64>,
-    written: u64,
-    closed: bool,
 }
 
 pub(crate) fn scan_filehandle_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
@@ -72,13 +66,10 @@ pub(crate) fn scan_filehandle_roots_mut(visitor: &mut crate::gc::RuntimeRootVisi
     STREAM_ITER_REGISTRY.with(|states| {
         for state in states.borrow_mut().values_mut() {
             visitor.visit_nanbox_f64_slot(&mut state.handle);
+            visitor.visit_nanbox_f64_slot(&mut state.signal);
         }
     });
-    WRITER_REGISTRY.with(|states| {
-        for state in states.borrow_mut().values_mut() {
-            visitor.visit_nanbox_f64_slot(&mut state.handle);
-        }
-    });
+    writer::scan_roots_mut(visitor);
 }
 
 pub(crate) unsafe fn build_file_io_result(
@@ -503,10 +494,6 @@ fn undefined_value() -> f64 {
     f64::from_bits(crate::value::TAG_UNDEFINED)
 }
 
-fn null_value() -> f64 {
-    f64::from_bits(crate::value::TAG_NULL)
-}
-
 fn boxed_ptr(ptr: *const u8) -> f64 {
     f64::from_bits(crate::value::JSValue::pointer(ptr).bits())
 }
@@ -543,71 +530,63 @@ fn options_bool_field_checked(options: f64, field: &[u8], display: &str, default
     crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE")
 }
 
-fn options_number_field_checked(options: f64, field: &[u8], display: &str) -> Option<f64> {
-    let Some(value) = (unsafe { options_field_value(options, field) }) else {
+/// An integer option of `writer()` and `pull()`: `None` when it is absent or
+/// the `-1` that stands for it.
+fn options_integer_field(options: f64, field: &[u8], display: &str, min: f64) -> Option<u64> {
+    let value = f64::from_bits(unsafe { options_field_value(options, field) }?.bits());
+    let js = crate::value::JSValue::from_bits(value.to_bits());
+    if js.is_undefined() || (js.is_number() && js.as_number() == -1.0) {
         return None;
-    };
-    let js = crate::value::JSValue::from_bits(value.bits());
-    let n = f64::from_bits(value.bits());
-    if js.is_number() && n.is_finite() {
-        return Some(n);
     }
-    let message = format!(
-        "The \"{}\" property must be of type number. Received {}",
-        display,
-        crate::fs::validate::describe_received(f64::from_bits(value.bits()))
-    );
-    crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE")
+    let max = 9_007_199_254_740_991.0;
+    Some(crate::validators::validate_integer(value, display, min, max) as u64)
 }
 
-fn parse_stream_iter_options(options: f64) -> (bool, Option<u64>, Option<u64>, usize) {
+struct HandleStreamOptions {
+    auto_close: bool,
+    start: Option<u64>,
+    limit: Option<u64>,
+    chunk_size: usize,
+}
+
+fn parse_stream_iter_options(options: f64) -> HandleStreamOptions {
     crate::fs::validate::validate_object_options("options", options);
-    let auto_close = options_bool_field_checked(options, b"autoClose", "options.autoClose", false);
-    let start = options_number_field_checked(options, b"start", "options.start")
-        .filter(|n| *n >= 0.0)
-        .map(|n| n as u64);
-    let limit = options_number_field_checked(options, b"limit", "options.limit")
-        .filter(|n| *n >= 0.0)
-        .map(|n| n as u64);
-    let chunk_size = match options_number_field_checked(options, b"chunkSize", "options.chunkSize")
-    {
-        Some(n) if n < 1.0 => {
-            let message = format!(
-                    "The value of \"options.chunkSize\" is out of range. It must be >= 1 && <= 9007199254740991. Received {}",
-                    n
-                );
-            crate::fs::validate::throw_range_error_with_code(&message);
-        }
-        Some(n) => (n as usize).max(1),
-        None => 128 * 1024,
-    };
-    (auto_close, start, limit, chunk_size)
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let options = scope.root_nanbox_f64(options);
+    let o = || options.get_nanbox_f64();
+    let chunk_size = unsafe { options_field_value(o(), b"chunkSize") };
+    HandleStreamOptions {
+        auto_close: options_bool_field_checked(o(), b"autoClose", "options.autoClose", false),
+        start: options_integer_field(o(), b"start", "options.start", 0.0),
+        limit: options_integer_field(o(), b"limit", "options.limit", 1.0),
+        chunk_size: match chunk_size.map(|value| f64::from_bits(value.bits())) {
+            Some(size) if size.to_bits() != crate::value::TAG_UNDEFINED => {
+                let max = 9_007_199_254_740_991.0;
+                crate::validators::validate_integer(size, "options.chunkSize", 1.0, max) as usize
+            }
+            _ => 128 * 1024,
+        },
+    }
 }
 
-fn range_error_with_code(message: &str, code: &'static str) -> crate::error::CoreError {
-    let msg = js_string_from_bytes(message.as_ptr(), message.len() as u32);
-    crate::node_submodules::register_error_code_pub(msg, code);
-    crate::error::CoreError::range_error(msg)
+/// node's `kLocked`: a writer or an iteration of `pull()` has the handle.
+fn is_handle_locked(handle: f64) -> bool {
+    writer::holds(handle)
+        || STREAM_ITER_REGISTRY.with(|states| {
+            let states = states.borrow();
+            let mut reading = states.values().filter(|state| state.started && !state.done);
+            reading.any(|state| state.handle.to_bits() == handle.to_bits())
+        })
 }
 
-fn writer_limit_error() -> crate::error::CoreError {
-    range_error_with_code(
-        "The value of \"chunk\" is out of range. It exceeds the writer limit.",
-        "ERR_OUT_OF_RANGE",
-    )
+fn throw_if_locked(handle: f64) {
+    if is_handle_locked(handle) {
+        throw_filehandle_invalid_state("Invalid state: The FileHandle is locked");
+    }
 }
 
 fn next_stream_iter_id() -> usize {
     NEXT_STREAM_ITER_ID.with(|next| {
-        let mut next = next.borrow_mut();
-        let id = *next;
-        *next = next.saturating_add(1);
-        id
-    })
-}
-
-fn next_writer_id() -> usize {
-    NEXT_WRITER_ID.with(|next| {
         let mut next = next.borrow_mut();
         let id = *next;
         *next = next.saturating_add(1);
@@ -634,6 +613,13 @@ fn stream_iter_self(closure: *const ClosureHeader) -> f64 {
     crate::closure::js_closure_get_capture_f64(closure, 1)
 }
 
+fn signal_reason(signal: f64) -> f64 {
+    crate::event_target_hook_slots::abort_signal_ptr_from_value(signal)
+        .map_or(undefined_value(), |signal| {
+            crate::event_target_hook_slots::js_abort_signal_reason(signal)
+        })
+}
+
 fn build_chunk_batch(bytes: &[u8]) -> f64 {
     let chunk = allocate_uint8array_chunk(bytes);
     let arr = crate::array::js_array_alloc(1);
@@ -651,10 +637,65 @@ fn maybe_close_iter_handle(close: Option<(i32, f64)>) {
 enum StreamIterAction {
     Batch(Vec<u8>),
     Done(Option<(i32, f64)>),
-    Reject(crate::error::CoreError),
+    /// The failure, and the handle to close after it.
+    Reject(crate::error::CoreError, Option<(i32, f64)>),
+    /// The signal whose reason is the failure.
+    Aborted(f64),
+}
+
+/// Takes the handle for the iteration `id`, on its first read.
+fn start_stream_iter(id: usize) -> Result<(), crate::error::CoreError> {
+    let waiting = STREAM_ITER_REGISTRY.with(|states| {
+        let states = states.borrow();
+        let state = states.get(&id).filter(|state| !state.started);
+        state.map(|state| (state.handle, state.fd))
+    });
+    let Some((handle, fd)) = waiting else {
+        return Ok(());
+    };
+    let refusal = if filehandle_field_fd(handle).unwrap_or(fd) != fd {
+        Some("Invalid state: The FileHandle is closed")
+    } else if is_handle_locked(handle) {
+        Some("Invalid state: The FileHandle is locked")
+    } else {
+        None
+    };
+    STREAM_ITER_REGISTRY.with(|states| {
+        if let Some(state) = states.borrow_mut().get_mut(&id) {
+            state.started = refusal.is_none();
+            state.done = refusal.is_some();
+        }
+    });
+    refusal.map_or(Ok(()), |message| {
+        Err(crate::error::CoreError::with_code(
+            message,
+            "ERR_INVALID_STATE",
+            0,
+        ))
+    })
 }
 
 fn read_stream_iter_action(id: usize) -> StreamIterAction {
+    if let Err(err) = start_stream_iter(id) {
+        return StreamIterAction::Reject(err, None);
+    }
+    let aborted = STREAM_ITER_REGISTRY.with(|states| {
+        let mut states = states.borrow_mut();
+        let state = states.get_mut(&id).filter(|state| !state.done)?;
+        let signal = crate::event_target_hook_slots::abort_signal_ptr_from_value(state.signal)?;
+        if crate::event_target_hook_slots::js_abort_signal_is_aborted(signal) == 0 {
+            return None;
+        }
+        state.done = true;
+        let close = state.auto_close.then_some((state.fd, state.handle));
+        Some((state.signal, close))
+    });
+    if let Some((signal, close)) = aborted {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let signal = scope.root_nanbox_f64(signal);
+        maybe_close_iter_handle(close);
+        return StreamIterAction::Aborted(signal.get_nanbox_f64());
+    }
     STREAM_ITER_REGISTRY.with(|states| {
         let mut states = states.borrow_mut();
         let Some(state) = states.get_mut(&id) else {
@@ -672,7 +713,7 @@ fn read_stream_iter_action(id: usize) -> StreamIterAction {
         let fd = filehandle_field_fd(state.handle).unwrap_or(state.fd);
         if fd < 0 || !fd_is_registered(fd) {
             state.done = true;
-            return StreamIterAction::Reject(crate::fs::validate::ebadf_error("read"));
+            return StreamIterAction::Reject(crate::fs::validate::ebadf_error("read"), None);
         }
         let max_len = state
             .remaining
@@ -699,7 +740,8 @@ fn read_stream_iter_action(id: usize) -> StreamIterAction {
             Ok(n) => n,
             Err(err) => {
                 state.done = true;
-                return StreamIterAction::Reject(err);
+                let close = state.auto_close.then_some((state.fd, state.handle));
+                return StreamIterAction::Reject(err, close);
             }
         };
         if n == 0 {
@@ -730,7 +772,13 @@ extern "C" fn stream_iter_next_async_impl(
             maybe_close_iter_handle(close);
             promise_value_fs(build_read_lines_step(undefined_value(), true))
         }
-        StreamIterAction::Reject(err) => promise_rejected_fs(err.value()),
+        StreamIterAction::Reject(err, close) => {
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let err = scope.root_nanbox_f64(err.value());
+            maybe_close_iter_handle(close);
+            promise_rejected_fs(err.get_nanbox_f64())
+        }
+        StreamIterAction::Aborted(signal) => promise_rejected_fs(signal_reason(signal)),
     }
 }
 
@@ -760,7 +808,11 @@ extern "C" fn stream_iter_next_sync_impl(
             maybe_close_iter_handle(close);
             build_read_lines_step(undefined_value(), true)
         }
-        StreamIterAction::Reject(err) => crate::exception::throw_core(err),
+        StreamIterAction::Reject(err, close) => {
+            maybe_close_iter_handle(close);
+            crate::exception::throw_core(err)
+        }
+        StreamIterAction::Aborted(_) => unreachable!("pullSync() takes no signal"),
     }
 }
 
@@ -820,6 +872,7 @@ fn build_filehandle_stream_iter_object(id: usize, is_sync: bool) -> f64 {
 fn build_stream_iter_state(
     closure: *const ClosureHeader,
     options: f64,
+    is_sync: bool,
 ) -> FileHandleStreamIterState {
     let handle = filehandle_object(closure).unwrap_or(undefined_value());
     let fallback_fd = filehandle_fd(closure);
@@ -827,14 +880,28 @@ fn build_stream_iter_state(
     if fd < 0 || !fd_is_registered(fd) {
         throw_filehandle_invalid_state("Invalid state: The FileHandle is closed");
     }
-    let (auto_close, start, limit, chunk_size) = parse_stream_iter_options(options);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let handle = scope.root_nanbox_f64(handle);
+    let options = scope.root_nanbox_f64(options);
+    throw_if_locked(handle.get_nanbox_f64());
+    let parsed = parse_stream_iter_options(options.get_nanbox_f64());
+    let signal = if is_sync {
+        Ok(None)
+    } else {
+        write_file_signal_from_options(options.get_nanbox_f64())
+    };
+    let signal = signal
+        .unwrap_or_else(|error| crate::exception::throw_open(error))
+        .map(|signal| boxed_ptr(signal as *const u8));
     FileHandleStreamIterState {
         fd,
-        handle,
-        auto_close,
-        position: start,
-        remaining: limit,
-        chunk_size,
+        handle: handle.get_nanbox_f64(),
+        auto_close: parsed.auto_close,
+        position: parsed.start,
+        remaining: parsed.limit,
+        chunk_size: parsed.chunk_size,
+        signal: signal.unwrap_or(undefined_value()),
+        started: false,
         done: false,
     }
 }
@@ -844,7 +911,7 @@ pub(crate) extern "C" fn filehandle_pull_impl(
     _this: crate::closure::JsThis,
     options: f64,
 ) -> f64 {
-    let state = build_stream_iter_state(closure, options);
+    let state = build_stream_iter_state(closure, options, false);
     let id = next_stream_iter_id();
     STREAM_ITER_REGISTRY.with(|states| {
         states.borrow_mut().insert(id, state);
@@ -857,285 +924,12 @@ pub(crate) extern "C" fn filehandle_pull_sync_impl(
     _this: crate::closure::JsThis,
     options: f64,
 ) -> f64 {
-    let state = build_stream_iter_state(closure, options);
+    let state = build_stream_iter_state(closure, options, true);
     let id = next_stream_iter_id();
     STREAM_ITER_REGISTRY.with(|states| {
         states.borrow_mut().insert(id, state);
     });
     build_filehandle_stream_iter_object(id, true)
-}
-
-fn writer_method(id: usize, info: *const crate::closure::JsFunctionInfo) -> f64 {
-    let closure = crate::closure::js_closure_alloc(info, 1);
-    crate::closure::closure_set_capture_word(closure, 0, id as i64);
-    boxed_ptr(closure as *const u8)
-}
-
-fn writer_id(closure: *const ClosureHeader) -> usize {
-    crate::closure::js_closure_get_capture_ptr(closure, 0) as usize
-}
-
-fn buffers_total_len(buffers_value: f64) -> u64 {
-    let buffers = array_ptr_from_value(buffers_value);
-    if buffers.is_null() {
-        return 0;
-    }
-    let mut total = 0u64;
-    let len = crate::array::js_array_length(buffers);
-    for i in 0..len {
-        total = total.saturating_add(buffer_len_from_value(crate::array::js_array_get_f64(
-            buffers, i,
-        )) as u64);
-    }
-    total
-}
-
-fn writer_write_common(
-    id: usize,
-    data: f64,
-    is_vector: bool,
-    reject_on_limit: bool,
-) -> Result<bool, crate::error::CoreError> {
-    WRITER_REGISTRY.with(|states| {
-        let mut states = states.borrow_mut();
-        let Some(state) = states.get_mut(&id) else {
-            return Err(crate::fs::validate::ebadf_error("write"));
-        };
-        if state.closed {
-            return Err(crate::fs::validate::ebadf_error("write"));
-        }
-        let requested = if is_vector {
-            buffers_total_len(data)
-        } else {
-            buffer_len_from_value(data) as u64
-        };
-        if let Some(limit) = state.limit {
-            if state.written.saturating_add(requested) > limit {
-                return if reject_on_limit {
-                    Err(writer_limit_error())
-                } else {
-                    Ok(false)
-                };
-            }
-        }
-        let fd = filehandle_field_fd(state.handle).unwrap_or(state.fd);
-        if fd < 0 || !fd_is_registered(fd) {
-            state.closed = true;
-            return Err(crate::fs::validate::ebadf_error("write"));
-        }
-        let position_value = state.position.map(|p| p as f64).unwrap_or_else(null_value);
-        let written = if is_vector {
-            crate::fs::writev_result(fd, data, position_value)
-        } else {
-            let range = IoRange {
-                offset: 0,
-                length: requested as usize,
-                position: state.position,
-            };
-            crate::fs::write_buffer_sync_result(fd, data, &range)
-        }
-        .unwrap_or(0.0) as u64;
-        state.written = state.written.saturating_add(written);
-        if let Some(position) = state.position.as_mut() {
-            *position = position.saturating_add(written);
-        }
-        Ok(true)
-    })
-}
-
-fn writer_end_common(id: usize) -> Result<u64, crate::error::CoreError> {
-    let (total, close) = WRITER_REGISTRY.with(|states| {
-        let mut states = states.borrow_mut();
-        let Some(state) = states.get_mut(&id) else {
-            return Err(crate::fs::validate::ebadf_error("write"));
-        };
-        if state.closed {
-            return Ok((state.written, None));
-        }
-        state.closed = true;
-        let close = state.auto_close.then_some((state.fd, state.handle));
-        Ok((state.written, close))
-    })?;
-    if let Some((fd, handle)) = close {
-        let live_fd = filehandle_field_fd(handle).unwrap_or(fd);
-        close_filehandle_fd(live_fd, handle);
-    }
-    Ok(total)
-}
-
-extern "C" fn writer_write_impl(
-    closure: *const ClosureHeader,
-    _this: crate::closure::JsThis,
-    data: f64,
-) -> f64 {
-    match writer_write_common(writer_id(closure), data, false, true) {
-        Ok(_) => promise_undefined_fs(),
-        Err(err) => promise_rejected_fs(err.value()),
-    }
-}
-
-extern "C" fn writer_writev_impl(
-    closure: *const ClosureHeader,
-    _this: crate::closure::JsThis,
-    buffers: f64,
-) -> f64 {
-    match writer_write_common(writer_id(closure), buffers, true, true) {
-        Ok(_) => promise_undefined_fs(),
-        Err(err) => promise_rejected_fs(err.value()),
-    }
-}
-
-extern "C" fn writer_write_sync_impl(
-    closure: *const ClosureHeader,
-    _this: crate::closure::JsThis,
-    data: f64,
-) -> f64 {
-    match writer_write_common(writer_id(closure), data, false, false) {
-        Ok(wrote) => bool_value(wrote),
-        Err(err) => crate::exception::throw_core(err),
-    }
-}
-
-extern "C" fn writer_writev_sync_impl(
-    closure: *const ClosureHeader,
-    _this: crate::closure::JsThis,
-    buffers: f64,
-) -> f64 {
-    match writer_write_common(writer_id(closure), buffers, true, false) {
-        Ok(wrote) => bool_value(wrote),
-        Err(err) => crate::exception::throw_core(err),
-    }
-}
-
-extern "C" fn writer_end_impl(closure: *const ClosureHeader, _this: crate::closure::JsThis) -> f64 {
-    match writer_end_common(writer_id(closure)) {
-        Ok(total) => promise_value_fs(total as f64),
-        Err(err) => promise_rejected_fs(err.value()),
-    }
-}
-
-extern "C" fn writer_end_sync_impl(
-    closure: *const ClosureHeader,
-    _this: crate::closure::JsThis,
-) -> f64 {
-    match writer_end_common(writer_id(closure)) {
-        Ok(total) => total as f64,
-        Err(err) => crate::exception::throw_core(err),
-    }
-}
-
-extern "C" fn writer_fail_impl(
-    closure: *const ClosureHeader,
-    _this: crate::closure::JsThis,
-) -> f64 {
-    let _ = writer_end_common(writer_id(closure));
-    undefined_value()
-}
-
-extern "C" fn writer_async_dispose_impl(
-    closure: *const ClosureHeader,
-    _this: crate::closure::JsThis,
-) -> f64 {
-    let _ = writer_end_common(writer_id(closure));
-    promise_undefined_fs()
-}
-
-pub(crate) extern "C" fn filehandle_writer_impl(
-    closure: *const ClosureHeader,
-    _this: crate::closure::JsThis,
-    options: f64,
-) -> f64 {
-    let handle = filehandle_object(closure).unwrap_or(undefined_value());
-    let fallback_fd = filehandle_fd(closure);
-    let fd = filehandle_field_fd(handle).unwrap_or(fallback_fd);
-    if fd < 0 || !fd_is_registered(fd) {
-        throw_filehandle_invalid_state("Invalid state: The FileHandle is closed");
-    }
-    crate::fs::validate::validate_object_options("options", options);
-    let auto_close = options_bool_field_checked(options, b"autoClose", "options.autoClose", true);
-    let start = options_number_field_checked(options, b"start", "options.start")
-        .filter(|n| *n >= 0.0)
-        .map(|n| n as u64);
-    let limit = options_number_field_checked(options, b"limit", "options.limit")
-        .filter(|n| *n >= 0.0)
-        .map(|n| n as u64);
-
-    let id = next_writer_id();
-    WRITER_REGISTRY.with(|states| {
-        states.borrow_mut().insert(
-            id,
-            FileHandleWriterState {
-                fd,
-                handle,
-                auto_close,
-                position: start,
-                limit,
-                written: 0,
-                closed: false,
-            },
-        );
-    });
-
-    let obj = crate::object::js_object_alloc(0, 7);
-    let self_value = boxed_ptr(obj as *const u8);
-    object_set_field(
-        obj,
-        "write",
-        writer_method(id, crate::fn_info!(writer_write_impl, 1; with_declared(1))),
-    );
-    object_set_field(
-        obj,
-        "writev",
-        writer_method(id, crate::fn_info!(writer_writev_impl, 1; with_declared(1))),
-    );
-    object_set_field(
-        obj,
-        "writeSync",
-        writer_method(
-            id,
-            crate::fn_info!(writer_write_sync_impl, 1; with_declared(1)),
-        ),
-    );
-    object_set_field(
-        obj,
-        "writevSync",
-        writer_method(
-            id,
-            crate::fn_info!(writer_writev_sync_impl, 1; with_declared(1)),
-        ),
-    );
-    object_set_field(
-        obj,
-        "end",
-        writer_method(id, crate::fn_info!(writer_end_impl, 0; with_declared(0))),
-    );
-    object_set_field(
-        obj,
-        "endSync",
-        writer_method(
-            id,
-            crate::fn_info!(writer_end_sync_impl, 0; with_declared(0)),
-        ),
-    );
-    object_set_field(
-        obj,
-        "fail",
-        writer_method(id, crate::fn_info!(writer_fail_impl, 0; with_declared(0))),
-    );
-    install_symbol_method(
-        self_value,
-        "dispose",
-        writer_method(id, crate::fn_info!(writer_fail_impl, 0; with_declared(0))),
-    );
-    install_symbol_method(
-        self_value,
-        "asyncDispose",
-        writer_method(
-            id,
-            crate::fn_info!(writer_async_dispose_impl, 0; with_declared(0)),
-        ),
-    );
-    self_value
 }
 
 fn filehandle_close_promise() -> f64 {

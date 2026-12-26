@@ -1,0 +1,464 @@
+//! `FileHandle.writer()`: node's `stream/iter` Writer over a file handle.
+//!
+//! A write is done when its method returns, so the writer never has one in
+//! flight: node's `closing` state and the `false` of a sync method beside an
+//! asynchronous write do not arise.
+
+use super::*;
+use std::io::Write;
+
+struct WriterState {
+    fd: i32,
+    /// The handle the writer locks; `undefined` once it let go of it.
+    handle: f64,
+    auto_close: bool,
+    position: Option<u64>,
+    remaining: Option<u64>,
+    sync_threshold: usize,
+    written: u64,
+    phase: Phase,
+}
+
+#[derive(Clone, Copy)]
+enum Phase {
+    Open,
+    Ended,
+    Failed(f64),
+}
+
+thread_local! {
+    static WRITERS: RefCell<HashMap<usize, WriterState>> = RefCell::new(HashMap::new());
+}
+
+pub(super) fn scan_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
+    WRITERS.with(|states| {
+        for state in states.borrow_mut().values_mut() {
+            visitor.visit_nanbox_f64_slot(&mut state.handle);
+            if let Phase::Failed(reason) = &mut state.phase {
+                visitor.visit_nanbox_f64_slot(reason);
+            }
+        }
+    });
+}
+
+/// Whether a writer that has not ended owns `handle`.
+pub(super) fn holds(handle: f64) -> bool {
+    WRITERS.with(|states| {
+        let states = states.borrow();
+        let mut open = states.values().filter(|s| matches!(s.phase, Phase::Open));
+        open.any(|state| state.handle.to_bits() == handle.to_bits())
+    })
+}
+
+fn with_writer<R>(closure: *const ClosureHeader, f: impl FnOnce(&mut WriterState) -> R) -> R {
+    let id = crate::closure::js_closure_get_capture_ptr(closure, 0) as usize;
+    WRITERS.with(|states| {
+        let mut states = states.borrow_mut();
+        f(states.get_mut(&id).expect("a writer keeps its state"))
+    })
+}
+
+fn invalid_argument(message: &str) -> ! {
+    crate::fs::validate::throw_type_error_with_code(message, "ERR_INVALID_ARG_TYPE")
+}
+
+/// node's `toWriterUint8Array`: what is no Uint8Array is written as its string.
+fn writer_chunk(chunk: f64) -> f64 {
+    if crate::object::js_util_types_is_uint8_array(chunk).to_bits() == crate::value::TAG_TRUE {
+        return chunk;
+    }
+    let text = crate::value::js_jsvalue_to_string(chunk);
+    let text = crate::value::js_nanbox_string(text as i64);
+    boxed_ptr(crate::builtins::js_text_encoder_encode(text) as *const u8)
+}
+
+/// node's `convertChunks`: the bytes of every chunk of a sequence.
+fn writer_chunks<'a>(
+    scope: &'a crate::gc::RuntimeHandleScope,
+    chunks: f64,
+) -> Vec<crate::gc::RuntimeHandle<'a>> {
+    let is_sequence = crate::value::JSValue::from_bits(chunks.to_bits()).is_pointer()
+        && crate::collection_iter::is_iterable(chunks);
+    if !is_sequence {
+        invalid_argument("chunks cannot be converted to sequence.");
+    }
+    let list = scope.root_raw_const_ptr(crate::array::js_array_from_value(chunks).cast_const());
+    let len = list.with_const_ptr(crate::array::js_array_length);
+    (0..len)
+        .map(|index| {
+            let chunk = list.with_const_ptr(|list| crate::array::js_array_get_f64(list, index));
+            scope.root_nanbox_f64(writer_chunk(chunk))
+        })
+        .collect()
+}
+
+/// The reason of an aborted `options.signal`.
+fn aborted_reason(options: f64) -> Option<f64> {
+    let value = crate::value::JSValue::from_bits(options.to_bits());
+    if value.is_undefined() || value.is_null() {
+        return None;
+    }
+    if !value.is_pointer() {
+        invalid_argument("options cannot be converted to a dictionary.");
+    }
+    let signal = f64::from_bits(unsafe { options_field_value(options, b"signal") }?.bits());
+    if signal.to_bits() == crate::value::TAG_UNDEFINED {
+        return None;
+    }
+    let Some(signal) = crate::event_target_hook_slots::abort_signal_ptr_from_value(signal) else {
+        invalid_argument("signal in options is not of type AbortSignal.");
+    };
+    (crate::event_target_hook_slots::js_abort_signal_is_aborted(signal) != 0)
+        .then(|| crate::event_target_hook_slots::js_abort_signal_reason(signal))
+}
+
+/// Writes every byte of `chunks`, at `position` when there is one, which leaves
+/// the file position where it was. Returns what was written, also on failure.
+fn write_all(fd: i32, position: Option<u64>, chunks: &[f64]) -> (u64, std::io::Result<()>) {
+    let mut written = 0;
+    let result = crate::buffer::bytes::no_gc(|scope| {
+        FD_REGISTRY.with(|registry| {
+            let mut registry = registry.borrow_mut();
+            let file = registry.get_mut(&fd).ok_or_else(ebadf_os_error)?;
+            let restore = position.and_then(|_| file.stream_position().ok());
+            if let Some(position) = position {
+                file.seek(SeekFrom::Start(position))?;
+            }
+            let mut slices: Vec<std::io::IoSlice<'_>> = chunks
+                .iter()
+                .filter_map(|chunk| crate::buffer::bytes::bytes(*chunk, scope).ok())
+                .map(std::io::IoSlice::new)
+                .collect();
+            let mut rest = &mut slices[..];
+            // Drops the leading empty slices, or the last write would be of none.
+            std::io::IoSlice::advance_slices(&mut rest, 0);
+            let mut result = Ok(());
+            while !rest.is_empty() {
+                match file.write_vectored(rest) {
+                    Ok(0) => {
+                        result = Err(std::io::ErrorKind::WriteZero.into());
+                        break;
+                    }
+                    Ok(count) => {
+                        written += count as u64;
+                        std::io::IoSlice::advance_slices(&mut rest, count);
+                    }
+                    Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {}
+                    Err(err) => {
+                        result = Err(err);
+                        break;
+                    }
+                }
+            }
+            if let Some(restore) = restore {
+                let _ = file.seek(SeekFrom::Start(restore));
+            }
+            result
+        })
+    });
+    (written, result)
+}
+
+fn chunks_len(chunks: &[f64]) -> u64 {
+    crate::buffer::bytes::no_gc(|scope| {
+        let len = |chunk: &f64| crate::buffer::bytes::bytes(*chunk, scope).map_or(0, <[u8]>::len);
+        chunks.iter().map(|chunk| len(chunk) as u64).sum()
+    })
+}
+
+/// `write()` and `writev()`, once their arguments are converted.
+fn write_async(
+    closure: *const ClosureHeader,
+    chunks: &[f64],
+    aborted: Option<f64>,
+    name: &str,
+) -> f64 {
+    match with_writer(closure, |state| state.phase) {
+        Phase::Failed(reason) => return promise_rejected_fs(reason),
+        Phase::Ended => {
+            let message = "Invalid state: The writer is closed";
+            let error = crate::error::CoreError::with_code(message, "ERR_INVALID_STATE", 1);
+            return promise_rejected_fs(error.value());
+        }
+        Phase::Open => {}
+    }
+    if let Some(reason) = aborted {
+        return promise_rejected_fs(reason);
+    }
+    let len = chunks_len(chunks);
+    let result = with_writer(closure, |state| {
+        if let Some(remaining) = state.remaining.as_mut() {
+            if len > *remaining {
+                return Err(Err(*remaining));
+            }
+            *remaining -= len;
+        }
+        let position = state.position;
+        state.position = position.map(|position| position + len);
+        let (written, result) = write_all(state.fd, position, chunks);
+        state.written += written;
+        result.map_err(Ok)
+    });
+    let error = match result {
+        Ok(()) => return promise_undefined_fs(),
+        Err(Ok(err)) => unsafe { fs_error_no_path(&err, "write") },
+        Err(Err(remaining)) => {
+            let message = format!(
+                "The value of \"{name}\" is out of range. It must be <= {remaining} bytes. Received {}",
+                crate::validators::format_range_received(len as f64)
+            );
+            crate::error::CoreError::with_code(&message, "ERR_OUT_OF_RANGE", 2)
+        }
+    };
+    promise_rejected_fs(error.value())
+}
+
+/// `writeSync()` and `writevSync()`: `false` when nothing was written, so that
+/// the caller can fall back to `write()`.
+fn write_sync(closure: *const ClosureHeader, chunks: &[f64]) -> f64 {
+    let len = chunks_len(chunks);
+    let failed = with_writer(closure, |state| {
+        let refused = !matches!(state.phase, Phase::Open)
+            || len > state.sync_threshold as u64
+            || state.remaining.is_some_and(|remaining| len > remaining);
+        if refused {
+            return Some(None);
+        }
+        let (written, result) = write_all(state.fd, state.position, chunks);
+        state.written += written;
+        state.position = state.position.map(|position| position + written);
+        match result {
+            Err(_) if written == 0 => Some(None),
+            // A part is in the file: a caller that wrote it again would double it.
+            Err(err) => Some(Some(err)),
+            Ok(()) => {
+                state.remaining = state.remaining.map(|remaining| remaining - len);
+                None
+            }
+        }
+    });
+    match failed {
+        None => bool_value(true),
+        Some(None) => bool_value(false),
+        Some(Some(err)) => crate::exception::throw_core(unsafe { fs_error_no_path(&err, "write") }),
+    }
+}
+
+/// Unlocks the handle, and closes it with `autoClose`.
+fn finish(closure: *const ClosureHeader, phase: Phase) {
+    let close = with_writer(closure, |state| {
+        state.phase = phase;
+        let handle = std::mem::replace(&mut state.handle, undefined_value());
+        state.auto_close.then_some((state.fd, handle))
+    });
+    maybe_close_iter_handle(close);
+}
+
+/// The arguments, rooted, before a conversion that can run the program.
+fn rooted_write(
+    closure: *const ClosureHeader,
+    data: f64,
+    options: Option<f64>,
+    vector: bool,
+) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let closure = scope.root_raw_const_ptr(closure);
+    let options = options.map(|options| scope.root_nanbox_f64(options));
+    let chunks = if vector {
+        writer_chunks(&scope, data)
+    } else {
+        vec![scope.root_nanbox_f64(writer_chunk(data))]
+    };
+    let aborted = options.as_ref().and_then(|options| {
+        let reason = aborted_reason(options.get_nanbox_f64())?;
+        Some(scope.root_nanbox_f64(reason))
+    });
+    let chunks = crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&chunks);
+    closure.with_const_ptr(|closure| match options {
+        Some(_) => {
+            let aborted = aborted.map(|reason| reason.get_nanbox_f64());
+            write_async(
+                closure,
+                &chunks,
+                aborted,
+                if vector { "writev" } else { "write" },
+            )
+        }
+        None => write_sync(closure, &chunks),
+    })
+}
+
+extern "C" fn writer_write_impl(
+    closure: *const ClosureHeader,
+    _this: crate::closure::JsThis,
+    data: f64,
+    options: f64,
+) -> f64 {
+    rooted_write(closure, data, Some(options), false)
+}
+
+extern "C" fn writer_writev_impl(
+    closure: *const ClosureHeader,
+    _this: crate::closure::JsThis,
+    data: f64,
+    options: f64,
+) -> f64 {
+    rooted_write(closure, data, Some(options), true)
+}
+
+extern "C" fn writer_write_sync_impl(
+    closure: *const ClosureHeader,
+    _this: crate::closure::JsThis,
+    data: f64,
+) -> f64 {
+    rooted_write(closure, data, None, false)
+}
+
+extern "C" fn writer_writev_sync_impl(
+    closure: *const ClosureHeader,
+    _this: crate::closure::JsThis,
+    data: f64,
+) -> f64 {
+    rooted_write(closure, data, None, true)
+}
+
+extern "C" fn writer_end_impl(
+    closure: *const ClosureHeader,
+    _this: crate::closure::JsThis,
+    options: f64,
+) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let closure = scope.root_raw_const_ptr(closure);
+    let aborted = aborted_reason(options);
+    closure.with_const_ptr(|closure| {
+        let (phase, written) = with_writer(closure, |state| (state.phase, state.written));
+        match (phase, aborted) {
+            (Phase::Failed(reason), _) | (Phase::Open, Some(reason)) => {
+                return promise_rejected_fs(reason)
+            }
+            (Phase::Open, None) => finish(closure, Phase::Ended),
+            (Phase::Ended, _) => {}
+        }
+        promise_value_fs(written as f64)
+    })
+}
+
+extern "C" fn writer_end_sync_impl(
+    closure: *const ClosureHeader,
+    _this: crate::closure::JsThis,
+) -> f64 {
+    let (phase, written) = with_writer(closure, |state| (state.phase, state.written));
+    match phase {
+        Phase::Failed(_) => return -1.0,
+        Phase::Open => finish(closure, Phase::Ended),
+        Phase::Ended => {}
+    }
+    written as f64
+}
+
+extern "C" fn writer_fail_impl(
+    closure: *const ClosureHeader,
+    _this: crate::closure::JsThis,
+    reason: f64,
+) -> f64 {
+    if with_writer(closure, |state| matches!(state.phase, Phase::Open)) {
+        finish(closure, Phase::Failed(reason));
+    }
+    undefined_value()
+}
+
+extern "C" fn writer_dispose_impl(
+    closure: *const ClosureHeader,
+    this: crate::closure::JsThis,
+) -> f64 {
+    writer_fail_impl(closure, this, undefined_value())
+}
+
+extern "C" fn writer_async_dispose_impl(
+    closure: *const ClosureHeader,
+    this: crate::closure::JsThis,
+) -> f64 {
+    writer_fail_impl(closure, this, undefined_value());
+    promise_undefined_fs()
+}
+
+pub(crate) extern "C" fn filehandle_writer_impl(
+    closure: *const ClosureHeader,
+    _this: crate::closure::JsThis,
+    options: f64,
+) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let handle = scope.root_nanbox_f64(filehandle_object(closure).unwrap_or(undefined_value()));
+    let fd = filehandle_field_fd(handle.get_nanbox_f64()).unwrap_or(filehandle_fd(closure));
+    if fd < 0 || !fd_is_registered(fd) {
+        throw_filehandle_invalid_state("Invalid state: The FileHandle is closed");
+    }
+    throw_if_locked(handle.get_nanbox_f64());
+    let options = parse_stream_iter_options(options);
+    let id = next_stream_iter_id();
+    let state = WriterState {
+        fd,
+        handle: handle.get_nanbox_f64(),
+        auto_close: options.auto_close,
+        position: options.start,
+        remaining: options.limit,
+        sync_threshold: options.chunk_size,
+        written: 0,
+        phase: Phase::Open,
+    };
+    WRITERS.with(|states| states.borrow_mut().insert(id, state));
+
+    let writer =
+        scope.root_nanbox_f64(boxed_ptr(crate::object::js_object_alloc(0, 7) as *const u8));
+    let method = |info| {
+        let method = crate::closure::js_closure_alloc(info, 1);
+        crate::closure::closure_set_capture_word(method, 0, id as i64);
+        boxed_ptr(method as *const u8)
+    };
+    let methods: [(&str, *const crate::closure::JsFunctionInfo); 7] = [
+        (
+            "write",
+            crate::fn_info!(writer_write_impl, 2; with_declared(1)),
+        ),
+        (
+            "writev",
+            crate::fn_info!(writer_writev_impl, 2; with_declared(1)),
+        ),
+        (
+            "writeSync",
+            crate::fn_info!(writer_write_sync_impl, 1; with_declared(1)),
+        ),
+        (
+            "writevSync",
+            crate::fn_info!(writer_writev_sync_impl, 1; with_declared(1)),
+        ),
+        ("end", crate::fn_info!(writer_end_impl, 1; with_declared(0))),
+        (
+            "endSync",
+            crate::fn_info!(writer_end_sync_impl, 0; with_declared(0)),
+        ),
+        (
+            "fail",
+            crate::fn_info!(writer_fail_impl, 1; with_declared(1)),
+        ),
+    ];
+    for (name, info) in methods {
+        let method = scope.root_nanbox_f64(method(info));
+        let object = crate::value::js_nanbox_get_pointer(writer.get_nanbox_f64());
+        object_set_field(object as *mut _, name, method.get_nanbox_f64());
+    }
+    for (symbol, info) in [
+        (
+            "dispose",
+            crate::fn_info!(writer_dispose_impl, 0; with_declared(0)),
+        ),
+        (
+            "asyncDispose",
+            crate::fn_info!(writer_async_dispose_impl, 0; with_declared(0)),
+        ),
+    ] {
+        let method = method(info);
+        install_symbol_method(writer.get_nanbox_f64(), symbol, method);
+    }
+    writer.get_nanbox_f64()
+}

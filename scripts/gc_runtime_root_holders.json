@@ -2532,10 +2532,6 @@
       "name": "NEXT_STREAM_ITER_ID"
     },
     {
-      "file": "crates/perry-runtime/src/fs/filehandle.rs",
-      "name": "NEXT_WRITER_ID"
-    },
-    {
       "file": "crates/perry-runtime/src/fs/mod.rs",
       "name": "DIR_REGISTRY"
     },
@@ -3427,10 +3423,6 @@
     {
       "file": "crates/perry-stdlib/src/fetch/mod.rs",
       "name": "PENDING_FETCH_BODY_CONTENT_TYPE"
-    },
-    {
-      "file": "crates/perry-stdlib/src/readline/mod.rs",
-      "name": "CLOSE_FIRED"
     },
     {
       "file": "crates/perry-stdlib/src/readline/mod.rs",

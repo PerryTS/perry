@@ -2081,11 +2081,6 @@ fn buffer_ptr_from_value(value: f64) -> *mut crate::buffer::BufferHeader {
         .cast_mut()
 }
 
-/// Its length in bytes, 0 for a value of any other kind.
-fn buffer_len_from_value(value: f64) -> usize {
-    crate::buffer::bytes::span(value, false).map_or(0, |span| span.len)
-}
-
 /// Stats predicate shortcuts — not currently called from codegen, but
 /// available so future fast paths can compute `stat.isFile()` without
 /// going through the closure dispatch chain.

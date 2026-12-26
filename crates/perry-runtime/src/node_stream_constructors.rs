@@ -444,7 +444,7 @@ mod pipeline;
 mod web_adapter;
 
 pub(crate) use builders::{
-    ensure_lazy_stream, event_emitter_init, init_readable_native, reads_a_source,
+    ensure_lazy_stream, event_emitter_init, init_readable_native, reads_a_source, StreamInit,
 };
 pub use builders::{
     init_transform_in_place, init_writable_payload_in_place,

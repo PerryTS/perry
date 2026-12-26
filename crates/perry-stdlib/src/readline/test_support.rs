@@ -42,6 +42,19 @@ extern "C" fn count_readable_callback(
     undefined()
 }
 
+extern "C" fn record_line_callback(
+    _closure: *const ClosureHeader,
+    _this: perry_runtime::closure::JsThis,
+    line: f64,
+) -> f64 {
+    KEYPRESS_NAMES.with(|names| names.borrow_mut().push(value_to_string(line)));
+    undefined()
+}
+
+pub(super) fn line_recorder_callback() -> i64 {
+    js_closure_alloc(perry_runtime::fn_info!(record_line_callback, 1), 0) as i64
+}
+
 pub(super) fn readable_counter_callback() -> i64 {
     js_closure_alloc(perry_runtime::fn_info!(count_readable_callback, 0), 0) as i64
 }
@@ -72,9 +85,6 @@ pub(super) fn reset() -> MutexGuard<'static, ()> {
     crate::test_runtime::initialize();
     DATA_COUNT.with(|count| *count.borrow_mut() = 0);
     KEYPRESS_NAMES.with(|names| names.borrow_mut().clear());
-    QUESTION_CALLBACK.with(|c| *c.borrow_mut() = None);
-    LINE_CALLBACK.with(|c| *c.borrow_mut() = None);
-    CLOSE_CALLBACK.with(|c| *c.borrow_mut() = None);
     if let Ok(mut v) = DATA_CALLBACKS.lock() {
         v.clear();
     }
@@ -100,7 +110,6 @@ pub(super) fn reset() -> MutexGuard<'static, ()> {
     STDIN_PAUSED.store(false, Ordering::Release);
     STDIN_REFED.store(true, Ordering::Release);
     STDIN_DESTROYED.store(false, Ordering::Release);
-    CLOSE_FIRED.with(|f| *f.borrow_mut() = false);
     RAW_MODE.store(false, Ordering::Release);
     STDIN_DATA_FLOWING.store(false, Ordering::Release);
     READLINE_INTERFACES.with(|interfaces| interfaces.borrow_mut().clear());

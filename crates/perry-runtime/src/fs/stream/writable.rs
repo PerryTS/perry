@@ -5,7 +5,7 @@
 //! request is in node: the timer queue roots its closure and keeps the loop
 //! alive, and a `process.exit()` before it runs abandons it.
 
-use super::readable::{link_stream_prototype, stream_options};
+use super::readable::{file_stream_id, file_stream_object, stream_options, StreamMethod};
 use super::*;
 
 /// Parks `turn` as one fs request of the stream `id`; `values` are its captures.
@@ -44,11 +44,11 @@ fn publish_fd(stream: &crate::gc::RuntimeHandle<'_>, fd: Option<i32>) {
 }
 
 extern "C" fn write_stream_construct_impl(
-    closure: *const ClosureHeader,
+    _closure: *const ClosureHeader,
     this: crate::closure::JsThis,
     callback: f64,
 ) -> f64 {
-    let id = stream_id_of(closure);
+    let id = file_stream_id(this.as_f64());
     let opens = with_state(id, |state| state.io_pending);
     if opens == Some(true) {
         let turn = crate::fn_info!(write_stream_open_turn, 0; with_declared(0));
@@ -73,7 +73,7 @@ fn open_path(id: usize) -> Result<i32, f64> {
         .map_err(|err| unsafe { build_fs_error_value(&err, "open", &path) })
 }
 
-/// The `open(2)`. A `destroy()` made meanwhile closes the fd before `'open'`.
+/// The `open(2)`. The shared Writable holds a `destroy()` made meanwhile.
 extern "C" fn write_stream_open_turn(
     closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
@@ -84,37 +84,20 @@ extern "C" fn write_stream_open_turn(
         scope.root_nanbox_f64(crate::closure::js_closure_get_capture_f64(closure, slot))
     });
     let opened = open_path(id);
-    let request = with_state(id, |state| {
+    with_state(id, |state| {
         state.io_pending = false;
         state.fd = opened.ok();
-        state.close_request.take()
-    })
-    .flatten();
+    });
     let fd = match opened {
         Ok(fd) => fd,
         Err(error) => {
-            match request {
-                Some((given, done)) => {
-                    let error = if is_error(given) { given } else { error };
-                    close(&stream, id, error, done);
-                }
-                None => call(callback.get_nanbox_f64(), Some(error)),
-            }
+            call(callback.get_nanbox_f64(), Some(error));
             return undefined_value();
         }
     };
-    let fd = match request {
-        Some((error, done)) => {
-            close(&stream, id, error, done);
-            null_value()
-        }
-        None => {
-            publish_fd(&stream, Some(fd));
-            f64::from(fd)
-        }
-    };
+    publish_fd(&stream, Some(fd));
     let open = string_value(b"open");
-    call_js_method2(stream.get_nanbox_f64(), b"emit", open, fd);
+    call_js_method2(stream.get_nanbox_f64(), b"emit", open, f64::from(fd));
     let ready = string_value(b"ready");
     call_js_method1(stream.get_nanbox_f64(), b"emit", ready);
     // node's `emitConstructNT`: the first write starts a tick after `'ready'`.
@@ -123,13 +106,13 @@ extern "C" fn write_stream_open_turn(
 }
 
 extern "C" fn write_stream_write_impl(
-    closure: *const ClosureHeader,
+    _closure: *const ClosureHeader,
     this: crate::closure::JsThis,
     chunk: f64,
     _encoding: f64,
     callback: f64,
 ) -> f64 {
-    let id = stream_id_of(closure);
+    let id = file_stream_id(this.as_f64());
     with_state(id, |state| state.io_pending = true);
     let turn = crate::fn_info!(write_stream_write_turn, 0; with_declared(0));
     park(turn, id, &[this.as_f64(), callback, chunk]);
@@ -137,12 +120,12 @@ extern "C" fn write_stream_write_impl(
 }
 
 extern "C" fn write_stream_writev_impl(
-    closure: *const ClosureHeader,
+    _closure: *const ClosureHeader,
     this: crate::closure::JsThis,
     records: f64,
     callback: f64,
 ) -> f64 {
-    let id = stream_id_of(closure);
+    let id = file_stream_id(this.as_f64());
     with_state(id, |state| state.io_pending = true);
     let turn = crate::fn_info!(write_stream_writev_turn, 0; with_declared(0));
     park(turn, id, &[this.as_f64(), callback, records]);
@@ -247,12 +230,12 @@ fn write_chunks(id: usize, chunks: &[f64]) -> std::io::Result<u64> {
 
 /// The `_destroy` hook: a request in flight keeps the fd until it completes.
 extern "C" fn write_stream_destroy_impl(
-    closure: *const ClosureHeader,
+    _closure: *const ClosureHeader,
     this: crate::closure::JsThis,
     error: f64,
     callback: f64,
 ) -> f64 {
-    let id = stream_id_of(closure);
+    let id = file_stream_id(this.as_f64());
     let waits = with_state(id, |state| {
         if state.io_pending {
             state.close_request = Some((error, callback));
@@ -311,14 +294,16 @@ extern "C" fn write_stream_close_turn(
 /// `WriteStream.prototype.close(cb)`: node ends the stream, so what it accepted
 /// is written.
 extern "C" fn write_stream_close_impl(
-    closure: *const ClosureHeader,
+    _closure: *const ClosureHeader,
     this: crate::closure::JsThis,
     cb: f64,
 ) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let cb = scope.root_nanbox_f64(cb);
     let this = scope.root_nanbox_f64(current_receiver_value(this));
-    let auto_close = with_state(stream_id_of(closure), |state| state.auto_close);
+    let auto_close = with_state(file_stream_id(this.get_nanbox_f64()), |state| {
+        state.auto_close
+    });
     if is_callable_value(cb.get_nanbox_f64()) {
         let closed = crate::runtime_state_key!(b"closed").read_value(this.get_nanbox_f64());
         if crate::value::js_is_truthy(closed) != 0 {
@@ -342,6 +327,38 @@ extern "C" fn write_stream_close_impl(
     undefined_value()
 }
 
+/// The methods of `fs.WriteStream.prototype`, by name and `length`. Each finds
+/// its file through `this`, so an override can call them with `super`.
+pub(super) fn write_stream_methods() -> [StreamMethod; 5] {
+    [
+        (
+            "_construct",
+            crate::fn_info!(write_stream_construct_impl, 1; with_declared(1)),
+            1,
+        ),
+        (
+            "_write",
+            crate::fn_info!(write_stream_write_impl, 3; with_declared(3)),
+            3,
+        ),
+        (
+            "_writev",
+            crate::fn_info!(write_stream_writev_impl, 2; with_declared(2)),
+            2,
+        ),
+        (
+            "_destroy",
+            crate::fn_info!(write_stream_destroy_impl, 2; with_declared(2)),
+            2,
+        ),
+        (
+            "close",
+            crate::fn_info!(write_stream_close_impl, 1; with_declared(1)),
+            1,
+        ),
+    ]
+}
+
 pub(super) fn create_write_stream(state: StreamState, given: f64) -> f64 {
     let (path, fd, auto_close) = (state.path.clone(), state.fd, state.auto_close);
     let emit_close = state.emit_close;
@@ -354,43 +371,21 @@ pub(super) fn create_write_stream(state: StreamState, given: f64) -> f64 {
         io_pending: fd.is_none(),
         ..state
     });
-    let hooks: [(&[u8], *const crate::closure::JsFunctionInfo); 4] = [
-        (
-            b"construct",
-            crate::fn_info!(write_stream_construct_impl, 1; with_declared(1)),
-        ),
-        (
-            b"write",
-            crate::fn_info!(write_stream_write_impl, 3; with_declared(3)),
-        ),
-        (
-            b"writev",
-            crate::fn_info!(write_stream_writev_impl, 2; with_declared(2)),
-        ),
-        (
-            b"destroy",
-            crate::fn_info!(write_stream_destroy_impl, 2; with_declared(2)),
-        ),
-    ];
-    let options = scope.root_nanbox_f64(stream_options(id, &hooks, auto_close, emit_close));
+    let options = scope.root_nanbox_f64(stream_options(auto_close, emit_close));
     for name in [b"highWaterMark".as_slice(), b"signal"] {
         if let Some(value) = unsafe { options_field_value(given.get_nanbox_f64(), name) } {
             set_object_field_rooted(&scope, &options, name, f64::from_bits(value.bits()));
         }
     }
-    let stream = scope.root_nanbox_f64(crate::node_stream::js_node_stream_writable_new(
-        options.get_nanbox_f64(),
+    let stream = scope.root_nanbox_f64(file_stream_object(
+        "WriteStream",
+        id,
+        &options,
+        crate::node_stream::js_node_stream_writable_subclass_init,
     ));
-    link_stream_prototype(&stream, "WriteStream");
     publish_fd(&stream, fd);
     set_object_field_str_rooted(&scope, &stream, b"path", &path);
     set_object_field_rooted(&scope, &stream, b"bytesWritten", 0.0);
-    let close = make_stream_closure(
-        crate::fn_info!(write_stream_close_impl, 1; with_declared(1)),
-        id,
-    );
-    let close = f64::from_bits(JSValue::pointer(close as *const u8).bits());
-    set_object_field_rooted(&scope, &stream, b"close", close);
     if let Some(encoding) = encoding {
         call_js_method1(
             stream.get_nanbox_f64(),

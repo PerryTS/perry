@@ -72,6 +72,14 @@ impl Write for FdEntry {
         }
     }
 
+    fn write_vectored(&mut self, bufs: &[io::IoSlice<'_>]) -> io::Result<usize> {
+        match self {
+            FdEntry::Owned(file) => file.write_vectored(bufs),
+            FdEntry::Adopted(file) => file.write_vectored(bufs),
+            FdEntry::Embedded(_) => Err(super::errors::ebadf_os_error()),
+        }
+    }
+
     fn flush(&mut self) -> io::Result<()> {
         match self {
             FdEntry::Owned(file) => file.flush(),
