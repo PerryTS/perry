@@ -72,6 +72,7 @@ use explicit_target::{
     validate_explicit_target, ANDROID_WIDGET_TARGET_NAMES, IOS_WIDGET_TARGET_NAMES,
     WATCHOS_WIDGET_TARGET_NAMES, WEAROS_TILE_TARGET_NAMES, WEB_LEGACY_TARGET_NAMES,
 };
+pub(crate) use link_stage::AtomCensuses;
 pub(crate) use static_shapes::BirthsPass;
 
 /// What a perry built without `target-wasi` says for `--target web`; it never falls back to the previous backend.

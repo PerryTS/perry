@@ -13,6 +13,7 @@ mod reports;
 mod runtime_installs;
 mod snap_image;
 mod static_seeds;
+pub(crate) use static_seeds::AtomCensuses;
 mod staticlib;
 mod symbol_stubs;
 #[cfg(feature = "target-wasi")]
@@ -197,6 +198,7 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
         target.as_deref(),
         object_cache.is_enabled() && !wasi,
     );
+    let kept_passes = ctx.pass_results.clone();
     let mut atom_census = (!wasi).then(|| {
         static_seeds::CensusInputs::new(
             &args,
@@ -204,6 +206,7 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
             &obj_fingerprints,
             program_layout_ordinals.dynamic_layouts,
             &atom_archives,
+            kept_passes.as_ref().map(|kept| &kept.censuses),
         )
     });
 

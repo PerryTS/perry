@@ -18,7 +18,7 @@ use anyhow::Result;
 
 use super::collect_modules::feature_detect::FeaturePass;
 use super::dev_session::verify_requested;
-use super::run_pipeline::BirthsPass;
+use super::run_pipeline::{AtomCensuses, BirthsPass};
 
 /// What a session keeps of the passes, from its last build.
 #[derive(Default)]
@@ -27,6 +27,7 @@ pub(crate) struct KeptPasses {
     /// The modules scanned again for the generic calls they keep.
     pub(super) final_features: FeaturePass,
     pub(super) births: BirthsPass,
+    pub(super) censuses: AtomCensuses,
 }
 
 /// One pass's results, by module.
@@ -99,6 +100,12 @@ impl<Input: PartialEq, Questions: PartialEq + Debug, Output: Clone + PartialEq +
         let result = now.result.clone();
         self.modules().insert(path.to_owned(), (input, now));
         Ok(result)
+    }
+
+    /// Whether a result of `path` is kept.
+    #[cfg(test)]
+    pub(super) fn keeps(&self, path: &Path) -> bool {
+        self.modules().contains_key(path)
     }
 
     /// The pass is done: forget the modules that are not `in_program` any
