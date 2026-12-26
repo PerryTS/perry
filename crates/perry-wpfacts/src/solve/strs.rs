@@ -5,6 +5,7 @@
 //! the default of `add_prim`. A set past `STRS_K` atoms is any string.
 use crate::model::*;
 use crate::pts::{mix, FxHashMap};
+use std::sync::Arc;
 
 /// The spelling of a rule-M3 prefix entry: `\u{1}...` is never a program
 /// constant (`str_const_atom`).
@@ -85,6 +86,28 @@ pub(crate) enum Txt {
 /// A concatenation part (`excl_parts`): a constant (`Ok`) or an exclusion
 /// entry `(E, s)` (`Err`), its texts read in place.
 type Part = Result<Txt, (u128, Txt)>;
+
+/// The inputs of one `Model::m3_products` beside the two sets: may the
+/// right operand be any other text, and its parts with their `gated`.
+#[derive(PartialEq, Eq)]
+struct SumRight {
+    open: bool,
+    parts: Option<Arc<[Part]>>,
+    gated: bool,
+}
+
+/// Results of the `+` rules over large operand sets. The copies of one
+/// sum in a context-sensitive function see the same sets one after the
+/// other, and each result is a function of the key alone: atoms and
+/// interned sets never change.
+#[derive(Default)]
+pub struct SumMemo {
+    /// `Model::excl_parts`: per set, the parts of the other values before
+    /// and after the set's own, and the result.
+    parts: FxHashMap<StrSet, Vec<(Vec<Part>, Vec<Part>, Arc<[Part]>)>>,
+    /// `Model::plus_strs_m3`: per pair of sets.
+    sums: FxHashMap<(StrSet, StrSet), Vec<(SumRight, (StrSet, bool))>>,
+}
 
 /// `Model::str_set_class`: the set holds a span (R-SUBSTR-SPAN).
 pub(crate) const SET_SPAN: u8 = 1;
@@ -1953,7 +1976,7 @@ impl Model {
         }
     }
 
-    fn excl_parts(&mut self, n: NodeId) -> Option<(Vec<Part>, bool)> {
+    fn excl_parts(&mut self, n: NodeId) -> Option<(Arc<[Part]>, bool)> {
         let (p, toks, strs, rg) = {
             let x = &self.nodes[n as usize];
             (x.prim, x.pts.to_sorted(), x.strs, x.range)
@@ -1980,21 +2003,21 @@ impl Model {
             out.push(Err((!ascii_mask(INT_TEXT_CHARS), Txt::Lit(""))));
         }
         let mut gated = false;
-        if p & prim::STR != 0 {
+        // A large set's own parts are read only when the memo has no result
+        // for it: it has one only for a set with parts (`None` below).
+        let large = p & prim::STR != 0
+            && strs >= STRS_SET0
+            && self.strs_class(strs) & SET_SPAN == 0
+            && self.str_atoms(strs).len() > PLUS_PREFIXES_K;
+        let known = large && self.sum_memo.parts.contains_key(&strs);
+        let before = out.len();
+        if p & prim::STR != 0 && !known {
             if strs < STRS_SET0 {
                 return None;
             }
-            for a in self.flat_atoms(strs) {
-                match self
-                    .atom_excl(a)
-                    .or_else(|| self.atom_suffix(a).map(|s| (0, s)))
-                {
-                    Some((e, s)) => out.push(Err((e, self.txt_in(a, s)))),
-                    None if self.atom_is_mark(a) => return None,
-                    None => out.push(Ok(self.txt_of(a))),
-                }
-            }
+            self.set_parts(strs, &mut out)?;
         }
+        let after = out.len();
         for (bit, text) in [
             (prim::UNDEF, "undefined"),
             (prim::NULL, "null"),
@@ -2042,6 +2065,22 @@ impl Model {
         // holds no character of E2. Dropping it keeps the
         // same set of strings (equal parts: the first stays), so rule M8
         // sees one part where the strings are one entry's.
+        let key = large.then(|| (out[..before].to_vec(), out[after..].to_vec()));
+        if let Some((head, tail)) = &key {
+            if let Some((_, _, ps)) = self
+                .sum_memo
+                .parts
+                .get(&strs)
+                .and_then(|v| v.iter().find(|x| x.0 == *head && x.1 == *tail))
+            {
+                return Some((ps.clone(), gated));
+            }
+            if known {
+                out.truncate(before);
+                self.set_parts(strs, &mut out)?;
+                out.extend_from_slice(tail);
+            }
+        }
         let keep = canonical_keep(
             &out.iter()
                 .map(|&p| match p {
@@ -2050,12 +2089,35 @@ impl Model {
                 })
                 .collect::<Vec<_>>(),
         );
-        let out = out
+        let out: Arc<[Part]> = out
             .into_iter()
             .zip(keep)
             .filter_map(|(part, keep)| keep.then_some(part))
             .collect();
+        // Kept only where it is much smaller than the set it is made of.
+        if let Some((head, tail)) = key {
+            if out.len() * 8 <= self.str_atoms(strs).len() {
+                let of = self.sum_memo.parts.entry(strs).or_default();
+                of.push((head, tail, out.clone()));
+            }
+        }
         Some((out, gated))
+    }
+
+    /// Appends the parts of the values of `strs` (`excl_parts`; `None`: one
+    /// may be any string).
+    fn set_parts(&mut self, strs: StrSet, out: &mut Vec<Part>) -> Option<()> {
+        for a in self.flat_atoms(strs) {
+            match self
+                .atom_excl(a)
+                .or_else(|| self.atom_suffix(a).map(|s| (0, s)))
+            {
+                Some((e, s)) => out.push(Err((e, self.txt_in(a, s)))),
+                None if self.atom_is_mark(a) => return None,
+                None => out.push(Ok(self.txt_of(a))),
+            }
+        }
+        Some(())
     }
 
     /// `excl_parts` with its texts spelled out.
@@ -2063,8 +2125,8 @@ impl Model {
     fn excl_parts_text(&mut self, n: NodeId) -> Option<(Vec<StringPart>, bool)> {
         let (parts, gated) = self.excl_parts(n)?;
         let parts = parts
-            .into_iter()
-            .map(|p| match p {
+            .iter()
+            .map(|&p| match p {
                 Ok(t) => Ok(self.txt(t).to_string()),
                 Err((e, t)) => Err((e, self.txt(t).to_string())),
             })
@@ -2087,20 +2149,20 @@ impl Model {
     fn excl_plus(&mut self, l: NodeId, r: NodeId) -> Option<(StrSet, bool)> {
         let (lp, lg) = self.excl_parts(l)?;
         let (rp, rg) = self.excl_parts(r)?;
-        if lp.iter().chain(&rp).all(|p| p.is_ok()) {
+        if lp.iter().chain(rp.iter()).all(|p| p.is_ok()) {
             // Rule OBJECT-TO-STRING: constants beside an object's
             // "[object Object]" (`excl_parts`) are the concatenations of
             // the texts; constants alone are rule M3's (`plus_const`).
             if !lp
                 .iter()
-                .chain(&rp)
+                .chain(rp.iter())
                 .any(|&p| p.is_ok_and(|c| self.txt(c) == "[object Object]"))
             {
                 return None;
             }
             let mut out = Vec::new();
-            for a in &lp {
-                for b in &rp {
+            for a in lp.iter() {
+                for b in rp.iter() {
                     if let (&Ok(c), &Ok(t)) = (a, b) {
                         let k = format!("{}{}", self.txt(c), self.txt(t));
                         out.push(self.atom(&k));
@@ -2128,8 +2190,8 @@ impl Model {
         let join = many_run(self, l) || many_run(self, r);
         let alone = lp.len() == 1;
         let mut out = Vec::new();
-        for &a in &lp {
-            for &b in &rp {
+        for &a in lp.iter() {
+            for &b in rp.iter() {
                 let k = match (a, b) {
                     (Err((e, s)), Ok(t)) if self.txt(s).is_empty() || alone => {
                         excl_key(e, &format!("{}{}", self.txt(s), self.txt(t)))
@@ -2977,13 +3039,59 @@ impl Model {
         if ls == STRS_TOP || ls < STRS_SET0 {
             return (STRS_TOP, false);
         }
+        // May the right operand be a text its set does not name?
+        let open = rp & !prim::STR != 0 || rt || rs == STRS_TOP || rs < STRS_SET0;
+        let (rs, ls) = (self.flat_strs(rs), self.flat_strs(ls));
+        // Rule PREFIX-AND-FREE, ECMA-262 13.15.3: ToString(r) as
+        // concatenation parts (`excl_parts`; `None` when one may be any
+        // string or holds only while no unknown code exists), and the
+        // characters none of them holds: every Ok(c) lacks those not in
+        // `c`, every Err((e, s)) those of `e` not in `s`.
+        let (rparts, rgated) = match self.excl_parts(r) {
+            Some((ps, g)) => (Some(ps), g),
+            None => (None, false),
+        };
+        let atoms = self.str_atoms(ls).len() + self.str_atoms(rs).len();
+        let right = SumRight {
+            open,
+            parts: rparts,
+            gated: rgated,
+        };
+        let size = right.parts.as_ref().map_or(0, |p| p.len());
+        if atoms <= PLUS_PREFIXES_K || size * 8 > atoms {
+            return self.m3_products(ls, rs, &right);
+        }
+        let key = (ls & !STRS_RUN, rs & !STRS_RUN);
+        let of = self.sum_memo.sums.get(&key);
+        if let Some((_, r)) = of.and_then(|v| v.iter().find(|x| x.0 == right)) {
+            return *r;
+        }
+        let r = self.m3_products(ls, rs, &right);
+        let of = self.sum_memo.sums.entry(key).or_default();
+        of.push((right, r));
+        r
+    }
+
+    /// Rule M3's strings for the sets `ls` and `rs` (no spans).
+    fn m3_products(&mut self, ls: StrSet, rs: StrSet, right: &SumRight) -> (StrSet, bool) {
+        let (rparts, rgated) = (right.parts.as_deref(), right.gated);
+        let left = self.str_atoms(ls).to_vec();
+        let mut gated = false;
+        let e_r = rparts.map_or(0, |ps| {
+            ps.iter().fold(!0u128, |m, &p| match p {
+                Ok(c) => m & !ascii_mask(self.txt(c)),
+                Err((e, s)) => m & e & !ascii_mask(self.txt(s)),
+            })
+        });
         // The right operand's known heads: its constants and prefixes, and
-        // "" when it may be anything else.
+        // "" when it may be anything else; "" alone past the limit.
+        let heads = self.str_atoms(rs).len() + usize::from(right.open);
+        let trunc = left.len().saturating_mul(heads) > PLUS_PREFIXES_K;
         let mut tails: Vec<Txt> = Vec::new();
-        if rp & !prim::STR != 0 || rt || rs == STRS_TOP || rs < STRS_SET0 {
+        if trunc || right.open {
             tails.push(Txt::Lit(""));
         }
-        for a in self.flat_atoms(rs) {
+        for &a in self.str_atoms(rs).iter().filter(|_| !trunc) {
             let t = match self.atom_prefix(a) {
                 Some(p) => self.txt_in(a, p),
                 None if self.atom_infix(a).is_some()
@@ -2995,27 +3103,6 @@ impl Model {
                 None => self.txt_of(a),
             };
             tails.push(t);
-        }
-        let left = self.flat_atoms(ls);
-        // Rule PREFIX-AND-FREE, ECMA-262 13.15.3: ToString(r) as
-        // concatenation parts (`excl_parts`; `None` when one may be any
-        // string or holds only while no unknown code exists), and the
-        // characters none of them holds: every Ok(c) lacks those not in
-        // `c`, every Err((e, s)) those of `e` not in `s`.
-        let (rparts, rgated) = match self.excl_parts(r) {
-            Some((ps, g)) => (Some(ps), g),
-            None => (None, false),
-        };
-        let mut gated = false;
-        let e_r = rparts.as_ref().map_or(0, |ps| {
-            ps.iter().fold(!0u128, |m, &p| match p {
-                Ok(c) => m & !ascii_mask(self.txt(c)),
-                Err((e, s)) => m & e & !ascii_mask(self.txt(s)),
-            })
-        });
-        let trunc = left.len().saturating_mul(tails.len()) > PLUS_PREFIXES_K;
-        if trunc {
-            tails = vec![Txt::Lit("")];
         }
         // Left PREFIX-AND-FREE entries of one (E, s) only: as in rule M8
         // (`excl_plus`) a suffix grows only then, or from an empty one; the
@@ -3042,7 +3129,7 @@ impl Model {
                 .atom_pfx_excl(a)
                 .map(|(p, e, s)| (self.txt_in(a, p), e, self.txt_in(a, s)))
             {
-                let Some(ps) = rparts.as_ref() else {
+                let Some(ps) = rparts else {
                     let k = prefix_key(self.txt(p));
                     out.push(self.atom(&k));
                     continue;
@@ -3135,7 +3222,7 @@ impl Model {
             // rule PREFIX-AND-FREE's (`c` stays, only (E, s) grows as in
             // rule M8) or M8's (`excl_plus`), so no prefix grows and loops
             // end.
-            if let (false, Some(ps)) = (trunc, rparts.as_ref()) {
+            if let (false, Some(ps)) = (trunc, rparts) {
                 gated |= rgated;
                 for &b in ps {
                     let ctext = self.txt(c);

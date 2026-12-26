@@ -4578,6 +4578,8 @@ pub struct Model {
     /// Per set of `str_sets`: does it hold a span (`strs::SET_SPAN`), any
     /// other entry (`strs::SET_ENTRY`).
     pub(crate) str_set_class: Vec<u8>,
+    /// What the `+` rules made of large sets (`strs::SumMemo`).
+    pub(crate) sum_memo: crate::solve::strs::SumMemo,
     /// One source node per string literal atom (`Gen::str_literal`).
     pub str_literals: crate::pts::FxHashMap<Atom, NodeId>,
     /// For-in bodies that define a property under their key.
