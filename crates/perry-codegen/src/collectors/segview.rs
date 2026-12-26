@@ -1277,9 +1277,8 @@ fn rewrite_stmts(list: &mut Vec<Stmt>, fresh: &mut u32, count: &mut usize) {
     while i + 1 < list.len() {
         let sites = collect_segment_for_of_sites(std::slice::from_ref(&list[i]));
         // `collect_segment_for_of_sites` needs the window, not one statement.
-        let window: Vec<Stmt> = list[i..=i + 1].to_vec();
         let sites = if sites.is_empty() {
-            collect_segment_for_of_sites(&window)
+            collect_segment_for_of_sites(&list[i..=i + 1])
         } else {
             sites
         };
