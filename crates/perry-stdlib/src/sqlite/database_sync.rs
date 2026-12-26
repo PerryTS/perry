@@ -147,6 +147,22 @@ impl SessionCell {
     }
 }
 
+/// What an open shares with the statements it compiled.
+pub(crate) struct OpenState {
+    /// True until the connection closes. A statement's compiled
+    /// `sqlite3_stmt` is finalized by its own drop while this holds, and by
+    /// the connection's close otherwise.
+    pub(crate) live: Cell<bool>,
+    /// A user aggregate is registered: resetting or finalizing a statement
+    /// stopped on a row may then call into JS.
+    pub(crate) has_aggregates: Cell<bool>,
+    /// Bumped by `deserialize()`; an iterator is valid while it matches.
+    pub(crate) image: Cell<u64>,
+    /// The statement `deserialize()` is resetting: its aggregates' callbacks
+    /// may not use it.
+    pub(crate) resetting: Cell<*mut ffi::sqlite3_stmt>,
+}
+
 /// The open connection. The C resource is released in `Drop` before the
 /// callback sites are freed (fields drop after the body).
 pub(crate) struct NodeDb {
@@ -159,10 +175,8 @@ pub(crate) struct NodeDb {
     pub(crate) agg_len: u32,
     pub(crate) serial: OpenSerial,
     pub(crate) cfg: DbConfig,
-    /// Shared with this open's statements: true until the connection
-    /// closes. A statement's compiled `sqlite3_stmt` is finalized by its own
-    /// drop while this holds, and by the connection's close otherwise.
-    pub(crate) live: Rc<Cell<bool>>,
+    /// Shared with this open's statements.
+    pub(crate) state: Rc<OpenState>,
     /// The authorizer callback is running: node rejects every use of the
     /// database (and its statements) until it returns.
     pub(crate) in_authorizer: bool,
@@ -172,7 +186,7 @@ impl Drop for NodeDb {
     fn drop(&mut self) {
         // From here the connection finalizes every statement; a statement
         // dropped later must not touch its (finalized) `sqlite3_stmt`.
-        self.live.set(false);
+        self.state.live.set(false);
         unsafe {
             for session in self.sessions.drain(..) {
                 session.delete();
@@ -483,7 +497,12 @@ unsafe fn open_db(this: f64, cfg: DbConfig) {
         agg_len: 0,
         serial: native_payload::next_open_serial(),
         cfg,
-        live: Rc::new(Cell::new(true)),
+        state: Rc::new(OpenState {
+            live: Cell::new(true),
+            has_aggregates: Cell::new(false),
+            image: Cell::new(0),
+            resetting: Cell::new(std::ptr::null_mut()),
+        }),
         in_authorizer: false,
     };
     match native_payload::attach(
@@ -890,8 +909,8 @@ extern "C" fn db_prepare_thunk(
         // Compiled once, as node does: the statement owns it from here.
         let stmt = prepare_guarded(&this, raw, &c_sql);
         let open = db_payload(this.get_nanbox_f64());
-        let (serial, live) = (open.serial, open.live.clone());
-        new_statement(&this, serial, live, c_sql, stmt, flags)
+        let (serial, state) = (open.serial, open.state.clone());
+        new_statement(&this, serial, state, c_sql, stmt, flags)
     }
 }
 
@@ -962,10 +981,51 @@ extern "C" fn db_deserialize_thunk(_c: *const ClosureHeader, this: JsThis, image
         let this = scope.root_nanbox_f64(this.as_f64());
         db_payload(this.get_nanbox_f64());
         let bytes = sqlite_image_bytes(image);
+        if native_payload::in_call(this.get_nanbox_f64(), &DB_FAMILY) {
+            throw_invalid_state("database cannot be deserialized while in a callback");
+        }
+        reset_stopped_statements(this.get_nanbox_f64());
         let raw = db_payload(this.get_nanbox_f64()).raw;
         sqlite_deserialize_main(raw, &bytes);
     }
     undefined_f64()
+}
+
+/// End every open iterator of the database: a statement stopped on a row
+/// locks it. Call it outside every guard, where no statement is mid-step.
+unsafe fn reset_stopped_statements(db: f64) {
+    let open = db_payload(db);
+    let (raw, state) = (open.raw, open.state.clone());
+    state.image.set(state.image.get() + 1);
+    let next = |stmt| {
+        let mut stmt = ffi::sqlite3_next_stmt(raw, stmt);
+        while !stmt.is_null() && ffi::sqlite3_stmt_busy(stmt) == 0 {
+            stmt = ffi::sqlite3_next_stmt(raw, stmt);
+        }
+        stmt
+    };
+    let mut stopped = 0;
+    let mut stmt = next(std::ptr::null_mut());
+    while !stmt.is_null() {
+        stopped += 1;
+        stmt = next(stmt);
+    }
+    let (_, end) = guarded(db, || {
+        // Aggregates call back into JS, which may finalize or stop other
+        // statements: search again each time, a bounded number of times.
+        for _ in 0..stopped {
+            let stmt = next(std::ptr::null_mut());
+            if stmt.is_null() {
+                break;
+            }
+            state.resetting.set(stmt);
+            ffi::sqlite3_reset(stmt);
+            state.resetting.set(std::ptr::null_mut());
+        }
+    });
+    if let Err(end) = end {
+        throw_call_end(end);
+    }
 }
 
 /// Take `count` consecutive callback indices and a userdata site for the
@@ -1163,6 +1223,10 @@ extern "C" fn db_aggregate_thunk(
         if rc != ffi::SQLITE_OK {
             throw_sqlite_error_from_db(raw);
         }
+        db_payload(this.get_nanbox_f64())
+            .state
+            .has_aggregates
+            .set(true);
     }
     undefined_f64()
 }

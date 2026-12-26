@@ -994,6 +994,12 @@ pub fn lifecycle(value: f64, family: &NativePayloadFamily) -> Result<Lifecycle, 
     }
 }
 
+/// True while a [`NativeCallGuard`] of `value` is open: the caller is one of
+/// its callbacks.
+pub fn in_call(value: f64, family: &NativePayloadFamily) -> bool {
+    payload_cell(value, family.class_id).is_ok_and(|cell| unsafe { (*cell).busy != 0 })
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AttachMiss {
     Foreign,
