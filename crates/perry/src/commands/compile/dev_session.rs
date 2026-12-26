@@ -16,6 +16,7 @@ use anyhow::Result;
 use super::collect_modules::record::{
     differences, finished_as_recorded, ModuleRecord, StageKey, WalkRecords,
 };
+use super::collect_modules::reexport_prune::scan::KeptTexts;
 use super::pass_results::KeptPasses;
 use super::types::CompilationContext;
 use super::ParseCache;
@@ -126,6 +127,7 @@ pub(super) struct KeptWalks {
     /// The units of the last build, with `PERRY_DEV_VERIFY`.
     units: UnitNames,
     records: HashMap<StageKey, ModuleRecord>,
+    texts: KeptTexts,
     passes: Arc<KeptPasses>,
     summary: Option<String>,
     /// The program is too large to be kept, or is built once: no build records
@@ -146,6 +148,7 @@ impl KeptWalks {
     /// No later build takes anything over.
     fn give_up(&mut self) {
         self.records = HashMap::new();
+        self.texts = KeptTexts::default();
         self.passes = Arc::default();
         self.given_up = true;
     }
@@ -163,20 +166,26 @@ impl KeptWalks {
             return collect(ctx);
         }
         let earlier = std::mem::take(&mut self.records);
-        ctx.walk_records = Some(Box::new(WalkRecords::after(earlier)));
+        let mut records = WalkRecords::after(earlier);
+        records.texts = std::mem::take(&mut self.texts);
+        ctx.walk_records = Some(Box::new(records));
         ctx.pass_results = Some(Arc::clone(&self.passes));
         let collected = collect(ctx);
-        let Some(records) = ctx.walk_records.take() else {
+        let Some(mut records) = ctx.walk_records.take() else {
             ctx.pass_results = None;
             self.give_up();
             return collected;
         };
         self.summary = Some(records.summary());
         let checked = match verify_requested() {
-            true => Self::compare(&records, collected.as_ref().err(), &mut collect, anew),
+            true => records.texts.verified().and_then(|()| {
+                Self::compare(&records, collected.as_ref().err(), &mut collect, anew)
+            }),
             false => Ok(()),
         };
+        let texts = std::mem::take(&mut records.texts);
         self.records = records.for_next(collected.is_ok());
+        self.texts = texts.for_next(collected.is_ok());
         checked?;
         collected
     }

@@ -14,7 +14,7 @@ use super::ModuleWalk;
 
 mod forwarding;
 mod purity;
-pub(super) mod scan;
+pub(crate) mod scan;
 mod side_effects;
 pub(super) use forwarding::normalize as normalize_forwarding_barrel;
 

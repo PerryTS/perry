@@ -275,6 +275,28 @@ impl Evidence {
             push(Entry::Shared(Arc::clone(log)));
         }
     }
+
+    /// The file questions, when the value rests on nothing else: it asked
+    /// nothing of the program and told the user nothing.
+    pub fn files(&self) -> Option<Vec<&FileRead>> {
+        let mut files = Some(Vec::new());
+        each(
+            self.0.as_deref()?,
+            &mut HashSet::new(),
+            &mut |entry| match (entry, &mut files) {
+                (Entry::File(read), Some(files)) => files.push(read),
+                _ => files = None,
+            },
+        );
+        files
+    }
+
+    /// Does anything else, a log or another evidence, still rest on this?
+    pub fn is_shared(&self) -> bool {
+        self.0
+            .as_ref()
+            .is_some_and(|log| Arc::strong_count(log) > 1)
+    }
 }
 
 /// Run `work` and return what it asked. An outer capture does not see it.

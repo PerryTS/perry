@@ -307,9 +307,12 @@ impl<'a> ModuleWalk<'a> {
     ) -> R {
         // Read ahead and grown on demand, not program state.
         let mut reexport_scan = std::mem::take(&mut ctx.reexport_pruner.scan);
-        let records = ctx.walk_records.as_deref();
-        if of.is_some() && records.is_some_and(record::WalkRecords::is_apart) {
-            reexport_scan = Scanner::default();
+        if let Some(records) = ctx.walk_records.as_deref_mut() {
+            match records.is_apart() {
+                true if of.is_some() => reexport_scan = Scanner::default(),
+                true => {}
+                false => reexport_scan.lent = Some(std::mem::take(&mut records.texts)),
+            }
         }
         let type_checker = ctx.type_checker.take();
         let mut unit = ModuleWalk {
@@ -337,9 +340,12 @@ impl<'a> ModuleWalk<'a> {
             out,
             type_checker,
             repeatable,
-            reexport_scan,
+            mut reexport_scan,
             ..
         } = unit;
+        if let Some((records, texts)) = ctx.walk_records.as_mut().zip(reexport_scan.lent.take()) {
+            records.texts = texts;
+        }
         ctx.type_checker = type_checker;
         ctx.reexport_pruner.scan = reexport_scan;
         match log {
