@@ -520,8 +520,13 @@ pub(super) fn lower_precise_roots_to_native_stack(
                 report.note_call(root_ptrs.len());
                 crate::statepoint_report::record(report);
             }
-            // A reload decoded only to address a field becomes one `add`.
-            decode_fold::fuse_reload_decode_offsets(&out)
+            // A reload decoded only to address a field becomes one `add`,
+            // which saves an instruction and changes no address.
+            if crate::linker::builds_for_speed() {
+                decode_fold::fuse_reload_decode_offsets(&out)
+            } else {
+                out
+            }
         }
         None => panic!(
             "perry: native-root lowering could not recognise a root-alloca use in @{} \
