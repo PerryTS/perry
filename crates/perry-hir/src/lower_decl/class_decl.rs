@@ -410,7 +410,7 @@ pub fn lower_class_decl(
     let class_id = match ctx.lookup_class(&name) {
         Some(id) => id,
         None => {
-            let id = ctx.fresh_class();
+            let id = ctx.fresh_class(&name);
             ctx.register_class(name.clone(), id);
             id
         }

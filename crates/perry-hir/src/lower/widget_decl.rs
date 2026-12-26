@@ -291,7 +291,7 @@ pub(crate) fn try_lower_widget_decl(
         // literal would silently apply that branch's interval to every
         // branch, including the unreadable one. Fall back to the platform
         // default for the widget, which is what this warning promises.
-        eprintln!(
+        perry_parser::say!(
             "[perry] warning: widget '{}': `reloadPolicy` must be a literal \
 `{{ after: {{ minutes: N }} }}` for the compiler to read it; a non-literal \
 value was ignored and the platform default refresh interval applies \
@@ -306,7 +306,7 @@ value was ignored and the platform default refresh interval applies \
             [] => None,
             [only] => Some(*only),
             many => {
-                eprintln!(
+                perry_parser::say!(
                     "[perry] warning: widget '{}': provider returns {} distinct \
 compile-time `reloadPolicy` values; the refresh interval is a single \
 compile-time constant per widget — using the smallest ({} seconds)",

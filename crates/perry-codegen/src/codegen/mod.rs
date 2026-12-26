@@ -192,9 +192,9 @@ pub(crate) mod static_private_class;
 pub(crate) mod static_prototype;
 pub(crate) mod static_shape_ids;
 pub use static_shape_ids::{
-    assign_static_shape_ids, decode_static_seed, encode_static_seed, take_module_static_seeds,
-    BirthProto, BirthShape, ConstFnBirth, DefinedClassShape, ModuleBirth, ProgramClassShapeIds,
-    TypedMasks, STATIC_SEED_FORMAT,
+    assign_sparse_static_shape_ids, assign_static_shape_ids, decode_static_seed,
+    encode_static_seed, take_module_static_seeds, BirthProto, BirthShape, ConstFnBirth,
+    DefinedClassShape, ModuleBirth, ProgramClassShapeIds, TypedMasks, STATIC_SEED_FORMAT,
 };
 pub(crate) use static_shape_ids::{
     compatible_final_layout_words, compatible_final_layouts, key_may_be_constfn_at,

@@ -150,7 +150,8 @@ struct ModuleDiscovery {
 pub(crate) struct PreparedModule {
     canonical: PathBuf,
     module_name: String,
-    hir_module: perry_hir::Module,
+    /// Shared with the module's record in a recorded program.
+    hir_module: std::sync::Arc<perry_hir::Module>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -176,6 +177,20 @@ fn cjs_support_path(ctx: &mut ModuleWalk<'_>) -> PathBuf {
     path
 }
 
+/// The name of the module at `canonical`.
+///
+/// It includes sibling/linked dependency directories, before lowering too: a
+/// basename fallback makes external a/index.js and b/index.js share
+/// tagged-template site IDs (and capture salts). Renaming the modules after
+/// discovery cannot repair identities already embedded in HIR. Relative paths
+/// keep those identities independent of the checkout.
+pub(super) fn module_name(project_root: &Path, canonical: &Path) -> String {
+    super::asset_manifest::relative_path(project_root, canonical)
+        .unwrap_or_else(|| canonical.to_owned())
+        .to_string_lossy()
+        .into_owned()
+}
+
 fn collect_module_one(
     entry_path: &PathBuf,
     canonical: PathBuf,
@@ -189,6 +204,7 @@ fn collect_module_one(
     sources: &mut source_prep::WalkSources,
 ) -> Result<ModuleDiscovery> {
     let mut pending = Vec::new();
+    ctx.view.note_demand(&canonical);
 
     // A `.node` member is a sidecar native module, never UTF-8 source. Record
     // an approved entry and stop this discovery frame before any JS/TS parser
@@ -535,15 +551,15 @@ fn collect_module_one(
         refuse_compile_package_native_addon(ctx, &canonical)?;
     }
     for message in messages {
-        eprintln!("{message}");
+        perry_parser::say!("{message}");
     }
     if ctx.config.cjs_require_diagnostics {
         for warning in computed_require_warnings {
-            eprintln!("{warning}");
+            perry_parser::say!("{warning}");
         }
     }
     if let Some(dump) = wrap_dump {
-        eprintln!("{dump}");
+        perry_parser::say!("{dump}");
     }
     for module in stdlib_modules {
         ctx.out.needs_stdlib = true;
@@ -589,15 +605,7 @@ fn collect_module_one(
         .unwrap_or("input.ts");
     let parse_filename = canonical.to_str().unwrap_or(filename);
 
-    // Include sibling/linked dependency directories before lowering, too.
-    // A basename fallback makes external a/index.js and b/index.js share
-    // tagged-template site IDs (and capture salts). Renaming the modules
-    // after discovery cannot repair identities already embedded in HIR.
-    // Relative paths keep those identities independent of the checkout.
-    let module_name = super::asset_manifest::relative_path(ctx.config.project_root, &canonical)
-        .unwrap_or_else(|| canonical.clone())
-        .to_string_lossy()
-        .into_owned();
+    let module_name = module_name(ctx.config.project_root, &canonical);
 
     // Parse via the optional in-memory cache (only populated by `perry dev`).
     // On a cache hit, we reuse the AST from the previous rebuild — the single
@@ -620,6 +628,9 @@ fn collect_module_one(
         source_prep::WalkSources::Reuse(earlier) => earlier.take_normalized(&canonical, &source)?,
         source_prep::WalkSources::Keep(_) => None,
     };
+    // The questions of an expansion are the first walk's, and its effects
+    // have to happen again.
+    ctx.repeatable &= normalized_module.is_none();
     let ast_module_owned: swc_ecma_ast::Module;
     let ast_module: &swc_ecma_ast::Module = if let Some(module) = normalized_module.as_deref() {
         module
@@ -663,6 +674,7 @@ fn collect_module_one(
     } else {
         None
     };
+    ctx.repeatable &= expanded_module.is_none();
     if let (source_prep::WalkSources::Keep(kept), Some(module)) = (sources, &expanded_module) {
         kept.keep_normalized(&canonical, &source, std::sync::Arc::clone(module));
     }
@@ -682,7 +694,7 @@ fn collect_module_one(
     let text_loader_sources = text_loader_import_sources(ast_module);
     let source_file_path = canonical.to_string_lossy().to_string();
     if !perry_hir::source_remap::is_covered(&canonical) {
-        eprintln!(
+        perry_parser::say!(
             "warning: {} is outside --source-root; its real path is baked into the output",
             canonical.display()
         );
@@ -905,11 +917,12 @@ fn collect_module_one(
     } else {
         Some(ctx.config.cross_module_class_accessors)
     };
-    let lower_result = perry_hir::lower_module_full_with_browser_context(
+    let given = ctx.class_ids.given();
+    let lower_result = perry_hir::lower_module_full_with_class_ids(
         solid_module.as_ref().unwrap_or(ast_module),
         &module_name,
         &source_file_path,
-        ctx.next_class_id,
+        &ctx.class_ids,
         resolved_types,
         imported_class_fields,
         imported_class_accessors,
@@ -954,9 +967,10 @@ fn collect_module_one(
     // resolve the span into a `file:line:col` + snippet diagnostic now,
     // matching what `perry check` prints, instead of letting the bare
     // locationless message propagate to the top-level error sink.
-    let (mut hir_module, new_next_class_id) = match lower_result {
+    let mut hir_module = match lower_result {
         Ok(v) => v,
         Err(e) => {
+            ctx.class_ids.take_back(given);
             if let Some(rendered) = crate::commands::lower_diagnostic::render_compile_lower_error(
                 &e,
                 &source_file_path,
@@ -976,7 +990,6 @@ fn collect_module_one(
         }
     }
     super::cjs_wrap::capability_values::refine(&mut hir_module);
-    ctx.next_class_id = new_next_class_id;
 
     // #9599: Bun platform mode is a real global mode, not merely a direct-call
     // syntax rewrite. Seed `globalThis.Bun` before every module initializer so
@@ -1343,12 +1356,13 @@ fn collect_module_one(
                     // failing the whole compile. Push an empty set to keep
                     // the fill pass aligned with resolved siblings.
                     if matches!(format, OutputFormat::Text) {
-                        eprintln!(
+                        perry_parser::say!(
                             "  Warning: worker_threads Worker in module {}: {} — \
                              at run time this Worker starts only if its file is a \
                              worker entry compiled into this binary, otherwise it \
                              throws ERR_WORKER_NOT_COMPILED",
-                            module_name, reason
+                            module_name,
+                            reason
                         );
                     }
                     worker_path_sets.push((Vec::new(), false));
@@ -2007,7 +2021,7 @@ fn collect_module_one(
 
                     match format {
                         OutputFormat::Text => {
-                            println!(
+                            perry_parser::say_output!(
                                 "  JS module: {} -> {}",
                                 import.source,
                                 resolved_path.display()
@@ -2097,9 +2111,10 @@ fn collect_module_one(
                 } else {
                     match format {
                         OutputFormat::Text => {
-                            println!(
+                            perry_parser::say_output!(
                                 "  Warning: Could not resolve import '{}' from {}",
-                                import.source, filename
+                                import.source,
+                                filename
                             );
                         }
                         OutputFormat::Json => {}
@@ -2115,10 +2130,11 @@ fn collect_module_one(
         for import in unresolved_static {
             if unresolved::elided(&import, values.as_ref()) {
                 if matches!(format, OutputFormat::Text) {
-                    println!(
+                    perry_parser::say_output!(
                         "  Warning: Could not resolve import '{}' from {} (its bindings are \
                          used only as types, so TypeScript drops it)",
-                        import.source, filename
+                        import.source,
+                        filename
                     );
                 }
             } else {
@@ -2393,7 +2409,7 @@ fn collect_module_one(
         finish: Some(PreparedModule {
             canonical,
             module_name,
-            hir_module,
+            hir_module: std::sync::Arc::new(hir_module),
         }),
         children: pending,
     })

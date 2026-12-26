@@ -50,6 +50,10 @@ mod node_ns;
 #[path = "patched_builtins_helpers.rs"]
 mod helpers;
 
+#[path = "patched_builtins_kept.rs"]
+mod kept;
+pub use kept::Kept;
+
 #[path = "patched_builtins_symkey.rs"]
 mod symkey;
 
@@ -73,7 +77,7 @@ pub const ANY_MEMBER: &str = "*";
 /// The set of patched `(namespace, member)` pairs.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PatchedBuiltins {
-    entries: BTreeSet<(String, String)>,
+    entries: Kept<BTreeSet<(String, String)>>,
     pub dynamic_code_reach: crate::dynamic_code::DynamicCodeReach,
     /// MATHB1: lower every direct namespace call as the pair
     /// `NamespacePatched(ns) ? <generic> : <intrinsic>`, so the whole-program
@@ -88,14 +92,14 @@ pub struct PatchedBuiltins {
     /// program turned that guard off ([`crate::builtin_write_flag`]).
     /// Kept apart from the entries, which per-call queries iterate; read
     /// only for a holder handed on as a value ([`STATIC_ESCAPED`]).
-    pub static_unresolved: BTreeSet<String>,
+    pub static_unresolved: Kept<BTreeSet<String>>,
     /// STATICWRITE1: the member names of the `$static:` entries. The compiler
     /// reads such a name at some store, so that store meets no run-time check,
     /// whichever holder an inlined copy of it writes.
-    pub static_named: BTreeSet<String>,
-    /// The functions that store into a module handed to them. Shared: every
-    /// lowered module gets a clone of the set.
-    helpers: Arc<helpers::Helpers>,
+    pub static_named: Kept<BTreeSet<String>>,
+    /// The functions that store into a module handed to them: what each
+    /// scanned source has of them, in the order of the scans.
+    helpers: Vec<Kept<helpers::Helpers>>,
 }
 impl PatchedBuiltins {
     /// The entry count the driver's re-lower test compares, without the
@@ -1262,9 +1266,11 @@ impl Visit for BindsName {
 
 /// Collect every built-in member write in `module`.
 pub fn scan_module(module: &ast::Module, out: &mut PatchedBuiltins) {
+    let before = out.clone();
     scan_program_code(module, false, out);
-    let writes = out.helpers.writes();
+    let writes = helpers::writes(&out.helpers);
     out.extend(writes);
+    out.share_with(&before);
 }
 
 /// [`scan_module`]; `source`: `module` is the body of a constant
@@ -1293,7 +1299,7 @@ fn scan_program_code(module: &ast::Module, source: bool, out: &mut PatchedBuilti
         static_aliases: &mut static_aliases,
         bound: &bound,
     });
-    Arc::make_mut(&mut out.helpers).scan(module, &node_bindings);
+    helpers::scan(module, &node_bindings, &mut out.helpers);
     let mut const_keys = ConstKeys::default();
     module.visit_with(&mut const_keys);
     let binds_process = {

@@ -6,11 +6,13 @@
 use perry_parser::reads::{self, AskPath, Evidence};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use swc_ecma_ast as ast;
 use swc_ecma_visit::{Visit, VisitWith};
 
 use super::super::import_helpers::cached_resolve_import_with_lexical_base;
+use super::super::walk_io::ResolvedImports;
 use super::super::ModuleWalk;
 use super::side_effects::Contracts;
 
@@ -27,10 +29,46 @@ struct Summary {
 /// What it found, each with what the finding rests on.
 #[derive(Default)]
 pub(crate) struct Scanner {
-    summaries: HashMap<PathBuf, (Summary, Evidence)>,
-    droppable: HashMap<PathBuf, (bool, Evidence)>,
-    exports: HashMap<(PathBuf, Option<String>), (bool, Evidence)>,
+    summaries: HashMap<PathBuf, (Summary, Basis)>,
+    droppable: HashMap<PathBuf, (bool, Basis)>,
+    exports: HashMap<(PathBuf, Option<String>), (bool, Basis)>,
     contracts: Contracts,
+}
+
+/// What a finding rests on, and how the imports on the way to it resolved. A
+/// recorded module that uses a finding has both as if it had made it: a later
+/// build may take over that module and not the one that did. So a finding
+/// notes every question it needs answered, also one whose answer the module
+/// that makes it knew before.
+#[derive(Clone, Default)]
+struct Basis {
+    evidence: Evidence,
+    resolved: Option<Arc<ResolvedImports>>,
+}
+
+impl Basis {
+    fn of<R>(ctx: &mut ModuleWalk<'_>, work: impl FnOnce(&mut ModuleWalk<'_>) -> R) -> (R, Self) {
+        if !reads::capturing() {
+            return (work(ctx), Self::default());
+        }
+        let before = ctx.begin_resolved();
+        let (result, evidence) = Evidence::of(true, || work(ctx));
+        let resolved = ctx.end_resolved(before);
+        (
+            result,
+            Self {
+                evidence,
+                resolved: Some(Arc::new(resolved)),
+            },
+        )
+    }
+
+    fn note(&self, ctx: &mut ModuleWalk<'_>) {
+        self.evidence.note();
+        if let Some(resolved) = &self.resolved {
+            ctx.add_resolved(resolved);
+        }
+    }
 }
 
 impl Scanner {
@@ -43,16 +81,13 @@ impl Scanner {
 
     fn summary(&mut self, path: &Path, ctx: &mut ModuleWalk<'_>) -> Summary {
         let canonical = path.ask_canonicalize().unwrap_or_else(|_| path.to_owned());
-        if let Some((summary, evidence)) = self.summaries.get(&canonical) {
-            evidence.note();
+        if let Some((summary, basis)) = self.summaries.get(&canonical) {
+            basis.note(ctx);
             return summary.clone();
         }
-        let (summary, evidence) = Evidence::of(reads::capturing(), || {
-            Self::summarize(path, &canonical, ctx)
-        });
-        evidence.note();
-        self.summaries
-            .insert(canonical, (summary.clone(), evidence));
+        let (summary, basis) = Basis::of(ctx, |ctx| Self::summarize(path, &canonical, ctx));
+        basis.note(ctx);
+        self.summaries.insert(canonical, (summary.clone(), basis));
         summary
     }
 
@@ -60,7 +95,7 @@ impl Scanner {
         // Omitted source still participates in the build-cache proof: edits
         // can add a requested export or an effectful dependency. Its enclosing
         // package manifests are fingerprinted by config_inputs_for as well.
-        ctx.out.resolve_inputs.insert(canonical.to_owned());
+        ctx.add_resolve_input(canonical);
         let mut result = Summary::default();
         let parsed = reads::read_to_string(path).ok().and_then(|source| {
             if super::super::super::cjs_wrap::is_commonjs_file(&source, path) {
@@ -200,14 +235,13 @@ impl Scanner {
 
     fn exports_match(&mut self, path: &Path, name: Option<&str>, ctx: &mut ModuleWalk<'_>) -> bool {
         let key = (path.to_owned(), name.map(str::to_owned));
-        if let Some((result, evidence)) = self.exports.get(&key) {
-            evidence.note();
+        if let Some((result, basis)) = self.exports.get(&key) {
+            basis.note(ctx);
             return *result;
         }
-        let (found, evidence) =
-            Evidence::of(reads::capturing(), || self.find_export(path, name, ctx));
-        evidence.note();
-        self.exports.insert(key, (found, evidence));
+        let (found, basis) = Basis::of(ctx, |ctx| self.find_export(path, name, ctx));
+        basis.note(ctx);
+        self.exports.insert(key, (found, basis));
         found
     }
 
@@ -236,17 +270,16 @@ impl Scanner {
 
     pub(super) fn can_drop_tree(&mut self, path: &Path, ctx: &mut ModuleWalk<'_>) -> bool {
         let root = path.ask_canonicalize().unwrap_or_else(|_| path.to_owned());
-        if let Some((result, evidence)) = self.droppable.get(&root) {
-            evidence.note();
+        if let Some((result, basis)) = self.droppable.get(&root) {
+            basis.note(ctx);
             return *result;
         }
         let mut decided = Vec::new();
-        let (droppable, evidence) = Evidence::of(reads::capturing(), || {
-            self.decide_tree(path, root, ctx, &mut decided)
-        });
-        evidence.note();
+        let (droppable, basis) =
+            Basis::of(ctx, |ctx| self.decide_tree(path, root, ctx, &mut decided));
+        basis.note(ctx);
         for (path, droppable) in decided {
-            self.droppable.insert(path, (droppable, evidence.clone()));
+            self.droppable.insert(path, (droppable, basis.clone()));
         }
         droppable
     }
@@ -274,8 +307,8 @@ impl Scanner {
                 continue;
             }
             let known = self.droppable.get(&canonical);
-            if let Some((_, evidence)) = known {
-                evidence.note();
+            if let Some((_, basis)) = known {
+                basis.note(ctx);
             }
             match known {
                 Some((true, _)) => continue,

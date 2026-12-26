@@ -63,6 +63,12 @@ pub(super) fn default_output_path(
     }
 }
 
+/// The file of a static C library (`--output-type cstaticlib`) when no `-o`
+/// was given.
+pub(super) fn c_archive_path(stem: &str) -> PathBuf {
+    PathBuf::from(format!("lib{stem}.a"))
+}
+
 /// The file of a C library (`--output-type cdylib`) when no `-o` was given:
 /// the name a C compiler looks for with `-l<stem>`.
 pub(super) fn c_library_path(target: Option<&str>, stem: &str) -> PathBuf {

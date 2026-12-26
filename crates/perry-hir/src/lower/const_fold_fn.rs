@@ -51,7 +51,7 @@ fn synth_function_syntax_error(
     span: swc_common::Span,
 ) -> Result<Expr> {
     if eval_diag_enabled() {
-        eprintln!(
+        perry_parser::say!(
             "[perry-eval-diag] {} -> invalid body: throws SyntaxError at runtime (#1679)",
             surface.label()
         );
@@ -226,7 +226,7 @@ pub(crate) fn try_const_fold_function_construct_kind(
     }
     if let Some(v) = thrown {
         if eval_diag_enabled() {
-            eprintln!(
+            perry_parser::say!(
                 "[perry-eval-diag] {} -> constant toString throws at runtime (#1679)",
                 surface.label()
             );
@@ -362,7 +362,7 @@ pub(crate) fn try_const_fold_function_construct_kind(
             // whole program (Test262 catches it with `assert.throws`). Throw
             // a `SyntaxError`. (`--eval-diag` records what the body was.)
             if eval_diag_enabled() {
-                eprintln!(
+                perry_parser::say!(
                     "[perry-eval-diag] {} -> body could not be lowered ({}); \
                      throwing SyntaxError at runtime (#1679)\n  body: {:?}",
                     surface.label(),
@@ -396,7 +396,7 @@ pub(crate) fn try_const_fold_function_construct_kind(
     }
 
     if eval_diag_enabled() {
-        eprintln!(
+        perry_parser::say!(
             "[perry-eval-diag] {} -> const-foldable: compiled to native function (#1679)",
             surface.label()
         );
@@ -849,7 +849,7 @@ pub(crate) fn try_indirect_eval_globalthis(
     let trimmed = body.trim().trim_end_matches(';').trim();
     if matches!(trimmed, "this" | "globalThis") {
         if eval_diag_enabled() {
-            eprintln!("[perry-eval-diag] (0, eval)({trimmed:?}) -> globalThis (#1679)");
+            perry_parser::say!("[perry-eval-diag] (0, eval)({trimmed:?}) -> globalThis (#1679)");
         }
         Some(Expr::GlobalThisExpr)
     } else {

@@ -181,21 +181,21 @@ pub mod workers;
 /// ONCHANGE3: the driver names a proven method body only when codegen would call it directly.
 pub use codegen::helpers::body_has_fixed_generator_state;
 pub use codegen::{
-    assign_static_shape_ids, cjs_class_ref_key, cjs_class_ref_namespace, compile_module,
-    compile_module_owned, context_free_ctor_abi, context_free_ctor_param_count, decode_static_seed,
-    encode_static_seed, imported_append_key, module_birth_shapes, namespace_member_class_key,
-    namespace_member_func_key, namespace_member_var_key, resolve_target_triple,
-    take_module_static_seeds, target_os_of, user_function_symbol, AccessorKind, AppMetadata,
-    BirthProto, BirthShape, ClassMethodCall, CompileOptions, ConstFnBirth, ConstructorContracts,
-    CtorAbi, DefinedClassShape, DirectAbi, ElisionFacts, ExportReceiver,
-    ExportedObjectLiteralCapability, FactsArrRep, FactsBody, FactsClass, FactsElemRep,
-    FactsElementRead, FactsEnc, FactsField, FactsFieldReadCall, FactsIndexedOwner,
-    FactsNumericExpr, FactsNumericFunction, FactsRecRep, FactsRecordBirth, FactsRecordFn,
-    FactsRecordLanes, FactsRecordLayout, FactsRecv, FactsRep, FactsResume, FactsSignature,
-    FpContractMode, ImportedClass, ImportedObjectLiteral, ImportedObjectLiteralMethod, ModuleBirth,
-    NamespaceEntry, NamespaceEntryKind, ObjectLiteralMethodCandidate, ProgramClassShapeIds,
-    ProgramFactsView, ResolvedConstructorContracts, TypedMasks, UnlistedField, STATIC_SEED_FORMAT,
-    TARGET_NAMES,
+    assign_sparse_static_shape_ids, assign_static_shape_ids, cjs_class_ref_key,
+    cjs_class_ref_namespace, compile_module, compile_module_owned, context_free_ctor_abi,
+    context_free_ctor_param_count, decode_static_seed, encode_static_seed, imported_append_key,
+    module_birth_shapes, namespace_member_class_key, namespace_member_func_key,
+    namespace_member_var_key, resolve_target_triple, take_module_static_seeds, target_os_of,
+    user_function_symbol, AccessorKind, AppMetadata, BirthProto, BirthShape, ClassMethodCall,
+    CompileOptions, ConstFnBirth, ConstructorContracts, CtorAbi, DefinedClassShape, DirectAbi,
+    ElisionFacts, ExportReceiver, ExportedObjectLiteralCapability, FactsArrRep, FactsBody,
+    FactsClass, FactsElemRep, FactsElementRead, FactsEnc, FactsField, FactsFieldReadCall,
+    FactsIndexedOwner, FactsNumericExpr, FactsNumericFunction, FactsRecRep, FactsRecordBirth,
+    FactsRecordFn, FactsRecordLanes, FactsRecordLayout, FactsRecv, FactsRep, FactsResume,
+    FactsSignature, FpContractMode, ImportedClass, ImportedObjectLiteral,
+    ImportedObjectLiteralMethod, ModuleBirth, NamespaceEntry, NamespaceEntryKind,
+    ObjectLiteralMethodCandidate, ProgramClassShapeIds, ProgramFactsView,
+    ResolvedConstructorContracts, TypedMasks, UnlistedField, STATIC_SEED_FORMAT, TARGET_NAMES,
 };
 // Whether the stacks of a target list the frames of copied loop helpers.
 pub use codegen::copied_frames_named;

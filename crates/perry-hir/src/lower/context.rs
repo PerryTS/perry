@@ -207,10 +207,10 @@ impl LoweringContext {
         cb
     }
 
-    pub(crate) fn fresh_class(&mut self) -> ClassId {
-        let id = self.next_class_id;
-        self.next_class_id += 1;
-        id
+    /// The id of a new class registered as `name`. A name spelled with a
+    /// number of its own takes one under the name without the number.
+    pub(crate) fn fresh_class(&mut self, name: &str) -> ClassId {
+        self.class_ids.fresh(name)
     }
 
     pub(crate) fn fresh_enum(&mut self) -> EnumId {
@@ -390,6 +390,7 @@ impl LoweringContext {
         if let Some(fields) = self.class_field_names.get(class_name) {
             return Some(ClassFieldNames::Registered(fields));
         }
+        self.asked_classes.note(class_name);
         self.imported_class_fields
             .as_ref()?
             .get(class_name)
@@ -418,6 +419,7 @@ impl LoweringContext {
         if let Some(accessors) = self.class_accessor_names.get(class_name) {
             return Some(accessors);
         }
+        self.asked_classes.note(class_name);
         self.imported_class_accessors.as_ref()?.get(class_name)
     }
 
@@ -465,7 +467,10 @@ impl LoweringContext {
     ) -> Option<&Type> {
         let fields = match self.class_field_types.get(class_name) {
             Some(fields) => fields,
-            None => self.imported_class_fields.as_ref()?.get(class_name)?,
+            None => {
+                self.asked_classes.note(class_name);
+                self.imported_class_fields.as_ref()?.get(class_name)?
+            }
         };
         fields
             .iter()
@@ -1185,7 +1190,7 @@ impl LoweringContext {
             h = h.wrapping_mul(0x100000001b3);
         }
         let class_name = format!("__AnonShape_{:016x}", h);
-        let class_id = self.fresh_class();
+        let class_id = self.fresh_class(&class_name);
 
         // Fields have `init: None` — each literal's values are passed as
         // positional constructor args, so the class stays shape-only (no
@@ -1322,7 +1327,7 @@ impl LoweringContext {
             crate::DECLARED_KEYS_OBJECT_CLASS_PREFIX
         };
         let class_name = format!("{prefix}{h:016x}");
-        let class_id = self.fresh_class();
+        let class_id = self.fresh_class(&class_name);
         let fields: Vec<ClassField> = keys
             .iter()
             .map(|name| ClassField {

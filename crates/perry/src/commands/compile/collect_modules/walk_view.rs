@@ -10,7 +10,7 @@ use std::sync::Arc;
 use perry_hir::{ModuleKind, PatchedBuiltins, ProtoCensus};
 use perry_parser::reads::{self, digest_of, digest_of_text, Digest, Question};
 use perry_transform::gather_cross_module_anon_classes;
-use perry_transform::inline::ProgramGrowth;
+use perry_transform::inline::{GrowthStep, ProgramGrowth};
 
 use super::super::foreign_native_census;
 use super::super::is_in_compile_package_dir;
@@ -253,12 +253,33 @@ impl<'a> WalkView<'a> {
         edges.collect()
     }
 
+    /// Not a question: what the module did with it is ([`Self::note_growth_step`]).
     pub(crate) fn loop_copy_growth(&self) -> ProgramGrowth {
+        self.ctx.loop_copy_growth
+    }
+
+    /// Would the module make the same `step` from the growth so far?
+    pub(crate) fn note_growth_step(&self, step: GrowthStep) {
         self.ask(
-            (),
-            |ctx, ()| ctx.loop_copy_growth,
-            |growth| digest_of_text(growth),
-        )
+            step,
+            |ctx, step| ctx.loop_copy_growth.repeats(*step),
+            |repeats| digest_of(repeats),
+        );
+    }
+
+    /// What the program demands of the module at `path`: the exports its
+    /// CommonJS wrap spells out, and what the second walk leaves out of it.
+    /// The settings of the walk hold both.
+    pub(super) fn note_demand(&self, path: &Path) {
+        self.ask(
+            path.to_owned(),
+            |ctx, path| {
+                let exports = ctx.cjs_demanded_exports.get(path);
+                let plan = ctx.export_demand.plan.as_ref();
+                digest_of_text(&(exports, plan.map(|plan| plan.get(path))))
+            },
+            |digest| *digest,
+        );
     }
 
     /// The assigned exports of the finished module at `path`.
@@ -286,11 +307,7 @@ impl<'a> WalkView<'a> {
     // What lowering folds against.
 
     pub(crate) fn patched_builtins(&self) -> &'a PatchedBuiltins {
-        self.ask_part(
-            (),
-            |ctx, ()| &ctx.patched_builtins,
-            |set| digest_of_text(set),
-        )
+        self.ask_part((), |ctx, ()| &ctx.patched_builtins, PatchedBuiltins::digest)
     }
 
     /// Lowering reads the part [`ProtoCensus::lowering_digest`] covers.
@@ -374,16 +391,29 @@ impl<'a> WalkView<'a> {
     // How imports resolve.
 
     /// Where `source` in a module of the folder in `key` leads: the answer an
-    /// earlier module got, or a new one in the scope the program has.
-    pub(super) fn resolve(&self, key: &(String, PathBuf), importer: &Path) -> Resolved {
-        self.ask(
-            (key.clone(), importer.to_owned()),
-            |ctx, (key, importer)| match ctx.resolve_cache.get(key) {
+    /// earlier module got, or a new one in the scope the program has. `known`
+    /// is the answer when the module that asks has it already.
+    pub(super) fn resolve(
+        &self,
+        key: &(String, PathBuf),
+        importer: &Path,
+        known: Option<&Resolved>,
+    ) -> Resolved {
+        type Asked = ((String, PathBuf), PathBuf);
+        fn resolved(ctx: &CompilationContext, (key, importer): &Asked) -> Resolved {
+            match ctx.resolve_cache.get(key) {
                 Some(known) => known.clone(),
                 None => ResolveScope::of(ctx).resolve(&key.0, importer),
-            },
-            |resolved| digest_of_text(resolved),
-        )
+            }
+        }
+        let asked = (key.clone(), importer.to_owned());
+        let answer = known.cloned().unwrap_or_else(|| resolved(self.ctx, &asked));
+        if reads::capturing() {
+            self.note(asked, digest_of_text(&answer), |ctx, asked| {
+                digest_of_text(&resolved(ctx, asked))
+            });
+        }
+        answer
     }
 
     /// The scope for a module that adds to it: all it reads of the program.
