@@ -2161,6 +2161,9 @@ use write_state::*;
 pub(crate) use write_state::{queue_refused_write, queue_write_callback};
 
 #[cfg(test)]
+#[path = "node_stream/read_consume_tests.rs"]
+mod read_consume_tests;
+#[cfg(test)]
 mod readable_eof_tests;
 
 #[cfg(test)]

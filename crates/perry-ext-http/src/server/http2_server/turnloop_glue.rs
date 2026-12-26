@@ -310,22 +310,22 @@ pub(crate) fn register_turnloop_stream_handle(
 
 /// A peer RST_STREAM on one stream. Its siblings are untouched: this pushes an
 /// event for exactly one handle and nothing else.
-pub(crate) fn queue_turnloop_stream_reset(stream_handle: i64, code: u32) {
-    report(stream_handle, Transport::Reset(code));
+pub(crate) fn queue_turnloop_stream_reset(stream_handle: i64, code: u32, in_order: bool) {
+    report(stream_handle, Transport::Reset(code), in_order);
 }
 
 /// The session's transport is gone, or going.
-pub(crate) fn queue_turnloop_stream_error(stream_handle: i64) {
-    report(stream_handle, Transport::Lost);
+pub(crate) fn queue_turnloop_stream_error(stream_handle: i64, in_order: bool) {
+    report(stream_handle, Transport::Lost, in_order);
 }
 
-/// A client's stream hears of it after the data that came before.
-fn report(stream_handle: i64, how: Transport) {
+/// A stream whose data comes as events hears of it `in_order`, after them.
+fn report(stream_handle: i64, how: Transport, in_order: bool) {
     let stream = get_handle_mut::<Http2StreamHandle>(stream_handle);
     let Some(state) = stream.and_then(|stream| stream.state.as_mut()) else {
         return;
     };
-    if state.client {
+    if in_order {
         push_h2_event(Http2PendingEvent::ClientStreamOver { stream_handle, how });
     } else {
         state.report(how);
@@ -334,9 +334,9 @@ fn report(stream_handle: i64, how: Transport) {
 
 /// The transport let go of the stream. The stream decides then what is left to
 /// do (`server_stream::settle`).
-pub(crate) fn mark_turnloop_stream_closed(stream_handle: i64) {
+pub(crate) fn mark_turnloop_stream_closed(stream_handle: i64, in_order: bool) {
     let first = get_handle_mut::<Http2StreamHandle>(stream_handle).is_some_and(|stream| {
-        if let Some(state) = stream.state.as_mut().filter(|state| !state.client) {
+        if let Some(state) = stream.state.as_mut().filter(|_| !in_order) {
             state.report(Transport::Done);
         }
         stream.turnloop_conn = 0;

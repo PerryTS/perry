@@ -635,6 +635,7 @@ pub(super) fn clear_buffer(stream: f64) {
     let st = &s;
     set_flag(st.get_nanbox_f64(), WRITABLE_BUFFER_PROCESSING_KEY, true);
     loop {
+        let scope = crate::gc::RuntimeHandleScope::new();
         let Some(buffered) = buffered_writable_writes(st.get_nanbox_f64()) else {
             break;
         };
@@ -645,85 +646,31 @@ pub(super) fn clear_buffer(stream: f64) {
             break;
         }
         let len = crate::array::js_array_length(arr());
-        if len == 0 {
+        if len == 0
+            || writable_writing(st.get_nanbox_f64())
+            || writable_destroyed(st.get_nanbox_f64())
+        {
             break;
         }
-        // The records are ours from here; writes made meanwhile buffer anew.
-        set_hidden_value(
-            st.get_nanbox_f64(),
-            hidden_writable_buffered_key(),
-            box_pointer(crate::array::js_array_alloc(0) as *const u8),
-        );
         if len > 4 && writable_hidden_writev(st.get_nanbox_f64()).is_some() {
+            // The records are ours from here; writes made meanwhile buffer anew.
+            set_hidden_value(
+                st.get_nanbox_f64(),
+                hidden_writable_buffered_key(),
+                box_pointer(crate::array::js_array_alloc(0) as *const u8),
+            );
             do_writev(st.get_nanbox_f64(), records.get_nanbox_f64(), len);
-            if writable_writing(st.get_nanbox_f64()) || writable_destroyed(st.get_nanbox_f64()) {
-                break;
-            }
             continue;
         }
-        let mut i = 0;
-        while i < len {
-            if writable_writing(st.get_nanbox_f64()) || writable_destroyed(st.get_nanbox_f64()) {
-                break;
-            }
-            let chunk = crate::array::js_array_get_f64(arr(), i);
-            let enc = crate::array::js_array_get_f64(arr(), i + 1);
-            let write_len = crate::array::js_array_get_f64(arr(), i + 2);
-            let callback = crate::array::js_array_get_f64(arr(), i + 3);
-            do_write(st.get_nanbox_f64(), chunk, enc, write_len, callback);
-            i += 4;
-        }
-        if i < len {
-            // A write is in flight: the unstarted records go back in front
-            // of anything buffered meanwhile.
-            requeue_front(st.get_nanbox_f64(), arr(), i, len);
-            break;
-        }
-        if writable_writing(st.get_nanbox_f64()) {
-            break;
-        }
+        // Only the record about to start leaves the backlog, off the front:
+        // copying the rest once per write costs the square of its length.
+        // The shifts cannot collect, and `do_write` roots what it is given.
+        let queue = crate::array::clean_arr_ptr_mut(arr() as *mut crate::array::ArrayHeader);
+        let [chunk, enc, write_len, callback] =
+            std::array::from_fn(|_| unsafe { crate::array::shift_dense(queue) });
+        do_write(st.get_nanbox_f64(), chunk, enc, write_len, callback);
     }
     set_flag(st.get_nanbox_f64(), WRITABLE_BUFFER_PROCESSING_KEY, false);
-}
-
-/// Put `records[from..len]` back in front of the stream's buffered array.
-fn requeue_front(stream: f64, records: *const crate::array::ArrayHeader, from: u32, len: u32) {
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let s = scope.root_nanbox_f64(stream);
-    let records = scope.root_raw_mut_ptr(records as *mut crate::array::ArrayHeader);
-    let later = scope.root_nanbox_f64(
-        buffered_writable_writes(s.get_nanbox_f64())
-            .unwrap_or_else(|| box_pointer(crate::array::js_array_alloc(0) as *const u8)),
-    );
-    let mut merged = scope.root_raw_mut_ptr(crate::array::js_array_alloc(len - from));
-    for i in from..len {
-        let value = records.with_const_ptr::<crate::array::ArrayHeader, _>(|r| {
-            crate::array::js_array_get_f64(r, i)
-        });
-        let grown = merged.with_mut_ptr::<crate::array::ArrayHeader, _>(|m| {
-            crate::array::js_array_push_f64(m, value)
-        });
-        merged = scope.root_raw_mut_ptr(grown);
-    }
-    let later_raw = raw_ptr_from_value(later.get_nanbox_f64());
-    if later_raw >= 0x10000 {
-        let n = crate::array::js_array_length(later_raw as *const crate::array::ArrayHeader);
-        for i in 0..n {
-            let value = crate::array::js_array_get_f64(
-                raw_ptr_from_value(later.get_nanbox_f64()) as *const crate::array::ArrayHeader,
-                i,
-            );
-            let grown = merged.with_mut_ptr::<crate::array::ArrayHeader, _>(|m| {
-                crate::array::js_array_push_f64(m, value)
-            });
-            merged = scope.root_raw_mut_ptr(grown);
-        }
-    }
-    set_hidden_value(
-        s.get_nanbox_f64(),
-        hidden_writable_buffered_key(),
-        merged.with_const_ptr::<crate::array::ArrayHeader, _>(|m| box_pointer(m as *const u8)),
-    );
 }
 
 /// `uncork()` / `end()`'s full uncork: run the buffer once the stream is no

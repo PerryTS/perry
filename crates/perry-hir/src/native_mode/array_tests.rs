@@ -155,6 +155,41 @@ fn array_methods_work_on_the_same_memory() {
 }
 
 #[test]
+fn a_position_that_is_zero_keeps_what_it_does() {
+    let stores = |body: &str| {
+        let text = text(&format!(
+            "export function f(a: Uint8Array, b: Uint8Array): number {{ {body} }}"
+        ));
+        text.matches("Store(").count()
+    };
+    for (call, count) in [
+        ("a.fill(1, (b[0] = 0))", 2),
+        ("a.fill(1, 2, (b[0] = 0) | 0)", 2),
+        ("a.fill(1, (b[0] = 0), (b[1]++ & 0))", 3),
+        ("a.copyWithin((b[0] = 0), 1)", 1),
+        ("a.copyWithin(1, (b[0] = 0))", 1),
+        ("a.copyWithin(1, (b[0] = 0), (b[1] = b[0]) & 0)", 2),
+    ] {
+        assert_eq!(stores(&format!("{call}; return 0")), count, "{call}");
+    }
+    for (call, count) in [
+        ("a.subarray((b[0] = 0))", 1),
+        ("a.subarray(1, (b[0] = 0))", 1),
+        ("a.subarray((b[0] = 0) | 0, (b[1]++ & 0) + 2)", 2),
+    ] {
+        assert_eq!(stores(&format!("return {call}.length")), count, "{call}");
+    }
+    // A zero that does nothing is no instruction.
+    let plain = text(
+        "export function f(a: Uint8Array): number {
+           a.fill(1, 0); a.copyWithin(0, 1)
+           return a.subarray(0).length
+         }",
+    );
+    assert!(!plain.contains("Do(Int"), "{plain}");
+}
+
+#[test]
 fn what_native_arrays_cannot_do_is_refused() {
     let with = |body: &str, needle| refuses(&format!("{SLOT}{body}"), needle);
     with(
@@ -231,4 +266,105 @@ fn a_loop_up_to_a_product_needs_no_double() {
 fn two_products_are_compared_as_rounded() {
     let text = text("export function f(n: u32, m: u32): boolean { return n * n < m * m }");
     assert!(text.contains("FLt"), "{text}");
+}
+
+#[test]
+fn an_atomic_operation_is_one_access_of_the_element_type() {
+    let text = text(
+        "export function f(a: Uint8Array, b: Int16Array, c: Uint32Array, i: u32, x: number): number {
+           Atomics.store(a, i, x)
+           return Atomics.load(a, i) + Atomics.add(b, i, x) + Atomics.sub(c, i, 1) + Atomics.and(a, i, 3)
+             + Atomics.or(b, i, 4) + Atomics.xor(c, i, x) + Atomics.exchange(a, 0, 1)
+             + Atomics.compareExchange(c, i, x, 2)
+         }
+         export function g(d: BigUint64Array, e: BigInt64Array, i: u32, y: u64): u64 {
+           Atomics.store(d, i, y * y)
+           Atomics.add(e, i, 1n)
+           return Atomics.exchange(e, i, 5n) > 0n ? Atomics.compareExchange(d, i, y, 1n) : Atomics.load(d, i)
+         }",
+    );
+    for access in [
+        "Store, U8",
+        "Load, U8",
+        "Add, I16",
+        "Sub, U32",
+        "And, U8",
+        "Or, I16",
+        "Xor, U32",
+        "Exchange, U8",
+        "CompareExchange, U32",
+        "Store, U64",
+        "Add, I64",
+        "Exchange, I64",
+        "CompareExchange, U64",
+        "Load, U64",
+    ] {
+        assert!(
+            text.contains(&format!("Atomic({access},")),
+            "{access}: {text}"
+        );
+    }
+    for other in ["Call(", "Load(", "Store(", "I128"] {
+        assert!(!text.contains(other), "{other}: {text}");
+    }
+}
+
+#[test]
+fn an_atomic_store_gives_the_number_it_got() {
+    let whole =
+        text("export function f(a: Uint8Array, x: i32): number { return Atomics.store(a, 0, x) }");
+    assert!(!whole.contains("Intrinsic"), "{whole}");
+    let any = text(
+        "export function f(a: Uint8Array, x: number): number { return Atomics.store(a, 0, x) }",
+    );
+    assert!(
+        any.contains("Intrinsic(Trunc") && any.contains("ToInt32"),
+        "{any}"
+    );
+    let unused =
+        text("export function f(a: Uint8Array, x: number): void { Atomics.store(a, 0, x) }");
+    assert!(!unused.contains("Intrinsic(Trunc"), "{unused}");
+}
+
+#[test]
+fn what_atomics_cannot_do_in_native_code_is_refused() {
+    let with = |body: &str, needle: &str| refuses(&format!("{SLOT}{body}"), needle);
+    let integers = "works on an array of integers such as `Uint32Array`, not on";
+    with(
+        "export function f(a: Float64Array): number { return Atomics.load(a, 0) }",
+        &format!("`Atomics.load` {integers} `Float64Array`"),
+    );
+    with(
+        "export function f(a: Float32Array): void { Atomics.add(a, 0, 1) }",
+        &format!("`Atomics.add` {integers} `Float32Array`"),
+    );
+    with(
+        "export function f(): void { const s = alloc(Slot, 1); Atomics.store(s, 0, 1) }",
+        &format!("`Atomics.store` {integers} `Structs<Slot>`"),
+    );
+    with(
+        "export function f(x: u32): number { return Atomics.load(x, 0) }",
+        "has no elements",
+    );
+    with(
+        "export function f(a: Uint8Array): number { return Atomics.add(a, 0) }",
+        "`Atomics.add` takes 3 arguments, not 2",
+    );
+    with(
+        "export function f(a: Uint8Array, x: u64): number { return Atomics.add(a, 0, x) }",
+        "cannot be used as a",
+    );
+    for call in [
+        "Atomics.wait(a, 0, 0)",
+        "Atomics.notify(a, 0, 1)",
+        "Atomics.waitAsync(a, 0, 0)",
+        "Atomics.isLockFree(4)",
+        "Atomics.pause()",
+    ] {
+        let name = call.split('(').next().unwrap_or_default();
+        with(
+            &format!("export function f(a: Int32Array): void {{ {call} }}"),
+            &format!("`{name}` is not yet in native files"),
+        );
+    }
 }

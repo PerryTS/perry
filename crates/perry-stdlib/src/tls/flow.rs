@@ -64,6 +64,7 @@ pub(super) struct Flow {
     writes: VecDeque<Write>,
     /// The argument of `destroy(error)`.
     error: Option<f64>,
+    pipes: Vec<pipe::Pipe>,
 }
 
 struct Write {
@@ -169,14 +170,17 @@ impl Flow {
         for write in self.writes.iter_mut().filter(|w| w.callback != 0) {
             visitor.visit_i64_slot(&mut write.callback);
         }
-        if let Some(error) = &mut self.error {
-            visitor.visit_nanbox_f64_slot(error);
+        let piped = self.pipes.iter_mut().flat_map(pipe::Pipe::values);
+        for value in self.error.iter_mut().chain(piped) {
+            visitor.visit_nanbox_f64_slot(value);
         }
     }
 
     pub(super) fn release(&mut self, freed: &perry_runtime::arena::thread_exit::FreedRanges) {
         self.writes.retain(|w| !freed.holds_i64(w.callback));
         self.error.take_if(|error| freed.holds_value(*error));
+        self.pipes
+            .retain_mut(|pipe| !pipe.values().any(|value| freed.holds_value(*value)));
     }
 }
 
@@ -187,6 +191,20 @@ fn with_flow<R>(handle: i64, f: impl FnOnce(&mut Flow) -> R) -> Option<R> {
         .get_mut(&handle)
         .filter(|socket| socket.live_transport)
         .map(|socket| f(&mut socket.flow))
+}
+
+pub(super) fn with_pipes<R>(handle: i64, f: impl FnOnce(&mut Vec<pipe::Pipe>) -> R) -> Option<R> {
+    with_flow(handle, |flow| f(&mut flow.pipes))
+}
+
+/// Keep a new pipe, unless the socket has nothing more to give it.
+pub(super) fn add_pipe(handle: i64, pipe: impl FnOnce() -> pipe::Pipe) -> bool {
+    with_flow(handle, |flow| {
+        if !flow.end_emitted {
+            flow.pipes.push(pipe());
+        }
+        flow.end_emitted
+    }) != Some(false)
 }
 
 pub(super) fn null() -> f64 {
@@ -304,7 +322,7 @@ pub(super) fn resume(handle: i64) {
     with_flow(handle, |flow| flow.resume(handle));
 }
 
-fn pause(handle: i64) {
+pub(super) fn pause(handle: i64) {
     with_flow(handle, |flow| {
         if !flow.destroyed {
             flow.flowing = Some(false);
@@ -713,6 +731,8 @@ pub(super) fn method_name(method: &str) -> Option<&'static [u8]> {
         "isPaused" => Some(b"isPaused"),
         "read" => Some(b"read"),
         "unshift" => Some(b"unshift"),
+        "pipe" => Some(b"pipe"),
+        "unpipe" => Some(b"unpipe"),
         _ => None,
     }
 }
@@ -733,6 +753,14 @@ pub(super) unsafe fn dispatch(handle: i64, method: &str, args: &[f64]) -> f64 {
             first,
             args.get(1).copied().unwrap_or_else(undefined),
         ),
+        "pipe" => {
+            let options = args.get(1).copied().unwrap_or_else(undefined);
+            pipe::pipe(handle, first, options)
+        }
+        "unpipe" => {
+            pipe::unpipe(handle, first);
+            nanbox_handle(handle)
+        }
         "isPaused" => {
             let paused = |f: &mut Flow| f.paused == Some(true) || f.flowing == Some(false);
             boolean(with_flow(handle, paused) == Some(true))

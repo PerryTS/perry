@@ -3,7 +3,7 @@
 use super::*;
 
 use std::cell::RefCell;
-use std::collections::HashMap as StdHashMap;
+use std::collections::{HashMap as StdHashMap, VecDeque};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
@@ -76,7 +76,7 @@ pub(crate) struct StreamState {
     /// hands each to the thread pool; perry performs them on a later
     /// event-loop turn (`run_write_stream_turn`), so a `process.exit()` in the
     /// same tick abandons them exactly as Node does.
-    pending_writes: Vec<PendingWrite>,
+    pending_writes: VecDeque<PendingWrite>,
     /// #9493: `end(cb)`'s callback — runs before `'finish'` (Node's
     /// `kOnFinished`). `undefined` when absent.
     end_callback: f64,
@@ -249,7 +249,7 @@ impl StreamState {
             destroyed: false,
             writable_length: 0,
             writable_need_drain: false,
-            pending_writes: Vec::new(),
+            pending_writes: VecDeque::new(),
             end_callback: f64::from_bits(crate::value::TAG_UNDEFINED),
             error_value: f64::from_bits(crate::value::TAG_UNDEFINED),
             open_failure: None,
@@ -1097,7 +1097,7 @@ pub(crate) extern "C" fn write_stream_write_impl(
         if over_hwm {
             state.writable_need_drain = true;
         }
-        state.pending_writes.push(PendingWrite {
+        state.pending_writes.push_back(PendingWrite {
             bytes,
             callback: callback.get_nanbox_f64(),
         });
@@ -1133,7 +1133,7 @@ pub(crate) extern "C" fn write_stream_end_impl(
         if let Some(bytes) = bytes {
             if !bytes.is_empty() {
                 state.writable_length = state.writable_length.saturating_add(bytes.len());
-                state.pending_writes.push(PendingWrite {
+                state.pending_writes.push_back(PendingWrite {
                     bytes,
                     callback: undefined_value(),
                 });

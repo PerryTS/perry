@@ -770,7 +770,7 @@ impl Check {
             return Ok(());
         }
         match &*name.sym {
-            "Math" | "BigInt" | "Number" | "NaN" | "Infinity" => Ok(()),
+            "Math" | "BigInt" | "Number" | "Atomics" | "NaN" | "Infinity" => Ok(()),
             "undefined" => lower_bail!(
                 name.span,
                 "native code does not have `undefined`; use `null`"

@@ -239,11 +239,6 @@ pub(crate) struct H2Conn {
     pub(crate) alpn: Option<Vec<u8>>,
     pub(crate) peer_address: String,
     pub(crate) peer_port: u16,
-    /// Undispatched inbound body bytes held by this connection — the quantity
-    /// `maxSessionMemory` bounds, and the only thing that stops the receive
-    /// window from being reopened eagerly.
-    pub(crate) buffered: usize,
-    pub(crate) max_session_memory: usize,
     pub(crate) timer: Timer,
     pub(crate) draining: bool,
     pub(crate) closing: bool,
@@ -286,7 +281,58 @@ pub(crate) struct H2Conn {
     /// finished connecting puts it on the wire **before the client preface**,
     /// and the peer answers a connection error.
     pub(crate) pending_controls: Vec<PendingControl>,
+    /// What the peer of a server may still reset.
+    pub(crate) resets: ResetBudget,
+    /// The peer broke a limit that the core does not enforce: the pump stops
+    /// here, and the connection ends with this error.
+    pub(crate) broken: Option<Broken>,
 }
+
+/// nghttp2's `stream_reset_rate_limit`: a peer opens and resets streams at
+/// almost no cost, and each one is a request to the program.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ResetBudget {
+    burst: u64,
+    /// Given back each second.
+    rate: u64,
+    left: u64,
+    since: Option<Instant>,
+}
+
+impl ResetBudget {
+    pub(crate) fn new(burst: u64, rate: u64) -> Self {
+        Self {
+            burst,
+            rate,
+            left: burst,
+            since: None,
+        }
+    }
+
+    /// Take one reset; whether there was one.
+    pub(crate) fn take(&mut self, now: Instant) -> bool {
+        let since = *self.since.get_or_insert(now);
+        let seconds = now.saturating_duration_since(since).as_secs();
+        if seconds > 0 {
+            let back = self.rate.saturating_mul(seconds);
+            self.left = self.left.saturating_add(back).min(self.burst);
+            self.since = Some(since + Duration::from_secs(seconds));
+        }
+        let had = self.left > 0;
+        self.left = self.left.saturating_sub(1);
+        had
+    }
+}
+
+impl Default for ResetBudget {
+    /// Node's defaults of `streamResetBurst` and `streamResetRate`.
+    fn default() -> Self {
+        Self::new(1000, 33)
+    }
+}
+
+/// A GOAWAY code and its name.
+pub(crate) type Broken = (u32, &'static str);
 
 /// A connection-level frame queued until `NET_CONNECT` (and, on a secure
 /// client, until ALPN) has produced a core to encode it with.
@@ -611,9 +657,7 @@ pub(crate) fn connect_client(
         // connect's error reports it.
         peer_address: host.to_string(),
         peer_port: port,
-        buffered: 0,
         // Node's `maxSessionMemory` default, in bytes.
-        max_session_memory: 10 * 1024 * 1024,
         timer: Timer::None,
         draining: false,
         closing: false,
@@ -633,6 +677,8 @@ pub(crate) fn connect_client(
         goaway_opaque: Vec::new(),
         peer_settings: None,
         pending_controls: Vec::new(),
+        resets: ResetBudget::default(),
+        broken: None,
     });
     // Node sets TCP_NODELAY on an HTTP/2 client socket.
     if tl::tcp_connect(id, super::SUBSYSTEM, host, port, true).is_err() {
@@ -938,6 +984,11 @@ fn prescan(conn: &mut H2Conn) -> Prescan {
         4 => {
             conn.peer_settings = Some(decode_settings(&conn.input[9..9 + len]));
         }
+        // RST_STREAM. The core's own event also tells of a stream it refused.
+        // Each is counted once: the core takes a whole frame in one step.
+        3 if conn.role == Role::Server && !conn.resets.take(Instant::now()) => {
+            conn.broken = Some((stream::INTERNAL_ERROR, "INTERNAL_ERROR"));
+        }
         // GOAWAY: everything past the 8-byte header is Node's `opaqueData`.
         7 if len > 8 => {
             conn.goaway_opaque = conn.input[9 + 8..9 + len].to_vec();
@@ -998,6 +1049,11 @@ fn pump(id: impl Into<Target>) {
             let progressed = consumed > 0 || event.is_some();
             if let Some(event) = event {
                 apply(conn, event);
+            }
+            if let Some((code, name)) = conn.broken {
+                super::control::write_goaway(conn, code, 0, &[]);
+                fatal = Some(name);
+                break;
             }
             if !progressed {
                 break;
@@ -1572,8 +1628,6 @@ mod prescan_tests {
             alpn: None,
             peer_address: String::new(),
             peer_port: 0,
-            buffered: 0,
-            max_session_memory: 10 * 1024 * 1024,
             timer: Timer::None,
             draining: false,
             closing: false,
@@ -1590,6 +1644,8 @@ mod prescan_tests {
             goaway_opaque: Vec::new(),
             peer_settings: None,
             pending_controls: Vec::new(),
+            resets: ResetBudget::default(),
+            broken: None,
         }
     }
 
@@ -1672,6 +1728,20 @@ mod prescan_tests {
         let mut out = Vec::new();
         http2::encode_frame(kind, flags, stream, payload, &mut out).expect("encode");
         out
+    }
+
+    #[test]
+    fn a_reset_budget_refills_each_second_up_to_its_burst() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut budget = ResetBudget::new(3, 2);
+        let mut taken = |ms, n| (0..n).filter(|_| budget.take(at(ms))).count();
+        assert_eq!(taken(0, 5), 3);
+        assert_eq!(taken(900, 1), 0);
+        assert_eq!(taken(1900, 5), 2);
+        // The rest of that second counts for the next.
+        assert_eq!(taken(2000, 5), 2);
+        assert_eq!(taken(60_000, 9), 3);
     }
 
     /// The handshake's own acknowledgement belongs to the core. Eating it would

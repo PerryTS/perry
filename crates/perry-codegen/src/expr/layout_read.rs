@@ -565,6 +565,10 @@ pub(crate) fn admitted(ctx: &FnCtx<'_>, property: &str) -> Option<(u32, u32)> {
     {
         return None;
     }
+    // A body that never runs takes the complete read.
+    if crate::verify_facts::in_cold_body() {
+        return None;
+    }
     ctx.program_layouts.colored(property)
 }
 

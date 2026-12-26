@@ -1118,6 +1118,24 @@ pub unsafe extern "C" fn js_ext_http_incoming_message_dispatch_property(
             return bind_handle_method(handle, name);
         }
 
+        // The Readable state of an HTTP/2 request.
+        if let Some(im) = super::request::message(handle).filter(|im| im.http2_compat) {
+            match property.as_str() {
+                "readable" => return bool_value(!im.destroyed && !im.end_emitted),
+                "readableEnded" => return bool_value(im.end_emitted),
+                "closed" => return bool_value(im.closed),
+                "errored" if im.error.to_bits() == TAG_UNDEFINED => {
+                    return f64::from_bits(TAG_NULL)
+                }
+                "errored" => return im.error,
+                // For `finished()`, which also takes one with nothing left to read.
+                "@@readableFinished" => {
+                    return bool_value(super::request::read_to_end(handle));
+                }
+                _ => {}
+            }
+        }
+
         match property.as_str() {
             "method" => string_ptr_value(js_node_http_im_method(handle)),
             "url" => string_ptr_value(js_node_http_im_url(handle)),

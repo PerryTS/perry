@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use super::body::{Body, File, Global, Program, Signature};
 use super::expr::Use;
 use super::ir::{self, Access, Callee, FieldId, Machine, Scalar, Value};
+use super::memory::atomic_parts;
 use super::number::{Kind, Typed};
 use crate::ir as hir;
 use crate::lower_bail;
@@ -489,6 +490,7 @@ impl<'a> Body<'a> {
                 let (object, name) = member(object, property);
                 self.stored_type(self.class_of(object)?, name).ok()
             }
+            Expr::Call { .. } if atomic_parts(expr).is_some() => self.element_type(expr),
             Expr::Call { callee, args, .. } => match &**callee {
                 Expr::PropertyGet {
                     object, property, ..

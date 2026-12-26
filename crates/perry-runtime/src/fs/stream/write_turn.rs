@@ -202,10 +202,10 @@ fn write_stream_drain_step(id: usize) {
         let next = STREAM_REGISTRY.with(|registry| {
             let mut registry = registry.borrow_mut();
             let state = registry.get_mut(&id)?;
-            if state.destroyed || state.pending_writes.is_empty() {
+            if state.destroyed {
                 return None;
             }
-            Some(state.pending_writes.remove(0))
+            state.pending_writes.pop_front()
         });
         let Some(write) = next else {
             break;
@@ -280,4 +280,183 @@ fn write_stream_close_step(id: usize) {
             .unwrap_or(false)
     });
     maybe_close_stream(id, force);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    thread_local! {
+        static CALLS: RefCell<Vec<(usize, bool)>> = const { RefCell::new(Vec::new()) };
+    }
+
+    extern "C" fn note_write(
+        closure: *const ClosureHeader,
+        _this: crate::closure::JsThis,
+        error: f64,
+    ) -> f64 {
+        let index = crate::closure::js_closure_get_capture_f64(closure, 0) as usize;
+        CALLS.with(|calls| {
+            calls
+                .borrow_mut()
+                .push((index, error.to_bits() != crate::value::TAG_UNDEFINED))
+        });
+        undefined_value()
+    }
+
+    extern "C" fn ignore_error(
+        _closure: *const ClosureHeader,
+        _this: crate::closure::JsThis,
+        _error: f64,
+    ) -> f64 {
+        undefined_value()
+    }
+
+    /// Queue `count` four-byte writes, each with a callback recording its index.
+    fn queue_writes<'a>(
+        scope: &'a crate::gc::RuntimeHandleScope,
+        path: &Path,
+        count: usize,
+    ) -> crate::gc::RuntimeHandle<'a> {
+        crate::gc::gc_init();
+        crate::object::static_shapes::js_shape_run_static_seed();
+        let path = scope.root_nanbox_f64(string_value(path.to_str().unwrap().as_bytes()));
+        let stream = scope.root_nanbox_f64(js_fs_create_write_stream(
+            path.get_nanbox_f64(),
+            undefined_value(),
+        ));
+        for index in 0..count {
+            let chunk = scope.root_nanbox_f64(string_value(format!("{index:04}").as_bytes()));
+            let callback =
+                scope.root_raw_mut_ptr(js_closure_alloc(crate::fn_info!(note_write, 1), 1));
+            callback.with_mut_ptr(|callback| {
+                crate::closure::js_closure_set_capture_f64(callback, 0, index as f64)
+            });
+            let callback = callback.with_mut_ptr(|callback: *mut ClosureHeader| {
+                crate::value::js_nanbox_pointer(callback as i64)
+            });
+            call_js_method2(
+                stream.get_nanbox_f64(),
+                b"write",
+                chunk.get_nanbox_f64(),
+                callback,
+            );
+        }
+        stream
+    }
+
+    fn drain_turns() {
+        for _ in 0..8 {
+            crate::promise::js_promise_run_microtasks();
+            crate::timer::js_callback_timer_tick();
+        }
+    }
+
+    fn expected_file(count: usize) -> String {
+        (0..count).map(|index| format!("{index:04}")).collect()
+    }
+
+    fn queued_callbacks() -> Vec<u64> {
+        STREAM_REGISTRY.with(|registry| {
+            registry
+                .borrow()
+                .values()
+                .flat_map(|state| state.pending_writes.iter().map(|w| w.callback.to_bits()))
+                .collect()
+        })
+    }
+
+    #[test]
+    fn a_long_queue_survives_a_collection_and_drains_in_order() {
+        // Force a moving minor whose only roots are the registered scanners.
+        let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
+        let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
+        crate::gc::register_runtime_handle_root_scanner_for_tests();
+        for scanner in [
+            crate::object::shapes::scan_shape_table_rekey_mut,
+            crate::object::scan_shape_cache_roots_mut,
+            crate::object::scan_native_callable_export_roots_mut,
+            crate::timer::scan_timer_roots_mut,
+        ] {
+            crate::gc::gc_register_mutable_root_scanner(scanner);
+        }
+        const COUNT: usize = 2000;
+        let path = std::env::temp_dir().join(format!("perry-write-queue-{}", std::process::id()));
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let _stream = queue_writes(&scope, &path, COUNT);
+
+        let before = queued_callbacks();
+        crate::gc::gc_collect_minor();
+        let after = queued_callbacks();
+        assert_eq!(after.len(), COUNT);
+        assert!(
+            before.iter().zip(&after).all(|(a, b)| a != b),
+            "the collection must have moved, and rewritten, every queued callback"
+        );
+
+        drain_turns();
+        CALLS.with(|calls| {
+            assert!(calls
+                .borrow()
+                .iter()
+                .copied()
+                .eq((0..COUNT).map(|index| (index, false))))
+        });
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            expected_file(COUNT)
+        );
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_write_failing_mid_queue_errors_itself_and_the_rest_in_order() {
+        let _lock = crate::gc::global_side_table_test_lock();
+        let path = std::env::temp_dir().join(format!("perry-write-fail-{}", std::process::id()));
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let stream = queue_writes(&scope, &path, 6);
+        // Without a listener the stream's 'error' is an uncaught exception.
+        let event = scope.root_nanbox_f64(string_value(b"error"));
+        let listener =
+            scope.root_raw_mut_ptr(js_closure_alloc(crate::fn_info!(ignore_error, 1), 0));
+        let listener = listener.with_mut_ptr(|listener: *mut ClosureHeader| {
+            crate::value::js_nanbox_pointer(listener as i64)
+        });
+        call_js_method2(
+            stream.get_nanbox_f64(),
+            b"on",
+            event.get_nanbox_f64(),
+            listener,
+        );
+        // Two whole chunks fit; the third write fails with EFBIG. Each test has
+        // its own process, so the limit reaches nothing else.
+        let limit = libc::rlimit {
+            rlim_cur: 10,
+            rlim_max: libc::RLIM_INFINITY,
+        };
+        // SAFETY: plain libc calls with a valid, fully initialized limit.
+        unsafe {
+            libc::signal(libc::SIGXFSZ, libc::SIG_IGN);
+            assert_eq!(libc::setrlimit(libc::RLIMIT_FSIZE, &limit), 0);
+        }
+
+        drain_turns();
+        CALLS.with(|calls| {
+            assert_eq!(
+                calls.borrow().as_slice(),
+                [
+                    (0, false),
+                    (1, false),
+                    (2, true),
+                    (3, true),
+                    (4, true),
+                    (5, true)
+                ]
+            )
+        });
+        assert!(queued_callbacks().is_empty());
+        std::fs::remove_file(path).unwrap();
+    }
 }

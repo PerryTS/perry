@@ -1,0 +1,1 @@
+A function no call can reach is compiled in a small form: its accesses call the runtime's complete operations instead of carrying inline fast paths. It means the same if it does run. `PERRY_FACTS_COLD=0` turns this off.

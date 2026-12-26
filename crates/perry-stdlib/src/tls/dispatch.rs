@@ -226,6 +226,8 @@ pub unsafe fn dispatch_tls_handle(handle: i64, method: &str, args: &[f64]) -> f6
                 }
                 return undefined();
             }
+            // A closed socket gives its destination nothing.
+            "pipe" => return args.first().copied().unwrap_or_else(undefined),
             _ if flow::method_name(method).is_some() => return undefined(),
             "getProtocol" => return js_tls_socket_get_protocol(handle),
             "getCipher" => return js_tls_socket_get_cipher(handle),
