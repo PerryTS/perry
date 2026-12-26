@@ -337,6 +337,11 @@ Driven through `hyper-util`'s `auto::Builder`, so an HTTP/1.1 client
 (curl without `--http2`) and an HTTP/2 client (curl with `--http2`)
 hit the same handler over the same port.
 
+An HTTP/2 request reaches the handler and `'stream'` listeners with its headers,
+and its body follows as it arrives. A body that nobody reads holds the client
+back at one window (64 KB) and takes no more memory. When the answer has ended
+and nothing read the body, the stream is closed without an error, as in Node.
+
 ### `server.listen()` of `tls` and `http2` servers
 
 `tls.createServer()` and `http2.createSecureServer()` servers take the arguments
