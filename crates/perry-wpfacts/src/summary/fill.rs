@@ -193,6 +193,16 @@ impl Model {
             }
         }
         for (slot, g, terms, cap) in &s.closures {
+            if *cap == CAP_ACTIVE {
+                // A body composed into this one has no outer terms: every
+                // one of its function objects runs it alike.
+                let t = match self.sum.insts[inst as usize].tok {
+                    t if *g == f => t,
+                    _ => self.funcs[*g as usize].token,
+                };
+                self.add_tok(base[*slot as usize], t);
+                continue;
+            }
             let nodes: Vec<NodeId> = terms.iter().map(|&x| tr(x)).collect();
             let (key, clay) = match *cap {
                 CAP_OWN => (lay, lay),
