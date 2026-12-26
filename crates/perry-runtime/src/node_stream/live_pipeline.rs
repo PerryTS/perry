@@ -326,19 +326,15 @@ pub(super) fn destroy_stage(stage: f64, error: f64) {
     let scope = RuntimeHandleScope::new();
     let stage = scope.root_nanbox_f64(stage);
     let error = scope.root_nanbox_f64(error);
-    if http_incoming::is_incoming_message(stage.get_nanbox_f64()) {
-        // The program can still answer the request, so its socket stays.
-        crate::runtime_state_key!(b"socket")
-            .write_value(stage.get_nanbox_f64(), f64::from_bits(TAG_NULL));
+    release_request_socket(&stage);
+    if abort_request(&stage) {
+        return;
     }
-    if eos::has_method(&stage, crate::runtime_state_key!(b"setHeader"))
-        && call_method(
-            stage.get_nanbox_f64(),
-            crate::runtime_state_key!(b"abort"),
-            &[],
-        )
-        .is_some()
-    {
+    // The answer to a client request: `destroy(error)` would give the error to
+    // the request too, where nothing of the pipeline listens.
+    let request = crate::runtime_state_key!(b"req").read_value(stage.get_nanbox_f64());
+    let request = scope.root_nanbox_f64(request);
+    if abort_request(&request) {
         return;
     }
     call_method(
@@ -346,6 +342,16 @@ pub(super) fn destroy_stage(stage: f64, error: f64) {
         crate::runtime_state_key!(b"destroy"),
         &[error.get_nanbox_f64()],
     );
+}
+
+/// `value.abort()`, if `value` is a client request.
+fn abort_request(value: &RuntimeHandle<'_>) -> bool {
+    let is_object = JSValue::from_bits(value.get_nanbox_u64()).is_pointer()
+        || eos::is_handle(value.get_nanbox_f64());
+    let abort = crate::runtime_state_key!(b"abort");
+    is_object
+        && eos::has_method(value, crate::runtime_state_key!(b"setHeader"))
+        && call_method(value.get_nanbox_f64(), abort, &[]).is_some()
 }
 
 extern "C" fn aborted(closure: *const ClosureHeader, _this: crate::closure::JsThis) -> f64 {

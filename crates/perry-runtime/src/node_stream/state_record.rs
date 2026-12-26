@@ -136,7 +136,6 @@ stream_slots! {
     TransformFinishing,
     /// `end()` ran on a Transform with writes still in flight (node's `ending`).
     TransformEndPending,
-    /// A Transform's held write completion (node's `kCallback`).
     /// A LazyTransform's constructor options, until its first stream use.
     NativeStreamOptions,
     NativeOp,
