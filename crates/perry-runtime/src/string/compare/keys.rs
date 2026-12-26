@@ -23,6 +23,8 @@ pub(crate) unsafe fn js_string_key_matches(
     stored: crate::JSValue,
     incoming: *const StringHeader,
 ) -> bool {
+    #[cfg(test)]
+    KEY_BYTE_READS.with(|count| count.set(count.get() + 1));
     if incoming.is_null() {
         return false;
     }
