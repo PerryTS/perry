@@ -77,6 +77,9 @@ pub(super) struct Program {
     /// Some function starts a thread or waits for one.
     pub has_threads: Cell<bool>,
     globals: Vec<ir::Global>,
+    /// The C functions the files declare, and for each parameter whether its
+    /// type has `null`.
+    pub externals: Vec<(ir::External, Vec<bool>)>,
 }
 
 /// The files so that each comes after those it imports, except in a cycle.
@@ -111,6 +114,8 @@ fn native_imports(sources: &[SourceFile<'_>], at: usize) -> Vec<(String, usize, 
             let mut exports = super::interface::exports(sources[from].module);
             if let Some((name, _)) = exports.find(|(_, exported)| exported == imported) {
                 names.push((local.clone(), from, name.to_string()));
+            } else if super::interface::exports_c_function(sources[from].module, imported) {
+                names.push((local.clone(), from, imported.clone()));
             }
         }
     }
@@ -262,6 +267,20 @@ pub fn lower_program(
             .starts_as_zeros
             .extend(classes.map(class::starts_as_zeros));
     }
+    for (at, source) in sources.iter().enumerate() {
+        for (name, params, result) in &source.module.extern_funcs {
+            let declared = files[at]
+                .external(name, params, result, source.module.byte_offset)
+                .map_err(|error| (at, error))?;
+            let signature = Signature {
+                params: declared.0.params.clone(),
+                result: declared.0.result,
+            };
+            let target = Callee::External(program.externals.len() as u32);
+            program.externals.push(declared);
+            files[at].imports.insert(name.clone(), (target, signature));
+        }
+    }
     let import_constants = |files: &mut Vec<File<'_>>, at: usize| {
         for (local, from, name) in &imports[at] {
             if let Some(Global::Constant(value)) = files[*from].global(sources[*from].module, name)
@@ -305,6 +324,11 @@ pub fn lower_program(
             if let Some(function) = module.functions.iter().find(|f| f.name == *name) {
                 let target = files[*from].functions[&function.id].clone();
                 files[at].imports.insert(local.clone(), target);
+            } else if module.extern_funcs.iter().any(|(own, ..)| own == name) {
+                // The C function the other file declares.
+                if let Some(target) = files[*from].imports.get(name).cloned() {
+                    files[at].imports.insert(local.clone(), target);
+                }
             } else if let Some(Global::Variable(..)) = files[*from].global(module, name) {
                 let error = crate::error::LowerError::new(
                     format!(
@@ -355,6 +379,7 @@ pub fn lower_program(
             .any(|source| source.place.is_some())
             .then(|| program.sites.take().names),
         has_threads: program.has_threads.get(),
+        externals: program.externals.into_iter().map(|c| c.0).collect(),
         structs: program.structs,
         globals: program.globals,
         functions: lowered,
@@ -447,6 +472,51 @@ impl<'a> File<'a> {
             );
         }
         Ok(Signature { params, result })
+    }
+
+    /// The C function `declare function name(params): result` names, and
+    /// which of its parameters take `null`. C gets numbers, the address of an
+    /// array of numbers and the address of an object.
+    fn external(
+        &self,
+        name: &str,
+        params: &[Type],
+        result: &Type,
+        at: u32,
+    ) -> Result<(ir::External, Vec<bool>)> {
+        let is_passed = |ty: Option<Scalar>| match ty {
+            Some(Scalar::Structs(_) | Scalar::Arena | Scalar::Thread) | None => None,
+            ty => ty,
+        };
+        let mut scalars = Vec::new();
+        for param in params {
+            let Some(ty) = is_passed(self.scalar(param)) else {
+                lower_bail!(
+                    position(at),
+                    "`declare function {name}`: a C function takes numbers, booleans, arrays \
+                     of numbers and objects of native classes"
+                );
+            };
+            scalars.push(ty);
+        }
+        let result = match result {
+            Type::Void => None,
+            ty => match self.scalar(ty).filter(|ty| !ty.is_reference()) {
+                Some(ty) => Some(ty),
+                None => lower_bail!(
+                    position(at),
+                    "`declare function {name}`: a C function returns a number, a boolean or \
+                     nothing; declare an address as `u64` and use `fromAddress`"
+                ),
+            },
+        };
+        let is_nullable = |ty: &Type| matches!(ty, Type::Union(all) if all.contains(&Type::Null));
+        let function = ir::External {
+            name: name.to_string(),
+            params: scalars,
+            result,
+        };
+        Ok((function, params.iter().map(is_nullable).collect()))
     }
 
     fn lower_globals(&mut self, module: &hir::Module, program: &mut Program) -> Result<()> {

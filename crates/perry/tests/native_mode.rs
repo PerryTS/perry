@@ -429,7 +429,9 @@ fn suite_passes(flags: &[&str]) {
     copy_suite(dir.path());
     let compiled = compile_with(dir.path(), &[("main.ts", "import \"./suite.ts\"\n")], flags);
     assert!(compiled.status.success(), "{compiled:?}");
+    // The suite makes its file where it runs.
     let ran = Command::new(dir.path().join("main_bin"))
+        .current_dir(dir.path())
         .output()
         .expect("run the suite");
     let output = String::from_utf8_lossy(&ran.stdout);
@@ -1153,4 +1155,169 @@ fn threads_compile_for_another_system_but_not_for_windows() {
         output.contains("`thread` and `join` of native files are not available for Windows yet"),
         "{output}"
     );
+}
+
+const FILES: &str = include_str!("../../../packages/perry-native/test/programs/files.ts");
+const FILES_MAIN: &str = include_str!("fixtures/native_c/main.ts");
+/// What Node prints for `main.ts`, where the functions work on `node:fs`:
+/// node --conditions=perry main.ts <folder>
+const FILES_EXPECTED: &str = include_str!("fixtures/native_c/expected.txt");
+const FILES_IN_C: &str = include_str!("fixtures/native_c/files.c");
+
+/// Runs a program with a new folder for its file, which it leaves empty.
+fn run_in_scratch(dir: &Path, program: &str) -> Output {
+    let scratch = dir.join("scratch");
+    std::fs::create_dir_all(&scratch).expect("a folder for the file");
+    let ran = Command::new(dir.join(program))
+        .arg(&scratch)
+        .output()
+        .expect("run the program");
+    let left = std::fs::read_dir(&scratch).expect("the folder").count();
+    assert_eq!(left, 0, "{ran:?}");
+    ran
+}
+
+#[test]
+fn c_functions_give_what_node_and_c_give() {
+    let files = [("files.ts", FILES), ("main.ts", FILES_MAIN)];
+    for flags in [&[][..], &["--native-debug"]] {
+        let dir = tempfile::tempdir().expect("a directory");
+        let compiled = compile_with(dir.path(), &files, flags);
+        assert!(compiled.status.success(), "{flags:?}: {compiled:?}");
+        let ran = run_in_scratch(dir.path(), "main_bin");
+        assert_eq!(String::from_utf8_lossy(&ran.stderr), "", "{flags:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&ran.stdout),
+            FILES_EXPECTED,
+            "{flags:?}"
+        );
+        assert!(ran.status.success(), "{flags:?}: {ran:?}");
+    }
+    // The same program in C.
+    if Command::new("cc").arg("--version").output().is_err() {
+        eprintln!("skipped: there is no `cc` here");
+        return;
+    }
+    let dir = tempfile::tempdir().expect("a directory");
+    std::fs::write(dir.path().join("files.c"), FILES_IN_C).expect("write the C program");
+    let built = Command::new("cc")
+        .current_dir(dir.path())
+        .args(["-O1", "files.c", "-o", "files_c"])
+        .output()
+        .expect("run cc");
+    assert!(built.status.success(), "{built:?}");
+    let ran = run_in_scratch(dir.path(), "files_c");
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), FILES_EXPECTED);
+}
+
+#[test]
+fn a_c_function_nothing_defines_is_named_with_its_declaration() {
+    let native = "\"use native\"
+import { type i32, type i64, type u64 } from \"@perryts/native\"
+declare function pwritee(fd: i32, bytes: Uint8Array, n: u64, at: i64): i64
+export function f(bytes: Uint8Array): i64 { return pwritee(1, bytes, 0n, 0n) }
+";
+    let main = "import { f } from \"./native.ts\"\nconsole.log(f(new Uint8Array(1)))\n";
+    let message = refusal(&[("native.ts", native), ("main.ts", main)]);
+    assert!(
+        message.contains("`pwritee` is declared as a C function at native.ts:3:1,"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_declared_c_function_takes_numbers_and_addresses_only() {
+    let main = "import { g } from \"./native.ts\"\nconsole.log(g())\n";
+    for (declaration, needle) in [
+        (
+            "declare function puts(text: string): i32",
+            "takes and returns no string",
+        ),
+        (
+            "declare function atexit(run: () => void): i32",
+            "takes and returns no function",
+        ),
+        (
+            "declare function mktime(time: Date): i64",
+            "`Date` is not a type a native file declares or imports",
+        ),
+    ] {
+        let native = format!(
+            "\"use native\"\nimport {{ type i32, type i64 }} from \"@perryts/native\"\n\
+             {declaration}\nexport function g(): i32 {{ return 1 }}\n"
+        );
+        let message = refusal(&[("native.ts", &native), ("main.ts", main)]);
+        assert!(message.contains(needle), "{declaration}: {message}");
+        assert!(message.contains("native.ts:3:"), "{declaration}: {message}");
+    }
+}
+
+#[test]
+fn a_debug_build_checks_what_a_c_function_gets() {
+    let native = "\"use native\"
+import { alloc, free, type i32, type u32, type u64, u8 } from \"@perryts/native\"
+import { close, creat, pwrite, unlink } from \"@perryts/native/c\"
+class Item { x: u32 = 1 }
+declare function memcmp(a: Item, b: Item | null, n: u64): i32
+export function f(n: u32, path: Uint8Array): number {
+  const bytes = alloc(u8, 4)
+  const item = new Item()
+  if (n === 1) free(bytes)
+  if (n === 2) free(item)
+  const fd = creat(path, 0o644)
+  const wrote = pwrite(fd, bytes, 4n, 0n)
+  const same = memcmp(item, item, 4n)
+  close(fd)
+  unlink(path)
+  if (n !== 1) free(bytes)
+  if (n !== 2) free(item)
+  return Number(wrote) + same
+}
+";
+    let main = "import { f } from \"./native.ts\"
+const name = process.argv[3] + \"/scratch.bin\"
+const path = new Uint8Array(name.length + 1)
+for (let i = 0; i < name.length; i++) path[i] = name.charCodeAt(i)
+console.log(f(Number(process.argv[2]), path))
+";
+    let dir = tempfile::tempdir().expect("a directory");
+    let files = [("native.ts", native), ("main.ts", main)];
+    let compiled = compile_with(dir.path(), &files, &["--native-debug"]);
+    assert!(compiled.status.success(), "{compiled:?}");
+    let run = |case: &str| {
+        let ran = Command::new(dir.path().join("main_bin"))
+            .arg(case)
+            .arg(dir.path())
+            .output()
+            .expect("run the program");
+        let output = String::from_utf8_lossy(&ran.stdout).into_owned();
+        let errors = String::from_utf8_lossy(&ran.stderr).into_owned();
+        (ran.status.code(), output, errors)
+    };
+    assert_eq!(run("0"), (Some(0), "4\n".to_string(), String::new()));
+    for (case, lines) in [("1", [12, 7, 9]), ("2", [13, 8, 10])] {
+        let (code, output, errors) = run(case);
+        assert_eq!((code, output.as_str()), (Some(1), ""), "{case}: {errors}");
+        assert!(
+            errors.contains("used after it was freed"),
+            "{case}: {errors}"
+        );
+        let named: Vec<u32> = errors
+            .split("native.ts:")
+            .skip(1)
+            .filter_map(|rest| rest.split(':').next()?.parse().ok())
+            .collect();
+        assert_eq!(named, lines, "{case}: {errors}");
+    }
+}
+
+#[test]
+fn regular_code_does_not_call_a_declared_c_function() {
+    let main = "import { close } from \"@perryts/native/c\"\nconsole.log(close(-1))\n";
+    let message = refusal(&[("main.ts", main)]);
+    assert!(
+        message.contains("`close` is a C function that the native file"),
+        "{message}"
+    );
+    assert!(message.contains("only a native file calls it"), "{message}");
 }
