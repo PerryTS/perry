@@ -268,6 +268,64 @@ pub fn dce_switch(value: Option<&str>) -> bool {
     value == Some("1")
 }
 
+/// A body the whole-program reach calls inactive is compiled small: every
+/// access in it is a call of the runtime's complete operation, with no inline
+/// arm. It means the same, so a reach that misses a call costs speed only.
+/// `PERRY_FACTS_COLD=0` compiles it like any other (measurement arm);
+/// `=all` compiles every body small, which is how the form is tested: no
+/// program should reach it otherwise.
+fn cold_bodies_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_COLD").as_deref() != Ok("0"))
+}
+
+fn all_bodies_cold() -> bool {
+    static ALL: OnceLock<bool> = OnceLock::new();
+    *ALL.get_or_init(|| std::env::var("PERRY_FACTS_COLD").as_deref() == Ok("all"))
+}
+
+/// The bodies' classification is read by something other than verification.
+pub fn body_classes_used() -> bool {
+    dce_enabled() || cold_bodies_enabled()
+}
+
+thread_local! {
+    /// The body being lowered never runs (`cold_body`).
+    static COLD: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Whether the body being lowered is one that never runs.
+pub(crate) fn in_cold_body() -> bool {
+    COLD.with(Cell::get)
+}
+
+/// Lowers what follows, until dropped, as the body `id`: small if it never
+/// runs.
+#[must_use]
+pub(crate) struct ColdBody {
+    cold: bool,
+    outline: bool,
+}
+
+pub(crate) fn cold_body(id: u32) -> ColdBody {
+    let before = ColdBody {
+        cold: in_cold_body(),
+        outline: crate::codegen::full_outline_ic_enabled(),
+    };
+    if cold_bodies_enabled() && (all_bodies_cold() || inactive(id, "")) {
+        COLD.with(|c| c.set(true));
+        crate::codegen::set_full_outline_ic(true);
+    }
+    before
+}
+
+impl Drop for ColdBody {
+    fn drop(&mut self) {
+        COLD.with(|c| c.set(self.cold));
+        crate::codegen::set_full_outline_ic(self.outline);
+    }
+}
+
 #[cfg(test)]
 mod dce_switch_tests {
     use super::dce_switch;
@@ -672,7 +730,7 @@ pub(crate) fn bodies(view: &crate::codegen::ProgramFactsView) {
             }
         });
     }
-    if !enabled() && !dce_enabled() {
+    if !enabled() && !body_classes_used() {
         return;
     }
     let name = view.verification_module.clone().unwrap_or_default();

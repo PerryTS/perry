@@ -91,6 +91,7 @@ pub(crate) fn begin(
         && !crate::target_layout::wasm32_lowering(ctx.target_triple))
         || !crate::layout_desc::layouts_enabled(true, ctx.target_triple)
         || crate::expr::typed_feedback_emission_enabled()
+        || crate::verify_facts::in_cold_body()
         || ctx.is_static_class_this(object)
     {
         return None;
