@@ -106,14 +106,30 @@ inspected only, nothing run:
 
 | System | Identical | Differ |
 |---|---|---|
-| `aarch64-linux-gnu` | 22 of 27 | `itemNew`, `seriesNew`, `seriesFree`: Perry 3, 1 and 3 instructions shorter. `pointsArea`, `seriesAdd`: same number |
-| `arm64-apple-macos` | 22 of 27 | `itemNew`, `seriesNew`, `seriesFree`: Perry 1 instruction shorter each. `pointsArea`, `seriesTotal`: same number |
+| `aarch64-linux-gnu` | 22 of 27 | `itemNew`, `seriesNew`, `seriesFree`, `seriesAdd`, `pointsArea`: same number of instructions |
+| `arm64-apple-macos` | 25 of 27 | `pointsArea`, `seriesTotal`: same number |
+| `x86_64-apple-macos`, with `-march=x86-64-v3` | 27 of 27 | |
 
-The shorter ones are the functions that call `malloc` or `free`. clang keeps a
-frame pointer in such functions on 64-bit ARM (`mov x29, sp`, and on Linux a
-wider frame for it), and Perry does not. With the same number of instructions,
-two neighbours are in the other order (`seriesAdd`, `seriesNew`, `seriesTotal`)
-or a comparison is written as `>= 5` instead of `> 4` (`pointsArea`).
+Perry keeps the frame pointer where clang keeps it at `-O2` for the same system:
+on 64-bit ARM in the functions that call another, here the ones that call
+`malloc` or `free` (`mov x29, sp`, and on Linux a wider frame for it); on macOS
+with x86-64 in every function; on Linux with x86-64 in none. A profiler or a
+crash trace therefore finds the frame of a Perry function where it finds the
+frame of the C function.
+
+The functions that still differ have the same instructions in another order, or
+a comparison written the other way:
+
+- `itemNew`, `seriesNew`, `seriesFree` on Linux: clang has `mov x29, sp` right
+  after the registers are saved, Perry after the arguments of the first call are
+  set, and in the first two a pair of stores is swapped. clang writes unwind
+  tables and Perry writes none, which native code does not need; a table fixes
+  the place of that instruction. Against clang with
+  `-fno-asynchronous-unwind-tables` these three are identical, 25 of 27.
+- `seriesAdd` on Linux and `seriesTotal` on macOS: two neighbours are in the
+  other order.
+- `pointsArea`: a comparison is `>= 5` instead of `> 4` (on macOS `>= 9`
+  instead of `> 8`).
 
 ### Time, Perry against clang 23 `-O2 -ffp-contract=off -march=x86-64-v3`
 
@@ -207,7 +223,7 @@ is left.
 
 ## Not measured
 
-- macOS arm64 was timed once on a loaded M1 Max (11 repetitions, no core pinning): against clang 23 `-O2 -ffp-contract=off`, 23 of 27 functions identical, ratio of medians 0.997 to 1.008 shared and 0.980 to 1.009 static; against Apple clang 21, 20 of 27 identical, 0.992 to 1.005 shared and 0.985 to 1.007 static. Single repetitions spread from 0.83 to 1.14. A quiet machine has not been used yet.
+- macOS arm64 is not in the tables above. It was timed on an M1 with nothing else running (21 repetitions, no core pinning): against clang 23 `-O2 -ffp-contract=off`, 25 of 27 functions identical, ratio of medians 1.000 to 1.002 shared and 0.998 to 1.002 static; against Apple clang 21, 22 of 27 identical, 0.991 to 1.000 shared and 0.985 to 1.002 static. The lowest two against Apple clang, `sum4096` and `pointsArea62`, are functions for which its older LLVM writes other instructions. Before Perry kept the frame pointer, 23 of 27 were identical against clang 23 and `itemNew+itemFree` was at 0.993 static, with one instruction less than C.
 - Linux arm64: instructions were compared, nothing was timed.
 - Instructions executed, by a counter of the processor: `perf` was not allowed
   on the machine. The table has the instructions of each function instead,
