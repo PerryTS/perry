@@ -140,6 +140,9 @@ thread_local! {
     /// Per loop-owning thread: the connections and the listeners' acceptors.
     static CONNS: RefCell<HashMap<i64, Conn>> = RefCell::new(HashMap::new());
     static ACCEPTORS: RefCell<HashMap<i64, Acceptor>> = RefCell::new(HashMap::new());
+}
+
+perry_runtime::perry_thread_local! {
     /// The socket whose `'secureConnection'` listeners run, and what they sent.
     static HELD: RefCell<Option<(i64, Vec<LoopJob>)>> = const { RefCell::new(None) };
 }
@@ -771,16 +774,19 @@ fn on_eof(socket_id: i64, conn: &mut Conn) {
 /// after them, as in Node: a `destroy()` among them drops it. Sent at once, it
 /// would be closed with data under way, a reset that macOS can lose (#18380).
 pub(super) fn announce(socket_id: i64, listeners: impl FnOnce()) {
-    HELD.set(Some((socket_id, Vec::new())));
+    HELD.with(|held| held.replace(Some((socket_id, Vec::new()))));
     listeners();
-    for LoopJob(send) in HELD.take().map_or_else(Vec::new, |(_, sends)| sends) {
+    for LoopJob(send) in HELD
+        .with(RefCell::take)
+        .map_or_else(Vec::new, |(_, sends)| sends)
+    {
         send();
     }
 }
 
 /// [`on_loop`], after the listeners that [`announce`] runs.
 fn send(socket_id: i64, op: impl FnOnce() + Send + 'static) {
-    let op = HELD.with_borrow_mut(|held| match held {
+    let op = HELD.with(|held| match &mut *held.borrow_mut() {
         Some((held, sends)) if *held == socket_id => {
             sends.push(LoopJob(Box::new(op)));
             None

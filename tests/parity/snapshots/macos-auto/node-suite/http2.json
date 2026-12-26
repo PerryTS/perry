@@ -127,13 +127,6 @@
       "category": "untriaged",
       "reason": ""
     },
-    "node-suite/http2/session/aborted-request-signal": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
     "node-suite/http2/session/class-names": {
       "status": "parity_fail",
       "issue": null,
