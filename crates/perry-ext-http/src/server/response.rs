@@ -189,6 +189,8 @@ pub struct ResponseState {
     pub(crate) turnloop: Option<(crate::server::turnloop_route::ResponseConnection, u64)>,
     /// The `Http2StreamHandle` that answers through this response, or zero.
     pub(crate) h2_stream: i64,
+    /// The transport dropped the stream this answers.
+    pub(crate) h2_retired: bool,
     /// The compat pair emitted its `'close'`, or is about to.
     pub(crate) pair_closed: bool,
     /// The milliseconds of an HTTP/2 stream's `setTimeout()`, and the timer
@@ -225,6 +227,9 @@ pub struct ResponseShape {
     /// True when Perry synthesized Content-Length for a fully buffered body,
     /// rather than the application setting it explicitly.
     pub auto_content_length: bool,
+    /// The body came as one string. Node joins it to a head that has its
+    /// length, and sends both as UTF-8; any other head goes out as latin1.
+    pub text_body: bool,
 }
 
 impl ServerResponse {
@@ -304,6 +309,7 @@ impl ResponseState {
             destroyed: false,
             turnloop: None,
             h2_stream: 0,
+            h2_retired: false,
             pair_closed: false,
             timeout: 0.0,
             timer: 0,
@@ -416,6 +422,9 @@ pub extern "C" fn js_node_http_res_set_status(handle: i64, code: f64) {
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
     if heap::program_set(response_root.get(), b"statusCode", code) {
+        return;
+    }
+    if crate::server::http2_server::compat_response::set_status(response_root.get(), code) {
         return;
     }
     if let Some(sr) = response_state_mut(response_root.get()) {
@@ -1382,6 +1391,7 @@ pub(crate) fn finalize_buffered_end(
         trailers,
         body,
         auto_content_length,
+        text_body: v.is_any_string(),
     };
     let turnloop = sr.turnloop;
     store_encoded_head(response_root.get());
@@ -1494,6 +1504,7 @@ pub(crate) fn begin_streaming_head(handle: i64, defer_head: bool) -> bool {
         trailers: Vec::new(),
         body: Vec::new(),
         auto_content_length: false,
+        text_body: false,
     };
     let conn = conn.root(response_socket(response_root.get()));
     let first = std::mem::take(&mut sr.buffered_body);
@@ -2046,6 +2057,7 @@ pub(crate) use turnloop_shape::{
     exchange_response, limit_exchange, req_handle_of, response_route, stream_receiver_gone,
     ResponseRoute,
 };
+pub(crate) use turnloop_shape::{retire_h2, write_interim};
 
 #[cfg(test)]
 #[path = "response_tests.rs"]

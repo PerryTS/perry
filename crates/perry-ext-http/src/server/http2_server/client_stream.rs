@@ -6,7 +6,9 @@
 //! names that pair. What the transport says comes through the event queue, in
 //! order, so data that came before a reset is delivered before it.
 
-use perry_ffi::{get_handle, get_handle_mut, register_handle, TransientRootScope};
+use perry_ffi::{
+    get_handle, get_handle_mut, register_handle, throw_with_code, ErrorKind, TransientRootScope,
+};
 
 use super::server_stream::{self, stream_error};
 use super::stream_state::{StreamState, Transport};
@@ -49,6 +51,20 @@ pub(super) fn open(session_handle: i64, args: &[f64]) -> f64 {
         server_stream::throw_invalid_type("options", "of type object", options.get());
     }
     let ends = headers::ends_stream(&head.method, options.get());
+    let signal = JsValue::from_bits(options.get().to_bits());
+    let signal = perry_ffi::object_field_by_name(signal, "signal");
+    let signal = scope.root_nanbox(f64::from_bits(signal.bits()));
+    let has_signal = server_stream::truthy(signal.get());
+    if has_signal && unsafe { js_abort_signal_resolve_ptr(signal.get()) }.is_null() {
+        let received = crate::client_incoming_emitter::describe_received(signal.get());
+        throw_with_code(
+            &format!(
+                "The \"options.signal\" property must be an instance of AbortSignal. Received {received}"
+            ),
+            "ERR_INVALID_ARG_TYPE",
+            ErrorKind::TypeError,
+        );
+    }
     let stream = create(session_handle, head.method);
     server_stream::set_sent_headers(stream, head.sent);
     if ends {
@@ -61,6 +77,9 @@ pub(super) fn open(session_handle: i64, args: &[f64]) -> f64 {
             if get_handle::<Http2StreamHandle>(stream).is_some_and(|stream| stream.pending) {
                 set_id(stream, id);
             }
+            if !ends {
+                server_stream::flush_later(stream);
+            }
         }
         None => {
             let (message, code) = refusal.unwrap_or((
@@ -70,7 +89,17 @@ pub(super) fn open(session_handle: i64, args: &[f64]) -> f64 {
             server_stream::destroy_later(stream, stream_error(message, code));
         }
     }
-    handle_to_pointer_f64(stream)
+    let stream = scope.root_nanbox(handle_to_pointer_f64(stream));
+    if has_signal {
+        // An aborted signal destroys the stream here.
+        unsafe { js_node_stream_add_abort_signal(signal.get(), stream.get()) };
+    }
+    stream.get()
+}
+
+unsafe extern "C" {
+    fn js_abort_signal_resolve_ptr(value: f64) -> *mut perry_ffi::ObjectHeader;
+    fn js_node_stream_add_abort_signal(signal: f64, stream: f64) -> f64;
 }
 
 fn create(session_handle: i64, method: String) -> i64 {
@@ -248,8 +277,8 @@ fn cancel_error(cause: Option<&str>) -> f64 {
 
 /// Destroy the stream of a session that ended, with the error and the code of
 /// that. When the program did not destroy the session, one that the transport
-/// completed is still read to its end, and a server's stream has no error: a
-/// client that goes away must not end the program.
+/// completed is still read to its end, and a server's stream has the error only
+/// if somebody listens: a client that goes away must not end the program.
 pub(super) fn destroy_with_session(handle: i64, error: Option<f64>, code: Option<u32>, over: bool) {
     let Some(stream) = get_handle::<Http2StreamHandle>(handle) else {
         return;
@@ -260,7 +289,16 @@ pub(super) fn destroy_with_session(handle: i64, error: Option<f64>, code: Option
     if over && state.client && state.transport() == Transport::Done {
         return;
     }
-    let error = error.filter(|_| state.client || !over);
+    let heard = || {
+        stream
+            .listeners
+            .get("error")
+            .is_some_and(|list| !list.is_empty())
+    };
+    let error = error.filter(|_| state.client || !over || heard());
+    if over && !state.client && error.is_none() {
+        return server_stream::lose(handle);
+    }
     if !over {
         // The GOAWAY of the session ends the stream for the peer.
         let stream = get_handle_mut::<Http2StreamHandle>(handle);

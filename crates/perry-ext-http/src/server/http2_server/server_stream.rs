@@ -91,7 +91,10 @@ pub(crate) fn detach_exchange(response: i64) {
 /// Make the stream stop naming its pair. An answered stream whose body was not
 /// read still ends, as in node, which discards the body.
 pub(super) fn release_exchange(stream_handle: i64) {
-    let read_to_end = is_read_to_end(stream_handle);
+    // Node never took in the body that a server's program did not ask for, so
+    // its reader has nothing left.
+    let server = state_of(stream_handle).is_some_and(|state| !state.client);
+    let read_to_end = is_read_to_end(stream_handle) || (server && is_untouched(stream_handle));
     let end_emitted = end_emitted(stream_handle);
     let exchange = get_handle_mut::<Http2StreamHandle>(stream_handle)
         .and_then(|stream| stream.exchange.as_mut())
@@ -989,14 +992,16 @@ pub(crate) fn settle(handle: i64) {
     }
     match state.transport() {
         Transport::Live => return,
+        Transport::Lost if !state.client => return lose(handle),
         Transport::Lost => {
-            let session = get_handle::<Http2StreamHandle>(handle).filter(|_| state.client);
+            let session = get_handle::<Http2StreamHandle>(handle);
             let code = session.map(|stream| super::session::lost_code(stream.session_handle));
             return destroy(handle, None, code);
         }
         Transport::Reset(code) if state.life() == Life::Open => {
             close(handle, code);
-            if code != 0 {
+            // A write under way can no longer reach the peer.
+            if code != 0 || state.writing {
                 destroy(handle, None, None);
             }
             return;
@@ -1035,6 +1040,18 @@ pub(crate) fn settle(handle: i64) {
         }
     }
     destroy(handle, None, None);
+}
+
+/// The connection of a server's stream is gone: Node closes the stream with
+/// CANCEL.
+pub(super) fn lose(handle: i64) {
+    close(handle, CANCEL);
+    destroy(handle, None, None);
+}
+
+/// Send what waits for the transport once the program's current code has run.
+pub(super) fn flush_later(handle: i64) {
+    tick(handle, Step::Flush, None);
 }
 
 /// `stream.headersSent`.
@@ -1272,6 +1289,11 @@ pub(super) fn destroy(handle: i64, error: Option<f64>, code: Option<u32>) {
     let scope = perry_ffi::TransientRootScope::enter();
     let error = error.filter(|error| !is_nullish(*error));
     let mut error = error.map(|error| scope.root_nanbox(error));
+    let of_error = match &error {
+        Some(error) if is_abort_error(error.get()) => CANCEL,
+        Some(_) => INTERNAL_ERROR,
+        None => 0,
+    };
     let Some(destroy) = transition(handle, StreamState::destroy).flatten() else {
         return;
     };
@@ -1279,7 +1301,6 @@ pub(super) fn destroy(handle: i64, error: Option<f64>, code: Option<u32>) {
         return;
     };
     if destroy.sets_code {
-        let of_error = error.as_ref().map_or(0, |_| INTERNAL_ERROR);
         stream.rst_code = code.filter(|code| *code != 0).unwrap_or(of_error) as i32;
     }
     stream.aborted |= destroy.aborts;
@@ -1312,6 +1333,17 @@ pub(super) fn destroy(handle: i64, error: Option<f64>, code: Option<u32>) {
     }
     reset(handle, code);
     tick(handle, Step::Close, error.map(|error| error.get()));
+}
+
+/// Whether `error` is what an `AbortSignal` destroys a stream with. Node knows
+/// its own class, which a program can only imitate by these two fields.
+fn is_abort_error(error: f64) -> bool {
+    let error = JsValue::from_bits(error.to_bits());
+    let is = |field: &str, text: &str| {
+        let value = perry_ffi::object_field_by_name(error, field);
+        value.to_owned_string().as_deref() == Some(text)
+    };
+    error.is_pointer() && is("code", "ABORT_ERR") && is("name", "AbortError")
 }
 
 /// `destroy([error])` of an HTTP/2 response is that of its stream. False for a

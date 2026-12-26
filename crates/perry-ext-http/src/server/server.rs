@@ -1820,6 +1820,7 @@ pub(crate) fn synthesize_default_response_if_needed(response_handle: i64) {
                 trailers: Vec::new(),
                 body,
                 auto_content_length,
+                text_body: false,
             };
             if let Some((conn, seq)) = sr.turnloop {
                 let conn = conn.root(crate::server::response::response_socket(response_handle));

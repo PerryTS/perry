@@ -45,6 +45,7 @@ unsafe extern "C" {
 mod agent_tests;
 pub(crate) mod async_iterator;
 pub(crate) mod client_stream;
+pub(crate) mod compat_response;
 mod controls;
 pub(crate) mod dispatch;
 pub(crate) mod emitter;

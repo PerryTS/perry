@@ -108,6 +108,7 @@ pub(super) fn start(
         trailers: Vec::new(),
         body: Vec::new(),
         auto_content_length: false,
+        text_body: false,
     };
     state.headers_sent = true;
     state.turnloop_streaming = true;

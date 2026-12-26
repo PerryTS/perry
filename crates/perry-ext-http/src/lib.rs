@@ -1067,16 +1067,6 @@ pub unsafe extern "C" fn js_http_request(opts_f64: f64, callback_i64: i64) -> Ha
     unsafe { request_common(opts_f64, callback_i64, "http", false) }
 }
 
-/// `new http.ClientRequest(options)` (#4904): exactly `http.request` without a
-/// response callback. Node coerces a falsy `options.method` /
-/// `options.path` to the `GET` / `/` defaults — `method_from_options`
-/// handles the method side (#4970) and the empty path already reads back
-/// as `/` through the surface.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_http_client_request_standalone_new(opts_f64: f64) -> Handle {
-    unsafe { request_common(opts_f64, 0, "http", false) }
-}
-
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_https_request(opts_f64: f64, callback_i64: i64) -> Handle {
     unsafe { request_common(opts_f64, callback_i64, "https", false) }

@@ -208,7 +208,7 @@ pub(crate) fn attach_abort_signal(signal: f64, stream: f64) {
     let stream = scope.root_nanbox_f64(stream);
     if signal_is_aborted(signal.get_nanbox_f64()) {
         let error = abort_error_of(signal.get_nanbox_f64());
-        destroy_stream(stream.get_nanbox_f64(), error);
+        abort_stream(stream.get_nanbox_f64(), error);
         return;
     }
     let listener = rooted_closure(

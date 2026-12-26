@@ -1,6 +1,7 @@
 use crate::closure::{
     js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64, ClosureHeader,
 };
+use crate::object::native_this_alias::on_client_request;
 use crate::value::JSValue;
 
 #[path = "node_stream_event_emitter_shape.rs"]
@@ -72,6 +73,9 @@ pub(super) extern "C" fn ns_on2(
     event: f64,
     cb: f64,
 ) -> f64 {
+    if let Some(result) = on_client_request(this.as_f64(), "on", &[event, cb]) {
+        return result;
+    }
     let scope = crate::gc::RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(super::emitter_this_value(closure, this));
     register_listener(stream.get_nanbox_f64(), event, cb, false);
@@ -114,6 +118,9 @@ pub(super) extern "C" fn ns_once2(
     event: f64,
     cb: f64,
 ) -> f64 {
+    if let Some(result) = on_client_request(this.as_f64(), "once", &[event, cb]) {
+        return result;
+    }
     let stream = super::emitter_this_value(closure, this);
     register_once(stream, event, cb, crate::runtime_state_key!(b"on"))
 }
@@ -124,6 +131,9 @@ pub(super) extern "C" fn ns_prepend_listener2(
     event: f64,
     cb: f64,
 ) -> f64 {
+    if let Some(result) = on_client_request(this.as_f64(), "prependListener", &[event, cb]) {
+        return result;
+    }
     let stream = super::emitter_this_value(closure, this);
     register_listener(stream, event, cb, true);
     stream
@@ -135,6 +145,9 @@ pub(super) extern "C" fn ns_prepend_once_listener2(
     event: f64,
     cb: f64,
 ) -> f64 {
+    if let Some(result) = on_client_request(this.as_f64(), "prependOnceListener", &[event, cb]) {
+        return result;
+    }
     let stream = super::emitter_this_value(closure, this);
     register_once(
         stream,
@@ -150,6 +163,9 @@ pub(super) extern "C" fn ns_remove_listener2(
     event: f64,
     cb: f64,
 ) -> f64 {
+    if let Some(result) = on_client_request(this.as_f64(), "removeListener", &[event, cb]) {
+        return result;
+    }
     let stream = super::emitter_this_value(closure, this);
     remove_stream_listener_for_event(stream, event, cb);
     stream
@@ -252,6 +268,9 @@ pub(super) extern "C" fn ns_listener_count(
     event: f64,
     listener: f64,
 ) -> f64 {
+    if let Some(result) = on_client_request(this.as_f64(), "listenerCount", &[event, listener]) {
+        return result;
+    }
     let stream = super::emitter_this_value(closure, this);
     let listener_value = JSValue::from_bits(listener.to_bits());
     if listener_value.is_undefined() || listener_value.is_null() {
@@ -301,6 +320,9 @@ pub(super) extern "C" fn ns_event_names(
     closure: *const ClosureHeader,
     this: crate::closure::JsThis,
 ) -> f64 {
+    if let Some(result) = on_client_request(this.as_f64(), "eventNames", &[]) {
+        return result;
+    }
     let stream = super::emitter_this_value(closure, this);
     f64::from_bits(JSValue::pointer(stream_event_names_array(stream) as *const u8).bits())
 }
@@ -315,6 +337,9 @@ pub(super) extern "C" fn ns_listeners(
     this: crate::closure::JsThis,
     event: f64,
 ) -> f64 {
+    if let Some(result) = on_client_request(this.as_f64(), "listeners", &[event]) {
+        return result;
+    }
     let stream = super::emitter_this_value(closure, this);
     f64::from_bits(
         JSValue::pointer(stream_listeners_array_for_event(stream, event, false) as *const u8)
@@ -327,6 +352,9 @@ pub(super) extern "C" fn ns_raw_listeners(
     this: crate::closure::JsThis,
     event: f64,
 ) -> f64 {
+    if let Some(result) = on_client_request(this.as_f64(), "rawListeners", &[event]) {
+        return result;
+    }
     let stream = super::emitter_this_value(closure, this);
     f64::from_bits(
         JSValue::pointer(stream_listeners_array_for_event(stream, event, true) as *const u8).bits(),

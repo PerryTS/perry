@@ -148,7 +148,7 @@ fn is_construct_before_call_native_class(module: &str, method: &str) -> bool {
     (module == "http"
         && matches!(
             method,
-            "ServerResponse" | "OutgoingMessage" | "IncomingMessage"
+            "ClientRequest" | "ServerResponse" | "OutgoingMessage" | "IncomingMessage"
         ))
         || (matches!(module, "http" | "https") && method == "Agent")
 }
@@ -434,6 +434,63 @@ pub(crate) fn alias_forward_method_call(
             result
         },
     )
+}
+
+/// An emitter method on an instance of a program's subclass of
+/// `http.ClientRequest`: the listeners are those of the request behind it.
+pub(crate) fn on_client_request(receiver: f64, method: &str, args: &[f64]) -> Option<f64> {
+    const CLIENT_REQUEST: u8 = 3;
+    let (handle, _) = alias_handle_for_object(receiver)?;
+    let probe = super::class_registry::http_client_handle_kind_probe()?;
+    // SAFETY: the probe only looks the id up.
+    if unsafe { probe((handle.to_bits() & crate::value::POINTER_MASK) as i64) } != CLIENT_REQUEST {
+        return None;
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let receiver = scope.root_nanbox_f64(receiver);
+    // The whole method call: some of these the request inherits.
+    // SAFETY: live values, which the call roots.
+    let result = unsafe {
+        super::js_native_call_method(
+            handle,
+            method.as_ptr().cast(),
+            method.len(),
+            args.as_ptr(),
+            args.len(),
+        )
+    };
+    Some(if result.to_bits() == handle.to_bits() {
+        receiver.get_nanbox_f64()
+    } else {
+        result
+    })
+}
+
+/// The receiver a prototype method dispatches on: a live server's numeric
+/// handle, or a heap object carrying a native response or request payload.
+pub(super) fn native_receiver(receiver: f64) -> Option<f64> {
+    let v = JSValue::from_bits(receiver.to_bits());
+    if v.is_handle() {
+        return Some(receiver);
+    }
+    // An instance of a program's subclass of `ClientRequest`.
+    if let Some((handle, _)) = alias_handle_for_object(receiver) {
+        return Some(handle);
+    }
+    let obj = crate::object::field_get_set::runtime_read_site::object_receiver(receiver)?;
+    // SAFETY: a live ordinary object.
+    let attached = unsafe { crate::native_payload::payload_cell_of_object(obj) }.is_some();
+    (attached
+        || response_state_without_payload(obj).is_some()
+        || crate::node_stream::js_node_http_request_lean_flags(receiver).to_bits()
+            != crate::value::TAG_UNDEFINED)
+        .then_some(receiver)
+}
+
+/// The caller already ruled out an attached payload on this live receiver.
+pub(super) fn response_state_without_payload(obj: *mut crate::ObjectHeader) -> Option<u64> {
+    crate::node_stream::response_own_state(obj)
+        .filter(|bits| !matches!(*bits, crate::value::TAG_HOLE | crate::value::TAG_UNDEFINED))
 }
 
 /// Run the registered extension constructor with a rooted receiver.
