@@ -18,6 +18,8 @@ mod define_symbol_property;
 mod descriptor_helpers;
 #[cfg(test)]
 mod descriptor_snapshot_tests;
+#[cfg(test)]
+mod force_store_lookup_tests;
 mod from_entries;
 pub(crate) mod has_own;
 mod host_prototype;
