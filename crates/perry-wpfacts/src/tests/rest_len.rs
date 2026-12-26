@@ -31,9 +31,18 @@ fn arms(body: &str) -> (bool, bool) {
 
 #[test]
 fn one_caller_decides_the_arm() {
-    assert_eq!(arms(&format!("{F} const r = f(0); console.log(r.a);")), (true, false));
-    assert_eq!(arms(&format!("{F} const r = f(0, 1); console.log(r.a);")), (false, true));
-    assert_eq!(arms(&format!("{F} const r = f(); console.log(r.a);")), (false, true));
+    assert_eq!(
+        arms(&format!("{F} const r = f(0); console.log(r.a);")),
+        (true, false)
+    );
+    assert_eq!(
+        arms(&format!("{F} const r = f(0, 1); console.log(r.a);")),
+        (false, true)
+    );
+    assert_eq!(
+        arms(&format!("{F} const r = f(); console.log(r.a);")),
+        (false, true)
+    );
     // The three.js shape: an arrow, the argument an array literal.
     assert_eq!(
         arms(
@@ -48,7 +57,12 @@ fn one_caller_decides_the_arm() {
 fn callers_of_one_run_open_both_arms() {
     let m = "class C { m(...p: any[]): any { if (p.length === 1) { return new A(); } else { return new B(); } } }
              const c = new C();";
-    assert_eq!(arms(&format!("{m} const r = c.m(0); c.m(0, 1); console.log(r.a);")), (true, true));
+    assert_eq!(
+        arms(&format!(
+            "{m} const r = c.m(0); c.m(0, 1); console.log(r.a);"
+        )),
+        (true, true)
+    );
     // A caller found while solving: through a callback.
     assert_eq!(
         arms(&format!(
@@ -56,19 +70,37 @@ fn callers_of_one_run_open_both_arms() {
         )),
         (true, true)
     );
-    assert_eq!(arms(&format!("{m} const r = c.m(0); console.log(r.a);")), (true, false));
+    assert_eq!(
+        arms(&format!("{m} const r = c.m(0); console.log(r.a);")),
+        (true, false)
+    );
 }
 
 #[test]
 fn formal_parameters_come_first() {
     let g = "function g(x: any, y: any, ...p: any[]): any { if (p.length === 1) { return new A(); } else { return new B(); } }";
-    assert_eq!(arms(&format!("{g} const r = g(0, 1, 2); console.log(r.a);")), (true, false));
-    assert_eq!(arms(&format!("{g} const r = g(0); console.log(r.a);")), (false, true));
-    assert_eq!(arms(&format!("{g} const r = g(0, 1, 2, 3); console.log(r.a);")), (false, true));
+    assert_eq!(
+        arms(&format!("{g} const r = g(0, 1, 2); console.log(r.a);")),
+        (true, false)
+    );
+    assert_eq!(
+        arms(&format!("{g} const r = g(0); console.log(r.a);")),
+        (false, true)
+    );
+    assert_eq!(
+        arms(&format!("{g} const r = g(0, 1, 2, 3); console.log(r.a);")),
+        (false, true)
+    );
     // A default value takes no argument away.
     let h = "function h(x: any = 7, ...p: any[]): any { if (p.length === 1) { return new A(); } else { return new B(); } }";
-    assert_eq!(arms(&format!("{h} const r = h(undefined, 0); console.log(r.a);")), (true, false));
-    assert_eq!(arms(&format!("{h} const r = h(); console.log(r.a);")), (false, true));
+    assert_eq!(
+        arms(&format!("{h} const r = h(undefined, 0); console.log(r.a);")),
+        (true, false)
+    );
+    assert_eq!(
+        arms(&format!("{h} const r = h(); console.log(r.a);")),
+        (false, true)
+    );
 }
 
 /// Calls that state no argument list keep the arm the program takes.
@@ -189,9 +221,11 @@ fn an_integer_literal_compare_keeps_every_true_arm() {
         assert!(if one { a } else { b }, "{x}: arms ({a}, {b})");
     }
     // `-0 === 0` (6.1.6.1.13 Number::equal).
-    let (a, b) = arms("const z: any = -0; const r = z === 0 ? new A() : new B(); console.log(r.a);");
+    let (a, b) =
+        arms("const z: any = -0; const r = z === 0 ? new A() : new B(); console.log(r.a);");
     assert!(a, "-0: arms ({a}, {b})");
-    let (a, b) = arms("const z: any = 0 * -1; const r = 0 !== z ? new B() : new A(); console.log(r.a);");
+    let (a, b) =
+        arms("const z: any = 0 * -1; const r = 0 !== z ? new B() : new A(); console.log(r.a);");
     assert!(a, "0 * -1: arms ({a}, {b})");
 }
 
@@ -229,11 +263,15 @@ fn an_arrow_called_by_name_from_other_functions_is_exact() {
     }
     // Two callers with one and two arguments: each call its own arm.
     assert_eq!(
-        arms(&format!("{array} const r = array([1]); array('vec3', 2); console.log(r.a);")),
+        arms(&format!(
+            "{array} const r = array([1]); array('vec3', 2); console.log(r.a);"
+        )),
         (true, false)
     );
     assert_eq!(
-        arms(&format!("{array} const r = array('vec3', 2); array([1]); console.log(r.a);")),
+        arms(&format!(
+            "{array} const r = array('vec3', 2); array([1]); console.log(r.a);"
+        )),
         (false, true)
     );
 }
@@ -253,7 +291,10 @@ fn an_integer_compare_never_closes_the_arm_the_program_takes() {
         );
         for (form, src) in [("called", called), ("in place", in_place)] {
             let (a, b) = arms(&src);
-            assert!(if *eq { a } else { b }, "{form}: {setup} {x} === {k}: arms ({a}, {b})");
+            assert!(
+                if *eq { a } else { b },
+                "{form}: {setup} {x} === {k}: arms ({a}, {b})"
+            );
             if a && b {
                 inexact += 1;
                 eprintln!("R-INT-EQ both arms ({form}): {setup} {x} === {k}");
@@ -266,7 +307,13 @@ fn an_integer_compare_never_closes_the_arm_the_program_takes() {
 /// A value from outside the program opens both arms.
 #[test]
 fn an_unknown_operand_opens_both_arms() {
-    for x in ["ext()", "ext().length", "Math.random() < 0.5 ? 1 : 2", "Math.floor(Math.random() * 3)", "Date.now() % 2"] {
+    for x in [
+        "ext()",
+        "ext().length",
+        "Math.random() < 0.5 ? 1 : 2",
+        "Math.floor(Math.random() * 3)",
+        "Date.now() % 2",
+    ] {
         let got = arms(&format!(
             "declare function ext(): any;\nconst x: any = {x}; let r: any; if (x === 1) {{ r = new A(); }} else {{ r = new B(); }}\nconsole.log(r.a);"
         ));

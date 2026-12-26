@@ -515,7 +515,9 @@ fn array_use(c: &Cons, m: &Model) -> Use {
         // `pop`'s move of the length; a permutation's is rejected at its
         // receiver (`Model::arr_permuted`).
         Cons::LenIndex { .. } => op("pop".into()),
-        Cons::LenPermuted { .. } | Cons::CopyLen { .. } | Cons::RestLen { .. } => Use::Reject(R6Store("[index]".into())),
+        Cons::LenPermuted { .. } | Cons::CopyLen { .. } | Cons::RestLen { .. } => {
+            Use::Reject(R6Store("[index]".into()))
+        }
         Cons::TopSink { .. }
         | Cons::TopIfAny { .. }
         | Cons::RequireSpec { .. }
