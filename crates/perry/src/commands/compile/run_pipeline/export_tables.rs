@@ -9,6 +9,17 @@ mod function_reexports;
 mod module_reexports;
 mod object_literal_writes;
 
+/// The entries of `table` for the exports of `module`, in name order.
+fn of_module<'t, V>(
+    table: &'t BTreeMap<(String, String), V>,
+    module: &'t str,
+) -> impl Iterator<Item = (&'t String, &'t V)> {
+    table
+        .range((module.to_owned(), String::new())..)
+        .take_while(move |((path, _), _)| path == module)
+        .map(|((_, name), value)| (name, value))
+}
+
 /// The export tables codegen reads; class entries borrow the final HIR.
 pub(super) struct ExportTables<'a> {
     pub(super) exported_classes: BTreeMap<(String, String), &'a perry_hir::Class>,

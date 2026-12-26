@@ -2,6 +2,7 @@
 //! counts, rest parameters, return types and async-ness.
 
 use super::super::*;
+use super::of_module;
 
 pub(super) fn propagate_return_types<'a>(
     ctx: &CompilationContext,
@@ -20,14 +21,12 @@ pub(super) fn propagate_return_types<'a>(
                             resolve_import_with_context(source, path, &ctx)
                         {
                             let source_path_str = resolved_source.to_string_lossy().to_string();
-                            for ((src_path, func_name), return_type) in
-                                exported_func_return_types.iter()
+                            for (func_name, return_type) in
+                                of_module(exported_func_return_types, &source_path_str)
                             {
-                                if src_path == &source_path_str {
-                                    let key = (path_str.clone(), func_name.clone());
-                                    if !exported_func_return_types.contains_key(&key) {
-                                        new_func_entries.push((key.clone(), return_type.clone()));
-                                    }
+                                let key = (path_str.clone(), func_name.clone());
+                                if !exported_func_return_types.contains_key(&key) {
+                                    new_func_entries.push((key, return_type.clone()));
                                 }
                             }
                         }
@@ -41,14 +40,11 @@ pub(super) fn propagate_return_types<'a>(
                             resolve_import_with_context(source, path, &ctx)
                         {
                             let source_path_str = resolved_source.to_string_lossy().to_string();
-                            for ((src_path, func_name), return_type) in
-                                exported_func_return_types.iter()
-                            {
-                                if src_path == &source_path_str && func_name == imported {
-                                    let key = (path_str.clone(), exported.clone());
-                                    if !exported_func_return_types.contains_key(&key) {
-                                        new_func_entries.push((key.clone(), return_type.clone()));
-                                    }
+                            let source_key = (source_path_str, imported.clone());
+                            if let Some(return_type) = exported_func_return_types.get(&source_key) {
+                                let key = (path_str.clone(), exported.clone());
+                                if !exported_func_return_types.contains_key(&key) {
+                                    new_func_entries.push((key, return_type.clone()));
                                 }
                             }
                         }
@@ -147,23 +143,22 @@ pub(super) fn propagate_signatures<'a>(
                             resolve_import_with_context(source, path, &ctx)
                         {
                             let source_path_str = resolved_source.to_string_lossy().to_string();
-                            for ((src_path, func_name), &param_count) in
-                                exported_func_param_counts.iter()
+                            for (func_name, &param_count) in
+                                of_module(exported_func_param_counts, &source_path_str)
                             {
-                                if src_path == &source_path_str {
-                                    let key = (path_str.clone(), func_name.clone());
-                                    if !exported_func_param_counts.contains_key(&key) {
-                                        let has_rest = exported_func_has_rest
-                                            .get(&(src_path.clone(), func_name.clone()))
-                                            .copied()
-                                            .unwrap_or(false);
-                                        new_func_entries.entry(key).or_insert((
-                                            param_count,
-                                            has_rest,
-                                            (src_path.clone(), func_name.clone()),
-                                            false,
-                                        ));
-                                    }
+                                let key = (path_str.clone(), func_name.clone());
+                                if !exported_func_param_counts.contains_key(&key) {
+                                    let source_key = (source_path_str.clone(), func_name.clone());
+                                    let has_rest = exported_func_has_rest
+                                        .get(&source_key)
+                                        .copied()
+                                        .unwrap_or(false);
+                                    new_func_entries.entry(key).or_insert((
+                                        param_count,
+                                        has_rest,
+                                        source_key,
+                                        false,
+                                    ));
                                 }
                             }
                         }
@@ -177,28 +172,19 @@ pub(super) fn propagate_signatures<'a>(
                             resolve_import_with_context(source, path, &ctx)
                         {
                             let source_path_str = resolved_source.to_string_lossy().to_string();
-                            for ((src_path, func_name), &param_count) in
-                                exported_func_param_counts.iter()
+                            let source_key = (source_path_str, imported.clone());
+                            if let Some(&param_count) = exported_func_param_counts.get(&source_key)
                             {
-                                if src_path == &source_path_str && func_name == imported {
-                                    let key = (path_str.clone(), exported.clone());
-                                    if !exported_func_param_counts.contains_key(&key)
-                                        || star_keys.contains(&key)
-                                    {
-                                        let has_rest = exported_func_has_rest
-                                            .get(&(src_path.clone(), func_name.clone()))
-                                            .copied()
-                                            .unwrap_or(false);
-                                        new_func_entries.insert(
-                                            key,
-                                            (
-                                                param_count,
-                                                has_rest,
-                                                (src_path.clone(), func_name.clone()),
-                                                true,
-                                            ),
-                                        );
-                                    }
+                                let key = (path_str.clone(), exported.clone());
+                                if !exported_func_param_counts.contains_key(&key)
+                                    || star_keys.contains(&key)
+                                {
+                                    let has_rest = exported_func_has_rest
+                                        .get(&source_key)
+                                        .copied()
+                                        .unwrap_or(false);
+                                    new_func_entries
+                                        .insert(key, (param_count, has_rest, source_key, true));
                                 }
                             }
                         }

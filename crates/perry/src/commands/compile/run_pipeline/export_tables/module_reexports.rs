@@ -22,15 +22,16 @@ pub(super) fn propagate<'a>(
     // got the intermediate module's zero-arg getter wrapped as a function.
     // Names a module exports explicitly are never recorded here: those
     // shadow `export *` and must not be overwritten.
-    let mut star_export_sources: BTreeMap<(String, String), String> = BTreeMap::new();
+    // By module, then name.
+    let mut star_export_sources: HashMap<String, HashMap<String, String>> = HashMap::new();
     // Names each module exports by its own `export { .. }` / `export { .. }
     // from` / `export * as ns`. Those shadow every `export *`; the explicit
     // re-export forms only reach `all_module_exports` inside the loop below,
     // so a star must not claim them in the meantime (and then fight the
     // explicit entry forever).
-    let mut explicit_exports: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut explicit_exports: HashMap<&Path, HashSet<&str>> = HashMap::new();
     for (path, hir_module) in native_modules {
-        let path_str = path.to_string_lossy().to_string();
+        let explicit = explicit_exports.entry(path.as_path()).or_default();
         for export in &hir_module.exports {
             let name = match export {
                 // A type-only `export { T }` is erased; it shadows nothing.
@@ -44,7 +45,7 @@ pub(super) fn propagate<'a>(
                 perry_hir::Export::NamespaceReExport { name, .. } => name,
                 perry_hir::Export::ExportAll { .. } => continue,
             };
-            explicit_exports.insert((path_str.clone(), name.clone()));
+            explicit.insert(name.as_str());
         }
     }
     loop {
@@ -59,6 +60,7 @@ pub(super) fn propagate<'a>(
             Vec::new();
         for (path, hir_module) in native_modules {
             let path_str = path.to_string_lossy().to_string();
+            let explicit = &explicit_exports[path.as_path()];
             for export in &hir_module.exports {
                 match export {
                     perry_hir::Export::ExportAll { source } => {
@@ -68,6 +70,11 @@ pub(super) fn propagate<'a>(
                             let source_path_str = resolved_source.to_string_lossy().to_string();
                             if let Some(source_exports) = all_module_exports.get(&source_path_str) {
                                 let current_exports = all_module_exports.get(&path_str);
+                                let current_origin_names =
+                                    all_module_export_origin_names.get(&path_str);
+                                let source_origin_names =
+                                    all_module_export_origin_names.get(&source_path_str);
+                                let star_sources = star_export_sources.get(&path_str);
                                 for (name, origin) in source_exports {
                                     // ESM semantics: `export * from "src"`
                                     // re-exports every named export EXCEPT
@@ -80,14 +87,13 @@ pub(super) fn propagate<'a>(
                                     if name == "default" {
                                         continue;
                                     }
-                                    let star_key = (path_str.clone(), name.clone());
                                     let current = current_exports.and_then(|e| e.get(name));
-                                    let claimed_by = star_export_sources.get(&star_key);
+                                    let claimed_by = star_sources.and_then(|s| s.get(name));
                                     // A name this module already exports
                                     // explicitly (or that another `export *`
                                     // claimed first) is not this star's to
                                     // supply.
-                                    let owned_here = !explicit_exports.contains(&star_key)
+                                    let owned_here = !explicit.contains(name.as_str())
                                         && match claimed_by {
                                             Some(claimed) => claimed == &source_path_str,
                                             None => current.is_none(),
@@ -102,16 +108,12 @@ pub(super) fn propagate<'a>(
                                     // foo } from './x.js'`), propagate
                                     // the deeper origin name across this
                                     // transitive hop.
-                                    let deep_origin_name = all_module_export_origin_names
-                                        .get(&source_path_str)
+                                    let deep_origin_name = source_origin_names
                                         .and_then(|m| m.get(name))
-                                        .cloned()
-                                        .unwrap_or_else(|| name.clone());
-                                    let current_origin_name = all_module_export_origin_names
-                                        .get(&path_str)
+                                        .unwrap_or(name);
+                                    let current_origin_name = current_origin_names
                                         .and_then(|m| m.get(name))
-                                        .cloned()
-                                        .unwrap_or_else(|| name.clone());
+                                        .unwrap_or(name);
                                     // #11275: re-copy whenever the source's
                                     // entry has moved on since we copied it.
                                     if current != Some(origin)
@@ -121,7 +123,7 @@ pub(super) fn propagate<'a>(
                                             path_str.clone(),
                                             name.clone(),
                                             origin.clone(),
-                                            deep_origin_name,
+                                            deep_origin_name.clone(),
                                             Some(source_path_str.clone()),
                                         ));
                                     }
@@ -237,7 +239,9 @@ pub(super) fn propagate<'a>(
                 // offering the same name is the ambiguous case ESM drops,
                 // and letting it overwrite would never reach a fixpoint.
                 let claimed = star_export_sources
-                    .entry((module_path.clone(), name.clone()))
+                    .entry(module_path.clone())
+                    .or_default()
+                    .entry(name.clone())
                     .or_insert_with(|| star_source.clone());
                 if *claimed != star_source {
                     continue;
