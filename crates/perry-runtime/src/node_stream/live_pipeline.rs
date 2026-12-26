@@ -636,6 +636,11 @@ fn join(
     if eos::flag_of(sink, crate::runtime_state_key!(b"writableNeedDrain")) == Some(true) {
         pause_source(&pair);
     } else {
+        if !announced {
+            // An iterable is asked in the tick of `pipeline()`, as node: the
+            // stream it reads may be flowing by the next one.
+            read_ahead(source.get_nanbox_f64(), 0.0);
+        }
         call_method(
             source.get_nanbox_f64(),
             crate::runtime_state_key!(b"resume"),

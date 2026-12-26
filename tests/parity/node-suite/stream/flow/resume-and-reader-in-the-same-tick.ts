@@ -17,6 +17,11 @@ const readers: Record<string, (stream: any, log: string[]) => void> = {
   pipe(stream, log) { stream.resume(); stream.pipe(sink(log, "")); },
   "two pipes"(stream, log) { stream.pipe(sink(log, "1")); stream.pipe(sink(log, "2")); },
   pipeline(stream, log) { stream.resume(); pipeline(stream, sink(log, ""), (error) => log.push(error ? "failed" : "ok")); },
+  "pipeline with a function"(stream, log) {
+    stream.resume();
+    const mark = async function* (source: any) { for await (const chunk of source) yield chunk + "!"; };
+    pipeline(stream, mark, sink(log, ""), (error) => log.push(error ? "failed" : "ok"));
+  },
   "for await"(stream, log) {
     stream.resume();
     (async () => { for await (const chunk of stream) log.push(`${chunk}`); log.push("done"); })();
