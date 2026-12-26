@@ -537,19 +537,32 @@ fn requested_paths(ctx: &CompilationContext, path: &Path, include_deferred: bool
     ordered
 }
 
-/// Require rejects the graph by its executable static edges, never annotations.
-pub(super) fn graph_has_tla(ctx: &CompilationContext, path: &Path) -> bool {
-    fn visit(ctx: &CompilationContext, path: &Path, seen: &mut HashSet<PathBuf>) -> bool {
-        if !seen.insert(path.to_owned()) {
-            return false;
-        }
-        let Some(module) = ctx.native_modules.get(path) else {
-            return false;
-        };
-        module.has_top_level_await
-            || static_requested_paths(ctx, path)
-                .iter()
-                .any(|dep| visit(ctx, dep, seen))
+/// The modules whose static requests lead to a module with top-level await,
+/// those modules included; empty exactly when the program has none. Require
+/// rejects such a graph by its executable static edges, never annotations.
+pub(super) fn modules_reaching_tla(ctx: &CompilationContext) -> HashSet<PathBuf> {
+    let modules = ctx.native_modules.iter();
+    let awaiting = modules.filter(|(_, module)| module.has_top_level_await);
+    let mut pending: Vec<PathBuf> = awaiting.map(|(path, _)| path.clone()).collect();
+    if pending.is_empty() {
+        return HashSet::new();
     }
-    visit(ctx, path, &mut HashSet::new())
+    let mut requested_by: HashMap<PathBuf, Vec<&PathBuf>> = HashMap::new();
+    for path in ctx.native_modules.keys() {
+        for target in static_requested_paths(ctx, path) {
+            requested_by.entry(target).or_default().push(path);
+        }
+    }
+    let mut reaching = HashSet::new();
+    while let Some(path) = pending.pop() {
+        // Taken out, so a cycle ends.
+        let importers = requested_by.remove(&path).unwrap_or_default();
+        pending.extend(importers.into_iter().cloned());
+        reaching.insert(path);
+    }
+    reaching
 }
+
+#[cfg(test)]
+#[path = "init_order_tests.rs"]
+mod tests;
