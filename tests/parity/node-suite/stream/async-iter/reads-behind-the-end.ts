@@ -416,3 +416,21 @@ for (const [name, make] of ready) {
     await show(`${name}: ${plan}`, answers, stream);
   }
 }
+
+// A source that fails in the tick of destroy(), and one that fails later.
+for (const delay of [0, 15]) {
+  for (const reason of [undefined, new Error("cut")]) {
+    const stream = Readable.from((async function* () {
+      yield "a";
+      if (delay) await wait(delay);
+      throw new Error("fail");
+    })());
+    stream.on("error", () => {});
+    const iterator = iterate(stream);
+    const answers = [iterator.next()];
+    await wait(4);
+    answers.push(iterator.next());
+    stream.destroy(reason);
+    await show(`fails after ${delay} ms, destroy(${reason ?? ""})`, answers, stream);
+  }
+}

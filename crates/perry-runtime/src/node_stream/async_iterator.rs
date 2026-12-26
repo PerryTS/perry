@@ -64,7 +64,8 @@ use crate::promise::then::finally_cleanup_reject as ns_readable_iterator_chunk_r
 const READ_PROMISE: u32 = 1;
 
 /// `true` for a source that answered without a promise: a later `destroy()` does
-/// not cut the read. The stream keeps it as its [`Slot::SourceRead`].
+/// not cut the read. The stream keeps it as its [`Slot::SourceRead`]. `false`
+/// once a tick went by since `destroy()`, see [`note_destroy`].
 const READ_SYNC: u32 = 2;
 
 fn promise_ptr(value: f64) -> *mut crate::promise::Promise {
@@ -247,6 +248,18 @@ extern "C" fn ns_readable_source_iterator_rejected(
     let key = crate::runtime_state_key!(READABLE_ITERATOR_STREAM_KEY);
     let stream = get_hidden_value(iterator.get_nanbox_f64(), key)
         .map(|stream| scope.root_nanbox_f64(stream));
+    // node asks ahead from the first chunk on.
+    let first = !iterator_has_yielded(iterator.get_nanbox_f64())
+        && stream
+            .as_ref()
+            .is_some_and(|stream| stream_destroyed(stream.get_nanbox_f64()));
+    let late = stream
+        .as_ref()
+        .and_then(|stream| get_hidden_value(stream.get_nanbox_f64(), Slot::SourceRead))
+        .is_some_and(|read| {
+            let read = raw_ptr_from_value(read) as *const ClosureHeader;
+            js_closure_get_capture_f64(read, READ_SYNC).to_bits() == TAG_FALSE
+        });
     let waited = stream
         .as_ref()
         .is_none_or(|stream| source_answered(closure, stream.get_nanbox_f64()));
@@ -257,7 +270,7 @@ extern "C" fn ns_readable_source_iterator_rejected(
     iterator_mark_done(iterator.get_nanbox_f64());
     iterator_set_stream_ended(iterator.get_nanbox_f64());
     if let Some(stream) = &stream {
-        if stream_destroyed(stream.get_nanbox_f64()) {
+        if first || late {
             // What `destroy()` said stays the reason.
             let error = errored_value(stream.get_nanbox_f64());
             reason.set_nanbox_f64(error.unwrap_or_else(pipeline_premature_close_error));
@@ -1105,6 +1118,28 @@ pub(super) fn settle_iterator_return_value(value: f64) -> bool {
     pending()
 }
 
+/// node asks ahead, so it knows by `destroy()` of a failure that the source
+/// gives here in the same tick. One that comes later says nothing.
+pub(super) fn note_destroy(stream: f64) {
+    if source_read(stream).is_none() {
+        return;
+    }
+    let Some(reaction) = get_hidden_value(stream, Slot::SourceRead) else {
+        return;
+    };
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let reaction = scope.root_nanbox_f64(reaction);
+    let late = rooted_closure(&scope, crate::fn_info!(failure_is_late, 0), &[&reaction]);
+    crate::builtins::js_queue_next_tick(raw_ptr_from_value(late.get_nanbox_f64()) as i64);
+}
+
+extern "C" fn failure_is_late(closure: *const ClosureHeader, _this: crate::closure::JsThis) -> f64 {
+    let reaction = raw_ptr_from_value(js_closure_get_capture_f64(closure, 0));
+    let late = f64::from_bits(TAG_FALSE);
+    js_closure_set_capture_f64(reaction as *mut ClosureHeader, READ_SYNC, late);
+    f64::from_bits(TAG_UNDEFINED)
+}
+
 /// node asked a source without promises for the chunk behind the last one at
 /// once, so at `destroy()` it knows of an end that comes there.
 pub(super) fn ask_sync_source_for_end(stream: f64) {
@@ -1218,7 +1253,17 @@ extern "C" fn ns_readable_iterator_next(
         iterator.get_nanbox_f64(),
         crate::runtime_state_key!(READABLE_ITERATOR_STREAM_KEY),
     );
-    if let Some(last) = stream.and_then(|s| last_answer(iterator.get_nanbox_f64(), s)) {
+    let last = stream.and_then(|stream| {
+        last_answer(iterator.get_nanbox_f64(), stream).or_else(|| {
+            // Behind all that another iterator asked for before.
+            if iterator_is_done(iterator.get_nanbox_f64()) {
+                return None;
+            }
+            let [other, _] = source_read(stream)?;
+            last_answer(other, stream)
+        })
+    });
+    if let Some(last) = last {
         let next = crate::fn_info!(next_in_turn, 1);
         return queue_behind(iterator.get_nanbox_f64(), last, next);
     }
@@ -1445,13 +1490,7 @@ fn answer_of_over_stream(
     stream: &crate::gc::RuntimeHandle<'_>,
 ) -> Option<f64> {
     let destroyed = stream_destroyed(stream.get_nanbox_f64());
-    // Of a destroyed stream only an 'end' that was emitted counts.
-    let ended = if destroyed {
-        hidden_end_emitted_key()
-    } else {
-        hidden_ended_key()
-    };
-    let ended = has_truthy_hidden(stream.get_nanbox_f64(), ended);
+    let ended = has_truthy_hidden(stream.get_nanbox_f64(), hidden_ended_key());
     if !ended && !destroyed {
         return None;
     }

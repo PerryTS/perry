@@ -1112,6 +1112,7 @@ extern "C" fn from_destroy(
     // The iterator of a destroyed source rejects by itself; `return()` would
     // settle the read that waits for it as the end.
     if !super::pipeline::destroy_duplex_source(stream.get_nanbox_f64(), err.get_nanbox_f64()) {
+        super::super::async_iterator::note_destroy(stream.get_nanbox_f64());
         super::super::async_iterator::ask_sync_source_for_end(stream.get_nanbox_f64());
         super::super::async_iterator::call_source_iterator_return(stream.get_nanbox_f64());
     }
