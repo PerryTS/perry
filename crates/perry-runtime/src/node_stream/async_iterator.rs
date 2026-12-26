@@ -75,9 +75,10 @@ fn waiting_read(reaction: f64) -> Option<f64> {
         .then_some(read)
 }
 
-/// node closed the stream before its source answered: the oldest read gets the
-/// error and those behind it the end.
-fn cut_waiting_reads(stream: f64) {
+/// Answers the reads that wait for the source. When node `closed` the stream
+/// first the oldest gets the error. After `push(null)` they get what is
+/// buffered, and then the end.
+fn end_waiting_reads(stream: f64, closed: bool) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(stream);
     let mut reads = Vec::new();
@@ -91,25 +92,44 @@ fn cut_waiting_reads(stream: f64) {
     }
     // An iterator that ended has the answer of a read, which can still be on
     // its way to settle.
-    match iterator {
-        Some(iterator) if !iterator_stream_ended(iterator.get_nanbox_f64()) => {
-            iterator_mark_done(iterator.get_nanbox_f64());
-            iterator_set_stream_ended(iterator.get_nanbox_f64());
-        }
-        _ => return,
-    }
+    let Some(iterator) = iterator.filter(|i| !iterator_stream_ended(i.get_nanbox_f64())) else {
+        return;
+    };
     let pointer = |read: &crate::gc::RuntimeHandle<'_>| {
         crate::value::js_nanbox_get_pointer(read.get_nanbox_f64()) as *mut _
     };
-    if let Some(oldest) = reads.pop() {
+    if closed {
         let reason =
             errored_value(stream.get_nanbox_f64()).unwrap_or_else(pipeline_premature_close_error);
-        crate::promise::js_promise_reject(pointer(&oldest), reason);
+        let oldest = reads
+            .pop()
+            .map_or(std::ptr::null_mut(), |read| pointer(&read));
+        crate::promise::js_promise_reject(oldest, reason);
     }
+    let undefined = f64::from_bits(TAG_UNDEFINED);
     while let Some(read) = reads.pop() {
-        let end = iterator_result(f64::from_bits(TAG_UNDEFINED), true);
-        crate::promise::js_promise_resolve(pointer(&read), end);
+        let answer = if !closed && readable_chunks_nonempty(stream.get_nanbox_f64()) {
+            note_yield(iterator.get_nanbox_f64());
+            let chunk = read_stream_with_size_arg(stream.get_nanbox_f64(), undefined);
+            iterator_result(chunk, false)
+        } else {
+            iterator_result(undefined, true)
+        };
+        crate::promise::js_promise_resolve(pointer(&read), answer);
     }
+    if closed || !readable_chunks_nonempty(stream.get_nanbox_f64()) {
+        iterator_mark_done(iterator.get_nanbox_f64());
+        iterator_set_stream_ended(iterator.get_nanbox_f64());
+    }
+    if !closed && iterator_is_done(iterator.get_nanbox_f64()) {
+        schedule_readable_end(stream.get_nanbox_f64());
+        release_error_listener(iterator.get_nanbox_f64());
+    }
+}
+
+/// `push(null)` is the end for a read that waits for the source.
+pub(super) fn end_reads_at_eof(stream: f64) {
+    end_waiting_reads(stream, false);
 }
 
 extern "C" fn ns_readable_source_iterator_fulfilled(
@@ -122,6 +142,10 @@ extern "C" fn ns_readable_source_iterator_fulfilled(
     let rooted = scope.root_nanbox_f64(js_closure_get_capture_f64(closure, 0));
     let undefined = f64::from_bits(TAG_UNDEFINED);
     js_closure_set_capture_f64(closure as *mut _, READ_BEFORE, undefined);
+    if waiting_read(box_pointer(closure as *const u8)).is_none() {
+        // `end_waiting_reads` answered this read.
+        return undefined;
+    }
     let done = object_ptr_from_value(result.get_nanbox_f64()).is_none_or(|obj| {
         crate::value::js_is_truthy(unsafe { crate::runtime_state_key!(b"done").read_object(obj) })
             != 0
@@ -176,6 +200,7 @@ extern "C" fn ns_readable_source_iterator_rejected(
         // node asks for nothing after the end.
         return readable_iterator_done();
     }
+    let waits = waiting_read(box_pointer(closure as *const u8)).is_some();
     iterator_mark_done(iterator);
     iterator_set_stream_ended(iterator);
     if let Some(stream) = get_hidden_value(
@@ -184,6 +209,10 @@ extern "C" fn ns_readable_source_iterator_rejected(
     ) {
         call_source_iterator_return(stream);
         destroy_stream(stream, reason);
+    }
+    if !waits {
+        // `end_waiting_reads` answered this read: only the stream fails.
+        return f64::from_bits(TAG_UNDEFINED);
     }
     rejected_promise(reason)
 }
@@ -1071,7 +1100,7 @@ extern "C" fn source_closed(closure: *const ClosureHeader, _this: crate::closure
     let undefined = f64::from_bits(TAG_UNDEFINED);
     let stream = js_closure_get_capture_f64(closure, 0);
     set_hidden_value(stream, Slot::SourceReturn, undefined);
-    cut_waiting_reads(js_closure_get_capture_f64(closure, 0));
+    end_waiting_reads(js_closure_get_capture_f64(closure, 0), true);
     undefined
 }
 
@@ -1146,7 +1175,7 @@ extern "C" fn ns_readable_iterator_next(
             let fulfilled = scope.root_raw_mut_ptr(fulfilled);
             let rejected = js_closure_alloc(
                 crate::fn_info!(ns_readable_source_iterator_rejected, 1; with_declared(1)),
-                1,
+                2,
             );
             let rejected = scope.root_raw_mut_ptr(rejected);
             fulfilled.with_mut_ptr(|f| js_closure_set_capture_f64(f, 0, iterator.get_nanbox_f64()));
@@ -1165,6 +1194,9 @@ extern "C" fn ns_readable_iterator_next(
                 js_closure_set_capture_f64(f, READ_BEFORE, before);
                 let reaction = box_pointer(f as *const u8);
                 set_hidden_value(stream.get_nanbox_f64(), Slot::SourceRead, reaction);
+            });
+            rejected.with_mut_ptr(|r: *mut ClosureHeader| {
+                js_closure_set_capture_f64(r, READ_PROMISE, then.get_nanbox_f64());
             });
             return then.get_nanbox_f64();
         }
@@ -1805,9 +1837,11 @@ mod fifo_pending_tests {
         let iterator = build_readable_async_iterator(stream, true);
         let rejected = js_closure_alloc(
             crate::fn_info!(ns_readable_source_iterator_rejected, 1; with_declared(1)),
-            1,
+            2,
         );
         js_closure_set_capture_f64(rejected, 0, iterator);
+        let read = box_pointer(crate::promise::js_promise_new() as *const u8);
+        js_closure_set_capture_f64(rejected, READ_PROMISE, read);
 
         let result =
             ns_readable_source_iterator_rejected(rejected, crate::closure::JsThis::UNDEFINED, 7.0);

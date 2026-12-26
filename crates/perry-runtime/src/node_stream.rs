@@ -746,6 +746,10 @@ fn push_chunk(stream: f64, chunk: f64) -> f64 {
         // `readable` learns of it with or without data still buffered; its
         // `read()` then finds the end.
         queue_readable_event(stream);
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let rooted = scope.root_nanbox_f64(stream);
+        async_iterator::end_reads_at_eof(stream);
+        let stream = rooted.get_nanbox_f64();
         // A paused, unread request also waits for read(0). Scheduling the
         // generic end job here would suppress the HTTP tick at response finish.
         let flow = readable_flowing_value(stream);

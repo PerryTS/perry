@@ -271,3 +271,37 @@ for (const [name, wrap] of [["plain", (from: Readable) => from], ...wraps] as ty
   open();
   await show("first iterator", [running], stream);
 }
+
+// push() from outside ends the reads of a source that has not answered, and its
+// late answer changes nothing.
+for (const [name, wrap] of [["plain", (from: Readable) => from], ...wraps] as typeof wraps) {
+  for (const answer of ["none", "late chunk", "late error"]) {
+    for (const chunks of [[null], ["b", null]]) {
+      for (const leaves of [false, true]) {
+        let asked = 0;
+        const source: any = {
+          [Symbol.asyncIterator]: () => source,
+          async next() {
+            if (asked++ === 0) return { value: "a", done: false };
+            await (answer === "none" ? new Promise(() => {}) : wait(10));
+            if (answer === "late error") throw new Error("late");
+            return { value: "z", done: false };
+          },
+          return: answersEnd,
+        };
+        const from = Readable.from(source);
+        from.on("error", () => {});
+        const stream = wrap(from);
+        const iterator = iterate(stream);
+        await iterator.next();
+        const answers = reads(iterator, 2);
+        await wait(3);
+        if (leaves) answers.push(iterator.return());
+        for (const chunk of chunks) from.push(chunk);
+        const label = `${name}, push ${chunks}, answer ${answer}, ${leaves ? "return()" : "stays"}`;
+        await show(label, answers, stream);
+        await wait(12);
+      }
+    }
+  }
+}
