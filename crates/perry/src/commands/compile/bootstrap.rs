@@ -1691,4 +1691,5 @@ pub(super) fn dump_hir_for_debug(ctx: &CompilationContext, focus: Option<&str>) 
 #[cfg(test)]
 mod named_exports_tests;
 
+mod export_table;
 pub(super) mod named_exports;

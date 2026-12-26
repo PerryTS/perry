@@ -14,7 +14,7 @@ use anyhow::{bail, Result};
 use perry_hir::types::{LocalId, Type};
 use perry_hir::{Class, Expr, Function, Module, Stmt};
 
-use super::import_consts::ProgramScopes;
+use super::import_consts::{ProgramExports, ProgramScopes};
 use super::CompilationContext;
 
 const HELP: &str = "File-level variables belong to the main thread and are not shared with \
@@ -51,7 +51,7 @@ struct Reached<'a> {
 
 struct Reach<'a> {
     facts: HashMap<&'a Path, Facts<'a>>,
-    scopes: ProgramScopes,
+    exports: ProgramExports<'a>,
     /// Property names the program assigns: a method of that name may have been
     /// replaced, so a call of it is not resolved.
     assigned: HashSet<&'a str>,
@@ -141,9 +141,10 @@ pub(super) fn check(ctx: &CompilationContext, wasm: bool) -> Result<()> {
         });
         facts.insert(path.as_path(), facts_of_module);
     }
+    let scopes = ProgramScopes::of(ctx);
     let mut reach = Reach {
         facts,
-        scopes: ProgramScopes::of(ctx),
+        exports: scopes.exports(),
         assigned,
         maybe_plain,
         any_name,
@@ -370,7 +371,7 @@ impl<'a> Reach<'a> {
             );
         }
         if let Expr::ExternFuncRef { name, .. } = expr {
-            if let Some((path, local)) = self.scopes.import(at.path, name) {
+            if let Some((path, local)) = self.exports.import(at.path, name) {
                 let held = self
                     .facts
                     .get(path)
@@ -468,7 +469,7 @@ impl<'a> Reach<'a> {
                     }
                 }
                 Expr::ExternFuncRef { name, .. } => {
-                    let Some((path, local)) = self.scopes.import(at.path, name) else {
+                    let Some((path, local)) = self.exports.import(at.path, name) else {
                         return;
                     };
                     let Some((path, facts)) = self.facts.get_key_value(path) else {
@@ -597,7 +598,7 @@ impl<'a> Reach<'a> {
         if let Some(class) = own(facts.module, name) {
             return Some((path, class));
         }
-        let (owner, local) = self.scopes.import(path, name)?;
+        let (owner, local) = self.exports.import(path, name)?;
         let (owner, facts) = self.facts.get_key_value(owner)?;
         Some((owner, own(facts.module, local)?))
     }
