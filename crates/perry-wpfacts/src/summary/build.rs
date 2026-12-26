@@ -1854,7 +1854,7 @@ fn args_index_reads(
     a: NodeId,
     atoms: &[String],
     nodes: &[crate::model::Node],
-    labels: &[&'static str],
+    labels: &crate::model::Labels,
 ) -> Vec<(u32, NodeId, usize)> {
     let ix = |x: NodeId| (x != NO_NODE && x & SLOT != 0).then(|| (x & !SLOT) as usize);
     let Some(sl) = s.orig.iter().position(|&o| o == a) else {
