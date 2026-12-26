@@ -42,6 +42,8 @@ mod layout_tests;
 mod lower_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod thread_tests;
 
 /// The npm name and the compiler's own name of the memory package.
 pub fn is_memory_package(source: &str) -> bool {

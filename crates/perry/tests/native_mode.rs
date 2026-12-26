@@ -780,6 +780,62 @@ export function f(a: Int32Array, n: u32, i: number): number {
     }
 }
 
+/// Native functions that start threads: with a job and an array each, on one
+/// counter, from another thread, and on an array of the regular file that
+/// calls them.
+const THREADS: &str = include_str!("fixtures/native_threads/threads.ts");
+const THREADS_MAIN: &str = include_str!("fixtures/native_threads/main.ts");
+/// What Node prints for `main.ts`, where the threads run one after another:
+/// node --conditions=perry main.ts
+const THREADS_EXPECTED: &str = include_str!("fixtures/native_threads/expected.txt");
+
+#[test]
+fn threads_give_what_node_gives() {
+    let files = [("threads.ts", THREADS), ("main.ts", THREADS_MAIN)];
+    assert_eq!(run(&files), THREADS_EXPECTED);
+}
+
+#[test]
+fn a_debug_build_takes_no_program_with_threads() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let files = [("threads.ts", THREADS), ("main.ts", THREADS_MAIN)];
+    let compiled = compile_with(dir.path(), &files, &["--native-debug"]);
+    assert!(!compiled.status.success(), "{compiled:?}");
+    let message = String::from_utf8_lossy(&compiled.stderr);
+    assert!(
+        message.contains("`--native-debug` does not check programs with threads yet"),
+        "{message}"
+    );
+    assert!(message.contains("threads.ts:"), "{message}");
+}
+
+#[test]
+fn a_thread_starts_in_no_regular_function() {
+    let native = "\"use native\"
+import { join, thread } from \"@perryts/native\"
+import { note } from \"./regular.ts\"
+class Job { n: number = 0 }
+export function f(n: number): number {
+  const job = new Job()
+  join(thread(note, job))
+  return job.n + n
+}
+";
+    let message = refusal(&[
+        ("regular.ts", "export function note(job: object): void {}"),
+        ("native.ts", native),
+        (
+            "main.ts",
+            "import { f } from \"./native.ts\"\nconsole.log(f(1))",
+        ),
+    ]);
+    assert!(
+        message.contains("`note` is not a function of a native file, so no thread can start in it"),
+        "{message}"
+    );
+    assert!(message.contains("native.ts:7"), "{message}");
+}
+
 #[test]
 fn a_native_file_compiles_for_another_system() {
     let dir = tempfile::tempdir().expect("a directory");
@@ -800,4 +856,24 @@ fn a_native_file_compiles_for_another_system() {
         assert!(compiled.status.success(), "{target}: {output}");
         assert!(!output.contains("regular TypeScript"), "{target}: {output}");
     }
+}
+
+#[test]
+fn threads_compile_for_another_system_but_not_for_windows() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let files = [("threads.ts", THREADS), ("main.ts", THREADS_MAIN)];
+    let compiled = compile_with(
+        dir.path(),
+        &files,
+        &["--target", "linux-aarch64", "--no-link"],
+    );
+    let output = String::from_utf8_lossy(&compiled.stderr);
+    assert!(compiled.status.success(), "{output}");
+    let compiled = compile_with(dir.path(), &files, &["--target", "windows", "--no-link"]);
+    let output = String::from_utf8_lossy(&compiled.stderr);
+    assert!(!compiled.status.success(), "{output}");
+    assert!(
+        output.contains("`thread` and `join` of native files are not available for Windows yet"),
+        "{output}"
+    );
 }

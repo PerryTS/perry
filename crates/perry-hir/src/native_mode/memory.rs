@@ -1,5 +1,5 @@
-//! What the memory package gives native code: arrays, arenas, addresses and
-//! checked conversions.
+//! What the memory package gives native code: arrays, arenas, addresses,
+//! checked conversions and threads.
 
 use anyhow::Result;
 
@@ -169,6 +169,7 @@ impl Body<'_> {
         match self.file.memory_functions.get(name).map(String::as_str) {
             Some("alloc") => self.allocated_type(args),
             Some("arena") => Some(Scalar::Arena),
+            Some("thread") => Some(Scalar::Thread),
             Some("addressOf") => Some(Scalar::U64),
             Some("fromAddress") => match self.type_argument(args.first()?)? {
                 class @ Scalar::Pointer(_) => Some(class),
@@ -220,6 +221,7 @@ impl Body<'_> {
                     kind: Kind::Memory(Scalar::Arena),
                 }
             }
+            (Some("thread"), [run, job]) => self.start_thread(run, job)?,
             (Some("addressOf"), [memory]) => self.address_of(memory)?,
             (Some("fromAddress"), [ty, rest @ ..]) => self.from_address(ty, rest)?,
             (None, [value]) => match self.type_argument(callee) {
@@ -229,9 +231,64 @@ impl Body<'_> {
                 }
                 _ => return Ok(None),
             },
-            (Some("free") | None, _) => return Ok(None),
+            (Some("free" | "join") | None, _) => return Ok(None),
             _ => lower_bail!(self.span(), "`{name}` does not take these arguments"),
         }))
+    }
+
+    /// `thread(run, job)`: a new thread that calls `run(job)`. The program
+    /// stops if the system starts no thread.
+    fn start_thread(&mut self, run: &Expr, job: &Expr) -> Result<Typed> {
+        if self.is_debug() {
+            lower_bail!(
+                self.span(),
+                "`--native-debug` does not check programs with threads yet"
+            );
+        }
+        let target = match (self.callee(run), run) {
+            (Some(target), _) => target,
+            (None, Expr::ExternFuncRef { name, .. }) => lower_bail!(
+                self.span(),
+                "`{name}` is not a function of a native file, so no thread can start in it"
+            ),
+            (None, _) => lower_bail!(
+                self.span(),
+                "`thread` takes the name of a function that a native file declares at its \
+                 top level"
+            ),
+        };
+        let (Callee::Function(function), [Scalar::Pointer(class)], None) =
+            (target.0, target.1.params.as_slice(), target.1.result)
+        else {
+            lower_bail!(
+                self.span(),
+                "a thread starts in a function that takes one object of a native class and \
+                 returns nothing, such as `function run(job: Job): void`"
+            );
+        };
+        let job = self.typed(job, Scalar::Pointer(*class))?;
+        self.program.has_threads.set(true);
+        Ok(Typed {
+            value: call(Callee::StartThread(function), Some(Machine::Ptr), vec![job]),
+            kind: Kind::Memory(Scalar::Thread),
+        })
+    }
+
+    /// `join(thread)`: waits until the thread has returned.
+    pub(super) fn join(&mut self, args: &[Expr]) -> Result<(Value, Option<Scalar>)> {
+        let [thread] = args else {
+            lower_bail!(self.span(), "`join` takes one thread");
+        };
+        let thread = self.expr(thread, Use::Exact)?;
+        if thread.kind != Kind::Memory(Scalar::Thread) {
+            lower_bail!(
+                self.span(),
+                "`join` takes a thread, not a {}",
+                self.name(thread.kind)
+            );
+        }
+        self.program.has_threads.set(true);
+        Ok((call(Callee::JoinThread, None, vec![thread.value]), None))
     }
 
     /// `alloc(type, length)`, or `arena.alloc(type, length)`.

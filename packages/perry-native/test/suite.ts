@@ -5,9 +5,11 @@ import { finish } from "./check.ts"
 import { testErrors } from "./errors.ts"
 import { testMemory } from "./memory.ts"
 import { testNumbers } from "./numbers.ts"
+import { testThreads } from "./threads.ts"
 
 testNumbers()
 testMemory()
 testAddresses()
 testErrors()
+testThreads()
 finish()

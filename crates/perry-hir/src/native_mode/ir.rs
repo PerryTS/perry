@@ -52,6 +52,9 @@ pub enum Scalar {
     Structs(u32),
     /// The address of an arena, or null.
     Arena,
+    /// A thread as the system names it, which is as wide as an address, or
+    /// null.
+    Thread,
 }
 
 impl Scalar {
@@ -69,6 +72,7 @@ impl Scalar {
             "f32" => Scalar::F32,
             "f64" => Scalar::F64,
             "Arena" => Scalar::Arena,
+            "Thread" => Scalar::Thread,
             _ => return None,
         })
     }
@@ -83,7 +87,7 @@ impl Scalar {
             Scalar::U64 | Scalar::I64 => Machine::I64,
             Scalar::F32 => Machine::F32,
             Scalar::F64 => Machine::F64,
-            Scalar::Pointer(_) | Scalar::Arena => Machine::Ptr,
+            Scalar::Pointer(_) | Scalar::Arena | Scalar::Thread => Machine::Ptr,
             Scalar::Numbers(_) | Scalar::Structs(_) => Machine::Array,
         }
     }
@@ -266,6 +270,11 @@ pub enum Callee {
     FreeArena,
     /// To, from and bytes, which may overlap.
     Move,
+    /// A new thread that calls this function of the program with the one
+    /// argument, an object. The only place where a function is an address.
+    StartThread(u32),
+    /// Waits until a thread has returned.
+    JoinThread,
     /// An address and the bytes used from there: the address, once they are
     /// known to be in memory that was not freed. Only in a debug build.
     CheckMemory,
@@ -427,6 +436,8 @@ pub struct NativeModule {
     /// the calls that allocate, free or check memory have such a number, from
     /// 1 on, as their last argument.
     pub sites: Option<Vec<String>>,
+    /// Some function starts a thread or waits for one.
+    pub has_threads: bool,
     /// The C header of a library, when the files are compiled to one.
     pub header: Option<String>,
 }

@@ -4,6 +4,7 @@ use perry_hir::native_mode::ir::{
     Access, Atomic, BinaryOp, Callee, Cast, Compare, FieldId, Function, Global, Intrinsic, JumpId,
     Machine, NativeModule, Scalar, Stmt, Value,
 };
+use std::collections::BTreeSet;
 use std::fmt::Write;
 
 #[path = "native_mode/debug.rs"]
@@ -120,6 +121,7 @@ pub fn emit(module: &NativeModule, triple: &str) -> String {
     let mut to_int32 = false;
     let mut has_arenas = false;
     let mut hides_zero = false;
+    let mut threads = BTreeSet::new();
     for function in &module.functions {
         let mut emitter = Emitter {
             module,
@@ -129,6 +131,7 @@ pub fn emit(module: &NativeModule, triple: &str) -> String {
             to_int32: false,
             hides_zero: false,
             has_arenas: false,
+            threads: BTreeSet::new(),
             out: String::new(),
             next: 0,
             block: "entry".to_string(),
@@ -138,7 +141,11 @@ pub fn emit(module: &NativeModule, triple: &str) -> String {
         to_int32 |= emitter.to_int32;
         hides_zero |= emitter.hides_zero;
         has_arenas |= emitter.has_arenas;
+        threads.append(&mut emitter.threads);
         out.push_str(&emitter.out);
+    }
+    for function in threads {
+        emit_thread(&module.functions[function as usize].symbol, &mut out);
     }
     if to_int32 {
         out.push_str(TO_INT32);
@@ -162,6 +169,16 @@ pub fn emit(module: &NativeModule, triple: &str) -> String {
          attributes #1 = {{ nounwind }}"
     );
     out
+}
+
+/// What a new thread runs: the system calls a function that returns an
+/// address, and a function of the program returns nothing.
+fn emit_thread(symbol: &str, out: &mut String) {
+    let _ = write!(
+        out,
+        "\ndefine internal ptr @perry.thread.{symbol}(ptr %job) #0 {{\n  \
+         call void @{symbol}(ptr %job)\n  ret ptr null\n}}\n"
+    );
 }
 
 /// Where a function keeps the frame pointer: where clang keeps it at `-O2` for
@@ -244,6 +261,8 @@ declare noalias ptr @malloc(i64) #1
 declare noalias ptr @calloc(i64, i64) #1
 declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)
 declare void @free(ptr) #1
+declare i32 @pthread_create(ptr, ptr, ptr, ptr) #1
+declare i32 @pthread_join(ptr, ptr) #1
 ";
 
 /// Up to LLVM 23.1.4, `0.0 / x * y` loses the NaN of `0 / 0` when `x` comes
@@ -402,6 +421,8 @@ struct Emitter<'a> {
     to_int32: bool,
     hides_zero: bool,
     has_arenas: bool,
+    /// The functions of the program that threads start in.
+    threads: BTreeSet<u32>,
     out: String,
     next: u32,
     /// The label of the block being written.
@@ -444,6 +465,7 @@ impl Emitter<'_> {
         for (index, local) in function.locals.iter().enumerate() {
             self.line(&format!("%l{index} = alloca {}", ty(*local)));
         }
+        let after_locals = self.out.len();
         for (index, param) in function.params.iter().enumerate() {
             let value = self.param(index, *param, function.locals[index]);
             self.line(&format!(
@@ -451,7 +473,13 @@ impl Emitter<'_> {
                 ty(function.locals[index])
             ));
         }
+        let threads = self.threads.len();
         self.stmts(&function.body);
+        if self.threads.len() != threads {
+            // Where the system writes the name of a thread it started.
+            self.out
+                .insert_str(after_locals, "  %thread = alloca ptr\n");
+        }
         if !self.is_terminated {
             self.line(match function.result {
                 None => "ret void",
@@ -911,6 +939,26 @@ impl Emitter<'_> {
                 return self.set(&format!("call nonnull ptr @perry.arena_allocate({texts})"));
             }
             Callee::CheckMemory => unreachable!("only a debug build checks memory"),
+            Callee::StartThread(index) => {
+                let symbol = &self.module.functions[index as usize].symbol;
+                let call = format!(
+                    "call i32 @pthread_create(ptr %thread, ptr null, ptr @perry.thread.{symbol}, {texts})"
+                );
+                self.threads.insert(index);
+                let error = self.set(&call);
+                let is_started = self.set(&format!("icmp eq i32 {error}, 0"));
+                let (yes, no) = (self.label("started"), self.label("stop"));
+                self.line(&format!("br i1 {is_started}, label %{yes}, label %{no}"));
+                self.start(&no);
+                self.line("call void @llvm.trap()");
+                self.line("unreachable");
+                self.start(&yes);
+                return self.set("load ptr, ptr %thread");
+            }
+            Callee::JoinThread => {
+                self.set(&format!("call i32 @pthread_join({texts}, ptr null)"));
+                return String::new();
+            }
             Callee::Free | Callee::FreeArena | Callee::Move => {
                 self.line(&match callee {
                     Callee::Free => format!("call void @free({texts})"),
@@ -1296,6 +1344,109 @@ mod tests {
             assert_eq!(ir.matches("\nattributes #").count(), 2, "{ir}");
             assert_eq!(ir.matches("\"frame-pointer\"=").count(), 1, "{ir}");
         }
+    }
+
+    /// `work(job)`, and `f(job)` that starts two threads in it and waits for
+    /// the first.
+    fn with_threads() -> NativeModule {
+        let job = || Value::Local(0, Machine::Ptr);
+        let start = || Value::Call(Callee::StartThread(0), Some(Machine::Ptr), vec![job()]);
+        let work = Function {
+            symbol: "work".to_string(),
+            is_exported: false,
+            is_c_function: false,
+            params: vec![Scalar::Pointer(0)],
+            result: None,
+            locals: vec![Machine::Ptr],
+            body: vec![],
+        };
+        let join = Value::Call(
+            Callee::JoinThread,
+            None,
+            vec![Value::Local(1, Machine::Ptr)],
+        );
+        let f = Function {
+            symbol: "f".to_string(),
+            is_c_function: true,
+            locals: vec![Machine::Ptr, Machine::Ptr],
+            body: vec![Stmt::Set(1, start()), Stmt::Do(join), Stmt::Do(start())],
+            ..work.clone()
+        };
+        NativeModule {
+            functions: vec![work, f],
+            has_threads: true,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_thread_starts_in_a_function_the_system_can_call() {
+        let ir = emit(&with_threads(), "x86_64-unknown-linux-gnu");
+        // One for each function that threads start in, however often.
+        let thunk = "\ndefine internal ptr @perry.thread.work(ptr %job) #0 {\n  \
+                     call void @work(ptr %job)\n  ret ptr null\n}\n";
+        assert_eq!(ir.matches(thunk).count(), 1, "{ir}");
+        assert_eq!(defined(&ir), ["work", "f", "perry.thread.work"]);
+        let f = ir.split("\ndefine ").nth(2).expect("the function");
+        let lines: Vec<&str> = f.lines().map(str::trim).collect();
+        // The place for the name of the thread is in the first block, where it
+        // costs nothing in a loop.
+        assert_eq!(
+            lines[..4],
+            [
+                "void @f(ptr %p0) #0 {",
+                "entry:",
+                "%l0 = alloca ptr",
+                "%l1 = alloca ptr"
+            ]
+        );
+        assert_eq!(lines[4], "%thread = alloca ptr");
+        assert_eq!(f.matches("alloca").count(), 3, "{f}");
+        let at = |text: &str| {
+            let found = lines.iter().position(|line| line.contains(text));
+            found.unwrap_or_else(|| panic!("{text} in:\n{f}"))
+        };
+        let create = at("@pthread_create(");
+        assert!(
+            lines[create].ends_with(
+                " = call i32 @pthread_create(ptr %thread, ptr null, ptr @perry.thread.work, ptr %v0)"
+            ),
+            "{f}"
+        );
+        // The program stops when the system starts no thread: one compare.
+        assert_eq!(lines[create + 1], "%v2 = icmp eq i32 %v1, 0");
+        assert!(
+            lines[create + 2].starts_with("br i1 %v2, label %started"),
+            "{f}"
+        );
+        assert_eq!(
+            lines[create + 4..create + 6],
+            ["call void @llvm.trap()", "unreachable"]
+        );
+        assert_eq!(lines[create + 7], "%v5 = load ptr, ptr %thread");
+        assert_eq!(f.matches("@pthread_create(").count(), 2, "{f}");
+        assert_eq!(f.matches("@llvm.trap()").count(), 2, "{f}");
+        // What the thread returned is not looked at, nor whether it was one.
+        let join = at("@pthread_join(");
+        assert!(
+            lines[join].ends_with(" = call i32 @pthread_join(ptr %v6, ptr null)"),
+            "{f}"
+        );
+        assert_eq!(f.matches("@pthread_join(").count(), 1, "{f}");
+        for declared in [
+            "\ndeclare i32 @pthread_create(ptr, ptr, ptr, ptr) #1\n",
+            "\ndeclare i32 @pthread_join(ptr, ptr) #1\n",
+        ] {
+            assert!(ir.contains(declared), "{ir}");
+        }
+        // Nothing else of the system's threads is named.
+        assert_eq!(ir.matches("pthread_").count(), 5, "{ir}");
+        let plain = emit(&module(true), "x86_64-unknown-linux-gnu");
+        assert!(
+            !plain.contains("%thread") && !plain.contains("perry.thread."),
+            "{plain}"
+        );
+        assert_eq!(plain.matches("pthread_").count(), 2, "{plain}");
     }
 
     /// The lines of `f(at, x, y)` that does one atomic operation on the

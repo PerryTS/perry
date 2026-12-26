@@ -31,6 +31,7 @@ Regular files import and call `checksum` like any other function.
 - `Atomics.load`, `store`, `add`, `sub`, `and`, `or`, `xor`, `exchange` and
   `compareExchange` on arrays of integers. Each is one instruction that other
   threads see as a whole, as the `atomic_*` functions of C are.
+- `thread` and `join`, see [Threads](#threads).
 - Functions and classes of other native files.
 
 Strings, closures, regular arrays and objects, inheritance, generics, `throw` and
@@ -45,6 +46,61 @@ are promises too. A value that does not fit its declared type gives a wrong resu
 Compile with [`--native-debug`](../cli/flags.md) to find such mistakes. The program
 then stops at the first one and names its line, and at its end it lists all memory
 that was never freed.
+
+## Threads
+
+`thread(run, job)` starts `run(job)` on a new thread and returns a `Thread`.
+`join(t)` waits until that thread has returned.
+
+```typescript
+"use native"
+import { alloc, free, join, thread, type Thread, u32 } from "@perryts/native"
+
+class Job {
+  counter: Uint32Array | null = null
+  times: u32 = 0
+  worker: Thread | null = null
+}
+
+function count(job: Job): void {
+  const counter = job.counter
+  if (counter === null) return
+  for (let i = 0; i < job.times; i++) Atomics.add(counter, 0, 1)
+}
+
+export function countOn(threads: u32, times: u32): u32 {
+  const counter = alloc(u32, 1)
+  const jobs = alloc(Job, threads)
+  for (const job of jobs) {
+    job.counter = counter
+    job.times = times
+    job.worker = thread(count, job)
+  }
+  for (const job of jobs) {
+    if (job.worker !== null) join(job.worker)
+  }
+  const total = counter[0]
+  free(jobs)
+  free(counter)
+  return total
+}
+```
+
+- `run` is the name of a function of a native file. It takes one object of a
+  native class and returns nothing. What the thread needs and what it finds are
+  fields of that object.
+- All threads share all native memory, and nothing protects it. Memory that one
+  thread writes while another uses it is safe only through `Atomics`. Anything
+  else gives wrong values, as in C.
+- The starter joins each thread once, and frees the job and its memory only
+  after `join`.
+- The program stops if the system cannot start a thread.
+- In Node.js and Bun, and in regular files, threads run one after another:
+  `thread` calls `run(job)` and returns when it is done. A program whose result
+  depends on which thread runs first, or in which one thread waits for another,
+  does not run there.
+- `--native-debug` does not check programs with threads yet, and Windows has no
+  threads in native files yet.
 
 ## Native objects in regular files
 

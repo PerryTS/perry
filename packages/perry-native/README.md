@@ -34,6 +34,8 @@ function build(n: u32): u32 {
 | `addressOf(x)` | The address of a struct or an array, as a `u64` |
 | `fromAddress(Slot, at)` | The struct at an address |
 | `fromAddress(u32, at, n)` | `n` numbers at an address, sharing the same memory |
+| `thread(run, job)` | Starts `run(job)` on a new thread and returns the `Thread` |
+| `join(t)` | Waits until the thread `t` has returned. A thread is joined once |
 
 A struct is an ordinary class whose constructor takes no arguments.
 
@@ -48,6 +50,10 @@ Memory is kept as declared in Perry's native files, those that start with
   code; keep those in a field of a class of the native file and pass the object.
 - `perry compile --native-debug` checks all of this while the program runs, and
   names the line of each mistake and of all memory that was never freed.
+- `thread(run, job)` starts a real thread. `run` is a function of a native file
+  that takes one object and returns nothing. All threads share all memory, and
+  only `Atomics` makes an access safe that another thread can make at the same
+  time. `--native-debug` does not take programs with threads yet.
 
 ## Numbers
 
@@ -73,6 +79,11 @@ them up. There:
 - Offsets work inside arrays of numbers, but not between structs, because
   JavaScript does not know how many bytes a struct takes. For the same reason,
   only numbers count towards the size of an arena.
+
+Threads run one after another there, and in Perry's regular files: `thread`
+calls `run(job)` and returns when it is done, and `join` only checks that a
+thread is joined once. So a program whose result depends on which thread runs
+first, or in which one thread waits for another, does not run there.
 
 `using` needs Node.js 24 or later, Bun, or a compiler that translates it.
 
