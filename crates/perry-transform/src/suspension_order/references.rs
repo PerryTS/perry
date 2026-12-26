@@ -17,10 +17,34 @@ pub enum ImportedName {
     Binding {
         assigned: bool,
     },
-    /// The assigned exports of the module; `None` when they are not known.
+    /// The assigned exports of the module; `None` when they are not known. The
+    /// exports of a namespace it exports follow its name and a dot:
+    /// `export * as star` gives `star.f`, or `star.*` when they are not known.
     Namespace {
         assigned: Option<HashSet<String>>,
     },
+}
+
+/// The namespace object of an import, or one below it.
+struct Namespace<'a> {
+    /// The assigned exports of the imported module; `None` when not known.
+    assigned: Option<&'a HashSet<String>>,
+    /// Where the exports of this one are in `assigned`: ``, `star.`.
+    path: String,
+}
+
+impl Namespace<'_> {
+    fn assigns(&self, export: &str) -> bool {
+        self.assigned.is_none_or(|names| {
+            names.contains(&format!("{}{export}", self.path))
+                || !self.path.is_empty() && names.contains(&format!("{}*", self.path))
+        })
+    }
+
+    fn assigns_any(&self) -> bool {
+        self.assigned
+            .is_none_or(|names| names.iter().any(|name| name.starts_with(&self.path)))
+    }
 }
 
 /// What the module says about names a later read could see changed.
@@ -37,15 +61,28 @@ struct ModuleNames {
 }
 
 impl ModuleNames {
-    /// The assigned exports of the namespace `expr` names.
-    fn namespace(&self, expr: &Expr) -> Option<&Option<HashSet<String>>> {
+    /// The namespace `expr` names, if it is one.
+    fn namespace(&self, expr: &Expr) -> Option<Namespace<'_>> {
         let name = match expr {
             Expr::ExternFuncRef { name, .. } => name,
             Expr::LocalGet(id) => self.namespace_temps.get(id)?,
+            Expr::PropertyGet {
+                object, property, ..
+            } => {
+                let outer = self.namespace(object)?;
+                let inner = Namespace {
+                    assigned: Some(outer.assigned?),
+                    path: format!("{}{property}.", outer.path),
+                };
+                return inner.assigns_any().then_some(inner);
+            }
             _ => return None,
         };
         match self.imported.get(name)? {
-            ImportedName::Namespace { assigned } => Some(assigned),
+            ImportedName::Namespace { assigned } => Some(Namespace {
+                assigned: assigned.as_ref(),
+                path: String::new(),
+            }),
             ImportedName::Binding { .. } => None,
         }
     }
@@ -60,14 +97,12 @@ impl ModuleNames {
             ),
             Expr::PropertyGet {
                 object, property, ..
-            } => self.namespace(object).is_some_and(|assigned| {
-                assigned
-                    .as_ref()
-                    .is_none_or(|names| names.contains(property))
-            }),
+            } => self
+                .namespace(object)
+                .is_some_and(|namespace| namespace.assigns(property)),
             Expr::IndexGet { object, .. } => self
                 .namespace(object)
-                .is_some_and(|assigned| assigned.as_ref().is_none_or(|names| !names.is_empty())),
+                .is_some_and(|namespace| namespace.assigns_any()),
             _ => false,
         }
     }
@@ -500,6 +535,15 @@ impl Hoist<'_> {
                 self.key(index);
             }
             Expr::LocalGet(_) | Expr::ExternFuncRef { .. } => self.part(callee),
+            // `(0, o.f)(..)` calls the value of `o.f`, without a receiver.
+            Expr::Sequence(values) => match values.last() {
+                Some(Expr::PropertyGet { .. } | Expr::ExternFuncRef { .. })
+                    if values.last().is_some_and(assigned_import) =>
+                {
+                    self.to_temp(callee)
+                }
+                _ => {}
+            },
             _ => {}
         }
     }
@@ -612,10 +656,13 @@ mod tests {
         }
     }
 
-    /// A module that assigns its export `live`.
+    /// A module that assigns its export `live`, exports the namespace of a
+    /// module that does the same as `star`, and one nobody knows as `cycle`.
     fn namespace() -> ImportedName {
         ImportedName::Namespace {
-            assigned: Some(HashSet::from(["live".to_string()])),
+            assigned: Some(HashSet::from(
+                ["live", "star.live", "cycle.*"].map(str::to_string),
+            )),
         }
     }
 
@@ -708,12 +755,19 @@ mod tests {
     fn an_assigned_import_is_called_by_the_value_it_had() {
         with_names(&[], &[]);
         bind_temp(50, &extern_ref("ns"));
+        let star = || member(extern_ref("ns"), "star");
+        let last_of = |value| Expr::Sequence(vec![Expr::Integer(0), value]);
         for (callee, moves) in [
             (extern_ref("live"), true),
             (extern_ref("fixed"), false),
             (member(extern_ref("ns"), "live"), true),
             (member(extern_ref("ns"), "fixed"), false),
             (member(Expr::LocalGet(50), "live"), true),
+            (member(star(), "live"), true),
+            (member(star(), "fixed"), false),
+            (member(member(extern_ref("ns"), "cycle"), "any"), true),
+            (last_of(member(extern_ref("ns"), "live")), true),
+            (last_of(member(extern_ref("ns"), "fixed")), false),
         ] {
             let text = format!("{callee:?}");
             let mut expr = call(callee, vec![awaited()]);

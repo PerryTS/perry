@@ -418,7 +418,7 @@ pub(crate) fn get_pat_type(pat: &ast::Pat, ctx: &LoweringContext) -> Type {
 ///   let b = param.b;
 /// Delegates to the recursive `lower_pattern_binding` helper so that nested
 /// patterns, defaults, rest, and computed keys all work consistently.
-pub(crate) fn generate_param_destructuring_stmts(
+fn generate_param_destructuring_stmts(
     ctx: &mut LoweringContext,
     pat: &ast::Pat,
     param_id: LocalId,
@@ -459,6 +459,31 @@ pub(crate) fn generate_param_destructuring_stmts(
         }
         _ => Ok(Vec::new()),
     }
+}
+
+/// The bindings each destructured parameter makes, by the parameter's id.
+pub(crate) type DestructuredParams = Vec<(LocalId, Vec<Stmt>)>;
+
+/// Lower the default and the pattern of each parameter, in parameter order: a
+/// default reads the names of the patterns before it (10.2.11, one
+/// IteratorBindingInitialization over all parameters). `pats` are the patterns
+/// of `params`, which may end in a synthesized parameter without one. Call it
+/// with every parameter in scope and before the body is lowered, and put the
+/// result in front of the body with `prepend_param_prologue`.
+pub(crate) fn lower_param_bindings<'a>(
+    ctx: &mut LoweringContext,
+    params: &mut [Param],
+    pats: impl IntoIterator<Item = &'a ast::Pat>,
+) -> Result<DestructuredParams> {
+    let mut destructured = Vec::new();
+    for (param, pat) in params.iter_mut().zip(pats) {
+        param.default = get_param_default(ctx, pat)?;
+        let stmts = generate_param_destructuring_stmts(ctx, pat, param.id)?;
+        if !stmts.is_empty() {
+            destructured.push((param.id, stmts));
+        }
+    }
+    Ok(destructured)
 }
 
 /// Check if a pattern is a destructuring pattern (array or object)
@@ -1443,7 +1468,7 @@ pub(crate) fn is_rest_param(pat: &ast::Pat) -> bool {
 
 /// Extract default value from a parameter pattern (if any)
 /// For optional parameters (x?: Type), we provide Expr::Undefined as the default
-pub(crate) fn get_param_default(ctx: &mut LoweringContext, pat: &ast::Pat) -> Result<Option<Expr>> {
+fn get_param_default(ctx: &mut LoweringContext, pat: &ast::Pat) -> Result<Option<Expr>> {
     match pat {
         ast::Pat::Ident(ident) => {
             // Check if this is an optional parameter (x?: Type)

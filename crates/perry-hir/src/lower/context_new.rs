@@ -138,8 +138,6 @@ impl LoweringContext {
             module_level_ids: HashSet::new(),
             sloppy_implicit_globals: Vec::new(),
             sloppy_implicit_global_ids: HashSet::new(),
-            with_sloppy_implicit_ids: std::collections::HashMap::new(),
-            pending_with_implicit_inits: Vec::new(),
             scope_depth: 0,
             scope_local_marks: Vec::new(),
             scope_module_shadow_marks: Vec::new(),
