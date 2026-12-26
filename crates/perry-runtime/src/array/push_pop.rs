@@ -1415,68 +1415,6 @@ static KEEP_JS_ARRAY_NUMERIC_PUSH_F64_UNBOXED: extern "C" fn(
     f64,
 ) -> *mut ArrayHeader = js_array_numeric_push_f64_unboxed;
 
-/// Push every element of `source` to the end of `target`, growing as needed.
-/// Returns a pointer to the (possibly reallocated) target. Refs #488
-/// drizzle-sqlite: drizzle's `mergeQueries` does
-/// `result.params.push(...query.params)` which the HIR lowers to
-/// `NativeMethodCall { module: "array", method: "push_spread" }` —
-/// pre-fix, codegen had no arm for `push_spread`, falling through to the
-/// "Unknown native method" catch-all that lowered receiver+args for side
-/// effects and returned the `0.0` sentinel. The push never happened and
-/// SQL queries went out with 0 params, so INSERT silently inserted
-/// nothing and SELECT returned `count=0`. This helper plus the
-/// matching codegen arm in `lower_native_method_call` does the actual
-/// push loop.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_array_push_spread_f64(
-    target: *mut ArrayHeader,
-    source: *const ArrayHeader,
-) -> *mut ArrayHeader {
-    let source = clean_arr_ptr(source);
-    if source.is_null() {
-        return target;
-    }
-    // Use the shared dense-source proof and iterator materializer so
-    // own/prototype overrides, accessors, holes and abrupt completion cannot
-    // diverge from the typed-local path. Keep pushing through the public
-    // helper because a generic receiver may be a Proxy or object-backed Array
-    // subclass rather than a plain dense Array.
-    let scope = gc::RuntimeHandleScope::new();
-    let target_handle = scope.root_raw_mut_ptr(target);
-    let boxed = value::js_nanbox_pointer(source as i64);
-    // Materializing the spread source allocates, so take the destination's
-    // address from the rooted slot AFTER that call rather than before it.
-    let (source, target) = target_handle.across_mut::<ArrayHeader, _>(|| {
-        match crate::array::dense_spread_source(boxed) {
-            Some(source) => source,
-            None => crate::array::js_array_clone_for_spread(boxed) as *const ArrayHeader,
-        }
-    });
-    if source.is_null() {
-        return target;
-    }
-    let source_handle = scope.root_raw_const_ptr(source);
-    unsafe {
-        let src_len = (*source).length;
-        let mut current = target;
-        for i in 0..src_len as usize {
-            let source = clean_arr_ptr(source_handle.get_raw_const_ptr::<ArrayHeader>());
-            if source.is_null() {
-                break;
-            }
-            let elements = crate::array::array_elements_ptr(source) as *const f64;
-            let source_value = *elements.add(i);
-            let value = if source_value.to_bits() == value::TAG_HOLE {
-                f64::from_bits(value::TAG_UNDEFINED)
-            } else {
-                source_value
-            };
-            current = js_array_push_f64(current, value);
-        }
-        current
-    }
-}
-
 /// Pop an element from the end of an array.
 /// Returns the removed element, or `undefined` if the array is empty (per
 /// ECMAScript §23.1.3.21 — `Array.prototype.pop` on an empty array returns
