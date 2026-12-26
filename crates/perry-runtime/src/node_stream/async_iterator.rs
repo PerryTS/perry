@@ -4,6 +4,8 @@ use crate::iter_result::iterator_result;
 const READABLE_ITERATOR_SHAPE_ID: u32 = 0x7FFF_FF60;
 const READABLE_ITERATOR_STREAM_KEY: &[u8] = b"__perryReadableIteratorStream";
 const READABLE_ITERATOR_INDEX_KEY: &[u8] = b"__perryReadableIteratorIndex";
+/// The last answer to come, once a `return()` waits for the read before it.
+const READABLE_ITERATOR_RETURNING_KEY: &[u8] = b"__perryReadableIteratorReturning";
 const READABLE_ITERATOR_DONE_KEY: &[u8] = b"__perryReadableIteratorDone";
 const READABLE_ITERATOR_DESTROY_ON_RETURN_KEY: &[u8] = b"__perryReadableIteratorDestroyOnReturn";
 // True-async iterator state (replaces the old block-draining snapshot model).
@@ -1082,6 +1084,9 @@ extern "C" fn ns_readable_iterator_next(
     if iterator_is_done(iterator.get_nanbox_f64()) {
         return readable_iterator_done();
     }
+    if let Some(end) = end_behind_return(iterator.get_nanbox_f64()) {
+        return end;
+    }
     let Some(stream) = get_hidden_value(
         iterator.get_nanbox_f64(),
         crate::runtime_state_key!(READABLE_ITERATOR_STREAM_KEY),
@@ -1268,12 +1273,39 @@ fn wait_for_chunk(
     promise.with_const_ptr(box_pointer)
 }
 
+/// Behind a `return()` that waits there is only the end, in the order asked.
+fn end_behind_return(iterator: f64) -> Option<f64> {
+    let returning = crate::runtime_state_key!(READABLE_ITERATOR_RETURNING_KEY);
+    let last = get_hidden_value(iterator, returning)?;
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let iterator = scope.root_nanbox_f64(iterator);
+    let last = scope.root_nanbox_f64(last);
+    let end = rooted_closure(&scope, crate::fn_info!(answer_end, 1), &[]);
+    let end = || raw_ptr_from_value(end.get_nanbox_f64()) as *const ClosureHeader;
+    let last = crate::value::js_nanbox_get_pointer(last.get_nanbox_f64()) as *mut _;
+    let then = crate::promise::js_promise_then(last, end(), end());
+    let then = scope.root_nanbox_f64(box_pointer(then as *const u8));
+    set_hidden_value(iterator.get_nanbox_f64(), returning, then.get_nanbox_f64());
+    Some(then.get_nanbox_f64())
+}
+
+extern "C" fn answer_end(
+    _closure: *const ClosureHeader,
+    _this: crate::closure::JsThis,
+    _settled: f64,
+) -> f64 {
+    iterator_result(f64::from_bits(TAG_UNDEFINED), true)
+}
+
 extern "C" fn ns_readable_iterator_return(
     closure: *const ClosureHeader,
     this: crate::closure::JsThis,
 ) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let iterator = scope.root_nanbox_f64(this_value(closure, this));
+    if let Some(end) = end_behind_return(iterator.get_nanbox_f64()) {
+        return end;
+    }
     // Native transforms use Node's async-generator ordering: a return queued
     // behind outstanding pulls waits for the last pull before tearing down.
     let stream = get_hidden_value(
@@ -1283,6 +1315,11 @@ extern "C" fn ns_readable_iterator_return(
     // So does one behind a read that went straight to the source.
     let read = stream
         .and_then(|stream| get_hidden_value(stream, Slot::SourceRead))
+        .filter(|reaction| {
+            let reaction = raw_ptr_from_value(*reaction) as *const ClosureHeader;
+            // Another iterator of the stream waits for its own reads only.
+            js_closure_get_capture_f64(reaction, 0).to_bits() == iterator.get_nanbox_u64()
+        })
         .and_then(waiting_read);
     let queued = stream.is_some_and(uses_async_generator_ordering)
         && iterator_has_pending(iterator.get_nanbox_f64());
@@ -1310,8 +1347,24 @@ extern "C" fn ns_readable_iterator_return(
                 c,
             )
         });
-        return box_pointer(then as *const u8);
+        let then = scope.root_nanbox_f64(box_pointer(then as *const u8));
+        set_hidden_value(
+            iterator.get_nanbox_f64(),
+            crate::runtime_state_key!(READABLE_ITERATOR_RETURNING_KEY),
+            then.get_nanbox_f64(),
+        );
+        return then.get_nanbox_f64();
     }
+    return_now(iterator.get_nanbox_f64())
+}
+
+fn return_now(iterator: f64) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let iterator = scope.root_nanbox_f64(iterator);
+    let stream = get_hidden_value(
+        iterator.get_nanbox_f64(),
+        crate::runtime_state_key!(READABLE_ITERATOR_STREAM_KEY),
+    );
     let already_done = iterator_is_done(iterator.get_nanbox_f64());
     let attached = has_truthy_hidden(
         iterator.get_nanbox_f64(),
@@ -1390,7 +1443,7 @@ extern "C" fn ns_readable_iterator_return_after_pull(
     _this: crate::closure::JsThis,
     _result: f64,
 ) -> f64 {
-    ns_readable_iterator_return(closure, crate::closure::JsThis::UNDEFINED)
+    return_now(js_closure_get_capture_f64(closure, 0))
 }
 
 extern "C" fn ns_readable_iterator_self(

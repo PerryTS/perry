@@ -230,3 +230,44 @@ for (const [name, wrap] of [["plain", (from: Readable) => from], ...wraps] as ty
     await show(`${name}, no answer, destroy(${reason ?? ""})`, answers, stream);
   }
 }
+
+// return() waits for the read that runs, and a next() behind it is done.
+for (const [name, wrap] of [["plain", (from: Readable) => from], ...wraps] as typeof wraps) {
+  for (const last of ["chunk", "end", "error"]) {
+    let asked = 0;
+    const source: any = {
+      [Symbol.asyncIterator]: () => source,
+      async next() {
+        const turn = asked++;
+        await wait(5);
+        if (turn > 0 && last === "error") throw new Error("late");
+        return { value: String(turn), done: turn > 0 && last === "end" };
+      },
+      return: answersEnd,
+    };
+    const stream = wrap(Readable.from(source));
+    const iterator = iterate(stream);
+    await iterator.next();
+    const order: string[] = [];
+    const calls = [iterator.next(), iterator.return(), iterator.next(), iterator.return(), iterator.next()];
+    calls.forEach((call, at) => call.then(() => order.push(`${at}`), () => order.push(`${at}!`)));
+    await show(`${name}, return() behind a read, then ${last}`, calls, stream);
+    console.log(order.join());
+  }
+}
+
+// The return() of an iterator that read nothing waits for no other one.
+{
+  let open = () => {};
+  const gate = new Promise<void>((ok) => (open = ok));
+  const stream = Readable.from((async function* () {
+    await gate;
+    yield "a";
+  })());
+  const running = iterate(stream).next();
+  const second = iterate(stream);
+  const answer = await Promise.race([second.return(), wait(20, "waits")]);
+  console.log("second iterator", answer.done ?? answer, stream.destroyed);
+  open();
+  await show("first iterator", [running], stream);
+}
