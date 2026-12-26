@@ -814,42 +814,18 @@ pub(crate) fn child_closed(child: f64, group: f64) {
     if !JsValue::from_bits(group.get().to_bits()).is_pointer() {
         return;
     }
-    let children = scope.root_nanbox(p::record_get(group.get(), "children"));
-    // SAFETY: This binding-created array is reached through a rooted record; reads/shift are
-    // callback-free, with in-bounds queue entries and no retained element pointer.
-    let count = unsafe { perry_ffi::js_array_length(array_ptr(children.get())) };
-    let values: Vec<_> = (0..count)
-        .map(|index| {
-            // SAFETY: This binding-created array is reached through a rooted record; reads/shift
-            // are callback-free, with in-bounds queue entries and no retained element pointer.
-            scope.root_nanbox(f64::from_bits(unsafe {
-                perry_ffi::js_array_get(array_ptr(children.get()), index).bits()
-            }))
-        })
-        .collect();
-    let Some(index) = values
-        .iter()
-        .position(|value| value.get().to_bits() == child.get().to_bits())
-    else {
-        return;
+    let children = p::record_get(group.get(), "children");
+    // SAFETY: The binding-created array is reached through the rooted record; the
+    // removal compares words, runs no JS and cannot collect.
+    let removed = unsafe {
+        perry_ffi::js_array_remove_value(
+            array_ptr(children),
+            JsValue::from_bits(child.get().to_bits()),
+        )
     };
-    let mut remaining =
-        // SAFETY: This allocation runs on the owning agent; its array result is rooted or installed
-        // into a rooted record before further allocation.
-        scope.root_addr(unsafe { perry_ffi::js_array_alloc(count.saturating_sub(1)) } as i64);
-    for (position, value) in values.iter().enumerate() {
-        if position != index {
-            // SAFETY: The binding-created arrays and each element are rooted; push reloads their
-            // addresses and its result is rooted before another allocation.
-            remaining = scope.root_addr(unsafe {
-                perry_ffi::js_array_push(
-                    remaining.get() as *mut ArrayHeader,
-                    JsValue::from_bits(value.get().to_bits()),
-                )
-            } as i64);
-        }
+    if removed == 0 {
+        return;
     }
-    p::record_set(group.get(), "children", p::boxed_addr(remaining.get()));
     let server = scope.root_nanbox(p::record_get(group.get(), "server"));
     let count = JsValue::from_bits(p::own_get(server.get(), "_connections").to_bits()).to_number();
     p::own_set(server.get(), "_connections", (count - 1.0).max(0.0));

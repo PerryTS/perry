@@ -1097,6 +1097,80 @@ fn relisten_keeps_children_of_both_listener_incarnations_in_the_ownership_graph(
     .unwrap();
 }
 
+#[test]
+fn a_closing_child_leaves_the_listener_group_array_in_place_and_in_order() {
+    let _serial = crate::test_serial();
+    std::thread::spawn(|| {
+        let agent = perry_runtime::agent::enter_worker_agent();
+        assert!(io::enabled());
+        let scope = TransientRootScope::enter();
+        let owner = scope.root_nanbox(server::new_server(
+            io::ROUTE,
+            p::undefined(),
+            p::undefined(),
+        ));
+        let cell = server::link(owner.get());
+        let host = scope.root_nanbox(events::string("127.0.0.1"));
+        server::listen(owner.get(), &[0.0, host.get()]);
+        let port = unsafe {
+            perry_ffi::turnloop_net::link_local_address(&mut *p::server_core(cell).unwrap(), cell)
+                .unwrap()
+                .port
+        };
+        let live = || {
+            let mut children = Vec::new();
+            crate::native_transport::for_each_server_child(owner.get(), |child| {
+                children.push(child.value())
+            });
+            // Rooted here: a root made inside the visitor dies with its scope.
+            children
+                .into_iter()
+                .map(|child| scope.root_nanbox(child))
+                .collect::<Vec<_>>()
+        };
+        let _peers: Vec<_> = (0..5)
+            .map(|_| std::net::TcpStream::connect(("127.0.0.1", port)).unwrap())
+            .collect();
+        let limit = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while live().len() < 5 {
+            assert!(std::time::Instant::now() < limit, "accept stalled");
+            perry_runtime::event_pump::js_loop_turn_bounded(2);
+            perry_runtime::promise::js_promise_run_microtasks();
+        }
+        let children = live();
+        let array = || {
+            let state = server::state(owner.get());
+            p::own_get(p::own_get(state, "activeGroup"), "children").to_bits()
+        };
+        let before = array();
+        let mut expected = vec![0usize, 1, 2, 3, 4];
+        // Middle, first, last, then one that already left.
+        for closing in [2usize, 0, 4, 2] {
+            socket::destroy(children[closing].get(), p::undefined());
+            expected.retain(|&index| index != closing);
+            assert_eq!(array(), before, "a close must not replace the array");
+            let left: Vec<_> = live().iter().map(|child| child.get().to_bits()).collect();
+            let want: Vec<_> = expected
+                .iter()
+                .map(|&index| children[index].get().to_bits())
+                .collect();
+            assert_eq!(left, want);
+            assert_eq!(
+                server::get(owner.get(), "_connections"),
+                expected.len() as f64
+            );
+        }
+        for index in expected {
+            socket::destroy(children[index].get(), p::undefined());
+        }
+        assert!(live().is_empty());
+        server::close(owner.get(), p::undefined());
+        perry_runtime::agent::retire_agent(agent);
+    })
+    .join()
+    .unwrap();
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn n6_socket_worker_teardown_with_closed_queued_releases_fds_without_js() {
