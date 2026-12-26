@@ -294,6 +294,33 @@ pub fn capture<R>(work: impl FnOnce() -> R) -> (R, Vec<Entry>) {
     (result, reads.unwrap_or_default())
 }
 
+/// Run `work` that answers one question, which the caller notes: what it reads
+/// on the way are no questions of their own. The lines it told stay noted.
+pub fn within_question<R>(work: impl FnOnce() -> R) -> R {
+    fn told(log: Vec<Entry>) -> Vec<Entry> {
+        let mut lines = Vec::new();
+        for entry in log {
+            match entry {
+                Entry::Told(_) => lines.push(entry),
+                Entry::Shared(part) => {
+                    let shared = told(part.to_vec());
+                    if !shared.is_empty() {
+                        lines.push(Entry::Shared(shared.into()));
+                    }
+                }
+                Entry::File(_) | Entry::State(..) => {}
+            }
+        }
+        lines
+    }
+    if !capturing() {
+        return work();
+    }
+    let (result, log) = capture(work);
+    told(log).into_iter().for_each(push);
+    result
+}
+
 /// The digest of a value by its `Hash`.
 pub fn digest_of(value: &(impl Hash + ?Sized)) -> Digest {
     struct Feed(Sha256);
