@@ -3,11 +3,12 @@
 use super::calls::{
     cb_call, cb_call_read, maybe_absent, recv_call, shared_result_to_prim, to_prim,
 };
-use super::iteration::{entry_pairs, iter_over, WK_ITERATOR, WK_PREFIX};
+use super::iteration::{entry_pairs, iter_over, WK_CONCAT_SPREADABLE, WK_ITERATOR};
 use super::species::species_from;
 use crate::builtins::effects;
 use crate::builtins::*;
-use crate::model::NO_NODE;
+use crate::model::{ArgList, CallSite, RecordOf, NO_NODE};
+use crate::solve::{index_copy_sabotage, ConcatItem, IndexCopySrc};
 
 /// What iterating `t` yields: each index below the length, `undefined` at
 /// a hole (`Model::hole`), and at any index of an array-like (ArrayIterator
@@ -45,19 +46,12 @@ fn arr_iterated(m: &mut Model, t: Tok) -> NodeId {
 /// (`plain_key`: program prototypes' numeric fields; an intrinsic
 /// prototype refuses index adds), all of them its elements here; an
 /// accessor under a numeric name runs through `array_method`'s
-/// `native_index_access`. `concat` makes it one element unless it is
-/// spreadable (IsConcatSpreadable: its `@@isConcatSpreadable`, whose
-/// elements the call already takes).
+/// `native_index_access`. `concat` takes it as an item (`concat_receiver`).
 pub(in crate::builtins) fn array_method_on(m: &mut Model, t: Tok, name: &str, call: CallId) {
     if !m.is_arr(t) {
         non_array_this(m, t, name, call);
     }
     array_method(m, t, Some(name), call);
-    if name == "concat" && !m.is_arr(t) {
-        let out = site_tmpl(m, call, "Array");
-        let ofa = m.field_any(out);
-        m.add_tok(ofa, t);
-    }
 }
 
 /// What `Array.prototype.<name>` does to a receiver `t` that is no array
@@ -191,7 +185,7 @@ fn array_like_model(m: &mut Model, t: Tok, name: &str) -> NodeId {
 /// IsConcatSpreadable step 2 (ECMA-262 23.1.3.2.1): Get(E,
 /// @@isConcatSpreadable) of `concat`'s element `e`, whose getter runs.
 fn spreadable_get(m: &mut Model, e: NodeId) {
-    let key = Key::Named(m.atom(&format!("{WK_PREFIX}isConcatSpreadable")));
+    let key = Key::Named(m.atom(WK_CONCAT_SPREADABLE));
     let dst = m.node_l("array-like-spreadable");
     m.cons(
         e,
@@ -233,6 +227,72 @@ fn concat_operand(m: &mut Model, a: NodeId) {
         to_prim(m, len, "array-like length (ToLength)");
         index_presence(m, a, "concat");
     });
+}
+
+/// Argument `a` of a `concat` as one of its items (ECMA-262 23.1.3.2 step
+/// 5): itself unless it is an Array known spreadable
+/// (`RecordOf::Spreadable`), and what its indices hold (step 5.b.iv.3.a,
+/// `Get(E, ! ToString(𝔽(k)))`), never a method an any-key read could name.
+fn concat_item(m: &mut Model, a: NodeId) -> ConcatItem {
+    if let Some(&item) = m.concat_items.get(&a) {
+        return item;
+    }
+    concat_operand(m, a);
+    let item = m.per_token_nodes(|m| {
+        let whole = m.node_l("concat-item");
+        let elems = m.node_l("concat-item-elements");
+        let of = RecordOf::Spreadable;
+        m.cons(a, Cons::RecordEntry { dst: whole, of });
+        let key = m.elem_key();
+        let region = m.thrown;
+        m.cons(
+            a,
+            Cons::Load {
+                key,
+                dst: elems,
+                region,
+            },
+        );
+        ConcatItem {
+            given: a,
+            whole,
+            elems,
+        }
+    });
+    m.concat_items.insert(a, item);
+    item
+}
+
+/// Receiver `t` of a `concat` as its first item: its elements are `elems`.
+fn concat_receiver(m: &mut Model, t: Tok, elems: NodeId) -> ConcatItem {
+    if let Some(&item) = m.concat_receivers.get(&t) {
+        return item;
+    }
+    let item = m.per_token_nodes(|m| {
+        let given = m.node_l("concat-this");
+        m.add_tok(given, t);
+        let whole = m.node_l("concat-item");
+        let of = RecordOf::Spreadable;
+        m.cons(given, Cons::RecordEntry { dst: whole, of });
+        ConcatItem {
+            given,
+            whole,
+            elems,
+        }
+    });
+    m.concat_receivers.insert(t, item);
+    item
+}
+
+/// Does the array `slice` / `concat` makes at call `c` keep positions
+/// (`solve/index_copy.rs`)? Not where a spread or an unstated list hides
+/// which argument is which.
+fn positional_copy(m: &Model, name: Option<&str>, c: &CallSite) -> bool {
+    m.index_copy_sabotage != index_copy_sabotage::OFF
+        && matches!(name, Some("slice" | "concat"))
+        && c.arg_list == ArgList::Complete
+        && c.spread.is_empty()
+        && c.ordered_spreads.is_empty()
 }
 
 /// HasProperty(O, ! ToString(𝔽(k))) of the receiver `recv` holds, for the
@@ -626,7 +686,11 @@ fn array_method_at(
                 matches!(name, Some("slice" | "toReversed" | "with" | "toSpliced")) && m.is_arr(t);
             // `slice` of an Array bears a plain Array (`site_slice_arr`).
             let plain_copy = name == Some("slice") && m.slice_births && dense;
-            let out = if plain_copy {
+            // Rules R-SLICE-POS, R-CONCAT-POS (`solve/index_copy.rs`).
+            let copies_positions = positional_copy(m, name, &c);
+            let out = if copies_positions {
+                site_index_copy(m, call, dense, plain_copy && m.array_reps)
+            } else if plain_copy {
                 site_slice_arr(m, call)
             } else if dense {
                 site_dense_arr(m, call)
@@ -660,30 +724,40 @@ fn array_method_at(
                 species_from(m, out, t, call, None);
             }
             let ofa = m.field_any(out);
+            if copies_positions && name == Some("slice") {
+                let start = c.arg(0).copied();
+                m.index_copy_from(
+                    out,
+                    IndexCopySrc::Slice {
+                        recv: t,
+                        elems,
+                        start,
+                    },
+                );
+            }
+            if name == Some("concat") {
+                // Step 5 on the receiver: an item like the arguments, the
+                // one that may give its elements at every receiver.
+                let recv = concat_receiver(m, t, elems);
+                m.edge(recv.whole, ofa);
+                let mut items = vec![recv];
+                items.extend(c.args.iter().map(|&a| concat_item(m, a)));
+                for item in &items[1..] {
+                    m.edge(item.whole, ofa);
+                    m.edge(item.elems, ofa);
+                }
+                if copies_positions {
+                    m.index_copy_from(out, IndexCopySrc::Concat { items });
+                }
+            }
             m.edge(elems, ofa);
             let added: &[NodeId] = match name {
-                // Array arguments contribute their elements, others themselves.
-                Some("concat") => &c.args,
                 Some("with") => c.args_from(1),
                 Some("toSpliced") => c.args_from(2),
                 _ => &[],
             };
             for &a in added {
                 m.edge(a, ofa);
-                if name == Some("concat") {
-                    concat_operand(m, a);
-                    // An array operand gives its elements (`Get(E, ToString(k))`),
-                    // never a method an any-key read could name.
-                    let key = m.elem_key();
-                    m.cons(
-                        a,
-                        Cons::Load {
-                            key,
-                            dst: ofa,
-                            region: m.thrown,
-                        },
-                    );
-                }
             }
             if name == Some("flat") {
                 // FlattenIntoArray (ECMA-262 23.1.3.13.1): an element that

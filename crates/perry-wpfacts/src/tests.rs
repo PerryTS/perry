@@ -490,6 +490,7 @@ mod shared_native_call;
 mod shared_run_site;
 mod sitew_literal_iife;
 mod slice_call_array_like;
+mod slice_positions;
 mod sloppy_this_wrapper;
 mod solve_singletons;
 mod specialized_prototype;

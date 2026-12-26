@@ -165,6 +165,10 @@ pub enum RecordOf {
     Array,
     Map,
     Set,
+    /// An Array IsConcatSpreadable (ECMA-262 23.1.3.2.1) is true of
+    /// (`Model::concat_spreads`): as an item of `concat` it gives its
+    /// elements, never itself.
+    Spreadable,
 }
 
 /// A `String.prototype` method whose result `Model::text_op` computes from

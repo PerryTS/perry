@@ -1,0 +1,1 @@
+`slice` from a constant start and `concat` keep the positions of an array in whole-program facts (ECMA-262 23.1.3.28, 23.1.3.2), and an Array argument of `concat` gives its elements, never itself, unless its `Symbol.isConcatSpreadable` may say otherwise.

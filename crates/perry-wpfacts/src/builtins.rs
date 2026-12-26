@@ -83,7 +83,8 @@ pub(crate) use call_effects::site_births::{
 pub(crate) use call_effects::site_births::{clone_kinds, clone_site};
 pub(crate) use call_effects::site_births::{clone_tree, json_reviver_walk, json_value};
 use call_effects::site_births::{
-    object_ctor_result, site_dense_arr, site_new_array, site_slice_arr, site_tmpl, site_view,
+    object_ctor_result, site_dense_arr, site_index_copy, site_new_array, site_slice_arr, site_tmpl,
+    site_view,
 };
 pub use call_effects::unknown::other_unit_accessor;
 use call_effects::unknown::{
@@ -93,7 +94,7 @@ use call_effects::unknown::{
 pub(crate) use collections::construct_into;
 pub(crate) use collections::name_fold_own;
 use collections::{array_method, array_method_on, bobj_method, function_method, iterate};
-pub(crate) use collections::{WK_ASYNC_ITERATOR, WK_ITERATOR, WK_PREFIX};
+pub(crate) use collections::{WK_ASYNC_ITERATOR, WK_CONCAT_SPREADABLE, WK_ITERATOR, WK_PREFIX};
 pub use constructors::{construct_named, new_builtin_ns};
 pub(crate) use constructors::{
     construct_realm, is_search_params_ctor, new_target_collection_adder, realm_global_constructor,
