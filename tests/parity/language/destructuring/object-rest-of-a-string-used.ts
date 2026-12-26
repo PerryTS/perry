@@ -44,3 +44,21 @@ for (const unit of ["q", "\u00e9", "\u4e00", "\u{1f600}", "\udc00"]) for (const 
   r.last = 1; r[n + 5000] = "far";
   console.log(s(unit), n, keys.length, keys[4], keys[5], keys[keys.length - 1], same === t.length, s([x, y]), Object.keys(r).slice(-2).join());
 }
+
+// Names taken from the end, then writes at, after and far past the end.
+const steps = (name: string, o: any, writes: [any, any?][]): void => {
+  const state = (step: string): void => {
+    const seen: string[] = []; for (const k in o) seen.push(k + "=" + s(o[k]));
+    console.log(name, step, Object.keys(o).join(), JSON.stringify(o), seen.join(), s(Object.values(o)), desc(o), 2 in o, s(o[2]));
+  };
+  state("made");
+  for (const [key, ...value] of writes) { if (value.length) { o[key] = value[0]; state(String(key) + " set"); } else state(String(key) + " deleted " + delete o[key]); }
+};
+const byHand = (t: string, taken: number[]): any => { const o: any = JSON.parse("{}"); for (let i = 0; i < t.length; i++) o[i] = t[i]; for (const i of taken) delete o[i]; return o; };
+const lists: [any, any?][][] = [[[2, 1], [3, 1], [1]], [[3, 1], [2, 1], [3], [2]], [[2000, 1], [1, "b"], [2, "c"], [2000], [0]], [[5000, 1], [2, 1], [1]], [[1], [0], [0, "a"], ["n", 1], [2, 1]]];
+for (const t of ["abc", "ab\u00e9", "\u4e00\u{1f600}"] as any[]) lists.forEach((writes, i) => {
+  { const { 2: c, ...r } = t; steps(s(t) + " last " + i, r, writes); }
+  { const { 1: b, 2: c, ...r } = t; steps(s(t) + " after first " + i, r, writes); }
+  { const { 0: a, 1: b, 2: c, ...r } = t; steps(s(t) + " all " + i, r, writes); }
+  steps(s(t) + " by hand last " + i, byHand(t, [2]), writes); steps(s(t) + " by hand after first " + i, byHand(t, [2, 1]), writes); steps(s(t) + " by hand other order " + i, byHand(t, [1, 2]), writes);
+});
