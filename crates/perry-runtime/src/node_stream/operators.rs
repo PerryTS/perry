@@ -571,19 +571,34 @@ extern "C" fn next_in_turn(closure: *const ClosureHeader, _: JsThis, _settled: f
     result.get_nanbox_f64()
 }
 
-/// `return()`, which `destroy()` of the result calls. It does not wait for a
-/// `next()` that runs: that one settles as the end.
+/// `return()`, which `destroy()` of the result calls. As that of a generator it
+/// waits for the `next()` that runs, which can still bring the end.
 extern "C" fn close(closure: *const ClosureHeader, _: JsThis) -> f64 {
     let scope = RuntimeHandleScope::new();
     let op = Operator::captured(&scope, closure);
+    let tail = op.get(Slot::Tail);
+    if is_pending(tail) {
+        let tail = scope.root_nanbox_f64(tail);
+        let run = rooted_closure(&scope, crate::fn_info!(close_in_turn, 1), &[&op.0]);
+        let run = || raw_ptr_from_value(run.get_nanbox_f64()) as *const ClosureHeader;
+        let last =
+            crate::promise::js_promise_then(promise_ptr(tail.get_nanbox_f64()), run(), run());
+        return box_pointer(last as *const u8);
+    }
+    close_now(&op)
+}
+
+extern "C" fn close_in_turn(closure: *const ClosureHeader, _: JsThis, _settled: f64) -> f64 {
+    let scope = RuntimeHandleScope::new();
+    close_now(&Operator::captured(&scope, closure))
+}
+
+fn close_now(op: &Operator<'_>) -> f64 {
     if !op.is(Slot::Over) {
         op.mark(Slot::Over, true);
         op.mark(Slot::Sealed, true);
-        close_inner(&op);
-        close_source(&op);
-        if is_pending(op.get(Slot::Result)) {
-            give(&op, UNDEFINED, true);
-        }
+        close_inner(op);
+        close_source(op);
     }
     resolved_promise(iterator_result(UNDEFINED, true))
 }

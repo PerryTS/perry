@@ -138,3 +138,95 @@ for (const [name, source] of running) {
     }
   }
 }
+
+// destroy() closes the stream two ticks after the source's return() answered.
+// The end that the source gives before that is the end of the stream.
+const returns: [string, any][] = [
+  ["at once", answersEnd],
+  ["an object", () => ({ value: undefined, done: true })],
+  ["late", () => wait(20, { value: undefined, done: true })],
+  ["missing", undefined],
+];
+const moments: [string, (open: () => void, destroy: () => void) => void][] = [
+  ["before destroy()", (open, destroy) => (open(), destroy())],
+  ["in its tick", (open, destroy) => (destroy(), open())],
+  ["10 ms later", (open, destroy) => (destroy(), setTimeout(open, 10))],
+  ["40 ms later", (open, destroy) => (destroy(), setTimeout(open, 40))],
+];
+for (const [name, close] of returns) {
+  for (const [when, act] of moments) {
+    for (const count of [1, 3]) {
+      for (const reason of [undefined, new Error("cut")]) {
+        let open = () => {};
+        const gate = new Promise<void>((ok) => (open = ok));
+        let asked = 0;
+        const source: any = {
+          [Symbol.asyncIterator]: () => source,
+          async next() {
+            if (asked++ === 0) return { value: "a", done: false };
+            await gate;
+            return { value: undefined, done: true };
+          },
+        };
+        if (close) source.return = close;
+        const stream = Readable.from(source);
+        stream.on("error", () => {});
+        const iterator = iterate(stream);
+        await iterator.next();
+        const answers = reads(iterator, count);
+        await wait(3);
+        act(open, () => stream.destroy(reason));
+        await show(`return() ${name}, end ${when}, destroy(${reason ?? ""})`, answers, stream);
+      }
+    }
+  }
+}
+
+// A stream made of another one: its return() waits for the read that runs.
+const wraps: [string, (from: Readable) => any][] = [
+  ["map", (from) => (from as any).map((chunk: string) => chunk)],
+  ["take", (from) => (from as any).take(5)],
+  ["from", (from) => Readable.from(from)],
+];
+for (const [name, wrap] of wraps) {
+  for (const more of [false, true]) {
+    for (const [when, act] of moments.slice(0, 3)) {
+      let open = () => {};
+      const gate = new Promise<void>((ok) => (open = ok));
+      const from = Readable.from((async function* () {
+        yield "a";
+        await gate;
+        if (more) yield "b";
+      })());
+      const stream = wrap(from);
+      const iterator = iterate(stream);
+      await iterator.next();
+      const answers = reads(iterator, 3);
+      await wait(3);
+      act(open, () => stream.destroy());
+      await show(`${name}, ${more ? "chunk" : "end"} ${when}`, answers, stream);
+    }
+  }
+}
+
+// A source that answers no more: the close of the stream ends its reads.
+for (const [name, wrap] of [["plain", (from: Readable) => from], ...wraps] as typeof wraps) {
+  for (const reason of [undefined, new Error("cut")]) {
+    let asked = 0;
+    const source: any = {
+      [Symbol.asyncIterator]: () => source,
+      next: () => asked++ === 0 ? Promise.resolve({ value: "a", done: false }) : new Promise(() => {}),
+      return: answersEnd,
+    };
+    const from = Readable.from(source);
+    from.on("error", () => {});
+    const stream = wrap(from);
+    stream.on("error", () => {});
+    const iterator = iterate(stream);
+    await iterator.next();
+    const answers = reads(iterator, 3);
+    await wait(3);
+    from.destroy(reason);
+    await show(`${name}, no answer, destroy(${reason ?? ""})`, answers, stream);
+  }
+}

@@ -64,6 +64,11 @@ stream_slots! {
     /// A Transform (direct, subclass, PassThrough, or a native-payload family).
     TransformFlag,
     ReadableSourceIterator,
+    /// What `return()` of the source gave to `destroy()`, until node would
+    /// emit 'close'.
+    SourceReturn,
+    /// The reaction of the last read that went straight to the source.
+    SourceRead,
     ReadableError,
     /// The error `destroy(err)` was given, until 'error' is emitted: `errored`
     /// reads it, and whoever waits for the event does not see it yet.
