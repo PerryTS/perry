@@ -26,8 +26,6 @@ fn connection(id: i64) -> H2Conn {
         alpn: None,
         peer_address: String::new(),
         peer_port: 0,
-        buffered: 0,
-        max_session_memory: 10 * 1024 * 1024,
         timer: Timer::None,
         draining: false,
         closing: false,
@@ -44,6 +42,8 @@ fn connection(id: i64) -> H2Conn {
         goaway_opaque: Vec::new(),
         peer_settings: None,
         pending_controls: Vec::new(),
+        resets: Default::default(),
+        broken: None,
     }
 }
 
@@ -115,7 +115,7 @@ fn accepted_http2_backpressure_never_duplicates_the_body() {
 #[test]
 fn http2_drain_waits_for_stream_outbox_not_just_socket_queue() {
     let f = Fixture::new();
-    with_owned(f.conn, |c| c.streams[0].outbox.resize(64 * 1024, 0));
+    with_owned(f.conn, |c| c.streams[0].outbox.push(&[0; 64 * 1024]));
     let sr = get_handle_mut::<response::ServerResponse>(f.response).unwrap();
     sr.needs_drain = true;
     // Listener ids are only collected here, never invoked.
@@ -126,7 +126,7 @@ fn http2_drain_waits_for_stream_outbox_not_just_socket_queue() {
             .unwrap()
             .needs_drain
     );
-    with_owned(f.conn, |c| c.streams[0].outbox.clear());
+    with_owned(f.conn, |c| c.streams[0].outbox = Default::default());
     assert_eq!(
         response::take_drain_listeners_if_ready(f.response),
         vec![123]
@@ -148,7 +148,7 @@ fn a_drain_that_comes_too_late_is_asked_for_again() {
         c.streams[0].blocked = true;
         super::super::stream::announce_drains(c);
         assert!(!c.streams[0].blocked);
-        c.streams[0].outbox.resize(64 * 1024, 0);
+        c.streams[0].outbox.push(&[0; 64 * 1024]);
     });
     crate::server::http2_server::server_stream::drained(stream);
     assert_eq!(peek(f.conn, |c| c.streams[0].blocked), Some(true));
@@ -166,24 +166,24 @@ fn a_write_callback_waits_for_its_own_bytes() {
     assert_eq!(await_sent(target, 1), None, "nothing to wait for");
     with_owned(f.conn, |c| {
         c.streams[0].headers_sent = true;
-        c.streams[0].outbox.resize(10, 0);
+        c.streams[0].outbox.push(&[0; 10]);
     });
     mark_write(target, 1);
-    with_owned(f.conn, |c| c.streams[0].outbox.resize(30, 0));
+    with_owned(f.conn, |c| c.streams[0].outbox.push(&[0; 20]));
     mark_write(target, 1);
     assert!(has_unsent(target, 1));
     assert_eq!(await_sent(target, 1), Some(2));
     with_owned(f.conn, |c| {
         pump_outbox(c);
         assert!(c.streams[0].owes_sent, "the peer took nothing");
-        c.streams[0].outbox.drain(..10);
+        c.streams[0].outbox.consume(10);
         c.streams[0].sent = 10;
         pump_outbox(c);
         assert!(!c.streams[0].owes_sent, "the first write left");
     });
     assert_eq!(await_sent(target, 1), Some(1));
     with_owned(f.conn, |c| {
-        c.streams[0].outbox.clear();
+        c.streams[0].outbox = Default::default();
         c.streams[0].sent = 30;
         pump_outbox(c);
         assert!(!c.streams[0].owes_sent && c.streams[0].unsent_writes.is_empty());
@@ -317,4 +317,123 @@ fn a_retired_or_destroyed_request_reads_nothing() {
     let im = request::message_mut(retired).unwrap();
     assert!(!im.data_emitted && im.body_bytes.is_empty() && im.listeners.is_empty());
     perry_ffi::drop_handle(destroyed);
+}
+
+fn incoming() -> i64 {
+    let mut im = crate::server::request::IncomingMessage::new(
+        "POST".into(),
+        "/".into(),
+        Default::default(),
+        Vec::new(),
+        Vec::new(),
+        String::new(),
+        0,
+    );
+    im.body_open = true;
+    crate::server::request::alloc_incoming_message(im)
+}
+
+/// The peer gets the window of a stream back from its reader alone, and one
+/// that ignores the window loses the connection.
+#[test]
+fn a_body_nobody_reads_is_bounded_by_its_window() {
+    use super::super::stream::on_data;
+    let f = Fixture::new();
+    let request = incoming();
+    let window = with_owned(f.conn, |c| {
+        c.streams[0].request_handle = request;
+        c.settings.initial_window_size as usize
+    });
+    let window = window.unwrap();
+    with_owned(f.conn, |c| on_data(c, 1, vec![1; window], false));
+    let held = |request| {
+        let im = crate::server::request::message(request).unwrap();
+        im.body_bytes.len()
+    };
+    assert_eq!(held(request), window);
+    assert_eq!(
+        peek(f.conn, |c| c.streams[0].withheld as usize),
+        Some(window)
+    );
+    with_owned(f.conn, |c| on_data(c, 1, vec![1], false));
+    let broken = peek(f.conn, |c| c.broken).flatten();
+    assert_eq!(broken, Some((3, "FLOW_CONTROL_ERROR")));
+    assert_eq!(held(request), window);
+    perry_ffi::drop_handle(request);
+}
+
+/// Once the program has the request, its data, its end and a reset are events
+/// in the order they came, and pieces that follow each other are one.
+#[test]
+fn a_request_the_program_has_gets_its_body_as_events() {
+    use super::super::stream::{hand_out, on_data, on_reset};
+    use crate::server::http2_server::{Http2PendingEvent, H2_PENDING_EVENTS};
+    let f = Fixture::new();
+    let request = incoming();
+    let stream = crate::server::http2_server::register_turnloop_stream_handle(f.session, f.conn, 1);
+    with_owned(f.conn, |c| {
+        c.streams[0].request_handle = request;
+        c.streams[0].handle = stream;
+        on_data(c, 1, b"a".to_vec(), false);
+    });
+    hand_out(Target::Client(f.conn), 1);
+    with_owned(f.conn, |c| {
+        on_data(c, 1, b"b".to_vec(), false);
+        on_data(c, 1, b"c".to_vec(), true);
+        on_reset(c, 1, 8);
+    });
+    let im = crate::server::request::message(request).unwrap();
+    assert!(im.body_bytes == b"a" && im.body_open);
+    let mut events = H2_PENDING_EVENTS.lock().unwrap();
+    let seen: Vec<String> = events
+        .drain(..)
+        .map(|(_, event)| match event {
+            Http2PendingEvent::StreamData { body, .. } => String::from_utf8(body).unwrap(),
+            Http2PendingEvent::StreamEnd { .. } => "end".into(),
+            Http2PendingEvent::ClientStreamOver { .. } => "reset".into(),
+            Http2PendingEvent::ClientStreamClose { .. } => "close".into(),
+            _ => "other".into(),
+        })
+        .collect();
+    assert_eq!(seen, ["bc", "end", "reset", "close"]);
+    drop(events);
+    perry_ffi::drop_handle(stream);
+    perry_ffi::drop_handle(request);
+}
+
+/// A request whose stream was reset before the program had it keeps how, so its
+/// body does not read as complete.
+#[test]
+fn a_body_cut_before_the_program_has_it_is_not_an_end() {
+    use super::super::stream::{on_data, on_reset};
+    use crate::server::http2_server::stream_state::Transport;
+    let f = Fixture::new();
+    let request = incoming();
+    crate::server::turnloop_serve::take_aborted();
+    with_owned(f.conn, |c| {
+        c.streams[0].request_handle = request;
+        on_data(c, 1, b"a".to_vec(), false);
+        on_reset(c, 1, 8);
+    });
+    let im = crate::server::request::message(request).unwrap();
+    assert!(im.body_open && !im.aborted);
+    assert_eq!(im.cut, Some(Transport::Reset(8)));
+    assert!(crate::server::turnloop_serve::take_aborted().is_empty());
+    perry_ffi::drop_handle(request);
+}
+
+/// A large body leaves a window at a time: moving the rest each time would cost
+/// its size squared.
+#[test]
+fn an_outbox_moves_no_more_than_it_sent() {
+    let mut outbox = super::super::stream::Outbox::from((0..100).collect::<Vec<u8>>());
+    let start = outbox.as_ptr();
+    outbox.consume(40);
+    assert_eq!(outbox.as_ptr(), start.wrapping_add(40), "nothing moved");
+    outbox.consume(10);
+    assert_eq!(outbox.as_ptr(), start);
+    outbox.push(&[100]);
+    assert_eq!(&outbox[..], &(50..=100).collect::<Vec<u8>>()[..]);
+    outbox.consume(51);
+    assert!(outbox.is_empty());
 }

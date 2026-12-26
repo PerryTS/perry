@@ -657,6 +657,7 @@ mod tests {
             base: http_server(h2_base_handler, listener_map("close", h2_listener)),
             settings: crate::server::http2_session_settings::Http2SettingsState::default(),
             allow_http1: false,
+            resets: Default::default(),
         });
 
         let incoming_listener = young_gc_root();
@@ -878,6 +879,7 @@ mod tests {
                 base,
                 settings: http2_session_settings::Http2SettingsState::default(),
                 allow_http1: false,
+                resets: Default::default(),
             };
             let mut incoming = IncomingMessage::new(
                 "GET".to_string(),

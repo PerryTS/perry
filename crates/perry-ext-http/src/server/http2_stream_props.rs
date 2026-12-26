@@ -82,9 +82,11 @@ pub unsafe extern "C" fn js_ext_http2_stream_dispatch_property(
                     .unwrap_or(false),
             ),
             "readable" => bool_value(
-                !server_stream::is_destroyed(handle) && !server_stream::is_read_to_end(handle),
+                !server_stream::is_destroyed(handle) && !server_stream::end_emitted(handle),
             ),
-            "readableEnded" => bool_value(server_stream::is_read_to_end(handle)),
+            "readableEnded" => bool_value(server_stream::end_emitted(handle)),
+            // For `finished()`, which also takes a stream with nothing left to read.
+            "@@readableFinished" => bool_value(server_stream::is_read_to_end(handle)),
             "writable" => bool_value(
                 !server_stream::is_destroyed(handle) && !server_stream::writable_ended(handle),
             ),
