@@ -1092,6 +1092,12 @@
       "why": "blob: URL string -> Blob HANDLE ID (a fetch-band small integer), not an address."
     },
     {
+      "file": "crates/perry-stdlib/src/readline/test_support.rs",
+      "name": "LINE_BUFFER_BYTES",
+      "verdict": "test_only",
+      "why": "Test-only byte counter; holds a count, never an address."
+    },
+    {
       "file": "crates/perry-stdlib/src/streams/reader.rs",
       "name": "N",
       "verdict": "not_a_gc_pointer",
