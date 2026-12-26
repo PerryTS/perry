@@ -30,6 +30,76 @@ use crate::types::LlvmType;
 /// `spec_preserve_none_tests` asserts define/call agreement module-wide.
 pub(crate) const PRESERVE_NONE_CC: &str = "preserve_nonecc";
 
+/// Where the pieces of a rendered instruction go: a `String` keeps them,
+/// [`TextLen`] only counts their bytes.
+trait Sink {
+    fn text(&mut self, piece: &str);
+    fn number(&mut self, piece: u32);
+}
+
+impl Sink for String {
+    fn text(&mut self, piece: &str) {
+        self.push_str(piece);
+    }
+    fn number(&mut self, piece: u32) {
+        use std::fmt::Write;
+        let _ = write!(self, "{piece}");
+    }
+}
+
+struct TextLen(usize);
+
+impl Sink for TextLen {
+    fn text(&mut self, piece: &str) {
+        self.0 += piece.len();
+    }
+    fn number(&mut self, piece: u32) {
+        self.0 += piece.checked_ilog10().unwrap_or(0) as usize + 1;
+    }
+}
+
+/// One piece of a rendered instruction.
+trait Piece {
+    fn put(&self, out: &mut impl Sink);
+}
+
+impl Piece for str {
+    fn put(&self, out: &mut impl Sink) {
+        out.text(self);
+    }
+}
+
+impl Piece for String {
+    fn put(&self, out: &mut impl Sink) {
+        out.text(self);
+    }
+}
+
+impl Piece for std::sync::Arc<str> {
+    fn put(&self, out: &mut impl Sink) {
+        out.text(self);
+    }
+}
+
+impl Piece for u32 {
+    fn put(&self, out: &mut impl Sink) {
+        out.number(*self);
+    }
+}
+
+impl<T: Piece + ?Sized> Piece for &T {
+    fn put(&self, out: &mut impl Sink) {
+        (**self).put(out);
+    }
+}
+
+/// Render pieces in order into a [`Sink`].
+macro_rules! put {
+    ($out:expr, $($piece:expr),+ $(,)?) => {{
+        $(Piece::put(&$piece, $out);)+
+    }};
+}
+
 #[derive(Clone)]
 pub enum LoadFlavor {
     Plain,
@@ -82,13 +152,26 @@ pub const COLD_ARM_WEIGHTS: (u32, u32) = (2000, 1);
 /// The `!prof` node of a branch whose true side (`cold_true`) or false side
 /// is the cold arm.
 pub fn cold_arm_prof(cold_true: bool) -> String {
+    let mut out = String::new();
+    render_cold_arm_prof(cold_true, &mut out);
+    out
+}
+
+fn render_cold_arm_prof(cold_true: bool, out: &mut impl Sink) {
     let (likely, unlikely) = COLD_ARM_WEIGHTS;
     let (t, f) = if cold_true {
         (unlikely, likely)
     } else {
         (likely, unlikely)
     };
-    format!("!prof !{{!\"branch_weights\", i32 {t}, i32 {f}}}")
+    put!(
+        out,
+        "!prof !{!\"branch_weights\", i32 ",
+        t,
+        ", i32 ",
+        f,
+        "}"
+    );
 }
 
 /// The loop ID of one latch (see [`BranchMeta`]).
@@ -115,19 +198,18 @@ impl LoopTag {
 }
 
 impl BranchMeta {
-    fn render_into(&self, out: &mut String) {
-        use std::fmt::Write;
+    fn render(&self, out: &mut impl Sink) {
         if let Some(tag) = &self.loop_tag {
             if tag.id != 0 {
-                let _ = write!(out, ", !llvm.loop !{}", tag.id);
+                put!(out, ", !llvm.loop !", tag.id);
             }
         }
         if self.byte_view_version {
-            out.push_str(", !perry.byte_view.version !{}");
+            out.text(", !perry.byte_view.version !{}");
         }
         if let Some(cold_true) = self.cold_arm {
-            out.push_str(", ");
-            out.push_str(&cold_arm_prof(cold_true));
+            out.text(", ");
+            render_cold_arm_prof(cold_true, out);
         }
     }
 }
@@ -291,7 +373,20 @@ pub enum LlInst {
 /// The call-site attribute that names `symbol` as the function whose copied
 /// statement makes the call (`inprocess/inline_frames.rs` reads it).
 pub(crate) fn copied_frame_attr(symbol: &str) -> String {
-    format!(" \"{}\"=\"{symbol}\"", crate::function::COPIED_FRAME_ATTR)
+    let mut out = String::new();
+    render_copied_frame(symbol, &mut out);
+    out
+}
+
+fn render_copied_frame(symbol: &str, out: &mut impl Sink) {
+    put!(
+        out,
+        " \"",
+        crate::function::COPIED_FRAME_ATTR,
+        "\"=\"",
+        symbol,
+        "\""
+    );
 }
 
 impl LlInst {
@@ -325,9 +420,14 @@ impl LlInst {
     /// byte-identical to the `format!` the emitting method used — the unit
     /// suite pins this.
     pub fn render_into(&self, out: &mut String) {
-        use std::fmt::Write;
+        self.render(out);
+    }
+
+    /// The one description of the rendered line: [`Self::render_into`] writes
+    /// its pieces, [`Self::text_len`] adds up their lengths.
+    fn render(&self, out: &mut impl Sink) {
         match self {
-            LlInst::Raw(s) => out.push_str(s),
+            LlInst::Raw(s) => out.text(s),
             LlInst::Bin {
                 dst,
                 op,
@@ -336,13 +436,13 @@ impl LlInst {
                 a,
                 b,
             } => {
-                let _ = write!(out, "  {dst} = {op} {pre}{ty} {a}, {b}");
+                put!(out, "  ", dst, " = ", op, " ", pre, ty, " ", a, ", ", b);
             }
             LlInst::FNeg { dst, pre, a } => {
-                let _ = write!(out, "  {dst} = fneg {pre}double {a}");
+                put!(out, "  ", dst, " = fneg ", pre, "double ", a);
             }
             LlInst::Freeze { dst, ty, a } => {
-                let _ = write!(out, "  {dst} = freeze {ty} {a}");
+                put!(out, "  ", dst, " = freeze ", ty, " ", a);
             }
             LlInst::FCmp {
                 dst,
@@ -351,7 +451,7 @@ impl LlInst {
                 a,
                 b,
             } => {
-                let _ = write!(out, "  {dst} = fcmp {pred} {ty} {a}, {b}");
+                put!(out, "  ", dst, " = fcmp ", pred, " ", ty, " ", a, ", ", b);
             }
             LlInst::ICmp {
                 dst,
@@ -360,10 +460,10 @@ impl LlInst {
                 a,
                 b,
             } => {
-                let _ = write!(out, "  {dst} = icmp {pred} {ty} {a}, {b}");
+                put!(out, "  ", dst, " = icmp ", pred, " ", ty, " ", a, ", ", b);
             }
             LlInst::Alloca { dst, ty } => {
-                let _ = write!(out, "  {dst} = alloca {ty}");
+                put!(out, "  ", dst, " = alloca ", ty);
             }
             LlInst::Load {
                 dst,
@@ -372,40 +472,77 @@ impl LlInst {
                 flavor,
             } => match flavor {
                 LoadFlavor::Plain => {
-                    let _ = write!(out, "  {dst} = load {ty}, ptr {ptr}");
+                    put!(out, "  ", dst, " = load ", ty, ", ptr ", ptr);
                 }
                 LoadFlavor::Aligned(n) => {
-                    let _ = write!(out, "  {dst} = load {ty}, ptr {ptr}, align {n}");
+                    put!(out, "  ", dst, " = load ", ty, ", ptr ", ptr, ", align ", n);
                 }
                 LoadFlavor::Volatile => {
-                    let _ = write!(out, "  {dst} = load volatile {ty}, ptr {ptr}");
+                    put!(out, "  ", dst, " = load volatile ", ty, ", ptr ", ptr);
                 }
                 LoadFlavor::AtomicMonotonic(n) => {
-                    let _ = write!(
+                    put!(
                         out,
-                        "  {dst} = load atomic {ty}, ptr {ptr} monotonic, align {n}"
+                        "  ",
+                        dst,
+                        " = load atomic ",
+                        ty,
+                        ", ptr ",
+                        ptr,
+                        " monotonic, align ",
+                        n
                     );
                 }
                 LoadFlavor::AtomicAcquire(n) => {
-                    let _ = write!(
+                    put!(
                         out,
-                        "  {dst} = load atomic {ty}, ptr {ptr} acquire, align {n}"
+                        "  ",
+                        dst,
+                        " = load atomic ",
+                        ty,
+                        ", ptr ",
+                        ptr,
+                        " acquire, align ",
+                        n
                     );
                 }
                 LoadFlavor::AtomicUnordered(n) => {
-                    let _ = write!(
+                    put!(
                         out,
-                        "  {dst} = load atomic {ty}, ptr {ptr} unordered, align {n}"
+                        "  ",
+                        dst,
+                        " = load atomic ",
+                        ty,
+                        ", ptr ",
+                        ptr,
+                        " unordered, align ",
+                        n
                     );
                 }
                 LoadFlavor::AtomicSeqCst(n) => {
-                    let _ = write!(
+                    put!(
                         out,
-                        "  {dst} = load atomic {ty}, ptr {ptr} seq_cst, align {n}"
+                        "  ",
+                        dst,
+                        " = load atomic ",
+                        ty,
+                        ", ptr ",
+                        ptr,
+                        " seq_cst, align ",
+                        n
                     );
                 }
                 LoadFlavor::Invariant => {
-                    let _ = write!(out, "  {dst} = load {ty}, ptr {ptr}, !invariant.load !0");
+                    put!(
+                        out,
+                        "  ",
+                        dst,
+                        " = load ",
+                        ty,
+                        ", ptr ",
+                        ptr,
+                        ", !invariant.load !0"
+                    );
                 }
             },
             LlInst::Store {
@@ -416,12 +553,12 @@ impl LlInst {
                 align,
             } => {
                 if *volatile {
-                    let _ = write!(out, "  store volatile {ty} {val}, ptr {ptr}");
+                    put!(out, "  store volatile ", ty, " ", val, ", ptr ", ptr);
                 } else {
-                    let _ = write!(out, "  store {ty} {val}, ptr {ptr}");
+                    put!(out, "  store ", ty, " ", val, ", ptr ", ptr);
                 }
                 if let Some(n) = align {
-                    let _ = write!(out, ", align {n}");
+                    put!(out, ", align ", n);
                 }
             }
             LlInst::Cast {
@@ -431,7 +568,7 @@ impl LlInst {
                 v,
                 to,
             } => {
-                let _ = write!(out, "  {dst} = {op} {from} {v} to {to}");
+                put!(out, "  ", dst, " = ", op, " ", from, " ", v, " to ", to);
             }
             LlInst::Select {
                 dst,
@@ -441,7 +578,23 @@ impl LlInst {
                 a,
                 b,
             } => {
-                let _ = write!(out, "  {dst} = select {cond_ty} {cond}, {ty} {a}, {ty} {b}");
+                put!(
+                    out,
+                    "  ",
+                    dst,
+                    " = select ",
+                    cond_ty,
+                    " ",
+                    cond,
+                    ", ",
+                    ty,
+                    " ",
+                    a,
+                    ", ",
+                    ty,
+                    " ",
+                    b
+                );
             }
             LlInst::Call {
                 dst,
@@ -454,31 +607,31 @@ impl LlInst {
                 cold,
                 frame,
             } => {
-                out.push_str("  ");
+                out.text("  ");
                 if let Some(d) = dst {
-                    let _ = write!(out, "{d} = ");
+                    put!(out, d, " = ");
                 }
                 match cconv {
                     Some(cc) => {
-                        let _ = write!(out, "call {cc} {ret} @{callee}(");
+                        put!(out, "call ", cc, " ", ret, " @", callee, "(");
                     }
                     None => {
-                        let _ = write!(out, "call {ret} @{callee}(");
+                        put!(out, "call ", ret, " @", callee, "(");
                     }
                 }
                 push_args(out, args);
-                out.push(')');
+                out.text(")");
                 if *cold {
-                    out.push_str(" cold");
+                    out.text(" cold");
                 }
                 if let Some(frame) = frame {
-                    out.push_str(&copied_frame_attr(frame));
+                    render_copied_frame(frame, out);
                 }
                 if *no_inline {
-                    out.push_str(" noinline");
+                    out.text(" noinline");
                 }
                 if *gc_leaf {
-                    out.push_str(" \"gc-leaf-function\"");
+                    out.text(" \"gc-leaf-function\"");
                 }
             }
             LlInst::CallIndirect {
@@ -490,17 +643,17 @@ impl LlInst {
                 cold,
                 frame,
             } => {
-                let _ = write!(out, "  {dst} = call {ret} {fptr}(");
+                put!(out, "  ", dst, " = call ", ret, " ", fptr, "(");
                 push_args(out, args);
-                out.push(')');
+                out.text(")");
                 if *cold {
-                    out.push_str(" cold");
+                    out.text(" cold");
                 }
                 if let Some(frame) = frame {
-                    out.push_str(&copied_frame_attr(frame));
+                    render_copied_frame(frame, out);
                 }
                 if *gc_leaf {
-                    out.push_str(" \"gc-leaf-function\"");
+                    out.text(" \"gc-leaf-function\"");
                 }
             }
             LlInst::AsmBarrier => {
@@ -511,25 +664,25 @@ impl LlInst {
                 // that SIGBUSes in ISel because the in-process pipeline does
                 // not re-verify (#8082). An empty asm can never reach a
                 // safepoint, so the exemption is sound by construction.
-                out.push_str("  call void asm sideeffect \"\", \"\"() \"gc-leaf-function\"");
+                out.text("  call void asm sideeffect \"\", \"\"() \"gc-leaf-function\"");
             }
             LlInst::Br { label, meta } => {
-                let _ = write!(out, "  br label %{label}");
+                put!(out, "  br label %", label);
                 if let Some(meta) = meta {
-                    meta.render_into(out);
+                    meta.render(out);
                 }
             }
             LlInst::CondBr { cond, t, f, meta } => {
-                let _ = write!(out, "  br i1 {cond}, label %{t}, label %{f}");
+                put!(out, "  br i1 ", cond, ", label %", t, ", label %", f);
                 if let Some(meta) = meta {
-                    meta.render_into(out);
+                    meta.render(out);
                 }
             }
             LlInst::Ret { ty, val } => {
-                let _ = write!(out, "  ret {ty} {val}");
+                put!(out, "  ret ", ty, " ", val);
             }
-            LlInst::RetVoid => out.push_str("  ret void"),
-            LlInst::Unreachable => out.push_str("  unreachable"),
+            LlInst::RetVoid => out.text("  ret void"),
+            LlInst::Unreachable => out.text("  unreachable"),
             LlInst::Gep {
                 dst,
                 inbounds,
@@ -542,16 +695,16 @@ impl LlInst {
                 } else {
                     "getelementptr"
                 };
-                let _ = write!(out, "  {dst} = {kw} {ty}, ptr {ptr}, ");
+                put!(out, "  ", dst, " = ", kw, " ", ty, ", ptr ", ptr, ", ");
                 push_args(out, idxs);
             }
             LlInst::Phi { dst, ty, pairs } => {
-                let _ = write!(out, "  {dst} = phi {ty} ");
+                put!(out, "  ", dst, " = phi ", ty, " ");
                 for (i, (v, l)) in pairs.iter().enumerate() {
                     if i > 0 {
-                        out.push_str(", ");
+                        out.text(", ");
                     }
-                    let _ = write!(out, "[ {v}, %{l} ]");
+                    put!(out, "[ ", v, ", %", l, " ]");
                 }
             }
         }
@@ -560,22 +713,11 @@ impl LlInst {
     /// Rendered byte length, excluding the trailing newline. Exact — the
     /// codegen-unit balancer (#5391) partitions on these sums, and an
     /// estimate that drifted would change the DEFAULT path's unit split.
+    /// Counted, not printed: nothing is written to take the length.
     pub fn text_len(&self) -> usize {
-        match self {
-            LlInst::Raw(s) => s.len(),
-            _ => {
-                thread_local! {
-                    static SCRATCH: std::cell::RefCell<String> =
-                        std::cell::RefCell::new(String::with_capacity(128));
-                }
-                SCRATCH.with(|s| {
-                    let mut s = s.borrow_mut();
-                    s.clear();
-                    self.render_into(&mut s);
-                    s.len()
-                })
-            }
-        }
+        let mut len = TextLen(0);
+        self.render(&mut len);
+        len.0
     }
 
     /// The rendered line for text-scanning consumers that only make sense
@@ -634,13 +776,12 @@ impl LlInst {
     }
 }
 
-fn push_args(out: &mut String, args: &[(LlvmType, String)]) {
-    use std::fmt::Write;
+fn push_args(out: &mut impl Sink, args: &[(LlvmType, String)]) {
     for (i, (t, v)) in args.iter().enumerate() {
         if i > 0 {
-            out.push_str(", ");
+            out.text(", ");
         }
-        let _ = write!(out, "{t} {v}");
+        put!(out, t, " ", v);
     }
 }
 
@@ -702,3 +843,6 @@ impl LlInst {
         }
     }
 }
+
+#[cfg(test)]
+mod text_len_tests;
