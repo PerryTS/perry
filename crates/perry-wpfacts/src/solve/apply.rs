@@ -21,7 +21,7 @@ impl Model {
         // Rule R-KEY-OBJECT: the one place a rule of a computed key (read,
         // call, own read, store, define, delete) takes its key objects.
         let rest;
-        let toks = match c.converts_key()
+        let toks = match c.converts_key_at(n)
             && !toks.is_empty()
             && !self.key_object_sabotage
             && !self.to_prim_ret_nodes.contains(&n)
