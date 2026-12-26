@@ -14,8 +14,8 @@
 //!
 //! The log belongs to the module job, not to a thread: the job [`enter`]s it
 //! and `codegen::callable_workers` hands it to the threads that lower the
-//! module's callables. Where no log is entered (the births pre-pass, the seed
-//! unit, the driver) nothing is noted.
+//! module's callables. Where no log is entered (a births pre-pass whose result is
+//! not kept, the seed unit, the driver) nothing is noted.
 
 use std::borrow::Borrow;
 use std::cell::RefCell;

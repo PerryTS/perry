@@ -84,6 +84,7 @@ mod optimized_libs;
 mod output_path;
 mod package_wildcard;
 mod parse_cache;
+mod pass_results;
 mod post_link;
 mod precompile_capture;
 mod program_facts;

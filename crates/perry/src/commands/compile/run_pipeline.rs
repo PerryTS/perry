@@ -72,6 +72,7 @@ use explicit_target::{
     validate_explicit_target, ANDROID_WIDGET_TARGET_NAMES, IOS_WIDGET_TARGET_NAMES,
     WATCHOS_WIDGET_TARGET_NAMES, WEAROS_TILE_TARGET_NAMES, WEB_LEGACY_TARGET_NAMES,
 };
+pub(crate) use static_shapes::BirthsPass;
 
 /// What a perry built without `target-wasi` says for `--target web`; it never falls back to the previous backend.
 #[cfg_attr(feature = "target-wasi", allow(dead_code))]
@@ -871,6 +872,11 @@ fn compile_target(
         &layout_bands,
         args.output_type == "executable",
         target.as_deref(),
+        // A build that must lower every module takes no births over either.
+        ctx.pass_results
+            .as_deref()
+            .filter(|_| cache_enabled)
+            .map(|kept| &kept.births),
     )?;
     let realm_reach = realm_reach::close(&ctx)?;
     let reach_report = super::reach_report::start(&ctx, args.output_type != "executable")?;
