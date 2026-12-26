@@ -56,7 +56,7 @@ impl SH for Module {
             extern_funcs,
             init_was_unrolled,
             has_top_level_await,
-            byte_offset: _,
+            byte_offset,
             async_init_function,
             init_kind,
             async_step_closures,
@@ -78,6 +78,7 @@ impl SH for Module {
             type_augmentations: _,
             imported_globals,
         } = self;
+        h.position(*byte_offset);
         native_class_image.hash(h);
         native_module_facts.hash(h);
         let mut typed_variables: Option<Vec<_>> =

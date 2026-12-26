@@ -552,3 +552,33 @@ fn element_identity_is_cloned_but_not_hashed() {
     *element_offset = 93;
     assert!(same_expr_structure(&base, &moved));
 }
+
+#[test]
+fn a_modules_identity_is_its_nodes_and_which_of_them_share_a_position() {
+    let at = |positions: &[u32]| {
+        let mut m = Module::new("m.ts");
+        m.init.extend(positions.iter().map(|&at| {
+            Stmt::Expr(Expr::Uint8ArrayGet {
+                array: Box::new(Expr::LocalGet(0)),
+                index: Box::new(Expr::Integer(0)),
+                element_offset: at,
+            })
+        }));
+        (hash_module(&m), identify_module(&m))
+    };
+    let (hash, (identity, places)) = at(&[10, 20, 10]);
+    let (moved_hash, (moved, moved_places)) = at(&[15, 40, 15]);
+    assert_eq!((hash, identity), (moved_hash, moved));
+    for (then, now) in [(0, 0), (10, 15), (20, 40)] {
+        let place = places.of(then).unwrap();
+        assert_eq!(moved_places.of(now), Some(place));
+        assert_eq!(moved_places.at(place), Some(now));
+    }
+    assert_eq!(places.of(15), None);
+    // The same nodes; another pair of them shares a position.
+    let (other_hash, (other, _)) = at(&[10, 20, 20]);
+    assert_eq!(hash, other_hash);
+    assert_ne!(identity, other);
+    // A node without a source position is not one with a position.
+    assert_ne!(identity, at(&[0, 20, 0]).1 .0);
+}

@@ -26,6 +26,7 @@
 //! - `stmts`      — `Stmt`, `SwitchCase`, `CatchClause`
 //! - `ops`        — `BinaryOp`, `UnaryOp`, `CompareOp`, `LogicalOp`, `UpdateOp`, `ArrayElement`, `CallArg`
 //! - `widgets`    — `WidgetDecl` + the whole `Widget*` tree
+//! - `places`     — the source positions of a module by their place in it
 //! - `expr`       — the giant `impl SH for Expr` (compacted to one arm per line)
 //! - `tests`      — the `#[cfg(test)]` module
 //!
@@ -36,6 +37,7 @@ mod decls;
 mod expr;
 mod module;
 mod ops;
+mod places;
 mod primitives;
 mod stmts;
 mod types;
@@ -43,6 +45,8 @@ mod widgets;
 
 #[cfg(test)]
 mod tests;
+
+pub use places::{identify_module, Places};
 
 use crate::ir::Module;
 use crate::types::Type;
@@ -52,6 +56,9 @@ use primitives::SH;
 pub trait StableHasher {
     fn write(&mut self, bytes: &[u8]);
     fn finish(&self) -> u64;
+    /// A source position of the node being serialized. Not part of the
+    /// serialization: an edit that only moves code keeps the hash.
+    fn position(&mut self, _at: u32) {}
 }
 
 /// Convenience: hash a module to a `u64` using the default djb2-equivalent.
@@ -81,9 +88,9 @@ pub fn hash_type_with<H: StableHasher>(ty: &Type, h: &mut H) {
 
 /// Byte-exact structural identity of two expressions, over the same
 /// serialization the hash above consumes (exhaustive, one tag per variant,
-/// length-prefixed strings), so equal byte streams mean equal trees. Fields
-/// the serialization deliberately skips are derived metadata (`byte_offset`,
-/// `cap_args_appended`), which is the identity codegen wants: #11150's
+/// length-prefixed strings), so equal byte streams mean equal trees. The
+/// serialization leaves source positions out ([`StableHasher::position`]),
+/// which is the identity codegen wants: #11150's
 /// `PutValueSet` receiver check asks whether two operands are clones of one
 /// source evaluation, not whether they came from one source position.
 pub fn same_expr_structure(a: &crate::ir::Expr, b: &crate::ir::Expr) -> bool {

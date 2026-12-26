@@ -16,9 +16,12 @@ impl SH for Stmt {
                 ty,
                 mutable,
                 init,
-                ..
+                byte_offset,
+                lexical,
             } => {
                 tag(h, 0);
+                h.position(*byte_offset);
+                lexical.hash(h);
                 id.hash(h);
                 name.hash(h);
                 ty.hash(h);
@@ -29,8 +32,9 @@ impl SH for Stmt {
                 tag(h, 1);
                 e.hash(h);
             }
-            Stmt::Return(e, _) => {
+            Stmt::Return(e, byte_offset) => {
                 tag(h, 2);
+                h.position(*byte_offset);
                 e.hash(h);
             }
             Stmt::If {
@@ -88,9 +92,11 @@ impl SH for Stmt {
                 body,
                 catch,
                 finally,
-                ..
+                forof_completion: _,
+                byte_offset,
             } => {
                 tag(h, 13);
+                h.position(*byte_offset);
                 body.hash(h);
                 catch.hash(h);
                 finally.hash(h);
@@ -98,9 +104,10 @@ impl SH for Stmt {
             Stmt::Switch {
                 discriminant,
                 cases,
-                ..
+                byte_offset,
             } => {
                 tag(h, 14);
+                h.position(*byte_offset);
                 discriminant.hash(h);
                 cases.hash(h);
             }

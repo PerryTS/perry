@@ -1595,7 +1595,7 @@ fn an_entry_is_reused_while_its_questions_have_the_same_answers() {
         let plan = &opts.program_layout_ordinals;
         let answer = perry_codegen::read_log::answer_hash(&(plan.family_first, plan.family_count));
         let reads = vec![(Query::FamilyBlock, answer)];
-        assert_eq!(changed_read(&reads, opts), None);
+        assert_eq!(changed_read(&reads, opts, &Default::default()), None);
         reads
     };
     let store = |n: u32| {
@@ -1610,7 +1610,7 @@ fn an_entry_is_reused_while_its_questions_have_the_same_answers() {
     };
     let found = |n: u32| {
         cache
-            .lookup_told(key, &with_families(n))
+            .lookup_told(key, &with_families(n), &Default::default())
             .map(|(_, (path, _, _))| fs::read_to_string(path).unwrap())
     };
     assert_eq!(found(0), None);

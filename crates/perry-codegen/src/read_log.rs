@@ -9,6 +9,9 @@
 //! stores of this build still give those answers ([`changed_read`]): lowering
 //! is a function of the module's own inputs and of what it was told.
 //!
+//! A question that names a site of the module names it by its place in the
+//! module ([`Places`]), as the module's identity does.
+//!
 //! The log belongs to the module job, not to a thread: the job [`enter`]s it
 //! and `codegen::callable_workers` hands it to the threads that lower the
 //! module's callables. Where no log is entered (the births pre-pass, the seed
@@ -20,6 +23,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex};
 
+use perry_hir::folded_call::Site;
+use perry_hir::stable_hash::Places;
 use serde::{Deserialize, Serialize};
 
 /// One question to a store. Arguments that are large contents are hashes.
@@ -79,6 +84,8 @@ pub enum Query {
     RestLanes(String),
     /// Whether the program's reach leaves a body of the module out.
     InactiveBody(u32, String),
+    /// The place of a position that an answer named.
+    PlaceOf(u32),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -89,8 +96,51 @@ pub enum RowKey {
     Member((u32, String)),
     Pair((u32, u32)),
     Nested((u32, u8, u8)),
-    MethodSite((perry_hir::folded_call::Site, String)),
+    MethodSite((Site, String)),
     Accessor((u32, String, crate::AccessorKind)),
+    /// A key with a position at which the module has no node: the key as it
+    /// is, and the positions of the whole module ([`Places::unmoved`]).
+    Unplaced(Box<RowKey>, u64),
+}
+
+impl RowKey {
+    /// The key of a table of sites with each position replaced; `None`: `to`
+    /// has none for one of them.
+    fn moved(&self, mut to: impl FnMut(u32) -> Option<u32>) -> Option<Self> {
+        Some(match self {
+            Self::Id(at) => Self::Id(to(*at)?),
+            Self::Name(name) => Self::Name(name.clone()),
+            Self::Member((at, name)) => Self::Member((to(*at)?, name.clone())),
+            Self::Pair((start, end)) => Self::Pair((to(*start)?, to(*end)?)),
+            Self::Nested((at, op, nest)) => Self::Nested((to(*at)?, *op, *nest)),
+            Self::MethodSite((site, name)) => {
+                let site = match site {
+                    Site::Callee(at) => Site::Callee(to(*at)?),
+                    Site::Recv(at) => Site::Recv(to(*at)?),
+                    Site::Local(id) => Site::Local(*id),
+                };
+                Self::MethodSite((site, name.clone()))
+            }
+            Self::Accessor((at, name, kind)) => Self::Accessor((to(*at)?, name.clone(), *kind)),
+            Self::Unplaced(..) => return None,
+        })
+    }
+
+    /// The key as the log names it: by the places of its positions.
+    fn placed(self, places: &Places) -> Self {
+        match self.moved(|at| places.of(at)) {
+            Some(key) => key,
+            None => Self::Unplaced(Box::new(self), places.unmoved()),
+        }
+    }
+
+    /// The key that a module with these places asks for under this name.
+    fn positioned(&self, places: &Places) -> Option<Self> {
+        match self {
+            Self::Unplaced(key, unmoved) => (places.unmoved() == *unmoved).then(|| (**key).clone()),
+            key => key.moved(|place| places.at(place)),
+        }
+    }
 }
 
 pub trait AsRowKey {
@@ -143,7 +193,7 @@ composite_keys!(
     (u32, String) => Member,
     (u32, u32) => Pair,
     (u32, u8, u8) => Nested,
-    (perry_hir::folded_call::Site, String) => MethodSite,
+    (Site, String) => MethodSite,
     (u32, String, crate::AccessorKind) => Accessor,
 );
 
@@ -162,12 +212,22 @@ pub fn answer_hash(answer: &(impl Hash + ?Sized)) -> u64 {
 
 /// The questions of one module job and the hashes of their answers.
 #[derive(Clone, Default)]
-pub struct ReadLog(Arc<Mutex<HashMap<Query, u64>>>);
+pub struct ReadLog {
+    reads: Arc<Mutex<HashMap<Query, u64>>>,
+    places: Arc<Places>,
+}
 
 impl ReadLog {
+    /// The log of the module with these places.
+    pub fn new(places: Arc<Places>) -> Self {
+        Self {
+            reads: Arc::default(),
+            places,
+        }
+    }
     /// The log in one order, whichever thread asked first.
     pub fn reads(&self) -> Vec<(Query, u64)> {
-        let reads = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let reads = self.reads.lock().unwrap_or_else(|e| e.into_inner());
         let mut reads: Vec<_> = reads.iter().map(|(q, a)| (q.clone(), *a)).collect();
         reads.sort();
         reads
@@ -203,19 +263,39 @@ pub(crate) fn current() -> Option<ReadLog> {
 /// Note a question and its answer. A store does not change while a module is
 /// lowered, so a question that is already in the log keeps its answer.
 pub(crate) fn note(query: impl FnOnce() -> Query, answer: impl FnOnce() -> u64) {
+    note_placed(|_| query(), |_| answer())
+}
+
+/// [`note`], for a question or an answer that names sites of the module.
+fn note_placed(query: impl FnOnce(&Places) -> Query, answer: impl FnOnce(&Places) -> u64) {
     CURRENT.with(|current| {
         if let Some(log) = &*current.borrow() {
-            let mut reads = log.0.lock().unwrap_or_else(|e| e.into_inner());
-            reads.entry(query()).or_insert_with(answer);
+            let mut reads = log.reads.lock().unwrap_or_else(|e| e.into_inner());
+            reads
+                .entry(query(&log.places))
+                .or_insert_with(|| answer(&log.places));
         }
     })
 }
 
+/// Note which site of the module, if any, a position in an answer is.
+pub(crate) fn note_position(at: u32) {
+    note_placed(|_| Query::PlaceOf(at), |places| place_hash(at, places))
+}
+
+/// Which site of the module a position is; where it is none, nothing says
+/// where it stands after an edit, so the answer holds while no node moved.
+fn place_hash(at: u32, places: &Places) -> u64 {
+    hash_of(&places.of(at).ok_or_else(|| places.unmoved()))
+}
+
 /// The first noted question that the stores of this build answer differently.
-/// `None`: the module would be told exactly what it was told then.
+/// `None`: the module, whose places these are, would be told exactly what it
+/// was told then.
 pub fn changed_read<'a>(
     reads: &'a [(Query, u64)],
     opts: &crate::CompileOptions,
+    places: &Places,
 ) -> Option<&'a Query> {
     // Asking again is not a read of the module.
     let _unlogged = enter(None);
@@ -223,13 +303,16 @@ pub fn changed_read<'a>(
     reads
         .iter()
         .find(|(query, answer)| {
+            if let Query::PlaceOf(at) = query {
+                return place_hash(*at, places) != *answer;
+            }
             let now = plan
                 .answer(query)
                 .or_else(|| crate::proto_constants::answer(query))
-                .or_else(|| opts.program_layouts.answer(query))
-                .or_else(|| opts.program_facts.answer(query))
-                .or_else(|| opts.performance_now_is_clock.answer_noted(query))
-                .or_else(|| opts.process_stdio_unlinked.answer_noted(query));
+                .or_else(|| opts.program_layouts.answer(query, places))
+                .or_else(|| opts.program_facts.answer(query, places))
+                .or_else(|| opts.performance_now_is_clock.answer_noted(query, places))
+                .or_else(|| opts.process_stdio_unlinked.answer_noted(query, places));
             now != Some(*answer)
         })
         .map(|(query, _)| query)
@@ -237,13 +320,14 @@ pub fn changed_read<'a>(
 
 /// A table of a whole-program store. Its rows are private: every access that
 /// tells the reader something about them notes it. `TABLE` names the table in
-/// the log.
+/// the log. `SITES`: the numbers in its keys are source positions of the
+/// module ([`SiteTable`]), which the log names by their places.
 #[derive(Clone, PartialEq, Eq, Hash)]
-pub struct Table<K, V, const TABLE: u8> {
+pub struct Table<K, V, const TABLE: u8, const SITES: bool = false> {
     rows: BTreeMap<K, V>,
 }
 
-impl<K, V, const TABLE: u8> Table<K, V, TABLE> {
+impl<K, V, const TABLE: u8, const SITES: bool> Table<K, V, TABLE, SITES> {
     pub const fn new() -> Self {
         Self {
             rows: BTreeMap::new(),
@@ -251,33 +335,37 @@ impl<K, V, const TABLE: u8> Table<K, V, TABLE> {
     }
 }
 
-impl<K, V, const TABLE: u8> Default for Table<K, V, TABLE> {
+impl<K, V, const TABLE: u8, const SITES: bool> Default for Table<K, V, TABLE, SITES> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl<K: std::fmt::Debug, V: std::fmt::Debug, const TABLE: u8> std::fmt::Debug
-    for Table<K, V, TABLE>
+impl<K: std::fmt::Debug, V: std::fmt::Debug, const TABLE: u8, const SITES: bool> std::fmt::Debug
+    for Table<K, V, TABLE, SITES>
 {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         self.rows.fmt(f)
     }
 }
 
-impl<K, V, const TABLE: u8> From<BTreeMap<K, V>> for Table<K, V, TABLE> {
+impl<K, V, const TABLE: u8, const SITES: bool> From<BTreeMap<K, V>> for Table<K, V, TABLE, SITES> {
     fn from(rows: BTreeMap<K, V>) -> Self {
         Self { rows }
     }
 }
 
-impl<K: Ord, V, const N: usize, const TABLE: u8> From<[(K, V); N]> for Table<K, V, TABLE> {
+impl<K: Ord, V, const N: usize, const TABLE: u8, const SITES: bool> From<[(K, V); N]>
+    for Table<K, V, TABLE, SITES>
+{
     fn from(rows: [(K, V); N]) -> Self {
         rows.into_iter().collect()
     }
 }
 
-impl<K: Ord, V, const TABLE: u8> FromIterator<(K, V)> for Table<K, V, TABLE> {
+impl<K: Ord, V, const TABLE: u8, const SITES: bool> FromIterator<(K, V)>
+    for Table<K, V, TABLE, SITES>
+{
     fn from_iter<I: IntoIterator<Item = (K, V)>>(rows: I) -> Self {
         Self {
             rows: rows.into_iter().collect(),
@@ -286,7 +374,7 @@ impl<K: Ord, V, const TABLE: u8> FromIterator<(K, V)> for Table<K, V, TABLE> {
 }
 
 /// Building the store.
-impl<K: Ord, V, const TABLE: u8> Table<K, V, TABLE> {
+impl<K: Ord, V, const TABLE: u8, const SITES: bool> Table<K, V, TABLE, SITES> {
     pub fn insert(&mut self, key: K, value: V) -> Option<V> {
         self.rows.insert(key, value)
     }
@@ -305,27 +393,47 @@ impl<K: Ord, V, const TABLE: u8> Table<K, V, TABLE> {
     }
 }
 
-impl<K: Ord, V, const TABLE: u8> Extend<(K, V)> for Table<K, V, TABLE> {
+impl<K: Ord, V, const TABLE: u8, const SITES: bool> Extend<(K, V)> for Table<K, V, TABLE, SITES> {
     fn extend<I: IntoIterator<Item = (K, V)>>(&mut self, rows: I) {
         self.rows.extend(rows)
     }
 }
 
-impl<K: StoredKey, V: Hash, const TABLE: u8> Table<K, V, TABLE> {
-    /// [`Table::answer`], for a table asked by the keys it owns.
-    pub(crate) fn answer_noted(&self, query: &Query) -> Option<u64> {
-        self.answer(query, K::in_row)
+impl<K: StoredKey, V: Hash, const TABLE: u8, const SITES: bool> Table<K, V, TABLE, SITES> {
+    /// [`Table::answer`], for a table asked by the keys it owns, to a module
+    /// with these places.
+    pub(crate) fn answer_noted(&self, query: &Query, places: &Places) -> Option<u64> {
+        if !SITES {
+            return self.answer(query, K::in_row);
+        }
+        match query {
+            Query::Row(table, key) if *table == TABLE => {
+                let key = key.positioned(places)?;
+                Some(hash_of(&self.rows.get(K::in_row(&key)?)))
+            }
+            Query::Holds(table, key) if *table == TABLE => {
+                let key = key.positioned(places)?;
+                Some(hash_of(&self.rows.contains_key(K::in_row(&key)?)))
+            }
+            Query::AllRows(table) if *table == TABLE => Some(self.hash_rows(places)),
+            _ => self.answer(query, K::in_row),
+        }
     }
 }
 
-impl<K: Ord + Hash, V: Hash, const TABLE: u8> Table<K, V, TABLE> {
+impl<K: Ord + Hash + AsRowKey, V: Hash, const TABLE: u8, const SITES: bool>
+    Table<K, V, TABLE, SITES>
+{
     pub fn get<Q>(&self, key: &Q) -> Option<&V>
     where
         K: Borrow<Q>,
         Q: Ord + AsRowKey + ?Sized,
     {
         let row = self.rows.get(key);
-        note(|| Query::Row(TABLE, key.row_key()), || hash_of(&row));
+        note_placed(
+            |places| Query::Row(TABLE, Self::name(key.row_key(), places)),
+            |_| hash_of(&row),
+        );
         row
     }
 
@@ -335,12 +443,37 @@ impl<K: Ord + Hash, V: Hash, const TABLE: u8> Table<K, V, TABLE> {
         Q: Ord + AsRowKey + ?Sized,
     {
         let held = self.rows.contains_key(key);
-        note(|| Query::Holds(TABLE, key.row_key()), || hash_of(&held));
+        note_placed(
+            |places| Query::Holds(TABLE, Self::name(key.row_key(), places)),
+            |_| hash_of(&held),
+        );
         held
     }
 
+    /// How the log names a key.
+    fn name(key: RowKey, places: &Places) -> RowKey {
+        if SITES {
+            key.placed(places)
+        } else {
+            key
+        }
+    }
+
+    /// All rows in their order, each under the name of its key.
+    fn hash_rows(&self, places: &Places) -> u64 {
+        if !SITES {
+            return hash_of(&self.rows);
+        }
+        let mut hasher = std::hash::DefaultHasher::new();
+        self.rows.len().hash(&mut hasher);
+        for (key, value) in &self.rows {
+            (key.row_key().placed(places), value).hash(&mut hasher);
+        }
+        hasher.finish()
+    }
+
     fn all(&self) -> &BTreeMap<K, V> {
-        note(|| Query::AllRows(TABLE), || hash_of(&self.rows));
+        note_placed(|_| Query::AllRows(TABLE), |places| self.hash_rows(places));
         &self.rows
     }
     pub fn iter(&self) -> std::collections::btree_map::Iter<'_, K, V> {
@@ -388,9 +521,9 @@ impl<K: Ord + Hash, V: Hash, const TABLE: u8> Table<K, V, TABLE> {
     }
 }
 
-impl<K, V, Q, const TABLE: u8> std::ops::Index<&Q> for Table<K, V, TABLE>
+impl<K, V, Q, const TABLE: u8, const SITES: bool> std::ops::Index<&Q> for Table<K, V, TABLE, SITES>
 where
-    K: Ord + Hash + Borrow<Q>,
+    K: Ord + Hash + AsRowKey + Borrow<Q>,
     V: Hash,
     Q: Ord + AsRowKey + ?Sized,
 {
@@ -400,7 +533,9 @@ where
     }
 }
 
-impl<'a, K: Ord + Hash, V: Hash, const TABLE: u8> IntoIterator for &'a Table<K, V, TABLE> {
+impl<'a, K: Ord + Hash + AsRowKey, V: Hash, const TABLE: u8, const SITES: bool> IntoIterator
+    for &'a Table<K, V, TABLE, SITES>
+{
     type Item = (&'a K, &'a V);
     type IntoIter = std::collections::btree_map::Iter<'a, K, V>;
     fn into_iter(self) -> Self::IntoIter {
@@ -410,16 +545,22 @@ impl<'a, K: Ord + Hash, V: Hash, const TABLE: u8> IntoIterator for &'a Table<K, 
 
 /// A [`Table`] of keys without values.
 #[derive(Clone, PartialEq, Eq, Hash)]
-pub struct KeySet<K, const TABLE: u8> {
-    table: Table<K, (), TABLE>,
+pub struct KeySet<K, const TABLE: u8, const SITES: bool = false> {
+    table: Table<K, (), TABLE, SITES>,
     /// Keys the module's own lowering added: no answer of the store.
     own: BTreeSet<K>,
 }
 
-/// A [`KeySet`] of class ids, bindings or source offsets.
+/// A [`KeySet`] of class ids or bindings.
 pub type IdSet<const TABLE: u8> = KeySet<u32, TABLE>;
 
-impl<K, const TABLE: u8> Default for KeySet<K, TABLE> {
+/// A [`Table`] whose rows are for sites of the module, by source position.
+pub type SiteTable<K, V, const TABLE: u8> = Table<K, V, TABLE, true>;
+
+/// A [`KeySet`] of sites of the module, by source position.
+pub type SiteSet<K, const TABLE: u8> = KeySet<K, TABLE, true>;
+
+impl<K, const TABLE: u8, const SITES: bool> Default for KeySet<K, TABLE, SITES> {
     fn default() -> Self {
         Self {
             table: Table::new(),
@@ -428,7 +569,9 @@ impl<K, const TABLE: u8> Default for KeySet<K, TABLE> {
     }
 }
 
-impl<K: std::fmt::Debug, const TABLE: u8> std::fmt::Debug for KeySet<K, TABLE> {
+impl<K: std::fmt::Debug, const TABLE: u8, const SITES: bool> std::fmt::Debug
+    for KeySet<K, TABLE, SITES>
+{
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_set()
             .entries(self.table.rows.keys())
@@ -437,7 +580,7 @@ impl<K: std::fmt::Debug, const TABLE: u8> std::fmt::Debug for KeySet<K, TABLE> {
     }
 }
 
-impl<K: Ord, const TABLE: u8> FromIterator<K> for KeySet<K, TABLE> {
+impl<K: Ord, const TABLE: u8, const SITES: bool> FromIterator<K> for KeySet<K, TABLE, SITES> {
     fn from_iter<I: IntoIterator<Item = K>>(keys: I) -> Self {
         Self {
             table: keys.into_iter().map(|key| (key, ())).collect(),
@@ -446,20 +589,22 @@ impl<K: Ord, const TABLE: u8> FromIterator<K> for KeySet<K, TABLE> {
     }
 }
 
-impl<K: Ord, const TABLE: u8> From<BTreeSet<K>> for KeySet<K, TABLE> {
+impl<K: Ord, const TABLE: u8, const SITES: bool> From<BTreeSet<K>> for KeySet<K, TABLE, SITES> {
     fn from(keys: BTreeSet<K>) -> Self {
         keys.into_iter().collect()
     }
 }
 
-impl<K: Ord, const N: usize, const TABLE: u8> From<[K; N]> for KeySet<K, TABLE> {
+impl<K: Ord, const N: usize, const TABLE: u8, const SITES: bool> From<[K; N]>
+    for KeySet<K, TABLE, SITES>
+{
     fn from(keys: [K; N]) -> Self {
         keys.into_iter().collect()
     }
 }
 
 /// Building the store.
-impl<K: Ord, const TABLE: u8> KeySet<K, TABLE> {
+impl<K: Ord, const TABLE: u8, const SITES: bool> KeySet<K, TABLE, SITES> {
     pub fn insert(&mut self, key: K) -> bool {
         self.table.insert(key, ()).is_none()
     }
@@ -474,13 +619,13 @@ impl<K: Ord, const TABLE: u8> KeySet<K, TABLE> {
     }
 }
 
-impl<K: Ord, const TABLE: u8> Extend<K> for KeySet<K, TABLE> {
+impl<K: Ord, const TABLE: u8, const SITES: bool> Extend<K> for KeySet<K, TABLE, SITES> {
     fn extend<I: IntoIterator<Item = K>>(&mut self, keys: I) {
         self.table.extend(keys.into_iter().map(|key| (key, ())))
     }
 }
 
-impl<K: Ord + Hash + AsRowKey, const TABLE: u8> KeySet<K, TABLE> {
+impl<K: Ord + Hash + AsRowKey, const TABLE: u8, const SITES: bool> KeySet<K, TABLE, SITES> {
     /// Keys the module's lowering derived from what it was told.
     pub(crate) fn add_own(&mut self, keys: impl IntoIterator<Item = K>) {
         self.own.extend(keys)
@@ -507,9 +652,9 @@ impl<K: Ord + Hash + AsRowKey, const TABLE: u8> KeySet<K, TABLE> {
     }
 }
 
-impl<K: StoredKey, const TABLE: u8> KeySet<K, TABLE> {
-    pub(crate) fn answer_noted(&self, query: &Query) -> Option<u64> {
-        self.table.answer_noted(query)
+impl<K: StoredKey, const TABLE: u8, const SITES: bool> KeySet<K, TABLE, SITES> {
+    pub(crate) fn answer_noted(&self, query: &Query, places: &Places) -> Option<u64> {
+        self.table.answer_noted(query, places)
     }
 }
 
@@ -522,7 +667,7 @@ impl AskedIds for BTreeSet<u32> {
         BTreeSet::contains(self, id)
     }
 }
-impl<const TABLE: u8> AskedIds for IdSet<TABLE> {
+impl<const TABLE: u8, const SITES: bool> AskedIds for KeySet<u32, TABLE, SITES> {
     fn contains(&self, id: &u32) -> bool {
         KeySet::contains(self, id)
     }
@@ -543,7 +688,7 @@ impl<T: Copy + Hash, const TABLE: u8> Fact<T, TABLE> {
         note(|| Query::Value(TABLE), || hash_of(&self.0));
         self.0
     }
-    pub(crate) fn answer_noted(&self, query: &Query) -> Option<u64> {
+    pub(crate) fn answer_noted(&self, query: &Query, _places: &Places) -> Option<u64> {
         matches!(query, Query::Value(table) if *table == TABLE).then(|| hash_of(&self.0))
     }
 }

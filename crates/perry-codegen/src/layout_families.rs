@@ -2525,7 +2525,11 @@ impl ProgramLayouts {
 
     /// The layouts' answer to a question a module noted
     /// ([`crate::read_log`]); `None`: not a question to them.
-    pub(crate) fn answer(&self, query: &Query) -> Option<u64> {
+    pub(crate) fn answer(
+        &self,
+        query: &Query,
+        places: &perry_hir::stable_hash::Places,
+    ) -> Option<u64> {
         if let Query::Descending(class_id) = query {
             return Some(hash_of(&self.find_descending(*class_id)));
         }
@@ -2534,12 +2538,12 @@ impl ProgramLayouts {
         }
         self.families
             .answer(query, id_key)
-            .or_else(|| self.literal_families.answer_noted(query))
+            .or_else(|| self.literal_families.answer_noted(query, places))
             .or_else(|| self.literal_keys.answer(query, id_key))
             .or_else(|| self.family_owner.answer(query, id_key))
             .or_else(|| self.colored.answer(query, name_key))
-            .or_else(|| self.run_once_evaluated.answer_noted(query))
-            .or_else(|| self.fresh_templates.answer_noted(query))
+            .or_else(|| self.run_once_evaluated.answer_noted(query, places))
+            .or_else(|| self.fresh_templates.answer_noted(query, places))
     }
 
     /// The header form predicted for the objects this record describes (`HeaderForm`:

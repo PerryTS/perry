@@ -14,7 +14,7 @@ use perry_codegen::read_log::{changed_read, Query};
 const KEPT: usize = 4;
 
 /// `PERRY_CHECK_KEY_SLICE=1`: lower every module whose cached object could be
-/// reused and fail when its LLVM units differ from the entry's.
+/// reused and fail when its LLVM units or its questions differ from the entry's.
 pub fn check_key_slice() -> bool {
     static CHECK: OnceLock<bool> = OnceLock::new();
     *CHECK.get_or_init(|| std::env::var("PERRY_CHECK_KEY_SLICE").as_deref() == Ok("1"))
@@ -59,8 +59,19 @@ impl ToldEntry {
         } else {
             self.units == fresh.units
         };
-        if same {
+        if same && self.reads == fresh.reads {
             return Ok(());
+        }
+        if same {
+            let differs = |of: &Self, other: &Self| {
+                let read = of.reads.iter().find(|read| !other.reads.contains(read));
+                read.map(|(query, _)| format!("{query:?}"))
+            };
+            return Err(format!(
+                "PERRY_CHECK_KEY_SLICE: module '{module}' asks other questions than its entry holds, although every answer it noted is unchanged (only the entry: {:?}; only this build: {:?})",
+                differs(self, fresh),
+                differs(fresh, self)
+            ));
         }
         let unnoted = fresh
             .reads
@@ -99,10 +110,11 @@ impl ObjectCache {
         &self,
         key: u64,
         opts: &perry_codegen::CompileOptions,
+        places: &perry_hir::stable_hash::Places,
     ) -> Option<(ToldEntry, CachedObject)> {
         let mut changed = None;
         for (at, entry) in self.told_entries(key).into_iter().enumerate() {
-            match changed_read(&entry.reads, opts) {
+            match changed_read(&entry.reads, opts, places) {
                 None => {
                     let object = self.lookup_path_with_ffi(entry.key)?;
                     // The state in use is not the one to drop next.

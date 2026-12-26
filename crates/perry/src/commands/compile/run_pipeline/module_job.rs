@@ -93,9 +93,20 @@ pub(super) fn compile_module_job(
     // will consume. `compile_module` takes `&Module` (shared
     // reference) — see crates/perry-codegen/src/codegen.rs:388 —
     // so it cannot mutate the HIR after the hash is taken.
-    let (cache_key, hir_hash_for_diag) = if object_cache.is_enabled() {
-        let hir_hash = perry_hir::stable_hash::hash_module(hir_module);
+    //
+    // The hash leaves source positions out, but not which nodes share one: what
+    // the module asks the program about a site names the site by its place, and
+    // that has to be the same site in every module of this key.
+    let (cache_key, hir_hash_for_diag, places) = if object_cache.is_enabled() {
+        let (hir_hash, places) = perry_hir::stable_hash::identify_module(hir_module);
         let mut object_hash = super::super::defines::object_hash(hir_hash, &ctx.expression_defines);
+        // A verification build writes the positions themselves into its checks.
+        if opts.program_facts.verification_sites.is_some() {
+            use std::hash::{Hash, Hasher};
+            let mut hasher = std::hash::DefaultHasher::new();
+            (object_hash, places.positions()).hash(&mut hasher);
+            object_hash = hasher.finish();
+        }
         // `--source-root` also changes the path keys codegen interns for
         // dynamic imports and workers, which the HIR hash does not see.
         if let Some(remap) = perry_hir::source_remap::fingerprint() {
@@ -108,9 +119,10 @@ pub(super) fn compile_module_job(
         (
             Some(compute_object_cache_key(&opts, object_hash, perry_version)),
             Some(hir_hash),
+            std::sync::Arc::new(places),
         )
     } else {
-        (None, None)
+        (None, None, std::sync::Arc::default())
     };
     let obj_name = native_object_file_stem(&hir_module.name);
     let ext = "o";
@@ -128,7 +140,7 @@ pub(super) fn compile_module_job(
     let check_slice = super::super::object_cache::check_key_slice();
     let mut told_the_same = None;
     if let Some((entry, (cached_path, ffi_symbols, seeds))) =
-        cache_key.and_then(|k| object_cache.lookup_told(k, &opts))
+        cache_key.and_then(|k| object_cache.lookup_told(k, &opts, &places))
     {
         if check_slice {
             told_the_same = Some((entry, cached_path));
@@ -240,7 +252,7 @@ pub(super) fn compile_module_job(
     // everything recorded on this worker thread between these two
     // calls belongs to this module and nothing else.
     perry_codegen::ext_registry::begin_module_capture();
-    let read_log = perry_codegen::read_log::ReadLog::default();
+    let read_log = perry_codegen::read_log::ReadLog::new(places);
     let logged = perry_codegen::read_log::enter(cache_key.map(|_| read_log.clone()));
     let module_store = unit_store
         .as_ref()

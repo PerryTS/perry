@@ -59,17 +59,17 @@ impl SH for Expr {
             Expr::GlobalGet(id) => { tag(h, 11); id.hash(h); }
             Expr::GlobalSet(id, e) => { tag(h, 12); id.hash(h); e.as_ref().hash(h); }
             Expr::Update { id, op, prefix } => { tag(h, 13); id.hash(h); op.hash(h); prefix.hash(h); }
-            Expr::Binary { op, left, right, .. } => { tag(h, 14); op.hash(h); left.as_ref().hash(h); right.as_ref().hash(h); }
+            Expr::Binary { op, left, right, byte_offset } => { tag(h, 14); op.hash(h); left.as_ref().hash(h); right.as_ref().hash(h); h.position(*byte_offset); }
             Expr::Unary { op, operand } => { tag(h, 15); op.hash(h); operand.as_ref().hash(h); }
-            Expr::Compare { op, left, right, .. } => { tag(h, 16); op.hash(h); left.as_ref().hash(h); right.as_ref().hash(h); }
-            Expr::Logical { op, left, right, .. } => { tag(h, 17); op.hash(h); left.as_ref().hash(h); right.as_ref().hash(h); }
+            Expr::Compare { op, left, right, byte_offset } => { tag(h, 16); op.hash(h); left.as_ref().hash(h); right.as_ref().hash(h); h.position(*byte_offset); }
+            Expr::Logical { op, left, right, byte_offset } => { tag(h, 17); op.hash(h); left.as_ref().hash(h); right.as_ref().hash(h); h.position(*byte_offset); }
             // #5247: `byte_offset` is diagnostic-only (source-location metadata
             // for runtime TypeErrors); deliberately excluded from the stable hash
             // so source whitespace edits that shift offsets don't bust the object
             // cache. `callee_text` is emitted into the object, so it is hashed.
-            Expr::Call { callee, args, type_args, callee_text, .. } => { tag(h, 18); callee.as_ref().hash(h); args.hash(h); type_args.hash(h); callee_text.hash(h); }
+            Expr::Call { callee, args, type_args, callee_text, byte_offset, byte_end } => { tag(h, 18); callee.as_ref().hash(h); args.hash(h); type_args.hash(h); callee_text.hash(h); h.position(*byte_offset); h.position(*byte_end); }
             Expr::RegionCall { callee, args } => { tag(h, 12602); callee.as_ref().hash(h); args.hash(h); }
-            Expr::CallSpread { callee, args, type_args, callee_text, .. } => { tag(h, 19); callee.as_ref().hash(h); args.hash(h); type_args.hash(h); callee_text.hash(h); }
+            Expr::CallSpread { callee, args, type_args, callee_text, byte_offset, byte_end } => { tag(h, 19); callee.as_ref().hash(h); args.hash(h); type_args.hash(h); callee_text.hash(h); h.position(*byte_offset); h.position(*byte_end); }
             Expr::SuperCallSpread(args) => { tag(h, 12240); for a in args { match a { CallArg::Expr(e) | CallArg::Spread(e) => e.hash(h), } } }
             Expr::PodLayoutSizeOf { ty } => { tag(h, 12001); ty.hash(h); }
             Expr::PodLayoutAlignOf { ty } => { tag(h, 12002); ty.hash(h); }
@@ -77,32 +77,33 @@ impl SH for Expr {
             Expr::FuncRef(id) => { tag(h, 20); id.hash(h); }
             Expr::ExternFuncRef { name, param_types, return_type, } => { tag(h, 21); name.hash(h); param_types.hash(h); return_type.hash(h); }
             Expr::NativeModuleRef(s) => { tag(h, 22); s.hash(h); }
-            Expr::NativeMethodCall { module, class_name, object, method, args, .. } => { tag(h, 23); module.hash(h); class_name.hash(h); object.hash(h); method.hash(h); args.hash(h); }
-            Expr::PropertyGet { object, property, .. } => { tag(h, 24); object.as_ref().hash(h); property.hash(h); }
-            Expr::PropertySet { object, property, value, .. } => { tag(h, 25); object.as_ref().hash(h); property.hash(h); value.as_ref().hash(h); }
-            Expr::PropertyUpdate { object, property, op, prefix, strict, .. } => { tag(h, 26); object.as_ref().hash(h); property.hash(h); op.hash(h); prefix.hash(h); strict.hash(h); }
-            Expr::IndexGet { object, index , .. } | Expr::RegionOut { object, index, .. } => { tag(h, 27); object.as_ref().hash(h); index.as_ref().hash(h); }
-            Expr::IndexSet { object, index, value, .. } => { tag(h, 28); object.as_ref().hash(h); index.as_ref().hash(h); value.as_ref().hash(h); }
-            Expr::IndexUpdate { object, index, op, prefix, strict, .. } => { tag(h, 29); object.as_ref().hash(h); index.as_ref().hash(h); op.hash(h); prefix.hash(h); strict.hash(h); }
+            Expr::NativeMethodCall { module, class_name, object, method, args, byte_offset } => { tag(h, 23); module.hash(h); class_name.hash(h); object.hash(h); method.hash(h); args.hash(h); h.position(*byte_offset); }
+            Expr::PropertyGet { object, property, byte_offset, byte_end } => { tag(h, 24); object.as_ref().hash(h); property.hash(h); h.position(*byte_offset); h.position(*byte_end); }
+            Expr::PropertySet { object, property, value, byte_offset, byte_end } => { tag(h, 25); object.as_ref().hash(h); property.hash(h); value.as_ref().hash(h); h.position(*byte_offset); h.position(*byte_end); }
+            Expr::PropertyUpdate { object, property, op, prefix, strict, byte_offset, byte_end } => { tag(h, 26); object.as_ref().hash(h); property.hash(h); op.hash(h); prefix.hash(h); strict.hash(h); h.position(*byte_offset); h.position(*byte_end); }
+            Expr::IndexGet { object, index, byte_offset, byte_end, element_offset } => { tag(h, 27); object.as_ref().hash(h); index.as_ref().hash(h); h.position(*byte_offset); h.position(*byte_end); h.position(*element_offset); }
+            Expr::RegionOut { object, index } => { tag(h, 12606); object.as_ref().hash(h); index.as_ref().hash(h); }
+            Expr::IndexSet { object, index, value, byte_offset, byte_end, element_offset } => { tag(h, 28); object.as_ref().hash(h); index.as_ref().hash(h); value.as_ref().hash(h); h.position(*byte_offset); h.position(*byte_end); h.position(*element_offset); }
+            Expr::IndexUpdate { object, index, op, prefix, strict, byte_offset, byte_end, element_offset } => { tag(h, 29); object.as_ref().hash(h); index.as_ref().hash(h); op.hash(h); prefix.hash(h); strict.hash(h); h.position(*byte_offset); h.position(*byte_end); h.position(*element_offset); }
             Expr::Object(fields) => { tag(h, 30); fields.hash(h); }
             Expr::ObjectSpread { parts } => { tag(h, 31); parts.hash(h); }
             Expr::ObjectAssign { target, sources } => { tag(h, 32); target.as_ref().hash(h); sources.hash(h); }
             Expr::Array(items, _) => { tag(h, 33); items.hash(h); }
             Expr::ArraySpread(items) => { tag(h, 34); items.hash(h); }
-            Expr::Conditional { condition, then_expr, else_expr, .. } => { tag(h, 35); condition.as_ref().hash(h); then_expr.as_ref().hash(h); else_expr.as_ref().hash(h); }
+            Expr::Conditional { condition, then_expr, else_expr, byte_offset } => { tag(h, 35); condition.as_ref().hash(h); then_expr.as_ref().hash(h); else_expr.as_ref().hash(h); h.position(*byte_offset); }
             Expr::TypeOf(e) => { tag(h, 36); e.as_ref().hash(h); }
             Expr::Void(e) => { tag(h, 37); e.as_ref().hash(h); }
             Expr::InstanceOf { expr, ty, ty_expr } => { tag(h, 38); expr.as_ref().hash(h); ty.hash(h); ty_expr.hash(h); }
             Expr::In { property, object } => { tag(h, 39); property.as_ref().hash(h); object.as_ref().hash(h); }
             Expr::PrivateBrandCheck { class_name, class_id, field_name, kind, is_static, receiver_is_brand_owner, object } => { tag(h, 12401); class_name.hash(h); class_id.hash(h); field_name.hash(h); kind.hash(h); is_static.hash(h); receiver_is_brand_owner.hash(h); object.as_ref().hash(h); }
             Expr::PrivateGuard { class_name, class_id, field_name, kind, op, receiver_is_brand_owner, object } => { tag(h, 12402); class_name.hash(h); class_id.hash(h); field_name.hash(h); kind.hash(h); op.hash(h); receiver_is_brand_owner.hash(h); object.as_ref().hash(h); }
-            Expr::Await(e, _) => { tag(h, 40); e.as_ref().hash(h); }
-            Expr::Yield { value, delegate, .. } => { tag(h, 41); value.hash(h); delegate.hash(h); }
+            Expr::Await(e, byte_offset) => { tag(h, 40); e.as_ref().hash(h); h.position(*byte_offset); }
+            Expr::Yield { value, delegate, byte_offset } => { tag(h, 41); value.hash(h); delegate.hash(h); h.position(*byte_offset); }
             // #5253: `byte_offset` is diagnostic-only — excluded from the hash
             // for the same reason as `Call.byte_offset` (see #5247 above).
-            Expr::New { class_name, args, type_args, .. } => { tag(h, 42); class_name.hash(h); args.hash(h); type_args.hash(h); }
-            Expr::NewDynamic { callee, args, callee_text, cjs_class_ref, .. } => { tag(h, 43); callee.as_ref().hash(h); args.hash(h); callee_text.hash(h); cjs_class_ref.hash(h); }
-            Expr::NewDynamicSpread { callee, args, callee_text, .. } => { tag(h, 12507); callee.as_ref().hash(h); args.hash(h); callee_text.hash(h); }
+            Expr::New { class_name, args, type_args, byte_offset, byte_end, cap_args_appended } => { tag(h, 42); class_name.hash(h); args.hash(h); type_args.hash(h); cap_args_appended.hash(h); h.position(*byte_offset); h.position(*byte_end); }
+            Expr::NewDynamic { callee, args, callee_text, cjs_class_ref, byte_offset, byte_end } => { tag(h, 43); callee.as_ref().hash(h); args.hash(h); callee_text.hash(h); cjs_class_ref.hash(h); h.position(*byte_offset); h.position(*byte_end); }
+            Expr::NewDynamicSpread { callee, args, callee_text, byte_offset, byte_end } => { tag(h, 12507); callee.as_ref().hash(h); args.hash(h); callee_text.hash(h); h.position(*byte_offset); h.position(*byte_end); }
             Expr::PrivateLexicalBrand(value) => { tag(h, 12403); value.hash(h); }
             Expr::PrivateLexicalBrandPush(value) => { tag(h, 12404); value.hash(h); }
             Expr::PrivateLexicalBrandPop => { tag(h, 12405); }
@@ -129,18 +130,18 @@ impl SH for Expr {
                 }
             }
             Expr::StaticFieldGet { class_name, field_name, } => { tag(h, 46); class_name.hash(h); field_name.hash(h); }
-            Expr::StaticFieldSet { class_name, field_name, value, .. } => { tag(h, 47); class_name.hash(h); field_name.hash(h); value.as_ref().hash(h); }
+            Expr::StaticFieldSet { class_name, field_name, value, byte_offset } => { tag(h, 47); class_name.hash(h); field_name.hash(h); value.as_ref().hash(h); h.position(*byte_offset); }
             Expr::ClassStaticSymbolSet { class_name, key, value, } => { tag(h, 48); class_name.hash(h); key.as_ref().hash(h); value.as_ref().hash(h); }
-            Expr::StaticMethodCall { class_name, method_name, args, .. } => { tag(h, 49); class_name.hash(h); method_name.hash(h); args.hash(h); }
+            Expr::StaticMethodCall { class_name, method_name, args, callee_text, byte_offset } => { tag(h, 49); class_name.hash(h); method_name.hash(h); args.hash(h); callee_text.hash(h); h.position(*byte_offset); }
             Expr::This => tag(h, 50),
-            Expr::SuperCall(args, _) => { tag(h, 51); args.hash(h); }
+            Expr::SuperCall(args, byte_offset) => { tag(h, 51); args.hash(h); h.position(*byte_offset); }
             Expr::SuperMethodCall { method, args } => { tag(h, 52); method.hash(h); args.hash(h); }
             Expr::SuperMethodCallSpread { method, args } => { tag(h, 12509); method.hash(h); for a in args { match a { CallArg::Expr(e) | CallArg::Spread(e) => e.hash(h), } } }
             Expr::SuperPropertyGet { property } => { tag(h, 461); property.hash(h); }
             Expr::SuperPropertySet { parent_class_id, parent_class_name, key, value } => { tag(h, 12238); parent_class_id.hash(h); parent_class_name.hash(h); key.as_ref().hash(h); value.as_ref().hash(h); }
             Expr::ObjectSuperPropertyGet { home, key, receiver } => { tag(h, 12231); home.as_ref().hash(h); key.as_ref().hash(h); receiver.as_ref().hash(h); }
             Expr::ObjectSuperPropertySet { home, key, value, receiver } => { tag(h, 12239); home.as_ref().hash(h); key.as_ref().hash(h); value.as_ref().hash(h); receiver.as_ref().hash(h); }
-            Expr::ObjectSuperMethodCall { home, key, receiver, args, .. } => { tag(h, 12232); home.as_ref().hash(h); key.as_ref().hash(h); receiver.as_ref().hash(h); args.hash(h); }
+            Expr::ObjectSuperMethodCall { home, key, receiver, args, byte_offset } => { tag(h, 12232); home.as_ref().hash(h); key.as_ref().hash(h); receiver.as_ref().hash(h); args.hash(h); h.position(*byte_offset); }
             Expr::EnvGet(s) => { tag(h, 53); s.hash(h); }
             Expr::EnvGetDynamic(e) => { tag(h, 54); e.as_ref().hash(h); }
             Expr::ProcessEnv => tag(h, 55),
@@ -382,13 +383,13 @@ impl SH for Expr {
             Expr::BufferWrite { buffer, string, offset, encoding, } => { tag(h, 225); buffer.as_ref().hash(h); string.as_ref().hash(h); offset.hash(h); encoding.hash(h); }
             Expr::BufferFill { buffer, value } => { tag(h, 226); buffer.as_ref().hash(h); value.as_ref().hash(h); }
             Expr::BufferEquals { buffer, other } => { tag(h, 227); buffer.as_ref().hash(h); other.as_ref().hash(h); }
-            Expr::BufferIndexGet { buffer, index, .. } => { tag(h, 228); buffer.as_ref().hash(h); index.as_ref().hash(h); }
-            Expr::BufferIndexSet { buffer, index, value, .. } => { tag(h, 229); buffer.as_ref().hash(h); index.as_ref().hash(h); value.as_ref().hash(h); }
+            Expr::BufferIndexGet { buffer, index, element_offset } => { tag(h, 228); buffer.as_ref().hash(h); index.as_ref().hash(h); h.position(*element_offset); }
+            Expr::BufferIndexSet { buffer, index, value, element_offset } => { tag(h, 229); buffer.as_ref().hash(h); index.as_ref().hash(h); value.as_ref().hash(h); h.position(*element_offset); }
             Expr::Uint8ArrayNew(e) => { tag(h, 230); e.hash(h); }
             Expr::Uint8ArrayFrom(e) => { tag(h, 231); e.as_ref().hash(h); }
             Expr::Uint8ArrayLength(e) => { tag(h, 232); e.as_ref().hash(h); }
-            Expr::Uint8ArrayGet { array, index, .. } => { tag(h, 233); array.as_ref().hash(h); index.as_ref().hash(h); }
-            Expr::Uint8ArraySet { array, index, value, .. } => { tag(h, 234); array.as_ref().hash(h); index.as_ref().hash(h); value.as_ref().hash(h); }
+            Expr::Uint8ArrayGet { array, index, element_offset } => { tag(h, 233); array.as_ref().hash(h); index.as_ref().hash(h); h.position(*element_offset); }
+            Expr::Uint8ArraySet { array, index, value, element_offset } => { tag(h, 234); array.as_ref().hash(h); index.as_ref().hash(h); value.as_ref().hash(h); h.position(*element_offset); }
             Expr::TypedArrayNew { kind, arg } => { tag(h, 235); kind.hash(h); arg.hash(h); }
             Expr::NativeArenaAlloc(e) => { tag(h, 12031); e.as_ref().hash(h); }
             Expr::NativeArenaView { owner, kind, byte_offset, length } => { tag(h, 12032); owner.as_ref().hash(h); kind.hash(h); byte_offset.as_ref().hash(h); length.as_ref().hash(h); }
@@ -536,15 +537,15 @@ impl SH for Expr {
             Expr::DateToLocaleString(e) => { tag(h, 343); e.as_ref().hash(h); }
             Expr::DateGetTimezoneOffset(e) => { tag(h, 344); e.as_ref().hash(h); }
             Expr::DateToJSON(e) => { tag(h, 345); e.as_ref().hash(h); }
-            Expr::ErrorNew(e, _) => { tag(h, 346); e.hash(h); }
+            Expr::ErrorNew(e, byte_offset) => { tag(h, 346); e.hash(h); h.position(*byte_offset); }
             Expr::ErrorMessage(e) => { tag(h, 347); e.as_ref().hash(h); }
-            Expr::ErrorNewWithCause { message, cause, .. } => { tag(h, 348); message.as_ref().hash(h); cause.as_ref().hash(h); }
-            Expr::ErrorNewWithOptions { kind, message, options, .. } => { tag(h, 12060); kind.hash(h); message.as_ref().hash(h); options.as_ref().hash(h); }
-            Expr::TypeErrorNew(e, _) => { tag(h, 349); e.as_ref().hash(h); }
-            Expr::RangeErrorNew(e, _) => { tag(h, 350); e.as_ref().hash(h); }
-            Expr::ReferenceErrorNew(e, _) => { tag(h, 351); e.as_ref().hash(h); }
-            Expr::SyntaxErrorNew(e, _) => { tag(h, 352); e.as_ref().hash(h); }
-            Expr::AggregateErrorNew { errors, message, options, .. } => { tag(h, 353); errors.as_ref().hash(h); message.as_ref().hash(h); options.hash(h); }
+            Expr::ErrorNewWithCause { message, cause, byte_offset } => { tag(h, 348); message.as_ref().hash(h); cause.as_ref().hash(h); h.position(*byte_offset); }
+            Expr::ErrorNewWithOptions { kind, message, options, byte_offset } => { tag(h, 12060); kind.hash(h); message.as_ref().hash(h); options.as_ref().hash(h); h.position(*byte_offset); }
+            Expr::TypeErrorNew(e, byte_offset) => { tag(h, 349); e.as_ref().hash(h); h.position(*byte_offset); }
+            Expr::RangeErrorNew(e, byte_offset) => { tag(h, 350); e.as_ref().hash(h); h.position(*byte_offset); }
+            Expr::ReferenceErrorNew(e, byte_offset) => { tag(h, 351); e.as_ref().hash(h); h.position(*byte_offset); }
+            Expr::SyntaxErrorNew(e, byte_offset) => { tag(h, 352); e.as_ref().hash(h); h.position(*byte_offset); }
+            Expr::AggregateErrorNew { errors, message, options, byte_offset } => { tag(h, 353); errors.as_ref().hash(h); message.as_ref().hash(h); options.hash(h); h.position(*byte_offset); }
             Expr::UrlNew { url, base } => { tag(h, 354); url.as_ref().hash(h); base.hash(h); }
             Expr::UrlPatternNew { input, base } => { tag(h, 12061); input.as_ref().hash(h); base.hash(h); }
             Expr::UrlGetHref(e) => { tag(h, 355); e.as_ref().hash(h); }
@@ -587,7 +588,7 @@ impl SH for Expr {
             Expr::UrlSearchParamsSort(e) => { tag(h, 703); e.as_ref().hash(h); }
             Expr::UrlSearchParamsForEach { params, callback, this_arg } => { tag(h, 704); params.as_ref().hash(h); callback.as_ref().hash(h); match this_arg { Some(v) => { tag(h, 1); v.as_ref().hash(h); } None => tag(h, 0), } }
             Expr::Delete(e) => { tag(h, 381); e.as_ref().hash(h); }
-            Expr::Closure { func_id, params, type_params, return_type, body, captures, mutable_captures, captures_this, captures_new_target, enclosing_class, is_arrow, is_async, is_generator, is_strict, construct_only, .. } => { tag(h, 382); construct_only.hash(h); func_id.hash(h); params.hash(h); type_params.hash(h); return_type.hash(h); body.hash(h); captures.hash(h); mutable_captures.hash(h); captures_this.hash(h); captures_new_target.hash(h); enclosing_class.hash(h); is_arrow.hash(h); is_async.hash(h); is_generator.hash(h); is_strict.hash(h); }
+            Expr::Closure { func_id, params, type_params, return_type, body, captures, mutable_captures, captures_this, captures_new_target, enclosing_class, is_arrow, is_async, is_generator, is_strict, construct_only, byte_offset } => { tag(h, 382); construct_only.hash(h); func_id.hash(h); params.hash(h); type_params.hash(h); return_type.hash(h); body.hash(h); captures.hash(h); mutable_captures.hash(h); captures_this.hash(h); captures_new_target.hash(h); enclosing_class.hash(h); is_arrow.hash(h); is_async.hash(h); is_generator.hash(h); is_strict.hash(h); h.position(*byte_offset); }
             Expr::RegExp { pattern, flags } => { tag(h, 383); pattern.hash(h); flags.hash(h); }
             Expr::RegExpDynamic { pattern, flags, is_call } => { tag(h, 475); pattern.as_ref().hash(h); if let Some(f_box) = flags { tag(h, 476); f_box.as_ref().hash(h); } else { tag(h, 477); } tag(h, if *is_call { 478 } else { 479 }); }
             Expr::StringMatch { string, regex } => { tag(h, 385); string.as_ref().hash(h); regex.as_ref().hash(h); }
@@ -650,7 +651,7 @@ impl SH for Expr {
             Expr::ProxyRevoke(e) => { tag(h, 432); e.as_ref().hash(h); }
             Expr::ReflectGet { target, key, receiver } => { tag(h, 433); target.as_ref().hash(h); key.as_ref().hash(h); receiver.as_ref().hash(h); }
             Expr::ReflectSet { target, key, value, receiver } => { tag(h, 434); target.as_ref().hash(h); key.as_ref().hash(h); value.as_ref().hash(h); receiver.as_ref().hash(h); }
-            Expr::PutValueSet { target, key, value, receiver, strict, .. } => { tag(h, 12235); target.as_ref().hash(h); key.as_ref().hash(h); value.as_ref().hash(h); receiver.as_ref().hash(h); strict.hash(h); }
+            Expr::PutValueSet { target, key, value, receiver, strict, byte_offset, byte_end, element_offset } => { tag(h, 12235); target.as_ref().hash(h); key.as_ref().hash(h); value.as_ref().hash(h); receiver.as_ref().hash(h); strict.hash(h); h.position(*byte_offset); h.position(*byte_end); h.position(*element_offset); }
             Expr::WithGet { object, property, fallback } => { tag(h, 12236); object.as_ref().hash(h); property.hash(h); fallback.as_ref().hash(h); }
             Expr::WithSet { object, property, value, fallback, strict } => { tag(h, 12237); object.as_ref().hash(h); property.hash(h); value.as_ref().hash(h); hash_with_set_fallback(h, fallback); strict.hash(h); }
             Expr::ReflectHas { target, key } => { tag(h, 435); target.as_ref().hash(h); key.as_ref().hash(h); }
@@ -680,7 +681,7 @@ impl SH for Expr {
             Expr::TemplateRaw(e) => { tag(h, 446); e.as_ref().hash(h); }
             Expr::RegisterClassParentDynamic { class_name, parent_expr, } => { tag(h, 447); class_name.hash(h); parent_expr.as_ref().hash(h); }
             Expr::RegisterClassCaptures { class_name, captures } => { tag(h, 12241); class_name.hash(h); for c in captures { c.hash(h); } }
-            Expr::RefreshClassExprCaptures { class_value, captures, template, env_class, .. } => { tag(h, 12243); class_value.as_ref().hash(h); for c in captures { c.hash(h); } template.hash(h); env_class.hash(h); }
+            Expr::RefreshClassExprCaptures { class_value, captures, template, env_class, byte_offset } => { tag(h, 12243); class_value.as_ref().hash(h); for c in captures { c.hash(h); } template.hash(h); env_class.hash(h); h.position(*byte_offset); }
             Expr::ClassEnvGet { class_name, index, guarded } => { tag(h, 12244); class_name.hash(h); index.hash(h); guarded.hash(h); }
             Expr::ClassEnvSet { class_name, index, value, guarded, publish } => { tag(h, 12245); class_name.hash(h); index.hash(h); value.as_ref().hash(h); guarded.hash(h); publish.hash(h); }
             Expr::ClassEnvStamp { class_name, instance, evaluation } => { tag(h, 12246); class_name.hash(h); instance.as_ref().hash(h); evaluation.as_ref().hash(h); }
@@ -703,7 +704,7 @@ impl SH for Expr {
             Expr::WebAssemblyModuleCustomSections { module, name } => { tag(h, 12054); module.as_ref().hash(h); name.as_ref().hash(h); }
             Expr::WebAssemblyInstantiate { bytes, imports } => { tag(h, 12028); bytes.as_ref().hash(h); imports.hash(h); }
             Expr::WebAssemblyCallExport { instance, name, args, } => { tag(h, 12029); instance.as_ref().hash(h); name.as_ref().hash(h); args.hash(h); }
-            Expr::DynamicImport { paths, arg, options, byte_offset, deferred_error, synchronous, deferred } => { tag(h, 12030); for p in paths { p.hash(h); } arg.as_ref().hash(h); options.hash(h); byte_offset.hash(h); deferred_error.hash(h); synchronous.hash(h); if *deferred { tag(h, 0x4446); } }
+            Expr::DynamicImport { paths, arg, options, byte_offset, deferred_error, synchronous, deferred } => { tag(h, 12030); for p in paths { p.hash(h); } arg.as_ref().hash(h); options.hash(h); byte_offset.hash(h); h.position(*byte_offset); deferred_error.hash(h); synchronous.hash(h); if *deferred { tag(h, 0x4446); } }
             Expr::WorkerNew { paths, filename, options, is_eval, partial } => {
                 tag(h, 12055);
                 for p in paths { p.hash(h); }

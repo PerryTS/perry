@@ -15,6 +15,11 @@ fn told(f: impl FnOnce()) -> Vec<(Query, u64)> {
     log.reads()
 }
 
+/// The entry of a module without sites.
+fn changed_read<'a>(reads: &'a [(Query, u64)], opts: &crate::CompileOptions) -> Option<&'a Query> {
+    super::changed_read(reads, opts, &Places::default())
+}
+
 fn plan_with(rows: &[u32]) -> Arc<crate::ProgramLayoutOrdinals> {
     let shape = |live| crate::BirthShape {
         keys: b"k".to_vec(),
@@ -530,4 +535,122 @@ fn the_log_is_the_jobs_and_survives_serialization() {
     let row = (Query::Row(4, RowKey::Name("a\n\"b".into())), u64::MAX);
     let text = serde_json::to_string(&row).unwrap();
     assert_eq!(serde_json::from_str::<(Query, u64)>(&text).unwrap(), row);
+}
+
+/// The places of a module that reads an element at each of these positions.
+fn reads_at(positions: &[u32]) -> (u64, Places) {
+    let mut module = perry_hir::Module::new("m.ts");
+    module.init.extend(positions.iter().map(|&at| {
+        perry_hir::Stmt::Expr(perry_hir::Expr::IndexGet {
+            object: Box::new(perry_hir::Expr::LocalGet(0)),
+            index: Box::new(perry_hir::Expr::Integer(0)),
+            byte_offset: at,
+            byte_end: at + 4,
+            element_offset: at,
+        })
+    }));
+    perry_hir::stable_hash::identify_module(&module)
+}
+
+fn told_at(places: &Places, f: impl FnOnce()) -> Vec<(Query, u64)> {
+    let log = ReadLog::new(Arc::new(places.clone()));
+    let scope = enter(Some(log.clone()));
+    f();
+    drop(scope);
+    log.reads()
+}
+
+/// Every kind of question about a site names it by its place: moved code with
+/// equal answers has equal questions, and another answer is another entry.
+#[test]
+fn a_question_about_a_site_follows_the_site() {
+    type Fill = fn(&mut crate::ElisionFacts, u32, u8);
+    type Ask = fn(&crate::ElisionFacts, u32);
+    let kinds: &[(Fill, Ask)] = &[
+        (
+            |f, at, v| {
+                f.ta_elements.insert(at, v);
+            },
+            |f, at| {
+                f.ta_elements.get(&at);
+            },
+        ),
+        (
+            |f, at, v| {
+                if v == 1 {
+                    f.quiet_ta_store_keys.insert(at);
+                }
+            },
+            |f, at| {
+                f.quiet_ta_store_keys.contains(&at);
+            },
+        ),
+        (
+            |f, at, v| {
+                f.call_kinds.insert((at, at + 4), v.into());
+            },
+            |f, at| {
+                f.call_kinds.get(&(at, at + 4));
+            },
+        ),
+        (
+            |f, at, v| {
+                let site = Site::Recv(at);
+                f.method_sites.insert((site, "m".into()), v.into());
+            },
+            |f, at| {
+                f.method_sites.get(&(Site::Recv(at), "m".to_string()));
+            },
+        ),
+        (
+            |f, at, v| {
+                f.ta_elements.insert(at, v);
+            },
+            |f, _| {
+                f.ta_elements.iter().count();
+            },
+        ),
+    ];
+    let (key, then) = reads_at(&[200, 300, 400]);
+    let (moved_key, now) = reads_at(&[100, 200, 300]);
+    assert_eq!(key, moved_key);
+    for (at, (fill, ask)) in kinds.iter().enumerate() {
+        let with =
+            |rows: &[(u32, u8)]| with_facts(|f| rows.iter().for_each(|&(at, v)| fill(f, at, v)));
+        let base = with(&[(200, 1), (300, 2)]);
+        let facts = &base.program_facts.elision;
+        let reads = told_at(&then, || {
+            [200, 300, 400].iter().for_each(|&at| ask(facts, at))
+        });
+        assert_eq!(super::changed_read(&reads, &base, &then), None, "case {at}");
+        // The code moved and the facts with it.
+        let moved = with(&[(100, 1), (200, 2)]);
+        assert_eq!(super::changed_read(&reads, &moved, &now), None, "case {at}");
+        let facts = &moved.program_facts.elision;
+        let again = told_at(&now, || {
+            [100, 200, 300].iter().for_each(|&at| ask(facts, at))
+        });
+        assert_eq!(again, reads, "case {at}");
+        // The same nodes, with other answers for them.
+        assert!(
+            super::changed_read(&reads, &base, &now).is_some(),
+            "case {at}"
+        );
+    }
+}
+
+/// A position at which the module has no node has no place to follow: the
+/// question holds only while no node of the module moved.
+#[test]
+fn a_question_about_no_site_holds_while_no_code_moved() {
+    let base = with_facts(|f| drop(f.ta_elements.insert(700, 1)));
+    let facts = &base.program_facts.elision;
+    let reads = told_at(&reads_at(&[200]).1, || {
+        assert!(facts.ta_elements.get(&700).is_some());
+        note_position(700);
+    });
+    let changed = |at| super::changed_read(&reads, &base, &reads_at(&[at]).1);
+    assert_eq!(changed(200), None);
+    assert!(changed(300).is_some());
+    assert!(changed(700).is_some());
 }

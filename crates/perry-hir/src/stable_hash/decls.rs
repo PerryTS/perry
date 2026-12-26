@@ -99,7 +99,7 @@ impl SH for ClassField {
             is_private,
             is_readonly,
             decorators,
-            byte_offset: _,
+            byte_offset,
         } = self;
         (*origin as u8).hash(h);
         name.hash(h);
@@ -109,6 +109,7 @@ impl SH for ClassField {
         is_private.hash(h);
         is_readonly.hash(h);
         decorators.hash(h);
+        h.position(*byte_offset);
     }
 }
 
@@ -243,12 +244,13 @@ impl SH for Decorator {
             args,
             is_factory,
             is_reflect_metadata,
-            byte_offset: _,
+            byte_offset,
         } = self;
         name.hash(h);
         args.hash(h);
         is_factory.hash(h);
         is_reflect_metadata.hash(h);
+        h.position(*byte_offset);
     }
 }
 
@@ -270,7 +272,7 @@ impl SH for Function {
             decorators,
             was_plain_async,
             was_unrolled,
-            ..
+            byte_offset,
         } = self;
         id.hash(h);
         name.hash(h);
@@ -287,6 +289,7 @@ impl SH for Function {
         decorators.hash(h);
         was_plain_async.hash(h);
         was_unrolled.hash(h);
+        h.position(*byte_offset);
     }
 }
 
@@ -300,7 +303,7 @@ impl SH for Param {
             decorators,
             is_rest,
             arguments_object,
-            byte_offset: _,
+            byte_offset,
         } = self;
         id.hash(h);
         name.hash(h);
@@ -309,6 +312,7 @@ impl SH for Param {
         decorators.hash(h);
         is_rest.hash(h);
         arguments_object.hash(h);
+        h.position(*byte_offset);
     }
 }
 

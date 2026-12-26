@@ -518,8 +518,8 @@ pub enum Expr {
         /// every other `new` site — non-capturing classes, member-callee
         /// `new ns.C(...)` (caps filled from the decl-site snapshot instead),
         /// synthesized options-object shapes, and transform-created nodes.
-        /// Excluded from stable-hashing (derived metadata, like `byte_offset`;
-        /// the appended `LocalGet` args it counts are themselves hashed).
+        /// Part of the stable hash: the appended args are hashed, but not that
+        /// they are appended.
         cap_args_appended: u32,
         /// Diagnostic source coordinates (SWC 1-based, end exclusive); ignored by stable hashing.
         byte_end: u32,

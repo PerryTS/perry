@@ -13,7 +13,7 @@
 use std::collections::BTreeMap;
 
 use crate::module::LlModule;
-use crate::read_log::{hash_of, note, Fact, KeySet, Query, Table};
+use crate::read_log::{hash_of, note, Fact, KeySet, Query, SiteSet, SiteTable, Table};
 
 /// The module's view. Slice 2 adds `elision`: the receiver facts of this
 /// module's bindings and the layout facts of the classes they can hold,
@@ -42,14 +42,18 @@ pub struct ProgramFactsView {
 impl ProgramFactsView {
     /// The facts' answer to a question a module noted ([`crate::read_log`]);
     /// `None`: not a question to them.
-    pub(crate) fn answer(&self, query: &Query) -> Option<u64> {
+    pub(crate) fn answer(
+        &self,
+        query: &Query,
+        places: &perry_hir::stable_hash::Places,
+    ) -> Option<u64> {
         if let Query::InactiveBody(id, name) = query {
             let module = self.verification_module.as_deref().unwrap_or_default();
             return Some(hash_of(&self.verification_bodies.as_ref().is_some_and(
                 |bodies| crate::verify_facts::is_inactive(module, bodies, *id, name),
             )));
         }
-        self.elision.answer(query)
+        self.elision.answer(query, places)
     }
 }
 
@@ -444,6 +448,8 @@ pub struct ClassMethodCall {
 
 /// The facts store: each field is a [`Table`], [`KeySet`] or [`Fact`] that
 /// notes what it is asked (`crate::read_log`) under the field's own number.
+/// A field whose keys hold source positions is a [`SiteTable`] or a
+/// [`SiteSet`].
 /// `own` fields hold what the module's lowering derived itself; the store
 /// never fills them.
 macro_rules! facts_store {
@@ -474,9 +480,14 @@ macro_rules! facts_store {
         impl $name {
             /// The answer to a question a module noted; `None`: not a question
             /// to these facts.
-            fn answer_field(&self, table: u8, query: &Query) -> Option<u64> {
+            fn answer_field(
+                &self,
+                table: u8,
+                query: &Query,
+                places: &perry_hir::stable_hash::Places,
+            ) -> Option<u64> {
                 $( if table == FactsTable::$field as u8 {
-                    return self.$field.answer_noted(query);
+                    return self.$field.answer_noted(query, places);
                 } )*
                 None
             }
@@ -504,7 +515,7 @@ pub struct ElisionFacts {
     /// R-NEW-CLASS: `new f(..)` byte offset -> the class id of the one class
     /// object its callee holds at every copy, nothing else (wpfacts
     /// `ModuleBindings::new_classes`): the construct is that class's.
-    pub new_classes: Table<u32, u32>,
+    pub new_classes: SiteTable<u32, u32>,
     /// HIR function ids of this module some `new f(..)` of the program, in
     /// any module, may construct (wpfacts `ModuleBindings::constructed`). It
     /// chooses which bodies arm a function constructor's run
@@ -540,7 +551,7 @@ pub struct ElisionFacts {
     /// claimed never `-0` over a tolerated operand, with the side mask of
     /// those operands (1 left, 2 right). `verify_facts::zero_sign::absorb`
     /// tests the claim where the operation runs.
-    pub zero_absorbs: Table<(u32, u8, u8), u8>,
+    pub zero_absorbs: SiteTable<(u32, u8, u8), u8>,
     /// The families `family_reach` says are never created or observed
     /// (`FamilyReach::never`, a bit per family in table order); 0 without
     /// the fact. Check mode's family claim only: no lowering reads it.
@@ -604,7 +615,7 @@ pub struct ElisionFacts {
     /// Rule R-SITE-ARR-NULLISH (wpfacts `site_reps`): by `element_offset`,
     /// the `Arr` rep of an element read's receiver at the site, and whether
     /// it may also be `undefined`/`null` (`index_get::proven_array`).
-    pub site_arr_reps: Table<u32, (FactsArrRep, bool)>,
+    pub site_arr_reps: SiteTable<u32, (FactsArrRep, bool)>,
     /// Locals whose Arrays keep their length while the function that
     /// declares them runs (wpfacts `BindingFacts::stable_length`), with
     /// `stable_front` (`expr::held_len`).
@@ -621,34 +632,34 @@ pub struct ElisionFacts {
     /// What each located read or call may evaluate to (wpfacts
     /// `value_kinds`, `perry_hir::ValueKinds`), by position and site key. Only
     /// `PERRY_VERIFY_FACTS=1` reads it (`verify_facts::value_kinds`).
-    pub value_kinds: Table<(u32, String), u16>,
+    pub value_kinds: SiteTable<(u32, String), u16>,
     /// Quiet sites (wpfacts `quiet_sites`; `crate::quiet`): the named reads
     /// (byte offset, key) and element sites (`element_offset`) that run no
     /// program code, the named reads and element reads whose value is a
     /// primitive, and the locals that hold a primitive and no object.
-    pub quiet_reads: KeySet<(u32, String)>,
+    pub quiet_reads: SiteSet<(u32, String)>,
     /// Method sites (wpfacts `method_sites`; `crate::method_site`): what the
     /// solve proves of a by-name method call's receiver values, by the
     /// site's key and the method name (`perry_hir::folded_call::SITE_*` bits).
-    pub method_sites: Table<(perry_hir::folded_call::Site, String), u16>,
-    pub quiet_elements: KeySet<u32>,
+    pub method_sites: SiteTable<(perry_hir::folded_call::Site, String), u16>,
+    pub quiet_elements: SiteSet<u32>,
     /// Primitive keys that cannot intercept a typed-array store.
-    pub quiet_ta_store_keys: KeySet<u32>,
-    pub numeric_ta_store_keys: KeySet<u32>,
+    pub quiet_ta_store_keys: SiteSet<u32>,
+    pub numeric_ta_store_keys: SiteSet<u32>,
     /// Rule R-TA-KEY-MISS (wpfacts `ModuleBindings::ta_key_miss`): element
     /// reads whose key may be `undefined` and then misses, running no code.
-    pub ta_key_miss: KeySet<u32>,
+    pub ta_key_miss: SiteSet<u32>,
     /// Typed-array element sites (wpfacts `ta_elements`, R-TA-SITE): by
     /// `element_offset`, the owner kind every receiver value of the site
     /// has, with bit 0x80 when it may also be `null` or `undefined`
     /// (R-TA-SITE-NULLISH; `expr::typed_element::site_proof`).
-    pub ta_elements: Table<u32, u8>,
+    pub ta_elements: SiteTable<u32, u8>,
     /// R-TA-VIEW: the `ta_elements` sites whose receiver may be a
     /// `subarray` view of an owner of the site's kind
     /// (`expr::typed_element::site_view`).
-    pub ta_view_elements: KeySet<u32>,
-    pub primitive_reads: KeySet<(u32, String)>,
-    pub primitive_elements: KeySet<u32>,
+    pub ta_view_elements: SiteSet<u32>,
+    pub primitive_reads: SiteSet<(u32, String)>,
+    pub primitive_elements: SiteSet<u32>,
     pub primitive_locals: KeySet<u32>,
     /// Class fields (class id, key) every store of the program puts only
     /// Booleans into (wpfacts `FieldFacts::booleans`,
@@ -679,9 +690,9 @@ pub struct ElisionFacts {
     /// initializer (class id, field): the births. Only the record-array
     /// intrinsics touch such an array (`value_records`).
     pub record_array_locals: Table<u32, u32>,
-    pub record_array_reads: Table<(u32, String), u32>,
+    pub record_array_reads: SiteTable<(u32, String), u32>,
     pub record_array_birth_locals: Table<u32, u32>,
-    pub record_array_birth_stores: Table<u32, u32>,
+    pub record_array_birth_stores: SiteTable<u32, u32>,
     pub record_array_birth_fields: Table<(u32, String), u32>,
     /// Local id → the constant contents of every value it holds: such a
     /// local whose Arrays are all born from literals of these constant
@@ -689,41 +700,41 @@ pub struct ElisionFacts {
     pub const_arrays: Table<u32, Vec<u64>>,
     /// Method call byte offset → each argument's integer interval at the
     /// call (wpfacts `ModuleBindings::call_arg_ranges`).
-    pub call_arg_ranges: Table<u32, Vec<Option<(i64, i64)>>>,
+    pub call_arg_ranges: SiteTable<u32, Vec<Option<(i64, i64)>>>,
     /// Method call byte offsets whose result is a Number at every copy
     /// (wpfacts `ModuleBindings::number_calls`, `facts_rep::number_call`).
-    pub number_calls: KeySet<u32>,
+    pub number_calls: SiteSet<u32>,
     /// Call span (`Expr::Call::byte_offset`, `byte_end`) → the primitive
     /// kinds (a wpfacts `prim` mask) its result holds at every copy, and
     /// nothing else (wpfacts `ModuleBindings::call_kinds`,
     /// `expr::facts_string`).
-    pub call_kinds: Table<(u32, u32), u16>,
+    pub call_kinds: SiteTable<(u32, u32), u16>,
     /// `IndexGet::element_offset` → the read's receivers are program Arrays
     /// whose storage never moves (wpfacts `ModuleBindings::element_reads`,
     /// `expr::index_get::proven_array`).
-    pub element_reads: Table<u32, FactsElementRead>,
+    pub element_reads: SiteTable<u32, FactsElementRead>,
     /// Method call byte offset → the call is a field element read of its
     /// receiver (wpfacts `ModuleBindings::field_read_calls`, b1).
-    pub field_read_calls: Table<u32, FactsFieldReadCall>,
+    pub field_read_calls: SiteTable<u32, FactsFieldReadCall>,
     /// P2: typed signatures by HIR function id (wpfacts
     /// `ModuleBindings::signatures`).
     pub signatures: Table<u32, FactsSignature>,
     /// P2: call byte offset -> the one same-module body (HIR function id) a
     /// typed entry serves (wpfacts `typed_calls`).
-    pub typed_calls: Table<u32, u32>,
+    pub typed_calls: SiteTable<u32, u32>,
     /// Element reads (by `element_offset`) whose value the facts prove a
     /// plain Number; `true` when it may also be `undefined` (wpfacts
     /// `canonical_numbers`, P3 B1).
-    pub number_element_reads: Table<u32, bool>,
+    pub number_element_reads: SiteTable<u32, bool>,
     /// The `number_element_reads` whose Numbers are all int32s (wpfacts
     /// `int32_element_reads`): `expr::int32_operand` converts such a value
     /// with one truncation.
-    pub int32_element_reads: KeySet<u32>,
+    pub int32_element_reads: SiteSet<u32>,
     /// Check mode: element reads (by `element_offset`) whose past-the-end
     /// `undefined` the facts withheld, with the least length lower bound of
     /// their receivers (wpfacts `ModuleBindings::element_floors`, PR-C1;
     /// `expr::index_get::elem_floor`).
-    pub element_floors: Table<u32, u32>,
+    pub element_floors: SiteTable<u32, u32>,
     /// Module binding (local id) → the one integer Number it holds for the
     /// whole program (wpfacts `ModuleBindings::const_numbers`, N6): a read
     /// of its module global is that constant (`expr::literals_vars::facts_const_number`).
@@ -731,43 +742,43 @@ pub struct ElisionFacts {
     /// Element reads (by `element_offset`) whose key is an integer Number at
     /// every copy, with its interval (wpfacts `ModuleBindings::element_keys`,
     /// PR-C2; `expr::index_get::proven_array`).
-    pub element_keys: Table<u32, (i64, i64)>,
+    pub element_keys: SiteTable<u32, (i64, i64)>,
     /// Element sites (reads and stores, by `element_offset`) whose key is an
     /// integer Number inside the int32 range at every copy, with its
     /// interval (wpfacts `ModuleBindings::key_signs`;
     /// `expr::index_key::key_fact`).
-    pub key_signs: Table<u32, (i64, i64)>,
+    pub key_signs: SiteTable<u32, (i64, i64)>,
     /// Element sites (reads and stores, by `element_offset`) whose key is a
     /// non-negative integer Number at every copy and may lie past the int32
     /// range, with its interval (wpfacts `ModuleBindings::wide_keys`;
     /// `expr::index_key::split_key_fact`).
-    pub wide_keys: Table<u32, (i64, i64)>,
+    pub wide_keys: SiteTable<u32, (i64, i64)>,
     /// Index stores (by `element_offset`) whose key the facts took to be at
     /// most the Array's length when the store runs (wpfacts
     /// `ModuleBindings::inbounds_stores`): no lowering reads it; check mode
     /// tests the claim (`array_rep::witness_in_bounds_store`).
-    pub inbounds_stores: KeySet<u32>,
+    pub inbounds_stores: SiteSet<u32>,
     /// In-bounds reads (by `element_offset`; wpfacts
     /// `ModuleBindings::inbounds_reads`): the key is an integer in
     /// `[0, length)` of the Array read; `true` when the slot is a present
     /// element too (`index_get::proven_array::RepRead::kept`).
-    pub inbounds_reads: Table<u32, bool>,
+    pub inbounds_reads: SiteTable<u32, bool>,
     /// The read and call sites the solve judges dead (wpfacts
     /// `Verdict::Dead`: no value reaches the receiver, so the site never
     /// runs), as (SWC 1-based start, key). Only `PERRY_VERIFY_FACTS=1` reads
     /// it: each such site reports and exits when reached
     /// (`verify_facts::dead_site`).
-    pub dead_sites: KeySet<(u32, String)>,
+    pub dead_sites: SiteSet<(u32, String)>,
     /// I32 at rest, PR B (wpfacts `ModuleBindings::rest_reads` /
     /// `rest_writes` / `rest_births`; `expr::rest_elems`): element reads and
     /// stores (by `element_offset`) whose every receiver is an at-rest
     /// Array, with the least floor of those Arrays, and the `fill` call
     /// offsets of at-rest births. `rest_reserves`: the births that reserve
     /// a capacity (wpfacts `rest_elems::reserve`), with it.
-    pub rest_reads: Table<u32, u32>,
-    pub rest_writes: Table<u32, u32>,
-    pub rest_births: KeySet<u32>,
-    pub rest_reserves: Table<u32, u32>,
+    pub rest_reads: SiteTable<u32, u32>,
+    pub rest_writes: SiteTable<u32, u32>,
+    pub rest_births: SiteSet<u32>,
+    pub rest_reserves: SiteTable<u32, u32>,
     /// Local id of a `let x = []` → the slots its birth reserves (wpfacts
     /// `list_caps`: a list a repeated push reaches, or one with a static
     /// push bound). Empty with `PERRY_LIST_BIRTH_CAPACITY=0`.
@@ -776,15 +787,15 @@ pub struct ElisionFacts {
     /// `ModuleBindings::rest_pushes`; `expr::rest_elems::push_len`): the
     /// byte offset of a push's receiver `this.k`, with the Array's final
     /// length.
-    pub rest_pushes: Table<u32, u32>,
+    pub rest_pushes: SiteTable<u32, u32>,
     /// The receiver `this.k` of every fill push (wpfacts
     /// `ModuleBindings::fill_push_recvs`), by its byte offset: a read of the
     /// Array while it is being born.
-    pub fill_push_recvs: KeySet<u32>,
+    pub fill_push_recvs: SiteSet<u32>,
     /// The fill births (wpfacts `ModuleBindings::fill_births`;
     /// `expr::fill_birth`): the `fill` call offset of a fused fill `new
     /// Array(k).fill(v)` that is one birth, with its length `k`.
-    pub fill_births: Table<u32, u32>,
+    pub fill_births: SiteTable<u32, u32>,
     /// I32 at rest, PR C: every key some class stores in an I32 lane
     /// (`FactsField::rest`): each site of such a key is lowered by
     /// `expr::rest_fields`, before every other tier.
@@ -795,7 +806,7 @@ pub struct ElisionFacts {
     /// nullish (`u32::MAX` otherwise; wpfacts `ModuleBindings::
     /// rest_lane_reads`): every other read of a lane key that has an offset
     /// sees no lane and keeps its ordinary tiers.
-    pub rest_lane_reads: Table<u32, u32>,
+    pub rest_lane_reads: SiteTable<u32, u32>,
     pub indexed_metadata_pristine: Fact<bool>,
     /// GUARDS1 class 3: compiled code never writes a typed view's metadata
     /// accessors on a typed-array or Buffer prototype nor relinks one
@@ -850,37 +861,37 @@ pub struct ElisionFacts {
     /// `Verdict::NativeMember`: the member they read is proven to be the
     /// intrinsic. A host-object call (`console.log(...)`) binds to the
     /// intrinsic only here; every other one reads the property and calls it.
-    pub native_member_calls: KeySet<u32>,
+    pub native_member_calls: SiteSet<u32>,
     /// The `X.call(..)` / `X.apply(..)` sites of `native_member_calls` whose
     /// intrinsic is `Function.prototype`'s own `call` / `apply` (wpfacts
     /// `function_member_calls_of`), not another builtin's member of that
     /// name (`Reflect.apply`).
-    pub function_member_calls: KeySet<u32>,
+    pub function_member_calls: SiteSet<u32>,
     /// HASOWN6: the source offsets (the `call` read's) of this module's
     /// `X.call(a0, a1, ..)` calls whose receiver is proven to be exactly the
     /// realm's `Object.prototype.hasOwnProperty` and whose `call` is the
     /// intrinsic `Function.prototype.call` (wpfacts `has_own_calls_of`):
     /// the call is hasOwnProperty with `this = a0`
     /// (`expr::method_site::try_lower_proven_has_own_call`).
-    pub has_own_calls: KeySet<u32>,
+    pub has_own_calls: SiteSet<u32>,
     /// OHOP: the source offsets (the `hasOwnProperty` read's) of this
     /// module's `o.hasOwnProperty(k)` calls proven to read the realm's
     /// `Object.prototype.hasOwnProperty` on every object receiver, the others
     /// nullish (wpfacts `has_own_methods_of`): the call is hasOwnProperty
     /// with `this = o` (`expr::method_site::try_lower_proven_has_own_method`).
-    pub has_own_methods: KeySet<u32>,
+    pub has_own_methods: SiteSet<u32>,
     /// HASOWN7: the named reads (source offset, key) whose evaluation runs
     /// no code and completes normally (wpfacts `pure_reads_of`): an own data
     /// property of the realm's global object, a builtin namespace or
     /// `Object.prototype` no store reaches. A read whose value is unused may
     /// be left out (`expr::method_site::pure_member_path`).
-    pub pure_reads: KeySet<(u32, String)>,
+    pub pure_reads: SiteSet<(u32, String)>,
     /// The named reads (source offset, key) proven to call a `URL.prototype`
     /// attribute getter (wpfacts `url_getter_reads_of`: every receiver a URL,
     /// no store reaches the getter). Codegen calls the getter's body
     /// (`expr::wpfacts_access::try_lower_url_getter`). Interpreted code
     /// writes no builtin member (INTERP PREMISE, owner 2026-11-29).
-    pub url_getter_reads: KeySet<(u32, String)>,
+    pub url_getter_reads: SiteSet<(u32, String)>,
     /// The source offsets (the member's, as the solver records the site) of
     /// this module's named accessor sites, keyed by the site's kind: a store
     /// whose verdict is `Verdict::AccessorSet`, a read (or a compound's
@@ -897,7 +908,7 @@ pub struct ElisionFacts {
     /// the [[Get]]'s ToObject throws, 6.2.5.5, 7.1.18).
     /// A site is (module, start, kind): an ordinary read and a compound's
     /// GetValue can stand at one offset with one key (`o.k.k += 1`).
-    pub accessors: Table<(u32, String, AccessorKind), (u32, String, bool)>,
+    pub accessors: SiteTable<(u32, String, AccessorKind), (u32, String, bool)>,
     /// ONCHANGE2: this module's named method calls whose verdict is
     /// `Verdict::T0Mono` / `T0Set` with one callee body and a holder class: every receiver is an object
     /// (never a primitive, never ⊤) and the key's value at every receiver is
@@ -910,24 +921,24 @@ pub struct ElisionFacts {
     /// `null` (never another primitive): the call tests it first, and the
     /// nullish edge is the complete member read, which throws. The final boolean
     /// selects the defining module's certified public entry for an imported instance.
-    pub method_calls: Table<(u32, String), (u32, u32, String, DirectAbi, bool, bool)>,
+    pub method_calls: SiteTable<(u32, String), (u32, u32, String, DirectAbi, bool, bool)>,
     /// ONCHG2: this module's named method calls `o.k(args)` whose callee set
     /// is proven to be these compiled closures / declarations of this module
     /// (wpfacts `SiteFacts::target_bodies` of `T0Mono` / `T0Set`), every
     /// receiver an object. Codegen calls the loaded value's body directly
     /// (`proven_call::emit_proven_call`) where it has loaded the value.
-    pub late_call_bodies: Table<(u32, String), Vec<FactsBody>>,
+    pub late_call_bodies: SiteTable<(u32, String), Vec<FactsBody>>,
     /// This module's named method calls whose every receiver resolves the key
     /// to the method its class declares (`SiteFacts::closed_methods`): a
     /// dispatch on the receiver's class alone needs no shadow test.
-    pub closed_methods: KeySet<(u32, String)>,
+    pub closed_methods: SiteSet<(u32, String)>,
     /// POLYCALL2: the `closed_methods` calls whose every receiver is a class
     /// instance, with the body each receiver class resolves the key to
     /// (`SiteFacts::class_targets`): class id -> the holder's method symbol,
     /// sorted by class id. A proven class-id switch calls these directly.
     /// Also the calls where some receiver classes lack the method
     /// (`ClassMethodCall::absent`), which are not in `closed_methods`.
-    pub class_method_calls: Table<(u32, String), ClassMethodCall>,
+    pub class_method_calls: SiteTable<(u32, String), ClassMethodCall>,
     /// FRAMECL: this module's closure literals passed as a call argument,
     /// by HIR id: `frame` (every target drops the argument, the literal has
     /// none of the exclusions) or `heap:<why>`, and the call's targets
@@ -1029,14 +1040,14 @@ impl ElisionFacts {
             .collect()
     }
 
-    fn answer(&self, query: &Query) -> Option<u64> {
+    fn answer(&self, query: &Query, places: &perry_hir::stable_hash::Places) -> Option<u64> {
         match query {
             Query::RestLanes(key) => Some(hash_of(&self.find_rest_lanes(key))),
             Query::Row(table, _)
             | Query::Holds(table, _)
             | Query::AllRows(table)
             | Query::Empty(table)
-            | Query::Value(table) => self.answer_field(*table, query),
+            | Query::Value(table) => self.answer_field(*table, query, places),
             _ => None,
         }
     }

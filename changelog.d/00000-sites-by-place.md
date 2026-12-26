@@ -1,0 +1,1 @@
+**Compile:** a wrong value after an edit when the object cache is warm is fixed. The identity of a cached object now names the sites of its module by their place in the module and holds the answer to every program fact asked about them.

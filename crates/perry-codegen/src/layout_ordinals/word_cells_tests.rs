@@ -307,7 +307,7 @@ fn changed(
         program_layout_ordinals: plan,
         ..Default::default()
     };
-    crate::read_log::changed_read(reads, &opts)
+    crate::read_log::changed_read(reads, &opts, &Default::default())
 }
 
 #[test]
