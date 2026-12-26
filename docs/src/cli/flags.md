@@ -275,6 +275,8 @@ Use `--output-type` to change what's produced:
 | `cdylib` | Shared C library (`lib<name>.dylib`/`lib<name>.so`) made of [native files](../language/native-files.md) only, without Perry's runtime |
 | `cstaticlib` | The same C library as a static archive (`lib<name>.a`) with the same header; a program that links it needs only the C library |
 
+Any other value is an error that lists these five.
+
 A `cdylib` or `cstaticlib` exports the functions that its entry file exports, under the names they have there, and nothing else; every file of the program must start with `"use native"`. It is for macOS and Linux. Beside the library Perry writes `<name>.h`, a header for C and C++ with the classes these functions use as structs, the exported number and boolean constants as `#define` and a prototype for each function; an array parameter `a` is a pointer `a` and its length `a_length`. The header ends with checks that the C compiler lays every struct out as Perry does. [C Libraries](../language/c-libraries.md) has the types, the rules for memory and threads, and examples in C, Python, Go and Rust.
 
 A native `staticlib` build also writes a manifest beside the archive, named with the archive's extension replaced: `libfoo.a` gets `libfoo.linkdeps.json`. The host passes the C compiler driver its `archive`, every `link_archives[].path` and every `link_args` entry; the arguments include the target’s system libraries (on Linux, `-lm -lpthread -ldl`). Supply any additional archives and frameworks required by `perry.nativeLibrary` packages.

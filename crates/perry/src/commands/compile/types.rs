@@ -242,8 +242,8 @@ pub struct CompileArgs {
     /// files only, without the runtime; it exports the functions of the
     /// entry file), or cstaticlib (the same C library as a static archive,
     /// `lib<name>.a`). dylib and staticlib both skip embedded-`main` emission
-    /// and expose `perry_module_init`.
-    #[arg(long, default_value = "executable")]
+    /// and expose `perry_module_init`. Any other value is an error.
+    #[arg(long, default_value = "executable", value_parser = ["executable", "dylib", "staticlib", "cdylib", "cstaticlib"])]
     pub output_type: String,
 
     /// A staticlib that its host may unload while the process runs (for

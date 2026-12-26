@@ -266,6 +266,9 @@ pub fn run(
 }
 
 #[cfg(test)]
+mod output_type_tests;
+
+#[cfg(test)]
 mod windows_link_tests;
 
 // `app_metadata_tests` moved to `compile/app_metadata.rs`.
