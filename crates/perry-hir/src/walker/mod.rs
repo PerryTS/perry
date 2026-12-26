@@ -77,7 +77,7 @@ mod stmt_ref;
 pub use stmt_ref::{stmt_any_expr, stmt_for_each_child};
 
 mod module_ref;
-pub use module_ref::module_for_each_expr;
+pub use module_ref::{function_for_each_expr, module_for_each_expr};
 
 mod module_mut;
 pub use module_mut::{module_for_each_code_root_mut, CodeRoot};

@@ -334,13 +334,7 @@ mod tests {
     }
 
     fn inline(module: &mut Module) {
-        inline_functions(
-            module,
-            &HashMap::new(),
-            &HashMap::new(),
-            &HashMap::new(),
-            &HashMap::new(),
-        );
+        inline_functions(module, &HashMap::new(), &HashMap::new(), &HashMap::new());
     }
 
     /// The #10416 repro, end to end: `early(5);` in a function that is not

@@ -395,8 +395,7 @@ f(Number(process.argv.length));
     let e = std::collections::HashMap::new();
     let e2 = std::collections::HashMap::new();
     let e3 = std::collections::HashMap::new();
-    let e4 = std::collections::HashMap::new();
-    perry_transform::inline_functions(&mut hir, &e, &e2, &e3, &e4);
+    perry_transform::inline_functions(&mut hir, &e, &e2, &e3);
     let inlined = hir
         .functions
         .iter()

@@ -7,8 +7,8 @@ fn construct_sites(body: &str) -> usize {
     let src = format!("{{ const make = () => class {{ v = 1; }};\n{body} }}");
     let module = perry_parser::parse_typescript(&src, "t.ts").expect("parses");
     let mut hir = perry_hir::lower_module(&module, "t", "t.ts").expect("lowers");
-    let (methods, functions, fields, classes) = Default::default();
-    perry_transform::inline_functions(&mut hir, &methods, &functions, &fields, &classes);
+    let (methods, functions, classes) = Default::default();
+    perry_transform::inline_functions(&mut hir, &methods, &functions, &classes);
     let mut copies = 0;
     perry_hir::walker::module_for_each_expr(&hir, &mut |e| {
         copies += usize::from(matches!(e, perry_hir::Expr::ClassExprFresh { .. }));

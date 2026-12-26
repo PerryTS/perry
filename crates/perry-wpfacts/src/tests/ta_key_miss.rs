@@ -27,8 +27,8 @@ fn verdict_of(
     let module = perry_parser::parse_typescript(src, &path).expect("parses");
     let mut hir = perry_hir::lower_module(&module, "a", &path).expect("lowers");
     if inline {
-        let (a, b, c, d) = Default::default();
-        perry_transform::inline_functions(&mut hir, &a, &b, &c, &d);
+        let (a, b, c) = Default::default();
+        perry_transform::inline_functions(&mut hir, &a, &b, &c);
     }
     let h: Vec<(String, Module)> = vec![(path, hir)];
     let list: Vec<(String, &Module)> = h.iter().map(|(p, m)| (p.clone(), m)).collect();
