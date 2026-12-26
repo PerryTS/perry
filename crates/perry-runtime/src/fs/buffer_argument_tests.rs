@@ -30,5 +30,5 @@ fn the_length_of_a_view_is_in_bytes() {
         crate::typedarray::js_typed_array_new_empty(crate::typedarray::KIND_FLOAT64 as i32, 3);
     let value = crate::value::js_nanbox_pointer(numbers as i64);
     let span = crate::buffer::bytes::span(value, false);
-    assert_eq!(span.map(|span| span.len), Some(24));
+    assert_eq!(span.map_or(0, |span| span.len), 24);
 }
