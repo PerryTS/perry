@@ -35,6 +35,11 @@ fn private_of_kind(object: Expr, kind: u8) -> Expr {
 
 /// `function f(a) { return <receiver>.push(5); }`
 fn push_ir(receiver: Expr) -> String {
+    push_ir_of(receiver, Expr::Number(5.0))
+}
+
+/// `function f(a) { return <receiver>.push(<argument>); }`
+fn push_ir_of(receiver: Expr, argument: Expr) -> String {
     let mut hir = HirModule::new("field_head_test");
     hir.functions.push(Function {
         byte_offset: 0,
@@ -58,7 +63,7 @@ fn push_ir(receiver: Expr) -> String {
                 class_name: None,
                 object: Some(Box::new(receiver)),
                 method: "push_single".to_string(),
-                args: vec![Expr::Number(5.0)],
+                args: vec![argument],
                 byte_offset: 0,
             }),
             0,
@@ -118,9 +123,13 @@ fn a_longer_chain_is_read_again_as_own_data() {
 }
 
 fn call() -> Expr {
+    call_with(Vec::new())
+}
+
+fn call_with(args: Vec<Expr>) -> Expr {
     Expr::Call {
         callee: Box::new(Expr::LocalGet(0)),
-        args: Vec::new(),
+        args,
         type_args: Vec::new(),
         byte_offset: 0,
         byte_end: 0,
@@ -162,6 +171,48 @@ fn a_computed_object_of_a_private_field_is_held_for_the_write_back() {
         let roots = arm.matches(" = load ptr addrspace(1), ptr %").count();
         assert_eq!(roots, 1, "the object's root is read, once:\n{arm}");
     }
+}
+
+/// The right-hand side of the definition of `register`, and where it stands.
+fn definition<'ir>(ir: &'ir str, register: &str) -> (usize, &'ir str) {
+    let head = format!("\n  {register} = ");
+    let at = ir.find(&head).expect("a defined register") + head.len();
+    (at, ir[at..].lines().next().unwrap())
+}
+
+/// `f().#items.push(g(7))`: the argument may collect and move the object, so
+/// the object the store takes is loaded from the root after that call; the
+/// register `f()` left it in is stale by then.
+#[test]
+fn the_held_object_is_loaded_after_an_argument_that_may_collect() {
+    let ir = push_ir_of(private(call()), call_with(vec![Expr::Number(7.0)]));
+    let arm_at = ir.find("\narr.push.wb").expect("the write-back arm");
+    let argument_at = ir[..arm_at]
+        .rfind("double 7.0")
+        .expect("the argument's call comes before the arm");
+    let arm = write_back(&ir);
+    let (_, store) = arm.split_once("@js_array_field_head_store(").unwrap();
+    let mut register = store.split(',').next().unwrap().rsplit(' ').next().unwrap();
+    // Back through the casts of the load to the load itself.
+    let (loaded_at, slot) = loop {
+        let (at, value) = definition(&ir, register);
+        assert!(
+            !value.contains(" @"),
+            "the object is the result of a call, not a load: {register} = {value}"
+        );
+        let operand = value.find('%').expect("an operand");
+        let end = value[operand..].find([' ', ',', ')']);
+        let operand = &value[operand..end.map_or(value.len(), |end| operand + end)];
+        if value.starts_with("load ") {
+            break (at, operand);
+        }
+        register = operand;
+    };
+    assert!(argument_at < loaded_at, "loaded before the argument ran");
+    let stored = ir[..argument_at]
+        .lines()
+        .any(|line| line.contains("store ") && line.ends_with(&format!("ptr {slot}")));
+    assert!(stored, "{slot} is the root the object was stored to");
 }
 
 /// Where the write-back arm defines the head its store takes; `None` when the
