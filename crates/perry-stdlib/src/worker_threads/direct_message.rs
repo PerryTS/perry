@@ -58,11 +58,22 @@ pub extern "C" fn js_worker_threads_post_message_to_thread(
             Ok(prepared) => prepared,
             Err(error) => return rejected_worker_messaging_promise(error),
         };
+    let timeout = timeout_duration(timeout);
+    if sender.unreadable_startup || matches!(message, SerializedValue::UnreadableMessage(_)) {
+        // No acknowledgement can arrive. Only a deadline needs a native waiter.
+        let Some(delay) = timeout else {
+            return perry_runtime::value::js_nanbox_pointer(perry_runtime::js_promise_new() as i64);
+        };
+        let promise = unsafe { super::async_shim::js_promise_new_for_native_resolution() } as usize;
+        std::thread::spawn(move || {
+            std::thread::sleep(delay);
+            queue_worker_messaging_rejection(promise, WorkerMessagingError::Timeout);
+        });
+        return perry_runtime::value::js_nanbox_pointer(promise as i64);
+    }
     let (ack_tx, ack_rx) = mpsc::channel::<DirectMessageResult>();
-
     let promise = unsafe { super::async_shim::js_promise_new_for_native_resolution() };
     let promise_ptr = promise as usize;
-    let timeout = timeout_duration(timeout);
     if sender
         .send(WorkerCommand::DirectMessage {
             message,

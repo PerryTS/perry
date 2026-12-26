@@ -66,10 +66,16 @@ fn parent_port_once_consumes_its_reference_before_calling_js() {
         ));
         // The listener lives in the port's EventTarget list; the port is the root.
         assert!(roots.contains(&port.get_nanbox_f64().to_bits()));
+        deliver_parent_port_message(SerializedValue::UnreadableMessage(Vec::new()));
+        assert!(message_port::port_is_refed(parent_port::id()));
         deliver_parent_port_message(SerializedValue::Inline(42.0f64.to_bits()));
         deliver_parent_port_message(SerializedValue::Inline(42.0f64.to_bits()));
         assert_eq!(CALLS.load(Ordering::Relaxed), 1);
+        MESSAGE_PORTS.with(|ports| assert!(ports.borrow()[&parent_port::id()].pending()));
         assert_eq!(js_worker_threads_channels_has_pending(), 0);
+        super::port_transfer_tests::call(port.get_nanbox_f64(), "start", &[]);
+        assert_eq!(js_worker_threads_channels_has_pending(), 0);
+        assert_eq!(js_worker_threads_channels_process_pending(), 1);
     });
 }
 
@@ -120,7 +126,7 @@ fn a_worker_does_not_count_its_parents_worker_record_as_its_own_work() {
             thread_name: Arc::from("metadata-test"),
             resource_limits: WorkerResourceLimits::node_default(),
             owner_agent: perry_runtime::agent::PRIMARY_AGENT,
-            sender: WorkerSender::new(tx),
+            sender: WorkerSender::new(tx, false),
             object_bits: JSValue::undefined().bits(),
             listeners: HashMap::new(),
             alive: false,

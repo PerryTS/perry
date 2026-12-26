@@ -144,7 +144,7 @@ fn install_method(
 struct PortState {
     lease: port_transport::Lease,
     owner: crate::agent::AgentId,
-    /// A port is "started" once a `message` listener is added or `.start()` runs.
+    /// Explicit `start()` enables delivery even without a `message` listener.
     started: bool,
     refed: bool,
     /// Whether the port had a `message` listener at the last count (node refs
@@ -358,10 +358,9 @@ extern "C" fn runtime_ports_active() -> i32 {
     with_port_states(|map| {
         i32::from(map.values().any(|state| {
             state.owner == crate::agent::current_agent()
-                && state.started
+                && state.refed
                 && port_transport::alive(state.lease)
                 && !port_transport::closed(state.lease)
-                && (state.refed || port_transport::pending(state.lease))
         }))
     })
 }
@@ -398,9 +397,6 @@ extern "C" fn pump_runtime_ports() -> i32 {
 /// Node's per-turn bound on one port's drain beyond its initial queue.
 const PORT_DRAIN_LIMIT: usize = 1000;
 
-/// Deliver one queued message: the port's `message` listeners in registration
-/// order, node-style ones with the data, the others (the `onmessage` handler
-/// among them) with a MessageEvent (node's kHybridDispatch).
 fn deliver_one_message(port_ptr: usize) -> bool {
     let Some(lease) = with_port_states(|map| {
         let state = map.get(&port_ptr)?;
@@ -413,27 +409,46 @@ fn deliver_one_message(port_ptr: usize) -> bool {
     let Some(message) = port_transport::receive(lease) else {
         return false;
     };
-    let (data, ports) = unsafe { crate::thread::deserialize_message(&message, true) };
-    let data = scope.root_nanbox_u64(data);
-    let ports = scope.root_nanbox_u64(ports);
+    unsafe { dispatch_port_message(&scope, &port, &message) };
+    true
+}
+
+/// Both port pumps use Node's hybrid dispatch. The worker global receives
+/// the same event type and data as its parent port.
+///
+/// # Safety
+/// `message` must come from the structured clone writer.
+pub unsafe fn dispatch_port_message<'s>(
+    scope: &'s crate::gc::RuntimeHandleScope,
+    port: &crate::gc::RuntimeHandle<'_>,
+    message: &crate::thread::SerializedValue,
+) -> (
+    &'static str,
+    crate::gc::RuntimeHandle<'s>,
+    crate::gc::RuntimeHandle<'s>,
+) {
+    let (name, data, ports) = crate::thread::deserialize_message_event(message, true);
+    let data = scope.root_nanbox_f64(data);
+    let ports = scope.root_nanbox_f64(ports);
     let make_event = || {
-        crate::event_target_hook_slots::node_message_event(
+        crate::event_target_hook_slots::named_node_message_event(
+            name,
             data.get_nanbox_f64(),
-            Some(ports.get_nanbox_f64()),
+            ports.get_nanbox_f64(),
         )
     };
-    let message_type = scope.root_nanbox_f64(crate::value::js_nanbox_string(key("message") as i64));
+    let message_type = scope.root_nanbox_f64(crate::value::js_nanbox_string(key(name) as i64));
     crate::event_target_hook_slots::hybrid_dispatch(
         crate::value::js_nanbox_get_pointer(port.get_nanbox_f64()) as *mut ObjectHeader,
         message_type.get_nanbox_f64(),
         data.get_nanbox_f64(),
         &make_event,
     );
-    true
+    (name, data, ports)
 }
 
 /// Recount after a listener change: the first `message` listener references
-/// and starts the port, removing the last one unreferences it.
+/// and starts the port, removing the last one unreferences and stops it.
 fn update_listener_refs(state: &mut PortState, total: usize) {
     if total > 0 && !state.has_listeners {
         state.has_listeners = true;
@@ -443,6 +458,7 @@ fn update_listener_refs(state: &mut PortState, total: usize) {
         }
     } else if total == 0 && state.has_listeners {
         state.has_listeners = false;
+        state.started = false;
         state.refed = false;
     }
 }

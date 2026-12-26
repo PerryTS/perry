@@ -34,6 +34,7 @@ fn cloned_diagnostic(value: f64) -> Option<SerializedValue> {
     })
     .ok()
     .and_then(Result::ok)
+    .filter(|message| !matches!(message, SerializedValue::UnreadableMessage(_)))
 }
 
 fn cloned_error(thrown: f64) -> SerializedValue {

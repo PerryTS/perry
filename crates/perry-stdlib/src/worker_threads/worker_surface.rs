@@ -382,6 +382,11 @@ pub(super) fn web_worker_global_handler(name: &str) -> Option<u64> {
     ))
 }
 
+pub(super) fn has_global_message_handler() -> bool {
+    web_worker_global_handler("onmessage").is_some()
+        || web_worker_global_handler("onmessageerror").is_some()
+}
+
 extern "C" fn web_worker_post_message(
     _closure: *const ClosureHeader,
     _this: perry_runtime::closure::JsThis,
@@ -399,7 +404,7 @@ extern "C" fn web_worker_add_event_listener(
     options: f64,
 ) -> f64 {
     parent_port::worker_parent_port_object();
-    message_port::add_event_listener(parent_port::id(), event, callback, options, true)
+    message_port::add_event_listener(parent_port::id(), event, callback, options)
 }
 
 extern "C" fn web_worker_remove_event_listener(

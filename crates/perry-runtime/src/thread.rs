@@ -376,8 +376,15 @@ pub enum SerializedValue {
     /// cycles (`a.self = a`) as they were.
     Ref(u32),
 
-    /// An untransferred `ArrayBuffer`: a copy of all its bytes.
+    /// An untransferred fixed-length `ArrayBuffer`.
     ArrayBuffer(Vec<u8>),
+
+    /// A view no longer fits the bytes sent. The packet still owns the
+    /// transferred ports and their queues until it is read or discarded.
+    UnreadableMessage(Vec<std::sync::Arc<crate::messaging::port_transport::Ticket>>),
+
+    /// Only the live bytes cross the queue, along with `maxByteLength`.
+    ResizableArrayBuffer(Vec<u8>, u32),
 
     /// Exclusive native backing, committed before the message is published.
     TransferredArrayBuffer(crate::buffer::TransferredBacking),
@@ -385,12 +392,12 @@ pub enum SerializedValue {
     /// A typed array or `DataView` over `buffer` (an `ArrayBuffer`, a
     /// `SharedArrayBuffer` or a `Ref` to one). `kind` is a typed array
     /// `KIND_*` or [`VIEW_KIND_DATA_VIEW`]; `length` counts elements (bytes
-    /// for a DataView). A Node `Buffer` crosses as a `Uint8Array`, as in Node.
+    /// for a DataView) or is `None` for a length-tracking view.
     View {
         kind: u8,
         buffer: Box<SerializedValue>,
         byte_offset: u32,
-        length: u32,
+        length: Option<u32>,
     },
 
     /// A `Map`'s entries in insertion order.
@@ -448,6 +455,17 @@ pub const VIEW_KIND_DATA_VIEW: u8 = 0xFF;
 unsafe impl Send for SerializedValue {}
 unsafe impl Sync for SerializedValue {}
 
+impl SerializedValue {
+    /// A failed read exposes no ports. Release them before throwing or
+    /// calling a listener: a JS throw can skip Rust destructors.
+    pub(crate) fn into_received(self) -> Self {
+        match self {
+            Self::UnreadableMessage(_) => Self::UnreadableMessage(Vec::new()),
+            value => value,
+        }
+    }
+}
+
 // ============================================================================
 // Serialization: JSValue (NaN-boxed, arena pointers) → SerializedValue
 // ============================================================================
@@ -459,7 +477,9 @@ mod clone_read;
 mod clone_timing;
 mod clone_write;
 mod transfer_list;
-pub use clone_read::{deserialize_message, deserialize_nanbox_on_current_thread};
+pub use clone_read::{
+    deserialize_message, deserialize_message_event, deserialize_nanbox_on_current_thread,
+};
 use clone_write::serialize_capture_for_thread;
 pub use clone_write::{
     serialize_message, serialize_message_with_ports, serialize_nanbox_for_thread,
