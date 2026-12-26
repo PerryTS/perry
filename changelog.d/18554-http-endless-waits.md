@@ -2,6 +2,7 @@
 
 - `new http.ClientRequest()` takes the arguments of `http.request()`, and a subclass can override and call its methods.
 - The `signal` of a `net` socket and of `http2session.request()` works, and `stream.addAbortSignal()` calls the stream's own `destroy()`. An aborted HTTP/2 stream closes with CANCEL.
+- An HTTP/2 request closed with a code while its session still connects emits `'close'`.
 - An HTTP/2 request with a body leaves with the data of the same turn, so its server cannot answer between the two.
 - `http2` sessions pass the session and its socket to `'connect'`, and a server session has its own `'stream'` event.
 - A client that resets an HTTP/2 connection gives `'sessionError'` and an error on the session and its streams.

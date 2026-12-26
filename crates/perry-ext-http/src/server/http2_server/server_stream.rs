@@ -1280,7 +1280,13 @@ fn reset(handle: i64, code: u32) {
     if let Some((conn, h2_id)) = turnloop_target_of_stream(handle) {
         crate::server::turnloop_h2::destroy_stream(conn, h2_id, code);
     }
+    let pending = is_pending(handle);
     transition(handle, |state| state.report(Transport::Done));
+    // The tick that finishes a request that waits did nothing, and now the
+    // request never opens.
+    if pending && state_of(handle).is_some_and(|state| state.writable() == Writable::Ending) {
+        tick(handle, Step::Finish, None);
+    }
 }
 
 /// `stream.destroy([error])`, and the last step of every other end. `code` is

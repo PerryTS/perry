@@ -19,7 +19,9 @@
 //! Listeners are node's: `on`/`once`/`emit` come from `EventEmitter.prototype`
 //! through the chain and keep their data in the instance's `_events`; the
 //! native response fires `finish`/`close` through `this.emit`.
-use super::native_this_alias::{native_receiver, response_state_without_payload};
+use super::native_this_alias::{
+    client_request_of, native_receiver, response_state_without_payload,
+};
 use crate::closure::ClosureHeader;
 use crate::codegen_abi::LayoutWord;
 use crate::object::runtime_layouts as layouts;
@@ -657,7 +659,8 @@ extern "C" fn http_getter_thunk(
 ) -> f64 {
     let (name_ptr, name_len) = unsafe { captured_name(closure) };
     let name = unsafe { std::slice::from_raw_parts(name_ptr, name_len) };
-    let mut receiver = this.as_f64();
+    // The fields of a `ClientRequest` subclass are those of its request.
+    let mut receiver = client_request_of(this.as_f64()).unwrap_or(this.as_f64());
     let heap = !JSValue::from_bits(receiver.to_bits()).is_handle()
         && crate::object::field_get_set::runtime_read_site::object_receiver(receiver).is_some();
     if heap {

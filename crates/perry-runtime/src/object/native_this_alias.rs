@@ -436,16 +436,21 @@ pub(crate) fn alias_forward_method_call(
     )
 }
 
-/// An emitter method on an instance of a program's subclass of
-/// `http.ClientRequest`: the listeners are those of the request behind it.
-pub(crate) fn on_client_request(receiver: f64, method: &str, args: &[f64]) -> Option<f64> {
+/// The request behind an instance of a program's subclass of
+/// `http.ClientRequest`.
+pub(super) fn client_request_of(receiver: f64) -> Option<f64> {
     const CLIENT_REQUEST: u8 = 3;
     let (handle, _) = alias_handle_for_object(receiver)?;
     let probe = super::class_registry::http_client_handle_kind_probe()?;
     // SAFETY: the probe only looks the id up.
-    if unsafe { probe((handle.to_bits() & crate::value::POINTER_MASK) as i64) } != CLIENT_REQUEST {
-        return None;
-    }
+    let kind = unsafe { probe((handle.to_bits() & crate::value::POINTER_MASK) as i64) };
+    (kind == CLIENT_REQUEST).then_some(handle)
+}
+
+/// An emitter method on an instance of a program's subclass of
+/// `http.ClientRequest`: the listeners are those of the request behind it.
+pub(crate) fn on_client_request(receiver: f64, method: &str, args: &[f64]) -> Option<f64> {
+    let handle = client_request_of(receiver)?;
     let scope = crate::gc::RuntimeHandleScope::new();
     let receiver = scope.root_nanbox_f64(receiver);
     // The whole method call: some of these the request inherits.
@@ -581,7 +586,13 @@ unsafe fn construct_native_http_class_with_this(
         len,
     );
     let result = scope.root_nanbox_f64(result);
-    register_this_to_handle_alias(this_root.get_nanbox_f64(), result.get_nanbox_f64(), false);
+    // The properties of a client request are the extension's.
+    let composite = method == "ClientRequest";
+    register_this_to_handle_alias(
+        this_root.get_nanbox_f64(),
+        result.get_nanbox_f64(),
+        composite,
+    );
     if method == "Agent" {
         crate::node_stream::init_event_emitter_state(this_root.get_nanbox_f64());
         install_agent_fields(&scope, this_root.get_nanbox_f64());

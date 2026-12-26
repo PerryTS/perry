@@ -4,6 +4,7 @@ import http from "node:http";
 import { once } from "node:events";
 
 const server = http.createServer(async (req, res) => {
+  if (req.url === "/lost") return req.socket.destroy();
   let body = "";
   for await (const chunk of req) body += chunk;
   res.end(`${req.method} ${req.url} ${req.headers["x-a"]} [${body}]`);
@@ -67,4 +68,59 @@ heard.end();
 (await response)[0].resume();
 await once(heard, "close");
 console.log(heard.destroyed, heard.seen.join());
+
+// Every way to make a request gives the same state at each step.
+class Request extends http.ClientRequest {}
+const kinds: [string, (options: any) => any][] = [
+  ["request()", (options) => http.request(options)],
+  ["ClientRequest", (options) => new http.ClientRequest(options)],
+  ["subclass", (options) => new Request(options)],
+];
+const fields = [
+  "headersSent", "writableEnded", "writableFinished", "writableLength", "writableHighWaterMark",
+  "writableObjectMode", "writableNeedDrain", "writableCorked", "writable", "closed", "errored",
+  "destroyed", "finished", "aborted", "reusedSocket", "path", "method", "host", "protocol",
+  "maxHeadersCount", "_header",
+];
+const show = (name: string, step: string, request: any) => {
+  console.log(name, step, fields.map((field) => `${field}=${String(request[field]).split("\r\n")[0]}`).join());
+  console.log(typeof request.agent, request.closed, request.writable, request.headersSent, request.errored);
+};
+const closing = (request: any) => new Promise<void>((done) => request.on("close", () => done()));
+for (const [name, make] of kinds) {
+  const start = () => make({ ...options, agent: false }).on("error", () => {});
+
+  const answered = start();
+  show(name, "made", answered);
+  answered.cork();
+  answered.write("a");
+  show(name, "corked", answered);
+  answered.uncork();
+  answered.end("b");
+  show(name, "ended", answered);
+  const [response] = await once(answered, "response");
+  show(name, "answered", answered);
+  console.log(answered.socket === response.socket, answered.connection === response.socket);
+  response.resume();
+  await closing(answered);
+  show(name, "closed", answered);
+
+  for (const [step, stop] of [
+    ["destroyed", (request: any) => request.destroy()],
+    ["destroyed with an error", (request: any) => request.destroy(new Error("mine"))],
+    ["aborted", (request: any) => request.abort()],
+  ] as const) {
+    const stopped = start();
+    stop(stopped);
+    show(name, step, stopped);
+    await closing(stopped);
+    show(name, `${step}, closed`, stopped);
+  }
+
+  const failed = make({ ...options, agent: false, path: "/lost" });
+  const closed = closing(failed);
+  await new Promise<void>((done) => failed.on("error", () => { show(name, "error", failed); done(); }).end());
+  await closed;
+  show(name, "error, closed", failed);
+}
 server.close();

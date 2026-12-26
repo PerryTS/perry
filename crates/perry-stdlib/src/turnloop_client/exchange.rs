@@ -899,6 +899,10 @@ enum Produced {
 /// Returns how many leading bytes of `input` the codec consumed.
 fn feed(engine: &mut Engine, conn_id: i64, input: &[u8]) -> usize {
     let mut pos = 0;
+    // The codec refuses to run before the request it answers is written.
+    if input.is_empty() && engine.conns.get(&conn_id).is_some_and(|c| c.held) {
+        return pos;
+    }
     loop {
         let request = engine.conns.get(&conn_id).and_then(|c| c.request);
         if let Some(id) = request {

@@ -777,6 +777,9 @@ fn dispatch_property(handle: Handle, property: &str) -> Option<f64> {
         "writableFinished" => js_http_client_request_writable_finished(handle),
         "writableHighWaterMark" => client_stream::HIGH_WATER_MARK as f64,
         "writableNeedDrain" => state_bool(handle, "writableNeedDrain"),
+        "writableObjectMode" => bool_value(false),
+        // As in node, whose `destroy(error)` does not set it for a client.
+        "errored" => null_value(),
         "headersSent" => state_bool(handle, "headersSent"),
         "_header" => client_stream::head_text(handle)
             .map_or(f64::from_bits(JsValue::NULL.bits()), |text| {
