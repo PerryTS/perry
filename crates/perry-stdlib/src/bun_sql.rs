@@ -12,7 +12,7 @@ use perry_runtime::{
         closure_set_dynamic_prop, js_closure_alloc, js_closure_call1, js_closure_call2,
         js_closure_get_capture_f64, js_closure_set_capture_f64, ClosureHeader,
     },
-    exception::{catch_thrown as js_call_catching, rethrow_caught},
+    exception::catch_thrown as js_call_catching,
     gc::RuntimeHandleScope,
     js_array_get, js_array_is_array, js_array_length, js_nanbox_get_pointer, js_promise_resolved,
     promise::{js_promise_reject, js_promise_resolved_catching, js_promise_then},
@@ -98,18 +98,12 @@ unsafe fn execute_sqlite_query(db_handle: Handle, strings_value: f64, params_val
         let params = scope.root_nanbox_f64(params_value);
         let sql = build_sql(strings.get_nanbox_f64(), params.get_nanbox_f64());
         let sql_value = scope.root_nanbox_f64(f64_from_jsvalue(string_value(&sql)));
-        let statement = js_bun_sqlite_database_query(db_handle, sql_value.get_nanbox_f64());
-        let params_ptr = template_array(params.get_nanbox_f64())
-            .expect("the rooted tagged-template parameter array remains an array");
-        let rows = js_call_catching(|| {
+        with_temporary_bun_statement(db_handle, sql_value.get_nanbox_f64(), |statement| {
+            let params_ptr = template_array(params.get_nanbox_f64())
+                .expect("the rooted tagged-template parameter array remains an array");
             let rows = js_bun_sqlite_statement_all(statement, params_ptr);
             f64::from_bits(JSValue::array_ptr(rows).bits())
-        });
-        finalize_bun_sqlite_statement_handle(statement);
-        match rows {
-            Ok(rows) => rows,
-            Err(error) => rethrow_caught(error),
-        }
+        })
     });
 
     match outcome {
@@ -512,6 +506,65 @@ pub unsafe extern "C" fn js_bun_sql_new(config_value: f64, options_value: f64) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_shot_queries_release_private_statements_even_on_bind_errors() {
+        use crate::common::{drop_handle, js_handle_count};
+        use perry_runtime::{js_array_alloc, js_array_push, promise::js_promise_state};
+
+        crate::test_runtime::initialize();
+        let scope = RuntimeHandleScope::new();
+        unsafe {
+            crate::common::dispatch::js_stdlib_init_dispatch();
+            let db = js_bun_sqlite_database_new(undefined_f64(), undefined_f64());
+            let explicit =
+                js_bun_sqlite_database_query(db, f64_from_jsvalue(string_value("SELECT 7")));
+            let params =
+                scope.root_raw_mut_ptr(js_array_push(js_array_alloc(1), JSValue::number(7.0)));
+            let mut retained = Vec::new();
+            for (prefix, fail) in [("SELECT ", false), ("SELECT 1 -- ", true)] {
+                // A placeholder in a comment leaves the bound value out of range.
+                let sql =
+                    scope.root_nanbox_f64(f64_from_jsvalue(string_value(&format!("{prefix}?"))));
+                let parts = scope.root_raw_mut_ptr(js_array_alloc(2));
+                for text in [prefix, ""] {
+                    let value = string_value(text);
+                    parts.set_raw_mut_ptr(js_array_push(parts.get_raw_mut_ptr(), value));
+                }
+                let before = js_handle_count();
+                for _ in 0..4 {
+                    let result = js_call_catching(|| {
+                        js_bun_sqlite_database_run(
+                            db,
+                            sql.get_nanbox_f64(),
+                            params.get_raw_mut_ptr::<ArrayHeader>(),
+                        )
+                    });
+                    assert_eq!(result.is_err(), fail);
+                }
+                let after_run = js_handle_count();
+                for _ in 0..4 {
+                    let promise = execute_sqlite_query(
+                        db,
+                        f64_from_jsvalue(JSValue::array_ptr(parts.get_raw_mut_ptr())),
+                        f64_from_jsvalue(JSValue::array_ptr(params.get_raw_mut_ptr())),
+                    );
+                    assert_eq!(
+                        js_promise_state(js_nanbox_get_pointer(promise) as *mut Promise),
+                        if fail { 2 } else { 1 }
+                    );
+                }
+                retained.push((after_run - before, js_handle_count() - after_run));
+            }
+            let rows = js_bun_sqlite_statement_all(explicit, std::ptr::null());
+            assert_eq!(js_array_length(rows), 1);
+            js_bun_sqlite_statement_finalize(explicit);
+            assert!(drop_handle(explicit));
+            assert_eq!(js_bun_sqlite_database_close(db), 1);
+            assert!(drop_handle(db));
+            assert_eq!(retained, [(0, 0), (0, 0)]);
+        }
+    }
 
     #[test]
     fn sqlite_urls_are_normalized_without_touching_sql_text() {

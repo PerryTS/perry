@@ -317,7 +317,7 @@ pub(crate) fn owned_rows(
     // A step error aborts the result instead of returning the rows read so
     // far as if they were the whole answer.
     while let Some(row) = rows.next()? {
-        result.push(owned_row(row)?);
+        result.push(owned_row(row, mode)?);
         if first_only {
             break;
         }

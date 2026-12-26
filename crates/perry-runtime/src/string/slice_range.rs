@@ -10,8 +10,37 @@ pub(super) struct Boundary {
     pub low: bool,
 }
 
+impl Boundary {
+    /// The first whole-scalar byte at or after this boundary: where a byte
+    /// search starts, past the pair when the boundary is at its low half.
+    pub(super) fn past_split(self, bytes: &[u8]) -> usize {
+        if self.low {
+            (self.byte + wtf8_step(bytes, self.byte).0).min(bytes.len())
+        } else {
+            self.byte
+        }
+    }
+}
+
+/// The boundary at UTF-16 index `idx <= utf16_len` of `s`, whose payload is
+/// `bytes`. Every position argument resolves here: a walk from byte 0 on each
+/// call makes a scan over a non-ASCII string quadratic.
+pub(super) fn boundary_at(s: *const StringHeader, bytes: &[u8], idx: usize) -> Boundary {
+    if idx == unsafe { (*s).utf16_len } as usize {
+        return Boundary {
+            byte: bytes.len(),
+            low: false,
+        };
+    }
+    match char_ops::utf16_boundary_at(s, idx) {
+        Some((byte, low)) => Boundary { byte, low },
+        None => advance(bytes, Boundary::default(), idx),
+    }
+}
+
 pub(super) fn advance(bytes: &[u8], mut at: Boundary, mut units: usize) -> Boundary {
     while units > 0 && at.byte < bytes.len() {
+        count_work(1);
         let (width, count, _) = wtf8_step(bytes, at.byte);
         let count = count.saturating_sub(usize::from(at.low));
         if units < count {
@@ -23,6 +52,24 @@ pub(super) fn advance(bytes: &[u8], mut at: Boundary, mut units: usize) -> Bound
         at.low = false;
     }
     at
+}
+
+/// UTF-16 length of a part of a string, for turning a byte match into a position.
+pub(super) fn units_in(part: &str) -> usize {
+    count_work(part.len());
+    utf16_count::count(part)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Code points walked plus bytes counted to resolve positions.
+    static WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[inline]
+pub(super) fn count_work(_n: usize) {
+    #[cfg(test)]
+    WORK.with(|work| work.set(work.get() + _n));
 }
 
 /// `copy_utf16_range` as a boxed JS value. A result of at most
@@ -53,16 +100,7 @@ pub(super) fn copy_utf16_range(s: *const StringHeader, start: u32, end: u32) -> 
         );
     }
     let bytes = unsafe { slice::from_raw_parts(string_data(s), (*s).byte_len as usize) };
-    // #10685: resolve the start boundary through the cached UTF-16 index
-    // rather than walking from byte 0 on every call. Slicing a non-ASCII
-    // string at increasing offsets — TypeScript's scanner, and every other
-    // tokenizer — was O(n^2) because of that walk. `None` keeps the original
-    // behaviour for short payloads and `start == 0`, where the walk is already
-    // cheap and the cache should not be disturbed.
-    let first = match char_ops::utf16_boundary_at(s, start as usize) {
-        Some((byte, low)) => Boundary { byte, low },
-        None => advance(bytes, Boundary::default(), start as usize),
-    };
+    let first = boundary_at(s, bytes, start as usize);
     // A suffix's end is already known: do not scan the entire remaining string.
     let last = if end == unsafe { (*s).utf16_len } {
         Boundary {
@@ -110,3 +148,7 @@ pub(super) fn copy_utf16_range(s: *const StringHeader, start: u32, end: u32) -> 
 #[cfg(test)]
 #[path = "slice_value_tests.rs"]
 mod value_tests;
+
+#[cfg(test)]
+#[path = "slice_position_tests.rs"]
+mod position_tests;

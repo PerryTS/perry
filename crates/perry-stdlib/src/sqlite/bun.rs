@@ -134,16 +134,29 @@ pub unsafe extern "C" fn js_bun_sqlite_database_query(db_handle: Handle, sql_val
     bun_sqlite_database_prepare(db_handle, sql_value)
 }
 
+pub(crate) unsafe fn with_temporary_bun_statement<R>(
+    db_handle: Handle,
+    sql_value: f64,
+    run: impl FnOnce(Handle) -> R,
+) -> R {
+    let statement = js_bun_sqlite_database_query(db_handle, sql_value);
+    let result = perry_runtime::exception::catch_thrown(|| run(statement));
+    // Unlike a public statement, this handle never escapes to JS. Finalizing
+    // alone removes it from the database but keeps its SQL in the registry.
+    finalize_bun_sqlite_statement_handle(statement);
+    crate::common::drop_handle(statement);
+    result.unwrap_or_else(|error| perry_runtime::exception::rethrow_caught(error))
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_bun_sqlite_database_run(
     db_handle: Handle,
     sql_value: f64,
     params: *const ArrayHeader,
 ) -> *mut ObjectHeader {
-    let statement = js_bun_sqlite_database_query(db_handle, sql_value);
-    let result = js_bun_sqlite_statement_run(statement, params);
-    finalize_bun_sqlite_statement_handle(statement);
-    result
+    with_temporary_bun_statement(db_handle, sql_value, |statement| {
+        js_bun_sqlite_statement_run(statement, params)
+    })
 }
 
 #[unsafe(no_mangle)]

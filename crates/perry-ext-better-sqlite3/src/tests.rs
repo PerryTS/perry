@@ -315,6 +315,53 @@ fn sqlite_preparation_run_dml_reuses_validation_and_preserves_results() {
 }
 
 #[test]
+fn pluck_owns_only_the_first_column() {
+    let db = make_in_memory_db();
+    let stmt = prepare(db, "SELECT 7, zeroblob(1048576)");
+    let blob_bytes = |row: &[SqliteValue]| match row.get(1) {
+        Some(SqliteValue::Blob(blob)) => blob.len(),
+        None => 0,
+        _ => panic!("expected a blob"),
+    };
+    statement::toggle(stmt, "raw", &[]).unwrap();
+    let (_, raw, _) = query(stmt, &[], false).unwrap();
+    assert_eq!(blob_bytes(&raw[0]), 1048576);
+
+    statement::toggle(stmt, "pluck", &[]).unwrap();
+    for first_only in [true, false] {
+        let (shape, rows, _) = query(stmt, &[], first_only).unwrap();
+        assert_eq!(shape, RowShape::Pluck);
+        assert_eq!(blob_bytes(&rows[0]), 0);
+        assert_eq!(rows, [vec![SqliteValue::Integer(7)]]);
+    }
+    iterate::iterate(stmt, &[]).unwrap();
+    let (_, row, _) = iterate::step(stmt, 1).unwrap().unwrap();
+    assert_eq!(blob_bytes(&row), 0);
+    assert_eq!(row, [SqliteValue::Integer(7)]);
+    assert!(iterate::step(stmt, 1).unwrap().is_none());
+    assert_eq!(js_sqlite_close(db), 1);
+    drop_handle(stmt);
+}
+
+#[test]
+fn pluck_still_reports_step_errors_in_discarded_columns() {
+    let db = make_in_memory_db();
+    let stmt = prepare(
+        db,
+        "SELECT 1, 0 UNION ALL SELECT 2, abs(-9223372036854775808)",
+    );
+    statement::toggle(stmt, "pluck", &[]).unwrap();
+    assert_eq!(
+        query(stmt, &[], true).unwrap().1,
+        [vec![SqliteValue::Integer(1)]]
+    );
+    let overflow = sqlite_failure("integer overflow", 1);
+    assert_eq!(query(stmt, &[], false).unwrap_err(), overflow);
+    assert_eq!(js_sqlite_close(db), 1);
+    drop_handle(stmt);
+}
+
+#[test]
 fn sqlite_preparation_all_aborts_instead_of_returning_rows_read_before_an_error() {
     perry_ffi::initialize_runtime_fixture();
     let db = make_in_memory_db();
