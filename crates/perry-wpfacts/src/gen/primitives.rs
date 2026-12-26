@@ -27,7 +27,7 @@ impl<'a> Gen<'a> {
         if !iv.is_top() {
             let nd = &mut self.m.nodes[n as usize];
             nd.set_cruled(true);
-            nd.crange = iv;
+            nd.crange = iv.into();
         }
         let set = self.m.str_set(&[a]);
         self.m.add_s(n, &[], prim::STR, set);
@@ -54,7 +54,7 @@ impl<'a> Gen<'a> {
         {
             let nd = &mut self.m.nodes[n as usize];
             nd.set_cruled(true);
-            nd.crange = iv;
+            nd.crange = iv.into();
         }
         self.m.add_prim(n, prim::STR);
         self.str_lits.insert(iv.lo, n);

@@ -13,6 +13,7 @@ mod accessors;
 mod copy;
 mod define;
 mod forin_copy;
+pub(crate) mod idx_self;
 mod index_copy;
 mod lookup;
 pub(crate) mod map_vals;
@@ -23,7 +24,6 @@ mod proto_first;
 mod proto_setter;
 mod range_inputs;
 mod record_entry;
-pub(crate) mod idx_self;
 mod rest_spread;
 pub(crate) use index_copy::{sabotage as index_copy_sabotage, ConcatItem, IndexCopySrc};
 pub(crate) use rest_spread::RestSpreadSrc;
@@ -1259,7 +1259,7 @@ impl Model {
             if matches!(op, RangeOp::SClip(_)) {
                 if !d.cruled() {
                     d.set_cruled(true);
-                    d.crange = Iv::EMPTY;
+                    d.crange = Iv::EMPTY.into();
                     d.csteps = 0;
                 }
             } else if !d.ruled() {
