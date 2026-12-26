@@ -1280,7 +1280,7 @@ impl Model {
         let ci = self.nodes[n as usize].cons.len() as u32 - 1;
         if let Some(s) = self.stop_top.as_mut() {
             let p = s.cur_pos();
-            s.cons_pos.insert((n, ci), p);
+            s.origins.set_rule_pos(n, ci, p);
             if p == crate::topstop::NOPOS {
                 let at = std::panic::Location::caller();
                 s.cons_at.insert((n, ci), at);
