@@ -41,7 +41,7 @@ pub unsafe fn deserialize_message_event(
     sv: &SerializedValue,
     include_ports: bool,
 ) -> (&'static str, f64, f64) {
-    if matches!(sv, SerializedValue::UnreadableMessage) {
+    if matches!(sv, SerializedValue::UnreadableMessage(_)) {
         return (
             "messageerror",
             unreadable_message().value(),
@@ -55,7 +55,7 @@ pub unsafe fn deserialize_message_event(
 /// # Safety
 /// `sv` must satisfy the writer's rules, as in `deserialize_nanbox_on_current_thread`.
 pub unsafe fn deserialize_message(sv: &SerializedValue, include_ports: bool) -> (u64, u64) {
-    if matches!(sv, SerializedValue::UnreadableMessage) {
+    if matches!(sv, SerializedValue::UnreadableMessage(_)) {
         crate::exception::throw_core(unreadable_message());
     }
     #[cfg(perry_gc_instruments)]
@@ -232,7 +232,9 @@ impl<'s, 'm> Reader<'s, 'm> {
                 crate::array::js_array_from_f64(bits.as_ptr().cast(), bits.len() as u32).cast(),
             )
             .bits(),
-            SerializedValue::Message { .. } | SerializedValue::UnreadableMessage => unreachable!(),
+            SerializedValue::Message { .. } | SerializedValue::UnreadableMessage(_) => {
+                unreachable!()
+            }
             SerializedValue::StringRef(index) => self.string(*index as usize),
             SerializedValue::ShapeObject { shape, start } => {
                 return self.shape_object(slot.unwrap(), *shape as usize, *start as usize)

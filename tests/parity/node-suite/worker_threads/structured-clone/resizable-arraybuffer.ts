@@ -35,13 +35,17 @@ console.log("detached", buffer.detached, bytes.length);
 check(receiveMessageOnPort(port2)!.message);
 
 // A view can be out of bounds when written or become so before transfer.
+const peer = new MessageChannel();
 for (const when of ["before", "during", "tracking", "async"]) {
   const b = new ArrayBuffer(4, { maxByteLength: 4 });
   const view = when === "tracking" ? new Uint8Array(b) : new Uint8Array(b, 0, 4);
   if (when === "before") b.resize(0);
   const value = { view, get size() { b.resize(0); return b.byteLength; } };
   if (when === "async") {
-    port1.postMessage(value, [b]);
+    peer.port1.postMessage("in transit");
+    peer.port2.postMessage("queued");
+    port1.postMessage({ value, port: peer.port2 }, [b, peer.port2]);
+    console.log("peer", receiveMessageOnPort(peer.port1)?.message);
     continue;
   }
   try {
@@ -52,11 +56,23 @@ for (const when of ["before", "during", "tracking", "async"]) {
   }
 }
 
+// The queued transfer keeps the peer open until the failed read.
+peer.port1.on("close", () => console.log("peer closed"));
+peer.port1.ref();
 port2.onmessageerror = (e) => console.log(e.type, e.data.name, e.ports.length);
-port2.on("messageerror", (e) => console.log("async", e.name, e.message));
-port2.on("message", (value) => {
-  console.log("next", value);
-  port1.close();
-  port2.close();
+port2.on("messageerror", (e) => {
+  console.log("async", e.name, e.message, port2.hasRef());
+  try {
+    structuredClone(peer.port2, { transfer: [peer.port2] });
+  } catch (error: any) {
+    console.log("retransfer", error.name);
+  }
+  port2.once("message", (value) => {
+    console.log("next", value);
+    port1.close();
+    port2.close();
+  });
 });
+port2.ref();
 port1.postMessage("ok");
+setImmediate(() => port2.start());

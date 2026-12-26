@@ -169,8 +169,12 @@ pub unsafe fn serialize_message_with_ports(
         require_attached_transfer_buffer(buffer)?;
     }
     let tickets = crate::messaging::port_transport::commit(ports, source)?;
-    if let SerializedValue::Message { data, .. } = &mut value {
-        std::sync::Arc::get_mut(data).unwrap().ports = tickets;
+    match &mut value {
+        SerializedValue::Message { data, .. } => {
+            std::sync::Arc::get_mut(data).unwrap().ports = tickets;
+        }
+        SerializedValue::UnreadableMessage(ports) => *ports = tickets,
+        _ => unreachable!("successful message serialization produces a packet"),
     }
     commit_transfers(&mut value);
     for &buffer in transfer {
@@ -286,7 +290,7 @@ unsafe fn write_value(
                     root.with_const_ptr::<u8, _>(|p| crate::buffer::store::length(p as usize))
                 });
                 if bounds.required > available {
-                    return SerializedValue::UnreadableMessage;
+                    return SerializedValue::UnreadableMessage(Vec::new());
                 }
             }
             return if mode == CloneMode::Message {

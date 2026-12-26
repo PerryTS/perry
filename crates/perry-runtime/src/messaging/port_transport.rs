@@ -133,7 +133,8 @@ pub fn receive(lease: Lease) -> Option<SerializedValue> {
     };
     drop(table);
     drop(removed);
-    message
+    // Dropping a transfer ticket can re-enter TRANSPORT.
+    message.map(SerializedValue::into_received)
 }
 pub fn send(lease: Lease, message: SerializedValue) -> bool {
     let mut message = Some(message);
@@ -146,8 +147,12 @@ pub fn send(lease: Lease, message: SerializedValue) -> bool {
             .filter(|endpoint| open(endpoint, lease))
             .map(|endpoint| endpoint.peer);
         let peer = peer.filter(|id| {
-            lost = matches!(message.as_ref(), Some(SerializedValue::Message { data, .. })
-                if data.ports.iter().any(|ticket| ticket.endpoint == *id));
+            let ports = match message.as_ref() {
+                Some(SerializedValue::Message { data, .. }) => &data.ports,
+                Some(SerializedValue::UnreadableMessage(ports)) => ports,
+                _ => return true,
+            };
+            lost = ports.iter().any(|ticket| ticket.endpoint == *id);
             !lost
         });
         peer.and_then(|id| table.endpoints.get_mut(&id))

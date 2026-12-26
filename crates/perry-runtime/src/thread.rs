@@ -379,8 +379,9 @@ pub enum SerializedValue {
     /// An untransferred fixed-length `ArrayBuffer`.
     ArrayBuffer(Vec<u8>),
 
-    /// Serialization succeeded, but a view no longer fits the bytes sent.
-    UnreadableMessage,
+    /// A view no longer fits the bytes sent. The packet still owns the
+    /// transferred ports and their queues until it is read or discarded.
+    UnreadableMessage(Vec<std::sync::Arc<crate::messaging::port_transport::Ticket>>),
 
     /// Only the live bytes cross the queue, along with `maxByteLength`.
     ResizableArrayBuffer(Vec<u8>, u32),
@@ -453,6 +454,17 @@ pub const VIEW_KIND_DATA_VIEW: u8 = 0xFF;
 // process-global and immutable.
 unsafe impl Send for SerializedValue {}
 unsafe impl Sync for SerializedValue {}
+
+impl SerializedValue {
+    /// A failed read exposes no ports. Release them before throwing or
+    /// calling a listener: a JS throw can skip Rust destructors.
+    pub(crate) fn into_received(self) -> Self {
+        match self {
+            Self::UnreadableMessage(_) => Self::UnreadableMessage(Vec::new()),
+            value => value,
+        }
+    }
+}
 
 // ============================================================================
 // Serialization: JSValue (NaN-boxed, arena pointers) → SerializedValue

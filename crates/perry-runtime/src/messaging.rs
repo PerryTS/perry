@@ -144,7 +144,7 @@ fn install_method(
 struct PortState {
     lease: port_transport::Lease,
     owner: crate::agent::AgentId,
-    /// A port is "started" once a `message` listener is added or `.start()` runs.
+    /// Explicit `start()` enables delivery even without a `message` listener.
     started: bool,
     refed: bool,
     /// Whether the port had a `message` listener at the last count (node refs
@@ -358,10 +358,9 @@ extern "C" fn runtime_ports_active() -> i32 {
     with_port_states(|map| {
         i32::from(map.values().any(|state| {
             state.owner == crate::agent::current_agent()
-                && state.started
+                && state.refed
                 && port_transport::alive(state.lease)
                 && !port_transport::closed(state.lease)
-                && (state.refed || port_transport::pending(state.lease))
         }))
     })
 }
@@ -414,8 +413,8 @@ fn deliver_one_message(port_ptr: usize) -> bool {
     true
 }
 
-/// Both port pumps use Node's hybrid dispatch. Only successful reads also
-/// reach the worker's global `message` listeners.
+/// Both port pumps use Node's hybrid dispatch. The worker global receives
+/// the same event type and data as its parent port.
 ///
 /// # Safety
 /// `message` must come from the structured clone writer.
@@ -423,7 +422,11 @@ pub unsafe fn dispatch_port_message<'s>(
     scope: &'s crate::gc::RuntimeHandleScope,
     port: &crate::gc::RuntimeHandle<'_>,
     message: &crate::thread::SerializedValue,
-) -> Option<(crate::gc::RuntimeHandle<'s>, crate::gc::RuntimeHandle<'s>)> {
+) -> (
+    &'static str,
+    crate::gc::RuntimeHandle<'s>,
+    crate::gc::RuntimeHandle<'s>,
+) {
     let (name, data, ports) = crate::thread::deserialize_message_event(message, true);
     let data = scope.root_nanbox_f64(data);
     let ports = scope.root_nanbox_f64(ports);
@@ -441,11 +444,11 @@ pub unsafe fn dispatch_port_message<'s>(
         data.get_nanbox_f64(),
         &make_event,
     );
-    (name == "message").then_some((data, ports))
+    (name, data, ports)
 }
 
 /// Recount after a listener change: the first `message` listener references
-/// and starts the port, removing the last one unreferences it.
+/// and starts the port, removing the last one unreferences and stops it.
 fn update_listener_refs(state: &mut PortState, total: usize) {
     if total > 0 && !state.has_listeners {
         state.has_listeners = true;
@@ -455,6 +458,7 @@ fn update_listener_refs(state: &mut PortState, total: usize) {
         }
     } else if total == 0 && state.has_listeners {
         state.has_listeners = false;
+        state.started = false;
         state.refed = false;
     }
 }

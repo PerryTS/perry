@@ -59,7 +59,7 @@ pub extern "C" fn js_worker_threads_post_message_to_thread(
             Err(error) => return rejected_worker_messaging_promise(error),
         };
     let timeout = timeout_duration(timeout);
-    if matches!(message, SerializedValue::UnreadableMessage) {
+    if sender.unreadable_startup || matches!(message, SerializedValue::UnreadableMessage(_)) {
         // No acknowledgement can arrive. Only a deadline needs a native waiter.
         let Some(delay) = timeout else {
             return perry_runtime::value::js_nanbox_pointer(perry_runtime::js_promise_new() as i64);
