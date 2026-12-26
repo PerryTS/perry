@@ -2775,7 +2775,8 @@ impl<'a> Gen<'a> {
         // A declared local (a parameter too) stands at its declaration.
         if self.m.stop_top.is_some() {
             if let Some(sp) = self.modules[mi as usize].1.local_source_spans.get(&id) {
-                self.m.stop_top.as_mut().unwrap().node_pos[n as usize] = (mi, sp.start);
+                let s = self.m.stop_top.as_mut().unwrap();
+                s.origins.set_node_pos(n, (mi, sp.start));
             }
         }
         self.m.own(n);

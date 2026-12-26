@@ -151,10 +151,15 @@ impl Model {
             if p == crate::topstop::NOPOS {
                 self.note_nopos(std::panic::Location::caller(), "edge");
                 let s = self.stop_top.as_mut().unwrap();
-                let at = (std::panic::Location::caller(), s.rule, s.phase);
-                s.edge_at.insert((a, b), at);
+                let e = crate::topstop::NoposEdge {
+                    line: std::panic::Location::caller(),
+                    rule: s.rule.map(|(n, _)| (n, s.rule_ci)),
+                    phase: s.phase,
+                };
+                s.origins.nopos_edge(a, b, e);
             } else {
-                self.stop_top.as_mut().unwrap().edge_pos.insert((a, b), p);
+                let s = self.stop_top.as_mut().unwrap();
+                s.origins.edge(a, b, p);
             }
         }
         if let Some(tp) = self.term_preds.as_mut() {

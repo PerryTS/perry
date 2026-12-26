@@ -818,10 +818,8 @@ impl Model {
                 // position generation recorded for the parameter's node).
                 let saved = self.stop_top.as_mut().map(|s| {
                     let at = s
-                        .node_pos
-                        .get(p as usize)
-                        .copied()
-                        .unwrap_or(crate::topstop::NOPOS);
+                        .origins
+                        .node_pos(p);
                     std::mem::replace(&mut s.gen_pos, at)
                 });
                 self.edge(b, p);

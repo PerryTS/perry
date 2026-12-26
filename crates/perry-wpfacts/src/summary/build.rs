@@ -2267,8 +2267,7 @@ fn batch_body_input(m: &Model, f: FnIdx, p: BodyPlan<'_>) -> (BodyInput, Vec<(To
         let c = &m.nodes[h as usize].cons[i as usize];
         s.cons.push((enc(h), BodyCons::capture(c, enc, kenc)));
         if let Some(st) = m.stop_top.as_ref() {
-            let p = st.cons_pos.get(&(h, i)).copied();
-            s.cons_pos.push(p.unwrap_or(crate::topstop::NOPOS));
+            s.cons_pos.push(st.origins.rule_pos(h, i));
         }
         if sw {
             s.cons_reach
@@ -2279,8 +2278,7 @@ fn batch_body_input(m: &Model, f: FnIdx, p: BodyPlan<'_>) -> (BodyInput, Vec<(To
         let c = &m.nodes[h as usize].cons[i as usize];
         s.cons.push((enc(h), BodyCons::capture(c, enc, kenc)));
         if let Some(st) = m.stop_top.as_ref() {
-            let p = st.cons_pos.get(&(h, i)).copied();
-            s.cons_pos.push(p.unwrap_or(crate::topstop::NOPOS));
+            s.cons_pos.push(st.origins.rule_pos(h, i));
         }
         if sw {
             s.cons_reach
