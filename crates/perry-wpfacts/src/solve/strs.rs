@@ -5,6 +5,7 @@
 //! the default of `add_prim`. A set past `STRS_K` atoms is any string.
 use crate::model::*;
 use crate::pts::{mix, FxHashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 /// The spelling of a rule-M3 prefix entry: `\u{1}...` is never a program
@@ -134,6 +135,52 @@ pub struct SumMemo {
     parts: FxHashMap<StrSet, Vec<(Vec<Part>, Vec<Part>, Arc<[Part]>)>>,
     /// `Model::plus_strs_m3`: per pair of sets.
     sums: FxHashMap<(StrSet, StrSet), Vec<(SumRight, (StrSet, bool))>>,
+}
+
+/// The products of one sum past the product limit, by head (`None`: no known
+/// start) and suffix: what every product of the pair excludes, and the
+/// single masks while the result may still name them all.
+///
+/// Rule SUM-ONE-MASK, ECMA-262 13.15.3 ApplyStringOrNumericBinaryOperator
+/// (string-concatenation) and 6.1.4: a result of more than
+/// `PLUS_PREFIXES_K` entries holds one entry `h X s` per pair, X free of
+/// what all its products exclude. A string free of `E1` is free of every
+/// subset of `E1`, so that entry spells every string its products spell.
+/// Heads and suffixes are bounded by the operands' texts, but a sum that
+/// feeds its own left operand (`flow += name + '\n'` in a loop) made one
+/// mask per set of names passed on the way.
+#[derive(Default)]
+struct PastLimit {
+    pairs: BTreeMap<(Option<String>, String), (u128, BTreeSet<u128>)>,
+    /// The masks held over all pairs; past `PLUS_PREFIXES_K` none is added.
+    masks: usize,
+}
+
+impl PastLimit {
+    fn add(&mut self, head: Option<&str>, e: u128, s: &str) {
+        let pair = (head.map(str::to_string), s.to_string());
+        let (all, masks) = self.pairs.entry(pair).or_insert((!0, BTreeSet::new()));
+        *all &= e;
+        if self.masks <= PLUS_PREFIXES_K && masks.insert(e) {
+            self.masks += 1;
+        }
+    }
+
+    /// The entries (head, mask, suffix) of a result that holds `others`
+    /// entries beside them.
+    fn entries(self, others: usize, sabotage: bool) -> Vec<(Option<String>, u128, String)> {
+        let join = self.masks + others > PLUS_PREFIXES_K;
+        let mut out = Vec::new();
+        for ((h, s), (all, masks)) in self.pairs {
+            if join {
+                let lost = masks.first().filter(|_| sabotage).map_or(0, |m| !m);
+                out.push((h, all | lost, s));
+            } else {
+                out.extend(masks.into_iter().map(|e| (h.clone(), e, s.clone())));
+            }
+        }
+        out
+    }
 }
 
 /// `Model::str_set_class`: the set holds a span (R-SUBSTR-SPAN).
@@ -3140,9 +3187,10 @@ impl Model {
         // Rule R-PFX-COMMON-HEAD: the head of `left`, read at the first
         // entry that needs it.
         let mut head: Option<usize> = None;
-        // The masks whose products are in `out` (see below).
+        // The masks whose products are made (see below).
         let mut done: crate::pts::FxHashSet<u128> = Default::default();
         let mut out: Vec<Atom> = Vec::new();
+        let mut past = PastLimit::default();
         for a in left.iter().copied() {
             // Rule PREFIX-AND-FREE: `p X s + r` starts with `p`, followed by
             // `X s` and ToString(r): with each part of r known, `p X (s t)`
@@ -3166,8 +3214,9 @@ impl Model {
                 // entry starts with (`common_head`), and the entry is
                 // `h X' s2` per (E, s2) of rule M8, X' free of what E
                 // excludes and the rest of `p` lacks (`p x s` is
-                // `h (p' x) s`). The same entry count as M8's alone, which
-                // it is when the left entries share no head.
+                // `h (p' x) s`). The same products as M8's alone when the
+                // left entries share no head. How many masks one head and
+                // suffix keep is rule SUM-ONE-MASK's (`PastLimit`).
                 let keep = left.len().saturating_mul(ps.len()) <= PLUS_PREFIXES_K;
                 let h = match (keep, head) {
                     (true, _) => 0,
@@ -3179,8 +3228,7 @@ impl Model {
                     }
                 };
                 if !keep && self.txt(s).is_empty() {
-                    let k = pfx_excl_key(self.txt(p), e & e_r, "");
-                    out.push(self.atom(&k));
+                    past.add(Some(self.txt(p)), e & e_r, "");
                     continue;
                 }
                 // Past the limit every left entry gives the same head `h`,
@@ -3211,16 +3259,12 @@ impl Model {
                         Ok(t) => (e & !ascii_mask(stext), self.txt(t)),
                         Err((e2, s2)) => (e & e2 & !ascii_mask(stext), self.txt(s2)),
                     };
-                    let k = if keep {
-                        Some(pfx_excl_key(ptext, e2, s2))
-                    } else if h != 0 {
-                        Some(pfx_excl_key(&ptext[..h], e2 & !ascii_mask(&ptext[h..]), s2))
+                    if keep {
+                        let k = pfx_excl_key(ptext, e2, s2);
+                        out.push(self.atom(&k));
                     } else {
-                        excl_key(e2 & !ascii_mask(ptext), s2)
-                    };
-                    match k {
-                        Some(k) => out.push(self.atom(&k)),
-                        None => return (STRS_TOP, false),
+                        let head = (h != 0).then_some(&ptext[..h]);
+                        past.add(head, e2 & !ascii_mask(&ptext[h..]), s2);
                     }
                 }
                 continue;
@@ -3284,6 +3328,20 @@ impl Model {
         }
         out.sort_unstable();
         out.dedup();
+        if !past.pairs.is_empty() {
+            for (h, e, s) in past.entries(out.len(), self.one_mask_sabotage) {
+                let k = match &h {
+                    Some(h) => Some(pfx_excl_key(h, e, &s)),
+                    None => excl_key(e, &s),
+                };
+                match k {
+                    Some(k) => out.push(self.atom(&k)),
+                    None => return (STRS_TOP, false),
+                }
+            }
+            out.sort_unstable();
+            out.dedup();
+        }
         (self.str_set(&out), gated)
     }
 

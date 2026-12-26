@@ -787,6 +787,7 @@ fn generate<'a>(
     g.m.concat_sabotage = cfg.sabotage.as_deref() == Some("concat");
     g.m.key_concat_sabotage = cfg.sabotage.as_deref() == Some("keyconcat");
     g.m.pfx_head_sabotage = cfg.sabotage.as_deref() == Some("pfxhead");
+    g.m.one_mask_sabotage = cfg.sabotage.as_deref() == Some("onemask");
     g.m.mapkeys_wrong = cfg.sabotage.as_deref() == Some("mapkeys-wrong");
     g.m.dv_kind_sabotage = cfg.sabotage.as_deref() == Some("dvkind");
     g.m.symfor_sabotage = cfg.sabotage.as_deref() == Some("symfor");

@@ -2889,6 +2889,9 @@ pub struct Model {
     /// Negative control of rule R-PFX-COMMON-HEAD (`PERRY_FACTS_SABOTAGE=pfxhead`):
     /// a string product past the prefix limit keeps no head, as before the rule.
     pub pfx_head_sabotage: bool,
+    /// Wrong-fact control of rule SUM-ONE-MASK (`PERRY_FACTS_SABOTAGE=onemask`):
+    /// a joined entry excludes the characters of one of its products.
+    pub one_mask_sabotage: bool,
     /// Wrong-fact control of rule R-KEY-CONCAT (`PERRY_FACTS_SABOTAGE=keyconcat`,
     /// verify-facts must stop): a key sum names only the key `"wrong-key"`.
     pub key_concat_sabotage: bool,
