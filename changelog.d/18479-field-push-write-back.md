@@ -1,0 +1,1 @@
+`return this.items.push(x)` no longer assigns the field when the array grows: frozen objects and read-only or getter-only fields take part, no setter or Proxy `set` runs, a private field keeps what the argument assigned to it, and the object of a private field is evaluated once.
