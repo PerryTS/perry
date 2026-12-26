@@ -143,21 +143,6 @@ pub(super) extern "C" fn ns_stream_abort_listener(
     f64::from_bits(TAG_UNDEFINED)
 }
 
-pub(super) fn drain_iter_helper_microtasks() {
-    for _ in 0..10_000 {
-        if crate::promise::js_promise_run_microtasks() == 0 {
-            break;
-        }
-    }
-}
-
-/// Run `_read` and the microtasks it queued. Both run user code, so callers
-/// hold `stream` in a handle across this and reread it.
-pub(super) fn prepare_readable_for_iteration(stream: f64) {
-    invoke_read_once(stream);
-    drain_iter_helper_microtasks();
-}
-
 pub(super) extern "C" fn ns_iter_to_array(
     closure: *const ClosureHeader,
     this: crate::closure::JsThis,

@@ -214,7 +214,7 @@ pub(super) fn is_readable(stream: &RuntimeHandle<'_>) -> Option<bool> {
 }
 
 /// node's `isWritable`; `None` for a stream that does not say.
-fn is_writable(stream: &RuntimeHandle<'_>) -> Option<bool> {
+pub(super) fn is_writable(stream: &RuntimeHandle<'_>) -> Option<bool> {
     let writable = flag_of(stream, crate::runtime_state_key!(b"writable"))?;
     let ended = flag_of(stream, crate::runtime_state_key!(b"writableEnded")) == Some(true);
     Some(writable && !is_destroyed(stream) && !ended)

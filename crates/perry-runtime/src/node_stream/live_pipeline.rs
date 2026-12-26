@@ -70,7 +70,7 @@ pub(super) fn has_native_stage(stages: &RuntimeHandle<'_>) -> bool {
 }
 
 /// What `Readable.from` takes, but for a web stream.
-fn is_iterable(value: f64) -> bool {
+pub(super) fn is_iterable(value: f64) -> bool {
     if is_array_like_value(value) || JSValue::from_bits(value.to_bits()).is_any_string() {
         return true;
     }
@@ -102,13 +102,14 @@ fn is_gone(stage: &RuntimeHandle<'_>) -> bool {
 }
 
 /// Run the pipeline and answer its last stage. Without `end`, that stage stays
-/// open.
+/// open. A call that fails before anything waits for a stage is an `Err`, which
+/// the callback gets too.
 pub(super) fn run(
     stages: &RuntimeHandle<'_>,
     callback: &RuntimeHandle<'_>,
     end: bool,
     signal: Option<f64>,
-) -> f64 {
+) -> Result<f64, f64> {
     let scope = RuntimeHandleScope::new();
     let signal = scope.root_nanbox_f64(signal.unwrap_or(undefined()));
     let last = rooted_array_len(stages) - 1;
@@ -176,19 +177,20 @@ pub(super) fn run(
             }
             match result {
                 Ok(iterable) => stage.set_nanbox_f64(iterable),
-                Err(error) => {
-                    fail_now(&state, error);
-                    break;
-                }
+                Err(error) => return Err(fail_now(&state, error)),
             }
         }
         if !is_stream {
-            match catch_pipeline_throw(|| js_node_stream_readable_from(stage.get_nanbox_f64())) {
-                Ok(stream) => stage.set_nanbox_f64(stream),
-                Err(error) => {
-                    fail_now(&state, error);
-                    break;
+            let readable = catch_pipeline_throw(|| {
+                let source = stage.get_nanbox_f64();
+                if is_function && !is_iterable(source) && !eos::is_node_stream(source) {
+                    refuse_result(i, source);
                 }
+                js_node_stream_readable_from(source)
+            });
+            match readable {
+                Ok(stream) => stage.set_nanbox_f64(stream),
+                Err(error) => return Err(fail_now(&state, error)),
             }
             rooted_array_set(stages, i, stage.get_nanbox_f64());
         }
@@ -204,7 +206,16 @@ pub(super) fn run(
         }
         announced = is_stream;
     }
-    returned.get_nanbox_f64()
+    Ok(returned.get_nanbox_f64())
+}
+
+/// A function that is not the last stage gave nothing to read.
+fn refuse_result(index: u32, result: f64) -> ! {
+    if index == 0 {
+        compose::throw_invalid_return("Iterable, AsyncIterable or Stream", "source", result);
+    }
+    let name = format!("transform[{}]", index - 1);
+    compose::throw_invalid_return("AsyncIterable", &name, result)
 }
 
 /// Run the rooted closure `job` on the next tick.
@@ -213,9 +224,12 @@ fn queue(job: &RuntimeHandle<'_>) {
 }
 
 /// A call failed before anything waits for a stage: node throws there.
-fn fail_now(state: &RuntimeHandle<'_>, error: f64) {
+fn fail_now(state: &RuntimeHandle<'_>, error: f64) -> f64 {
+    let scope = RuntimeHandleScope::new();
+    let error = scope.root_nanbox_f64(error);
     rooted_array_set(state, WAITING, 1.0);
-    finish(state, Some(error));
+    finish(state, Some(error.get_nanbox_f64()));
+    error.get_nanbox_f64()
 }
 
 fn add_waiting(state: &RuntimeHandle<'_>, ends: u32) {
@@ -304,7 +318,7 @@ extern "C" fn call_back(closure: *const ClosureHeader, _this: crate::closure::Js
 }
 
 /// node's `destroyer(stream, err)`.
-fn destroy_stage(stage: f64, error: f64) {
+pub(super) fn destroy_stage(stage: f64, error: f64) {
     if is_fs_write_stream(stage) {
         destroy_stream(stage, error);
         return;

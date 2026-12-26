@@ -137,8 +137,6 @@ stream_slots! {
     /// `end()` ran on a Transform with writes still in flight (node's `ending`).
     TransformEndPending,
     /// A Transform's held write completion (node's `kCallback`).
-    ComposePriming,
-    ComposePendingError,
     /// A LazyTransform's constructor options, until its first stream use.
     NativeStreamOptions,
     NativeOp,
@@ -1058,12 +1056,12 @@ pub(crate) fn test_record_slot_bits(stream: f64) -> Option<Vec<u64>> {
 /// Test seams: a slot no runtime path reads while a stream is idle.
 #[cfg(test)]
 pub(crate) fn test_write_inert_slot(stream: f64, value: f64) {
-    write_slot(stream, Slot::ComposePendingError, value);
+    write_slot(stream, Slot::NativeStreamOptions, value);
 }
 
 #[cfg(test)]
 pub(crate) fn test_read_inert_slot(stream: f64) -> f64 {
-    read_slot(stream, Slot::ComposePendingError)
+    read_slot(stream, Slot::NativeStreamOptions)
         .unwrap_or(f64::from_bits(crate::value::TAG_UNDEFINED))
 }
 

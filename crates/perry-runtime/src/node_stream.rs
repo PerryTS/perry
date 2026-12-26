@@ -1121,7 +1121,13 @@ extern "C" fn ns_compose1(
     this: crate::closure::JsThis,
     arg: f64,
 ) -> f64 {
-    build_node_stream_compose(vec![this_value(closure, this), arg])
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let source = scope.root_nanbox_f64(this_value(closure, this));
+    let arg = scope.root_nanbox_f64(arg);
+    let stages = rooted_empty_array(&scope);
+    rooted_array_push(&stages, source.get_nanbox_f64());
+    rooted_array_push(&stages, arg.get_nanbox_f64());
+    compose::compose(&stages)
 }
 
 extern "C" fn ns_pipe2(
@@ -2088,6 +2094,7 @@ use pipeline::*;
 mod readwrite;
 pub use readwrite::*;
 
+mod compose;
 pub(crate) mod eos;
 mod live_pipeline;
 mod read_more;

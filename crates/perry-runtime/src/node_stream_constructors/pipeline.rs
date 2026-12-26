@@ -297,6 +297,23 @@ fn set_hidden_closure(
     set_hidden_value(target.get_nanbox_f64(), key, closure.get_nanbox_f64());
 }
 
+/// Give the Duplex of a function stage its destroy hook, which reaches `input`,
+/// and what the function gives as its source.
+pub(in crate::node_stream) fn read_function_stage(duplex: f64, input: f64, output: Option<f64>) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let duplex = scope.root_nanbox_f64(duplex);
+    let output = output.map(|output| scope.root_nanbox_f64(output));
+    set_hidden_value(
+        duplex.get_nanbox_f64(),
+        crate::runtime_state_key!(DUPLEX_SINK_KEY),
+        input,
+    );
+    match output {
+        Some(output) => read_from(duplex.get_nanbox_f64(), output.get_nanbox_f64()),
+        None => set_from_destroy(duplex.get_nanbox_f64()),
+    }
+}
+
 fn install_duplex_from_writable(duplex: f64, writable: f64) {
     if raw_ptr_from_value(duplex) < 0x10000 {
         return;
@@ -336,6 +353,15 @@ fn install_duplex_from_writable(duplex: f64, writable: f64) {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_duplex_from_options(body: f64, _opts: f64) -> f64 {
+    if is_callable_value(body) {
+        return compose::duplex_from_function(body);
+    }
+    if is_classic_stream_instance_value(body)
+        && js_node_stream_has_readable_side(body)
+        && js_node_stream_has_writable_side(body)
+    {
+        return body;
+    }
     if crate::object::js_instanceof(body, crate::node_submodules::blob::CLASS_ID_BLOB).to_bits()
         == TAG_TRUE
     {
@@ -400,7 +426,8 @@ pub extern "C" fn js_node_stream_compose(args: *const crate::array::ArrayHeader)
 /// Variadic `stream.compose(...)` entry used by bound native-module property
 /// reads and by direct named imports through codegen's packed varargs ABI.
 pub extern "C" fn js_node_stream_compose_args(args: *const crate::array::ArrayHeader) -> f64 {
-    build_node_stream_compose(pipeline_args(args))
+    let scope = crate::gc::RuntimeHandleScope::new();
+    compose::compose(&rooted_args_copy(&scope, args))
 }
 
 /// `stream.finished(stream, [options], callback)`. Answers the function that
@@ -500,9 +527,12 @@ pub(crate) fn pipeline_with_options(
     let collected = pipeline_needs_collected_path(&stages);
     let end = !has_options || pipe_options_end(options.get_nanbox_f64());
     let native = live_pipeline::has_native_stage(&stages);
-    if (has_options || collected || native) && live_pipeline::takes_stages(&stages) {
+    // It refuses the chunks before it, maybe after the last stage finished.
+    let ended = (1..len).any(|i| writable_side_ended(rooted_array_at(&stages, i)));
+    if (has_options || collected || native || ended) && live_pipeline::takes_stages(&stages) {
         let signal = options_signal(options.get_nanbox_f64());
-        return live_pipeline::run(&stages, &callback, end, signal);
+        return live_pipeline::run(&stages, &callback, end, signal)
+            .unwrap_or_else(|_| rooted_array_at(&stages, len - 1));
     }
     if let Some(signal) = options_signal(options.get_nanbox_f64()) {
         if live_pipeline::call_back_on_abort(&callback, signal) {
