@@ -1351,7 +1351,7 @@ pub(crate) enum DisplacedByClass {
     /// The enclosing scope's alias of the name to put back, if it had one. See
     /// `LoweringContext::class_renames`.
     Alias(String, Option<(String, u32)>),
-    /// A module variable the block's class hides.
+    /// A variable the block's class hides.
     Local(String, LocalId),
 }
 pub(crate) type ClassRenameScopeSave = Vec<DisplacedByClass>;
@@ -1381,19 +1381,17 @@ pub(crate) fn enter_class_rename_scope(
         if let Some(displaced) = ctx.mint_class_rename(&class_decl.ident) {
             saved.push(DisplacedByClass::Alias(name.clone(), displaced));
         }
-        // A class of a function's block has a local of its own; one outside
-        // every function has only its name, which any local would win over,
-        // or the forward cell a use before the declaration needs.
-        if ctx.scope_depth == 0 {
-            let forward = ctx.lexical_forward_decls.get(&class_decl.ident.span.lo.0);
-            let forward = forward.copied();
-            while let Some(index) = ctx
-                .lookup_local_index(&name)
-                .filter(|index| Some(ctx.locals[*index].1) != forward)
-            {
-                saved.push(DisplacedByClass::Local(name.clone(), ctx.locals[index].1));
-                ctx.locals.rename_at(index, hidden_name(&name));
-            }
+        // A class that is evaluated once has only its name, which a local of
+        // the function (a `catch` parameter, a `let` around the block) would
+        // win over, or the forward cell a use before the declaration needs.
+        let forward = ctx.lexical_forward_decls.get(&class_decl.ident.span.lo.0);
+        let forward = forward.copied();
+        while let Some(index) = ctx
+            .lookup_local_index(&name)
+            .filter(|index| Some(ctx.locals[*index].1) != forward)
+        {
+            saved.push(DisplacedByClass::Local(name.clone(), ctx.locals[index].1));
+            ctx.locals.rename_at(index, hidden_name(&name));
         }
     }
     saved

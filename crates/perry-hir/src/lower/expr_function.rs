@@ -25,10 +25,7 @@ use crate::analysis::{
     collect_local_refs_stmt,
 };
 use crate::ir::{Expr, Param, Stmt};
-use crate::lower_patterns::{
-    generate_param_destructuring_stmts, get_param_default, get_pat_name, get_pat_type,
-    is_destructuring_pattern, is_rest_param,
-};
+use crate::lower_patterns::{get_pat_name, get_pat_type, is_rest_param, lower_param_bindings};
 use crate::lower_types::hoisted_text_codec::{
     infer_hoisted_text_codec_var_type, require_literal_specifier,
 };
@@ -272,7 +269,6 @@ pub(super) fn lower_arrow(ctx: &mut LoweringContext, arrow: &ast::ArrowExpr) -> 
 
     // Lower parameters and collect destructuring info
     let mut params = Vec::new();
-    let mut destructuring_params: Vec<(LocalId, ast::Pat)> = Vec::new();
     for param in &arrow.params {
         let param_name = get_pat_name(param)?;
         let is_rest = is_rest_param(param);
@@ -289,19 +285,6 @@ pub(super) fn lower_arrow(ctx: &mut LoweringContext, arrow: &ast::ArrowExpr) -> 
             is_rest,
             arguments_object: None,
         });
-        // Track destructuring patterns to generate extraction statements. A
-        // `([x, y] = [1, 2]) =>` param is a `Pat::Assign` wrapping the array/
-        // object pattern; unwrap it so the destructuring binding is still
-        // emitted (the `= [1,2]` default is handled separately via
-        // `get_param_default`). Mirrors `lower_fn_decl`.
-        let inner_pat = if let ast::Pat::Assign(assign) = param {
-            assign.left.as_ref()
-        } else {
-            param
-        };
-        if is_destructuring_pattern(inner_pat) {
-            destructuring_params.push((param_id, param.clone()));
-        }
     }
 
     let mut eval_var_names = Vec::new();
@@ -331,10 +314,6 @@ pub(super) fn lower_arrow(ctx: &mut LoweringContext, arrow: &ast::ArrowExpr) -> 
                 init: Some(Expr::Undefined),
             });
         }
-    }
-
-    for (idx, param) in arrow.params.iter().enumerate() {
-        params[idx].default = get_param_default(ctx, param)?;
     }
 
     // Register arrow function parameters with known native types as native instances
@@ -404,11 +383,7 @@ pub(super) fn lower_arrow(ctx: &mut LoweringContext, arrow: &ast::ArrowExpr) -> 
 
     // Generate Let statements for destructuring patterns BEFORE lowering body
     // This ensures the destructured variable names are defined when the body references them
-    let mut destructuring_stmts = Vec::new();
-    for (param_id, pat) in &destructuring_params {
-        let stmts = generate_param_destructuring_stmts(ctx, pat, *param_id)?;
-        destructuring_stmts.extend(stmts);
-    }
+    let destructured = lower_param_bindings(ctx, &mut params, arrow.params.iter())?;
 
     let outer_strict = ctx.current_strict;
     let is_strict = outer_strict || arrow_body_has_use_strict(&arrow.body);
@@ -443,13 +418,6 @@ pub(super) fn lower_arrow(ctx: &mut LoweringContext, arrow: &ast::ArrowExpr) -> 
         .split_off(body_class_expr_captures_mark);
     ctx.current_strict = outer_strict;
 
-    // Prepend destructuring statements to body
-    if !destructuring_stmts.is_empty() {
-        let mut new_body = destructuring_stmts;
-        new_body.append(&mut body);
-        body = new_body;
-    }
-
     // Refs #486: prepend default-parameter `if (p === undefined) p = <default>`
     // checks. Without this, arrow functions with `(fn = console.log) =>
     // fn(out)` (the canonical hono `logger()` middleware shape) lower to
@@ -458,12 +426,7 @@ pub(super) fn lower_arrow(ctx: &mut LoweringContext, arrow: &ast::ArrowExpr) -> 
     // TAG_UNDEFINED, and the body never sees the default. Mirror the
     // identical desugar on `lower_fn_decl` / constructor / class method
     // bodies (lower_decl.rs:406 / :2156 / :2465).
-    let default_stmts = crate::lower_decl::build_default_param_stmts(&params, &mut body);
-    if !default_stmts.is_empty() {
-        let mut new_body = default_stmts;
-        new_body.append(&mut body);
-        body = new_body;
-    }
+    crate::lower_decl::prepend_param_prologue(&params, destructured, &mut body);
     if !param_eval_var_stmts.is_empty() {
         param_eval_var_stmts.append(&mut body);
         body = param_eval_var_stmts;
@@ -704,8 +667,7 @@ fn lower_fn_expr_anon(ctx: &mut LoweringContext, fn_expr: &ast::FnExpr) -> Resul
     // remaining params are the real runtime ones. (`fn_decl` already has its
     // own param-lowering site that needs the same fix — handled below.)
     let mut params = Vec::new();
-    let mut default_param_pats: Vec<ast::Pat> = Vec::new();
-    let mut destructuring_params: Vec<(LocalId, ast::Pat)> = Vec::new();
+    let mut param_pats = Vec::new();
     for param in &fn_expr.function.params {
         let param_name = get_pat_name(&param.pat)?;
         if param_name == "this" {
@@ -731,22 +693,7 @@ fn lower_fn_expr_anon(ctx: &mut LoweringContext, fn_expr: &ast::FnExpr) -> Resul
             is_rest,
             arguments_object: None,
         });
-        default_param_pats.push(param.pat.clone());
-        // Track destructuring patterns to generate extraction statements. A
-        // `function*([x, y] = [1, 2]) {}` param is a `Pat::Assign` wrapping the
-        // array/object pattern; unwrap it so the destructuring binding is still
-        // emitted (the `= [1,2]` default is applied via `get_param_default`).
-        // Mirrors `lower_fn_decl`. Without this, an async-generator EXPRESSION
-        // with a destructured-default param dropped the binding and `x`/`y`
-        // lowered to `js_throw_reference_error_unresolved_get`.
-        let inner_pat = if let ast::Pat::Assign(assign) = &param.pat {
-            assign.left.as_ref()
-        } else {
-            &param.pat
-        };
-        if is_destructuring_pattern(inner_pat) {
-            destructuring_params.push((param_id, param.pat.clone()));
-        }
+        param_pats.push(&param.pat);
     }
     // #677: synthesize `arguments` for non-arrow function expressions when the
     // body or a parameter default references it. Function expressions get
@@ -790,10 +737,6 @@ fn lower_fn_expr_anon(ctx: &mut LoweringContext, fn_expr: &ast::FnExpr) -> Resul
             fn_expr.function.span.lo.0,
         );
     }
-    for (param, pat) in params.iter_mut().zip(default_param_pats.iter()) {
-        param.default = get_param_default(ctx, pat)?;
-    }
-
     let outer_strict = ctx.current_strict;
     // `strict` already combines the surrounding strict context with this
     // function body's own directive prologue. In particular, a function
@@ -825,12 +768,7 @@ fn lower_fn_expr_anon(ctx: &mut LoweringContext, fn_expr: &ast::FnExpr) -> Resul
         .unwrap_or_default();
 
     // Generate Let statements for destructuring patterns BEFORE lowering body
-    let mut destructuring_stmts = Vec::new();
-    for (param_id, pat) in &destructuring_params {
-        let stmts = generate_param_destructuring_stmts(ctx, pat, *param_id)?;
-        destructuring_stmts.extend(stmts);
-    }
-    let destructuring_prologue_len = destructuring_stmts.len();
+    let destructured = lower_param_bindings(ctx, &mut params, param_pats)?;
 
     crate::lower::unrebound_params::note(
         ctx,
@@ -1443,29 +1381,14 @@ fn lower_fn_expr_anon(ctx: &mut LoweringContext, fn_expr: &ast::FnExpr) -> Resul
     ctx.class_renames = saved_class_renames;
     ctx.nested_generator_forward_referenced = saved_nested_gen_fwd;
 
-    // Prepend destructuring statements to body
-    if !destructuring_stmts.is_empty() {
-        let mut new_body = destructuring_stmts;
-        new_body.append(&mut body);
-        body = new_body;
-    }
-
     // Refs #486: same default-param desugar as lower_arrow above.
-    let default_stmts = crate::lower_decl::build_default_param_stmts(&params, &mut body);
+    let prologue_len = crate::lower_decl::prepend_param_prologue(&params, destructured, &mut body);
     // Record the param-prologue length for generator function expressions
     // (`async function*([x] = d){}`) so the generator transform runs param
     // binding synchronously at call time (spec FunctionDeclarationInstantiation
     // order). See `Module.gen_param_prologue_len`.
-    if fn_expr.function.is_generator {
-        let prologue_len = default_stmts.len() + destructuring_prologue_len;
-        if prologue_len > 0 {
-            ctx.gen_param_prologue_len.insert(func_id, prologue_len);
-        }
-    }
-    if !default_stmts.is_empty() {
-        let mut new_body = default_stmts;
-        new_body.append(&mut body);
-        body = new_body;
+    if fn_expr.function.is_generator && prologue_len > 0 {
+        ctx.gen_param_prologue_len.insert(func_id, prologue_len);
     }
     apply_class_expr_capture_refreshes(&mut body, class_expr_entries);
 

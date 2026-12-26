@@ -78,6 +78,23 @@ fn scans_member_writes_on_namespaces() {
 }
 
 #[test]
+fn an_optional_chain_names_the_same_receiver() {
+    for (src, receiver, member) in [
+        ("delete globalThis?.JSON.parse;", "JSON", "parse"),
+        ("delete globalThis?.Math?.max;", "Math", "max"),
+        (
+            "Object.assign(globalThis?.JSON, { parse() {} });",
+            "JSON",
+            "parse",
+        ),
+        ("delete Array?.prototype.map;", "Array.prototype", "map"),
+    ] {
+        let set = scan(src);
+        assert!(set.contains(&pair(receiver, member)), "{src}: {set:?}");
+    }
+}
+
+#[test]
 fn dynamic_key_and_whole_namespace_writes_are_wildcards() {
     let s = scan(
         r#"

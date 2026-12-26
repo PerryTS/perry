@@ -94,8 +94,7 @@ pub(super) fn lower_nested_fn_decl(
     // it has no runtime existence (see the sibling site above for
     // the full rationale).
     let mut params = Vec::new();
-    let mut default_param_pats: Vec<ast::Pat> = Vec::new();
-    let mut destructuring_params: Vec<(LocalId, ast::Pat)> = Vec::new();
+    let mut param_pats = Vec::new();
     for param in &fn_decl.function.params {
         let param_name = get_pat_name(&param.pat)?;
         if param_name == "this" {
@@ -116,19 +115,7 @@ pub(super) fn lower_nested_fn_decl(
             is_rest,
             arguments_object: None,
         });
-        default_param_pats.push(param.pat.clone());
-        // Unwrap a `Pat::Assign` (destructured param with a default, e.g.
-        // `function f([x, y] = [1, 2]) {}`) so the destructuring binding is
-        // still emitted; the default is applied via `get_param_default`.
-        // Mirrors `lower_fn_decl`.
-        let inner_pat = if let ast::Pat::Assign(assign) = &param.pat {
-            assign.left.as_ref()
-        } else {
-            &param.pat
-        };
-        if is_destructuring_pattern(inner_pat) {
-            destructuring_params.push((param_id, param.pat.clone()));
-        }
+        param_pats.push(&param.pat);
     }
     // #677: synthesize `arguments` for nested function decls whose body or a
     // parameter default references it (bound before the defaults are lowered).
@@ -164,17 +151,7 @@ pub(super) fn lower_nested_fn_decl(
             fn_decl.function.span.lo.0,
         );
     }
-    for (param, pat) in params.iter_mut().zip(default_param_pats.iter()) {
-        param.default = get_param_default(ctx, pat)?;
-    }
-
-    // Generate destructuring stmts
-    let mut destructuring_stmts = Vec::new();
-    for (param_id, pat) in &destructuring_params {
-        let stmts = generate_param_destructuring_stmts(ctx, pat, *param_id)?;
-        destructuring_stmts.extend(stmts);
-    }
-    let destructuring_prologue_len = destructuring_stmts.len();
+    let destructured = lower_param_bindings(ctx, &mut params, param_pats)?;
 
     ctx.current_strict = is_strict;
 
@@ -194,12 +171,6 @@ pub(super) fn lower_nested_fn_decl(
     };
     ctx.current_strict = outer_strict;
 
-    if !destructuring_stmts.is_empty() {
-        let mut new_body = destructuring_stmts;
-        new_body.append(&mut body);
-        body = new_body;
-    }
-
     // Prepend defaulted-parameter application (`if (p === undefined) p =
     // <default>`). Mirrors `lower_fn_decl` (fn_decl.rs) — without it, a
     // `function f(a, opts = {})` nested in a block (which is what EVERY
@@ -209,24 +180,15 @@ pub(super) fn lower_nested_fn_decl(
     // param as `undefined` instead of its default. This broke Next.js
     // `recursiveReadDir(dir)` → `setupFsCheck` → the whole server boot
     // (`Cannot convert undefined or null to object` destructuring the
-    // dropped `options = {}`). Defaults run before any destructuring, so
-    // prepend after the destructuring block (ending up first in the body).
-    let default_stmts = build_default_param_stmts(&params, &mut body);
+    // dropped `options = {}`).
+    let prologue_len = prepend_param_prologue(&params, destructured, &mut body);
     // Record the combined param-prologue length for generator function decls
     // (`function* g([x] = d) {}`) so the generator transform runs param binding
     // synchronously at call time (spec FunctionDeclarationInstantiation order).
     // Mirrors `lower_fn_expr_anon`; without it generator bodies skip their
     // default/destructuring param setup. See `Module.gen_param_prologue_len`.
-    if fn_decl.function.is_generator {
-        let prologue_len = default_stmts.len() + destructuring_prologue_len;
-        if prologue_len > 0 {
-            ctx.gen_param_prologue_len.insert(func_id, prologue_len);
-        }
-    }
-    if !default_stmts.is_empty() {
-        let mut new_body = default_stmts;
-        new_body.append(&mut body);
-        body = new_body;
+    if fn_decl.function.is_generator && prologue_len > 0 {
+        ctx.gen_param_prologue_len.insert(func_id, prologue_len);
     }
     let class_expr_entries = ctx
         .body_class_expr_captures
