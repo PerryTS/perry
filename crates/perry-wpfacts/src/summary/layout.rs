@@ -22,7 +22,7 @@ impl Model {
     pub(super) fn lay_birth_site(&self, lay: u32) -> Option<CallId> {
         let (mut x, _) = self.lay_object(lay)?;
         while let TokKind::Obj(_, c) = self.toks[x as usize] {
-            match self.made_entry(c)?.1 {
+            match self.made_entry(self.run_ctx(c))?.1 {
                 Maker::Obj(m, _) => x = m,
                 Maker::Site(s) => return Some(s),
                 Maker::Val | Maker::Run(_) => return None,
@@ -60,6 +60,7 @@ impl Model {
             // The walk is solve work: the bound covers a chain that grows.
             self.charge_work(1);
             let c = self.proxy_nt_born(x, c);
+            let c = self.run_ctx(c);
             match self.made_entry(c) {
                 Some((s, _)) if s == site => return c,
                 Some((_, Maker::Obj(m, _))) => x = m,
@@ -103,7 +104,7 @@ impl Model {
     fn maker_key(&self, mut o: Tok, by_method: bool) -> Tok {
         if by_method {
             while let TokKind::Obj(_, c) = self.toks[o as usize] {
-                match self.made_entry(c) {
+                match self.made_entry(self.run_ctx(c)) {
                     Some((_, Maker::Obj(m, true))) => o = m,
                     _ => break,
                 }
@@ -124,7 +125,7 @@ impl Model {
             return o;
         };
         let mut whole = o;
-        while let Some((_, maker)) = self.made_entry(c) {
+        while let Some((_, maker)) = self.made_entry(self.run_ctx(c)) {
             let up = match maker {
                 Maker::Obj(m, _) => Some(m),
                 Maker::Site(s) => self.site_object(s),
@@ -153,6 +154,19 @@ impl Model {
                 return self.lay_object(lay).map(|(o, _)| o);
             }
             site = lay & LAY_MASK;
+        }
+    }
+
+    /// Rule R-ARGS-FN: the context a run's rest array or `arguments` object
+    /// is born in is (the run's birth context, its function value)
+    /// (`Maker::Run`, `fill_instance`). As a maker (the receiver of a
+    /// method, the object on a maker chain) it stands where every other
+    /// birth of that run stands: in the run's birth context, which this
+    /// gives. The no-context run's (`BORN`) is its own, as before.
+    pub(super) fn run_ctx(&self, c: CallId) -> CallId {
+        match self.made_entry(c) {
+            Some((s, Maker::Run(_))) if s != BORN => s,
+            _ => c,
         }
     }
 

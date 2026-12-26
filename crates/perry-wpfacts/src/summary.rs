@@ -59,6 +59,8 @@ pub enum Maker {
     /// no-context run) of function value `Tok` (`Inst::tok`): its rest array
     /// or `arguments` object is born per (template, function value), a real
     /// join token, never shared with another function value's run.
+    /// Rule R-ARGS-FN: and the run of function value `Tok` in any other
+    /// birth context; the entry's site is then that context (`run_ctx`).
     Run(Tok),
 }
 /// No value chain: the lexical context is the layout's alone (`Inst::vc`).

@@ -23,6 +23,7 @@ mod arg_alias;
 mod arg_write;
 mod args_beside_rest;
 mod args_birth;
+mod args_fn;
 mod args_key;
 mod args_rep;
 mod args_run;

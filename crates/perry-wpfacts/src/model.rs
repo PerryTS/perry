@@ -2982,6 +2982,12 @@ pub struct Model {
     /// run's rest array / `arguments` object is the template token again
     /// (an observation token: unsound).
     pub argsrun_off: bool,
+    /// Negative control (`PERRY_FACTS_ARGSFN=0`, or
+    /// `PERRY_FACTS_SABOTAGE=argsfn`): rule R-ARGS-FN off, the rest array /
+    /// `arguments` object of a run a layout, site or value keys is born per
+    /// (template, the run's birth context) again, shared by the runs of
+    /// every function value there (a join: sound, less exact).
+    pub argsfn_off: bool,
     /// Negative control (`PERRY_FACTS_ARGSKEY=0`, or
     /// `PERRY_FACTS_SABOTAGE=argskey`): rule R-ARGS-KEY off, a constant-index
     /// read `arguments[j]` keys no run (rule M3 sees parameters only).
