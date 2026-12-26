@@ -146,12 +146,12 @@ pub(super) fn deliver_line(handle: i64, line: String, answers: bool) -> i32 {
 }
 
 fn deliver_to_listeners(handle: i64, line: String) -> i32 {
+    let iterates = with_interface(handle, |state| state.async_iter_active && !state.ended);
     let mut called = emit(handle, "line", Some(&line));
-    let (iterates, observed) = with_interface(handle, |state| {
-        (state.async_iter_active && !state.ended, state.observed)
-    })
-    .unwrap_or((false, true));
-    if iterates {
+    let observed = with_interface(handle, |state| state.observed).unwrap_or(true);
+    // The iterator is one of the listeners: it hears the line that closes the
+    // interface too.
+    if iterates == Some(true) {
         deliver_async_iter_line(handle, line);
         called += 1;
     } else if !observed && handle != STDIN_READLINE_HANDLE {

@@ -180,6 +180,8 @@ await go("r pipe", async (g) => {
     }
   }
   const w = ev(new W(P + "2"), g);
+  // Chunks that wait for the open come as one `_writev`.
+  await new Promise((ok) => w.once("ready", ok));
   fs.createReadStream(P, { highWaterMark: 6 }).pipe(w);
   await wait();
   g.push(fs.readFileSync(P + "2", "utf8"));
