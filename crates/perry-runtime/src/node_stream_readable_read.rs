@@ -270,8 +270,7 @@ fn mirrored_pending<'s>(
     let pending = scope.root_nanbox_f64(pending);
     let len = rooted_array_len(values);
     let same = |i| rooted_array_at(&pending, i).to_bits() == rooted_array_at(values, i).to_bits();
-    (rooted_array_len(&pending) == len && (len == 0 || (same(0) && same(len - 1))))
-        .then_some(pending)
+    (rooted_array_len(&pending) == len && same(0) && same(len - 1)).then_some(pending)
 }
 
 /// Make the pending list a copy of the buffer.
@@ -297,7 +296,12 @@ fn consume_front(
     taken: usize,
 ) -> usize {
     let scope = RuntimeHandleScope::new();
-    let pending = mirrored_pending(&scope, stream, values);
+    let drained = rest.is_none() && count == rooted_array_len(values);
+    let pending = if drained {
+        None
+    } else {
+        mirrored_pending(&scope, stream, values)
+    };
     for list in std::iter::once(values).chain(pending.as_ref()) {
         for _ in 0..count {
             crate::array::js_array_shift_f64(
@@ -309,12 +313,11 @@ fn consume_front(
         }
     }
 
+    let s = || stream.get_nanbox_f64();
     let len = rooted_array_len(values);
-    let buffered = get_hidden_value(stream.get_nanbox_f64(), hidden_buffered_key()).unwrap_or(0.0);
+    let buffered = get_hidden_value(s(), hidden_buffered_key()).unwrap_or(0.0);
     let mut remaining = (buffered.max(0.0) as usize).saturating_sub(taken);
-    if len == 0 {
-        remaining = 0;
-    } else if readable_object_mode(stream.get_nanbox_f64()) {
+    if drained || readable_object_mode(s()) {
         remaining = len as usize;
     } else if pending.is_none() || remaining == 0 {
         // The count is only trusted while the two lists agree.
@@ -323,15 +326,15 @@ fn consume_front(
             .sum();
     }
 
-    if remaining == 0 && len > 0 {
-        clear_readable_buffer(stream.get_nanbox_f64());
-        clear_pending_readable_chunks(stream.get_nanbox_f64());
+    if remaining == 0 && !drained {
+        clear_readable_buffer(s());
+        clear_pending_readable_chunks(s());
         return 0;
     }
-    let units = remaining as f64;
-    set_hidden_value(stream.get_nanbox_f64(), hidden_buffered_key(), units);
-    set_hidden_value(stream.get_nanbox_f64(), StateData::ReadableBuffered, units);
-    if pending.is_none() {
+    set_hidden_value(s(), hidden_buffered_key(), remaining as f64);
+    if drained {
+        clear_pending_readable_chunks(s());
+    } else if pending.is_none() {
         sync_pending_readable_chunks(stream, values);
     }
     remaining
