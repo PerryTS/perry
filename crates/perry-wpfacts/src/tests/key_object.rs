@@ -249,3 +249,36 @@ const s: any = new S(); look(s); s.toString = () => "constructor"; look(s);"#,
         read(PLAIN, "new S()")
     ));
 }
+
+/// `k` computed stores, each with a key that is one of `m` instances of a class `depth`
+/// prototypes deep; the solve's work.
+fn routed_work(k: usize, m: usize, depth: usize) -> u64 {
+    let mut s = String::from("class C0 { x = 1; }\n");
+    for i in 1..depth {
+        s += &format!("class C{i} extends C{} {{}}\n", i - 1);
+    }
+    let c = format!("new C{}()", depth - 1);
+    s += &format!("let v: any = {c}; let w: any = {c}; const o: any = {{}};\n");
+    for i in 0..m {
+        s += &format!("if (process.argv.length < {i}) v = {c}; else w = {c};\n");
+    }
+    for i in 0..k {
+        s += &format!("o[process.argv.length > {i} ? v : w] = {i};\n");
+    }
+    s += "console.log(Object.keys(o).length);\n";
+    facts(&s).stats.work
+}
+
+/// Every registration of a (computed key, key object) pair on a link of the object's chain is
+/// solver work, so the work limit sees the rule: what a longer chain adds grows with the pairs.
+#[test]
+fn registrations_are_work() {
+    let (k, m, deep) = (30, 20, 10);
+    let per_key = |d| routed_work(k, m, d) - routed_work(1, m, d);
+    let (long, short) = (per_key(deep), per_key(1));
+    let pairs = ((k - 1) * m) as u64;
+    assert!(
+        long >= short + pairs * (deep as u64 - 1),
+        "{pairs} pairs: {long} vs {short}"
+    );
+}
