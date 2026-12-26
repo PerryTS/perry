@@ -101,3 +101,40 @@ for (const close of [undefined, answersEnd]) {
     console.log(events.join());
   }
 }
+
+// destroy() waits for a generator that runs. The end that it reaches then is
+// one, and a chunk that it yields then is dropped.
+const running: [string, (gate: Promise<void>) => any][] = [
+  [
+    "ends",
+    async function* (gate) {
+      yield "a";
+      await gate;
+    },
+  ],
+  [
+    "yields",
+    async function* (gate) {
+      yield "a";
+      await gate;
+      yield "b";
+      yield "c";
+    },
+  ],
+];
+for (const [name, source] of running) {
+  for (const count of [1, 3]) {
+    for (const reason of [undefined, new Error("cut")]) {
+      let open = () => {};
+      const stream = Readable.from(source(new Promise<void>((ok) => (open = ok))));
+      stream.on("error", () => {});
+      const iterator = iterate(stream);
+      await iterator.next();
+      const answers = reads(iterator, count);
+      await wait(5);
+      stream.destroy(reason);
+      open();
+      await show(`generator that ${name}, destroy(${reason ?? ""})`, answers, stream);
+    }
+  }
+}

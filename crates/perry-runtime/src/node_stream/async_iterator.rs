@@ -3,6 +3,8 @@ use crate::iter_result::iterator_result;
 
 const READABLE_ITERATOR_SHAPE_ID: u32 = 0x7FFF_FF60;
 const READABLE_ITERATOR_STREAM_KEY: &[u8] = b"__perryReadableIteratorStream";
+/// On the stream: what `return()` of its source gave, when that was pending.
+const READABLE_SOURCE_RETURN_KEY: &[u8] = b"__perryReadableSourceReturn";
 const READABLE_ITERATOR_INDEX_KEY: &[u8] = b"__perryReadableIteratorIndex";
 const READABLE_ITERATOR_DONE_KEY: &[u8] = b"__perryReadableIteratorDone";
 const READABLE_ITERATOR_DESTROY_ON_RETURN_KEY: &[u8] = b"__perryReadableIteratorDestroyOnReturn";
@@ -68,21 +70,28 @@ extern "C" fn ns_readable_source_iterator_fulfilled(
             != 0
     });
     let iterator = || rooted.get_nanbox_f64();
-    if done {
-        // `destroy()` closed the source under this read, which is no end of the
-        // data. Of several reads the first one tells it: the rest are done.
-        let cut = get_hidden_value(
-            iterator(),
-            crate::runtime_state_key!(READABLE_ITERATOR_STREAM_KEY),
-        )
-        .filter(|stream| {
-            iterator_source_was_cut(iterator(), *stream) && !iterator_is_done(iterator())
-        });
-        if let Some(stream) = cut {
-            let reason = errored_value(stream).unwrap_or_else(pipeline_premature_close_error);
+    if iterator_stream_ended(iterator()) {
+        // node asks for nothing after the end.
+        return readable_iterator_done();
+    }
+    // `destroy()` came first. A chunk is dropped then, and the end is one only
+    // when the source gives it before node closes the stream, which waits for
+    // its `return()`. Of several reads the first one rejects.
+    let cut = get_hidden_value(
+        iterator(),
+        crate::runtime_state_key!(READABLE_ITERATOR_STREAM_KEY),
+    )
+    .filter(|stream| stream_destroyed(*stream) && !iterator_is_done(iterator()));
+    if let Some(stream) = cut {
+        let error = errored_value(stream);
+        if !done || error.is_some() || !source_return_is_pending(stream) {
+            let reason = error.unwrap_or_else(pipeline_premature_close_error);
             iterator_mark_done(iterator());
+            iterator_set_stream_ended(iterator());
             return rejected_promise(reason);
         }
+    }
+    if done {
         iterator_mark_done(iterator());
         iterator_set_stream_ended(iterator());
         if let Some(stream) = get_hidden_value(
@@ -939,10 +948,27 @@ pub(super) fn call_source_iterator_return(stream: f64) {
     let Some(source_iterator) = get_hidden_value(stream, READABLE_SOURCE_ITERATOR_KEY) else {
         return;
     };
-    let returned = unsafe {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    let returned = scope.root_nanbox_f64(unsafe {
         crate::runtime_state_key!(b"return").call_value(source_iterator, std::ptr::null(), 0)
-    };
-    settle_iterator_return_value(returned);
+    });
+    if settle_iterator_return_value(returned.get_nanbox_f64()) {
+        set_hidden_value(
+            stream.get_nanbox_f64(),
+            crate::runtime_state_key!(READABLE_SOURCE_RETURN_KEY),
+            returned.get_nanbox_f64(),
+        );
+    }
+}
+
+/// The `return()` of the source of a destroyed stream has not settled yet.
+fn source_return_is_pending(stream: f64) -> bool {
+    let returned = crate::runtime_state_key!(READABLE_SOURCE_RETURN_KEY);
+    get_hidden_value(stream, returned).is_some_and(|returned| {
+        let promise = crate::value::js_nanbox_get_pointer(returned) as *mut _;
+        crate::promise::js_promise_state(promise) == 0
+    })
 }
 
 extern "C" fn ns_readable_iterator_next(
