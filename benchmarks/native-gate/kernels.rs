@@ -1,5 +1,7 @@
 // The kernels of kernels.c in Rust, for those native.ts has. Usage and output are
 // the same; so is the fairness rule. Nothing is checked, as in C.
+use std::sync::atomic::{AtomicU32, Ordering};
+
 type Words = *mut u32;
 
 fn lcg(x: u32) -> u32 {
@@ -78,6 +80,61 @@ unsafe fn k7(n: u64, seed: u32) -> u64 {
         s += sum;
     }
     s
+}
+
+const LOG_RECORDS: u32 = 1 << 20;
+const LOG_THREADS: u32 = 8;
+
+struct LogJob {
+    ring: Words,
+    lsn: *const AtomicU32,
+    n: u64,
+    tid: u32,
+}
+
+// The threads write distinct records of the ring, and the counter is atomic.
+unsafe impl Send for LogJob {}
+
+unsafe fn log_thread(job: LogJob) {
+    let (ring, lsn, n, tid) = (job.ring, job.lsn, job.n, job.tid);
+    for i in 0..n {
+        // The ordering of kernels.c.
+        let at = (*lsn).fetch_add(1, Ordering::Relaxed);
+        let h = (tid.wrapping_mul(0x9E3779B1) ^ i as u32).wrapping_mul(0x85EBCA6B);
+        let rec = ring.add(((at & (LOG_RECORDS - 1)) * 4) as usize);
+        *rec = at;
+        *rec.add(1) = tid;
+        *rec.add(2) = i as u32;
+        *rec.add(3) = h;
+    }
+}
+
+unsafe fn k8(n: u64) -> u64 {
+    let mut ring = vec![0u32; LOG_RECORDS as usize * 4];
+    let lsn = AtomicU32::new(0);
+    let words = ring.as_mut_ptr();
+    let (mut sum, mut left) = (0u64, n);
+    while left > 0 {
+        let round = left.min(LOG_RECORDS as u64);
+        left -= round;
+        lsn.store(0, Ordering::Relaxed);
+        std::thread::scope(|scope| {
+            for tid in 0..LOG_THREADS {
+                let job = LogJob {
+                    ring: words,
+                    lsn: &lsn,
+                    n: round / LOG_THREADS as u64,
+                    tid,
+                };
+                scope.spawn(move || log_thread(job));
+            }
+        });
+        let total = lsn.load(Ordering::Relaxed) as usize;
+        for slot in 0..total {
+            sum = sum.wrapping_add(*words.add(slot * 4 + 3) as u64);
+        }
+    }
+    sum
 }
 
 const PAGE_WORDS: usize = 4096;
@@ -238,6 +295,7 @@ fn main() {
             "k3_fnv64" => k3(n, seed),
             "k5_row_field" => k5(n, seed),
             "k7_filter_sum" => k7(n, seed),
+            "k8_log_append" => k8(n),
             "k9_btree" => k9(n, seed),
             _ => panic!("unknown kernel {name}"),
         }

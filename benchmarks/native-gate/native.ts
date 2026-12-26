@@ -1,7 +1,7 @@
 "use native"
 // The kernels of kernels.c in native TypeScript. native-main.ts prints the same
 // line for the same input; the fairness rule is in kernels.c.
-import { addressOf, alloc, free, fromAddress, u8, u32, type u64 } from "@perryts/native"
+import { addressOf, alloc, free, fromAddress, join, thread, type Thread, u8, u32, type u64 } from "@perryts/native"
 
 function lcg(x: u32): u32 { return (Math.imul(x, 1103515245) + 12345) >>> 0 }
 
@@ -64,6 +64,66 @@ export function k7(count: u32, seed: u32): number {
     s += sum
   }
   return s
+}
+
+// K8: eight threads append records (lsn, tid, index, hash) of four words to one
+// ring, in rounds of at most LOG_RECORDS records, as kernels.c does. `lsn` is
+// an array of one element, the counter. The loop counter is 64-bit and the
+// index its low 32 bits, as in C.
+const LOG_RECORDS = 1 << 20
+const LOG_THREADS = 8
+
+class LogJob {
+  ring: Uint32Array | null = null
+  lsn: Uint32Array | null = null
+  n: u64 = 0n
+  tid: u32 = 0
+  worker: Thread | null = null
+}
+
+function logThread(job: LogJob): void {
+  const ring = job.ring, lsn = job.lsn, n = job.n, tid = job.tid
+  if (ring === null || lsn === null) return
+  for (let i: u64 = 0n; i < n; i++) {
+    const at = Atomics.add(lsn, 0, 1)
+    const index: u32 = Number(BigInt.asUintN(32, i))
+    const h = Math.imul(Math.imul(tid, 0x9e3779b1) ^ index, 0x85ebca6b)
+    const rec = (at & (LOG_RECORDS - 1)) * 4
+    ring[rec] = at
+    ring[rec + 1] = tid
+    ring[rec + 2] = index
+    ring[rec + 3] = h
+  }
+}
+
+export function k8(count: u32, seed: u32): u64 {
+  const ring = alloc(u32, LOG_RECORDS * 4), lsn = alloc(u32, 1), jobs = alloc(LogJob, LOG_THREADS)
+  for (let t = 0; t < LOG_THREADS; t++) {
+    const job = jobs[t]
+    job.ring = ring
+    job.lsn = lsn
+    job.tid = t
+  }
+  let sum: u64 = 0n
+  for (let left = count; left > 0; ) {
+    const round = left < LOG_RECORDS ? left : LOG_RECORDS
+    left -= round
+    lsn[0] = 0
+    for (const job of jobs) {
+      job.n = BigInt(round >>> 3)
+      job.worker = thread(logThread, job)
+    }
+    for (const job of jobs) {
+      const worker = job.worker
+      if (worker !== null) join(worker)
+    }
+    const total = lsn[0]
+    for (let slot = 0; slot < total; slot++) sum = BigInt.asUintN(64, sum + BigInt(ring[slot * 4 + 3]))
+  }
+  free(jobs)
+  free(lsn)
+  free(ring)
+  return sum
 }
 
 // B+ tree, the same layout as kernels.c: 4096 words per page, word 0 kind

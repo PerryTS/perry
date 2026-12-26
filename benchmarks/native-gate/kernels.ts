@@ -1,9 +1,10 @@
 // TypeScript side of the native gate kernels K1-K9, the counterpart of kernels.c.
 // Usage: kernels <name> <iterations> <seed>. Prints "<name> <iterations> <checksum>",
-// the same line kernels.c prints for the same input. K8 has no TypeScript
-// version: see UNSUPPORTED_TS in run_gate.py. The fairness rule is in kernels.c:
-// the iteration count and the seed come from argv here as there, so neither
-// compiler knows them.
+// the same line kernels.c prints for the same input. The fairness rule is in
+// kernels.c: the iteration count and the seed come from argv here as there, so
+// neither compiler knows them.
+import { parallelMap } from "perry/thread";
+
 const name: string = process.argv[2];
 const n: number = Number(process.argv[3]);
 const SEED: number = Number(process.argv[4]) >>> 0;
@@ -91,6 +92,47 @@ function k7Filter(col: Uint32Array, count: number): number {
     s += acc;
   }
   return s;
+}
+
+// K8: eight threads append records (lsn, tid, index, hash) of four words to one
+// ring, in rounds of at most LOG_RECORDS records, as kernels.c does. The ring
+// and the LSN counter are shared memory; a view is made inside the callback,
+// because a captured view is copied for each thread and a captured
+// SharedArrayBuffer is not. The hashes of a round add up to less than 2^53;
+// the sum over all rounds is 64-bit, as in C.
+const LOG_RECORDS = 1 << 20;
+
+function k8Log(count: number): bigint {
+  const ringBuffer = new SharedArrayBuffer(LOG_RECORDS * 16);
+  const lsnBuffer = new SharedArrayBuffer(4);
+  const slots = new Uint32Array(ringBuffer);
+  const counter = new Uint32Array(lsnBuffer);
+  let sum = 0n;
+  for (let left = count; left > 0; ) {
+    const round = left < LOG_RECORDS ? left : LOG_RECORDS;
+    left -= round;
+    const each = Math.floor(round / 8);
+    counter[0] = 0;
+    parallelMap([0, 1, 2, 3, 4, 5, 6, 7], (tid: number) => {
+      const ring = new Uint32Array(ringBuffer);
+      const lsn = new Uint32Array(lsnBuffer);
+      for (let i = 0; i < each; i++) {
+        const at = Atomics.add(lsn, 0, 1);
+        const h = Math.imul(Math.imul(tid, 0x9e3779b1) ^ i, 0x85ebca6b) >>> 0;
+        const rec = (at & (LOG_RECORDS - 1)) * 4;
+        ring[rec] = at;
+        ring[rec + 1] = tid;
+        ring[rec + 2] = i;
+        ring[rec + 3] = h;
+      }
+      return 0;
+    });
+    const total = counter[0];
+    let part = 0;
+    for (let slot = 0; slot < total; slot++) part += slots[slot * 4 + 3];
+    sum = (sum + BigInt(part)) & 0xffffffffffffffffn;
+  }
+  return sum;
 }
 
 // B+ tree, the same layout as kernels.c: 4096 u32 words per page, word 0 kind
@@ -281,6 +323,8 @@ if (name === "k1_private" || name === "k1_shared") {
   const col = new Uint32Array(1 << 20);
   for (let i = 0; i < 1 << 20; i++) col[i] = (i * 37 + (i >> 10) + SEED) & 4095;
   result = String(k7Filter(col, n));
+} else if (name === "k8_log_append") {
+  result = k8Log(n).toString();
 } else if (name === "k9_btree") {
   result = String(k9Btree(n));
 } else {

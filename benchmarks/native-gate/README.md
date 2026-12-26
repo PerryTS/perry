@@ -1,7 +1,7 @@
 # Native gate: C and Perry kernels K1-K9
 
 Each kernel exists in C (`kernels.c`) and, where Perry can express it, in TypeScript
-(`kernels.ts`). K1, K2, K3, K5, K7 and K9 also exist in native TypeScript (`native.ts`, a file
+(`kernels.ts`). K1, K2, K3, K5, K7, K8 and K9 also exist in native TypeScript (`native.ts`, a file
 that starts with `"use native"`) and in Rust (`kernels.rs`, without checks). All take `<name> <iterations> <seed>` and print
 `<name> <iterations> <checksum>`; the runner fails if the two checksums differ.
 `run_gate.py` measures instructions retired per op and CPU time per op, and writes
@@ -40,7 +40,7 @@ now. The table lists what else each kernel's compilers can see.
 | K5 | 1 MB row buffer and LCG row choice from the seed | C reads with `memcpy`, TS with little-endian `DataView` reads; both are plain loads on arm64. C never tests its bounds; Perry tests the window of all rows once per call |
 | K6 | 16 KB page from the seed; table built at run time on both sides | C uses the CRC32C instruction (`-DFORCE_SOFT_CRC` selects the table). Perry has no CRC intrinsic, so part of this gap is the instruction, not the compiler |
 | K7 | column values from the seed | both sides sum a batch in 64 bits: a TypeScript sum of uint32 values is exact, so C uses `uint64_t`. Both vectorize the inner loop |
-| K8 | thread id and index; C only | no TypeScript version (see below) |
+| K8 | thread id and index. `LOG_RECORDS` and the 8 threads are literals on both sides, `n` comes from argv. Every side works in rounds of at most `LOG_RECORDS` records, starts its 8 threads once per round, and starts the index at 0 in each | C's ring and LSN counter are static globals. In TypeScript they are heap memory: two `SharedArrayBuffer`s in `kernels.ts`, with views made inside each `parallelMap` callback, and two arrays reached through the job object in `native.ts`, read into locals before the loop. The loop counter is 64-bit in C and in `native.ts`. C reserves the LSN with `memory_order_relaxed`; `Atomics.add` is `seq_cst` |
 | K9 | keys from an LCG started at the seed | page pool and tree state are heap data on both sides. In C, page stores may alias the `tree_root` and `tree_next_page` globals; in TS they live in a separate `Uint32Array`. Neither compiler is told they are distinct |
 
 **K2's C loop.** Perry measured 0.25x of C's instructions and 0.31x of its time on K2 while the
@@ -127,6 +127,44 @@ TypeScript to the same limits against both.
 | K7 filter and sum, 1,024-row batches | 80.82 | 80.70 | 80.78 | 1.00x | 1.00x |
 | K9 B+ tree insert and lookup | 254.24 | 262.40 | 258.55 | 1.02x | 0.99x |
 
+### K8 on eight threads (Apple M1, macOS, LLVM 23.1.8 for C and Perry)
+
+K8 is measured apart from the table above because its time is the cost of eight threads
+passing one cache line around, not of the loop. CPU time per record summed over the 8 threads,
+4,000,000 records, three runs of `run_gate.py --kernels k8_log_append`; the 1-minute load
+average was 1.3 before the first run and 6.1 after the last, on 8 logical CPUs, with K8 itself
+the only load:
+
+| Side | ns/op, three runs | to C |
+|---|---|---|
+| C | 380.5, 381.7, 382.3 | |
+| Rust | 399.0, 394.9, 398.3 | 1.03x to 1.05x |
+| native TypeScript | 369.8, 349.7, 381.9 | 0.92x to 1.00x |
+| regular TypeScript (`parallelMap`, runtime built with the dev profile) | 414.1, 418.5, 634.6 | 1.09x to 1.66x |
+
+Native TypeScript is below C in two of the three runs. That is the spread of this kernel and
+not a faster loop: the loops have the same ten instructions (see the fairness table). Six
+programs timed in one interleaved session, 15 rounds each, gave per-round figures from 314 to
+448 ns/op, and four builds of the C kernel alone differ as much as C and native TypeScript do:
+
+| Program | best of 15 | median of the rounds | lowest and highest round |
+|---|---|---|---|
+| C as in `kernels.c` (relaxed fetch-add, static ring and counter) | 343.9 | 363.5 | 323.5 to 394.5 |
+| C with a `seq_cst` fetch-add | 324.8 | 344.7 | 315.3 to 385.9 |
+| C with ring and counter on the heap, relaxed | 352.3 | 389.3 | 330.8 to 417.7 |
+| C with ring and counter on the heap, `seq_cst` | 347.1 | 375.2 | 314.3 to 427.4 |
+| native TypeScript | 318.8 | 352.8 | 318.8 to 360.4 |
+| Rust | 360.6 | 378.0 | 339.1 to 447.7 |
+
+So neither the ordering of the fetch-add (`ldadd` against `ldaddal`) nor where the ring and
+the counter live shows above the noise, and `kernels.c` keeps its relaxed fetch-add.
+
+K8's instruction counts are not a measure of the loop either: the count of a process includes
+what the system does for its threads, and the same C binary gave between 10.9 and 15.4
+instructions per record. The three runs gave C 15.1 to 15.4, Rust 15.9 to 16.1, native
+TypeScript 6.2 to 6.7 and regular TypeScript 377 to 378. The gate's instruction limit says
+nothing for this kernel; compare the loops by their disassembly instead.
+
 ## Results (Apple M1 Max, macOS 27.2, Homebrew clang 22.1.8, installed Perry 0.5.1663)
 
 Recorded in `results.json` by `run_gate.py --gate --perry-label "installed perry 0.5.1663"`.
@@ -190,15 +228,16 @@ time summed over its 8 threads (its best wall time is 19.5 ns/op).
   this tree. Set `PERRY_BIN` and `--perry-label` to measure another build.
 - **Instructions and time disagree.** K2 runs 1.5x the instructions of C and takes
   about 11x the time; that is why time is a limit of its own.
-- **K8 has no Perry version.** `parallelMap` threads share a `SharedArrayBuffer`, but
-  `Atomics.add` is not atomic across them: 8 x 125 reservations gave the expected index
-  sum 499500 in only 2 of 6 runs (others 497048, 399806, 476051, 497249). A kernel built on
-  that reservation cannot produce a trustworthy checksum. Recorded in `run_gate.py`.
+- **K8 is "unsupported" in the table above** because it was recorded with the installed
+  0.5.1663, where `Atomics.add` was not atomic across `parallelMap` threads. On current
+  main 8 x 1,000,000 reservations hand out every index once, and K8 exists in `kernels.ts`
+  and `native.ts`. `parallelMap` starts one thread for each of the 8 elements on a machine
+  with 8 or more cores, and fewer on a smaller one.
 - **Noise.** One run per count for instructions. On a loaded machine the count also
   includes work that grows with run time (a few percent at tens of ns per op), which is
   why the self-test keeps its loops short.
 - **K8 is not stable.** Its eight threads contend for one counter, and its C figures
   moved between 21 and 39 instructions per op across three recordings on this machine.
 - **No numbers are estimated.** Each row comes from one `run_gate.py` run.
-- **Iteration limits.** K8 needs `n <= 2^20` and a multiple of 8. K9's page pool holds
+- **Iteration limits.** K8 needs a multiple of 8. K9's page pool holds
   8,192 pages; the sizes above use a few hundred.

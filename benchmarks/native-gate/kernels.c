@@ -156,10 +156,12 @@ static uint64_t k7_filter(const uint32_t *col, uint64_t n) {
 }
 
 /* K8: eight threads append 16-byte records (lsn, tid, index, hash) to one ring.
- * A fetch-add reserves the LSN. The hash depends only on the thread and index,
- * and the checksum sums the hashes slot by slot after the join. Slots are
- * written only when n <= LOG_RECORDS, so the checksum does not depend on the
- * schedule. kernels.ts computes the same record with 32-bit Math.imul. */
+ * A fetch-add reserves the LSN. The hash depends only on the thread and index.
+ * The work is done in rounds of at most LOG_RECORDS records: a round starts
+ * the counter at 0, starts and joins the threads, and adds the hashes slot by
+ * slot. No slot is written twice in a round, so the checksum does not depend
+ * on the schedule. The index starts at 0 in every round. kernels.ts computes
+ * the same record with 32-bit Math.imul. */
 #define LOG_RECORDS (1u << 20)
 #define LOG_THREADS 8
 static uint32_t log_ring[LOG_RECORDS * 4];
@@ -184,16 +186,20 @@ static void *log_thread(void *p) {
 static uint64_t k8_log(uint64_t n) {
     pthread_t th[LOG_THREADS];
     struct log_job jobs[LOG_THREADS];
-    atomic_store(&log_lsn, 0);
-    for (uint32_t t = 0; t < LOG_THREADS; t++) {
-        jobs[t].n = n / LOG_THREADS;
-        jobs[t].tid = t;
-        pthread_create(&th[t], NULL, log_thread, &jobs[t]);
-    }
-    for (uint32_t t = 0; t < LOG_THREADS; t++) pthread_join(th[t], NULL);
-    uint32_t total = atomic_load(&log_lsn);
     uint64_t sum = 0;
-    for (uint32_t slot = 0; slot < total; slot++) sum += log_ring[slot * 4 + 3];
+    for (uint64_t left = n; left > 0;) {
+        uint64_t round = left < LOG_RECORDS ? left : LOG_RECORDS;
+        left -= round;
+        atomic_store(&log_lsn, 0);
+        for (uint32_t t = 0; t < LOG_THREADS; t++) {
+            jobs[t].n = round / LOG_THREADS;
+            jobs[t].tid = t;
+            pthread_create(&th[t], NULL, log_thread, &jobs[t]);
+        }
+        for (uint32_t t = 0; t < LOG_THREADS; t++) pthread_join(th[t], NULL);
+        uint32_t total = atomic_load(&log_lsn);
+        for (uint32_t slot = 0; slot < total; slot++) sum += log_ring[slot * 4 + 3];
+    }
     return sum;
 }
 

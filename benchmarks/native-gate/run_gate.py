@@ -53,7 +53,7 @@ SEED = "12345"
 C_SCALE = {"k1_private": 2, "k1_shared": 2, "k6_crc32c_page": 5}
 
 # name, iteration count n1 (the run uses n1 and 2*n1), and whether a
-# TypeScript version exists. K8 needs n <= 2^20 and a multiple of 8. Perry's
+# TypeScript version exists. K8 needs a multiple of 8. Perry's
 # start-up instruction count varies by about 20 million from run to run, so each
 # TypeScript count gives a difference of at least about 400 million instructions.
 # A kernel that got faster needs more iterations: K2, K3 and K5 ran 30 million,
@@ -68,18 +68,12 @@ KERNELS = [
     ("k5_row_field", 100000000, True),
     ("k6_crc32c_page", 4000, True),
     ("k7_filter_sum", 400000, True),
-    ("k8_log_append", 200000, False),
+    ("k8_log_append", 4000000, True),
     ("k9_btree", 200000, True),
 ]
 # Kernels with a native TypeScript version (native.ts) and one in Rust.
-NATIVE = ("k1_private", "k2_seq_u32", "k3_fnv64", "k5_row_field", "k7_filter_sum", "k9_btree")
-UNSUPPORTED_TS = {
-    "k8_log_append": (
-        "Perry's Atomics.add is not atomic across parallelMap threads: summing the "
-        "returned indexes of 8 x 125 calls gave 499500 (expected) in only 2 of 6 runs "
-        "(others 497048, 399806, 476051, 497249), so the reserved slots collide"
-    ),
-}
+NATIVE = ("k1_private", "k2_seq_u32", "k3_fnv64", "k5_row_field", "k7_filter_sum", "k8_log_append", "k9_btree")
+UNSUPPORTED_TS = {}
 
 
 def run(cmd, **kw):
