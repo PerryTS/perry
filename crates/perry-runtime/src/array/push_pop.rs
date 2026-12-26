@@ -1311,6 +1311,10 @@ pub extern "C" fn js_array_push_list(
     if list.is_null() {
         return js_array_push_variadic(arr, ptr::null(), 0);
     }
+    // SAFETY: the resolved list is dense and holds what the call collected.
+    if let Some(head) = unsafe { super::dense_append::append_if_plain(arr, list) } {
+        return head;
+    }
     let (items, count) = unsafe {
         (
             crate::array::array_elements_ptr(list) as *const f64,
