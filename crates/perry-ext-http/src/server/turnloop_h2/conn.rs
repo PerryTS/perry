@@ -985,6 +985,7 @@ fn prescan(conn: &mut H2Conn) -> Prescan {
             conn.peer_settings = Some(decode_settings(&conn.input[9..9 + len]));
         }
         // RST_STREAM. The core's own event also tells of a stream it refused.
+        // Each is counted once: the core takes a whole frame in one step.
         3 if conn.role == Role::Server && !conn.resets.take(Instant::now()) => {
             conn.broken = Some((stream::INTERNAL_ERROR, "INTERNAL_ERROR"));
         }
