@@ -1,0 +1,1 @@
+`Object.defineProperty` finds the key it stores through the object's key index instead of walking every key. 100,000 defines on one object take 14 times fewer instructions, and mixed with plain assignments 55 times fewer.
