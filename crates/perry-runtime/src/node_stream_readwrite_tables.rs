@@ -323,8 +323,8 @@ crate::realm_decl! { info crate::fn_info!(export static NS_ITER_FLAT_MAP_INFO = 
 crate::realm_decl! { info crate::fn_info!(export static NS_ITER_TAKE_INFO = crate::node_stream::operators::ns_iter_take, 2; with_declared(1)); realm { "node:stream.Readable.prototype.take", provider = closure, receiver = undefined; } }
 crate::realm_decl! { info crate::fn_info!(export static NS_ITER_DROP_INFO = crate::node_stream::operators::ns_iter_drop, 2; with_declared(1)); realm { "node:stream.Readable.prototype.drop", provider = closure, receiver = undefined; } }
 crate::realm_decl! { info crate::fn_info!(export static NS_ITERATOR1_INFO = crate::node_stream::async_iterator::ns_iterator1, 1; with_declared(1)); realm { "node:stream.Readable.prototype.iterator", provider = closure, receiver = undefined; } }
-crate::realm_decl! { info crate::fn_info!(export static NS_PUSH1_INFO = crate::node_stream::ns_push1, 1; with_declared(1)); realm { "node:stream.Readable.prototype.push", provider = closure, receiver = undefined; } }
-crate::realm_decl! { info crate::fn_info!(export static NS_UNSHIFT1_INFO = crate::node_stream::ns_unshift1, 1; with_declared(1)); realm { "node:stream.Readable.prototype.unshift", provider = closure, receiver = undefined; } }
+crate::realm_decl! { info crate::fn_info!(export static NS_PUSH2_INFO = crate::node_stream::ns_push2, 2; with_declared(2)); realm { "node:stream.Readable.prototype.push", provider = closure, receiver = undefined; } }
+crate::realm_decl! { info crate::fn_info!(export static NS_UNSHIFT2_INFO = crate::node_stream::ns_unshift2, 2; with_declared(2)); realm { "node:stream.Readable.prototype.unshift", provider = closure, receiver = undefined; } }
 crate::realm_decl! { info crate::fn_info!(export static NS_COMPOSE1_INFO = crate::node_stream::ns_compose1, 1; with_declared(1)); realm { "node:stream.Readable.prototype.compose", provider = closure, receiver = undefined; } }
 crate::realm_decl! { info crate::fn_info!(export static NS_WRITE3_INFO = crate::node_stream::ns_write3, 3; with_declared(3)); realm { "node:stream.Duplex.prototype.write", provider = closure, receiver = undefined; "node:stream.Writable.prototype.write", provider = closure, receiver = undefined; } }
 crate::realm_decl! { info crate::fn_info!(export static NS_END3_INFO = crate::node_stream::ns_end3, 3; with_declared(3)); realm { "node:stream.Duplex.prototype.end", provider = closure, receiver = undefined; "node:stream.Writable.prototype.end", provider = closure, receiver = undefined; } }
@@ -375,8 +375,8 @@ pub(crate) fn readable_methods() -> [(&'static str, StubFn); 39] {
         ("drop", &NS_ITER_DROP_INFO),
         ("iterator", &NS_ITERATOR1_INFO),
         // #1539 — push() backpressure return + readable.compose() instance form.
-        ("push", &NS_PUSH1_INFO),
-        ("unshift", &NS_UNSHIFT1_INFO),
+        ("push", &NS_PUSH2_INFO),
+        ("unshift", &NS_UNSHIFT2_INFO),
         ("compose", &NS_COMPOSE1_INFO),
     ]
 }

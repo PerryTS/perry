@@ -256,7 +256,7 @@ fn take(stream: &RuntimeHandle<'_>, value: f64) -> bool {
         }
         append_readable_output_chunk(s(), value);
     } else {
-        push_value(s(), value);
+        push_value(s(), value, UTF8_TAG);
         // The `read()` around a source that is not async takes it afterwards.
         if is_async(s()) {
             async_iterator::read_for_waiting_read(s());

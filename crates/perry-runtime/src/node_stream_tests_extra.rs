@@ -703,7 +703,12 @@ fn readable_unshift_prepends_chunk_and_returns_hwm_signal() {
 
     let _ = js_node_stream_method_push(handle, string_value("world"));
     assert_eq!(
-        js_node_stream_method_unshift(handle, string_value("hello ")).to_bits(),
+        js_node_stream_method_unshift_encoded(
+            handle,
+            string_value("hello "),
+            f64::from_bits(TAG_UNDEFINED)
+        )
+        .to_bits(),
         TAG_TRUE
     );
     assert_eq!(js_node_stream_method_readable_length(handle), 11.0);
@@ -724,7 +729,12 @@ fn readable_unshift_prepends_chunk_and_returns_hwm_signal() {
     let low_hwm = js_node_stream_readable_new(box_pointer(opts as *const u8));
     let low_handle = raw_ptr_from_value(low_hwm) as i64;
     assert_eq!(
-        js_node_stream_method_unshift(low_handle, string_value("abc")).to_bits(),
+        js_node_stream_method_unshift_encoded(
+            low_handle,
+            string_value("abc"),
+            f64::from_bits(TAG_UNDEFINED)
+        )
+        .to_bits(),
         TAG_FALSE
     );
 }
@@ -737,7 +747,12 @@ fn readable_unshift_after_eof_before_end_prepends_chunk() {
     let _ = js_node_stream_method_push(handle, string_value("world"));
     let _ = js_node_stream_method_push(handle, f64::from_bits(TAG_NULL));
     assert_eq!(
-        js_node_stream_method_unshift(handle, string_value("hello ")).to_bits(),
+        js_node_stream_method_unshift_encoded(
+            handle,
+            string_value("hello "),
+            f64::from_bits(TAG_UNDEFINED)
+        )
+        .to_bits(),
         TAG_TRUE
     );
 
