@@ -1,0 +1,1 @@
+- Compiling is cheaper: the passes that place garbage-collection roots read each line of a function's IR once instead of once per pass. The generated code is unchanged.
