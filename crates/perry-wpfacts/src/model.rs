@@ -4843,6 +4843,15 @@ pub struct Model {
     /// (`Model::native_recv`); each receiver the call runs with adds its
     /// token to it.
     pub native_recvs: FxHashMap<(CallId, &'static str), NodeId>,
+    /// ToObject of a node's values (7.1.18), one node per (value node, the
+    /// four wrapper tokens of the birth) (`builtins::to_object`): the
+    /// result depends on nothing else, so each run of a native body over
+    /// the same operand reads the same node.
+    pub to_objects: FxHashMap<(NodeId, [Tok; 4]), NodeId>,
+    /// `Object(value)` results stated (`builtins::object_ctor_result`):
+    /// (call, the ordinary object's token, the ToObject node). The result
+    /// does not depend on the receiver the call runs with.
+    pub object_ctors: crate::pts::FxHashSet<(CallId, Tok, NodeId)>,
     /// GLOBK G2: the global object's fields under String keys the solver
     /// cannot name: what the program stores there under a key proven a
     /// String (ECMA-262 7.1.19, 10.1.9), one field per key shape (0: any
