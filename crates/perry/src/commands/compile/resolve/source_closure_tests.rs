@@ -4,6 +4,7 @@
 //! sources, whose `@/utils` alias and unpublished `@supabase/tracing` import
 //! were left unbound.
 
+use super::package_source::any_declaration;
 use super::resolve_package_source_entry;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -114,6 +115,30 @@ fn other_bindings_of_a_package_with_a_const_enum_keep_the_sources() {
         "import { parse, type FLAG } from 'core';\nexport const x = parse;\n",
     );
     assert_eq!(resolve_package_source_entry(&dir, None), Some(source));
+}
+
+/// `zod`: `v4/core` and `v4/locales` import each other through `../`, so the
+/// same declaration file is reached under ever longer spellings.
+#[test]
+fn declarations_that_import_each_other_across_folders_are_read_once() {
+    let root = tempfile::tempdir().unwrap();
+    let files = 6;
+    for (own, other) in [("core", "locales"), ("locales", "core")] {
+        fs::create_dir_all(root.path().join(own)).unwrap();
+        let imports: String = (0..files)
+            .map(|i| format!("export * from '../{other}/{i}.js';\n"))
+            .collect();
+        for i in 0..files {
+            fs::write(root.path().join(format!("{own}/{i}.d.ts")), &imports).unwrap();
+        }
+    }
+    let mut read = 0;
+    let stopped = any_declaration(root.path().join("core/0.d.ts"), |_| {
+        read += 1;
+        read > 10 * files
+    });
+    assert!(!stopped, "read {read} declarations of {}", 2 * files);
+    assert_eq!(read, 2 * files);
 }
 
 /// #15179: a source reading `import.meta.env` names a define the package's
