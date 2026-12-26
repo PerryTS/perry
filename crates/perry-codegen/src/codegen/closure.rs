@@ -726,7 +726,9 @@ pub(super) fn compile_closure(
     let _ = lf.create_block("entry");
     let _verify_body = crate::verify_facts::body_scope(&lf.name);
     crate::verify_facts::raw_body_entry(lf, func_id);
-    let _cold = crate::verify_facts::cold_body(func_id);
+    // The caller of a versioned loop's callback keeps raw handles and relies on
+    // the signal its inline arms give before any runtime call.
+    let _cold = (!versioned_loop_callback).then(|| crate::verify_facts::cold_body(func_id));
 
     let versioned_loop_deopt_context = versioned_loop_callback.then(|| {
         let scratch_param = params
