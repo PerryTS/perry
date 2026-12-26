@@ -97,6 +97,12 @@ impl Model {
             self.calls.push(map_call(cs, tr));
             self.sum.tmpl_of.insert(id, *t);
             self.sum.call_inst.insert(id, inst);
+            // Rule R-IDX-SELF: the copy of the right side's call, by its
+            // result node.
+            if self.idx_self.calls.contains_key(t) {
+                let r = self.calls[id as usize].ret;
+                self.idx_self.ret.insert(r, id);
+            }
             // The copy is the template's operation in this context: a
             // runtime protocol's call (`Model::protocol_calls`: the step of
             // an iterated value, ToPrimitive ...) stays one, so every rule
@@ -193,6 +199,16 @@ impl Model {
             }
         }
         for (slot, g, terms, cap) in &s.closures {
+            if *cap == CAP_ACTIVE {
+                // A body composed into this one has no outer terms: every
+                // one of its function objects runs it alike.
+                let t = match self.sum.insts[inst as usize].tok {
+                    t if *g == f => t,
+                    _ => self.funcs[*g as usize].token,
+                };
+                self.add_tok(base[*slot as usize], t);
+                continue;
+            }
             let nodes: Vec<NodeId> = terms.iter().map(|&x| tr(x)).collect();
             let (key, clay) = match *cap {
                 CAP_OWN => (lay, lay),
@@ -211,6 +227,14 @@ impl Model {
         // (template, the run's function value) (`Maker::Run`): a real token
         // the run reads and whose escape sinks what it holds. Calls of
         // different function values never share it (10.2.11 steps 22/26).
+        // Rule R-ARGS-FN: the same holds in every other run. A run a
+        // receiver layout, a call site or a value keys is one run per
+        // function value (`bind_layout_run`), and its rest array or
+        // `arguments` object is born per (template, the run's birth
+        // context, the run's function value): the closures of one function
+        // literal, called on one receiver, each hold their own call's
+        // arguments. As a maker the token stands in the run's birth context
+        // (`run_ctx`), where the run's other births are.
         // It is never the template token `Obj(tm, NO_CTX)`: that one is the
         // body's observation of every call's arguments (build.rs
         // `obs_toks`), which no run escapes through and no effect moves.
@@ -232,9 +256,15 @@ impl Model {
             let ctx = self.made_ctx(BORN, if image { LAY_NONE } else { lay }, vc);
             let tt = self.tok_index.get(&TokKind::Obj(tm, NO_CTX)).copied();
             let t = match tt {
-                Some(_) if ctx == BORN && self.born_per_run(tm) && !self.argsrun_off => {
+                Some(_)
+                    if self.born_per_run(tm)
+                        && !match ctx == BORN {
+                            true => self.argsrun_off,
+                            false => self.argsfn_off,
+                        } =>
+                {
                     let ft = self.sum.insts[inst as usize].tok;
-                    let c = self.made_at(BORN, Maker::Run(ft), vc);
+                    let c = self.made_at(ctx, Maker::Run(ft), vc);
                     self.site_tok(tm, c)
                 }
                 // Negative control (`argsrun_off`): the template again.

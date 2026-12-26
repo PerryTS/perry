@@ -331,8 +331,14 @@ fn param_assigned_by_a_later_default_has_no_entry_version() {
         "function h(b: any, d: any = [0, (b = new N())]) {{ b.go(); b = new M(); return d; }}",
         "function h(b: any, d: any = (() => (b = new N()))()) {{ b.go(); b = new M(); return d; }}",
     ] {
-        let v = go_calls(&format!("{CLASSES}{}\nh(new M());\n", f.replace("{{", "{").replace("}}", "}")));
-        assert!(!mono(&v[0]), "the default's write reaches the read: {f}: {v:?}");
+        let v = go_calls(&format!(
+            "{CLASSES}{}\nh(new M());\n",
+            f.replace("{{", "{").replace("}}", "}")
+        ));
+        assert!(
+            !mono(&v[0]),
+            "the default's write reaches the read: {f}: {v:?}"
+        );
     }
 }
 

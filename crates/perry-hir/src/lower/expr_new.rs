@@ -1530,25 +1530,11 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                                             }
                                         }
                                         ast::Prop::Shorthand(ident) => {
-                                            let name = ident.sym.to_string();
-                                            if name != "cause" {
+                                            if ident.sym != *"cause" {
                                                 break 'fast;
                                             }
-                                            let cause = if let Some(func_id) =
-                                                ctx.lookup_func(&name)
-                                            {
-                                                Expr::FuncRef(func_id)
-                                            } else if let Some(local_id) = ctx.lookup_local(&name) {
-                                                Expr::LocalGet(local_id)
-                                            } else if ctx.lookup_class(&name).is_some() {
-                                                crate::lower::class_binding_read(
-                                                    ctx,
-                                                    &name,
-                                                    ident.span.lo.0,
-                                                )
-                                            } else {
-                                                break 'fast;
-                                            };
+                                            let read = ast::Expr::Ident(ident.clone());
+                                            let cause = lower_expr(ctx, &read)?;
                                             return Ok(Expr::ErrorNewWithCause {
                                                 message: Box::new(msg),
                                                 cause: Box::new(cause),

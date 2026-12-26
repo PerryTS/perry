@@ -1468,3 +1468,70 @@ fn local_written_by(e: &Expr) -> Option<u32> {
         _ => None,
     }
 }
+
+impl<'a> Gen<'a> {
+    /// Rule R-IDX-SELF (`solve/idx_self.rs`): the assignment
+    /// `a[i] = f(.., a[i], ..)` (`target`, `receiver` = `a`, `key` = `i`,
+    /// `v` the node of the right side `value`) has the form: `a` and `i`
+    /// are locals of the function being walked that no closure captures and
+    /// the right side does not write, and the right side is a plain call
+    /// without a spread (behind its dead-zone check, if it has one) that has
+    /// the read `a[i]` as an argument. The call
+    /// is noted; the caller notes the store sites before their constraints
+    /// exist (generation solves online).
+    pub(crate) fn idx_self_form(
+        &mut self,
+        fx: &Fx,
+        target: &Expr,
+        receiver: &Expr,
+        key: &Expr,
+        value: &Expr,
+        v: NodeId,
+    ) -> bool {
+        let (Expr::LocalGet(a), Expr::LocalGet(r), Expr::LocalGet(i)) = (target, receiver, key)
+        else {
+            return false;
+        };
+        if a != r {
+            return false;
+        }
+        // A dead-zone check before the call (the callee is a `const` declared
+        // further down) adds a throw and no value.
+        let value = perry_hir::tdz_check::without_checks(value);
+        let Expr::Call { args, .. } = value else {
+            return false;
+        };
+        let pos: Vec<u32> = args
+            .iter()
+            .enumerate()
+            .filter(|(_, x)| {
+                matches!(x, Expr::IndexGet { object, index, .. }
+                    if matches!((object.as_ref(), index.as_ref()),
+                        (Expr::LocalGet(o), Expr::LocalGet(k)) if o == a && k == i))
+            })
+            .map(|(p, _)| p as u32)
+            .collect();
+        if pos.is_empty() {
+            return false;
+        }
+        let Some(c) = self.m.idx_self.last_call else {
+            return false;
+        };
+        let cs = &self.m.calls[c as usize];
+        if cs.ret != v || cs.args.len() != args.len() || !cs.spread.is_empty() {
+            return false;
+        }
+        for id in [*a, *i] {
+            let mut hit = false;
+            for_each_expr_in(value, &mut |x| hit |= local_written_by(x) == Some(id));
+            // `enum_src_held` with no statement: a local of this function
+            // that no closure captures.
+            if hit || !self.enum_src_held(fx, id, &[]) {
+                return false;
+            }
+        }
+        self.m.idx_self.calls.insert(c, pos);
+        self.m.idx_self.ret.insert(v, c);
+        true
+    }
+}

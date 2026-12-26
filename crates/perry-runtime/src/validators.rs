@@ -14,7 +14,10 @@
 //! built on top of it. New stdlib validation should call these helpers
 //! rather than hand-formatting messages so the wording stays centralized.
 
+mod encoding;
 pub mod received;
+
+pub(crate) use encoding::{default_encoding, validate_encoding, validate_write_encoding};
 
 use crate::value::JSValue;
 use received::{

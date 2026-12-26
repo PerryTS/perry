@@ -9,6 +9,7 @@ use swc_ecma_ast as ast;
 
 use crate::ir::*;
 use crate::lower::{throw_reference_error_expr, LoweringContext};
+use crate::lower_patterns::DestructuredParams;
 use crate::lower_types::*;
 use crate::walker::walk_expr_children_mut;
 
@@ -51,11 +52,6 @@ pub(super) fn async_iterator_method_call(iterable: Expr, byte_offset: u32) -> Ex
     }
 }
 
-/// Build `if (param === undefined) { param = default; }` stmts for every
-/// param with a default value. Prepended to function/constructor bodies so
-/// cross-module callers that pad missing args with `undefined` still observe
-/// the intended default. Rest params are skipped (they're handled by the
-/// call-site array bundling, not by scalar default substitution).
 /// Collect local IDs declared anywhere inside this statement tree (Let
 /// statements, for-init Lets, catch-clause variables, etc.) — but do NOT
 /// recurse into nested closures, since those introduce their own scope.
@@ -131,68 +127,125 @@ pub fn collect_let_decls_in_stmt(stmt: &Stmt, out: &mut std::collections::HashSe
     }
 }
 
-/// The guards that apply `params`' defaults, for the head of `body`.
+/// Put the statements that bind `params` in front of `body` and return how many
+/// they are: the guard that applies each default and the bindings of each
+/// pattern, in parameter order.
+/// A guard whose default can run at any time goes ahead of every pattern, where
+/// codegen looks for it (`signature_entry::sig_function`).
 ///
 /// `body` gets its parameters' other statement form as well: a `var` that names
 /// a parameter declares nothing (10.2.11 FunctionDeclarationInstantiation), so
 /// its initializer is an assignment to the parameter. As a `Stmt::Let` it would
 /// be a second definition, and an analysis that reads a local's values off its
 /// `Let` would miss the argument.
-pub fn build_default_param_stmts(params: &[Param], body: &mut [Stmt]) -> Vec<Stmt> {
+pub(crate) fn prepend_param_prologue(
+    params: &[Param],
+    destructured: DestructuredParams,
+    body: &mut Vec<Stmt>,
+) -> usize {
     if !params.is_empty() {
         assign_redeclared_params(params, body);
     }
     let mut out: Vec<Stmt> = Vec::new();
+    let mut guards_ahead = 0;
+    let mut bound = std::collections::HashSet::new();
+    let mut destructured = destructured.into_iter().peekable();
     for (idx, param) in params.iter().enumerate() {
-        if param.is_rest {
-            continue;
-        }
-        let Some(default_expr) = param.default.as_ref() else {
-            continue;
-        };
-        let tdz_param_ids: std::collections::HashSet<LocalId> = params[idx..]
-            .iter()
-            .filter(|p| p.arguments_object.is_none())
-            .map(|p| p.id)
-            .collect();
-        let default_is_throw_helper = matches!(
-            default_expr,
-            Expr::Call { callee, .. } | Expr::RegionCall { callee, .. }
-                if matches!(
-                    callee.as_ref(),
-                    Expr::ExternFuncRef { name, .. } if name.starts_with("js_throw_")
-                )
-        );
-        let default_is_eval_syntax_error = matches!(
-            default_expr,
-            Expr::SyntaxErrorNew(msg, _)
-                if matches!(
-                    msg.as_ref(),
-                    Expr::String(message)
-                        if message.starts_with("eval var declaration conflicts with")
-                )
-        );
-        out.push(Stmt::If {
-            condition: Expr::Compare {
-                byte_offset: param.byte_offset,
-                op: CompareOp::Eq,
-                left: Box::new(Expr::LocalGet(param.id)),
-                right: Box::new(Expr::Undefined),
-            },
-            then_branch: if default_is_throw_helper || default_is_eval_syntax_error {
-                vec![Stmt::Throw(default_expr.clone())]
+        if let Some(guard) = default_guard(params, idx) {
+            let default = param.default.as_ref();
+            if out.len() == guards_ahead || default.is_some_and(|d| runs_at_any_time(d, &bound)) {
+                out.insert(guards_ahead, guard);
+                guards_ahead += 1;
             } else {
-                let mut default_value = default_expr.clone();
-                rewrite_default_param_tdz_refs(&mut default_value, &tdz_param_ids);
-                vec![Stmt::Expr(Expr::LocalSet(
-                    param.id,
-                    Box::new(default_value),
-                ))]
-            },
-            else_branch: None,
-        });
+                out.push(guard);
+            }
+        }
+        if let Some((_, stmts)) = destructured.next_if(|(id, _)| *id == param.id) {
+            for stmt in &stmts {
+                collect_let_decls_in_stmt(stmt, &mut bound);
+            }
+            out.extend(stmts);
+        }
     }
-    out
+    let len = out.len();
+    if len > 0 {
+        out.append(body);
+        *body = out;
+    }
+    len
+}
+
+/// Whether `default` makes a value without running code and reads no name of a
+/// pattern, whose names are `bound`.
+fn runs_at_any_time(default: &Expr, bound: &std::collections::HashSet<LocalId>) -> bool {
+    match default {
+        Expr::Undefined
+        | Expr::Null
+        | Expr::Bool(_)
+        | Expr::Integer(_)
+        | Expr::Number(_)
+        | Expr::BigInt(_)
+        | Expr::String(_)
+        | Expr::FuncRef(_) => true,
+        Expr::Closure { captures, .. } => captures.iter().all(|id| !bound.contains(id)),
+        Expr::Array(items, _) => items.iter().all(|item| runs_at_any_time(item, bound)),
+        Expr::New {
+            class_name, args, ..
+        } if class_name.starts_with("__AnonShape") => {
+            args.iter().all(|arg| runs_at_any_time(arg, bound))
+        }
+        _ => false,
+    }
+}
+
+/// `if (p === undefined) p = <default>` for the parameter at `idx`.
+fn default_guard(params: &[Param], idx: usize) -> Option<Stmt> {
+    let param = &params[idx];
+    if param.is_rest {
+        return None;
+    }
+    let default_expr = param.default.as_ref()?;
+    let tdz_param_ids: std::collections::HashSet<LocalId> = params[idx..]
+        .iter()
+        .filter(|p| p.arguments_object.is_none())
+        .map(|p| p.id)
+        .collect();
+    let default_is_throw_helper = matches!(
+        default_expr,
+        Expr::Call { callee, .. } | Expr::RegionCall { callee, .. }
+            if matches!(
+                callee.as_ref(),
+                Expr::ExternFuncRef { name, .. } if name.starts_with("js_throw_")
+            )
+    );
+    let default_is_eval_syntax_error = matches!(
+        default_expr,
+        Expr::SyntaxErrorNew(msg, _)
+            if matches!(
+                msg.as_ref(),
+                Expr::String(message)
+                    if message.starts_with("eval var declaration conflicts with")
+            )
+    );
+    Some(Stmt::If {
+        condition: Expr::Compare {
+            byte_offset: param.byte_offset,
+            op: CompareOp::Eq,
+            left: Box::new(Expr::LocalGet(param.id)),
+            right: Box::new(Expr::Undefined),
+        },
+        then_branch: if default_is_throw_helper || default_is_eval_syntax_error {
+            vec![Stmt::Throw(default_expr.clone())]
+        } else {
+            let mut default_value = default_expr.clone();
+            rewrite_default_param_tdz_refs(&mut default_value, &tdz_param_ids);
+            vec![Stmt::Expr(Expr::LocalSet(
+                param.id,
+                Box::new(default_value),
+            ))]
+        },
+        else_branch: None,
+    })
 }
 
 fn assign_redeclared_params(params: &[Param], stmts: &mut [Stmt]) {

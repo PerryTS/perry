@@ -258,7 +258,17 @@ fn value_name(e: &ast::Expr) -> Option<String> {
 impl Collector<'_> {
     /// `value`, as the parameter of the innermost frame that has it.
     fn param(&self, e: &ast::Expr) -> Option<(usize, usize, String)> {
-        match unparen(e) {
+        let e = unparen(e);
+        if let Some(m) = super::member_of(e) {
+            let name = static_member_name(&m.prop)?;
+            let (depth, index, path) = self.param(&m.obj)?;
+            let path = match path.is_empty() {
+                true => name,
+                false => format!("{path}.{name}"),
+            };
+            return Some((depth, index, path));
+        }
+        match e {
             ast::Expr::Ident(id) => {
                 let (depth, (index, path)) = self
                     .frames
@@ -267,15 +277,6 @@ impl Collector<'_> {
                     .rev()
                     .find_map(|(d, f)| Some((d, f.params.get(id.sym.as_ref())?)))?;
                 Some((depth, *index, path.clone()))
-            }
-            ast::Expr::Member(m) => {
-                let name = static_member_name(&m.prop)?;
-                let (depth, index, path) = self.param(&m.obj)?;
-                let path = match path.is_empty() {
-                    true => name,
-                    false => format!("{path}.{name}"),
-                };
-                Some((depth, index, path))
             }
             _ => None,
         }

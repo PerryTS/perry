@@ -86,6 +86,7 @@ impl<'a> Gen<'a> {
     ) -> NodeId {
         let (call, ret) = self.new_call(this, args, spread);
         self.m.cons(callee, Cons::Call { call });
+        self.m.idx_self.last_call = Some(call);
         ret
     }
 

@@ -280,11 +280,11 @@ fn writable_with_write(scope: &RuntimeHandleScope, object_mode: bool) -> Runtime
     scope.root_nanbox_f64(js_node_stream_writable_new(opts.get_nanbox_f64()))
 }
 
-/// `pipeline(source, fn, destination, cb)` takes the collected path. The
-/// function stage collects; the destination and the callback must still be
-/// used at their live addresses afterwards.
+/// `pipeline(source, fn, destination, cb)` takes `live_pipeline`. The
+/// function stage collects; the destination and the callback must still be used
+/// at their live addresses afterwards.
 #[test]
-fn collected_pipeline_rereads_stages_and_callback_after_collecting_stage() {
+fn live_pipeline_rereads_stages_and_callback_after_collecting_stage() {
     let _gc = moving_gc();
     let scope = RuntimeHandleScope::new();
     let chunks = rooted_values(&scope, &[string(b"one"), string(b"two")]);
@@ -315,6 +315,7 @@ fn collected_pipeline_rereads_stages_and_callback_after_collecting_stage() {
         "the function stage must collect"
     );
     assert_all_moved(&before, &bits(&[&destination, &callback]));
+    let _ = crate::promise::js_promise_run_microtasks();
     let seen = RECORDED_CALLS.with(|seen| seen.borrow().clone());
     assert_eq!(
         seen.len(),
@@ -382,85 +383,55 @@ fn rooted_array_push_for_tests(array: &RuntimeHandle<'_>, value: f64) {
 
 // ── stream.compose ──────────────────────────────────────────────────────
 
-/// The stage list a composed duplex captured in its `write` closure.
-fn composed_stage_list(composite: f64) -> Vec<u64> {
-    let write = get_hidden_value(composite, hidden_write_key()).expect("composite write");
-    let closure = raw_ptr_from_value(write) as *const ClosureHeader;
-    array_values(crate::closure::js_closure_get_capture_f64(closure, 1))
-}
-
-/// `compose(source, a, b)`: `Readable.from(source)` allocates while the
-/// arguments are held. A collection there must not leave the stage list
-/// naming the stages' old addresses.
+/// `compose([chunk], a, b)`: a collection while it holds its arguments must not
+/// leave the composed stream reading the last stage's old address.
 #[test]
-fn compose_rereads_stages_after_collecting_source_normalization() {
+fn compose_rereads_stages_after_collecting() {
     let _gc = moving_gc();
     let scope = RuntimeHandleScope::new();
     let source = rooted_values(&scope, &[string(b"x")]);
     let a = scope.root_nanbox_f64(js_node_stream_passthrough_new(undefined()));
     let b = scope.root_nanbox_f64(js_node_stream_passthrough_new(undefined()));
     let before = bits(&[&a, &b]);
+    let stages = [&source, &a, &b].map(|stage| stage.get_nanbox_f64());
+    let stages = rooted_values(&scope, &stages);
     collect_at_next_allocation_point();
 
-    let composite = scope.root_nanbox_f64(build_node_stream_compose(vec![
-        source.get_nanbox_f64(),
-        a.get_nanbox_f64(),
-        b.get_nanbox_f64(),
-    ]));
+    let composite = scope.root_nanbox_f64(compose::compose(&stages));
 
-    assert_eq!(
-        COLLECTIONS.with(Cell::get),
-        1,
-        "the allocation point must collect"
-    );
+    assert_eq!(COLLECTIONS.with(Cell::get), 1, "the window must collect");
     assert_all_moved(&before, &bits(&[&a, &b]));
-    assert_eq!(
-        composed_stage_list(composite.get_nanbox_f64()),
-        bits(&[&a, &b]),
-        "the composed stage list must hold the live stages"
-    );
+    let write = get_hidden_value(composite.get_nanbox_f64(), hidden_write_key()).expect("write");
+    let closure = raw_ptr_from_value(write) as *const ClosureHeader;
+    let state = array_values(js_closure_get_capture_f64(closure, 0));
+    assert_eq!(state[2], b.get_nanbox_f64().to_bits(), "the tail");
 }
 
-/// A composed duplex's `write` runs its stages; the function stage collects.
-/// The output must land in the live composite, and `cb` must be called on it.
+/// The function of a function stage collects: what is written afterwards must
+/// go through it into the live Duplex.
 #[test]
-fn compose_write_rereads_composite_after_collecting_stage() {
+fn function_stage_survives_a_collection_in_its_function() {
     let _gc = moving_gc();
     let scope = RuntimeHandleScope::new();
     let stage = closure_value(crate::fn_info!(collecting_stage, 1; with_declared(1)));
-    let composite = scope.root_nanbox_f64(build_node_stream_compose(vec![stage]));
-    let write = scope.root_nanbox_f64(
-        get_hidden_value(composite.get_nanbox_f64(), hidden_write_key()).expect("write"),
-    );
-    let cb = scope.root_nanbox_f64(closure_value(
-        crate::fn_info!(recording_listener, 1; with_declared(1)),
-    ));
-    let chunk = scope.root_nanbox_f64(string(b"composed chunk"));
-    let before = composite.get_nanbox_f64().to_bits();
+    let stages = rooted_values(&scope, &[stage]);
 
-    let _ = crate::closure::js_closure_call3(
-        raw_ptr_from_value(write.get_nanbox_f64()) as *const ClosureHeader,
-        crate::closure::JsThis::from_f64(composite.get_nanbox_f64()),
-        chunk.get_nanbox_f64(),
+    let duplex = scope.root_nanbox_f64(compose::compose(&stages));
+    assert_eq!(COLLECTIONS.with(Cell::get), 1, "the function must collect");
+    let listener = closure_value(crate::fn_info!(recording_listener, 1; with_declared(1)));
+    listen(duplex.get_nanbox_f64(), b"data", listener);
+    write_writable_chunk(
+        duplex.get_nanbox_f64(),
+        string(b"written"),
         undefined(),
-        cb.get_nanbox_f64(),
+        undefined(),
     );
+    while crate::promise::js_promise_run_microtasks() != 0 {}
 
-    assert_eq!(COLLECTIONS.with(Cell::get), 1, "the stage must collect");
-    assert_ne!(
-        composite.get_nanbox_f64().to_bits(),
-        before,
-        "the composite must move"
-    );
     let seen = RECORDED_CALLS.with(|seen| seen.borrow().clone());
-    assert_eq!(seen.len(), 1, "cb must run once: {seen:?}");
-    assert_eq!(seen[0].0, composite.get_nanbox_f64().to_bits(), "cb's this");
-    let buffered = readable_hidden_chunks(composite.get_nanbox_f64()).expect("output");
-    let texts: Vec<String> = array_values(buffered)
-        .into_iter()
-        .map(|v| chunk_text(f64::from_bits(v)))
-        .collect();
-    assert_eq!(texts, vec!["composed chunk".to_string()]);
+    assert_eq!(seen.len(), 1, "one chunk: {seen:?}");
+    assert_eq!(seen[0].0, duplex.get_nanbox_f64().to_bits(), "its `this`");
+    assert_eq!(chunk_text(f64::from_bits(seen[0].1)), "written");
 }
 
 // ── readable.read() ─────────────────────────────────────────────────────
@@ -617,10 +588,10 @@ extern "C" fn collecting_identity(
     value.get_nanbox_f64()
 }
 
-/// `readable.map(f)`: the mapper collects on the first chunk. The later
-/// chunks must be read from the live chunk list into the live output.
+/// `readable.map(f).toArray()`: the mapper collects on the first chunk, while
+/// the operator, its result and the chunks still to come wait.
 #[test]
-fn readable_map_rereads_chunks_after_collecting_mapper() {
+fn readable_map_keeps_its_state_across_a_collecting_mapper() {
     let _gc = moving_gc();
     let scope = RuntimeHandleScope::new();
     let objects: Vec<f64> = (0..3)
@@ -636,17 +607,25 @@ fn readable_map_rereads_chunks_after_collecting_mapper() {
     let before = array_values(expected.get_nanbox_f64());
     let mapper = closure_value(crate::fn_info!(collecting_identity, 1; with_declared(1)));
 
-    let result = ns_iter_map(
+    let result = crate::node_stream::operators::ns_iter_map(
         std::ptr::null(),
         crate::closure::JsThis::from_f64(stream.get_nanbox_f64()),
         mapper,
         undefined(),
     );
+    assert_eq!(COLLECTIONS.with(Cell::get), 0, "nothing is read yet");
+    let all = scope.root_nanbox_f64(ns_iter_to_array(
+        std::ptr::null(),
+        crate::closure::JsThis::from_f64(result),
+        undefined(),
+    ));
+    while crate::promise::js_promise_run_microtasks() != 0 {}
 
     assert_eq!(COLLECTIONS.with(Cell::get), 1, "the mapper must collect");
     let after = array_values(expected.get_nanbox_f64());
     assert_all_moved(&before, &after);
-    let mapped = readable_hidden_chunks(result).expect("mapped chunks");
+    let all = crate::value::js_nanbox_get_pointer(all.get_nanbox_f64());
+    let mapped = crate::promise::js_promise_value(all as *mut crate::promise::Promise);
     assert_eq!(
         array_values(mapped),
         after,

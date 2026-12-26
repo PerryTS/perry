@@ -825,7 +825,23 @@ fn plan(
             capt.get(g)
                 .is_some_and(|v| v.iter().any(|x| all_dof.contains_key(x)))
         });
-        if !carries && slice(m, ix, f, &[], &through, pinned).is_empty() {
+        // Rule R-ENV-RUN: what a closure captures from the frame of a
+        // closure maker is a value of the slice, whatever initializes it
+        // (`let c;`, `let c = 0`) and whoever writes it. Each call of the
+        // maker has its own environment record, so its own binding
+        // (ECMA-262 10.2.1.1 PrepareForOrdinaryCall step 7, 9.1.2.4
+        // NewFunctionEnvironment): the closures of one run share it, those
+        // of another run do not see it. It is an interface term of its own:
+        // a maker without a parameter or a `this` (`() => { let c; .. }`)
+        // has runs too.
+        let maker = results_in_own_closure(m, lex, &capt, cvs, f);
+        let env: Vec<NodeId> = caps
+            .iter()
+            .filter(|_| maker && !m.env_run_off)
+            .map(|&(x, _)| x)
+            .filter(|x| m.node_fn[*x as usize] == f && !pinned.contains(x))
+            .collect();
+        if !carries && env.is_empty() && slice(m, ix, f, &[], &through, pinned).is_empty() {
             continue;
         }
         // A literal this body births is a value of the slice.
@@ -848,7 +864,7 @@ fn plan(
         // that is not per instance (a method of a class the body declares)
         // then calls both copies, which merges what the runs kept apart
         // (awfy cd.js, a CJS module body: RLC6).
-        let maker = results_in_own_closure(m, lex, &capt, cvs, f);
+        roots.extend(env.iter().copied());
         for (x, _) in caps.iter().filter(|_| maker) {
             if m.node_fn[*x as usize] != f || pinned.contains(x) {
                 continue;
@@ -865,6 +881,11 @@ fn plan(
                     }
                 }
             }
+        }
+        // The active function object of a body with outer terms carries
+        // the environment of the run: a value of the slice.
+        if !through.is_empty() {
+            roots.extend(m.active_fn.get(&f).into_iter().flatten().copied());
         }
         // Rule M1: what a clause of the body's switch on a parameter makes
         // is a value of the slice: each run of one string constant has its
@@ -920,7 +941,10 @@ fn plan(
                 capt.get(g)
                     .is_some_and(|v| v.iter().any(|x| all_nb.contains_key(x)))
             });
-            let d_nb = if !carries_nb && slice(m, ix, f, &[], &through_nb, pinned).is_empty() {
+            let d_nb = if !carries_nb
+                && env.is_empty()
+                && slice(m, ix, f, &[], &through_nb, pinned).is_empty()
+            {
                 Vec::new()
             } else {
                 grow(
@@ -2166,6 +2190,12 @@ fn batch_body_input(m: &Model, f: FnIdx, p: BodyPlan<'_>) -> (BodyInput, Vec<(To
             }
         }
     }
+    let active = m.active_fn.get(&f).map_or(&[][..], |v| v.as_slice());
+    for &x in active {
+        if let Some(&sl) = slot.get(&x) {
+            s.closures.push((sl, f, Vec::new(), CAP_ACTIVE));
+        }
+    }
     for &x in d {
         let node = &m.nodes[x as usize];
         // A token one of this body's own calls made in the template run
@@ -2177,7 +2207,7 @@ fn batch_body_input(m: &Model, f: FnIdx, p: BodyPlan<'_>) -> (BodyInput, Vec<(To
             .pts
             .to_sorted()
             .into_iter()
-            .filter(|t| !strip.contains(t))
+            .filter(|t| !strip.contains(t) && !active.contains(&x))
             .filter(
                 |&t| !matches!(m.toks[t as usize], TokKind::Obj(_, c) if callix.contains_key(&c)),
             )

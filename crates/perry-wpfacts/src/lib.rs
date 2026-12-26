@@ -738,11 +738,22 @@ fn generate<'a>(
     g.m.elem_undef_sabotage = cfg.sabotage.as_deref() == Some("arrundef");
     g.m.copy_len_sabotage = cfg.sabotage.as_deref() == Some("copylen");
     g.m.str_finite_sabotage = cfg.sabotage.as_deref() == Some("strfinite");
+    g.m.split_const_sabotage = cfg.sabotage.as_deref() == Some("splitconst");
+    g.m.text_sabotage = ["htmltag", "htmlrun", "textthis", "normkeep"]
+        .into_iter()
+        .find(|s| cfg.sabotage.as_deref() == Some(*s));
+    g.m.idx_self.sabotage = cfg.sabotage.as_deref() == Some("idxself");
     g.m.rest_spread_sabotage = match cfg.sabotage.as_deref() {
         Some("restspread") => 1,
         Some("restspread-other") => 2,
         Some("restspread-any") => 3,
         Some("restspread-swap") => 4,
+        _ => 0,
+    };
+    g.m.index_copy_sabotage = match cfg.sabotage.as_deref() {
+        Some("slicepos") => 1,
+        Some("slicepos-next") => 2,
+        Some("slicepos-spreads") => 3,
         _ => 0,
     };
     g.m.born_iter_sabotage = cfg.sabotage.as_deref() == Some("borniter");
@@ -799,10 +810,13 @@ fn generate<'a>(
         || std::env::var("PERRY_FACTS_SPAWN").is_ok_and(|v| v == "0");
     g.m.fnbirth_off = cfg.sabotage.as_deref() == Some("fnbirth")
         || std::env::var("PERRY_FACTS_FNBIRTH").is_ok_and(|v| v == "0");
+    g.m.env_run_off = cfg.sabotage.as_deref() == Some("envrun");
     g.m.gate_callee_off = cfg.sabotage.as_deref() == Some("gatecallee")
         || std::env::var("PERRY_FACTS_GATE_CALLEE").is_ok_and(|v| v == "0");
     g.m.argsrun_off = cfg.sabotage.as_deref() == Some("argsrun")
         || std::env::var("PERRY_FACTS_ARGSRUN").is_ok_and(|v| v == "0");
+    g.m.argsfn_off = cfg.sabotage.as_deref() == Some("argsfn")
+        || std::env::var("PERRY_FACTS_ARGSFN").is_ok_and(|v| v == "0");
     g.m.argskey_off = cfg.sabotage.as_deref() == Some("argskey")
         || std::env::var("PERRY_FACTS_ARGSKEY").is_ok_and(|v| v == "0");
     g.m.constsrc_off = cfg.sabotage.as_deref() == Some("constsrc")

@@ -1887,7 +1887,6 @@ fn lower_stmt_inner(
                     "`with` statement is forbidden in strict mode"
                 );
             }
-            let insert_at = module.init.len();
             let env_id = ctx.define_local("__perry_with_env".to_string(), Type::Any);
             module.init.push(Stmt::Let {
                 lexical: false,
@@ -1903,14 +1902,6 @@ fn lower_stmt_inner(
             let body_result = lower_body_stmt(ctx, &body);
             ctx.pop_with_env();
             module.init.extend(body_result?);
-            // Sentinel slots for implicit globals minted by with-set
-            // fallbacks inside this body (see with_set_fallback_for_ident).
-            for (i, (id, name)) in ctx.pending_with_implicit_inits.drain(..).enumerate() {
-                module.init.insert(
-                    insert_at + i,
-                    crate::lower::with_implicit_unset_let(id, name),
-                );
-            }
         }
         _ => {}
     }

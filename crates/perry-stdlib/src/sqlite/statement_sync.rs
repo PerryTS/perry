@@ -3,11 +3,13 @@
 //!
 //! A statement owns the `sqlite3_stmt` its `prepare()` compiled, as node's
 //! does: every run resets and rebinds it, so the authorizer runs once per
-//! `prepare()` and `expandedSQL` reads the last bindings. The connection
-//! finalizes it on close (its `live` token then reads false and the
-//! statement's drop leaves it alone); otherwise the statement's drop
-//! finalizes it. A run that re-enters a statement already stepping (a
-//! callback calling the same statement) compiles its own copy for that run.
+//! `prepare()` and `expandedSQL` reads the last bindings. An iterator steps
+//! it once per `next()`, so between calls it may be stopped on a row,
+//! holding its read or write. The connection finalizes it on close (its
+//! `state.live` then reads false and the statement's drop leaves it alone);
+//! otherwise the statement's drop finalizes it. A run that re-enters a
+//! statement already stepping (a callback calling the same statement)
+//! compiles its own copy for that run.
 //! It enters C through its database's owner (held in its JS state) and
 //! carries the database's `OpenSerial`, so a statement of an earlier open
 //! reports "statement has been finalized" after `close()` / `open()`.
@@ -26,7 +28,6 @@ use perry_runtime::{
     JSValue, ObjectHeader,
 };
 use rusqlite::ffi;
-use std::cell::Cell;
 use std::ffi::{CStr, CString};
 use std::os::raw::c_int;
 use std::rc::Rc;
@@ -86,11 +87,11 @@ pub(crate) static ITER_FAMILY: NativePayloadFamily = NativePayloadFamily {
 pub(crate) struct NodeStmt {
     serial: OpenSerial,
     sql: CString,
-    /// The compiled statement (null for SQL with no statement). Reset
-    /// whenever no run is stepping it, so finalizing it calls nothing back.
+    /// The compiled statement (null for SQL with no statement). Only an
+    /// iterator leaves it stopped on a row between calls.
     raw: *mut ffi::sqlite3_stmt,
-    /// The open's liveness token (see `NodeDb::live`).
-    conn: Rc<Cell<bool>>,
+    /// See `NodeDb::state`.
+    conn: Rc<OpenState>,
     /// A run is using `raw`.
     running: bool,
     flags: StmtFlags,
@@ -100,17 +101,27 @@ pub(crate) struct NodeStmt {
 
 impl Drop for NodeStmt {
     fn drop(&mut self) {
-        // Always reset here (see `raw`): no callback can run.
-        if self.conn.get() && !self.raw.is_null() {
-            unsafe { ffi::sqlite3_finalize(self.raw) };
+        if self.conn.live.get() && !self.raw.is_null() {
+            unsafe {
+                // Finalizing mid-row would run open aggregates' callbacks,
+                // and no JS may run from a sweep: close() takes it instead.
+                if !self.conn.has_aggregates.get() || ffi::sqlite3_stmt_busy(self.raw) == 0 {
+                    ffi::sqlite3_finalize(self.raw);
+                }
+            }
         }
     }
 }
 
 pub(crate) struct NodeStmtIter {
     epoch: u64,
+    /// `OpenState::image` when it was created.
+    image: u64,
     index: u32,
     done: bool,
+    /// Rows come from stepping the statement's own `sqlite3_stmt`; otherwise
+    /// from the `rows` array of a run that could not use it.
+    stepping: bool,
 }
 
 #[unsafe(no_mangle)]
@@ -128,7 +139,7 @@ pub unsafe extern "C" fn js_node_sqlite_statement_sync_new(_arg0: f64, _arg1: f6
 pub(crate) unsafe fn new_statement(
     db: &RuntimeHandle<'_>,
     serial: OpenSerial,
-    conn: Rc<Cell<bool>>,
+    conn: Rc<OpenState>,
     sql: CString,
     raw: *mut ffi::sqlite3_stmt,
     flags: StmtFlags,
@@ -170,6 +181,9 @@ unsafe fn live_stmt<'a>(this: f64) -> (&'a mut NodeStmt, f64) {
         Err(PayloadMiss::Closed) => throw_invalid_state("statement has been finalized"),
         Err(PayloadMiss::Foreign) => throw_illegal_invocation(),
     };
+    if !stmt.raw.is_null() && stmt.conn.resetting.get() == stmt.raw {
+        throw_invalid_state("statement is already being executed");
+    }
     let db = native_payload::state_get(this, &STMT_FAMILY, b"db");
     match native_payload::payload_mut::<NodeDb>(db, &DB_FAMILY) {
         Ok(open) if open.serial == stmt.serial && open.in_authorizer => throw_in_authorizer(),
@@ -249,14 +263,8 @@ impl<'a, 's> Stepper<'a, 's> {
         bind_runs_js: bool,
         bind: impl FnOnce(*mut ffi::sqlite3, *mut ffi::sqlite3_stmt) -> Result<(), BindError>,
     ) -> Self {
-        let raw_db = db_payload(db.get_nanbox_f64()).raw;
-        let link = match native_payload::owner_link(db.get_nanbox_f64(), &DB_FAMILY) {
-            Ok(link) => link,
-            Err(PayloadMiss::Closed) => throw_invalid_state("database is not open"),
-            Err(PayloadMiss::Foreign) => throw_illegal_invocation(),
-        };
-        let stmt = (*owner).raw;
-        (*owner).running = true;
+        let stepper = Self::resume(db, owner, flags);
+        let (raw_db, stmt) = (stepper.raw_db, stepper.stmt);
         // Every run binds from scratch. Clearing calls nothing back.
         ffi::sqlite3_clear_bindings(stmt);
         let bound = if bind_runs_js {
@@ -274,11 +282,23 @@ impl<'a, 's> Stepper<'a, 's> {
             (*owner).running = false;
             error.throw();
         }
+        stepper
+    }
+
+    /// Use `owner`'s compiled statement where it stands.
+    unsafe fn resume(db: &'a RuntimeHandle<'s>, owner: *mut NodeStmt, flags: StmtFlags) -> Self {
+        let raw_db = db_payload(db.get_nanbox_f64()).raw;
+        let link = match native_payload::owner_link(db.get_nanbox_f64(), &DB_FAMILY) {
+            Ok(link) => link,
+            Err(PayloadMiss::Closed) => throw_invalid_state("database is not open"),
+            Err(PayloadMiss::Foreign) => throw_illegal_invocation(),
+        };
+        (*owner).running = true;
         Stepper {
             db,
             raw_db,
             link,
-            stmt,
+            stmt: (*owner).raw,
             owned: owner,
             flags,
         }
@@ -502,20 +522,40 @@ pub(crate) unsafe fn all_rows(mut stepper: Stepper<'_, '_>) -> f64 {
     js_nanbox_pointer(rows.get_raw_mut_ptr::<ArrayHeader>() as i64)
 }
 
+/// Reset the statement if an iterator left it stopped on a row. Open
+/// aggregates finish here, so it runs guarded and may throw.
+unsafe fn reset_stopped(db: f64, owner: *mut NodeStmt) {
+    let raw = (*owner).raw;
+    if raw.is_null() || (*owner).running || ffi::sqlite3_stmt_busy(raw) == 0 {
+        return;
+    }
+    (*owner).running = true;
+    let (_, end) = guarded(db, || ffi::sqlite3_reset(raw));
+    (*owner).running = false;
+    if let Err(end) = end {
+        throw_call_end(end);
+    }
+}
+
 /// Prepare this statement's SQL on its database and bind `params` (the
-/// rest array of a run/get/all/iterate call). Bumps the iteration epoch.
+/// rest array of a run/get/all/iterate call). Bumps the iteration epoch,
+/// unless a callback of the running statement is calling: that run compiles
+/// its own copy and leaves the statement's iterator alone.
 unsafe fn start_statement<'a, 's>(
     this: &RuntimeHandle<'s>,
     db: &'a RuntimeHandle<'s>,
     params: f64,
 ) -> Stepper<'a, 's> {
     let (stmt, _) = live_stmt(this.get_nanbox_f64());
-    stmt.epoch += 1;
+    if !stmt.running {
+        stmt.epoch += 1;
+    }
     let flags = stmt.flags;
     // The payload is stable and only dropped once `this` is unreachable;
     // `this` is rooted for the whole call.
     let owner: *mut NodeStmt = stmt;
     let sql: *const CStr = stmt.sql.as_c_str();
+    reset_stopped(db.get_nanbox_f64(), owner);
     let params_arr = raw_addr_from_value(params) as *const ArrayHeader;
     let named = !params_arr.is_null()
         && js_array_length(params_arr) > 0
@@ -556,19 +596,28 @@ extern "C" fn stmt_iterate_thunk(_c: *const ClosureHeader, this: JsThis, params:
     unsafe {
         let scope = RuntimeHandleScope::new();
         let this_root = scope.root_nanbox_f64(this.as_f64());
-        let rows = with_statement!(this_root.get_nanbox_f64(), params, |stepper| all_rows(
-            stepper
-        ));
+        // Bound but not stepped: nothing runs before the first `next()`. A
+        // run that compiled its own copy has no statement to leave behind,
+        // so it materializes the rows.
+        let (stepping, rows) = with_statement!(this_root.get_nanbox_f64(), params, |stepper| {
+            let mut stepper = stepper;
+            if stepper.release_owned() {
+                (true, undefined_f64())
+            } else {
+                (false, all_rows(stepper))
+            }
+        });
         let rows = scope.root_nanbox_f64(rows);
-        // Rows are materialized eagerly; the iterator protocol matches node.
         let (stmt, _) = live_stmt(this_root.get_nanbox_f64());
-        let epoch = stmt.epoch;
+        let (epoch, image) = (stmt.epoch, stmt.conn.image.get());
         native_payload::alloc_with_state(
             &ITER_FAMILY,
             NodeStmtIter {
                 epoch,
+                image,
                 index: 0,
                 done: false,
+                stepping,
             },
             std::mem::size_of::<NodeStmtIter>(),
             &[],
@@ -597,13 +646,24 @@ extern "C" fn stmt_columns_thunk(_c: *const ClosureHeader, this: JsThis) -> f64 
     }
 }
 
+/// Finalize a live statement. Not while it is stepping: a callback would
+/// free the `sqlite3_stmt` under its own run.
+unsafe fn close_stmt(this: f64) {
+    let scope = RuntimeHandleScope::new();
+    let this = scope.root_nanbox_f64(this);
+    let (stmt, db) = live_stmt(this.get_nanbox_f64());
+    if stmt.running {
+        throw_invalid_state("statement is already being executed");
+    }
+    reset_stopped(db, stmt);
+    native_payload::close(this.get_nanbox_f64(), &STMT_FAMILY);
+}
+
 /// `statement.close()`: finalize now. A statement whose database closed or
 /// reopened is already finalized and throws.
 extern "C" fn stmt_close_thunk(_c: *const ClosureHeader, this: JsThis) -> f64 {
     unsafe {
-        let this = this.as_f64();
-        live_stmt(this);
-        native_payload::close(this, &STMT_FAMILY);
+        close_stmt(this.as_f64());
     }
     undefined_f64()
 }
@@ -617,7 +677,7 @@ extern "C" fn stmt_dispose_thunk(_c: *const ClosureHeader, this: JsThis) -> f64 
         }
         let live = native_payload::payload_mut::<NodeStmt>(this, &STMT_FAMILY).is_ok();
         if live {
-            native_payload::close(this, &STMT_FAMILY);
+            close_stmt(this);
         }
     }
     undefined_f64()
@@ -756,6 +816,32 @@ fn done_result() -> f64 {
     native_payload::iter_result_done_value(true, null_f64())
 }
 
+/// Step `this`'s statement to its next row. An error leaves it reset (the
+/// next call starts over) and a value that cannot convert leaves it on its
+/// row, both as node does.
+unsafe fn iter_step(this: &RuntimeHandle<'_>, stmt: &mut NodeStmt, db: f64) -> f64 {
+    let scope = RuntimeHandleScope::new();
+    let db = scope.root_nanbox_f64(db);
+    let flags = stmt.flags;
+    let mut stepper = Stepper::resume(&db, stmt, flags);
+    if stepper.step() {
+        let row = row_value_checked(flags, stepper.stmt, flags.return_arrays);
+        stepper.release_owned();
+        match row {
+            Ok(row) => native_payload::iter_result_done_value(false, f64_from_jsvalue(row)),
+            Err(error) => perry_runtime::exception::throw_core(error),
+        }
+    } else {
+        stepper.finish();
+        if let Ok(iter) =
+            native_payload::payload_mut::<NodeStmtIter>(this.get_nanbox_f64(), &ITER_FAMILY)
+        {
+            iter.done = true;
+        }
+        done_result()
+    }
+}
+
 extern "C" fn iter_next_thunk(_c: *const ClosureHeader, this: JsThis) -> f64 {
     unsafe {
         let this = this.as_f64();
@@ -764,16 +850,25 @@ extern "C" fn iter_next_thunk(_c: *const ClosureHeader, this: JsThis) -> f64 {
             Err(PayloadMiss::Closed) => return done_result(),
             Err(PayloadMiss::Foreign) => throw_illegal_invocation(),
         };
-        if iter.done {
-            return done_result();
-        }
-        let expected = iter.epoch;
+        let (expected, image, done, stepping) = (iter.epoch, iter.image, iter.done, iter.stepping);
         let scope = RuntimeHandleScope::new();
         let this = scope.root_nanbox_f64(this);
         let stmt_value = native_payload::state_get(this.get_nanbox_f64(), &ITER_FAMILY, b"stmt");
-        let (stmt, _) = live_stmt(stmt_value);
+        let (stmt, db) = live_stmt(stmt_value);
+        if stepping && stmt.running {
+            throw_invalid_state("statement is already being executed");
+        }
+        if done {
+            return done_result();
+        }
         if stmt.epoch != expected {
             throw_invalid_state("iterator was invalidated");
+        }
+        if stepping {
+            if stmt.conn.image.get() != image {
+                throw_invalid_state("statement has been finalized");
+            }
+            return iter_step(&this, stmt, db);
         }
         let rows = native_payload::state_get(this.get_nanbox_f64(), &ITER_FAMILY, b"rows");
         let arr = raw_addr_from_value(rows) as *const ArrayHeader;
@@ -801,12 +896,33 @@ extern "C" fn iter_next_thunk(_c: *const ClosureHeader, this: JsThis) -> f64 {
 extern "C" fn iter_return_thunk(_c: *const ClosureHeader, this: JsThis) -> f64 {
     unsafe {
         let this = this.as_f64();
-        match native_payload::payload_mut::<NodeStmtIter>(this, &ITER_FAMILY) {
-            Ok(iter) => iter.done = true,
-            Err(PayloadMiss::Closed) => {}
+        let live = match native_payload::payload_mut::<NodeStmtIter>(this, &ITER_FAMILY) {
+            Ok(iter) => iter.stepping && !iter.done,
+            Err(PayloadMiss::Closed) => return done_result(),
             Err(PayloadMiss::Foreign) => throw_illegal_invocation(),
+        };
+        let scope = RuntimeHandleScope::new();
+        let this = scope.root_nanbox_f64(this);
+        let stmt_value = native_payload::state_get(this.get_nanbox_f64(), &ITER_FAMILY, b"stmt");
+        let (stmt, db) = live_stmt(stmt_value);
+        if live {
+            if stmt.running {
+                throw_invalid_state("statement is already being executed");
+            }
+            // node resets even for an iterator a later run invalidated.
+            reset_stopped(db, stmt);
         }
-        native_payload::state_set(this, &ITER_FAMILY, b"rows", undefined_f64());
+        if let Ok(iter) =
+            native_payload::payload_mut::<NodeStmtIter>(this.get_nanbox_f64(), &ITER_FAMILY)
+        {
+            iter.done = true;
+        }
+        native_payload::state_set(
+            this.get_nanbox_f64(),
+            &ITER_FAMILY,
+            b"rows",
+            undefined_f64(),
+        );
         done_result()
     }
 }
