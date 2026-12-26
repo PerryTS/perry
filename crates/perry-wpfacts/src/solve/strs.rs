@@ -52,9 +52,22 @@ const ASCII_LETTERS: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxy
 
 /// The ASCII characters of `s` (bit c for c).
 pub(crate) fn ascii_mask(s: &str) -> u128 {
-    s.chars()
-        .filter(|c| c.is_ascii())
-        .fold(0, |m, c| m | 1u128 << c as u32)
+    // Every byte of a character beyond ASCII is 0x80 or more.
+    let mut m = [0u64; 2];
+    for &b in s.as_bytes() {
+        if b < 0x80 {
+            m[(b >> 6) as usize] |= 1 << (b & 63);
+        }
+    }
+    u128::from(m[1]) << 64 | u128::from(m[0])
+}
+
+/// Appends the lowest `digits` hexadecimal digits of `v`, leading zeros
+/// written.
+fn push_hex(out: &mut String, v: u128, digits: u32) {
+    for i in (0..digits).rev() {
+        out.push(char::from(b"0123456789abcdef"[(v >> (4 * i)) as usize & 15]));
+    }
 }
 
 #[cfg(test)]
@@ -92,7 +105,13 @@ fn pfx_excl_key(p: &str, e: u128, s: &str) -> String {
     if e == 0 && s.is_empty() {
         return prefix_key(p);
     }
-    format!("{PFXEXCL_MARK}{e:032x}{:08x}{p}{s}", p.len())
+    let mut k = String::with_capacity(PFXEXCL_MARK.len() + 40 + p.len() + s.len());
+    k.push_str(PFXEXCL_MARK);
+    push_hex(&mut k, e, 32);
+    push_hex(&mut k, p.len() as u128, 8);
+    k.push_str(p);
+    k.push_str(s);
+    k
 }
 
 #[derive(Default)]
@@ -2962,13 +2981,10 @@ impl Model {
         // (`excl_plus`) a suffix grows only then, or from an empty one; the
         // (E, s) parts of a node only grow, so they are one during one
         // stretch at most and loops end.
-        let mut es: Vec<(u128, String)> = left
+        let mut es = left
             .iter()
-            .filter_map(|&a| self.atom_pfx_excl(a).map(|x| (x.1, x.2.to_string())))
-            .collect();
-        es.sort_unstable();
-        es.dedup();
-        let alone = es.len() == 1;
+            .filter_map(|&a| self.atom_pfx_excl(a).map(|x| (x.1, x.2)));
+        let alone = es.next().is_some_and(|first| es.all(|x| x == first));
         // Rule R-PFX-COMMON-HEAD: the head of `left`, read at the first
         // entry that needs it.
         let mut head: Option<usize> = None;
