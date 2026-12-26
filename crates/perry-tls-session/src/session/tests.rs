@@ -13,12 +13,19 @@ fn provider() -> Arc<rustls::crypto::CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }
 
-fn server_config(alpn: &[&[u8]]) -> Arc<rustls::ServerConfig> {
+pub(crate) fn server_config(alpn: &[&[u8]]) -> Arc<rustls::ServerConfig> {
+    server_config_with(provider(), alpn)
+}
+
+pub(crate) fn server_config_with(
+    provider: Arc<rustls::crypto::CryptoProvider>,
+    alpn: &[&[u8]],
+) -> Arc<rustls::ServerConfig> {
     let chain: Vec<CertificateDer<'static>> = CertificateDer::pem_slice_iter(TEST_CERT.as_bytes())
         .collect::<Result<_, _>>()
         .expect("test certificate parses");
     let key = PrivateKeyDer::from_pem_slice(TEST_KEY.as_bytes()).expect("test key parses");
-    let mut config = rustls::ServerConfig::builder_with_provider(provider())
+    let mut config = rustls::ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .expect("versions")
         .with_no_client_auth()
@@ -28,7 +35,7 @@ fn server_config(alpn: &[&[u8]]) -> Arc<rustls::ServerConfig> {
     Arc::new(config)
 }
 
-fn client_config(trust_test_ca: bool, alpn: &[&[u8]]) -> Arc<rustls::ClientConfig> {
+pub(crate) fn client_config(trust_test_ca: bool, alpn: &[&[u8]]) -> Arc<rustls::ClientConfig> {
     let mut roots = rustls::RootCertStore::empty();
     if trust_test_ca {
         for cert in CertificateDer::pem_slice_iter(TEST_CA.as_bytes()) {
@@ -44,7 +51,7 @@ fn client_config(trust_test_ca: bool, alpn: &[&[u8]]) -> Arc<rustls::ClientConfi
     Arc::new(config)
 }
 
-fn localhost() -> ServerName<'static> {
+pub(crate) fn localhost() -> ServerName<'static> {
     ServerName::try_from("localhost").expect("server name")
 }
 

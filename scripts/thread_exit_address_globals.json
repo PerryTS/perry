@@ -4104,6 +4104,14 @@
    ],
    "verdict": "no_heap_address",
    "why": "Code addresses of two extern \"C\" functions of perry-ext-net or perry-stdlib, lent by js_tls_lend_verifier; function pointers."
+  },
+  {
+   "file": "crates/perry-runtime/src/tls/keying.rs",
+   "names": [
+    "EXPORTER"
+   ],
+   "verdict": "no_heap_address",
+   "why": "The code address of an extern \"C\" function of perry-ext-net, lent by js_tls_lend_exporter; a function pointer."
   }
  ]
 }

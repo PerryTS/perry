@@ -41,6 +41,7 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub mod client;
+pub mod exporter;
 mod nist;
 pub mod session;
 pub mod verify;

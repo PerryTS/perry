@@ -327,6 +327,21 @@ answer or an error that comes after the client's first message arrived: the
 client gets the certificate of the last matching `addContext()` name, or else the
 server's. So do not rely on `SNICallback` to refuse clients.
 
+### Secrets of a TLS connection
+
+`socket.exportKeyingMaterial(length, label[, context])` gives the value of RFC 5705
+(TLS 1.2) and RFC 8446 (TLS 1.3), the same at both ends and as in Node and OpenSSL.
+It works on the sockets of `tls` and `https`, of clients and servers.
+
+These have no value in Perry, because its TLS library does not give it out:
+
+- `getSession()`, `getFinished()` and `getPeerFinished()` return `undefined`, as
+  Node does before the handshake. A program that calls a method of the result
+  has to check it first.
+- The `session` option of `tls.connect` is ignored. `isSessionReused()` tells a client
+  whether its connection resumed a session, which an `https.Agent` does with its own;
+  a server always reads `false`.
+
 ### `http2.createSecureServer({ key, cert }, handler)`
 
 ```typescript,no-test

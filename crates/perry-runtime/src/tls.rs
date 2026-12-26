@@ -6,6 +6,7 @@
 mod algorithms;
 pub mod certificate;
 mod context_options;
+pub mod keying;
 mod roots;
 pub(crate) mod server_prototype;
 pub use server_prototype::{js_tls_server_get_data, js_tls_server_set_data};
@@ -94,7 +95,7 @@ pub struct TlsClientMetadata {
     pub peer_certificate: Vec<u8>,
     pub own_certificate: Vec<u8>,
     pub connected: bool,
-    pub session_supplied: bool,
+    pub session_reused: bool,
 }
 
 /// TLS facts belong to the actual Socket's ordinary hidden JS state.
@@ -148,8 +149,8 @@ pub fn tls_client_metadata(handle: i64) -> Option<TlsClientMetadata> {
         peer_certificate: bytes("peerCertificateDer"),
         own_certificate: bytes("ownCertificateDer"),
         connected,
-        session_supplied: JSValue::from_bits(
-            state_field(state.get_nanbox_f64(), "sessionSupplied").to_bits(),
+        session_reused: JSValue::from_bits(
+            state_field(state.get_nanbox_f64(), "sessionReused").to_bits(),
         )
         .to_bool(),
     })
@@ -530,16 +531,7 @@ pub unsafe extern "C" fn js_tls_client_record_start(
             .map(|obj| get_field(obj, "checkServerIdentity"))
             .unwrap_or_else(|| f64::from_bits(TAG_UNDEFINED)),
     );
-    let session_supplied = object_ptr(options.get_nanbox_f64()).is_some_and(|obj| {
-        let value = JSValue::from_bits(get_field(obj, "session").to_bits());
-        !value.is_undefined() && !value.is_null()
-    });
     set_rooted_object_field(&state, "checkServerIdentity", callback.get_nanbox_f64());
-    set_rooted_object_field(
-        &state,
-        "sessionSupplied",
-        f64::from_bits(JSValue::bool(session_supplied).bits()),
-    );
     set_rooted_object_field(
         &state,
         "encrypted",

@@ -47,7 +47,7 @@ use perry_ext_net::{Accepted, PeerIssuers, ServerTls};
 use perry_ffi::agent_post::{self, AgentJob};
 use perry_runtime::agent::current_agent;
 use perry_runtime::turnloop_net as tl;
-use perry_tls_session::TlsSession;
+use perry_tls_session::{exporter::ExportError, TlsSession};
 
 use super::{
     flow::Flow, liveness, push_tls_event, servers, sockets, tls_handle_ended,
@@ -414,6 +414,19 @@ fn on_accept(server_id: i64, socket_id: i64) {
 /// Whether the connection or listener of `handle` is not closed yet.
 pub(super) fn is_open(handle: i64) -> bool {
     tl::is_live(tl_id(handle)) || CONNS.with(|conns| conns.borrow().contains_key(&handle))
+}
+
+/// The keying material of an accepted connection.
+pub(super) fn export_keying_material(
+    socket_id: i64,
+    length: usize,
+    label: &[u8],
+    context: Option<&[u8]>,
+) -> Result<Vec<u8>, ExportError> {
+    with_conn(socket_id, |conn| {
+        conn.session.export_keying_material(length, label, context)
+    })
+    .unwrap_or(Err(ExportError::NotSecure))
 }
 
 #[cfg(test)]

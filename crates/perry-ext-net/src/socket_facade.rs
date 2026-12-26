@@ -21,7 +21,6 @@ pub unsafe extern "C" fn js_ext_net_set_tls_metadata(
     servername_len: usize,
     peer_certificate_cn_ptr: *const u8,
     peer_certificate_cn_len: usize,
-    session_id: u64,
 ) {
     unsafe {
         let scope = perry_ffi::TransientRootScope::enter();
@@ -63,13 +62,6 @@ pub unsafe extern "C" fn js_ext_net_set_tls_metadata(
             "peerCertificateCn",
             string(peer_certificate_cn_ptr, peer_certificate_cn_len),
         );
-        crate::payload_transport::own_set(
-            state.get(),
-            "session",
-            f64::from_bits(
-                JsValue::from_object_ptr(alloc_buffer(&session_id.to_be_bytes())).bits(),
-            ),
-        );
     }
 }
 
@@ -87,17 +79,6 @@ pub unsafe extern "C" fn js_ext_net_socket_tls_authorized(handle: i64) -> f64 {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_net_socket_tls_servername(handle: i64) -> f64 {
     tls_field(handle, "servername")
-}
-/// Non-null byte pointers must be readable for their paired length.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_ext_net_socket_tls_session(
-    handle: i64,
-) -> *mut perry_ffi::BufferHeader {
-    unsafe {
-        let bytes =
-            crate::jsvalue_to_socket_bytes(tls_field(handle, "session")).unwrap_or_default();
-        alloc_buffer(&bytes)
-    }
 }
 /// Non-null byte pointers must be readable for their paired length.
 #[unsafe(no_mangle)]

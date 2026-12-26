@@ -31,6 +31,8 @@
 
 use std::sync::Arc;
 
+use perry_tls_session::exporter::{ExportError, Exporter};
+
 use crate::server_tls::{Accepted, ServerTls};
 
 use turnloop_tls::rustls::{
@@ -145,6 +147,7 @@ pub struct TlsSession {
     accepted: Option<Arc<Accepted>>,
     /// What a client whose program judges the server's name asks it with.
     asked: Option<Box<Asked>>,
+    exporter: Exporter,
     buffers: Buffers,
     handshaking: bool,
     handshake_reported: bool,
@@ -170,14 +173,16 @@ impl TlsSession {
 
     /// A client session for `socket.upgradeToTLS` / `tls.connect`.
     pub fn client(
-        config: Arc<rustls::ClientConfig>,
+        mut config: Arc<rustls::ClientConfig>,
         server_name: rustls::pki_types::ServerName<'static>,
     ) -> Result<Self, String> {
+        let exporter = Exporter::client(&mut config);
         let conn = rustls::client::UnbufferedClientConnection::new(config, server_name.clone())
             .map_err(|e| node_message(&e))?;
         Ok(Self::with(
             Session::Client(Box::new(conn)),
             Some(server_name),
+            exporter,
         ))
     }
 
@@ -190,18 +195,24 @@ impl TlsSession {
     }
 
     /// A server session that vouches for no client.
-    pub(crate) fn server_over(config: Arc<rustls::ServerConfig>) -> Result<Self, String> {
+    pub(crate) fn server_over(mut config: Arc<rustls::ServerConfig>) -> Result<Self, String> {
+        let exporter = Exporter::server(&mut config);
         let conn = rustls::server::UnbufferedServerConnection::new(config)
             .map_err(|e| node_message(&e))?;
-        Ok(Self::with(Session::Server(Box::new(conn)), None))
+        Ok(Self::with(Session::Server(Box::new(conn)), None, exporter))
     }
 
-    fn with(session: Session, server_name: Option<rustls::pki_types::ServerName<'static>>) -> Self {
+    fn with(
+        session: Session,
+        server_name: Option<rustls::pki_types::ServerName<'static>>,
+        exporter: Exporter,
+    ) -> Self {
         Self {
             session,
             server_name,
             accepted: None,
             asked: None,
+            exporter,
             buffers: Buffers {
                 input: Vec::with_capacity(16 * 1024),
                 scratch: vec![0; SCRATCH_CAPACITY],
@@ -299,11 +310,25 @@ impl TlsSession {
 
     /// Negotiated suite names used by the ordinary Socket inspection surface.
     pub fn cipher_names(&self) -> Option<(String, String)> {
-        let suite = match &self.session {
+        Some(perry_tls_session::cipher_names(self.suite()?.suite()))
+    }
+
+    fn suite(&self) -> Option<rustls::SupportedCipherSuite> {
+        match &self.session {
             Session::Client(c) => c.negotiated_cipher_suite(),
             Session::Server(s) => s.negotiated_cipher_suite(),
-        }?;
-        Some(perry_tls_session::cipher_names(suite.suite()))
+        }
+    }
+
+    /// `socket.exportKeyingMaterial()`.
+    pub fn export_keying_material(
+        &self,
+        length: usize,
+        label: &[u8],
+        context: Option<&[u8]>,
+    ) -> Result<Vec<u8>, ExportError> {
+        let suite = self.suite().filter(|_| !self.handshaking);
+        self.exporter.export(suite, length, label, context)
     }
 
     pub fn peer_closed(&self) -> bool {
@@ -336,6 +361,9 @@ impl TlsSession {
             return;
         }
         b.input.extend_from_slice(ciphertext);
+        if self.is_client() {
+            self.exporter.server_sent(ciphertext);
+        }
     }
 
     /// Queue application data. It is encrypted as soon as the handshake allows,
@@ -362,7 +390,11 @@ impl TlsSession {
 
     /// Take the ciphertext that must be written to the socket.
     pub fn take_output(&mut self) -> Vec<u8> {
-        std::mem::take(&mut self.buffers.out)
+        let out = std::mem::take(&mut self.buffers.out);
+        if !self.is_client() {
+            self.exporter.server_sent(&out);
+        }
+        out
     }
 
     /// Whether any ciphertext is waiting to be written.

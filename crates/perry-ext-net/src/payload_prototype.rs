@@ -244,33 +244,22 @@ method0!(tls_protocol, |owner| {
     }
 });
 method0!(tls_session_reused, |owner| {
-    let state = socket::state(owner);
-    let set = |key| JsValue::from_bits(p::record_get(state, key).to_bits()).to_bool();
-    f64::from_bits(JsValue::from_bool(set("sessionReused") || set("sessionSupplied")).bits())
+    let reused = p::record_get(socket::state(owner), "sessionReused");
+    f64::from_bits(JsValue::from_bool(JsValue::from_bits(reused.to_bits()).to_bool()).bits())
 });
+// The TLS library does not give out its sessions.
 method0!(tls_session, |owner| {
-    let scope = TransientRootScope::enter();
-    let owner = scope.root_nanbox(owner);
-    let state = scope.root_nanbox(socket::state(owner.get()));
-    let session = scope.root_nanbox(p::record_get(state.get(), "session"));
-    if JsValue::from_bits(session.get().to_bits()).is_pointer() {
-        return session.get();
-    }
-    if !JsValue::from_bits(p::record_get(state.get(), "tlsConnected").to_bits()).to_bool()
-        || JsValue::from_bits(p::record_get(state.get(), "destroyed").to_bits()).to_bool()
-    {
-        return p::undefined();
-    }
-    let der = p::record_get(state.get(), "peerCertificateDer");
-    let bytes = crate::jsvalue_to_socket_bytes(der).unwrap_or_default();
-    if bytes.is_empty() {
-        p::undefined()
-    } else {
-        p::boxed_addr(perry_ffi::alloc_buffer(&bytes[..bytes.len().min(64)]) as i64)
-    }
+    socket::link(owner);
+    p::undefined()
 });
 unsafe extern "C" {
     fn js_tls_client_certificate(owner: i64, own: i32, detailed: f64) -> f64;
+    fn js_tls_client_export_keying_material(
+        owner: i64,
+        length: f64,
+        label: f64,
+        context: f64,
+    ) -> f64;
 }
 method1!(tls_peer_certificate, |owner, detailed| {
     socket::link(owner);
@@ -279,6 +268,15 @@ method1!(tls_peer_certificate, |owner, detailed| {
 method0!(tls_own_certificate, |owner| {
     socket::link(owner);
     unsafe { js_tls_client_certificate(p::raw_owner(owner), 1, p::undefined()) }
+});
+method3!(tls_export, |owner, length, label, context| {
+    socket::link(owner);
+    unsafe { js_tls_client_export_keying_material(p::raw_owner(owner), length, label, context) }
+});
+// The TLS library gives neither side's Finished message.
+method0!(tls_finished, |owner| {
+    socket::link(owner);
+    p::undefined()
 });
 unsafe extern "C" fn tls_upgrade(
     _: *const RawClosureHeader,
@@ -517,6 +515,8 @@ unsafe fn install_socket_tls(proto: &mut PayloadPrototype) {
         "getProtocol" => tls_protocol/0/0, "getCipher" => tls_cipher/0/0,
         "getPeerCertificate" => tls_peer_certificate/1/0, "getCertificate" => tls_own_certificate/0/0,
         "getSession" => tls_session/0/0, "isSessionReused" => tls_session_reused/0/0,
+        "exportKeyingMaterial" => tls_export/3/3, "getFinished" => tls_finished/0/0,
+        "getPeerFinished" => tls_finished/0/0,
         "upgradeToTLS" => tls_upgrade/2/2
     );
     getters!(proto;

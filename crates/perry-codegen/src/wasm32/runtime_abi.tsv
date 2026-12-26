@@ -1553,7 +1553,7 @@ js_ext_net_is_socket_address_handle	i32s	i64
 js_ext_net_is_socket_handle	i32s	i64
 js_ext_net_nm_install	void	
 js_ext_net_server_listen_args	f64	i64,ptr,usize
-js_ext_net_set_tls_metadata	void	i64,ptr,usize,ptr,usize,i64
+js_ext_net_set_tls_metadata	void	i64,ptr,usize,ptr,usize
 js_ext_net_socket_alloc	i64	f64
 js_ext_net_socket_connect	i64	f64,f64,f64
 js_ext_net_socket_emit	f64	i64,i64,ptr,usize
@@ -1576,7 +1576,6 @@ js_ext_net_socket_set_ref	void	i64,i32s
 js_ext_net_socket_tls_authorized	f64	i64
 js_ext_net_socket_tls_encrypted	f64	i64
 js_ext_net_socket_tls_servername	f64	i64
-js_ext_net_socket_tls_session	ptr	i64
 js_ext_net_socket_tls_session_reused	f64	i64
 js_ext_net_socket_write	f64	i64,i64
 js_ext_net_socket_write3	f64	i64,f64,f64,f64
@@ -4496,6 +4495,7 @@ js_tls_client_attach_socket_prototype	void	i64
 js_tls_client_certificate	f64	i64,i32s,f64
 js_tls_client_check_identity	f64	i64,f64,ptr
 js_tls_client_check_identity_from_metadata	f64	i64,ptr
+js_tls_client_export_keying_material	f64	i64,f64,f64,f64
 js_tls_client_is_connected	i32s	i64
 js_tls_client_preflight	i32s	f64,ptr,usize,f64,ptr
 js_tls_client_record_closed	void	i64
@@ -4516,6 +4516,7 @@ js_tls_hot_claim_slot	i32u	ptr,usize,usize
 js_tls_hot_claimed_slots	i32u	
 js_tls_identity_error	f64	ptr,usize,ptr,usize
 js_tls_is_secure_context	bool	f64
+js_tls_lend_exporter	void	ptr
 js_tls_lend_verifier	void	ptr,ptr
 js_tls_prepare_connect	void	
 js_tls_process_pending	i32s	

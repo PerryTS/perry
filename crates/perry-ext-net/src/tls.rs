@@ -473,12 +473,16 @@ fn system_root_store() -> Arc<rustls::RootCertStore> {
     root_store
 }
 
-/// Lends the runtime what `getPeerCertificate(true)` needs to know the issuers.
+/// Lends the runtime what `getPeerCertificate(true)` needs to know the issuers,
+/// and the exporter of a socket's connection.
 fn lend_verifier() {
     type SignedBy = unsafe extern "C" fn(*const u8, usize, *const u8, usize) -> i32;
+    type ExportKeyingMaterial =
+        unsafe extern "C" fn(f64, usize, *const u8, usize, *const u8, usize) -> f64;
     type IssuingRoot = unsafe extern "C" fn(*const u8, usize, i32, &mut *const u8) -> usize;
     unsafe extern "C" {
         fn js_tls_lend_verifier(signed_by: SignedBy, issuing_root: Option<IssuingRoot>);
+        fn js_tls_lend_exporter(export: ExportKeyingMaterial);
     }
     unsafe extern "C" fn signed_by(
         certificate: *const u8,
@@ -508,8 +512,11 @@ fn lend_verifier() {
         *root = found.map_or(std::ptr::null(), <[u8]>::as_ptr);
         found.map_or(0, <[u8]>::len)
     }
-    // SAFETY: both functions keep the contract of the runtime's types.
-    unsafe { js_tls_lend_verifier(signed_by, Some(issuing_root)) }
+    // SAFETY: the functions keep the contract of the runtime's types.
+    unsafe {
+        js_tls_lend_verifier(signed_by, Some(issuing_root));
+        js_tls_lend_exporter(crate::payload_tls::export_keying_material);
+    }
 }
 
 /// The certificates [`system_root_store`] was made from, of which it keeps only

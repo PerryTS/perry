@@ -1464,12 +1464,8 @@ pub(crate) fn end_closed(handle: i64) {
     }
 }
 
-/// The reader of the stream that a compat request gets its body from. The id of
-/// its response can name another one once the request is retired.
+/// The reader of the stream that a compat request gets its body from.
 fn source_of(im: &IncomingMessage) -> Option<i64> {
-    if im.retired {
-        return None;
-    }
     let response = perry_ffi::get_handle::<super::response::ServerResponse>(im.h2_response)?;
     crate::server::http2_server::server_stream::own_request(response.h2_stream)
 }
@@ -1793,6 +1789,8 @@ pub(crate) fn retire_incoming_message(handle: i64) {
             return;
         }
         im.destroyed = true;
+        // Only this field names the response's id, which is about to be reused.
+        im.h2_response = 0;
         if !im.aborted {
             im.complete = true;
             im.end_emitted = true;

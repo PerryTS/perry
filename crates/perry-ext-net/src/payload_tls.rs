@@ -7,6 +7,8 @@ use perry_ffi::turnloop_net as tl;
 use perry_ffi::{JsThis, JsValue, RawClosureHeader, TransientRootScope};
 use std::collections::VecDeque;
 
+use perry_tls_session::exporter::ExportError;
+
 unsafe extern "C" {
     fn js_is_truthy(value: f64) -> i32;
     fn js_queue_next_tick(callback: i64);
@@ -40,6 +42,14 @@ impl p::TlsSessionOps for crate::turnloop_tls::TlsSession {
     }
     fn failure(&self) -> Option<&str> {
         Self::failure(self)
+    }
+    fn export_keying_material(
+        &self,
+        length: usize,
+        label: &[u8],
+        context: Option<&[u8]>,
+    ) -> Result<Vec<u8>, ExportError> {
+        Self::export_keying_material(self, length, label, context)
     }
     fn other_host(&self) -> Option<crate::turnloop_tls::OtherHost> {
         Self::other_host(self)
@@ -162,6 +172,41 @@ fn layer_drive(link: OwnerLink) -> Option<fn(f64, bool)> {
         p::socket_ptr(link)
             .ok()
             .and_then(|payload| (*payload).ext.tls.as_ref().map(|layer| layer.drive))
+    }
+}
+
+/// The keying material of `owner`'s connection as a `Buffer`. Throws when it
+/// has none.
+///
+/// # Safety
+/// The pointers hold for their lengths; a null `context` is none.
+pub(crate) unsafe extern "C" fn export_keying_material(
+    owner: f64,
+    length: usize,
+    label: *const u8,
+    label_len: usize,
+    context: *const u8,
+    context_len: usize,
+) -> f64 {
+    // SAFETY: the caller's contract.
+    let (label, context) = unsafe {
+        (
+            std::slice::from_raw_parts(label, label_len),
+            (!context.is_null()).then(|| std::slice::from_raw_parts(context, context_len)),
+        )
+    };
+    let layer = p::socket_link(owner)
+        .and_then(|link| unsafe { p::socket_ptr(link) })
+        .ok()
+        .and_then(|payload| unsafe { (*payload).ext.tls.as_ref() });
+    let material = layer.map_or(Err(ExportError::NotSecure), |layer| {
+        layer.session.export_keying_material(length, label, context)
+    });
+    match material {
+        Ok(material) => p::boxed_addr(perry_ffi::alloc_buffer(&material) as i64),
+        Err(error) => {
+            perry_ffi::throw_with_code(error.message(), error.code(), perry_ffi::ErrorKind::Error)
+        }
     }
 }
 

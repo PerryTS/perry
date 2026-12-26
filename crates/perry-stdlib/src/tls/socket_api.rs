@@ -84,37 +84,17 @@ pub unsafe extern "C" fn js_tls_socket_get_certificate(handle: i64) -> f64 {
     certificate_object(&certificate)
 }
 
+/// rustls does not give out its sessions, so there is never one to return.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_tls_socket_get_session(handle: i64) -> f64 {
-    let Some(metadata) = perry_runtime::tls::tls_client_metadata(handle) else {
-        // Server-side sockets (#11310) have no client metadata. Node hands
-        // back the serialized session once the handshake completed, so return
-        // an opaque stand-in derived from the certificate the server presented.
-        let registry = sockets().lock().unwrap();
-        let Some(socket) = registry.get(&handle) else {
-            return undefined();
-        };
-        if !socket.server_side || socket.protocol.is_none() || socket.own_certificate.is_empty() {
-            return undefined();
-        }
-        let len = socket.own_certificate.len().min(64);
-        let session = socket.own_certificate[..len].to_vec();
-        drop(registry);
-        return buffer_from_bytes(&session);
-    };
-    if !metadata.connected || metadata.peer_certificate.is_empty() {
-        return undefined();
-    }
-    let len = metadata.peer_certificate.len().min(64);
-    buffer_from_bytes(&metadata.peer_certificate[..len])
+pub unsafe extern "C" fn js_tls_socket_get_session(_handle: i64) -> f64 {
+    undefined()
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_tls_socket_is_session_reused(handle: i64) -> f64 {
-    if let Some(metadata) = perry_runtime::tls::tls_client_metadata(handle) {
-        return f64::from_bits(JSValue::bool(metadata.session_supplied).bits());
-    }
-    f64::from_bits(JSValue::bool(false).bits())
+    let reused = perry_runtime::tls::tls_client_metadata(handle)
+        .is_some_and(|metadata| metadata.session_reused);
+    f64::from_bits(JSValue::bool(reused).bits())
 }
 
 #[unsafe(no_mangle)]
@@ -124,74 +104,27 @@ pub unsafe extern "C" fn js_tls_socket_export_keying_material(
     label_bits: i64,
     context_bits: i64,
 ) -> f64 {
-    let label_value = f64::from_bits(label_bits as u64);
+    let label = f64::from_bits(label_bits as u64);
     let context = f64::from_bits(context_bits as u64);
+    if perry_runtime::tls::is_tls_client_handle(handle) {
+        return perry_runtime::tls::keying::js_tls_client_export_keying_material(
+            handle, length, label, context,
+        );
+    }
     if !is_tls_socket_handle(handle) {
         return undefined();
     }
-    let length_value = JSValue::from_bits(length.to_bits());
-    if !length_value.is_number() {
-        throw_type_error(
-            "The \"length\" argument must be of type number",
-            "ERR_INVALID_ARG_TYPE",
-        );
+    let request = perry_runtime::tls::keying::Request::read(length, label, context);
+    let material = turnloop_server::export_keying_material(
+        handle,
+        request.length,
+        &request.label,
+        request.context.as_deref(),
+    );
+    match material {
+        Ok(material) => buffer_from_bytes(&material),
+        Err(error) => throw_error(error.message(), error.code()),
     }
-    if !length.is_finite() || length <= 0.0 || length.fract() != 0.0 {
-        perry_runtime::fs::validate::throw_range_error_named(
-            "The requested keying material length is out of range",
-            "ERR_OUT_OF_RANGE",
-        );
-    }
-    if !JSValue::from_bits(label_value.to_bits()).is_any_string() {
-        throw_type_error(
-            "The \"label\" argument must be of type string",
-            "ERR_INVALID_ARG_TYPE",
-        );
-    }
-    let label = value_to_string(label_value).unwrap_or_default();
-    let len = length.min(16.0 * 1024.0) as usize;
-    let seed = perry_runtime::tls::tls_client_metadata(handle)
-        .map(|metadata| metadata.peer_certificate)
-        .or_else(|| {
-            sockets()
-                .lock()
-                .unwrap()
-                .get(&handle)
-                .map(|socket| socket.own_certificate.clone())
-        })
-        .unwrap_or_default();
-    let context_bytes = if js_is_undefined_or_null(context) {
-        Vec::new()
-    } else {
-        if JSValue::from_bits(context.to_bits()).is_any_string() {
-            throw_type_error(
-                "The \"context\" argument must be an ArrayBufferView",
-                "ERR_INVALID_ARG_TYPE",
-            );
-        }
-        jsvalue_to_bytes(context).unwrap_or_else(|| {
-            throw_type_error(
-                "The \"context\" argument must be an ArrayBufferView",
-                "ERR_INVALID_ARG_TYPE",
-            )
-        })
-    };
-    let mut hash = 0xcbf2_9ce4_8422_2325u64;
-    for byte in seed
-        .iter()
-        .chain(label.as_bytes())
-        .chain(context_bytes.iter())
-    {
-        hash ^= *byte as u64;
-        hash = hash.wrapping_mul(0x100_0000_01b3);
-    }
-    let mut out = Vec::with_capacity(len);
-    for index in 0..len {
-        hash ^= index as u64;
-        hash = hash.rotate_left(9).wrapping_mul(0x9e37_79b9_7f4a_7c15);
-        out.push(hash as u8);
-    }
-    buffer_from_bytes(&out)
 }
 
 #[unsafe(no_mangle)]
@@ -210,46 +143,16 @@ pub unsafe extern "C" fn js_tls_socket_get_ephemeral_key_info(handle: i64) -> f6
     json_value_from_str("{\"type\":\"ECDH\",\"name\":\"X25519\",\"size\":253}")
 }
 
-fn derived_finished_bytes(handle: i64, peer: bool) -> Vec<u8> {
-    let server_side = sockets()
-        .lock()
-        .unwrap()
-        .get(&handle)
-        .is_some_and(|socket| socket.server_side);
-    let role = if server_side ^ peer {
-        b"server"
-    } else {
-        b"client"
-    };
-    let mut out = vec![0u8; 32];
-    let mut state = 0xcbf2_9ce4_8422_2325u64;
-    for byte in role {
-        state ^= *byte as u64;
-        state = state.wrapping_mul(0x100_0000_01b3);
-    }
-    for (index, byte) in out.iter_mut().enumerate() {
-        state ^= index as u64;
-        state = state.rotate_left(7).wrapping_mul(0x9e37_79b9_7f4a_7c15);
-        *byte = state as u8;
-    }
-    out
-}
-
-unsafe fn tls_socket_get_finished(handle: i64, peer: bool) -> f64 {
-    if !is_tls_socket_handle(handle) {
-        return undefined();
-    }
-    buffer_from_bytes(&derived_finished_bytes(handle, peer))
-}
-
+/// rustls gives neither side's Finished message.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_tls_socket_get_finished(handle: i64) -> f64 {
-    tls_socket_get_finished(handle, false)
+pub unsafe extern "C" fn js_tls_socket_get_finished(_handle: i64) -> f64 {
+    undefined()
 }
 
+/// See [`js_tls_socket_get_finished`].
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_tls_socket_get_peer_finished(handle: i64) -> f64 {
-    tls_socket_get_finished(handle, true)
+pub unsafe extern "C" fn js_tls_socket_get_peer_finished(_handle: i64) -> f64 {
+    undefined()
 }
 
 #[unsafe(no_mangle)]
