@@ -1895,7 +1895,8 @@ pub fn body_has_fixed_generator_state(body: &[perry_hir::Stmt]) -> bool {
     function_body_is_fixed_state_generator(body)
 }
 
-/// Whether the body needs the selected method's lexical function object.
+/// Whether the body needs the selected method's lexical function object. A
+/// resumable body assigns its home to a local declared before it.
 pub(crate) fn body_needs_method_owner(body: &[perry_hir::Stmt]) -> bool {
     body_has_fixed_generator_state(body)
         || body.iter().any(|s| {
@@ -1905,6 +1906,10 @@ pub(crate) fn body_needs_method_owner(body: &[perry_hir::Stmt]) -> bool {
                     init: Some(perry_hir::Expr::ClassMethodHome { .. }),
                     ..
                 }
+            ) || matches!(
+                s,
+                perry_hir::Stmt::Expr(perry_hir::Expr::LocalSet(_, value))
+                    if matches!(**value, perry_hir::Expr::ClassMethodHome { .. })
             )
         })
 }

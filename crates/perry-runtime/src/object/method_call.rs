@@ -953,7 +953,7 @@ pub unsafe extern "C-unwind" fn js_method_call_value(
     }
     let fptr = (fb & crate::value::POINTER_MASK) as usize;
     let rebinds = fb & !crate::value::POINTER_MASK == crate::value::POINTER_TAG
-        && crate::closure::is_closure_ptr(fptr)
+        && crate::closure::is_closure_bits(fb)
         && crate::closure::closure_reads_this_from_capture(
             fptr as *const crate::closure::ClosureHeader,
         );

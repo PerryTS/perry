@@ -3013,6 +3013,16 @@
       "name": "WARN_NULL_PTR_STATE"
     },
     {
+      "file": "crates/perry-runtime/src/object/field_get_set/class_object_props.rs",
+      "name": "EVALUATION_PROTOTYPE_SLOT",
+      "why": "A ShapeId and a slot number; no heap address."
+    },
+    {
+      "file": "crates/perry-runtime/src/object/field_get_set/ic_miss/private_evaluation_cache.rs",
+      "name": "EVALUATED_PROOF_CACHE",
+      "why": "Identity serials, a ShapeId, a class id, a slot number, a &'static str and the address of a name in the image; no heap address."
+    },
+    {
       "file": "crates/perry-runtime/src/object/field_get_set/ic_miss/private_member_access.rs",
       "name": "PRIVATE_METHOD_OWNER_HINT",
       "why": "RefCell<Option<(u32, String)>>: a declaring class_id plus an OWNED Rust String naming the private method. Neither field is, or is derived from, a heap address, so a copying collection cannot invalidate it and there is nothing for a scanner to visit."

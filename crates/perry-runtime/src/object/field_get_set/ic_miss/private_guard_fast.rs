@@ -441,6 +441,7 @@ unsafe fn private_field_site_word(
     object: *const ObjectHeader,
     shape_id: LayoutWord,
     class_id: u32,
+    evaluation_id: u64,
     name: &'static str,
 ) -> u64 {
     if (*object).class_id == NATIVE_MODULE_CLASS_ID || crate::object::overflow::has_overflow(object)
@@ -457,7 +458,7 @@ unsafe fn private_field_site_word(
     if keys.is_null() {
         return 0;
     }
-    let storage = private_storage_key_by_id(class_id, PRIVATE_TEMPLATE_EVALUATION_ID, name);
+    let storage = private_storage_key_by_id(class_id, evaluation_id, name);
     let Some(slot) = crate::object::keys_find_private_slot_by_bytes(
         keys.arr(),
         keys.count(),
@@ -504,7 +505,13 @@ unsafe fn private_field_site_publish(
     if shape_id != proof.shape_id {
         return;
     }
-    let word = private_field_site_word(object, shape_id, class_id, proof.name);
+    let word = private_field_site_word(
+        object,
+        shape_id,
+        class_id,
+        PRIVATE_TEMPLATE_EVALUATION_ID,
+        proof.name,
+    );
     if word != 0 {
         (*(site as *const std::sync::atomic::AtomicU64))
             .store(word, std::sync::atomic::Ordering::Relaxed);
@@ -544,6 +551,15 @@ fn private_field_site_check(
     );
 }
 
+/// The name a compiled access passes, empty for a null one.
+#[inline(always)]
+unsafe fn site_name<'a>(ptr: *const u8, len: u32) -> &'a [u8] {
+    if ptr.is_null() {
+        return &[];
+    }
+    std::slice::from_raw_parts(ptr, len as usize)
+}
+
 /// Miss of a compiled `recv.#x` read whose hit is the inline slot load
 /// (#11791): the brand check, then the by-name read of the field's storage
 /// key `key` (a heap string), which also resolves a fresh evaluation's
@@ -558,18 +574,34 @@ pub extern "C" fn js_private_field_site_get(
     site: *mut u64,
     key: f64,
 ) -> f64 {
+    let name = unsafe { site_name(field_name_ptr, field_name_len) };
+    if let Some(value) =
+        unsafe { evaluated_private_field_get(obj, brand_owner, declaring_class_id, name) }
+    {
+        return value;
+    }
     let scope = crate::gc::RuntimeHandleScope::new();
     let obj = scope.root_nanbox_f64(obj);
+    let brand_owner = scope.root_nanbox_f64(brand_owner);
     let key = scope.root_nanbox_f64(key);
     private_field_site_check(
         obj.get_nanbox_f64(),
-        brand_owner,
+        brand_owner.get_nanbox_f64(),
         declaring_class_id,
         field_name_ptr,
         field_name_len,
         0,
         site,
     );
+    unsafe {
+        evaluated_private_learn(
+            obj.get_nanbox_f64(),
+            brand_owner.get_nanbox_f64(),
+            declaring_class_id,
+            name,
+            true,
+        )
+    };
     let key_ptr = crate::value::js_get_string_pointer_unified(key.get_nanbox_f64())
         as *const crate::StringHeader;
     if let Some(holder) = unsafe { handle_private_holder(obj.get_nanbox_f64()) } {
@@ -593,19 +625,33 @@ pub extern "C" fn js_private_field_site_set(
     key: f64,
     value: f64,
 ) -> f64 {
+    let name = unsafe { site_name(field_name_ptr, field_name_len) };
+    if unsafe { evaluated_private_field_set(obj, brand_owner, declaring_class_id, name, value) } {
+        return value;
+    }
     let scope = crate::gc::RuntimeHandleScope::new();
     let obj = scope.root_nanbox_f64(obj);
+    let brand_owner = scope.root_nanbox_f64(brand_owner);
     let key = scope.root_nanbox_f64(key);
     let value = scope.root_nanbox_f64(value);
     private_field_site_check(
         obj.get_nanbox_f64(),
-        brand_owner,
+        brand_owner.get_nanbox_f64(),
         declaring_class_id,
         field_name_ptr,
         field_name_len,
         1,
         site,
     );
+    unsafe {
+        evaluated_private_learn(
+            obj.get_nanbox_f64(),
+            brand_owner.get_nanbox_f64(),
+            declaring_class_id,
+            name,
+            true,
+        )
+    };
     if let Some(holder) = unsafe { handle_private_holder(obj.get_nanbox_f64()) } {
         let key_ptr = crate::value::js_get_string_pointer_unified(key.get_nanbox_f64())
             as *const crate::StringHeader;
@@ -698,13 +744,38 @@ pub extern "C" fn js_private_method_guard(
         return obj;
     }
     let name = unsafe { std::slice::from_raw_parts(method_name_ptr, method_name_len as usize) };
+    if unsafe { evaluated_private_hit(obj, brand_owner, declaring_class_id, name, false) }.is_some()
+    {
+        return obj;
+    }
     if let Some(proof) =
         private_instance_access_is_proven(obj, brand_owner, declaring_class_id, name, 1)
     {
         unsafe { private_site_publish(declaring_class_id, site, proof) };
         return obj;
     }
-    private_guard_checked(obj, brand_owner, declaring_class_id, name, 1, 0, false, 0)
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let brand_owner = scope.root_nanbox_f64(brand_owner);
+    let obj = private_guard_checked(
+        obj,
+        brand_owner.get_nanbox_f64(),
+        declaring_class_id,
+        name,
+        1,
+        0,
+        false,
+        0,
+    );
+    unsafe {
+        evaluated_private_learn(
+            obj,
+            brand_owner.get_nanbox_f64(),
+            declaring_class_id,
+            name,
+            false,
+        )
+    };
+    obj
 }
 
 /// `site` layout for [`js_private_method_call`]: the vtable entry's function
@@ -746,7 +817,6 @@ pub unsafe extern "C-unwind" fn js_private_method_call(
     } else {
         None
     };
-    let _owner = PrivateHintBrandScope::new(owner);
     if func_ptr == 0 {
         let name = std::slice::from_raw_parts(method_name_ptr, method_name_len as usize);
         let Some(name) = intern_private_name(name) else {
@@ -755,6 +825,7 @@ pub unsafe extern "C-unwind" fn js_private_method_call(
         let Some((ptr, param_count, has_synthetic_arguments, has_rest)) =
             super::super::class_registry::class_method_slot_target(declaring_class_id, name)
         else {
+            let _owner = PrivateHintBrandScope::new(owner);
             return private_method_call_by_storage_name(
                 receiver,
                 declaring_class_id,
@@ -779,7 +850,6 @@ pub unsafe extern "C-unwind" fn js_private_method_call(
         }
     }
     let private_brand = owner
-        .and_then(|_| current_private_lexical_brand(declaring_class_id))
         .map(f64::from_bits)
         .or_else(|| private_receiver_evaluation_brand(receiver))
         .unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED));

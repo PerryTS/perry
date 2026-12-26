@@ -390,6 +390,16 @@ mod tests {
         assert!(crate::codegen::helpers::body_needs_explicit_method_owner(
             &body, true
         ));
+        let resumable = vec![perry_hir::Stmt::Expr(perry_hir::Expr::LocalSet(
+            1,
+            Box::new(perry_hir::Expr::ClassMethodHome {
+                class_name: "C".into(),
+                is_static: false,
+            }),
+        ))];
+        assert!(crate::codegen::helpers::body_needs_explicit_method_owner(
+            &resumable, true
+        ));
     }
 
     #[test]

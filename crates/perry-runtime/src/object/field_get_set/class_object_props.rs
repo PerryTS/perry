@@ -65,14 +65,65 @@ pub(crate) fn class_evaluation_prototype_class_id(ptr: usize) -> Option<u32> {
     }
 }
 
+const EVALUATION_PROTOTYPE_SHAPES: usize = 32;
+
+crate::perry_thread_local! {
+    /// The slot of [`CLASS_EVALUATION_PROTOTYPE_KEY`] in the class
+    /// objects of a ShapeId. A key's slot is a fact of the ShapeId, so an
+    /// entry never goes stale, and the slot itself is read on every use.
+    static EVALUATION_PROTOTYPE_SLOT: [std::cell::Cell<(LayoutWord, u32)>; EVALUATION_PROTOTYPE_SHAPES] =
+        const { [const { std::cell::Cell::new((LayoutWord(0), 0)) }; EVALUATION_PROTOTYPE_SHAPES] };
+}
+
+/// The evaluation prototype of class object `obj` when an earlier read left
+/// its slot in [`EVALUATION_PROTOTYPE_SLOT`].
+#[inline]
+unsafe fn known_evaluation_prototype(obj: *const ObjectHeader) -> Option<f64> {
+    let shape = crate::object::shapes::object_shape_stamp(obj);
+    let (known, slot) = EVALUATION_PROTOTYPE_SLOT
+        .with(|memos| memos[shape.0 as usize % EVALUATION_PROTOTYPE_SHAPES].get());
+    if known != shape || shape == LayoutWord(0) {
+        return None;
+    }
+    let value = class_object_slot(obj, slot);
+    value.is_pointer().then(|| f64::from_bits(value.bits()))
+}
+
+unsafe fn class_object_slot(obj: *const ObjectHeader, slot: u32) -> JSValue {
+    object_field_at_with_live(obj, slot, crate::object::object_live_slot_count(obj))
+}
+
+/// Remember where class object `obj` keeps `proto`, its evaluation prototype.
+unsafe fn note_evaluation_prototype_slot(obj: *const ObjectHeader, proto: f64) {
+    let shape = crate::object::shapes::object_shape_stamp(obj);
+    let keys = crate::object::object_keys(obj);
+    if shape == LayoutWord(0) || keys.is_null() || crate::object::overflow::has_overflow(obj) {
+        return;
+    }
+    let Some(index) =
+        crate::object::keys_find_slot_by_bytes(keys, keys.count(), CLASS_EVALUATION_PROTOTYPE_KEY)
+    else {
+        return;
+    };
+    let slot = keys.storage_slot(index);
+    if class_object_slot(obj, slot).bits() == proto.to_bits() {
+        EVALUATION_PROTOTYPE_SLOT
+            .with(|memos| memos[shape.0 as usize % EVALUATION_PROTOTYPE_SHAPES].set((shape, slot)));
+    }
+}
+
 /// Materialize the distinct prototype object created by one evaluation of a
 /// heap class expression/declaration. Template class ids still own dispatch,
 /// but observable method identity and private-name closures belong to the
 /// evaluation, not to that shared template.
 unsafe fn class_evaluation_prototype_value(obj: *const ObjectHeader) -> f64 {
+    if let Some(known) = known_evaluation_prototype(obj) {
+        return known;
+    }
     // The slot the template's recorded `EvaluationPrototype` transition put
     // it in, while the object still carries that transition's target shape.
     if let Some(existing) = super::class_object_template::recorded_evaluation_prototype(obj) {
+        note_evaluation_prototype_slot(obj, existing);
         return existing;
     }
     if let Some(existing) = super::super::class_registry::class_object_own_field_bytes(
@@ -81,6 +132,7 @@ unsafe fn class_evaluation_prototype_value(obj: *const ObjectHeader) -> f64 {
     )
     .filter(|value| value.to_bits() != crate::value::TAG_UNDEFINED)
     {
+        note_evaluation_prototype_slot(obj, existing);
         return existing;
     }
     let scope = crate::gc::RuntimeHandleScope::new();

@@ -711,8 +711,8 @@ pub(crate) unsafe fn is_class_object_with_header(
 /// `ptr` is a live `GC_TYPE_OBJECT` cell that has not been forwarded.
 #[inline(always)]
 unsafe fn object_shape_kind_is_class(ptr: *const u8) -> bool {
-    crate::object::shapes::object_shape_descriptor(ptr.cast())
-        .is_some_and(|shape| shape.object_kind == crate::object::shapes::ShapeObjectKind::Class)
+    crate::object::shapes::object_shape_record(ptr.cast())
+        .is_some_and(|shape| shape.kind_is(crate::object::shapes::ShapeObjectKind::Class))
 }
 
 /// #1789: f64-value form of [`is_class_object_ptr`] — true only for a
