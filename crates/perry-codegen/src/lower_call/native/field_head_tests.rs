@@ -40,10 +40,15 @@ fn push_ir(receiver: Expr) -> String {
 
 /// `function f(a) { return <receiver>.push(<argument>); }`
 fn push_ir_of(receiver: Expr, argument: Expr) -> String {
-    push_ir_with(receiver, argument, Default::default())
+    push_ir_with(receiver, vec![argument], Default::default())
 }
 
-fn push_ir_with(receiver: Expr, argument: Expr, facts: crate::ProgramFactsView) -> String {
+fn push_ir_with(receiver: Expr, args: Vec<Expr>, facts: crate::ProgramFactsView) -> String {
+    let method = if args.len() == 1 {
+        "push_single"
+    } else {
+        "push"
+    };
     let mut hir = HirModule::new("field_head_test");
     hir.functions.push(Function {
         byte_offset: 0,
@@ -66,8 +71,8 @@ fn push_ir_with(receiver: Expr, argument: Expr, facts: crate::ProgramFactsView) 
                 module: "array".to_string(),
                 class_name: None,
                 object: Some(Box::new(receiver)),
-                method: "push_single".to_string(),
-                args: vec![argument],
+                method: method.to_string(),
+                args,
                 byte_offset: 0,
             }),
             0,
@@ -185,23 +190,34 @@ fn definition<'ir>(ir: &'ir str, register: &str) -> (usize, &'ir str) {
     (at, ir[at..].lines().next().unwrap())
 }
 
-/// Back from `register` through the casts to the load it comes from: where
-/// the load stands, and what it loads.
-fn load_of<'ir>(ir: &'ir str, mut register: &'ir str) -> (usize, &'ir str) {
+/// Back from `register` through its casts: where the value is made, and how.
+fn origin<'ir>(ir: &'ir str, mut register: &'ir str) -> (usize, &'ir str) {
     loop {
         let (at, value) = definition(ir, register);
-        assert!(
-            !value.contains(" @"),
-            "the result of a call, not a load: {register} = {value}"
-        );
-        let operand = value.find('%').expect("an operand");
-        let end = value[operand..].find([' ', ',', ')']);
-        let operand = &value[operand..end.map_or(value.len(), |end| operand + end)];
-        if value.starts_with("load ") {
-            return (at, operand);
+        let made = ["load ", "phi "].iter().any(|op| value.starts_with(op));
+        if made || value.contains(" @") {
+            return (at, value);
         }
-        register = operand;
+        register = operand(value);
     }
+}
+
+fn operand(value: &str) -> &str {
+    let operand = &value[value.find('%').expect("an operand")..];
+    &operand[..operand.find([' ', ',', ')']).unwrap_or(operand.len())]
+}
+
+/// How a value is read from the slot that roots it.
+const ROOT_READ: &str = "load ptr addrspace(1), ptr %";
+
+/// Where the root that `register` comes from is read, and its slot.
+fn load_of<'ir>(ir: &'ir str, register: &'ir str) -> (usize, &'ir str) {
+    let (at, value) = origin(ir, register);
+    assert!(
+        value.starts_with(ROOT_READ),
+        "not read from a root: {register} is made by {value}"
+    );
+    (at, operand(value))
 }
 
 /// `f().#items.push(g(7))`: the argument may collect and move the object, so
@@ -257,45 +273,85 @@ fn the_head_is_read_again_after_every_link_and_only_there() {
     }
 }
 
-/// A push whose receiver the facts prove an Array has no test of it, and its
-/// arm lowers the arguments first. The field is read before an argument that
-/// may assign it, and the array is loaded from its root after it.
-#[test]
-fn a_proven_push_reads_the_field_before_an_argument_that_may_assign_it() {
+/// `a.items` as a read at a site whose `push` the facts prove the built-in on
+/// an Array: the push has no test of its receiver, and its arm lowers the
+/// arguments before the receiver.
+fn proven_push_ir(args: Vec<Expr>) -> String {
     use perry_hir::folded_call::{Site, SITE_ARRAY_MEMBER};
     const READ: u32 = 41;
     let mut receiver = field(Expr::LocalGet(0), "items");
     if let Expr::PropertyGet { byte_offset, .. } = &mut receiver {
         *byte_offset = READ;
     }
-    let facts = || {
-        let mut elision = crate::codegen::ElisionFacts::default();
-        let site = (Site::Recv(READ), "push".to_string());
-        elision.method_sites.insert(site, SITE_ARRAY_MEMBER);
-        crate::ProgramFactsView {
-            elision: std::sync::Arc::new(elision),
-            ..Default::default()
-        }
+    let mut elision = crate::codegen::ElisionFacts::default();
+    let site = (Site::Recv(READ), "push".to_string());
+    elision.method_sites.insert(site, SITE_ARRAY_MEMBER);
+    let facts = crate::ProgramFactsView {
+        elision: std::sync::Arc::new(elision),
+        ..Default::default()
     };
-    let ir = push_ir_with(
-        receiver.clone(),
-        call_with(vec![Expr::Number(7.0)]),
-        facts(),
-    );
+    let ir = push_ir_with(receiver, args, facts);
     assert!(!ir.contains("ownoverride.folded"), "the site is proven");
-    let body = &ir[ir.find("\ndefine ").unwrap()..];
+    ir[ir.find("\ndefine ").unwrap()..].to_string()
+}
+
+const APPEND: &str = "@js_array_push_f64(i64 ";
+
+/// The array each append of `body` takes, and where the append stands.
+fn appends(body: &str) -> Vec<(usize, &str)> {
+    let appends = body.match_indices(APPEND);
+    appends
+        .map(|(at, _)| (at, body[at + APPEND.len()..].split(',').next().unwrap()))
+        .collect()
+}
+
+/// The field is read before an argument that may assign it, and the array is
+/// loaded from its root after it.
+#[test]
+fn a_proven_push_reads_the_field_before_an_argument_that_may_assign_it() {
+    let body = proven_push_ir(vec![call_with(vec![Expr::Number(7.0)])]);
     let read_at = body.find(".handle").expect("the read of `items`");
     let argument_at = body.find("double 7.0").expect("the argument's call");
-    let push = "@js_array_push_f64(i64 ";
-    let push_at = body.find(push).expect("the append");
     assert!(read_at < argument_at, "the argument runs before the read");
-    assert!(argument_at < push_at);
-    let array = body[push_at + push.len()..].split(',').next().unwrap();
-    let (loaded_at, _) = load_of(body, array);
+    let [(append_at, array)] = appends(&body)[..] else {
+        panic!("one append:\n{body}");
+    };
+    let (loaded_at, _) = load_of(&body, array);
     assert!(argument_at < loaded_at, "loaded before the argument ran");
+    assert!(loaded_at < append_at);
+}
 
-    // An argument that cannot tell needs no root: the read follows it.
-    let ir = push_ir_with(receiver, Expr::Number(7.0), facts());
-    assert!(!ir.contains("ownoverride.folded"), "the site is proven");
-    assert_eq!(ir.matches("@js_array_push_f64(i64 ").count(), 1);
+/// `a.items.push(1, g(7))`: only the last argument may assign the field. The
+/// first append takes the array from its root after that call, the second the
+/// head the first returned.
+#[test]
+fn a_proven_push_loads_its_array_after_the_last_of_several_arguments() {
+    let body = proven_push_ir(vec![Expr::Number(1.0), call_with(vec![Expr::Number(7.0)])]);
+    let read_at = body.find(".handle").expect("the read of `items`");
+    let argument_at = body.find("double 7.0").expect("the argument's call");
+    assert!(read_at < argument_at, "the argument runs before the read");
+    let [(first_at, first), (_, second)] = appends(&body)[..] else {
+        panic!("two appends:\n{body}");
+    };
+    let (loaded_at, _) = load_of(&body, first);
+    assert!(
+        argument_at < loaded_at,
+        "loaded before the last argument ran"
+    );
+    assert!(loaded_at < first_at);
+    let (made_at, made) = origin(&body, second);
+    assert!(made.contains(APPEND), "not the head of the first: {made}");
+    assert_eq!(made_at + made.find(APPEND).unwrap(), first_at);
+}
+
+/// An argument that cannot tell: the append takes the array as the field's
+/// read made it, no root is read between them.
+#[test]
+fn a_proven_push_holds_no_array_for_a_constant() {
+    let body = proven_push_ir(vec![Expr::Number(7.0)]);
+    let [(_, array)] = appends(&body)[..] else {
+        panic!("one append:\n{body}");
+    };
+    let (_, made) = origin(&body, array);
+    assert!(!made.starts_with(ROOT_READ), "held for a constant: {made}");
 }
