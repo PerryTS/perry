@@ -2,6 +2,7 @@
 //! named chains.
 
 use super::super::*;
+use super::of_module;
 
 pub(super) fn propagate<'a>(
     ctx: &CompilationContext,
@@ -20,12 +21,11 @@ pub(super) fn propagate<'a>(
                             resolve_import_with_context(source, path, &ctx)
                         {
                             let source_path_str = resolved_source.to_string_lossy().to_string();
-                            for ((src_path, class_name), class) in exported_classes.iter() {
-                                if src_path == &source_path_str {
-                                    let key = (path_str.clone(), class_name.clone());
-                                    if !exported_classes.contains_key(&key) {
-                                        new_entries.push((key, *class));
-                                    }
+                            for (class_name, class) in of_module(exported_classes, &source_path_str)
+                            {
+                                let key = (path_str.clone(), class_name.clone());
+                                if !exported_classes.contains_key(&key) {
+                                    new_entries.push((key, *class));
                                 }
                             }
                         }
@@ -39,12 +39,11 @@ pub(super) fn propagate<'a>(
                             resolve_import_with_context(source, path, &ctx)
                         {
                             let source_path_str = resolved_source.to_string_lossy().to_string();
-                            for ((src_path, class_name), class) in exported_classes.iter() {
-                                if src_path == &source_path_str && class_name == imported {
-                                    let key = (path_str.clone(), exported.clone());
-                                    if !exported_classes.contains_key(&key) {
-                                        new_entries.push((key, *class));
-                                    }
+                            let source_key = (source_path_str, imported.clone());
+                            if let Some(class) = exported_classes.get(&source_key) {
+                                let key = (path_str.clone(), exported.clone());
+                                if !exported_classes.contains_key(&key) {
+                                    new_entries.push((key, *class));
                                 }
                             }
                         }
