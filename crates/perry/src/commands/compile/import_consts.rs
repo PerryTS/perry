@@ -13,6 +13,7 @@
 //! (what an exporter offers, the rewrite) are
 //! `perry_transform::module_const_fold`.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -22,6 +23,7 @@ use perry_transform::module_const_fold::{
 };
 
 use super::import_cycles::{export_source, import_target, source_target, ImportGraph, Target};
+use super::kept_answers::{Asked, KeptAnswers, Request};
 use super::CompilationContext;
 
 /// Reads folded and the modules they are in.
@@ -51,42 +53,143 @@ pub(super) fn owners(ctx: &CompilationContext, path: &Path) -> Vec<(String, Stri
 }
 
 /// Every module's import bindings, resolved over the program.
-pub(super) struct ProgramScopes(BTreeMap<PathBuf, Scope>);
+pub(super) struct ProgramScopes {
+    /// The modules in path order; a [`Scope`] names one by its position.
+    paths: Vec<PathBuf>,
+    scopes: Vec<Scope>,
+}
 
 impl ProgramScopes {
     pub(super) fn of(ctx: &CompilationContext) -> Self {
-        Self(
-            ctx.native_modules
+        let position: HashMap<&Path, usize> = (ctx.native_modules.keys())
+            .enumerate()
+            .map(|(position, path)| (path.as_path(), position))
+            .collect();
+        Self {
+            paths: ctx.native_modules.keys().cloned().collect(),
+            scopes: ctx
+                .native_modules
                 .iter()
-                .map(|(path, module)| (path.clone(), Scope::of(ctx, path, module)))
+                .map(|(path, module)| Scope::of(ctx, &position, path, module))
                 .collect(),
-        )
+        }
     }
 
+    pub(super) fn exports(&self) -> ProgramExports<'_> {
+        ProgramExports {
+            program: self,
+            answers: RefCell::default(),
+        }
+    }
+}
+
+/// The exports of [`ProgramScopes`], each name resolved once.
+pub(super) struct ProgramExports<'a> {
+    program: &'a ProgramScopes,
+    answers: RefCell<KeptAnswers<(usize, &'a str), Resolution<'a>>>,
+}
+
+impl<'a> ProgramExports<'a> {
     /// The module and the local name there that import binding `local` of
     /// `path` names, when ResolveExport finds exactly one.
-    pub(super) fn import(&self, path: &Path, local: &str) -> Option<(&Path, &str)> {
-        let (source, imported) = self.0.get(path)?.imports.get(local)?;
-        match resolve_export(&self.0, source.as_ref()?, imported, &mut HashSet::new()) {
-            Resolution::Binding(owner, name) => Some((owner, name)),
+    pub(super) fn import(&self, path: &Path, local: &str) -> Option<(&'a Path, &'a str)> {
+        let paths = &self.program.paths;
+        let module = paths.binary_search_by(|p| p.as_path().cmp(path)).ok()?;
+        let (source, imported) = self.program.scopes[module].imports.get(local)?;
+        self.binding((*source)?, imported)
+    }
+
+    fn binding(&self, module: usize, name: &'a str) -> Option<(&'a Path, &'a str)> {
+        match self.resolve(module, name, None) {
+            Resolution::Binding(owner, name) => Some((&self.program.paths[owner], name)),
             Resolution::Missing | Resolution::Unclear => None,
         }
+    }
+
+    /// ResolveExport (ECMA-262 16.2.1.7.2.2): an explicit export first, then
+    /// every `export *`, which must agree on one binding and never supplies
+    /// `default`.
+    fn resolve(
+        &self,
+        module: usize,
+        name: &'a str,
+        mut asking: Option<&mut Request>,
+    ) -> Resolution<'a> {
+        let scope = &self.program.scopes[module];
+        if (scope.stars.is_empty() || name == "default") && !scope.exports.contains_key(name) {
+            return Resolution::Missing;
+        }
+        let key = (module, name);
+        let asked = self.answers.borrow_mut().ask(key, asking.as_deref_mut());
+        let mut request = match asked {
+            Asked::Known(answer) => return answer,
+            Asked::Circular => return Resolution::Missing,
+            Asked::New(request) => request,
+        };
+        let answer = self.compute(module, scope, name, &mut request);
+        let mut answers = self.answers.borrow_mut();
+        answers.finish(key, request, &answer, asking);
+        answer
+    }
+
+    fn compute(
+        &self,
+        module: usize,
+        scope: &'a Scope,
+        name: &'a str,
+        request: &mut Request,
+    ) -> Resolution<'a> {
+        match scope.exports.get(name) {
+            Some(Exported::Local(local)) => {
+                // A local name that is an import binding names the binding that
+                // import resolves to.
+                return match scope.imports.get(local) {
+                    Some((Some(source), imported)) => {
+                        self.resolve(*source, imported, Some(request))
+                    }
+                    Some((None, _)) => Resolution::Unclear,
+                    None => Resolution::Binding(module, local),
+                };
+            }
+            Some(Exported::From(Some(source), imported)) => {
+                return self.resolve(*source, imported, Some(request));
+            }
+            Some(Exported::From(None, _) | Exported::Unclear) => return Resolution::Unclear,
+            None => {}
+        }
+        let mut found = Resolution::Missing;
+        for star in &scope.stars {
+            let Some(source) = star else {
+                return Resolution::Unclear;
+            };
+            match self.resolve(*source, name, Some(&mut *request)) {
+                Resolution::Missing => {}
+                Resolution::Unclear => return Resolution::Unclear,
+                binding => {
+                    if found != Resolution::Missing && found != binding {
+                        return Resolution::Unclear;
+                    }
+                    found = binding;
+                }
+            }
+        }
+        found
     }
 }
 
 /// `entry` offers no literal: its evaluation state is not one an importer's
 /// start can ask for, and whoever imports it is on a cycle with it.
 pub(super) fn fold(ctx: &mut CompilationContext, entry: &Path) -> Folded {
-    let ProgramScopes(scopes) = ProgramScopes::of(ctx);
+    let program = ProgramScopes::of(ctx);
+    let exports = program.exports();
 
     // Importer -> (local name, exporting module, the binding's name there).
     let mut reads: BTreeMap<&Path, Vec<(&str, &Path, &str)>> = BTreeMap::new();
     let mut wanted: BTreeMap<&Path, HashSet<String>> = BTreeMap::new();
-    for (path, scope) in &scopes {
+    for (path, scope) in program.paths.iter().zip(&program.scopes) {
         for (local, (source, imported)) in &scope.imports {
             let Some(source) = source else { continue };
-            let found = resolve_export(&scopes, source, imported, &mut HashSet::new());
-            if let Resolution::Binding(owner, name) = found {
+            if let Some((owner, name)) = exports.binding(*source, imported) {
                 wanted.entry(owner).or_default().insert(name.to_string());
                 reads.entry(path).or_default().push((local, owner, name));
             }
@@ -154,25 +257,30 @@ pub(super) fn fold(ctx: &mut CompilationContext, entry: &Path) -> Folded {
 #[derive(Default)]
 struct Scope {
     /// Local name -> (source, imported name).
-    imports: BTreeMap<String, (Option<PathBuf>, String)>,
+    imports: BTreeMap<String, (Option<usize>, String)>,
     /// Exported name -> what the module itself says it is. Two different
     /// entries for one name leave it `Unclear`.
     exports: HashMap<String, Exported>,
     /// The `export * from` sources.
-    stars: Vec<Option<PathBuf>>,
+    stars: Vec<Option<usize>>,
 }
 
 #[derive(Clone, PartialEq)]
 enum Exported {
     Local(String),
-    From(Option<PathBuf>, String),
+    From(Option<usize>, String),
     Unclear,
 }
 
 impl Scope {
-    fn of(ctx: &CompilationContext, path: &Path, module: &perry_hir::Module) -> Self {
+    fn of(
+        ctx: &CompilationContext,
+        position: &HashMap<&Path, usize>,
+        path: &Path,
+        module: &perry_hir::Module,
+    ) -> Self {
         let in_program = |target| match target {
-            Target::Module(path) => Some(path),
+            Target::Module(path) => position.get(path.as_path()).copied(),
             Target::Outside | Target::Unknown => None,
         };
         let mut scope = Scope::default();
@@ -215,74 +323,39 @@ impl Scope {
     }
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Resolution<'a> {
     /// The exporting module and the binding's name in it.
-    Binding(&'a Path, &'a str),
+    Binding(usize, &'a str),
     /// No export of that name (or a circular request for it).
     Missing,
     /// Ambiguous, a namespace, or a module outside the program: no literal.
     Unclear,
 }
 
-/// ResolveExport (ECMA-262 16.2.1.7.2.2): an explicit export first, then every
-/// `export *`, which must agree on one binding and never supplies `default`.
-fn resolve_export<'a>(
-    scopes: &'a BTreeMap<PathBuf, Scope>,
-    path: &'a Path,
-    name: &'a str,
-    seen: &mut HashSet<(&'a Path, &'a str)>,
-) -> Resolution<'a> {
-    if !seen.insert((path, name)) {
-        return Resolution::Missing;
-    }
-    let Some(scope) = scopes.get(path) else {
-        return Resolution::Unclear;
-    };
-    match scope.exports.get(name) {
-        Some(Exported::Local(local)) => {
-            // A local name that is an import binding names the binding that
-            // import resolves to.
-            return match scope.imports.get(local) {
-                Some((Some(source), imported)) => resolve_export(scopes, source, imported, seen),
-                Some((None, _)) => Resolution::Unclear,
-                None => Resolution::Binding(path, local),
-            };
-        }
-        Some(Exported::From(Some(source), imported)) => {
-            return resolve_export(scopes, source, imported, seen);
-        }
-        Some(Exported::From(None, _) | Exported::Unclear) => return Resolution::Unclear,
-        None => {}
-    }
-    if name == "default" {
-        return Resolution::Missing;
-    }
-    let mut found = Resolution::Missing;
-    for star in &scope.stars {
-        let Some(source) = star else {
-            return Resolution::Unclear;
-        };
-        match resolve_export(scopes, source, name, seen) {
-            Resolution::Missing => {}
-            Resolution::Unclear => return Resolution::Unclear,
-            binding => {
-                if found != Resolution::Missing && found != binding {
-                    return Resolution::Unclear;
-                }
-                found = binding;
-            }
-        }
-    }
-    found
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn scopes(list: Vec<(&str, Scope)>) -> BTreeMap<PathBuf, Scope> {
-        list.into_iter().map(|(p, s)| (p.into(), s)).collect()
+    /// Modules by name; a scope names another by its place in `MODULES`.
+    const MODULES: [&str; 11] = [
+        "again", "barrel", "conflict", "diamond", "explicit", "hop", "loop_a", "loop_b", "m", "n",
+        "n_only",
+    ];
+
+    fn at(name: &str) -> usize {
+        MODULES.iter().position(|m| *m == name).unwrap()
+    }
+
+    fn program(list: Vec<(&str, Scope)>) -> ProgramScopes {
+        let mut scopes: Vec<Scope> = MODULES.iter().map(|_| Scope::default()).collect();
+        for (name, scope) in list {
+            scopes[at(name)] = scope;
+        }
+        ProgramScopes {
+            paths: MODULES.iter().map(PathBuf::from).collect(),
+            scopes,
+        }
     }
 
     fn scope(exports: &[(&str, Exported)], stars: &[&str]) -> Scope {
@@ -290,7 +363,7 @@ mod tests {
         for (name, entry) in exports {
             scope.export(name, entry.clone());
         }
-        scope.stars = stars.iter().map(|s| Some(s.into())).collect();
+        scope.stars = stars.iter().map(|s| Some(at(s))).collect();
         scope
     }
 
@@ -299,23 +372,15 @@ mod tests {
     }
 
     fn from(path: &str, name: &str) -> Exported {
-        Exported::From(Some(path.into()), name.into())
-    }
-
-    fn resolve<'a>(
-        s: &'a BTreeMap<PathBuf, Scope>,
-        path: &'a str,
-        name: &'a str,
-    ) -> Resolution<'a> {
-        resolve_export(s, Path::new(path), name, &mut HashSet::new())
+        Exported::From(Some(at(path)), name.into())
     }
 
     #[test]
     fn exports_resolve_as_the_specification_does() {
         let mut hop = scope(&[("viaImport", local("arrived"))], &[]);
         hop.imports
-            .insert("arrived".into(), (Some("m".into()), "K".into()));
-        let s = scopes(vec![
+            .insert("arrived".into(), (Some(at("m")), "K".into()));
+        let s = program(vec![
             (
                 "m",
                 scope(&[("K", local("k")), ("default", local("default"))], &[]),
@@ -330,26 +395,41 @@ mod tests {
             ("loop_b", scope(&[], &["loop_a"])),
             ("hop", hop),
         ]);
-        let m = Resolution::Binding(Path::new("m"), "k");
-        let n = Resolution::Binding(Path::new("n"), "n");
-        assert_eq!(resolve(&s, "diamond", "K"), m);
-        assert_eq!(resolve(&s, "diamond", "default"), Resolution::Missing);
-        assert_eq!(resolve(&s, "conflict", "K"), Resolution::Unclear);
-        assert_eq!(resolve(&s, "conflict", "N"), n);
-        assert_eq!(resolve(&s, "explicit", "K"), n);
-        assert_eq!(resolve(&s, "loop_b", "K"), m);
-        assert_eq!(resolve(&s, "hop", "viaImport"), m);
+        let m = Resolution::Binding(at("m"), "k");
+        let n = Resolution::Binding(at("n"), "n");
+        let mut expected = vec![
+            ("diamond", "K", m),
+            ("diamond", "default", Resolution::Missing),
+            ("conflict", "K", Resolution::Unclear),
+            ("conflict", "N", n),
+            ("explicit", "K", n),
+            ("loop_a", "K", m),
+            ("loop_b", "K", m),
+            ("loop_a", "none", Resolution::Missing),
+            ("loop_b", "none", Resolution::Missing),
+            ("hop", "viaImport", m),
+        ];
+        // Whatever was asked before.
+        for _ in 0..expected.len() {
+            let exports = s.exports();
+            for (module, name, resolution) in &expected {
+                let found = exports.resolve(at(module), name, None);
+                assert_eq!(found, *resolution, "{module} {name}");
+            }
+            expected.rotate_left(1);
+        }
     }
 
     #[test]
     fn a_star_over_an_unknown_module_is_unclear() {
         let mut outside = scope(&[], &["m"]);
         outside.stars.push(None);
-        let s = scopes(vec![
+        let s = program(vec![
             ("m", scope(&[("K", local("k"))], &[])),
             ("barrel", outside),
         ]);
-        assert_eq!(resolve(&s, "barrel", "K"), Resolution::Unclear);
+        let found = s.exports().resolve(at("barrel"), "K", None);
+        assert_eq!(found, Resolution::Unclear);
     }
 
     /// Compiles `modules` as far as the fold, the first one being the entry.
