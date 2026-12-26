@@ -415,6 +415,45 @@ pub(crate) fn encode_3byte_wtf8(unit: u16) -> [u8; 3] {
     ]
 }
 
+/// The UTF-16 code units of a string value, copied out of the heap; none for
+/// any other value.
+pub(crate) fn code_units(value: f64) -> Vec<u16> {
+    super::with_string_value_bytes(value, |bytes| {
+        let mut units = Vec::with_capacity(bytes.len());
+        if bytes.is_ascii() {
+            units.extend(bytes.iter().map(|&byte| u16::from(byte)));
+            return units;
+        }
+        let mut at = 0;
+        while at < bytes.len() {
+            let (advance, count, point) = crate::string::wtf8_step(bytes, at);
+            match count {
+                0 => {}
+                1 => units.push(point as u16),
+                _ => {
+                    let point = point.wrapping_sub(0x1_0000);
+                    units.push(0xD800 | ((point >> 10) & 0x3FF) as u16);
+                    units.push(0xDC00 | (point & 0x3FF) as u16);
+                }
+            }
+            at += advance;
+        }
+        units
+    })
+    .unwrap_or_default()
+}
+
+/// The string of the one code unit `unit` as a value, as `s[i]` gives it. An
+/// ASCII unit does not allocate.
+pub(crate) fn code_unit_value(unit: u16) -> f64 {
+    match u8::try_from(unit) {
+        Ok(byte) if byte.is_ascii() => {
+            f64::from_bits(crate::value::JSValue::short_string_unchecked(&[byte]).bits())
+        }
+        _ => crate::value::js_nanbox_string(string_from_code_unit(unit) as i64),
+    }
+}
+
 /// Build a fresh string holding exactly one UTF-16 code unit. Lone surrogates
 /// (`0xD800..=0xDFFF`) are encoded as WTF-8 and the result is flagged
 /// `HAS_LONE_SURROGATES` (so `isWellFormed()` / `JSON.stringify` see them);
