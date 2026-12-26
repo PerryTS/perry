@@ -88,3 +88,22 @@ fn non_constructor_kind_is_keyed_by_body_not_blanket() {
     ));
     assert!(!crate::object::builtin_closure_is_non_constructable(0));
 }
+
+/// ECMA-262 27.2.5.4.1: a handler that is not callable counts as absent.
+#[test]
+fn only_a_function_is_a_handler() {
+    use super::then::arg_to_closure;
+    let _lock = crate::gc::global_side_table_test_lock();
+    let (resolve, _) = make_resolving_functions(js_promise_new());
+    let function = js_nanbox_pointer(resolve as i64);
+    assert_eq!(arg_to_closure(function), resolve as *const ClosureHeader);
+    let object = js_nanbox_pointer(crate::object::js_object_alloc(0, 1) as i64);
+    for other in [
+        object,
+        1e300,
+        5.0,
+        f64::from_bits(crate::value::TAG_UNDEFINED),
+    ] {
+        assert!(arg_to_closure(other).is_null());
+    }
+}
