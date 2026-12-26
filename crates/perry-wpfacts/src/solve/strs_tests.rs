@@ -736,3 +736,78 @@ fn headed_product_key_never_meets_a_read_of_another_head() {
     let control = meets(true);
     assert!(control[..3].iter().all(|&n| n > 0), "{control:?}");
 }
+
+// An entry's key reads back as it was written, for digits of every value.
+#[test]
+fn excluded_set_key_reads_back() {
+    let mut m = Model::default();
+    for e in [
+        1,
+        0xf,
+        !0,
+        0x0123_4567_89ab_cdef_fedc_ba98_7654_3210,
+        1 << 127,
+    ] {
+        for (p, s) in [("", "x"), ("p\u{e9}", ""), ("0123456789abcdef", "\u{1}s")] {
+            let a = m.pfx_excl_atom(p, e, s);
+            assert_eq!(m.atom_pfx_excl(a), Some((p, e, s)));
+            assert_eq!(
+                m.atoms[a as usize],
+                format!("{PFXEXCL_MARK}{e:032x}{:08x}{p}{s}", p.len())
+            );
+        }
+    }
+    assert_eq!(read_hex("0g"), None);
+    assert_eq!(
+        ascii_mask("a\u{e9}\u{1f600}\u{7f}\0"),
+        1 << 97 | 1 << 127 | 1
+    );
+}
+
+// Sums of large sets: a copy of a sum, the sum after its left operand grew,
+// and one whose right operand holds another value beside the same set give
+// what a model that computed nothing before gives.
+#[test]
+fn large_sums_are_the_same_after_earlier_ones() {
+    // The spellings of `left + right`: `n` entries of 7 excluded sets, and
+    // two constants, with `undefined` beside them when `undef`.
+    let sum = |m: &mut Model, n: usize, undef: bool, flip: bool| {
+        let mut atoms: Vec<_> = (0..n)
+            .map(|i| m.pfx_excl_atom("head", !(1u128 << (65 + i % 7)), &format!("{i:03}")))
+            .collect();
+        if flip {
+            // On the right: any string of no newline, which holds the rest.
+            atoms.extend(m.excl_atom(1 << 10, ""));
+        }
+        let big = model_node(m, atoms, prim::STR);
+        let (x, y) = (m.atom("A;"), m.atom("z"));
+        let extra = if undef { prim::UNDEF } else { 0 };
+        let small = model_node(m, vec![x, y], prim::STR | extra);
+        let (l, r) = if flip { (small, big) } else { (big, small) };
+        let (s, gated) = m.plus_strs(l, r, [false; 2]);
+        assert!(s >= STRS_SET0 && !gated);
+        let mut out: Vec<_> = m
+            .str_atoms(s)
+            .iter()
+            .map(|&a| m.atoms[a as usize].clone())
+            .collect();
+        out.sort();
+        out
+    };
+    let mut used = Model::default();
+    for flip in [false, true] {
+        for (n, undef) in [
+            (300, false),
+            (300, false),
+            (400, false),
+            (400, true),
+            (300, true),
+        ] {
+            let fresh = sum(&mut Model::default(), n, undef, flip);
+            assert_eq!(sum(&mut used, n, undef, flip), fresh, "{n} {undef} {flip}");
+        }
+    }
+    // The memo answered: the first case has one result for its two sums.
+    assert!(used.sum_memo.sums.values().all(|v| v.len() <= 2));
+    assert!(!used.sum_memo.sums.is_empty() && !used.sum_memo.parts.is_empty());
+}

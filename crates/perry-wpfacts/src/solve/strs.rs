@@ -67,7 +67,9 @@ pub(crate) fn ascii_mask(s: &str) -> u128 {
 /// written.
 fn push_hex(out: &mut String, v: u128, digits: u32) {
     for i in (0..digits).rev() {
-        out.push(char::from(b"0123456789abcdef"[(v >> (4 * i)) as usize & 15]));
+        out.push(char::from(
+            b"0123456789abcdef"[(v >> (4 * i)) as usize & 15],
+        ));
     }
 }
 
@@ -2438,8 +2440,7 @@ impl Model {
         // the set itself).
         let class = self.strs_class(strs);
         if class & SET_SPAN == 0
-            && (class & SET_ENTRY != 0
-                || strs & STRS_RUN != 0 && self.str_atoms(strs).len() > 1)
+            && (class & SET_ENTRY != 0 || strs & STRS_RUN != 0 && self.str_atoms(strs).len() > 1)
         {
             return None;
         }
