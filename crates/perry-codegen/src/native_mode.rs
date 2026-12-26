@@ -152,7 +152,35 @@ pub fn emit(module: &NativeModule, triple: &str) -> String {
         None => {}
     }
     out.push_str(DECLARATIONS);
+    let frame_pointer = match frame_pointer(triple) {
+        Some(kept) => format!(" \"frame-pointer\"=\"{kept}\""),
+        None => String::new(),
+    };
+    let _ = writeln!(
+        out,
+        "attributes #0 = {{ nounwind null_pointer_is_valid \"no-builtin-calloc\"{frame_pointer} }}\n\
+         attributes #1 = {{ nounwind }}"
+    );
     out
+}
+
+/// Where a function keeps the frame pointer: where clang keeps it at `-O2` for
+/// the same target, so a function has the instructions of the same function in
+/// C, and a profiler or a crash trace finds its frame where it finds one of C.
+/// `None` where clang keeps none.
+fn frame_pointer(triple: &str) -> Option<&'static str> {
+    let is_arm64 = triple.starts_with("aarch64") || triple.starts_with("arm64");
+    if is_arm64 && triple.contains("-windows") {
+        // No frame, but nothing else is kept in the register.
+        Some("reserved")
+    } else if is_arm64 || triple.contains("-android") {
+        // In a function that calls another one.
+        Some("non-leaf-no-reserve")
+    } else if triple.contains("-apple-") {
+        Some("all")
+    } else {
+        None
+    }
 }
 
 /// What an access to an array of numbers reads or writes. Two arrays can be
@@ -194,10 +222,12 @@ fn emit_fields(module: &NativeModule, out: &mut String) {
     }
 }
 
-/// LLVM drops the declarations nothing uses. `null_pointer_is_valid` keeps an
-/// access through `null` in the program, so it stops there as an access does;
-/// otherwise LLVM would assume that it never happens. Without `calloc` LLVM
-/// drops the zeros that the code after `new` overwrites, as it should.
+/// LLVM drops the declarations nothing uses. `emit` writes the two groups of
+/// attributes after them: `#0` for what the IR defines, `#1` for what it only
+/// declares. `null_pointer_is_valid` keeps an access through `null` in the
+/// program, so it stops there as an access does; otherwise LLVM would assume
+/// that it never happens. Without `calloc` LLVM drops the zeros that the code
+/// after `new` overwrites, as it should.
 const DECLARATIONS: &str = "
 declare i32 @llvm.aarch64.fjcvtzs(double)
 declare i32 @llvm.ctlz.i32(i32, i1)
@@ -214,8 +244,6 @@ declare noalias ptr @malloc(i64) #1
 declare noalias ptr @calloc(i64, i64) #1
 declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)
 declare void @free(ptr) #1
-attributes #0 = { nounwind null_pointer_is_valid \"no-builtin-calloc\" }
-attributes #1 = { nounwind }
 ";
 
 /// Up to LLVM 23.1.4, `0.0 / x * y` loses the NaN of `0 / 0` when `x` comes
@@ -1137,5 +1165,98 @@ mod tests {
         };
         let ir = emit(&module, "x86_64-unknown-linux-gnu");
         assert_eq!(defined(&ir), ["perry.g0", "negate", "byte"]);
+    }
+
+    /// The attributes of the functions the IR defines, and of those it only
+    /// declares.
+    fn attributes(ir: &str) -> (&str, &str) {
+        let group = |name: &str| {
+            let line = ir.lines().find(|line| line.starts_with(name));
+            line.unwrap_or_else(|| panic!("{name} in:\n{ir}"))
+        };
+        (group("attributes #0 = "), group("attributes #1 = "))
+    }
+
+    #[test]
+    fn functions_keep_the_frame_pointer_where_clang_does() {
+        // What clang 23 says at `-O2` for each target Perry has a name for.
+        let cases = [
+            ("aarch64-unknown-linux-gnu", "non-leaf-no-reserve"),
+            ("aarch64-unknown-linux-musl", "non-leaf-no-reserve"),
+            ("aarch64-unknown-linux-ohos", "non-leaf-no-reserve"),
+            ("aarch64-unknown-linux-android29", "non-leaf-no-reserve"),
+            ("x86_64-unknown-linux-android29", "non-leaf-no-reserve"),
+            ("arm64-apple-macosx15.0.0", "non-leaf-no-reserve"),
+            ("arm64-apple-ios17.0", "non-leaf-no-reserve"),
+            ("arm64-apple-ios17.0-simulator", "non-leaf-no-reserve"),
+            ("arm64-apple-tvos17.0", "non-leaf-no-reserve"),
+            ("arm64-apple-watchos26.0", "non-leaf-no-reserve"),
+            ("arm64-apple-xros1.0", "non-leaf-no-reserve"),
+            ("x86_64-apple-macosx15.0.0", "all"),
+            ("aarch64-pc-windows-msvc", "reserved"),
+        ];
+        for (triple, kept) in cases {
+            for is_c_function in [true, false] {
+                let ir = emit(&module(is_c_function), triple);
+                let (defined, declared) = attributes(&ir);
+                let expected = format!(
+                    "attributes #0 = {{ nounwind null_pointer_is_valid \"no-builtin-calloc\" \"frame-pointer\"=\"{kept}\" }}"
+                );
+                assert_eq!(defined, expected, "{triple}");
+                assert_eq!(declared, "attributes #1 = { nounwind }", "{triple}");
+            }
+        }
+    }
+
+    #[test]
+    fn functions_keep_no_frame_pointer_where_clang_keeps_none() {
+        for triple in [
+            "x86_64-unknown-linux-gnu",
+            "x86_64-unknown-linux-musl",
+            "x86_64-unknown-linux-ohos",
+            "x86_64-pc-windows-msvc",
+        ] {
+            for is_c_function in [true, false] {
+                let ir = emit(&module(is_c_function), triple);
+                assert!(!ir.contains("frame-pointer"), "{triple}:\n{ir}");
+                let (defined, declared) = attributes(&ir);
+                let expected =
+                    "attributes #0 = { nounwind null_pointer_is_valid \"no-builtin-calloc\" }";
+                assert_eq!(defined, expected, "{triple}");
+                assert_eq!(declared, "attributes #1 = { nounwind }", "{triple}");
+            }
+        }
+    }
+
+    #[test]
+    fn every_function_the_ir_defines_follows_the_rule_of_the_frame_pointer() {
+        // The rule is in the one group `#0`: a function of a program, one of a
+        // C library, and the helpers of a release and of a debug build are in
+        // it, and what is only declared is not.
+        let with_memory = |sites| NativeModule {
+            sites,
+            ..module(true)
+        };
+        let release = emit(&with_memory(None), "arm64-apple-macosx15.0.0");
+        let debug = emit(
+            &with_memory(Some(vec!["a.ts:1:1".to_string()])),
+            "arm64-apple-macosx15.0.0",
+        );
+        assert!(debug.contains("\ndefine internal ptr @perry.debug_allocate("));
+        for ir in [release.as_str(), debug.as_str(), TO_INT32, ARENAS] {
+            let mut count = 0;
+            for line in ir.lines().filter(|line| line.starts_with("define ")) {
+                assert!(line.contains(") #0 "), "{line}");
+                count += 1;
+            }
+            assert!(count > 0);
+            for line in ir.lines().filter(|line| line.starts_with("declare ")) {
+                assert!(!line.contains("#0"), "{line}");
+            }
+        }
+        for ir in [&release, &debug] {
+            assert_eq!(ir.matches("\nattributes #").count(), 2, "{ir}");
+            assert_eq!(ir.matches("\"frame-pointer\"=").count(), 1, "{ir}");
+        }
     }
 }

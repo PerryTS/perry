@@ -405,13 +405,13 @@ Against clang 23 with `-O2 -march=x86-64-v3 -ffp-contract=off`:
 roundings. Without `-march=x86-64-v3` the C compiler may not use AVX2, and
 Perry's loops over arrays were up to 1.8 times as fast as C's.
 
-On macOS with Apple silicon (M1 Max, clang 23 with `-O2 -ffp-contract=off`), 23 of the
-27 functions have the same instructions, and a call takes between 0.98 and 1.01
-times what the C library takes. Where they differ, Perry's function has the
-same number of instructions or one fewer, because it keeps no frame pointer in
-functions that call another. That machine
-was not quiet, and single runs spread by a tenth either way. Call cost has not
-been measured on Linux with ARM processors yet.
+On macOS with Apple silicon (an M1 with nothing else running, clang 23 with
+`-O2 -ffp-contract=off`), 25 of the 27 functions have the same instructions, and
+the other two have the same number of instructions. A call takes between 0.998
+and 1.002 times what the C library takes. Perry keeps the frame pointer where
+clang does, on 64-bit ARM in every function that calls another, so a profiler
+shows a function of the library under its caller, as it shows a C function.
+Call cost has not been measured on Linux with ARM processors yet.
 
 ## What is refused
 
