@@ -407,3 +407,69 @@ fn a_filled_up_argument_list_keeps_its_positions() {
     let r = recv_with(&limited(fill, "params", "a"), Some("slicepos"));
     assert!(sees(&r, "Bb") && sees(&r, "Array"), "rule off: {r:?}");
 }
+
+/// Ways to put a `Bb` under index 0 of `o` whose key is the String `"0"`.
+const NAMED_WRITES: [&str; 9] = [
+    "o['0'] = new Bb();",
+    "const k = '0'; o[k] = new Bb();",
+    "[o['0']] = [new Bb()];",
+    "Object.assign(o, { 0: new Bb() });",
+    "Object.assign(o, [new Bb()]);",
+    "Object.defineProperty(o, '0', { value: new Bb() });",
+    "Object.defineProperties(o, { 0: { value: new Bb() } });",
+    "Reflect.set(o, '0', new Bb());",
+    "Reflect.defineProperty(o, '0', { value: new Bb() });",
+];
+
+#[test]
+fn a_write_under_an_index_name_reaches_the_positions() {
+    for w in NAMED_WRITES {
+        for copy in ["s.slice()", "s.concat([])", "s"] {
+            let before = format!("const s: any[] = [new Aa()]; const o: any = {copy};");
+            holds(&format!("{before} {w} o[0].q;"), &["Bb"]);
+            holds(&format!("{before} {w} o.slice()[0].q;"), &["Bb"]);
+            holds(&format!("{before} {w} o.concat([])[0].q;"), &["Bb"]);
+        }
+        // Into a rest array, and into a copy of it.
+        holds(
+            &rest(&format!("const o: any = r; {w} return o[0].q;")),
+            &["Bb"],
+        );
+        holds(
+            &rest(&format!("const o: any = r.slice(); {w} return o[0].q;")),
+            &["Bb"],
+        );
+        // Into the source, before the copy.
+        holds(
+            &rest(&format!("const o: any = r; {w} return r.slice()[0].q;")),
+            &["Bb"],
+        );
+    }
+}
+
+#[test]
+fn a_read_under_an_index_name_moves_nothing() {
+    let body = "const o: any = r.slice(); ext(o['1'].k); return o[0].q;";
+    exact(&rest(body), &["Aa"]);
+    // A store under a name of a rest array writes that index alone.
+    let body = "const o: any = r; o['2'] = new Bb(); return o[0].q;";
+    exact(&rest(body), &["Aa"]);
+}
+
+#[test]
+fn a_hole_reads_the_index_of_the_prototype() {
+    for read in [
+        "s.slice(1)[0]",
+        "s.slice()[1]",
+        "s.concat([])[1]",
+        "s.at(1)",
+        "s.map((z: any) => z)[1]",
+    ] {
+        let body = format!(
+            "const s: any = [new Aa(), new Aa()];
+             const p: any = Object.create(Array.prototype); p['1'] = new Bb();
+             delete s[1]; Object.setPrototypeOf(s, p); {read}.q;"
+        );
+        holds(&body, &["Bb"]);
+    }
+}
