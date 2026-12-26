@@ -1647,6 +1647,9 @@ pub struct CompilationContext {
     /// Where the build notes the LLVM units of each module, when they are
     /// compared with another build's.
     pub(crate) unit_names: Option<super::dev_session::UnitNames>,
+    /// What the passes over the finished program found in the session's last
+    /// build, module by module.
+    pub(crate) pass_results: Option<std::sync::Arc<super::pass_results::KeptPasses>>,
     /// #5247 (CJS-wrap coordinate skew): for each CommonJS module rewritten by
     /// `cjs_wrap::wrap_commonjs_for_target`, the final wrapped source
     /// text plus the number of newline characters the injected wrapper prefix
@@ -1998,6 +2001,7 @@ impl CompilationContext {
             class_ids: perry_hir::ClassIds::sequential(1),
             walk_records: None,
             unit_names: None,
+            pass_results: None,
             cjs_wrap_debug_sources: HashMap::new(),
             cjs_require_diagnostics: true,
             debug_symbols: false,

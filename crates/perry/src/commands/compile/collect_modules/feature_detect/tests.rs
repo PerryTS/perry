@@ -118,6 +118,27 @@ fn a_computed_key_of_process_may_load_any_builtin() {
 }
 
 #[test]
+fn a_kept_result_follows_a_computed_key_of_process() {
+    let passes: std::sync::Arc<crate::commands::compile::pass_results::KeptPasses> =
+        Default::default();
+    let path = std::path::PathBuf::from("/tmp/feature-detect/entry.ts");
+    for (key, loads) in [("k", true), ("\"pid\"", false), ("k", true)] {
+        let source = format!("const k = [\"a\"].join(); console.log((process as any)[{key}]);");
+        let ast = perry_parser::parse_typescript(&source, "entry.ts").expect("parse");
+        let module =
+            perry_hir::lower_module(&ast, "entry", &path.to_string_lossy()).expect("lower");
+        let mut ctx =
+            crate::commands::compile::CompilationContext::new(std::path::PathBuf::from("/tmp"));
+        ctx.pass_results = Some(passes.clone());
+        ctx.native_modules.insert(path.clone(), module);
+        super::detect_program_optional_feature_usage(&mut ctx).expect("detect");
+        assert_eq!(ctx.uses_get_builtin_module, loads, "{source}");
+        assert_eq!(ctx.loads_builtins_by_value, loads, "{source}");
+        assert_eq!(ctx.native_module_imports.contains("events"), loads);
+    }
+}
+
+#[test]
 fn string_normalization_gate_covers_normalize_and_locale_compare() {
     assert!(debug_hir_uses_string_normalization(
         r#"PropertyGet { property: "normalize" }"#
@@ -1038,7 +1059,7 @@ fn program_feature_detection_retains_imported_enum_producers() {
             ctx.native_modules
                 .insert(PathBuf::from(producer_path), producer);
         }
-        super::detect_program_optional_feature_usage(&mut ctx);
+        super::detect_program_optional_feature_usage(&mut ctx).unwrap();
         assert!(ctx.uses_date);
         assert_eq!(ctx.uses_computed_member_keys, !producer_present);
         assert_eq!(ctx.temporal_reached(), !producer_present);
@@ -1158,7 +1179,7 @@ fn mathc4_pair_features_equal_the_final_hir() {
             let mut ctx =
                 crate::commands::compile::CompilationContext::new(std::path::PathBuf::from("/tmp"));
             ctx.native_modules.insert(path.clone(), lowered.clone());
-            super::detect_program_optional_feature_usage(&mut ctx);
+            super::detect_program_optional_feature_usage(&mut ctx).unwrap();
             let module = ctx.native_modules.get_mut(&path).unwrap();
             let kept = if all_generic {
                 perry_hir::namespace_pairs::pick_namespace_pair_arms(
@@ -1172,11 +1193,11 @@ fn mathc4_pair_features_equal_the_final_hir() {
                 0
             };
             assert_eq!(kept > 0, all_generic, "{source}");
-            super::detect_kept_generic_calls(&mut ctx, &if kept > 0 { vec![path.clone()] } else { vec![] });
+            super::detect_kept_generic_calls(&mut ctx, &if kept > 0 { vec![path.clone()] } else { vec![] }).unwrap();
             let mut fin =
                 crate::commands::compile::CompilationContext::new(std::path::PathBuf::from("/tmp"));
             fin.native_modules.insert(path.clone(), ctx.native_modules[&path].clone());
-            super::detect_program_optional_feature_usage(&mut fin);
+            super::detect_program_optional_feature_usage(&mut fin).unwrap();
             // No gate the final HIR turns on is missing.
             let dropped: Vec<_> =
                 flags(&ctx).into_iter().zip(flags(&fin)).filter(|(a, b)| b.1 && !a.1).collect();

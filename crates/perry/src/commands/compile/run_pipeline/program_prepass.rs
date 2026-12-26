@@ -263,7 +263,7 @@ pub(super) fn run(
         }
     }
     super::super::program_facts::link_imported_consts(&program_facts, &mut ctx.native_modules);
-    collect_modules::feature_detect::detect_kept_generic_calls(ctx, &generic_kept);
+    collect_modules::feature_detect::detect_kept_generic_calls(ctx, &generic_kept)?;
     Ok(Prepass {
         exported_enums,
         class_proven_this_methods,

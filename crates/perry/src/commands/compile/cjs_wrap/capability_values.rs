@@ -1050,7 +1050,7 @@ mod tests {
         super::super::super::cjs_link::resolve_open_sites(&mut module, closed).unwrap();
         let mut ctx = crate::commands::compile::CompilationContext::new("/p".into());
         ctx.native_modules.insert("/p/main.cjs".into(), module);
-        crate::commands::compile::collect_modules::feature_detect::detect_program_optional_feature_usage(&mut ctx);
+        crate::commands::compile::collect_modules::feature_detect::detect_program_optional_feature_usage(&mut ctx).unwrap();
         ctx.native_module_imports.contains("stream/web")
     }
     #[test]

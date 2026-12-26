@@ -126,7 +126,7 @@ pub(super) fn run(
     // Select from the surviving HIR, never from the wrapper's discarded
     // dynamic loader. In particular a dead createRequire import cannot
     // select URL/dgram, or contribute opaque keys to streams selection.
-    collect_modules::feature_detect::detect_program_optional_feature_usage(ctx);
+    collect_modules::feature_detect::detect_program_optional_feature_usage(ctx)?;
     super::super::loader_sites::link_builtins_loaded_by_value(ctx);
 
     collect_modules::collect_declared_addons(ctx, args.target.as_deref())?;
