@@ -38,6 +38,16 @@ impl ForeignPositions {
         }
     }
 
+    /// The positions of copies looked at by themselves, in no module: two
+    /// bodies that differ in nothing a copy keeps are equal with them.
+    pub fn apart() -> Self {
+        Self {
+            next: 1,
+            spans: Vec::new(),
+            next_provisional: PROVISIONAL,
+        }
+    }
+
     /// Give the copied `function` positions of its own.
     pub fn function(&mut self, function: &mut Function) {
         relocate(&mut self.next, PROVISIONAL, |f| in_function(function, f));

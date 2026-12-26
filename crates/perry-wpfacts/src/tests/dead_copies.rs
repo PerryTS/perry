@@ -20,7 +20,6 @@ fn solve(inline: bool) -> crate::ProgramFacts {
             &HashMap::new(),
             &HashMap::new(),
             &HashMap::new(),
-            &HashMap::new(),
         );
     }
     let cfg = FactsConfig {

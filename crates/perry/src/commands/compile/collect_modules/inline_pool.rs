@@ -10,42 +10,52 @@
 //!
 //! Where two modules offer one key the one with the smaller path provides it:
 //! the order of `ctx.native_modules`.
+//!
+//! An importer asks for the candidates it looks up ([`Imported`]), and a
+//! recorded program keeps for each the digest of what a copy of it is
+//! ([`Offer`]): a candidate that only stands elsewhere in its file is the
+//! same one.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::hash::Hash;
-use std::path::Path;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use perry_hir::{Export, Module, ModuleKind};
+use perry_hir::{Class, Export, Module, ModuleKind};
 use perry_parser::reads::{digest_of, digest_of_text, Digest};
-use perry_transform::inline::FunctionCandidates;
+use perry_transform::inline::{
+    collect_anon_refs, copied_shape_class, FunctionCandidates, MethodCandidates, MethodImport,
+    ShapeClasses,
+};
 use perry_transform::{
     gather_cross_module_anon_classes, gather_cross_module_functions, gather_cross_module_methods,
     gather_cross_module_methods_with_extern_imports, FunctionCandidate, MethodCandidate,
 };
 
+use super::super::resolve::cached_resolve_import;
 use super::super::CompilationContext;
 use super::record::WalkRecords;
-use super::ModuleWalk;
+use super::walk_view::WalkView;
 
-type ByName = HashMap<String, Arc<FunctionCandidate>>;
+/// A module's function candidates by exported name, each with the digest of
+/// its copy when the program is recorded.
+type ByName = HashMap<String, (FunctionCandidate, Option<Digest>)>;
 
 /// Values by key, each from the module with the smallest path that offers it.
 struct FirstByPath<K, V> {
-    values: HashMap<K, V>,
-    owners: HashMap<K, Arc<Path>>,
+    values: BTreeMap<K, V>,
+    owners: BTreeMap<K, Arc<Path>>,
 }
 
 impl<K, V> Default for FirstByPath<K, V> {
     fn default() -> Self {
         Self {
-            values: HashMap::new(),
-            owners: HashMap::new(),
+            values: BTreeMap::new(),
+            owners: BTreeMap::new(),
         }
     }
 }
 
-impl<K: Clone + Eq + Hash, V> FirstByPath<K, V> {
+impl<K: Clone + Ord, V> FirstByPath<K, V> {
     fn offer(&mut self, path: &Arc<Path>, key: K, value: V) {
         match self.owners.get(&key) {
             Some(owner) if **owner <= **path => {}
@@ -57,23 +67,48 @@ impl<K: Clone + Eq + Hash, V> FirstByPath<K, V> {
     }
 }
 
+/// A method candidate and the digest of its copy when the program is recorded.
+struct Method {
+    candidate: MethodCandidate,
+    copy: Option<Digest>,
+    /// The anon-shape classes its body constructs, by name.
+    shapes: BTreeSet<String>,
+}
+
 #[derive(Default)]
 pub(crate) struct InlinePool {
     modules: HashSet<Arc<Path>>,
-    methods: FirstByPath<(String, String), MethodCandidate>,
-    class_fields: FirstByPath<(String, String), String>,
+    /// By class and method name.
+    methods: FirstByPath<(String, String), Method>,
+    /// What every importer reads of all methods together: the shape classes
+    /// they construct and the imports they require.
+    method_shapes: BTreeSet<String>,
+    method_imports: BTreeSet<MethodImport>,
     /// By the module's path as an import's `resolved_path` spells it.
     functions: BTreeMap<String, ByName>,
-    /// What each module offers, in the order they came, when the program is
-    /// recorded (`record`).
-    offers: Option<Digest>,
+    /// The re-export statements of each module, by its path: where they lead.
+    barrels: HashMap<String, Vec<(String, ReexportedName)>>,
+    /// The anon-shape classes by their content-addressed name, each with the
+    /// digest of its copy when the program is recorded.
+    shapes: FirstByPath<String, Option<Digest>>,
 }
 
-/// The specifier of a re-export statement; for one of a single name, that
-/// name in the source and as exported.
-pub(crate) type ReexportEdge = (String, Option<(String, String)>);
+/// What an importer can take from one module: the digests of the copies.
+#[derive(Debug, PartialEq)]
+pub(super) struct Offer {
+    functions: HashMap<String, Digest>,
+    shapes: HashMap<String, Digest>,
+    methods: HashMap<(String, String), Digest>,
+}
 
-pub(super) fn reexport_edges(module: &Module) -> impl Iterator<Item = ReexportEdge> + '_ {
+/// The one name a re-export statement publishes, in the source and as
+/// exported; `None` when it publishes all.
+type ReexportedName = Option<(String, String)>;
+
+/// A re-export statement's specifier and name.
+type ReexportEdge = (String, ReexportedName);
+
+fn reexport_edges(module: &Module) -> impl Iterator<Item = ReexportEdge> + '_ {
     module.exports.iter().filter_map(|export| match export {
         Export::ReExport {
             source,
@@ -91,8 +126,19 @@ pub(super) fn sync(ctx: &mut CompilationContext) -> anyhow::Result<()> {
     if ctx.native_modules.len() > super::MAX_CROSS_MODULE_INLINE_PRIOR_MODULES {
         return Ok(());
     }
-    ctx.inline_pool
-        .sync(&ctx.native_modules, ctx.walk_records.as_deref());
+    let mut pool = std::mem::take(&mut ctx.inline_pool);
+    for (path, (source, name)) in pool.sync(&ctx.native_modules, ctx.walk_records.as_deref()) {
+        // Such a source is not also an Import entry: it is resolved by the
+        // identity module collection and codegen use.
+        if let Some((target, ModuleKind::NativeCompiled)) =
+            cached_resolve_import(&source, &path, ctx)
+        {
+            let barrel = path.to_string_lossy().into_owned();
+            let target = target.to_string_lossy().into_owned();
+            pool.barrels.entry(barrel).or_default().push((target, name));
+        }
+    }
+    ctx.inline_pool = pool;
     if super::super::incr_verify::enabled() {
         ctx.inline_pool.verify(&ctx.native_modules)?;
     }
@@ -101,64 +147,63 @@ pub(super) fn sync(ctx: &mut CompilationContext) -> anyhow::Result<()> {
 
 impl InlinePool {
     /// Take in every module of `modules` not here yet; `records` are those of
-    /// a recorded program.
-    pub(super) fn sync(&mut self, modules: &perry_hir::ModuleMap, records: Option<&WalkRecords>) {
+    /// a recorded program. Gives the re-export statements they came with.
+    fn sync(
+        &mut self,
+        modules: &perry_hir::ModuleMap,
+        records: Option<&WalkRecords>,
+    ) -> Vec<(PathBuf, ReexportEdge)> {
+        let mut edges = Vec::new();
+        let mut more_methods = false;
         for (path, module) in modules {
             if !self.modules.contains(path.as_path()) {
-                self.add(path, module);
-                if let Some(records) = records {
-                    let offer = records.offer_of(module, || Self::offer_of(path, module));
-                    self.offers = Some(digest_of(&(self.offers, offer)));
-                }
+                let offered = Offered::by(module);
+                let offer = records.map(|records| records.offer_of(module, || offered.digests()));
+                more_methods |= !offered.methods.is_empty();
+                self.add(path, offered, offer.as_deref());
+                edges.extend(reexport_edges(module).map(|edge| (path.clone(), edge)));
             }
         }
+        if more_methods {
+            self.read_all_methods();
+        }
+        edges
     }
 
-    /// The digest of all an importer can take from `module`: its candidates,
-    /// its anon-shape classes and its re-export edges.
-    fn offer_of(path: &Path, module: &Module) -> Digest {
-        let mut one = Self::default();
-        one.add(path, module);
-        let classes: BTreeMap<_, _> = gather_cross_module_anon_classes(module)
-            .into_iter()
-            .collect();
-        let edges: Vec<_> = reexport_edges(module).collect();
-        digest_of_text(&(path, one.describe(), classes, edges))
+    fn read_all_methods(&mut self) {
+        let methods = &self.methods.values;
+        let shapes = methods.values().flat_map(|method| &method.shapes);
+        self.method_shapes = shapes.cloned().collect();
+        let imports = methods.iter().flat_map(|((class, _), method)| {
+            let required = method.candidate.required_extern_imports.iter();
+            required.map(|(name, origin)| (class.clone(), name.clone(), origin.clone()))
+        });
+        self.method_imports = imports.collect();
     }
 
-    /// What the modules in the pool offer; the pool of a recorded program.
-    pub(super) fn digest(&self) -> Digest {
-        digest_of(&self.offers)
-    }
-
-    fn add(&mut self, path: &Path, module: &Module) {
+    fn add(&mut self, path: &Path, offered: Offered<'_>, offer: Option<&Offer>) {
         let path: Arc<Path> = Arc::from(path);
-        // The strict harvester rejects ExternFuncRef-using methods. The loose
-        // variant records each required extern name; `inline_functions`
-        // imports a name into the destination only when a call site there
-        // actually inlined a body that reads it (#11244) -- each such import
-        // is a module-init edge. The loose entry wins where both have one
-        // (same body).
-        for (key, candidate) in gather_cross_module_methods_with_extern_imports(module) {
-            self.methods.offer(&path, key, candidate);
+        for (key, candidate) in offered.methods {
+            let mut shapes = BTreeSet::new();
+            collect_anon_refs(&candidate.func.body, &mut shapes);
+            let method = Method {
+                copy: offer.and_then(|offer| offer.methods.get(&key).copied()),
+                candidate,
+                shapes,
+            };
+            self.methods.offer(&path, key, method);
         }
-        for (key, candidate) in gather_cross_module_methods(module) {
-            self.methods.offer(&path, key, candidate);
+        for name in offered.shapes.into_keys() {
+            let copy = offer.and_then(|offer| offer.shapes.get(&name).copied());
+            self.shapes.offer(&path, name, copy);
         }
-        for class in &module.classes {
-            for field in &class.fields {
-                if let perry_hir::types::Type::Named(field_class) = &field.ty {
-                    self.class_fields.offer(
-                        &path,
-                        (class.name.clone(), field.name.clone()),
-                        field_class.clone(),
-                    );
-                }
-            }
-        }
-        let functions: ByName = gather_cross_module_functions(module)
+        let functions: ByName = offered
+            .functions
             .into_iter()
-            .map(|(name, candidate)| (name, Arc::new(candidate)))
+            .map(|(name, candidate)| {
+                let copy = offer.and_then(|offer| offer.functions.get(&name).copied());
+                (name, (candidate, copy))
+            })
             .collect();
         if !functions.is_empty() {
             self.functions
@@ -167,96 +212,92 @@ impl InlinePool {
         self.modules.insert(path);
     }
 
-    pub(super) fn methods(&self) -> &HashMap<(String, String), MethodCandidate> {
-        &self.methods.values
+    /// The methods of the class `class`, by name.
+    fn methods_of(&self, class: &str) -> impl Iterator<Item = (&str, &Method)> {
+        let from = (class.to_owned(), String::new());
+        let methods = self.methods.values.range(from..);
+        let class = class.to_owned();
+        methods
+            .take_while(move |((of, _), _)| *of == class)
+            .map(|((_, name), method)| (name.as_str(), method))
     }
 
-    /// Cross-module field-type info: `(class_name, field_name) ->
-    /// field_class_name`, of the fields whose type is `Named(...)`. Lets the
-    /// inliner's `resolve_receiver_class` walk a chain like
-    /// `world.commandBuffer.set(...)`: without it, the receiver match bails at
-    /// the first PropertyGet and the call stays a runtime dispatch.
-    pub(super) fn class_fields(&self) -> &HashMap<(String, String), String> {
-        &self.class_fields.values
+    pub(super) fn method_candidates(&self, class: &str) -> Vec<(&str, &MethodCandidate)> {
+        let methods = self.methods_of(class);
+        methods.map(|(name, m)| (name, &m.candidate)).collect()
     }
 
-    /// The function candidates an importer finds: each module's own, and
-    /// through ordinary re-export barrels the ones a barrel publishes. A HIR
-    /// ReExport/ExportAll edge is not also an Import entry, so its source is
-    /// resolved with the compile driver's canonical resolver (the same path
-    /// identity used by module collection and codegen). A bounded fixpoint
-    /// mirrors ESM's transitive named/export-star surface without weakening
-    /// identity matching to a bare name. Computed for each importer: which
-    /// targets a barrel reaches depends on the modules finished by then.
-    pub(super) fn surface(&self, ctx: &mut ModuleWalk<'_>) -> FunctionSurface<'_> {
-        enum Edge {
-            Named { imported: String, exported: String },
-            All,
-        }
-        let mut surface = FunctionSurface {
-            own: &self.functions,
-            barrels: HashMap::new(),
-        };
-        // Nothing to publish: no edge has to be resolved.
-        if self.functions.is_empty() {
-            return surface;
-        }
-        let sources = ctx.view.reexport_edges();
-        let edges: Vec<(String, String, Edge)> = sources
-            .into_iter()
-            .filter_map(|(path, (source, named))| {
-                let Some((target, ModuleKind::NativeCompiled)) = ctx.resolve_import(&source, &path)
-                else {
-                    return None;
-                };
-                let edge = match named {
-                    Some((imported, exported)) => Edge::Named { imported, exported },
-                    None => Edge::All,
-                };
-                Some((
-                    path.to_string_lossy().into_owned(),
-                    target.to_string_lossy().into_owned(),
-                    edge,
-                ))
-            })
-            .collect();
-        // An edge a round adds nothing through can add something in the next.
-        for _ in 0..=self.modules.len() {
-            let mut additions = Vec::new();
-            for (barrel, target, edge) in &edges {
-                let mut publish = |name: &str, candidate: &Arc<FunctionCandidate>| {
-                    if surface.get(barrel, name).is_none() {
-                        additions.push((barrel, name.to_string(), Arc::clone(candidate)));
-                    }
-                };
-                match edge {
-                    Edge::Named { imported, exported } => {
-                        if let Some(candidate) = surface.get(target, imported) {
-                            publish(exported, candidate);
-                        }
-                    }
-                    Edge::All => {
-                        for (name, candidate) in surface.of_module(target) {
-                            if name != "default" {
-                                publish(name, candidate);
-                            }
-                        }
+    /// The digest of the copies of [`Self::method_candidates`].
+    pub(super) fn methods_digest(&self, class: &str) -> Digest {
+        let methods = self.methods_of(class);
+        digest_of(&methods.map(|(name, m)| (name, m.copy)).collect::<Vec<_>>())
+    }
+
+    pub(super) fn method_shapes(&self) -> &BTreeSet<String> {
+        &self.method_shapes
+    }
+
+    pub(super) fn method_imports(&self) -> &BTreeSet<MethodImport> {
+        &self.method_imports
+    }
+
+    pub(super) fn has_functions(&self) -> bool {
+        !self.functions.is_empty()
+    }
+
+    /// The function candidate the module at `path` exports as `name`: its
+    /// own, or the one an ordinary re-export publishes there, over any number
+    /// of barrels. Where several statements publish the name, the one with the
+    /// shortest way to a candidate provides it, and the first of those.
+    fn function(
+        &self,
+        (path, name): &(String, String),
+    ) -> Option<&(FunctionCandidate, Option<Digest>)> {
+        let mut seen = HashSet::from([(path.as_str(), name.as_str())]);
+        let mut reached = vec![(path.as_str(), name.as_str())];
+        for _ in 0..=self.modules.len() + 1 {
+            let own = |&(path, name): &(&str, &str)| self.functions.get(path)?.get(name);
+            if let Some(found) = reached.iter().find_map(own) {
+                return Some(found);
+            }
+            let mut further = Vec::new();
+            for (path, name) in reached {
+                for (target, published) in self.barrels.get(path).into_iter().flatten() {
+                    let there = match published {
+                        Some((imported, exported)) if exported == name => imported,
+                        None if name != "default" => name,
+                        _ => continue,
+                    };
+                    if seen.insert((target, there)) {
+                        further.push((target.as_str(), there));
                     }
                 }
             }
-            if additions.is_empty() {
-                break;
+            if further.is_empty() {
+                return None;
             }
-            for (barrel, name, candidate) in additions {
-                surface
-                    .barrels
-                    .entry(barrel.clone())
-                    .or_default()
-                    .entry(name)
-                    .or_insert(candidate);
-            }
+            reached = further;
         }
-        surface
+        None
+    }
+
+    pub(super) fn function_candidate(&self, key: &(String, String)) -> Option<&FunctionCandidate> {
+        self.function(key).map(|(candidate, _)| candidate)
+    }
+
+    /// The digest of the copy of [`Self::function_candidate`].
+    pub(super) fn function_digest(&self, key: &(String, String)) -> Digest {
+        digest_of(&self.function(key).map(|(_, copy)| *copy))
+    }
+
+    /// The module that provides the anon-shape class `name`.
+    pub(super) fn shape_owner(&self, name: &str) -> Option<&Path> {
+        self.shapes.owners.get(name).map(|path| &**path)
+    }
+
+    /// The digest of the copy of the anon-shape class `name`.
+    pub(super) fn shape_digest(&self, name: &str) -> Digest {
+        digest_of(&self.shapes.values.get(name))
     }
 
     /// `PERRY_INCR_VERIFY`: the pool against a pool gathered from the modules
@@ -274,18 +315,14 @@ impl InlinePool {
     }
 
     fn describe(&self) -> BTreeMap<String, String> {
-        let methods = self
-            .methods()
-            .iter()
-            .map(|(key, candidate)| (format!("method {key:?}"), format!("{candidate:?}")));
-        let fields = self
-            .class_fields()
-            .iter()
-            .map(|(key, class)| (format!("field {key:?}"), class.clone()));
+        let methods = self.methods.values.iter().map(|(key, method)| {
+            let candidate = &method.candidate;
+            (format!("method {key:?}"), format!("{candidate:?}"))
+        });
         let functions = self.functions.iter().flat_map(|(path, functions)| {
             // One copy of the module's tables is shared by its candidates.
-            let tables = functions.values().next().map(|c| {
-                debug_assert!(functions.values().all(|other| {
+            let tables = functions.values().next().map(|(c, _)| {
+                debug_assert!(functions.values().all(|(other, _)| {
                     Arc::ptr_eq(&c.native_function_kinds, &other.native_function_kinds)
                         && Arc::ptr_eq(&c.native_function_sources, &other.native_function_sources)
                         && Arc::ptr_eq(&c.source_texts, &other.source_texts)
@@ -298,7 +335,7 @@ impl InlinePool {
                     format!("{kinds:?} {sources:?} {texts:?}"),
                 )
             });
-            let candidates = functions.iter().map(move |(name, c)| {
+            let candidates = functions.iter().map(move |(name, (c, _))| {
                 (
                     format!("function {path:?} {name:?}"),
                     format!(
@@ -309,36 +346,86 @@ impl InlinePool {
             });
             tables.into_iter().chain(candidates)
         });
-        methods.chain(fields).chain(functions).collect()
+        methods.chain(functions).collect()
     }
 }
 
-/// [`InlinePool::surface`]'s result. A module's own candidate goes before one
-/// a barrel edge of it would publish under the same name.
-pub(super) struct FunctionSurface<'a> {
-    own: &'a BTreeMap<String, ByName>,
-    barrels: HashMap<String, ByName>,
+/// The candidates of one module.
+struct Offered<'m> {
+    methods: HashMap<(String, String), MethodCandidate>,
+    functions: HashMap<String, FunctionCandidate>,
+    shapes: HashMap<String, &'m Class>,
 }
 
-impl FunctionSurface<'_> {
-    fn get(&self, path: &str, name: &str) -> Option<&Arc<FunctionCandidate>> {
-        let own = self.own.get(path).and_then(|names| names.get(name));
-        own.or_else(|| self.barrels.get(path).and_then(|names| names.get(name)))
+impl<'m> Offered<'m> {
+    fn by(module: &'m Module) -> Self {
+        // The strict harvester rejects ExternFuncRef-using methods. The loose
+        // variant records each required extern name; `inline_functions`
+        // imports a name into the destination only when a call site there
+        // actually inlined a body that reads it (#11244) -- each such import
+        // is a module-init edge. The loose entry wins where both have one
+        // (same body).
+        let mut methods = gather_cross_module_methods(module);
+        methods.extend(gather_cross_module_methods_with_extern_imports(module));
+        Self {
+            methods,
+            functions: gather_cross_module_functions(module),
+            shapes: gather_cross_module_anon_classes(module),
+        }
     }
 
-    fn of_module(&self, path: &str) -> impl Iterator<Item = (&String, &Arc<FunctionCandidate>)> {
-        let own = self.own.get(path).into_iter().flatten();
-        own.chain(self.barrels.get(path).into_iter().flatten())
+    fn digests(&self) -> Offer {
+        let functions = self.functions.iter();
+        let shapes = self.shapes.iter();
+        let methods = self.methods.iter();
+        Offer {
+            functions: functions
+                .map(|(name, candidate)| (name.clone(), digest_of_text(&candidate.copied())))
+                .collect(),
+            shapes: shapes
+                .map(|(name, class)| (name.clone(), digest_of_text(&copied_shape_class(class))))
+                .collect(),
+            methods: methods
+                .map(|(key, candidate)| (key.clone(), digest_of_text(&candidate.copied())))
+                .collect(),
+        }
     }
 }
 
-impl FunctionCandidates for FunctionSurface<'_> {
-    fn candidate(&self, (path, name): &(String, String)) -> Option<&FunctionCandidate> {
-        self.get(path, name).map(|candidate| &**candidate)
+/// What the inliner looks up for one importer: each lookup is a question of
+/// its own. `None` for a module that takes no candidates.
+pub(super) struct Imported<'a>(pub(super) Option<WalkView<'a>>);
+
+impl FunctionCandidates for Imported<'_> {
+    fn candidate(&self, key: &(String, String)) -> Option<&FunctionCandidate> {
+        self.0.as_ref()?.function_candidate(key)
     }
 
     fn is_empty(&self) -> bool {
-        self.own.is_empty()
+        self.0.is_none_or(|view| !view.offers_functions())
+    }
+}
+
+impl MethodCandidates for Imported<'_> {
+    fn of_class(&self, class: &str) -> Vec<(&str, &MethodCandidate)> {
+        let view = self.0.as_ref();
+        view.map_or_else(Vec::new, |view| view.method_candidates(class))
+    }
+
+    fn shape_classes(&self) -> BTreeSet<String> {
+        let view = self.0.as_ref();
+        view.map_or_else(BTreeSet::new, |view| view.method_shapes().clone())
+    }
+
+    fn required_imports(&self) -> BTreeSet<MethodImport> {
+        let view = self.0.as_ref();
+        view.map_or_else(BTreeSet::new, |view| view.method_imports().clone())
+    }
+}
+
+impl ShapeClasses for Imported<'_> {
+    fn shape_class(&self, name: &str) -> Option<&Class> {
+        self.0.as_ref()?.shape_class(name)
     }
 }
 

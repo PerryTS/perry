@@ -789,19 +789,8 @@ pub(crate) fn localize_cross_module_functions(
             );
             function.is_exported = false;
 
-            for param in &mut function.params {
-                if let Some(default) = &mut param.default {
-                    rewrite_candidate_expr(
-                        default,
-                        &func_id_remap,
-                        &extern_renames,
-                        &mut closure_func_remap,
-                        &mut next_func_id,
-                    );
-                }
-            }
-            rewrite_candidate_stmts(
-                &mut function.body,
+            rewrite_candidate_function(
+                &mut function,
                 &func_id_remap,
                 &extern_renames,
                 &mut closure_func_remap,
@@ -810,10 +799,11 @@ pub(crate) fn localize_cross_module_functions(
             localized_functions.push(function);
         }
         for (&parent, &child) in func_id_remap.iter().chain(closure_func_remap.iter()) {
-            if let Some(&kind) = candidate.native_function_kinds.get(&parent) {
+            let (kind, source, text) = candidate.table_rows(parent);
+            if let Some(kind) = kind {
                 localized_kinds.push((child, kind));
             }
-            if let Some(source) = candidate.native_function_sources.get(&parent) {
+            if let Some(source) = source {
                 localized_sources.push((
                     child,
                     source.derived(
@@ -825,7 +815,7 @@ pub(crate) fn localize_cross_module_functions(
                     ),
                 ));
             }
-            if let Some(text) = candidate.source_texts.get(&parent) {
+            if let Some(text) = text {
                 localized_texts.push((child, text.clone()));
             }
         }
@@ -863,6 +853,35 @@ fn sanitize_identifier(name: &str) -> String {
     } else {
         sanitized
     }
+}
+
+/// Give the closures of a copied `function` fresh ids, and its references the
+/// names they have in the copy.
+pub(super) fn rewrite_candidate_function(
+    function: &mut Function,
+    func_id_remap: &HashMap<FuncId, FuncId>,
+    extern_renames: &HashMap<String, String>,
+    closure_func_remap: &mut HashMap<FuncId, FuncId>,
+    next_func_id: &mut FuncId,
+) {
+    for param in &mut function.params {
+        if let Some(default) = &mut param.default {
+            rewrite_candidate_expr(
+                default,
+                func_id_remap,
+                extern_renames,
+                closure_func_remap,
+                next_func_id,
+            );
+        }
+    }
+    rewrite_candidate_stmts(
+        &mut function.body,
+        func_id_remap,
+        extern_renames,
+        closure_func_remap,
+        next_func_id,
+    );
 }
 
 fn rewrite_candidate_stmts(

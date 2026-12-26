@@ -41,7 +41,6 @@ fn a_copied_class_parent_temp_does_not_rename_its_callers_binding() {
         &Default::default(),
         &Default::default(),
         &Default::default(),
-        &Default::default(),
     );
     let copy = module
         .classes

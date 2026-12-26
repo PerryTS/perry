@@ -1,7 +1,7 @@
 //! The program state a module's collection reads.
 
 use std::any::Any;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Debug;
 use std::panic::Location;
 use std::path::{Path, PathBuf};
@@ -9,8 +9,9 @@ use std::sync::Arc;
 
 use perry_hir::{ModuleKind, PatchedBuiltins, ProtoCensus};
 use perry_parser::reads::{self, digest_of, digest_of_text, Digest, Question};
-use perry_transform::gather_cross_module_anon_classes;
-use perry_transform::inline::{GrowthStep, ProgramGrowth};
+use perry_transform::inline::{
+    FunctionCandidate, GrowthStep, MethodCandidate, MethodImport, ProgramGrowth,
+};
 
 use super::super::foreign_native_census;
 use super::super::is_in_compile_package_dir;
@@ -18,7 +19,6 @@ use super::super::native_files::NativeFiles;
 use super::super::resolve::ResolveScope;
 use super::super::types::CompilationContext;
 use super::assigned_imports::Assigned;
-use super::inline_pool::{self, InlinePool, ReexportEdge};
 use super::MAX_CROSS_MODULE_INLINE_PRIOR_MODULES;
 use crate::commands::compile::{NativeAddonModule, NativeLibraryManifest};
 
@@ -27,6 +27,7 @@ type Resolved = Option<(PathBuf, ModuleKind)>;
 /// What the modules before this one, in walk order, left in the program. The
 /// context itself is private: each method is one thing a module's work may
 /// depend on, and notes its answer in the open log ([`perry_parser::reads`]).
+#[derive(Clone, Copy)]
 pub(crate) struct WalkView<'a> {
     ctx: &'a CompilationContext,
 }
@@ -263,32 +264,70 @@ impl<'a> WalkView<'a> {
         )
     }
 
-    /// The inline candidates of the finished modules, up to date while
-    /// [`Self::offers_candidates`] holds. The answer covers what the two
-    /// methods below read as well.
-    pub(crate) fn inline_pool(&self) -> &'a InlinePool {
-        self.ask_part((), |ctx, ()| &ctx.inline_pool, |pool| pool.digest())
-    }
+    // The pool of the finished modules' inline candidates, up to date while
+    // `offers_candidates` holds.
 
-    /// Cross-module anon-shape classes, by their content-addressed name.
-    pub(crate) fn anon_classes(&self) -> HashMap<String, &'a perry_hir::Class> {
-        self.inline_pool();
-        let mut classes = HashMap::new();
-        for module in self.ctx.native_modules.values() {
-            for (name, class) in gather_cross_module_anon_classes(module) {
-                classes.entry(name).or_insert(class);
-            }
+    /// The method candidates of the class of this name, by method name.
+    pub(super) fn method_candidates(&self, class: &str) -> Vec<(&'a str, &'a MethodCandidate)> {
+        let pool = &self.ctx.inline_pool;
+        if reads::capturing() {
+            let digest =
+                |ctx: &CompilationContext, class: &String| ctx.inline_pool.methods_digest(class);
+            self.note(class.to_owned(), pool.methods_digest(class), digest);
         }
-        classes
+        pool.method_candidates(class)
     }
 
-    pub(crate) fn reexport_edges(&self) -> Vec<(PathBuf, ReexportEdge)> {
-        self.inline_pool();
-        let modules = self.ctx.native_modules.iter();
-        let edges = modules.flat_map(|(path, module)| {
-            inline_pool::reexport_edges(module).map(move |edge| (path.clone(), edge))
-        });
-        edges.collect()
+    /// The anon-shape classes the method candidates construct.
+    pub(super) fn method_shapes(&self) -> &'a BTreeSet<String> {
+        self.ask_part(
+            (),
+            |ctx, ()| ctx.inline_pool.method_shapes(),
+            |s| digest_of(s),
+        )
+    }
+
+    /// The imports the method candidates require.
+    pub(super) fn method_imports(&self) -> &'a BTreeSet<MethodImport> {
+        self.ask_part(
+            (),
+            |ctx, ()| ctx.inline_pool.method_imports(),
+            |i| digest_of(i),
+        )
+    }
+
+    pub(super) fn offers_functions(&self) -> bool {
+        self.ask(
+            (),
+            |ctx, ()| ctx.inline_pool.has_functions(),
+            |has| digest_of(has),
+        )
+    }
+
+    /// The function candidate under (module path, exported name).
+    pub(super) fn function_candidate(
+        &self,
+        key: &(String, String),
+    ) -> Option<&'a FunctionCandidate> {
+        if reads::capturing() {
+            let digest = |ctx: &CompilationContext, key: &(String, String)| {
+                ctx.inline_pool.function_digest(key)
+            };
+            self.note(key.clone(), digest(self.ctx, key), digest);
+        }
+        self.ctx.inline_pool.function_candidate(key)
+    }
+
+    /// The cross-module anon-shape class of this content-addressed name.
+    pub(super) fn shape_class(&self, name: &str) -> Option<&'a perry_hir::Class> {
+        let pool = &self.ctx.inline_pool;
+        if reads::capturing() {
+            let digest =
+                |ctx: &CompilationContext, name: &String| ctx.inline_pool.shape_digest(name);
+            self.note(name.to_owned(), pool.shape_digest(name), digest);
+        }
+        let module = self.ctx.native_modules.get(pool.shape_owner(name)?)?;
+        module.classes.iter().rev().find(|class| class.name == name)
     }
 
     /// Not a question: what the module did with it is ([`Self::note_growth_step`]).

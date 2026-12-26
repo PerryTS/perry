@@ -31,6 +31,7 @@ use perry_parser::reads::{
 use super::super::dev_memory;
 use super::super::foreign_native_census;
 use super::super::types::CompilationContext;
+use super::inline_pool::Offer;
 use super::walk_config::WalkConfig;
 use super::walk_io::Contribution;
 use super::{ModuleDiscovery, PreparedModule};
@@ -63,7 +64,7 @@ pub(crate) struct ModuleRecord {
     digest: OnceLock<Digest>,
     /// What `module` offers the inliner of its importers, once it was asked
     /// for ([`super::inline_pool`]).
-    offer: OnceLock<Digest>,
+    offer: OnceLock<Arc<Offer>>,
     /// The lines this build printed at its turn.
     told: Vec<String>,
     /// `None` for work that failed or that has to be done again every time.
@@ -266,9 +267,9 @@ impl WalkRecords {
         }
     }
 
-    /// The digest of what `module` offers: kept with the record of the stage
+    /// What `module` offers: kept with the record of the stage
     /// that finished it, and computed when that has none yet.
-    pub(super) fn offer_of(&self, module: &Module, compute: impl FnOnce() -> Digest) -> Digest {
+    pub(super) fn offer_of(&self, module: &Module, compute: impl FnOnce() -> Offer) -> Arc<Offer> {
         // Asked for soon after the module was finished: the last ones first.
         let mut records = self.modules.iter().rev();
         let record = records.find(|record| {
@@ -276,8 +277,8 @@ impl WalkRecords {
             finished.is_some_and(|finished| std::ptr::eq(finished, module))
         });
         match record {
-            Some(record) => *record.offer.get_or_init(compute),
-            None => compute(),
+            Some(record) => Arc::clone(record.offer.get_or_init(|| Arc::new(compute()))),
+            None => Arc::new(compute()),
         }
     }
 
@@ -967,7 +968,7 @@ mod tests {
                 .modules
                 .iter()
                 .filter(|record| record.stage == Stage::Finish && record.path.ends_with(name));
-            finished.next().unwrap().offer.get().copied()
+            finished.next().unwrap().offer.get().cloned()
         };
         let (_, first) = recorded(&dir);
         let (a, b) = (offer(&first, "a.ts"), offer(&first, "b.ts"));
@@ -984,6 +985,86 @@ mod tests {
         assert_eq!(offer(&second, "a.ts"), a);
         assert_ne!(offer(&second, "b.ts"), b);
         assert_eq!(offer(&second, "b.ts"), offer(&recorded(&dir).1, "b.ts"));
+    }
+
+    /// Which modules' Finish stages a rebuild does again after `edit`.
+    #[test]
+    fn an_importer_is_done_again_only_for_what_it_looked_up() {
+        const LIB: &str = "export function taken(x: number) { return x + 1; }\n\
+                           export function shape(x: number) { return { x, y: 1 }; }\n\
+                           export function big(x: number) { console.log(x); return x; }\n\
+                           export class Box { one() { return 1; } }\n";
+        let files = [
+            ("lib.ts", LIB),
+            ("barrel.ts", "export * from './lib';\n"),
+            (
+                "direct.ts",
+                "import { taken } from './lib';\nconsole.log(taken(1));\n",
+            ),
+            (
+                "through.ts",
+                "import { taken } from './barrel';\nconsole.log(taken(2));\n",
+            ),
+            (
+                "missing.ts",
+                "import * as all from './barrel';\nimport { later } from './barrel';\nconsole.log(typeof later, typeof all);\n",
+            ),
+            (
+                "boxed.ts",
+                "import { Box } from './lib';\nconst box = new Box();\nconsole.log(box.one());\n",
+            ),
+            ("apart.ts", "console.log('apart');\n"),
+            (
+                "main.ts",
+                "import './direct';\nimport './through';\nimport './missing';\nimport './boxed';\nimport './apart';\n",
+            ),
+        ];
+        let later = "export function later() { return 2; }\n";
+        let lib = format!("{LIB}export const pad = 1;\n{later}");
+        let redone = |before: &str, after: &str| {
+            let scratch = tempfile::tempdir().unwrap();
+            let dir = scratch.path().canonicalize().unwrap();
+            for (name, text) in files {
+                std::fs::write(dir.join(name), text).unwrap();
+            }
+            std::fs::write(dir.join("lib.ts"), before).unwrap();
+            let kept = recorded(&dir).1.for_next(true);
+            let finished = |records: &HashMap<StageKey, ModuleRecord>| {
+                let of = records.iter().filter(|(key, _)| key.1 == Stage::Finish);
+                of.map(|(key, record)| (key.clone(), Arc::as_ptr(record.module.as_ref().unwrap())))
+                    .collect::<HashMap<_, _>>()
+            };
+            let earlier = finished(&kept);
+            std::fs::write(dir.join("lib.ts"), after).unwrap();
+            let next = finished(&rebuilt(&dir, kept).1.for_next(true));
+            let mut redone: Vec<String> = next
+                .into_iter()
+                .filter(|(key, module)| earlier.get(key) != Some(module))
+                .map(|((_, _, path), _)| path.file_stem().unwrap().to_string_lossy().into_owned())
+                .collect();
+            redone.sort();
+            redone.dedup();
+            redone
+        };
+        // What none of them takes changes behind the taken functions.
+        let edited = lib.replace("pad = 1", "pad = 2");
+        assert_eq!(redone(&lib, &edited), ["lib"]);
+        // The taken function changes: directly and through the barrel.
+        let edited = lib.replace("x + 1", "x + 2");
+        assert_eq!(redone(&lib, &edited), ["direct", "lib", "through"]);
+        // A name that was looked up in vain is there now, and the reverse.
+        let without = lib.replace("return 2;", "console.log(2); return 2;");
+        assert_eq!(redone(&without, &lib), ["lib", "missing"]);
+        assert_eq!(redone(&lib, &without), ["lib", "missing"]);
+        // A class nobody constructs, with a method that could be copied.
+        let added = format!("{lib}class Extra {{ two() {{ return 2; }} }}\n");
+        assert_eq!(redone(&lib, &added), ["lib"]);
+        // The methods of a class count where it is constructed.
+        let edited = lib.replace("return 1; } }", "return 3; } }");
+        assert_eq!(redone(&lib, &edited), ["boxed", "lib"]);
+        // One more function renumbers those behind it, so none is taken there.
+        let edited = without.replace("return 1; } }", "return 1; } two() { return 2; } }");
+        assert_eq!(redone(&without, &edited), ["boxed", "lib"]);
     }
 
     #[test]

@@ -31,6 +31,15 @@ impl FrameIds {
         }
     }
 
+    /// The ids of a copy looked at by itself, in no module. They start where
+    /// no module's own reach, so an id the copy keeps is none of them.
+    pub fn apart() -> Self {
+        Self {
+            next_local_id: 1 << 31,
+            next_func_id: 1 << 31,
+        }
+    }
+
     /// Existing substitution walkers allocate expression-private locals
     /// through this same monotonically increasing module namespace.
     pub fn local_ids(&mut self) -> &mut LocalId {

@@ -3,7 +3,7 @@
 //! Split out of `collect_modules.rs` (2000-line-per-file cap). Pure
 //! relocation of `collect_module_finish`.
 
-use super::inline_pool::InlinePool;
+use super::inline_pool::Imported;
 use super::*;
 
 #[path = "split_size.rs"]
@@ -80,13 +80,8 @@ pub(crate) fn collect_module_finish(
                 MAX_CROSS_MODULE_INLINE_PRIOR_MODULES
             );
         }
-        let no_candidates = InlinePool::default();
-        let candidates = if enable_cross_module_inline {
-            ctx.view.inline_pool()
-        } else {
-            &no_candidates
-        };
-        let extra_functions = candidates.surface(ctx);
+        // The candidates are asked for as the inliner looks them up.
+        //
         // Cross-module anon-shape classes. Names are content-addressed
         // (FNV-1a hash of the canonical shape key), so dedup-by-name across
         // modules is correct: any two modules that synthesized a class for
@@ -96,11 +91,7 @@ pub(crate) fn collect_module_finish(
         // `__AnonShape_<hash>` into this module, codegen can resolve the
         // class definition (otherwise the field list is missing and the
         // literal lowers as a bare object with all properties dropped).
-        let extra_anon_classes = if enable_cross_module_inline {
-            ctx.view.anon_classes()
-        } else {
-            Default::default()
-        };
+        let imported = Imported(enable_cross_module_inline.then_some(ctx.view));
         // Interprocedural deforestation. Runs BEFORE inline_functions
         // so the inliner sees deforested signatures (the rewritten
         // function takes an accumulator param; inlined call sites then
@@ -129,10 +120,9 @@ pub(crate) fn collect_module_finish(
         perry_transform::inline::set_program_growth(growth.without_refusals());
         perry_transform::inline::inline_functions_with_class_ids(
             &mut hir_module,
-            candidates.methods(),
-            &extra_functions,
-            candidates.class_fields(),
-            &extra_anon_classes,
+            &imported,
+            &imported,
+            &imported,
             &ctx.class_ids,
             ctx.config.inline_functions,
         );

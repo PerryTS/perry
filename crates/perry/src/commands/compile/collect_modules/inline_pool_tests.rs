@@ -48,11 +48,11 @@ fn a_pool_grown_module_by_module_is_the_pool_of_all_modules() {
             pool.sync(&so_far, Some(&WalkRecords::default()));
         }
         pool.verify(&ctx.native_modules).unwrap();
-        let key = ("Box".to_string(), "get1".to_string());
-        let body = format!("{:?}", pool.methods()[&key].func.body);
+        let methods = pool.method_candidates("Box");
+        assert_eq!(methods.len(), 1);
+        let body = format!("{:?}", methods[0].1.func.body);
         assert!(body.contains('7'), "not a.ts's method: {body}");
-        let field = ("Holder".to_string(), "box".to_string());
-        assert_eq!(pool.class_fields()[&field], "Box");
+        assert!(pool.method_candidates("Holder").is_empty());
     }
 }
 
@@ -74,28 +74,72 @@ fn a_barrel_publishes_its_targets_candidates() {
         ("b.ts", BOX),
         ("star.ts", "export * from './b';\n"),
         ("named.ts", "export { twice as double } from './star';\n"),
+        ("near.ts", "export function thrice(x: number) { return x * 3; }\n"),
+        // Both of its statements publish `twice`: the shorter way wins.
+        (
+            "two.ts",
+            "export * from './star';\nexport { thrice as twice } from './near';\nexport * from './ring';\n",
+        ),
+        ("ring.ts", "export * from './two';\n"),
         (
             "main.ts",
-            "import { double } from './named';\nconsole.log(double(4));\n",
+            "import { double } from './named';\nimport './two';\nconsole.log(double(4));\n",
         ),
     ]);
     let root = dir.path().canonicalize().unwrap();
-    let mut pool = InlinePool::default();
-    pool.sync(&ctx.native_modules, Some(&WalkRecords::default()));
-    let surface = ModuleWalk::run(&mut ctx, |unit| pool.surface(unit));
+    sync(&mut ctx).unwrap();
+    let pool = &ctx.inline_pool;
     let at = |file: &str, name: &str| {
         let path = root.join(file).to_string_lossy().into_owned();
-        let found = surface.candidate(&(path, name.to_string()));
+        let found = pool.function_candidate(&(path, name.to_string()));
         found.map(|c| c.functions[0].name.clone())
     };
     assert_eq!(at("b.ts", "twice").as_deref(), Some("twice"));
     assert_eq!(at("star.ts", "twice").as_deref(), Some("twice"));
     assert_eq!(at("named.ts", "double").as_deref(), Some("twice"));
     assert_eq!(at("named.ts", "twice"), None);
+    assert_eq!(at("two.ts", "twice").as_deref(), Some("thrice"));
+    assert_eq!(at("ring.ts", "twice").as_deref(), Some("thrice"));
+    assert_eq!(at("ring.ts", "none"), None);
 }
 
 #[test]
 fn a_walk_leaves_no_pool_behind() {
     let (_dir, ctx) = collected(&[("b.ts", BOX), ("main.ts", "import './b';\n")]);
     assert!(ctx.inline_pool.modules.is_empty());
+}
+
+#[test]
+fn an_offer_does_not_tell_where_its_source_stands() {
+    let source = "export function twice(x: number) { return x * 2; }\n\
+                  export function pair(x: number) { return { x, y: x + 1 }; }\n\
+                  export class Box { get1() { return 1 + 2; } }\n";
+    // The table rows go into a copy as they are, positions included.
+    let offer = |source: &str, rows: bool| {
+        let (dir, ctx) = collected(&[("b.ts", source), ("main.ts", "import './b';\n")]);
+        let path = dir.path().canonicalize().unwrap().join("b.ts");
+        let mut module = Module::clone(&ctx.native_modules[&path]);
+        if !rows {
+            module.closure_source_text.clear();
+            module.native_function_sources.clear();
+        }
+        // The folder of the program is another one each time.
+        module.name = "b".into();
+        Offered::by(&module).digests()
+    };
+    let moved = format!("// moved\n\n{source}");
+    let here = offer(source, false);
+    assert!(here.methods.len() == 1 && !here.shapes.is_empty() && here.functions.len() == 2);
+    assert_eq!(offer(&moved, false), here);
+    let (rows, moved) = (offer(source, true), offer(&moved, true));
+    assert_eq!(
+        (&moved.methods, &moved.shapes),
+        (&rows.methods, &rows.shapes)
+    );
+    assert_ne!(moved.functions["twice"], rows.functions["twice"]);
+    // A distance inside a body reaches the importer.
+    let wider = offer(&source.replace("return x * 2", "  return x * 2"), false);
+    assert_ne!(wider.functions["twice"], here.functions["twice"]);
+    assert_eq!(wider.functions["pair"], here.functions["pair"]);
+    assert_eq!((wider.methods, wider.shapes), (here.methods, here.shapes));
 }
