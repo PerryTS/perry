@@ -87,6 +87,12 @@ enum Outcome {
 pub(crate) type StageKey = (usize, Stage, PathBuf);
 
 impl ModuleRecord {
+    /// Whether the stage can be taken over in a walk with `settings` at all;
+    /// its questions are not asked.
+    fn may_repeat(&self, settings: Option<&Digest>) -> bool {
+        self.outcome.is_some() && self.repeatable && settings == Some(&self.settings)
+    }
+
     /// The first thing that is not as it was when this stage was recorded.
     fn moved(
         &self,
@@ -490,14 +496,28 @@ pub(super) fn same_files(ctx: &mut CompilationContext, path: &Path) -> bool {
         return false;
     };
     let files = &mut records.files;
-    record.outcome.is_some()
-        && record.repeatable
-        && records.walks.last() == Some(&record.settings)
+    record.may_repeat(records.walks.last())
         && !first_of(
             &record.log,
             &mut HashSet::new(),
             &mut |entry| matches!(entry, Entry::File(read) if !files.agrees(read)),
         )
+}
+
+/// The modules this walk will not prepare unless a file they read changed: an
+/// earlier build recorded their Enter stage in the same walk, under the same
+/// settings. Asks no file: the walk does ([`same_files`]).
+pub(super) fn entered_before(ctx: &CompilationContext) -> HashSet<PathBuf> {
+    let Some(records) = ctx.walk_records.as_deref() else {
+        return HashSet::new();
+    };
+    let walk = records.walks.len();
+    let usable = records.earlier.values().filter(|record| {
+        record.walk == walk
+            && record.stage == Stage::Enter
+            && record.may_repeat(records.walks.last())
+    });
+    usable.map(|record| record.path.clone()).collect()
 }
 
 /// Note the create-add answers installed for lowering: a change of them sends
@@ -834,6 +854,52 @@ mod tests {
         .unwrap();
         let records = take(&mut ctx, Vec::new()).unwrap();
         (ctx, *records)
+    }
+
+    #[test]
+    fn workers_prepare_only_what_the_walk_enters_anew() {
+        use super::super::source_prep::{
+            prepared_from, PrepSettings, PreparedSources, WalkSources,
+        };
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = scratch.path().canonicalize().unwrap();
+        let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+        write("d.ts", "export const d = 4;\n");
+        write("c.ts", "import { d } from './d';\nexport const c = d;\n");
+        write("b.ts", "import { c } from './c';\nexport const b = c;\n");
+        write("main.ts", "import { b } from './b';\nconsole.log(b);\n");
+        // The files workers prepare when the walk submits `submitted`.
+        let prepared = |earlier: HashMap<StageKey, ModuleRecord>, submitted: &[&str]| {
+            let mut ctx = CompilationContext::new(dir.clone());
+            ctx.walk_records = Some(Box::new(WalkRecords::after(earlier)));
+            begin_walk(&mut ctx);
+            let mut none = PreparedSources::default();
+            let settings = PrepSettings::of(&ctx, None, &WalkSources::Keep(&mut none)).unwrap();
+            let submitted: Vec<PathBuf> = submitted.iter().map(|name| dir.join(name)).collect();
+            let files = prepared_from(&settings, &submitted);
+            let names = files
+                .iter()
+                .map(|path| path.strip_prefix(&dir).unwrap().display().to_string());
+            names
+                .collect::<BTreeSet<String>>()
+                .into_iter()
+                .collect::<Vec<_>>()
+        };
+        let all = ["b.ts", "c.ts", "d.ts", "main.ts"];
+        assert_eq!(prepared(HashMap::new(), &["main.ts"]), all);
+        let kept = |without: &str| {
+            let mut records = recorded(&dir).1.for_next(true);
+            records.retain(|(_, _, path), _| !path.ends_with(without));
+            records
+        };
+        assert_eq!(prepared(kept("none"), &["main.ts"]), ["main.ts"]);
+        // A changed file the walk submits is prepared though it has a record.
+        assert_eq!(
+            prepared(kept("none"), &["main.ts", "c.ts"]),
+            ["c.ts", "main.ts"]
+        );
+        // A guess without a record is still prepared.
+        assert_eq!(prepared(kept("b.ts"), &["main.ts"]), ["b.ts", "main.ts"]);
     }
 
     #[test]
