@@ -53,7 +53,8 @@ Memory is kept as declared in Perry's native files, those that start with
 - `thread(run, job)` starts a real thread. `run` is a function of a native file
   that takes one object and returns nothing. All threads share all memory, and
   only `Atomics` makes an access safe that another thread can make at the same
-  time. `--native-debug` does not take programs with threads yet.
+  time. `--native-debug` checks every thread, and names each thread that was
+  never joined or is joined twice.
 
 ## Numbers
 

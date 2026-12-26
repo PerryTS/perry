@@ -1,7 +1,8 @@
-// What `thread` and `join` do where one thread does all the work: Node, Bun
-// and Perry's regular files.
+// `thread` and `join`. In a native file compiled by Perry the threads are real;
+// in Node, Bun and Perry's regular files one thread does all the work.
 import { alloc, join, thread, u32, type Thread } from "@perryts/native"
 import { equal, throws } from "./check.ts"
+import { leavesOnThreads, sumOnThreads } from "./programs/workers.ts"
 
 class Job {
   from: u32 = 0
@@ -68,6 +69,12 @@ export function testThreads(): void {
   const root = thread(grow, tree)
   join(root)
   equal("threads: a thread starts threads", tree.leaves, 32)
+
+  const sums = new Uint32Array(2)
+  equal("threads: a native file joins all", sumOnThreads(8, 1000, sums), 8)
+  equal("threads: a native file adds in one place", sums[0], 31996000)
+  equal("threads: a native file adds in each job", sums[1], 31996000)
+  equal("threads: a native thread starts threads", leavesOnThreads(6), 64)
 
   throws("threads: joined twice", Error, () => {
     const job = new Job()
