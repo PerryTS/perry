@@ -941,3 +941,39 @@ fn the_verifier_finds_an_owner_in_blocks_walked_in_any_address_order() {
         assert_eq!(extents.enclosing(outside), None, "{outside:#x}");
     }
 }
+
+/// `length = n` on an old array keeps the remembered edges of the survivors:
+/// a minor after a truncation that rebuilds nothing must still evacuate them.
+#[test]
+fn truncated_old_array_keeps_its_young_survivors() {
+    std::thread::spawn(|| {
+        let _guard = CopyingNurseryTestGuard::new(2);
+        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        let _scan = ConservativeScanDisabledGuard::new();
+        let _roots = ShadowAndGlobalRootResetGuard;
+        const LEN: usize = 10;
+        const KEEP: usize = 7;
+        let (arr, elements) = unsafe { alloc_old_test_array(LEN as u32) };
+        let expected: Vec<Vec<u8>> = (0..LEN)
+            .map(|i| {
+                let child = young_leaf();
+                unsafe { crate::array::note_array_slot(arr, i, ptr_bits(child)) };
+                string_bytes(child)
+            })
+            .collect();
+        let before: Vec<u64> = (0..KEEP).map(|i| unsafe { *elements.add(i) }).collect();
+        crate::array::js_array_set_length(arr, KEEP as f64);
+        let _ = gc_collect_minor();
+        for i in 0..KEEP {
+            let word = unsafe { *elements.add(i) };
+            assert_ne!(word, before[i], "slot {i} must be rewritten to the copy");
+            assert_eq!(string_bytes((word & POINTER_MASK) as usize), expected[i]);
+        }
+        for i in KEEP..LEN {
+            assert_eq!(unsafe { *elements.add(i) }, crate::value::TAG_HOLE);
+        }
+        assert_eq!(crate::gc::verify_array_hole_tails(), None);
+    })
+    .join()
+    .expect("truncation test thread must not panic")
+}

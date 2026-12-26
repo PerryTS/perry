@@ -65,6 +65,8 @@ pub(crate) struct StreamState {
     life: Life,
     writable: Writable,
     transport: Transport,
+    /// The writable side was ended, by `end()` or by a close.
+    pub(crate) ended: bool,
     /// A write's callback has not run yet.
     pub(crate) writing: bool,
     /// A reset with a code dropped what `end()` left to send.
@@ -100,6 +102,7 @@ impl StreamState {
             life: Life::Open,
             writable: Writable::Open,
             transport: Transport::Live,
+            ended: false,
             writing: false,
             cut: false,
             errored: false,
@@ -138,6 +141,7 @@ impl StreamState {
         if self.writable != Writable::Open {
             return None;
         }
+        self.ended = true;
         self.writable = if has_data || self.writing {
             Writable::Flushing
         } else {

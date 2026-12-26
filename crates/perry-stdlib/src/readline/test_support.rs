@@ -4,7 +4,13 @@ use std::sync::{Mutex, MutexGuard};
 static TEST_LOCK: Mutex<()> = Mutex::new(());
 thread_local! {
     pub(super) static DATA_COUNT: RefCell<usize> = const { RefCell::new(0) };
+    /// Bytes of a pending-line buffer that `take_lines` searched or moved.
+    pub(super) static LINE_BUFFER_BYTES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     pub(super) static KEYPRESS_NAMES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+pub(super) fn count_line_buffer_bytes(bytes: usize) {
+    LINE_BUFFER_BYTES.set(LINE_BUFFER_BYTES.get() + bytes as u32);
 }
 
 pub(super) fn test_inject_line(line: &str) {

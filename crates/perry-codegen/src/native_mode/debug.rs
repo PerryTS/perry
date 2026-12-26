@@ -73,7 +73,10 @@ pub(super) fn emit(sites: &[String], out: &mut String) {
         let _ = write!(names, ", ptr @perry.site_{}", index + 1);
     }
     let count = sites.len() + 1;
-    let _ = writeln!(out, "@perry.sites = internal constant [{count} x ptr] [{names}]");
+    let _ = writeln!(
+        out,
+        "@perry.sites = internal constant [{count} x ptr] [{names}]"
+    );
     let _ = writeln!(out, "@perry.site_count = internal constant i32 {count}");
     out.push_str(MEMORY);
 }
@@ -116,7 +119,9 @@ impl Emitter<'_> {
         let line = match &report.problem {
             Problem::Index(index, length) => {
                 let (index, length) = (self.value(index), self.value(length));
-                format!("call void @perry.stop_for_index(double {index}, double {length}, i32 {site})")
+                format!(
+                    "call void @perry.stop_for_index(double {index}, double {length}, i32 {site})"
+                )
             }
             Problem::Fits(value, ty) => {
                 let value = self.value(value);

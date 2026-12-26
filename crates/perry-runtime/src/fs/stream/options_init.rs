@@ -65,6 +65,7 @@ pub(super) fn init_write_state_from_options(
     supplied_fd: Option<(i32, Option<f64>)>,
 ) -> StreamState {
     let mut state = StreamState::new(StreamKind::Write);
+    state.default_encoding = checked_encoding_option(options_value).map_or(0, default_encoding_tag);
     state.path = path_from_value(path_value);
     state.flags = file_options_flag(options_value, "w");
     if write_mode_option_valid(options_value) {

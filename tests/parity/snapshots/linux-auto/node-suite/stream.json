@@ -141,13 +141,6 @@
       "category": "untriaged",
       "reason": ""
     },
-    "node-suite/stream/promises/pipeline-five-stages": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-11-03",
-      "category": "untriaged",
-      "reason": ""
-    },
     "node-suite/stream/push/typed-array": {
       "status": "parity_fail",
       "issue": null,
@@ -210,13 +203,6 @@
       "added": "2026-11-03",
       "category": "untriaged",
       "reason": ""
-    },
-    "node-suite/stream/stream-promises-pipeline-options-object": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-24",
-      "category": "known-gap",
-      "reason": "stream/promises pipeline() refuses an http ServerResponse as its destination with ERR_INVALID_ARG_TYPE; Node accepts it."
     },
     "node-suite/stream/stream-web": {
       "status": "parity_fail",

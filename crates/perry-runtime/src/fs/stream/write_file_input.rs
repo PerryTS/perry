@@ -263,22 +263,7 @@ pub(crate) fn validate_write_file_options(options: f64) -> bool {
         unsafe { options_field_value(options.get_nanbox_f64(), name) }
             .map(|value| f64::from_bits(value.bits()))
     };
-    let encoding = if JSValue::from_bits(options.get_nanbox_f64().to_bits()).is_any_string() {
-        Some(options.get_nanbox_f64())
-    } else {
-        field(b"encoding")
-    };
-    if let Some(encoding) = encoding.filter(|value| crate::value::js_is_truthy(*value) != 0) {
-        if crate::buffer::js_buffer_is_encoding(encoding) == 0
-            && js_string_value(encoding).as_deref() != Some("buffer")
-        {
-            crate::validators::throw_invalid_arg_value_inspected(
-                "encoding",
-                "is invalid encoding",
-                encoding,
-            );
-        }
-    }
+    checked_encoding_option(options.get_nanbox_f64());
     let flush = field(b"flush").map(|value| (value, JSValue::from_bits(value.to_bits())));
     match flush {
         Some((value, js)) if !js.is_undefined() && !js.is_null() => {

@@ -1720,6 +1720,16 @@ pub unsafe fn forwarding_address(header: *const GcHeader) -> *mut u8 {
     *user_ptr
 }
 
+crate::perry_thread_local! {
+    static FORWARDING_EPOCH: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Changes with every forwarding installed on this thread, by a collection or
+/// by array growth. While it holds still, no live object changed address.
+pub(crate) fn forwarding_epoch() -> u64 {
+    FORWARDING_EPOCH.with(std::cell::Cell::get)
+}
+
 /// Install a forwarding address in an object's user payload and set
 /// `GC_FLAG_FORWARDED` on its header. The first 8 bytes of the user
 /// payload become the forwarding pointer (the new user address).
@@ -1737,6 +1747,7 @@ pub unsafe fn forwarding_address(header: *const GcHeader) -> *mut u8 {
 pub unsafe fn set_forwarding_address(header: *mut GcHeader, new_user_addr: *mut u8) {
     let user_ptr = (header as *mut u8).add(GC_HEADER_SIZE) as *mut *mut u8;
     *user_ptr = new_user_addr;
+    FORWARDING_EPOCH.with(|epoch| epoch.set(epoch.get().wrapping_add(1)));
     let flags = (*header).gc_flags;
     (*header).gc_flags = flags | GC_FLAG_FORWARDED;
     // A dead stub owes the sweep its layout-record removal.
