@@ -278,6 +278,19 @@ pub enum Callee {
     /// An address and the bytes used from there: the address, once they are
     /// known to be in memory that was not freed. Only in a debug build.
     CheckMemory,
+    /// An index into the functions of C the program declares. An array goes as the
+    /// address of its first element, without its length.
+    External(u32),
+}
+
+/// A function of C that a native file declares: `declare function` with its
+/// name and types. The name is the symbol, and nothing checks the types
+/// against what the function really takes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct External {
+    pub name: String,
+    pub params: Vec<Scalar>,
+    pub result: Option<Scalar>,
 }
 
 /// What a debug build says before it stops the program.
@@ -440,4 +453,6 @@ pub struct NativeModule {
     pub has_threads: bool,
     /// The C header of a library, when the files are compiled to one.
     pub header: Option<String>,
+    /// The functions of C the files declare.
+    pub externals: Vec<External>,
 }
