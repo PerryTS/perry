@@ -435,6 +435,23 @@ pub extern "C" fn js_private_brand_check(
     {
         return true_value;
     }
+    if is_static == 0
+        && unsafe {
+            evaluated_private_hit(
+                obj,
+                brand_owner,
+                declaring_class_id,
+                field_name_bytes,
+                kind == 0,
+            )
+        }
+        .is_some_and(|(object, slot)| {
+            slot == NO_ELEMENT_SLOT
+                || unsafe { *private_slot_address(object, slot) } != crate::value::TAG_HOLE
+        })
+    {
+        return true_value;
+    }
     let interned = intern_private_name(field_name_bytes);
     let owned_name;
     let field_name_ptr = match interned {
@@ -446,7 +463,9 @@ pub extern "C" fn js_private_brand_check(
     };
     let scope = crate::gc::RuntimeHandleScope::new();
     let obj_root = scope.root_nanbox_f64(obj);
-    let _owner = PrivateHintBrandScope::new(private_access_owner(brand_owner, declaring_class_id));
+    let brand_owner_root = scope.root_nanbox_f64(brand_owner);
+    let owner_scope =
+        PrivateHintBrandScope::new(private_access_owner(brand_owner, declaring_class_id));
     let has_declaring_brand = if is_static != 0 {
         private_evaluation_brand_matches(obj, brand_owner, declaring_class_id)
             .unwrap_or_else(|| static_template_brand(obj, declaring_class_id))
@@ -470,6 +489,18 @@ pub extern "C" fn js_private_brand_check(
         {
             return false_value;
         }
+    }
+    drop(owner_scope);
+    if is_static == 0 {
+        unsafe {
+            evaluated_private_learn(
+                obj_root.get_nanbox_f64(),
+                brand_owner_root.get_nanbox_f64(),
+                declaring_class_id,
+                field_name_bytes,
+                kind == 0,
+            )
+        };
     }
 
     true_value

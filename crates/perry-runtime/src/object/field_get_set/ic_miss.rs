@@ -687,13 +687,13 @@ fn private_evaluation_brand(value: f64, declaring_class_id: u32) -> Option<u64> 
         }
         f64::from_bits(private_receiver_evaluation_bits(object))
     };
-    if !super::super::class_registry::is_class_object_value(brand) {
-        return None;
-    }
     if !value_is_class_object {
         // #11127/#11131: an instance carries its MOST-DERIVED evaluation; an
         // ancestor's brand is that evaluation's pinned heritage chain.
         return instance_ancestor_evaluation_brand(brand, declaring_class_id);
+    }
+    if !super::super::class_registry::is_class_object_value(brand) {
+        return None;
     }
     let object = JSValue::from_bits(brand.to_bits()).as_pointer::<ObjectHeader>();
     (!object.is_null() && js_object_get_class_id(object) == declaring_class_id)
@@ -736,6 +736,7 @@ pub(crate) fn private_evaluation_brand_value(value: f64) -> Option<f64> {
 
 include!("ic_miss/private_member_access.rs");
 include!("ic_miss/private_guard_fast.rs");
+include!("ic_miss/private_evaluation_cache.rs");
 
 /// The object that holds `value`'s private elements (#11791): `value`
 /// itself when it is a shaped object, or its own property bag when it is a
@@ -1539,3 +1540,7 @@ mod private_evaluation_brand_tests {
         assert_eq!(id, PRIVATE_TEMPLATE_EVALUATION_ID);
     }
 }
+
+#[cfg(test)]
+#[path = "ic_miss/private_evaluation_cache_tests.rs"]
+mod private_evaluation_cache_tests;

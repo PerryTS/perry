@@ -361,12 +361,46 @@ unsafe fn object_super_prototype_value(home: f64) -> Option<f64> {
     Some(f64::from_bits(proto_bits))
 }
 
+/// `super.key` for the property atom `key_bits`, when the shapes from
+/// `home`'s live `[[Prototype]]` on prove what holds the key. A changed
+/// prototype or member changes a shape this reads, so nothing is remembered.
+/// An array index may be an element, which no shape lists: `None`.
+unsafe fn shaped_super_get(home: f64, key_bits: u64, receiver: f64) -> Option<f64> {
+    use crate::object::layout_probe;
+    let key = crate::value::JSValue::from_bits(key_bits).as_string_ptr();
+    let name =
+        std::slice::from_raw_parts(crate::string::string_data(key), (*key).byte_len as usize);
+    if crate::object::field_get_set::canonical_array_index_bytes(name).is_some() {
+        return None;
+    }
+    let base = layout_probe::native_row::super_base(home)?;
+    let value = layout_probe::native_row::member_value(
+        crate::value::js_nanbox_pointer(base as i64),
+        key_bits,
+    );
+    if value.to_bits() != crate::value::TAG_HOLE {
+        return Some(value);
+    }
+    crate::object::field_get_set::runtime_read_site::get_with_receiver(base, &[], key, receiver)
+}
+
 /// Resolve `super[key]` for object-literal methods using the method's captured
 /// home object and original receiver. The actual prototype is read at call
 /// time so `Object.setPrototypeOf(home, proto)` after literal creation is
 /// observed.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_object_super_get(home: f64, key_value: f64, receiver: f64) -> f64 {
+    // A site with a constant name passes its atom.
+    let key = crate::value::JSValue::from_bits(key_value.to_bits());
+    #[cfg(feature = "native-host-objects")]
+    let host = crate::gc::host_active();
+    #[cfg(not(feature = "native-host-objects"))]
+    let host = false;
+    if !host && key.is_string() && crate::string::is_property_atom(key.as_string_ptr()) {
+        if let Some(value) = shaped_super_get(home, key_value.to_bits(), receiver) {
+            return value;
+        }
+    }
     // ToPropertyKey can call user code and collect. Keep the lexical home
     // object and dynamic receiver live while it runs, then look up the home
     // object's current prototype and preserve the original receiver through
@@ -505,6 +539,53 @@ pub unsafe extern "C" fn js_object_super_call(
         args_ptr,
         args_len,
     )
+}
+
+#[cfg(test)]
+mod shaped_super_tests {
+    use super::*;
+    use crate::object::ObjectHeader;
+
+    /// `super.name` of a warm site asks the shapes alone, and each change of
+    /// the chain is in the next answer.
+    #[test]
+    fn a_super_read_follows_the_live_chain_without_the_general_lookup() {
+        crate::gc::initialize_runtime_fixture();
+        let _no_move = crate::gc::GcSuppressScope::new();
+        unsafe {
+            let name = b"shaped_super_name";
+            let hash = crate::object::key_bytes_hash(name.as_ptr(), name.len());
+            let key = crate::string::js_string_pool_atom(name.as_ptr(), name.len() as u32, hash, 0);
+            let bits = crate::value::STRING_TAG | key as u64;
+            let object = |value: Option<f64>| {
+                let object: *mut ObjectHeader = crate::object::js_object_alloc(0, 1);
+                crate::object::mark_object_plain_ordinary(object);
+                if let Some(value) = value {
+                    crate::object::js_object_set_field_by_name(object, key, value);
+                }
+                crate::value::js_nanbox_pointer(object as i64)
+            };
+            let link = |object: f64, proto: f64| {
+                crate::object::js_object_set_prototype_of(object, proto);
+            };
+            let (home, parent, root) = (object(Some(9.0)), object(Some(1.0)), object(Some(2.0)));
+            link(home, parent);
+            link(parent, root);
+            let read = || shaped_super_get(home, bits, home);
+            assert_eq!(read(), Some(1.0), "the home's own value is not super's");
+
+            let parent_object =
+                crate::value::JSValue::from_bits(parent.to_bits()).as_pointer::<ObjectHeader>();
+            crate::object::js_object_set_field_by_name(parent_object as *mut _, key, 3.0);
+            assert_eq!(read(), Some(3.0));
+            crate::object::js_object_delete_field(parent_object as *mut _, key);
+            assert_eq!(read(), Some(2.0));
+            link(home, object(Some(4.0)));
+            assert_eq!(read(), Some(4.0));
+            link(home, f64::from_bits(crate::value::TAG_NULL));
+            assert_eq!(read(), None, "no prototype: the general lookup answers");
+        }
+    }
 }
 
 #[cfg(test)]
