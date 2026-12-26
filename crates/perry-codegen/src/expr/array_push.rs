@@ -46,10 +46,10 @@
 //! When the test does fire, the spec fix and the rooting fix are one change
 //! (#7634's own framing) and [`lower_array_push_spec_order`] is both: the
 //! receiver is an operand of `with_operands_rooted_across`, rooted before the
-//! argument and re-read after it. That arm also drops the inline fast tiers on
-//! purpose — they publish the reallocated head back into the binding
-//! unconditionally, and once the argument may have rebound it that store lands
-//! on the wrong array.
+//! argument and re-read after it. The append is the ordinary inline tier; only
+//! the write-back of a replaced head is conditional, because once the argument
+//! may have rebound the binding an unconditional store lands on the wrong array
+//! ([`PushReceiverHome::IfStillBound`]).
 
 use anyhow::{anyhow, Result};
 use perry_hir::Expr;
@@ -434,54 +434,84 @@ pub(super) fn emit_push_writeback(
     Ok(())
 }
 
-/// Where an inline push tier's receiver binding lives: a stack slot or a
-/// module-global root cell. Both inline tiers below need exactly two binding
-/// operations — a head write-back after a slow/realloc arm, and a head reload
-/// at the merge for the returned `length` — and both were hard-coded to
-/// `ctx.locals`, which silently excluded module-global receivers from BOTH
-/// tiers: a global `out.push(v)` fell to a bare `js_array_push_f64_spec` call
-/// per push (~26 ns vs 2.5 on the isolated append). The write-back twin
-/// (`emit_push_writeback`) has handled globals all along; this mirrors its
-/// two arms for the tiers. #8617 precedent: extending an inline lane's
-/// admission from slot locals to module-global bindings.
+/// Where an inline push tier's receiver binding lives. A slow arm that
+/// replaced the head publishes the new one there; the inline store leaves the
+/// head, and so the binding, alone.
 enum PushReceiverHome {
+    /// A stack slot of this function.
     Slot(String),
+    /// A module-global root cell.
     Global(String),
+    /// Any other binding (a box, a scope slot, a closure capture), written by
+    /// [`emit_push_writeback`].
+    Shared(u32),
+    /// The spec-ordered push: the argument may have rebound `array_id`, so the
+    /// head is published only where `still_bound` (an `i1` computed after the
+    /// argument) holds.
+    IfStillBound { array_id: u32, still_bound: String },
 }
 
 impl PushReceiverHome {
-    fn resolve(ctx: &FnCtx<'_>, array_id: u32) -> Option<Self> {
-        if ctx.boxed_vars.contains(&array_id) || ctx.closure_captures.contains_key(&array_id) {
-            return None;
+    fn resolve(ctx: &FnCtx<'_>, array_id: u32) -> Self {
+        // A module global keeps its global storage even where the closure
+        // analysis lists it as boxed (`scope_env::access`).
+        let boxed =
+            ctx.boxed_vars.contains(&array_id) && !ctx.module_globals.contains_key(&array_id);
+        if boxed || ctx.closure_captures.contains_key(&array_id) {
+            return Self::Shared(array_id);
         }
         if let Some(slot) = ctx.locals.get(&array_id) {
-            return Some(Self::Slot(slot.clone()));
+            return Self::Slot(slot.clone());
         }
         if let Some(name) = ctx.module_globals.get(&array_id) {
-            return Some(Self::Global(format!("@{}", name)));
+            return Self::Global(format!("@{}", name));
         }
-        None
+        Self::Shared(array_id)
     }
 
-    fn store_head(&self, blk: &mut LlBlock, new_box: &str) {
+    /// Publish `new_box`. May end the current block.
+    fn store_head(&self, ctx: &mut FnCtx<'_>, new_box: &str) -> Result<()> {
         match self {
-            Self::Slot(slot) => {
-                blk.store(DOUBLE, new_box, slot);
-            }
-            Self::Global(g_ref) => {
-                // GC_STORE_AUDIT(ROOT): module global array slot is a
-                // registered mutable GC root.
-                emit_root_nanbox_store_on_block(blk, new_box, g_ref);
+            Self::Slot(slot) => ctx.block().store(DOUBLE, new_box, slot),
+            // GC_STORE_AUDIT(ROOT): module global array slot is a registered
+            // mutable GC root.
+            Self::Global(g_ref) => emit_root_nanbox_store_on_block(ctx.block(), new_box, g_ref),
+            Self::Shared(array_id) => emit_push_writeback(ctx, *array_id, new_box, "ArrayPush")?,
+            Self::IfStillBound {
+                array_id,
+                still_bound,
+            } => {
+                let wb_idx = ctx.new_block("apush.spec.writeback");
+                let done_idx = ctx.new_block("apush.spec.done");
+                let wb_label = ctx.block_label(wb_idx);
+                let done_label = ctx.block_label(done_idx);
+                ctx.block().cond_br(still_bound, &wb_label, &done_label);
+                ctx.current_block = wb_idx;
+                emit_push_writeback(ctx, *array_id, new_box, "ArrayPush")?;
+                ctx.block().br(&done_label);
+                ctx.current_block = done_idx;
             }
         }
+        Ok(())
     }
+}
 
-    fn load_head(&self, blk: &mut LlBlock) -> String {
-        match self {
-            Self::Slot(slot) => blk.load(DOUBLE, slot),
-            Self::Global(g_ref) => blk.load(DOUBLE, g_ref),
-        }
-    }
+/// What the static facts say about one append's value and receiver.
+#[derive(Clone, Copy)]
+struct AppendFacts {
+    /// #7469: the receiver's element layout was declared all-pointer at its
+    /// allocation site, and the value is a fresh heap allocation.
+    declared_all_pointer: bool,
+    layout_note_needed: bool,
+    write_barrier_needed: bool,
+    value_is_statically_numeric: bool,
+    /// #7839: the bookkeeping calls sit behind one live test of the value.
+    guarded_numeric_bookkeeping: bool,
+    /// The receiver is typed a dense raw-f64 array and the value is only
+    /// annotated a Number: a boxed word stored verbatim would break the
+    /// layout, so the inline store also demands a value that is no NaN. Every
+    /// tagged word is one.
+    test_plain_number: bool,
 }
 
 fn lower_array_push_value(
@@ -589,30 +619,34 @@ pub(super) fn push_receiver_is_rebindable(ctx: &FnCtx<'_>, array_id: u32, arg: &
 /// or a module global is deliberately NOT `Reload`-able, because re-deriving it
 /// would observe the argument's assignment, which is the bug.
 ///
-/// It deliberately does **not** take any of the inline fast tiers. Those all
-/// publish the reallocated head back into the binding unconditionally, and once
-/// the argument may have rebound the binding that store lands on the wrong
-/// array: `a.push(f())` with `f` setting `a = [9]` would overwrite `[9]` with
-/// the grown `[1,2]`. Here the write-back is guarded on the binding still
-/// naming the array that was pushed onto; when it does not, the store is simply
-/// skipped and aliases stay valid through the forwarding pointer
-/// `js_array_push_f64` installs (issue #233), exactly as they do for
-/// `const x = a; a.push(1)`.
+/// The append itself is the ordinary inline tier over the rooted receiver.
+/// Its head write-back is guarded on the binding still naming the array that
+/// was pushed onto ([`PushReceiverHome::IfStillBound`]): `a.push(f())` with
+/// `f` setting `a = [9]` must not overwrite `[9]` with the grown `[1,2]`. Where
+/// the store is skipped, aliases stay valid through the forwarding pointer the
+/// growth installs (issue #233), exactly as they do for `const x = a;
+/// a.push(1)`.
 fn lower_array_push_spec_order(
     ctx: &mut FnCtx<'_>,
     array_id: u32,
     array_expr: &Expr,
     value: &Expr,
-    layout_note_needed: bool,
-    write_barrier_needed: bool,
+    facts: AppendFacts,
     value_discarded: bool,
 ) -> Result<String> {
     rooting::with_operands_rooted_across(
         ctx,
         std::slice::from_ref(&array_expr),
         std::slice::from_ref(&value),
-        |ctx| lower_array_push_value(ctx, value, layout_note_needed, write_barrier_needed),
-        |ctx, vals, (v, _v_bits)| {
+        |ctx| {
+            lower_array_push_value(
+                ctx,
+                value,
+                facts.layout_note_needed,
+                facts.write_barrier_needed,
+            )
+        },
+        |ctx, vals, (v, v_bits)| {
             let recv_box = vals[0].clone();
             // The binding as it stands NOW. Equal to `recv_box` unless the
             // argument rebound it.
@@ -621,26 +655,21 @@ fn lower_array_push_spec_order(
             let recv_bits = blk.bitcast_double_to_i64(&recv_box);
             let cur_bits = blk.bitcast_double_to_i64(&cur_box);
             let still_bound = blk.icmp_eq(I64, &cur_bits, &recv_bits);
-            let recv_handle = unbox_to_i64(blk, &recv_box);
-            // #11021: an own `push` exits here with the method's return.
-            let test = push_receiver_needs_pointer_test(ctx, array_id);
-            let mut own = OwnPushJoin::with_receiver_test(ctx, &recv_box, test);
-            let new_handle = own.emit_push(ctx, &recv_handle, &v);
-            let new_box = nanbox_pointer_inline(ctx.block(), &new_handle);
-
-            let wb_idx = ctx.new_block("apush.spec.writeback");
-            let done_idx = ctx.new_block("apush.spec.done");
-            let wb_label = ctx.block_label(wb_idx);
-            let done_label = ctx.block_label(done_idx);
-            ctx.block().cond_br(&still_bound, &wb_label, &done_label);
-
-            ctx.current_block = wb_idx;
-            emit_push_writeback(ctx, array_id, &new_box, "ArrayPush")?;
-            ctx.block().br(&done_label);
-
-            ctx.current_block = done_idx;
-            let length = emit_array_handle_length(ctx, &new_handle, value_discarded);
-            Ok(own.finish(ctx, length))
+            let home = PushReceiverHome::IfStillBound {
+                array_id,
+                still_bound,
+            };
+            let receiver_test = push_receiver_needs_pointer_test(ctx, array_id);
+            lower_inline_append(
+                ctx,
+                &home,
+                &recv_box,
+                (&v, v_bits.as_deref()),
+                facts,
+                receiver_test,
+                false,
+                value_discarded,
+            )
         },
     )
 }
@@ -702,7 +731,7 @@ const HANDLE_MASK_48: &str = "281474976710655"; // 0x0000_FFFF_FFFF_FFFF
 fn push_receiver_needs_pointer_test(ctx: &FnCtx<'_>, array_id: u32) -> bool {
     let owned = matches!(
         PushReceiverHome::resolve(ctx, array_id),
-        Some(PushReceiverHome::Slot(_))
+        PushReceiverHome::Slot(_)
     ) && ctx.loop_pushed_arrays.owned.contains(&array_id);
     crate::method_site::inline_tier_needs_pointer_test(ctx, array_id, owned, "push")
 }
@@ -845,6 +874,546 @@ fn emit_field_push_writeback(
     Ok(())
 }
 
+/// The inline append of `value` (its box, and its bits where the lowering
+/// already has them) to the array behind `arr_box`:
+///
+/// ```text
+/// if forwarded, or no plain live array: the complete runtime push
+/// else if length < capacity:            store the element, length + 1
+/// else:                                 grow, then the same store
+/// ```
+///
+/// The runtime push repeats a classification (heap range, forwarding chain,
+/// length and capacity sanity) that a plain array's own header answers in a
+/// few loads. The head changes only in the slow arms, which publish the new
+/// one to `home`.
+///
+/// `owned`: the receiver cannot be a forwarded stub (every growth stores the
+/// new head back into its slot, and a collection reloads the slot), an Array
+/// subclass, or carry a named layout (an own property, a descriptor, an own
+/// `push`). Those probes are constants, and LLVM drops their loads. The
+/// integrity/layout mask, the prototype admission and the room test still run.
+#[allow(clippy::too_many_arguments)]
+fn lower_inline_append(
+    ctx: &mut FnCtx<'_>,
+    home: &PushReceiverHome,
+    arr_box: &str,
+    (v, v_bits): (&str, Option<&str>),
+    facts: AppendFacts,
+    receiver_test: bool,
+    owned: bool,
+    value_discarded: bool,
+) -> Result<String> {
+    let AppendFacts {
+        declared_all_pointer,
+        layout_note_needed,
+        write_barrier_needed,
+        value_is_statically_numeric,
+        guarded_numeric_bookkeeping,
+        test_plain_number,
+    } = facts;
+    let apush_meta_offset = crate::target_layout::object_meta_slot_offset_bytes(
+        ctx.target_triple,
+        crate::target_layout::HeaderForm::Meta,
+    )
+    .to_string();
+    let arr_handle = unbox_to_i64(ctx.block(), arr_box);
+    // A receiver that is no heap pointer has no header to read: it
+    // takes the forwarded arm, whose push entry sends it to the
+    // ordinary `Get` + `Call` (`OwnPushJoin::with_receiver_test`).
+    let pointer_miss_idx = receiver_test.then(|| {
+        let hdr_idx = ctx.new_block("apush.recv.hdr");
+        let miss_idx = ctx.new_cold_block("apush.recv.miss");
+        let hdr_label = ctx.block_label(hdr_idx);
+        let miss_label = ctx.block_label(miss_idx);
+        super::array_push_own::emit_heap_pointer_branch(ctx, arr_box, &hdr_label, &miss_label);
+        ctx.current_block = hdr_idx;
+        miss_idx
+    });
+
+    // Issue #233: forwarded arrays must follow the
+    // forwarding chain. Route through the runtime which
+    // calls clean_arr_ptr_mut and writes into the live
+    // head — the inline path's offset-0 length read would
+    // otherwise pick up the lower 32 bits of the
+    // forwarding pointer (garbage).
+    //
+    // #7574: the same load also has to prove the payload IS an array: `Expr::ArrayPush` is
+    // folded from the receiver's DECLARED type, a hint, never a layout fact (CLAUDE.md,
+    // *Known Limitations*). `const a: number[] = new MyArr()` is a `class X extends Array`
+    // instance, a plain `ObjectHeader` whose `length` word reads `class_id`; an inline store
+    // there lands over `ObjectHeader.keys_array`, a live GC child edge.
+    //
+    // A `GC_TYPE_OBJECT` receiver may still append inline, through the checked Array
+    // in its `ObjectMeta.elements`. Any other non-`GC_TYPE_ARRAY` receiver goes to
+    // `js_array_push_f64`, the slow arm forwarding already uses, which resolves an
+    // array-like object receiver onto the spec-generic engine.
+    //
+    // #11021: the forwarded and realloc arms are where an own
+    // `push` lands — the admission mask below tests
+    // the array's named layout, where every own named property
+    // lives — and both exit here with the method's return.
+    let mut own = OwnPushJoin::with_receiver_test(ctx, arr_box, receiver_test);
+    let fwd_idx = ctx.new_block("apush.fwd");
+    // An elements-backed Array subclass (`ObjectMeta.elements`)
+    // appends to its store: the payload is resolved here and the
+    // ordinary room/flag tests and the inline store below run on
+    // it, so `sub.push(v)` stops paying a runtime entry whose only
+    // job is to follow one pointer.
+    let elem_idx = ctx.new_block("apush.elements");
+    let elem_meta_idx = ctx.new_block("apush.elements.meta");
+    let elem_store_idx = ctx.new_block("apush.elements.store");
+    let elem_check_idx = ctx.new_block("apush.elements.check");
+    let nofwd_idx = ctx.new_block("apush.nofwd");
+    let inbounds_idx = ctx.new_block("apush.inbounds");
+    let realloc_idx = ctx.new_block("apush.realloc");
+    let replaced_idx = ctx.new_block("apush.replaced");
+    let merge_idx = ctx.new_block("apush.merge");
+
+    let fwd_label = ctx.block_label(fwd_idx);
+    let elem_label = ctx.block_label(elem_idx);
+    let elem_meta_label = ctx.block_label(elem_meta_idx);
+    let elem_store_label = ctx.block_label(elem_store_idx);
+    let elem_check_label = ctx.block_label(elem_check_idx);
+    let nofwd_label = ctx.block_label(nofwd_idx);
+    let inbounds_label = ctx.block_label(inbounds_idx);
+    let realloc_label = ctx.block_label(realloc_idx);
+    let replaced_label = ctx.block_label(replaced_idx);
+    let merge_label = ctx.block_label(merge_idx);
+    // The heads the runtime pushes returned, with their blocks.
+    let mut replaced: Vec<(String, String)> = Vec::with_capacity(2);
+
+    let gc_type = {
+        let blk = ctx.block();
+        let gc_type_addr = blk.sub(I64, &arr_handle, "8");
+        let gc_type_ptr = blk.inttoptr(I64, &gc_type_addr);
+        let gc_type = blk.load(I8, &gc_type_ptr);
+        let gc_flags_addr = blk.sub(I64, &arr_handle, "7");
+        let gc_flags_ptr = blk.inttoptr(I64, &gc_flags_addr);
+        let gc_flags = blk.load(I8, &gc_flags_ptr);
+        let fwd_bits = blk.and(I8, &gc_flags, "128");
+        let fwd_set = blk.icmp_ne(I8, &fwd_bits, "0");
+        // A forwarded receiver keeps the runtime arm; a live
+        // non-Array receiver gets the elements probe.
+        let fwd_set = if owned { "false".to_string() } else { fwd_set };
+        blk.cond_br(&fwd_set, &fwd_label, &elem_label);
+        gc_type
+    };
+    if let Some(miss_idx) = pointer_miss_idx {
+        ctx.current_block = miss_idx;
+        ctx.block().br(&fwd_label);
+    }
+
+    // Every load below sits behind a branch that proved its address
+    // is inside a live allocation: an Array receiver goes straight
+    // to the inline store, only a GC_TYPE_OBJECT receiver reads its
+    // meta slot, and `ObjectMeta.elements` (word 12) is read only
+    // through a non-null meta pointer. A `select` that substituted
+    // the receiver for a null meta pointer still loaded
+    // `receiver + 96`, past the end of a small array allocated at
+    // the end of a page (an access violation on Windows).
+    ctx.current_block = elem_idx;
+    {
+        let blk = ctx.block();
+        let array_receiver = if owned {
+            "true".to_string()
+        } else {
+            crate::target_layout::emit_gc_type_is_array(blk, I8, &gc_type)
+        };
+        blk.cond_br(&array_receiver, &nofwd_label, &elem_meta_label);
+    }
+    let elem_probe_end = ctx.block_label(elem_idx);
+
+    ctx.current_block = elem_meta_idx;
+    let meta = {
+        let blk = ctx.block();
+        let is_object = blk.icmp_eq(I8, &gc_type, "2");
+        let meta_addr = blk.add(I64, &arr_handle, &apush_meta_offset);
+        blk.cond_br(&is_object, &elem_store_label, &fwd_label);
+        meta_addr
+    };
+
+    ctx.current_block = elem_store_idx;
+    let elem_load_idx = ctx.new_block("apush.elements.load");
+    let elem_load_label = ctx.block_label(elem_load_idx);
+    let meta = {
+        let blk = ctx.block();
+        let meta_slot = blk.inttoptr(I64, &meta);
+        let meta = blk.load(I64, &meta_slot);
+        let has_meta = blk.icmp_ne(I64, &meta, "0");
+        blk.cond_br(&has_meta, &elem_load_label, &fwd_label);
+        meta
+    };
+
+    ctx.current_block = elem_load_idx;
+    let elem_store = {
+        let blk = ctx.block();
+        let meta_ptr = blk.inttoptr(I64, &meta);
+        let store_slot = blk.gep(I64, &meta_ptr, &[(I64, "12")]);
+        let store = blk.load(I64, &store_slot);
+        let has_store = blk.icmp_ne(I64, &store, "0");
+        blk.cond_br(&has_store, &elem_check_label, &fwd_label);
+        store
+    };
+
+    ctx.current_block = elem_check_idx;
+    {
+        let blk = ctx.block();
+        let has_store = blk.icmp_ne(I64, &elem_store, "0");
+        let gc_type_addr = blk.sub(I64, &elem_store, "8");
+        let gc_type_ptr = blk.inttoptr(I64, &gc_type_addr);
+        let store_type = blk.load(I8, &gc_type_ptr);
+        let store_is_array = crate::target_layout::emit_gc_type_is_array(blk, I8, &store_type);
+        let gc_flags_addr = blk.sub(I64, &elem_store, "7");
+        let gc_flags_ptr = blk.inttoptr(I64, &gc_flags_addr);
+        let store_flags = blk.load(I8, &gc_flags_ptr);
+        let store_fwd = blk.and(I8, &store_flags, "128");
+        let store_live = blk.icmp_eq(I8, &store_fwd, "0");
+        let mut ok = blk.and(I1, &has_store, &store_is_array);
+        ok = blk.and(I1, &ok, &store_live);
+        blk.cond_br(&ok, &nofwd_label, &fwd_label);
+    }
+    let elem_check_end = ctx.block_label(elem_check_idx);
+
+    // FORWARDED branch: route through runtime.
+    ctx.current_block = fwd_idx;
+    let new_handle = own.emit_push(ctx, &arr_handle, v);
+    {
+        let blk = ctx.block();
+        let new_box = nanbox_pointer_inline(blk, &new_handle);
+        home.store_head(ctx, &new_box)?;
+        let end = ctx.block().label.clone();
+        ctx.block().br(&replaced_label);
+        replaced.push((new_handle, end));
+    }
+
+    // No forwarding — check the integrity flags, then read
+    // length & capacity and branch on capacity. inline_store on
+    // length < capacity, slow call on full.
+    //
+    // A frozen / sealed / non-extensible array, or one carrying
+    // per-index/`length` descriptors (in its named layout),
+    // must NOT take the raw inline store: `push` performs
+    // `Set(O,"length",…,true)`, so a frozen array or one whose
+    // `length` was made non-writable must throw a **TypeError**
+    // (test262 push/set-length-zero-array-is-frozen and
+    // set-length-zero-array-length-is-non-writable), and a
+    // descriptor-carrying array needs the descriptor-aware runtime
+    // store. All of these route to `js_array_push_f64`, which
+    // throws / handles them correctly. The integrity bits live in
+    // the GcHeader `_reserved` u16 at `arr - 6` (obj_type u8 at -8,
+    // gc_flags u8 at -7, `_reserved` u16 at -6): mask
+    // FROZEN|SEALED|NO_EXTEND = 0x7, plus a null named layout.
+    ctx.current_block = nofwd_idx;
+    let payload = ctx.block().phi(
+        I64,
+        &[
+            (&arr_handle, &elem_probe_end),
+            (&elem_store, &elem_check_end),
+        ],
+    );
+    let (live_object_flags, admitted) = {
+        let blk = ctx.block();
+        let flags_addr = blk.sub(I64, &payload, "6");
+        let flags_ptr = blk.inttoptr(I64, &flags_addr);
+        let obj_flags = blk.load(I16, &flags_ptr);
+        let clean = if declared_all_pointer {
+            // #7469 — the elided-bookkeeping admission test. Same
+            // `_reserved` load, same one `and` + one `icmp` as the
+            // integrity test it replaces, but it additionally
+            // demands the array still carry the element-layout
+            // declaration this push's elisions rest on. Bits, from
+            // `gc/types.rs` + `gc/layout.rs` (GC_TYPE_ARRAY):
+            //
+            //   0x0007  FROZEN|SEALED|NO_EXTEND
+            //           -> must be 0, exactly as below
+            //   0x0080  GC_ARRAY_RAW_F64_LAYOUT   -> must be 0
+            //   0x1000  GC_ARRAY_RAW_F64_HOLES    -> must be 0
+            //   0x2000  GC_LAYOUT_ALL_POINTERS    -> must be 1
+            //   0xC000  layout state              -> SIDE_MASK
+            //
+            // mask 0xF087 == 61575, expected 0xA000 == 40960.
+            //
+            // The two raw-f64 bits are what makes eliding
+            // `js_array_note_numeric_write` sound: its whole body
+            // is "clear the numeric layout when the value is not a
+            // number", and with both bits already clear there is
+            // nothing left for it to clear.
+            //
+            // `ALL_POINTERS | SIDE_MASK` is what makes eliding
+            // `js_gc_note_slot_layout` sound: in that state the
+            // collector visits every slot in `0..length`, so the
+            // slot this push is about to write is scanned whether
+            // or not a mask bit was ever recorded for it.
+            //
+            // Testing the LIVE header rather than trusting the
+            // allocation-site declaration is deliberate. The
+            // runtime can revoke it — `rebuild_array_layout`
+            // (sort/splice) installs a precise mask,
+            // `js_array_is_numeric_f64_layout` can re-publish a
+            // still-empty array as RawF64 + POINTER_FREE — and an
+            // elided pointer store into a POINTER_FREE array is a
+            // stranded live child. Failing the test costs this push
+            // the inline store (it takes `js_array_push_f64`, which
+            // notes the slot); it can never cost correctness.
+            let admitted_bits = blk.and(I16, &obj_flags, "61575");
+            blk.icmp_eq(I16, &admitted_bits, "40960")
+        } else if guarded_numeric_bookkeeping {
+            // #7839 — the array's half of the guard, folded into the
+            // integrity test rather than emitted as a second one:
+            // same `and`, same `icmp`, a wider constant. Reaching
+            // the inline store now additionally proves the three
+            // `_reserved` states in which `js_gc_note_slot_layout`
+            // does real work for a NON-pointer value, so the store's
+            // guard has only the value left to test. See
+            // `emit_numeric_push_bookkeeping_pointer_tested`.
+            let admitted_bits = blk.and(I16, &obj_flags, ARRAY_PUSH_NUMERIC_CLEAN_I16);
+            blk.icmp_eq(I16, &admitted_bits, "0")
+        } else {
+            // FROZEN(0x1)|SEALED(0x2)|NO_EXTEND(0x4).
+            let integrity_bits = blk.and(I16, &obj_flags, "7");
+            blk.icmp_eq(I16, &integrity_bits, "0")
+        };
+        // A sticky runtime byte records indexed properties on
+        // Array/Object.prototype, and the array's own
+        // `GC_ARRAY_CUSTOM_PROTO` bit a custom prototype (#10593).
+        // Such a property can intercept push with an inherited
+        // setter, so the raw append is valid only while the
+        // receiver's prototype chain remains pristine.
+        let prototype_clean =
+            crate::expr::array_proto_guard::emit_array_method_admission(blk, &obj_flags);
+        let mut clean = blk.and(I1, &clean, &prototype_clean);
+        if test_plain_number {
+            let plain_number = blk.fcmp("ord", v, v);
+            clean = blk.and(I1, &clean, &plain_number);
+        }
+        // A non-writable `length`, an element descriptor or an own
+        // `push` lives in the array's named layout (§6a).
+        let clean = if owned {
+            clean
+        } else {
+            let has_named =
+                crate::expr::array_proto_guard::emit_array_has_named_layout(blk, &payload);
+            let no_named = blk.xor(I1, &has_named, "true");
+            blk.and(I1, &clean, &no_named)
+        };
+        (obj_flags, clean)
+    };
+    {
+        let blk = ctx.block();
+        let length = admitted_length_load(blk, &payload);
+        let cap_addr = blk.add(I64, &payload, "4");
+        let cap_ptr = blk.inttoptr(I64, &cap_addr);
+        let capacity = blk.load(I32, &cap_ptr);
+        let has_room = blk.icmp_ult(I32, &length, &capacity);
+        // Take the inline store only when there is room AND no
+        // integrity flag is set; otherwise fall to the runtime
+        // (`js_array_push_f64` throws for frozen / non-writable
+        // length and applies descriptors correctly).
+        let inline_ok = blk.and(I1, &has_room, &admitted);
+        blk.cond_br(&inline_ok, &inbounds_label, &realloc_label);
+    }
+
+    // Realloc: no room, or the admission failed. When only room
+    // failed and the receiver is the array itself (not an Array
+    // subclass's elements store, whose replacement would have to
+    // be published into its meta), `js_array_grow_for_push` makes
+    // room without collecting — in place when the array is the
+    // last nursery birth — and the push continues into the same
+    // inline store below with the grown head. A null (declined)
+    // and every other arrival take the complete runtime push.
+    ctx.current_block = realloc_idx;
+    let full_idx = if grow_for_push_enabled() {
+        let grow_idx = ctx.new_cold_block("apush.grow");
+        let grown_idx = ctx.new_block("apush.grown");
+        let full_idx = ctx.new_block("apush.full");
+        let grow_label = ctx.block_label(grow_idx);
+        let grown_label = ctx.block_label(grown_idx);
+        let full_label = ctx.block_label(full_idx);
+        {
+            let blk = ctx.block();
+            let own_store = blk.icmp_eq(I64, &payload, &arr_handle);
+            let growable = blk.and(I1, &admitted, &own_store);
+            blk.cond_br(&growable, &grow_label, &full_label);
+        }
+        ctx.current_block = grow_idx;
+        let grown = {
+            let blk = ctx.block();
+            let grown = blk.call(I64, GROW_FOR_PUSH, &[(I64, &arr_handle)]);
+            let declined = blk.icmp_eq(I64, &grown, "0");
+            blk.cond_br(&declined, &full_label, &grown_label);
+            grown
+        };
+        // The grown head re-enters the admission (`apush.nofwd`)
+        // as a third incoming payload: it carries the copied
+        // `_reserved` facts and now has room, so it lands in the
+        // unchanged inline store below. Looping back keeps the
+        // in-capacity path's IR exactly what it was.
+        ctx.current_block = grown_idx;
+        {
+            let blk = ctx.block();
+            let grown_box = nanbox_pointer_inline(blk, &grown);
+            home.store_head(ctx, &grown_box)?;
+            ctx.block().br(&nofwd_label);
+        }
+        let grown_end = ctx.block_label(ctx.current_block);
+        let patched = ctx
+            .func
+            .block_mut(nofwd_idx)
+            .expect("apush.nofwd exists")
+            .add_phi_incoming(&payload, &grown, &grown_end);
+        assert!(patched, "apush.nofwd opens with the payload phi");
+        full_idx
+    } else {
+        realloc_idx
+    };
+
+    // Inline store: arr+8+length*8 = value, length++.
+    ctx.current_block = inbounds_idx;
+    //
+    // Kind note, barrier, layout note, slot, length, in that order.
+    // Every call comes before the first write, and the block that
+    // writes the slot and the length holds none. The layout note
+    // is the last call because it describes the array with the
+    // pushed element in it.
+    //
+    // #7511: the barrier sits behind an inline live test of the
+    // PARENT's generation.
+    let dynamic_pointer_bookkeeping =
+        !declared_all_pointer && !value_is_statically_numeric && layout_note_needed;
+    let (length, element_addr) = if guarded_numeric_bookkeeping {
+        emit_numeric_push_bookkeeping_pointer_tested(
+            ctx,
+            &payload,
+            v,
+            v_bits,
+            layout_note_needed,
+            write_barrier_needed,
+        )
+    } else if dynamic_pointer_bookkeeping {
+        emit_dynamic_pointer_push_bookkeeping(
+            ctx,
+            &payload,
+            v,
+            v_bits,
+            &live_object_flags,
+            layout_note_needed,
+            write_barrier_needed,
+        )
+    } else {
+        let (length, element_addr) = push_slot(ctx.block(), &payload);
+        // #7469: provably dead under `declared_all_pointer` — the
+        // `nofwd` admission test proved both raw-f64 bits already
+        // clear, and clearing them is this call's only effect.
+        // A metadata-only numeric candidate has not established
+        // the live value's kind. If this generic inline tier is
+        // used (for an array without a static raw-f64 fact), let
+        // the runtime note inspect every stored tag and revoke a
+        // dynamically active numeric layout on strings, booleans,
+        // undefined, and all other non-number values.
+        let kind_note_needed = !value_is_statically_numeric && !declared_all_pointer;
+        if write_barrier_needed || layout_note_needed || kind_note_needed {
+            let value_bits = v_bits
+                .map(ToOwned::to_owned)
+                .unwrap_or_else(|| ctx.block().bitcast_double_to_i64(v));
+            if kind_note_needed {
+                emit_array_numeric_write_note_on_block(ctx.block(), &payload, &value_bits);
+            }
+            if write_barrier_needed {
+                // `payload` reached this block through the `nofwd`
+                // header test, so it is a live, non-forwarded GC
+                // array user pointer — the precondition for
+                // reading its header byte.
+                emit_write_barrier_slot_generation_tested(
+                    ctx,
+                    &payload,
+                    &payload,
+                    &element_addr,
+                    &value_bits,
+                    "apush",
+                );
+            }
+            if layout_note_needed {
+                emit_layout_note_slot_on_block(ctx.block(), &payload, &length, &value_bits);
+            }
+            if kind_note_needed || layout_note_needed {
+                // The writes get a block without a call.
+                let store_idx = ctx.new_block("apush.store");
+                let store_label = ctx.block_label(store_idx);
+                ctx.block().br(&store_label);
+                ctx.current_block = store_idx;
+            }
+        }
+        (length, element_addr)
+    };
+    {
+        let blk = ctx.block();
+        let element_ptr = blk.inttoptr(I64, &element_addr);
+        // GC_STORE_AUDIT(BARRIERED): the generation-tested barrier
+        // above, unless the value is no pointer by construction.
+        blk.store(DOUBLE, v, &element_ptr);
+    }
+    {
+        let blk = ctx.block();
+        let new_length = blk.add(I32, &length, "1");
+        let arr_ptr = blk.inttoptr(I64, &payload);
+        // GC_STORE_AUDIT(POINTER_FREE): array length header update has no child pointer.
+        blk.store(I32, &new_length, &arr_ptr);
+        // The guard excluded a named layout, so no element
+        // descriptor can sit at the frontier (EK §3.1).
+        let pushed_bits = blk.bitcast_double_to_i64(v);
+        ctx.note_ek_frontier(&payload, &length, &pushed_bits);
+    }
+    // The value of `push` is the new length. A discarded one is never
+    // computed (`value_discarded` on `lower_inner`).
+    let stored_length = if value_discarded {
+        double_literal(0.0)
+    } else {
+        let blk = ctx.block();
+        let new_length = blk.add(I32, &length, "1");
+        blk.uitofp(I32, &new_length, DOUBLE)
+    };
+    let stored_end = ctx.block().label.clone();
+    ctx.block().br(&merge_label);
+
+    // Complete push: capacity exhausted and not grown above, or
+    // the admission failed. Runtime allocates a bigger backing
+    // block and installs the forwarding pointer; writeback the
+    // new head to the local slot.
+    ctx.current_block = full_idx;
+    // Reached only through the header admission: a heap pointer.
+    own.receiver_is_heap_pointer();
+    let new_handle = own.emit_push(ctx, &arr_handle, v);
+    {
+        let blk = ctx.block();
+        let new_box = nanbox_pointer_inline(blk, &new_handle);
+        home.store_head(ctx, &new_box)?;
+        let end = ctx.block().label.clone();
+        ctx.block().br(&replaced_label);
+        replaced.push((new_handle, end));
+    }
+
+    ctx.current_block = replaced_idx;
+    let incoming: Vec<(&str, &str)> = replaced
+        .iter()
+        .map(|(head, end)| (head.as_str(), end.as_str()))
+        .collect();
+    let head = ctx.block().phi(I64, &incoming);
+    let replaced_length = emit_array_handle_length(ctx, &head, value_discarded);
+    let replaced_end = ctx.block().label.clone();
+    ctx.block().br(&merge_label);
+
+    ctx.current_block = merge_idx;
+    let length = ctx.block().phi(
+        DOUBLE,
+        &[
+            (&stored_length, &stored_end),
+            (&replaced_length, &replaced_end),
+        ],
+    );
+    Ok(own.finish(ctx, length))
+}
+
 fn lower_inner(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> Result<String> {
     match expr {
         Expr::ArrayPush {
@@ -887,14 +1456,22 @@ fn lower_inner(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> Resul
             // shape, `out.push(f(x))` over a plain local — the historical
             // argument-then-receiver order names the same array and every tier
             // below keeps the IR it has always emitted.
+            let mut facts = AppendFacts {
+                declared_all_pointer,
+                layout_note_needed,
+                write_barrier_needed,
+                value_is_statically_numeric,
+                guarded_numeric_bookkeeping,
+                test_plain_number: require_numeric_layout
+                    && !crate::type_analysis::expr_produces_canonical_raw_f64(ctx, value),
+            };
             if push_receiver_is_rebindable(ctx, *array_id, value) {
                 return lower_array_push_spec_order(
                     ctx,
                     *array_id,
                     &array_expr,
                     value,
-                    layout_note_needed,
-                    write_barrier_needed,
+                    facts,
                     value_discarded,
                 );
             }
@@ -932,7 +1509,16 @@ fn lower_inner(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> Resul
             let keep_guarded_numeric_push =
                 super::typed_feedback_emission_enabled() || !inline_value_shape;
             if require_numeric_layout && keep_guarded_numeric_push {
-                if let Some(home) = PushReceiverHome::resolve(ctx, *array_id) {
+                let home = PushReceiverHome::resolve(ctx, *array_id);
+                // The inline tier tests the value itself (`test_plain_number`) but
+                // leaves no feedback record, so a feedback build keeps the
+                // guard on a module global too.
+                let guarded_home = match home {
+                    PushReceiverHome::Slot(_) => true,
+                    PushReceiverHome::Global(_) => super::typed_feedback_emission_enabled(),
+                    _ => false,
+                };
+                if guarded_home {
                     let feedback_site_id = emit_typed_feedback_register_site(
                         ctx,
                         TypedFeedbackKind::ArrayElement,
@@ -999,8 +1585,8 @@ fn lower_inner(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> Resul
                             &[(I64, &arr_handle), (DOUBLE, &v)],
                         );
                         let new_box = nanbox_pointer_inline(blk, &new_handle);
-                        home.store_head(blk, &new_box);
-                        blk.br(&merge_label);
+                        home.store_head(ctx, &new_box)?;
+                        ctx.block().br(&merge_label);
                     }
                     let pushed = LoweredValue {
                         semantic: SemanticKind::JsNumber,
@@ -1047,8 +1633,8 @@ fn lower_inner(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> Resul
                     {
                         let blk = ctx.block();
                         let new_box = nanbox_pointer_inline(blk, &new_handle);
-                        home.store_head(blk, &new_box);
-                        blk.br(&merge_label);
+                        home.store_head(ctx, &new_box)?;
+                        ctx.block().br(&merge_label);
                     }
                     let fallback = LoweredValue {
                         semantic: SemanticKind::JsValue,
@@ -1093,555 +1679,30 @@ fn lower_inner(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> Resul
                     let length = if value_discarded {
                         double_literal(0.0)
                     } else {
-                        let current_box = home.load_head(ctx.block());
+                        let current_box = lower_expr(ctx, &array_expr)?;
                         emit_array_box_length(ctx, &current_box, false)
                     };
                     return Ok(own.finish(ctx, length));
                 }
             }
 
-            // Fast path: local-bound, non-captured, non-boxed array.
-            // This is the canonical hot shape — `out.push(...)` over a
-            // local array variable. The runtime's `js_array_push_f64`
-            // does `clean_arr_ptr_mut` (heap-range check + forwarding
-            // chain walk + length/capacity sanity check + lazy detect)
-            // before every store; for an array that's known to be a
-            // plain heap pointer, that's wasted work on the *millions*
-            // of pushes a JSON-pipeline-style workload performs.
-            //
-            // Inline shape (mirrors `lower_index_set_fast`):
-            //
-            //   if (gc_flags & FORWARDED): call js_array_push_f64 (slow)
-            //   else:
-            //     length   = load i32, arr+0
-            //     capacity = load i32, arr+4
-            //     if (length < capacity):
-            //       store double value, arr+8+length*8
-            //       store i32 (length+1), arr+0
-            //       done
-            //     else:
-            //       call js_array_push_f64 (grow path)
-            //
-            // The fast inline branch needs no slot write-back — the
-            // array pointer doesn't change unless we grow. The slow
-            // branches both update the slot via the existing
-            // boxed/captured/local fall-through below.
-            if let Some(home) = PushReceiverHome::resolve(ctx, *array_id) {
-                // An owned local (`collectors::loop_pushed_arrays`) is the
-                // live head of an ordinary array born from a literal in this
-                // function, and nothing else holds it: it cannot be a
-                // forwarded stub (every growth stores the new head back into
-                // its slot, and a collection reloads the slot), an Array
-                // subclass, or carry a named layout (an own property, a
-                // descriptor, an own `push`). Those probes are constants for
-                // it, and LLVM drops their loads. The integrity/layout mask,
-                // the prototype admission and the room test still run.
-                let owned = matches!(home, PushReceiverHome::Slot(_))
-                    && ctx.loop_pushed_arrays.owned.contains(array_id);
-                let apush_meta_offset = crate::target_layout::object_meta_slot_offset_bytes(
-                    ctx.target_triple,
-                    crate::target_layout::HeaderForm::Meta,
-                )
-                .to_string();
-                let arr_handle = unbox_to_i64(ctx.block(), &arr_box);
-                // A receiver that is no heap pointer has no header to read: it
-                // takes the forwarded arm, whose push entry sends it to the
-                // ordinary `Get` + `Call` (`OwnPushJoin::with_receiver_test`).
-                let pointer_miss_idx = receiver_test.then(|| {
-                    let hdr_idx = ctx.new_block("apush.recv.hdr");
-                    let miss_idx = ctx.new_cold_block("apush.recv.miss");
-                    let hdr_label = ctx.block_label(hdr_idx);
-                    let miss_label = ctx.block_label(miss_idx);
-                    super::array_push_own::emit_heap_pointer_branch(
-                        ctx,
-                        &arr_box,
-                        &hdr_label,
-                        &miss_label,
-                    );
-                    ctx.current_block = hdr_idx;
-                    miss_idx
-                });
-                let blk = ctx.block();
-
-                // Issue #233: forwarded arrays must follow the
-                // forwarding chain. Route through the runtime which
-                // calls clean_arr_ptr_mut and writes into the live
-                // head — the inline path's offset-0 length read would
-                // otherwise pick up the lower 32 bits of the
-                // forwarding pointer (garbage).
-                //
-                // #7574: the same load also has to prove the payload IS an array: `Expr::ArrayPush` is
-                // folded from the receiver's DECLARED type, a hint, never a layout fact (CLAUDE.md,
-                // *Known Limitations*). `const a: number[] = new MyArr()` is a `class X extends Array`
-                // instance, a plain `ObjectHeader` whose `length` word reads `class_id`; an inline store
-                // there lands over `ObjectHeader.keys_array`, a live GC child edge.
-                //
-                // A `GC_TYPE_OBJECT` receiver may still append inline, through the checked Array
-                // in its `ObjectMeta.elements`. Any other non-`GC_TYPE_ARRAY` receiver goes to
-                // `js_array_push_f64`, the slow arm forwarding already uses, which resolves an
-                // array-like object receiver onto the spec-generic engine.
-                let gc_type_addr = blk.sub(I64, &arr_handle, "8");
-                let gc_type_ptr = blk.inttoptr(I64, &gc_type_addr);
-                let gc_type = blk.load(I8, &gc_type_ptr);
-                let not_array = crate::target_layout::emit_gc_type_is_not_array(blk, I8, &gc_type);
-                let gc_flags_addr = blk.sub(I64, &arr_handle, "7");
-                let gc_flags_ptr = blk.inttoptr(I64, &gc_flags_addr);
-                let gc_flags = blk.load(I8, &gc_flags_ptr);
-                let fwd_bits = blk.and(I8, &gc_flags, "128");
-                let fwd_set = blk.icmp_ne(I8, &fwd_bits, "0");
-                let is_fwd = blk.or(I1, &not_array, &fwd_set);
-
-                // #11021: the forwarded and realloc arms are where an own
-                // `push` lands — the admission mask below tests
-                // the array's named layout, where every own named property
-                // lives — and both exit here with the method's return.
-                let mut own = OwnPushJoin::with_receiver_test(ctx, &arr_box, receiver_test);
-                let fwd_idx = ctx.new_block("apush.fwd");
-                // An elements-backed Array subclass (`ObjectMeta.elements`)
-                // appends to its store: the payload is resolved here and the
-                // ordinary room/flag tests and the inline store below run on
-                // it, so `sub.push(v)` stops paying a runtime entry whose only
-                // job is to follow one pointer.
-                let elem_idx = ctx.new_block("apush.elements");
-                let elem_meta_idx = ctx.new_block("apush.elements.meta");
-                let elem_store_idx = ctx.new_block("apush.elements.store");
-                let elem_check_idx = ctx.new_block("apush.elements.check");
-                let nofwd_idx = ctx.new_block("apush.nofwd");
-                let inbounds_idx = ctx.new_block("apush.inbounds");
-                let realloc_idx = ctx.new_block("apush.realloc");
-                let merge_idx = ctx.new_block("apush.merge");
-
-                let fwd_label = ctx.block_label(fwd_idx);
-                let elem_label = ctx.block_label(elem_idx);
-                let elem_meta_label = ctx.block_label(elem_meta_idx);
-                let elem_store_label = ctx.block_label(elem_store_idx);
-                let elem_check_label = ctx.block_label(elem_check_idx);
-                let nofwd_label = ctx.block_label(nofwd_idx);
-                let inbounds_label = ctx.block_label(inbounds_idx);
-                let realloc_label = ctx.block_label(realloc_idx);
-                let merge_label = ctx.block_label(merge_idx);
-
-                {
-                    let blk = ctx.block();
-                    // A forwarded receiver keeps the runtime arm; a live
-                    // non-Array receiver gets the elements probe.
-                    let fwd_set = if owned {
-                        "false".to_string()
-                    } else {
-                        fwd_set.clone()
-                    };
-                    blk.cond_br(&fwd_set, &fwd_label, &elem_label);
-                }
-                let _ = &is_fwd;
-                if let Some(miss_idx) = pointer_miss_idx {
-                    ctx.current_block = miss_idx;
-                    ctx.block().br(&fwd_label);
-                }
-
-                // Every load below sits behind a branch that proved its address
-                // is inside a live allocation: an Array receiver goes straight
-                // to the inline store, only a GC_TYPE_OBJECT receiver reads its
-                // meta slot, and `ObjectMeta.elements` (word 12) is read only
-                // through a non-null meta pointer. A `select` that substituted
-                // the receiver for a null meta pointer still loaded
-                // `receiver + 96`, past the end of a small array allocated at
-                // the end of a page (an access violation on Windows).
-                ctx.current_block = elem_idx;
-                {
-                    let blk = ctx.block();
-                    let array_receiver = if owned {
-                        "true".to_string()
-                    } else {
-                        crate::target_layout::emit_gc_type_is_array(blk, I8, &gc_type)
-                    };
-                    blk.cond_br(&array_receiver, &nofwd_label, &elem_meta_label);
-                }
-                let elem_probe_end = ctx.block_label(elem_idx);
-
-                ctx.current_block = elem_meta_idx;
-                let meta = {
-                    let blk = ctx.block();
-                    let is_object = blk.icmp_eq(I8, &gc_type, "2");
-                    let meta_addr = blk.add(I64, &arr_handle, &apush_meta_offset);
-                    blk.cond_br(&is_object, &elem_store_label, &fwd_label);
-                    meta_addr
-                };
-
-                ctx.current_block = elem_store_idx;
-                let elem_load_idx = ctx.new_block("apush.elements.load");
-                let elem_load_label = ctx.block_label(elem_load_idx);
-                let meta = {
-                    let blk = ctx.block();
-                    let meta_slot = blk.inttoptr(I64, &meta);
-                    let meta = blk.load(I64, &meta_slot);
-                    let has_meta = blk.icmp_ne(I64, &meta, "0");
-                    blk.cond_br(&has_meta, &elem_load_label, &fwd_label);
-                    meta
-                };
-
-                ctx.current_block = elem_load_idx;
-                let elem_store = {
-                    let blk = ctx.block();
-                    let meta_ptr = blk.inttoptr(I64, &meta);
-                    let store_slot = blk.gep(I64, &meta_ptr, &[(I64, "12")]);
-                    let store = blk.load(I64, &store_slot);
-                    let has_store = blk.icmp_ne(I64, &store, "0");
-                    blk.cond_br(&has_store, &elem_check_label, &fwd_label);
-                    store
-                };
-
-                ctx.current_block = elem_check_idx;
-                {
-                    let blk = ctx.block();
-                    let has_store = blk.icmp_ne(I64, &elem_store, "0");
-                    let gc_type_addr = blk.sub(I64, &elem_store, "8");
-                    let gc_type_ptr = blk.inttoptr(I64, &gc_type_addr);
-                    let store_type = blk.load(I8, &gc_type_ptr);
-                    let store_is_array =
-                        crate::target_layout::emit_gc_type_is_array(blk, I8, &store_type);
-                    let gc_flags_addr = blk.sub(I64, &elem_store, "7");
-                    let gc_flags_ptr = blk.inttoptr(I64, &gc_flags_addr);
-                    let store_flags = blk.load(I8, &gc_flags_ptr);
-                    let store_fwd = blk.and(I8, &store_flags, "128");
-                    let store_live = blk.icmp_eq(I8, &store_fwd, "0");
-                    let mut ok = blk.and(I1, &has_store, &store_is_array);
-                    ok = blk.and(I1, &ok, &store_live);
-                    blk.cond_br(&ok, &nofwd_label, &fwd_label);
-                }
-                let elem_check_end = ctx.block_label(elem_check_idx);
-
-                // FORWARDED branch: route through runtime.
-                ctx.current_block = fwd_idx;
-                let new_handle = own.emit_push(ctx, &arr_handle, &v);
-                {
-                    let blk = ctx.block();
-                    let new_box = nanbox_pointer_inline(blk, &new_handle);
-                    home.store_head(blk, &new_box);
-                    blk.br(&merge_label);
-                }
-
-                // No forwarding — check the integrity flags, then read
-                // length & capacity and branch on capacity. inline_store on
-                // length < capacity, slow call on full.
-                //
-                // A frozen / sealed / non-extensible array, or one carrying
-                // per-index/`length` descriptors (in its named layout),
-                // must NOT take the raw inline store: `push` performs
-                // `Set(O,"length",…,true)`, so a frozen array or one whose
-                // `length` was made non-writable must throw a **TypeError**
-                // (test262 push/set-length-zero-array-is-frozen and
-                // set-length-zero-array-length-is-non-writable), and a
-                // descriptor-carrying array needs the descriptor-aware runtime
-                // store. All of these route to `js_array_push_f64`, which
-                // throws / handles them correctly. The integrity bits live in
-                // the GcHeader `_reserved` u16 at `arr - 6` (obj_type u8 at -8,
-                // gc_flags u8 at -7, `_reserved` u16 at -6): mask
-                // FROZEN|SEALED|NO_EXTEND = 0x7, plus a null named layout.
-                let live_object_flags: String;
-                let admitted: String;
-                ctx.current_block = nofwd_idx;
-                let payload = ctx.block().phi(
-                    I64,
-                    &[
-                        (&arr_handle, &elem_probe_end),
-                        (&elem_store, &elem_check_end),
-                    ],
-                );
-                {
-                    let blk = ctx.block();
-                    let flags_addr = blk.sub(I64, &payload, "6");
-                    let flags_ptr = blk.inttoptr(I64, &flags_addr);
-                    let obj_flags = blk.load(I16, &flags_ptr);
-                    live_object_flags = obj_flags.clone();
-                    let clean = if declared_all_pointer {
-                        // #7469 — the elided-bookkeeping admission test. Same
-                        // `_reserved` load, same one `and` + one `icmp` as the
-                        // integrity test it replaces, but it additionally
-                        // demands the array still carry the element-layout
-                        // declaration this push's elisions rest on. Bits, from
-                        // `gc/types.rs` + `gc/layout.rs` (GC_TYPE_ARRAY):
-                        //
-                        //   0x0007  FROZEN|SEALED|NO_EXTEND
-                        //           -> must be 0, exactly as below
-                        //   0x0080  GC_ARRAY_RAW_F64_LAYOUT   -> must be 0
-                        //   0x1000  GC_ARRAY_RAW_F64_HOLES    -> must be 0
-                        //   0x2000  GC_LAYOUT_ALL_POINTERS    -> must be 1
-                        //   0xC000  layout state              -> SIDE_MASK
-                        //
-                        // mask 0xF087 == 61575, expected 0xA000 == 40960.
-                        //
-                        // The two raw-f64 bits are what makes eliding
-                        // `js_array_note_numeric_write` sound: its whole body
-                        // is "clear the numeric layout when the value is not a
-                        // number", and with both bits already clear there is
-                        // nothing left for it to clear.
-                        //
-                        // `ALL_POINTERS | SIDE_MASK` is what makes eliding
-                        // `js_gc_note_slot_layout` sound: in that state the
-                        // collector visits every slot in `0..length`, so the
-                        // slot this push is about to write is scanned whether
-                        // or not a mask bit was ever recorded for it.
-                        //
-                        // Testing the LIVE header rather than trusting the
-                        // allocation-site declaration is deliberate. The
-                        // runtime can revoke it — `rebuild_array_layout`
-                        // (sort/splice) installs a precise mask,
-                        // `js_array_is_numeric_f64_layout` can re-publish a
-                        // still-empty array as RawF64 + POINTER_FREE — and an
-                        // elided pointer store into a POINTER_FREE array is a
-                        // stranded live child. Failing the test costs this push
-                        // the inline store (it takes `js_array_push_f64`, which
-                        // notes the slot); it can never cost correctness.
-                        let admitted_bits = blk.and(I16, &obj_flags, "61575");
-                        blk.icmp_eq(I16, &admitted_bits, "40960")
-                    } else if guarded_numeric_bookkeeping {
-                        // #7839 — the array's half of the guard, folded into the
-                        // integrity test rather than emitted as a second one:
-                        // same `and`, same `icmp`, a wider constant. Reaching
-                        // the inline store now additionally proves the three
-                        // `_reserved` states in which `js_gc_note_slot_layout`
-                        // does real work for a NON-pointer value, so the store's
-                        // guard has only the value left to test. See
-                        // `emit_numeric_push_bookkeeping_pointer_tested`.
-                        let admitted_bits = blk.and(I16, &obj_flags, ARRAY_PUSH_NUMERIC_CLEAN_I16);
-                        blk.icmp_eq(I16, &admitted_bits, "0")
-                    } else {
-                        // FROZEN(0x1)|SEALED(0x2)|NO_EXTEND(0x4).
-                        let integrity_bits = blk.and(I16, &obj_flags, "7");
-                        blk.icmp_eq(I16, &integrity_bits, "0")
-                    };
-                    // A sticky runtime byte records indexed properties on
-                    // Array/Object.prototype, and the array's own
-                    // `GC_ARRAY_CUSTOM_PROTO` bit a custom prototype (#10593).
-                    // Such a property can intercept push with an inherited
-                    // setter, so the raw append is valid only while the
-                    // receiver's prototype chain remains pristine.
-                    let prototype_clean =
-                        crate::expr::array_proto_guard::emit_array_method_admission(
-                            blk, &obj_flags,
-                        );
-                    let clean = blk.and(I1, &clean, &prototype_clean);
-                    // A non-writable `length`, an element descriptor or an own
-                    // `push` lives in the array's named layout (§6a).
-                    let clean = if owned {
-                        clean
-                    } else {
-                        let has_named = crate::expr::array_proto_guard::emit_array_has_named_layout(
-                            blk, &payload,
-                        );
-                        let no_named = blk.xor(I1, &has_named, "true");
-                        blk.and(I1, &clean, &no_named)
-                    };
-                    admitted = clean.clone();
-                    let length = admitted_length_load(blk, &payload);
-                    let cap_addr = blk.add(I64, &payload, "4");
-                    let cap_ptr = blk.inttoptr(I64, &cap_addr);
-                    let capacity = blk.load(I32, &cap_ptr);
-                    let has_room = blk.icmp_ult(I32, &length, &capacity);
-                    // Take the inline store only when there is room AND no
-                    // integrity flag is set; otherwise fall to the runtime
-                    // (`js_array_push_f64` throws for frozen / non-writable
-                    // length and applies descriptors correctly).
-                    let inline_ok = blk.and(I1, &has_room, &clean);
-                    blk.cond_br(&inline_ok, &inbounds_label, &realloc_label);
-                }
-
-                // Realloc: no room, or the admission failed. When only room
-                // failed and the receiver is the array itself (not an Array
-                // subclass's elements store, whose replacement would have to
-                // be published into its meta), `js_array_grow_for_push` makes
-                // room without collecting — in place when the array is the
-                // last nursery birth — and the push continues into the same
-                // inline store below with the grown head. A null (declined)
-                // and every other arrival take the complete runtime push.
-                ctx.current_block = realloc_idx;
-                let full_idx = if grow_for_push_enabled() {
-                    let grow_idx = ctx.new_cold_block("apush.grow");
-                    let grown_idx = ctx.new_block("apush.grown");
-                    let full_idx = ctx.new_block("apush.full");
-                    let grow_label = ctx.block_label(grow_idx);
-                    let grown_label = ctx.block_label(grown_idx);
-                    let full_label = ctx.block_label(full_idx);
-                    {
-                        let blk = ctx.block();
-                        let own_store = blk.icmp_eq(I64, &payload, &arr_handle);
-                        let growable = blk.and(I1, &admitted, &own_store);
-                        blk.cond_br(&growable, &grow_label, &full_label);
-                    }
-                    ctx.current_block = grow_idx;
-                    let grown = {
-                        let blk = ctx.block();
-                        let grown = blk.call(I64, GROW_FOR_PUSH, &[(I64, &arr_handle)]);
-                        let declined = blk.icmp_eq(I64, &grown, "0");
-                        blk.cond_br(&declined, &full_label, &grown_label);
-                        grown
-                    };
-                    // The grown head re-enters the admission (`apush.nofwd`)
-                    // as a third incoming payload: it carries the copied
-                    // `_reserved` facts and now has room, so it lands in the
-                    // unchanged inline store below. Looping back keeps the
-                    // in-capacity path's IR exactly what it was.
-                    ctx.current_block = grown_idx;
-                    {
-                        let blk = ctx.block();
-                        let grown_box = nanbox_pointer_inline(blk, &grown);
-                        home.store_head(blk, &grown_box);
-                        blk.br(&nofwd_label);
-                    }
-                    let grown_end = ctx.block_label(ctx.current_block);
-                    let patched = ctx
-                        .func
-                        .block_mut(nofwd_idx)
-                        .expect("apush.nofwd exists")
-                        .add_phi_incoming(&payload, &grown, &grown_end);
-                    assert!(patched, "apush.nofwd opens with the payload phi");
-                    full_idx
-                } else {
-                    realloc_idx
-                };
-
-                // Inline store: arr+8+length*8 = value, length++.
-                ctx.current_block = inbounds_idx;
-                //
-                // Kind note, barrier, layout note, slot, length, in that order.
-                // Every call comes before the first write, and the block that
-                // writes the slot and the length holds none. The layout note
-                // is the last call because it describes the array with the
-                // pushed element in it.
-                //
-                // #7511: the barrier sits behind an inline live test of the
-                // PARENT's generation.
-                let dynamic_pointer_bookkeeping =
-                    !declared_all_pointer && !value_is_statically_numeric && layout_note_needed;
-                let (length, element_addr) = if guarded_numeric_bookkeeping {
-                    emit_numeric_push_bookkeeping_pointer_tested(
-                        ctx,
-                        &payload,
-                        &v,
-                        v_bits.as_deref(),
-                        layout_note_needed,
-                        write_barrier_needed,
-                    )
-                } else if dynamic_pointer_bookkeeping {
-                    emit_dynamic_pointer_push_bookkeeping(
-                        ctx,
-                        &payload,
-                        &v,
-                        v_bits.as_deref(),
-                        &live_object_flags,
-                        layout_note_needed,
-                        write_barrier_needed,
-                    )
-                } else {
-                    let (length, element_addr) = push_slot(ctx.block(), &payload);
-                    // #7469: provably dead under `declared_all_pointer` — the
-                    // `nofwd` admission test proved both raw-f64 bits already
-                    // clear, and clearing them is this call's only effect.
-                    // A metadata-only numeric candidate has not established
-                    // the live value's kind. If this generic inline tier is
-                    // used (for an array without a static raw-f64 fact), let
-                    // the runtime note inspect every stored tag and revoke a
-                    // dynamically active numeric layout on strings, booleans,
-                    // undefined, and all other non-number values.
-                    let kind_note_needed = !value_is_statically_numeric && !declared_all_pointer;
-                    if write_barrier_needed || layout_note_needed || kind_note_needed {
-                        let value_bits = v_bits
-                            .clone()
-                            .unwrap_or_else(|| ctx.block().bitcast_double_to_i64(&v));
-                        if kind_note_needed {
-                            emit_array_numeric_write_note_on_block(
-                                ctx.block(),
-                                &payload,
-                                &value_bits,
-                            );
-                        }
-                        if write_barrier_needed {
-                            // `payload` reached this block through the `nofwd`
-                            // header test, so it is a live, non-forwarded GC
-                            // array user pointer — the precondition for
-                            // reading its header byte.
-                            emit_write_barrier_slot_generation_tested(
-                                ctx,
-                                &payload,
-                                &payload,
-                                &element_addr,
-                                &value_bits,
-                                "apush",
-                            );
-                        }
-                        if layout_note_needed {
-                            emit_layout_note_slot_on_block(
-                                ctx.block(),
-                                &payload,
-                                &length,
-                                &value_bits,
-                            );
-                        }
-                        if kind_note_needed || layout_note_needed {
-                            // The writes get a block without a call.
-                            let store_idx = ctx.new_block("apush.store");
-                            let store_label = ctx.block_label(store_idx);
-                            ctx.block().br(&store_label);
-                            ctx.current_block = store_idx;
-                        }
-                    }
-                    (length, element_addr)
-                };
-                {
-                    let blk = ctx.block();
-                    let element_ptr = blk.inttoptr(I64, &element_addr);
-                    // GC_STORE_AUDIT(BARRIERED): the generation-tested barrier
-                    // above, unless the value is no pointer by construction.
-                    blk.store(DOUBLE, &v, &element_ptr);
-                }
-                {
-                    let blk = ctx.block();
-                    let new_length = blk.add(I32, &length, "1");
-                    let arr_ptr = blk.inttoptr(I64, &payload);
-                    // GC_STORE_AUDIT(POINTER_FREE): array length header update has no child pointer.
-                    blk.store(I32, &new_length, &arr_ptr);
-                    // The guard excluded a named layout, so no element
-                    // descriptor can sit at the frontier (EK §3.1).
-                    let pushed_bits = blk.bitcast_double_to_i64(&v);
-                    ctx.note_ek_frontier(&payload, &length, &pushed_bits);
-                    ctx.block().br(&merge_label);
-                }
-
-                // Complete push: capacity exhausted and not grown above, or
-                // the admission failed. Runtime allocates a bigger backing
-                // block and installs the forwarding pointer; writeback the
-                // new head to the local slot.
-                ctx.current_block = full_idx;
-                // Reached only through the header admission: a heap pointer.
-                own.receiver_is_heap_pointer();
-                let new_handle = own.emit_push(ctx, &arr_handle, &v);
-                {
-                    let blk = ctx.block();
-                    let new_box = nanbox_pointer_inline(blk, &new_handle);
-                    home.store_head(blk, &new_box);
-                    blk.br(&merge_label);
-                }
-
-                ctx.current_block = merge_idx;
-                // Skip the slot reload when discarded — it only feeds the length.
-                let length = if value_discarded {
-                    double_literal(0.0)
-                } else {
-                    let current_box = home.load_head(ctx.block());
-                    emit_array_box_length(ctx, &current_box, false)
-                };
-                return Ok(own.finish(ctx, length));
-            }
-
-            let arr_handle = unbox_to_i64(ctx.block(), &arr_box);
-            // #11021: a boxed or captured receiver's every push is this call,
-            // and an own `push` exits here with the method's return.
-            let mut own = OwnPushJoin::with_receiver_test(ctx, &arr_box, receiver_test);
-            let new_handle = own.emit_push(ctx, &arr_handle, &v);
-            let new_box = nanbox_pointer_inline(ctx.block(), &new_handle);
-            emit_push_writeback(ctx, *array_id, &new_box, "ArrayPush")?;
-            let length = emit_array_handle_length(ctx, &new_handle, value_discarded);
-            Ok(own.finish(ctx, length))
+            facts.test_plain_number = require_numeric_layout && !inline_value_shape;
+            let home = PushReceiverHome::resolve(ctx, *array_id);
+            // An owned local (`collectors::loop_pushed_arrays`) is the live
+            // head of an ordinary array born from a literal in this function,
+            // and nothing else holds it.
+            let owned = matches!(home, PushReceiverHome::Slot(_))
+                && ctx.loop_pushed_arrays.owned.contains(array_id);
+            lower_inline_append(
+                ctx,
+                &home,
+                &arr_box,
+                (&v, v_bits.as_deref()),
+                facts,
+                receiver_test,
+                owned,
+                value_discarded,
+            )
         }
 
         // `arr.push(...src)` — HIR variant carrying the destination

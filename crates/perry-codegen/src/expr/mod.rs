@@ -290,6 +290,8 @@ mod array_callback_shape_tests;
 #[cfg(test)]
 mod array_push_guard_tests;
 #[cfg(test)]
+mod array_push_home_tests;
+#[cfg(test)]
 mod array_push_own_tests;
 #[cfg(test)]
 mod array_push_receiver_tests;

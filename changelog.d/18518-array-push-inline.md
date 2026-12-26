@@ -1,0 +1,1 @@
+`array.push(value)` now stores inline whichever variable holds the array. A push from a closure to an array outside it, and a push whose argument may replace the array (`a.push(f())`), called the runtime for every element before.
