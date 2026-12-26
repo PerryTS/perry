@@ -305,3 +305,25 @@ for (const [name, wrap] of [["plain", (from: Readable) => from], ...wraps] as ty
     }
   }
 }
+
+// A return() asked together with the reads leaves the chunks behind them.
+const filled: [string, () => Readable][] = [
+  ["array", () => Readable.from(["a", "b", "c"])],
+  ["generator", () => Readable.from((async function* () { yield "a"; await wait(2); yield "b"; yield "c"; })())],
+  ["map", () => (Readable.from(["a", "b", "c"]) as any).map((chunk: string) => chunk)],
+  ["pushed", () => {
+    const stream = new Readable({ objectMode: true, read() {} });
+    for (const chunk of ["a", "b", "c", null]) stream.push(chunk);
+    return stream;
+  }],
+];
+for (const [name, make] of filled) {
+  for (const count of [1, 2]) {
+    const stream = make();
+    const iterator: any = stream.iterator({ destroyOnReturn: false });
+    await show(`${name}, ${count} read and return()`, [...reads(iterator, count), iterator.return()], stream);
+    const rest: string[] = [];
+    for await (const chunk of stream) rest.push(chunk);
+    console.log("rest", rest.join());
+  }
+}
