@@ -2672,6 +2672,8 @@ pub struct Model {
     /// stands at the index its position gives (the slots take them one by
     /// one), so the store moves no element: the array stays index-exact.
     pub(crate) rest_spread_sites: crate::pts::FxHashSet<SiteId>,
+    /// Rule R-IDX-SELF (`solve/idx_self.rs`).
+    pub(crate) idx_self: crate::solve::idx_self::IdxSelf,
     /// Negative controls of rule R-SPREAD-REST (`PERRY_FACTS_SABOTAGE=`):
     /// `restspread`: the rule is off (a spread call stores every argument
     /// at an unknown index of the rest array). `restspread-other`: an index

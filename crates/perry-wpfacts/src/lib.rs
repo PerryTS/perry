@@ -742,6 +742,7 @@ fn generate<'a>(
     g.m.text_sabotage = ["htmltag", "htmlrun", "textthis", "normkeep"]
         .into_iter()
         .find(|s| cfg.sabotage.as_deref() == Some(*s));
+    g.m.idx_self.sabotage = cfg.sabotage.as_deref() == Some("idxself");
     g.m.rest_spread_sabotage = match cfg.sabotage.as_deref() {
         Some("restspread") => 1,
         Some("restspread-other") => 2,

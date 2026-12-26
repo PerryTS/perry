@@ -1563,7 +1563,13 @@ impl Model {
             }
             // Rule R-SPREAD-REST: so does the store of a positional spread's
             // values into the elements (`rest_spread_sites`).
-            match slot.is_some() || fixed.is_some() || self.rest_spread_sites.contains(&site) {
+            // Rule R-IDX-SELF: and the store of `a[i] = f(a[i])`, whose
+            // slots take the call per slot (`idx_self_store`).
+            match slot.is_some()
+                || fixed.is_some()
+                || self.rest_spread_sites.contains(&site)
+                || self.idx_self_store(t, elem, src, site)
+            {
                 true => self.arr_written_at(t),
                 false => self.arr_written(t),
             }

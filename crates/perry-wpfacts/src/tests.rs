@@ -478,6 +478,7 @@ mod rest_elems;
 mod rest_fields;
 mod rest_instances;
 mod rest_per_call_site;
+mod idx_self;
 mod rest_positions;
 mod rest_shift;
 mod rest_spread;

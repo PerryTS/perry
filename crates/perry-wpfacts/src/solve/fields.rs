@@ -1501,6 +1501,8 @@ impl Model {
             // Rules R-SLICE-POS, R-CONCAT-POS: and what each copy into `t`
             // gives index `i`.
             self.index_copy_slot_born(t, i);
+            // Rule R-IDX-SELF: and what each `a[i] = f(a[i])` gives it.
+            self.idx_self_slot_born(t, i);
         }
         s
     }
