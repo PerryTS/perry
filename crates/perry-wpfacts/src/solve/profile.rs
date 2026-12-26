@@ -19,7 +19,10 @@ impl Model {
             if at == NO_NODE {
                 *p.phase.entry(ph).or_default() += w;
             } else {
-                *p.node.entry(at).or_default() += w;
+                while p.node.len() <= at as usize {
+                    p.node.push(0);
+                }
+                p.node[at as usize] += w;
             }
         }
         p.at = (n, wt, phase);
@@ -57,7 +60,7 @@ impl Model {
         let Some(p) = self.prof.take() else { return };
         let mut ph: Vec<_> = p.phase.iter().collect();
         ph.sort_by(|a, b| b.1.cmp(a.1));
-        let in_pops: u64 = p.node.values().sum();
+        let in_pops: u64 = p.node.iter().sum();
         eprintln!(
             "perry: wpfacts work total={} in pops={in_pops} phases={ph:?} steps pop-charge={} fast-copy={} copy={} copy-extra={}",
             self.work_total(), p.step[0], p.step[1], p.step[2], p.step[3]
@@ -117,7 +120,13 @@ impl Model {
                 "perry: wpfacts kindwork {k} applies={n} work={w} attach={rn} attachwork={rw}"
             );
         }
-        let mut ns: Vec<_> = p.node.iter().map(|(n, w)| (*w, *n)).collect();
+        let mut ns: Vec<_> = p
+            .node
+            .iter()
+            .enumerate()
+            .filter(|&(_, &w)| w != 0)
+            .map(|(n, &w)| (w, n as NodeId))
+            .collect();
         ns.sort_unstable_by(|a, b| b.cmp(a));
         for (w, n) in ns.into_iter().take(20) {
             let node = &self.nodes[n as usize];

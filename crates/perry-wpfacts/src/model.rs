@@ -1826,6 +1826,7 @@ mod filed;
 mod labels;
 mod node_constraints;
 mod node_vec;
+pub mod once;
 mod succ_list;
 pub use cons::*;
 pub use filed::Filed;
@@ -2146,7 +2147,7 @@ pub struct AnyWriters {
 pub struct WorkProfile {
     /// The work since `at.1` is charged to node `at.0` (`NO_NODE`: phase `at.2`).
     pub at: (NodeId, u64, &'static str),
-    pub node: FxHashMap<NodeId, u64>,
+    pub node: NodeVec<u64>,
     pub phase: FxHashMap<&'static str, u64>,
     /// Rule kind: (applications, work, attach replays, attach replay work).
     pub kind: FxHashMap<&'static str, (u64, u64, u64, u64)>,
@@ -3561,7 +3562,7 @@ pub struct Model {
     /// OWN1 census (PERRY_FACTS_PROFILE): own-only reads generated, gates
     /// that made one ordinary, object/⊤ keys that ran the full lookup.
     pub own_read_census: [u64; 3],
-    pub callthis_done: crate::pts::FxHashSet<(NodeId, CallId, Tok)>,
+    pub callthis_done: once::CallThisDone,
     /// (prototype node, receiver, stored value node) of a `StoreTopProto`:
     /// one rule per store, not per receiver. An unknown prototype on the
     /// chain may hold a setter that gets the value of every store through
@@ -3597,7 +3598,6 @@ pub struct Model {
     /// `Cons::ProtoKey`: per `dst`, the node holding the prototypes read
     /// through a receiver that names no native (it loads the key into `dst`).
     pub proto_key_relays: FxHashMap<NodeId, NodeId>,
-    pub relay_done: crate::pts::FxHashSet<(CallId, NodeId)>,
     pub callee_sites: FxHashMap<NodeId, Vec<(CallId, Tok)>>,
     /// The calls bound through each (method node, receiver): a summarized
     /// target's instance for the call takes exactly the receivers whose
@@ -4671,7 +4671,7 @@ pub struct Model {
     pub str_store_done: crate::pts::FxHashSet<(NodeId, NodeId, NodeId, SiteId, Atom)>,
     /// (key node, holder, destination, entry) a rule-M3 `IdxKey` read has
     /// been made for: one per string constant or known prefix of the key.
-    pub idx_atom_done: crate::pts::FxHashSet<(NodeId, Tok, NodeId, Atom)>,
+    pub idx_atom_done: once::AtomsDone,
     /// (key node, holder, call, entry) a rule-M3-CALL `IdxKeyCall` lookup
     /// has been made for: one per string constant or known prefix of the key.
     pub idx_call_atom_done: crate::pts::FxHashSet<(NodeId, Tok, CallId, Atom)>,
