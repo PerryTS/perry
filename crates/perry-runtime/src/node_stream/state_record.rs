@@ -69,6 +69,8 @@ stream_slots! {
     SourceReturn,
     /// The reaction of the last read that went straight to the source.
     SourceRead,
+    /// `true` once a call of an iterator of the stream was queued behind another.
+    IteratorCallsQueued,
     ReadableError,
     /// The error `destroy(err)` was given, until 'error' is emitted: `errored`
     /// reads it, and whoever waits for the event does not see it yet.
@@ -363,6 +365,12 @@ pub(super) fn read_slots<const N: usize>(stream: f64, slots: [Slot; N]) -> [f64;
         let words = crate::array::array_elements_ptr(record);
         slots.map(|slot| f64::from_bits(*words.add(slot as usize)))
     }
+}
+
+/// Whether the slots of `stream` keep what is written to them.
+#[inline]
+pub(super) fn has_record(stream: f64) -> bool {
+    record_of(stream).is_some()
 }
 
 #[inline]
