@@ -25,6 +25,7 @@ use perry_transform::{
 };
 
 use super::super::CompilationContext;
+use super::record::WalkRecords;
 use super::ModuleWalk;
 
 type ByName = HashMap<String, Arc<FunctionCandidate>>;
@@ -90,8 +91,8 @@ pub(super) fn sync(ctx: &mut CompilationContext) -> anyhow::Result<()> {
     if ctx.native_modules.len() > super::MAX_CROSS_MODULE_INLINE_PRIOR_MODULES {
         return Ok(());
     }
-    let recorded = ctx.walk_records.is_some();
-    ctx.inline_pool.sync(&ctx.native_modules, recorded);
+    ctx.inline_pool
+        .sync(&ctx.native_modules, ctx.walk_records.as_deref());
     if super::super::incr_verify::enabled() {
         ctx.inline_pool.verify(&ctx.native_modules)?;
     }
@@ -99,13 +100,15 @@ pub(super) fn sync(ctx: &mut CompilationContext) -> anyhow::Result<()> {
 }
 
 impl InlinePool {
-    /// Take in every module of `modules` not here yet.
-    pub(super) fn sync(&mut self, modules: &perry_hir::ModuleMap, recorded: bool) {
+    /// Take in every module of `modules` not here yet; `records` are those of
+    /// a recorded program.
+    pub(super) fn sync(&mut self, modules: &perry_hir::ModuleMap, records: Option<&WalkRecords>) {
         for (path, module) in modules {
             if !self.modules.contains(path.as_path()) {
                 self.add(path, module);
-                if recorded {
-                    self.offers = Some(digest_of(&(self.offers, Self::offer_of(path, module))));
+                if let Some(records) = records {
+                    let offer = records.offer_of(module, || Self::offer_of(path, module));
+                    self.offers = Some(digest_of(&(self.offers, offer)));
                 }
             }
         }
@@ -260,7 +263,7 @@ impl InlinePool {
     /// as they are now, by key set and content.
     pub(super) fn verify(&self, modules: &perry_hir::ModuleMap) -> anyhow::Result<()> {
         let mut fresh = Self::default();
-        fresh.sync(modules, false);
+        fresh.sync(modules, None);
         if self.describe() != fresh.describe() {
             anyhow::bail!(
                 "internal error: the pooled inline candidates differ from the {} collected modules'",
@@ -280,18 +283,31 @@ impl InlinePool {
             .iter()
             .map(|(key, class)| (format!("field {key:?}"), class.clone()));
         let functions = self.functions.iter().flat_map(|(path, functions)| {
-            functions.iter().map(move |(name, c)| {
+            // One copy of the module's tables is shared by its candidates.
+            let tables = functions.values().next().map(|c| {
+                debug_assert!(functions.values().all(|other| {
+                    Arc::ptr_eq(&c.native_function_kinds, &other.native_function_kinds)
+                        && Arc::ptr_eq(&c.native_function_sources, &other.native_function_sources)
+                        && Arc::ptr_eq(&c.source_texts, &other.source_texts)
+                }));
                 let kinds: BTreeMap<_, _> = c.native_function_kinds.iter().collect();
                 let sources: BTreeMap<_, _> = c.native_function_sources.iter().collect();
                 let texts: BTreeMap<_, _> = c.source_texts.iter().collect();
                 (
+                    format!("tables {path:?}"),
+                    format!("{kinds:?} {sources:?} {texts:?}"),
+                )
+            });
+            let candidates = functions.iter().map(move |(name, c)| {
+                (
                     format!("function {path:?} {name:?}"),
                     format!(
-                        "{:?} {kinds:?} {sources:?} {texts:?} {:?} {:?} {:?}",
+                        "{:?} {:?} {:?} {:?}",
                         c.source_module, c.root_id, c.functions, c.required_extern_imports
                     ),
                 )
-            })
+            });
+            tables.into_iter().chain(candidates)
         });
         methods.chain(fields).chain(functions).collect()
     }

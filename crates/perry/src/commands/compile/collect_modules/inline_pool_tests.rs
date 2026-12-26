@@ -45,7 +45,7 @@ fn a_pool_grown_module_by_module_is_the_pool_of_all_modules() {
         let mut so_far = perry_hir::ModuleMap::new();
         for path in order {
             so_far.insert(path.clone(), ctx.native_modules[path].clone());
-            pool.sync(&so_far, true);
+            pool.sync(&so_far, Some(&WalkRecords::default()));
         }
         pool.verify(&ctx.native_modules).unwrap();
         let key = ("Box".to_string(), "get1".to_string());
@@ -60,7 +60,7 @@ fn a_pool_grown_module_by_module_is_the_pool_of_all_modules() {
 fn the_check_finds_a_module_edited_behind_the_pool() {
     let (_dir, mut ctx) = collected(&[("b.ts", BOX), ("main.ts", "import './b';\n")]);
     let mut pool = InlinePool::default();
-    pool.sync(&ctx.native_modules, true);
+    pool.sync(&ctx.native_modules, Some(&WalkRecords::default()));
     pool.verify(&ctx.native_modules).unwrap();
     for module in ctx.native_modules.values_mut() {
         module.classes.clear();
@@ -81,7 +81,7 @@ fn a_barrel_publishes_its_targets_candidates() {
     ]);
     let root = dir.path().canonicalize().unwrap();
     let mut pool = InlinePool::default();
-    pool.sync(&ctx.native_modules, true);
+    pool.sync(&ctx.native_modules, Some(&WalkRecords::default()));
     let surface = ModuleWalk::run(&mut ctx, |unit| pool.surface(unit));
     let at = |file: &str, name: &str| {
         let path = root.join(file).to_string_lossy().into_owned();

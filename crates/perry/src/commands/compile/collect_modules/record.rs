@@ -61,6 +61,9 @@ pub(crate) struct ModuleRecord {
     module: Option<Arc<Module>>,
     /// [`module_digest`] of `module`, once it was asked for.
     digest: OnceLock<Digest>,
+    /// What `module` offers the inliner of its importers, once it was asked
+    /// for ([`super::inline_pool`]).
+    offer: OnceLock<Digest>,
     /// The lines this build printed at its turn.
     told: Vec<String>,
     /// `None` for work that failed or that has to be done again every time.
@@ -247,6 +250,21 @@ impl WalkRecords {
         }
     }
 
+    /// The digest of what `module` offers: kept with the record of the stage
+    /// that finished it, and computed when that has none yet.
+    pub(super) fn offer_of(&self, module: &Module, compute: impl FnOnce() -> Digest) -> Digest {
+        // Asked for soon after the module was finished: the last ones first.
+        let mut records = self.modules.iter().rev();
+        let record = records.find(|record| {
+            let finished = record.module.as_deref();
+            finished.is_some_and(|finished| std::ptr::eq(finished, module))
+        });
+        match record {
+            Some(record) => *record.offer.get_or_init(compute),
+            None => compute(),
+        }
+    }
+
     /// What the next build may take over. A build that did not collect its
     /// whole program leaves the stages it did not reach as they were.
     pub(crate) fn for_next(self, whole: bool) -> HashMap<StageKey, ModuleRecord> {
@@ -373,6 +391,7 @@ pub(super) fn absorb(
             contribution,
             module,
             digest: OnceLock::new(),
+            offer: OnceLock::new(),
             told: reads::take_told(),
             outcome: None,
         });
@@ -900,6 +919,41 @@ mod tests {
         );
         // A guess without a record is still prepared.
         assert_eq!(prepared(kept("b.ts"), &["main.ts"]), ["b.ts", "main.ts"]);
+    }
+
+    #[test]
+    fn a_module_taken_over_keeps_its_offer_and_an_edited_one_has_a_new_one() {
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = scratch.path().canonicalize().unwrap();
+        let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+        write("a.ts", "export function one() { return 1; }\n");
+        write("b.ts", "export function two() { return 2; }\n");
+        write(
+            "main.ts",
+            "import { one } from './a';\nimport { two } from './b';\nconsole.log(one() + two());\n",
+        );
+        let offer = |records: &WalkRecords, name: &str| {
+            let mut finished = records
+                .modules
+                .iter()
+                .filter(|record| record.stage == Stage::Finish && record.path.ends_with(name));
+            finished.next().unwrap().offer.get().copied()
+        };
+        let (_, first) = recorded(&dir);
+        let (a, b) = (offer(&first, "a.ts"), offer(&first, "b.ts"));
+        assert!(a.is_some() && b.is_some() && a != b);
+        let kept = first.for_next(true);
+        let held = kept.iter().filter(|(key, _)| key.1 == Stage::Finish);
+        assert!(
+            held.filter(|(_, record)| record.offer.get().is_some())
+                .count()
+                >= 2
+        );
+        write("b.ts", "export function two() { return 3; }\n");
+        let (_, second) = rebuilt(&dir, kept);
+        assert_eq!(offer(&second, "a.ts"), a);
+        assert_ne!(offer(&second, "b.ts"), b);
+        assert_eq!(offer(&second, "b.ts"), offer(&recorded(&dir).1, "b.ts"));
     }
 
     #[test]
