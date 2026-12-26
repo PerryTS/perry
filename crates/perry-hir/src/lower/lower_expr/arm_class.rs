@@ -47,7 +47,8 @@ pub(crate) fn lower_class_expr(
                 // name (or there is no inferred binding), never publish that
                 // inner identifier as the registry key visible to outer code.
                 || assignment_name.as_deref() != Some(n.as_str()))
-                && ctx.current_class.as_deref() != Some(n.as_str()) =>
+                && (ctx.current_class.as_deref() != Some(n.as_str())
+                    || ctx.module_class_decl_names.contains(&n)) =>
         {
             let synthetic = format!("{}__class_expr_{}", n, ctx.fresh_class(&n));
             (Some(synthetic), Some(n))
