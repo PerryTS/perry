@@ -739,6 +739,7 @@ fn compile_target(
         compiled_features: &compiled_features,
         ctx: &ctx,
         edges: super::resolve::edges::Edges::new(&ctx),
+        namespace_starts: Default::default(),
         deferred_namespace_export_targets: &deferred_namespace_export_targets,
         deferred_readiness: &deferred_readiness,
         disable_buffer_fast_path,
