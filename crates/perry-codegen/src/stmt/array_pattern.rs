@@ -192,20 +192,27 @@ fn bind(stmt: &Stmt, value: u32) -> Option<Bind<'_>> {
     })
 }
 
+/// Whether `e` is a literal without parts, or the name of a local.
+fn is_literal_or_local(e: &Expr) -> bool {
+    matches!(
+        e,
+        Expr::Undefined
+            | Expr::Null
+            | Expr::Bool(_)
+            | Expr::Number(_)
+            | Expr::Integer(_)
+            | Expr::String(_)
+            | Expr::LocalGet(_)
+    )
+}
+
 /// Whether evaluating `default` runs no user code. A binding in its dead zone
 /// throws, which ends the pattern and leaves nothing to close.
 fn is_quiet(default: &Expr) -> bool {
     match default {
-        Expr::Undefined
-        | Expr::Null
-        | Expr::Bool(_)
-        | Expr::Number(_)
-        | Expr::Integer(_)
-        | Expr::String(_)
-        | Expr::LocalGet(_) => true,
-        Expr::Array(elements, _) => elements.iter().all(is_quiet),
+        Expr::Array(elements, _) => elements.iter().all(is_literal_or_local),
         Expr::Object(fields) => fields.is_empty(),
-        _ => false,
+        default => is_literal_or_local(default),
     }
 }
 
