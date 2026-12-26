@@ -106,6 +106,13 @@ pub enum MetaOp {
     ProtoOf,
     /// [[OwnPropertyKeys]] (10.5.11), its list compared, not kept.
     OwnKeys,
+    /// [[GetOwnProperty]] (10.5.5), its result kept as `Cons::OwnDescriptor`
+    /// keeps it. For a reader whose reads of an ordinary object are stated
+    /// as [[Get]]s of their own.
+    Descriptor {
+        key: Option<Key>,
+        fields: [NodeId; 3],
+    },
 }
 
 /// FORIN-SAMEKEY: `D[k] = S[k]` in `for (k in S)` (`k` and `S` never

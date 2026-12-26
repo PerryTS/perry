@@ -195,6 +195,14 @@ pub fn native_parent_ctor_named(
         // Its runtime reads can reach the hook independently of captureStackTrace.
         let reason = m.reason("Error subclass stack accessor may invoke the formatter");
         stack_hook_escape(m, reason);
+        // The text it builds without a formatter (error_subclass_stack.rs
+        // `error_subclass_stack_head`): Get `name` and Get `message` of the
+        // instance, ToString of each, whoever reads `stack`.
+        let own = m.node_l("subclass-stack-receiver");
+        m.add_tok(own, inst);
+        for key in ["name", "message"] {
+            string_methods::read_prim(m, own, key, "Error subclass stack text");
+        }
         error_parent_args(m, call, inst, site);
     }
     for k in native_parent_keys(name) {

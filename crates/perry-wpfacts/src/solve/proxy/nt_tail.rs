@@ -1,6 +1,37 @@
 use super::*;
 
 impl Model {
+    /// [[GetOwnProperty]] of Proxy `p` (10.5.5; `None`: of every own key),
+    /// the parts of its result into `fields` (`Cons::OwnDescriptor`).
+    fn proxy_descriptor_read(&mut self, p: u32, key: Option<Key>, fields: [NodeId; 3]) {
+        if self.proxy_made(p, ProxyOp::Descriptor(key, fields)) {
+            return;
+        }
+        let desc = match key {
+            Some(key) => {
+                let op = ProxyOp::DescriptorResult(key);
+                if let Some(&d) = self.proxies[p as usize].ops.get(&op) {
+                    d
+                } else {
+                    let d = self.proxy_own_prop(p, key, NO_NODE);
+                    self.proxies[p as usize].ops.insert(op, d);
+                    d
+                }
+            }
+            None => {
+                let r = self.reason("Object.getOwnPropertyDescriptors of a Proxy");
+                self.proxy_own_props(p, r);
+                self.proxies[p as usize].ops[&ProxyOp::OwnDesc]
+            }
+        };
+        for (name, dst) in ["value", "get", "set"].into_iter().zip(fields) {
+            let a = self.atom(name);
+            self.cons(desc, Cons::Load { key: Key::Named(a), dst, region: self.read_region() });
+        }
+        let target = self.proxy_forward(p, "getOwnPropertyDescriptor", None);
+        self.cons(target, Cons::OwnDescriptor { key, fields });
+    }
+
     /// Rule PXNEWT: GetPrototypeFromConstructor(p, intrinsicDefaultProto)
     /// (10.1.14) for Proxy newTarget `p`: the Objects p.[[Get]]("prototype")
     /// returns (its `get` trap and the forward); a non-Object gives the
@@ -425,6 +456,7 @@ impl Model {
                     self.proxy_proto_trap(p);
                 }
                 MetaOp::OwnKeys => self.proxy_keys_trap(p, reason),
+                MetaOp::Descriptor { key, fields } => self.proxy_descriptor_read(p, key, fields),
             },
             // [[GetPrototypeOf]] (10.5.1): `Object.getPrototypeOf`,
             // `Reflect.getPrototypeOf`, the prototype a `super` home reads.
@@ -965,34 +997,7 @@ impl Model {
                 self.proxy_own_props(p, r);
                 self.add_prim(dst, prim::STR);
             }
-            Cons::OwnDescriptor { key, fields } => {
-                if self.proxy_made(p, ProxyOp::Descriptor(key, fields)) {
-                    return;
-                }
-                let desc = match key {
-                    Some(key) => {
-                        let op = ProxyOp::DescriptorResult(key);
-                        if let Some(&d) = self.proxies[p as usize].ops.get(&op) {
-                            d
-                        } else {
-                            let d = self.proxy_own_prop(p, key, NO_NODE);
-                            self.proxies[p as usize].ops.insert(op, d);
-                            d
-                        }
-                    }
-                    None => {
-                        let r = self.reason("Object.getOwnPropertyDescriptors of a Proxy");
-                        self.proxy_own_props(p, r);
-                        self.proxies[p as usize].ops[&ProxyOp::OwnDesc]
-                    }
-                };
-                for (name, dst) in ["value", "get", "set"].into_iter().zip(fields) {
-                    let a = self.atom(name);
-                    self.cons(desc, Cons::Load { key: Key::Named(a), dst, region: self.read_region() });
-                }
-                let target = self.proxy_forward(p, "getOwnPropertyDescriptor", None);
-                self.cons(target, *c);
-            }
+            Cons::OwnDescriptor { key, fields } => self.proxy_descriptor_read(p, key, fields),
             // The merged descriptor reads the Proxy (`OwnDescriptor` above).
             Cons::OwnDescs { .. } => {
                 let t = self.tok(TokKind::Proxy(p));

@@ -1063,10 +1063,14 @@ pub(crate) fn event_emitter_method(
             // runtime error (always in `thrown`). An event name that is a
             // string literal other than `"error"` (`event_may_be_error`
             // false) throws no argument.
+            // The message of that error is the inspected value
+            // (`throw_unhandled_error_event`).
             let thrown = m.calls[call as usize].region;
             if event_may_be_error {
+                let unheard = m.node_l("emit-unheard-error");
+                m.edge(unheard, thrown);
                 if let Some(&er) = c.arg(1) {
-                    m.edge(er, thrown);
+                    m.edge(er, unheard);
                 }
                 for &s in &c.spread {
                     let key = m.elem_key();
@@ -1074,11 +1078,20 @@ pub(crate) fn event_emitter_method(
                         s,
                         Cons::Load {
                             key,
-                            dst: thrown,
+                            dst: unheard,
                             region: m.thrown,
                         },
                     );
                 }
+                let reason = m.reason("argument of host error event nobody listens to");
+                m.cons(
+                    unheard,
+                    Cons::Implicit {
+                        reason,
+                        proto: Protocol::Inspect(crate::model::InspectAt::DEFAULT_ARG),
+                        region: thrown,
+                    },
+                );
             }
             let mut results = None;
             if events_map {

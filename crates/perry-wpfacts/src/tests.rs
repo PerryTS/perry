@@ -2126,6 +2126,7 @@ mod guardsound1;
 mod held_realm_flow;
 mod held_realm_verdicts;
 mod host_report_listener;
+mod worker_report;
 mod hostchain;
 mod hostval3;
 mod html_text;

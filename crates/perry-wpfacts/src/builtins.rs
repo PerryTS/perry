@@ -70,8 +70,9 @@ pub(crate) use call_effects::dynamic_code::{
     function_ctor_runs_code, indirect_eval, interp_replaced_pair_call,
 };
 pub(crate) use call_effects::host_events::{
-    host_report_readers, is_worker_constructor, worker_construct, worker_filename, worker_host,
-    worker_options, worker_slot_atom, worker_value_on, WorkerSite,
+    dynamic_module_raise, host_report_readers, is_worker_constructor, worker_construct,
+    worker_filename, worker_host, worker_options, worker_reports, worker_slot_atom,
+    worker_value_on, WorkerSite,
 };
 pub(crate) use call_effects::results::runtime_global_event;
 use call_effects::results::{all_arg_values, arg, ret_prim, ret_tok, ret_undescribed};

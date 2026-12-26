@@ -4130,6 +4130,17 @@ pub struct Model {
     /// runtime's; it reaches `esc_raise` only when the program may register
     /// a process listener, which is handed the value.
     pub host_report: NodeId,
+    /// R-HOSTREPORT: what ends a Worker is read once more to be sent to the
+    /// parent (`builtins::worker_reports`): per read of the own properties, the
+    /// node of the getters it calls and the node of what they return. `None`:
+    /// the program constructs no Worker.
+    pub worker_report: Option<[(NodeId, NodeId); 3]>,
+    /// The throw regions of the modules only `import()` loads: the import
+    /// rejects with what they throw, but a Worker may run such a module too.
+    pub dynamic_raises: Vec<NodeId>,
+    /// Negative control `workerreport`: what ends a Worker has no reader
+    /// beside the printed report's.
+    pub worker_report_off: bool,
     /// W-HOST: the process object's `[[ProcessEvent]]`, what the realm emits
     /// on it beside reports: the `worker` event's Worker (worker_surface.rs
     /// `emit_process_worker_event`) and the object a program hands
