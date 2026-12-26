@@ -547,6 +547,9 @@ impl<'a> Gen<'a> {
                     self.m.call_lit.insert(call, a);
                 }
                 self.m.cons(c, Cons::Call { call });
+                if !foreign {
+                    self.m.idx_self.last_call = Some(call);
+                }
                 ret
             }
         }

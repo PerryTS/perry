@@ -175,12 +175,21 @@ pub(in crate::node_stream) fn end_pipe_destinations(stream: f64) {
         if pipe_no_end_destination_contains(stream.get_nanbox_f64(), dest.get_nanbox_f64()) {
             continue;
         }
-        if is_classic_stream_instance_value(dest.get_nanbox_f64()) {
+        // A getter of the program can answer each read differently.
+        let end = crate::runtime_state_key!(b"end").read_value(dest.get_nanbox_f64());
+        let end = dest_scope.root_nanbox_f64(end);
+        if is_classic_stream_instance_value(dest.get_nanbox_f64())
+            && tables::is_builtin_end(end.get_nanbox_f64())
+        {
             request_pipe_destination_finish(dest.get_nanbox_f64());
         } else {
+            // The end of the source is asked for more than once, and only a
+            // builtin `end()` can take that.
+            add_pipe_no_end_destination(stream.get_nanbox_f64(), dest.get_nanbox_f64());
             unsafe {
-                crate::runtime_state_key!(b"end").call_value(
-                    dest.get_nanbox_f64(),
+                crate::closure::native_call_value_this(
+                    end.get_nanbox_f64(),
+                    crate::closure::JsThis::from_f64(dest.get_nanbox_f64()),
                     std::ptr::null(),
                     0,
                 );

@@ -380,6 +380,7 @@ fn state_bool(handle: Handle, property: &str) -> f64 {
     bool_value(match property {
         "aborted" => with_state_mut(handle, |state| state.aborted),
         "destroyed" => with_state_mut(handle, |state| state.destroyed),
+        "closed" => get_handle::<ClientRequestHandle>(handle).is_none_or(|req| req.close_emitted),
         "finished" | "writableEnded" => ended,
         "writableFinished" => client_stream::finished(handle),
         "headersSent" => {
@@ -766,6 +767,9 @@ fn dispatch_property(handle: Handle, property: &str) -> Option<f64> {
         "constructor" => constructor_object("ClientRequest"),
         "aborted" => js_http_client_request_aborted(handle),
         "destroyed" => js_http_client_request_destroyed(handle),
+        "closed" => state_bool(handle, "closed"),
+        // As in node, it does not change.
+        "writable" => bool_value(true),
         "finished" => js_http_client_request_finished(handle),
         "reusedSocket" => js_http_client_request_reused_socket(handle),
         "maxHeadersCount" => js_http_client_request_max_headers_count(handle),

@@ -20,12 +20,38 @@ unsafe extern "C" {
     fn js_node_stream_method_once(owner: i64, event: f64, callback: f64) -> f64;
     fn js_queue_next_tick(callback: i64);
     fn js_is_truthy(value: f64) -> i32;
+    fn js_value_typeof_tag(value: f64) -> u32;
 }
 
 pub(crate) fn is_callback(value: f64) -> bool {
     // SAFETY: The classifier accepts NaN-boxed JS values, checks their tag before reading a
     // closure, and cannot collect.
     unsafe { js_value_is_closure(value.to_bits() as i64) != 0 }
+}
+
+/// `value`, or a closure that calls it when it is a function without one of its
+/// own, as a Proxy is: the callback queue holds closures only.
+fn as_callback(value: f64) -> f64 {
+    const FUNCTION: u32 = 5;
+    // SAFETY: The classifier accepts any NaN-boxed JS value.
+    if is_callback(value) || unsafe { js_value_typeof_tag(value) } != FUNCTION {
+        return value;
+    }
+    let scope = TransientRootScope::enter();
+    let value = scope.root_nanbox(value);
+    let info = perry_ffi::js_function_info!(call_captured, 1; with_flags(perry_ffi::FN_BUILTIN));
+    let closure = perry_ffi::alloc_closure(info, 1);
+    // SAFETY: The closure was allocated with this slot, and nothing allocates in between.
+    unsafe { perry_ffi::set_closure_capture_f64(closure, 0, value.get()) };
+    f64::from_bits(JsValue::from_object_ptr(closure).bits())
+}
+
+unsafe extern "C" fn call_captured(closure: *const RawClosureHeader, _: JsThis, arg: f64) -> f64 {
+    // SAFETY: `as_callback` stored a function in the slot.
+    unsafe {
+        let callback = perry_ffi::closure_capture_f64(closure, 0);
+        perry_ffi::call_value(callback, JsThis::UNDEFINED, &[arg])
+    }
 }
 
 /// The `Error` a socket emits: `.code`, plus `.errno` and `.syscall` when the
@@ -1051,6 +1077,8 @@ pub(crate) fn write(owner: f64, chunk: f64, encoding: f64, callback: f64) -> f64
     let chunk = scope.root_nanbox(chunk);
     let encoding = scope.root_nanbox(encoding);
     let callback = scope.root_nanbox(callback);
+    let encoding = scope.root_nanbox(as_callback(encoding.get()));
+    let callback = scope.root_nanbox(as_callback(callback.get()));
     let callback = scope.root_nanbox(if is_callback(encoding.get()) {
         encoding.get()
     } else {
@@ -1065,9 +1093,14 @@ pub(crate) fn write(owner: f64, chunk: f64, encoding: f64, callback: f64) -> f64
     } else {
         encoding.get()
     };
-    let bytes =
-        unsafe { crate::jsvalue::jsvalue_to_encoded_socket_bytes(chunk.get(), encoding_value) }
-            .unwrap_or_default();
+    let bytes = unsafe {
+        // Of the socket itself: a TLS socket over another one has its own.
+        let default = p::socket_link(owner.get())
+            .and_then(|own| p::socket_ptr(own))
+            .map_or(0, |payload| (*payload).ext.default_encoding);
+        crate::jsvalue::socket_write_bytes(chunk.get(), encoding_value, default)
+    }
+    .unwrap_or_default();
     // SAFETY: The receiver is rooted and projection validates its agent, family and open lifecycle;
     // the pointer is consumed before allocation/JS or freshly projected afterward.
     let window = match unsafe { super::native_transport::transport_window(owner.get()) } {
@@ -1311,6 +1344,9 @@ pub(crate) fn end(owner: f64, chunk: f64, encoding: f64, callback: f64) -> f64 {
     let chunk = scope.root_nanbox(chunk);
     let encoding = scope.root_nanbox(encoding);
     let callback = scope.root_nanbox(callback);
+    let chunk = scope.root_nanbox(as_callback(chunk.get()));
+    let encoding = scope.root_nanbox(as_callback(encoding.get()));
+    let callback = scope.root_nanbox(as_callback(callback.get()));
     // Normalize end's overload before write can interpret an encoding as its own callback.
     let (chunk_value, encoding_value, callback_value) = if is_callback(chunk.get()) {
         (p::undefined(), p::undefined(), chunk.get())
@@ -1915,6 +1951,20 @@ pub(crate) fn set_encoding(owner: f64, encoding: f64) -> f64 {
         if let Ok(payload) = p::socket_ptr(socket) {
             (*payload).ext.encoding = Some(encoding);
             (*payload).ext.undecoded.clear();
+        }
+    }
+    owner.get()
+}
+
+pub(crate) fn set_default_encoding(owner: f64, encoding: f64) -> f64 {
+    let scope = TransientRootScope::enter();
+    let owner = scope.root_nanbox(owner);
+    // SAFETY: The argument is a live JS value on this agent; validation finishes before any payload
+    // projection, whose access ends before allocation or JS.
+    unsafe {
+        let encoding = crate::jsvalue::default_encoding_tag(encoding);
+        if let Ok(payload) = p::socket_link(owner.get()).and_then(|own| p::socket_ptr(own)) {
+            (*payload).ext.default_encoding = encoding;
         }
     }
     owner.get()

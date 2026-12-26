@@ -4,7 +4,7 @@ use crate::server::http2_server::{
     bind_handle_method, bool_value, emitter, empty_object_value, server_stream, Http2StreamHandle,
 };
 use crate::server::request::handle_to_pointer_f64;
-use crate::server::types::TAG_UNDEFINED;
+use crate::server::types::{TAG_NULL, TAG_UNDEFINED};
 
 /// The members of a stream that has its messages (`http2_server::server_stream`).
 static SERVER_METHODS: [&[u8]; 10] = [
@@ -81,6 +81,21 @@ pub unsafe extern "C" fn js_ext_http2_stream_dispatch_property(
                     .map(|s| s.aborted)
                     .unwrap_or(false),
             ),
+            "readable" => bool_value(
+                !server_stream::is_destroyed(handle) && !server_stream::end_emitted(handle),
+            ),
+            "readableEnded" => bool_value(server_stream::end_emitted(handle)),
+            // For `finished()`, which also takes a stream with nothing left to read.
+            "@@readableFinished" => bool_value(server_stream::is_read_to_end(handle)),
+            "writable" => bool_value(
+                !server_stream::is_destroyed(handle) && !server_stream::writable_ended(handle),
+            ),
+            "writableEnded" => bool_value(server_stream::writable_was_ended(handle)),
+            "writableFinished" => bool_value(server_stream::writable_finished(handle)),
+            "errored" => match server_stream::errored(handle) {
+                error if error.to_bits() == TAG_UNDEFINED => f64::from_bits(TAG_NULL),
+                error => error,
+            },
             "rstCode" => get_handle::<Http2StreamHandle>(handle)
                 .map(|s| f64::from(s.rst_code as u32))
                 .unwrap_or(0.0),

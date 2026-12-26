@@ -115,6 +115,15 @@ pub(crate) fn emit_stream_event_rooted(
                 events = events_of(stream_h.get_nanbox_f64());
             }
         }
+        // A native stream keeps its listeners behind its own `emit`.
+        None if !is_error && super::super::eos::is_handle(stream_h.get_nanbox_f64()) => {
+            let mut args = Vec::with_capacity(1);
+            args.push(event_h.get_nanbox_f64());
+            arg_handles.with_live(|live| args.extend_from_slice(live));
+            let emit = crate::runtime_state_key!(b"emit");
+            return call_method(stream_h.get_nanbox_f64(), emit, &args)
+                .unwrap_or(f64::from_bits(super::super::TAG_FALSE));
+        }
         None if !is_error => return f64::from_bits(super::super::TAG_FALSE),
         None => {}
     }

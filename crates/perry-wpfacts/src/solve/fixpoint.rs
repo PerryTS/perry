@@ -293,6 +293,7 @@ impl Model {
                     && !crate::builtins::settle_native_given(self)
                     && !self.settle_deleted_keys()
                     && !self.settle_birth_steps()
+                    && !self.settle_index_copies()
                 {
                     break;
                 }

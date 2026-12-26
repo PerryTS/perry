@@ -308,6 +308,7 @@ impl Model {
             Cons::Captures { rec, pat } => format!("captures {n} {rec} {pat}"),
             Cons::ObjTagProbe { t, key } => format!("objtagprobe {n} {t} {key}"),
             Cons::StrReplace { dst, .. } => format!("strreplace {n} {dst}"),
+            Cons::StrSplit { dst, .. } => format!("strsplit {n} {dst}"),
             Cons::StrIndex { dst, .. } => format!("strindex {n} {dst}"),
             Cons::StrSubstring { dst, .. } => format!("strsubstring {n} {dst}"),
             Cons::StrAt { dst, .. } => format!("strat {n} {dst}"),
@@ -327,6 +328,7 @@ impl Model {
             Cons::Plus { str, num, .. } => format!("plus {n} {str} {num}"),
             Cons::ArrayLenArg { dst } => format!("arraylenarg {n} {dst}"),
             Cons::CaseMap { dst, upper } => format!("casemap {n} {dst} {upper}"),
+            Cons::TextOp { dst, op, .. } => format!("textop {n} {dst} {op:?}"),
             Cons::ConsoleFormat {
                 reason,
                 agg,

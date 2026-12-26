@@ -330,7 +330,7 @@ impl Model {
                 if self.bind_done.insert((call, t, r)) {
                     self.diagnostic_callee(call, t);
                     self.with_native(call, |m, call| {
-                        builtins::prim_method(m, p, Key::Named(key), call)
+                        builtins::converted_method(m, p, Key::Named(key), call)
                     });
                 }
                 return true;
@@ -596,7 +596,7 @@ impl Model {
             if self.bind_done.insert((call, t, u32::MAX - 9)) {
                 self.diagnostic_callee(call, t);
                 self.with_native(call, |m, call| {
-                    builtins::prim_method(m, prim::STR, Key::Named(key), call)
+                    builtins::converted_method(m, prim::STR, Key::Named(key), call)
                 });
             }
             return true;
@@ -620,7 +620,7 @@ impl Model {
             // (call, function), not once per receiver token.
             if self.bind_done.insert((call, t, u32::MAX - 9)) {
                 self.with_native(call, |m, call| {
-                    builtins::prim_method(m, prim::STR, Key::Named(key), call)
+                    builtins::converted_method(m, prim::STR, Key::Named(key), call)
                 });
             }
         }
@@ -868,7 +868,7 @@ impl Model {
         {
             self.diagnostic_callee(call, f);
             self.with_native(call, |m, call| {
-                builtins::prim_method(m, prim::STR, Key::Named(key), call)
+                builtins::converted_method(m, prim::STR, Key::Named(key), call)
             });
         }
     }

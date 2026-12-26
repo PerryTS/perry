@@ -138,6 +138,18 @@ impl Model {
                     self.add_s(dst, &[], prim::STR, s);
                 }
             }
+            // Rule R-HTML-WRAP: CreateHTML, normalize and trim of the String
+            // entries of the receiver.
+            Cons::TextOp { dst, recv, arg, op } => self.text_op(dst, recv, arg, op),
+            // Rule R-SPLIT-CONST: String.prototype.split of constants.
+            Cons::StrSplit { dst, recv, sep } => match self.split_strs(recv, sep) {
+                Some(Some(s)) => {
+                    let s = self.run_born(s);
+                    self.add_s(dst, &[], prim::STR, s);
+                }
+                Some(None) => self.add_prim(dst, prim::STR),
+                None => {}
+            },
             // Rules KEY2a / KEY2b: indexOf / lastIndexOf and substring of
             // constants.
             Cons::StrIndex {

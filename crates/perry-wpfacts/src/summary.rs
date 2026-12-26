@@ -59,6 +59,8 @@ pub enum Maker {
     /// no-context run) of function value `Tok` (`Inst::tok`): its rest array
     /// or `arguments` object is born per (template, function value), a real
     /// join token, never shared with another function value's run.
+    /// Rule R-ARGS-FN: and the run of function value `Tok` in any other
+    /// birth context; the entry's site is then that context (`run_ctx`).
     Run(Tok),
 }
 /// No value chain: the lexical context is the layout's alone (`Inst::vc`).
@@ -101,6 +103,9 @@ const CTX_KEY: u32 = 1 << 31;
 pub const CAP_OWN: u8 = 0;
 pub const CAP_OUTER: u8 = 1;
 pub const CAP_NONE: u8 = 2;
+/// Not a closure the summary creates: the function object that runs it
+/// (`Model::active_fn`).
+pub const CAP_ACTIVE: u8 = 3;
 
 #[derive(Clone, Copy, Debug)]
 pub enum Deferred {
@@ -131,12 +136,15 @@ pub enum Deferred {
 }
 
 /// The receiver a native method runs on: a token's own builtin behaviour,
-/// a prototype's methods with `this` = the origin token, or a primitive's.
+/// a prototype's methods with `this` = the origin token, a primitive's, or
+/// those of the primitive kinds ToString / unboxing makes of a receiver that
+/// is no such primitive (`builtins::converted_method`).
 #[derive(Clone, Copy, Debug)]
 pub enum NativeRecv {
     Own(Tok),
     Proto(Tok, Tok),
     Prim(u16),
+    Converted(u16),
 }
 
 /// Slot, tokens, primitive mask, own-test refutation, and the string

@@ -232,10 +232,7 @@ pub(crate) fn attach_abort_signal(signal: f64, stream: f64) {
         crate::fn_info!(ns_stream_let_go_of_signal, 0; with_declared(0)),
         &[&signal, &listener],
     );
-    super::pipeline::add_finished_cleanup_completion_listener(
-        stream.get_nanbox_f64(),
-        let_go.get_nanbox_f64(),
-    );
+    eos::eos(&stream, &eos::EosOptions::ALL, None, &let_go);
 }
 
 extern "C" fn ns_stream_let_go_of_signal(

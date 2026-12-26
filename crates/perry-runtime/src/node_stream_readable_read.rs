@@ -97,12 +97,8 @@ pub(super) fn read_stream_available_default(stream: f64) -> f64 {
     // takes `state.buffer.first()` when `state.flowing && state.length`.
     // Sized `read(n)` (read_stream_exact_size) still spans chunks.
     // (#1545, #2484)
-    let values = match readable_hidden_chunks(s.get_nanbox_f64()) {
-        Some(chunks) => chunk_values_snapshot(&scope, chunks),
-        None => rooted_empty_array(&scope),
-    };
-    let len = rooted_array_len(&values);
-    if len == 0 {
+    let values = buffered_chunks(&scope, &stream);
+    if rooted_array_len(&values) == 0 {
         read_found_buffer_empty(s.get_nanbox_f64());
         return f64::from_bits(TAG_NULL);
     }
@@ -120,11 +116,8 @@ pub(super) fn read_stream_available_default(stream: f64) -> f64 {
     }
 
     let head = scope.root_nanbox_f64(rooted_array_at(&values, 0));
-    let remaining_len: usize = (1..len)
-        .map(|i| chunk_byte_len(rooted_array_at(&values, i)))
-        .sum();
-    let remaining = rooted_array_tail(&scope, &values, 1);
-    set_readable_buffer_values(&stream, &remaining, remaining_len);
+    let taken = chunk_byte_len(head.get_nanbox_f64());
+    let remaining_len = consume_front(&stream, &values, 1, None, taken);
     mark_disturbed(s.get_nanbox_f64());
     if stream_hidden_ended(s.get_nanbox_f64()) && remaining_len == 0 {
         clear_pending_readable_chunks(s.get_nanbox_f64());
@@ -143,23 +136,6 @@ pub(super) fn read_stream_available_default(stream: f64) -> f64 {
     let mut bytes = Vec::new();
     append_chunk_bytes(head.get_nanbox_f64(), &mut bytes, 0);
     buffer_value_from_bytes(&bytes)
-}
-
-/// Elements `from..` of the rooted array `values`, copied into a new GC array
-/// rooted in `scope`.
-fn rooted_array_tail<'s>(
-    scope: &'s RuntimeHandleScope,
-    values: &RuntimeHandle<'_>,
-    from: u32,
-) -> RuntimeHandle<'s> {
-    let len = rooted_array_len(values);
-    let tail = scope.root_nanbox_f64(box_pointer(crate::array::js_array_alloc(
-        len.saturating_sub(from),
-    ) as *const u8));
-    for i in from..len {
-        rooted_array_push(&tail, rooted_array_at(values, i));
-    }
-    tail
 }
 
 /// Paused-mode `read()` with no size: consume every buffered chunk and return
@@ -257,19 +233,50 @@ pub(super) fn read_stream_exact_size(stream: f64, size: f64) -> f64 {
     read_stream_exact_bytes(&stream, requested)
 }
 
-fn sync_pending_readable_chunks_to_buffer(stream: &RuntimeHandle<'_>) {
-    let scope = RuntimeHandleScope::new();
-    let pending = rooted_empty_array(&scope);
-    if let Some(chunks) = readable_hidden_chunks(stream.get_nanbox_f64()) {
-        let chunks = scope.root_nanbox_f64(chunks);
-        if is_array_like_value(chunks.get_nanbox_f64()) {
-            for i in 0..rooted_array_len(&chunks) {
-                rooted_array_push(&pending, rooted_array_at(&chunks, i));
-            }
-        } else if is_single_chunk_value(chunks.get_nanbox_f64()) {
-            rooted_array_push(&pending, chunks.get_nanbox_f64());
-        }
+/// The stream's buffer as the array `read()` consumes in place.
+fn buffered_chunks<'s>(
+    scope: &'s RuntimeHandleScope,
+    stream: &RuntimeHandle<'_>,
+) -> RuntimeHandle<'s> {
+    let chunks = readable_hidden_chunks(stream.get_nanbox_f64());
+    if let Some(chunks) = chunks.filter(|chunks| is_array_like_value(*chunks)) {
+        return scope.root_nanbox_f64(chunks);
     }
+    let Some(chunks) = chunks else {
+        return rooted_empty_array(scope);
+    };
+    let values = chunk_values_snapshot(scope, chunks);
+    set_hidden_value(
+        stream.get_nanbox_f64(),
+        hidden_chunks_key(),
+        values.get_nanbox_f64(),
+    );
+    values
+}
+
+/// The pending list, when it holds the same chunks as the buffer. Every
+/// `read()` leaves it so, and `push`/`unshift` that do not emit keep it so;
+/// comparing the length and both ends is enough to tell, without a walk.
+fn mirrored_pending<'s>(
+    scope: &'s RuntimeHandleScope,
+    stream: &RuntimeHandle<'_>,
+    values: &RuntimeHandle<'_>,
+) -> Option<RuntimeHandle<'s>> {
+    let pending = get_hidden_value(stream.get_nanbox_f64(), hidden_readable_pending_key())
+        .filter(|pending| is_array_like_value(*pending))?;
+    if pending.to_bits() == values.get_nanbox_u64() {
+        return None;
+    }
+    let pending = scope.root_nanbox_f64(pending);
+    let len = rooted_array_len(values);
+    let same = |i| rooted_array_at(&pending, i).to_bits() == rooted_array_at(values, i).to_bits();
+    (rooted_array_len(&pending) == len && same(0) && same(len - 1)).then_some(pending)
+}
+
+/// Make the pending list a copy of the buffer.
+fn sync_pending_readable_chunks(stream: &RuntimeHandle<'_>, values: &RuntimeHandle<'_>) {
+    let scope = RuntimeHandleScope::new();
+    let pending = rooted_array_copy(&scope, values, u32::MAX);
     set_hidden_value(
         stream.get_nanbox_f64(),
         hidden_readable_pending_key(),
@@ -277,71 +284,120 @@ fn sync_pending_readable_chunks_to_buffer(stream: &RuntimeHandle<'_>) {
     );
 }
 
-/// Make the rooted array `values` (owned by the caller, not shared) the
-/// stream's buffer, holding `byte_len` bytes.
-fn set_readable_buffer_values(
+/// Drop `count` chunks holding `taken` units from the front of the buffer and
+/// of the pending list, in place; `rest` then replaces the head, which `taken`
+/// includes only in part. Returns the units still buffered. The cost is that
+/// of the chunks dropped, unless the two lists differ.
+fn consume_front(
     stream: &RuntimeHandle<'_>,
     values: &RuntimeHandle<'_>,
-    byte_len: usize,
-) {
-    if rooted_array_len(values) == 0 || byte_len == 0 {
-        clear_readable_buffer(stream.get_nanbox_f64());
-        sync_pending_readable_chunks_to_buffer(stream);
-        return;
+    count: u32,
+    rest: Option<&RuntimeHandle<'_>>,
+    taken: usize,
+) -> usize {
+    let scope = RuntimeHandleScope::new();
+    let drained = rest.is_none() && count == rooted_array_len(values);
+    let pending = if drained {
+        None
+    } else {
+        mirrored_pending(&scope, stream, values)
+    };
+    for list in std::iter::once(values).chain(pending.as_ref()) {
+        for _ in 0..count {
+            crate::array::js_array_shift_f64(
+                raw_ptr_from_value(list.get_nanbox_f64()) as *mut crate::array::ArrayHeader
+            );
+        }
+        if let Some(rest) = rest {
+            rooted_array_set(list, 0, rest.get_nanbox_f64());
+        }
     }
-    set_hidden_value(
-        stream.get_nanbox_f64(),
-        hidden_chunks_key(),
-        values.get_nanbox_f64(),
-    );
-    let remaining = byte_len as f64;
-    set_hidden_value(stream.get_nanbox_f64(), hidden_buffered_key(), remaining);
-    set_hidden_value(
-        stream.get_nanbox_f64(),
-        StateData::ReadableBuffered,
-        remaining,
-    );
-    sync_pending_readable_chunks_to_buffer(stream);
+
+    let s = || stream.get_nanbox_f64();
+    let len = rooted_array_len(values);
+    let buffered = get_hidden_value(s(), hidden_buffered_key()).unwrap_or(0.0);
+    let mut remaining = (buffered.max(0.0) as usize).saturating_sub(taken);
+    if drained || readable_object_mode(s()) {
+        remaining = len as usize;
+    } else if pending.is_none() || remaining == 0 {
+        // The count is only trusted while the two lists agree.
+        remaining = (0..len)
+            .map(|i| chunk_byte_len(rooted_array_at(values, i)))
+            .sum();
+    }
+
+    if remaining == 0 && !drained {
+        clear_readable_buffer(s());
+        clear_pending_readable_chunks(s());
+        return 0;
+    }
+    set_hidden_value(s(), hidden_buffered_key(), remaining as f64);
+    if drained {
+        clear_pending_readable_chunks(s());
+    } else if pending.is_none() {
+        sync_pending_readable_chunks(stream, values);
+    }
+    remaining
+}
+
+/// Append at most `max` bytes of `chunk` to `out`; returns the chunk's length.
+fn append_chunk_prefix(chunk: f64, max: usize, out: &mut Vec<u8>) -> usize {
+    if let Ok(len) = crate::buffer::bytes::no_gc(|scope| {
+        crate::buffer::bytes::bytes(chunk, scope).map(|bytes| {
+            out.extend_from_slice(&bytes[..bytes.len().min(max)]);
+            bytes.len()
+        })
+    }) {
+        return len;
+    }
+    let mut bytes = Vec::new();
+    append_chunk_bytes(chunk, &mut bytes, 0);
+    out.extend_from_slice(&bytes[..bytes.len().min(max)]);
+    bytes.len()
+}
+
+/// `chunk` without its first `from` bytes: a view of a buffer, so that taking a
+/// large chunk in small reads stays linear; a new buffer for anything else.
+fn chunk_rest(chunk: &RuntimeHandle<'_>, from: usize) -> f64 {
+    let raw = raw_ptr_from_value(chunk.get_nanbox_f64());
+    if raw >= 0x10000
+        && crate::buffer::is_registered_buffer(raw)
+        && !crate::buffer::is_array_buffer(raw)
+        && !crate::buffer::is_shared_array_buffer(raw)
+    {
+        let len = chunk_byte_len(chunk.get_nanbox_f64());
+        let view = crate::buffer::store::new_view(
+            crate::gc::GC_TYPE_BUFFER,
+            raw,
+            from as u32,
+            (len - from) as u32,
+            false,
+        );
+        return box_pointer(view as *const u8);
+    }
+    let mut bytes = Vec::new();
+    append_chunk_bytes(chunk.get_nanbox_f64(), &mut bytes, 0);
+    buffer_value_from_bytes(&bytes[from..])
 }
 
 fn read_stream_exact_bytes(stream: &RuntimeHandle<'_>, requested: usize) -> f64 {
     let s = &stream;
     let scope = RuntimeHandleScope::new();
-    let values = match readable_hidden_chunks(s.get_nanbox_f64()) {
-        Some(chunks) => chunk_values_snapshot(&scope, chunks),
-        None => return f64::from_bits(TAG_NULL),
-    };
-    if rooted_array_len(&values) == 0 {
-        return f64::from_bits(TAG_NULL);
-    }
+    let values = buffered_chunks(&scope, stream);
+    let len = rooted_array_len(&values);
 
     let mut consumed = Vec::new();
-    let remaining_values = rooted_empty_array(&scope);
-    let mut remaining_len = 0usize;
+    let mut whole = 0;
+    let mut split = None;
     let mut needed = requested;
-
-    for i in 0..rooted_array_len(&values) {
-        let mut bytes = Vec::new();
-        append_chunk_bytes(rooted_array_at(&values, i), &mut bytes, 0);
-        if needed == 0 {
-            remaining_len += bytes.len();
-            rooted_array_push(&remaining_values, rooted_array_at(&values, i));
+    while needed > 0 && whole < len {
+        let chunk_len = append_chunk_prefix(rooted_array_at(&values, whole), needed, &mut consumed);
+        if chunk_len <= needed {
+            needed -= chunk_len;
+            whole += 1;
             continue;
         }
-        if bytes.len() <= needed {
-            consumed.extend_from_slice(&bytes);
-            needed -= bytes.len();
-            continue;
-        }
-
-        consumed.extend_from_slice(&bytes[..needed]);
-        let rest = &bytes[needed..];
-        if !rest.is_empty() {
-            remaining_len += rest.len();
-            allocation_point();
-            let rest = buffer_value_from_bytes(rest);
-            rooted_array_push(&remaining_values, rest);
-        }
+        split = Some(needed);
         needed = 0;
     }
 
@@ -349,7 +405,12 @@ fn read_stream_exact_bytes(stream: &RuntimeHandle<'_>, requested: usize) -> f64 
         return f64::from_bits(TAG_NULL);
     }
 
-    set_readable_buffer_values(stream, &remaining_values, remaining_len);
+    let rest = split.map(|from| {
+        let head = scope.root_nanbox_f64(rooted_array_at(&values, whole));
+        allocation_point();
+        scope.root_nanbox_f64(chunk_rest(&head, from))
+    });
+    let remaining_len = consume_front(stream, &values, whole, rest.as_ref(), requested);
     mark_disturbed(s.get_nanbox_f64());
     if stream_hidden_ended(s.get_nanbox_f64()) && remaining_len == 0 {
         clear_pending_readable_chunks(s.get_nanbox_f64());
@@ -374,17 +435,15 @@ pub(super) fn read_stream_object_mode_chunk(stream: f64) -> f64 {
         clear_readable_buffer(stream);
         return f64::from_bits(TAG_NULL);
     }
-    let remaining = (crate::array::js_array_length(arr) - 1) as f64;
-    // The bookkeeping below allocates; hold the stream and the chunk.
+    // The bookkeeping below allocates; hold the stream and the chunks.
     let scope = RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(stream);
-    let chunk = scope.root_nanbox_f64(crate::array::js_array_shift_f64(arr));
+    let values = scope.root_nanbox_f64(chunks);
+    let chunk = scope.root_nanbox_f64(rooted_array_at(&values, 0));
     let s = &stream;
-    set_hidden_value(s.get_nanbox_f64(), hidden_buffered_key(), remaining);
-    set_hidden_value(s.get_nanbox_f64(), StateData::ReadableBuffered, remaining);
+    let remaining = consume_front(&stream, &values, 1, None, 1);
     mark_disturbed(s.get_nanbox_f64());
-    sync_pending_readable_chunks_to_buffer(&stream);
-    if stream_hidden_ended(s.get_nanbox_f64()) && remaining == 0.0 {
+    if stream_hidden_ended(s.get_nanbox_f64()) && remaining == 0 {
         clear_pending_readable_chunks(s.get_nanbox_f64());
         // Node never emits a final `readable` just to hand the consumer a
         // null at EOF: once `read()` returns the last buffered item from an

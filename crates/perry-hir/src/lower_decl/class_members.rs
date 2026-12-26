@@ -105,15 +105,11 @@ fn lower_constructor_in_scope(
     let mut params = Vec::new();
     // Track TsParamProp params so we can synthesize `this.field = param` assignments
     let mut param_prop_assignments: Vec<(LocalId, String, u32)> = Vec::new();
-    // Issue #572: track destructuring patterns on plain `Param` ctor args so
-    // the body sees the destructured names (TsParamProp can't be a destructure).
-    let mut destructuring_params: Vec<(LocalId, ast::Pat)> = Vec::new();
     for param in &ctor.params {
         match param {
             ast::ParamOrTsParamProp::Param(p) => {
                 let param_name = get_pat_name(&p.pat)?;
                 let param_type = extract_param_type_with_ctx(&p.pat, Some(ctx));
-                let param_default = get_param_default(ctx, &p.pat)?;
                 let is_rest = is_rest_param(&p.pat);
                 let param_id =
                     ctx.define_local_spanned(param_name.clone(), param_type.clone(), p.span);
@@ -124,31 +120,15 @@ fn lower_constructor_in_scope(
                     id: param_id,
                     name: param_name,
                     ty: param_type,
-                    default: param_default,
+                    default: None,
                     decorators: lower_decorators(ctx, &p.decorators),
                     is_rest,
                     arguments_object: None,
                 });
-                let inner_pat = if let ast::Pat::Assign(assign) = &p.pat {
-                    assign.left.as_ref()
-                } else {
-                    &p.pat
-                };
-                if is_destructuring_pattern(inner_pat) {
-                    destructuring_params.push((param_id, p.pat.clone()));
-                }
             }
             ast::ParamOrTsParamProp::TsParamProp(ts_prop) => {
                 // Handle parameter properties (e.g., constructor(public x: number))
-                // Capture the default like a plain param: `build_default_param_stmts`
-                // (below) turns it into `if (p === undefined) p = <default>` so the
-                // synthesized `this.field = p` assignment stores the default rather
-                // than `undefined` when the arg is omitted. Without this, a defaulted
-                // parameter property such as effect's MetricKeyImpl
-                // `readonly tags: ReadonlyArray<...> = []` left `this.tags` null, and
-                // `Hash.array(this.tags)` then threw "Cannot read properties of null
-                // (reading 'length')". Issue #1757/#1758 (toward #321).
-                let (param_name, param_type, param_default) = match &ts_prop.param {
+                let (param_name, param_type) = match &ts_prop.param {
                     ast::TsParamPropParam::Ident(ident) => {
                         let name = ident.id.sym.to_string();
                         let ty = ident
@@ -156,29 +136,12 @@ fn lower_constructor_in_scope(
                             .as_ref()
                             .map(|ann| extract_ts_type_with_ctx(&ann.type_ann, Some(ctx)))
                             .unwrap_or(Type::Any);
-                        // `constructor(public x?: T)` — optional param props
-                        // default to undefined, mirroring get_param_default.
-                        let default = if ident.id.optional {
-                            Some(Expr::Undefined)
-                        } else {
-                            None
-                        };
-                        (name, ty, default)
+                        (name, ty)
                     }
-                    ast::TsParamPropParam::Assign(assign) => {
-                        let name = get_pat_name(&assign.left)?;
-                        let ty = extract_param_type_with_ctx(&assign.left, Some(ctx));
-                        // Lower the default before defining this param's local,
-                        // matching the plain-`Param` ordering at get_param_default.
-                        let default =
-                            Some(crate::lower::expr_assign::lower_rhs_with_assignment_name(
-                                ctx,
-                                &assign.right,
-                                matches!(assign.left.as_ref(), ast::Pat::Ident(_))
-                                    .then(|| name.clone()),
-                            )?);
-                        (name, ty, default)
-                    }
+                    ast::TsParamPropParam::Assign(assign) => (
+                        get_pat_name(&assign.left)?,
+                        extract_param_type_with_ctx(&assign.left, Some(ctx)),
+                    ),
                 };
                 let param_id =
                     ctx.define_local_spanned(param_name.clone(), param_type.clone(), ts_prop.span);
@@ -191,7 +154,7 @@ fn lower_constructor_in_scope(
                     id: param_id,
                     name: param_name,
                     ty: param_type,
-                    default: param_default,
+                    default: None,
                     decorators: lower_decorators(ctx, &ts_prop.decorators),
                     is_rest: false, // TsParamProp cannot be a rest parameter
                     arguments_object: None,
@@ -224,13 +187,20 @@ fn lower_constructor_in_scope(
 
     // Issue #572: generate destructuring extractions BEFORE lowering the
     // body so destructured names are in scope for identifier resolution.
-    let mut destructuring_stmts: Vec<Stmt> = Vec::new();
-    if !destructuring_params.is_empty() {
-        for (param_id, pat) in &destructuring_params {
-            let stmts = generate_param_destructuring_stmts(ctx, pat, *param_id)?;
-            destructuring_stmts.extend(stmts);
-        }
-    }
+    // `constructor(public x = 1)` has a pattern like any other parameter: the
+    // `this.x = x` store below reads the parameter after its default.
+    let param_pats: Vec<ast::Pat> = ctor
+        .params
+        .iter()
+        .map(|param| match param {
+            ast::ParamOrTsParamProp::Param(p) => p.pat.clone(),
+            ast::ParamOrTsParamProp::TsParamProp(p) => match &p.param {
+                ast::TsParamPropParam::Ident(ident) => ident.clone().into(),
+                ast::TsParamPropParam::Assign(assign) => assign.clone().into(),
+            },
+        })
+        .collect();
+    let destructured = lower_param_bindings(ctx, &mut params, &param_pats)?;
 
     // Assigned field initializers (`class_field_assign`), in the
     // constructor's scope, as the `this.x = v` TypeScript emits.
@@ -310,13 +280,6 @@ fn lower_constructor_in_scope(
         }
     }
 
-    // Issue #572: prepend destructuring extractions for ctor params (the
-    // stmts were generated before body lowering so locals are in scope).
-    if !destructuring_stmts.is_empty() {
-        destructuring_stmts.append(&mut body);
-        body = destructuring_stmts;
-    }
-
     // Prepend defaulted-parameter application: for every param with a
     // default, emit `if (param === undefined) { param = default; }` at the
     // very top of the constructor body. Needed for cross-module `new C(...)`
@@ -325,12 +288,7 @@ fn lower_constructor_in_scope(
     // body-side default application the param reads as `undefined`. The
     // in-module HIR `fill_default_arguments` pass already fills the args at
     // same-module call sites, so this check is a no-op there.
-    let default_stmts = build_default_param_stmts(&params, &mut body);
-    if !default_stmts.is_empty() {
-        let mut new_body = default_stmts;
-        new_body.append(&mut body);
-        body = new_body;
-    }
+    prepend_param_prologue(&params, destructured, &mut body);
     super::super_arrow_this::bind_super_argument_arrows(ctx, &mut body);
     super::class_home::finish(ctx, &mut body, home, false);
     let class_expr_entries = ctx
@@ -555,11 +513,7 @@ fn lower_class_method_in_scope(
 
     // Lower parameters with type extraction (using context for type param resolution)
     let mut params = Vec::new();
-    // Issue #572: track destructuring patterns so the body sees real bindings
-    // rather than reading from a synthetic `__obj_destruct_*` local that the
-    // method body can't reach by name.
-    let mut destructuring_params: Vec<(LocalId, ast::Pat)> = Vec::new();
-    let mut default_param_pats: Vec<ast::Pat> = Vec::new();
+    let mut param_pats = Vec::new();
     // Decorators resolve names where the class is defined, before any
     // parameter binding can shadow them.
     let param_decorators: Vec<_> = method
@@ -595,17 +549,7 @@ fn lower_class_method_in_scope(
             is_rest,
             arguments_object: None,
         });
-        default_param_pats.push(param.pat.clone());
-        // Mirror the lower_fn_decl shape: an `Assign` pattern can wrap a
-        // destructure (e.g. `({ a } = {}) => ...`). Unwrap before testing.
-        let inner_pat = if let ast::Pat::Assign(assign) = &param.pat {
-            assign.left.as_ref()
-        } else {
-            &param.pat
-        };
-        if is_destructuring_pattern(inner_pat) {
-            destructuring_params.push((param_id, param.pat.clone()));
-        }
+        param_pats.push(&param.pat);
     }
     // #677: synthesize `arguments` if the method body — or any parameter
     // DEFAULT expression (`method(x = arguments[2]) {}`) — references it.
@@ -636,10 +580,6 @@ fn lower_class_method_in_scope(
         );
     }
 
-    for (param, pat) in params.iter_mut().zip(default_param_pats.iter()) {
-        param.default = get_param_default(ctx, pat)?;
-    }
-
     // Extract return type (with context). Phase 4: when the method has no
     // explicit annotation, fall back to body-based inference after body
     // lowering so parameters and locals are visible to `infer_type_from_expr`.
@@ -668,13 +608,7 @@ fn lower_class_method_in_scope(
     // references inside the body resolve to those LocalIds (matching the
     // order used by lower_fn_decl). Doing this after body lowering would
     // produce "unknown identifier" warnings + GlobalGet(0) refs.
-    let mut destructuring_stmts: Vec<Stmt> = Vec::new();
-    if !destructuring_params.is_empty() {
-        for (param_id, pat) in &destructuring_params {
-            let stmts = generate_param_destructuring_stmts(ctx, pat, *param_id)?;
-            destructuring_stmts.extend(stmts);
-        }
-    }
+    let destructured = lower_param_bindings(ctx, &mut params, param_pats)?;
 
     crate::lower::unrebound_params::note(
         ctx,
@@ -689,15 +623,6 @@ fn lower_class_method_in_scope(
         Vec::new()
     };
 
-    // Capture the destructuring-prologue length before it is drained into the
-    // body, so generator methods can replay param binding synchronously at call
-    // time (see the `gen_param_prologue_len` recording below).
-    let destructuring_prologue_len = destructuring_stmts.len();
-    if !destructuring_stmts.is_empty() {
-        destructuring_stmts.append(&mut body);
-        body = destructuring_stmts;
-    }
-
     // Issue #235: prepend `if (param === undefined) param = default;` for
     // every default-value param so a caller passing fewer args (which
     // codegen now pads with TAG_UNDEFINED — see `lower_call.rs` dispatch
@@ -707,13 +632,7 @@ fn lower_class_method_in_scope(
     // standalone Calc.add(a, b = 10) regression case below printed `b` as
     // `undefined` post-padding because the method body just did `return a + b`
     // with no default check.
-    let default_stmts = build_default_param_stmts(&params, &mut body);
-    let default_prologue_len = default_stmts.len();
-    if !default_stmts.is_empty() {
-        let mut new_body = default_stmts;
-        new_body.extend(body);
-        body = new_body;
-    }
+    let prologue_len = prepend_param_prologue(&params, destructured, &mut body);
     let class_expr_entries = ctx
         .body_class_expr_captures
         .split_off(class_expr_capture_mark);
@@ -764,7 +683,6 @@ fn lower_class_method_in_scope(
         // The method's home binding is not part of this count: the generator
         // transform lifts it by its own shape (perry-transform
         // `generator/lower.rs`), wherever it sits in the body.
-        let prologue_len = default_prologue_len + destructuring_prologue_len;
         if prologue_len > 0 {
             ctx.gen_param_prologue_len.insert(func_id, prologue_len);
         }
@@ -997,8 +915,7 @@ fn lower_setter_method_in_scope(
     // parameter defaults or destructuring.
     let arguments_id =
         needs_arguments.then(|| ctx.define_local("arguments".to_string(), Type::Any));
-    // Issue #572: setter param can be a destructuring pattern (`set v({ x }) {...}`).
-    let mut destructuring_params: Vec<(LocalId, ast::Pat)> = Vec::new();
+    let mut param_pats = Vec::new();
     for param in &method.function.params {
         let param_name = get_pat_name(&param.pat)?;
         // Skip the TypeScript `this: T` TYPE-only marker (see the method loop
@@ -1007,15 +924,6 @@ fn lower_setter_method_in_scope(
             continue;
         }
         let param_type = extract_param_type_with_ctx(&param.pat, Some(ctx));
-        // #5703: a setter with a defaulted parameter (`set a(_ = expr)`) must
-        // apply the default when invoked with `undefined` (e.g. `C.a =
-        // undefined`). Mirror the constructor/method path: lower the default
-        // BEFORE defining the param local so its references resolve to the
-        // enclosing scope rather than the param or the body's hoisted `var`s —
-        // i.e. the separate parameter/body VariableEnvironment the spec
-        // mandates (test262 scope-*-setter-paramsbody-var-open) — then emit the
-        // `if (param === undefined) param = <default>` prologue below.
-        let param_default = get_param_default(ctx, &param.pat)?;
         let param_id = ctx.define_local_spanned(param_name.clone(), param_type.clone(), param.span);
         ctx.shadow_native_instance_if_present(&param_name);
         ctx.shadow_native_module_if_present(&param_name);
@@ -1024,27 +932,16 @@ fn lower_setter_method_in_scope(
             id: param_id,
             name: param_name,
             ty: param_type,
-            default: param_default,
+            default: None,
             decorators: Vec::new(),
             is_rest: false,
             arguments_object: None,
         });
-        let inner_pat = if let ast::Pat::Assign(assign) = &param.pat {
-            assign.left.as_ref()
-        } else {
-            &param.pat
-        };
-        if is_destructuring_pattern(inner_pat) {
-            destructuring_params.push((param_id, param.pat.clone()));
-        }
+        param_pats.push(&param.pat);
     }
 
     // Generate destructuring stmts BEFORE body lowering (issue #572).
-    let mut destructuring_stmts: Vec<Stmt> = Vec::new();
-    for (param_id, pat) in &destructuring_params {
-        let stmts = generate_param_destructuring_stmts(ctx, pat, *param_id)?;
-        destructuring_stmts.extend(stmts);
-    }
+    let destructured = lower_param_bindings(ctx, &mut params, param_pats)?;
 
     // Lower body — see issue #569.
     let mut body = if let Some(ref block) = method.function.body {
@@ -1053,21 +950,10 @@ fn lower_setter_method_in_scope(
         Vec::new()
     };
 
-    if !destructuring_stmts.is_empty() {
-        destructuring_stmts.append(&mut body);
-        body = destructuring_stmts;
-    }
-
     // #5703: prepend `if (param === undefined) param = <default>` for a
     // defaulted setter parameter, so an under-supplied / `undefined` assignment
-    // (`C.a = undefined`) applies the default. Runs before any destructuring
-    // prologue (which destructures the already-defaulted param).
-    let default_stmts = build_default_param_stmts(&params, &mut body);
-    if !default_stmts.is_empty() {
-        let mut new_body = default_stmts;
-        new_body.append(&mut body);
-        body = new_body;
-    }
+    // (`C.a = undefined`) applies the default.
+    prepend_param_prologue(&params, destructured, &mut body);
     if let Some(arguments_id) = arguments_id {
         let raw_args = params
             .iter()

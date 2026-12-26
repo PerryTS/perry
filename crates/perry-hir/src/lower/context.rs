@@ -1016,9 +1016,9 @@ impl LoweringContext {
     }
 
     pub(crate) fn active_with_envs_for_ident(&self, name: &str) -> Vec<LocalId> {
-        // A sloppy implicit global minted by a with-set fallback is pushed
-        // where the assignment was lowered, but it is a global binding: the
-        // object environments still come first for it.
+        // A sloppy implicit global is pushed where the assignment was lowered,
+        // but it is a global binding: the object environments still come first
+        // for it.
         let nearest_local_index = self.lookup_local_index(name).filter(|_| {
             !self
                 .lookup_local(name)

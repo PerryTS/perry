@@ -86,6 +86,20 @@ pub(crate) fn process_pending_h2(mut pending: HttpPendingRequest) {
     let attached = |response: i64| {
         crate::server::response::response_state(response).map_or(0, |state| state.h2_stream)
     };
+    let announces = pending.h2_stream_handle != 0;
+    // The rest of the body comes as events of the stream, which then exists
+    // before the program can ask for it.
+    let body_open = get_handle::<IncomingMessage>(pending.request_handle())
+        .is_some_and(|im| is_h2 && im.body_open);
+    if body_open {
+        if pending.h2_stream_handle == 0 || !request_listeners.is_empty() {
+            super::server_stream::of_compat(pending.response_handle());
+            pending.h2_stream_handle = attached(pending.response_handle());
+        }
+        if let Some((target, id)) = turnloop_target_of_stream(pending.h2_stream_handle) {
+            crate::server::turnloop_h2::stream::hand_out(target, id);
+        }
+    }
     // Node emits `'request'` from the compat layer's own `'stream'` listener,
     // so a throw out of it also skips the server's other `'stream'` listeners.
     let mut thrown = emit_catching(server_this, &request_listeners, || {
@@ -116,7 +130,7 @@ pub(crate) fn process_pending_h2(mut pending: HttpPendingRequest) {
         // An HTTP/1.1 request's body reaches its stream after the `'request'`
         // callbacks run, as on the HTTP path (`server::process_pending`).
         crate::server::server::deliver_heap_body(req_root.get(), connection.as_ref());
-        if pending.h2_stream_handle != 0 {
+        if announces {
             let block = &pending.h2_stream_headers;
             let headers = exchange_roots.root_nanbox(headers::headers_object(block));
             let raw = exchange_roots.root_nanbox(headers::raw_headers(block));
@@ -157,7 +171,20 @@ pub(crate) fn process_pending_h2(mut pending: HttpPendingRequest) {
             deliver(own.unwrap_or(pending.request_handle()));
         };
         next_event(crate::server::request::arrive_body);
-        next_event(crate::server::request::arrive_end);
+        if !body_open {
+            let request = get_handle_mut::<IncomingMessage>(pending.request_handle());
+            let trailers = request.map(|im| std::mem::take(&mut im.raw_trailers));
+            if let Some(trailers) = trailers.filter(|trailers| !trailers.is_empty()) {
+                let own = super::server_stream::own_request(pending.h2_stream_handle);
+                crate::server::request::set_trailers(
+                    own.unwrap_or(pending.request_handle()),
+                    &trailers,
+                );
+                let flags = crate::server::turnloop_h2::stream::TRAILER_FLAGS;
+                client_stream::on_headers(pending.h2_stream_handle, "trailers", &trailers, flags);
+            }
+            next_event(crate::server::request::arrive_end);
+        }
         unsafe { js_promise_run_microtasks_await_loop() };
         crate::server::response_end::run_held_tail(pending.response_handle());
         super::server_stream::settle(pending.h2_stream_handle);
@@ -347,13 +374,13 @@ pub(super) fn event_handles(event: &Http2PendingEvent) -> (Option<i64>, Option<i
         | Http2PendingEvent::SessionSocketError { session_handle, .. } => {
             (Some(*session_handle), None)
         }
-        Http2PendingEvent::ClientHeaders { stream_handle, .. }
-        | Http2PendingEvent::ClientData { stream_handle, .. }
-        | Http2PendingEvent::ClientEnd { stream_handle, .. }
+        Http2PendingEvent::StreamHeaders { stream_handle, .. }
+        | Http2PendingEvent::StreamData { stream_handle, .. }
+        | Http2PendingEvent::StreamEnd { stream_handle, .. }
         | Http2PendingEvent::ClientReady { stream_handle }
         | Http2PendingEvent::ClientDrain { stream_handle }
         | Http2PendingEvent::StreamWritten { stream_handle }
-        | Http2PendingEvent::ClientSent { stream_handle }
+        | Http2PendingEvent::StreamSent { stream_handle }
         | Http2PendingEvent::ClientStreamOver { stream_handle, .. }
         | Http2PendingEvent::ClientStreamCancel { stream_handle, .. }
         | Http2PendingEvent::ClientStreamClose { stream_handle } => (None, Some(*stream_handle)),
@@ -471,17 +498,25 @@ fn dispatch_h2_event(event: Http2PendingEvent) {
                 session.connect_event_emitted = true;
             }
         }
-        Http2PendingEvent::ClientHeaders {
+        Http2PendingEvent::StreamHeaders {
             stream_handle,
             event,
             headers,
             flags,
-        } => client_stream::on_headers(stream_handle, event, &headers, flags),
-        Http2PendingEvent::ClientData {
+        } => {
+            if event == "trailers" {
+                crate::server::request::set_trailers(
+                    server_stream::reader(stream_handle),
+                    &headers,
+                );
+            }
+            client_stream::on_headers(stream_handle, event, &headers, flags)
+        }
+        Http2PendingEvent::StreamData {
             stream_handle,
             body,
         } => client_stream::on_data(stream_handle, &body),
-        Http2PendingEvent::ClientEnd {
+        Http2PendingEvent::StreamEnd {
             stream_handle,
             bodyless,
         } => client_stream::on_end(stream_handle, bodyless),
@@ -490,7 +525,7 @@ fn dispatch_h2_event(event: Http2PendingEvent) {
         Http2PendingEvent::StreamWritten { stream_handle } => {
             server_stream::all_written(stream_handle)
         }
-        Http2PendingEvent::ClientSent { stream_handle } => server_stream::sent(stream_handle),
+        Http2PendingEvent::StreamSent { stream_handle } => server_stream::sent(stream_handle),
         Http2PendingEvent::ClientStreamOver { stream_handle, how } => {
             client_stream::on_over(stream_handle, how)
         }

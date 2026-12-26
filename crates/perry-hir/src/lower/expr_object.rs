@@ -27,13 +27,10 @@ use crate::lower_decl::{
     append_synthetic_arguments_param, body_uses_arguments, lower_fn_body_block_stmt,
     mapped_argument_parameter_ids, params_are_simple_arguments_list, params_use_arguments,
 };
-use crate::lower_patterns::{
-    generate_param_destructuring_stmts, get_param_default, get_pat_name, is_destructuring_pattern,
-    is_rest_param,
-};
+use crate::lower_patterns::{get_pat_name, is_rest_param, lower_param_bindings};
 use crate::lower_types::{extract_param_type_with_ctx, extract_ts_type_with_ctx};
 
-use super::{class_binding_read, lower_expr, LoweringContext};
+use super::{lower_expr, LoweringContext};
 
 /// Lower an object-literal property *value* with NamedEvaluation: when the
 /// value is an anonymous function / arrow / class expression and the property
@@ -52,26 +49,10 @@ fn lower_prop_value_named(ctx: &mut LoweringContext, key: &str, value: &ast::Exp
     }
 }
 
-fn is_fetch_global_value_name(name: &str) -> bool {
-    matches!(
-        name,
-        "fetch" | "Blob" | "File" | "FormData" | "Headers" | "Request" | "Response"
-    )
-}
-
-fn builtin_global_value_expr(ctx: &mut LoweringContext, name: &str) -> Option<Expr> {
-    if !crate::analysis::is_builtin_global_value_name(name) {
-        return None;
-    }
-    if is_fetch_global_value_name(name) {
-        ctx.uses_fetch = true;
-    }
-    Some(Expr::PropertyGet {
-        byte_end: 0,
-        byte_offset: 0,
-        object: Box::new(Expr::GlobalGet(0)),
-        property: name.to_string(),
-    })
+/// The value of a shorthand property. `{ C }` is `{ C: C }`, so the name means
+/// what it means in any other expression.
+fn lower_shorthand_value(ctx: &mut LoweringContext, ident: &ast::Ident) -> Result<Expr> {
+    lower_expr(ctx, &ast::Expr::Ident(ident.clone()))
 }
 
 /// A string-literal key that is not valid UTF-8: SWC keeps a key holding a
@@ -275,13 +256,7 @@ fn lower_method_prop(
             .unwrap_or(false);
     ctx.enter_strict_mode(method_strict);
     let mut params = Vec::new();
-    let mut default_param_pats: Vec<ast::Pat> = Vec::new();
-    // Destructuring method params (`method([x, y]) {}` / `m({a, b}) {}`) need
-    // extraction statements prepended to the body, mirroring `fn_decl` /
-    // `expr_function`. Without this the bound names (`x`, `y`, `a`, `b`) never
-    // get a `Let`, so the body throws `ReferenceError: identifier is not
-    // defined` — every `dstr/{,gen-,async-gen-}meth-*` test262 case.
-    let mut destructuring_params: Vec<(LocalId, ast::Pat)> = Vec::new();
+    let mut param_pats = Vec::new();
     for param in method.function.params.iter() {
         let param_name = get_pat_name(&param.pat)?;
         // TypeScript's `this: T` is a TYPE-only marker (SWC emits it as a
@@ -309,19 +284,7 @@ fn lower_method_prop(
             is_rest: is_rest_param(&param.pat),
             arguments_object: None,
         });
-        default_param_pats.push(param.pat.clone());
-        // Unwrap `Pat::Assign` (`[x, y] = [1, 2]`) to the inner array/object
-        // pattern — the default value is applied separately via
-        // `build_default_param_stmts`, and the destructuring extracts from the
-        // (possibly defaulted) param. Mirrors `lower_decl/class_members.rs`.
-        let inner_pat = if let ast::Pat::Assign(assign) = &param.pat {
-            assign.left.as_ref()
-        } else {
-            &param.pat
-        };
-        if is_destructuring_pattern(inner_pat) {
-            destructuring_params.push((param_id, param.pat.clone()));
-        }
+        param_pats.push(&param.pat);
     }
     // Object methods inherit strictness and use the same parameter mapping
     // rules as ordinary functions. Bind arguments before lowering defaults:
@@ -356,17 +319,9 @@ fn lower_method_prop(
             method.function.span.lo.0,
         );
     }
-    for (param, pat) in params.iter_mut().zip(default_param_pats.iter()) {
-        param.default = get_param_default(ctx, pat)?;
-    }
     // Generate extraction `Let`s BEFORE lowering the body so the destructured
     // bindings are in scope when the body references them.
-    let mut destructuring_stmts = Vec::new();
-    for (param_id, pat) in &destructuring_params {
-        let stmts = generate_param_destructuring_stmts(ctx, pat, *param_id)?;
-        destructuring_stmts.extend(stmts);
-    }
-    let destructuring_prologue_len = destructuring_stmts.len();
+    let destructured = lower_param_bindings(ctx, &mut params, param_pats)?;
     let return_type = method
         .function
         .return_type
@@ -385,35 +340,20 @@ fn lower_method_prop(
     } else {
         Vec::new()
     };
-    // Prepend destructuring extraction statements (mirrors expr_function).
-    if !destructuring_stmts.is_empty() {
-        let mut new_body = destructuring_stmts;
-        new_body.append(&mut body);
-        body = new_body;
-    }
     // Prepend default-parameter fill statements. Object-literal methods never
     // dispatch through the `__perry_wrap_<name>` prologue that applies a
     // top-level function's defaults, so the body must carry the
     // `if (p === undefined) p = <default>` checks itself — otherwise
-    // `{ m(a = 23) {} }; obj.m(undefined)` reads `a === undefined`. Defaults
-    // must run BEFORE destructuring (`m([x] = [1]) {}`), so prepend them last.
-    let default_stmts = crate::lower_decl::build_default_param_stmts(&params, &mut body);
+    // `{ m(a = 23) {} }; obj.m(undefined)` reads `a === undefined`.
+    let prologue_len = crate::lower_decl::prepend_param_prologue(&params, destructured, &mut body);
     // Record the param-prologue length for generator methods so the generator
     // transform lifts param binding (default guards + destructuring) into the
     // outer wrapper and runs it synchronously at call time (spec
     // FunctionDeclarationInstantiation). Without this, `{ *m({}) {} }.m(null)`
     // and async-generator equivalents defer the destructuring TypeError into
     // the state machine instead of throwing at the call. Mirrors fn_decl.rs.
-    if method.function.is_generator {
-        let prologue_len = default_stmts.len() + destructuring_prologue_len;
-        if prologue_len > 0 {
-            ctx.gen_param_prologue_len.insert(func_id, prologue_len);
-        }
-    }
-    if !default_stmts.is_empty() {
-        let mut new_body = default_stmts;
-        new_body.append(&mut body);
-        body = new_body;
+    if method.function.is_generator && prologue_len > 0 {
+        ctx.gen_param_prologue_len.insert(func_id, prologue_len);
     }
     let class_expr_entries = ctx
         .body_class_expr_captures
@@ -630,7 +570,6 @@ fn lower_accessor_prop(
         };
         if param_name != "this" {
             let param_type = extract_param_type_with_ctx(pat, Some(ctx));
-            let param_default = get_param_default(ctx, pat)?;
             let param_id =
                 ctx.define_local_spanned(param_name.clone(), param_type.clone(), pat.span());
             ctx.shadow_native_instance_if_present(&param_name);
@@ -639,7 +578,7 @@ fn lower_accessor_prop(
                 id: param_id,
                 name: param_name,
                 ty: param_type,
-                default: param_default,
+                default: None,
                 decorators: Vec::new(),
                 is_rest: false,
                 arguments_object: None,
@@ -677,17 +616,13 @@ fn lower_accessor_prop(
         );
     }
 
+    let destructured = lower_param_bindings(ctx, &mut params, setter_param)?;
     let mut body = if let Some(block) = body {
         lower_fn_body_block_stmt(ctx, block.span, &block.stmts)?
     } else {
         Vec::new()
     };
-    let default_stmts = crate::lower_decl::build_default_param_stmts(&params, &mut body);
-    if !default_stmts.is_empty() {
-        let mut new_body = default_stmts;
-        new_body.append(&mut body);
-        body = new_body;
-    }
+    crate::lower_decl::prepend_param_prologue(&params, destructured, &mut body);
     let class_expr_entries = ctx
         .body_class_expr_captures
         .split_off(class_expr_capture_mark);
@@ -946,65 +881,12 @@ pub(super) fn lower_object(ctx: &mut LoweringContext, obj: &ast::ObjectLit) -> R
                         bail = true;
                         break;
                     }
-                    // Issue #624: prefer LocalGet over FuncRef when both resolve.
-                    // A function declaration inside a closure (e.g. an IIFE)
-                    // is registered both as a function (functions_index) AND
-                    // as a local Let (because the function body lowers to a
-                    // Closure assigned to a let-bound name). The FuncRef path
-                    // assumes the function id is a top-level user function
-                    // (one with a `__perry_wrap_<name>` wrapper emitted in
-                    // codegen.rs); inner closures don't get a wrapper, so the
-                    // FuncRef-as-value singleton-alloc resolves to the
-                    // `__perry_wrap_perry_unknown_func` fallback (returns
-                    // TAG_UNDEFINED on every call). LocalGet of the let-bound
-                    // closure value produces a real callable NaN-boxed
-                    // pointer, matching JS spec where local bindings shadow
-                    // outer-scope function names.
-                    let (value, ty) = if let Some(local_id) = ctx.lookup_local(&name) {
-                        let ty = ctx.lookup_local_type(&name).cloned().unwrap_or(Type::Any);
-                        (Expr::LocalGet(local_id), ty)
-                    } else if let Some(func_id) = ctx.lookup_func(&name) {
-                        (Expr::FuncRef(func_id), Type::Any)
-                    } else if let Some(orig_name) = ctx.lookup_imported_func(&name) {
-                        // An imported binding (`import { db } from "./client.js"`)
-                        // used as a shorthand property (`{ db }`). Resolve it to
-                        // the same `ExternFuncRef` the explicit form `{ db: db }`
-                        // produces — otherwise the property was silently dropped
-                        // (`{ db }` lowered to an EMPTY object), so e.g.
-                        // `getContext()` returned a context with `db === undefined`.
-                        let (param_types, return_type) = ctx
-                            .lookup_extern_func_types(orig_name)
-                            .map(|(p, r)| (p.clone(), r.clone()))
-                            .unwrap_or_else(|| (Vec::new(), Type::Any));
-                        (
-                            Expr::ExternFuncRef {
-                                name: orig_name.to_string(),
-                                param_types,
-                                return_type,
-                            },
-                            Type::Any,
-                        )
-                    } else if ctx.lookup_class(&name).is_some() {
-                        (class_binding_read(ctx, &name, ident.span.lo.0), Type::Any)
-                    } else if ctx.lookup_native_module(&name).is_some() {
-                        // #5242: a native-module-bound name (`import { relative }
-                        // from 'path'`) used as a shorthand property. Resolve it to
-                        // the same value the bare identifier produces, so the
-                        // property is the callable builtin instead of being dropped
-                        // (which left it `undefined` — yargs shim.path.relative).
-                        (
-                            super::lower_expr::native_module_binding_value(
-                                ctx,
-                                &name,
-                                ident.span.lo.0,
-                            ),
-                            Type::Any,
-                        )
-                    } else if let Some(value) = builtin_global_value_expr(ctx, &name) {
-                        (value, Type::Any)
-                    } else {
-                        bail = true;
-                        break;
+                    let value = lower_shorthand_value(ctx, ident)?;
+                    let ty = match &value {
+                        Expr::LocalGet(id) if ctx.lookup_local(&name) == Some(*id) => {
+                            ctx.lookup_local_type(&name).cloned().unwrap_or(Type::Any)
+                        }
+                        _ => Type::Any,
                     };
                     fields.push((name, ty, value));
                 }
@@ -1199,36 +1081,7 @@ pub(super) fn lower_object(ctx: &mut LoweringContext, obj: &ast::ObjectLit) -> R
                     },
                     ast::Prop::Shorthand(ident) => {
                         let name = ident.sym.to_string();
-                        // Issue #624: same prefer-local order as the
-                        // closed-shape shorthand fold above.
-                        let value = if let Some(local_id) = ctx.lookup_local(&name) {
-                            Expr::LocalGet(local_id)
-                        } else if let Some(func_id) = ctx.lookup_func(&name) {
-                            Expr::FuncRef(func_id)
-                        } else if let Some(orig_name) = ctx.lookup_imported_func(&name) {
-                            // Imported binding used as shorthand in a spread/method
-                            // object literal (`{ db, ...rest }` — getContext's exact
-                            // shape). Resolve to the `ExternFuncRef` value rather
-                            // than dropping the property (which left `db` undefined).
-                            let (param_types, return_type) = ctx
-                                .lookup_extern_func_types(orig_name)
-                                .map(|(p, r)| (p.clone(), r.clone()))
-                                .unwrap_or_else(|| (Vec::new(), Type::Any));
-                            Expr::ExternFuncRef {
-                                name: orig_name.to_string(),
-                                param_types,
-                                return_type,
-                            }
-                        } else if ctx.lookup_class(&name).is_some() {
-                            class_binding_read(ctx, &name, ident.span.lo.0)
-                        } else if let Some(value) = builtin_global_value_expr(ctx, &name) {
-                            value
-                        } else {
-                            // #6143: an unresolvable shorthand is a ReferenceError,
-                            // not a silently-dropped property (see the non-spread
-                            // path above). Lower a normal identifier read.
-                            lower_expr(ctx, &ast::Expr::Ident(ident.clone()))?
-                        };
+                        let value = lower_shorthand_value(ctx, ident)?;
                         ops.push(SpreadOp::Set {
                             key: Expr::String(name),
                             value,
@@ -1636,40 +1489,8 @@ pub(super) fn lower_object(ctx: &mut LoweringContext, obj: &ast::ObjectLit) -> R
                     }
                 },
                 ast::Prop::Shorthand(ident) => {
-                    // Shorthand property: { help } → { help: help }
                     let name = ident.sym.to_string();
-                    let value = if let Some(func_id) = ctx.lookup_func(&name) {
-                        Expr::FuncRef(func_id)
-                    } else if let Some(local_id) = ctx.lookup_local(&name) {
-                        Expr::LocalGet(local_id)
-                    } else if let Some(orig_name) = ctx.lookup_imported_func(&name) {
-                        // Imported binding used as a shorthand property — resolve
-                        // to its `ExternFuncRef` value instead of dropping it.
-                        let (param_types, return_type) = ctx
-                            .lookup_extern_func_types(orig_name)
-                            .map(|(p, r)| (p.clone(), r.clone()))
-                            .unwrap_or_else(|| (Vec::new(), Type::Any));
-                        Expr::ExternFuncRef {
-                            name: orig_name.to_string(),
-                            param_types,
-                            return_type,
-                        }
-                    } else if ctx.lookup_class(&name).is_some() {
-                        class_binding_read(ctx, &name, ident.span.lo.0)
-                    } else if ctx.lookup_native_module(&name).is_some() {
-                        // #5242: native-module-bound shorthand (`{ relative }` from
-                        // `import { relative } from 'path'`). Resolve to the builtin
-                        // value instead of dropping the property.
-                        super::lower_expr::native_module_binding_value(ctx, &name, ident.span.lo.0)
-                    } else if let Some(value) = builtin_global_value_expr(ctx, &name) {
-                        value
-                    } else {
-                        // #6143: an unresolvable shorthand (`{ undeclaredName }`) is
-                        // a ReferenceError, not a silently-dropped property. Lower a
-                        // normal identifier read, which throws for a truly-undeclared
-                        // name (and reads a sloppy implicit global if one exists).
-                        lower_expr(ctx, &ast::Expr::Ident(ident.clone()))?
-                    };
+                    let value = lower_shorthand_value(ctx, ident)?;
                     props.push((name, value));
                 }
                 ast::Prop::Method(method) => {

@@ -657,6 +657,9 @@ impl Model {
             Cons::Plus { str, num, .. } => format!("Plus str={:?} num={:?}", str, num),
             Cons::ArrayLenArg { dst } => format!("ArrayLenArg dst={:?}", dst),
             Cons::CaseMap { dst, upper } => format!("CaseMap dst={:?} upper={upper}", dst),
+            Cons::TextOp { dst, recv, arg, op } => {
+                format!("TextOp dst={dst:?} recv={recv:?} arg={arg:?} op={op:?}")
+            }
             Cons::ConsoleFormat { reason, agg, .. } => {
                 format!("ConsoleFormat reason={reason} agg={:?}", agg)
             }
@@ -678,6 +681,9 @@ impl Model {
                 search,
                 repl,
             } => format!("StrReplace dst={dst:?} recv={recv:?} search={search:?} repl={repl:?}"),
+            Cons::StrSplit { dst, recv, sep } => {
+                format!("StrSplit dst={dst:?} recv={recv:?} sep={sep:?}")
+            }
             Cons::StrIndex {
                 dst,
                 recv,

@@ -312,16 +312,16 @@ crate::realm_decl! { info crate::fn_info!(export static NS_DESTROY1_INFO = crate
 crate::realm_decl! { info crate::fn_info!(export static NS_SET_ENCODING1_INFO = crate::node_stream::ns_set_encoding1, 1); realm { "node:stream.Readable.prototype.setEncoding", provider = closure, receiver = undefined; } }
 crate::realm_decl! { info crate::fn_info!(export static NS_IS_PAUSED0_INFO = crate::node_stream::ns_is_paused0, 0; with_declared(0)); realm { "node:stream.Readable.prototype.isPaused", provider = closure, receiver = undefined; } }
 crate::realm_decl! { info crate::fn_info!(export static NS_ITER_TO_ARRAY_INFO = crate::node_stream::iter_helpers::ns_iter_to_array, 1; with_declared(1)); realm { "node:stream.Readable.prototype.toArray", provider = closure, receiver = undefined; } }
-crate::realm_decl! { info crate::fn_info!(export static NS_ITER_MAP_INFO = crate::node_stream::iter_helpers::ns_iter_map, 2; with_declared(2)); realm { "node:stream.Readable.prototype.map", provider = closure, receiver = undefined; } }
-crate::realm_decl! { info crate::fn_info!(export static NS_ITER_FILTER_INFO = crate::node_stream::iter_helpers::ns_iter_filter, 2; with_declared(2)); realm { "node:stream.Readable.prototype.filter", provider = closure, receiver = undefined; } }
+crate::realm_decl! { info crate::fn_info!(export static NS_ITER_MAP_INFO = crate::node_stream::operators::ns_iter_map, 2; with_declared(2)); realm { "node:stream.Readable.prototype.map", provider = closure, receiver = undefined; } }
+crate::realm_decl! { info crate::fn_info!(export static NS_ITER_FILTER_INFO = crate::node_stream::operators::ns_iter_filter, 2; with_declared(2)); realm { "node:stream.Readable.prototype.filter", provider = closure, receiver = undefined; } }
 crate::realm_decl! { info crate::fn_info!(export static NS_ITER_REDUCE_INFO = crate::node_stream::iter_helpers::ns_iter_reduce, 3; with_declared(3)); realm { "node:stream.Readable.prototype.reduce", provider = closure, receiver = undefined; } }
 crate::realm_decl! { info crate::fn_info!(export static NS_ITER_FOR_EACH_INFO = crate::node_stream::iter_helpers::ns_iter_for_each, 2; with_declared(2)); realm { "node:stream.Readable.prototype.forEach", provider = closure, receiver = undefined; } }
 crate::realm_decl! { info crate::fn_info!(export static NS_ITER_FIND_INFO = crate::node_stream::iter_helpers::ns_iter_find, 2; with_declared(2)); realm { "node:stream.Readable.prototype.find", provider = closure, receiver = undefined; } }
 crate::realm_decl! { info crate::fn_info!(export static NS_ITER_SOME_INFO = crate::node_stream::iter_helpers::ns_iter_some, 2; with_declared(2)); realm { "node:stream.Readable.prototype.some", provider = closure, receiver = undefined; } }
 crate::realm_decl! { info crate::fn_info!(export static NS_ITER_EVERY_INFO = crate::node_stream::iter_helpers::ns_iter_every, 2; with_declared(2)); realm { "node:stream.Readable.prototype.every", provider = closure, receiver = undefined; } }
-crate::realm_decl! { info crate::fn_info!(export static NS_ITER_FLAT_MAP_INFO = crate::node_stream::iter_helpers::ns_iter_flat_map, 2; with_declared(2)); realm { "node:stream.Readable.prototype.flatMap", provider = closure, receiver = undefined; } }
-crate::realm_decl! { info crate::fn_info!(export static NS_ITER_TAKE_INFO = crate::node_stream::iter_helpers::ns_iter_take, 1; with_declared(1)); realm { "node:stream.Readable.prototype.take", provider = closure, receiver = undefined; } }
-crate::realm_decl! { info crate::fn_info!(export static NS_ITER_DROP_INFO = crate::node_stream::iter_helpers::ns_iter_drop, 1; with_declared(1)); realm { "node:stream.Readable.prototype.drop", provider = closure, receiver = undefined; } }
+crate::realm_decl! { info crate::fn_info!(export static NS_ITER_FLAT_MAP_INFO = crate::node_stream::operators::ns_iter_flat_map, 2; with_declared(2)); realm { "node:stream.Readable.prototype.flatMap", provider = closure, receiver = undefined; } }
+crate::realm_decl! { info crate::fn_info!(export static NS_ITER_TAKE_INFO = crate::node_stream::operators::ns_iter_take, 2; with_declared(1)); realm { "node:stream.Readable.prototype.take", provider = closure, receiver = undefined; } }
+crate::realm_decl! { info crate::fn_info!(export static NS_ITER_DROP_INFO = crate::node_stream::operators::ns_iter_drop, 2; with_declared(1)); realm { "node:stream.Readable.prototype.drop", provider = closure, receiver = undefined; } }
 crate::realm_decl! { info crate::fn_info!(export static NS_ITERATOR1_INFO = crate::node_stream::async_iterator::ns_iterator1, 1; with_declared(1)); realm { "node:stream.Readable.prototype.iterator", provider = closure, receiver = undefined; } }
 crate::realm_decl! { info crate::fn_info!(export static NS_PUSH1_INFO = crate::node_stream::ns_push1, 1; with_declared(1)); realm { "node:stream.Readable.prototype.push", provider = closure, receiver = undefined; } }
 crate::realm_decl! { info crate::fn_info!(export static NS_UNSHIFT1_INFO = crate::node_stream::ns_unshift1, 1; with_declared(1)); realm { "node:stream.Readable.prototype.unshift", provider = closure, receiver = undefined; } }
@@ -330,7 +330,7 @@ crate::realm_decl! { info crate::fn_info!(export static NS_WRITE3_INFO = crate::
 crate::realm_decl! { info crate::fn_info!(export static NS_END3_INFO = crate::node_stream::ns_end3, 3; with_declared(3)); realm { "node:stream.Duplex.prototype.end", provider = closure, receiver = undefined; "node:stream.Writable.prototype.end", provider = closure, receiver = undefined; } }
 crate::realm_decl! { info crate::fn_info!(export static NS_CORK0_INFO = crate::node_stream::ns_cork0, 0; with_declared(0)); realm { "node:stream.Duplex.prototype.cork", provider = closure, receiver = undefined; "node:stream.Writable.prototype.cork", provider = closure, receiver = undefined; } }
 crate::realm_decl! { info crate::fn_info!(export static NS_UNCORK0_INFO = crate::node_stream::ns_uncork0, 0; with_declared(0)); realm { "node:stream.Duplex.prototype.uncork", provider = closure, receiver = undefined; "node:stream.Writable.prototype.uncork", provider = closure, receiver = undefined; } }
-crate::realm_decl! { info crate::fn_info!(export static NS_CHAIN1_INFO = crate::node_stream::ns_chain1, 1; with_declared(1)); realm { "node:stream.Duplex.prototype.setDefaultEncoding", provider = closure, receiver = undefined; "node:stream.Writable.prototype.setDefaultEncoding", provider = closure, receiver = undefined; } }
+crate::realm_decl! { info crate::fn_info!(export static NS_SET_DEFAULT_ENCODING_INFO = crate::node_stream::ns_set_default_encoding, 1; with_declared(1)); realm { "node:stream.Duplex.prototype.setDefaultEncoding", provider = closure, receiver = undefined; "node:stream.Writable.prototype.setDefaultEncoding", provider = closure, receiver = undefined; } }
 static NS_CHAIN3_INFO: JsFunctionInfo = ns_info!(ns_chain3, 3).with_declared(3);
 
 // Method table order determines packed-key order and shape-cache identity.
@@ -432,7 +432,17 @@ pub(crate) fn writable_methods() -> [(&'static str, StubFn); 22] {
         ("cork", &NS_CORK0_INFO),
         ("uncork", &NS_UNCORK0_INFO),
         ("destroy", &NS_DESTROY1_INFO),
-        ("setDefaultEncoding", &NS_CHAIN1_INFO),
+        ("setDefaultEncoding", &NS_SET_DEFAULT_ENCODING_INFO),
         ("_write", &NS_CHAIN3_INFO),
     ]
+}
+
+/// Is `end` the method of this module, not one that the program defined?
+pub(super) fn is_builtin_end(end: f64) -> bool {
+    let raw = raw_ptr_from_value(end);
+    crate::closure::is_closure_ptr(raw)
+        && std::ptr::eq(
+            unsafe { (*(raw as *const ClosureHeader)).info },
+            &NS_END3_INFO,
+        )
 }

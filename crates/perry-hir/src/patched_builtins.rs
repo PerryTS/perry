@@ -303,15 +303,18 @@ fn is_global_object(e: &ast::Expr) -> bool {
     matches!(peel(e), ast::Expr::Ident(id) if GLOBAL_OBJECT_NAMES.contains(&id.sym.as_ref()))
 }
 
+/// `N` for `globalThis.N`.
+fn global_member(e: &ast::Expr) -> Option<String> {
+    let m = member_of(e).filter(|m| is_global_object(&m.obj))?;
+    static_member_name(&m.prop)
+}
+
 /// `N` or `globalThis.N` (and the `global`/`window`/`self` spellings) for a
 /// builtin namespace `N`.
 fn namespace_receiver(e: &ast::Expr) -> Option<String> {
     match peel(e) {
         ast::Expr::Ident(id) if is_builtin_namespace(id.sym.as_ref()) => Some(id.sym.to_string()),
-        ast::Expr::Member(m) if is_global_object(&m.obj) => {
-            static_member_name(&m.prop).filter(|n| is_builtin_namespace(n))
-        }
-        _ => None,
+        e => global_member(e).filter(|n| is_builtin_namespace(n)),
     }
 }
 
@@ -319,18 +322,16 @@ fn namespace_receiver(e: &ast::Expr) -> Option<String> {
 /// [`PROTOTYPE_OWNERS`], or an identifier in `aliases` bound to one
 /// (`const AP = Array.prototype; AP.push = f`); answers the owner name.
 fn prototype_receiver(e: &ast::Expr, aliases: &BTreeMap<String, String>) -> Option<String> {
-    let m = match peel(e) {
-        ast::Expr::Ident(id) => return aliases.get(id.sym.as_ref()).cloned(),
-        ast::Expr::Member(m) => m,
-        _ => return None,
-    };
+    if let ast::Expr::Ident(id) = peel(e) {
+        return aliases.get(id.sym.as_ref()).cloned();
+    }
+    let m = member_of(e)?;
     if static_member_name(&m.prop).as_deref() != Some("prototype") {
         return None;
     }
     let owner = match peel(&m.obj) {
         ast::Expr::Ident(id) => id.sym.to_string(),
-        ast::Expr::Member(g) if is_global_object(&g.obj) => static_member_name(&g.prop)?,
-        _ => return None,
+        owner => global_member(owner)?,
     };
     PROTOTYPE_OWNERS.contains(&owner.as_str()).then_some(owner)
 }
@@ -607,8 +608,7 @@ fn free_holder(e: &ast::Expr, bound: &BTreeSet<String>) -> Option<String> {
         ast::Expr::Ident(id) if !bound.contains(id.sym.as_ref()) && !is_global_object(e) => {
             Some(id.sym.to_string())
         }
-        ast::Expr::Member(m) if is_global_object(&m.obj) => static_member_name(&m.prop),
-        _ => None,
+        e => global_member(e),
     }
 }
 
@@ -850,11 +850,13 @@ impl Scanner<'_> {
 
     /// STATICWRITE1: the free holder a store target names, through an alias.
     fn static_holder(&self, target: &ast::Expr) -> Option<String> {
-        match peel(target) {
-            ast::Expr::Ident(id) if self.static_aliases.contains_key(id.sym.as_ref()) => {
-                self.static_aliases.get(id.sym.as_ref()).cloned()
+        if let ast::Expr::Ident(id) = peel(target) {
+            if let Some(holder) = self.static_aliases.get(id.sym.as_ref()) {
+                return Some(holder.clone());
             }
-            ast::Expr::Member(m) if matches!(peel(&m.obj), ast::Expr::Ident(id) if self.global_aliases.contains(id.sym.as_ref())) => {
+        }
+        match member_of(target) {
+            Some(m) if matches!(peel(&m.obj), ast::Expr::Ident(id) if self.global_aliases.contains(id.sym.as_ref())) => {
                 static_member_name(&m.prop)
             }
             _ => free_holder(target, &self.bound),

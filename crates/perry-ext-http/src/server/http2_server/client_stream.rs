@@ -16,8 +16,9 @@ use crate::server::response::ServerResponse;
 use crate::server::turnloop_h2::stream as wire;
 use crate::server::turnloop_route::ResponseConnection;
 
-/// The peer may send more while its reader has less than this to read.
-const READ_AHEAD: usize = 64 * 1024;
+/// The peer may send more while its reader has less than this to read. Node's
+/// high-water mark of a stream.
+pub(crate) const READ_AHEAD: usize = 64 * 1024;
 
 /// `session.request([headers[, options]])`. A session that takes no request
 /// answers with a stream that fails.
@@ -119,6 +120,7 @@ fn create(session_handle: i64, method: String) -> i64 {
             shared: false,
             error: f64::from_bits(TAG_UNDEFINED),
             read_to_end: false,
+            end_emitted: false,
         });
     }
     stream
@@ -154,17 +156,19 @@ pub(crate) fn bind_turnloop_stream_id(handle: i64, conn_id: i64, h2_id: u32) {
     }
 }
 
-/// The reader took some of the body. Its window follows the reader, so an
-/// unread body stops at about [`READ_AHEAD`] and one window.
+/// The reader took some of the body. The window follows it, so an unread body
+/// stops at about [`READ_AHEAD`] and one window, and that of a request which
+/// nobody started to read at one window.
 pub(crate) fn grant(handle: i64) {
-    let is_client = |stream: &&Http2StreamHandle| stream.state.is_some_and(|state| state.client);
-    let Some(exchange) = get_handle::<Http2StreamHandle>(handle)
-        .filter(is_client)
-        .and_then(|stream| stream.exchange)
+    let Some((state, exchange)) = get_handle::<Http2StreamHandle>(handle)
+        .and_then(|stream| stream.state.zip(stream.exchange))
     else {
         return;
     };
-    if request::message(exchange.request).is_none_or(|reader| reader.wants_more(READ_AHEAD)) {
+    let wants = |reader: &request::IncomingMessage| {
+        (state.client || reader.pulled) && reader.wants_more(READ_AHEAD)
+    };
+    if request::message(exchange.request).is_none_or(wants) {
         if let Some((target, id)) = turnloop_target_of_stream(handle) {
             wire::grant_stream(target, id);
         }

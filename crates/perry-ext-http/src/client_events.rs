@@ -34,11 +34,11 @@ unsafe fn set_own(owner: f64, key: &str, value: f64) {
 
 /// Forward a body chunk to a `.pipe(dest)` destination: `dest.write(chunk)`.
 /// Both arguments are NaN-boxed JS values and are rooted before method-name
-/// allocation or dynamic dispatch can collect.
-pub(crate) unsafe fn forward_pipe_write_value(dest: f64, chunk: f64) {
+/// allocation or dynamic dispatch can collect. Returns what `write` did.
+pub(crate) unsafe fn forward_pipe_write_value(dest: f64, chunk: f64) -> f64 {
     unsafe {
         if chunk.to_bits() == TAG_UNDEFINED {
-            return;
+            return chunk;
         }
         let scope = perry_ffi::TransientRootScope::enter();
         let dest = scope.root_nanbox(dest);
@@ -53,6 +53,25 @@ pub(crate) unsafe fn forward_pipe_write_value(dest: f64, chunk: f64) {
             (name.get().to_bits() & PTR_MASK) as i64,
             args.as_ptr(),
             1,
+        )
+    }
+}
+
+/// `dest.once('drain', callback)`.
+pub(crate) unsafe fn once_pipe_drain(dest: f64, callback: f64) {
+    unsafe {
+        let scope = perry_ffi::TransientRootScope::enter();
+        let dest = scope.root_nanbox(dest);
+        let callback = scope.root_nanbox(callback);
+        let text = |text: &str| JsValue::from_string_ptr(alloc_string(text).as_raw()).bits();
+        let event = scope.root_nanbox(f64::from_bits(text("drain")));
+        let name = scope.root_nanbox(f64::from_bits(text("once")));
+        let args = [event.get(), callback.get()];
+        js_native_call_method_str_key(
+            dest.get(),
+            (name.get().to_bits() & PTR_MASK) as i64,
+            args.as_ptr(),
+            args.len(),
         );
     }
 }

@@ -28,6 +28,9 @@ Regular files import and call `checksum` like any other function.
 - `alloc(Class, n)` and `alloc(u32, n)` for arrays without gaps, `arena(size)` for
   memory that is released together, `addressOf` and `fromAddress`.
 - Typed arrays of the caller, for as long as the call takes.
+- `Atomics.load`, `store`, `add`, `sub`, `and`, `or`, `xor`, `exchange` and
+  `compareExchange` on arrays of integers. Each is one instruction that other
+  threads see as a whole, as the `atomic_*` functions of C are.
 - Functions and classes of other native files.
 
 Strings, closures, regular arrays and objects, inheritance, generics, `throw` and

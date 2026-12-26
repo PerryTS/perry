@@ -337,7 +337,9 @@ fn write_cjs_support(
         .cjs_support_keys
         .iter()
         .any(|k| k.as_str() == &*entry_key);
-    let source = super::super::cjs_wrap::support::source(&ctx.cjs_support_keys, entry_is_cjs);
+    let keys =
+        super::super::init_order::cjs_load_order(ctx, entry_canonical, &ctx.cjs_support_keys);
+    let source = super::super::cjs_wrap::support::source(&keys, entry_is_cjs);
     if let Some(dir) = path.parent() {
         super::super::cache_files::create_dir_all(dir)
             .map_err(|e| anyhow!("create {}: {}", dir.display(), e))?;
@@ -353,3 +355,7 @@ fn write_cjs_support(
     }
     Ok(Some(path))
 }
+
+#[cfg(test)]
+#[path = "cjs_order_tests.rs"]
+mod cjs_order_tests;
