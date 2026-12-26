@@ -34,9 +34,17 @@ pub(super) fn rooted_array_set(array: &RuntimeHandle<'_>, i: u32, value: f64) {
     crate::array::js_array_set_f64(live_array(array) as *mut ArrayHeader, i, value);
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Elements appended to rooted arrays, for complexity tests.
+    pub(super) static ELEMENTS_COPIED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Append `value` to the rooted array `array`. `js_array_push_f64` roots its
 /// receiver and the value before it can grow.
 pub(super) fn rooted_array_push(array: &RuntimeHandle<'_>, value: f64) {
+    #[cfg(test)]
+    ELEMENTS_COPIED.with(|copied| copied.set(copied.get() + 1));
     let grown = crate::array::js_array_push_f64(live_array(array) as *mut ArrayHeader, value);
     array.set_nanbox_f64(box_pointer(grown as *const u8));
 }

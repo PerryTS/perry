@@ -42,6 +42,12 @@
       "why": "The queue owns only agent/socket/server handle IDs, status codes, Rust String and Vec<u8> payloads. PendingWsEvent and WsPayload contain no JSValue or GC pointer; close callbacks remain in the separately scanned listener maps and JS values are created only after an event is removed for its owning agent."
     },
     {
+      "file": "crates/perry-runtime/src/fs/stream/write_turn.rs",
+      "name": "CALLS",
+      "verdict": "test_only",
+      "why": "Test-only record of write callbacks: an index and a flag, never a heap value."
+    },
+    {
       "file": "crates/perry-runtime/src/gc/tenuring.rs",
       "name": "CAP_PHASE_CYCLES",
       "verdict": "not_a_gc_pointer",
@@ -76,6 +82,12 @@
       "name": "FIXED_COST_SCALE",
       "verdict": "not_a_gc_pointer",
       "why": "TriggerInput<u8> stores only the fixed-cost floor of the nursery-cap ladder in quarters (NURSERY_CAP_SCALE_MIN at start, moved by retune_fixed_cost_scale); a small integer, never an address or NaN-boxed value."
+    },
+    {
+      "file": "crates/perry-runtime/src/node_stream_rooted_values.rs",
+      "name": "ELEMENTS_COPIED",
+      "verdict": "test_only",
+      "why": "Test-only count of elements appended to rooted arrays."
     },
     {
       "file": "crates/perry-runtime/src/gc/types.rs",
