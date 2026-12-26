@@ -40,6 +40,10 @@ fn push_ir(receiver: Expr) -> String {
 
 /// `function f(a) { return <receiver>.push(<argument>); }`
 fn push_ir_of(receiver: Expr, argument: Expr) -> String {
+    push_ir_with(receiver, argument, Default::default())
+}
+
+fn push_ir_with(receiver: Expr, argument: Expr, facts: crate::ProgramFactsView) -> String {
     let mut hir = HirModule::new("field_head_test");
     hir.functions.push(Function {
         byte_offset: 0,
@@ -80,6 +84,7 @@ fn push_ir_of(receiver: Expr, argument: Expr) -> String {
     });
     let opts = crate::CompileOptions {
         emit_ir_only: true,
+        program_facts: facts,
         ..Default::default()
     };
     let bytes = crate::compile_module(&hir, opts).expect("test module compiles");
@@ -180,6 +185,25 @@ fn definition<'ir>(ir: &'ir str, register: &str) -> (usize, &'ir str) {
     (at, ir[at..].lines().next().unwrap())
 }
 
+/// Back from `register` through the casts to the load it comes from: where
+/// the load stands, and what it loads.
+fn load_of<'ir>(ir: &'ir str, mut register: &'ir str) -> (usize, &'ir str) {
+    loop {
+        let (at, value) = definition(ir, register);
+        assert!(
+            !value.contains(" @"),
+            "the result of a call, not a load: {register} = {value}"
+        );
+        let operand = value.find('%').expect("an operand");
+        let end = value[operand..].find([' ', ',', ')']);
+        let operand = &value[operand..end.map_or(value.len(), |end| operand + end)];
+        if value.starts_with("load ") {
+            return (at, operand);
+        }
+        register = operand;
+    }
+}
+
 /// `f().#items.push(g(7))`: the argument may collect and move the object, so
 /// the object the store takes is loaded from the root after that call; the
 /// register `f()` left it in is stale by then.
@@ -192,22 +216,8 @@ fn the_held_object_is_loaded_after_an_argument_that_may_collect() {
         .expect("the argument's call comes before the arm");
     let arm = write_back(&ir);
     let (_, store) = arm.split_once("@js_array_field_head_store(").unwrap();
-    let mut register = store.split(',').next().unwrap().rsplit(' ').next().unwrap();
-    // Back through the casts of the load to the load itself.
-    let (loaded_at, slot) = loop {
-        let (at, value) = definition(&ir, register);
-        assert!(
-            !value.contains(" @"),
-            "the object is the result of a call, not a load: {register} = {value}"
-        );
-        let operand = value.find('%').expect("an operand");
-        let end = value[operand..].find([' ', ',', ')']);
-        let operand = &value[operand..end.map_or(value.len(), |end| operand + end)];
-        if value.starts_with("load ") {
-            break (at, operand);
-        }
-        register = operand;
-    };
+    let register = store.split(',').next().unwrap().rsplit(' ').next().unwrap();
+    let (loaded_at, slot) = load_of(&ir, register);
     assert!(argument_at < loaded_at, "loaded before the argument ran");
     let stored = ir[..argument_at]
         .lines()
@@ -245,4 +255,47 @@ fn the_head_is_read_again_after_every_link_and_only_there() {
         let arm = write_back(&ir);
         assert_eq!(head_definition(arm), None, "a root with no link:\n{arm}");
     }
+}
+
+/// A push whose receiver the facts prove an Array has no test of it, and its
+/// arm lowers the arguments first. The field is read before an argument that
+/// may assign it, and the array is loaded from its root after it.
+#[test]
+fn a_proven_push_reads_the_field_before_an_argument_that_may_assign_it() {
+    use perry_hir::folded_call::{Site, SITE_ARRAY_MEMBER};
+    const READ: u32 = 41;
+    let mut receiver = field(Expr::LocalGet(0), "items");
+    if let Expr::PropertyGet { byte_offset, .. } = &mut receiver {
+        *byte_offset = READ;
+    }
+    let facts = || {
+        let mut elision = crate::codegen::ElisionFacts::default();
+        let site = (Site::Recv(READ), "push".to_string());
+        elision.method_sites.insert(site, SITE_ARRAY_MEMBER);
+        crate::ProgramFactsView {
+            elision: std::sync::Arc::new(elision),
+            ..Default::default()
+        }
+    };
+    let ir = push_ir_with(
+        receiver.clone(),
+        call_with(vec![Expr::Number(7.0)]),
+        facts(),
+    );
+    assert!(!ir.contains("ownoverride.folded"), "the site is proven");
+    let body = &ir[ir.find("\ndefine ").unwrap()..];
+    let read_at = body.find(".handle").expect("the read of `items`");
+    let argument_at = body.find("double 7.0").expect("the argument's call");
+    let push = "@js_array_push_f64(i64 ";
+    let push_at = body.find(push).expect("the append");
+    assert!(read_at < argument_at, "the argument runs before the read");
+    assert!(argument_at < push_at);
+    let array = body[push_at + push.len()..].split(',').next().unwrap();
+    let (loaded_at, _) = load_of(body, array);
+    assert!(argument_at < loaded_at, "loaded before the argument ran");
+
+    // An argument that cannot tell needs no root: the read follows it.
+    let ir = push_ir_with(receiver, Expr::Number(7.0), facts());
+    assert!(!ir.contains("ownoverride.folded"), "the site is proven");
+    assert_eq!(ir.matches("@js_array_push_f64(i64 ").count(), 1);
 }

@@ -244,23 +244,36 @@ pub(crate) fn try_lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Option<Strin
             call.method,
         )
     {
-        if !crate::verify_facts::enabled() {
+        let checked = crate::verify_facts::enabled();
+        let free_reread = matches!(call.receiver, Receiver::Local(_))
+            || matches!(receiver_expr, Expr::LocalGet(_) | Expr::This);
+        // The native push arm lowers its arguments before its receiver. An
+        // argument that may assign the field (`this.items.push(this.reset())`)
+        // must find it read already, so the receiver is held across them.
+        let read_first = is_native_push
+            && !free_reread
+            && call.args.iter().any(|arg| {
+                crate::expr::method_site::args_may_observe_lookup(ctx, std::slice::from_ref(*arg))
+            });
+        if !checked {
             crate::method_site::witness_array_member(ctx, "", call.method);
-            return Ok(None);
+            if !read_first {
+                return Ok(None);
+            }
         }
         let key = receiver_expr as *const Expr as usize;
         let method = call.method;
         let emit = |ctx: &mut FnCtx<'_>| -> Result<String> {
-            let recv = match rooting::materialized_receiver_reread(ctx, key) {
-                Some(value) => value,
-                None => lower_expr(ctx, receiver_expr)?,
-            };
-            crate::method_site::witness_array_member(ctx, &recv, method);
+            if checked {
+                let recv = match rooting::materialized_receiver_reread(ctx, key) {
+                    Some(value) => value,
+                    None => lower_expr(ctx, receiver_expr)?,
+                };
+                crate::method_site::witness_array_member(ctx, &recv, method);
+            }
             let _suppressed = Suppressed::enter(node);
             lower_expr(ctx, expr)
         };
-        let free_reread = matches!(call.receiver, Receiver::Local(_))
-            || matches!(receiver_expr, Expr::LocalGet(_) | Expr::This);
         let value = if free_reread {
             emit(ctx)?
         } else {
