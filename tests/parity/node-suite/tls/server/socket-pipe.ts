@@ -134,3 +134,30 @@ await accepted((socket) => socket.write("data"), async (socket) => {
   await wait(20);
   console.log("destroyed", dest.writableEnded);
 });
+
+await accepted(
+  async (socket) => {
+    socket.write("one");
+    await wait(80);
+    socket.write("two");
+  },
+  async (socket) => {
+    let text = "";
+    const leaves: Writable = new Writable({ highWaterMark: 1, write: () => void socket.unpipe(leaves) });
+    socket.pipe(leaves);
+    socket.pipe(new Writable({ write: (chunk, _encoding, done) => done(void (text += chunk)) }));
+    await wait(160);
+    console.log("unpiped in its write()", text, socket.isPaused());
+  },
+);
+
+await accepted((socket) => socket.write("data"), async (socket) => {
+  const dest = new PassThrough().resume();
+  socket.pipe(dest);
+  await wait(20);
+  socket.destroy();
+  await wait(20);
+  const uncaught = new Promise<Error>((caught) => process.once("uncaughtException", caught));
+  dest.destroy(new Error("late"));
+  console.log("nobody hears", (await Promise.race([uncaught, wait(500)]))?.message);
+});

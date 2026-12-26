@@ -55,6 +55,7 @@ pub(crate) fn attach_exchange(stream_handle: i64, request: i64, response: i64, s
             shared,
             error: f64::from_bits(TAG_UNDEFINED),
             read_to_end: false,
+            end_emitted: false,
         });
     }
     let mut ended = None;
@@ -91,6 +92,7 @@ pub(crate) fn detach_exchange(response: i64) {
 /// read still ends, as in node, which discards the body.
 pub(super) fn release_exchange(stream_handle: i64) {
     let read_to_end = is_read_to_end(stream_handle);
+    let end_emitted = end_emitted(stream_handle);
     let exchange = get_handle_mut::<Http2StreamHandle>(stream_handle)
         .and_then(|stream| stream.exchange.as_mut())
         .map(|exchange| {
@@ -99,6 +101,7 @@ pub(super) fn release_exchange(stream_handle: i64) {
                 response: 0,
                 owns_request: false,
                 read_to_end,
+                end_emitted,
                 ..*exchange
             };
             std::mem::replace(exchange, gone)
@@ -110,6 +113,12 @@ pub(super) fn release_exchange(stream_handle: i64) {
         && !is_destroyed(stream_handle);
     if answered {
         crate::server::request::end_unread(exchange.request);
+        let ended =
+            get_handle::<IncomingMessage>(exchange.request).is_some_and(|im| im.end_emitted);
+        let stream = get_handle_mut::<Http2StreamHandle>(stream_handle);
+        if let Some(own) = stream.and_then(|stream| stream.exchange.as_mut()) {
+            own.end_emitted = ended;
+        }
     }
     // The program never sees the reader of a client.
     if state_of(stream_handle).is_some_and(|state| state.client) {
@@ -176,6 +185,14 @@ pub(crate) fn is_read_to_end(handle: i64) -> bool {
     match exchange_of(handle) {
         Some(exchange) if exchange.request == 0 => exchange.read_to_end,
         _ => crate::server::request::read_to_end(reader(handle)),
+    }
+}
+
+/// `readableEnded`: `'end'` was emitted.
+pub(crate) fn end_emitted(handle: i64) -> bool {
+    match exchange_of(handle) {
+        Some(exchange) if exchange.request == 0 => exchange.end_emitted,
+        _ => get_handle::<IncomingMessage>(reader(handle)).is_some_and(|im| im.end_emitted),
     }
 }
 
@@ -1102,7 +1119,9 @@ pub(crate) fn of_compat(handle: i64) -> Option<f64> {
     let stream = live.unwrap_or_else(make);
     attach_exchange(stream, request, response, true);
     if live.is_none() {
-        transition(stream, |state| state.report(Transport::Done));
+        let cut = get_handle::<IncomingMessage>(request).and_then(|im| im.cut);
+        let how = cut.unwrap_or(Transport::Done);
+        transition(stream, |state| state.report(how));
         tick(stream, Step::Later, None);
     }
     crate::server::request::catch_up(reader(stream), request);

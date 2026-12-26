@@ -50,6 +50,7 @@ use turnloop_http::http1::Header;
 use turnloop_http::http2::{HeadersKind, Role};
 
 use super::conn::{flush, H2Conn};
+use crate::server::http2_server::stream_state::Transport;
 use crate::server::http2_server::Http2PendingEvent;
 use crate::server::response::ResponseShape;
 
@@ -471,7 +472,7 @@ pub(crate) fn on_reset(conn: &mut H2Conn, h2_id: u32, code: u32) {
         return;
     };
     let handle = conn.streams[i].handle;
-    let request_handle = request_to_abort(&conn.streams[i]);
+    let request_handle = request_to_abort(&conn.streams[i], Transport::Reset(code));
     if handle != 0 {
         let in_order = conn.streams[i].handed_out;
         crate::server::http2_server::queue_turnloop_stream_reset(handle, code, in_order);
@@ -533,8 +534,8 @@ pub(crate) fn terminate(conn: &mut H2Conn, h2_id: u32, lost: bool) {
         return;
     };
     let handle = conn.streams[i].handle;
-    let request_handle = request_to_abort(&conn.streams[i]);
     if lost {
+        let request_handle = request_to_abort(&conn.streams[i], Transport::Lost);
         if handle != 0 {
             crate::server::http2_server::queue_turnloop_stream_error(
                 handle,
@@ -549,11 +550,18 @@ pub(crate) fn terminate(conn: &mut H2Conn, h2_id: u32, lost: bool) {
 }
 
 /// The request to abort at once, or zero: a stream that the program has aborts
-/// its own, behind the data that came before.
-fn request_to_abort(stream: &H2Stream) -> i64 {
-    match stream.handed_out {
-        true => 0,
-        false => stream.request_handle,
+/// its own, behind the data that came before. One that the program gets later
+/// without the end of its body learns then from its stream `how` it was cut.
+fn request_to_abort(stream: &H2Stream, how: Transport) -> i64 {
+    if stream.handed_out {
+        return 0;
+    }
+    match crate::server::request::message_mut(stream.request_handle) {
+        Some(im) if im.body_open => {
+            im.cut = Some(how);
+            0
+        }
+        _ => stream.request_handle,
     }
 }
 

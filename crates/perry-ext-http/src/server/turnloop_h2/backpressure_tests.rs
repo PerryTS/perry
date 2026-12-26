@@ -399,6 +399,27 @@ fn a_request_the_program_has_gets_its_body_as_events() {
     perry_ffi::drop_handle(request);
 }
 
+/// A request whose stream was reset before the program had it keeps how, so its
+/// body does not read as complete.
+#[test]
+fn a_body_cut_before_the_program_has_it_is_not_an_end() {
+    use super::super::stream::{on_data, on_reset};
+    use crate::server::http2_server::stream_state::Transport;
+    let f = Fixture::new();
+    let request = incoming();
+    crate::server::turnloop_serve::take_aborted();
+    with_owned(f.conn, |c| {
+        c.streams[0].request_handle = request;
+        on_data(c, 1, b"a".to_vec(), false);
+        on_reset(c, 1, 8);
+    });
+    let im = crate::server::request::message(request).unwrap();
+    assert!(im.body_open && !im.aborted);
+    assert_eq!(im.cut, Some(Transport::Reset(8)));
+    assert!(crate::server::turnloop_serve::take_aborted().is_empty());
+    perry_ffi::drop_handle(request);
+}
+
 /// A large body leaves a window at a time: moving the rest each time would cost
 /// its size squared.
 #[test]

@@ -131,15 +131,18 @@ pub(super) unsafe fn pipe(handle: i64, dest: f64, options: f64) -> f64 {
     dest.get_nanbox_f64()
 }
 
-/// The destination is full: the socket waits for its `'drain'`.
+/// The destination is full: the socket waits for its `'drain'`, unless the
+/// `write()` that said so removed the pipe.
 fn wait(handle: i64, dest: f64) {
-    flow::with_pipes(handle, |pipes| {
+    let waits = flow::with_pipes(handle, |pipes| {
         let pipe = pipes
             .iter_mut()
             .find(|p| p.dest.to_bits() == dest.to_bits());
-        pipe.into_iter().for_each(|pipe| pipe.waits = true);
+        pipe.map(|pipe| pipe.waits = true).is_some()
     });
-    flow::pause(handle);
+    if waits == Some(true) {
+        flow::pause(handle);
+    }
 }
 
 unsafe extern "C" fn on_event(closure: *const ClosureHeader, _: JsThis, value: f64) -> f64 {
@@ -149,6 +152,7 @@ unsafe extern "C" fn on_event(closure: *const ClosureHeader, _: JsThis, value: f
     let (on, ends) = (ROLES[capture(2) as usize], capture(3) != 0.0);
     let handle = perry_runtime::value::js_nanbox_get_pointer(capture(0));
     let value = scope.root_nanbox_f64(value);
+    let this = scope.root_nanbox_f64(js_nanbox_pointer(closure as i64));
     match on {
         On::Data => {
             let below = call(dest.get_nanbox_f64(), "write", &[value.get_nanbox_f64()]);
@@ -162,6 +166,8 @@ unsafe extern "C" fn on_event(closure: *const ClosureHeader, _: JsThis, value: f
         On::End | On::Over => unpipe(handle, dest.get_nanbox_f64()),
         On::Error => {
             unpipe(handle, dest.get_nanbox_f64());
+            // The pipe is gone already when its socket is.
+            listen(&dest, "removeListener", "error", this.get_nanbox_f64());
             let event = text("error");
             let heard = call(dest.get_nanbox_f64(), "listenerCount", &[event]);
             if heard == 0.0 {

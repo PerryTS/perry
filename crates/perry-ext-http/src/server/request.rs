@@ -13,6 +13,7 @@ use perry_ffi::{
 
 use crate::response_headers::is_single_value_header;
 use crate::server::http2_server::client_stream::READ_AHEAD;
+use crate::server::http2_server::stream_state::Transport;
 use crate::server::types::{jsvalue_to_owned_string, read_string_header, PTR_MASK, STRING_TAG};
 
 /// Per-request handle backing `IncomingMessage` JS-side. Stored in
@@ -38,6 +39,8 @@ pub struct IncomingMessage {
     /// The body was still arriving when the handler was dispatched: its
     /// connection pushes the rest as it is decoded.
     pub(crate) body_open: bool,
+    /// How the stream of an open body ended before the program had the request.
+    pub(crate) cut: Option<Transport>,
     /// True once `'end'` has been emitted (or would have been —
     /// on a 0-listener request, body is implicitly complete).
     pub complete: bool,
@@ -109,6 +112,8 @@ pub struct IncomingMessage {
     pub signal: f64,
     /// True once `'close'` has fired.
     pub close_emitted: bool,
+    /// `closed` of a compat request, which its own `destroy()` alone sets.
+    pub(crate) closed: bool,
     /// The exchange is over and the collector owns the payload: it stores no
     /// new JS edge, since a listener naming `req` would keep it reachable.
     pub(crate) retired: bool,
@@ -150,6 +155,7 @@ impl IncomingMessage {
             http2_compat: false,
             body_bytes: body,
             body_open: false,
+            cut: None,
             complete: false,
             destroyed: false,
             error: f64::from_bits(crate::server::types::TAG_UNDEFINED),
@@ -185,6 +191,7 @@ impl IncomingMessage {
             signal_controller: f64::from_bits(crate::server::types::TAG_UNDEFINED),
             signal: f64::from_bits(crate::server::types::TAG_UNDEFINED),
             close_emitted: false,
+            closed: false,
             retired: false,
             standalone: false,
             socket_value: f64::from_bits(crate::server::types::TAG_UNDEFINED),
@@ -1397,6 +1404,7 @@ pub(crate) fn destroy_compat(handle: i64, error: Option<f64>) {
             return;
         };
         let undefined = f64::from_bits(crate::server::types::TAG_UNDEFINED);
+        im.closed = true;
         let (error, this) = (im.error, handle_to_pointer_f64(handle));
         let listeners = im.listeners.get("error").cloned().unwrap_or_default();
         let uncaught = if error.to_bits() == undefined.to_bits() {

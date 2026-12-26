@@ -230,6 +230,8 @@ pub(crate) struct StreamExchange {
     pub(crate) error: f64,
     /// Whether all of `request` was read, once the stream let go of it.
     pub(crate) read_to_end: bool,
+    /// Whether it emitted `'end'` by then.
+    pub(crate) end_emitted: bool,
 }
 
 pub struct Http2StreamHandle {

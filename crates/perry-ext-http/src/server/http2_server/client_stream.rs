@@ -120,6 +120,7 @@ fn create(session_handle: i64, method: String) -> i64 {
             shared: false,
             error: f64::from_bits(TAG_UNDEFINED),
             read_to_end: false,
+            end_emitted: false,
         });
     }
     stream
