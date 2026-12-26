@@ -604,6 +604,7 @@ pub(in crate::codegen) fn compile_static_method(
         guarded_this_class: None,
         proven_shape_params: std::collections::HashMap::new(),
         typed_i32_methods: &cross_module.typed_i32_methods,
+        typed_f64_receiver_methods: &cross_module.typed_f64_receiver_methods,
         typed_i1_methods: &cross_module.typed_i1_methods,
         typed_string_methods: &cross_module.typed_string_methods,
         typed_i1_method_param_reps: &cross_module.typed_i1_method_param_reps,

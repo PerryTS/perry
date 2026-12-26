@@ -254,11 +254,10 @@ pub(crate) use typed_abi::{
     generic_function_body_name, generic_method_body_name, nonnegative_index_fast_array_method_name,
     nonnegative_index_fast_array_params, nonnegative_index_method_name,
     typed_arg_is_guard_candidate, typed_f64_closure_name, typed_f64_function_name,
-    typed_f64_method_name, typed_f64_receiver_method_info, typed_f64_receiver_method_name,
-    typed_i1_closure_name, typed_i1_function_name, typed_i1_method_name, typed_i32_closure_name,
-    typed_i32_function_name, typed_i32_method_name, typed_param_reps_match_args,
-    typed_string_closure_name, typed_string_function_name, typed_string_method_name, TypedParamRep,
-    TypedReceiverMethodInfo,
+    typed_f64_method_name, typed_f64_receiver_method_name, typed_i1_closure_name,
+    typed_i1_function_name, typed_i1_method_name, typed_i32_closure_name, typed_i32_function_name,
+    typed_i32_method_name, typed_param_reps_match_args, typed_string_closure_name,
+    typed_string_function_name, typed_string_method_name, TypedParamRep, TypedReceiverMethodInfo,
 };
 
 use artifact_context::ModuleArtifactsCtx;
@@ -708,23 +707,29 @@ fn lower_module(
         typed_string_functions,
         typed_i1_function_param_reps,
     } = typed_clone_sets::classify_typed_functions(hir, &mut typed_clone_rejection_records);
-    let nonnegative_index_methods: std::collections::HashMap<(String, String), Vec<u32>> = hir
-        .classes
-        .iter()
-        .flat_map(|class| {
-            class.methods.iter().filter_map(|method| {
-                let params = typed_abi::nonnegative_index_method_params(method);
-                (!params.is_empty()).then(|| ((class.name.clone(), method.name.clone()), params))
+    // The classes whose methods may get a second, specialized body.
+    let versioned_classes: &[perry_hir::Class] = if crate::linker::builds_for_speed() {
+        &hir.classes
+    } else {
+        &[]
+    };
+    let nonnegative_index_methods: std::collections::HashMap<(String, String), Vec<u32>> =
+        versioned_classes
+            .iter()
+            .flat_map(|class| {
+                class.methods.iter().filter_map(|method| {
+                    let params = typed_abi::nonnegative_index_method_params(method);
+                    (!params.is_empty())
+                        .then(|| ((class.name.clone(), method.name.clone()), params))
+                })
             })
-        })
-        .collect();
+            .collect();
     // One bounded full-body version per eligible method. The erased optional
     // annotation only nominates a candidate; the public wrapper emitted in
     // `codegen/method.rs` guards the actual argument bits before the clone can
     // consume a `Type::Void` proof. Keep the module-wide cap explicit so a
     // source file with many optional loop filters cannot grow without bound.
-    let guarded_undefined_method_candidates: Vec<_> = hir
-        .classes
+    let guarded_undefined_method_candidates: Vec<_> = versioned_classes
         .iter()
         .flat_map(|class| {
             class.methods.iter().filter_map(move |method| {
@@ -738,8 +743,7 @@ fn lower_module(
             })
         })
         .collect();
-    let guarded_falsy_field_default_candidates: Vec<_> = hir
-        .classes
+    let guarded_falsy_field_default_candidates: Vec<_> = versioned_classes
         .iter()
         .flat_map(|class| {
             class.methods.iter().filter_map(|method| {

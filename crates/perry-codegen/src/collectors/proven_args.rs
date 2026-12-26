@@ -62,7 +62,8 @@ pub(crate) fn method_proven_shape_args(
     classes: &HashMap<String, &Class>,
     visible_class_names: &HashSet<&str>,
 ) -> Option<ProvenShapeArgPlan> {
-    if !super::ptr_shape::ptr_shape_locals_enabled()
+    if !crate::linker::builds_for_speed()
+        || !super::ptr_shape::ptr_shape_locals_enabled()
         || method.is_async
         || method.is_generator
         || method.was_plain_async

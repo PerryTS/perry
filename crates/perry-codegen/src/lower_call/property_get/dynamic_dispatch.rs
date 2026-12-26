@@ -300,6 +300,22 @@ pub(crate) fn method_target_is_cased(
     select::cased(ctx, class, property, function)
 }
 
+/// The typed receiver body emitted for the method `target` that `class_name`
+/// itself declares. The registry the emission reads is the only answer: a call
+/// that asks the admission rule again can name a body nobody made.
+fn emitted_typed_receiver_body<'c>(
+    ctx: &FnCtx<'c>,
+    class_name: &str,
+    property: &str,
+    target: &str,
+) -> Option<&'c crate::codegen::TypedReceiverMethodInfo> {
+    // Under an alias `class_name` is not the declared name, which is the key.
+    let declared = ctx.classes.get(class_name)?.name.clone();
+    let key = (declared, property.to_string());
+    let body = ctx.typed_f64_receiver_methods.get(&key)?;
+    (ctx.methods.get(&key).map(String::as_str) == Some(target)).then_some(body)
+}
+
 /// Every class whose `extends` chain resolves `property`: each class the
 /// method table registers it under, and every transitive subclass of one.
 /// Unordered and possibly repeating; callers sort and dedup by their own key.
@@ -1283,24 +1299,7 @@ fn lower_instance_method_call(
                 || ctx.typed_i32_methods.contains(&typed_method_key)
                 || ctx.typed_i1_methods.contains(&typed_method_key)
                 || ctx.typed_string_methods.contains(&typed_method_key)
-                || ctx
-                    .classes
-                    .get(&class_name)
-                    .and_then(|class| {
-                        let class = *class;
-                        class
-                            .methods
-                            .iter()
-                            .find(|method| method.name == property)
-                            .and_then(|method| {
-                                crate::codegen::typed_f64_receiver_method_info(
-                                    class,
-                                    method,
-                                    ctx.classes,
-                                )
-                            })
-                    })
-                    .is_some();
+                || emitted_typed_receiver_body(ctx, &class_name, property, &fallback_fn).is_some();
             let post_args_may_collect = any_bundle_may_collect
                 || has_specialized_guard
                 || (can_collapse_virtual
@@ -1438,16 +1437,8 @@ fn lower_instance_method_call(
                 .get(&typed_method_key)
                 .copied()
                 .unwrap_or(max_explicit_arity);
-            let typed_receiver_info = ctx.classes.get(&class_name).and_then(|class| {
-                let class = *class;
-                class
-                    .methods
-                    .iter()
-                    .find(|method| method.name.as_str() == property)
-                    .and_then(|method| {
-                        crate::codegen::typed_f64_receiver_method_info(class, method, ctx.classes)
-                    })
-            });
+            let typed_receiver_info =
+                emitted_typed_receiver_body(ctx, &class_name, property, &fallback_fn).cloned();
             // Charter step 5, P4: the clone reads its receiver fields as
             // bare doubles behind the exact (class id, ShapeId) compare,
             // which pins lanes, not values. So every field it reads must

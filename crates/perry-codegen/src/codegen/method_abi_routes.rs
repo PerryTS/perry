@@ -68,6 +68,7 @@ pub(super) fn classify_method_abis(
     // clone call the emission loop never produced (undefined symbol at
     // link).
     let receiver_class_table = &class_table;
+    let for_speed = crate::linker::builds_for_speed();
     for class in &hir.classes {
         for (prefix, accessors) in [("__get_", &class.getters), ("__set_", &class.setters)] {
             for (property, method) in accessors {
@@ -107,6 +108,9 @@ pub(super) fn classify_method_abis(
                 // argument once, then selects its combined integer clone or
                 // its receiver-safe generic body.
                 pshape_methods.insert(key, fact);
+            }
+            if !for_speed {
+                continue;
             }
             match typed_abi::typed_f64_method_rejection_reason(method) {
                 None => {

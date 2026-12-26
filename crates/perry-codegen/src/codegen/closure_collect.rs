@@ -556,6 +556,9 @@ pub(crate) fn select_trusted_box_closures(
     excluded_func_ids: &std::collections::HashSet<u32>,
     scope_map: &crate::scope_env::ScopeMap,
 ) -> std::collections::HashMap<u32, TrustedBoxClosure> {
+    if !crate::linker::builds_for_speed() {
+        return Default::default();
+    }
     let mut candidates: Vec<(usize, u32, TrustedBoxClosure)> = closures
         .iter()
         .filter_map(|(func_id, expr)| {

@@ -2027,6 +2027,8 @@ pub(crate) struct FnCtx<'a> {
         &'a std::collections::HashMap<u32, Vec<crate::codegen::TypedParamRep>>,
     pub typed_f64_methods: &'a std::collections::HashSet<(String, String)>,
     pub typed_i32_methods: &'a std::collections::HashSet<(String, String)>,
+    pub typed_f64_receiver_methods:
+        &'a std::collections::HashMap<(String, String), crate::codegen::TypedReceiverMethodInfo>,
     pub typed_i1_methods: &'a std::collections::HashSet<(String, String)>,
     pub typed_string_methods: &'a std::collections::HashSet<(String, String)>,
     pub typed_i1_method_param_reps:
