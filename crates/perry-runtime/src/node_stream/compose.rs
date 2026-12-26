@@ -29,7 +29,7 @@ const INPUT: u32 = 1;
 /// The callback of the write whose chunk the function did not take yet.
 const TAKEN: u32 = 2;
 /// The program ended the writable side.
-const FINALIZED: u32 = 3;
+const INPUT_ENDED: u32 = 3;
 
 fn undefined() -> f64 {
     f64::from_bits(TAG_UNDEFINED)
@@ -401,7 +401,7 @@ extern "C" fn composed_end(closure: *const ClosureHeader, _this: crate::closure:
 pub(super) fn duplex_from_function(function: f64) -> f64 {
     let scope = RuntimeHandleScope::new();
     let function = scope.root_nanbox_f64(function);
-    let state = new_state(&scope, FINALIZED);
+    let state = new_state(&scope, INPUT_ENDED);
     let on = scope.root_nanbox_f64(boolean(true));
     let off = scope.root_nanbox_f64(boolean(false));
     let one = scope.root_nanbox_f64(1.0);
@@ -572,7 +572,7 @@ extern "C" fn async_function_final(
     let state = captured(&scope, closure, 0);
     let settled = captured(&scope, closure, 1);
     let callback = scope.root_nanbox_f64(callback);
-    rooted_array_set(&state, FINALIZED, boolean(true));
+    rooted_array_set(&state, INPUT_ENDED, boolean(true));
     let wait = rooted_closure(
         &scope,
         crate::fn_info!(wait_for_settled, 0),
@@ -626,7 +626,7 @@ extern "C" fn function_fulfilled(
     }
     let scope = RuntimeHandleScope::new();
     let state = captured(&scope, closure, 0);
-    if !is_true(&state, FINALIZED) {
+    if !is_true(&state, INPUT_ENDED) {
         // It takes no more input: who writes it must know.
         let error = abort_error();
         destroy_stream(rooted_array_at(&state, STAGE_DUPLEX), error);
