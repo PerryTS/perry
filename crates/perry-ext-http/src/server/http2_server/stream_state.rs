@@ -177,11 +177,12 @@ impl StreamState {
     }
 
     /// The tail of the writable side runs now. Data the transport took also
-    /// ended a server stream, which is then closed for its callbacks.
+    /// ended a server stream whose peer is done, which is then closed for its
+    /// callbacks.
     pub(crate) fn finish(&mut self) -> bool {
         match self.writable {
             Writable::Ending => {}
-            Writable::Flushing if self.client => {}
+            Writable::Flushing if self.client || self.transport == Transport::Live => {}
             Writable::Flushing => self.life = self.life.max(Life::Closed),
             _ => return false,
         }
@@ -232,11 +233,20 @@ mod tests {
     fn a_finished_stream_is_closed_for_its_own_callbacks() {
         let mut state = StreamState::new();
         state.end(true);
+        state.report(Transport::Done);
         assert!(state.finish());
         assert_eq!(state.close(2), None);
         let destroy = state.destroy().unwrap();
         assert!(!destroy.sets_code && !destroy.fails && !destroy.aborts);
         assert!(!state.finish());
+    }
+
+    #[test]
+    fn an_answer_before_the_body_leaves_the_stream_open() {
+        let mut state = StreamState::new();
+        state.end(true);
+        assert!(state.finish());
+        assert_eq!(state.life(), Life::Open);
     }
 
     #[test]

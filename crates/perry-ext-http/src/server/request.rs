@@ -1,9 +1,9 @@
 //! `IncomingMessage` — the Node.js Readable stream returned to a
-//! `(req, res) => …` server handler. The whole body is buffered before the
-//! handler is dispatched: [`arrive_body`] and [`arrive_end`] hand it over as one
-//! chunk once the listeners of the request have run. From there an HTTP/2
-//! request is node's `Readable`, function by function
-//! (`lib/internal/streams/readable.js`).
+//! `(req, res) => …` server handler. What came of the body before the handler
+//! ran is one chunk: [`arrive_body`] and [`arrive_end`] hand it over once the
+//! listeners of the request have run. The rest of an open HTTP/2 body follows
+//! through [`arrive_data`]. From there an HTTP/2 request is node's `Readable`,
+//! function by function (`lib/internal/streams/readable.js`).
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -12,6 +12,7 @@ use perry_ffi::{
 };
 
 use crate::response_headers::is_single_value_header;
+use crate::server::http2_server::client_stream::READ_AHEAD;
 use crate::server::types::{jsvalue_to_owned_string, read_string_header, PTR_MASK, STRING_TAG};
 
 /// Per-request handle backing `IncomingMessage` JS-side. Stored in
@@ -32,13 +33,10 @@ pub struct IncomingMessage {
     /// The `http2` compat API's request: its prototype is
     /// `Http2ServerRequest.prototype` (#13802).
     pub(crate) http2_compat: bool,
-    /// Fully-buffered request body. Phase 1 collects the entire body
-    /// before invoking the user handler, so Readable-stream consumers
-    /// can drain it on a single tick.
+    /// The body that came and was not dropped as read yet.
     pub body_bytes: Vec<u8>,
     /// The body was still arriving when the handler was dispatched: its
-    /// connection pushes the rest as it is decoded, and `body_bytes` stays
-    /// empty.
+    /// connection pushes the rest as it is decoded.
     pub(crate) body_open: bool,
     /// True once `'end'` has been emitted (or would have been —
     /// on a 0-listener request, body is implicitly complete).
@@ -74,7 +72,7 @@ pub struct IncomingMessage {
     wanted: usize,
     /// `read()` ran. Node's compat request takes nothing from its stream
     /// before that; `waiting` is what came until then.
-    pulled: bool,
+    pub(crate) pulled: bool,
     waiting: Vec<fn(i64)>,
     /// Node's `readableFlowing`: `None` until something chooses.
     pub(crate) flowing: Option<bool>,
@@ -316,6 +314,11 @@ impl IncomingMessage {
                 }
             }
         }
+    }
+
+    /// Whether nothing asked for the body yet.
+    pub(crate) fn is_untouched(&self) -> bool {
+        !self.pulled && self.flowing.is_none()
     }
 
     /// Whether another reader, its stream, holds the body until this one asks.
@@ -586,11 +589,33 @@ pub extern "C" fn js_node_http_im_trailers_json(handle: i64) -> *mut StringHeade
     alloc_string(&s).as_raw()
 }
 
-/// `req.rawTrailers` — flat original-case trailer list. Trailers are not
-/// collected yet, so this is currently the Node-compatible empty array.
+/// `req.rawTrailers` — flat trailer list.
 #[unsafe(no_mangle)]
-pub extern "C" fn js_node_http_im_raw_trailers_json(_handle: i64) -> *mut StringHeader {
-    alloc_string("[]").as_raw()
+pub extern "C" fn js_node_http_im_raw_trailers_json(handle: i64) -> *mut StringHeader {
+    let flat: Vec<&str> = message(handle)
+        .into_iter()
+        .flat_map(|im| &im.raw_trailers)
+        .flat_map(|(name, value)| [name.as_str(), value.as_str()])
+        .collect();
+    let s = serde_json::to_string(&flat).unwrap_or_else(|_| "[]".to_string());
+    alloc_string(&s).as_raw()
+}
+
+/// The trailers of an HTTP/2 request, for `reader` or the compat request that
+/// it feeds.
+pub(crate) fn set_trailers(reader: i64, block: &[(String, String)]) {
+    let feeds = message(reader).map_or(0, |im| im.feeds);
+    let Some(im) = message_mut(if feeds != 0 { feeds } else { reader }) else {
+        return;
+    };
+    im.raw_trailers = block.to_vec();
+    for (name, value) in block {
+        let known = im.trailers.entry(name.clone()).or_default();
+        if !known.is_empty() {
+            known.push_str(", ");
+        }
+        known.push_str(value);
+    }
 }
 
 /// `req.trailersDistinct` — lowercase trailer keys mapped to arrays.
@@ -804,8 +829,12 @@ pub unsafe fn js_node_http_im_pipe(handle: i64, dest: f64, options: f64) -> f64 
         || perry_ffi::object_field_by_name(options, "end").bits()
             != crate::server::types::TAG_FALSE;
     let listener = |info: &'static perry_ffi::JsFunctionInfo| {
-        let closure = perry_ffi::alloc_closure(info, 1);
-        unsafe { perry_ffi::set_closure_capture_f64(closure, 0, dest.get()) };
+        let closure = perry_ffi::alloc_closure(info, 3);
+        unsafe {
+            perry_ffi::set_closure_capture_f64(closure, 0, dest.get());
+            perry_ffi::set_closure_capture_f64(closure, 1, handle_to_pointer_f64(handle));
+            perry_ffi::set_closure_capture_f64(closure, PIPE_WAITS, 0.0);
+        }
         scope.root_addr(closure as i64)
     };
     let write =
@@ -833,14 +862,50 @@ pub unsafe fn js_node_http_im_pipe(handle: i64, dest: f64, options: f64) -> f64 
     dest.get()
 }
 
+/// The capture of [`pipe_write`] that says its `'drain'` is awaited.
+const PIPE_WAITS: u32 = 2;
+
 unsafe extern "C" fn pipe_write(
     closure: *const RawClosureHeader,
     _: perry_ffi::JsThis,
     chunk: f64,
 ) -> f64 {
+    let scope = perry_ffi::TransientRootScope::enter();
+    let write = scope.root_addr(closure as i64);
+    let write = || write.get() as *mut RawClosureHeader;
     unsafe {
-        let dest = perry_ffi::closure_capture_f64(closure, 0);
-        crate::client_events::forward_pipe_write_value(dest, chunk);
+        let dest = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 0));
+        let below = crate::client_events::forward_pipe_write_value(dest.get(), chunk);
+        if below.to_bits() == crate::server::types::TAG_FALSE {
+            let source = perry_ffi::closure_capture_f64(write(), 1);
+            js_node_http_im_pause((source.to_bits() & PTR_MASK) as i64);
+            if perry_ffi::closure_capture_f64(write(), PIPE_WAITS) == 0.0 {
+                perry_ffi::set_closure_capture_f64(write(), PIPE_WAITS, 1.0);
+                let info =
+                    perry_ffi::js_function_info!(pipe_drain, 0; with_flags(perry_ffi::FN_BUILTIN));
+                let drain = scope.root_addr(perry_ffi::alloc_closure(info, 1) as i64);
+                perry_ffi::set_closure_capture_f64(
+                    drain.get() as *mut RawClosureHeader,
+                    0,
+                    handle_to_pointer_f64(write() as i64),
+                );
+                crate::client_events::once_pipe_drain(
+                    dest.get(),
+                    handle_to_pointer_f64(drain.get()),
+                );
+            }
+        }
+    }
+    f64::from_bits(crate::server::types::TAG_UNDEFINED)
+}
+
+unsafe extern "C" fn pipe_drain(closure: *const RawClosureHeader, _: perry_ffi::JsThis) -> f64 {
+    unsafe {
+        let write = perry_ffi::closure_capture_f64(closure, 0).to_bits() & PTR_MASK;
+        let write = write as *mut RawClosureHeader;
+        perry_ffi::set_closure_capture_f64(write, PIPE_WAITS, 0.0);
+        let source = perry_ffi::closure_capture_f64(write, 1);
+        js_node_http_im_resume((source.to_bits() & PTR_MASK) as i64);
     }
     f64::from_bits(crate::server::types::TAG_UNDEFINED)
 }
@@ -1243,6 +1308,7 @@ fn read(handle: i64, size: f64) -> f64 {
             if im.h2_stream != 0 {
                 crate::server::http2_server::client_stream::grant(im.h2_stream);
             }
+            draw(handle);
         } else if length == 0 {
             schedule_end(handle);
         }
@@ -1262,13 +1328,40 @@ fn read(handle: i64, size: f64) -> f64 {
     if stream != 0 {
         crate::server::http2_server::client_stream::grant(stream);
     }
+    draw(handle);
     if let Some(im) = message(handle).filter(|im| im.h2_stream == 0 || !is_silent(im)) {
-        if message(im.feeds).is_some_and(|reader| reader.pulled) {
-            arrive_body(im.feeds);
+        match message(im.feeds).filter(|reader| reader.pulled) {
+            Some(reader) if reader.body_open => {
+                let undefined = f64::from_bits(crate::server::types::TAG_UNDEFINED);
+                let piece = crate::client_incoming_read::unshift_bytes(chunk.get(), undefined);
+                feed(handle, im.feeds, &piece.unwrap_or_default());
+            }
+            Some(_) => arrive_body(im.feeds),
+            None => {}
         }
         emit_event(handle, "data", || [chunk.get()]);
     }
     chunk.get()
+}
+
+/// `source`, the reader of a stream, gives a piece to its compat request, which
+/// stops it when it has enough.
+fn feed(source: i64, compat: i64, piece: &[u8]) {
+    arrive_data(compat, piece);
+    if message(compat).is_some_and(|reader| !reader.wants_more(READ_AHEAD)) {
+        js_node_http_im_pause(source);
+    }
+}
+
+/// Node's `_read` of a compat request: the stream that [`feed`] stopped goes on.
+fn draw(handle: i64) {
+    let short =
+        |im: &&IncomingMessage| im.body_open && im.pulled && !im.ended && im.wants_more(READ_AHEAD);
+    let source = message(handle).filter(short).and_then(source_of);
+    let stopped = |source: &i64| message(*source).is_some_and(|im| im.flowing == Some(false));
+    if let Some(source) = source.filter(stopped) {
+        next_tick(source, |source| js_node_http_im_resume(source));
+    }
 }
 
 /// What an iterator reads next. The body is here as a whole, so this cuts it
@@ -1412,11 +1505,17 @@ pub(crate) fn arrive_data(handle: i64, bytes: &[u8]) {
     if crate::server::http2_server::server_stream::is_closed(im.h2_stream) {
         return;
     }
+    let feeds = message(im.feeds).is_some_and(|reader| reader.pulled);
+    let listens = im.has_listeners("data");
+    if feeds && im.flowing == Some(true) && !listens && im.encoding.is_none() && im.unread() == 0 {
+        // Nobody else reads it.
+        return feed(handle, im.feeds, bytes);
+    }
     im.push_data(bytes);
     if im.unread() == 0 {
         return;
     }
-    if im.flowing == Some(true) && im.has_listeners("data") {
+    if im.flowing == Some(true) && (feeds || listens) {
         read(handle, f64::NAN);
     } else if im.need_readable {
         emit_readable(handle);
@@ -1426,7 +1525,7 @@ pub(crate) fn arrive_data(handle: i64, bytes: &[u8]) {
 /// `copy` belongs to a stream made after the body of `request` came: it has
 /// what nobody asked for yet.
 pub(crate) fn catch_up(copy: i64, request: i64) {
-    let Some(im) = message(request) else {
+    let Some(im) = message(request).filter(|im| !im.body_open) else {
         return;
     };
     let (came, taken, ended) = (im.waiting.clone(), im.arrived, im.ended);

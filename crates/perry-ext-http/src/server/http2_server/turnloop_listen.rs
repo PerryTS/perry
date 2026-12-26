@@ -10,11 +10,6 @@ use perry_ext_net::listen_args::ListenTarget;
 
 use super::{Http2SecureServer, Http2SettingsState};
 
-/// Node's `maxSessionMemory`, in MB. The receive window is not reopened past
-/// this much buffered, undispatched body — see `turnloop_h2::stream`'s
-/// flow-control policy.
-const DEFAULT_MAX_SESSION_MEMORY_MB: usize = 10;
-
 /// Where an HTTP/2 server listens.
 #[derive(Clone)]
 pub(super) struct H2Target {
@@ -109,7 +104,6 @@ pub(super) fn try_listen_on_turnloop(server_handle: i64, target: &H2Target) -> H
         tls,
         allow_http1,
         settings,
-        DEFAULT_MAX_SESSION_MEMORY_MB * 1024 * 1024,
         reuse_port,
         no_delay,
     ) {

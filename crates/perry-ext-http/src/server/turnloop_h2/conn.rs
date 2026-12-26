@@ -239,11 +239,6 @@ pub(crate) struct H2Conn {
     pub(crate) alpn: Option<Vec<u8>>,
     pub(crate) peer_address: String,
     pub(crate) peer_port: u16,
-    /// Undispatched inbound body bytes held by this connection — the quantity
-    /// `maxSessionMemory` bounds, and the only thing that stops the receive
-    /// window from being reopened eagerly.
-    pub(crate) buffered: usize,
-    pub(crate) max_session_memory: usize,
     pub(crate) timer: Timer,
     pub(crate) draining: bool,
     pub(crate) closing: bool,
@@ -611,9 +606,7 @@ pub(crate) fn connect_client(
         // connect's error reports it.
         peer_address: host.to_string(),
         peer_port: port,
-        buffered: 0,
         // Node's `maxSessionMemory` default, in bytes.
-        max_session_memory: 10 * 1024 * 1024,
         timer: Timer::None,
         draining: false,
         closing: false,
@@ -1572,8 +1565,6 @@ mod prescan_tests {
             alpn: None,
             peer_address: String::new(),
             peer_port: 0,
-            buffered: 0,
-            max_session_memory: 10 * 1024 * 1024,
             timer: Timer::None,
             draining: false,
             closing: false,

@@ -266,17 +266,17 @@ pub(crate) enum Http2PendingEvent {
         session_handle: i64,
     },
     /// A header block, by the name of its event.
-    ClientHeaders {
+    StreamHeaders {
         stream_handle: i64,
         event: &'static str,
         headers: Vec<(String, String)>,
         flags: u32,
     },
-    ClientData {
+    StreamData {
         stream_handle: i64,
         body: Vec<u8>,
     },
-    ClientEnd {
+    StreamEnd {
         stream_handle: i64,
         /// It ended with a header block.
         bodyless: bool,
@@ -293,8 +293,8 @@ pub(crate) enum Http2PendingEvent {
     StreamWritten {
         stream_handle: i64,
     },
-    /// The transport took the whole request.
-    ClientSent {
+    /// The transport took all that `end()` left, before the peer's side ended.
+    StreamSent {
         stream_handle: i64,
     },
     /// The peer reset the stream, or its session ended.
@@ -374,6 +374,34 @@ pub(crate) fn push_h2_event(event: Http2PendingEvent) {
     }
     // It latches for this thread's own next wait.
     perry_ffi::notify_main_thread();
+}
+
+/// A piece of the body of `stream_handle`. One that `joins` goes with the piece
+/// before it when nothing came in between.
+pub(crate) fn push_stream_data(stream_handle: i64, body: Vec<u8>, joins: bool) {
+    let agent = perry_ffi::agent_post::current_agent();
+    if let Some((
+        owner,
+        Http2PendingEvent::StreamData {
+            stream_handle: last,
+            body: held,
+        },
+    )) = H2_PENDING_EVENTS
+        .lock()
+        .ok()
+        .filter(|_| joins)
+        .as_mut()
+        .and_then(|q| q.last_mut())
+        && *owner == agent
+        && *last == stream_handle
+    {
+        held.extend_from_slice(&body);
+        return;
+    }
+    push_h2_event(Http2PendingEvent::StreamData {
+        stream_handle,
+        body,
+    });
 }
 
 pub(crate) fn empty_object_value() -> f64 {

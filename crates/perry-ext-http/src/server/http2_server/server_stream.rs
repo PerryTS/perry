@@ -41,6 +41,12 @@ pub(crate) fn attach_exchange(stream_handle: i64, request: i64, response: i64, s
         im.end_unseen = im.bodyless;
         im.feeds = if copy != 0 { request } else { 0 };
     }
+    // The pieces of an open body reach the compat request through its stream.
+    let compat = get_handle_mut::<IncomingMessage>(request).filter(|im| copy != 0 && im.body_open);
+    if let Some(im) = compat {
+        im.body_bytes = Vec::new();
+        im.arrived = true;
+    }
     if let Some(stream) = get_handle_mut::<Http2StreamHandle>(stream_handle) {
         stream.exchange = Some(StreamExchange {
             request: reads,
@@ -603,9 +609,11 @@ enum Step {
     Destroy,
     /// Send the head that waited for what follows it.
     Flush,
+    /// Close the stream of an answered request that nobody read.
+    CloseUnread,
 }
 
-const STEPS: [Step; 10] = [
+const STEPS: [Step; 11] = [
     Step::Written,
     Step::Error,
     Step::Finish,
@@ -616,6 +624,7 @@ const STEPS: [Step; 10] = [
     Step::Timeout,
     Step::Destroy,
     Step::Flush,
+    Step::CloseUnread,
 ];
 
 fn tick(handle: i64, step: Step, error: Option<f64>) {
@@ -784,6 +793,7 @@ unsafe extern "C" fn stream_turn(
         // Of a response, which a server without streams has too.
         Step::Timeout => emit_timeout(handle),
         Step::Destroy => destroy(handle, error, None),
+        Step::CloseUnread => close(handle, 0),
         Step::Flush => {
             if let Some((target, _)) = turnloop_target_of_stream(handle) {
                 crate::server::turnloop_h2::conn::flush_id(target);
@@ -878,7 +888,7 @@ pub(crate) fn drained(handle: i64) {
     written(handle, response);
 }
 
-/// The transport has all that a client's `end()` left to send.
+/// The transport has all that `end()` left to send, and the peer's side is open.
 pub(super) fn sent(handle: i64) {
     let response = exchange_of(handle).map_or(0, |exchange| exchange.response);
     if state_of(handle).is_some_and(|state| state.writable() == Writable::Flushing) {
@@ -915,6 +925,21 @@ fn finish(handle: i64, response: i64) {
         reset(handle, code as u32);
         tick(handle, Step::Later, None);
     }
+    // Node's `kMaybeDestroy`: an answered request that nobody reads is over.
+    if is_unread(handle) {
+        let scope = perry_ffi::TransientRootScope::enter();
+        let close = scope.root_addr(step_closure(handle, Step::CloseUnread, None));
+        perry_ffi::native_stream::queue_immediate(handle_to_pointer_f64(close.get()));
+    }
+}
+
+/// Whether the peer still sends a body that the program never asked for.
+fn is_unread(handle: i64) -> bool {
+    let waits = |state: StreamState| {
+        !state.client && state.life() == Life::Open && state.transport() == Transport::Live
+    };
+    state_of(handle).is_some_and(waits)
+        && get_handle::<IncomingMessage>(reader(handle)).is_some_and(|im| im.is_untouched())
 }
 
 /// Take the stream as far as its transport allows. Node does this from the
