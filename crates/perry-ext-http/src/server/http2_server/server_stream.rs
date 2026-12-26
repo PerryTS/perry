@@ -821,6 +821,8 @@ unsafe extern "C" fn stream_turn(
         // Of a response, which a server without streams has too.
         Step::Timeout => emit_timeout(handle),
         Step::Destroy => destroy(handle, error, None),
+        // The program can ask for the body in the ticks before this one.
+        Step::CloseUnread if !is_untouched(handle) => {}
         Step::CloseUnread => close(handle, 0),
         Step::Flush => {
             if let Some((target, _)) = turnloop_target_of_stream(handle) {
@@ -966,8 +968,11 @@ fn is_unread(handle: i64) -> bool {
     let waits = |state: StreamState| {
         !state.client && state.life() == Life::Open && state.transport() == Transport::Live
     };
-    state_of(handle).is_some_and(waits)
-        && get_handle::<IncomingMessage>(reader(handle)).is_some_and(|im| im.is_untouched())
+    state_of(handle).is_some_and(waits) && is_untouched(handle)
+}
+
+fn is_untouched(handle: i64) -> bool {
+    get_handle::<IncomingMessage>(reader(handle)).is_some_and(|im| im.is_untouched())
 }
 
 /// Take the stream as far as its transport allows. Node does this from the
