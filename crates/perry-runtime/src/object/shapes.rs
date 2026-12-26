@@ -38,6 +38,7 @@ pub(crate) use layout_registration::{
 
 #[path = "shapes_spread.rs"]
 mod shapes_spread;
+pub(crate) use shapes_spread::shapes_minted;
 
 #[path = "shapes_keys.rs"]
 mod shapes_keys;
@@ -47,7 +48,7 @@ pub(crate) use shapes_keys::ShapeKeys;
 mod shapes_test_hooks;
 #[cfg(test)]
 pub(crate) use shapes_test_hooks::{
-    shape_is_retired, test_descriptor_for_retained_word, test_record_count,
+    retire_layout, shape_is_retired, test_descriptor_for_retained_word, test_record_count,
     test_region_rows_per_page, test_row_committed, test_worker_seed_len,
 };
 
@@ -155,7 +156,7 @@ pub(crate) use shapes_store::ConstFnSlotInfo;
 ))]
 use shapes_store::DYNAMIC_BASE_ROWS;
 pub(crate) use shapes_store::PERRY_EMPTY_SHAPE_DIR;
-pub(crate) use shapes_store::{agent_commit_hot_addr, agent_shape_dir_hot_addr};
+pub(crate) use shapes_store::{agent_commit_hot_addr, agent_shape_dir_hot_addr, SpreadStep};
 use shapes_store::{
     IdList, ShapeRecord, ShapeSlab, RECORD_FLAG_BIRTH_OWNER, RECORD_FLAG_CACHE_CARRIER,
     RECORD_FLAG_CARRIED_SEEN, RECORD_FLAG_EXTERNAL_CARRIER, RECORD_FLAG_FACTS_INDEXED,

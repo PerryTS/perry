@@ -1,5 +1,6 @@
 //! Scalar weak edges owned by the shape: reverse key-add and forward integrity.
 //! Neither kind roots a target. Every publisher resolves the live IDs.
+use super::extras::{SpreadEdge, SpreadStep, SPREAD_EDGES};
 use super::*;
 
 use crate::codegen_abi::LayoutWord;
@@ -172,6 +173,50 @@ impl ShapeRecord {
                 .collect();
         }
         steps.fill_last[position as usize].store(target.0, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// The word of the weak spread edge (`ShapeSteps::spreads`).
+    #[inline]
+    pub(in super::super) fn spread_target(&self, step: SpreadStep) -> Option<LayoutWord> {
+        if !self.has_boxed_extras() {
+            return None;
+        }
+        // SAFETY: this live record owns the extension.
+        let steps = unsafe { &*self.extras_ptr() }.steps.as_ref()?;
+        steps
+            .spreads
+            .iter()
+            .find(|edge| edge.owner == self.layout_word.0 && edge.step == step)
+            .map(|edge| LayoutWord(edge.target))
+    }
+
+    /// Write the weak spread edge. Edges whose layouts are gone make room.
+    #[cold]
+    #[inline(never)]
+    pub(in super::super) fn note_spread_target(&mut self, step: SpreadStep, target: LayoutWord) {
+        if !self.has_boxed_extras() {
+            let parent = self.rollback_parent();
+            self.extras = new_extras(&[], &[]);
+            self.note_rollback_parent(parent);
+        }
+        let present = |word| ShapeSlab::agent_record_for_word_present(LayoutWord(word)).is_some();
+        // SAFETY: this live record owns the extension.
+        let extras = unsafe { &mut *self.extras_ptr() };
+        let owner = self.layout_word.0;
+        let spreads = &mut extras.steps.get_or_insert_with(Box::default).spreads;
+        spreads.retain(|edge| {
+            edge.owner == owner
+                && present(edge.target)
+                && (edge.step.prefix == 0 || present(edge.step.prefix))
+                && edge.step != step
+        });
+        if spreads.len() < SPREAD_EDGES {
+            spreads.push(SpreadEdge {
+                owner,
+                step,
+                target: target.0,
+            });
+        }
     }
 
     pub(in super::super) fn integrity_target(&self, level: usize) -> LayoutWord {

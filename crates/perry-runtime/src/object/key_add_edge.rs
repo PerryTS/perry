@@ -313,7 +313,7 @@ unsafe fn stamp(
 /// The header store made an old-generation `obj` a carrier of `target`.
 #[cold]
 #[inline(never)]
-unsafe fn note_old_carrier(target: LayoutWord, keys: u64) {
+pub(in crate::object) unsafe fn note_old_carrier(target: LayoutWord, keys: u64) {
     use crate::object::shapes;
     shapes::note_old_generation_carrier(shapes::shape_record_of_receiver(target.0));
     shapes::note_shape_carrier_candidate(keys);

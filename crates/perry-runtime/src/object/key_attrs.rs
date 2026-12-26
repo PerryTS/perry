@@ -2062,8 +2062,7 @@ pub(crate) const ENUM_INTERNAL_KEY: u32 = 1 << 10;
 /// of the table's keys decodes each name. ORed with no decode by the general
 /// insert (`overflow::insert_key_bits`: any key may arrive there; a per-key
 /// decode on the insert cost tssrc +0.17%) and by a table born from a
-/// non-empty layout (`overflow::ensure_adding`).
-/// A spread's table birth (`spread::table_born`) ORs it once. The plain
+/// non-empty layout (`overflow::ensure_adding`). The plain
 /// append (`overflow::append_plain`) writes none: its admission
 /// (`layout_probe::table_add_admitted`) refuses non-strings and every hidden
 /// name. User names such as `_x` or `#y` are ordinary enumerable keys.
