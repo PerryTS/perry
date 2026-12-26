@@ -102,17 +102,9 @@ pub extern "C" fn js_worker_threads_process_pending() -> i32 {
                     .get(&worker_id)
                     .map(|worker| worker.data_port);
                 if let Some(message) = lease.and_then(port_transport::receive) {
-                    let scope = perry_runtime::gc::RuntimeHandleScope::new();
-                    let (data, ports) =
-                        unsafe { perry_runtime::thread::deserialize_message(&message, true) };
-                    let data = scope.root_nanbox_u64(data);
-                    let ports = scope.root_nanbox_u64(ports);
-                    dispatch_worker_event_with_ports(
-                        worker_id,
-                        "message",
-                        Some(data.get_nanbox_f64()),
-                        Some(ports.get_nanbox_f64()),
-                    );
+                    let (name, data, ports) =
+                        unsafe { perry_runtime::thread::deserialize_message_event(&message, true) };
+                    dispatch_worker_event_with_ports(worker_id, name, Some(data), Some(ports));
                     processed += 1;
                 }
             }
@@ -282,9 +274,8 @@ fn dispatch_worker_event_with_ports(
         (worker.object_bits, callbacks, worker.async_resources)
     };
 
-    // Web-style `addEventListener` listeners receive a `MessageEvent` wrapper
-    // (with `.data`) for "message" events; Node-style `on` listeners receive the
-    // raw payload. Lazily build the event object only if a web listener exists.
+    // Web listeners receive a MessageEvent; Node listeners receive its data.
+    let is_message = matches!(event, "message" | "messageerror");
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let ports = ports.map(|ports| scope.root_nanbox_f64(ports));
     let object_h = scope.root_nanbox_f64(f64::from_bits(object_bits));
@@ -322,16 +313,14 @@ fn dispatch_worker_event_with_ports(
         listened |= property_handler.is_some();
         let needs_event = property_handler.is_some() || callbacks.iter().any(|(_, web, _)| *web);
         let event_handle = if needs_event {
-            let data = (event == "message")
-                .then(|| arg_handle.as_ref().map(|h| h.get_nanbox_f64()))
-                .flatten();
-            let ev = if let (Some(data), Some(ports)) = (data, ports.as_ref()) {
-                perry_runtime::event_target_hook_slots::message_event_with_ports(
-                    data,
+            let ev = if let (Some(data), Some(ports)) = (arg_handle.as_ref(), ports.as_ref()) {
+                perry_runtime::event_target_hook_slots::named_message_event(
+                    event,
+                    data.get_nanbox_f64(),
                     ports.get_nanbox_f64(),
                 )
             } else {
-                event_object(event, object_h.get_nanbox_f64().to_bits(), data)
+                event_object(event, object_h.get_nanbox_f64().to_bits(), None)
             };
             Some(scope.root_nanbox_f64(ev))
         } else {
@@ -339,7 +328,7 @@ fn dispatch_worker_event_with_ports(
         };
 
         if let (Some(callback_h), Some(event_h)) = (property_handler, event_handle.as_ref()) {
-            let call = if event == "message" {
+            let call = if is_message {
                 call_message_callback1
             } else {
                 call_callback1
@@ -377,7 +366,7 @@ fn dispatch_worker_event_with_ports(
             };
             let returned = run_host_callback(|| {
                 if let Some(arg) = call_arg {
-                    if web_event && event == "message" {
+                    if web_event && is_message {
                         call_message_callback1(
                             callback_h.get_nanbox_f64().to_bits(),
                             object_h.get_nanbox_f64().to_bits(),

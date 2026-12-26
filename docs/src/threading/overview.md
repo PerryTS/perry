@@ -70,7 +70,16 @@ termination or reload control.
 
 `postMessage`, `workerData` and `structuredClone` share the clone transaction.
 Graph aliases, cycles, Map/Set references and transferred buffer views retain
-identity. Admission and serialization must succeed before any port ownership or
+identity. Copying or transferring a resizable `ArrayBuffer` preserves its
+`maxByteLength`. Views with an omitted length follow the receiver's resizes;
+views with an explicit length keep that length.
+
+An out-of-bounds view raises `DataCloneError` before transfer. If a later
+getter shrinks a transferred buffer past a view already serialized, the
+sender detaches and the read fails. Synchronous reads throw `Error`;
+asynchronous port and Worker listeners receive `messageerror`.
+
+Admission and serialization must succeed before any port ownership or
 buffer backing moves. A getter's successful nested transfer remains committed
 when an outer transfer fails.
 

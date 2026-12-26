@@ -1,8 +1,8 @@
 //! Event-loop pump for `MessageChannel` / `BroadcastChannel` inboxes.
 //!
 use super::{
-    call_callback1, call_message_callback1, deserialize_nanbox_on_current_thread, event_object,
-    EventListener, SerializedValue, BROADCAST_CHANNELS, CLOSING_PORTS, MESSAGE_PORTS,
+    call_callback1, call_message_callback1, event_object, EventListener, SerializedValue,
+    BROADCAST_CHANNELS, CLOSING_PORTS, MESSAGE_PORTS,
 };
 
 /// While a port dispatches, only its own queue drains; otherwise a port is due
@@ -120,63 +120,45 @@ fn process_message_ports(active: &mut Option<(u64, super::port_transport::Dispat
                 let global = (global_handler.is_some()
                     || event_cbs.iter().any(|(_, global)| *global))
                 .then(|| scope.root_nanbox_f64(perry_runtime::object::js_get_global_this()));
-                let (value, ports) =
-                    unsafe { perry_runtime::thread::deserialize_message(&dispatch.msg, true) };
-                let value = scope.root_nanbox_u64(value);
-                let ports = scope.root_nanbox_u64(ports);
-                // The port's own listeners in registration order: node-style
-                // ones get the value, the others (`onmessage` among them) a
-                // MessageEvent (node's kHybridDispatch).
-                let make_event = || {
-                    perry_runtime::event_target_hook_slots::node_message_event(
-                        value.get_nanbox_f64(),
-                        Some(ports.get_nanbox_f64()),
-                    )
-                };
-                let message_type = scope.root_nanbox_f64(perry_runtime::value::js_nanbox_string(
-                    perry_runtime::string::js_string_from_bytes(b"message".as_ptr(), 7) as i64,
-                ));
-                perry_runtime::event_target_hook_slots::hybrid_dispatch(
-                    perry_runtime::value::js_nanbox_get_pointer(target.get_nanbox_f64())
-                        as *mut perry_runtime::ObjectHeader,
-                    message_type.get_nanbox_f64(),
-                    value.get_nanbox_f64(),
-                    &make_event,
-                );
-                let global_event = global.as_ref().map(|_| {
-                    let event = perry_runtime::event_target_hook_slots::message_event_with_ports(
-                        value.get_nanbox_f64(),
-                        ports.get_nanbox_f64(),
-                    );
-                    scope.root_nanbox_f64(event)
-                });
-                if !event_cbs.is_empty() {
-                    let event = perry_runtime::event_target_hook_slots::node_message_event(
-                        value.get_nanbox_f64(),
-                        Some(ports.get_nanbox_f64()),
-                    );
-                    let event = scope.root_nanbox_f64(event);
-                    for (callback, is_global) in event_cbs {
-                        let (receiver, event) = if is_global {
-                            (global.as_ref().unwrap(), global_event.as_ref().unwrap())
-                        } else {
-                            (&target, &event)
-                        };
+                if let Some((value, ports)) = unsafe {
+                    perry_runtime::messaging::dispatch_port_message(&scope, &target, &dispatch.msg)
+                } {
+                    let global_event = global.as_ref().map(|_| {
+                        let event =
+                            perry_runtime::event_target_hook_slots::message_event_with_ports(
+                                value.get_nanbox_f64(),
+                                ports.get_nanbox_f64(),
+                            );
+                        scope.root_nanbox_f64(event)
+                    });
+                    if !event_cbs.is_empty() {
+                        let event = perry_runtime::event_target_hook_slots::node_message_event(
+                            value.get_nanbox_f64(),
+                            Some(ports.get_nanbox_f64()),
+                        );
+                        let event = scope.root_nanbox_f64(event);
+                        for (callback, is_global) in event_cbs {
+                            let (receiver, event) = if is_global {
+                                (global.as_ref().unwrap(), global_event.as_ref().unwrap())
+                            } else {
+                                (&target, &event)
+                            };
+                            call_message_callback1(
+                                callback.get_nanbox_f64().to_bits(),
+                                receiver.get_nanbox_f64().to_bits(),
+                                event.get_nanbox_f64(),
+                            );
+                        }
+                    }
+                    if let (Some(handler), Some(global), Some(event)) =
+                        (global_handler, global, global_event)
+                    {
                         call_message_callback1(
-                            callback.get_nanbox_f64().to_bits(),
-                            receiver.get_nanbox_f64().to_bits(),
+                            handler.get_nanbox_f64().to_bits(),
+                            global.get_nanbox_f64().to_bits(),
                             event.get_nanbox_f64(),
                         );
                     }
-                }
-                if let (Some(handler), Some(global), Some(event)) =
-                    (global_handler, global, global_event)
-                {
-                    call_message_callback1(
-                        handler.get_nanbox_f64().to_bits(),
-                        global.get_nanbox_f64().to_bits(),
-                        event.get_nanbox_f64(),
-                    );
                 }
                 if let Some(ids) = async_ids {
                     perry_runtime::async_hook_slots::leave_resource_scope(ids.async_id);
@@ -230,8 +212,10 @@ pub extern "C" fn js_worker_threads_channels_process_pending() -> i32 {
         };
         let scope = perry_runtime::gc::RuntimeHandleScope::new();
         let target = scope.root_nanbox_f64(f64::from_bits(target_bits));
-        let value = f64::from_bits(unsafe { deserialize_nanbox_on_current_thread(&msg) });
-        let event = perry_runtime::event_target_hook_slots::node_message_event(value, None);
+        let (name, data, ports) =
+            unsafe { perry_runtime::thread::deserialize_message_event(&msg, false) };
+        let event =
+            perry_runtime::event_target_hook_slots::named_node_message_event(name, data, ports);
         let event = scope.root_nanbox_f64(event);
         unsafe {
             perry_runtime::event_target_hook_slots::dispatch_event(

@@ -139,7 +139,12 @@ impl Backing {
     }
 
     pub(crate) unsafe fn copy(data: *const u8, length: u32) -> Self {
-        let backing = Self::uninit(length);
+        Self::copy_with_capacity(data, length, length)
+    }
+
+    unsafe fn copy_with_capacity(data: *const u8, length: u32, capacity: u32) -> Self {
+        assert!(length <= capacity);
+        let backing = Self::uninit(capacity);
         if length != 0 {
             std::ptr::copy_nonoverlapping(data, backing.data, length as usize);
         }
@@ -177,22 +182,34 @@ pub(crate) static LIVE_BACKINGS: std::sync::atomic::AtomicUsize =
 #[derive(Debug)]
 pub struct TransferredBacking {
     source: usize,
-    pub(crate) length: u32,
+    length: u32,
+    resizable: Option<super::ResizableInfo>,
     backing: Mutex<Option<Backing>>,
 }
 
 impl TransferredBacking {
-    pub(crate) fn pending(source: usize, length: u32) -> Self {
+    pub(crate) fn pending(source: usize) -> Self {
         Self {
             source,
-            length,
+            length: 0,
+            resizable: None,
             backing: Mutex::new(None),
         }
+    }
+
+    unsafe fn copy_bytes(&self, data: *const u8) -> Backing {
+        let capacity = self
+            .resizable
+            .map_or(self.length, |info| info.max_byte_length);
+        Backing::copy_with_capacity(data, self.length, capacity)
     }
 
     pub(crate) unsafe fn commit(&mut self) {
         let source = std::mem::replace(&mut self.source, 0);
         assert_ne!(source, 0);
+        // A getter later in the graph can resize the source before commit.
+        self.length = super::store::owner_byte_length(source) as u32;
+        self.resizable = super::resizable_info(source);
         let backing = super::header::take_owned_backing(source).unwrap_or_else(|| {
             // Inline and addon-owned stores cannot leave their original owner.
             // Move to native storage once, after successful clone validation.
@@ -200,25 +217,31 @@ impl TransferredBacking {
                 let bytes =
                     super::bytes::bytes(crate::value::js_nanbox_pointer(source as i64), scope)
                         .expect("validated transfer source");
-                Backing::copy(bytes.as_ptr(), self.length)
+                self.copy_bytes(bytes.as_ptr())
             })
         });
         #[cfg(test)]
         let backing = if super::bytes::b4_sabotage("transfer_copy") {
-            Backing::copy(backing.data(), self.length)
+            self.copy_bytes(backing.data())
         } else {
             backing
         };
         *self.backing.get_mut().unwrap() = Some(backing);
     }
 
-    pub(crate) fn take(&self) -> Backing {
+    pub(crate) fn take_buffer(&self) -> *mut super::BufferHeader {
         assert_eq!(self.source, 0, "uncommitted transfer cannot cross threads");
-        self.backing
+        let backing = self
+            .backing
             .lock()
             .unwrap()
             .take()
-            .expect("transfer already received")
+            .expect("transfer already received");
+        let buffer = super::buffer_adopt_backing(backing, self.length);
+        if let Some(info) = self.resizable {
+            super::set_resizable(buffer as usize, info);
+        }
+        buffer
     }
 }
 
@@ -227,10 +250,11 @@ impl Clone for TransferredBacking {
         assert_eq!(self.source, 0, "private writer state cannot be cloned");
         let guard = self.backing.lock().unwrap();
         let original = guard.as_ref().expect("transfer already received");
-        let backing = unsafe { Backing::copy(original.data(), self.length) };
+        let backing = unsafe { self.copy_bytes(original.data()) };
         Self {
             source: 0,
             length: self.length,
+            resizable: self.resizable,
             backing: Mutex::new(Some(backing)),
         }
     }
@@ -466,6 +490,29 @@ mod tests {
         );
         crate::buffer::detach_array_buffer(source as usize);
         assert_eq!(count(), before);
+    }
+
+    #[test]
+    fn resizable_transfer_moves_unpinned_storage_and_reserves_the_max_on_copy() {
+        let _guard = setup();
+        for pinned in [false, true] {
+            let source = crate::buffer::alloc_resizable_array_buffer(4, 8192);
+            let bits = JSValue::pointer(source.cast()).bits();
+            let _pin = pinned.then(|| crate::buffer::bytes::pin(f64::from_bits(bits)).unwrap());
+            let original = byte_address(source);
+            let message = unsafe { serialize_message(bits, &[source as usize], None).unwrap() };
+            let copy = message.clone();
+            for (packet, moved) in [(&message, !pinned), (&copy, false)] {
+                let bits = unsafe { deserialize_nanbox_on_current_thread(packet) };
+                let received = (bits & POINTER_MASK) as *const BufferHeader;
+                assert_eq!(byte_address(received) == original, moved);
+                assert_eq!(
+                    crate::buffer::resizable_max_byte_length(received as usize),
+                    Some(8192)
+                );
+                crate::buffer::detach_array_buffer(received as usize);
+            }
+        }
     }
 
     #[test]

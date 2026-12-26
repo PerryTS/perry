@@ -110,7 +110,7 @@ pub use transfer_view::{
 // ---- Re-exports: resizable ArrayBuffer (#10873) ----
 pub use header::resizable_max_byte_length;
 pub(crate) use header::{resizable_info, set_resizable, ResizableInfo};
-#[cfg(all(test, not(feature = "native-host-objects")))]
+#[cfg(not(feature = "native-host-objects"))]
 pub(crate) use resizable::alloc_resizable_array_buffer;
 #[cfg(feature = "native-host-objects")]
 pub use resizable::alloc_resizable_array_buffer;

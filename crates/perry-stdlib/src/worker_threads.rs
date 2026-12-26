@@ -1503,6 +1503,15 @@ fn worker_new_started(
     let spawned = std::thread::Builder::new()
         .stack_size(crate::common::thread_config::blocking_thread_stack_size())
         .spawn(move || {
+            if matches!(payload, SerializedValue::UnreadableMessage) {
+                // Without its startup message the worker never goes online.
+                // Its parent can still terminate it or drop the command channel.
+                let _ = rx
+                    .iter()
+                    .find(|cmd| matches!(cmd, WorkerCommand::Terminate));
+                push_parent_event(parent_agent, WorkerEvent::Exit(worker_id, 1));
+                return;
+            }
             perry_runtime::object::class_image::adopt_image(class_image);
             perry_runtime::module_require::adopt_path_init_image(path_inits);
             // #10854/#6185: claim this thread's own agent id BEFORE it can allocate
