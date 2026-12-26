@@ -780,16 +780,11 @@ fn compile_target(
         thread_literal_module_prefixes: &thread_literal_module_prefixes,
         verify_native_regions,
     };
-    let prepare_module = |path: &PathBuf,
-                          hir_module: &perry_hir::Module,
-                          contracts_only: bool|
-     -> Result<perry_codegen::CompileOptions, String> {
-        module_options::prepare_module(&module_options_env, path, hir_module, contracts_only)
-    };
+    let mut module_options = module_options::PreparedOptions::of(&module_options_env, &module_pool);
     let program_layouts::Layouts {
         constructor_contracts,
         program_layouts,
-    } = program_layouts::compute(&args, &ctx, &prepare_module, program_facts.as_deref())?;
+    } = program_layouts::compute(&args, &ctx, &module_options, program_facts.as_deref())?;
     // Design step 4 (DESIGN 7.2): link-time ShapeIds. Collect the content of
     // every class birth each module's string pool will mint — from codegen's
     // own derivation, run on the options the module's codegen gets — and
@@ -863,7 +858,7 @@ fn compile_target(
     } = static_shapes::assign(
         &ctx,
         &module_pool,
-        &prepare_module,
+        &mut module_options,
         &constructor_contracts,
         &program_layouts,
         &program_facts,
@@ -920,8 +915,7 @@ fn compile_target(
     // final HIR. Measurement dump only (`PERRY_FNINFER_DUMP=<path>`).
     super::fn_infer::dump(&ctx.native_modules);
     let static_shape_ids_by_module = static_shapes::by_module(
-        &ctx,
-        &prepare_module,
+        &module_options,
         module_births,
         &static_shape_ids,
         static_shape_started,
@@ -957,14 +951,14 @@ fn compile_target(
     };
     #[cfg_attr(not(feature = "target-wasi"), allow(unused_mut))]
     let mut prepared_options = module_options::prepare_all(
-        &ctx,
+        &module_options_env,
+        &constructor_contracts,
+        &program_layouts,
         &module_pool,
         &codegen_modules,
-        &prepare_module,
-        &constructor_contracts,
+        module_options,
         &program_facts,
         &accessor_symbol,
-        &program_layouts,
         &realm_reach,
     );
     program_step("module options", Some(options_started));
