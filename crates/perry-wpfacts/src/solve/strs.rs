@@ -74,6 +74,31 @@ fn push_hex(out: &mut String, v: u128, digits: u32) {
 #[cfg(test)]
 type StringPart = Result<String, (u128, String)>;
 
+/// The value of `s`, hexadecimal digits as `push_hex` writes them (at most
+/// 32; `None`: another character).
+fn read_hex(s: &str) -> Option<u128> {
+    const DIGIT: [u8; 256] = {
+        let mut t = [0xff; 256];
+        let mut i = 0;
+        while i < 16 {
+            t[b"0123456789abcdef"[i] as usize] = i as u8;
+            i += 1;
+        }
+        t
+    };
+    let (mut v, mut bad) = (0, 0);
+    for half in s.as_bytes().chunks(16) {
+        let mut x = 0u64;
+        for &b in half {
+            let d = DIGIT[b as usize];
+            bad |= d;
+            x = x << 4 | u64::from(d & 15);
+        }
+        v = v << (4 * half.len()) | u128::from(x);
+    }
+    (bad < 16).then_some(v)
+}
+
 /// A text the `+` rules read in place: bytes `start..end` of an atom's
 /// spelling (a constant, or the prefix or suffix inside an entry), or a
 /// fixed text. `Model::txt` reads it.
@@ -782,8 +807,8 @@ impl Model {
     /// entry.
     pub(crate) fn atom_pfx_excl(&self, a: Atom) -> Option<(&str, u128, &str)> {
         let r = self.atoms[a as usize].strip_prefix(PFXEXCL_MARK)?;
-        let e = u128::from_str_radix(r.get(..32)?, 16).ok()?;
-        let n = usize::from_str_radix(r.get(32..40)?, 16).ok()?;
+        let e = read_hex(r.get(..32)?)?;
+        let n = read_hex(r.get(32..40)?)? as usize;
         let r = r.get(40..)?;
         Some((r.get(..n)?, e, r.get(n..)?))
     }
