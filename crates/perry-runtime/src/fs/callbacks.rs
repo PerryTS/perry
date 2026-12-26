@@ -1176,11 +1176,14 @@ pub extern "C" fn js_fs_read_callback_short(fd_value: f64, second: f64, callback
     js_fs_read_callback_options(fd_value, buffer, options, callback)
 }
 
-// `fs.write(fd, string, callback)` / deterministic string subset.
+// `fs.write(fd, string, callback)` or `fs.write(fd, buffer, callback)`.
 crate::realm_decl! { "node:fs.write", effects = { coerce(arg(0), ShallowInspect); reads(field(arg(2), offset)); reads(field(arg(2), length)); reads(field(arg(2), position)); coerce(arg(2), ShallowInspect); coerce(arg(3), ShallowInspect); coerce(arg(4), ShallowInspect); coerce(arg(5), ShallowInspect); calls(arg(2), this = prim(undefined), args = [runtime_error | prim(null), prim(num), arg(1)], throws = host); calls(arg(3), this = prim(undefined), args = [runtime_error | prim(null), prim(num), arg(1)], throws = host); calls(arg(4), this = prim(undefined), args = [runtime_error | prim(null), prim(num), arg(1)], throws = host); calls(arg(5), this = prim(undefined), args = [runtime_error | prim(null), prim(num), arg(1)], throws = host); stores(fresh); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_write_callback(fd_value: f64, data_value: f64, callback: f64) -> f64 {
     let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+    if crate::fs::is_view(data_value) {
+        return js_fs_write_buffer_callback_options(fd_value, data_value, undefined, callback);
+    }
     write_string_callback(fd_value, data_value, undefined, undefined, callback)
 }
 
