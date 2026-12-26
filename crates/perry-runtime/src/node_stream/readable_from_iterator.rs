@@ -41,6 +41,49 @@ pub(super) fn attach(stream: &RuntimeHandle<'_>, source: f64, is_async: bool) {
     mark_readable_live_push(s());
 }
 
+/// The source of a new stream. One that `decodes` never starts from an array, see
+/// [`read_items_alone`].
+pub(super) fn normalize_readable_from_input(
+    iterable: f64,
+    decodes: bool,
+) -> NormalizedReadableInput {
+    let input = normalize_readable_input(iterable);
+    if !decodes || input.source_iterator.is_some() {
+        return input;
+    }
+    normalized_live_iterator(crate::symbol::js_get_iterator(input.chunks), false)
+}
+
+/// A stream with an encoding reads its array item by item: the decoder keeps a
+/// split character from one item to the next, and a `read()` joins whatever is
+/// buffered, which must be no more than node has read by then.
+pub(super) fn read_items_alone(stream: &RuntimeHandle<'_>) {
+    let s = || stream.get_nanbox_f64();
+    if !constructors::reads_a_source(s())
+        || get_hidden_value(s(), READABLE_SOURCE_ITERATOR_KEY).is_some()
+        || !readable_chunks_nonempty(s())
+        || stream_destroyed(s())
+    {
+        return;
+    }
+    let Some(chunks) = readable_hidden_chunks(s()).filter(|chunks| is_array_like_value(*chunks))
+    else {
+        return;
+    };
+    let scope = RuntimeHandleScope::new();
+    let items = scope.root_nanbox_f64(crate::symbol::js_get_iterator(chunks));
+    // A new list: the items stay in the one that the iterator reads.
+    let none = rooted_empty_array(&scope);
+    set_hidden_value(s(), hidden_chunks_key(), none.get_nanbox_f64());
+    set_hidden_value(s(), hidden_buffered_key(), 0.0);
+    clear_pending_readable_chunks(s());
+    attach(stream, items.get_nanbox_f64(), false);
+    let event = literal_string_value(b"readable");
+    if readable_is_flowing(s()) || stream_listener_count_for_event(s(), event) > 0 {
+        read_more::schedule_read_zero(s());
+    }
+}
+
 fn read_closure(stream: f64) -> Option<*mut ClosureHeader> {
     get_hidden_value(stream, hidden_read_key()).map(|read| raw_ptr_from_value(read) as *mut _)
 }
@@ -112,12 +155,14 @@ fn ask(stream: &RuntimeHandle<'_>) {
             if let Some(read) = read_closure(s()) {
                 js_closure_set_capture_f64(read, SYNC, PROMISED_VALUES);
             }
+            async_iterator::read_for_waiting_read(s());
             let info = crate::fn_info!(value_fulfilled, 1; with_declared(1));
             let fulfilled = rooted_closure(&scope, info, &[stream]);
             return wait_for(stream, &value, Some(&fulfilled));
         }
         if !take(stream, value.get_nanbox_f64()) {
             set_pending(stream, false);
+            async_iterator::read_for_waiting_read(s());
             // The `read()` that runs this takes the chunk only after it.
             return read_more::maybe_read_more(s(), true);
         }
@@ -212,7 +257,10 @@ fn take(stream: &RuntimeHandle<'_>, value: f64) -> bool {
         append_readable_output_chunk(s(), value);
     } else {
         push_value(s(), value);
-        async_iterator::read_for_waiting_read(s());
+        // The `read()` around a source that is not async takes it afterwards.
+        if is_async(s()) {
+            async_iterator::read_for_waiting_read(s());
+        }
     }
     let length = read_more::buffered(s());
     length < limit || length == 0.0
@@ -224,16 +272,20 @@ fn finish(stream: &RuntimeHandle<'_>) {
     if stream_destroyed(stream.get_nanbox_f64()) {
         async_iterator::end_after_destroy(stream.get_nanbox_f64());
     } else {
+        async_iterator::read_for_waiting_read(stream.get_nanbox_f64());
         push_chunk(stream.get_nanbox_f64(), f64::from_bits(TAG_NULL));
     }
 }
 
 /// The source failed inside `_read`, so the reader still gets what is buffered.
 fn fail_in_read(stream: &RuntimeHandle<'_>, reason: f64) {
+    let scope = RuntimeHandleScope::new();
+    let reason = scope.root_nanbox_f64(reason);
+    async_iterator::read_for_waiting_read(stream.get_nanbox_f64());
     if read_more::read_is_sync(stream.get_nanbox_f64()) {
         read_more::mark_read_failed(stream.get_nanbox_f64());
     }
-    fail(stream, reason);
+    fail(stream, reason.get_nanbox_f64());
 }
 
 pub(super) fn fail(stream: &RuntimeHandle<'_>, reason: f64) {

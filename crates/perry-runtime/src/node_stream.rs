@@ -909,6 +909,7 @@ fn set_readable_encoding(stream: f64, encoding: f64) -> f64 {
     let encoding = normalize_readable_encoding(encoding);
     set_visible_readable_encoding(stream.get_nanbox_f64(), encoding);
     if readable_encoding_tag(stream.get_nanbox_f64()).is_some() {
+        readable_from_iterator::read_items_alone(&stream);
         for grouping in [Grouping::Utf8, Grouping::Base64] {
             hold_readable_bytes(stream.get_nanbox_f64(), grouping, &[]);
         }

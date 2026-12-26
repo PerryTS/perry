@@ -2023,7 +2023,7 @@ fn normalized_readable_chunks(chunks: f64) -> NormalizedReadableInput {
     }
 }
 
-pub(super) fn normalize_readable_from_input(iterable: f64) -> NormalizedReadableInput {
+pub(super) fn normalize_readable_input(iterable: f64) -> NormalizedReadableInput {
     let scope = crate::gc::RuntimeHandleScope::new();
     let iterable = scope.root_nanbox_f64(iterable);
     let value = &iterable;
@@ -2092,7 +2092,10 @@ pub(super) fn normalize_readable_from_input(iterable: f64) -> NormalizedReadable
     normalized_readable_chunks(box_pointer(arr as *const u8))
 }
 
-fn normalized_live_iterator(source_iterator: f64, is_async: bool) -> NormalizedReadableInput {
+pub(super) fn normalized_live_iterator(
+    source_iterator: f64,
+    is_async: bool,
+) -> NormalizedReadableInput {
     let scope = crate::gc::RuntimeHandleScope::new();
     let source_iterator = scope.root_nanbox_f64(source_iterator);
     let chunks = box_pointer(crate::array::js_array_alloc(0) as *const u8);
