@@ -101,6 +101,9 @@ const CTX_KEY: u32 = 1 << 31;
 pub const CAP_OWN: u8 = 0;
 pub const CAP_OUTER: u8 = 1;
 pub const CAP_NONE: u8 = 2;
+/// Not a closure the summary creates: the function object that runs it
+/// (`Model::active_fn`).
+pub const CAP_ACTIVE: u8 = 3;
 
 #[derive(Clone, Copy, Debug)]
 pub enum Deferred {

@@ -2962,6 +2962,16 @@ pub struct Model {
     /// function value without outer terms is one template token
     /// `Func(g, NO_CTX)` for every run of its enclosing body again.
     pub fnbirth_off: bool,
+    /// Test-only negative control (`FactsConfig::sabotage` = `envrun`): the
+    /// captured variables only a closure writes are one for all runs of the
+    /// closure's maker, as without rule R-ENV-RUN.
+    pub env_run_off: bool,
+    /// The nodes of a body that hold its active function object (ECMA-262
+    /// 9.4 execution contexts; `Expr::CurrentStepClosure`: the step an await
+    /// resumes). A run of a closure is one of its own function object, with
+    /// that object's environment, so its copy holds the run's token
+    /// (`CAP_ACTIVE`), never the template's.
+    pub active_fn: crate::pts::FxHashMap<FnIdx, Vec<NodeId>>,
     /// Negative control (`PERRY_FACTS_GATE_CALLEE=0`, or
     /// `PERRY_FACTS_SABOTAGE=gatecallee`): rule R-GATE-CALLEE off, a call
     /// through a DEADARM gate copy of a plain callee holder has one run
