@@ -37,7 +37,9 @@ pub(crate) struct Scanner {
 
 /// What a finding rests on, and how the imports on the way to it resolved. A
 /// recorded module that uses a finding has both as if it had made it: a later
-/// build may take over that module and not the one that did.
+/// build may take over that module and not the one that did. So a finding
+/// notes every question it needs answered, also one whose answer the module
+/// that makes it knew before.
 #[derive(Clone, Default)]
 struct Basis {
     evidence: Evidence,
