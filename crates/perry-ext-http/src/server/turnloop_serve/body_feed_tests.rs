@@ -244,6 +244,7 @@ fn an_http2_server_keeps_the_limits_of_its_http1_connections() {
         base: crate::server::server::HttpServer::with_handler(0),
         settings: Default::default(),
         allow_http1: true,
+        resets: Default::default(),
     });
     assert!(set_http1_limit(server, "maxRequestsPerSocket", 2.0));
     assert!(set_http1_limit(server, "keepAliveTimeout", 7_000.0));

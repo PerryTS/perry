@@ -58,3 +58,25 @@ fn debug(body: &str) -> NativeModule {
     };
     lower_program(&[source], None).unwrap_or_else(|(_, error)| panic!("{body}\n{error}"))
 }
+
+#[test]
+fn an_atomic_access_is_checked_as_a_plain_one() {
+    let body = "export function f(a: Uint32Array, i: number, x: number): number {
+          Atomics.store(a, i, x)
+          return Atomics.add(a, i, 1) + Atomics.compareExchange(a, i, x, 2)
+        }";
+    let release = super::lower_tests::text(body);
+    assert!(
+        !release.contains("Index(") && !release.contains("CheckMemory"),
+        "{release}"
+    );
+    let text = format!("{:?}", debug(body).functions);
+    for part in ["Atomic(", "Index(", "CheckMemory"] {
+        assert_eq!(text.matches(part).count(), 3, "{part}: {text}");
+    }
+    // Each check is a part of the address the access uses.
+    for access in text.split("Atomic(").skip(1) {
+        let address = access.split("CheckMemory").next().unwrap_or_default();
+        assert!(address.contains("Index("), "{text}");
+    }
+}

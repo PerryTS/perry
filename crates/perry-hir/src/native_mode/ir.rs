@@ -217,6 +217,22 @@ pub enum Intrinsic {
     Trunc,
 }
 
+/// What `Atomics` does to an element of an array of integers. Each is one
+/// instruction, in one order for all threads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Atomic {
+    Load,
+    Store,
+    Add,
+    Sub,
+    And,
+    Or,
+    Xor,
+    Exchange,
+    /// What is expected there, and what replaces it if it is.
+    CompareExchange,
+}
+
 /// A field of a struct, both by index.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FieldId {
@@ -314,6 +330,9 @@ pub enum Value {
     /// Both arms are evaluated; they have no effects.
     Select(Box<Value>, Box<Value>, Box<Value>),
     Call(Callee, Option<Machine>, Vec<Value>),
+    /// An operation on the integer of this type at an address, with its
+    /// operands in memory form. All but `Atomic::Store` give what was there.
+    Atomic(Atomic, Scalar, Box<Value>, Vec<Value>),
     After(Vec<Stmt>, Box<Value>),
 }
 
@@ -337,6 +356,7 @@ impl Value {
                 value.machine()
             }
             Value::Call(_, ty, _) => ty.unwrap_or(Machine::I1),
+            Value::Atomic(_, ty, _, _) => ty.machine(),
         }
     }
 }

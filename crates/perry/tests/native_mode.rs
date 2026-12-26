@@ -501,6 +501,51 @@ for (const wrong of [new Uint32Array(1), new Uint8ClampedArray(1), new DataView(
 }
 
 #[test]
+fn a_position_of_an_array_method_does_what_it_says_once_and_in_order() {
+    let native = r#""use native"
+import { type u32 } from "@perryts/native"
+const ZERO: u32 = 0
+export function fill(a: Uint8Array, b: Uint8Array): number {
+  a.fill((b[0] = 9), ((b[1] = b[0]) & 0), (b[2] = b[1] + 1) & 0)
+  a.fill(1, (b[3] = ZERO), 2)
+  a.fill(2, 6, (b[4]++ & 0) + 8)
+  return b[0] * 100 + b[1] * 10 + b[2]
+}
+export function subarray(a: Uint8Array, b: Uint8Array): number {
+  const part = a.subarray((b[0] = 0), ((b[1] = b[0] + 2) & 0) + 3)
+  let sum = a.subarray(((b[2] = 0) | 0), 6).length + part.length
+  for (const x of a.subarray((b[3]++ & 0), (b[4] = 0))) sum += x
+  return sum
+}
+export function copyWithin(a: Uint8Array, b: Uint8Array): number {
+  a.copyWithin((b[0] = 0), ((b[1] = b[0] + 5) & 0) + 6, (b[2] = b[1] + 1) & 0)
+  a.copyWithin((b[3]++ & 0), 7)
+  a.copyWithin(2, (b[4] = ZERO), 1)
+  return a[0] * 100 + a[2]
+}
+export function plain(a: Uint8Array): number {
+  a.fill(3, 0); a.fill(4, 0, 2); a.copyWithin(0, 6); a.copyWithin(4, 0, 1)
+  return a.subarray(0).length + a.subarray(0, 3).length
+}
+"#;
+    let main = r#"import { fill, subarray, copyWithin, plain } from "./native.ts"
+const all: [string, (a: Uint8Array, b: Uint8Array) => number][] = [["fill", fill], ["subarray", subarray], ["copyWithin", copyWithin]]
+for (const [name, f] of all) {
+  const a = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]), b = new Uint8Array([7, 7, 7, 7, 7])
+  console.log(name, f(a, b), a.join(), b.join())
+}
+const a = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8])
+console.log(plain(a), a.join())
+"#;
+    let output = run(&[("native.ts", native), ("main.ts", main)]);
+    let expected = "fill 1000 1,1,3,4,5,6,2,2 9,9,10,0,8\n\
+        subarray 9 1,2,3,4,5,6,7,8 0,2,0,8,0\n\
+        copyWithin 808 8,2,8,4,5,6,7,8 0,5,6,8,0\n\
+        11 3,3,3,3,3,3,3,3\n";
+    assert_eq!(output, expected);
+}
+
+#[test]
 fn an_array_stays_in_native_code() {
     let refuses = |function: &str, message: &str| {
         let native = format!(
@@ -592,6 +637,146 @@ export function f(n: u32, x: number): number {
             .filter_map(|rest| rest.split(':').next()?.parse().ok())
             .collect();
         assert_eq!(named, lines, "{case}: {errors}");
+    }
+}
+
+#[test]
+fn atomics_work_on_the_integers_of_an_array() {
+    let native = r#""use native"
+import { alloc, u32, type u64, type i64 } from "@perryts/native"
+export function load(a: Int16Array, i: u32): number { return Atomics.load(a, i) }
+export function store(a: Uint8Array, i: u32, x: number): number { return Atomics.store(a, i, x) }
+export function add(a: Uint32Array, i: u32, x: number): number { return Atomics.add(a, i, x) }
+export function sub(a: Int32Array, i: u32, x: number): number { return Atomics.sub(a, i, x) }
+export function and(a: Uint16Array, i: u32, x: number): number { return Atomics.and(a, i, x) }
+export function or(a: Int8Array, i: u32, x: number): number { return Atomics.or(a, i, x) }
+export function xor(a: Uint32Array, i: u32, x: number): number { return Atomics.xor(a, i, x) }
+export function exchange(a: Int32Array, i: u32, x: number): number { return Atomics.exchange(a, i, x) }
+export function compareExchange(a: Uint8Array, i: u32, x: number, y: number): number {
+  return Atomics.compareExchange(a, i, x, y)
+}
+export function wideLoad(a: BigInt64Array, i: u32): i64 { return Atomics.load(a, i) }
+export function wideStore(a: BigInt64Array, i: u32, x: i64): i64 { return Atomics.store(a, i, x) }
+export function wideAdd(a: BigUint64Array, i: u32, x: u64): u64 { return Atomics.add(a, i, x) }
+export function wideSub(a: BigInt64Array, i: u32, x: i64): i64 { return Atomics.sub(a, i, x) }
+export function wideAnd(a: BigUint64Array, i: u32, x: u64): u64 { return Atomics.and(a, i, x) }
+export function wideOr(a: BigInt64Array, i: u32, x: i64): i64 { return Atomics.or(a, i, x) }
+export function wideXor(a: BigUint64Array, i: u32, x: u64): u64 { return Atomics.xor(a, i, x) }
+export function wideExchange(a: BigInt64Array, i: u32, x: i64): i64 { return Atomics.exchange(a, i, x) }
+export function wideCompareExchange(a: BigUint64Array, i: u32, x: u64, y: u64): u64 {
+  return Atomics.compareExchange(a, i, x, y)
+}
+export function reserve(a: Uint32Array, n: u32): number {
+  let sum = 0
+  for (let i = 0; i < n; i++) sum += Atomics.add(a, 0, 2)
+  Atomics.sub(a, 1, n); Atomics.store(a, 2, sum); Atomics.exchange(a, 3, Atomics.load(a, 2) + 1)
+  return sum
+}
+export function owned(n: u32): number {
+  using a = alloc(u32, n)
+  for (let i = 0; i < n; i++) Atomics.store(a, i, i * 3)
+  let sum = 0
+  for (let i = 0; i < n; i++) sum += Atomics.compareExchange(a, i, i * 3, 1) + a[i]
+  return sum
+}
+"#;
+    let main = r#"import { load, store, add, sub, and, or, xor, exchange, compareExchange, reserve, owned } from "./native.ts"
+import { wideLoad, wideStore, wideAdd, wideSub, wideAnd, wideOr, wideXor, wideExchange, wideCompareExchange } from "./native.ts"
+const i16 = new Int16Array([-5, 7])
+console.log(load(i16, 0), load(i16.subarray(1), 0))
+const u8 = new Uint8Array(5)
+console.log(store(u8, 0, 300), store(u8, 1, -1.5), store(u8, 2, NaN), Object.is(store(u8, 3, -0.5), 0), store(u8, 4, Infinity), u8.join())
+const u32 = new Uint32Array([4294967295, 6])
+console.log(add(u32, 0, 2), add(u32, 0, -3), add(u32, 1, 2 ** 32 + 1.9), u32.join())
+const i32 = new Int32Array([-2147483648, 5])
+console.log(sub(i32, 0, 1), sub(i32, 0, -1), sub(i32, 1, 7), i32.join())
+const u16 = new Uint16Array([0xffff, 0x0f0f])
+console.log(and(u16, 0, 0x1234), and(u16, 0, -1), and(u16, 1, 0x100ff), u16.join())
+const i8 = new Int8Array([1, -128])
+console.log(or(i8, 0, 0x80), or(i8, 0, 2), or(i8, 1, 0x17f), i8.join())
+console.log(xor(u32, 0, 0xffffffff), xor(u32, 0, 1), xor(u32, 1, -1), u32.join())
+console.log(exchange(i32, 0, 3000000000), exchange(i32, 0, 1), exchange(i32, 1, -0), i32.join())
+console.log(compareExchange(u8, 0, 44, 7), compareExchange(u8, 0, 300, 8), compareExchange(u8, 0, 7, 513), compareExchange(u8, 1, -1, 2), u8.join())
+const u64 = new BigUint64Array([2n ** 64n - 1n, 5n]), i64 = new BigInt64Array([-(2n ** 63n), 9n])
+console.log(wideLoad(i64, 0), wideStore(i64, 1, -4n), wideLoad(i64, 1))
+console.log(wideAdd(u64, 0, 3n), wideAdd(u64, 0, 2n ** 64n - 1n), wideAdd(u64, 1, 1n), u64.join())
+console.log(wideSub(i64, 0, 1n), wideSub(i64, 0, -1n), wideSub(i64, 1, 6n), i64.join())
+console.log(wideAnd(u64, 0, 2n ** 63n + 1n), wideAnd(u64, 1, 4n), u64.join())
+console.log(wideOr(i64, 0, 1n), wideOr(i64, 1, 2n ** 62n), i64.join())
+console.log(wideXor(u64, 0, 2n ** 64n - 1n), wideXor(u64, 1, 4n), u64.join())
+console.log(wideExchange(i64, 0, 2n ** 63n - 1n), wideExchange(i64, 0, 0n), i64.join())
+console.log(wideCompareExchange(u64, 0, 1n, 2n), wideCompareExchange(u64, 0, 2n ** 64n - 2n, 2n), wideCompareExchange(u64, 1, 0n, 2n ** 63n), u64.join())
+const slots = new Uint32Array([4294967290, 3, 0, 0])
+console.log(reserve(slots, 5), slots.join(), owned(6))
+const shared = new Uint32Array(new SharedArrayBuffer(16))
+console.log(reserve(shared.subarray(0, 4), 3), add(shared, 1, 1), Atomics.load(shared, 1))
+"#;
+    let output = run(&[("native.ts", native), ("main.ts", main)]);
+    let expected = "-5 7\n\
+        300 -1 0 true Infinity 44,255,0,0,0\n\
+        4294967295 1 6 4294967294,7\n\
+        -2147483648 2147483647 5 -2147483648,-2\n\
+        65535 4660 3855 4660,15\n\
+        1 -127 -128 -125,-1\n\
+        4294967294 1 7 0,4294967288\n\
+        -2147483648 -1294967296 -2 1,0\n\
+        44 7 7 255 1,2,0,0,0\n\
+        -9223372036854775808n -4n -4n\n\
+        18446744073709551615n 2n 5n 1,6\n\
+        -9223372036854775808n 9223372036854775807n -4n -9223372036854775808,-10\n\
+        1n 6n 1,4\n\
+        -9223372036854775808n -10n -9223372036854775807,-10\n\
+        1n 4n 18446744073709551614,0\n\
+        -9223372036854775807n 9223372036854775807n 0,-10\n\
+        18446744073709551614n 18446744073709551614n 0n 2,9223372036854775808\n\
+        12884901878 4,4294967294,4294967286,4294967287 51\n\
+        6 4294967293 4294967294\n";
+    assert_eq!(output, expected);
+}
+
+#[test]
+fn a_debug_build_names_the_line_of_an_atomic_access_outside_of_an_array() {
+    let native = "\"use native\"
+import { type u32 } from \"@perryts/native\"
+export function f(a: Int32Array, n: u32, i: number): number {
+  if (n === 0) return Atomics.add(a, i, 1)
+  if (n === 1) return Atomics.load(a, i)
+  if (n === 2) { Atomics.store(a, i, 5); return 0 }
+  if (n === 3) return Atomics.compareExchange(a, i, 0, 1)
+  return Atomics.exchange(a, 3, 7) + Atomics.sub(a, 3, 1)
+}
+";
+    let main = "import { f } from \"./native.ts\"\n\
+        console.log(f(new Int32Array(4), Number(process.argv[2]), Number(process.argv[3])))\n";
+    let dir = tempfile::tempdir().expect("a directory");
+    let files = [("native.ts", native), ("main.ts", main)];
+    let compiled = compile_with(dir.path(), &files, &["--native-debug"]);
+    assert!(compiled.status.success(), "{compiled:?}");
+    let run = |case: &str, index: &str| {
+        let ran = Command::new(dir.path().join("main_bin"))
+            .args([case, index])
+            .output()
+            .expect("run the program");
+        let output = String::from_utf8_lossy(&ran.stdout).into_owned();
+        let errors = String::from_utf8_lossy(&ran.stderr).into_owned();
+        (ran.status.code(), output, errors)
+    };
+    assert_eq!(run("4", "0"), (Some(0), "7\n".to_string(), String::new()));
+    assert_eq!(run("0", "3"), (Some(0), "0\n".to_string(), String::new()));
+    for (case, index, line) in [
+        ("0", "4", 4),
+        ("1", "-1", 5),
+        ("2", "4", 6),
+        ("3", "1.5", 7),
+    ] {
+        let (code, output, errors) = run(case, index);
+        assert_eq!((code, output.as_str()), (Some(1), ""), "{case}: {errors}");
+        let message = format!("index {index} is outside of an array with length 4");
+        assert!(errors.contains(&message), "{case}: {errors}");
+        assert!(
+            errors.contains(&format!("native.ts:{line}:")),
+            "{case}: {errors}"
+        );
     }
 }
 

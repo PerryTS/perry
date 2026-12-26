@@ -1,0 +1,1 @@
+fix(native): in a native file, a position argument of `fill`, `subarray` or `copyWithin` that is known to be zero still does what it says. `a.fill(1, (b[0] = 0))` left `b[0]` as it was: the store was dropped with the zero. Every position is now evaluated exactly once and in the order of JavaScript; a plain `0` compiles to the same code as before.

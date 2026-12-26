@@ -156,6 +156,23 @@ fn lower_guarded_numeric_add(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String>
         .zip(&facts)
         .map(|(leaf, f)| !f && !crate::type_analysis::expr_produces_canonical_raw_f64(ctx, leaf))
         .collect();
+    // A body that never runs: the complete operation alone, node by node.
+    if crate::verify_facts::in_cold_body() && needs_test.contains(&true) {
+        if let Expr::Binary {
+            op: BinaryOp::Add,
+            left,
+            right,
+            ..
+        } = expr
+        {
+            return lower_rooted_dynamic_binary(
+                ctx,
+                "js_dynamic_string_or_number_add",
+                left,
+                right,
+            );
+        }
+    }
 
     with_operands_rooted(ctx, &leaves, |ctx, values| {
         witness_facts_leaves(ctx, values, &facts)?;
@@ -592,12 +609,13 @@ pub(super) fn guarded_bitwise_enabled() -> bool {
 }
 
 /// `PERRY_GUARDED_ARITH=0` restores the unconditional dynamic helper for
-/// `-`, `*`, `/` and the bitwise operators.
+/// `-`, `*`, `/` and the bitwise operators, as does a body that never runs.
 fn guarded_arith_enabled() -> bool {
-    !matches!(
-        std::env::var("PERRY_GUARDED_ARITH").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
+    !crate::verify_facts::in_cold_body()
+        && !matches!(
+            std::env::var("PERRY_GUARDED_ARITH").as_deref(),
+            Ok("0") | Ok("off") | Ok("false")
+        )
 }
 
 /// Recognize `(value === null ? 0 : value) + 1` and its operand-reversed form.

@@ -163,6 +163,13 @@ pub(super) fn readable_finished(stream: &RuntimeHandle<'_>) -> bool {
                 || stream_hidden_ended(value) && pending_readable_chunk_count(value) == 0);
     }
     flag_of(stream, crate::runtime_state_key!(b"readableEnded")) == Some(true)
+        || http2_readable_finished(stream) == Some(true)
+}
+
+/// What an HTTP/2 stream or request answers here apart from `readableEnded`.
+fn http2_readable_finished(stream: &RuntimeHandle<'_>) -> Option<bool> {
+    is_handle(stream.get_nanbox_f64())
+        .then(|| flag_of(stream, crate::runtime_state_key!(b"@@readableFinished")))?
 }
 
 /// `'finish'` was emitted, or everything is written.
@@ -232,7 +239,9 @@ fn will_emit_close(stream: &RuntimeHandle<'_>) -> bool {
         };
         return !closed && stream_auto_destroy_enabled(value) && stream_emit_close_enabled(value);
     }
-    !is_closed(stream) && flag_of(stream, crate::runtime_state_key!(b"complete")).is_some()
+    !is_closed(stream)
+        && flag_of(stream, crate::runtime_state_key!(b"complete")).is_some()
+        && http2_readable_finished(stream).is_none()
 }
 
 // The state of one call, a GC array that its listeners share.
