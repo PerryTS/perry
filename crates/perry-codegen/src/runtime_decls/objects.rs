@@ -519,9 +519,9 @@ pub fn declare_phase_b_objects(module: &mut LlModule) {
     module.declare_function("perry_probe_get_binding", DOUBLE, &[PTR, I64, I64, I64]);
     module.declare_function("perry_probe_get_keyed", DOUBLE, &[PTR, I64, I64]);
     // Object rest destructuring: copy all properties from src except excluded keys.
-    // Takes a src object ptr and an array of NaN-boxed strings (the excluded keys),
+    // Takes any source value and an array of NaN-boxed strings (the excluded keys),
     // returns a new object pointer.
-    module.declare_function("js_object_rest", I64, &[I64, I64]);
+    module.declare_function("js_object_rest", I64, &[DOUBLE, I64]);
     // RequireObjectCoercible for object destructuring (throws on null/undefined).
     module.declare_function("js_require_object_coercible", DOUBLE, &[DOUBLE]);
     module.declare_function("js_require_object_coercible_at", DOUBLE, &[DOUBLE, PTR]);
