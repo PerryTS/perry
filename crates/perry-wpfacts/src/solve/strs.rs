@@ -2972,6 +2972,8 @@ impl Model {
         // Rule R-PFX-COMMON-HEAD: the head of `left`, read at the first
         // entry that needs it.
         let mut head: Option<usize> = None;
+        // The masks whose products are in `out` (see below).
+        let mut done: crate::pts::FxHashSet<u128> = Default::default();
         let mut out: Vec<Atom> = Vec::new();
         for a in left.iter().copied() {
             // Rule PREFIX-AND-FREE: `p X s + r` starts with `p`, followed by
@@ -3012,6 +3014,23 @@ impl Model {
                     let k = pfx_excl_key(self.txt(p), e & e_r, "");
                     out.push(self.atom(&k));
                     continue;
+                }
+                // Past the limit every left entry gives the same head `h`,
+                // and its products depend on what is left of `e` alone: `e`
+                // without the rest of `p` and (every product but the one
+                // `alone` allows, whose `s` is every entry's) without `s`.
+                // An entry with a mask seen before repeats that entry's
+                // products: a set of many suffixes over few masks costs its
+                // size plus that of the result, not the full product.
+                if !keep {
+                    let (ptext, stext) = (self.txt(p), self.txt(s));
+                    let mut m = e & !ascii_mask(&ptext[h..]);
+                    if !alone {
+                        m &= !ascii_mask(stext);
+                    }
+                    if !done.insert(m) {
+                        continue;
+                    }
                 }
                 for &b in ps {
                     let (ptext, stext) = (self.txt(p), self.txt(s));
