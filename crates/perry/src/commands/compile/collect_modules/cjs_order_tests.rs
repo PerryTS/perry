@@ -22,7 +22,7 @@ fn declared(files: &[(&str, &str)]) -> Vec<String> {
         &mut HashSet::new(),
         OutputFormat::Text,
         None,
-        &mut 1,
+        &perry_hir::ClassIds::sequential(1),
         false,
         &VerboseProgress::new(OutputFormat::Text, 0),
         None,
