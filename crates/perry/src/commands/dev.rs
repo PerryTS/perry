@@ -369,7 +369,7 @@ fn verify(input: &Path, output: &Path, session: &DevSession, verbose: u8) -> Res
     std::fs::rename(output, &of_session)?;
     let mut args = compile_args(input, output);
     args.no_cache = true;
-    let mut full = DevSession::new();
+    let mut full = DevSession::for_one_build();
     super::compile::run_in_session(args, &mut full, OutputFormat::Text, true, verbose)?;
     super::compile::compare_units(session, &full)?;
     if std::fs::read(output)? != std::fs::read(&of_session)? {

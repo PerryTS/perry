@@ -28,6 +28,13 @@ impl DevSession {
         Self::default()
     }
 
+    /// For one build that keeps nothing and is compared with another session's.
+    pub fn for_one_build() -> Self {
+        let mut session = Self::default();
+        session.walks.given_up = true;
+        session
+    }
+
     pub fn parse_cache(&mut self) -> &mut ParseCache {
         &mut self.parse_cache
     }
@@ -118,7 +125,8 @@ pub(super) struct KeptWalks {
     units: UnitNames,
     records: HashMap<StageKey, ModuleRecord>,
     summary: Option<String>,
-    /// The program is too large to be kept: no build records it any more.
+    /// The program is too large to be kept, or is built once: no build records
+    /// it any more.
     given_up: bool,
 }
 
@@ -145,7 +153,6 @@ impl KeptWalks {
             return collect(ctx);
         }
         let earlier = std::mem::take(&mut self.records);
-        let verify = verify_requested() && !earlier.is_empty();
         ctx.walk_records = Some(Box::new(WalkRecords::after(earlier)));
         let collected = collect(ctx);
         let Some(records) = ctx.walk_records.take() else {
@@ -153,7 +160,7 @@ impl KeptWalks {
             return collected;
         };
         self.summary = Some(records.summary());
-        let checked = match verify {
+        let checked = match verify_requested() {
             true => Self::compare(&records, collected.is_ok(), &mut collect, anew),
             false => Ok(()),
         };
@@ -162,7 +169,9 @@ impl KeptWalks {
         collected
     }
 
-    /// Fail when a collection from nothing differs from `records`.
+    /// Fail when a collection from nothing differs from `records`: also after
+    /// the first build, whose records the next one takes over, and after one
+    /// that failed, for the stages it reached.
     fn compare<R>(
         records: &WalkRecords,
         succeeded: bool,
@@ -172,7 +181,7 @@ impl KeptWalks {
         perry_parser::reads::begin_build();
         perry_hir::lowering_notes::begin_build();
         let mut ctx = anew()?;
-        ctx.walk_records = Some(Default::default());
+        ctx.walk_records = Some(Box::new(WalkRecords::reference()));
         let full = collect(&mut ctx);
         if full.is_ok() != succeeded {
             let error = full.err().map(|error| format!("{error:#}"));
@@ -181,7 +190,7 @@ impl KeptWalks {
                 error.map_or("succeeds".into(), |error| format!("fails ({error})"))
             );
         }
-        let Some(full) = ctx.walk_records.take().filter(|_| succeeded) else {
+        let Some(full) = ctx.walk_records.take() else {
             return Ok(());
         };
         let found = differences(records, &full);
@@ -197,7 +206,7 @@ impl KeptWalks {
     }
 }
 
-/// `PERRY_DEV_VERIFY=1`: compare every rebuild with one that starts anew.
+/// `PERRY_DEV_VERIFY=1`: compare every build with one that starts anew.
 pub fn verify_requested() -> bool {
     std::env::var("PERRY_DEV_VERIFY").is_ok_and(|value| value.trim() == "1")
 }
