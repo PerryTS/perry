@@ -139,7 +139,7 @@ pub(super) fn reader(handle: i64) -> i64 {
 }
 
 /// `destroyed` of a stream or a request.
-pub(super) fn is_destroyed(handle: i64) -> bool {
+pub(crate) fn is_destroyed(handle: i64) -> bool {
     match get_handle::<Http2StreamHandle>(handle) {
         Some(stream) => stream.destroyed,
         None => get_handle::<IncomingMessage>(handle).is_none_or(|im| im.destroyed),
@@ -166,7 +166,7 @@ pub(crate) fn errored(handle: i64) -> f64 {
         .unwrap_or(f64::from_bits(TAG_UNDEFINED))
 }
 
-fn is_read_to_end(handle: i64) -> bool {
+pub(crate) fn is_read_to_end(handle: i64) -> bool {
     match exchange_of(handle) {
         Some(exchange) if exchange.request == 0 => exchange.read_to_end,
         _ => crate::server::request::read_to_end(reader(handle)),
@@ -558,6 +558,17 @@ fn hold_callback(response: i64, callback: i64) {
 
 pub(crate) fn writable_ended(handle: i64) -> bool {
     state_of(handle).is_some_and(|state| state.writable() != Writable::Open)
+}
+
+/// `writableEnded`: a `destroy(error)` ends no side, a plain one does.
+pub(crate) fn writable_was_ended(handle: i64) -> bool {
+    writable_ended(handle)
+        && (state_of(handle).is_some_and(|state| state.ended) || is_undefined(errored(handle)))
+}
+
+/// `writableFinished`: `'finish'` was emitted.
+pub(crate) fn writable_finished(handle: i64) -> bool {
+    state_of(handle).is_some_and(|state| state.writable() == Writable::Finished)
 }
 
 /// The writable side ends: its tail runs on the next tick, or once the

@@ -29,6 +29,12 @@ fn schedule_write_callback(arg2: f64, arg3: f64) {
         // `*const ClosureHeader`); no error argument is forwarded, so on the
         // JS side `cb(err)` sees `err === undefined` and reports success.
         crate::builtins::js_queue_next_tick(cb_ptr as i64);
+        return;
+    }
+    // A Proxy of a function has no closure of its own to queue.
+    let is_callable = crate::proxy_hooks::proxy_wraps_callable;
+    if let Some(callback) = [arg3, arg2].into_iter().find(|arg| is_callable(*arg)) {
+        crate::node_stream::queue_write_callback(callback);
     }
 }
 
@@ -61,6 +67,11 @@ fn singleton_write_fd(this: f64) -> Option<i32> {
     None
 }
 
+/// `value` is `process.stdout` or `process.stderr`.
+pub(crate) fn is_process_output_stream(value: f64) -> bool {
+    singleton_write_fd(value).is_some()
+}
+
 /// The fd a `write` call lands on, from its receiver: a singleton's own fd,
 /// and for any other receiver (a derived stream, a Proxy, `Reflect.apply`
 /// with a foreign `this`) its `fd` property when that is 2, else fd 1. The
@@ -88,6 +99,7 @@ fn write_receiver_fd(this: f64) -> i32 {
 /// optional completion callback, as every stream `write` does.
 pub(crate) fn write_chunk_to_fd(fd: i32, chunk: f64, arg2: f64, arg3: f64) -> f64 {
     crate::validators::refuse_key_chunk(chunk);
+    crate::validators::validate_write_encoding(chunk, arg2);
     if fd == 2 {
         with_write_bytes(chunk, arg2, write_stderr);
     } else {

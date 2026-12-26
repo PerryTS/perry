@@ -882,7 +882,7 @@ pub(crate) fn install_event_emitter_prototype_state(proto: f64) {
 /// for `this.emit('newListener', …)`, `this.removeListener(…)` and
 /// `this.removeAllListeners(…)`, so a subclass override sees those calls.
 /// `None` when the receiver has no callable `name`.
-fn call_method(
+pub(super) fn call_method(
     target: f64,
     name: crate::runtime_state_key::NamedStateKey,
     args: &[f64],
