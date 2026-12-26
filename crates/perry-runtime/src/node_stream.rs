@@ -2243,10 +2243,10 @@ pub use constructors::{init_transform_in_place, init_writable_payload_in_place};
 use write_state::*;
 
 #[cfg(test)]
-mod readable_eof_tests;
-#[cfg(test)]
 #[path = "node_stream/read_consume_tests.rs"]
 mod read_consume_tests;
+#[cfg(test)]
+mod readable_eof_tests;
 
 #[cfg(test)]
 #[path = "node_stream_tests.rs"]
