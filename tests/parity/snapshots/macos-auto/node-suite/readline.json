@@ -8,28 +8,7 @@
       "category": "untriaged",
       "reason": ""
     },
-    "node-suite/readline/async-iterator/done": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
     "node-suite/readline/async-iterator/input-error": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
-    "node-suite/readline/async-iterator/nested": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
-    "node-suite/readline/async-iterator/values": {
       "status": "parity_fail",
       "issue": null,
       "added": "2026-12-23",

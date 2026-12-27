@@ -8,13 +8,6 @@
       "category": "untriaged",
       "reason": ""
     },
-    "node-suite/worker_threads/direct-message/handler-error": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
     "node-suite/worker_threads/direct-message/validation": {
       "status": "parity_fail",
       "issue": null,
