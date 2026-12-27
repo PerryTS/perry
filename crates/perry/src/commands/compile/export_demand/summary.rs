@@ -9,7 +9,7 @@ use swc_ecma_ast as ast;
 use swc_ecma_visit::{Visit, VisitWith};
 
 /// One module's summary.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Summary {
     /// The item count and spans the plan was made for: the second walk
     /// prunes only the same body.
@@ -28,7 +28,7 @@ pub(crate) struct Summary {
     pub constructors: HashSet<String>,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Item {
     pub kind: Kind,
     /// Module-scope bindings this item creates.

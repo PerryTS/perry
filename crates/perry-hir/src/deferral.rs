@@ -27,7 +27,7 @@ use std::cell::RefCell;
 /// deferral sink was armed. The module path is filled in by the compile
 /// driver after lowering (it knows the canonical path of the module it just
 /// lowered); lowering only knows the message + line.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct DeferredRefusal {
     /// Canonical path of the module the refusal came from. Empty when first
     /// recorded by lowering; the driver tags it after the lower returns.

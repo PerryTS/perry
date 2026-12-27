@@ -18,6 +18,7 @@ use anyhow::Result;
 
 use super::collect_modules::feature_detect::FeaturePass;
 use super::dev_session::verify_requested;
+use super::kept_build::KeptBuild;
 use super::run_pipeline::{AtomCensuses, BirthsPass};
 
 /// What a session keeps of the passes, from its last build.
@@ -28,6 +29,8 @@ pub(crate) struct KeptPasses {
     pub(super) final_features: FeaturePass,
     pub(super) births: BirthsPass,
     pub(super) censuses: AtomCensuses,
+    /// All that comes after the walks.
+    pub(super) build: KeptBuild,
 }
 
 /// One pass's results, by module.

@@ -66,15 +66,7 @@ where
     }
 
     let compiler = std::env::current_exe().ok();
-    let tools = vec![
-        find_llvm_tool("llvm-ar").or_else(|| find_path_tool("ar")),
-        find_nightly_llvm_tool("llvm-nm")
-            .or_else(|| find_llvm_tool("llvm-nm"))
-            .or_else(|| find_path_tool("nm")),
-        find_nightly_llvm_tool("llvm-objcopy")
-            .or_else(|| find_llvm_tool("llvm-objcopy"))
-            .or_else(|| find_path_tool("objcopy")),
-    ];
+    let tools = archive_tools();
     let key = match derive_prepared_archive_key(&inputs, compiler.as_deref(), &tools) {
         Ok(key) => key,
         Err(error) => {
@@ -117,6 +109,19 @@ where
         paths,
         safe_to_precede_stdlib: true,
     }
+}
+
+/// The programs that prepare an archive.
+pub(super) fn archive_tools() -> Vec<Option<PathBuf>> {
+    vec![
+        find_llvm_tool("llvm-ar").or_else(|| find_path_tool("ar")),
+        find_nightly_llvm_tool("llvm-nm")
+            .or_else(|| find_llvm_tool("llvm-nm"))
+            .or_else(|| find_path_tool("nm")),
+        find_nightly_llvm_tool("llvm-objcopy")
+            .or_else(|| find_llvm_tool("llvm-objcopy"))
+            .or_else(|| find_path_tool("objcopy")),
+    ]
 }
 
 fn derive_prepared_archive_key(

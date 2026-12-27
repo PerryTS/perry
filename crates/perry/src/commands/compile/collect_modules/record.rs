@@ -21,6 +21,7 @@ use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::{Debug, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use perry_hir::{ClassIds, Module, TakenClassIds};
@@ -71,6 +72,30 @@ pub(crate) struct ModuleRecord {
     /// `None` for work that failed or that has to be done again every time.
     outcome: Option<Outcome>,
     repeatable: bool,
+    /// Names what the stage came to: the same number, the same result
+    /// ([`Self::came_to_the_same`]). No two results of a process share one.
+    result: u64,
+}
+
+/// Which program the walks of a build came to: the results of all stages, in
+/// their order, and what the driver added between them. Two builds of a
+/// process with the same one have the same program, module by module, and the
+/// same state around it.
+#[derive(Clone, PartialEq)]
+pub(crate) struct Walked {
+    results: Vec<u64>,
+    between: Arc<Vec<(usize, Contribution)>>,
+}
+
+impl Debug for Walked {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:?} and {}", self.results, self.between.len())
+    }
+}
+
+fn new_result() -> u64 {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    LAST.fetch_add(1, Ordering::Relaxed)
 }
 
 /// What a stage hands on beside its contribution.
@@ -137,6 +162,40 @@ impl ModuleRecord {
             });
         }
         moved
+    }
+
+    /// Did this stage, done again, leave what `earlier` left? The questions
+    /// may have other answers: a comment changes the bytes and nothing else.
+    fn came_to_the_same(&self, earlier: &Self) -> bool {
+        let same_outcome = match (&self.outcome, &earlier.outcome) {
+            (
+                Some(Outcome::Entered {
+                    asked_as,
+                    children,
+                    module_name,
+                }),
+                Some(Outcome::Entered {
+                    asked_as: then_asked_as,
+                    children: then_children,
+                    module_name: then_name,
+                }),
+            ) => (asked_as, children, module_name) == (then_asked_as, then_children, then_name),
+            (
+                Some(Outcome::Finished { lowered }),
+                Some(Outcome::Finished {
+                    lowered: then_lowered,
+                }),
+            ) => Arc::ptr_eq(lowered, then_lowered),
+            _ => false,
+        };
+        // The digests last: a module of another input has another one.
+        same_outcome
+            && self.repeatable
+            && earlier.repeatable
+            && self.settings == earlier.settings
+            && self.class_ids == earlier.class_ids
+            && self.contribution == earlier.contribution
+            && self.module_digest() == earlier.module_digest()
     }
 
     /// Fold what the stage left into the program, as [`absorb`] did.
@@ -234,6 +293,9 @@ pub(crate) struct WalkRecords {
     modules: Vec<ModuleRecord>,
     /// What the driver asked between the modules.
     session: Vec<Entry>,
+    /// What the driver itself added to the program, after so many stages: it
+    /// follows the re-exports the demand reaches.
+    between: Arc<Vec<(usize, Contribution)>>,
     /// The stages earlier builds recorded and this one did not reach yet.
     earlier: HashMap<StageKey, ModuleRecord>,
     /// What the re-export scan read of files, and what the file system
@@ -292,6 +354,29 @@ impl WalkRecords {
             next.insert((record.walk, record.stage, record.path.clone()), record);
         }
         next
+    }
+
+    /// The program these walks came to; `None` when the stages do not tell.
+    pub(crate) fn walked(&self) -> Option<Walked> {
+        let mut stages = self.modules.iter();
+        let known = stages.all(|record| record.outcome.is_some() && record.repeatable);
+        known.then(|| Walked {
+            results: self.modules.iter().map(|record| record.result).collect(),
+            between: Arc::clone(&self.between),
+        })
+    }
+
+    /// The stage recorded last is complete: where the same stage of an earlier
+    /// build came to the same, it has that one's result.
+    fn name_result(&mut self) {
+        if let Some(record) = self.modules.last_mut() {
+            let key = (record.walk, record.stage, record.path.clone());
+            if let Some(earlier) = self.earlier.get(&key) {
+                if record.came_to_the_same(earlier) {
+                    record.result = earlier.result;
+                }
+            }
+        }
     }
 
     /// One line on what this build took over.
@@ -387,15 +472,19 @@ pub(super) fn absorb(
     repeatable: bool,
 ) {
     let Some((stage, path)) = of else {
+        let added = (out != Contribution::default()).then(|| out.clone());
         out.absorb(ctx);
         if let Some(records) = &mut ctx.walk_records {
+            if let Some(added) = added {
+                Arc::make_mut(&mut records.between).push((records.modules.len(), added));
+            }
             records.session.extend(log);
         }
         return;
     };
     let finished = out.finished.take();
     let contribution = out.clone();
-    let key = finished.as_ref().map(|(path, _)| path.clone());
+    let key = finished.as_ref().map(|finished| finished.0.clone());
     out.finished = finished;
     out.absorb(ctx);
     let module = key.and_then(|key| ctx.native_modules.shared().get(&key).cloned());
@@ -414,6 +503,7 @@ pub(super) fn absorb(
             offer: OnceLock::new(),
             told: reads::take_told(),
             outcome: None,
+            result: new_result(),
         });
         if let Some(large) = dev_memory::too_large() {
             // The walk goes on as that of a program that is not recorded.
@@ -491,6 +581,7 @@ pub(super) fn entered(
             children: discovery.children.clone(),
             module_name: finish.map(|prepared| prepared.module_name.clone()),
         });
+        records.name_result();
     }
 }
 
@@ -518,9 +609,12 @@ pub(super) fn finish_again(
 
 /// The Finish stage just recorded transformed `lowered`.
 pub(super) fn finished(ctx: &mut CompilationContext, lowered: Option<Arc<Module>>) {
-    let records = ctx.walk_records.as_mut();
-    if let Some(record) = records.and_then(|records| records.modules.last_mut()) {
+    let Some(records) = ctx.walk_records.as_deref_mut() else {
+        return;
+    };
+    if let Some(record) = records.modules.last_mut() {
         record.outcome = lowered.map(|lowered| Outcome::Finished { lowered });
+        records.name_result();
     }
 }
 
@@ -1184,6 +1278,65 @@ mod tests {
             differences(&class, &reference(&dir).1),
             Vec::<String>::new()
         );
+    }
+
+    /// A program is the one before when all its stages came to the same, not
+    /// when nothing was done again.
+    #[test]
+    fn a_comment_at_the_end_leaves_the_program_and_code_does_not() {
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = scratch.path().canonicalize().unwrap();
+        let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+        let twice = "export function twice(n: number) { return n * 2; }\n";
+        write("b.ts", twice);
+        write(
+            "main.ts",
+            "import { twice } from './b';\nconsole.log(twice(2));\n",
+        );
+        let (_ctx, first) = recorded(&dir);
+        let one = first.walked().expect("every stage succeeded");
+
+        let (_ctx, same) = rebuilt(&dir, first.for_next(true));
+        assert_eq!(same.walked().as_ref(), Some(&one));
+
+        write("b.ts", &format!("{twice}// a comment\n"));
+        let (_ctx, comment) = rebuilt(&dir, same.for_next(true));
+        assert!(comment.taken_over < 4, "the edited module is done again");
+        assert_eq!(comment.walked().as_ref(), Some(&one));
+
+        // The comment moves the code.
+        write("b.ts", &format!("// a comment\n{twice}"));
+        let (_ctx, moved) = rebuilt(&dir, comment.for_next(true));
+        assert!(moved.walked().is_some_and(|walked| walked != one));
+
+        write("b.ts", &twice.replace('2', "3"));
+        let (_ctx, edited) = rebuilt(&dir, moved.for_next(true));
+        assert!(edited.walked().is_some_and(|walked| walked != one));
+    }
+
+    #[test]
+    fn a_comment_behind_a_re_export_leaves_the_program() {
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = scratch.path().canonicalize().unwrap();
+        let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+        let twice = "export function twice(n: number) { return n * 2; }\n";
+        write("b.ts", twice);
+        write("barrel.ts", "export * from './b';\n");
+        write(
+            "main.ts",
+            "import { twice } from './barrel';\nconsole.log(twice(2));\n",
+        );
+        let (_ctx, first) = recorded(&dir);
+        let one = first.walked().expect("every stage succeeded");
+        assert!(!one.between.is_empty(), "the driver followed the re-export");
+
+        write("b.ts", &format!("{twice}// a comment\n"));
+        let (_ctx, comment) = rebuilt(&dir, first.for_next(true));
+        assert_eq!(comment.walked().as_ref(), Some(&one));
+
+        write("b.ts", &twice.replace('2', "3"));
+        let (_ctx, edited) = rebuilt(&dir, comment.for_next(true));
+        assert!(edited.walked().is_some_and(|walked| walked != one));
     }
 
     /// `barrel` and `inner` re-export each other. `inner` rests on the summary

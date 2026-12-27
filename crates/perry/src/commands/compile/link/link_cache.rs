@@ -10,6 +10,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::SystemTime;
 
 use super::super::LinkCacheStats;
+use super::LinkInputs;
 
 const LINK_CACHE_MANIFEST_VERSION: u32 = 1;
 
@@ -48,6 +49,7 @@ pub(in crate::commands::compile) struct LinkCacheStatus {
     /// `PERRY_INCR_VERIFY`: this link could have been skipped; the hash of the
     /// executable it must produce again.
     must_equal: Option<String>,
+    pub(super) inputs: Option<LinkInputs>,
 }
 
 impl LinkCacheStatus {
@@ -56,14 +58,16 @@ impl LinkCacheStatus {
             linked: true,
             state,
             must_equal: None,
+            inputs: None,
         }
     }
 
-    fn skipped(state: LinkCacheState) -> Self {
+    fn skipped(state: LinkCacheState, inputs: Option<LinkInputs>) -> Self {
         Self {
             linked: false,
             state: Some(state),
             must_equal: None,
+            inputs,
         }
     }
 
@@ -77,6 +81,17 @@ impl LinkCacheStatus {
             }
         }
         Ok(())
+    }
+
+    /// What the link that made the executable took; `None` when that is not
+    /// known.
+    pub(in crate::commands::compile) fn inputs(&self) -> Option<&LinkInputs> {
+        self.inputs.as_ref()
+    }
+
+    /// The link is kept, so what it took is worth asking.
+    pub(super) fn is_kept(&self) -> bool {
+        self.state.is_some()
     }
 
     pub(in crate::commands::compile) fn stats(&self) -> LinkCacheStats {
@@ -115,6 +130,8 @@ struct LinkCacheManifest {
     link_fingerprint: String,
     output_hash: String,
     output_size: u64,
+    #[serde(default)]
+    inputs: Option<LinkInputs>,
 }
 
 #[derive(Debug, Clone)]
@@ -149,6 +166,7 @@ pub(in crate::commands::compile) fn write_link_cache_manifest(
         link_fingerprint: state.link_fingerprint.clone(),
         output_hash,
         output_size,
+        inputs: status.inputs.clone(),
     };
     let Some(parent) = state.manifest_path.parent() else {
         return;
@@ -209,7 +227,7 @@ pub(super) fn prepare_link_cache_status(
                 ..LinkCacheStatus::linked(Some(state))
             };
         }
-        LinkCacheStatus::skipped(state)
+        LinkCacheStatus::skipped(state, manifest.inputs)
     } else {
         LinkCacheStatus::linked(Some(state))
     }

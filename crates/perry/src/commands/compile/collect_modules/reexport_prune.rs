@@ -18,7 +18,7 @@ pub(crate) mod scan;
 mod side_effects;
 pub(super) use forwarding::normalize as normalize_forwarding_barrel;
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 pub(crate) struct Demand {
     all: bool,
     names: HashSet<String>,
@@ -45,7 +45,7 @@ impl Demand {
 }
 
 /// A module's re-export of `target`, and whether the walk follows it.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct Edge {
     from: PathBuf,
     index: usize,
