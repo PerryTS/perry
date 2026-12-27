@@ -1,9 +1,10 @@
 //! What a module's lowering asked the whole-program stores.
 //!
-//! Five stores hold facts of the whole program: the layout plan
+//! Six stores hold facts of the whole program: the layout plan
 //! ([`crate::layout_ordinals`]), the prototype census and the shadow writes
-//! ([`crate::proto_constants`]), the class layouts ([`crate::ProgramLayouts`])
-//! and the program facts ([`crate::ProgramFactsView`]). A module reads a few answers of each. The
+//! ([`crate::proto_constants`]), the class layouts ([`crate::ProgramLayouts`]),
+//! the program facts ([`crate::ProgramFactsView`]) and the type aliases
+//! ([`crate::TypeAliases`]). A module reads a few answers of each. The
 //! functions that answer it note every question with a hash of the answer in
 //! the module's [`ReadLog`], so a cached object can be reused exactly when the
 //! stores of this build still give those answers ([`changed_read`]): lowering
@@ -24,7 +25,7 @@ use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex};
 
 use perry_hir::folded_call::Site;
-use perry_hir::stable_hash::Places;
+pub(crate) use perry_hir::stable_hash::Places;
 use serde::{Deserialize, Serialize};
 
 /// One question to a store. Arguments that are large contents are hashes.
@@ -311,6 +312,7 @@ pub fn changed_read<'a>(
                 .or_else(|| crate::proto_constants::answer(query))
                 .or_else(|| opts.program_layouts.answer(query, places))
                 .or_else(|| opts.program_facts.answer(query, places))
+                .or_else(|| opts.type_aliases.answer_noted(query, places))
                 .or_else(|| opts.performance_now_is_clock.answer_noted(query, places))
                 .or_else(|| opts.process_stdio_unlinked.answer_noted(query, places));
             now != Some(*answer)

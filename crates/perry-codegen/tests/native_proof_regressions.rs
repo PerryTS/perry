@@ -1295,7 +1295,7 @@ fn pod_layout_constant_opts() -> CompileOptions {
         ("count", Type::Named("PerryU32".to_string())),
     ]);
     let mut opts = empty_opts();
-    std::sync::Arc::make_mut(&mut opts.type_aliases).insert("Packet".to_string(), packet_ty);
+    opts.type_aliases = std::sync::Arc::new([("Packet".to_string(), packet_ty)].into());
     opts
 }
 
@@ -1316,8 +1316,8 @@ fn pod_layout_specialization_opts() -> CompileOptions {
         ("payload", Type::Number),
     ]);
     let mut opts = empty_opts();
-    std::sync::Arc::make_mut(&mut opts.type_aliases).insert("Tiny".to_string(), tiny_ty);
-    std::sync::Arc::make_mut(&mut opts.type_aliases).insert("Wide".to_string(), wide_ty);
+    let aliases = [("Tiny".to_string(), tiny_ty), ("Wide".to_string(), wide_ty)];
+    opts.type_aliases = std::sync::Arc::new(aliases.into());
     opts
 }
 
