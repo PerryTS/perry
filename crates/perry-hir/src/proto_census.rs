@@ -259,9 +259,12 @@ impl CensusScanner<'_> {
         match t {
             ast::SimpleAssignTarget::Member(m) => self.member_target(m),
             ast::SimpleAssignTarget::SuperProp(s) => self.super_target(s),
-            ast::SimpleAssignTarget::Paren(p) => self.expr_target(&p.expr),
             ast::SimpleAssignTarget::OptChain(_) => self.out.dynamic_write = true,
-            _ => {}
+            t => {
+                if let Some(e) = super::stores::wrapped_target(t) {
+                    self.expr_target(e);
+                }
+            }
         }
     }
 

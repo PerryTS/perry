@@ -22,6 +22,7 @@ use swc_ecma_visit::{Visit, VisitWith};
 
 use super::code::{is_this_param, is_type_import};
 use super::node_ns::{self, NodeBindings, NsPath};
+use super::stores::wrapped_target;
 use super::{object_literal_keys, peel, prop_name_key, static_member_name, str_arg, Kept};
 
 /// The name of whatever a module exports as its default.
@@ -312,6 +313,13 @@ impl Collector<'_> {
         });
     }
 
+    /// `e` as the target of a store, under any parentheses and type operators.
+    fn store_target(&mut self, e: &ast::Expr) {
+        if let Some(m) = super::member_of(e) {
+            self.store_member(m);
+        }
+    }
+
     fn call(&mut self, callee: Option<String>, args: &[ast::ExprOrSpread]) {
         let Some(callee) = callee else { return };
         let known = args.iter().position(|a| a.spread.is_some());
@@ -500,8 +508,17 @@ impl Visit for Collector<'_> {
     }
 
     fn visit_assign_expr(&mut self, a: &ast::AssignExpr) {
-        let name = match &a.left {
-            ast::AssignTarget::Simple(ast::SimpleAssignTarget::Member(m)) => {
+        let target = match &a.left {
+            ast::AssignTarget::Simple(t) => wrapped_target(t).map(peel),
+            ast::AssignTarget::Pat(_) => None,
+        };
+        let member = match (&a.left, target) {
+            (ast::AssignTarget::Simple(ast::SimpleAssignTarget::Member(m)), _) => Some(m),
+            (_, Some(ast::Expr::Member(m))) => Some(m),
+            _ => None,
+        };
+        let name = match (&a.left, target) {
+            _ if member.is_some() => member.and_then(|m| {
                 self.store_member(m);
                 m.visit_children_with(self);
                 match (static_member_name(&m.prop), peel(&m.obj)) {
@@ -510,11 +527,12 @@ impl Visit for Collector<'_> {
                     }
                     (name, _) => name,
                 }
-            }
-            ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(id)) => {
+            }),
+            (ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(id)), _) => {
                 Some(id.id.sym.to_string())
             }
-            left => {
+            (_, Some(ast::Expr::Ident(id))) => Some(id.sym.to_string()),
+            (left, _) => {
                 left.visit_with(self);
                 None
             }
@@ -523,10 +541,23 @@ impl Visit for Collector<'_> {
     }
 
     fn visit_unary_expr(&mut self, u: &ast::UnaryExpr) {
-        if let (ast::UnaryOp::Delete, Some(m)) = (u.op, super::member_of(&u.arg)) {
-            self.store_member(m);
+        if u.op == ast::UnaryOp::Delete {
+            self.store_target(&u.arg);
         }
         u.visit_children_with(self);
+    }
+
+    fn visit_update_expr(&mut self, u: &ast::UpdateExpr) {
+        self.store_target(&u.arg);
+        u.visit_children_with(self);
+    }
+
+    /// An element of a destructuring assignment, or the head of a `for`.
+    fn visit_pat(&mut self, p: &ast::Pat) {
+        if let ast::Pat::Expr(e) = p {
+            self.store_target(e);
+        }
+        p.visit_children_with(self);
     }
 
     fn visit_key_value_prop(&mut self, p: &ast::KeyValueProp) {
