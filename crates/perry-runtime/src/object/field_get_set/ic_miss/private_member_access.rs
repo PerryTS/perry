@@ -257,17 +257,6 @@ pub(crate) fn take_private_method_call_hint(
     storage_name: &str,
 ) -> Option<(u32, bool, &str, Option<u64>)> {
     let name = private_member_storage_name_str(storage_name)?;
-    // An accessor's hint stays for the read of the function it returns.
-    let is_accessor = PRIVATE_MEMBER_ACCESS_HINTS.with(|hints| {
-        let hints = hints.borrow();
-        let hint = hints
-            .iter()
-            .rfind(|hint| hint.name == name && !hint.is_write);
-        hint.is_some_and(|hint| matches!(hint.kind, 2 | 4))
-    });
-    if is_accessor {
-        return None;
-    }
     let hint = take_private_member_access_hint(name, false)?;
     if hint.kind != 1 {
         return None;

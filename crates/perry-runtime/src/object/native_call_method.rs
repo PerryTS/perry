@@ -1923,11 +1923,8 @@ unsafe fn native_call_method_tower_keyed(
     }
 
     // `o.#f(args)` of a private field: the field's storage key depends on the
-    // evaluation of the class, so no lookup by this request name finds it. A
-    // private getter answers the same read with the function to call.
-    if method_name.starts_with("#<perry:private-value:")
-        || method_name.starts_with("#<perry:private-member:")
-    {
+    // evaluation of the class, so no lookup by this request name finds it.
+    if method_name.starts_with("#<perry:private-value:") {
         let key_string = crate::string::js_string_from_bytes(
             method_name_ptr as *const u8,
             method_name_len as u32,
