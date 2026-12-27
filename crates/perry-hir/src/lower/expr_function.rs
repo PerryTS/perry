@@ -237,6 +237,7 @@ pub(super) fn lower_arrow(ctx: &mut LoweringContext, arrow: &ast::ArrowExpr) -> 
     );
     capture_function_source(ctx, func_id, &arrow.span, arrow.is_async, false);
     let scope_mark = ctx.enter_scope();
+    let field_brand = crate::lower_decl::outer_private_names::begin_field_arrow(ctx, arrow);
     // #6604: truncate mark for capturing class expressions recorded while
     // lowering THIS arrow — placed at scope entry so default-param
     // expressions are covered too; see the truncate below the body match.
@@ -432,9 +433,11 @@ pub(super) fn lower_arrow(ctx: &mut LoweringContext, arrow: &ast::ArrowExpr) -> 
         body = param_eval_var_stmts;
     }
     apply_class_expr_capture_refreshes(&mut body, class_expr_entries);
+    crate::lower_decl::outer_private_names::release(ctx, field_brand);
     if !arrow.is_async {
         crate::lower_decl::outer_private_names::run_in_outer_evaluation(ctx, &mut body, arrow.span);
     }
+    crate::lower_decl::outer_private_names::keep(&mut body, field_brand);
 
     ctx.exit_strict_mode();
     ctx.exit_scope(scope_mark);

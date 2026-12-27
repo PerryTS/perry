@@ -43,12 +43,28 @@ pub(super) fn begin(ctx: &mut LoweringContext, function: &ast::Function) -> Opti
     let mut scan = OuterNames::default();
     function.visit_children_with(&mut scan);
     // The body of a generator starts running at its first `next()`.
-    if !scan.found || function.is_generator {
+    (scan.found && !function.is_generator).then(|| bind(ctx))
+}
+
+/// [`begin`] for an arrow in a field initializer: no member body around it
+/// keeps the evaluation.
+pub(crate) fn begin_field_arrow(ctx: &mut LoweringContext, arrow: &ast::ArrowExpr) -> Option<u32> {
+    let class = ctx.private_scopes.len();
+    if !ctx.in_class_field_init
+        || class == 0
+        || ctx.private_brand_stack.last().map(|(_, depth)| *depth) == Some(class)
+    {
         return None;
     }
+    let mut scan = OuterNames::default();
+    arrow.visit_children_with(&mut scan);
+    scan.found.then(|| bind(ctx))
+}
+
+fn bind(ctx: &mut LoweringContext) -> u32 {
     let id = ctx.define_local(BRAND.into(), crate::types::Type::Any);
     ctx.private_brand_stack.push((id, ctx.private_scopes.len()));
-    Some(id)
+    id
 }
 
 pub(super) fn finish(
@@ -57,14 +73,23 @@ pub(super) fn finish(
     brand: Option<u32>,
     function: &ast::Function,
 ) {
-    if let Some(id) = brand {
-        let bound = ctx.private_brand_stack.pop();
-        assert_eq!(bound.map(|(id, _)| id), Some(id));
-    }
+    release(ctx, brand);
     let suspends = function.is_async || function.is_generator;
     if !suspends {
         run_in_outer_evaluation(ctx, body, function.span);
     }
+    keep(body, brand);
+}
+
+pub(crate) fn release(ctx: &mut LoweringContext, brand: Option<u32>) {
+    if let Some(id) = brand {
+        let bound = ctx.private_brand_stack.pop();
+        assert_eq!(bound.map(|(id, _)| id), Some(id));
+    }
+}
+
+/// Bind the evaluation at the start of `body`.
+pub(crate) fn keep(body: &mut Vec<Stmt>, brand: Option<u32>) {
     if let Some(id) = brand {
         let evaluation = Stmt::Let {
             lexical: false,
