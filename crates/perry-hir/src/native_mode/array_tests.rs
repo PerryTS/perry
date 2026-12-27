@@ -407,3 +407,24 @@ fn an_index_does_not_mix_bigints_and_numbers() {
     };
     assert_eq!(error("i + 1"), error("i * 1"));
 }
+
+/// The bytes of a number stay one expression, which the code generator reads
+/// with one load. Only a shift that needs a test keeps its operands apart.
+#[test]
+fn a_bigint_shift_by_a_constant_needs_no_local() {
+    let sets = |count: &str| {
+        text(&format!(
+            "export function f(a: Uint8Array, i: u32, n: u64): u64 {{
+               return (BigInt(a[i]) << {count}) | BigInt(a[i + 1])
+             }}
+             export function g(a: Uint8Array, i: u32, n: u64): u32 {{
+               const x: u64 = BigInt.asUintN(64, BigInt(a[i]) << {count})
+               return Number((x >> 3n) & 7n)
+             }}"
+        ))
+        .matches("After(")
+        .count()
+    };
+    assert_eq!(sets("56n"), 0);
+    assert_ne!(sets("(n & 127n)"), 0);
+}
