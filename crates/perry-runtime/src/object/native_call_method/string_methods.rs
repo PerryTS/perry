@@ -260,9 +260,11 @@ unsafe fn dispatch_installed(
                     for i in 0..args_len {
                         let value = arg_at(i)
                             .unwrap_or_else(|| f64::from_bits(JSValue::undefined().bits()));
-                        let result = crate::string::js_string_concat_value(
+                        // ToString, not the ToPrimitive(default) of `+`.
+                        let text = crate::value::js_jsvalue_to_string(value);
+                        let result = crate::string::js_string_concat(
                             acc_handle.get_raw_const_ptr::<crate::StringHeader>(),
-                            value,
+                            text,
                         );
                         acc_handle.set_raw_const_ptr(result as *const crate::StringHeader);
                     }

@@ -854,7 +854,7 @@ pub extern "C" fn js_string_concat(
 ///
 /// This function collapses both into a single allocation when the value
 /// is a number (the common case for `"str" + i` patterns in loops).
-/// For non-number values, it falls back to js_jsvalue_to_string + concat.
+/// For non-number values, it falls back to add_operand_to_string + concat.
 ///
 /// The number formatting uses `itoa` for integers and a stack buffer for
 /// `format!`, eliminating the Rust heap allocation from `format!()`.
@@ -865,7 +865,7 @@ pub extern "C" fn js_string_concat_value(
 ) -> *mut StringHeader {
     // #6655: `prefix` is a raw movable heap pointer held across GC-capable
     // operations — an allocation on the fast path below, and
-    // `js_jsvalue_to_string(value)` (an arbitrary user `toString`) on the
+    // `add_operand_to_string(value)` (an arbitrary user `valueOf`) on the
     // slow path. The scope setup + `root_string_ptr` costs ~7% of the `"id-" + i` loop, and the
     // NUMBER arm only needs it when its allocation cannot use the already-open
     // nursery block: `string_storage_alloc_no_collect`'s `Some` contract is
@@ -896,13 +896,22 @@ pub extern "C" fn js_string_concat_value(
         return concat_formatted_number(prefix, &num_buf, num_len, prefix_blen, prefix_u16);
     }
 
-    // Slow path: non-number value — fall back to js_jsvalue_to_string + js_string_concat.
-    // `js_jsvalue_to_string` can run a user `toString` and collect, so root
+    // Slow path: non-number value — fall back to add_operand_to_string + js_string_concat.
+    // `add_operand_to_string` can run a user `valueOf` and collect, so root
     // `prefix` across it and reload from the handle afterwards (#6655).
     let scope = crate::gc::RuntimeHandleScope::new();
     let prefix_handle = scope.root_string_ptr(prefix);
-    let value_str = crate::value::js_jsvalue_to_string(value);
+    let value_str = add_operand_to_string(value);
     prefix_handle.with_const_ptr::<StringHeader, _>(|prefix| js_string_concat(prefix, value_str))
+}
+
+/// The text of the operand of `+` whose other operand is a string:
+/// `ToString(ToPrimitive(value))`, so an object answers with its `valueOf`
+/// before its `toString`, and a Symbol throws a `TypeError`.
+pub(super) fn add_operand_to_string(value: f64) -> *mut StringHeader {
+    let primitive = unsafe { crate::value::js_to_primitive_default_for_add(value) };
+    unsafe { crate::value::js_add_throw_if_symbol(primitive) };
+    crate::value::js_jsvalue_to_string(primitive)
 }
 
 /// Build the heap result from digits already formatted by the caller. The
@@ -1746,7 +1755,7 @@ pub extern "C" fn js_value_concat_string(
 ) -> *mut StringHeader {
     // #6655: mirror of `js_string_concat_value` — `suffix` is a raw movable
     // heap pointer held across `string_storage_alloc` (fast path) and across
-    // `js_jsvalue_to_string(value)`'s user `toString` (slow path).
+    // `add_operand_to_string(value)`'s user `valueOf` (slow path).
     let scope = crate::gc::RuntimeHandleScope::new();
     let suffix_handle = scope.root_string_ptr(suffix);
     let suffix_blen = if is_valid_string_ptr(suffix) {
@@ -1801,8 +1810,8 @@ pub extern "C" fn js_value_concat_string(
         return ptr;
     }
 
-    // Reload `suffix` after the user `toString` (#6655).
-    let value_str = crate::value::js_jsvalue_to_string(value);
+    // Reload `suffix` after the user `valueOf` (#6655).
+    let value_str = add_operand_to_string(value);
     suffix_handle.with_const_ptr::<StringHeader, _>(|suffix| js_string_concat(value_str, suffix))
 }
 
