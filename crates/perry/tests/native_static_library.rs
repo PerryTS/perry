@@ -527,6 +527,80 @@ export function twice(table: Uint32Array, stamp: Uint32Array, rows: u32): u32 {
 }
 "#;
 
+/// `next` is not small, and a rare part of it is a call of a large function
+/// that nothing else calls.
+const SLOW_PART: &str = r#""use native"
+import { alloc, type i32, type u32, u32 as word } from "@perryts/native"
+
+class Cursor {
+  page: Uint8Array | null = null
+  cells: u32 = 0
+  cell: u32 = 0
+  at: u32 = 0
+  left: u32 = 0
+  key: u32 = 0
+  size: u32 = 0
+  isDone: boolean = false
+}
+
+function step(c: Cursor, pages: Uint8Array): i32 {
+  using path = alloc(word, 16)
+  let depth: u32 = 0, at: u32 = c.at
+  while (at !== 0 && depth < 16) {
+    path[depth++] = at
+    at = pages[at] * 256
+  }
+  while (depth > 0) {
+    depth--
+    const page = path[depth]
+    for (let i: u32 = 1; i < 255; i++) {
+      if (pages[page + i] > pages[page + i + 1]) {
+        c.at = page + i
+        c.key = Math.imul(c.key ^ pages[page + i], 16777619) >>> 0
+      } else if ((pages[page + i] & 7) === 3) c.size = pages[page + i + 1]
+      else if (pages[page + i] === 9) pages[page] = i
+    }
+    if (c.at !== page) {
+      c.cells = pages[page + 1] | (pages[page + 2] << 8)
+      c.cell = 0
+      c.left = c.cells
+      return 1
+    }
+  }
+  c.isDone = true
+  return 0
+}
+export function next(c: Cursor, pages: Uint8Array): i32 {
+  if (c.isDone) return 0
+  const cell = c.cell + 1
+  if (cell >= c.cells) return step(c, pages)
+  const page = c.page!
+  const slot = 16 + cell * 2
+  if (slot + 2 > page.length) return -1
+  const at = page[slot] * 256 + page[slot + 1]
+  if (at + 8 > page.length || at < 16) return -2
+  const size = page[at + 1] * 256 + page[at]
+  const key = Math.imul(c.key ^ page[at + 2], 16777619) >>> 0
+  if (size > 4000 || at + 8 + size > page.length) return -3
+  c.cell = cell
+  c.at = at + 8
+  c.size = size
+  c.key = key
+  c.left--
+  return 1
+}
+export function count(c: Cursor, pages: Uint8Array): u32 {
+  let rows: u32 = 0
+  while (next(c, pages) > 0) rows++
+  return rows
+}
+export function sum(c: Cursor, pages: Uint8Array): u32 {
+  let s: u32 = 0
+  while (next(c, pages) > 0) s = (s + c.size) >>> 0
+  return s
+}
+"#;
+
 /// How many calls the code has of the function with this name.
 fn calls_of(object: &[u8], name: &str) -> usize {
     use object::{ObjectSection, RelocationTarget};
@@ -549,9 +623,13 @@ fn calls_of(object: &[u8], name: &str) -> usize {
 }
 
 #[test]
-fn a_small_function_with_a_large_slow_path_is_inlined() {
+fn a_function_with_a_large_slow_path_is_inlined() {
     for target in ["linux", "linux-aarch64", "macos"] {
-        for (source, name) in [(SLOW_PATH, "frameOf"), (SLOW_STEPS, "find")] {
+        for (source, name) in [
+            (SLOW_PATH, "frameOf"),
+            (SLOW_STEPS, "find"),
+            (SLOW_PART, "next"),
+        ] {
             let dir = tempfile::tempdir().expect("a directory");
             let compiled = compile(dir.path(), &[("calc.ts", source)], &["--target", target]);
             assert!(compiled.status.success(), "{target}: {compiled:?}");

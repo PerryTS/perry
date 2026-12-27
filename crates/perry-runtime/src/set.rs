@@ -1957,7 +1957,7 @@ fn js_set_foreach_impl(
     // TypeError before iterating (and before any null-set early return).
     crate::array::js_validate_array_callback(callback);
     let set = clean_set_ptr(set);
-    if set.is_null() {
+    if set.is_null() || unsafe { (*set).size } == 0 {
         return;
     }
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -1966,6 +1966,7 @@ fn js_set_foreach_impl(
     let this_handle = scope.root_nanbox_f64(this_arg);
     let has_override = collection_override.to_bits() != crate::value::TAG_UNDEFINED;
     let collection_handle = scope.root_nanbox_f64(collection_override);
+    let direct = crate::closure::DirectCall3::resolve_value(callback, this_arg);
     set_foreach_enter(set);
     // A host heap reports a callback's abrupt completion as a value; choose
     // that calling convention once for the whole walk.
@@ -2020,7 +2021,7 @@ fn js_set_foreach_impl(
                 }
                 continue;
             }
-            let _ = crate::closure::native_call_value_this(cb, this_v, args.as_ptr(), args.len());
+            crate::closure::call_loop_callback(cb, &direct, this_v, args);
         }
     }
     let set = set_handle.get_raw_const_ptr::<SetHeader>();

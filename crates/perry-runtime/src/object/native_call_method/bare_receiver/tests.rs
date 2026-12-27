@@ -515,3 +515,139 @@ fn nanboxed_receivers_are_returned_unchanged() {
         );
     }
 }
+
+extern "C" fn below_three(
+    _: *const crate::closure::ClosureHeader,
+    _: crate::closure::JsThis,
+    value: f64,
+) -> f64 {
+    f64::from_bits(JSValue::bool(value < 3.0).bits())
+}
+
+/// A bare typed array, Buffer, Map or Set answers a method as its tagged value
+/// does: the entry gives the word its tag, and no later step reads a bare one.
+#[test]
+fn bare_byte_cells_and_collections_answer_as_their_tagged_values() {
+    use crate::typedarray::{KIND_FLOAT64, KIND_INT8, KIND_UINT8};
+    crate::gc::initialize_runtime_fixture();
+    crate::feature_hooks::js_runtime_install_collection_dispatch();
+    crate::typedarray_hook_slots::install();
+    // The addresses below are held outside every root.
+    let _no_move = crate::gc::GcSuppressScope::new();
+    let tagged = |addr: usize| crate::value::js_nanbox_pointer(addr as i64);
+    let receivers: [&dyn Fn(usize) -> f64; 2] = [&bare, &tagged];
+    let call = |receiver: f64, name: &str, args: &[f64]| unsafe {
+        crate::object::js_native_call_method(
+            receiver,
+            name.as_ptr().cast(),
+            name.len(),
+            args.as_ptr(),
+            args.len(),
+        )
+    };
+    let boolean = |value: bool| f64::from_bits(JSValue::bool(value).bits());
+
+    let map = crate::map::js_map_alloc(0);
+    crate::map::js_map_set(map, 1.0, 5.0);
+    let set = crate::set::js_set_alloc(0);
+    crate::set::js_set_add(set, 6.0);
+    let buffer = crate::buffer::js_buffer_alloc(2, 7);
+    let cases: [(&str, usize, &str, &[f64], f64); 6] = [
+        ("a Buffer", buffer as usize, "readUInt8", &[1.0], 7.0),
+        ("a Buffer", buffer as usize, "at", &[0.0], 7.0),
+        ("a Map", map as usize, "get", &[1.0], 5.0),
+        ("a Map", map as usize, "has", &[1.0], boolean(true)),
+        ("a Set", set as usize, "has", &[6.0], boolean(true)),
+        ("a Set", set as usize, "has", &[7.0], boolean(false)),
+    ];
+    for (what, addr, name, args, expected) in cases {
+        assert_bare_premise(addr, what);
+        for receiver in receivers {
+            let answer = call(receiver(addr), name, args);
+            assert_eq!(answer.to_bits(), expected.to_bits(), "{name} of {what}");
+        }
+    }
+
+    let callback = tagged(crate::closure::js_closure_alloc(
+        crate::fn_info!(below_three, 1; with_declared(1)),
+        0,
+    ) as usize);
+    let elements = |array: f64| {
+        let array = payload_of(array) as *const crate::typedarray::TypedArrayHeader;
+        [0, 1, 2].map(|i| crate::typedarray::js_typed_array_get(array, i))
+    };
+    for kind in [KIND_FLOAT64, KIND_INT8, KIND_UINT8] {
+        for receiver in receivers {
+            let mut source = crate::array::js_array_alloc(3);
+            for value in [3.0, 1.0, 2.0] {
+                source = crate::array::js_array_push_f64(source, value);
+            }
+            let array = crate::typedarray::js_typed_array_new(kind as i32, tagged(source as usize))
+                as usize;
+            assert_bare_premise(array, "a typed array");
+            let array = receiver(array);
+            assert_eq!(call(array, "at", &[0.0]), 3.0, "at, kind {kind}");
+            assert_eq!(call(array, "findLast", &[callback]), 2.0, "kind {kind}");
+            assert_eq!(elements(call(array, "toSorted", &[])), [1.0, 2.0, 3.0]);
+            assert_eq!(elements(call(array, "with", &[0.0, 9.0])), [9.0, 1.0, 2.0]);
+            let sorted = call(array, "sort", &[]);
+            assert_eq!(sorted.to_bits(), tagged(payload_of(array)).to_bits());
+            assert_eq!(elements(sorted), [1.0, 2.0, 3.0]);
+        }
+    }
+}
+
+/// The entry recognizes every byte cell from its bare address: each element
+/// kind, small and large, with a store of its own or a view of another one.
+#[test]
+fn every_bare_byte_cell_is_given_its_tag() {
+    crate::gc::initialize_runtime_fixture();
+    crate::typedarray_hook_slots::install();
+    let _no_move = crate::gc::GcSuppressScope::new();
+    let tagged = |addr: usize| crate::value::js_nanbox_pointer(addr as i64);
+    let mut cells: Vec<(String, usize)> = Vec::new();
+    for kind in 0..=crate::typedarray::KIND_FLOAT16 as i32 {
+        for length in [0, 3, 100_000] {
+            let array = crate::typedarray::js_typed_array_new_empty(kind, length);
+            let view = crate::typedarray::js_typed_array_subarray(array, 1, 0.0, 0, 0.0);
+            cells.push((format!("kind {kind}, {length} elements"), array as usize));
+            cells.push((format!("view of kind {kind}, {length}"), view as usize));
+        }
+        let shared = crate::buffer::js_shared_array_buffer_new(16);
+        let view = crate::typedarray::js_typed_array_new(kind, tagged(shared as usize));
+        cells.push((format!("kind {kind} on shared bytes"), view as usize));
+    }
+    for size in [0, 3, 100_000] {
+        let buffer = crate::buffer::js_buffer_alloc(size, 1);
+        let array_buffer = crate::buffer::js_array_buffer_new(size);
+        let data_view = crate::buffer::js_data_view_new(
+            tagged(array_buffer as usize),
+            f64::from_bits(crate::value::TAG_UNDEFINED),
+            f64::from_bits(crate::value::TAG_UNDEFINED),
+        );
+        for (what, cell) in [
+            ("Buffer", buffer as usize),
+            (
+                "unsafe Buffer",
+                crate::buffer::js_buffer_alloc_unsafe(size) as usize,
+            ),
+            (
+                "Buffer slice",
+                crate::buffer::js_buffer_slice(buffer, 0, size) as usize,
+            ),
+            ("ArrayBuffer", array_buffer as usize),
+            (
+                "SharedArrayBuffer",
+                crate::buffer::js_shared_array_buffer_new(size) as usize,
+            ),
+            ("DataView", payload_of(data_view)),
+        ] {
+            cells.push((format!("{what} of {size} bytes"), cell));
+        }
+    }
+    for (what, addr) in cells {
+        assert_bare_premise(addr, &what);
+        let value = unsafe { canonicalize_bare_gc_receiver(bare(addr)) };
+        assert_eq!(value.to_bits(), tagged(addr).to_bits(), "{what}");
+    }
+}

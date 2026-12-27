@@ -313,7 +313,7 @@
           "function": "run_to_completion"
         },
         "sources": {
-          "crates/perry-runtime/src/gc/census.rs": "3e03bb4af9412f84a56cc9dd6e8e04fdad6935c35003404df470f6cdb8659b8b",
+          "crates/perry-runtime/src/gc/census.rs": "811e33dc468f81d3bef81bbb10ba505cc499767609f334dbd22d8ae74918b86f",
           "crates/perry-runtime/src/gc/cycle.rs": "b73ae99334b425e37db0c2517108a074ffe716465ec3d4f3d2feb6de5390e840",
           "crates/perry-runtime/src/gc/barrier/mod.rs": "3adca47102d17d7831ae7e6170e63f36ff10e97e6aa40e66f59fb3b3009e39be",
           "crates/perry-runtime/src/arena/inline.rs": "fff30c8bf1d3de8963ef4ae81701f1e200572fde049fe9138a0696ccea72f1d3",
