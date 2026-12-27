@@ -247,7 +247,7 @@ impl Uses {
 
     fn with_fallback(&mut self, e: &Expr) {
         if let Expr::WithSet {
-            fallback: WithSetFallback::Local(id) | WithSetFallback::SloppyImplicit(id),
+            fallback: WithSetFallback::Local(id),
             ..
         } = e
         {

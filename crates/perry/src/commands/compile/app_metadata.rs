@@ -6,7 +6,6 @@
 //! reaches for it via `super::rust_target_triple(...)` — keeping it adjacent
 //! to the bundle-id resolution code is the natural fit.
 
-use std::fs;
 use std::path::Path;
 
 use perry_parser::reads::{self, AskPath};

@@ -16,17 +16,6 @@
 
 use turnloop_http::http1::{BodyLength, Encoder, Head, Header};
 
-/// Node's `Date` response header value, in RFC 7231 IMF-fixdate form.
-///
-/// Node's HTTP server sends `Date` on every response unless `sendDate` is
-/// false, and spells the name capitalised. It is not synthesized by the core —
-/// a caller pushes it where it wants it in the header order, because the order
-/// is observable and Node's is `…, Content-Length, Date, Connection,
-/// Keep-Alive`.
-pub fn http_date_now() -> String {
-    httpdate::fmt_http_date(std::time::SystemTime::now())
-}
-
 /// How the body of one response is framed on the wire.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Framing {

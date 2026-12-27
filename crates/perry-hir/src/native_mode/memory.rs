@@ -5,7 +5,7 @@ use anyhow::Result;
 
 use super::body::Body;
 use super::class::Member;
-use super::expr::Use;
+use super::expr::{sum, Use};
 use super::ir::{self, Access, Atomic, BinaryOp as Op, Callee, Cast, Compare, Intrinsic, Machine};
 use super::ir::{Problem, Scalar, Value};
 use super::layout::array_of;
@@ -26,6 +26,25 @@ fn call(callee: Callee, ty: Option<Machine>, args: Vec<Value>) -> Value {
 
 fn element(first: Value, index: Value, size: u32) -> Value {
     Value::Element(Box::new(first), Box::new(index), size)
+}
+
+/// The largest constant that [`beside`] keeps apart.
+const MAX_STEP: i64 = 1 << 20;
+
+/// `from + by` or `from - by` as an index, exact in 64 bits. The constant is
+/// the last step, after `from` got its 64 bits: this is how LLVM sees that
+/// `a[i]` and `a[i + 1]` are neighbours and can load them together. In 32 bits
+/// the sum could wrap for all it knows.
+fn beside(op: Op, from: Typed, by: Typed) -> Value {
+    let is_natural = from.range().is_some_and(|range| range.lo >= 0);
+    Value::Binary {
+        op,
+        ty: Machine::I64,
+        nuw: op == Op::Add && is_natural,
+        nsw: true,
+        left: Box::new(from.to(Machine::I64)),
+        right: Box::new(by.to(Machine::I64)),
+    }
 }
 
 fn data(array: Value) -> Value {
@@ -546,7 +565,27 @@ impl Body<'_> {
 
     /// An index as a 64-bit integer, trusted to be inside the array.
     fn index(&mut self, index: &Expr) -> Result<Value> {
-        let index = self.expr(index, Use::Trusted(Range::U32))?;
+        let usage = Use::Trusted(Range::U32);
+        let index = match index {
+            Expr::Binary {
+                op: op @ (BinaryOp::Add | BinaryOp::Sub),
+                left,
+                right,
+                byte_offset,
+            } if matches!(**right, Expr::Integer(0..=MAX_STEP)) && !self.is_big(left) => {
+                self.at = *byte_offset;
+                let op = match op {
+                    BinaryOp::Add => Op::Add,
+                    _ => Op::Sub,
+                };
+                let (from, by) = self.parts_of_a_sum(op, left, right, usage)?;
+                match from.kind {
+                    Kind::Int(range) if range.is_in(SAFE) => return Ok(beside(op, from, by)),
+                    _ => sum(op, from, by, usage),
+                }
+            }
+            _ => self.expr(index, usage)?,
+        };
         match index.kind {
             Kind::Int(_) | Kind::Big(_) => Ok(index.to(Machine::I64)),
             Kind::Float => Ok(index.as_kind(Kind::Int(Range::new(-1, number::EXACT)))),

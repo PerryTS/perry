@@ -935,7 +935,7 @@ fn completed_builder_publishes_the_spill_layout_and_declared_callee() {
         .shape;
     assert_eq!(shape.live, 2);
     assert_eq!(shape.rep, 5, "only the first two numeric lanes are inline");
-    let capabilities = crate::collectors::exported_object_literal_capabilities(&module);
+    let (capabilities, _) = crate::exported_object_literal_method_facts(&module);
     let capability = &capabilities["N"];
     assert_eq!(capability.final_shape.as_ref(), Some(shape));
     assert_eq!(capability.methods[0].field_index, 35);

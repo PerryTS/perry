@@ -61,191 +61,6 @@ pub unsafe extern "C" fn js_net_socket_read(handle: i64, size: f64) -> f64 {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_net_socket_get_pending(handle: i64) -> f64 {
-    let scope = TransientRootScope::enter();
-    let handle_root = scope.root_addr(handle);
-
-    socket::get(owner(handle_root.get()), "pending")
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_net_socket_get_connecting(handle: i64) -> f64 {
-    let scope = TransientRootScope::enter();
-    let handle_root = scope.root_addr(handle);
-
-    socket::get(owner(handle_root.get()), "connecting")
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_net_socket_get_destroyed(handle: i64) -> f64 {
-    let scope = TransientRootScope::enter();
-    let handle_root = scope.root_addr(handle);
-
-    socket::get(owner(handle_root.get()), "destroyed")
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_net_socket_get_writable(handle: i64) -> f64 {
-    let scope = TransientRootScope::enter();
-    let handle_root = scope.root_addr(handle);
-
-    socket::get(owner(handle_root.get()), "writable")
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_net_socket_get_readable(handle: i64) -> f64 {
-    let scope = TransientRootScope::enter();
-    let handle_root = scope.root_addr(handle);
-
-    socket::get(owner(handle_root.get()), "readable")
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_net_socket_get_writable_ended(handle: i64) -> f64 {
-    let scope = TransientRootScope::enter();
-    let handle_root = scope.root_addr(handle);
-
-    socket::get(owner(handle_root.get()), "writableEnded")
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_net_socket_get_readable_ended(handle: i64) -> f64 {
-    let scope = TransientRootScope::enter();
-    let handle_root = scope.root_addr(handle);
-
-    socket::get(owner(handle_root.get()), "readableEnded")
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_net_socket_get_writable_state(handle: i64) -> *mut StringHeader {
-    unsafe {
-        let scope = TransientRootScope::enter();
-        let handle_root = scope.root_addr(handle);
-
-        let value = socket::get(owner(handle_root.get()), "_writableState");
-        js_json_stringify(value, 0)
-    }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_net_socket_get_readable_state(handle: i64) -> *mut StringHeader {
-    unsafe {
-        let scope = TransientRootScope::enter();
-        let handle_root = scope.root_addr(handle);
-
-        let value = socket::get(owner(handle_root.get()), "_readableState");
-        js_json_stringify(value, 0)
-    }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_net_socket_get_ready_state(handle: i64) -> *mut StringHeader {
-    unsafe {
-        let scope = TransientRootScope::enter();
-        let handle_root = scope.root_addr(handle);
-
-        let value = socket::get(owner(handle_root.get()), "readyState");
-        alloc_string(&jsvalue_to_owned_string(value).unwrap_or_default()).as_raw()
-    }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_net_socket_get_bytes_read(handle: i64) -> f64 {
-    let scope = TransientRootScope::enter();
-    let handle_root = scope.root_addr(handle);
-
-    socket::get(owner(handle_root.get()), "bytesRead")
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_net_socket_get_bytes_written(handle: i64) -> f64 {
-    let scope = TransientRootScope::enter();
-    let handle_root = scope.root_addr(handle);
-
-    socket::get(owner(handle_root.get()), "bytesWritten")
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_net_socket_get_timeout(handle: i64) -> f64 {
-    let scope = TransientRootScope::enter();
-    let handle_root = scope.root_addr(handle);
-
-    socket::get(owner(handle_root.get()), "timeout")
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_net_socket_get_local_address(handle: i64) -> f64 {
-    let scope = TransientRootScope::enter();
-    let handle_root = scope.root_addr(handle);
-
-    socket::get(owner(handle_root.get()), "localAddress")
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_net_socket_get_local_port(handle: i64) -> f64 {
-    let scope = TransientRootScope::enter();
-    let handle_root = scope.root_addr(handle);
-
-    socket::get(owner(handle_root.get()), "localPort")
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_net_socket_get_local_family(handle: i64) -> f64 {
-    let scope = TransientRootScope::enter();
-    let handle_root = scope.root_addr(handle);
-
-    socket::get(owner(handle_root.get()), "localFamily")
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_net_socket_get_remote_address(handle: i64) -> f64 {
-    let scope = TransientRootScope::enter();
-    let handle_root = scope.root_addr(handle);
-
-    socket::get(owner(handle_root.get()), "remoteAddress")
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_net_socket_get_remote_port(handle: i64) -> f64 {
-    let scope = TransientRootScope::enter();
-    let handle_root = scope.root_addr(handle);
-
-    socket::get(owner(handle_root.get()), "remotePort")
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_net_socket_get_remote_family(handle: i64) -> f64 {
-    let scope = TransientRootScope::enter();
-    let handle_root = scope.root_addr(handle);
-
-    socket::get(owner(handle_root.get()), "remoteFamily")
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_net_socket_get_buffer_size(handle: i64) -> f64 {
-    let scope = TransientRootScope::enter();
-    let handle_root = scope.root_addr(handle);
-
-    socket::get(owner(handle_root.get()), "bufferSize")
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_net_socket_get_writable_length(handle: i64) -> f64 {
-    let scope = TransientRootScope::enter();
-    let handle_root = scope.root_addr(handle);
-
-    socket::get(owner(handle_root.get()), "writableLength")
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_net_socket_get_writable_need_drain(handle: i64) -> f64 {
-    let scope = TransientRootScope::enter();
-    let handle_root = scope.root_addr(handle);
-
-    socket::get(owner(handle_root.get()), "writableNeedDrain")
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_net_socket_write(handle: i64, chunk_bits: i64) -> f64 {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -805,32 +620,6 @@ pub unsafe extern "C" fn js_net_socket_set_type_of_service(handle: i64, tos: f64
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_net_socket_set_no_delay(handle: i64, arg_bits: i64) -> i64 {
-    let scope = TransientRootScope::enter();
-    let handle_root = scope.root_addr(handle);
-    let arg_bits_root = scope.root_nanbox(f64::from_bits(arg_bits as u64));
-
-    let value = {
-        let args = [f64::from_bits(arg_bits_root.get().to_bits() as i64 as u64)];
-        call(handle_root.get(), "setNoDelay", &args)
-    };
-    p::raw_owner(value)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_net_socket_set_encoding(handle: i64, enc_ptr: i64) -> i64 {
-    let scope = TransientRootScope::enter();
-    let handle_root = scope.root_addr(handle);
-    let enc_ptr_root = scope.root_addr(enc_ptr);
-
-    let value = {
-        let args = [event_value(enc_ptr_root.get())];
-        call(handle_root.get(), "setEncoding", &args)
-    };
-    p::raw_owner(value)
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_server_on(handle: i64, event_ptr: i64, cb: i64) {
     let scope = TransientRootScope::enter();
     let handle_root = scope.root_addr(handle);
@@ -911,38 +700,6 @@ pub unsafe extern "C" fn js_ext_net_socket_remove_all_listeners(
         call(handle_root.get(), "removeAllListeners", &args)
     };
     p::raw_owner(value)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_net_socket_cork(handle: i64) -> i64 {
-    let scope = TransientRootScope::enter();
-    let handle_root = scope.root_addr(handle);
-
-    let value = {
-        let args = [];
-        call(handle_root.get(), "cork", &args)
-    };
-    p::raw_owner(value)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_net_socket_uncork(handle: i64) -> i64 {
-    let scope = TransientRootScope::enter();
-    let handle_root = scope.root_addr(handle);
-
-    let value = {
-        let args = [];
-        call(handle_root.get(), "uncork", &args)
-    };
-    p::raw_owner(value)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_net_socket_get_writable_corked(handle: i64) -> f64 {
-    let scope = TransientRootScope::enter();
-    let handle_root = scope.root_addr(handle);
-
-    socket::get(owner(handle_root.get()), "writableCorked")
 }
 
 #[unsafe(no_mangle)]
@@ -1031,10 +788,6 @@ pub unsafe extern "C" fn js_net_socket_unpipe(handle: i64, dest: f64) -> i64 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn js_net_has_pending() -> i32 {
-    0
-}
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_process_pending() -> i32 {
     0
 }
@@ -1047,10 +800,6 @@ pub fn is_net_server_handle(raw: i64) -> bool {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_ext_net_is_server_handle(raw: i64) -> i32 {
     is_net_server_handle(raw) as i32
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn js_net_server_listening(raw: i64) -> i32 {
-    JsValue::from_bits(server::get(owner(raw), "listening").to_bits()).to_bool() as i32
 }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_on(raw: i64, event_ptr: i64, cb: i64) {
@@ -1090,16 +839,6 @@ pub unsafe extern "C" fn js_ext_net_socket_emit(
         values.extend(args.iter().map(|arg| arg.get()));
         call(p::raw_owner(owner.get()), "emit", &values)
     }
-}
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_ext_net_socket_emit_abort_error(raw: i64) {
-    let scope = TransientRootScope::enter();
-    let raw_root = scope.root_addr(raw);
-
-    socket::destroy(
-        owner(raw_root.get()),
-        socket::error("ABORT_ERR", "The operation was aborted"),
-    );
 }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_net_socket_upgrade_tls(

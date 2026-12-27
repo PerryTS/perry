@@ -32,9 +32,6 @@ ring = "0.17"
 p12 = "0.6"
 # HMAC-SHA1 is what PBKDF2 uses when an encrypted key names no other.
 pkcs5 = { version = "0.8", features = ["alloc", "pbes2", "sha1-insecure"] }
-# OpenSSL's rules on a chain, and the DER parser they use.
-perry-x509.workspace = true
-x509-cert = { version = "0.3", default-features = false }
 
 [target.'cfg(unix)'.dependencies]
 # `dns.ADDRCONFIG` and IPv6 zone names for `connect`'s `lookup` answers.

@@ -312,7 +312,6 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     module.declare_function("js_array_map_discard", VOID, &[I64, I64]);
     module.declare_function("js_array_filter", I64, &[I64, I64]);
     module.declare_function("js_array_concat", I64, &[I64, I64]);
-    module.declare_function("js_array_concat_new", I64, &[I64, I64]);
     module.declare_function("js_error_new", I64, &[]);
     module.declare_function("js_error_new_with_message", I64, &[I64]);
     module.declare_function("js_error_new_from_value", I64, &[DOUBLE]);
@@ -385,7 +384,6 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     module.declare_function("js_object_keys_value", I64, &[DOUBLE]);
     module.declare_function("js_for_in_keys_value", I64, &[DOUBLE]);
     module.declare_function("js_for_in_begin", I64, &[DOUBLE, PTR, PTR, PTR]);
-    module.declare_function("js_for_in_loop_fact", I64, &[DOUBLE, I64]);
     module.declare_function("js_for_in_key_live", DOUBLE, &[DOUBLE, DOUBLE, DOUBLE, I64]);
     module.declare_function("js_is_finite", DOUBLE, &[DOUBLE]);
     module.declare_function("js_math_minmax_spread", DOUBLE, &[DOUBLE, I32]);
@@ -532,7 +530,6 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     // fs.statSync(path) — returns a NaN-boxed object with isFile/isDirectory/size fields.
     module.declare_function("js_fs_stat_sync", DOUBLE, &[DOUBLE]);
     module.declare_function("js_fs_stat_sync_options", DOUBLE, &[DOUBLE, DOUBLE]);
-    module.declare_function("js_fs_lstat_sync", DOUBLE, &[DOUBLE]);
     module.declare_function("js_fs_lstat_sync_options", DOUBLE, &[DOUBLE, DOUBLE]);
     // fs.renameSync(from, to) — returns i32 status.
     module.declare_function("js_fs_rename_sync", I32, &[DOUBLE, DOUBLE]);
@@ -560,10 +557,8 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     module.declare_function("js_fs_to_unix_timestamp", DOUBLE, &[DOUBLE]);
     module.declare_function("js_fs_readv_sync", DOUBLE, &[DOUBLE, DOUBLE, DOUBLE]);
     module.declare_function("js_fs_writev_sync", DOUBLE, &[DOUBLE, DOUBLE, DOUBLE]);
-    module.declare_function("js_fs_statfs_sync", DOUBLE, &[DOUBLE]);
     module.declare_function("js_fs_statfs_sync_options", DOUBLE, &[DOUBLE, DOUBLE]);
     module.declare_function("js_fs_opendir_sync", DOUBLE, &[DOUBLE, DOUBLE]);
-    module.declare_function("js_fs_glob_sync", DOUBLE, &[DOUBLE]);
     module.declare_function("js_fs_glob_sync_options", DOUBLE, &[DOUBLE, DOUBLE]);
     module.declare_function("js_fs_link_sync", I32, &[DOUBLE, DOUBLE]);
     module.declare_function("js_fs_symlink_sync", I32, &[DOUBLE, DOUBLE]);
@@ -572,8 +567,6 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
         DOUBLE,
         &[DOUBLE, DOUBLE, DOUBLE, DOUBLE],
     );
-    module.declare_function("js_fs_readlink_sync", I64, &[DOUBLE]);
-    module.declare_function("js_fs_readlink_sync_options", I64, &[DOUBLE, DOUBLE]);
     module.declare_function("js_fs_readlink_dispatch", DOUBLE, &[DOUBLE, DOUBLE]);
     module.declare_function("js_fs_open_sync", DOUBLE, &[DOUBLE, DOUBLE, DOUBLE]);
     module.declare_function("js_fs_close_sync", I32, &[DOUBLE]);
@@ -1123,7 +1116,6 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     module.declare_function("js_v8_is_building_snapshot", DOUBLE, &[]);
     module.declare_function("js_v8_namespace", DOUBLE, &[PTR, I64]);
     module.declare_function("js_v8_throw_not_building_snapshot", DOUBLE, &[]);
-    module.declare_function("js_v8_promise_hook_register", DOUBLE, &[]);
     module.declare_function("js_v8_promise_hooks_on_init", DOUBLE, &[DOUBLE]);
     module.declare_function("js_v8_promise_hooks_on_before", DOUBLE, &[DOUBLE]);
     module.declare_function("js_v8_promise_hooks_on_after", DOUBLE, &[DOUBLE]);
@@ -1515,7 +1507,6 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     // #6075: current index of a key/value (or -1) for the delete-safe for-of
     // fast path. Takes the NaN-boxed collection + key; strips internally.
     module.declare_function("js_map_find_key_index", DOUBLE, &[DOUBLE, DOUBLE]);
-    module.declare_function("js_set_find_value_index", DOUBLE, &[DOUBLE, DOUBLE]);
     // The delete-safe for-of cursor: (NaN-boxed collection, cursor, epoch) →
     // next live raw index or -1, and the collection's compaction epoch the
     // loop stores after each step. See perry-hir `map_set_delete_safe_for_of`.
@@ -1886,8 +1877,6 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     // #11826: module-level TDZ checks (`expr/tdz_module_check.rs`).
     module.declare_function("js_throw_reference_error_tdz", DOUBLE, &[DOUBLE]);
     // with-statement implicit-global sentinel (HOLE) helpers.
-    module.declare_function("js_with_implicit_unset", DOUBLE, &[]);
-    module.declare_function("js_with_implicit_read", DOUBLE, &[DOUBLE, DOUBLE]);
     module.declare_function("js_with_env_set", DOUBLE, &[DOUBLE, DOUBLE, DOUBLE, DOUBLE]);
     // Iterator-protocol result validation (for-of lazy loop).
     module.declare_function("js_iterator_result_validate", DOUBLE, &[DOUBLE]);
@@ -1907,7 +1896,6 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     // Ambient `require` for compiled external / compilePackages modules (#5373):
     // bind a bare `require` to a createRequire-backed closure instead of throwing
     // ReferenceError. Takes no base; returns the require closure value.
-    module.declare_function("js_module_ambient_require", DOUBLE, &[]);
     // #5389 Tier 2: synchronous ambient require(spec) resolution — the codegen
     // fallthrough when a computed require() didn't const-fold to a compiled target.
     module.declare_function("js_module_ambient_require_apply", DOUBLE, &[DOUBLE]);
@@ -2005,11 +1993,8 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     module.declare_function("js_path_win32_format", I64, &[DOUBLE]);
     module.declare_function("js_path_win32_relative", I64, &[I64, I64]);
     module.declare_function("js_path_win32_relative_checked", I64, &[DOUBLE, DOUBLE]);
-    module.declare_function("js_path_win32_to_namespaced_path", I64, &[I64]);
     module.declare_function("js_path_win32_to_namespaced_path_value", DOUBLE, &[DOUBLE]);
     module.declare_function("js_path_win32_matches_glob", I32, &[I64, I64]);
-    module.declare_function("js_path_win32_sep_get", I64, &[]);
-    module.declare_function("js_path_win32_delimiter_get", I64, &[]);
     module.declare_function("js_path_dirname", I64, &[I64]);
     module.declare_function("js_path_relative", I64, &[I64, I64]);
     module.declare_function("js_path_relative_checked", I64, &[DOUBLE, DOUBLE]);

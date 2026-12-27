@@ -320,7 +320,7 @@ pub extern "C" fn js_for_in_keys_value(value: f64) -> *mut ArrayHeader {
 }
 
 /// The for-in loop's begin (DYNP E6 step 4): its keys, the loop fact
-/// (`js_for_in_loop_fact`) written to `fact_out` (the loop's own fact slot)
+/// (`ordinary_keys::for_in_loop_fact`) written to `fact_out` (the loop's own fact slot)
 /// and, when `len_out` is not null, the loop's bound written to it (the
 /// loop's own bound slot, read once by `let __n`). With a bound slot the keys
 /// may be the receiver's own key list in place, longer than the bound
@@ -365,13 +365,6 @@ pub extern "C" fn js_for_in_begin(
         }
     }
     keys
-}
-
-/// The for-in loop fact (DYNP E3c), taken once at loop start beside the
-/// snapshot `keys`: see [`ordinary_keys::for_in_loop_fact`]. 0 = none.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_for_in_loop_fact(obj: f64, keys: *const ArrayHeader) -> i64 {
-    unsafe { ordinary_keys::for_in_loop_fact(obj.to_bits(), keys) as i64 }
 }
 
 /// The walk itself, with the shadow-set strategy as a parameter so a test can

@@ -188,8 +188,8 @@ pub(crate) use self::buffer_receiver::{
     buffer_receiver_dispatch, callback_arg, dispatch_result_as_array,
 };
 pub use self::concat_reverse::{
-    js_array_concat, js_array_concat_new, js_array_fill, js_array_fill_generic,
-    js_array_fill_range, js_array_reverse, js_array_reverse_value,
+    js_array_concat, js_array_fill, js_array_fill_generic, js_array_fill_range, js_array_reverse,
+    js_array_reverse_value,
 };
 pub(crate) use self::element_shape::{
     forget_element_shape, forget_element_shape_after_full_prune, invalidate_all_element_shapes,
@@ -274,7 +274,7 @@ pub use self::indexing::{
     js_array_get_index_or_string, js_array_get_length, js_array_length,
     js_array_numeric_get_f64_unboxed, js_array_numeric_set_f64_unboxed, js_array_set_f64,
     js_array_set_f64_extend, js_array_set_f64_extend_strict, js_array_set_f64_unchecked,
-    js_array_set_index_or_string, js_array_set_index_or_string_strict, js_array_set_string_key,
+    js_array_set_index_or_string, js_array_set_string_key,
 };
 pub(crate) use self::indexing::{
     js_array_set_f64_extend_sloppy, js_array_set_index_or_string_with_strictness,
@@ -386,7 +386,7 @@ pub use self::push_pop::{
     js_array_delete, js_array_grow, js_array_grow_for_push, js_array_numeric_push_f64_unboxed,
     js_array_pop_f64, js_array_push_f64, js_array_push_f64_spec, js_array_push_hole,
     js_array_push_list, js_array_push_u31_with_length, js_array_push_variadic, js_array_set_length,
-    js_array_set_length_strict, js_array_shift_f64, js_array_unshift_f64, js_array_unshift_jsvalue,
+    js_array_set_length_strict, js_array_shift_f64, js_array_unshift_f64,
     js_array_unshift_variadic,
 };
 pub(crate) use self::push_pop::{push_spec_declined, push_spec_if_plain};
