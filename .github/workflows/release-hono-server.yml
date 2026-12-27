@@ -26,6 +26,8 @@ jobs:
     steps:
       - name: Checkout repository (inline git)
         shell: bash
+        # The folder of the package does not exist before the checkout.
+        working-directory: ${{ github.workspace }}
         env:
           CHECKOUT_REF: ${{ github.sha }}
           CHECKOUT_DEPTH: "1"
