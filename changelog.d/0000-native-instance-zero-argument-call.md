@@ -1,0 +1,1 @@
+- **codegen**: a call without arguments on an instance of a class imported from a `node:` module calls the method. `await blob.text()` with `Blob` or `File` from `node:buffer` gave the function `text`.
