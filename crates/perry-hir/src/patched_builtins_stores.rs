@@ -253,6 +253,8 @@ pub(super) fn wrapped_target(t: &ast::SimpleAssignTarget) -> Option<&ast::Expr> 
 }
 
 impl Visit for Bindings {
+    only_code!();
+
     /// Any binding that is not one of the forms below: a parameter, a
     /// destructured name, the name of a `for`-`in`/`of` or `catch`.
     fn visit_binding_ident(&mut self, b: &ast::BindingIdent) {
@@ -365,8 +367,6 @@ impl Visit for Bindings {
         }
         m.visit_children_with(self);
     }
-
-    fn visit_ts_type(&mut self, _: &ast::TsType) {}
 
     fn visit_ident(&mut self, id: &ast::Ident) {
         self.opaque |= id.sym == "eval";
@@ -646,6 +646,8 @@ fn is_well_known_symbol(e: &ast::Expr) -> bool {
 }
 
 impl Visit for StoreScan<'_> {
+    only_code!();
+
     fn visit_assign_expr(&mut self, a: &ast::AssignExpr) {
         match &a.left {
             ast::AssignTarget::Simple(t) => match t {
@@ -800,6 +802,4 @@ impl Visit for StoreScan<'_> {
             }
         }
     }
-
-    fn visit_ts_type(&mut self, _: &ast::TsType) {}
 }
