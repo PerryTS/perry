@@ -1040,7 +1040,7 @@ fn carrier_id_free(ctx: &FnCtx<'_>, id: u32) -> bool {
     !(ctx.locals.contains_key(&id)
         || ctx.u8_lane_locals.contains_key(&id)
         || ctx.scoped_temp_roots.iter().any(|(bound, _)| *bound == id)
-        || ctx.local_types.contains_key(&id)
+        || ctx.local_type_hint(&id).is_some()
         || ctx.boxed_vars.contains(&id)
         || ctx.closure_captures.contains_key(&id)
         || ctx.module_globals.contains_key(&id)

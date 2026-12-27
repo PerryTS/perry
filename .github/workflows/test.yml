@@ -3277,6 +3277,7 @@ jobs:
         # command. cu=16 miscompiles the release runtime.
         run: |
           cargo build-perry --release
+          PERRY_CTEVAL_SIDECARS=0 scripts/build_cteval_runtime.sh
           scripts/gc_call_effects/sidecars.sh target/release
 
       # Only what the harness links (PERRY_BIN / PERRY_RUNTIME_DIR), not the
@@ -3290,6 +3291,9 @@ jobs:
             target/release/libperry_runtime.a
             target/release/libperry_stdlib.a
             target/release/libperry_runtime.a.gc-effects
+            target/release/libperry_runtime_cteval.a
+            target/release/libperry_runtime_cteval.a.gc-effects
+            target/release/libperry_stdlib_cteval.a
             target/release/libperry_wasm_host.a
             target/release/libperry_ext_*.a
           if-no-files-found: error

@@ -1,8 +1,7 @@
 // Behavioral parity test for the `argon2` npm wrapper.
 //
-// Perry routes `import argon2 from "argon2"` to perry-ext-argon2. Node
-// would need the npm package installed; we use the expected-output
-// mechanism instead.
+// Perry routes `import argon2 from "argon2"` to perry-ext-argon2.
+// Node uses the npm package installed with the parity fixtures.
 //
 // argon2.hash() embeds a random salt, so the literal hash output is
 // non-deterministic. We assert by shape (`$argon2id$` prefix) and by
