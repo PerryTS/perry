@@ -51,9 +51,9 @@ mod builtin_fields;
 mod chain;
 pub(crate) mod proxy;
 
+mod load_relay;
 #[path = "solve/store.rs"]
 mod store;
-mod load_relay;
 mod store_relay;
 mod typed_stores;
 
