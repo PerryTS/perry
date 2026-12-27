@@ -246,6 +246,8 @@ mod late_assigned_client_request_tests;
 #[cfg(test)]
 mod module_lexical_ids_tests;
 #[cfg(test)]
+mod new_builtin_class_dead_zone_tests;
+#[cfg(test)]
 mod optional_delete_tests;
 #[cfg(test)]
 mod param_prologue_tests;
