@@ -122,6 +122,10 @@ pub enum GuardOnceSabotage {
     /// `guardonce-attach-fired`: a guard whose edge the attach replay made
     /// inside a clause counts as fired.
     AttachFired,
+    /// `guardsplit-drop`: a split delta loses its values that are not plain.
+    SplitDrop,
+    /// `guardsplit-plain`: a split delta takes every value for a plain one.
+    SplitPlain,
     /// `guardattach-stale`: a verdict that nothing admits is kept when the
     /// node's set has grown.
     AttachStale,
