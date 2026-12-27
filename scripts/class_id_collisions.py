@@ -66,10 +66,10 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 CRATES = ROOT / "crates"
 
 # `pub const FOO_CLASS_ID: u32 = 0xFFFF_0009;` and the pub(crate)/plain forms.
-# The value may carry `_` separators and any case.
+# `CLASS_ID_FOO` counts too. The value may carry `_` separators and any case.
 DECL = re.compile(
     r"^\s*(?:pub\s*(?:\(\s*[^)]*\s*\)\s*)?)?const\s+"
-    r"(?P<name>[A-Z0-9_]*CLASS_ID)\s*:\s*u32\s*=\s*"
+    r"(?P<name>[A-Z0-9_]*CLASS_ID[A-Z0-9_]*)\s*:\s*u32\s*=\s*"
     r"(?P<value>0[xX][0-9A-Fa-f_]+)\s*;",
     re.MULTILINE,
 )
@@ -78,6 +78,12 @@ DECL = re.compile(
 # the floor, not a target: raise it when the set genuinely grows, never lower
 # it to make a run pass.
 MIN_CONSTANTS = 12
+
+
+def family(name: str) -> str:
+    """What a constant names: `CLASS_ID_URL` and `URL_CLASS_ID` are one family."""
+    words = name.replace("CLASS_ID", "").split("_")
+    return "_".join(w for w in words if w and w != "RESERVED")
 
 
 def collect() -> dict[int, list[tuple[str, str]]]:
@@ -133,7 +139,7 @@ def main() -> int:
     collisions = {
         v: entries
         for v, entries in found.items()
-        if len({name for name, _ in entries}) > 1
+        if len({family(name) for name, _ in entries}) > 1
     }
 
     # The mirror has its own failure mode, in the opposite direction: one name

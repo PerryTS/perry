@@ -17,7 +17,7 @@ thread_local! {
 
 pub const CLASS_ID_WASI: u32 = 0xFFFF_00B2;
 const CLASS_ID_WASI_IMPORT_PREVIEW1: u32 = 0xFFFF_00B3;
-const CLASS_ID_WASI_IMPORT_UNSTABLE: u32 = 0xFFFF_00B4;
+const CLASS_ID_WASI_IMPORT_UNSTABLE: u32 = 0xFFFF_0094;
 const FIELD_WASI_IMPORT: &str = "wasiImport";
 const FIELD_WASI_STARTED: &str = "__wasiStarted";
 const FIELD_WASI_MEMORY: &str = "__wasiMemory";
