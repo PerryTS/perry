@@ -33,6 +33,7 @@ mod top_level_await;
 mod visitors;
 mod worker_entries;
 mod worker_paths;
+pub use binding_origin::local_definitions;
 use binding_origin::{BindingOrigin, resolve_binding_origin};
 pub use export_bindings::ExportBindings;
 pub use top_level_await::detect_top_level_await;

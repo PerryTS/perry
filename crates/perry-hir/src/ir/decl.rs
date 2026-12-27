@@ -81,7 +81,7 @@ pub struct TypeAlias {
 }
 
 /// An import declaration
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Import {
     /// Source module path (e.g., "./utils" or "fs")
     pub source: String,
@@ -164,7 +164,7 @@ impl Import {
 }
 
 /// Import specifier
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum ImportSpecifier {
     /// Named import: import { foo, bar as baz } from "..."
     Named { imported: String, local: String },
