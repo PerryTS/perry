@@ -2111,6 +2111,9 @@ pub const CLASS_MEMBER_NAME_SYMBOL: u8 = 8;
 /// once whose body reads its own evaluation (a captured variable, a private
 /// name, `super`), so it is called through its function object.
 pub const CLASS_MEMBER_AT_HOME: u8 = 16;
+/// `ClassMemberDecl.flags`: the body reads the class's captured variables from
+/// hidden fields of its receiver.
+pub const CLASS_MEMBER_READS_CAPTURES: u8 = 32;
 /// `ClassDeclaration.flags`: the methods read the class's captured variables
 /// from hidden fields of the instance.
 pub const CLASS_DECL_INSTANCE_CAPTURES: u32 = 128;

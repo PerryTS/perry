@@ -397,18 +397,21 @@ pub(crate) use ic_miss::intrinsic_private_set;
 #[cfg(test)]
 pub(crate) use ic_miss::private_lexical_brand_depth;
 #[cfg(test)]
+pub(crate) use ic_miss::private_lexical_brand_push;
+#[cfg(test)]
 pub(crate) use ic_miss::private_member_access_hints_depth;
 pub(crate) use ic_miss::RuntimePrivateElement;
 pub(crate) use ic_miss::{
     bind_primitive_proto_method_static, cannot_be_private_member_name, class_evaluation_of,
-    current_private_lexical_brand_value, define_static_private_field,
-    note_private_template_evaluated, private_evaluation_brand_value, private_field_of,
-    private_lexical_brand_check_marks, private_lexical_brand_is_of_another,
-    private_lexical_brand_pop, private_lexical_brand_push, private_lexical_brand_push_at,
-    private_lexical_brand_push_for, private_lexical_brand_unwind_to,
-    private_member_access_hints_check_marks, private_member_access_hints_unwind_to,
-    private_member_call_by_name, private_member_get_by_name, private_member_set_by_name,
-    private_namespace_bytes, private_static_method_value, scan_private_lexical_brand_roots_mut,
+    current_private_lexical_brand_value, define_static_private_field, is_built_by_evaluation,
+    note_borrowed_receiver, note_private_template_evaluated, private_evaluation_brand_value,
+    private_field_of, private_lexical_brand_check_marks, private_lexical_brand_pop,
+    private_lexical_brand_push_at, private_lexical_brand_push_for,
+    static_lexical_brand_push,
+    private_lexical_brand_unwind_to, private_member_access_hints_check_marks,
+    private_member_access_hints_unwind_to, private_member_call_by_name, private_member_get_by_name,
+    private_member_set_by_name, private_namespace_bytes, private_static_method_value,
+    receiver_answers_without_entry, running_evaluation_value, scan_private_lexical_brand_roots_mut,
     stamp_private_birth_evaluation_brand, stamp_private_evaluation_brand,
     take_private_method_call_hint, take_private_method_owner_hint, IntrinsicPrivateReadSite,
     PrivateHintBrandScope,

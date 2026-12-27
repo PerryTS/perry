@@ -15,7 +15,8 @@
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct PrivateEnvironment {
     /// The serial of the class object on top of the lexical brand stack; 0
-    /// when the top names no evaluation.
+    /// when the top names no evaluation. With `LEXICAL_DIRECT`, the top is of
+    /// another receiver than the brand owner.
     lexical: u64,
     /// The brand owner: `OWNER_CLASS | serial` of a class object,
     /// `OWNER_BRAND | serial` of the evaluation an instance's metadata names,
@@ -26,6 +27,7 @@ struct PrivateEnvironment {
 
 const OWNER_CLASS: u64 = 1 << 63;
 const OWNER_BRAND: u64 = 1 << 62;
+const LEXICAL_DIRECT: u64 = 1 << 63;
 
 /// The identity serial of the class object `bits` names.
 #[inline(always)]
@@ -45,10 +47,13 @@ impl PrivateEnvironment {
     /// `None` when an input has no scalar identity. GC leaf.
     #[inline(always)]
     unsafe fn of(brand_owner: f64) -> Option<Self> {
-        let top =
-            PRIVATE_LEXICAL_BRAND_STACK.with(|stack| stack.borrow().last().map(|entry| entry[0]));
-        let lexical = match top {
-            Some(bits) if JSValue::from_bits(bits).is_pointer() => class_object_serial(bits)?,
+        // A frame with several entries resolves `#x` by its class as well.
+        let top = sole_lexical_brand();
+        let lexical = match top? {
+            Some([brand, receiver, _]) if JSValue::from_bits(brand).is_pointer() => {
+                let direct = receiver != 0 && receiver != brand_owner.to_bits();
+                class_object_serial(brand)? | if direct { LEXICAL_DIRECT } else { 0 }
+            }
             _ => 0,
         };
         if !JSValue::from_bits(brand_owner.to_bits()).is_pointer() {
@@ -231,7 +236,7 @@ unsafe fn evaluated_private_learn(
         Some(owner) => {
             // Only the declaring class's own object is a function of its
             // serial; a derived class's answer also reads its brand.
-            if environment.lexical == 0
+            if (environment.lexical == 0 || environment.lexical & LEXICAL_DIRECT != 0)
                 && environment.owner & OWNER_CLASS != 0
                 && js_object_get_class_id(JSValue::from_bits(owner).as_pointer::<ObjectHeader>())
                     != class_id

@@ -79,57 +79,61 @@ pub(super) fn finish(
     }
 }
 
-/// Make a synchronous `body` of a nested class run with the outer evaluation,
-/// when it reads one of the outer private names. An arrow needs its own: it can
-/// outlive the member around it, and a field initializer has none.
+/// Make a synchronous `body` of a nested class run with the evaluations of the
+/// classes around it whose private names it reads. An arrow needs its own: it
+/// can outlive the member around it, and a field initializer has none.
 pub(crate) fn run_in_outer_evaluation(
     ctx: &LoweringContext,
     body: &mut Vec<Stmt>,
     span: swc_common::Span,
 ) {
-    let depth = ctx.private_scopes.len();
-    let outer = ctx.private_brand_stack.iter().rev().find(|b| b.1 < depth);
-    if let Some(&(outer, _)) = outer.filter(|_| reads_outer_name(ctx, body)) {
-        let own = std::mem::take(body);
-        *body = vec![
-            Stmt::Expr(Expr::PrivateLexicalBrandPush(Box::new(Expr::LocalGet(
-                outer,
-            )))),
-            Stmt::Try {
-                byte_offset: span.lo.0,
-                body: own,
-                catch: None,
-                finally: Some(vec![Stmt::Expr(Expr::PrivateLexicalBrandPop)]),
-                forof_completion: None,
-            },
-        ];
+    if ctx.private_brand_stack.is_empty() {
+        return;
     }
+    let mut read = HashSet::new();
+    body.iter().for_each(|stmt| stmt_reads(stmt, &mut read));
+    let inner = ctx.private_scopes.len();
+    let outer: Vec<_> = ctx
+        .private_brand_stack
+        .iter()
+        .filter(|(_, depth)| {
+            *depth < inner && read.contains(&ctx.private_scopes[depth - 1].class_id)
+        })
+        .collect();
+    if outer.is_empty() {
+        return;
+    }
+    let own = std::mem::take(body);
+    body.extend(outer.iter().map(|(brand, _)| {
+        Stmt::Expr(Expr::PrivateLexicalBrandPush(Box::new(Expr::LocalGet(
+            *brand,
+        ))))
+    }));
+    let pop = Stmt::Expr(Expr::PrivateLexicalBrandPop);
+    body.push(Stmt::Try {
+        byte_offset: span.lo.0,
+        body: own,
+        catch: None,
+        finally: Some(vec![pop; outer.len()]),
+        forof_completion: None,
+    });
 }
 
-fn reads_outer_name(ctx: &LoweringContext, body: &[Stmt]) -> bool {
-    let Some(own) = ctx.private_scopes.last().map(|scope| scope.class_id) else {
-        return false;
-    };
-    body.iter().any(|stmt| stmt_reads(stmt, own))
+/// Collect the classes whose private names `stmt` reads.
+fn stmt_reads(stmt: &Stmt, read: &mut HashSet<u32>) {
+    crate::walker::stmt_any_expr(stmt, &mut |expr| {
+        expr_reads(expr, read);
+        false
+    });
 }
 
-fn stmt_reads(stmt: &Stmt, own: u32) -> bool {
-    crate::walker::stmt_any_expr(stmt, &mut |expr| expr_reads(expr, own))
-}
-
-fn expr_reads(expr: &Expr, own: u32) -> bool {
+fn expr_reads(expr: &Expr, read: &mut HashSet<u32>) {
     match expr {
-        Expr::PrivateGuard { class_id, .. } | Expr::PrivateBrandCheck { class_id, .. }
-            if *class_id != own =>
-        {
-            return true;
+        Expr::PrivateGuard { class_id, .. } | Expr::PrivateBrandCheck { class_id, .. } => {
+            read.insert(*class_id);
         }
-        Expr::Closure { body, .. } if body.iter().any(|stmt| stmt_reads(stmt, own)) => {
-            return true;
-        }
+        Expr::Closure { body, .. } => body.iter().for_each(|stmt| stmt_reads(stmt, read)),
         _ => {}
     }
-    let mut found = false;
-    crate::walker::walk_expr_children(expr, &mut |child| found |= expr_reads(child, own));
-    found
+    crate::walker::walk_expr_children(expr, &mut |child| expr_reads(child, read));
 }

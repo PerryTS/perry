@@ -339,14 +339,18 @@ fn private_evaluation_brand_is(obj: f64, expected: u64) -> bool {
 }
 
 fn private_access_owner(brand_owner: f64, class_id: u32) -> Option<u64> {
-    current_private_lexical_brand(class_id).or_else(|| {
-        let owner = if super::super::class_registry::is_class_object_value(brand_owner) {
-            super::super::static_private_owner_current().unwrap_or(brand_owner)
-        } else {
-            brand_owner
-        };
-        private_evaluation_brand(owner, class_id)
-    })
+    running_evaluation(class_id, Some(brand_owner))
+        .or_else(|| private_access_owner_of_receiver(brand_owner, class_id))
+}
+
+/// [`private_access_owner`] when no entry names the running evaluation.
+fn private_access_owner_of_receiver(brand_owner: f64, class_id: u32) -> Option<u64> {
+    let owner = if super::super::class_registry::is_class_object_value(brand_owner) {
+        super::super::static_private_owner_current().unwrap_or(brand_owner)
+    } else {
+        brand_owner
+    };
+    private_evaluation_brand(owner, class_id)
 }
 
 fn take_private_field_owner(class_id: u32, name: &str, is_write: bool) -> Option<u64> {

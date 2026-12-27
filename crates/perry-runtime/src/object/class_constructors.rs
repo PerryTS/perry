@@ -113,8 +113,8 @@ pub extern "C" fn js_class_capture_value_for_receiver(
     // it, and when none is reachable use the declaration snapshot -- never
     // another class's array.
     let candidates = [
-        super::field_get_set::current_private_lexical_brand_value(class_id),
-        super::static_private_owner_current(),
+        super::field_get_set::running_evaluation_value(class_id, receiver),
+        super::static_private_owner_for(receiver, class_id),
         Some(receiver),
     ];
     for candidate in candidates.into_iter().flatten() {

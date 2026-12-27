@@ -631,8 +631,15 @@ unsafe fn resolve_proto_chain_field_inner(
                     let key = scope.root_string_ptr(key as *mut crate::StringHeader);
                     let pin_obj = JSValue::from_bits(pin.get_nanbox_f64().to_bits())
                         .as_pointer::<ObjectHeader>();
-                    let proto_value =
-                        super::super::field_get_set::class_object_prototype_value(pin_obj);
+                    // A declared class that extends an evaluation is pinned to
+                    // that ancestor: its own members come first, on the
+                    // declared prototype, whose link names the evaluation.
+                    let own = super::super::class_generic_origin(class_id).unwrap_or(class_id);
+                    let proto_value = if js_object_get_class_id(pin_obj) == own {
+                        super::super::field_get_set::class_object_prototype_value(pin_obj)
+                    } else {
+                        JSValue::from_bits(super::class_decl_prototype_value(class_id).to_bits())
+                    };
                     let proto = JSValue::from_bits(proto_value.bits()).as_pointer::<ObjectHeader>();
                     if !proto.is_null() {
                         let proto = scope.root_raw_mut_ptr(proto as *mut ObjectHeader);

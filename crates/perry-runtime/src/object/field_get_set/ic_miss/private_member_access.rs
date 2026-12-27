@@ -229,7 +229,8 @@ pub(crate) unsafe fn private_member_call_by_name(
         .unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED));
     super::super::class_registry::borrowed_method::enter_borrowed_method(
         class_id,
-        private_brand,
+        func_ptr,
+        Some(private_brand),
         receiver_value,
     );
     let this_bits = receiver_value.to_bits();
@@ -367,7 +368,7 @@ fn private_evaluation_brand_matches(
         return Some(true);
     }
 
-    if let Some(expected) = current_private_lexical_brand(declaring_class_id) {
+    if let Some(expected) = running_evaluation(declaring_class_id, Some(brand_owner)) {
         return Some(private_evaluation_brand_is(obj, expected));
     }
 
@@ -605,9 +606,15 @@ pub extern "C" fn js_private_lexical_brand_capture(receiver: f64, is_static: i32
         }
     }
     PRIVATE_LEXICAL_BRAND_STACK
-        .with(|stack| stack.borrow().last().map(|entry| f64::from_bits(entry[0])))
-        // `undefined`: the receiver answers for itself.
-        .filter(|brand| brand.to_bits() != crate::value::TAG_UNDEFINED)
+        .with(|stack| stack.borrow().last().copied())
+        // `undefined`, and the entry of a caller: the receiver answers.
+        .filter(|&[brand, own, _]| {
+            brand != crate::value::TAG_UNDEFINED
+                && (own == 0
+                    || own == receiver.to_bits()
+                    || private_evaluation_brand_value(receiver).is_none())
+        })
+        .map(|[brand, ..]| f64::from_bits(brand))
         .or_else(|| private_evaluation_brand_value(receiver))
         .unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED))
 }
@@ -617,8 +624,9 @@ pub extern "C" fn js_private_lexical_brand_capture(receiver: f64, is_static: i32
 /// (`caller_frame_mark`), which pops it in a `finally`.
 #[unsafe(no_mangle)]
 #[inline(never)]
-pub extern "C" fn js_private_lexical_brand_push(brand: f64) -> f64 {
-    private_lexical_brand_push_at(crate::exception::caller_frame_mark(), brand);
+pub extern "C" fn js_private_lexical_brand_push(brand: f64, this: f64) -> f64 {
+    let mark = crate::exception::caller_frame_mark();
+    push_lexical_brand(mark, brand, [this.to_bits(), 1]);
     f64::from_bits(crate::value::TAG_UNDEFINED)
 }
 
@@ -634,7 +642,8 @@ static KEEP_PRIVATE_LEXICAL_CAPTURE: extern "C" fn(f64, i32) -> f64 =
     js_private_lexical_brand_capture;
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]
-static KEEP_PRIVATE_LEXICAL_PUSH: extern "C" fn(f64) -> f64 = js_private_lexical_brand_push;
+static KEEP_PRIVATE_LEXICAL_PUSH: extern "C" fn(f64, f64) -> f64 =
+    js_private_lexical_brand_push;
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]
 static KEEP_PRIVATE_LEXICAL_POP: extern "C" fn() -> f64 = js_private_lexical_brand_pop;
@@ -932,6 +941,62 @@ mod repeated_evaluation_tests {
             private_lexical_brand_pop();
             assert_eq!(matches, Some(true));
             assert_eq!(private_evaluation_brand_matches(b, a, 62_532), Some(false));
+        }
+    }
+
+    /// A direct call of a compiled body pushes no entry: on an instance of
+    /// another evaluation, that instance answers, not the caller's entry.
+    #[test]
+    fn a_direct_body_belongs_to_the_evaluation_of_its_receiver() {
+        const CID: u32 = 62_538;
+        unsafe {
+            let (a, b) = (class_object(CID), class_object(CID));
+            let instance = |class| {
+                let object = crate::object::js_object_alloc(CID, 0);
+                stamp_private_evaluation_brand(object, class);
+                crate::value::js_nanbox_pointer(object as i64)
+            };
+            let (of_a, of_b) = (instance(a), instance(b));
+            let unknown = f64::from_bits(crate::value::TAG_UNDEFINED);
+            private_lexical_brand_push_for(crate::exception::frame_mark(), a, of_a);
+            let running = |this| running_evaluation_value(CID, this).map(f64::to_bits);
+            assert_eq!(running(of_a), Some(a.to_bits()));
+            assert_eq!(running(unknown), Some(a.to_bits()));
+            assert_eq!(running(of_b), None);
+            assert_eq!(private_access_owner(of_b, CID), Some(b.to_bits()));
+            // Only then may a call through a function object push none either.
+            assert!(receiver_answers_without_entry(of_b));
+            assert!(!receiver_answers_without_entry(of_a));
+            private_lexical_brand_pop();
+            assert!(receiver_answers_without_entry(of_a));
+            private_lexical_brand_push(a);
+            assert!(
+                !receiver_answers_without_entry(of_b),
+                "no receiver recorded"
+            );
+            private_lexical_brand_pop();
+        }
+    }
+
+    /// A nested class's body pushes an entry for each class around it, and a
+    /// name resolves by its class.
+    #[test]
+    fn the_entries_of_one_frame_name_several_classes() {
+        const OUTER: u32 = 62_539;
+        const MIDDLE: u32 = 62_540;
+        unsafe {
+            let (outer, middle) = (class_object(OUTER), class_object(MIDDLE));
+            let mark = crate::exception::frame_mark();
+            private_lexical_brand_push_at(mark, outer);
+            private_lexical_brand_push_at(mark, middle);
+            let running = |cid| current_private_lexical_brand(cid);
+            assert_eq!(running(OUTER), Some(outer.to_bits()));
+            assert_eq!(running(MIDDLE), Some(middle.to_bits()));
+            private_lexical_brand_push_at(mark - 64, f64::from_bits(crate::value::TAG_UNDEFINED));
+            assert_eq!(running(OUTER), None, "an entry of a callee hides them");
+            for _ in 0..3 {
+                private_lexical_brand_pop();
+            }
         }
     }
 }

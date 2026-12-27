@@ -484,12 +484,15 @@ pub use fetch_prototypes::register_fetch_prototypes;
 #[cfg(test)]
 pub(crate) use field_get_set::private_lexical_brand_depth;
 #[cfg(test)]
+pub(crate) use field_get_set::private_lexical_brand_push;
+#[cfg(test)]
 pub(crate) use field_get_set::private_member_access_hints_depth;
 pub(crate) use field_get_set::FieldLookupCaches;
 pub(crate) use field_get_set::{
     class_object_default_to_string, class_object_registry_serves_static,
     private_evaluation_brand_value, private_lexical_brand_check_marks, private_lexical_brand_pop,
-    private_lexical_brand_push, private_lexical_brand_push_at, private_lexical_brand_push_for,
+    private_lexical_brand_push_at, private_lexical_brand_push_for,
+    static_lexical_brand_push,
     private_lexical_brand_unwind_to, private_member_access_hints_check_marks,
     private_member_access_hints_unwind_to, scan_private_lexical_brand_roots_mut,
 };
@@ -504,7 +507,7 @@ pub(crate) use this_binding::{
     derived_super_binding_check_marks, derived_super_binding_len, derived_super_binding_truncate,
     derived_super_binding_unwind_to, new_target_restore_after_throw, own_new_target,
     scan_dispatch_binding_roots_mut, set_construct_callee, static_private_owner_check_marks,
-    static_private_owner_current, static_private_owner_pop, static_private_owner_push,
+    static_private_owner_current, static_private_owner_for, static_private_owner_pop, static_private_owner_push,
     static_private_owner_unwind_to, static_this_arm, static_this_arm_if_unarmed,
     static_this_disarm, take_construct_callee, SuperNewTargetScope,
 };

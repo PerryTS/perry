@@ -771,11 +771,20 @@ pub fn synthesize_class_captures(
                 append_self_new_args_stmt(stmt, name, &cap_args);
             }
         };
-    // In the class environment an unused rebind is pure per-call cost (see
-    // `prune_unused_capture_rebinds`); the instance path keeps its rebinds.
+    // An unused rebind is pure per-call cost (see
+    // `prune_unused_capture_rebinds`). The instance path keeps all of them or
+    // none: the last read ends what a borrowed call armed
+    // (`object/class_registry/borrowed_method.rs`).
     let prune = |body: &mut Vec<Stmt>| {
+        let rebinds = captures_vec.len();
         if env_mode {
-            prune_unused_capture_rebinds(body, captures_vec.len());
+            prune_unused_capture_rebinds(body, rebinds);
+        } else {
+            let mut used = body.clone();
+            prune_unused_capture_rebinds(&mut used, rebinds);
+            if used.len() + rebinds == body.len() {
+                *body = used;
+            }
         }
     };
 

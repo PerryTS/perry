@@ -265,6 +265,17 @@ impl<T> CatchStack<T> {
         self.entries.get_mut(index).map(|(_, value)| value)
     }
 
+    /// The value at height `height` (1 is the bottom one) when the innermost
+    /// pushing frame owns it.
+    #[inline(always)]
+    pub(crate) fn of_top_frame(&self, height: usize) -> Option<T>
+    where
+        T: Copy,
+    {
+        let (mark, value) = self.entries.get(height.checked_sub(1)?)?;
+        (*mark == self.entries.last()?.0).then_some(*value)
+    }
+
     /// The values, bottom to top.
     #[inline]
     pub(crate) fn iter(&self) -> impl DoubleEndedIterator<Item = &T> + ExactSizeIterator {
@@ -460,6 +471,10 @@ catch_stacks! {
 
 use std::cell::RefCell;
 
+/// The brand, the receiver of the call (0: not recorded), and whether the body
+/// it was pushed for has started.
+pub(crate) type LexicalBrand = [u64; 3];
+
 /// Every frame-marked stack a landing pad restores, in one per-thread record:
 /// one thread-local access reaches them all, so the wasm EH checkpoint reads
 /// every depth with one access (it read eleven thread-locals per trap/try
@@ -472,7 +487,7 @@ pub(crate) struct CatchStacks {
     pub(crate) map_foreach: RefCell<CatchStack<usize>>,
     pub(crate) prototype_resolution: RefCell<CatchStack<u64>>,
     pub(crate) static_private_owner: RefCell<CatchStack<u64>>,
-    pub(crate) private_lexical_brand: RefCell<CatchStack<[u64; 2]>>,
+    pub(crate) private_lexical_brand: RefCell<CatchStack<LexicalBrand>>,
     pub(crate) derived_super_binding:
         RefCell<CatchStack<crate::object::this_binding::DerivedSuperBinding>>,
     pub(crate) active_class_evaluation: RefCell<CatchStack<u64>>,

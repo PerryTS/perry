@@ -5,7 +5,7 @@ use anyhow::Result;
 use perry_hir::Expr;
 
 use crate::nanbox::double_literal;
-use crate::types::{DOUBLE, I32};
+use crate::types::{DOUBLE, I32, I64};
 
 use super::{lower_expr, FnCtx};
 
@@ -38,9 +38,11 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         Some(slot) => ctx.block().load(DOUBLE, &slot),
         None => double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)),
     };
-    let check_idx = ctx.new_block("borrowed.check");
+    let check_idx = ctx.new_cold_block("borrowed.check");
     let own_idx = ctx.new_block("borrowed.no");
-    let other_idx = ctx.new_block("borrowed.yes");
+    let other_idx = ctx.new_cold_block("borrowed.yes");
+    let undefined_idx = ctx.new_cold_block("borrowed.undefined");
+    let undefined_field = ctx.block_label(undefined_idx);
     let done_idx = ctx.new_block("borrowed.done");
     let check = ctx.block_label(check_idx);
     let own = ctx.block_label(own_idx);
@@ -60,13 +62,21 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
     ctx.block().cond_br(&no, &own, &other);
 
     ctx.current_block = own_idx;
-    let field = lower_expr(ctx, field)?;
-    let own_value = ctx.block().call(
+    let own_value = lower_expr(ctx, field)?;
+    let own_end = ctx.block().label.clone();
+    let bits = ctx.block().bitcast_double_to_i64(&own_value);
+    let undefined = (crate::nanbox::TAG_UNDEFINED as i64).to_string();
+    let early = ctx.block().icmp_eq(I64, &bits, &undefined);
+    ctx.block().cond_br(&early, &undefined_field, &done);
+
+    // A method that a parent constructor calls runs before the field is set.
+    ctx.current_block = undefined_idx;
+    let early_value = ctx.block().call(
         DOUBLE,
         "js_param_or_class_capture_value",
-        &[(DOUBLE, &field), (I32, &cid), (I32, &index)],
+        &[(DOUBLE, &own_value), (I32, &cid), (I32, &index)],
     );
-    let own_end = ctx.block().label.clone();
+    let early_end = ctx.block().label.clone();
     ctx.block().br(&done);
 
     ctx.current_block = other_idx;
@@ -81,6 +91,10 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
     ctx.current_block = done_idx;
     Ok(ctx.block().phi(
         DOUBLE,
-        &[(&own_value, &own_end), (&other_value, &other_end)],
+        &[
+            (&own_value, &own_end),
+            (&early_value, &early_end),
+            (&other_value, &other_end),
+        ],
     ))
 }

@@ -40,14 +40,35 @@ fn replace(next: Option<Borrowed>) {
     }
 }
 
-/// A method of `class_id`, of the evaluation `evaluation`, is about to run on
-/// `this`. Nothing may run between this and the body.
-pub(crate) fn enter_borrowed_method(class_id: u32, evaluation: f64, this: f64) {
-    if declarations::class_declaration(class_id)
-        .is_none_or(|decl| decl.flags & declarations::CLASS_DECL_INSTANCE_CAPTURES == 0)
+/// The method of `class_id` with body `code`, of the evaluation `evaluation`
+/// (`None`: the first one), is about to run on `this`. Nothing may run between
+/// this and the body.
+pub(crate) fn enter_borrowed_method(
+    class_id: u32,
+    code: usize,
+    evaluation: Option<f64>,
+    this: f64,
+) {
+    if evaluation.is_some_and(|own| crate::object::field_get_set::is_built_by_evaluation(this, own))
     {
         return;
     }
+    let reads = declarations::class_declaration(class_id).is_some_and(|decl| {
+        decl.flags & declarations::CLASS_DECL_INSTANCE_CAPTURES != 0
+            && decl.members().iter().any(|m| {
+                m.code as usize == code && m.flags & declarations::CLASS_MEMBER_READS_CAPTURES != 0
+            })
+    });
+    if reads {
+        arm_borrowed_method(class_id, evaluation, this);
+    }
+}
+
+/// [`enter_borrowed_method`] for a body that is known to read its captures.
+#[inline(never)]
+pub(crate) fn arm_borrowed_method(class_id: u32, evaluation: Option<f64>, this: f64) {
+    let evaluation =
+        evaluation.unwrap_or_else(|| crate::object::class_constructor_ref_value(class_id));
     let receiver = crate::object::field_get_set::class_evaluation_of(this, class_id);
     let captures = if is_class_object_value(evaluation) {
         if receiver.is_some_and(|own| own.to_bits() == evaluation.to_bits()) {
@@ -68,7 +89,9 @@ pub(crate) fn enter_borrowed_method(class_id: u32, evaluation: f64, this: f64) {
     }));
 }
 
-fn is_instance_of_first_evaluation(this: f64, class_id: u32) -> bool {
+/// Whether `this` is an instance of `class_id` that, without a recorded
+/// evaluation of its own, belongs to the first one.
+pub(crate) fn is_instance_of_first_evaluation(this: f64, class_id: u32) -> bool {
     let value = crate::value::JSValue::from_bits(this.to_bits());
     if !value.is_pointer() {
         return false;
@@ -88,17 +111,6 @@ fn is_instance_of_first_evaluation(this: f64, class_id: u32) -> bool {
         }
     }
     false
-}
-
-/// Codegen FFI: [`enter_borrowed_method`] for the entry of a method's function
-/// object, which has just made its evaluation the lexical one.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_borrowed_method_enter(class_id: u32, this: f64) {
-    if let Some(evaluation) =
-        crate::object::field_get_set::current_private_lexical_brand_value(class_id)
-    {
-        enter_borrowed_method(class_id, evaluation, this);
-    }
 }
 
 /// Codegen FFI: does the running call of a method of `class_id` on `this` read
@@ -136,42 +148,34 @@ pub(crate) fn scan_borrowed_method_roots_mut(visitor: &mut crate::gc::RuntimeRoo
     });
 }
 
-/// Run an accessor half's compiled body `run` on `this` in the evaluation
-/// `home` names (a class object, or a class's home word for the first one).
-pub(crate) fn call_at_home(home: f64, this: f64, run: impl FnOnce(f64) -> f64) -> f64 {
-    let (class_id, brand) = if is_class_object_value(home) {
+/// Run an accessor half's compiled body `run` (at `code`) on `this` in the
+/// evaluation `home` names (a class object, or a class's home word for the
+/// first one).
+pub(crate) fn call_at_home(home: f64, code: usize, this: f64, run: impl FnOnce(f64) -> f64) -> f64 {
+    let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+    // An instance of this evaluation answers for itself.
+    let brand = if crate::object::field_get_set::is_built_by_evaluation(this, home) {
+        undefined
+    } else if is_class_object_value(home) {
         let object = crate::value::JSValue::from_bits(home.to_bits()).as_pointer::<ObjectHeader>();
         let class_id = crate::object::js_object_get_class_id(object);
-        // An instance of this evaluation answers for itself, and a body that
-        // `run` calls directly must not take `home` for its own evaluation.
-        let brand = match crate::object::field_get_set::class_evaluation_of(this, class_id) {
-            Some(own) if own.to_bits() == home.to_bits() => {
-                f64::from_bits(crate::value::TAG_UNDEFINED)
-            }
-            _ => home,
-        };
-        (class_id, brand)
+        enter_borrowed_method(class_id, code, Some(home), this);
+        home
     } else {
         let Some(class_id) = crate::object::class_method_home_id(home) else {
             return run(this);
         };
-        let own = crate::object::private_evaluation_brand_value(this);
-        let brand = match own {
+        enter_borrowed_method(class_id, code, None, this);
+        match crate::object::private_evaluation_brand_value(this) {
             Some(_) => crate::object::class_constructor_ref_value(class_id),
-            None => f64::from_bits(crate::value::TAG_UNDEFINED),
-        };
-        (class_id, brand)
+            None => undefined,
+        }
     };
+    crate::object::field_get_set::note_borrowed_receiver(this, brand);
     let depth = crate::object::derived_super_binding_len();
     crate::object::private_lexical_brand_push_for(crate::exception::frame_mark(), brand, this);
     // `super` in an accessor reads its home from this frame.
     let _evaluation = push_active_class_evaluation(home);
-    let evaluation = if is_class_object_value(home) {
-        home
-    } else {
-        crate::object::class_constructor_ref_value(class_id)
-    };
-    enter_borrowed_method(class_id, evaluation, this);
     let result = run(this);
     crate::object::private_lexical_brand_pop();
     crate::object::derived_super_binding_truncate(depth);

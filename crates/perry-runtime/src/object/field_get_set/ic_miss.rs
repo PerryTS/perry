@@ -532,10 +532,13 @@ mod sso_tests_1781 {
 ///
 /// A field of the per-thread record of frame-marked stacks
 /// ([`crate::exception::marks::CatchStacks`]).
-static PRIVATE_LEXICAL_BRAND_STACK: crate::exception::marks::CatchStackKey<[u64; 2]> =
+static PRIVATE_LEXICAL_BRAND_STACK: crate::exception::marks::CatchStackKey<LexicalBrand> =
     crate::exception::marks::CatchStackKey::new(|stacks| &stacks.private_lexical_brand);
 
+use crate::exception::marks::LexicalBrand;
+
 /// Push the lexical brand for the calling frame's dispatch.
+#[cfg(test)]
 #[inline(always)]
 pub(crate) fn private_lexical_brand_push(value: f64) {
     private_lexical_brand_push_at(crate::exception::frame_mark(), value);
@@ -544,23 +547,32 @@ pub(crate) fn private_lexical_brand_push(value: f64) {
 /// Push the lexical brand for the dispatch the frame `mark` names.
 #[inline]
 pub(crate) fn private_lexical_brand_push_at(mark: usize, value: f64) {
-    PRIVATE_LEXICAL_BRAND_STACK.with(|stack| stack.borrow_mut().push(mark, [value.to_bits(), 0]));
+    push_lexical_brand(mark, value, [0, 0]);
 }
 
 /// [`private_lexical_brand_push_at`] for a method that runs on `receiver`.
 #[inline]
 pub(crate) fn private_lexical_brand_push_for(mark: usize, value: f64, receiver: f64) {
-    let entry = [value.to_bits(), receiver.to_bits()];
-    PRIVATE_LEXICAL_BRAND_STACK.with(|stack| stack.borrow_mut().push(mark, entry));
+    push_lexical_brand(mark, value, [receiver.to_bits(), 0]);
 }
 
-/// Whether the innermost entry names a method that runs on another object.
-pub(crate) fn private_lexical_brand_is_of_another(receiver: f64) -> bool {
-    PRIVATE_LEXICAL_BRAND_STACK.with(|stack| {
-        let stack = stack.borrow();
-        let own = stack.last().map_or(0, |entry| entry[1]);
-        own != 0 && own != receiver.to_bits()
-    })
+/// [`private_lexical_brand_push_for`] for a static method, whose body is never
+/// a direct call's: a member that `this` runs directly is another body.
+pub(crate) fn static_lexical_brand_push(mark: usize, value: f64, this: f64, class_id: u32) {
+    if !super::super::class_registry::is_class_object_value(this)
+        && super::super::class_registry::borrowed_method::is_instance_of_first_evaluation(
+            this, class_id,
+        )
+    {
+        note_borrowed_receiver(this, value);
+    }
+    push_lexical_brand(mark, value, [this.to_bits(), 1]);
+}
+
+#[inline]
+fn push_lexical_brand(mark: usize, value: f64, [receiver, entered]: [u64; 2]) {
+    let entry = [value.to_bits(), receiver, entered];
+    PRIVATE_LEXICAL_BRAND_STACK.with(|stack| stack.borrow_mut().push(mark, entry));
 }
 
 pub(crate) fn private_lexical_brand_pop() {
@@ -609,20 +621,169 @@ pub(crate) fn scan_private_lexical_brand_roots_mut(
     scan_private_member_access_hint_roots_mut(visitor);
 }
 
+/// The evaluation of `declaring_class_id` that the running code belongs to:
+/// the first one the entries of the innermost frame name. A body that reads the
+/// private names of several classes around it pushes one entry for each.
 fn current_private_lexical_brand(declaring_class_id: u32) -> Option<u64> {
-    PRIVATE_LEXICAL_BRAND_STACK.with(|stack| {
-        let bits = stack.borrow().last()?[0];
-        let value = f64::from_bits(bits);
-        // The template's own class value is its first evaluation, which no
-        // pinned chain walk can name.
-        if super::super::class_ref_id(value) == Some(declaring_class_id) {
-            return Some(bits);
+    running_evaluation(declaring_class_id, None)
+}
+
+/// [`current_private_lexical_brand`] for a body that runs on `this`. This is
+/// the one rule for every kind of call: a call through a function object pushes
+/// an entry with its receiver, a direct call of a compiled body pushes none. An
+/// entry of another receiver is then the caller's, and `this` answers when it
+/// is an instance of the class.
+fn running_evaluation(declaring_class_id: u32, this: Option<f64>) -> Option<u64> {
+    let (bits, receiver) = PRIVATE_LEXICAL_BRAND_STACK.with(|stack| {
+        let stack = stack.borrow();
+        let mut depth = stack.len();
+        while let Some([bits, receiver, _]) = stack.of_top_frame(depth) {
+            let value = f64::from_bits(bits);
+            // Ordinary inherited dispatch can publish the most-derived
+            // evaluation. Resolve the declaring template on that pinned chain;
+            // an explicitly bound ancestor method already starts at its exact
+            // lexical owner.
+            if let Some(owner) = instance_ancestor_evaluation_brand(value, declaring_class_id) {
+                return Some((owner, receiver));
+            }
+            // The template's own class value is its first evaluation, which no
+            // pinned chain walk can name.
+            if super::super::class_ref_id(value) == Some(declaring_class_id) {
+                return Some((bits, receiver));
+            }
+            // The entry of a body called directly: those below are of its
+            // callers, in whose frame it may run.
+            if bits == crate::value::TAG_UNDEFINED && receiver != 0 {
+                break;
+            }
+            depth -= 1;
         }
-        // Ordinary inherited dispatch can publish the most-derived evaluation.
-        // Resolve the declaring template on that pinned chain; an explicitly
-        // bound ancestor method already starts at its exact lexical owner.
-        instance_ancestor_evaluation_brand(value, declaring_class_id)
+        None
+    })?;
+    let direct = this.is_some_and(|this| {
+        receiver != 0
+            && receiver != this.to_bits()
+            && (private_evaluation_brand(this, declaring_class_id).is_some()
+                || super::super::class_registry::borrowed_method::is_instance_of_first_evaluation(
+                    this,
+                    declaring_class_id,
+                ))
+    });
+    (!direct).then_some(bits)
+}
+
+/// Whether `this` is an ordinary instance that `evaluation` itself built. GC
+/// leaf; `false` proves nothing (an instance of a derived class).
+#[inline]
+pub(crate) fn is_built_by_evaluation(this: f64, evaluation: f64) -> bool {
+    let bits = evaluation.to_bits();
+    JSValue::from_bits(bits).is_pointer()
+        && unsafe { private_plain_receiver_shape(this) }
+            .is_some_and(|(object, _)| unsafe { private_receiver_evaluation_bits(object) } == bits)
+}
+
+/// The innermost entry when no other of its frame can answer: `Some(None)` for
+/// none, `None` when the frame pushed several.
+#[inline(always)]
+fn sole_lexical_brand() -> Option<Option<LexicalBrand>> {
+    PRIVATE_LEXICAL_BRAND_STACK.with(|stack| {
+        let stack = stack.borrow();
+        let top = stack.last().copied();
+        (top.is_none_or(|[bits, ..]| bits == crate::value::TAG_UNDEFINED)
+            || stack.of_top_frame(stack.len() - 1).is_none())
+        .then_some(top)
     })
+}
+
+/// Whether the entries of the innermost frame leave a body on `this` to be
+/// answered by `this`: there is none, or its one entry names nothing or is of
+/// another receiver.
+pub(crate) fn receiver_answers_without_entry(this: f64) -> bool {
+    sole_lexical_brand().is_some_and(|top| {
+        top.is_none_or(|[bits, receiver, _]| {
+            bits == crate::value::TAG_UNDEFINED || receiver != 0 && receiver != this.to_bits()
+        })
+    })
+}
+
+/// Whether some member has run on a receiver that its evaluation did not
+/// build. It never returns to 0; compiled members test it
+/// (`codegen/direct_body.rs`).
+#[unsafe(no_mangle)]
+pub static PERRY_BORROWED_RECEIVER: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(0);
+
+/// Whether some template has been evaluated a second time.
+static TEMPLATE_EVALUATED_AGAIN: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// A member at home in `home` (`undefined`: in the evaluation of `this`) is
+/// about to run on `this`.
+#[inline]
+pub(crate) fn note_borrowed_receiver(this: f64, home: f64) {
+    use std::sync::atomic::Ordering::Relaxed;
+    if home.to_bits() != crate::value::TAG_UNDEFINED
+        && TEMPLATE_EVALUATED_AGAIN.load(Relaxed)
+        && PERRY_BORROWED_RECEIVER.load(Relaxed) == 0
+        && !is_built_by_evaluation(this, home)
+    {
+        PERRY_BORROWED_RECEIVER.store(1, Relaxed);
+    }
+}
+
+/// `js_direct_body_enter`: the body resolves its own private name.
+const DIRECT_BODY_LEXICAL: u32 = 1;
+/// `js_direct_body_enter`: the body shares no frame with its caller.
+const DIRECT_BODY_OWN_FRAME: u32 = 2;
+
+#[cfg(feature = "keepalive-anchors")]
+#[used(compiler)]
+static KEEP_JS_DIRECT_BODY_ENTER: extern "C" fn(f64, u32) -> i32 = js_direct_body_enter;
+
+/// Compiled code: a member body starts on `this`. The first body after an entry
+/// is the one the entry was pushed for. A later one on the same receiver was
+/// called directly, so it pushes an entry that lets `this` answer. Returns the
+/// height [`js_direct_body_leave`] restores, plus one, or 0 for no entry.
+#[unsafe(no_mangle)]
+#[inline(never)]
+pub extern "C" fn js_direct_body_enter(this: f64, flags: u32) -> i32 {
+    let mark = crate::exception::caller_frame_mark();
+    let caller = PRIVATE_LEXICAL_BRAND_STACK.with(|stack| {
+        let mut stack = stack.borrow_mut();
+        let height = stack.len();
+        let [brand, receiver, entered] = stack.last_mut()?;
+        if *receiver != this.to_bits() || *brand == crate::value::TAG_UNDEFINED {
+            return None;
+        }
+        let first = std::mem::replace(entered, 1) == 0;
+        (!first && flags & DIRECT_BODY_LEXICAL == 0).then_some((height, *brand))
+    });
+    let Some((height, brand)) = caller else {
+        return 0;
+    };
+    if private_evaluation_brand_value(this).is_some_and(|own| own.to_bits() == brand) {
+        return 0;
+    }
+    // A pad of the caller, in the same frame, must drop the entry.
+    let mark = mark - usize::from(flags & DIRECT_BODY_OWN_FRAME == 0);
+    let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+    push_lexical_brand(mark, undefined, [this.to_bits(), 1]);
+    height as i32 + 1
+}
+
+#[cfg(feature = "keepalive-anchors")]
+#[used(compiler)]
+static KEEP_JS_DIRECT_BODY_LEAVE: extern "C" fn(i32) = js_direct_body_leave;
+
+/// Drops the entry that [`js_direct_body_enter`] pushed.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_direct_body_leave(entered: i32) {
+    private_lexical_brand_truncate(entered as usize - 1);
+}
+
+/// [`running_evaluation`] as a value.
+pub(crate) fn running_evaluation_value(declaring_class_id: u32, this: f64) -> Option<f64> {
+    running_evaluation(declaring_class_id, Some(this)).map(f64::from_bits)
 }
 
 /// The class-definition evaluation `value` belongs to for members of
@@ -709,7 +870,15 @@ fn private_evaluation_brand(value: f64, declaring_class_id: u32) -> Option<u64> 
     };
     if !value_is_class_object {
         // #11127/#11131: an instance carries its MOST-DERIVED evaluation; an
-        // ancestor's brand is that evaluation's pinned heritage chain.
+        // ancestor's brand is that evaluation's pinned heritage chain. An
+        // instance of a declaration that extends an evaluation carries none:
+        // the heritage of its class names it.
+        if !super::super::class_registry::is_class_object_value(brand) {
+            return super::super::class_env::subclass_instance_evaluation(
+                f64::from_bits(value.bits()),
+                declaring_class_id,
+            );
+        }
         return instance_ancestor_evaluation_brand(brand, declaring_class_id);
     }
     if !super::super::class_registry::is_class_object_value(brand) {

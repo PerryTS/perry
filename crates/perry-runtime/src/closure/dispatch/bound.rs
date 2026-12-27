@@ -174,12 +174,12 @@ pub unsafe fn dispatch_bound_method(
                         let call_this = this.as_f64();
                         crate::object::enter_borrowed_method(
                             owner_id,
-                            private_brand.unwrap_or_else(|| {
-                                crate::object::class_constructor_ref_value(owner_id)
-                            }),
+                            func_ptr,
+                            private_brand,
                             call_this,
                         );
                         return if let Some(brand) = private_brand {
+                            crate::object::note_borrowed_receiver(call_this, brand);
                             crate::object::call_vtable_method_with_private_brand(
                                 func_ptr,
                                 call_this.to_bits() as i64,
@@ -263,9 +263,8 @@ pub unsafe fn dispatch_bound_method(
                 {
                     crate::object::enter_borrowed_method(
                         owner_id,
-                        private_brand.unwrap_or_else(|| {
-                            crate::object::class_constructor_ref_value(owner_id)
-                        }),
+                        func_ptr,
+                        private_brand,
                         call_receiver,
                     );
                     return crate::object::call_vtable_method_value(

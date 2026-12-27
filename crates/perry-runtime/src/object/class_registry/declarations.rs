@@ -96,6 +96,9 @@ pub const CLASS_DECL_NAMES_POOLED: u32 = 32;
 /// makes none of those registrations; the run-time tables hold only what the
 /// program changes later, and their entries win over the record.
 pub const CLASS_DECL_RECORD: u32 = 64;
+/// [`ClassMemberDecl::flags`]: see
+/// `perry_abi::layouts::CLASS_MEMBER_READS_CAPTURES`.
+pub const CLASS_MEMBER_READS_CAPTURES: u8 = perry_abi::layouts::CLASS_MEMBER_READS_CAPTURES;
 /// See `perry_abi::layouts::CLASS_DECL_INSTANCE_CAPTURES`.
 pub const CLASS_DECL_INSTANCE_CAPTURES: u32 = perry_abi::layouts::CLASS_DECL_INSTANCE_CAPTURES;
 const CLASS_DECL_ROLE_MASK: u32 = CLASS_DECL_ANONYMOUS | CLASS_DECL_DECLARED;

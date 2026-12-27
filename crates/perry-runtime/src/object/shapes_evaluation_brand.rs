@@ -59,7 +59,8 @@ pub(crate) unsafe fn object_evaluation_brand(obj: *const crate::object::ObjectHe
     {
         return (*meta).private_evaluation_brand;
     }
-    let Some(identity) = shape_brands_for_word(object_shape_stamp(obj)).and_then(holder_identity)
+    let record = shape_record_of_receiver((*obj).parent_class_id);
+    let Some(identity) = record.and_then(|record| holder_identity(record.0.as_ref().brands()))
     else {
         return 0;
     };

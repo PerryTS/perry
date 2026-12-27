@@ -51,6 +51,7 @@ pub(crate) struct OwnedFunction {
     stack_map_slot_count: u32,
     outline_straight_line_store_ics: bool,
     pre_return_void_calls: Vec<String>,
+    pre_return_calls_with: Vec<(String, String)>,
     entry_tls_addresses: Vec<(String, String, bool)>,
 }
 
@@ -107,6 +108,7 @@ impl LlFunction {
             stack_map_slot_count,
             outline_straight_line_store_ics,
             pre_return_void_calls,
+            pre_return_calls_with,
             entry_tls_addresses,
         } = self;
         // A worker module has no function spool: the owning module releases
@@ -168,6 +170,7 @@ impl LlFunction {
             stack_map_slot_count,
             outline_straight_line_store_ics,
             pre_return_void_calls,
+            pre_return_calls_with,
             entry_tls_addresses,
         }
     }
@@ -222,6 +225,7 @@ impl OwnedFunction {
             stack_map_slot_count,
             outline_straight_line_store_ics,
             pre_return_void_calls,
+            pre_return_calls_with,
             entry_tls_addresses,
         } = self;
         let reg_counter = Rc::new(reg_counter.into_builder());
@@ -279,6 +283,7 @@ impl OwnedFunction {
             stack_map_slot_count,
             outline_straight_line_store_ics,
             pre_return_void_calls,
+            pre_return_calls_with,
             entry_tls_addresses,
         }
     }
@@ -301,7 +306,8 @@ impl LlFunction {
         for (name, _, _) in &mut self.entry_tls_addresses {
             r.symbol(name);
         }
-        for name in &mut self.pre_return_void_calls {
+        let with_slot = self.pre_return_calls_with.iter_mut().map(|(name, _)| name);
+        for name in self.pre_return_void_calls.iter_mut().chain(with_slot) {
             r.symbol(name);
         }
         for name in &mut self.closed_callees {

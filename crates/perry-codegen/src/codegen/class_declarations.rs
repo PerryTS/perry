@@ -26,6 +26,7 @@ const FLAG_REST: u8 = 2;
 const FLAG_NAME_UTF8: u8 = perry_abi::layouts::CLASS_MEMBER_NAME_UTF8;
 const FLAG_NAME_SYMBOL: u8 = perry_abi::layouts::CLASS_MEMBER_NAME_SYMBOL;
 const FLAG_AT_HOME: u8 = perry_abi::layouts::CLASS_MEMBER_AT_HOME;
+const FLAG_READS_CAPTURES: u8 = perry_abi::layouts::CLASS_MEMBER_READS_CAPTURES;
 /// Runtime `CLASS_DECL_RECORD`: the declaration is the class's static record
 /// (R-CLASS-RECORD-STATIC). Its class id counts as registered, its `length`
 /// field is the class `.length`, a named method's definition order is its
@@ -141,9 +142,16 @@ pub(super) fn class_declaration_globals(
             })
         };
         let mut members: Vec<Member> = Vec::new();
+        let reads_captures = |body: &perry_hir::Function| {
+            if super::string_pool::method_entries::reads_instance_captures(body) {
+                FLAG_READS_CAPTURES
+            } else {
+                0
+            }
+        };
         let at_home = |half: &perry_hir::Function| {
             if fresh.contains(&cid) && super::string_pool::method_entries::reads_home(half) {
-                FLAG_AT_HOME
+                FLAG_AT_HOME | reads_captures(half)
             } else {
                 0
             }
@@ -177,7 +185,8 @@ pub(super) fn class_declaration_globals(
                     FLAG_SYNTHETIC_ARGUMENTS
                 } else {
                     0
-                } | if rest { FLAG_REST } else { 0 },
+                } | if rest { FLAG_REST } else { 0 }
+                    | reads_captures(method),
                 set_length: record_method_length(method_spec_length(&method.params))
                     .map_or(-1, i32::from),
             });
@@ -256,9 +265,9 @@ pub(super) fn class_declaration_globals(
                 flags: if kind != KIND_METHOD {
                     at_home(f)
                 } else if f.params.last().is_some_and(|p| p.is_rest) {
-                    FLAG_REST
+                    FLAG_REST | reads_captures(f)
                 } else {
-                    0
+                    reads_captures(f)
                 },
                 set_length: -1,
             });

@@ -46,7 +46,11 @@ pub(crate) unsafe fn try_construct(
     // fixed parameter band nor replays any superclass field initializer.
     let initialize =
         crate::closure::body_call::js_bare_body_fn_unwind!(initializer as *const u8; a0);
-    super::private_lexical_brand_push(owner.get_nanbox_f64());
+    super::private_lexical_brand_push_for(
+        crate::exception::frame_mark(),
+        owner.get_nanbox_f64(),
+        receiver.get_nanbox_f64(),
+    );
     initialize(receiver.get_nanbox_f64());
     super::private_lexical_brand_pop();
     Some(receiver.get_nanbox_f64())

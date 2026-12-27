@@ -41,7 +41,7 @@ fn a_foreign_receiver_reads_the_method_evaluation_once() {
     let cid = 0x6F60;
     declare(cid);
     let foreign = instance(cid + 1);
-    enter_borrowed_method(cid, first_evaluation(cid), foreign);
+    arm_borrowed_method(cid, Some(first_evaluation(cid)), foreign);
     assert_eq!(armed(), 1);
     assert_eq!(js_borrowed_method_reads(cid, foreign), 1);
     assert_eq!(js_borrowed_method_reads(cid, instance(cid)), 0);
@@ -58,7 +58,7 @@ fn an_instance_of_the_method_evaluation_reads_its_own_fields() {
     let _no_move = crate::gc::GcSuppressScope::new();
     let cid = 0x6F62;
     declare(cid);
-    enter_borrowed_method(cid, first_evaluation(cid), instance(cid));
+    arm_borrowed_method(cid, Some(first_evaluation(cid)), instance(cid));
     assert_eq!(armed(), 0);
 }
 
@@ -75,7 +75,7 @@ fn the_named_receiver_follows_a_collection() {
     declare(cid);
     let scope = crate::gc::RuntimeHandleScope::new();
     let receiver = scope.root_nanbox_f64(instance(cid + 1));
-    enter_borrowed_method(cid, first_evaluation(cid), receiver.get_nanbox_f64());
+    arm_borrowed_method(cid, Some(first_evaluation(cid)), receiver.get_nanbox_f64());
     let before = receiver.get_nanbox_f64().to_bits();
     crate::gc::gc_collect_minor();
     let after = receiver.get_nanbox_f64();
@@ -99,7 +99,7 @@ fn an_accessor_body_hides_the_evaluation_under_construction() {
     let active = || active_class_evaluation_value(cid);
     let _outer = push_active_class_evaluation(outer);
     let this = instance(cid);
-    let seen = call_at_home(own, this, |_| {
+    let seen = call_at_home(own, 0, this, |_| {
         assert_eq!(active().map(f64::to_bits), Some(own.to_bits()));
         let brand = crate::object::current_private_lexical_brand_value(cid);
         assert_eq!(brand.map(f64::to_bits), Some(own.to_bits()));
@@ -107,7 +107,7 @@ fn an_accessor_body_hides_the_evaluation_under_construction() {
     });
     assert_eq!(seen, 7.0);
     let home = crate::object::class_method_home_word(cid);
-    call_at_home(home, this, |_| {
+    call_at_home(home, 0, this, |_| {
         assert!(
             active().is_none(),
             "the first evaluation has no class object"

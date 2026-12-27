@@ -341,7 +341,7 @@ extern "C" fn class_accessor_home_getter_thunk(
     let raw = crate::closure::js_closure_get_capture_ptr(closure, 0) as usize;
     let home = crate::closure::js_closure_get_capture_f64(closure, 1);
     let f = unsafe { crate::closure::body_call::js_method_body_fn!(raw as *const u8;) };
-    super::borrowed_method::call_at_home(home, this.as_f64(), |this| f(this))
+    super::borrowed_method::call_at_home(home, raw, this.as_f64(), |this| f(this))
 }
 
 extern "C" fn class_accessor_home_setter_thunk(
@@ -352,7 +352,7 @@ extern "C" fn class_accessor_home_setter_thunk(
     let raw = crate::closure::js_closure_get_capture_ptr(closure, 0) as usize;
     let home = crate::closure::js_closure_get_capture_f64(closure, 1);
     let f = unsafe { crate::closure::body_call::js_method_body_fn!(raw as *const u8; a0) };
-    super::borrowed_method::call_at_home(home, this.as_f64(), |this| f(this, value))
+    super::borrowed_method::call_at_home(home, raw, this.as_f64(), |this| f(this, value))
 }
 
 /// Trampoline for a raw STATIC getter func_ptr (`fn() -> f64`): the closure

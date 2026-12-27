@@ -19,6 +19,8 @@ pub(super) struct StaticMethodEntry {
     pub(super) home: bool,
     /// The body reads captured variables from hidden fields of its receiver.
     pub(super) instance_captures: bool,
+    /// Those are all it reads of its evaluation.
+    pub(super) captures_only: bool,
     pub(super) generator_owner: bool,
     /// The method's intrinsic prototype (the shared predicate's).
     pub(super) kind: perry_hir::fn_proto::FnProtoKind,
@@ -178,19 +180,16 @@ pub(super) fn emit_class_method_entry(
         // receiver. Home-dependent fresh bodies keep their lexical scope;
         // their function objects retain the same home capture in either case.
         let depth = e.home.then(|| {
-            b.call(
-                I64,
-                "js_class_method_entry_enter_home",
-                &[(I32, &e.cid.to_string()), (I64, "%this"), (I64, "%callee")],
-            )
+            let cid = e.cid.to_string();
+            let mut args = vec![(I32, cid.as_str()), (I64, "%this"), (I64, "%callee")];
+            let enter = if e.instance_captures {
+                args.push((I32, if e.captures_only { "1" } else { "0" }));
+                "js_class_method_entry_enter_captures"
+            } else {
+                "js_class_method_entry_enter_home"
+            };
+            b.call(I64, enter, &args)
         });
-        if e.home && e.instance_captures {
-            let this = b.bitcast_i64_to_double("%this");
-            b.call_void(
-                "js_borrowed_method_enter",
-                &[(I32, &e.cid.to_string()), (DOUBLE, &this)],
-            );
-        }
         let this_box = if let Some((_, recv)) = &roots {
             b.load(DOUBLE, recv)
         } else {
@@ -254,7 +253,7 @@ pub(super) fn source_needs_home(classes: &[(u32, &perry_hir::Class)], cid: u32, 
 
 /// Whether `f` reads the captured variables that its class keeps in hidden
 /// fields of the instance.
-pub(super) fn reads_instance_captures(f: &perry_hir::Function) -> bool {
+pub(in crate::codegen) fn reads_instance_captures(f: &perry_hir::Function) -> bool {
     // The reads of a suspending method are in its first step's closure.
     fn reads(e: &perry_hir::Expr) -> bool {
         let mut found = crate::expr::instance_capture::is_instance_capture(e)
@@ -266,7 +265,8 @@ pub(super) fn reads_instance_captures(f: &perry_hir::Function) -> bool {
         body.iter()
             .any(|s| perry_hir::walker::stmt_any_expr(s, &mut reads))
     }
-    in_body(&f.body)
+    let mut defaults = f.params.iter().filter_map(|p| p.default.as_ref());
+    in_body(&f.body) || defaults.any(reads)
 }
 
 pub(super) fn source_reads_instance_captures(
@@ -279,6 +279,20 @@ pub(super) fn source_reads_instance_captures(
         .find(|(c, _)| *c == cid)
         .and_then(|(_, c)| c.methods.iter().find(|f| f.id == id))
         .is_some_and(reads_instance_captures)
+}
+
+/// Whether method `id` of class `cid` reads nothing else of its evaluation than
+/// captured variables in hidden fields of its receiver.
+pub(super) fn source_reads_captures_only(
+    classes: &[(u32, &perry_hir::Class)],
+    cid: u32,
+    id: u32,
+) -> bool {
+    classes
+        .iter()
+        .find(|(c, _)| *c == cid)
+        .and_then(|(_, c)| c.methods.iter().find(|f| f.id == id))
+        .is_some_and(|f| !reads_home_besides_captures(f))
 }
 
 pub(in crate::codegen) fn has_instance_captures(class: &perry_hir::Class) -> bool {
@@ -295,8 +309,17 @@ pub(in crate::codegen) fn has_instance_captures(class: &perry_hir::Class) -> boo
 /// Whether the body or a parameter default of `f` reads what belongs to the
 /// evaluation of its class.
 pub(in crate::codegen) fn reads_home(f: &perry_hir::Function) -> bool {
+    reads_home_besides_captures(f) || reads_instance_captures(f)
+}
+
+/// [`reads_home`], but for the captured variables in hidden fields of the
+/// receiver.
+fn reads_home_besides_captures(f: &perry_hir::Function) -> bool {
     fn uses_home(e: &perry_hir::Expr) -> bool {
         use perry_hir::Expr;
+        if crate::expr::instance_capture::is_instance_capture(e) {
+            return false;
+        }
         if matches!(
             e,
             Expr::PrivateLexicalBrand(_)
@@ -415,6 +438,7 @@ mod tests {
                 has_synth_args: false,
                 home,
                 instance_captures: false,
+                captures_only: false,
                 generator_owner: false,
                 kind: perry_hir::fn_proto::FnProtoKind::Function,
             },
@@ -497,7 +521,8 @@ mod tests {
 /// `<method>__eclo` entry info: when that info carries what the bare code
 /// pointer cannot, the prototype kind (`FnProtoKind`: an async or generator
 /// method is not a `Function.prototype` function), the fixed generator state,
-/// or a known-symbol member (a declared prototype key).
+/// a known-symbol member (a declared prototype key), or the home of a body that
+/// reads its evaluation.
 /// The class's member table (`class_declarations.rs`) names the entry exactly
 /// when this holds; `emit_computed_method_entries` defines it.
 pub(crate) fn computed_method_has_entry(
@@ -511,6 +536,7 @@ pub(crate) fn computed_method_has_entry(
         && (cfg!(feature = "native-frontend-host")
             && module.native_function_sources.contains_key(&m.function.id)
             || crate::codegen::class_declarations::declared_symbol_member(m, cid, fresh).is_some()
+            || fresh.contains(&cid) && reads_home(&m.function)
             || perry_hir::fn_proto::FnProtoKind::of_function(module, &m.function)
                 != perry_hir::fn_proto::FnProtoKind::Function
             || crate::codegen::helpers::body_has_fixed_generator_state(&m.function.body))
@@ -550,6 +576,7 @@ pub(super) fn emit_computed_method_entries(
                     has_synth_args: f.params.iter().any(|p| p.arguments_object.is_some()),
                     home: fresh.contains(&cid),
                     instance_captures: reads_instance_captures(f),
+                    captures_only: !reads_home_besides_captures(f),
                     generator_owner: owner,
                     kind: perry_hir::fn_proto::FnProtoKind::of_function(module, f),
                 },
