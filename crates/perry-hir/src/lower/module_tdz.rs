@@ -94,6 +94,7 @@ fn apply_lexical(
         return;
     }
     let last_decl = decl.values().map(|(index, _)| *index).max().unwrap_or(0);
+    drop_needless_checks(module, facts, &decl, reach);
 
     for (index, stmt) in module.init.iter_mut().enumerate() {
         if index > last_decl {
@@ -188,6 +189,28 @@ fn apply_lexical(
                 *init = Some(Expr::Undefined);
             }
         }
+    }
+}
+
+/// Removes the checks lowering placed (`LoweringContext::guard_builtin_alias`)
+/// where the binding is always initialized: lowering places them before the
+/// order of the module's statements and functions is known.
+fn drop_needless_checks(
+    module: &mut Module,
+    facts: &ModuleTdzFacts<'_>,
+    decl: &HashMap<LocalId, (usize, String)>,
+    reach: &HashMap<FuncId, usize>,
+) {
+    for (index, stmt) in module.init.iter_mut().enumerate() {
+        rw_stmt(stmt, &Rw::strips(decl, index), 0);
+    }
+    for function in &mut module.functions {
+        let threshold = reach.get(&function.id).copied().unwrap_or(usize::MAX);
+        rw_function(function, &Rw::strips(decl, threshold));
+    }
+    for class in &mut module.classes {
+        let threshold = facts.class_positions.get(&class.name).copied().unwrap_or(0);
+        rw_class(class, &Rw::strips(decl, threshold), 0);
     }
 }
 
