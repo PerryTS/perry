@@ -99,12 +99,12 @@ pub(crate) fn native_host_builds_web_object(
     }
 }
 
+pub use expr_member::is_native_dispatch_member;
 pub(crate) use expr_member::{
     PRIV_OP_READ, PRIV_OP_WRITE, is_classic_stream_getter_name, is_fetch_response_getter_name,
     is_http_incoming_message_runtime_property_name, is_http_server_response_runtime_property_name,
     private_storage_property, unwrap_transparent, wrap_private_guard,
 };
-pub use expr_member::is_native_dispatch_member;
 mod expr_misc;
 pub(crate) use expr_misc::drop_super_value;
 /// The Web constructors exported by node:buffer and the argument index
