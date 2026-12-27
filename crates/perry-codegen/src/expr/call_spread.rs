@@ -112,6 +112,13 @@ pub(crate) fn bundle_args_rooted<'f, R>(
     )
 }
 
+/// Does [`emit_spread_append`] pass `operand`'s value to the runtime's drain,
+/// with no form of its own for it?
+pub(crate) fn spread_takes_the_drain(ctx: &FnCtx<'_>, operand: &Expr) -> bool {
+    !crate::codegen::arguments::is_elided_arguments_spread(ctx, operand)
+        && crate::proto_constants::iterator_member_site(ctx, operand).is_none()
+}
+
 /// Append spread operand `operand` (its value `part_box`) to the rooted
 /// argument accumulator: `js_array_spread_append`, the complete drain. When
 /// the operand is an instance of a known class whose `[Symbol.iterator]` is a
