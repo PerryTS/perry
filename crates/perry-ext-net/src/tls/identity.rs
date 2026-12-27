@@ -3,8 +3,8 @@
 
 use std::sync::Arc;
 
-use pkcs5::der::{asn1::OctetStringRef, Decode, Encode, Reader, SliceReader};
-use rustls::pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer};
+use pkcs5::der::{Decode, Encode, Reader, SliceReader, asn1::OctetStringRef};
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
 use rustls::sign::CertifiedKey;
 use rustls::{SignatureAlgorithm, SignatureScheme};
 

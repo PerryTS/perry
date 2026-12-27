@@ -2,7 +2,7 @@ use anyhow::{Context, Result};
 use console::style;
 use dialoguer::{Confirm, Input};
 
-use super::super::publish::{config_path, AppleSavedConfig, PerryConfig};
+use super::super::publish::{AppleSavedConfig, PerryConfig, config_path};
 
 use super::*;
 

@@ -12,14 +12,14 @@ pub use self::{
     pruned::PrunedStore,
 };
 use crate::{
+    Engine, Error, Instance, Memory, ResourceLimiter,
     collections::arena::Arena,
     core::{CoreMemory, ResourceLimiterRef},
     func::{FuncInOut, HostFuncEntity, Trampoline, TrampolineEntity, TrampolineIdx},
-    Engine, Error, Instance, Memory, ResourceLimiter,
 };
 use alloc::boxed::Box;
 use core::{
-    any::{type_name, TypeId},
+    any::{TypeId, type_name},
     fmt::{self, Debug},
 };
 

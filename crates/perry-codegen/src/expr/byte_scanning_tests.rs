@@ -1,6 +1,6 @@
 //! Byte reads share typed-element lowering, including unproven keys.
-use crate::{compile_module, CompileOptions};
-use perry_hir::{types::Type, Expr, Function, Module, Param, Stmt};
+use crate::{CompileOptions, compile_module};
+use perry_hir::{Expr, Function, Module, Param, Stmt, types::Type};
 
 fn read_ir(class: &str, dedicated: bool, global: bool) -> String {
     read_ir_shape(class, dedicated, global, Expr::LocalGet(2), false)
@@ -376,8 +376,10 @@ fn byte_result_numeric_facts_require_a_proven_receiver() {
     crate::temp_root_coverage::under_both_lowerings(|mode| {
         for class in ["Uint8Array", "Buffer"] {
             let ir = read_ir_shape(class, true, false, Expr::Integer(0), true);
-            assert!(ir.contains("call double @js_dynamic_string_or_number_add"),
-                "{mode}/{class}: an erased receiver annotation cannot rule out string concatenation");
+            assert!(
+                ir.contains("call double @js_dynamic_string_or_number_add"),
+                "{mode}/{class}: an erased receiver annotation cannot rule out string concatenation"
+            );
         }
     });
 }

@@ -6,7 +6,7 @@ use windows::Win32::Graphics::Gdi::HBRUSH;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use super::{alloc_control_id, register_widget_with_layout, WidgetKind};
+use super::{WidgetKind, alloc_control_id, register_widget_with_layout};
 
 use perry_ffi::copy_string_from_raw as str_from_header;
 

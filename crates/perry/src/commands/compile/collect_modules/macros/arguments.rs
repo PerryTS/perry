@@ -1,7 +1,7 @@
 //! Static arguments are syntax values, never inferred TypeScript types.
 
-use super::{binding, Invocation};
-use anyhow::{bail, Context, Result};
+use super::{Invocation, binding};
+use anyhow::{Context, Result, bail};
 use swc_ecma_ast as ast;
 use swc_ecma_visit::{Visit, VisitWith};
 

@@ -844,11 +844,7 @@ fn readable_high_water_mark(hwm: f64, is_byte_stream: bool) -> f64 {
     // With highWaterMark 0, a byte stream's default, only a waiting read
     // calls `pull()`.
     if hwm.is_nan() {
-        if is_byte_stream {
-            0.0
-        } else {
-            1.0
-        }
+        if is_byte_stream { 0.0 } else { 1.0 }
     } else {
         hwm.max(0.0)
     }

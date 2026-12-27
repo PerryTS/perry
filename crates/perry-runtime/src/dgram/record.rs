@@ -192,10 +192,10 @@ pub(crate) fn ensure(socket: f64) -> bool {
 #[cfg(test)]
 mod tests {
     use crate::dgram::{
-        get_hidden_value, hidden_string, object_ptr_from_value, set_hidden_value, socket_object,
-        str_value, string_to_rust, KEY_ADDRESS, KEY_CONNECTED, KEY_SEND_BLOCK_LIST, KEY_TYPE,
+        KEY_ADDRESS, KEY_CONNECTED, KEY_SEND_BLOCK_LIST, KEY_TYPE, get_hidden_value, hidden_string,
+        object_ptr_from_value, set_hidden_value, socket_object, str_value, string_to_rust,
     };
-    use crate::object::{js_object_get_field_by_name_f64, ObjectHeader};
+    use crate::object::{ObjectHeader, js_object_get_field_by_name_f64};
     use crate::value::{TAG_TRUE, TAG_UNDEFINED};
 
     fn key(name: &str) -> *mut crate::string::StringHeader {

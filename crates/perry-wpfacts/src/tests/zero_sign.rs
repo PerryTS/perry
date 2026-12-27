@@ -103,7 +103,10 @@ fn every_sign_observing_use_makes_it_top() {
     ] {
         let l = board(&program(use_), true);
         assert!(l.contains("range=top"), "{use_}: {l}");
-        assert!(l.contains("zsign=1") || l.contains("range=top"), "{use_}: {l}");
+        assert!(
+            l.contains("zsign=1") || l.contains("range=top"),
+            "{use_}: {l}"
+        );
     }
 }
 
@@ -238,8 +241,8 @@ fn a_top_result_passes_zero_sign_demand_to_its_operand() {
 /// the bit.
 #[test]
 fn a_gate_keeps_the_negative_zero_bit() {
-    use crate::model::range::{eval_with, Iv};
     use crate::model::RangeOp;
+    use crate::model::range::{Iv, eval_with};
     let l = Iv::int(-2, 0).with_nz(true);
     let g = eval_with(RangeOp::Gate, l, Iv::int(0, 9), true);
     assert!(g.nz, "{g:?}");

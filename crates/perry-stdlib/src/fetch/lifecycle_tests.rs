@@ -260,10 +260,12 @@ fn a_young_id_and_its_edges_survive_the_first_full_trace() {
         let before = full_traces();
         perry_runtime::gc::js_gc_collect();
         assert!(full_traces() > before, "gc() must run a full trace");
-        assert!(body_metadata::FORM_DATA_REGISTRY
-            .lock()
-            .unwrap()
-            .contains_key(&id));
+        assert!(
+            body_metadata::FORM_DATA_REGISTRY
+                .lock()
+                .unwrap()
+                .contains_key(&id)
+        );
         // The cached closure was marked through the young root: churn the
         // heap, then check it still names this handle.
         for _ in 0..4096 {
@@ -285,10 +287,12 @@ fn a_young_id_and_its_edges_survive_the_first_full_trace() {
         );
         // Once old, an unreachable id is reclaimed by the next full trace.
         perry_runtime::gc::js_gc_collect();
-        assert!(!body_metadata::FORM_DATA_REGISTRY
-            .lock()
-            .unwrap()
-            .contains_key(&id));
+        assert!(
+            !body_metadata::FORM_DATA_REGISTRY
+                .lock()
+                .unwrap()
+                .contains_key(&id)
+        );
     })
     .join()
     .unwrap();

@@ -3,9 +3,9 @@
 use super::to_string_array::array_to_primitive;
 pub(crate) use super::to_string_class_ref::class_ref_to_primitive;
 use super::to_string_primitive::{
-    exotic_own_to_string, function_chain_reaches_function_prototype,
-    function_to_string_via_prototype, ordinary_to_primitive_string,
-    throw_cannot_convert_to_primitive, ExoticOwnToString, FunctionToStringOutcome,
+    ExoticOwnToString, FunctionToStringOutcome, exotic_own_to_string,
+    function_chain_reaches_function_prototype, function_to_string_via_prototype,
+    ordinary_to_primitive_string, throw_cannot_convert_to_primitive,
 };
 use super::*;
 use std::cell::Cell;
@@ -296,7 +296,7 @@ pub(crate) fn js_jsvalue_to_string_impl(
                     )
                 } {
                     ExoticOwnToString::Primitive(primitive) => {
-                        return js_jsvalue_to_string_impl(primitive, reject_result)
+                        return js_jsvalue_to_string_impl(primitive, reject_result);
                     }
                     ExoticOwnToString::UseBuiltin => {}
                 }

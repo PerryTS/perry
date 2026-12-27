@@ -105,8 +105,8 @@ macro_rules! eprintln {
 #[cfg(feature = "ohos-napi")]
 pub(crate) use println;
 
-pub(crate) use crate::string::{js_string_from_bytes, js_string_from_wtf8_bytes, StringHeader};
 pub(crate) use crate::JSValue;
+pub(crate) use crate::string::{StringHeader, js_string_from_bytes, js_string_from_wtf8_bytes};
 
 // `pub(crate)` so `gc::mod` can register `scan_typeof_string_roots_mut`
 // (#7211): the interned `typeof` strings are GC roots and the scanner has to
@@ -121,7 +121,7 @@ mod retained_source;
 pub(crate) use fn_metadata_owner::function_registries_census;
 mod deep_equal;
 pub use deep_equal::js_util_is_deep_strict_equal;
-pub(crate) use deep_equal::{deep_equal, Mode as DeepEqualMode};
+pub(crate) use deep_equal::{Mode as DeepEqualMode, deep_equal};
 mod formatting;
 mod function_definition;
 pub(crate) use formatting::custom_inspect_params;
@@ -129,7 +129,7 @@ pub(crate) use formatting::{
     inspect_table_cell, install_json_format, retire_inspect_runs, retire_inspect_settings,
     rooted_array, scan_inspect_runs_mut,
 };
-pub use function_definition::{perry_function_definition_copy_v2, PerryFunctionDefinitionV1};
+pub use function_definition::{PerryFunctionDefinitionV1, perry_function_definition_copy_v2};
 mod globals;
 mod numbers;
 mod table;
@@ -163,8 +163,8 @@ pub use console::{
 #[cfg(test)]
 pub(crate) use console::test_seed_console_instance;
 pub(crate) use console::{
-    is_console_instance_method_name, is_console_instance_value,
-    try_console_instance_method_dispatch, CONSOLE_INSTANCE_CLASS_ID,
+    CONSOLE_INSTANCE_CLASS_ID, is_console_instance_method_name, is_console_instance_value,
+    try_console_instance_method_dispatch,
 };
 
 pub(crate) use fn_metadata::{
@@ -177,7 +177,7 @@ pub(crate) use fn_metadata::{
     all(target_os = "linux", target_arch = "aarch64")
 ))]
 pub(crate) use fn_metadata_owner::NamedCode;
-pub(crate) use fn_metadata_owner::{with_bundle_function_names, BundleFunctionNames};
+pub(crate) use fn_metadata_owner::{BundleFunctionNames, with_bundle_function_names};
 
 pub(crate) use fn_metadata::{
     function_is_non_strict_ordinary_for_info, register_function_name,
@@ -187,19 +187,19 @@ pub use fn_metadata::{function_source_for_func_ptr, function_source_for_info_or_
 pub use fn_metadata_owner::js_register_function_metadata;
 
 pub use formatting::{
-    install_key_printer, js_array_print, js_boxed_bigint_new, js_boxed_boolean_new,
-    js_boxed_number_new, js_boxed_string_new, js_boxed_symbol_new, js_util_format,
-    js_util_format_with_options, js_util_inspect, js_util_strip_vt_control_characters,
-    NativeInspect, INSPECT_FETCH_OBJECT, INSPECT_WEB_STREAM,
+    INSPECT_FETCH_OBJECT, INSPECT_WEB_STREAM, NativeInspect, install_key_printer, js_array_print,
+    js_boxed_bigint_new, js_boxed_boolean_new, js_boxed_number_new, js_boxed_string_new,
+    js_boxed_symbol_new, js_util_format, js_util_format_with_options, js_util_inspect,
+    js_util_strip_vt_control_characters,
 };
 
 #[cfg(test)]
 pub(crate) use formatting::test_boxed_primitive_allocation_count;
 pub(crate) use formatting::{
+    Getters, INT_EXACT_FASTPATH_LIMIT, InspectSettings, InspectSettingsGuard,
     boxed_primitive_json_value, boxed_primitive_payload, boxed_primitive_to_string_tag,
     boxed_string_wrapper_utf16_len, format_finite_number_js, format_jsvalue, format_view,
-    is_array_hole, is_key, is_negative_zero, jsvalue_string_content, key_as_text, Getters,
-    InspectSettings, InspectSettingsGuard, INT_EXACT_FASTPATH_LIMIT,
+    is_array_hole, is_key, is_negative_zero, jsvalue_string_content, key_as_text,
 };
 #[cfg(feature = "native-host-objects")]
 pub(crate) use formatting::{native_boolean_object, native_number_object, native_string_object};

@@ -4,18 +4,18 @@ use std::cell::{Cell, RefCell};
 
 use windows::Win32::Foundation::HWND;
 use windows_reactor::{
-    border, button as fluent_button, grid, hstack as fluent_hstack, text_block,
-    vstack as fluent_vstack, Border, Brush, ButtonStyle, Callback, Color, Element, ElementExt,
-    HorizontalAlignment, Modifiers, PasswordBox, ProgressBar, RenderCx, ScrollViewer, SetState,
-    Slider, TextBlock, TextBox, Thickness, ToggleSwitch, VerticalAlignment,
+    Border, Brush, ButtonStyle, Callback, Color, Element, ElementExt, HorizontalAlignment,
+    Modifiers, PasswordBox, ProgressBar, RenderCx, ScrollViewer, SetState, Slider, TextBlock,
+    TextBox, Thickness, ToggleSwitch, VerticalAlignment, border, button as fluent_button, grid,
+    hstack as fluent_hstack, text_block, vstack as fluent_vstack,
 };
 
 use crate::winui::backend::{self, RenderBackend};
 
 pub use perry_ui_windows::widgets::{
-    ad_banner, attributed_text, bloomview, bottom_nav, calendar, canvas, chart, combobox,
-    command_palette, date_picker, image, image_gallery, map_view, pdf_view, picker, qrcode,
-    rich_text, rich_tooltip, splitview, table, textarea, toast, tree_view, webview, WidgetKind,
+    WidgetKind, ad_banner, attributed_text, bloomview, bottom_nav, calendar, canvas, chart,
+    combobox, command_palette, date_picker, image, image_gallery, map_view, pdf_view, picker,
+    qrcode, rich_text, rich_tooltip, splitview, table, textarea, toast, tree_view, webview,
 };
 
 unsafe extern "C" {

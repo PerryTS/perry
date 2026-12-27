@@ -123,7 +123,7 @@ fn locate_names_the_band_and_index_at_every_boundary() {
 #[test]
 fn the_agent_directory_is_the_agent_slab_and_an_absent_id_reads_empty() {
     use super::super::{
-        alloc_exotic_shape_id, alloc_shape_id, shape_record_by_id, shape_rep_by_id, SHAPE_ID_END,
+        SHAPE_ID_END, alloc_exotic_shape_id, alloc_shape_id, shape_record_by_id, shape_rep_by_id,
     };
     fn absent(id: u32) {
         // SAFETY: `agent_record` never returns null.
@@ -568,7 +568,7 @@ fn an_all_any_rep_keeps_the_pre_rep_facts_key() {
 /// collision must never hand an F64 shape to an all-`Any` request.
 #[test]
 fn facts_match_compares_the_rep_identity() {
-    use crate::object::field_rep::{with_slot_rep, REP_F64, REP_F64_DEPRECATED};
+    use crate::object::field_rep::{REP_F64, REP_F64_DEPRECATED, with_slot_rep};
     let f64_at_0 = with_slot_rep(0, 0, REP_F64);
     let record = ShapeRecord::new(0x40, 1, 1, 0, ShapeObjectKind::Ordinary, 0).with_rep(f64_at_0);
     let facts =
@@ -1089,7 +1089,7 @@ fn cold_integrity_preserves_packed_facts_and_existing_weak_relationships() {
 
 #[test]
 fn empty_body_mask_proves_absence_and_nonempty_masks_keep_exact_identity() {
-    use crate::object::field_rep::{with_slot_rep, REP_SPECIAL};
+    use crate::object::field_rep::{REP_SPECIAL, with_slot_rep};
     for brands in [&[][..], &[7][..]] {
         let record = ShapeRecord::new(0x40, 32, 32, 0, ShapeObjectKind::Ordinary, 0)
             .with_special_facts(0, &[], brands);
@@ -1357,7 +1357,7 @@ fn plain_seed_keys_read_as_the_plain_list_facts() {
 #[test]
 fn a_record_holds_no_minor_edge_only_when_every_condition_holds() {
     use crate::object::field_rep::{
-        with_slot_rep, REP_ANY, REP_F64, REP_F64_DEPRECATED, REP_SPECIAL,
+        REP_ANY, REP_F64, REP_F64_DEPRECATED, REP_SPECIAL, with_slot_rep,
     };
     const NOTED: u8 = RECORD_FLAG_OLD_CARRIER | RECORD_FLAG_OLD_CARRIER_SEEN;
     let lanes =

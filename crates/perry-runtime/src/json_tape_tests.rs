@@ -811,12 +811,14 @@ fn raw_tape_callback_can_release_source_after_scanning() {
 fn owned_tape_callback_transfers_storage_and_recovers_after_large_invalid_input() {
     let mut invalid = vec![b'['; 100_000];
     invalid.push(b'?');
-    assert!(unsafe {
-        with_built_tape_mut_raw::<()>(invalid.as_ptr(), invalid.len(), |_| {
-            panic!("invalid input must not produce an owned tape")
-        })
-    }
-    .is_none());
+    assert!(
+        unsafe {
+            with_built_tape_mut_raw::<()>(invalid.as_ptr(), invalid.len(), |_| {
+                panic!("invalid input must not produce an owned tape")
+            })
+        }
+        .is_none()
+    );
     let input = br#"[1,{"a":"owned"},true]"#.to_vec();
     let data = input.as_ptr();
     let len = input.len();
@@ -886,19 +888,23 @@ fn json_tape_depth_capture_counts_structural_and_empty_containers() {
 #[test]
 fn json_tape_depth_capture_refuses_budget_and_resets_after_failure() {
     let input = vec![b'['; crate::json::MAX_ITERATIVE_NESTING_DEPTH + 1];
-    assert!(unsafe {
-        with_built_tape_depth_raw::<()>(input.as_ptr(), input.len(), |_, _| {
-            panic!("an over-budget prefix cannot reach materialization")
-        })
-    }
-    .is_none());
-    for input in [b"[01]".as_slice(), b"[{\"x\":]}", b"[0] trailing"] {
-        assert!(unsafe {
+    assert!(
+        unsafe {
             with_built_tape_depth_raw::<()>(input.as_ptr(), input.len(), |_, _| {
-                panic!("invalid grammar cannot reach materialization")
+                panic!("an over-budget prefix cannot reach materialization")
             })
         }
-        .is_none());
+        .is_none()
+    );
+    for input in [b"[01]".as_slice(), b"[{\"x\":]}", b"[0] trailing"] {
+        assert!(
+            unsafe {
+                with_built_tape_depth_raw::<()>(input.as_ptr(), input.len(), |_, _| {
+                    panic!("invalid grammar cannot reach materialization")
+                })
+            }
+            .is_none()
+        );
     }
     assert_eq!(
         unsafe { with_built_tape_depth_raw(b"[[]]".as_ptr(), 4, |_, depth| depth) },

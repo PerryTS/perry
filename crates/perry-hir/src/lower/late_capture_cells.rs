@@ -29,7 +29,7 @@ use crate::tdz_check;
 use crate::types::LocalId;
 use crate::walker::walk_expr_children_mut;
 
-use super::loop_head_cells::{each_part_mut, Part};
+use super::loop_head_cells::{Part, each_part_mut};
 
 /// The bindings a cell is made for ahead of their declaration, and the name
 /// the ReferenceError of a read in the dead zone reports. A binding without a

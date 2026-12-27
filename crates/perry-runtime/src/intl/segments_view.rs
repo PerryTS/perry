@@ -862,10 +862,10 @@ mod view_mode_tests {
     #[test]
     fn canonicality_proof_walks_once_per_realm_not_once_per_call() {
         if !crate::object::method_site::run_with_fresh_worker_gate(
-        "intl::segments_view::view_mode_tests::canonicality_proof_walks_once_per_realm_not_once_per_call",
-    ) {
-        return;
-    }
+            "intl::segments_view::view_mode_tests::canonicality_proof_walks_once_per_realm_not_once_per_call",
+        ) {
+            return;
+        }
         let cursor = js_segments_view_open(grapheme_segmenter(), js_string("abcdef"));
         assert!(cursor != 0.0);
         let re = crate::regex::js_regexp_construct(js_string("[a-z]"), js_string(""));
@@ -902,10 +902,10 @@ mod view_mode_tests {
     #[test]
     fn regexp_test_matches_the_materialised_call_and_declines_when_stateful() {
         if !crate::object::method_site::run_with_fresh_worker_gate(
-        "intl::segments_view::view_mode_tests::regexp_test_matches_the_materialised_call_and_declines_when_stateful",
-    ) {
-        return;
-    }
+            "intl::segments_view::view_mode_tests::regexp_test_matches_the_materialised_call_and_declines_when_stateful",
+        ) {
+            return;
+        }
         let cursor = js_segments_view_open(grapheme_segmenter(), js_string("a1"));
         assert_eq!(js_segments_view_next(cursor), 1.0);
 
@@ -939,10 +939,10 @@ mod view_mode_tests {
     #[test]
     fn bounded_regex_test_does_not_repeat_entry_pointer_validation() {
         if !crate::object::method_site::run_with_fresh_worker_gate(
-        "intl::segments_view::view_mode_tests::bounded_regex_test_does_not_repeat_entry_pointer_validation",
-    ) {
-        return;
-    }
+            "intl::segments_view::view_mode_tests::bounded_regex_test_does_not_repeat_entry_pointer_validation",
+        ) {
+            return;
+        }
         let cursor = js_segments_view_open(grapheme_segmenter(), js_string("a"));
         assert_eq!(js_segments_view_next(cursor), 1.0);
         let re = crate::regex::js_regexp_construct(js_string("a"), js_string(""));
@@ -995,10 +995,10 @@ mod view_mode_tests {
     #[test]
     fn regexp_view_lookbehind_and_output_are_segment_local() {
         if !crate::object::method_site::run_with_fresh_worker_gate(
-        "intl::segments_view::view_mode_tests::regexp_view_lookbehind_and_output_are_segment_local",
-    ) {
-        return;
-    }
+            "intl::segments_view::view_mode_tests::regexp_view_lookbehind_and_output_are_segment_local",
+        ) {
+            return;
+        }
         let scope = crate::gc::RuntimeHandleScope::new();
         let cursor =
             scope.root_nanbox_f64(js_segments_view_open(grapheme_segmenter(), js_string("ab")));
@@ -1035,10 +1035,10 @@ mod view_mode_tests {
     #[test]
     fn regexp_view_declines_own_exec_and_observable_last_index() {
         if !crate::object::method_site::run_with_fresh_worker_gate(
-        "intl::segments_view::view_mode_tests::regexp_view_declines_own_exec_and_observable_last_index",
-    ) {
-        return;
-    }
+            "intl::segments_view::view_mode_tests::regexp_view_declines_own_exec_and_observable_last_index",
+        ) {
+            return;
+        }
         let scope = crate::gc::RuntimeHandleScope::new();
         let cursor =
             scope.root_nanbox_f64(js_segments_view_open(grapheme_segmenter(), js_string("ab")));

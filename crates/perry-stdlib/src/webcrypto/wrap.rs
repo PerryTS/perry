@@ -166,7 +166,7 @@ unsafe fn wrap_key(
             return reject_with_dom_exception(
                 "TypeError",
                 "Failed to execute 'wrapKey' on 'SubtleCrypto': format must be a string",
-            )
+            );
         }
     };
     let format_lower = format.to_ascii_lowercase();
@@ -177,7 +177,7 @@ unsafe fn wrap_key(
     let key_mat = match lookup_crypto_key(key_addr) {
         Some(m) => m,
         None => {
-            return reject_with_dom_exception("InvalidAccessError", "Key is not a valid CryptoKey")
+            return reject_with_dom_exception("InvalidAccessError", "Key is not a valid CryptoKey");
         }
     };
     if !key_mat.extractable {
@@ -188,7 +188,7 @@ unsafe fn wrap_key(
         match secret_jwk_bytes(key_mat, &raw_key_bytes) {
             Some(bytes) => zeroize::Zeroizing::new(bytes),
             None => {
-                return reject_with_dom_exception("NotSupportedError", "Unsupported key format")
+                return reject_with_dom_exception("NotSupportedError", "Unsupported key format");
             }
         }
     } else {
@@ -201,7 +201,7 @@ unsafe fn wrap_key(
             return reject_with_dom_exception(
                 "InvalidAccessError",
                 "Wrapping key is not a valid CryptoKey",
-            )
+            );
         }
     };
     let wrapping_key_bytes = crypto_key_bytes(wrapping_key_bits.get_nanbox_u64());
@@ -227,7 +227,7 @@ unsafe fn wrap_bytes(
             return reject_with_dom_exception(
                 "NotSupportedError",
                 "Unrecognized wrap-algorithm name",
-            )
+            );
         }
     };
     let wrapped = if upper == "AES-KW" {
@@ -268,7 +268,7 @@ unsafe fn wrap_bytes(
                 return reject_with_dom_exception(
                     "TypeError",
                     "Failed to normalize wrap algorithm parameters",
-                )
+                );
             }
         };
         match aes_gcm_encrypt(wrapping_key_bytes, &iv, &aad, key_bytes) {
@@ -295,7 +295,7 @@ unsafe fn wrap_bytes(
                 return reject_with_dom_exception(
                     "TypeError",
                     "Failed to normalize wrap algorithm parameters",
-                )
+                );
             }
         };
         match aes_ocb_encrypt(wrapping_key_bytes, &iv, &aad, key_bytes, tag_len) {
@@ -343,7 +343,7 @@ unsafe fn wrap_bytes(
                 return reject_with_dom_exception(
                     "TypeError",
                     "Failed to normalize wrap algorithm parameters",
-                )
+                );
             }
         };
         match aes_ctr_apply(wrapping_key_bytes, &counter, length, key_bytes) {
@@ -436,7 +436,7 @@ unsafe fn unwrap_key(
             return reject_with_dom_exception(
                 "TypeError",
                 "Failed to execute 'unwrapKey' on 'SubtleCrypto': format must be a string",
-            )
+            );
         }
     };
     let format_lower = format.to_ascii_lowercase();
@@ -451,7 +451,7 @@ unsafe fn unwrap_key(
             return reject_with_dom_exception(
                 "InvalidAccessError",
                 "Unwrapping key is not a valid CryptoKey",
-            )
+            );
         }
     };
     let recovered = with_key(
@@ -485,7 +485,7 @@ unsafe fn unwrap_bytes(
             return Err(reject_with_dom_exception(
                 "NotSupportedError",
                 "Unrecognized unwrap-algorithm name",
-            ))
+            ));
         }
     };
     let recovered = if upper == "AES-KW" {
@@ -508,7 +508,7 @@ unsafe fn unwrap_bytes(
                 return Err(reject_with_dom_exception(
                     "OperationError",
                     "The operation failed",
-                ))
+                ));
             }
         }
     } else if upper == "AES-GCM" {
@@ -531,7 +531,7 @@ unsafe fn unwrap_bytes(
                 return Err(reject_with_dom_exception(
                     "TypeError",
                     "Failed to normalize unwrap algorithm parameters",
-                ))
+                ));
             }
         };
         match aes_gcm_decrypt(unwrapping_key_bytes, &iv, &aad, wrapped_bytes) {
@@ -540,7 +540,7 @@ unsafe fn unwrap_bytes(
                 return Err(reject_with_dom_exception(
                     "OperationError",
                     "The operation failed",
-                ))
+                ));
             }
         }
     } else if upper == "AES-OCB" {
@@ -563,7 +563,7 @@ unsafe fn unwrap_bytes(
                 return Err(reject_with_dom_exception(
                     "TypeError",
                     "Failed to normalize unwrap algorithm parameters",
-                ))
+                ));
             }
         };
         match aes_ocb_decrypt(unwrapping_key_bytes, &iv, &aad, wrapped_bytes, tag_len) {
@@ -572,7 +572,7 @@ unsafe fn unwrap_bytes(
                 return Err(reject_with_dom_exception(
                     "OperationError",
                     "The operation failed",
-                ))
+                ));
             }
         }
     } else if upper == "AES-CBC" {
@@ -596,7 +596,7 @@ unsafe fn unwrap_bytes(
                 return Err(reject_with_dom_exception(
                     "OperationError",
                     "The operation failed",
-                ))
+                ));
             }
         }
     } else if upper == "AES-CTR" {
@@ -624,7 +624,7 @@ unsafe fn unwrap_bytes(
                 return Err(reject_with_dom_exception(
                     "TypeError",
                     "Failed to normalize unwrap algorithm parameters",
-                ))
+                ));
             }
         };
         match aes_ctr_apply(unwrapping_key_bytes, &counter, length, wrapped_bytes) {
@@ -633,7 +633,7 @@ unsafe fn unwrap_bytes(
                 return Err(reject_with_dom_exception(
                     "OperationError",
                     "The operation failed",
-                ))
+                ));
             }
         }
     } else if upper == "RSA-OAEP" {
@@ -656,7 +656,7 @@ unsafe fn unwrap_bytes(
                 return Err(reject_with_dom_exception(
                     "OperationError",
                     "The operation failed",
-                ))
+                ));
             }
         };
         match rsa_oaep_decrypt(unwrapping_mat.hash, &private_key, wrapped_bytes) {
@@ -665,7 +665,7 @@ unsafe fn unwrap_bytes(
                 return Err(reject_with_dom_exception(
                     "OperationError",
                     "The operation failed",
-                ))
+                ));
             }
         }
     } else {
@@ -690,7 +690,7 @@ unsafe fn import_unwrapped(
             return reject_with_dom_exception(
                 "NotSupportedError",
                 "Unrecognized unwrapped-key algorithm name",
-            )
+            );
         }
     };
     let (key_algo, hash) = match unwrapped_name.as_str() {

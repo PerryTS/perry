@@ -4,10 +4,10 @@
 //! owns its aligned window/tables through the existing BufferOwner hook;
 //! moving this Rust handle never moves the C stream or retains input bytes.
 
-use super::allocation::{out_of_memory, Placed};
+use super::allocation::{Placed, out_of_memory};
 use super::zsys as z;
 use perry_ffi::native_payload::buffer::BufferOwner;
-use std::ffi::{c_void, CStr};
+use std::ffi::{CStr, c_void};
 use std::io::{self, ErrorKind};
 
 unsafe extern "C" {

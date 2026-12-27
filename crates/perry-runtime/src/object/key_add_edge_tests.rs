@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::object::shapes::{
-    object_shape_stamp, TEST_CACHED_TRANSITION_STAMPS, TEST_CACHED_TRANSITION_WATCH,
+    TEST_CACHED_TRANSITION_STAMPS, TEST_CACHED_TRANSITION_WATCH, object_shape_stamp,
 };
 
 /// `(key word, stored hash, atom)` of the property atom spelled `s`.

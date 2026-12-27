@@ -1,11 +1,11 @@
 //! Minimal node:domain surface on an ordinary native-payload object.
 
-use perry_runtime::array::{js_array_alloc, js_array_length, js_array_push_f64, ArrayHeader};
+use perry_runtime::array::{ArrayHeader, js_array_alloc, js_array_length, js_array_push_f64};
 use perry_runtime::closure::{ClosureHeader, JsThis};
 use perry_runtime::native_payload::{self, NativePayloadFamily, PayloadPrototype};
 use perry_runtime::object::ObjectHeader;
-use perry_runtime::string::{js_string_from_bytes, StringHeader};
-use perry_runtime::value::{js_nanbox_get_pointer, js_nanbox_pointer, JSValue};
+use perry_runtime::string::{StringHeader, js_string_from_bytes};
+use perry_runtime::value::{JSValue, js_nanbox_get_pointer, js_nanbox_pointer};
 use std::cell::{Cell, RefCell};
 
 const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;

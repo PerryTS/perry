@@ -28,7 +28,7 @@ use perry_hir::types::Type;
 use perry_hir::{BinaryOp, CompareOp, Expr, Function, Module, Param, Stmt, UpdateOp};
 
 use super::loops::packed_f64_range_loop_compound_alias_fold_all;
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 
 const A: u32 = 1;
 const X: u32 = 2;

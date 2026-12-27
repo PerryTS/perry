@@ -550,21 +550,43 @@ fn reloadleak_line(
     }
     eprintln!(
         "RELOADLEAK doc={realm} records={} static={} protoword={} ext={} cache={} old={} seen={} classid={} nullproto={} canon_published={canon} backings={backings} rss_kb={}",
-        recs.len(), b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], rss_kb()
+        recs.len(),
+        b[0],
+        b[1],
+        b[2],
+        b[3],
+        b[4],
+        b[5],
+        b[6],
+        b[7],
+        rss_kb()
     );
     if !prev.is_empty() {
         let before: HashSet<u32> = prev.iter().map(|r| r.0).collect();
         for r in recs.iter().filter(|r| !before.contains(&r.0)) {
             eprintln!(
                 "RELOADLEAK-NEW doc={realm} id={:#x} flags={:#04x} proto_id={:#x} proto_cell={:#x} keys={:#x} n={} static={} keys_realm={}",
-                r.0, r.1, r.2, r.3, r.4, r.5, r.6, crate::gc::test_creation_realm(r.4 as usize)
+                r.0,
+                r.1,
+                r.2,
+                r.3,
+                r.4,
+                r.5,
+                r.6,
+                crate::gc::test_creation_realm(r.4 as usize)
             );
         }
     }
     let a = crate::object::shapes::reloadleak_facts_audit();
     eprintln!(
         "RELOADLEAK-FACTS doc={realm} by_facts={} occupied={} facts_ids={} facts_dead={} facts_mismatch={} ids_minted={} records={} misses={}",
-        a[0], a[5], a[1], a[2], a[3], a[4], recs.len(),
+        a[0],
+        a[5],
+        a[1],
+        a[2],
+        a[3],
+        a[4],
+        recs.len(),
         crate::object::shapes::RELOADLEAK_FACTS_MISSES.load(std::sync::atomic::Ordering::Relaxed)
     );
     *prev = recs;

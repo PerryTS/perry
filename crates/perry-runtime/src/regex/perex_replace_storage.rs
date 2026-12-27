@@ -9,9 +9,9 @@ use super::perex_strings::read_error;
 use crate::gc::{RuntimeHandle, RuntimeHandleScope};
 use crate::string::StringHeader;
 use crate::value::js_nanbox_string;
+use perex::Budget;
 use perex::binding::BoundSubject;
 use perex::span::{BoundSpan, ReadProgress, Span};
-use perex::Budget;
 
 pub(super) fn length(s: &RuntimeHandle<'_>) -> usize {
     s.with_const_ptr::<StringHeader, _>(|s| unsafe { (*s).utf16_len as usize })

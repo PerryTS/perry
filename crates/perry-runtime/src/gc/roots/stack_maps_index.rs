@@ -6,7 +6,7 @@
 //! stay under it.
 
 use super::{
-    lazy, EagerIndex, IndexMode, StackMapDerived, StackMapIndex, StackMapLocation, StackMapRecord,
+    EagerIndex, IndexMode, StackMapDerived, StackMapIndex, StackMapLocation, StackMapRecord, lazy,
 };
 
 impl StackMapIndex {

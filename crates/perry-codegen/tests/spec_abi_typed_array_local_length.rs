@@ -1,4 +1,4 @@
-use perry_codegen::{compile_module, CompileOptions};
+use perry_codegen::{CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{Expr, Function, Module, Param, Stmt, TYPED_ARRAY_KIND_FLOAT64};
 

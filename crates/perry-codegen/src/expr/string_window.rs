@@ -4,7 +4,7 @@ use perry_hir::Expr;
 
 use crate::types::{DOUBLE, I32, I64};
 
-use super::{lower_expr, lower_expr_as_i32, FnCtx, StringWindowArrayFact};
+use super::{FnCtx, StringWindowArrayFact, lower_expr, lower_expr_as_i32};
 
 /// Find the innermost active fact whose validated window covers `index`.
 pub(crate) fn fact_for_index(

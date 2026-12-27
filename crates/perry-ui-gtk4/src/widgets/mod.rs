@@ -36,9 +36,9 @@ pub mod webview;
 pub mod zstack;
 
 pub use crate::pointer::{set_on_click, set_on_double_click, set_on_hover};
-use gtk4::prelude::*;
 use gtk4::Widget;
-use perry_ui::{color::css, ControlSize};
+use gtk4::prelude::*;
+use perry_ui::{ControlSize, color::css};
 use std::cell::RefCell;
 
 thread_local! {

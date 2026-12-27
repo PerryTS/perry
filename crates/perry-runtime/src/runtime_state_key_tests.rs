@@ -1,6 +1,6 @@
 use super::*;
 use crate::gc::{RuntimeHandle, RuntimeHandleScope};
-use crate::value::{js_nanbox_pointer, TAG_NULL, TAG_UNDEFINED};
+use crate::value::{TAG_NULL, TAG_UNDEFINED, js_nanbox_pointer};
 
 const NAME: &[u8] = b"rtmemoField";
 
@@ -39,7 +39,7 @@ fn read(key: NamedStateKey, obj: &RuntimeHandle<'_>) -> f64 {
 
 /// The probe's non-observable answer (a data value), if it gives one.
 fn leaf(key: NamedStateKey, obj: &RuntimeHandle<'_>) -> Option<f64> {
-    use crate::object::field_get_set::runtime_read_site::{probe, Answer, Key};
+    use crate::object::field_get_set::runtime_read_site::{Answer, Key, probe};
     obj.with_mut_ptr(|p| match unsafe { probe(p, Key::Name(key.bytes)) } {
         Some(Answer::Data(bits)) => Some(f64::from_bits(bits)),
         _ => None,
@@ -74,10 +74,12 @@ fn own_spill_read_and_write_share_the_state_memo_word() {
     key.write_value(obj.with_mut_ptr(boxed), 42.0);
     assert_eq!(leaf(key, &obj), Some(42.0));
     crate::object::js_object_freeze(obj.with_mut_ptr(boxed));
-    assert!(crate::exception::catch_js_throw(|| {
-        key.write_value(obj.with_mut_ptr(boxed), 99.0);
-    })
-    .is_err());
+    assert!(
+        crate::exception::catch_js_throw(|| {
+            key.write_value(obj.with_mut_ptr(boxed), 99.0);
+        })
+        .is_err()
+    );
     assert_eq!(
         read(key, &obj),
         42.0,
@@ -203,10 +205,12 @@ fn warmed_own_read_does_not_turn_an_accessor_into_a_data_write() {
         )
     });
     assert_eq!(read(key, &obj), 73.0);
-    assert!(crate::exception::catch_js_throw(|| {
-        key.write_value(obj.with_mut_ptr(boxed), 99.0);
-    })
-    .is_err());
+    assert!(
+        crate::exception::catch_js_throw(|| {
+            key.write_value(obj.with_mut_ptr(boxed), 99.0);
+        })
+        .is_err()
+    );
     assert_eq!(
         read(key, &obj),
         73.0,

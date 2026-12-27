@@ -29,8 +29,12 @@ fn super_reads_the_iterator_of_the_instance() {
     for class in [
         format!("class Params extends URLSearchParams {{ {GETTER} }}"),
         format!("class G extends URLSearchParams {{ {GETTER} }} class Params extends G {{}}"),
-        format!("class Params extends URLSearchParams {{ constructor(...a: any[]) {{ super(...(a as [any])); }} {GETTER} }}"),
-        format!("import {{ URLSearchParams as P }} from 'node:url'; class Params extends P {{ {GETTER} }}"),
+        format!(
+            "class Params extends URLSearchParams {{ constructor(...a: any[]) {{ super(...(a as [any])); }} {GETTER} }}"
+        ),
+        format!(
+            "import {{ URLSearchParams as P }} from 'node:url'; class Params extends P {{ {GETTER} }}"
+        ),
     ] {
         assert!(hits(&format!("{class} {make}")), "{class}");
     }
@@ -48,8 +52,12 @@ fn reflect_construct_reads_the_iterator_of_the_object_it_makes() {
 #[test]
 fn nothing_else_reads_it() {
     for src in [
-        format!("class Params extends URLSearchParams {{ constructor() {{ super(); }} {GETTER} }} new Params();"),
-        format!("class Plain {{ {GETTER} }} new Plain(); new URLSearchParams(new URLSearchParams('a=1'));"),
+        format!(
+            "class Params extends URLSearchParams {{ constructor() {{ super(); }} {GETTER} }} new Params();"
+        ),
+        format!(
+            "class Plain {{ {GETTER} }} new Plain(); new URLSearchParams(new URLSearchParams('a=1'));"
+        ),
     ] {
         assert!(!hits(&src), "{src}");
     }

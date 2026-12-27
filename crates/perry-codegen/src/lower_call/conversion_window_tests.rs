@@ -18,7 +18,7 @@
 //! params) and pins the rest at the IR level.
 
 use crate::testing::temp_slots::{assert_rooted_across, first_call_result};
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 use perry_api_manifest::NativeAbiType;
 use perry_hir::types::Type;
 use perry_hir::{Expr, Function, Module, Stmt};

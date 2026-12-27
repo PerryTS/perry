@@ -77,11 +77,7 @@ const PAGE_CLASS_TABLE_BASE_SLACK: usize = PAGE_CLASS_TABLE_INITIAL_SPAN / 2;
 const PAGE_CLASS_TABLE_COVERED_SPAN: usize = {
     let below = PAGE_CLASS_TABLE_BASE_SLACK + 1;
     let above = PAGE_CLASS_TABLE_INITIAL_SPAN - PAGE_CLASS_TABLE_BASE_SLACK;
-    if below < above {
-        below
-    } else {
-        above
-    }
+    if below < above { below } else { above }
 };
 /// Measured live span on the compiled claude-code TUI, worst of two runs.
 const PAGE_CLASS_TABLE_MEASURED_SPAN: usize = 1021;

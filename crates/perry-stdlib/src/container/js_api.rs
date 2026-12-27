@@ -18,7 +18,7 @@
 
 use super::*;
 use perry_runtime::gc::RuntimeHandleScope;
-use perry_runtime::{js_promise_new_cross_thread, JSValue, Promise, StringHeader};
+use perry_runtime::{JSValue, Promise, StringHeader, js_promise_new_cross_thread};
 
 fn is_nullish(value: f64) -> bool {
     let v = JSValue::from_bits(value.to_bits());

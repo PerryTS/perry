@@ -1,8 +1,8 @@
 use perry_hir::{BinaryOp, CompareOp, Expr, UpdateOp};
 
 use crate::native_value::{
-    layout_decision_for_type, AliasState, BoundsProof, BoundsState, BufferViewSlot,
-    GuardedBufferIndex, LengthSource, MaterializationReason, PodLayoutDecision,
+    AliasState, BoundsProof, BoundsState, BufferViewSlot, GuardedBufferIndex, LengthSource,
+    MaterializationReason, PodLayoutDecision, layout_decision_for_type,
 };
 
 use super::FnCtx;

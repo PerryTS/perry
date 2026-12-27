@@ -567,11 +567,7 @@ impl LoweringContext {
                 _ => break,
             }
         }
-        if cur != name {
-            Some(cur)
-        } else {
-            None
-        }
+        if cur != name { Some(cur) } else { None }
     }
 
     pub(crate) fn register_class_statics(

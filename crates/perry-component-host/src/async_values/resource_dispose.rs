@@ -16,9 +16,13 @@ pub(super) fn generate(world: &World, resources: &Resources) -> Result<String> {
         let ty = types.resource(key, 0)?;
         intrinsics += &format!("(core func $drop{index} (canon resource.drop {ty}))\n");
         imports += &format!("(import \"host\" \"drop-{index}\" (func $drop{index} (param i32)))\n");
-        functions += &format!("(func (export \"dispose-{index}\") (param i32) (result i32) (call $drop{index} (local.get 0)) (call $return) (i32.const 0))\n");
+        functions += &format!(
+            "(func (export \"dispose-{index}\") (param i32) (result i32) (call $drop{index} (local.get 0)) (call $return) (i32.const 0))\n"
+        );
         exports += &format!("(export \"drop-{index}\" (func $drop{index}))\n");
-        interface += &format!("(func (export \"dispose-{index}\") async (param \"value\" (own {ty})) (canon lift (core func $code \"dispose-{index}\") async (callback (core func $code \"callback\"))))\n");
+        interface += &format!(
+            "(func (export \"dispose-{index}\") async (param \"value\" (own {ty})) (canon lift (core func $code \"dispose-{index}\") async (callback (core func $code \"callback\"))))\n"
+        );
     }
     Ok(format!(
         r#"(component

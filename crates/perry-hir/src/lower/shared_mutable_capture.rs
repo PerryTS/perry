@@ -27,9 +27,9 @@ use crate::types::{LocalId, Type};
 use crate::ir::*;
 use crate::walker::{walk_expr_children, walk_expr_children_mut};
 
-use super::capture_census::{retain_unambiguous, CensusWalker, DeclCensus};
-use super::late_capture_cells::{declare_early, guard, guard_expr, is_capture_refresh, DeadNames};
-use super::loop_head_cells::{each_part_mut, Part};
+use super::capture_census::{CensusWalker, DeclCensus, retain_unambiguous};
+use super::late_capture_cells::{DeadNames, declare_early, guard, guard_expr, is_capture_refresh};
+use super::loop_head_cells::{Part, each_part_mut};
 
 /// Collect every locally-assigned id in `stmt`, DESCENDING into closure bodies
 /// — unlike `analysis::collect_assigned_locals_stmt`, whose walker stops at
@@ -1371,12 +1371,15 @@ pub(super) fn for_each_top_expr(stmt: &Stmt, f: &mut dyn FnMut(&Expr)) {
 /// `Sequence([LocalSet(id, _) | Update { id }, this.__perry_cap_N = LocalGet(id)])`
 /// for a cell id — see the `Expr::Sequence` arm of [`rewrite_expr`].
 fn is_redundant_cell_propagation(items: &[Expr], index_uses: &HashSet<LocalId>) -> bool {
-    let [write, Expr::PropertySet {
-        object,
-        property,
-        value,
-        ..
-    }] = items
+    let [
+        write,
+        Expr::PropertySet {
+            object,
+            property,
+            value,
+            ..
+        },
+    ] = items
     else {
         return false;
     };

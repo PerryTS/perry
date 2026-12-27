@@ -15,7 +15,7 @@ pub fn create() -> i64 {
         // UILayoutPriority is Float (f32) on iOS
         let _: () = msg_send![&*view, setContentHuggingPriority: 1.0f32, forAxis: 0i64]; // Horizontal
         let _: () = msg_send![&*view, setContentHuggingPriority: 1.0f32, forAxis: 1i64]; // Vertical
-                                                                                         // Set low compression resistance so spacer can be shrunk if needed
+        // Set low compression resistance so spacer can be shrunk if needed
         let _: () =
             msg_send![&*view, setContentCompressionResistancePriority: 1.0f32, forAxis: 0i64];
         let _: () =

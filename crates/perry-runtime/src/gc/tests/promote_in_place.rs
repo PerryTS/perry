@@ -13,13 +13,13 @@
 //!    swept-live-object crash one cycle later.
 
 use super::super::promote_in_place::{
+    InPlacePromotionTestGuard, PROMOTE_SURVIVAL_THRESHOLD_PERMILLE, PROMOTED_DEAD_BUDGET_BYTES,
+    UNTRACED_PROMOTION_BUDGET_BYTES, UNTRACED_PROMOTION_SURVIVAL_PERMILLE,
     clear_young_survival_for_tests, first_cycle_promotion_holds_up, note_untraced_promotion,
     old_holes_take_a_nursery_with, parse_promote_in_place, promoted_dead_bytes_since_full,
     seed_promoted_dead_bytes_for_tests, seed_untraced_promoted_bytes_for_tests,
     seed_young_survival_for_tests, should_attempt_first_cycle_promotion, test_set_old_holes_bytes,
-    untraced_promotion_budget_bytes, untraced_promotion_budget_with, InPlacePromotionTestGuard,
-    PROMOTED_DEAD_BUDGET_BYTES, PROMOTE_SURVIVAL_THRESHOLD_PERMILLE,
-    UNTRACED_PROMOTION_BUDGET_BYTES, UNTRACED_PROMOTION_SURVIVAL_PERMILLE,
+    untraced_promotion_budget_bytes, untraced_promotion_budget_with,
 };
 use super::super::*;
 use super::support::*;

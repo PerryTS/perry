@@ -779,9 +779,11 @@ mod elf_section_table_tests {
             .write_all(b"#!/bin/sh\necho not an elf\n")
             .expect("write");
         let file = std::fs::File::open(&fixture.0).expect("open");
-        assert!(read_elf_section_table(&file)
-            .expect("no I/O error")
-            .is_none());
+        assert!(
+            read_elf_section_table(&file)
+                .expect("no I/O error")
+                .is_none()
+        );
 
         // Valid header, section table beyond the end of the file.
         let truncated = elf_image("truncated", NAMES, &[]);
@@ -799,8 +801,10 @@ mod elf_section_table_tests {
         file.write_all_at(&header, 0).expect("rewrite header");
         file.set_len(ELF64_HEADER_BYTES as u64).expect("truncate");
         let file = std::fs::File::open(&truncated.0).expect("open truncated");
-        assert!(read_elf_section_table(&file)
-            .expect("no I/O error")
-            .is_none());
+        assert!(
+            read_elf_section_table(&file)
+                .expect("no I/O error")
+                .is_none()
+        );
     }
 }

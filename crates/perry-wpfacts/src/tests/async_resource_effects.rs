@@ -19,15 +19,27 @@ use crate::model::prim;
 /// `require` returns, a destructured require, `process.getBuiltinModule`
 /// (Effect's FiberImpl), the constructor stored in a variable first.
 const FORMS: [(&str, &str); 6] = [
-    ("import { AsyncResource } from \"async_hooks\";", "AsyncResource"),
-    ("import * as ah from \"node:async_hooks\";", "ah.AsyncResource"),
+    (
+        "import { AsyncResource } from \"async_hooks\";",
+        "AsyncResource",
+    ),
+    (
+        "import * as ah from \"node:async_hooks\";",
+        "ah.AsyncResource",
+    ),
     ("const ah = require(\"async_hooks\");", "ah.AsyncResource"),
-    ("const { AsyncResource } = require(\"node:async_hooks\");", "AsyncResource"),
+    (
+        "const { AsyncResource } = require(\"node:async_hooks\");",
+        "AsyncResource",
+    ),
     (
         "const AR: any = (globalThis as any).process.getBuiltinModule(\"node:async_hooks\").AsyncResource;",
         "AR",
     ),
-    ("const AR: any = require(\"async_hooks\").AsyncResource;", "AR"),
+    (
+        "const AR: any = require(\"async_hooks\").AsyncResource;",
+        "AR",
+    ),
 ];
 
 /// Not ⊤, and every object receiver is of `class` (at least one is). A
@@ -197,10 +209,22 @@ fn escapes(pf: &ProgramFacts) {
 #[test]
 fn execution_async_resource_reachable_makes_resources_escape() {
     for (import, get) in [
-        ("import { AsyncResource, executionAsyncResource } from \"async_hooks\";", "executionAsyncResource()"),
-        ("import { AsyncResource } from \"async_hooks\"; import * as ah from \"node:async_hooks\";", "ah.executionAsyncResource()"),
-        ("const { AsyncResource } = require(\"async_hooks\"); const ah = require(\"async_hooks\");", "ah.executionAsyncResource()"),
-        ("const { AsyncResource, executionAsyncResource } = require(\"node:async_hooks\");", "executionAsyncResource()"),
+        (
+            "import { AsyncResource, executionAsyncResource } from \"async_hooks\";",
+            "executionAsyncResource()",
+        ),
+        (
+            "import { AsyncResource } from \"async_hooks\"; import * as ah from \"node:async_hooks\";",
+            "ah.executionAsyncResource()",
+        ),
+        (
+            "const { AsyncResource } = require(\"async_hooks\"); const ah = require(\"async_hooks\");",
+            "ah.executionAsyncResource()",
+        ),
+        (
+            "const { AsyncResource, executionAsyncResource } = require(\"node:async_hooks\");",
+            "executionAsyncResource()",
+        ),
     ] {
         let pf = facts(&format!(
             r#"
@@ -269,8 +293,16 @@ fn program_class_named_async_resource_is_an_ordinary_parent() {
         "#
         ));
         let call = site(&pf, "make");
-        assert!(only(call, ":Handler"), "{parent} .make: {call:?}\n{}", pf.dump_text());
+        assert!(
+            only(call, ":Handler"),
+            "{parent} .make: {call:?}\n{}",
+            pf.dump_text()
+        );
         let read = site(&pf, "q");
-        assert!(only(read, ":R"), "{parent} .q: {read:?}\n{}", pf.dump_text());
+        assert!(
+            only(read, ":R"),
+            "{parent} .q: {read:?}\n{}",
+            pf.dump_text()
+        );
     }
 }

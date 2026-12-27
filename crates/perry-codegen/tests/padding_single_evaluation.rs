@@ -2,7 +2,7 @@
 //! receives four edge values. These IR tests keep both public call forms from
 //! cloning and re-evaluating a side-effecting expression.
 
-use perry_codegen::{compile_module, CompileOptions};
+use perry_codegen::{CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{Expr, Function, Module, Stmt};
 

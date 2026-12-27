@@ -396,7 +396,9 @@ mod tests {
 
     #[test]
     fn the_record_is_born_with_what_the_module_assigned() {
-        let w = wrapped("'use strict'\nconst a = Symbol('a')\nconst b = Symbol.for('b')\nmodule.exports = { a, b }\nconsole.log(1)\n");
+        let w = wrapped(
+            "'use strict'\nconst a = Symbol('a')\nconst b = Symbol.for('b')\nmodule.exports = { a, b }\nconsole.log(1)\n",
+        );
         assert!(w.contains("const __perry_cjs_end = ({ a, b });"), "{w}");
         assert!(w.contains("exports: __perry_cjs_end,"), "{w}");
         assert!(!w.contains("module.exports = { a, b }"), "{w}");

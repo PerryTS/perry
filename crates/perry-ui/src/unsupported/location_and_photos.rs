@@ -1,7 +1,7 @@
 //! Geolocation and the image picker.
 
 use super::{reply, string};
-use perry_ffi::{js_array_alloc, JsValue};
+use perry_ffi::{JsValue, js_array_alloc};
 
 /// Tell an error or permission callback that the system has no such service.
 pub fn refuse(callback: f64) {

@@ -7,7 +7,7 @@
 //! MakeConstructor (15.3.4, 15.8.2, 15.4.4).
 
 use super::*;
-use crate::model::{prim, Model, Tok, TokKind};
+use crate::model::{Model, Tok, TokKind, prim};
 
 fn solved(src: &str) -> Model {
     let src = &format!("export {{}};\n{src}");

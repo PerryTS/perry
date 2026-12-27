@@ -1,8 +1,8 @@
 //! Constraint generation, part 3: calls, closures, `new`, `super`, class
 //! environments and runtime externs (`ExternFuncRef js_*`).
 
-use crate::model::*;
 use crate::r#gen::{Fx, Gen, ReadSite};
+use crate::model::*;
 use perry_hir::{Expr, Stmt};
 
 mod class_binding;

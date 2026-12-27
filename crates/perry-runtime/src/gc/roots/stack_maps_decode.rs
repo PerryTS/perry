@@ -17,8 +17,8 @@
 //! safety argument: the two paths cannot disagree about what a record says,
 //! because only one piece of code reads one.
 
-use super::lazy::{collect_derived, collect_slots, Payload, RecordWalk, Step};
-use super::{StackMapDerived, StackMapLocation, StackMapRecord, GC_MAP_VERSION};
+use super::lazy::{Payload, RecordWalk, Step, collect_derived, collect_slots};
+use super::{GC_MAP_VERSION, StackMapDerived, StackMapLocation, StackMapRecord};
 
 /// Decode every function entry in the section.
 ///

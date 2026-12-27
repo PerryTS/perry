@@ -291,7 +291,9 @@ fn namespace_callback_parameter_retains_the_known_result() {
 #[test]
 fn number_and_global_parse_functions_share_fields_and_prototypes() {
     for name in ["parseFloat", "parseInt"] {
-        let src=format!("const f:any=Number.{name}; const alias:any={name};\nf.cache={{field:1}};\nconsole.log(alias.cache.field); // PARSE\n");
+        let src = format!(
+            "const f:any=Number.{name}; const alias:any={name};\nf.cache={{field:1}};\nconsole.log(alias.cache.field); // PARSE\n"
+        );
         verdict(&src, "// PARSE", "field", true);
         prototypes(&format!("Number.{name}"), name, false);
     }
@@ -861,7 +863,7 @@ console.log(value.length); // DYNAMIC-LENGTH
 
 #[test]
 fn cxid3_a_wildcard_native_read_charges_every_holder_it_inspects() {
-    use crate::model::{prim, ChainAct, Key, Model, Native, TokKind};
+    use crate::model::{ChainAct, Key, Model, Native, TokKind, prim};
     let mut m = Model::default();
     m.tok(TokKind::Top);
     for i in 0..2000 {

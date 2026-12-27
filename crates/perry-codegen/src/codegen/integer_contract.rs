@@ -40,25 +40,32 @@ fn ret(body: &[Stmt]) -> Option<&Expr> {
 }
 fn pieces(f: &Function) -> Option<(&Expr, &Expr, &Expr)> {
     match f.body.as_slice() {
-        [Stmt::If {
-            condition,
-            then_branch,
-            else_branch: None,
-        }, Stmt::Return(Some(rest), _)] => Some((condition, ret(then_branch)?, rest)),
-        [Stmt::If {
-            condition,
-            then_branch,
-            else_branch: Some(other),
-        }] => Some((condition, ret(then_branch)?, ret(other)?)),
-        [Stmt::Return(
-            Some(Expr::Conditional {
+        [
+            Stmt::If {
                 condition,
-                then_expr,
-                else_expr,
-                ..
-            }),
-            _,
-        )] => Some((condition, then_expr, else_expr)),
+                then_branch,
+                else_branch: None,
+            },
+            Stmt::Return(Some(rest), _),
+        ] => Some((condition, ret(then_branch)?, rest)),
+        [
+            Stmt::If {
+                condition,
+                then_branch,
+                else_branch: Some(other),
+            },
+        ] => Some((condition, ret(then_branch)?, ret(other)?)),
+        [
+            Stmt::Return(
+                Some(Expr::Conditional {
+                    condition,
+                    then_expr,
+                    else_expr,
+                    ..
+                }),
+                _,
+            ),
+        ] => Some((condition, then_expr, else_expr)),
         _ => None,
     }
 }

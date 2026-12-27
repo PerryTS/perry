@@ -1,10 +1,10 @@
 //! Native Array adapters over main's generic property/species/sort engines.
 use super::host_core_intrinsics::{concat_strings, define_data, factory_function};
 use crate::array::{
-    native_arraylike_get as get, native_arraylike_has as has, native_arraylike_length as length,
-    native_arraylike_to_object as to_object, ArrayHeader,
+    ArrayHeader, native_arraylike_get as get, native_arraylike_has as has,
+    native_arraylike_length as length, native_arraylike_to_object as to_object,
 };
-use crate::closure::{ClosureHeader, JsFunctionInfo, JsThis, FN_BUILTIN, FN_NON_CONSTRUCTOR};
+use crate::closure::{ClosureHeader, FN_BUILTIN, FN_NON_CONSTRUCTOR, JsFunctionInfo, JsThis};
 use crate::gc::{RuntimeHandle, RuntimeHandleScope};
 use crate::value::JSValue;
 

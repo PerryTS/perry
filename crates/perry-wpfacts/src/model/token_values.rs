@@ -1,6 +1,6 @@
 //! Each abstract value keeps its resolved runtime shape with its kind.
 
-use super::{NodeId, Tok, TokKind, NO_NODE};
+use super::{NO_NODE, NodeId, Tok, TokKind};
 
 pub struct TokenValue {
     pub kind: TokKind,

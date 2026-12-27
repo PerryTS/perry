@@ -5,8 +5,8 @@
 //! through ANY view of an owner's buffer detaches the owner: the owner is
 //! then no plain owner, although nothing named its own `buffer`.
 
-use crate::bindings::IndexedOwner;
 use crate::FactsConfig;
+use crate::bindings::IndexedOwner;
 
 const STREAM: &str =
     "let c: any; new ReadableStream({ type: \"bytes\", start(x: any) { c = x; } } as any);";

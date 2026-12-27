@@ -35,10 +35,10 @@
 //! read joins them all and keeps its `undefined`, the call does not.
 //! `PERRY_FACTS_ARRAY_FIELDS=0` exports neither.
 
-use crate::bindings::{arr_rep, owner_metadata_written, ArrRep, ModuleBindings};
+use crate::bindings::{ArrRep, ModuleBindings, arr_rep, owner_metadata_written};
 use crate::derive::{SiteFacts, Verdict};
-use crate::model::{prim, TokKind, TOP};
 use crate::r#gen::Gen;
+use crate::model::{TOP, TokKind, prim};
 use perry_hir::{Expr, LogicalOp, Stmt};
 
 /// The primitive literal `L` of `?? L`. A Number is its f64 bits.

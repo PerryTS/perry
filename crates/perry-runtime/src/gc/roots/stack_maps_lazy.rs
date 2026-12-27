@@ -25,7 +25,7 @@
 //! nothing else. Do not add a second walk here; make this one serve both.
 
 use super::decode::read_u32;
-use super::{StackMapDerived, StackMapLocation, DWARF_REG_FP_AARCH64, DWARF_REG_SP_AARCH64};
+use super::{DWARF_REG_FP_AARCH64, DWARF_REG_SP_AARCH64, StackMapDerived, StackMapLocation};
 
 /// One function's position in the map, in the form the root scan needs.
 ///
@@ -791,10 +791,12 @@ mod native_range_tests {
             (vec![3, 128, 128, 4, 1], 1), // register exceeds u16
         ] {
             assert!(skip_slots(&bytes, 0, bytes.len(), count).is_none());
-            assert!(SlotIter::new(&bytes, 0, bytes.len(), count)
-                .next()
-                .unwrap()
-                .is_none());
+            assert!(
+                SlotIter::new(&bytes, 0, bytes.len(), count)
+                    .next()
+                    .unwrap()
+                    .is_none()
+            );
         }
     }
 }

@@ -38,10 +38,10 @@ use crate::type_analysis::{
     expr_may_return_boxed_value_from_raw_f64_fallback, is_bigint_expr, is_bool_expr,
     is_numeric_expr, is_string_expr,
 };
-use crate::types::{DOUBLE, I1, I32, I64, I8};
+use crate::types::{DOUBLE, I1, I8, I32, I64};
 
-use super::{lower_expr, lower_expr_value, unbox_str_handle, unbox_to_i64, FnCtx};
-use crate::native_value::{materialize_js_value, LoweredValue, MaterializationReason, NativeRep};
+use super::{FnCtx, lower_expr, lower_expr_value, unbox_str_handle, unbox_to_i64};
+use crate::native_value::{LoweredValue, MaterializationReason, NativeRep, materialize_js_value};
 
 /// Runtime ABI values returned by `js_value_typeof_tag`. The classifier owns
 /// Perry's representation exceptions; this table merely maps the eight

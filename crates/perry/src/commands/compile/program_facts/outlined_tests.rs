@@ -1,6 +1,6 @@
 //! Entry outlining must preserve module export bindings.
 use super::*;
-use perry_codegen::codegen::entry_outline::{outline_entry_module, OutlineOutcome};
+use perry_codegen::codegen::entry_outline::{OutlineOutcome, outline_entry_module};
 use perry_hir::{Module, Stmt};
 use perry_wpfacts::{FactsConfig, Verdict};
 
@@ -133,10 +133,12 @@ ts = v; if (typeof module !== "undefined" && module.exports) module.exports = v;
         );
     }
     // Analysis cannot mutate emitted functions, calls or site coordinates.
-    assert!(!modules[Path::new("/fixture/x.cjs")]
-        .init
-        .iter()
-        .any(|s| matches!(s, Stmt::Let {name, ..} if name == "_cjs")));
+    assert!(
+        !modules[Path::new("/fixture/x.cjs")]
+            .init
+            .iter()
+            .any(|s| matches!(s, Stmt::Let {name, ..} if name == "_cjs"))
+    );
 }
 
 #[test]
@@ -165,9 +167,11 @@ fn facts_input_preserves_an_outlined_factory_scope() {
         matches!(inputs[0].1, std::borrow::Cow::Borrowed(_)),
         "a chunk called inside a factory belongs to the factory, not module scope"
     );
-    assert!(!inputs[0]
-        .1
-        .init
-        .iter()
-        .any(|s| matches!(s,Stmt::Let{name,..} if name=="item1099")));
+    assert!(
+        !inputs[0]
+            .1
+            .init
+            .iter()
+            .any(|s| matches!(s,Stmt::Let{name,..} if name=="item1099"))
+    );
 }

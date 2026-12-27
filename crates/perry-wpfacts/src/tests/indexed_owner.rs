@@ -1,4 +1,4 @@
-use crate::{compute, FactsConfig, ProgramFacts};
+use crate::{FactsConfig, ProgramFacts, compute};
 
 fn run(src: &str, units: bool) -> (perry_hir::Module, ProgramFacts) {
     let ast = perry_parser::parse_typescript(src, "owner.ts").unwrap();
@@ -119,7 +119,10 @@ fn allocation_identity_includes_the_declaration_unit() {
 #[test]
 fn prototype_writes_withhold_the_global_metadata_effect_proof() {
     for units in [false, true] {
-        let (_, f) = run("Object.defineProperty(Uint8Array.prototype, 'length', {get() { return 7; }}); const x = new Uint8Array(4); console.log(x.length);", units);
+        let (_, f) = run(
+            "Object.defineProperty(Uint8Array.prototype, 'length', {get() { return 7; }}); const x = new Uint8Array(4); console.log(x.length);",
+            units,
+        );
         assert!(!f.indexed_metadata_pristine());
     }
 }
@@ -127,7 +130,10 @@ fn prototype_writes_withhold_the_global_metadata_effect_proof() {
 #[test]
 fn numeric_constructor_arguments_keep_owner_identity_without_inventing_an_extent() {
     for units in [false, true] {
-        let (h, f) = run("function make(n: number) { return new Float64Array(n); } const x = make(8); console.log(x.length);", units);
+        let (h, f) = run(
+            "function make(n: number) { return new Float64Array(n); } const x = make(8); console.log(x.length);",
+            units,
+        );
         let o = owner(&h, &f, "x").unwrap_or_else(|| {
             panic!(
                 "numeric argument contract, units={units}: {}",
@@ -135,7 +141,10 @@ fn numeric_constructor_arguments_keep_owner_identity_without_inventing_an_extent
             )
         });
         assert_eq!((o.kind, o.min_len, o.exact_len), (7, 0, None));
-        let (h, f) = run("function make(n: number) { return new Float64Array(n); } const x = make(new ArrayBuffer(64) as unknown as number); console.log(x.length);", units);
+        let (h, f) = run(
+            "function make(n: number) { return new Float64Array(n); } const x = make(new ArrayBuffer(64) as unknown as number); console.log(x.length);",
+            units,
+        );
         assert!(
             owner(&h, &f, "x").is_none(),
             "a source/view overload is never a numeric fresh-owner contract"
@@ -146,12 +155,18 @@ fn numeric_constructor_arguments_keep_owner_identity_without_inventing_an_extent
 #[test]
 fn numeric_element_writes_do_not_masquerade_as_metadata_writes() {
     for units in [false, true] {
-        let (h, f) = run("const x = new Float64Array(8); for (let i = 0; i < 8; i++) x[i] = i; console.log(x.length, x[0]);", units);
+        let (h, f) = run(
+            "const x = new Float64Array(8); for (let i = 0; i < 8; i++) x[i] = i; console.log(x.length, x[0]);",
+            units,
+        );
         assert!(
             owner(&h, &f, "x").is_some(),
             "numeric indexed writes preserve metadata, units={units}"
         );
-        let (h, f) = run("const x = new Float64Array(8); const key = 'length'; (x as any)[key] = 1; console.log(x.length);", units);
+        let (h, f) = run(
+            "const x = new Float64Array(8); const key = 'length'; (x as any)[key] = 1; console.log(x.length);",
+            units,
+        );
         assert!(
             owner(&h, &f, "x").is_none(),
             "a named write of a chain member keeps the metadata guard, units={units}"
@@ -252,7 +267,10 @@ fn seal_name_setter_reading_the_buffer_refuses() {
 #[test]
 fn typed_byte_read_annotations_do_not_turn_view_arguments_into_numeric_lengths() {
     for units in [false, true] {
-        let (h, f) = run("const fake = {0: new ArrayBuffer(64)} as unknown as Uint8Array; const x = new Float64Array(fake[0] as unknown as number); console.log(x.length);", units);
+        let (h, f) = run(
+            "const fake = {0: new ArrayBuffer(64)} as unknown as Uint8Array; const x = new Float64Array(fake[0] as unknown as number); console.log(x.length);",
+            units,
+        );
         assert!(
             owner(&h, &f, "x").is_none(),
             "actual receiver values, not the indexed annotation, establish constructor semantics"

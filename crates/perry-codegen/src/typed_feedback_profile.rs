@@ -12,7 +12,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::native_value::{NativeFactUse, NativeRepRecord};
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 
 pub fn effective_target(opts: &CompileOptions) -> String {
     opts.target
@@ -91,7 +91,10 @@ impl Session {
         let bytes = std::fs::read(path)
             .with_context(|| format!("cannot read --typed-feedback-profile {}", path.display()))?;
         let diagnostic = || {
-            format!("invalid --typed-feedback-profile {}: expected a versioned replay profile; create one with scripts/typed-feedback-profile.py", path.display())
+            format!(
+                "invalid --typed-feedback-profile {}: expected a versioned replay profile; create one with scripts/typed-feedback-profile.py",
+                path.display()
+            )
         };
         let value: serde_json::Value = serde_json::from_slice(&bytes).with_context(diagnostic)?;
         // A future schema may use a different body. Its version is sufficient

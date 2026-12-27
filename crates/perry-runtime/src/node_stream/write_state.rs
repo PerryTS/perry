@@ -26,7 +26,7 @@ pub(super) const WRITABLE_BUFFER_PROCESSING_KEY: Slot = Slot::WritableBufferProc
 /// The callback belongs to the receiver of the stream operation, including
 /// a borrowed Transform method. A program can replace it or its descriptor.
 pub(super) fn set_transform_callback(stream: f64, value: f64) {
-    use crate::object::runtime_layouts::{runtime_symbol_value, NP_SYMBOL_TRANSFORM_CALLBACK};
+    use crate::object::runtime_layouts::{NP_SYMBOL_TRANSFORM_CALLBACK, runtime_symbol_value};
     let scope = crate::gc::RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(stream);
     let value = scope.root_nanbox_f64(value);
@@ -42,7 +42,7 @@ pub(super) fn set_transform_callback(stream: f64, value: f64) {
 }
 
 pub(super) fn take_transform_callback(stream: f64) {
-    use crate::object::runtime_layouts::{runtime_symbol_value, NP_SYMBOL_TRANSFORM_CALLBACK};
+    use crate::object::runtime_layouts::{NP_SYMBOL_TRANSFORM_CALLBACK, runtime_symbol_value};
     let scope = crate::gc::RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(stream);
     let key = runtime_symbol_value(&NP_SYMBOL_TRANSFORM_CALLBACK);

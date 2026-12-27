@@ -34,7 +34,7 @@
 //! enough to say which walker is wrong without a second run.
 
 use super::{
-    fast_walk, unwind, MutableRootSlot, NativeStackWalkStats, ResolvedRoot, StackMapIndex,
+    MutableRootSlot, NativeStackWalkStats, ResolvedRoot, StackMapIndex, fast_walk, unwind,
 };
 use std::fmt::Write as _;
 

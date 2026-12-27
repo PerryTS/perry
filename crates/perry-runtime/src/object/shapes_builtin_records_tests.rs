@@ -1,5 +1,5 @@
 use super::*;
-use perry_abi::builtin_records::{PerryBuiltinRecordV1, BUILTIN_RECORDS};
+use perry_abi::builtin_records::{BUILTIN_RECORDS, PerryBuiltinRecordV1};
 
 /// SEEDABORT1: the static seed runs once per agent. An embedder seeds the
 /// agent when it sets up its heap and the compiled entry seeds again; the

@@ -1,7 +1,7 @@
 //! The windows a program opens beside the main one, which `app` owns.
 
-use objc2::rc::Retained;
 use objc2::MainThreadOnly;
+use objc2::rc::Retained;
 use objc2_app_kit::{NSBackingStoreType, NSWindow, NSWindowStyleMask};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{MainThreadMarker, NSString};

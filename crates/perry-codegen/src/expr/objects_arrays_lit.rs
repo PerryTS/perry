@@ -35,7 +35,7 @@ use perry_hir::Expr;
 use crate::rooting::{self, Arg, Repr};
 use crate::types::{DOUBLE, I32, I64};
 
-use super::{lower_array_literal, lower_expr, lower_object_literal, nanbox_pointer_inline, FnCtx};
+use super::{FnCtx, lower_array_literal, lower_expr, lower_object_literal, nanbox_pointer_inline};
 
 /// Slots to reserve for `elements` of an array literal. A spread's count is
 /// known only when it runs, so it gets what the smallest array holds: a short

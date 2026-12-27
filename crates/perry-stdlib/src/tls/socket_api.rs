@@ -1,7 +1,7 @@
 //! TLSSocket negotiated-state and certificate inspection methods.
 
 use super::*;
-use perry_runtime::tls::certificate::{certificate_chain_object, certificate_object, Trusted};
+use perry_runtime::tls::certificate::{Trusted, certificate_chain_object, certificate_object};
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_tls_socket_get_protocol(handle: i64) -> f64 {

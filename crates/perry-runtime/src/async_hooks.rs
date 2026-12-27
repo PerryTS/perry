@@ -7,14 +7,14 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::ptr;
 
-use crate::array::{js_array_length, ArrayHeader};
+use crate::array::{ArrayHeader, js_array_length};
 use crate::closure::{
-    js_closure_alloc, js_closure_call1, js_closure_call4, js_closure_get_capture_f64,
-    js_closure_set_capture_f64, ClosureHeader,
+    ClosureHeader, js_closure_alloc, js_closure_call1, js_closure_call4,
+    js_closure_get_capture_f64, js_closure_set_capture_f64,
 };
 use crate::object::ObjectHeader;
 use crate::registry_latch::RegistryLatch;
-use crate::string::{js_string_from_bytes, StringHeader};
+use crate::string::{StringHeader, js_string_from_bytes};
 use crate::value::{JSValue, POINTER_MASK};
 
 mod resource_methods;

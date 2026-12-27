@@ -1782,7 +1782,8 @@ watcher.writeSnapshot(root, snapshot, {{ backend: "brute-force" }}).then(() => {
         "Perry @parcel/watcher facade snapshot stream",
     );
     assert_eq!(
-        perry.stdout, node.stdout,
+        perry.stdout,
+        node.stdout,
         "Perry facade and real watcher.node must produce the same coalesced snapshot stream\ncompile:\n{}",
         String::from_utf8_lossy(&compile.stdout)
     );

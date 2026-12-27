@@ -756,7 +756,7 @@ fn fill_readable_view(view: &RuntimeHandle<'_>, hwm: f64, pipes: f64, buffer: f6
 
 fn new_state_view(stream: f64, kind: usize) -> f64 {
     use crate::object::runtime_layouts::WRITABLE_STATE as write;
-    use crate::object::slot_value::{init_key, Num, Untyped};
+    use crate::object::slot_value::{Num, Untyped, init_key};
     let scope = RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(stream);
     let view = allocate_state_view(&scope, &stream, kind);

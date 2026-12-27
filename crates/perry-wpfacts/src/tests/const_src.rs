@@ -7,7 +7,7 @@
 //! `PERRY_FACTS_CONSTSRC=0` (`constsrc_off`) restores a node per run: the
 //! sharing and assert tests go red.
 
-use crate::model::{Model, TokKind, NO_CTX};
+use crate::model::{Model, NO_CTX, TokKind};
 
 const T_DOM: &str = include_str!("host_surface/t-dom.json");
 

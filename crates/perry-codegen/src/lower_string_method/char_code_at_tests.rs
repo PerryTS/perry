@@ -1,4 +1,4 @@
-use perry_hir::{types::Type, CompareOp, Expr, Function, Module, Param, Stmt, UpdateOp};
+use perry_hir::{CompareOp, Expr, Function, Module, Param, Stmt, UpdateOp, types::Type};
 
 fn scanner_ir(receiver_type: Type) -> String {
     scanner_ir_with(receiver_type, vec![])

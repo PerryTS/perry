@@ -10,12 +10,12 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use perry_hir::types::{LocalId, Type};
 use perry_hir::{Class, Expr, Function, Module, Stmt};
 
-use super::import_consts::{ProgramExports, ProgramScopes};
 use super::CompilationContext;
+use super::import_consts::{ProgramExports, ProgramScopes};
 
 const HELP: &str = "File-level variables belong to the main thread and are not shared with \
      workers. Return values from the worker and combine them on the main thread, or share memory \

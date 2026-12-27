@@ -1,7 +1,7 @@
 use super::Executor;
 use crate::{
-    core::{hint, UntypedVal},
-    ir::{index, Const16, Slot},
+    core::{UntypedVal, hint},
+    ir::{Const16, Slot, index},
     store::StoreInner,
 };
 

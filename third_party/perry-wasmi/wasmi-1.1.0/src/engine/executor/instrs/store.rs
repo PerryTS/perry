@@ -1,17 +1,17 @@
 use super::{Executor, InstructionPtr};
 use crate::{
-    core::{wasm, ReadAs, UntypedVal},
+    Error, TrapCode,
+    core::{ReadAs, UntypedVal, wasm},
     engine::utils::unreachable_unchecked,
     ir::{
-        index::Memory, Address32, AnyConst16, Const16, Offset16, Offset64, Offset64Hi, Offset64Lo,
-        Slot,
+        Address32, AnyConst16, Const16, Offset16, Offset64, Offset64Hi, Offset64Lo, Slot,
+        index::Memory,
     },
     store::StoreInner,
-    Error, TrapCode,
 };
 
 #[cfg(feature = "simd")]
-use crate::{core::simd, V128};
+use crate::{V128, core::simd};
 
 #[cfg(doc)]
 use crate::ir::Op;

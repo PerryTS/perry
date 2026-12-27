@@ -106,7 +106,9 @@ fn unknown_namespace_export_keeps_the_unimplemented_api_gate() {
 
 #[test]
 fn named_constructor_getter_result_is_a_value_receiver() {
-    let h = hir("import { PerformanceObserver as P } from 'node:perf_hooks'; P.supportedEntryTypes.includes('mark');");
+    let h = hir(
+        "import { PerformanceObserver as P } from 'node:perf_hooks'; P.supportedEntryTypes.includes('mark');",
+    );
     assert!(!h.contains("not implemented in Perry"), "{h}");
     assert!(
         !h.contains("class_name: Some(\"supportedEntryTypes\")"),

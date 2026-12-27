@@ -86,7 +86,9 @@ fn zero_sized_values_and_large_variant_tags_keep_canonical_sizes() {
         .map(|i| format!("c{i}"))
         .collect::<Vec<_>>()
         .join(",");
-    let source = format!("package test:tags; interface data {{ variant choice {{ {cases} }} run: func() -> choice; }} world plugin {{ export data; }}");
+    let source = format!(
+        "package test:tags; interface data {{ variant choice {{ {cases} }} run: func() -> choice; }} world plugin {{ export data; }}"
+    );
     let world = crate::parse(&source, None).unwrap();
     let function = &world.exports[0].functions[0];
     // WIT rejects empty records since wit-parser 0.262; the layout still sizes one.
@@ -113,10 +115,12 @@ fn malformed_contract_graphs_fail_before_layout_arithmetic() {
             ty: Type::Ref("cycle".into()),
         },
     );
-    assert!(layout(&world, &Type::Ref("cycle".into()))
-        .unwrap_err()
-        .to_string()
-        .contains("cyclic"));
+    assert!(
+        layout(&world, &Type::Ref("cycle".into()))
+            .unwrap_err()
+            .to_string()
+            .contains("cyclic")
+    );
     assert!(layout(&world, &Type::Ref("missing".into())).is_err());
     world.types.insert(
         "resource".into(),
@@ -195,8 +199,10 @@ fn shared_aliases_keep_metadata_linear_in_the_contract_graph() {
         node = Arc::clone(&fields[0].1);
     }
     assert_eq!(node.size, 1);
-    assert!(layout(&world, &Type::Ref("t40".into()))
-        .unwrap_err()
-        .to_string()
-        .contains("wasm32 size limits"));
+    assert!(
+        layout(&world, &Type::Ref("t40".into()))
+            .unwrap_err()
+            .to_string()
+            .contains("wasm32 size limits")
+    );
 }

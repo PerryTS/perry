@@ -135,8 +135,10 @@ mod tests {
         assert!(table.is_empty());
         assert_eq!((table.get(1), table.get(2)), (None, None));
         assert_eq!(table.insert(3.0, u32::MAX), Some(3));
-        assert!(table.slots_mut()[..2]
-            .iter()
-            .all(|slot| slot.to_bits() == super::FREE));
+        assert!(
+            table.slots_mut()[..2]
+                .iter()
+                .all(|slot| slot.to_bits() == super::FREE)
+        );
     }
 }

@@ -29,8 +29,8 @@
 //! Check mode (`PERRY_VERIFY_FACTS=1`) compares both with the live header at
 //! every access and aborts on a difference.
 
-use super::receiver_range::{emit_field_ptr, HANDLE_FLOOR};
 use super::FnCtx;
+use super::receiver_range::{HANDLE_FLOOR, emit_field_ptr};
 use crate::types::{DOUBLE, I1, I16, I32, I64};
 
 const _: () = assert!(!crate::runtime_abi::BYTE_CELLS_MOVE);

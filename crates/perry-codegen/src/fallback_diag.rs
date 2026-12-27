@@ -826,8 +826,10 @@ mod tests {
         }
         let records = SESSION.with(|s| s.borrow_mut().take().unwrap().records);
         assert_eq!(records.len(), 3);
-        assert!(records
-            .iter()
-            .all(|r| r.operation == "has" && r.key == "computed" && r.approximate));
+        assert!(
+            records
+                .iter()
+                .all(|r| r.operation == "has" && r.key == "computed" && r.approximate)
+        );
     }
 }

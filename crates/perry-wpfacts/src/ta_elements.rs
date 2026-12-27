@@ -74,8 +74,8 @@
 //! R-TA-SITE-NULLISH site) or `refused=<why>`.
 
 use crate::bindings::ModuleBindings;
-use crate::model::{prim, Model, NodeId, TmplKind, TokKind, TOP};
 use crate::r#gen::Gen;
+use crate::model::{Model, NodeId, TOP, TmplKind, TokKind, prim};
 use std::collections::BTreeMap;
 
 /// `PERRY_FACTS_TA_ELEMENTS=0` turns the fact off.

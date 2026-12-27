@@ -3,7 +3,7 @@
 
 use crate::fn_info::FnInfoFacts;
 use crate::module::LlModule;
-use crate::types::{LlvmType, DOUBLE, I1, I32, I64, PTR};
+use crate::types::{DOUBLE, I1, I32, I64, LlvmType, PTR};
 
 pub(crate) fn bind(
     function: &mut crate::function::LlFunction,

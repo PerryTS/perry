@@ -152,8 +152,7 @@ fn hasown1_keep_each_proxy_receiver_trap_runs() {
 #[test]
 fn hasown1_keep_answer_is_either_boolean() {
     // `p` is an own key of one receiver only, a getter on another.
-    let src =
-        "function yes() { return 1; }\nfunction no() { return 0; }\nfunction got() { return 2; }\n\
+    let src = "function yes() { return 1; }\nfunction no() { return 0; }\nfunction got() { return 2; }\n\
         function h(x: any, k: any) { return x.hasOwnProperty(k); }\n\
         for (const v of [{ p: 1 }, { q: 2 }, { get p() { return got(); } }]) {\n\
           if (h(v, \"p\")) console.log(yes()); else console.log(no());\n\

@@ -14,10 +14,10 @@
 //! exactly where `concat_formatted_number` does.
 
 use super::concat::{
-    canonicalize_surrogate_pairs, concat_memo_admit, concat_memo_insert, concat_memo_lookup,
-    concat_memo_note_hit, concat_memo_should_probe, concat_memo_slot_and_tag, copy_bytes_small,
-    decimal_len, fast_itoa_u32, format_number_into, js_string_concat, write_decimal,
-    CONCAT_MEMO_MAX_BYTES,
+    CONCAT_MEMO_MAX_BYTES, canonicalize_surrogate_pairs, concat_memo_admit, concat_memo_insert,
+    concat_memo_lookup, concat_memo_note_hit, concat_memo_should_probe, concat_memo_slot_and_tag,
+    copy_bytes_small, decimal_len, fast_itoa_u32, format_number_into, js_string_concat,
+    write_decimal,
 };
 use super::*;
 
@@ -353,7 +353,7 @@ fn concat_parts_simple<const M: usize, const UNROLL: bool>(
                 total_blen,
                 total_u16,
                 flags,
-            ))
+            ));
         }
     };
     unsafe {

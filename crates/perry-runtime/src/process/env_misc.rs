@@ -7,9 +7,9 @@
 
 use super::*;
 use crate::closure::{
-    js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64, ClosureHeader,
+    ClosureHeader, js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64,
 };
-use crate::string::{js_string_from_bytes, StringHeader};
+use crate::string::{StringHeader, js_string_from_bytes};
 use crate::value::JSValue;
 #[cfg(windows)]
 use std::collections::HashMap;
@@ -330,11 +330,7 @@ fn coerce_exit_code_string(code: f64) -> Option<f64> {
         return None;
     }
     let n = js_number_coerce_string(&s);
-    if n.is_nan() {
-        None
-    } else {
-        Some(n)
-    }
+    if n.is_nan() { None } else { Some(n) }
 }
 
 /// JS `Number(s)` semantics for an exit-code string: trim ASCII

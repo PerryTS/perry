@@ -952,7 +952,9 @@ impl<'a> TypeEncoder<'a> {
                 .encodable
                 .import_type(name, ComponentTypeRef::Type(TypeBounds::Eq(source_index)));
 
-            log::debug!("encoded import for resource `{name}` as type index {index} (alias of type index {source_index})");
+            log::debug!(
+                "encoded import for resource `{name}` as type index {index} (alias of type index {source_index})"
+            );
             index
         } else {
             // Otherwise, this is a new resource type, import with a subtype bounds

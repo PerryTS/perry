@@ -366,9 +366,11 @@ pub extern "C" fn js_module_resolve_lookup_paths(request: f64, parent: f64) -> f
         return module_null();
     }
     if request.starts_with("./") || request.starts_with("../") || request.starts_with('/') {
-        return module_cjs_string_array(vec![module_parent_base_dir(parent)
-            .to_string_lossy()
-            .into_owned()]);
+        return module_cjs_string_array(vec![
+            module_parent_base_dir(parent)
+                .to_string_lossy()
+                .into_owned(),
+        ]);
     }
     let mut paths = module_parent_lookup_paths(parent).unwrap_or_else(|| {
         module_node_module_paths_vec(&module_parent_base_dir(parent).to_string_lossy())

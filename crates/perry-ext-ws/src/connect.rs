@@ -26,7 +26,7 @@ pub(crate) fn parse(url: &str) -> Result<Target, String> {
         other => {
             return Err(format!(
                 "The URL's protocol must be one of \"ws:\", \"wss:\", \"http:\", \"https:\", or \"ws+unix:\" (got \"{other}:\")"
-            ))
+            ));
         }
     };
     let host = parsed

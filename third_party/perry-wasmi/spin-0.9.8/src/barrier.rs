@@ -14,7 +14,7 @@
 //! option. This file may not be copied, modified, or distributed
 //! except according to those terms.
 
-use crate::{mutex::Mutex, RelaxStrategy, Spin};
+use crate::{RelaxStrategy, Spin, mutex::Mutex};
 
 /// A primitive that synchronizes the execution of multiple threads.
 ///
@@ -184,8 +184,8 @@ impl BarrierWaitResult {
 mod tests {
     use std::prelude::v1::*;
 
-    use std::sync::mpsc::{channel, TryRecvError};
     use std::sync::Arc;
+    use std::sync::mpsc::{TryRecvError, channel};
     use std::thread;
 
     type Barrier = super::Barrier;

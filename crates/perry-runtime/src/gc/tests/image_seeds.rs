@@ -1089,7 +1089,7 @@ fn band_for(
     use crate::codegen_abi::{
         PerryBandEdgeV1, PerryBandNodeV1, PerryStaticBandV1, SEED_IMAGE_NO_NODE,
     };
-    use perry_abi::facts::{edge_slot_hash, NO_NODE};
+    use perry_abi::facts::{NO_NODE, edge_slot_hash};
     use perry_abi::{PerryBandFactsV1, PerryBandIdListV1, PerryBandNodeShapesV1};
     let mut nodes = vec![PerryBandNodeV1 {
         addr: std::ptr::null(),
@@ -1756,9 +1756,11 @@ fn a_restart_reseeds_on_the_kept_image_records() {
         let owners = shapes::verify_extras_owners();
         assert!(owners.1 >= 2, "both records are image-owned: {owners:?}");
         // The second record learns through its header; the first does not.
-        assert!(shapes::shape_record_for_word(words[1])
-            .unwrap()
-            .deprecate_special_to_any(1));
+        assert!(
+            shapes::shape_record_for_word(words[1])
+                .unwrap()
+                .deprecate_special_to_any(1)
+        );
         assert_eq!(to_any(), [0, 2]);
         crate::image_restart::perry_image_restart_v1();
         for row in rows {

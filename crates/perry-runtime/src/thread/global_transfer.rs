@@ -24,7 +24,7 @@
 
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
-use crate::bigint::{self, BigIntHeader, BIGINT_LIMBS};
+use crate::bigint::{self, BIGINT_LIMBS, BigIntHeader};
 use crate::string::StringHeader;
 
 const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;

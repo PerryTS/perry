@@ -143,7 +143,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[cfg(test)]
 use crate::bigint::BIGINT_LIMBS;
-use crate::closure::{self, real_capture_count, ClosureHeader};
+use crate::closure::{self, ClosureHeader, real_capture_count};
 use crate::gc;
 #[cfg(test)]
 use crate::value::JSValue;

@@ -11,7 +11,7 @@
 use super::*;
 use crate::array::ArrayHeader;
 use crate::gc::RuntimeHandle;
-use crate::object::builtin_proto::{pristine, BuiltinProto};
+use crate::object::builtin_proto::{BuiltinProto, pristine};
 
 /// `list` as a live plain Array whose elements no accessor and no indexed
 /// prototype key diverts, with its header's object flags.

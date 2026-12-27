@@ -1,6 +1,6 @@
 //! Dictionary-bearing zlib encoder. Ordinary encodes retain their old backend.
 //! The stream and all C working allocations use the payload's stable ledger.
-use super::allocation::{out_of_memory, Placed};
+use super::allocation::{Placed, out_of_memory};
 use super::inflate_context::{allocate, release};
 use super::zsys as z;
 use perry_ffi::native_payload::buffer::BufferOwner;

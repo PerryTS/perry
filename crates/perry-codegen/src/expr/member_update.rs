@@ -43,7 +43,7 @@ use crate::nanbox::POINTER_MASK_I64;
 use crate::rooting::{self, Repr};
 use crate::types::{DOUBLE, I32, I64};
 
-use super::{emit_root_nanbox_store_on_block, lower_expr, FnCtx};
+use super::{FnCtx, emit_root_nanbox_store_on_block, lower_expr};
 
 pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
     super::proto_key_guard::guarded(ctx, expr, |ctx| lower_unguarded(ctx, expr))
@@ -859,9 +859,5 @@ fn update_scalar_slot(ctx: &mut FnCtx<'_>, slot: &str, op: &BinaryOp, prefix: bo
         .block()
         .phi(DOUBLE, &[(&fast_new, &fast_end), (&slow_new, &slow_end)]);
     ctx.block().store(DOUBLE, &new, slot);
-    if prefix {
-        new
-    } else {
-        old_num
-    }
+    if prefix { new } else { old_num }
 }

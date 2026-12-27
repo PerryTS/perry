@@ -2,7 +2,7 @@
 
 use anyhow::Result;
 
-use super::body::{assigned_in, Body, Global, Signature};
+use super::body::{Body, Global, Signature, assigned_in};
 use super::ir::{self, BinaryOp as Op, Callee, Cast, Compare, Intrinsic, Machine, Scalar, Value};
 use super::number::{self, Kind, Order, Range, Typed, ZeroDivisor};
 use crate::lower_bail;

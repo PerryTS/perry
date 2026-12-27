@@ -1,15 +1,15 @@
 use crate::{
+    AsContext, AsContextMut, Caller, Engine, Error, Extern, ExternType, Func, FuncType, Instance,
+    IntoFunc, Module, Val,
     collections::{
-        string_interner::{InternHint, Sym as Symbol},
         StringInterner,
+        string_interner::{InternHint, Sym as Symbol},
     },
     func::{FuncEntity, HostFuncEntity, HostFuncTrampolineEntity},
     module::{ImportName, ImportType},
-    AsContext, AsContextMut, Caller, Engine, Error, Extern, ExternType, Func, FuncType, Instance,
-    IntoFunc, Module, Val,
 };
 use alloc::{
-    collections::{btree_map::Entry, BTreeMap},
+    collections::{BTreeMap, btree_map::Entry},
     vec::Vec,
 };
 use core::fmt::{self, Debug, Display};
@@ -81,7 +81,10 @@ impl Display for LinkerError {
                 expected,
                 found,
             } => {
-                write!(f, "found definition for import {name} with type {expected:?} but found type {found:?}")
+                write!(
+                    f,
+                    "found definition for import {name} with type {expected:?} but found type {found:?}"
+                )
             }
         }
     }

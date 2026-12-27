@@ -7,7 +7,7 @@ mod outgoing;
 mod resources;
 #[cfg(test)]
 mod tests;
-use super::{transport, FieldMap};
+use super::{FieldMap, transport};
 pub use error::{HeaderError, HeaderResult, HttpError, HttpResult};
 pub use options::RequestOptions;
 use perry_component_io::Submitter;

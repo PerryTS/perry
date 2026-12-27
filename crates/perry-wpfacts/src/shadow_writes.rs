@@ -18,7 +18,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::model::{Key, Model, TmplKind, TokKind, TOP};
+use crate::model::{Key, Model, TOP, TmplKind, TokKind};
 use crate::pts::FxHashMap;
 
 /// The blockers of one class id (`ProgramFacts::shadow_writes`).

@@ -154,7 +154,7 @@ fn prepare_shape_for(
     let scope = &RuntimeHandleScope::new();
     let receiver = &scope.root_raw_mut_ptr(receiver);
     use crate::object::canonical_keys::{CanonicalKeys, SharedLayout};
-    use crate::object::key_attrs::{attr_bits_to_entry, PRIVATE_FIELD_ENTRY};
+    use crate::object::key_attrs::{PRIVATE_FIELD_ENTRY, attr_bits_to_entry};
     let prototype = scope.root_nanbox_f64(prototype_value);
     let serial = if prototype.get_nanbox_u64() & crate::value::TAG_MASK == crate::value::POINTER_TAG
     {

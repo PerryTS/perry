@@ -38,8 +38,8 @@ use anyhow::Result;
 use perry_hir::Expr;
 
 use super::index_get::proven_array;
-use super::{lower_expr, FnCtx};
-use crate::types::{DOUBLE, I32, I64, I8};
+use super::{FnCtx, lower_expr};
+use crate::types::{DOUBLE, I8, I32, I64};
 
 /// One loop that holds the length of `arr` by the facts, with `counter`
 /// its bounded index (`FnCtx::held_lens`): the loop tests `counter <

@@ -52,7 +52,9 @@ fn r9sites1_j1_tojson_this_is_the_value() {
 // descended, so its prototype is not serialized either.
 #[test]
 fn r9sites1_j2_callable_not_descended() {
-    let pf = facts(&format!("{CLS}const a = new A();\nconsole.log( String( Math.random() ), a.m(), {{ k: A, n: 1 }} );\n"));
+    let pf = facts(&format!(
+        "{CLS}const a = new A();\nconsole.log( String( Math.random() ), a.m(), {{ k: A, n: 1 }} );\n"
+    ));
     let r = recv_p(&pf, "tj");
     eprintln!("R9SITES1 J2 tj recv={r:?}");
     assert!(
@@ -64,7 +66,9 @@ fn r9sites1_j2_callable_not_descended() {
 // K1 KEEP: an own value (nested, array element) is serialized: its toJSON runs.
 #[test]
 fn r9sites1_k1_own_values_serialized() {
-    let pf = facts(&format!("{CLS}const b = new B();\nconsole.log( b.n(), JSON.stringify( {{ o: {{ x: [ b ] }} }} ) );\n"));
+    let pf = facts(&format!(
+        "{CLS}const b = new B();\nconsole.log( b.n(), JSON.stringify( {{ o: {{ x: [ b ] }} }} ) );\n"
+    ));
     let r = recv_p(&pf, "tb");
     eprintln!("R9SITES1 K1 tb recv={r:?}");
     assert!(r.contains(&"B".to_string()), "K1 nested toJSON lost: {r:?}");
@@ -74,7 +78,9 @@ fn r9sites1_k1_own_values_serialized() {
 // result is serialized (its toJSON runs).
 #[test]
 fn r9sites1_k2_own_getter_runs() {
-    let pf = facts(&format!("{CLS}const b = new B();\nconst o = {{ get g() {{ return b; }} }};\nconsole.log( b.n(), JSON.stringify( o ) );\n"));
+    let pf = facts(&format!(
+        "{CLS}const b = new B();\nconst o = {{ get g() {{ return b; }} }};\nconsole.log( b.n(), JSON.stringify( o ) );\n"
+    ));
     let r = recv_p(&pf, "tb");
     eprintln!("R9SITES1 K2 tb recv={r:?}");
     assert!(r.contains(&"B".to_string()), "K2 getter result lost: {r:?}");

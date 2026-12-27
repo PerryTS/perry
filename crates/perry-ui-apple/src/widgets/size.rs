@@ -1,6 +1,6 @@
 //! The fixed width and height of a widget, and its stretch to the height of its parent.
 
-use super::{get_widget, NativeView};
+use super::{NativeView, get_widget};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
 use objc2::{msg_send, sel};

@@ -6,8 +6,8 @@ use perry_ffi::copy_string_from_raw as str_from_header;
 /// Open a URL in the default browser.
 pub fn open_url(url_ptr: *const u8) {
     let url = unsafe { str_from_header(url_ptr) };
-    use windows::core::PCWSTR;
     use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::core::PCWSTR;
     let url_wide: Vec<u16> = to_wide(&url);
     let open_wide: Vec<u16> = to_wide("open");
     unsafe {
@@ -24,8 +24,8 @@ pub fn open_url(url_ptr: *const u8) {
 
 /// Check if dark mode is active.
 pub fn is_dark_mode() -> i64 {
-    use windows::core::PCWSTR;
     use windows::Win32::System::Registry::*;
+    use windows::core::PCWSTR;
     unsafe {
         let key_wide: Vec<u16> =
             to_wide("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
@@ -82,8 +82,8 @@ pub fn notification_send(title_ptr: *const u8, body_ptr: *const u8) {
         // Fallback: the toast could not be created (e.g. window/class
         // registration failed). A blocking MessageBox at least surfaces the
         // message rather than silently dropping it.
+        use windows::Win32::UI::WindowsAndMessaging::{MB_ICONINFORMATION, MB_OK, MessageBoxW};
         use windows::core::PCWSTR;
-        use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONINFORMATION, MB_OK};
         let title_wide: Vec<u16> = to_wide(&title);
         let body_wide: Vec<u16> = to_wide(&body);
         MessageBoxW(
@@ -103,21 +103,21 @@ pub fn notification_send(title_ptr: *const u8, body_ptr: *const u8) {
 /// the shell to hand it to the Action Center, then tear everything down.
 mod win_notify {
     use crate::wide::to_wide;
-    use windows::core::PCWSTR;
     use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::System::SystemInformation::GetTickCount64;
     use windows::Win32::System::Threading::Sleep;
     use windows::Win32::UI::Shell::{
-        Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIIF_INFO, NIM_ADD, NIM_DELETE,
-        NOTIFYICONDATAW,
+        NIF_ICON, NIF_INFO, NIF_MESSAGE, NIIF_INFO, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
+        Shell_NotifyIconW,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetWindowLongPtrW,
-        LoadIconW, PeekMessageW, RegisterClassW, SetWindowLongPtrW, TranslateMessage,
-        CW_USEDEFAULT, GWLP_USERDATA, HICON, IDI_APPLICATION, MSG, PM_REMOVE, WINDOW_EX_STYLE,
+        CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
+        GWLP_USERDATA, GetWindowLongPtrW, HICON, IDI_APPLICATION, LoadIconW, MSG, PM_REMOVE,
+        PeekMessageW, RegisterClassW, SetWindowLongPtrW, TranslateMessage, WINDOW_EX_STYLE,
         WM_USER, WNDCLASSW, WS_OVERLAPPED,
     };
+    use windows::core::PCWSTR;
 
     /// Per-window callback message for the transient notification icon. Offset
     /// from `WM_USER` so it can't collide with the standard window messages;

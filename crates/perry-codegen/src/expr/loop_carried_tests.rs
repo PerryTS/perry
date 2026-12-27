@@ -1,6 +1,6 @@
 //! A proof made in front of a loop, in the IR of loops that do and do not
 //! keep it (`loop_carried::enter`).
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 
 fn ir(source: &str) -> String {
     let ast = perry_parser::parse_typescript(source, "carried.ts").unwrap();
@@ -108,7 +108,9 @@ fn a_branch_does_not_start_the_proof() {
 #[test]
 fn a_constant_copy_does_not_follow_the_counter() {
     let copy = |then: &str| {
-        format!("while (i <= 100) {{ const k = i; {then} while (i <= 5) {{ if (a[k] === undefined) m++; break; }} if (++n > 9) break; i++; }}")
+        format!(
+            "while (i <= 100) {{ const k = i; {then} while (i <= 5) {{ if (a[k] === undefined) m++; break; }} if (++n > 9) break; i++; }}"
+        )
     };
     assert!(!proven(&copy("i = 0;")));
     let within = "while (i <= 9) { const k = i; i = 0; if (a[k] === undefined) m++; if (++n > 9) break; i++; }";
@@ -149,10 +151,17 @@ fn a_counter_kept_by_its_test_proves_nothing_about_another() {
     let read = "if (a[j] === undefined) m++; if (++n > 9) break;";
     for source in [
         format!("let j = 0; while (i >= 0 && j < 5) {{ {read} i--; j = i; if (i < 0) i = 2; }}"),
-        format!("let j = 0; while (i >= 0 && j < 5) {{ {read} i--; const k = i; j = k; if (i < 0) i = 2; }}"),
-        format!("let j = 0; while (i >= 0) {{ i--; j = i; if (i < 0) i = 2; let q = 0; while (j <= 5) {{ {read} if (q++ > 1) break; j++; }} }}"),
-        format!("let j = 0; while (i >= 0 && j < a.length) {{ {read} i--; j = i; if (i < 0) i = 2; }}"),
-        "do { if (a[i] === undefined) m++; if (++n > 9) break; } while (i >= 0 && (i -= 2) < 5);".to_string(),
+        format!(
+            "let j = 0; while (i >= 0 && j < 5) {{ {read} i--; const k = i; j = k; if (i < 0) i = 2; }}"
+        ),
+        format!(
+            "let j = 0; while (i >= 0) {{ i--; j = i; if (i < 0) i = 2; let q = 0; while (j <= 5) {{ {read} if (q++ > 1) break; j++; }} }}"
+        ),
+        format!(
+            "let j = 0; while (i >= 0 && j < a.length) {{ {read} i--; j = i; if (i < 0) i = 2; }}"
+        ),
+        "do { if (a[i] === undefined) m++; if (++n > 9) break; } while (i >= 0 && (i -= 2) < 5);"
+            .to_string(),
     ] {
         assert!(!proven(&source), "{source}");
     }

@@ -26,22 +26,22 @@ pub mod testing;
 
 // Re-exports
 pub use backend::{
-    detect_backend, platform_candidates, probe_all_candidates, AppleContainerProtocol,
-    BackendProbeResult, CliBackend, CliProtocol, ContainerBackend, DockerProtocol, LimaProtocol,
+    AppleContainerProtocol, BackendProbeResult, CliBackend, CliProtocol, ContainerBackend,
+    DockerProtocol, LimaProtocol, detect_backend, platform_candidates, probe_all_candidates,
 };
 pub use capabilities::{
-    capabilities_for_backend, normalise_security_profile, normalise_spec_for, required_features,
-    select_backend_for, unsupported_feature_names, BackendCapabilities, EnforcementMode,
-    FeatureSupport, NormalizationAction, NormalizationWarning, SelectMode,
+    BackendCapabilities, EnforcementMode, FeatureSupport, NormalizationAction,
+    NormalizationWarning, SelectMode, capabilities_for_backend, normalise_security_profile,
+    normalise_spec_for, required_features, select_backend_for, unsupported_feature_names,
 };
-pub use compose::{resolve_startup_order, ComposeEngine};
+pub use compose::{ComposeEngine, resolve_startup_order};
 pub use error::{ComposeError, Result};
 pub use indexmap;
 pub use installer::BackendInstaller;
 pub use project::ComposeProject;
 pub use types::{ComposeHandle, ComposeService, ComposeSpec};
 pub use workload::{
-    get_workload_engine, register_workload_engine, ExecutionStrategy, FailureStrategy, PolicySpec,
-    PolicyTier, RunGraphOptions, RuntimeSpec, WorkloadEdge, WorkloadEnvValue, WorkloadGraph,
-    WorkloadGraphEngine, WorkloadNode, WorkloadRef,
+    ExecutionStrategy, FailureStrategy, PolicySpec, PolicyTier, RunGraphOptions, RuntimeSpec,
+    WorkloadEdge, WorkloadEnvValue, WorkloadGraph, WorkloadGraphEngine, WorkloadNode, WorkloadRef,
+    get_workload_engine, register_workload_engine,
 };

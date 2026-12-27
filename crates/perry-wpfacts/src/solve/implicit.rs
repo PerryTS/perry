@@ -356,10 +356,10 @@ impl Model {
             match proto {
                 Protocol::ToPrimitive => return self.proxy_to_primitive(p, reason, region),
                 Protocol::InspectShown(at) => {
-                    return self.proxy_inspect_shown(p, at, reason, region)
+                    return self.proxy_inspect_shown(p, at, reason, region);
                 }
                 Protocol::Json | Protocol::JsonValue => {
-                    return self.proxy_json(p, reason, proto, region)
+                    return self.proxy_json(p, reason, proto, region);
                 }
                 Protocol::Inspect(at) => return self.proxy_inspect(p, at, reason, region),
                 _ => {}

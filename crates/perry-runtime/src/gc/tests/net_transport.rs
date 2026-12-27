@@ -8,8 +8,8 @@ use super::support::*;
 use crate::native_payload::{self as np, CloseOutcome, NativePayloadFamily, OwnerLink};
 use crate::turnloop_net::transport::{self, TransportCore, TransportPayload};
 use crate::turnloop_net::{
-    NetCompletion, NET_ACCEPT, NET_ATTEMPT, NET_ATTEMPT_FAILED, NET_ATTEMPT_START,
-    NET_ATTEMPT_TIMEOUT, NET_CLOSED, NET_CONNECT, NET_DATA, NET_EOF, NET_ERROR, NET_FLAG_LINK,
+    NET_ACCEPT, NET_ATTEMPT, NET_ATTEMPT_FAILED, NET_ATTEMPT_START, NET_ATTEMPT_TIMEOUT,
+    NET_CLOSED, NET_CONNECT, NET_DATA, NET_EOF, NET_ERROR, NET_FLAG_LINK, NetCompletion,
 };
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1328,8 +1328,8 @@ fn n6_teardown_discards_owed_completions_without_dispatch() {
 /// platforms this test runs on, so the struct and the block move together.
 #[test]
 fn the_net_abi_digest_folds_the_transport_core_block() {
-    use crate::turnloop_net::abi::{js_perry_net_abi_layout, net_abi_layout};
     use crate::turnloop_net::TRANSPORT_CORE_WORDS;
+    use crate::turnloop_net::abi::{js_perry_net_abi_layout, net_abi_layout};
     assert_eq!(
         js_perry_net_abi_layout(),
         net_abi_layout(TRANSPORT_CORE_WORDS)

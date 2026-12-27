@@ -27,8 +27,8 @@ use std::path::{Path, PathBuf};
 
 use perry_hir::{Import, ModuleKind};
 
-use super::resolve::resolve_import_with_context;
 use super::CompilationContext;
+use super::resolve::resolve_import_with_context;
 
 /// The program's import edges, by module path.
 #[derive(Default)]

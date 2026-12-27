@@ -14,7 +14,7 @@
 use perry_hir::Expr;
 
 use crate::expr::FnCtx;
-use crate::types::{LlvmType, DOUBLE, I1, I32};
+use crate::types::{DOUBLE, I1, I32, LlvmType};
 
 fn enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();

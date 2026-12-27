@@ -32,7 +32,7 @@
 
 use std::sync::atomic::{AtomicU8, Ordering};
 
-use super::{StringHeader, STRING_FLAG_WTF8_VALIDATED};
+use super::{STRING_FLAG_WTF8_VALIDATED, StringHeader};
 use crate::value::{POINTER_MASK, SHORT_STRING_LEN_SHIFT, SHORT_STRING_MAX_LEN, SHORT_STRING_TAG};
 
 /// The high bit of each of the five payload bytes: an inline payload with any

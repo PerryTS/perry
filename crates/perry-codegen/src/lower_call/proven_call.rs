@@ -38,8 +38,8 @@ use anyhow::Result;
 use perry_hir::Expr;
 
 use crate::codegen::FactsBody;
-use crate::expr::body_call::{emit_js_body_call, JsBody, JS_THIS_UNDEFINED};
-use crate::expr::{lower_expr, unbox_to_i64, FnCtx};
+use crate::expr::body_call::{JS_THIS_UNDEFINED, JsBody, emit_js_body_call};
+use crate::expr::{FnCtx, lower_expr, unbox_to_i64};
 use crate::nanbox::double_literal;
 use crate::types::{DOUBLE, I1, I64, PTR};
 

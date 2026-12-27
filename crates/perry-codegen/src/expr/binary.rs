@@ -13,19 +13,19 @@ use crate::lower_string_concat::{
     lower_string_concat_chain,
 };
 use crate::native_value::{
-    materialize_small_bigint_pointer_to_js_value, BufferAccessMode, LoweredValue,
-    MaterializationReason,
+    BufferAccessMode, LoweredValue, MaterializationReason,
+    materialize_small_bigint_pointer_to_js_value,
 };
 use crate::type_analysis::{
     add_operands_have_pod_materialization_hazard,
     expr_may_return_boxed_value_from_raw_f64_fallback, is_bigint_expr, is_bool_expr,
     is_numeric_expr, numeric_proof_is_declared_only,
 };
-use crate::types::{DOUBLE, I1, I128, I32, I64};
+use crate::types::{DOUBLE, I1, I32, I64, I128};
 
-use crate::rooting::{self, with_operands_rooted, EmittedValue, Repr, RootedGroup};
+use crate::rooting::{self, EmittedValue, Repr, RootedGroup, with_operands_rooted};
 
-use super::{is_known_i32_range, lower_expr, FnCtx};
+use super::{FnCtx, is_known_i32_range, lower_expr};
 
 /// `helper(left, right)` with each operand rooted across the other's lowering
 /// and the group released on every path out (#6951).

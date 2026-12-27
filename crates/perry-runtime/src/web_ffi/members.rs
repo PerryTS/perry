@@ -14,7 +14,7 @@ use crate::closure::JsThis;
 use crate::feature_hooks::Hook;
 use crate::gc::RuntimeHandleScope;
 use crate::object::prototype_chain::ResolutionMarker;
-use crate::value::{js_nanbox_pointer, js_nanbox_string, JSValue};
+use crate::value::{JSValue, js_nanbox_pointer, js_nanbox_string};
 use crate::{ObjectHeader, StringHeader};
 
 // `perry-host.js` documents each reply. A page error is thrown into the program.

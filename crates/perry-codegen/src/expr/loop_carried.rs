@@ -15,8 +15,8 @@ use perry_hir::walker::{stmt_any_expr, stmt_for_each_child};
 use perry_hir::{BinaryOp, CompareOp, Expr, LogicalOp, Stmt, UpdateOp};
 use std::collections::{HashMap, HashSet};
 
-use super::range_facts::{int_range_expr, IntRange};
 use super::FnCtx;
+use super::range_facts::{IntRange, int_range_expr};
 
 /// One write of a local.
 enum Write<'a> {

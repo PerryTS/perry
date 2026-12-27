@@ -1,6 +1,6 @@
 //! Producer completion runs inside settlement, after queuing public reactions.
 use super::{
-    mark_rejection_handled, then::store_promise_jsvalue_slot, ClosurePtr, Promise, PromiseState,
+    ClosurePtr, Promise, PromiseState, mark_rejection_handled, then::store_promise_jsvalue_slot,
 };
 
 /// Install the single completion of an internal pending step. Unlike an

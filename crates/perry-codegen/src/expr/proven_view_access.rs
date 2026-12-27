@@ -39,14 +39,14 @@ use anyhow::Result;
 use perry_hir::{BinaryOp, Expr};
 
 use super::{
-    attach_buffer_view_facts, can_lower_expr_as_i32, is_numeric_expr, lower_expr,
-    lower_expr_as_i32, lower_expr_native, FnCtx,
+    FnCtx, attach_buffer_view_facts, can_lower_expr_as_i32, is_numeric_expr, lower_expr,
+    lower_expr_as_i32, lower_expr_native,
 };
-use crate::nanbox::{double_literal, TAG_UNDEFINED};
+use crate::nanbox::{TAG_UNDEFINED, double_literal};
 use crate::native_value::{
     BoundsState, BufferAccessMode, BufferElem, BufferIndexUnit, ExpectedNativeRep, LoweredValue,
 };
-use crate::types::{DOUBLE, F32, I16, I32, I64, I8, PTR};
+use crate::types::{DOUBLE, F32, I8, I16, I32, I64, PTR};
 
 /// `x & <mask>` with a compile-time non-negative i32 mask literal on either
 /// side: the result is a non-negative integer array index for ANY `x`.

@@ -1,7 +1,7 @@
 use super::*;
 
 use crate::closure::{js_closure_alloc, js_closure_set_capture_ptr};
-use crate::object::{js_object_alloc_with_shape, js_object_set_field, ObjectHeader};
+use crate::object::{ObjectHeader, js_object_alloc_with_shape, js_object_set_field};
 use crate::value::JSValue;
 
 // Shape-id band kept clear of node_stream (0x7FFF_FE60+), fs streams

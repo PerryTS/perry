@@ -87,16 +87,43 @@ fn a_variable_no_define_sets_is_a_run_time_value() {
 fn operators_and_nesting() {
     let define = ["process.env.A=\"a\"", OFF];
     for (source, expected) in [
-        ("if (process.env.A !== 'a') require('x'); else if (process.env.A == 'b') require('y'); else require('z');", "x y"),
-        ("if (!process.env.OFF) require('x'); else { if (other) require('y'); }", "y"),
-        ("if (process.env.OFF || process.env['A'] === 'b') require('x');", "x"),
-        ("if (process.env.OFF && other) require('x'); else require('y');", "x"),
-        ("process.env.OFF && require('x'); process.env.A || require('y'); process.env.A && require('z');", "x y"),
-        ("const m = (process.env.A === 'a') ? require('x') : require('y');", "y"),
-        ("function f() { if (process.env.OFF) { return () => require('x'); } }", "x"),
-        ("if (process.platform === 'win32') require('x'); else require('y');", "x"),
+        (
+            "if (process.env.A !== 'a') require('x'); else if (process.env.A == 'b') require('y'); else require('z');",
+            "x y",
+        ),
+        (
+            "if (!process.env.OFF) require('x'); else { if (other) require('y'); }",
+            "y",
+        ),
+        (
+            "if (process.env.OFF || process.env['A'] === 'b') require('x');",
+            "x",
+        ),
+        (
+            "if (process.env.OFF && other) require('x'); else require('y');",
+            "x",
+        ),
+        (
+            "process.env.OFF && require('x'); process.env.A || require('y'); process.env.A && require('z');",
+            "x y",
+        ),
+        (
+            "const m = (process.env.A === 'a') ? require('x') : require('y');",
+            "y",
+        ),
+        (
+            "function f() { if (process.env.OFF) { return () => require('x'); } }",
+            "x",
+        ),
+        (
+            "if (process.platform === 'win32') require('x'); else require('y');",
+            "x",
+        ),
         ("if (process.env.OFF ?? true) require('x');", "x"),
-        ("if (process.env.OFF) { try { require('x'); } catch {} }", "x"),
+        (
+            "if (process.env.OFF) { try { require('x'); } catch {} }",
+            "x",
+        ),
     ] {
         assert_eq!(dead(source, &define), expected, "{source}");
     }

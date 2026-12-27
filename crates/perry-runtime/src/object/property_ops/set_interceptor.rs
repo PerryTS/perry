@@ -13,7 +13,7 @@ pub(crate) fn set_interceptor(
     // its [[Prototype]]'s desc once; what it does not settle walks below.
     if target.to_bits() == receiver.to_bits() {
         use crate::object::layout_probe::chain_glue::{
-            inherited_store_answer_for_key, StoreAnswer,
+            StoreAnswer, inherited_store_answer_for_key,
         };
         match unsafe { inherited_store_answer_for_key(receiver.to_bits(), key.to_bits()) } {
             Some(StoreAnswer::Setter(setter_bits)) => {

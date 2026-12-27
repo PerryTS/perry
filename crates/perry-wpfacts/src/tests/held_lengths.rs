@@ -9,8 +9,8 @@
 //! construct.
 
 use super::*;
-use crate::bindings::Rep;
 use crate::FactsConfig;
+use crate::bindings::Rep;
 
 /// What the solve says of one local.
 struct Case {

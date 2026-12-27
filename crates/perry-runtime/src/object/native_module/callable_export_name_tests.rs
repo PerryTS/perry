@@ -1,12 +1,12 @@
 //! A renamed export carries its Node `name` on both mints: the namespace
 //! property read and the ESM import binding.
 use super::static_exports::{
-    js_native_export_68747470_5f636f6e6e656374696f6e4c697374656e6572 as esm_http_connection_listener,
     js_native_export_6d6f64756c65_72756e4d61696e as esm_module_run_main,
-    js_native_export_70617468_6a6f696e as esm_path_join,
-    js_native_export_75726c_7061727365 as esm_url_parse,
     js_native_export_75726c_7265736f6c7665 as esm_url_resolve,
     js_native_export_75726c_7265736f6c76654f626a656374 as esm_url_resolve_object,
+    js_native_export_75726c_7061727365 as esm_url_parse,
+    js_native_export_68747470_5f636f6e6e656374696f6e4c697374656e6572 as esm_http_connection_listener,
+    js_native_export_70617468_6a6f696e as esm_path_join,
 };
 
 fn name_of(value: f64) -> String {

@@ -1,6 +1,6 @@
 //! Proof installation must dominate call lowering; special owners use runtime reads.
-use crate::{compile_module, CompileOptions};
-use perry_hir::{types::Type, CompareOp, Expr, Function, Module, Param, Stmt, UpdateOp};
+use crate::{CompileOptions, compile_module};
+use perry_hir::{CompareOp, Expr, Function, Module, Param, Stmt, UpdateOp, types::Type};
 
 fn param(id: u32, ty: Type) -> Param {
     Param {
@@ -255,10 +255,14 @@ fn loop_writes_register_before_local_initializers_and_callbacks() {
                 .collect();
             assert!(!callbacks.is_empty(), "callback lowering must be exercised");
             for (i, _) in callbacks {
-                assert!(lines[..i].iter().rev()
-                    .take_while(|l| l.starts_with("store i8 0, ptr "))
-                    .any(|l| *l == dirty),
-                    "{mode}/{local}: proof must be registered before every callback, including the initializer");
+                assert!(
+                    lines[..i]
+                        .iter()
+                        .rev()
+                        .take_while(|l| l.starts_with("store i8 0, ptr "))
+                        .any(|l| *l == dirty),
+                    "{mode}/{local}: proof must be registered before every callback, including the initializer"
+                );
             }
             assert!(text.contains("bytes.access.ready"));
         }

@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::types::{LocalId, Type};
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use swc_ecma_ast as ast;
 use swc_ecma_visit::{Visit, VisitWith};
 

@@ -2,7 +2,7 @@
 //! only an evaluated key counts as "a key the compiler cannot name".
 
 use perry_diagnostics::SourceCache;
-use perry_hir::{lower_module, Class, Module};
+use perry_hir::{Class, Module, lower_module};
 use perry_parser::parse_typescript_with_cache;
 
 fn lower_src(src: &str) -> Module {
@@ -74,10 +74,11 @@ fn well_known_and_registered_symbol_keys_are_known() {
     );
     assert!(!v.has_evaluated_members());
     // No rename to an own string key, and no source-order copy of `add`.
-    assert!(v
-        .methods
-        .iter()
-        .all(|f| !f.name.starts_with("@@") && !f.name.starts_with("__perry")));
+    assert!(
+        v.methods
+            .iter()
+            .all(|f| !f.name.starts_with("@@") && !f.name.starts_with("__perry"))
+    );
     assert!(v.methods.iter().any(|f| f.name == "add"));
     assert_eq!(v.computed_members.len(), 5);
 }

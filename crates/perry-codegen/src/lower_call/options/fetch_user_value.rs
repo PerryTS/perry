@@ -7,7 +7,7 @@
 use anyhow::Result;
 use perry_hir::Expr;
 
-use crate::expr::{lower_expr, FnCtx};
+use crate::expr::{FnCtx, lower_expr};
 use crate::types::{DOUBLE, I32};
 
 const RESPONSE_GETTERS: &[&str] = &[

@@ -3,7 +3,7 @@
 //! about real rustls records, not a stub.
 
 use super::*;
-use turnloop_tls::rustls::pki_types::{pem::PemObject, PrivateKeyDer, ServerName};
+use turnloop_tls::rustls::pki_types::{PrivateKeyDer, ServerName, pem::PemObject};
 
 const TEST_CERT: &str = include_str!("../../tests/test-cert.pem");
 const TEST_CA: &str = include_str!("../../tests/test-ca.pem");

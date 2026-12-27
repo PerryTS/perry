@@ -12,8 +12,8 @@
 
 use super::*;
 use crate::model::{
-    Act, CopyEdgeSabotage, Model, NodeId, Tok, TokKind, WlOrder, FN_ACTIVE, FN_INERT, FN_LIVE,
-    NO_FN,
+    Act, CopyEdgeSabotage, FN_ACTIVE, FN_INERT, FN_LIVE, Model, NO_FN, NodeId, Tok, TokKind,
+    WlOrder,
 };
 
 pub(super) fn toks(m: &mut Model, from: u32, n: u32) -> Vec<Tok> {

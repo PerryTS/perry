@@ -300,10 +300,10 @@ fn http_ffi_rejects_missing_authority_unknown_options_and_invalid_credentials() 
     ] {
         let bytes = serde_json::to_vec(&options).unwrap();
         let mut output = Buffer::default();
-        assert!(unsafe {
-            perry_component_http_server_new(bytes.as_ptr(), bytes.len(), &mut output)
-        }
-        .is_null());
+        assert!(
+            unsafe { perry_component_http_server_new(bytes.as_ptr(), bytes.len(), &mut output) }
+                .is_null()
+        );
         assert!(!unsafe { take_output(output) }.is_empty());
     }
     let mut output = Buffer::default();

@@ -1,6 +1,6 @@
 use super::*;
 use perry_runtime::gc::RuntimeHandleScope;
-use perry_runtime::map::{js_map_alloc, js_map_delete, js_map_get, js_map_set, MapHeader};
+use perry_runtime::map::{MapHeader, js_map_alloc, js_map_delete, js_map_get, js_map_set};
 
 thread_local! {
     static DATA: Cell<u64> = Cell::new(JSValue::undefined().bits());

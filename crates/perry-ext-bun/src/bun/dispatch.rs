@@ -10,11 +10,11 @@
 
 use std::sync::Once;
 
-use perry_ffi::{alloc_string, get_handle, Handle, JsValue, StringHeader};
+use perry_ffi::{Handle, JsValue, StringHeader, alloc_string, get_handle};
 
 use super::{
-    js_bun_transpiler_scan, js_bun_transpiler_scan_imports, js_bun_transpiler_transform,
-    js_bun_transpiler_transform_sync, BunTranspiler,
+    BunTranspiler, js_bun_transpiler_scan, js_bun_transpiler_scan_imports,
+    js_bun_transpiler_transform, js_bun_transpiler_transform_sync,
 };
 
 unsafe extern "C" {

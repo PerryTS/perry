@@ -119,7 +119,10 @@ fn baseline_no_loop() {
 #[test]
 #[ignore = "needs JSON positions (JSONPOS2): one JSON token makes j.extras.ext, j.extras and j.nodes[0] one object; the solve then runs every builtin on every value (HANG2)"]
 fn control_unknown_key_keeps_kept() {
-    let pf = whole(&src(true, "obj.userData.ext = obj.userData.ext || {}; obj.userData.ext[process.argv[4]] = j.nodes[0].extensions[process.argv[4]];"));
+    let pf = whole(&src(
+        true,
+        "obj.userData.ext = obj.userData.ext || {}; obj.userData.ext[process.argv[4]] = j.nodes[0].extensions[process.argv[4]];",
+    ));
     assert_eq!(
         escape_with_field(&pf, "keptmark"),
         None,

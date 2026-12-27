@@ -6,12 +6,12 @@
 //! which is why #7982's `ptr addrspace(N)` support had to land in BOTH of them:
 //! teaching only the type position moves the failure to the next shape.
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{Result, anyhow, bail};
+use inkwell::AddressSpace;
 use inkwell::context::Context;
 use inkwell::module::Module;
 use inkwell::types::{BasicType, BasicTypeEnum, FunctionType, IntType, VectorType};
 use inkwell::values::BasicValueEnum;
-use inkwell::AddressSpace;
 
 use super::{rmatch_paren, split_top_level, unquote};
 

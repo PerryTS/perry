@@ -240,13 +240,15 @@ fn construct_site_revalidates_the_current_prototype_slot_and_prototype() {
         crate::fn_info!(empty_body, 0; with_declared(0), with_flags(FN_COMPILED_BODY | FN_ARROW)),
         0,
     );
-    assert!(unsafe {
-        ordinary_compiled_function_at_site(
-            crate::value::js_nanbox_pointer(arrow as i64),
-            site.as_ptr(),
-        )
-    }
-    .is_none());
+    assert!(
+        unsafe {
+            ordinary_compiled_function_at_site(
+                crate::value::js_nanbox_pointer(arrow as i64),
+                site.as_ptr(),
+            )
+        }
+        .is_none()
+    );
 }
 
 #[test]

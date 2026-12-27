@@ -12,7 +12,7 @@ use crate::ir::Expr;
 use crate::lower_decl::{lower_class_from_ast, prepare_ordered_class_computed_names};
 use crate::lower_types::extract_ts_type_with_ctx;
 
-use super::super::{lower_expr, LoweringContext};
+use super::super::{LoweringContext, lower_expr};
 
 /// Non-identifier callee (e.g. `new (condition ? A : B)()` or `new someVar()`),
 /// including the `new (class extends X { ... })()` class-expression form.

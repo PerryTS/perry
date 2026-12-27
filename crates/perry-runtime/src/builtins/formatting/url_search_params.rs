@@ -13,13 +13,13 @@
 //!   yielded, one per line when the same items inspected as an array would
 //!   break; `URLSearchParams Iterator {  }` when nothing is left.
 
-use super::array_layout::{inspect_string_pieces, inspect_string_value, STRING_PIECE_SEPARATOR};
+use super::array_layout::{STRING_PIECE_SEPARATOR, inspect_string_pieces, inspect_string_value};
 use super::colors::styled;
 use super::inspect_settings;
-use super::value_repr::{array_body, hidden_length_entry, ArrayEntry};
+use super::value_repr::{ArrayEntry, array_body, hidden_length_entry};
 use crate::object::ObjectHeader;
 use crate::url::search_params_iter::{
-    remaining_pairs, KIND_ENTRIES, KIND_KEYS, URL_SEARCH_PARAMS_ITERATOR_CLASS_ID,
+    KIND_ENTRIES, KIND_KEYS, URL_SEARCH_PARAMS_ITERATOR_CLASS_ID, remaining_pairs,
 };
 
 /// Node's rendering of `obj` when it is a URLSearchParams, a subclass

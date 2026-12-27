@@ -1,7 +1,7 @@
 use crate::app::str_from_header;
 use crate::jni_bridge;
-use jni::objects::JObject;
 use jni::JValue;
+use jni::objects::JObject;
 
 /// Create a TextView. Returns widget handle.
 pub fn create(text_ptr: *const u8) -> i64 {

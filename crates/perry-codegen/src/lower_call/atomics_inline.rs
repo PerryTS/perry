@@ -33,9 +33,9 @@
 
 use perry_hir::Expr;
 
-use crate::expr::byte_cell::Owners;
 use crate::expr::FnCtx;
-use crate::types::{DOUBLE, I1, I16, I32, I64, I8};
+use crate::expr::byte_cell::Owners;
+use crate::types::{DOUBLE, I1, I8, I16, I32, I64};
 
 /// One of the nine element operations.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

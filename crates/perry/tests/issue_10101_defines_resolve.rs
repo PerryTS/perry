@@ -78,11 +78,13 @@ fn json_expressions_and_cli_override_legacy_package_literals() {
     std::fs::write(root.join("package.json"), r#"{"perry":{"define":{"process.env.FLAVOR":"legacy","VERSION":"legacy","COUNT":1,"ALIAS":0}}}"#).unwrap();
     assert_eq!(run(root, &[]), "legacy legacy 1 0\n");
     std::fs::write(root.join("perry.json"), r#"{"define":{"process.env.FLAVOR":"'config'","VERSION":"'json'","COUNT":"2","ALIAS":"Math.PI"}}"#).unwrap();
-    assert!(run(
-        root,
-        &["--define", "VERSION='first'", "--define", "VERSION='cli'"]
-    )
-    .starts_with("config cli 2 3.14159"));
+    assert!(
+        run(
+            root,
+            &["--define", "VERSION='first'", "--define", "VERSION='cli'"]
+        )
+        .starts_with("config cli 2 3.14159")
+    );
     std::fs::write(
         root.join("perry.json"),
         r#"{"define":{"VERSION":"'changed'"}}"#,

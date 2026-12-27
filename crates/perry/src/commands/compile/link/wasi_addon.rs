@@ -21,11 +21,11 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use sha2::{Digest, Sha256};
 
-use super::super::super::wasi_flavour::Flavour;
 use super::super::super::CompilationContext;
+use super::super::super::wasi_flavour::Flavour;
 
 const ENTRY: &str = "napi_register_wasm_v1";
 const VERSION: &str = "node_api_module_get_api_version_v1";

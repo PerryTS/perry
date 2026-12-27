@@ -1,6 +1,6 @@
 //! Bounded escaped-string decoding; no managed allocation or GC entry.
 
-use super::{decode_hex_u16, DirectParser};
+use super::{DirectParser, decode_hex_u16};
 
 impl DirectParser<'_> {
     /// Decode a bounded input window into existing spare Vec storage. A JSON escape

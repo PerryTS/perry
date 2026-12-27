@@ -727,11 +727,7 @@ pub fn asin(x: f64) -> f64 {
         q = madd(-2.0, w, PIO4_HI);
         t = PIO4_HI - (p - q);
     }
-    if hx > 0 {
-        t
-    } else {
-        -t
-    }
+    if hx > 0 { t } else { -t }
 }
 
 /// `Math.asinh`.
@@ -762,11 +758,7 @@ pub fn asinh(x: f64) -> f64 {
         let t = x * x;
         log1p(fabs(x) + t / (ONE + (ONE + t).sqrt()))
     };
-    if hx > 0 {
-        w
-    } else {
-        -w
-    }
+    if hx > 0 { w } else { -w }
 }
 
 /// `Math.atan`.
@@ -868,11 +860,7 @@ pub fn atan(mut x: f64) -> f64 {
         madd(-x, s1 + s2, x)
     } else {
         z = ATANHI[id as usize] - (madd(x, s1 + s2, -ATANLO[id as usize]) - x);
-        if hx < 0 {
-            -z
-        } else {
-            z
-        }
+        if hx < 0 { -z } else { z }
     }
 }
 
@@ -1123,11 +1111,7 @@ pub fn atanh(x: f64) -> f64 {
     } else {
         0.5 * log1p((x + x) / (ONE - x))
     };
-    if hx >= 0 {
-        t
-    } else {
-        -t
-    }
+    if hx >= 0 { t } else { -t }
 }
 
 /// `Math.log`.
@@ -1455,7 +1439,7 @@ pub fn expm1(x: f64) -> f64 {
     const LN2_HI: f64 = 6.93147180369123816490e-01; // 0x3fe62e42 fee00000
     const LN2_LO: f64 = 1.90821492927058770002e-10; // 0x3dea39ef 35793c76
     const INVLN2: f64 = 1.44269504088896338700e+00; // 0x3ff71547 652b82fe
-                                                    // Scaled Q's: Qn_here = 2**n * Qn_above, for R(2*z) where z = hxs = x*x/2:
+    // Scaled Q's: Qn_here = 2**n * Qn_above, for R(2*z) where z = hxs = x*x/2:
     const Q1: f64 = -3.33333333333331316428e-02; // BFA11111 111110F4
     const Q2: f64 = 1.58730158725481460165e-03; // 3F5A01A0 19FE5585
     const Q3: f64 = -7.93650757867487942473e-05; // BF14CE19 9EAADBB7
@@ -1585,7 +1569,7 @@ pub fn expm1(x: f64) -> f64 {
 pub fn cbrt(x: f64) -> f64 {
     const B1: u32 = 715094163; // B1 = (1023-1023/3-0.03306235651)*2**20
     const B2: u32 = 696219795; // B2 = (1023-1023/3-54/3-0.03306235651)*2**20
-                               // |1/cbrt(x) - p(x)| < 2**-23.5 (~[-7.93e-8, 7.929e-8]).
+    // |1/cbrt(x) - p(x)| < 2**-23.5 (~[-7.93e-8, 7.929e-8]).
     const P0: f64 = 1.87595182427177009643; // 0x3ffe03e6, 0x0f61e692
     const P1: f64 = -1.88497979543377169875; // 0xbffe28e0, 0x92f02420
     const P2: f64 = 1.621429720105354466140; // 0x3ff9f160, 0x4a49d6c2
@@ -1797,9 +1781,5 @@ pub fn tanh(x: f64) -> f64 {
         // |x| >= 22, return +-1
         z = ONE - TINY; // raise inexact flag
     }
-    if jx >= 0 {
-        z
-    } else {
-        -z
-    }
+    if jx >= 0 { z } else { -z }
 }

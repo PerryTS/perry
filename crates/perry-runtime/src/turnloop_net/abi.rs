@@ -16,8 +16,8 @@ use std::ffi::c_void;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
-use super::sink::{AllocFn, NetCompletion, SinkFn};
 use super::NodeError;
+use super::sink::{AllocFn, NetCompletion, SinkFn};
 
 /// Success.
 pub const PERRY_NET_OK: i32 = 0;

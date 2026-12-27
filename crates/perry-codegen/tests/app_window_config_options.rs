@@ -5,7 +5,7 @@
 //! level: each present key must emit a call to its
 //! `perry_ui_app_set_*` FFI setter, and omitted keys must emit nothing.
 
-use perry_codegen::{compile_module, AppMetadata, CompileOptions};
+use perry_codegen::{AppMetadata, CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{Expr, Function, Module, ModuleInitKind, Stmt};
 

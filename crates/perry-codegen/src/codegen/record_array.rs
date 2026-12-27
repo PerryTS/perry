@@ -22,12 +22,12 @@
 //!
 //! The words a record crosses in are an entry-block slot of the caller, so
 //! no pointer into a buffer is ever held across a call (§6.2).
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use perry_hir::Expr;
 
-use super::record_sig::Called;
 use super::FactsRecRep;
-use crate::expr::{lower_expr, FnCtx};
+use super::record_sig::Called;
+use crate::expr::{FnCtx, lower_expr};
 use crate::types::{DOUBLE, I32, I64, PTR};
 use crate::value_records::{RA_GET, RA_LENGTH, RA_NEW, RA_POP, RA_PUSH};
 
@@ -38,7 +38,9 @@ fn layout(ctx: &FnCtx<'_>, method: &str, e: Option<&Expr>) -> Result<(u32, usize
     };
     let tmpl = *t as u32;
     let Some(l) = ctx.wpfacts.record_layouts.get(&tmpl) else {
-        bail!("ICE: value record array: {method} of record template {tmpl}, which this module has no layout for");
+        bail!(
+            "ICE: value record array: {method} of record template {tmpl}, which this module has no layout for"
+        );
     };
     Ok((tmpl, l.keys.len(), l.class_id.unwrap_or(0)))
 }

@@ -10,8 +10,8 @@
 //! before it runs any user code. This is a copy of the spawner's own facts,
 //! taken at spawn; nothing process-global is kept.
 
-use super::shapes_store::RECORD_FLAG_EXTERNAL_CARRIER;
 use super::ShapeObjectKind;
+use super::shapes_store::RECORD_FLAG_EXTERNAL_CARRIER;
 
 use crate::codegen_abi::{LayoutWord, ShapeId};
 #[derive(Clone)]
@@ -293,10 +293,11 @@ fn s7b_worker_seeds_an_unbuilt_class_word_without_a_foreign_pointer() {
             crate::value::js_nanbox_pointer(proto as i64).to_bits(),
         );
         let seed = worker_shape_seed();
-        assert!(seed
-            .0
-            .iter()
-            .any(|r| r.id.0 == id && r.class_word == crate::value::TAG_UNDEFINED));
+        assert!(
+            seed.0
+                .iter()
+                .any(|r| r.id.0 == id && r.class_word == crate::value::TAG_UNDEFINED)
+        );
         let image = crate::object::class_image::current_image_handle();
         std::thread::spawn(move || {
             crate::object::class_image::adopt_image(image);

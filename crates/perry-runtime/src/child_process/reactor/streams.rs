@@ -12,7 +12,7 @@ use std::io::Read;
 #[cfg(not(windows))]
 use std::process::{ChildStderr, ChildStdout};
 
-use super::{cp_live_lock, cp_push_event, CpEvent, CpReader};
+use super::{CpEvent, CpReader, cp_live_lock, cp_push_event};
 
 /// One readable child pipe, still owned by its platform descriptor.
 ///

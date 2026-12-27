@@ -460,9 +460,11 @@ fn functions_answer_their_own_and_inherited_members_through_the_layouts() {
             crate::fn_info!(two_parameters, 2; with_declared(2)),
             0,
         ) as usize;
-        assert!((*(f as *const crate::closure::ClosureHeader))
-            .props
-            .is_null());
+        assert!(
+            (*(f as *const crate::closure::ClosureHeader))
+                .props
+                .is_null()
+        );
         assert_eq!(probe(f, "length"), 2.0f64.to_bits());
         assert_eq!(get(f, "length"), 2.0f64.to_bits());
         assert_eq!(agrees(ctor, "length"), get(ctor, "length"));

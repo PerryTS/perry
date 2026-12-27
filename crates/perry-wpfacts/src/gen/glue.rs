@@ -2,8 +2,8 @@
 //! results, property definition, descriptors, JSON values, error objects,
 //! runtime glue, CommonJS factory slots).
 
-use crate::model::*;
 use crate::r#gen::{Fx, Gen, StepSlot};
+use crate::model::*;
 use perry_hir::Expr;
 
 impl<'a> Gen<'a> {

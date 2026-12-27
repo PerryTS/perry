@@ -30,7 +30,7 @@ use crate::collectors::SpecParamRep;
 use crate::expr::FnCtx;
 use crate::module::LlModule;
 use crate::nanbox::double_literal;
-use crate::types::{LlvmType, DOUBLE, I1, I32, I64};
+use crate::types::{DOUBLE, I1, I32, I64, LlvmType};
 use crate::verify_facts::Fact;
 
 thread_local! {
@@ -265,7 +265,7 @@ fn typed_plan_or(
         None if sig.ret.encoding() == FactsEnc::Boxed
             && sig.params.iter().all(|r| r.encoding() == FactsEnc::Boxed) =>
         {
-            return Err("every slot is Boxed")
+            return Err("every slot is Boxed");
         }
         None => (sig.clone(), None),
     };

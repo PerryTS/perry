@@ -29,7 +29,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 
 use super::super::cjs_wrap::{
     dead_branches::BranchDefines, extract_builtin_name_literals, extract_loader_call_specifiers,
@@ -37,10 +37,10 @@ use super::super::cjs_wrap::{
 };
 use super::super::package_wildcard::{PackageWildcard, RequirePackages};
 use super::super::{
-    is_declaration_file, is_in_compile_package, is_in_compile_package_dir,
-    is_in_perry_native_package, is_js_file, is_recognized_text_asset, CompilationContext,
-    DefineValue,
+    CompilationContext, DefineValue, is_declaration_file, is_in_compile_package,
+    is_in_compile_package_dir, is_in_perry_native_package, is_js_file, is_recognized_text_asset,
 };
+use super::ModuleWalk;
 use super::import_helpers::collect_js_module_imports;
 use super::import_meta_require::import_meta_require_may_apply;
 use super::json_module::synthesize_json_module;
@@ -48,7 +48,6 @@ use super::node_specifier_literals;
 use super::static_require_transform::transform_static_literal_requires_with_bunfs;
 use super::walk_config::WalkConfig;
 use super::wasm_asset::is_wasm_asset;
-use super::ModuleWalk;
 
 /// Classification inputs of one module. Importers can extend the last two
 /// while the walk runs.
@@ -848,7 +847,10 @@ impl PreparedSources {
             unreachable!("checked above")
         };
         if prepared_source != source {
-            return Err(anyhow!("prepared source of {} changed after macro expansion; build-time effects cannot be repeated", canonical.display()));
+            return Err(anyhow!(
+                "prepared source of {} changed after macro expansion; build-time effects cannot be repeated",
+                canonical.display()
+            ));
         }
         Ok(Some(module))
     }

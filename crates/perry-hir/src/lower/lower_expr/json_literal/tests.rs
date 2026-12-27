@@ -1,5 +1,5 @@
 use super::*;
-use crate::lower::{lower_expr, LoweringContext};
+use crate::lower::{LoweringContext, lower_expr};
 
 fn expression(source: &str) -> Box<ast::Expr> {
     let module = perry_parser::parse_typescript(&format!("({source});"), "test.ts").unwrap();

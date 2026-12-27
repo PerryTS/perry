@@ -4,8 +4,8 @@ mod p3;
 use super::*;
 use perry_abi::component_host::{ComponentHostOps, ERROR};
 use std::sync::{
-    atomic::{AtomicBool, AtomicUsize, Ordering},
     Arc,
+    atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
 // The controlled host callbacks run on the test's owning thread.

@@ -12,7 +12,7 @@
 //! the re-exports below make that path mean the shared crate's types.
 
 use perry_tls_session::client::SharedConfig;
-pub(crate) use perry_tls_session::{server_name, TlsClientSession};
+pub(crate) use perry_tls_session::{TlsClientSession, server_name};
 
 /// The process-wide outbound TLS configuration, built from Node's TLS
 /// environment (`NODE_TLS_REJECT_UNAUTHORIZED`, `SSL_CERT_FILE`,

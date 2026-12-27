@@ -2,9 +2,9 @@
 #![allow(clippy::useless_conversion)]
 
 use crate::filesystem::primitives::{ImplFileTypeExt, Metadata};
-#[cfg(target_os = "linux")]
-use rustix::fs::{makedev, Statx, StatxFlags};
 use rustix::fs::{RawMode, Stat};
+#[cfg(target_os = "linux")]
+use rustix::fs::{Statx, StatxFlags, makedev};
 use std::time::{Duration, SystemTime};
 use std::{fs, io};
 

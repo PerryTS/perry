@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 
 use perry_ffi::{
-    alloc_string, js_array_alloc, js_array_push, JsValue, ObjectHeader, TransientRootScope,
+    JsValue, ObjectHeader, TransientRootScope, alloc_string, js_array_alloc, js_array_push,
 };
 
 const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;

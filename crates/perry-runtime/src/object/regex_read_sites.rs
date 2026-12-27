@@ -1,7 +1,7 @@
 //! RegExp builtin operations prove their receiver from the RegExp birth
 //! layout and the prototype's shadow bit (`regex::instance::builtin`).
 //! Observable Gets retain the ordinary runtime reads.
-use super::field_get_set::runtime_read_site::{self as read, object_receiver, Answer, Key};
+use super::field_get_set::runtime_read_site::{self as read, Answer, Key, object_receiver};
 use super::regex_proto_thunks as thunks;
 use crate::symbol::OwnSymbolSlot;
 

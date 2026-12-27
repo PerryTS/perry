@@ -1,10 +1,10 @@
 //! Historical raw array-returning split ABI. JavaScript callers use the boxed
 //! ABI so Symbol.split can return any value; these native callers require an array.
-use super::{perex_api as api, perex_runtime::EngineError, perex_split, RegExpHeader};
+use super::{RegExpHeader, perex_api as api, perex_runtime::EngineError, perex_split};
 use crate::array::ArrayHeader;
 use crate::string::StringHeader;
 use crate::value::{
-    js_nanbox_get_pointer, js_nanbox_pointer, js_nanbox_string, JSValue, TAG_UNDEFINED,
+    JSValue, TAG_UNDEFINED, js_nanbox_get_pointer, js_nanbox_pointer, js_nanbox_string,
 };
 
 fn array(result: Result<f64, EngineError>) -> *mut ArrayHeader {

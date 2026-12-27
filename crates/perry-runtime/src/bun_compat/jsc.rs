@@ -7,7 +7,7 @@
 //! for the calling thread. The compatibility `mimalloc` object contains Perry
 //! arena/malloc counters, not measurements from a JavaScriptCore allocator.
 use crate::gc::{RuntimeHandle, RuntimeHandleScope};
-use crate::object::{js_object_alloc, js_object_set_field_by_name, ObjectHeader};
+use crate::object::{ObjectHeader, js_object_alloc, js_object_set_field_by_name};
 use crate::string::js_string_from_bytes;
 use crate::value::JSValue;
 

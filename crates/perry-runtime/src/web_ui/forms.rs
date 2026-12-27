@@ -1,6 +1,6 @@
 //! Choice, date and text widgets, and the widgets that follow a `State`.
 use super::dom::element;
-use super::{app, control, copy, Host, Kind, Web};
+use super::{Host, Kind, Web, app, control, copy};
 use crate::web_state::{self, Control};
 use crate::{builtins, value};
 

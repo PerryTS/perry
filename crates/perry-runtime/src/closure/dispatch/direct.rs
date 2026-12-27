@@ -386,7 +386,7 @@ mod tests {
         value
     }
 
-    use crate::closure::{JsFunctionInfo, FN_ARROW};
+    use crate::closure::{FN_ARROW, JsFunctionInfo};
     use crate::codegen_abi::{JsBody1, JsBody2, JsBody3};
     type C = ClosureHeader;
 

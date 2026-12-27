@@ -1,6 +1,6 @@
 //! How `util.inspect` and the console print a KeyObject and a CryptoKey. The
 //! printer is linked only into programs that can make a key.
-use super::native_object::{format_described, NativeInspect};
+use super::native_object::{NativeInspect, format_described};
 use crate::feature_hooks::Hook;
 use crate::value::JSValue;
 

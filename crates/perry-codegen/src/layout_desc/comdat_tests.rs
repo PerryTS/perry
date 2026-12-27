@@ -99,9 +99,11 @@ fn coff_comdat_atom_retention_survives_object_emission() {
     )
     .expect("COFF data COMDAT and retention directive must assemble");
     assert_eq!(objects.len(), 1);
-    assert!(objects[0]
-        .windows(b" /INCLUDE:iteration_atom".len())
-        .any(|bytes| bytes == b" /INCLUDE:iteration_atom"));
+    assert!(
+        objects[0]
+            .windows(b" /INCLUDE:iteration_atom".len())
+            .any(|bytes| bytes == b" /INCLUDE:iteration_atom")
+    );
 }
 
 /// A namespace layout is one descriptor per content. Two modules with

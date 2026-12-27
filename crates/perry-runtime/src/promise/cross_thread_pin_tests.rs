@@ -10,8 +10,8 @@ use super::native_async::{
     test_reset_native_async_registry,
 };
 use super::{
-    classify_native_promise_addr, js_promise_new, js_promise_new_cross_thread, js_promise_reject,
-    js_promise_resolve, NativePromiseAddr, Promise,
+    NativePromiseAddr, Promise, classify_native_promise_addr, js_promise_new,
+    js_promise_new_cross_thread, js_promise_reject, js_promise_resolve,
 };
 use crate::value::addr_class::try_read_gc_header;
 

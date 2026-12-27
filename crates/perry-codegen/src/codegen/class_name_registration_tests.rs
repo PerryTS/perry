@@ -1,6 +1,6 @@
 //! Only defining modules may publish class names and parent edges.
 
-use crate::{compile_module, CompileOptions, ImportedClass};
+use crate::{CompileOptions, ImportedClass, compile_module};
 use perry_hir::{Class, Module};
 
 fn imported_class() -> ImportedClass {

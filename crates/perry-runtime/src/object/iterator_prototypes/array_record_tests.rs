@@ -26,11 +26,19 @@ unsafe fn fixture() -> (f64, f64, f64) {
     let next_shape = super::super::shapes::object_shape_record(next_proto).unwrap();
     let next_slots =
         crate::array::array_elements_ptr(next_shape.keys() as *const crate::array::ArrayHeader);
-    assert_eq!(crate::array::js_array_record_needs_iterator(array), 0,
+    assert_eq!(
+        crate::array::js_array_record_needs_iterator(array),
+        0,
         "entry fixture must be eligible: proto={:x} addr={addr:x} entries={entries:?} next_builtin={} next_key={:x} atom_key={:x} next_info={:?}",
-        obj as usize, array_record_next_is_builtin(), *next_slots,
-        JSValue::string_ptr(crate::string::intern_ascii_literal(b"next") as *mut crate::StringHeader).bits(),
-        next_shape.constfn_info(0));
+        obj as usize,
+        array_record_next_is_builtin(),
+        *next_slots,
+        JSValue::string_ptr(
+            crate::string::intern_ascii_literal(b"next") as *mut crate::StringHeader
+        )
+        .bits(),
+        next_shape.constfn_info(0)
+    );
     (array, proto, sym)
 }
 
@@ -195,10 +203,12 @@ fn array_record_next_constfn_body_guard() {
         super::super::shapes::learn_object_constfn_lanes(proto, |slot, bits| {
             slot == 0 && bits == wrong.bits()
         });
-        assert!(super::super::shapes::object_shape_record(proto)
-            .unwrap()
-            .constfn_info(0)
-            .is_some());
+        assert!(
+            super::super::shapes::object_shape_record(proto)
+                .unwrap()
+                .constfn_info(0)
+                .is_some()
+        );
         assert_eq!(crate::array::js_array_record_needs_iterator(array), 1);
     }
 }
@@ -333,10 +343,12 @@ fn array_record_next_member_identity_guard() {
             ITERATOR_PROTOTYPE_PTR.load(Ordering::Acquire) as *mut ObjectHeader,
         );
         super::super::shapes::learn_object_constfn_lanes(proto, |slot, _| slot == 0);
-        assert!(super::super::shapes::object_shape_record(proto)
-            .unwrap()
-            .constfn_info(0)
-            .is_some());
+        assert!(
+            super::super::shapes::object_shape_record(proto)
+                .unwrap()
+                .constfn_info(0)
+                .is_some()
+        );
         ARRAY_ITERATOR_PROTOTYPE_PTR.store(proto as i64, Ordering::Release);
         assert!(!array_record_next_is_builtin());
         assert_eq!(crate::array::js_array_record_needs_iterator(array), 1);

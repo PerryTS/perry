@@ -9,8 +9,8 @@
 
 use super::*;
 use crate::string::{
-    js_string_from_bytes, js_string_from_wtf8_bytes, string_data, StringHeader,
-    STRING_FLAG_HAS_LONE_SURROGATES,
+    STRING_FLAG_HAS_LONE_SURROGATES, StringHeader, js_string_from_bytes, js_string_from_wtf8_bytes,
+    string_data,
 };
 
 /// The `index`-th element of the result, as (bytes, flags).

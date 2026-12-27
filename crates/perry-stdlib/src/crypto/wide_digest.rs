@@ -6,7 +6,7 @@
 //! or application-level backend selection is needed.
 
 #[cfg(not(target_os = "wasi"))]
-use openssl_sys::{SHA384_Init, SHA512_Final, SHA512_Init, SHA512_Update, SHA512_CTX};
+use openssl_sys::{SHA384_Init, SHA512_CTX, SHA512_Final, SHA512_Init, SHA512_Update};
 
 #[derive(Clone, Copy)]
 pub enum Algorithm {

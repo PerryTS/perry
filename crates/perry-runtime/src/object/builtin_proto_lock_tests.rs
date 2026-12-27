@@ -154,8 +154,10 @@ fn the_shared_typed_array_prototype_is_open_and_the_byte_members_are_not() {
             assert_eq!(get(proto, name), 7.0, "{name}");
         }
         let thrown = define(kind, "toBase64").expect_err("answered by name");
-        assert!(thrown_message(thrown)
-            .starts_with("Cannot redefine built-in member Uint8Array.prototype.toBase64:"));
+        assert!(
+            thrown_message(thrown)
+                .starts_with("Cannot redefine built-in member Uint8Array.prototype.toBase64:")
+        );
         let relink = crate::exception::catch_js_throw(|| {
             crate::object::js_object_set_prototype_of(kind, proto)
         });

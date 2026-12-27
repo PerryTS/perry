@@ -1,7 +1,7 @@
 use super::*;
 use crate::gc::{
-    GcHeader, GC_FLAG_TENURED, GC_HEADER_SIZE, GC_TYPE_ARRAY, GC_TYPE_BUFFER, GC_TYPE_MAP,
-    GC_TYPE_STRING, GC_TYPE_TYPED_ARRAY, LARGE_OBJECT_THRESHOLD_BYTES,
+    GC_FLAG_TENURED, GC_HEADER_SIZE, GC_TYPE_ARRAY, GC_TYPE_BUFFER, GC_TYPE_MAP, GC_TYPE_STRING,
+    GC_TYPE_TYPED_ARRAY, GcHeader, LARGE_OBJECT_THRESHOLD_BYTES,
 };
 
 fn general_block_index_for(addr: usize) -> Option<usize> {
@@ -225,9 +225,11 @@ fn old_page_metadata_reregisters_after_block_metadata_removal() {
         let (base, size) = synthetic_old_block_range();
         register_block_space(base, size, HeapGeneration::Old, HeapSpace::Old);
         let pages: Vec<usize> = page_range_for(base, size).collect();
-        assert!(pages
-            .iter()
-            .all(|&page| old_page_meta_for_tests(page).is_some()));
+        assert!(
+            pages
+                .iter()
+                .all(|&page| old_page_meta_for_tests(page).is_some())
+        );
 
         unregister_block_generation(base, size);
         assert!(
@@ -316,13 +318,17 @@ fn old_page_metadata_removes_object_and_block_metadata() {
         let (base, size) = synthetic_old_block_range();
         register_block_space(base, size, HeapGeneration::Old, HeapSpace::Old);
         let block_pages: Vec<usize> = page_range_for(base, size).collect();
-        assert!(block_pages
-            .iter()
-            .all(|&page| old_page_meta_for_tests(page).is_some()));
+        assert!(
+            block_pages
+                .iter()
+                .all(|&page| old_page_meta_for_tests(page).is_some())
+        );
         unregister_block_generation(base, size);
-        assert!(block_pages
-            .iter()
-            .all(|&page| old_page_meta_for_tests(page).is_none()));
+        assert!(
+            block_pages
+                .iter()
+                .all(|&page| old_page_meta_for_tests(page).is_none())
+        );
     });
 }
 
@@ -504,8 +510,8 @@ fn pointer_bearing_large_object_threshold_is_movable() {
 #[test]
 fn large_object_threshold_follows_the_type_table_pointer_free_flag() {
     use crate::gc::{
-        large_object_threshold_for_type, LARGE_OBJECT_THRESHOLD_BYTES as SMALL,
-        LARGE_POINTER_BEARING_OBJECT_THRESHOLD_BYTES as WIDE,
+        LARGE_OBJECT_THRESHOLD_BYTES as SMALL,
+        LARGE_POINTER_BEARING_OBJECT_THRESHOLD_BYTES as WIDE, large_object_threshold_for_type,
     };
     // pointer_free: false
     assert_eq!(large_object_threshold_for_type(GC_TYPE_ARRAY), WIDE);

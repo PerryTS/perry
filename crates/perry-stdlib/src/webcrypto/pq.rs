@@ -8,11 +8,11 @@
 use super::*;
 use zeroize::Zeroizing;
 
+use ml_dsa::Keypair as _;
 use ml_dsa::pkcs8::{
     DecodePrivateKey as MlDsaDecodePrivateKey, DecodePublicKey as MlDsaDecodePublicKey,
     EncodePrivateKey as MlDsaEncodePrivateKey, EncodePublicKey as MlDsaEncodePublicKey,
 };
-use ml_dsa::Keypair as _;
 
 pub(super) fn ml_dsa_key_algo_from_name(name: &str) -> Option<KeyAlgo> {
     match name {
@@ -157,11 +157,7 @@ pub(super) fn akp_algorithm_name(algo: KeyAlgo) -> Option<&'static str> {
 
 /// The private seed length: `d || z` for ML-KEM, `xi` for ML-DSA.
 pub(super) fn akp_seed_len(algo: KeyAlgo) -> usize {
-    if is_ml_dsa_key_algo(algo) {
-        32
-    } else {
-        64
-    }
+    if is_ml_dsa_key_algo(algo) { 32 } else { 64 }
 }
 
 pub(super) fn akp_der_pair_from_seed(algo: KeyAlgo, seed: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {

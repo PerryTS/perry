@@ -2184,12 +2184,15 @@ mod tests {
                 closure_body(&stmts)
             );
         };
-        let [Expr::IndexSet { value, .. }, Expr::Conditional {
-            condition,
-            then_expr,
-            else_expr,
-            ..
-        }] = write.as_slice()
+        let [
+            Expr::IndexSet { value, .. },
+            Expr::Conditional {
+                condition,
+                then_expr,
+                else_expr,
+                ..
+            },
+        ] = write.as_slice()
         else {
             panic!("{write:?}");
         };
@@ -2255,11 +2258,13 @@ mod tests {
             writes_closure(perry_hir::tdz_check::check(X, "x", 0)),
             vec![],
         );
-        let [Stmt::Expr(Expr::Conditional {
-            then_expr,
-            else_expr,
-            ..
-        })] = closure_body(&stmts)
+        let [
+            Stmt::Expr(Expr::Conditional {
+                then_expr,
+                else_expr,
+                ..
+            }),
+        ] = closure_body(&stmts)
         else {
             panic!("{:?}", closure_body(&stmts));
         };
@@ -2283,7 +2288,10 @@ mod tests {
         let [Stmt::Expr(Expr::Sequence(update))] = closure_body(&stmts) else {
             panic!("the update is not checked: {:?}", closure_body(&stmts));
         };
-        let [Expr::Conditional { else_expr, .. }, Expr::IndexUpdate { .. }] = update.as_slice()
+        let [
+            Expr::Conditional { else_expr, .. },
+            Expr::IndexUpdate { .. },
+        ] = update.as_slice()
         else {
             panic!("{update:?}");
         };

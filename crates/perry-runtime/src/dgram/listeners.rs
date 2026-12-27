@@ -24,7 +24,7 @@ use super::*;
 use crate::array::ArrayHeader;
 use crate::gc::RuntimeHandleScope;
 use crate::object::field_get_set::runtime_read_site;
-use crate::object::{js_object_keys, js_object_set_field_by_name, ObjectHeader};
+use crate::object::{ObjectHeader, js_object_keys, js_object_set_field_by_name};
 use crate::string::StringHeader;
 use crate::value::TAG_UNDEFINED;
 

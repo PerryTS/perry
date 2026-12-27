@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
-use tempfile::{tempdir, TempDir};
+use tempfile::{TempDir, tempdir};
 
 fn compile(root: &Path, source: &str, macro_source: &str, output: &Path) -> Output {
     fs::write(root.join("main.ts"), source).unwrap();
@@ -177,9 +177,14 @@ fn dynamic_arguments_and_escaping_bindings_are_named_compile_errors() {
     ] {
         let source = tempdir().unwrap();
         let binaries = tempdir().unwrap();
-        let compiled = compile(source.path(),
-            &format!("import {{ read }} from './macro.ts' with {{ type: 'macro' }}; console.log({call});"),
-            "export function read(value) { return value; }", &binaries.path().join("program"));
+        let compiled = compile(
+            source.path(),
+            &format!(
+                "import {{ read }} from './macro.ts' with {{ type: 'macro' }}; console.log({call});"
+            ),
+            "export function read(value) { return value; }",
+            &binaries.path().join("program"),
+        );
         let text = diagnostics(&compiled);
         assert!(
             !compiled.status.success(),
@@ -198,9 +203,12 @@ fn recursive_macro_expansion_reports_a_named_cycle() {
         "import { read } from './macro.ts' with { type: 'macro' }; export const other = read();",
     )
     .unwrap();
-    let compiled = compile(source.path(),
+    let compiled = compile(
+        source.path(),
         "import { read } from './macro.ts' with { type: 'macro' }; console.log(read());",
-        "import { other } from './other.ts' with { type: 'macro' }; export function read() { return other(); }", &binaries.path().join("program"));
+        "import { other } from './other.ts' with { type: 'macro' }; export function read() { return other(); }",
+        &binaries.path().join("program"),
+    );
     let text = diagnostics(&compiled);
     assert!(
         !compiled.status.success(),

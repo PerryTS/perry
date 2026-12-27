@@ -1,4 +1,4 @@
-use perry_hir::{types::Type, Expr, Function, Module, Stmt};
+use perry_hir::{Expr, Function, Module, Stmt, types::Type};
 
 fn literal(captures: u32) -> Expr {
     Expr::Closure {

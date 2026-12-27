@@ -38,10 +38,10 @@ pub use self::{
     translator::TranslationError,
 };
 use crate::{
+    Error, Func, FuncType, StoreContextMut,
     collections::arena::{ArenaIndex, GuardedEntity},
     func::FuncInOut,
     module::{FuncIdx, ModuleHeader},
-    Error, Func, FuncType, StoreContextMut,
 };
 use alloc::{
     sync::{Arc, Weak},

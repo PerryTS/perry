@@ -11,17 +11,17 @@ use anyhow::Result;
 use perry_hir::Expr;
 
 use crate::expr::{
-    can_lower_proven_boolean_to_number, lower_expr, lower_expr_value, nanbox_string_inline,
-    unbox_to_i64, FnCtx,
+    FnCtx, can_lower_proven_boolean_to_number, lower_expr, lower_expr_value, nanbox_string_inline,
+    unbox_to_i64,
 };
 use crate::nanbox::double_literal;
 use crate::native_value::NativeRep;
 use crate::types::{DOUBLE, I1, I64, PTR};
 
 use perry_dispatch::{
-    ArgKind as UiArgKind, MethodRow as UiSig, ReturnKind as UiReturnKind, PERRY_AUDIO_TABLE,
-    PERRY_BACKGROUND_TABLE, PERRY_I18N_TABLE, PERRY_IOS_TABLE, PERRY_MEDIA_TABLE,
-    PERRY_SYSTEM_TABLE, PERRY_UI_INSTANCE_TABLE, PERRY_UI_TABLE, PERRY_UPDATER_TABLE,
+    ArgKind as UiArgKind, MethodRow as UiSig, PERRY_AUDIO_TABLE, PERRY_BACKGROUND_TABLE,
+    PERRY_I18N_TABLE, PERRY_IOS_TABLE, PERRY_MEDIA_TABLE, PERRY_SYSTEM_TABLE,
+    PERRY_UI_INSTANCE_TABLE, PERRY_UI_TABLE, PERRY_UPDATER_TABLE, ReturnKind as UiReturnKind,
 };
 
 use super::apply_inline_style;

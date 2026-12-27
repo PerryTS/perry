@@ -1,8 +1,8 @@
 //! `SH` impls for the top-level `Module` and its imports/exports.
 //! Split out of `stable_hash.rs` (no behavior change).
 
-use super::primitives::{tag, SH};
 use super::StableHasher;
+use super::primitives::{SH, tag};
 use crate::ir::*;
 
 // --- Module ----------------------------------------------------------------

@@ -94,11 +94,7 @@ pub fn is_dark_mode() -> i64 {
         }
 
         // UI_MODE_NIGHT_MASK = 0x30, UI_MODE_NIGHT_YES = 0x20
-        if (ui_mode & 0x30) == 0x20 {
-            1
-        } else {
-            0
-        }
+        if (ui_mode & 0x30) == 0x20 { 1 } else { 0 }
     })
 }
 

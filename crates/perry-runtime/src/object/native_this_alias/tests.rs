@@ -1,7 +1,7 @@
 use super::*;
 use crate::codegen_abi::LayoutWord;
 use crate::object::shapes::store_kind::receiver_admits_plain_store;
-use crate::object::shapes::{object_shape_stamp, shape_object_kind_for_word, ShapeObjectKind};
+use crate::object::shapes::{ShapeObjectKind, object_shape_stamp, shape_object_kind_for_word};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 // Test-only id in the native handle band; the extension declines every other id.

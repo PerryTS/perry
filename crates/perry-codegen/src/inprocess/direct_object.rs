@@ -66,7 +66,7 @@ pub(super) fn emit(
     inline_chains: &str,
 ) -> Result<Vec<u8>> {
     use anyhow::anyhow;
-    use std::ffi::{c_char, c_void, CStr};
+    use std::ffi::{CStr, c_char, c_void};
 
     struct Request<'a> {
         target: &'a str,

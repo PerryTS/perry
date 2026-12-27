@@ -409,9 +409,9 @@ pub(crate) fn get_field_by_name_object_tail(
                         );
                     }
                     b"byteOffset" => {
-                        return JSValue::number(crate::typedarray_view::js_typed_array_byte_offset(
-                            ta,
-                        ) as f64)
+                        return JSValue::number(
+                            crate::typedarray_view::js_typed_array_byte_offset(ta) as f64,
+                        );
                     }
                     b"BYTES_PER_ELEMENT" => return JSValue::number(elem_size as f64),
                     // `ta.constructor` (no own override) resolves through the
