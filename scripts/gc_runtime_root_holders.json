@@ -2828,40 +2828,10 @@
       "why": "Routing state consists of integer route IDs and a stack of route IDs."
     },
     {
-      "file": "crates/perry-runtime/src/web_ui/chrome.rs",
-      "name": "WINDOWS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Window handles mapped to numeric DOM nodes."
-    },
-    {
-      "file": "crates/perry-runtime/src/web_ui/chrome.rs",
-      "name": "TOOLBARS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Numeric window and toolbar node IDs."
-    },
-    {
-      "file": "crates/perry-runtime/src/web_ui/chrome.rs",
-      "name": "TOOLBAR_ITEMS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Toolbar handles paired with owned item identifier bytes."
-    },
-    {
       "file": "crates/perry-runtime/src/web_ui/events.rs",
       "name": "KEYBOARD",
       "verdict": "not_a_gc_pointer",
       "why": "Key codes, DOM IDs and routing flags. No closure values."
-    },
-    {
-      "file": "crates/perry-runtime/src/web_ui/mod.rs",
-      "name": "OFFSETS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Numeric scroll offsets indexed by DOM node."
-    },
-    {
-      "file": "crates/perry-runtime/src/web_ui/mod.rs",
-      "name": "TEXT_IDS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Owned text keys mapped to DOM element IDs."
     },
     {
       "file": "crates/perry-runtime/src/yoga.rs",
@@ -3280,12 +3250,6 @@
       "name": "SEEN",
       "verdict": "test_only",
       "why": "Test fixture for instanceof.rs recording seen. No production storage."
-    },
-    {
-      "file": "crates/perry-runtime/src/web_ui/canvas.rs",
-      "name": "IMAGES",
-      "verdict": "not_a_gc_pointer",
-      "why": "URL bytes mapped to an integer image node and its numeric natural width and height."
     },
     {
       "file": "crates/perry-runtime/src/webassembly_memory.rs",

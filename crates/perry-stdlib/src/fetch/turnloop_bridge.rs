@@ -346,7 +346,7 @@ fn failure_for(error: ClientError) -> FetchFailure {
     // real transport failure (`ENOTFOUND`, …), whose cause does carry one.
     // turnloop-http's text already matches the second message; the first
     // needs remapping from "redirect mode is error" to Node's wording.
-    match (error.code, error.message.as_str()) {
+    match (error.code.as_ref(), error.message.as_str()) {
         ("ERR_BAD_PORT", "bad port") => FetchFailure::refused("bad port", None),
         ("UND_ERR_REQ_RETRY", "redirect mode is error") => {
             FetchFailure::refused("unexpected redirect", None)

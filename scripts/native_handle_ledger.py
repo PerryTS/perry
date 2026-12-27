@@ -87,6 +87,8 @@ NON_HANDLE_TABLES = {
     # `builtins/fn_metadata.rs` used to hold `REGISTRY` and `OVERRIDES` here; #13442
     # replaced both modules' tables with stable function-metadata identity, so the
     # file declares no `static` at all and both classifications went stale.
+    # Positive reachability cache of layout word pairs, with no object addresses.
+    ("crates/perry-runtime/src/object/layout_desc.rs", "SIBLINGS"),
     # Class ids are compiler metadata ids, not native-resource handles.
     ("crates/perry-runtime/src/object/class_constructors.rs", "CLASS_CAPTURE_VALUES"),
     ("crates/perry-runtime/src/object/class_env.rs", "CLASS_ENVS"),

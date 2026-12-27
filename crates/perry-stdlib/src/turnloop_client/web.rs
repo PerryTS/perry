@@ -3,8 +3,7 @@
 //! proxies, cookies, decompression and CORS.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeSet, HashMap};
-use std::sync::{Mutex, PoisonError};
+use std::collections::HashMap;
 
 use perry_runtime::web_host::{self, put, take, take_string};
 use turnloop_http::client::RedirectMode;
@@ -137,24 +136,11 @@ fn failure(data: &[u8]) -> ClientError {
     let syscall = take_string(&mut data).filter(|syscall| !syscall.is_empty());
     let absent = if node_cause == 0 { "ERR_WEB_FETCH" } else { "" };
     let mut error = ClientError::new(
-        code.map_or(absent, |code| intern(&code)),
+        code.map_or(std::borrow::Cow::Borrowed(absent), std::borrow::Cow::Owned),
         String::from_utf8_lossy(data),
     );
-    error.syscall = syscall.map(|syscall| intern(&syscall));
+    error.syscall = syscall.map(std::borrow::Cow::Owned);
     error
-}
-
-/// A name the host reported, kept as the `&'static str` an error carries. The
-/// host's codes are a small fixed set, so each is leaked once.
-fn intern(name: &str) -> &'static str {
-    static NAMES: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
-    let mut names = NAMES.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(known) = names.get(name) {
-        return known;
-    }
-    let leaked: &'static str = Box::leak(name.to_owned().into_boxed_str());
-    names.insert(leaked);
-    leaked
 }
 
 fn empty_response() -> ResponseOut {

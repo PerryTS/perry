@@ -291,6 +291,33 @@ def crate_of(rel: str) -> str:
     return "/".join(rel.split("/")[:2])
 
 
+# Maps owned by the web UI registry live as fields and share its disposal.
+# Check each field independently so clearing one cannot vouch for a sibling.
+EMBEDDED_REGISTRIES = {
+    "crates/perry-runtime/src/web_ui/mod.rs": "Widgets",
+    "crates/perry-runtime/src/web_ui/owners.rs": "Owners",
+}
+
+
+def embedded_maps(rel: str, code: str, spans: list[tuple]) -> list[dict]:
+    owner = EMBEDDED_REGISTRIES.get(rel)
+    if not owner:
+        return []
+    block = re.search(rf"\bstruct\s+{owner}\s*\{{(.*?)^\}}", code, re.M | re.S)
+    if not block:
+        return []
+    found = []
+    for field in re.finditer(r"^\s*(\w+):\s*([^\n]+),", block[1], re.M):
+        name, ty = field.groups()
+        if not REGISTRY_TYPE.search(ty):
+            continue
+        direct = re.compile(rf"\.{name}\s*" + REMOVAL_CALL.pattern)
+        site = next((f"{rel}::{fn}" for fn, _, _, _, body in spans if direct.search(body)), None)
+        found.append({"file": rel, "line": code.count("\n", 0, block.start(1) + field.start(1)) + 1,
+                      "name": f"{owner}.{name}", "type": ty, "accessor": None, "removal": site})
+    return found
+
+
 def scan(root: Path) -> list[dict]:
     """Every map-like registry with whether a production removal path exists."""
     return scan_with_sites(root)[0]
@@ -422,6 +449,9 @@ def scan_with_sites(root: Path) -> tuple[list[dict], dict[str, bool]]:
         for fn in entries:
             if fn["removes"]:
                 sites[f"{fn['file']}::{fn['name']}"] = True
+    for rel in EMBEDDED_REGISTRIES:
+        if rel in files:
+            registries.extend(embedded_maps(rel, files[rel], spans[rel]))
     return registries, sites
 
 
@@ -679,6 +709,18 @@ def self_test() -> int:
     def check(cond: bool, message: str) -> None:
         if not cond:
             failures.append(message)
+
+    fixture = strip_cfg_test("""
+struct Widgets {
+    one: BTreeMap<u32, String>,
+    two: BTreeMap<u32, String>,
+}
+fn remove(w: &mut Widgets) { w.one.remove(&1); }
+#[cfg(test)]
+fn reset(w: &mut Widgets) { w.two.clear(); }
+""")
+    fields = embedded_maps("crates/perry-runtime/src/web_ui/mod.rs", fixture, function_spans(fixture))
+    check([bool(f["removal"]) for f in fields] == [True, False], "independent embedded lifetimes")
 
     code, regs = _run_tree(SELF_TEST_BASE, SELF_TEST_ALLOW)
     by_key = {(r["file"].split("/src/")[1], r["name"]): r for r in regs}
