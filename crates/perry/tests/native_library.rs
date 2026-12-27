@@ -782,7 +782,15 @@ fn a_library_calls_c_functions() {
     // The functions of C it calls are no functions of the library.
     assert_eq!(
         exported(&library),
-        ["failures", "readOver", "resize", "writeAndSum"]
+        [
+            "failures",
+            "flagsAndNames",
+            "fullSync",
+            "readOver",
+            "reasons",
+            "resize",
+            "writeAndSum"
+        ]
     );
     let scratch = dir.path().join("scratch");
     std::fs::create_dir_all(&scratch).expect("a folder for the file");

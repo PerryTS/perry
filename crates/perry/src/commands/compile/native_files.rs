@@ -282,7 +282,8 @@ fn compile(
     if ctx.native_debug && triple.contains("windows") {
         bail!("--native-debug is not available for Windows yet");
     }
-    let module = native_mode::lower_program(&sources(ctx), library)
+    let platform = perry_codegen::platform_number(&triple) as u32;
+    let module = native_mode::lower_program(&sources(ctx), library, platform)
         .map_err(|error| located_in(ctx, error))?;
     if module.has_threads && triple.contains("windows") {
         bail!("`thread` and `join` of native files are not available for Windows yet");
