@@ -1,7 +1,7 @@
 //! Complete LocalId census shared by nonescaping-object projections.
 use perry_hir::types::{FuncId, LocalId};
 use perry_hir::walker::walk_expr_children;
-use perry_hir::{BinaryOp, Decorator, Expr, Function, Module, Param, Stmt};
+use perry_hir::{BinaryOp, Decorator, Export, Expr, Function, Module, Param, Stmt};
 use std::collections::{HashMap, HashSet};
 type Counts = HashMap<LocalId, usize>;
 
@@ -323,6 +323,45 @@ pub(crate) fn count_list_occurrences(stmts: &[Stmt]) -> Counts {
     counter.counts
 }
 
+/// The locals that occur outside of the statement list that declares them.
+///
+/// A `let` or `const` is in scope in its own list and the lists nested in it,
+/// with exceptions: the cases of a `switch` are lists of one scope, the body of
+/// a `for` is no part of the list of its head, and a `var` belongs to the whole
+/// function. A pass that removes a declaration after it rewrote the uses it
+/// found in the list must leave these alone. A local that two lists declare is
+/// one of them, and so is an exported one: its consumers are not in this HIR.
+pub(crate) fn locals_used_outside_their_list(module: &Module) -> HashSet<LocalId> {
+    let mut counter = Counter::new(false);
+    counter.lists = Some(DeclaringLists::default());
+    count_module_into(module, &mut counter);
+    let mut outside = counter
+        .lists
+        .map_or_else(HashSet::new, |lists| lists.outside);
+    outside.extend(collect_exported_local_ids(module));
+    outside
+}
+
+fn collect_exported_local_ids(module: &Module) -> HashSet<LocalId> {
+    let mut exported_names: HashSet<&str> =
+        module.exported_objects.iter().map(String::as_str).collect();
+    exported_names.extend(module.exports.iter().filter_map(|export| match export {
+        Export::Named { local, .. } => Some(local.as_str()),
+        Export::ReExport { .. } | Export::ExportAll { .. } | Export::NamespaceReExport { .. } => {
+            None
+        }
+    }));
+
+    module
+        .init
+        .iter()
+        .filter_map(|stmt| match stmt {
+            Stmt::Let { id, name, .. } if exported_names.contains(name.as_str()) => Some(*id),
+            _ => None,
+        })
+        .collect()
+}
+
 /// The locals `f` writes (`LocalSet` / `Update` targets) in its parameter
 /// defaults, its body and every closure nested in it: [`count_module`]'s
 /// writes-only census over one function.
@@ -430,8 +469,42 @@ impl Sharing {
     }
 }
 
+/// What [`locals_used_outside_their_list`] asks of the walk.
+#[derive(Default)]
+struct DeclaringLists {
+    /// The locals of the lists the walk is in.
+    open: HashSet<LocalId>,
+    /// The locals of every list so far.
+    declared: HashSet<LocalId>,
+    outside: HashSet<LocalId>,
+}
+
+impl DeclaringLists {
+    fn enter(&mut self, stmts: &[Stmt]) -> Vec<LocalId> {
+        let ids: HashSet<LocalId> = stmts
+            .iter()
+            .filter_map(|s| match s {
+                Stmt::Let { id, .. } => Some(*id),
+                _ => None,
+            })
+            .collect();
+        ids.into_iter()
+            .filter(|id| {
+                let first = self.declared.insert(*id);
+                if first {
+                    self.open.insert(*id);
+                } else {
+                    self.outside.insert(*id);
+                }
+                first
+            })
+            .collect()
+    }
+}
+
 struct Counter {
     sharing: Option<Sharing>,
+    lists: Option<DeclaringLists>,
     counts: Counts,
     writes_only: bool,
     /// `let` locals whose initializer is [`primitive_valued`].
@@ -451,6 +524,7 @@ impl Counter {
     fn new(writes_only: bool) -> Self {
         Counter {
             sharing: None,
+            lists: None,
             counts: Counts::new(),
             writes_only,
             primitive_lets: HashSet::new(),
@@ -495,14 +569,24 @@ impl Counter {
         }
     }
 
+    fn occurs(&mut self, id: LocalId) {
+        if let Some(lists) = &mut self.lists
+            && !lists.open.contains(&id)
+        {
+            lists.outside.insert(id);
+        }
+    }
+
     /// Any occurrence that is not a write.
     fn any(&mut self, id: LocalId) {
+        self.occurs(id);
         if !self.writes_only {
             bump(&mut self.counts, id);
         }
     }
 
     fn write(&mut self, id: LocalId) {
+        self.occurs(id);
         if let Some(s) = &mut self.sharing {
             s.written.insert((id, s.body));
         }
@@ -546,8 +630,14 @@ fn count_function(f: &Function, c: &mut Counter) {
 }
 
 fn count_stmts(stmts: &[Stmt], c: &mut Counter) {
+    let entered = c.lists.as_mut().map(|lists| lists.enter(stmts));
     for s in stmts {
         count_stmt(s, c);
+    }
+    if let (Some(lists), Some(entered)) = (&mut c.lists, entered) {
+        for id in entered {
+            lists.open.remove(&id);
+        }
     }
 }
 
@@ -729,4 +819,86 @@ fn count_expr(expr: &Expr, c: &mut Counter) {
         _ => {}
     }
     walk_expr_children(expr, &mut |child| count_expr(child, c));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use perry_hir::SwitchCase;
+    use perry_hir::types::Type;
+
+    fn declare(id: LocalId) -> Stmt {
+        Stmt::Let {
+            lexical: true,
+            byte_offset: 0,
+            id,
+            name: format!("local{id}"),
+            ty: Type::Any,
+            mutable: false,
+            init: Some(Expr::Integer(1)),
+        }
+    }
+
+    fn read(id: LocalId) -> Stmt {
+        Stmt::Expr(Expr::LocalGet(id))
+    }
+
+    fn branch(then_branch: Vec<Stmt>) -> Stmt {
+        Stmt::If {
+            condition: Expr::Bool(true),
+            then_branch,
+            else_branch: None,
+        }
+    }
+
+    fn outside(init: Vec<Stmt>) -> Vec<LocalId> {
+        let mut module = Module::new("test");
+        module.init = init;
+        let mut ids: Vec<_> = locals_used_outside_their_list(&module)
+            .into_iter()
+            .collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    #[test]
+    fn a_use_in_a_nested_list_is_inside_the_declaring_list() {
+        assert!(outside(vec![declare(1), read(1), branch(vec![read(1)])]).is_empty());
+    }
+
+    #[test]
+    fn a_case_that_reads_a_binding_of_another_case_is_outside_its_list() {
+        let case = |body| SwitchCase { test: None, body };
+        let switch = Stmt::Switch {
+            byte_offset: 0,
+            discriminant: Expr::Integer(0),
+            cases: vec![
+                case(vec![declare(1), declare(2), read(1), read(2)]),
+                case(vec![read(1)]),
+            ],
+        };
+        assert_eq!(outside(vec![switch]), [1]);
+    }
+
+    #[test]
+    fn the_head_of_a_for_and_a_var_of_a_block_are_outside_their_list() {
+        let head = Stmt::For {
+            init: Some(Box::new(declare(1))),
+            condition: Some(Expr::LocalGet(1)),
+            update: None,
+            body: vec![read(1)],
+        };
+        assert_eq!(outside(vec![head]), [1]);
+        assert_eq!(outside(vec![branch(vec![declare(1)]), read(1)]), [1]);
+        // The declaration a `var` has at the top of its function as well.
+        assert_eq!(outside(vec![declare(1), branch(vec![declare(1)])]), [1]);
+    }
+
+    #[test]
+    fn an_exported_binding_is_used_outside_its_list() {
+        let mut module = Module::new("test");
+        module.init = vec![declare(1), declare(2)];
+        module.exported_objects.push("local2".to_string());
+        assert_eq!(locals_used_outside_their_list(&module), HashSet::from([2]));
+    }
 }

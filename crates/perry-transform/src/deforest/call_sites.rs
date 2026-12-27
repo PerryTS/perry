@@ -7,6 +7,7 @@
 //! `current_out` parameter when called from `rewrite_producer_body`.
 
 use super::*;
+use crate::local_occurrences::count_list_occurrences;
 
 /// Phase 3 — rewrite call sites in a Stmt sequence. Two patterns are
 /// recognized:
@@ -30,9 +31,17 @@ pub fn rewrite_call_sites_in_stmts(
     stmts: &mut Vec<Stmt>,
     producers: &HashMap<FuncId, ProducerInfo>,
     out_param_ids: &HashMap<FuncId, LocalId>,
+    outside_list: &HashSet<LocalId>,
     next_local: &mut LocalId,
 ) {
-    rewrite_call_sites_in_stmts_with_local_pass(stmts, producers, out_param_ids, next_local, None);
+    rewrite_call_sites_in_stmts_with_local_pass(
+        stmts,
+        producers,
+        out_param_ids,
+        outside_list,
+        next_local,
+        None,
+    );
 }
 
 /// Like `rewrite_call_sites_in_stmts` but additionally aware of an
@@ -44,6 +53,7 @@ pub fn rewrite_call_sites_in_stmts_with_local_pass(
     stmts: &mut Vec<Stmt>,
     producers: &HashMap<FuncId, ProducerInfo>,
     out_param_ids: &HashMap<FuncId, LocalId>,
+    outside_list: &HashSet<LocalId>,
     next_local: &mut LocalId,
     current_out: Option<LocalId>,
 ) {
@@ -52,7 +62,7 @@ pub fn rewrite_call_sites_in_stmts_with_local_pass(
         // Try the consumer-fuse pattern first: `let X = f(args);` followed
         // by `for(j) outer.push(X[j]);`.
         if let Some((consumed_steps, replacement)) =
-            try_consumer_fuse_pattern(&stmts[i..], producers, out_param_ids)
+            try_consumer_fuse_pattern(stmts, i, producers, out_param_ids, outside_list)
         {
             // Remove `consumed_steps` stmts starting at i, replace with
             // `replacement`.
@@ -91,6 +101,7 @@ pub fn rewrite_call_sites_in_stmts_with_local_pass(
                     then_branch,
                     producers,
                     out_param_ids,
+                    outside_list,
                     next_local,
                     current_out,
                 );
@@ -99,6 +110,7 @@ pub fn rewrite_call_sites_in_stmts_with_local_pass(
                         eb,
                         producers,
                         out_param_ids,
+                        outside_list,
                         next_local,
                         current_out,
                     );
@@ -109,6 +121,7 @@ pub fn rewrite_call_sites_in_stmts_with_local_pass(
                     body,
                     producers,
                     out_param_ids,
+                    outside_list,
                     next_local,
                     current_out,
                 );
@@ -118,6 +131,7 @@ pub fn rewrite_call_sites_in_stmts_with_local_pass(
                     body,
                     producers,
                     out_param_ids,
+                    outside_list,
                     next_local,
                     current_out,
                 );
@@ -132,6 +146,7 @@ pub fn rewrite_call_sites_in_stmts_with_local_pass(
                     body,
                     producers,
                     out_param_ids,
+                    outside_list,
                     next_local,
                     current_out,
                 );
@@ -140,6 +155,7 @@ pub fn rewrite_call_sites_in_stmts_with_local_pass(
                         &mut c.body,
                         producers,
                         out_param_ids,
+                        outside_list,
                         next_local,
                         current_out,
                     );
@@ -149,6 +165,7 @@ pub fn rewrite_call_sites_in_stmts_with_local_pass(
                         f,
                         producers,
                         out_param_ids,
+                        outside_list,
                         next_local,
                         current_out,
                     );
@@ -160,6 +177,7 @@ pub fn rewrite_call_sites_in_stmts_with_local_pass(
                         &mut c.body,
                         producers,
                         out_param_ids,
+                        outside_list,
                         next_local,
                         current_out,
                     );
@@ -174,6 +192,7 @@ pub fn rewrite_call_sites_in_stmts_with_local_pass(
                     &mut tmp,
                     producers,
                     out_param_ids,
+                    outside_list,
                     next_local,
                     current_out,
                 );
@@ -185,24 +204,25 @@ pub fn rewrite_call_sites_in_stmts_with_local_pass(
     }
 }
 
-/// Try to recognize the consumer-fuse pattern at `stmts[0..]`:
+/// Try to recognize the consumer-fuse pattern at `stmts[at..]`:
 ///
-///   stmts[0]: Stmt::Let { id: child, init: Some(Call { callee: FuncRef(f), args }) }
-///   stmts[1]: Stmt::For { for(j=0; j<child.length; j++) outer.push(child[j]); }
+///   stmts[at]: Stmt::Let { id: child, init: Some(Call { callee: FuncRef(f), args }) }
+///   stmts[at + 1]: Stmt::For { for(j=0; j<child.length; j++) outer.push(child[j]); }
 ///
-/// where `f` is a deforestable producer and `child` has no further
-/// uses after stmts[1].
+/// where `f` is a deforestable producer and `child` has no other use.
 ///
 /// Returns `Some((consumed_count, replacement_stmts))` where
 /// `consumed_count` is 2 (we replace both stmts) and the replacement
 /// is `[Stmt::Expr(Call { f, args ++ [outer] })]`.
 fn try_consumer_fuse_pattern(
     stmts: &[Stmt],
+    at: usize,
     producers: &HashMap<FuncId, ProducerInfo>,
     out_param_ids: &HashMap<FuncId, LocalId>,
+    outside_list: &HashSet<LocalId>,
 ) -> Option<(usize, Vec<Stmt>)> {
-    let (callee_id, outer_id) = match_consumer_fuse_pattern(stmts, producers)?;
-    let (call_args, type_args, call_offset) = match &stmts[0] {
+    let (callee_id, outer_id) = match_consumer_fuse_pattern(stmts, at, producers, outside_list)?;
+    let (call_args, type_args, call_offset) = match &stmts[at] {
         Stmt::Let {
             init:
                 Some(Expr::Call {
@@ -243,7 +263,7 @@ fn try_consumer_fuse_pattern(
 
 /// The MATCH half of [`try_consumer_fuse_pattern`], with no rewrite and no
 /// dependency on the out-param allocation. Returns `(producer, outer)` for the
-/// `let X = f(args); for (j) outer.push(X[j]);` shape at `stmts[0..]`.
+/// `let X = f(args); for (j) outer.push(X[j]);` shape at `stmts[at..]`.
 ///
 /// #8104: `run` needs this before it decides whether to transform anything at
 /// all, because the fuse is the ONLY call-site shape that removes work - the
@@ -252,12 +272,12 @@ fn try_consumer_fuse_pattern(
 /// about what a fuse site is.
 pub(super) fn match_consumer_fuse_pattern(
     stmts: &[Stmt],
+    at: usize,
     producers: &HashMap<FuncId, ProducerInfo>,
+    outside_list: &HashSet<LocalId>,
 ) -> Option<(FuncId, LocalId)> {
-    if stmts.len() < 2 {
-        return None;
-    }
-    let (child_id, callee_id) = match &stmts[0] {
+    let pair = stmts.get(at..at + 2)?;
+    let (child_id, callee_id) = match &pair[0] {
         Stmt::Let {
             id,
             init: Some(Expr::Call { callee, .. } | Expr::RegionCall { callee, .. }),
@@ -270,7 +290,7 @@ pub(super) fn match_consumer_fuse_pattern(
     };
 
     // Recognize: `for (let j = 0; j < child.length; j++) outer.push(child[j]);`
-    let outer_id = match &stmts[1] {
+    let outer_id = match &pair[1] {
         Stmt::For {
             init,
             condition,
@@ -280,15 +300,10 @@ pub(super) fn match_consumer_fuse_pattern(
         _ => return None,
     };
 
-    // `child` must not be referenced anywhere AFTER stmts[1].
-    let mut later_uses = false;
-    for s in &stmts[2..] {
-        if stmt_references_local(s, child_id) {
-            later_uses = true;
-            break;
-        }
-    }
-    if later_uses {
+    // The fuse drops `child`, so nothing else may read it: no other list, and
+    // no other statement of this one (an earlier closure included).
+    let uses = |stmts: &[Stmt]| count_list_occurrences(stmts).get(&child_id).copied();
+    if outside_list.contains(&child_id) || uses(stmts) != uses(pair) {
         return None;
     }
     Some((callee_id, outer_id))
@@ -525,16 +540,17 @@ fn try_rewrite_single_stmt(
 pub fn producers_with_fuse_sites(
     module: &Module,
     producers: &HashMap<FuncId, ProducerInfo>,
+    outside_list: &HashSet<LocalId>,
 ) -> HashSet<FuncId> {
     let mut fused: HashSet<FuncId> = HashSet::new();
-    scan_fuse_sites(&module.init, producers, &mut fused);
+    scan_fuse_sites(&module.init, producers, outside_list, &mut fused);
     for func in &module.functions {
-        scan_fuse_sites(&func.body, producers, &mut fused);
+        scan_fuse_sites(&func.body, producers, outside_list, &mut fused);
     }
     for class in &module.classes {
         if let Some(ctor) = &class.constructor {
             if !body_has_super(&ctor.body) {
-                scan_fuse_sites(&ctor.body, producers, &mut fused);
+                scan_fuse_sites(&ctor.body, producers, outside_list, &mut fused);
             }
         }
         for m in class
@@ -545,7 +561,7 @@ pub fn producers_with_fuse_sites(
             .chain(class.setters.iter().map(|(_, s)| s))
         {
             if !body_has_super(&m.body) {
-                scan_fuse_sites(&m.body, producers, &mut fused);
+                scan_fuse_sites(&m.body, producers, outside_list, &mut fused);
             }
         }
     }
@@ -558,10 +574,11 @@ pub fn producers_with_fuse_sites(
 fn scan_fuse_sites(
     stmts: &[Stmt],
     producers: &HashMap<FuncId, ProducerInfo>,
+    outside_list: &HashSet<LocalId>,
     fused: &mut HashSet<FuncId>,
 ) {
     for i in 0..stmts.len() {
-        if let Some((callee, _)) = match_consumer_fuse_pattern(&stmts[i..], producers) {
+        if let Some((callee, _)) = match_consumer_fuse_pattern(stmts, i, producers, outside_list) {
             fused.insert(callee);
         }
         match &stmts[i] {
@@ -570,16 +587,21 @@ fn scan_fuse_sites(
                 else_branch,
                 ..
             } => {
-                scan_fuse_sites(then_branch, producers, fused);
+                scan_fuse_sites(then_branch, producers, outside_list, fused);
                 if let Some(eb) = else_branch {
-                    scan_fuse_sites(eb, producers, fused);
+                    scan_fuse_sites(eb, producers, outside_list, fused);
                 }
             }
             Stmt::While { body, .. } | Stmt::DoWhile { body, .. } | Stmt::For { body, .. } => {
-                scan_fuse_sites(body, producers, fused);
+                scan_fuse_sites(body, producers, outside_list, fused);
             }
             Stmt::Labeled { body, .. } => {
-                scan_fuse_sites(std::slice::from_ref(body.as_ref()), producers, fused);
+                scan_fuse_sites(
+                    std::slice::from_ref(body.as_ref()),
+                    producers,
+                    outside_list,
+                    fused,
+                );
             }
             Stmt::Try {
                 body,
@@ -587,17 +609,17 @@ fn scan_fuse_sites(
                 finally,
                 ..
             } => {
-                scan_fuse_sites(body, producers, fused);
+                scan_fuse_sites(body, producers, outside_list, fused);
                 if let Some(c) = catch {
-                    scan_fuse_sites(&c.body, producers, fused);
+                    scan_fuse_sites(&c.body, producers, outside_list, fused);
                 }
                 if let Some(f) = finally {
-                    scan_fuse_sites(f, producers, fused);
+                    scan_fuse_sites(f, producers, outside_list, fused);
                 }
             }
             Stmt::Switch { cases, .. } => {
                 for case in cases {
-                    scan_fuse_sites(&case.body, producers, fused);
+                    scan_fuse_sites(&case.body, producers, outside_list, fused);
                 }
             }
             _ => {}

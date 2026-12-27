@@ -1,0 +1,1 @@
+A `case` that runs after an earlier one reads the functions, arrays and results that the earlier one declared, and a `var` read after its block does. They threw a `ReferenceError` when the declaration had been folded into its own `case`.
