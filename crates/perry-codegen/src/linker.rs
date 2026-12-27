@@ -897,6 +897,28 @@ pub fn compile_native_mode_object(
     )
 }
 
+/// Whether the processor that native files are compiled for has the CRC-32C
+/// instruction: the one `--march` names, else the baseline of the target.
+#[cfg(feature = "llvm-inprocess")]
+pub fn has_crc32c(target_triple: Option<&str>) -> Result<bool> {
+    let (effective_target, args) = native_plan_args(target_triple, false);
+    crate::inprocess::has_crc32c(&effective_target, &args)
+}
+
+#[cfg(not(feature = "llvm-inprocess"))]
+pub fn has_crc32c(_target_triple: Option<&str>) -> Result<bool> {
+    Ok(false)
+}
+
+#[cfg(all(test, feature = "llvm-inprocess"))]
+pub(crate) fn cpu_has_crc32c(triple: &str, cpu: &str) -> Result<bool> {
+    let args = match cpu {
+        "" => vec![],
+        cpu => vec![format!("-mcpu={cpu}")],
+    };
+    crate::inprocess::has_crc32c(triple, &args)
+}
+
 /// `compile_ll_to_object` with the temp root and the file-lifetime policy as
 /// arguments instead of process state.
 ///

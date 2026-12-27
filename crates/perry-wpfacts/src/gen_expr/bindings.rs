@@ -192,8 +192,7 @@ impl<'a> Gen<'a> {
                     false,
                 );
                 match fallback {
-                    perry_hir::WithSetFallback::Local(id)
-                    | perry_hir::WithSetFallback::SloppyImplicit(id) => {
+                    perry_hir::WithSetFallback::Local(id) => {
                         let l = self.local_write(mi, *id);
                         self.m.edge(v, l);
                         self.narrowed_write(mi, *id, v);

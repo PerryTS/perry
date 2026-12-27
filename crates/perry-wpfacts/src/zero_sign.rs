@@ -708,7 +708,7 @@ pub(crate) fn solve(m: &mut Model, copies: &crate::copies::Copies, slots: bool) 
         } else {
             nd.range = nd.range.strip();
             nd.set_zs_tol(true);
-            tolerated += (nd.prim & prim::NUM != 0) as u32;
+            tolerated += (nd.prim & prim::NUM != 0 && !nd.shared_relay()) as u32;
         }
     }
     tolerated

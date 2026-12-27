@@ -28,10 +28,7 @@ pub(super) unsafe fn identical_entry(map: *const MapHeader, key: f64) -> Option<
 /// normalization. None for a small map or any other key type.
 #[inline(always)]
 pub(super) unsafe fn indexed_string_entry(map: *const MapHeader, key: f64) -> Option<i32> {
-    let tag = key.to_bits() >> 48;
-    if (*map).used > SIDE_TABLE_THRESHOLD
-        && (tag == crate::value::SHORT_STRING_TAG >> 48 || tag == crate::value::STRING_TAG >> 48)
-    {
+    if (*map).used > SIDE_TABLE_THRESHOLD && crate::value::is_string_bits(key.to_bits()) {
         return Some(string_key::find_indexed(map, key.to_bits()));
     }
     None

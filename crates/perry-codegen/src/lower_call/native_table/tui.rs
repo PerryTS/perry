@@ -895,7 +895,7 @@ pub(super) const TUI_ROWS: &[NativeModSig] = &[
         has_receiver: true,
         method: "rawListeners",
         class_filter: None,
-        runtime: "js_readline_listeners",
+        runtime: "js_readline_raw_listeners",
         args: &[NA_STR],
         ret: NR_F64,
     },

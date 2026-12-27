@@ -762,9 +762,7 @@ pub(crate) fn with_set_fallback_local(e: &Expr) -> Option<u32> {
         return None;
     };
     match fallback {
-        perry_hir::WithSetFallback::Local(id) | perry_hir::WithSetFallback::SloppyImplicit(id) => {
-            Some(*id)
-        }
+        perry_hir::WithSetFallback::Local(id) => Some(*id),
         _ => None,
     }
 }

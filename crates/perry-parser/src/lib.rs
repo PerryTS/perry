@@ -969,14 +969,6 @@ fn normalize_swc_class_syntax(source: &str) -> String {
     normalize_swc_class_syntax_with_metadata(source).source
 }
 
-/// Utility to convert SWC span to our span type.
-///
-/// This is useful when processing SWC AST nodes and need to create
-/// diagnostics with proper span information.
-pub fn swc_span_to_span(swc_span: swc_common::Span, file_id: FileId) -> Span {
-    Span::new(file_id, swc_span.lo.0, swc_span.hi.0)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -87,9 +87,7 @@ pub use reviver::js_json_parse_with_reviver;
 /// allocation membership, which only the runtime can answer.
 pub use stringify::ptr_is_tracked_heap_object;
 pub use stringify_api::{
-    js_json_get_bool, js_json_get_number, js_json_get_string, js_json_is_valid, js_json_stringify,
-    js_json_stringify_bool, js_json_stringify_null, js_json_stringify_number,
-    js_json_stringify_string,
+    js_json_get_number, js_json_stringify, js_json_stringify_number, js_json_stringify_string,
 };
 
 // Crate-internal symbol surface — siblings reach these via `use super::*;`
@@ -328,7 +326,7 @@ pub(crate) const TAG_NULL: u64 = 0x7FFC_0000_0000_0002;
 pub(crate) const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
 pub(crate) const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
 pub(crate) const POINTER_TAG: u64 = 0x7FFD_0000_0000_0000;
-pub(crate) const STRING_TAG: u64 = 0x7FFF_0000_0000_0000;
+pub(crate) use crate::value::STRING_TAG;
 pub(crate) const BIGINT_TAG: u64 = 0x7FFA_0000_0000_0000;
 pub(crate) const POINTER_MASK: u64 = 0x0000_FFFF_FFFF_FFFF;
 

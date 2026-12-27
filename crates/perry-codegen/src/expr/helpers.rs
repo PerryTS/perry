@@ -234,6 +234,7 @@ pub(crate) fn emit_string_addref_if_heap_string(ctx: &mut FnCtx<'_>, value: &str
         let blk = ctx.block();
         let bits = blk.bitcast_double_to_i64(value);
         let tag = blk.and(I64, &bits, TAG_MASK_I64);
+        // Emitted inline for speed; `value/string_word.rs` is the runtime's copy.
         let not_string = blk.icmp_ne(I64, &tag, STRING_TAG_I64);
         blk.cond_br(&not_string, &done_label, &call_label);
     }

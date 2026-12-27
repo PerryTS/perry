@@ -393,21 +393,6 @@ impl RegexDiag {
         self.pat(pattern_addr, pattern, flags).news += 1;
     }
 
-    /// Record one lazy program build for a header.
-    pub fn note_build(
-        &mut self,
-        pattern_addr: usize,
-        pattern: &[u8],
-        flags: &str,
-        cache_hit: bool,
-    ) {
-        self.lazy_builds += 1;
-        if cache_hit {
-            self.lazy_cache_hits += 1;
-        }
-        self.pat(pattern_addr, pattern, flags).builds += 1;
-    }
-
     /// Record one exec-family call against a header's pattern.
     pub fn note_op(&mut self, pattern_addr: usize, pattern: &[u8], flags: &str, op: RegexOp) {
         let stat = self.pat(pattern_addr, pattern, flags);

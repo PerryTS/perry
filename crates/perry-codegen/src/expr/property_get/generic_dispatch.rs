@@ -662,6 +662,7 @@ pub(crate) fn lower_property_site_tail(
             let object_end = ctx.block().label.clone();
             ctx.block().br(&done_label);
             ctx.current_block = primitive_idx;
+            // Emitted inline for speed; `value/string_word.rs` is the runtime's copy.
             let is_string = ctx.block().icmp_eq(I64, &tag, "32767"); // 0x7FFF
             ctx.block().cond_br(&is_string, &string_label, &other_label);
             ctx.current_block = string_idx;

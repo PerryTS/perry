@@ -94,7 +94,7 @@ pub unsafe extern "C-unwind" fn js_method_call_slow_text(
         // Diagnostics: explain a probe decline (not a value the site chose
         // not to call itself).
         if super::layout_probe::diag_enabled()
-            && key_bits & crate::value::TAG_MASK == crate::value::STRING_TAG
+            && crate::value::is_heap_string_bits(key_bits)
             && super::layout_probe::perry_probe_get_value(
                 super::shapes::ordinary_dir_addr(),
                 recv.to_bits(),

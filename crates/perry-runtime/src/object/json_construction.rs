@@ -241,7 +241,8 @@ pub(crate) unsafe fn object_from_json_fields_preinstalled(
             // final layout and old-to-young pages are published below.
             slots.add(index).write(value);
             let tag = value.bits() & crate::value::TAG_MASK;
-            saw_pointer |= tag == crate::value::POINTER_TAG || tag == crate::value::STRING_TAG;
+            saw_pointer |=
+                tag == crate::value::POINTER_TAG || crate::value::is_heap_string_bits(value.bits());
         }
     }
     // Initialize only physical slack, not fields that we immediately replace.

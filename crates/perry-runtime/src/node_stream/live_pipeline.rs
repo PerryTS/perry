@@ -243,7 +243,8 @@ fn finish(state: &RuntimeHandle<'_>, error: Option<f64>) {
 
 /// `error.key` is the string `expected`.
 fn error_says(error: &RuntimeHandle<'_>, key: NamedStateKey, expected: &'static [u8]) -> bool {
-    object_ptr_from_value(error.get_nanbox_f64()).is_some()
+    // An `Error` is no `ObjectHeader`.
+    JSValue::from_bits(error.get_nanbox_u64()).is_pointer()
         && string_value_eq(key.read_value(error.get_nanbox_f64()), expected)
 }
 

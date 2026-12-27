@@ -1468,7 +1468,7 @@ impl<'a> RuntimeRootVisitor<'a> {
     pub fn visit_metadata_nanbox_f64_slot(&mut self, slot: &mut f64) -> bool {
         let bits = slot.to_bits();
         let tag = bits & TAG_MASK;
-        if !matches!(tag, POINTER_TAG | STRING_TAG | BIGINT_TAG) {
+        if !crate::value::is_heap_ref_bits(bits) {
             return false;
         }
         let addr = (bits & POINTER_MASK) as usize;
@@ -1675,9 +1675,8 @@ pub(super) fn mark_mutable_root_slots_step(
 
 #[inline]
 pub(super) fn shadow_slot_pointer_root(bits: u64) -> bool {
-    let tag = bits & TAG_MASK;
     let addr = bits & POINTER_MASK;
-    addr != 0 && (tag == POINTER_TAG || tag == STRING_TAG || tag == BIGINT_TAG)
+    addr != 0 && crate::value::is_heap_ref_bits(bits)
 }
 
 #[inline]

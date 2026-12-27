@@ -417,8 +417,7 @@ pub extern "C" fn js_array_clone(src: *const ArrayHeader) -> *mut ArrayHeader {
     // OR via the GC header's obj_type byte when the receiver arrived
     // as a raw pointer (e.g. through a typed-Any local).
     let is_string_src = {
-        let top16 = (src as u64) >> 48;
-        if top16 == 0x7FFF {
+        if crate::value::is_heap_string_bits(src as u64) {
             true
         } else if crate::value::addr_class::is_above_handle_band(raw_addr) {
             unsafe {

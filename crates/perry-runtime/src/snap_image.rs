@@ -228,10 +228,9 @@ impl Where {
         all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
     ))]
     fn val(&self, bits: u64) -> Result<Val, u64> {
-        use crate::value::{BIGINT_TAG, POINTER_MASK, POINTER_TAG, STRING_TAG, TAG_MASK};
-        let tag = bits & TAG_MASK;
+        use crate::value::POINTER_MASK;
         // Strip the NaN-box tag: the payload is what could be an address.
-        let (hi, bare, a) = if tag == POINTER_TAG || tag == STRING_TAG || tag == BIGINT_TAG {
+        let (hi, bare, a) = if crate::value::is_heap_ref_bits(bits) {
             ((bits >> 48) as u16, false, (bits & POINTER_MASK) as usize)
         } else {
             (0, true, bits as usize)
@@ -707,10 +706,9 @@ pub(crate) fn mark_live(
     roots: impl FnOnce(&mut dyn FnMut(u64)),
 ) -> Vec<usize> {
     use crate::gc::{GcHeader, GC_HEADER_SIZE};
-    use crate::value::{BIGINT_TAG, POINTER_MASK, POINTER_TAG, STRING_TAG, TAG_MASK};
+    use crate::value::POINTER_MASK;
     let cell_of = |hs: &[usize], bits: u64| -> Option<usize> {
-        let tag = bits & TAG_MASK;
-        let a = if tag == POINTER_TAG || tag == STRING_TAG || tag == BIGINT_TAG {
+        let a = if crate::value::is_heap_ref_bits(bits) {
             (bits & POINTER_MASK) as usize
         } else {
             bits as usize

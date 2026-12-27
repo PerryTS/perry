@@ -1042,10 +1042,7 @@ pub(crate) fn collect_written_suspended_loop_captures(
 fn with_fallback_id(e: &Expr) -> Option<LocalId> {
     match e {
         Expr::WithSet {
-            fallback:
-                WithSetFallback::Local(id)
-                | WithSetFallback::SloppyImplicit(id)
-                | WithSetFallback::ThrowConstAssignment(id),
+            fallback: WithSetFallback::Local(id) | WithSetFallback::ThrowConstAssignment(id),
             ..
         } => Some(*id),
         _ => None,

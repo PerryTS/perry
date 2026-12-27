@@ -310,9 +310,8 @@ pub(crate) fn register_class_parent_dynamic(
             // EventEmitter parent edge (`new X() instanceof EventEmitter`).
             //
             // #10798: `Stream` gets its OWN hop in the chain — the reserved id
-            // `instanceof/static_dispatch.rs` already uses to NAME 0xFFFF0070
-            // as "Stream" — rather than collapsing straight onto EventEmitter's
-            // id. `js_instanceof` walks the full class-id chain
+            // `instanceof/static_dispatch.rs` names "Stream" — rather than
+            // collapsing straight onto EventEmitter's id. `js_instanceof` walks the full class-id chain
             // (`subclass_of_builtin_reaches` / `class_chain_reaches`), so
             // registering `class_id -> CLASS_ID_STREAM -> CLASS_ID_EVENT_EMITTER`
             // keeps `instanceof EventEmitter` true transitively while making
@@ -326,7 +325,7 @@ pub(crate) fn register_class_parent_dynamic(
             match method.as_str() {
                 "EventEmitter" => edge(0xFFFF0076),
                 "Stream" => {
-                    const CLASS_ID_STREAM: u32 = 0xFFFF0070;
+                    const CLASS_ID_STREAM: u32 = crate::native_class_ids::STREAM_CLASS_ID;
                     const CLASS_ID_EVENT_EMITTER: u32 = 0xFFFF0076;
                     register_class(CLASS_ID_STREAM, CLASS_ID_EVENT_EMITTER);
                     edge(CLASS_ID_STREAM);

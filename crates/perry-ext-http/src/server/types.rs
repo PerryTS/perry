@@ -22,8 +22,6 @@ unsafe extern "C" {
     /// Must be called on the main thread. Defined in
     /// `crates/perry-runtime/src/symbol/properties.rs::js_handle_clear_side_tables`.
     pub fn js_handle_clear_side_tables(handle: i64);
-    pub fn js_promise_state(ptr: *mut Promise) -> i32;
-    pub fn js_promise_reason(ptr: *mut Promise) -> f64;
     pub fn js_json_stringify(value: f64, type_hint: u32) -> *mut StringHeader;
     /// Issue #1124 — returns 1 if `ptr` is a registered Buffer / Uint8Array
     /// in the runtime's BUFFER_REGISTRY (which is the only safe way to tell
@@ -377,12 +375,6 @@ pub(crate) fn read_string_header(ptr: *mut StringHeader) -> Option<String> {
 pub(crate) fn read_string_header_bytes(ptr: *mut StringHeader) -> Option<Vec<u8>> {
     let handle = unsafe { JsString::from_raw(ptr) };
     read_bytes(handle).map(<[u8]>::to_vec)
-}
-
-// _force_*_link: references js_promise_reason to force its link; nothing calls it
-#[allow(dead_code)]
-pub(crate) unsafe fn _force_promise_reason_link(p: *mut Promise) -> f64 {
-    unsafe { js_promise_reason(p) }
 }
 
 #[cfg(test)]

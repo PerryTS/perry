@@ -38,6 +38,19 @@ impl FdEntry {
         matches!(self, FdEntry::Embedded(_))
     }
 
+    /// node's `pread(2)`: the file stays where it stands.
+    pub(crate) fn read_at(&mut self, buf: &mut [u8], position: u64) -> io::Result<usize> {
+        #[cfg(unix)]
+        if let Some(file) = self.os_file() {
+            return std::os::unix::fs::FileExt::read_at(file, buf, position);
+        }
+        let stands = self.stream_position()?;
+        self.seek(SeekFrom::Start(position))?;
+        let read = self.read(buf);
+        self.seek(SeekFrom::Start(stands))?;
+        read
+    }
+
     /// Writes at `position`, or where the file stands without one.
     pub(crate) fn writer_at(&mut self, position: Option<u64>) -> WriterAt<'_> {
         WriterAt {

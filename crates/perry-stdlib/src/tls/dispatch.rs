@@ -117,6 +117,9 @@ pub fn should_dispatch_tls_handle(handle: i64, method: &str) -> bool {
     {
         return true;
     }
+    if matches!(method, "write" | "end") && flow::was_accepted(handle) {
+        return true;
+    }
     if is_tls_server_handle(handle) {
         return tls_server_method_name_static(method).is_some();
     }
@@ -201,6 +204,9 @@ pub unsafe fn dispatch_tls_handle(handle: i64, method: &str, args: &[f64]) -> f6
         }
     }
 
+    if matches!(method, "write" | "end") && flow::was_accepted(handle) {
+        return flow::after_close(handle, method, args);
+    }
     if is_tls_socket_handle(handle) {
         // Client TLSSockets returned by tls.connect are backed by perry-ext-net
         // (the only net provider since tokio lane L4). Keep their stream/event

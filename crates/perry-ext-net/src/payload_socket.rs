@@ -1102,6 +1102,39 @@ fn unopened_write_failure(owner: f64, callback: f64) {
     }
 }
 
+/// Node's `writeAfterFIN`: both sides of a socket without `allowHalfOpen` ended.
+fn ended_by_peer(owner: f64) -> f64 {
+    if p::own_get(owner, "allowHalfOpen").to_bits() != JsValue::FALSE.bits() {
+        return error("ERR_STREAM_WRITE_AFTER_END", "write after end");
+    }
+    let message = "This socket has been ended by the other party";
+    error("EPIPE", message)
+}
+
+/// The error of a `write()` on a closed socket, or of an `end()` with a chunk.
+fn closed_write_error(owner: f64, by_end: bool) -> f64 {
+    let scope = TransientRootScope::enter();
+    let owner = scope.root_nanbox(owner);
+    let last = LastFlow::of(state(owner.get()));
+    if !last.has(LastFlow::WRITE_ENDED) {
+        return error(
+            "ERR_STREAM_DESTROYED",
+            "Cannot call write after a stream was destroyed",
+        );
+    }
+    if last.has(LastFlow::READ_ENDED) && !by_end {
+        return ended_by_peer(owner.get());
+    }
+    error("ERR_STREAM_WRITE_AFTER_END", "write after end")
+}
+
+fn already_finished() -> f64 {
+    error(
+        "ERR_STREAM_ALREADY_FINISHED",
+        "Cannot call end after a stream was finished",
+    )
+}
+
 pub(crate) fn write(owner: f64, chunk: f64, encoding: f64, callback: f64) -> f64 {
     let scope = TransientRootScope::enter();
     let owner = scope.root_nanbox(owner);
@@ -1142,10 +1175,7 @@ pub(crate) fn write(owner: f64, chunk: f64, encoding: f64, callback: f64) -> f64
             // family without dereferencing a disposed payload.
             if unsafe { np::link_lifecycle(socket, &SOCKET) } == Ok(np::Lifecycle::Closed) {
                 if is_callback(callback.get()) {
-                    let error = error(
-                        "ERR_STREAM_DESTROYED",
-                        "Cannot call write after a stream was destroyed",
-                    );
+                    let error = closed_write_error(owner.get(), false);
                     events::queue_call(owner.get(), callback.get(), &[error]);
                 }
                 return f64::from_bits(JsValue::FALSE.bits());
@@ -1157,11 +1187,12 @@ pub(crate) fn write(owner: f64, chunk: f64, encoding: f64, callback: f64) -> f64
     let _account = p::AccountSocket(socket);
     // SAFETY: The preceding successful projection proves this payload is live; this access ends
     // before allocation or JS, and TLS results require a fresh generation check.
-    let (unopened, ended) = unsafe {
+    let (unopened, ended, read_ended) = unsafe {
         let fields = &(*window.payload).ext;
         (
             !fields.opened && !fields.connecting && fields.cork_depth == 0,
             fields.write_ended,
+            fields.read_end_emitted,
         )
     };
     if unopened {
@@ -1169,7 +1200,10 @@ pub(crate) fn write(owner: f64, chunk: f64, encoding: f64, callback: f64) -> f64
         return f64::from_bits(JsValue::FALSE.bits());
     }
     if ended {
-        let error = scope.root_nanbox(error("ERR_STREAM_WRITE_AFTER_END", "write after end"));
+        let error = scope.root_nanbox(match read_ended {
+            true => ended_by_peer(owner.get()),
+            false => error("ERR_STREAM_WRITE_AFTER_END", "write after end"),
+        });
         if is_callback(callback.get()) {
             events::queue_call(owner.get(), callback.get(), &[error.get()]);
         }
@@ -1394,11 +1428,21 @@ pub(crate) fn end(owner: f64, chunk: f64, encoding: f64, callback: f64) -> f64 {
     // SAFETY: This owner retains a stable cell on its agent; lifecycle lookup validates the family
     // without dereferencing a disposed payload.
     if unsafe { np::link_lifecycle(socket, &SOCKET) } == Ok(np::Lifecycle::Closed) {
+        let has_chunk = {
+            let chunk = JsValue::from_bits(chunk.get().to_bits());
+            !chunk.is_undefined() && !chunk.is_null()
+        };
         if is_callback(callback.get()) {
-            let error = error(
-                "ERR_STREAM_DESTROYED",
-                "Cannot call end after a stream was destroyed",
-            );
+            let error = if has_chunk {
+                closed_write_error(owner.get(), true)
+            } else if LastFlow::of(state(owner.get())).has(LastFlow::FINISHED) {
+                already_finished()
+            } else {
+                error(
+                    "ERR_STREAM_DESTROYED",
+                    "Cannot call end after a stream was destroyed",
+                )
+            };
             events::queue_call(owner.get(), callback.get(), &[error]);
         }
         return owner.get();
@@ -1431,7 +1475,7 @@ pub(crate) fn end(owner: f64, chunk: f64, encoding: f64, callback: f64) -> f64 {
     };
     if finished {
         if is_callback(callback.get()) {
-            events::queue_call(owner.get(), callback.get(), &[]);
+            events::queue_call(owner.get(), callback.get(), &[already_finished()]);
         }
         return owner.get();
     }

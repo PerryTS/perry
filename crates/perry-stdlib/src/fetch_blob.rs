@@ -284,7 +284,7 @@ pub unsafe extern "C" fn js_blob_from_raw_bytes_v1(
 
 /// `new File(parts, name, { endings, type, lastModified })` — same registry as
 /// Blob, with `name` / `last_modified_ms` populated so
-/// `js_file_name` / `js_file_last_modified` can read them back. The
+/// the instance's own reads find them. The
 /// returned handle is both `instanceof File` and `instanceof Blob` (same
 /// registry, distinguished by file metadata). File.prototype inherits the
 /// operations installed on Blob.prototype.
@@ -328,31 +328,6 @@ pub unsafe extern "C" fn js_file_new(
     handle_to_f64(alloc_blob(data))
 }
 
-/// `file.name` — empty string for plain Blob handles.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_file_name(handle: f64) -> *mut StringHeader {
-    let id = handle_id(handle);
-    let name = BLOB_REGISTRY
-        .lock()
-        .unwrap()
-        .get(&id)
-        .and_then(|b| b.file_name.clone())
-        .unwrap_or_default();
-    js_string_from_bytes(name.as_ptr(), name.len() as u32)
-}
-
-/// `file.lastModified` — Date-now-style timestamp; 0 for plain Blobs.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_file_last_modified(handle: f64) -> f64 {
-    let id = handle_id(handle);
-    BLOB_REGISTRY
-        .lock()
-        .unwrap()
-        .get(&id)
-        .and_then(|b| b.last_modified_ms)
-        .unwrap_or(0.0)
-}
-
 /// `URL.createObjectURL(blob)` — register the Blob handle under a
 /// fresh `blob:nodedata:<uuid-shaped-id>` URL and return the URL string.
 #[unsafe(no_mangle)]
@@ -378,7 +353,7 @@ pub unsafe extern "C" fn js_url_create_object_url(blob_handle: f64) -> *mut Stri
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_url_revoke_object_url(url: f64) {
     let bits = url.to_bits();
-    if (bits >> 48) != 0x7FFF {
+    if !perry_runtime::value::is_heap_string_bits(bits) {
         return;
     }
     let p = (bits & 0x0000_FFFF_FFFF_FFFF) as *const StringHeader;

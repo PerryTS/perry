@@ -1,0 +1,1 @@
+- `perry dev` rebuilds after a type-only edit are much cheaper: an object rests on the type aliases and enum members its module asked about, not on those of the whole program, so a new alias or enum member no longer lowers every module again.

@@ -106,7 +106,6 @@ pub(crate) const SHORT_STRING_LEN_SHIFT: u64 = 40;
 // tag.
 pub(crate) const SHORT_STRING_LEN_MASK: u64 = 0x0000_FF00_0000_0000;
 // Data bytes at bits 0..=39 (5 bytes, byte indices 0..=4 from LSB).
-pub(crate) const SHORT_STRING_DATA_MASK: u64 = 0x0000_00FF_FFFF_FFFF;
 pub const SHORT_STRING_MAX_LEN: usize = 5;
 
 /// BigInt pointer tag: 0x7FFA_XXXX_XXXX_XXXX (48 bits for bigint pointer)

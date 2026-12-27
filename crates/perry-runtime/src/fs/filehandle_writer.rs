@@ -1,8 +1,8 @@
 //! `FileHandle.writer()`: node's `stream/iter` Writer over a file handle.
 //!
-//! A write is done when its method returns, so the writer never has one in
-//! flight: node's `closing` state and the `false` of a sync method beside an
-//! asynchronous write do not arise.
+//! A write is done when its method returns, but it counts as pending until a
+//! microtask later, just before the program can see its promise settle: beside
+//! it the sync methods refuse, and `end()` leaves the writer closing.
 
 use super::*;
 use std::io::Write;
@@ -16,6 +16,8 @@ struct WriterState {
     remaining: Option<u64>,
     sync_threshold: usize,
     written: u64,
+    /// Asynchronous operations whose promises the program cannot have seen settle.
+    pending: u32,
     phase: Phase,
 }
 
@@ -37,6 +39,7 @@ enum Slot {
     Remaining,
     SyncThreshold,
     Written,
+    Pending,
     Phase,
     Reason,
     Count,
@@ -58,6 +61,7 @@ impl WriterState {
             optional(self.remaining),
             self.sync_threshold as f64,
             self.written as f64,
+            f64::from(self.pending),
             phase,
             reason,
         ]
@@ -74,6 +78,7 @@ impl WriterState {
             remaining: optional(slot(Slot::Remaining)),
             sync_threshold: slot(Slot::SyncThreshold) as usize,
             written: slot(Slot::Written) as u64,
+            pending: slot(Slot::Pending) as u32,
             phase: match slot(Slot::Phase) {
                 0.0 => Phase::Open,
                 1.0 => Phase::Ended,
@@ -195,6 +200,25 @@ fn chunks_len(chunks: &[f64]) -> u64 {
     })
 }
 
+/// Counts an asynchronous operation until the next microtask.
+fn begin_pending(closure: *const ClosureHeader) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let state = crate::closure::js_closure_get_capture_f64(closure, 0);
+    let state = scope.root_nanbox_f64(state);
+    with_writer(closure, |state| state.pending += 1);
+    let info = crate::fn_info!(writer_settled, 0; with_declared(0));
+    let settled = crate::closure::js_closure_alloc(info, 1);
+    crate::closure::js_closure_set_capture_f64(settled, 0, state.get_nanbox_f64());
+    crate::builtins::js_queue_microtask(settled as i64);
+}
+
+extern "C" fn writer_settled(closure: *const ClosureHeader, _this: crate::closure::JsThis) -> f64 {
+    with_writer(closure, |state| {
+        state.pending = state.pending.saturating_sub(1)
+    });
+    undefined_value()
+}
+
 /// `write()` and `writev()`, once their arguments are converted.
 fn write_async(
     closure: *const ClosureHeader,
@@ -202,10 +226,14 @@ fn write_async(
     aborted: Option<f64>,
     name: &str,
 ) -> f64 {
-    match with_writer(closure, |state| state.phase) {
+    let (phase, pending) = with_writer(closure, |state| (state.phase, state.pending));
+    match phase {
         Phase::Failed(reason) => return promise_rejected_fs(reason),
         Phase::Ended => {
-            let message = "Invalid state: The writer is closed";
+            let message = match pending {
+                0 => "Invalid state: The writer is closed",
+                _ => "Invalid state: The writer is closing",
+            };
             let error = crate::error::CoreError::with_code(message, "ERR_INVALID_STATE", 1);
             return promise_rejected_fs(error.value());
         }
@@ -229,7 +257,13 @@ fn write_async(
         result.map_err(Ok)
     });
     let error = match result {
-        Ok(()) => return promise_undefined_fs(),
+        Ok(()) => {
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let closure = scope.root_raw_const_ptr(closure);
+            let written = scope.root_nanbox_f64(promise_undefined_fs());
+            closure.with_const_ptr(begin_pending);
+            return written.get_nanbox_f64();
+        }
         Err(Ok(err)) => unsafe { fs_error_no_path(&err, "write") },
         Err(Err(remaining)) => {
             let message = format!(
@@ -248,6 +282,7 @@ fn write_sync(closure: *const ClosureHeader, chunks: &[f64]) -> f64 {
     let len = chunks_len(chunks);
     let failed = with_writer(closure, |state| {
         let refused = !matches!(state.phase, Phase::Open)
+            || state.pending != 0
             || len > state.sync_threshold as u64
             || state.remaining.is_some_and(|remaining| len > remaining);
         if refused {
@@ -283,6 +318,7 @@ fn finish(closure: *const ClosureHeader, phase: Phase) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let handle = scope.root_nanbox_f64(handle);
     set_filehandle_bool_field(handle.get_nanbox_f64(), FILEHANDLE_LOCKED, false);
+    release_writer(fd);
     maybe_close_iter_handle(auto_close.then(|| (fd, handle.get_nanbox_f64())));
 }
 
@@ -368,10 +404,15 @@ extern "C" fn writer_end_impl(
             (Phase::Failed(reason), _) | (Phase::Open, Some(reason)) => {
                 return promise_rejected_fs(reason)
             }
-            (Phase::Open, None) => finish(closure, Phase::Ended),
-            (Phase::Ended, _) => {}
+            (Phase::Open, None) => {}
+            (Phase::Ended, _) => return promise_value_fs(written as f64),
         }
-        promise_value_fs(written as f64)
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let closure = scope.root_raw_const_ptr(closure);
+        closure.with_const_ptr(|closure| finish(closure, Phase::Ended));
+        let ended = scope.root_nanbox_f64(promise_value_fs(written as f64));
+        closure.with_const_ptr(begin_pending);
+        ended.get_nanbox_f64()
     })
 }
 
@@ -379,9 +420,11 @@ extern "C" fn writer_end_sync_impl(
     closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
 ) -> f64 {
-    let (phase, written) = with_writer(closure, |state| (state.phase, state.written));
+    let state = |state: &mut WriterState| (state.phase, state.written, state.pending);
+    let (phase, written, pending) = with_writer(closure, state);
     match phase {
         Phase::Failed(_) => return -1.0,
+        _ if pending != 0 => return -1.0,
         Phase::Open => finish(closure, Phase::Ended),
         Phase::Ended => {}
     }
@@ -425,9 +468,13 @@ pub(crate) extern "C" fn filehandle_writer_impl(
     if fd < 0 || !fd_is_registered(fd) {
         throw_filehandle_invalid_state("Invalid state: The FileHandle is closed");
     }
+    if is_closing(fd) {
+        throw_filehandle_invalid_state("Invalid state: The FileHandle is closing");
+    }
     throw_if_locked(handle.get_nanbox_f64());
     let options = parse_stream_iter_options(options);
     set_filehandle_bool_field(handle.get_nanbox_f64(), FILEHANDLE_LOCKED, true);
+    hold_for_writer(fd);
     let state = WriterState {
         fd,
         handle: handle.get_nanbox_f64(),
@@ -436,6 +483,7 @@ pub(crate) extern "C" fn filehandle_writer_impl(
         remaining: options.limit,
         sync_threshold: options.chunk_size,
         written: 0,
+        pending: 0,
         phase: Phase::Open,
     };
     let slots = state.slots();
@@ -512,6 +560,7 @@ mod tests {
             remaining: Some(5),
             sync_threshold: 128,
             written: 0,
+            pending: 0,
             phase: Phase::Open,
         };
         let slots = state.slots();

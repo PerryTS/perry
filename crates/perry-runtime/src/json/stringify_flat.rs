@@ -146,7 +146,7 @@ unsafe fn string_piece_for<const KEY: bool>(bits: u64) -> Option<Piece> {
         }
     }
     let escaped = super::simd::short_string_needs_escape(bytes);
-    let heap = bits & crate::value::TAG_MASK == STRING_TAG;
+    let heap = crate::value::is_heap_string_bits(bits);
     let units = if heap {
         (*((bits & POINTER_MASK) as *const StringHeader)).utf16_len
     } else {
@@ -180,7 +180,7 @@ pub(super) unsafe fn scalar_piece(bits: u64) -> Option<Piece> {
         _ => {}
     }
     match bits & crate::value::TAG_MASK {
-        STRING_TAG | crate::value::SHORT_STRING_TAG => return string_piece(bits),
+        _ if crate::value::is_string_bits(bits) => return string_piece(bits),
         POINTER_TAG | BIGINT_TAG | crate::value::HANDLE_TAG => return None,
         _ => {}
     }
@@ -383,7 +383,7 @@ unsafe fn emit_one_field_object(obj: *const crate::ObjectHeader) -> Option<JSVal
 /// a string-producing mutation creates a new header without the flag.
 #[inline]
 unsafe fn parsed_plain_string_piece(bits: u64) -> Option<Piece> {
-    if bits & crate::value::TAG_MASK != STRING_TAG {
+    if !crate::value::is_heap_string_bits(bits) {
         return None;
     }
     let mut scratch = [0; crate::value::SHORT_STRING_MAX_LEN];

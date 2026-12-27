@@ -305,7 +305,7 @@ fn describe_dispatch_receiver(recv: f64) -> String {
             None => format!("class-ref (id {})", cid),
         };
     }
-    if top16 == 0x7FFF || top16 == 0x7FF9 {
+    if crate::value::is_string_bits(bits) {
         return "string".to_string();
     }
     if top16 == 0x7FFD {
@@ -432,11 +432,6 @@ pub unsafe extern "C" fn js_compression_stream_new() -> f64 {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_decompression_stream_new() -> f64 {
     text_encoding_stream_new(b"DecompressionStream", CLASS_ID_DECOMPRESSION_STREAM)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_text_encoding_stream_new() -> f64 {
-    js_text_encoder_stream_new()
 }
 
 #[cfg(test)]

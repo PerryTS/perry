@@ -731,22 +731,6 @@
    "why": "Code address of the stdlib reader.read callback registered by js_register_stream_consumer_callbacks (consumers.rs:125); function pointer."
   },
   {
-   "file": "crates/perry-stdlib/src/framework/server.rs",
-   "names": [
-    "QUEUES"
-   ],
-   "verdict": "no_heap_address",
-   "why": "listener id -> VecDeque<PendingRequest>; PendingRequest holds Rust-owned method/path/headers/body plus conn_id/seq ids from perry-http-server's process-global id domain (listeners()/conns() are process-global maps)."
-  },
-  {
-   "file": "crates/perry-stdlib/src/framework/server.rs",
-   "names": [
-    "PENDING_RESPONSES"
-   ],
-   "verdict": "no_heap_address",
-   "why": "Request id -> ResponseSlot {conn_id, seq}, plain ids into perry-http-server's process-global conns table; no heap addresses."
-  },
-  {
    "file": "crates/perry-runtime/src/builtins/console.rs",
    "names": [
     "CONSOLE_LOG_SINGLETON"

@@ -551,7 +551,7 @@ unsafe fn own_keys_why(n: *mut ChainNode, out: &mut Vec<OwnKey>) -> u8 {
                     loc: pos,
                     load,
                     act,
-                    enumerable: kb & TAG_MASK == STRING_TAG
+                    enumerable: crate::value::is_heap_string_bits(kb)
                         && ((*r).summary() & crate::object::key_attrs::SUMMARY_NON_ENUMERABLE == 0
                             || crate::object::key_attrs::keys_entry(
                                 (*r).keys as usize as *const crate::array::ArrayHeader,

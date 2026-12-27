@@ -95,13 +95,13 @@
   "crates/perry-runtime/src/arena/alloc_life.rs::ON": {
     "claim": "Reviewed 2026-11-15: a lexical name collision, not a reader. This private allocation-census switch (alloc_life.rs has no test module) is asserted by no test; the hits are the words \"ON\" inside assertion messages in error_stack_frames.rs and probe_dispatch_tests.rs. Re-audited 2026-11-16 against f30c7abe28 (#14760): the diff routes the header read through addr_class::try_read_gc_header; ON and SHAPE_SHARED are untouched and still asserted by no test.",
     "source_sha256": {
-      "crates/perry-runtime/src/arena/alloc_life.rs": "55b0fe2e4c43804838c8508ae7eeac6fd5399625433140fd785980a0f68b841b"
+      "crates/perry-runtime/src/arena/alloc_life.rs": "cb1e236fe4e831394af024598e8fe748a3928635b6a764451a832b06fdb060db"
     }
   },
   "crates/perry-runtime/src/arena/alloc_life.rs::SHAPE_SHARED": {
     "claim": "Reviewed 2026-11-15: a lexical name collision, not a reader. This private census counter (alloc_life.rs has no test module) is asserted by no test; the hit is the text \"SHAPE_SHARED\" in an assertion message of canonical_keys_tests.rs, which tests GC_FLAG_SHAPE_SHARED on a header. Re-audited 2026-11-16 against f30c7abe28 (#14760): the diff routes the header read through addr_class::try_read_gc_header; ON and SHAPE_SHARED are untouched and still asserted by no test.",
     "source_sha256": {
-      "crates/perry-runtime/src/arena/alloc_life.rs": "55b0fe2e4c43804838c8508ae7eeac6fd5399625433140fd785980a0f68b841b"
+      "crates/perry-runtime/src/arena/alloc_life.rs": "cb1e236fe4e831394af024598e8fe748a3928635b6a764451a832b06fdb060db"
     }
   },
   "crates/perry-runtime/src/external_family.rs::INFO": {

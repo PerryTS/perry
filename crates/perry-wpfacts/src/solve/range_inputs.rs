@@ -78,7 +78,11 @@ pub(crate) fn grow_crange(node: &mut Node, iv: Iv) -> bool {
     }
     node.csteps = node.csteps.saturating_add(1);
     node.crange = crate::model::range::CodeIv::from(
-        if joined.is_top() || node.csteps <= crate::model::range::WIDEN_STEPS {
+        if joined.is_top()
+            || node.csteps <= crate::model::range::WIDEN_STEPS
+            // A shared relay widens nothing of its own (`Node::relay`).
+            || node.shared_relay()
+        {
             joined
         } else if joined.within(crate::model::range::CHAR_ANY) {
             crate::model::range::CHAR_ANY

@@ -1900,6 +1900,7 @@ fn lower_unguarded(
                     let blk = ctx.block();
                     let idx_bits = blk.bitcast_double_to_i64(&idx_box);
                     let top16 = blk.lshr(I64, &idx_bits, "48");
+                    // Emitted inline for speed; `value/string_word.rs` is the runtime's copy.
                     // STRING_TAG (0x7FFF) heap pointer + SHORT_STRING_TAG (0x7FF9) SSO.
                     // See IndexGet path comment / issue #434 for the SSO rationale.
                     let is_str_tag_heap = blk.icmp_eq(I64, &top16, "32767");

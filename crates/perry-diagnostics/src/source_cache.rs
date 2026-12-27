@@ -145,17 +145,6 @@ impl SourceCache {
         self.files.get(&id)
     }
 
-    /// Get a source file by path.
-    pub fn get_file_by_path(&self, path: impl AsRef<Path>) -> Option<&SourceFile> {
-        let id = self.path_to_id.get(path.as_ref())?;
-        self.files.get(id)
-    }
-
-    /// Get the FileId for a path, if it exists.
-    pub fn get_id(&self, path: impl AsRef<Path>) -> Option<FileId> {
-        self.path_to_id.get(path.as_ref()).copied()
-    }
-
     /// Resolve a span to a Location with file path, line, and column.
     pub fn location(&self, span: Span) -> Option<Location> {
         if span.is_dummy() {

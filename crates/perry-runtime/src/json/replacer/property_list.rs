@@ -327,12 +327,11 @@ fn collect_property_list_keys<K: Clone + Eq + std::hash::Hash>(
 /// other types (booleans, null, plain objects, symbols, …) are skipped.
 pub(super) unsafe fn json_property_list_key(elem: f64) -> Option<Vec<u8>> {
     let bits = elem.to_bits();
-    let tag = bits & 0xFFFF_0000_0000_0000;
-    if tag == STRING_TAG {
+    if crate::value::is_heap_string_bits(bits) {
         let str_ptr = (bits & POINTER_MASK) as *const StringHeader;
         return bytes_from_header(str_ptr).map(<[u8]>::to_vec);
     }
-    if tag == crate::value::SHORT_STRING_TAG {
+    if crate::value::is_short_string_bits(bits) {
         let jsval = JSValue::from_bits(bits);
         let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
         let n = jsval.short_string_to_buf(&mut scratch);
