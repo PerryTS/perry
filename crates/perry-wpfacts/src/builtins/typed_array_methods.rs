@@ -141,6 +141,24 @@ fn fresh(m: &mut Model, call: CallId) -> Tok {
     typed_result(m, call, out)
 }
 
+/// The default result of `map` / `filter` on receiver `t` (23.2.3.10,
+/// 23.2.3.22: TypedArraySpeciesCreate). A Buffer's is a Buffer: node's
+/// species is `Buffer`, and the runtime keeps the receiver's brand
+/// (typed_array_proto_thunks.rs `uint8_alloc_keep_brand`). `with`, `toSorted`
+/// and `toReversed` (TypedArrayCreateSameType) make a plain `Uint8Array`
+/// (`uint8_alloc_same_type`): [`fresh`].
+fn fresh_species(m: &mut Model, call: CallId, t: Tok) -> Tok {
+    let buffer = matches!(m.toks[t as usize], TokKind::Obj(tm, _)
+        if matches!(m.tmpls[tm as usize].kind, TmplKind::BObj { what: "Buffer", .. }));
+    let what = if buffer && !m.ta_member_off("1b") {
+        "Buffer"
+    } else {
+        "TypedArray"
+    };
+    let out = site_tmpl(m, call, what);
+    typed_result(m, call, out)
+}
+
 /// A typed array of the same memory as the receiver (`subarray`, 23.2.3.29):
 /// its [[ViewedArrayBuffer]] is the receiver's.
 fn same_memory(m: &mut Model, call: CallId, recv: NodeId) -> Tok {
@@ -291,7 +309,7 @@ pub(super) fn method(m: &mut Model, t: Tok, name: &str, call: CallId) -> bool {
             }
             match name {
                 "map" | "filter" => {
-                    fresh(m, call);
+                    fresh_species(m, call, t);
                     species(m, t, call, vec![num], ArgList::Complete);
                 }
                 "forEach" => ret_prim(m, call, prim::UNDEF),
