@@ -861,6 +861,7 @@ impl Model {
             proto_checked: false,
             proto_of: None,
             in_loop: None,
+            run_own: Default::default(),
             define_attrs: None,
         });
         id
@@ -884,6 +885,7 @@ impl Model {
             proto_checked: false,
             proto_of: None,
             in_loop: None,
+            run_own: Default::default(),
             define_attrs: None,
         });
         id

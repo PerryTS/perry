@@ -70,6 +70,11 @@ impl<'a> Gen<'a> {
                     }
                 }
                 let owner = self.phase_owner(fx, e, target);
+                // R-RUN-OWN: the store may reach either object.
+                let run_own = match self.run_own(fx, target) {
+                    own if own == self.run_own(fx, receiver) => own,
+                    _ => RunOwn::No,
+                };
                 // Rule R-IDX-SELF: `a[i] = f(a[i])`.
                 let idx_self = self.idx_self_form(fx, target, receiver, key, value, v);
                 if let Some(kp) = self.for_in_key_of(fx.module, key) {
@@ -140,6 +145,7 @@ impl<'a> Gen<'a> {
                                 what.into(),
                                 owner,
                                 Some(k),
+                                run_own,
                             );
                         }
                     }
@@ -158,6 +164,7 @@ impl<'a> Gen<'a> {
                         let site = self.store_site(fx.module, fx.f, what.into(), owner, false);
                         self.mark_fn_phase(fx, e, target, site);
                         self.m.stores[site as usize].key_value = Some(k);
+                        self.m.stores[site as usize].run_own = run_own;
                         if idx_self {
                             self.m.idx_self.sites.insert(site);
                         }

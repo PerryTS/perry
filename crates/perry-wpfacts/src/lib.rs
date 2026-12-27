@@ -667,6 +667,14 @@ fn generate<'a>(
             }
         }
     }
+    g.m.run_own_sabotage = match cfg.sabotage.as_deref() {
+        Some("runown-once") => crate::model::RunOwnSabotage::Once,
+        Some("runown-first") => crate::model::RunOwnSabotage::First,
+        Some("runown-written") => crate::model::RunOwnSabotage::Written,
+        Some("runown-record") => crate::model::RunOwnSabotage::Record,
+        Some("runown-other") => crate::model::RunOwnSabotage::Other,
+        _ => crate::model::RunOwnSabotage::None,
+    };
     g.m.range_sabotage = cfg.sabotage.as_deref() == Some("range");
     g.m.rerun_sabotage = cfg.sabotage.as_deref() == Some("rerunlists");
     g.m.guard_once_sabotage = match cfg.sabotage.as_deref() {

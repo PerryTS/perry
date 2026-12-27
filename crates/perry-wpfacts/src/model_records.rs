@@ -836,11 +836,44 @@ pub struct StoreSite {
     /// body walk ordered (a birth definition, a replay, a parameter
     /// default, a synthetic store); it is never an ordered writer.
     pub in_loop: Option<bool>,
+    /// R-RUN-OWN: whether the object stored into was born in the same run
+    /// of `func` (a CommonJS body the runtime may run again).
+    pub run_own: RunOwn,
     /// Rule BD-A: the birth store of a constructor's literal-descriptor
     /// define (`CtorPhase::birth_defines`), with the key's attribute entry
     /// (`perry_abi::LAYOUT_KEY_*`): it creates the key, runs no setter, and
     /// a non-enumerable one makes no for-in key.
     pub define_attrs: Option<u8>,
+}
+
+/// Whether a store's receiver was born in the run that stores
+/// (R-RUN-OWN, `gen::run_own`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RunOwn {
+    #[default]
+    No,
+    /// A local of the run that holds an object born in it.
+    Run,
+    /// The value a literal of this template, born in the run, was born with
+    /// under this key: while nothing writes the key after the birth.
+    Kept(TmplId, Atom),
+}
+
+/// `PERRY_FACTS_SABOTAGE=runown-<x>`: what R-RUN-OWN leaves out.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RunOwnSabotage {
+    #[default]
+    None,
+    /// A body with reload counts as once.
+    Once,
+    /// Only the first key's store must be run-own.
+    First,
+    /// A local written again counts as run-own.
+    Written,
+    /// The writers of the record's `exports` are not asked.
+    Record,
+    /// A body with reload is ordered against another module.
+    Other,
 }
 
 #[derive(Default, Clone, Debug)]
