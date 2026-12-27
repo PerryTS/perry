@@ -366,7 +366,9 @@ pub(crate) unsafe fn object_get_to_json(ptr: *const u8) -> ToJson<*const u8> {
     );
     // The user callback may have installed/removed `Object.prototype.toJSON`.
     invalidate_object_proto_tojson_state();
-    ToJson::Called(result)
+    ToJson::Called(f64::from_bits(crate::value::flat_string_bits(
+        result.to_bits(),
+    )))
 }
 
 /// Check if an array has a callable `toJSON` method. An own expando lives in
@@ -431,7 +433,9 @@ pub(crate) unsafe fn array_get_to_json(
     );
     // The user callback may have installed/removed `Object.prototype.toJSON`.
     invalidate_object_proto_tojson_state();
-    ToJson::Called(result)
+    ToJson::Called(f64::from_bits(crate::value::flat_string_bits(
+        result.to_bits(),
+    )))
 }
 
 /// The primitive a boxed primitive wrapper serializes as, read from the

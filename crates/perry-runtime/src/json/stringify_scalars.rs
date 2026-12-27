@@ -209,7 +209,9 @@ pub(crate) unsafe fn bigint_apply_to_json(value: f64) -> Option<f64> {
     );
     // The user callback may have installed/removed `Object.prototype.toJSON`.
     invalidate_object_proto_tojson_state();
-    Some(result)
+    Some(f64::from_bits(crate::value::flat_string_bits(
+        result.to_bits(),
+    )))
 }
 
 /// Serialize a BigInt: apply `BigInt.prototype.toJSON` if present, else throw a

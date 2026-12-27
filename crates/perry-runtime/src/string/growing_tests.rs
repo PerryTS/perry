@@ -251,3 +251,35 @@ fn a_reader_that_masks_the_word_never_sees_it() {
     );
     assert!(crate::closure::extract_closure_ptr(a).is_null());
 }
+
+extern "C" fn grown_to_json(
+    _: *const crate::closure::ClosureHeader,
+    _: crate::closure::JsThis,
+    _key: f64,
+) -> f64 {
+    grown(&["custom", ":nested"])
+}
+
+/// The writers take the bits of a `toJSON` result as they come.
+#[test]
+fn a_to_json_result_that_grows_is_written_as_text() {
+    let _no_gc = crate::gc::GcSuppressScope::new();
+    let object = |key: &[u8], value: f64| {
+        let object = crate::object::js_object_alloc(0, 0);
+        crate::object::js_object_set_field_by_name(
+            object,
+            crate::string::canonical_key(key),
+            value,
+        );
+        crate::value::js_nanbox_pointer(object as i64)
+    };
+    let to_json = crate::closure::js_closure_alloc(crate::fn_info!(grown_to_json, 1), 0);
+    let inner = object(b"toJSON", crate::value::js_nanbox_pointer(to_json as i64));
+    let outer = object(b"nested", inner);
+    let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+    let out = unsafe { crate::json::js_json_stringify_full(outer, undefined, undefined) };
+    assert_eq!(
+        text(f64::from_bits(out as u64)),
+        "{\"nested\":\"custom:nested\"}"
+    );
+}
