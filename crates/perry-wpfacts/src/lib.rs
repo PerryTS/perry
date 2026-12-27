@@ -349,6 +349,12 @@ pub struct Stats {
     /// were one edge into a relay.
     pub store_relays: u64,
     pub store_relay_uses: u64,
+    /// Rule R-SHARED-RELAY for reads: relays made, and applications of a
+    /// read whose own-field edges were one edge out of a relay.
+    pub load_relays: u64,
+    pub load_relay_uses: u64,
+    /// Of those, by an application that covered a part of its set.
+    pub load_relay_part_uses: u64,
     /// Closure contexts made (design §14.2).
     pub contexts: u64,
     /// Rule REQLIT: summary runs of one Number literal.
@@ -788,6 +794,15 @@ fn generate<'a>(
         Some("storerelay-noregion") => 6,
         Some("storerelay-nosite") => 7,
         Some("storerelay-held") => 8,
+        _ => 0,
+    };
+    g.m.load_relay_sabotage = match cfg.sabotage.as_deref() {
+        Some("loadrelay") => 1,
+        Some("loadrelay-noconfirm") => 2,
+        Some("loadrelay-nocheck") => 3,
+        Some("loadrelay-nolate") => 4,
+        Some("loadrelay-noclause") => 5,
+        Some("loadrelay-held") => 6,
         _ => 0,
     };
     g.m.desckey_sabotage = cfg.sabotage.as_deref() == Some("desckey");
@@ -2002,6 +2017,9 @@ fn compute_act<'a>(
         solver_calls: g.m.solver_made,
         store_relays: g.m.store_relay_made,
         store_relay_uses: g.m.store_relay_uses,
+        load_relays: g.m.load_relay_made,
+        load_relay_uses: g.m.load_relay_uses,
+        load_relay_part_uses: g.m.load_relay_part_uses,
         contexts: g.m.sum.ctx_nodes.len() as u64,
         num_runs: g
             .m

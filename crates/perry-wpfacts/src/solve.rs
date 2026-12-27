@@ -53,6 +53,7 @@ pub(crate) mod proxy;
 
 #[path = "solve/store.rs"]
 mod store;
+mod load_relay;
 mod store_relay;
 mod typed_stores;
 

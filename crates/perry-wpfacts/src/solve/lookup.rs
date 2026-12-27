@@ -402,10 +402,16 @@ impl Model {
             true => m.defined_from(src, dst),
             false => m.edge(src, dst),
         };
+        // The own field of an ordinary object: rule R-SHARED-RELAY
+        // (`solve/load_relay.rs`).
+        let own_field = |m: &mut Self, src: NodeId| match closed {
+            true => m.defined_from(src, dst),
+            false => m.load_relay_edge(origin, t, key, src, dst),
+        };
         match key {
             Key::Named(a) if stop => {
                 let f = self.field_r(t, a);
-                own(self, f);
+                own_field(self, f);
                 self.note_own_stopped(origin, t, a, ChainAct::Load(dst, self.read_region()));
                 return;
             }
@@ -424,12 +430,12 @@ impl Model {
                 }
                 None => {
                     let f = self.field_r(t, a);
-                    own(self, f);
+                    own_field(self, f);
                 }
             },
             Key::Any(_) => {
                 let all = self.key_fields(t, key);
-                own(self, all);
+                own_field(self, all);
             }
         }
         // A private field is the object's own: its read consults no
