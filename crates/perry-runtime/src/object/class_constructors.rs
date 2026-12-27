@@ -1174,58 +1174,6 @@ pub(crate) unsafe fn run_class_constructor_on_this_flat(
     undef
 }
 
-/// Append the spread of `value` to `target` (array handle), handling BOTH
-/// real arrays AND array-likes (Perry's `arguments` object is an
-/// ObjectHeader with "0".."n-1" + "length" props — `super(...arguments)`
-/// spreads it). Returns the (possibly reallocated) target handle.
-///
-/// # Safety
-/// `target` must be a valid ArrayHeader pointer.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_array_push_spread_any(
-    target: *mut crate::array::ArrayHeader,
-    value: f64,
-) -> *mut crate::array::ArrayHeader {
-    let jv = crate::value::JSValue::from_bits(value.to_bits());
-    if !jv.is_pointer() && !jv.is_string() {
-        return target;
-    }
-    let raw = (value.to_bits() & crate::value::POINTER_MASK) as *const u8;
-    if raw.is_null() {
-        return target;
-    }
-    // Real array → bulk append.
-    let as_arr = crate::array::clean_arr_ptr(raw as *const crate::array::ArrayHeader);
-    if !as_arr.is_null() {
-        return crate::array::js_array_push_spread_f64(target, as_arr);
-    }
-    // Array-like object (arguments): read `length`, copy indexed props.
-    let obj = raw as *const ObjectHeader;
-    let len_key = crate::string::js_string_from_bytes(b"length".as_ptr(), 6);
-    let len_v = crate::object::js_object_get_field_by_name(obj, len_key);
-    let len_f = f64::from_bits(len_v.bits());
-    if !len_f.is_finite() || len_f < 0.0 {
-        return target;
-    }
-    let n = len_f as u32;
-    let mut cur = target;
-    for i in 0..n {
-        let idx = i.to_string();
-        let key = crate::string::js_string_from_bytes(idx.as_ptr(), idx.len() as u32);
-        let v = crate::object::js_object_get_field_by_name(obj, key);
-        cur = crate::array::js_array_push_f64(cur, f64::from_bits(v.bits()));
-    }
-    cur
-}
-
-/// Keepalive anchor (generated-code-only callee).
-#[cfg(feature = "keepalive-anchors")]
-#[used(compiler)]
-static KEEP_JS_ARRAY_PUSH_SPREAD_ANY: unsafe extern "C" fn(
-    *mut crate::array::ArrayHeader,
-    f64,
-) -> *mut crate::array::ArrayHeader = js_array_push_spread_any;
-
 /// #1787: replay a class expression's constructor on a freshly-allocated
 /// instance. `classobj_value` is the NaN-boxed heap class object the `new`
 /// callee resolved to; `class_cid` is its (template) class_id; `inst` is the
