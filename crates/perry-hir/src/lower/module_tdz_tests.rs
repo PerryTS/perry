@@ -631,3 +631,29 @@ fn only_a_sequence_that_loses_its_check_is_unwrapped() {
         dbg(&vec![one_step, ret(access)])
     );
 }
+
+/// The class holds its one name in `definition_steps` and in the sequence. A
+/// later pass finds the pair there and evaluates a name that suspends once.
+#[test]
+fn a_class_with_one_computed_name_keeps_the_sequence_of_its_first_evaluation() {
+    let source = "const w = async (n: string) => n;\n\
+         async function f() { class A { [await w('k')]() {} } return A; }\n\
+         f(); f();";
+    let parsed = perry_parser::parse_typescript(source, "class_name.ts").unwrap();
+    let module = crate::lower_module(&parsed, "class_name", "class_name.ts").unwrap();
+    let mut steps = Vec::new();
+    tdz_check::for_each_module_expr(&module, &mut |expr| {
+        if let Expr::ClassExprFresh {
+            shared_first_evaluation: Some(first),
+            definition_steps,
+            ..
+        } = expr
+        {
+            let Expr::Sequence(first) = first.as_ref() else {
+                panic!("{first:#?}");
+            };
+            steps.push((first.len(), definition_steps.len()));
+        }
+    });
+    assert_eq!(steps, [(1, 1)]);
+}
