@@ -37,6 +37,11 @@ impl Model {
     }
 
     fn apply_rule(&mut self, n: NodeId, c: &Cons, toks: Tokens<'_>, prim: u16) {
+        // One worklist step can apply rules for a minute (`fill_instance`).
+        // What is left out no longer matters: a stopped solve has no facts.
+        if self.stopped() {
+            return;
+        }
         match *c {
             Cons::ClassBindingGet { dst } => self.read_class_binding(toks, dst),
             Cons::ClassBindingSet { src } => self.write_class_binding(toks, src),

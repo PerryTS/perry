@@ -1870,6 +1870,9 @@ fn replay_pending(m: &mut Model, by: Option<(Tok, Option<Atom>)>) {
     let mut keep = Vec::with_capacity(pending.len());
     m.with_b(|m| {
         for (np, a, miss) in pending {
+            if m.stopped() {
+                break;
+            }
             m.census_native_read(np, a, miss.clone());
             let written = match miss {
                 NativeMiss::Global(dst, _) => {

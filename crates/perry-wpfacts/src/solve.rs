@@ -218,8 +218,18 @@ impl Model {
             })
     }
 
+    /// The caller asked the analysis to stop (`FactsConfig::stop`). The flag
+    /// stays set, so a loop may leave early on it: what it left undone is
+    /// never read (`compute_act`, `activation_pass` claim nothing then).
+    #[inline]
+    pub(crate) fn stopped(&self) -> bool {
+        self.stop
+            .is_some_and(|s| s.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
     pub(crate) fn work_exceeded(&self) -> bool {
-        (self.max_work != 0 && self.phase_work() > self.max_work)
+        self.stopped()
+            || (self.max_work != 0 && self.phase_work() > self.max_work)
             || (self.max_nodes != 0 && self.nodes.len() > self.max_nodes)
             || (self.max_pts != 0 && self.pts_entries > self.max_pts)
     }
@@ -266,6 +276,15 @@ impl Model {
         } else {
             "PERRY_FACTS_MAX_WORK"
         };
+        if self.stopped() {
+            return format!(
+                "wpfacts {pass} stopped by its caller: work {} nodes {} pts {} ({:.0} ms)",
+                self.work_total(),
+                self.nodes.len(),
+                self.pts_entries,
+                t0.elapsed().as_secs_f64() * 1000.0
+            );
+        }
         let mut knobs = Vec::new();
         if self.max_work != 0 && self.phase_work() > self.max_work {
             knobs.push(work_knob);
