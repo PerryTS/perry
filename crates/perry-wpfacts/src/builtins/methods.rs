@@ -1585,7 +1585,9 @@ pub(crate) fn annexb_define(m: &mut Model, origin: Tok, call: CallId, setter: bo
                 // ToPropertyKey of a key decided at the solve: by receiver
                 // and key, as a define under a computed key
                 // (`Model::define_computed_key`). Its accessor installs
-                // the function; there is no value.
+                // the function; there is no value. Under a key that stays
+                // unknown it is one accessor of unknown code
+                // (R-ANNEXB-ANY, `Model::unknown_annexb_accessor`).
                 let f = m.node_l("annexb-define-fn");
                 m.edge(c.args[1], f);
                 let none = m.node_l("annexb-define-none");
@@ -1602,6 +1604,7 @@ pub(crate) fn annexb_define(m: &mut Model, origin: Tok, call: CallId, setter: bo
                     site: u32::MAX,
                     reason,
                     accessor: true,
+                    annexb: true,
                     desc: crate::model::NO_NODE,
                 });
                 for n in [holder, c.args[0], f] {

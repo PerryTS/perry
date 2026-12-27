@@ -299,8 +299,11 @@ const o: any = new Holder();
 #[test]
 fn a_define_converts_its_key_alone() {
     for call in [
-        "o.__defineGetter__(new Key() as any, () => 1)",
-        "o.__defineSetter__(new Key() as any, (_: any) => {})",
+        // No function: with one, a key that may be any name gives `o` an
+        // accessor of unknown code (R-ANNEXB-ANY), which may read
+        // `o.toString`.
+        "try { o.__defineGetter__(new Key() as any, 1 as any); } catch (e) {}",
+        "try { o.__defineSetter__(new Key() as any, 1 as any); } catch (e) {}",
         "Object.defineProperty(o, new Key() as any, { value: 1 })",
         "Object.defineProperty(o, new Key() as any, { get: () => 1 })",
     ] {

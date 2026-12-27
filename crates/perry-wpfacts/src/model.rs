@@ -766,6 +766,9 @@ pub struct DefineAny {
     pub site: SiteId,
     pub reason: u32,
     pub accessor: bool,
+    /// A define of `__defineGetter__` / `__defineSetter__` (rule
+    /// R-ANNEXB-ANY, `Model::unknown_annexb_accessor`).
+    pub annexb: bool,
     /// The descriptor node of a value call (`NO_NODE`: the direct call).
     pub desc: NodeId,
 }
@@ -787,6 +790,7 @@ impl Model {
             set: d.set,
             at: if d.accessor { d.reason } else { d.site },
             accessor: d.accessor,
+            annexb: d.annexb,
             desc: d.desc,
         }
     }
@@ -801,6 +805,7 @@ impl Model {
             set,
             at,
             accessor,
+            annexb,
             desc,
         } = *c
         else {
@@ -819,6 +824,7 @@ impl Model {
             site,
             reason,
             accessor,
+            annexb,
             desc,
         })
     }
@@ -4994,8 +5000,9 @@ pub struct Model {
     /// HARD), by `DefineAny::id`: two defines under one key node (one local
     /// key) each install their own descriptor.
     /// The second node holds the receivers whose HARD mark writes every
-    /// field.
-    pub define_any_old: crate::pts::FxHashMap<(NodeId, NodeId), (NodeId, NodeId)>,
+    /// field. The flag: the receivers of an Annex B define under an unknown
+    /// key (R-ANNEXB-ANY), which take none of its functions by name.
+    pub define_any_old: crate::pts::FxHashMap<((NodeId, NodeId), bool), (NodeId, NodeId)>,
     /// PROCON4: the receiver node of a computed-key data define on a host
     /// object whose own properties the realm declares, by `DefineAny::id`.
     /// One per key: `Some(key)` for each String constant of a key of

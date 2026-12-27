@@ -82,6 +82,7 @@ impl<'a> Gen<'a> {
                 site,
                 reason: r,
                 accessor,
+                annexb: false,
                 desc: NO_NODE,
             });
             for n in [o, kn, get, set] {
