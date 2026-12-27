@@ -1175,12 +1175,6 @@ unsafe fn object_assign_one(target_f64: f64, source_f64: f64, define: bool) -> f
     // Repro: `Object.assign({}, /x/g)` under
     // PERRY_GC_PROTECT_FROMSPACE=1 PERRY_GC_HEAP_LIMIT=8.
 
-    // Set once an own accessor's getter ran (string or symbol key): from then
-    // on each later key is checked for own presence first, since the getter
-    // may have deleted it (CopyDataProperties, ECMA-262 7.3.25 step 4.c: the
-    // key's [[GetOwnProperty]] is read before its value). Until a getter runs
-    // nothing can delete a key, and nothing extra runs.
-    let mut getter_ran = false;
     let positional_plan = if crate::gc_type_is_object!(source_obj_type) {
         positional_source_plan(src)
     } else {
@@ -1355,13 +1349,26 @@ unsafe fn object_assign_one(target_f64: f64, source_f64: f64, define: bool) -> f
             let key_count = (src_keys.count() as usize).min(
                 crate::array::keys_array_len_capped_to_capacity(src_keys.arr()),
             );
-            getter_ran =
+            // The symbol keys belong to the same snapshot: a getter of the
+            // string part may add one, which is not copied.
+            let symbols = symbol_key_snapshot(&scope, &source_h, source_has_no_symbols);
+            // Set once an own accessor's getter ran (string or symbol key):
+            // from then on each later key is checked for own presence first,
+            // since the getter may have deleted it (CopyDataProperties,
+            // ECMA-262 7.3.25 step 4.c: the key's [[GetOwnProperty]] is read
+            // before its value). Until a getter runs nothing can delete a key,
+            // and nothing extra runs.
+            let getter_ran =
                 copy_string_keys(define, target_is_array, &tgt_h, &src_h, &keys_h, key_count);
+            copy_symbol_keys(define, &tgt_h, &src_h, &source_h, symbols, getter_ran);
+            return tgt_h
+                .with_mut_ptr::<ObjectHeader, _>(|t| crate::value::js_nanbox_pointer(t as i64));
         }
     }
 
-    let symbols = symbol_key_snapshot(&source_h, source_has_no_symbols);
-    copy_symbol_keys(define, &tgt_h, &src_h, &source_h, symbols, getter_ran);
+    // The string parts that reach here run no user code.
+    let symbols = symbol_key_snapshot(&scope, &source_h, source_has_no_symbols);
+    copy_symbol_keys(define, &tgt_h, &src_h, &source_h, symbols, false);
 
     // The target may have moved under any of the getters above; hand the caller
     // the post-collection address, not the `target_f64` captured on entry. The
@@ -1377,40 +1384,29 @@ unsafe fn object_assign_one(target_f64: f64, source_f64: f64, define: bool) -> f
 /// surfaces symbols with a stored *value*, missing accessor-only symbols
 /// (`Object.defineProperty(o, sym, { get })`), so a symbol getter never
 /// ran during assign (test262 assign/strings-and-symbol-order). The snapshot
-/// holds the symbol pointers: the inner `[[Get]]` / set re-acquire
-/// SYMBOL_PROPERTIES, so iterating a held snapshot avoids re-entrancy.
+/// is the fresh array of the symbols, rooted in `scope`: a getter can delete a
+/// listed symbol and collect, and a symbol moves like any object. `None` when
+/// the source has no symbol key.
 ///
 /// # Safety
 /// `source_h` roots a live source object.
-pub(super) unsafe fn symbol_key_snapshot(
+pub(super) unsafe fn symbol_key_snapshot<'scope>(
+    scope: &'scope crate::gc::RuntimeHandleScope,
     source_h: &crate::gc::RuntimeHandle<'_>,
     source_has_no_symbols: bool,
-) -> Vec<usize> {
+) -> Option<crate::gc::RuntimeHandle<'scope>> {
     if source_has_no_symbols {
-        Vec::new()
-    } else {
-        let arr_raw = crate::symbol::js_object_get_own_property_symbols(source_h.get_nanbox_f64());
-        let mut v = Vec::new();
-        if arr_raw != 0 {
-            let arr = arr_raw as *const crate::array::ArrayHeader;
-            if !arr.is_null() {
-                let n = crate::array::js_array_length(arr);
-                for i in 0..n {
-                    let sv = crate::array::js_array_get(arr, i);
-                    let p = (sv.bits() & crate::value::POINTER_MASK) as usize;
-                    if p != 0 {
-                        v.push(p);
-                    }
-                }
-            }
-        }
-        v
+        return None;
     }
+    let symbols = crate::symbol::js_object_get_own_property_symbols(source_h.get_nanbox_f64())
+        as *const crate::array::ArrayHeader;
+    (!symbols.is_null() && crate::array::js_array_length(symbols) != 0)
+        .then(|| scope.root_raw_const_ptr(symbols))
 }
 
 /// CopyDataProperties' symbol part (ECMA-262 7.3.25, `[[OwnPropertyKeys]]`
 /// symbol order, after the string keys) from the source `source_h` (its raw
-/// object `src_h`) onto the target `tgt_h`, over `sym_keys`, the source's
+/// object `src_h`) onto the target `tgt_h`, over `symbols`, the source's
 /// symbol keys as [`symbol_key_snapshot`] took them. `getter_ran`: a getter
 /// already ran during the string part, so each symbol is re-checked for own
 /// presence.
@@ -1422,34 +1418,46 @@ pub(super) unsafe fn copy_symbol_keys(
     tgt_h: &crate::gc::RuntimeHandle<'_>,
     src_h: &crate::gc::RuntimeHandle<'_>,
     source_h: &crate::gc::RuntimeHandle<'_>,
-    sym_keys: Vec<usize>,
+    symbols: Option<crate::gc::RuntimeHandle<'_>>,
     mut getter_ran: bool,
 ) {
-    for sym_ptr in sym_keys {
+    let Some(symbols_h) = symbols else {
+        return;
+    };
+    let count = symbols_h
+        .with_const_ptr::<crate::array::ArrayHeader, _>(|a| crate::array::js_array_length(a));
+    for i in 0..count {
+        let sym = symbols_h
+            .with_const_ptr::<crate::array::ArrayHeader, _>(|a| crate::array::js_array_get(a, i));
+        let iter_scope = crate::gc::RuntimeHandleScope::new();
+        let sym_h = iter_scope.root_nanbox_u64(sym.bits());
+        if getter_ran
+            && !crate::symbol::js_object_has_own_symbol(
+                source_h.get_nanbox_f64(),
+                sym_h.get_nanbox_f64(),
+            )
+        {
+            continue;
+        }
         // #7200: `js_object_get_symbol_property` below is a symbol-keyed
         // `[[Get]]` — an accessor there runs user code with the same reach as
         // the string-key loop's. `src_raw` keys the attribute side tables and
         // `target`/`target_f64` are the write destination, so all three are
         // re-derived from their handles each time round.
         let src_raw = src_h.get_raw_const_ptr::<ObjectHeader>() as usize;
+        let sym_ptr = (sym_h.get_nanbox_u64() & crate::value::POINTER_MASK) as usize;
         if !crate::symbol::symbol_property_is_enumerable(src_raw, sym_ptr) {
             continue;
         }
-        let sym_f64 = f64::from_bits(JSValue::pointer(sym_ptr as *const u8).bits());
-        if getter_ran
-            && !crate::symbol::js_object_has_own_symbol(source_h.get_nanbox_f64(), sym_f64)
-        {
-            continue;
-        }
         getter_ran |= crate::object::shaped_symbols::accessor(src_raw, sym_ptr).is_some();
-        let iter_scope = crate::gc::RuntimeHandleScope::new();
-        let sym_h = iter_scope.root_nanbox_f64(sym_f64);
         // Read the source value through `[[Get]]`, not the raw side-table bits,
         // so a symbol-keyed accessor's getter runs during `Object.assign`
         // (test262 assign/strings-and-symbol-order). The earlier string-key
         // copy already uses `[[Get]]` via `js_object_get_field_by_name`.
-        let value_f64 =
-            crate::symbol::js_object_get_symbol_property(source_h.get_nanbox_f64(), sym_f64);
+        let value_f64 = crate::symbol::js_object_get_symbol_property(
+            source_h.get_nanbox_f64(),
+            sym_h.get_nanbox_f64(),
+        );
         let value_h = iter_scope.root_nanbox_f64(value_f64);
         let target_value =
             tgt_h.with_mut_ptr::<ObjectHeader, _>(|t| crate::value::js_nanbox_pointer(t as i64));
