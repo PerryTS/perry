@@ -839,7 +839,7 @@ pub(crate) struct FnCtx<'a> {
     /// Map from (enum_name, member_name) → enum value. Built once in
     /// `compile_module` from `hir.enums`. Used by `Expr::EnumMember`
     /// to lower enum references to constants.
-    pub enums: &'a std::collections::HashMap<(String, String), perry_hir::EnumValue>,
+    pub enums: &'a crate::EnumTable,
     /// Whether the enclosing function is `async`. When true, every
     /// `Stmt::Return(value)` wraps `value` in `js_promise_resolved`
     /// before returning, so callers can `await` the result.

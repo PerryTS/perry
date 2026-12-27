@@ -406,9 +406,9 @@ pub struct CompileOptions {
     /// reverse-flow metadata: the calling module need not import the producer.
     pub object_literal_method_candidates:
         std::sync::Arc<std::collections::HashMap<String, Vec<ObjectLiteralMethodCandidate>>>,
-    /// Imported enum member lists, keyed by the local name under which
+    /// The members of the imported enums, by the local name under which
     /// the enum is visible in this module.
-    pub imported_enums: Vec<(String, Vec<(String, perry_hir::EnumValue)>)>,
+    pub imported_enums: crate::ImportedEnums,
     /// Type alias map (name → Type) aggregated from all modules. Codegen
     /// uses this to resolve `Named` types in function signatures.
     pub type_aliases: std::sync::Arc<crate::TypeAliases>,

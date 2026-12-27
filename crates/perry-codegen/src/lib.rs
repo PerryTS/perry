@@ -141,7 +141,8 @@ pub mod opt_report;
 pub mod read_log;
 
 mod program_names;
-pub use program_names::TypeAliases;
+pub(crate) use program_names::EnumTable;
+pub use program_names::{ImportedEnums, TypeAliases};
 pub(crate) mod root_reload;
 pub mod rooting;
 pub mod runtime_decls;

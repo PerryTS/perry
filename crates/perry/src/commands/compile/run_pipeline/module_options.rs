@@ -168,7 +168,10 @@ fn check_prepared(
     );
     let key = |opts| compute_object_cache_key(opts, 0, env!("CARGO_PKG_VERSION"));
     // The key leaves out what the module asks for by name.
-    if key(opts) == key(&anew) && opts.type_aliases == anew.type_aliases {
+    if key(opts) == key(&anew)
+        && opts.type_aliases == anew.type_aliases
+        && opts.imported_enums == anew.imported_enums
+    {
         return Ok(());
     }
     let path = path.display();
