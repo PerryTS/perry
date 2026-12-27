@@ -779,7 +779,17 @@ fn generate<'a>(
     g.m.del_definite_sabotage = cfg.sabotage.as_deref() == Some("delkeydefinite");
     g.m.numkey_wrong = cfg.sabotage.as_deref() == Some("numkey-wrong");
     g.m.mapkeys_sabotage = cfg.sabotage.as_deref() == Some("mapkeys");
-    g.m.store_relay_sabotage = cfg.sabotage.as_deref() == Some("storerelay");
+    g.m.store_relay_sabotage = match cfg.sabotage.as_deref() {
+        Some("storerelay") => 1,
+        Some("storerelay-nogrow") => 2,
+        Some("storerelay-nojoin") => 3,
+        Some("storerelay-early") => 4,
+        Some("storerelay-anyobj") => 5,
+        Some("storerelay-noregion") => 6,
+        Some("storerelay-nosite") => 7,
+        Some("storerelay-held") => 8,
+        _ => 0,
+    };
     g.m.desckey_sabotage = cfg.sabotage.as_deref() == Some("desckey");
     g.m.desckey_wrong = cfg.sabotage.as_deref() == Some("desckey-wrong");
     g.m.desc_obj_sabotage = cfg.sabotage.as_deref() == Some("descobj");
