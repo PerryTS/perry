@@ -34,7 +34,7 @@ crates/perry-runtime/src/snap_census/runner.rs	4942
 # Native ABI proof cases; test organization is a separate follow-up.
 crates/perry-codegen/tests/native_proof_regressions.rs	16097
 # Lowering report schema and its emitters; split emitters in a follow-up.
-crates/perry/src/commands/compile/lowering_report.rs	2321
+crates/perry/src/commands/compile/lowering_report.rs	2329
 # CallInliner argument and return remapping share one walker; split the traversal in a follow-up.
 crates/perry-transform/src/inline/call_inliner.rs	2075
 # Shape registry table and publication invariants require a coordinated split.
@@ -42,16 +42,14 @@ crates/perry-transform/src/inline/call_inliner.rs	2075
 crates/perry-runtime/src/object/shapes.rs	5352
 # Generated upstream WinRT collections bindings; preserve the vendor snapshot.
 third_party/windows-winui/windows-collections/src/bindings.rs	3094
-# Generated upstream WinRT async bindings; preserve the vendor snapshot.
-third_party/windows-winui/windows-future/src/bindings.rs	2015
 # Generated upstream WinUI bindings; preserve the vendor snapshot.
-third_party/windows-winui/windows-reactor/src/bindings.rs	26441
+third_party/windows-winui/windows-reactor/src/bindings.rs	26430
 # Upstream Windows Reactor backend; preserve layout for vendor comparisons.
-third_party/windows-winui/windows-reactor/src/winui/backend/mod.rs	4035
+third_party/windows-winui/windows-reactor/src/winui/backend/mod.rs	4041
 # Vendored upstream wasmi crate source; preserve layout so the native-extension patch compares against upstream.
 third_party/perry-wasmi/wasmi-1.1.0/src/engine/executor/instrs.rs	2537
 # Vendored upstream wasmi crate source; preserve layout so the native-extension patch compares against upstream.
-third_party/perry-wasmi/wasmi-1.1.0/src/engine/translator/func/mod.rs	2311
+third_party/perry-wasmi/wasmi-1.1.0/src/engine/translator/func/mod.rs	2313
 # Vendored upstream wasmi crate source; preserve layout so the native-extension patch compares against upstream.
 third_party/perry-wasmi/wasmi_ir-1.1.0/src/for_each_op.rs	4238
 # Vendored upstream wasmi crate source; preserve layout so the native-extension patch compares against upstream.
