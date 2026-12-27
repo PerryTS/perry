@@ -45,6 +45,7 @@ mod array_numeric;
 mod array_record;
 mod array_reps;
 mod array_search;
+mod array_to_string_join;
 mod assert_call;
 mod assign_index;
 mod assign_inherited_setter;

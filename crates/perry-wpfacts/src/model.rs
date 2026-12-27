@@ -4003,6 +4003,9 @@ pub struct Model {
     /// 23.1.3.36 step 3): a callee without [[Call]] is no throw there, the
     /// result is the String of Object.prototype.toString (20.1.3.6).
     pub tostring_join_calls: crate::pts::FxHashSet<CallId>,
+    /// What the program put under `join` where `Array.prototype.toString`
+    /// looks it up on this array (`builtins::collections::arrays`).
+    pub array_program_join: crate::pts::FxHashMap<Tok, NodeId>,
     /// The runtime's own runs of a step closure: the first run of an async
     /// activation and each resume after an `await` or an async generator's
     /// queue (`Gen::async_callback`). No program call: the callee is the
