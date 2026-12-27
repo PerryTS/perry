@@ -22,7 +22,7 @@ use std::collections::{HashMap, HashSet};
 use perry_hir::types::{LocalId, Type};
 use perry_hir::{Expr, Module, Stmt};
 
-use crate::local_occurrences::locals_used_outside_their_list;
+use crate::local_occurrences::{count_list_occurrences, locals_used_outside_their_list};
 
 const MAX_SCALAR_AGGREGATE_LEN: usize = 8;
 const MAX_SCALAR_AGGREGATE_FIELDS: usize = 16;
@@ -1296,11 +1296,11 @@ fn expr_is_safe(
             // LocalIds directly. The generic expression walker does not enter
             // closure statement bodies, so inspect them explicitly before
             // deleting a scalarized carrier (#9048).
-            let body_refs = collect_stmt_refs(body);
+            let body_refs = count_list_occurrences(body);
             if captures
                 .iter()
                 .chain(mutable_captures.iter())
-                .chain(body_refs.iter())
+                .chain(body_refs.keys())
                 .any(|id| *id == array_id || aliases.contains_key(id))
             {
                 return false;
@@ -1841,8 +1841,7 @@ mod tests {
             &mut next_local_id,
             &mut source_span_remaps,
             &shapes,
-            &HashSet::from([1]),
-            &HashMap::from([(1, 1)]),
+            &HashSet::new(),
         )
     }
 

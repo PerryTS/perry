@@ -1,4 +1,5 @@
 use super::*;
+use perry_hir::Export;
 
 #[test]
 fn exported_aggregate_keeps_materialized_carrier() {
