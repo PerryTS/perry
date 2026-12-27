@@ -339,12 +339,19 @@ unsafe fn accessor_spread(source: f64, tail: u32) -> Option<f64> {
     let keys_h = scope.root_raw_mut_ptr(keys);
     // The key list is taken before any getter runs (CopyDataProperties step
     // 3): the string part is the record's list, the symbol part this snapshot.
-    let symbols = super::assign::symbol_key_snapshot(&source_h, proves_no_symbols(source));
+    let symbols = super::assign::symbol_key_snapshot(&scope, &source_h, proves_no_symbols(source));
+    // [[OwnPropertyKeys]] lists the array indices first, in ascending order.
+    let order = if record.enum_bits() & key_attrs::ENUM_INDEX_KEY != 0 {
+        ecma_own_key_order(record.keys_view())
+    } else {
+        None
+    };
     let mut taken: Vec<u32> = Vec::with_capacity(count as usize);
     let mut values = Vec::with_capacity(count as usize);
     let mut getter_ran = false;
     let mut by_name = false;
-    for position in 0..count {
+    for at in 0..count {
+        let position = order.as_ref().map_or(at, |order| order[at as usize]);
         let key = keys_h.with_mut_ptr::<ArrayHeader, _>(|keys| {
             *crate::array::array_elements_ptr(keys).add(position as usize)
         });
@@ -425,7 +432,7 @@ unsafe fn accessor_spread(source: f64, tail: u32) -> Option<f64> {
         }
         crate::value::js_nanbox_pointer(object as i64)
     };
-    if symbols.is_empty() {
+    if symbols.is_none() {
         return Some(result);
     }
     let target_h = scope
