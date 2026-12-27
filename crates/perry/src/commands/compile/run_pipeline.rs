@@ -75,6 +75,7 @@ use explicit_target::{
 };
 pub(crate) use export_tables::KeptTables;
 pub(crate) use link_stage::AtomCensuses;
+pub(crate) use program_layouts::KeptCensus;
 pub(crate) use static_shapes::BirthsPass;
 
 /// What a perry built without `target-wasi` says for `--target web`; it never falls back to the previous backend.

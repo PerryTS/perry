@@ -63,7 +63,7 @@ fn late_key_ok(k: &str) -> bool {
 }
 
 /// One receiver group's static keys.
-#[derive(Default, Debug, Clone)]
+#[derive(Default, Debug, Clone, PartialEq)]
 pub(super) struct Group {
     /// Module-local binding identity, retained only for code selection.
     local: Option<u32>,
@@ -1009,7 +1009,7 @@ fn variants_disabled() -> bool {
 /// than two keeps one layout. Only the birth reads the argument, and every
 /// variant is a correct layout of every instance (its keys are holes until
 /// stored): the split decides width and slots, never semantics.
-pub(super) fn add_variants(raw: &mut [RawFamily], groups: &[(Option<u32>, Group)]) {
+pub(super) fn add_variants(raw: &mut [RawFamily], groups: &[&(Option<u32>, Group)]) {
     let budget = late_budget();
     if budget == 0 || variants_disabled() {
         return;
@@ -1146,7 +1146,7 @@ pub(super) fn add_variants(raw: &mut [RawFamily], groups: &[(Option<u32>, Group)
 
 /// Append every family's late keys to its keys (parents first: a family
 /// keeps its parent's late keys, then adds its own up to the budget).
-pub(super) fn add_late_keys(raw: &mut [RawFamily], groups: &[(Option<u32>, Group)]) {
+pub(super) fn add_late_keys(raw: &mut [RawFamily], groups: &[&(Option<u32>, Group)]) {
     let budget = late_budget();
     // Every family's constructor keys, before any late key joins them.
     let owners = KeyOwners::of_raw(raw);

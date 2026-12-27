@@ -1352,13 +1352,13 @@ fn class_bindings(hir: &HirModule) -> HashMap<u32, String> {
         .collect()
 }
 
-/// The classes whose instances the program stores, straight from `new`,
+/// The classes whose instances the module stores, straight from `new`,
 /// into another object's property or an element (`links[id] = new
 /// SymbolLinks()`, `symbol.links = new SymbolLinks()`; not `this.x = new
 /// C()`, a constructor's own part): records other code fills.
-fn filled_records(modules: &[&HirModule]) -> BTreeSet<String> {
+fn filled_records(hir: &HirModule) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
-    for hir in modules {
+    {
         let bound = class_bindings(hir);
         for body in module_bodies(hir) {
             visit_stmts(body, &mut |_| {}, &mut |e| {
@@ -1476,19 +1476,6 @@ fn param_keys(class: &Class) -> Vec<(u32, String)> {
 mod parents;
 mod run_once;
 
-/// The class ids of every `ClassExprFresh` template in `modules`.
-fn fresh_template_ids<'a>(modules: impl Iterator<Item = &'a HirModule>) -> BTreeSet<u32> {
-    modules
-        .flat_map(|hir| {
-            let templates = crate::codegen::fresh_class_templates::fresh_class_templates(hir);
-            hir.classes
-                .iter()
-                .filter(move |c| templates.contains(&c.name))
-                .map(|c| c.id)
-        })
-        .collect()
-}
-
 /// The locals that only ever hold a function: declared by a `let`/`var`
 /// whose initializer is a function expression, `undefined` (a hoisted
 /// `var` slot) or absent, and written by no other value
@@ -1547,62 +1534,40 @@ fn function_bindings(hir: &HirModule) -> HashSet<u32> {
 /// function as the newTarget (a function expression or declaration, or a
 /// local only ever holding one, `function_bindings`: the object is the
 /// target's own, prototype relinked) the target stays a family.
-fn reflect_construct_classes(modules: &[(&str, &HirModule)]) -> BTreeSet<String> {
-    let mut named: BTreeSet<String> = BTreeSet::new();
-    let mut values: BTreeSet<String> = BTreeSet::new();
-    let mut unbounded = false;
-    for (_, hir) in modules {
-        let bindings = class_bindings(hir);
-        let functions = function_bindings(hir);
-        let class_of = |e: &Expr| match e {
-            Expr::ClassRef(n) => Some(n.clone()),
-            Expr::LocalGet(id) => bindings.get(id).cloned(),
-            _ => None,
-        };
-        for body in module_bodies(hir) {
-            visit_stmts(body, &mut |_| {}, &mut |e| match e {
-                Expr::ClassRef(n) => {
-                    values.insert(n.clone());
-                }
-                Expr::ReflectConstruct {
-                    target, new_target, ..
-                } => {
-                    if matches!(
-                        **new_target,
-                        Expr::Undefined | Expr::Closure { .. } | Expr::FuncRef(_)
-                    ) || matches!(**new_target, Expr::LocalGet(id) if functions.contains(&id))
-                    {
-                        return;
-                    }
-                    let t = class_of(target);
-                    let nt = class_of(new_target);
-                    if t.is_some() && t == nt {
-                        return;
-                    }
-                    named.extend(t);
-                    match nt {
-                        Some(n) => {
-                            named.insert(n);
-                        }
-                        None => unbounded = true,
-                    }
-                }
-                _ => {}
-            });
-        }
-    }
-    if unbounded {
-        named.extend(values);
-    }
-    named
+fn reflect_construct_classes<'a>(
+    uses: impl Iterator<Item = &'a ReflectUse> + Clone,
+) -> BTreeSet<String> {
+    let unbounded = uses.clone().any(|used| used.unbounded);
+    uses.flat_map(|used| {
+        let values = used.values.iter().filter(move |_| unbounded);
+        used.named.iter().chain(values).cloned()
+    })
+    .collect()
 }
 
+#[cfg(test)]
 fn program_families(
     modules: &[(&str, &HirModule)],
     reexports: &BTreeMap<(String, String), String>,
     refused: &mut BTreeMap<String, u32>,
 ) -> Vec<RawFamily> {
-    let graph = parents::Parents::new(modules, reexports);
+    let fresh = modules
+        .iter()
+        .flat_map(|(_, m)| Births::of(m).fresh_templates);
+    families_of_program(modules, reexports, &FromHir, &fresh.collect(), refused)
+}
+
+/// `fresh`: the class ids of the program's `ClassExprFresh` templates.
+fn families_of_program(
+    modules: &[(&str, &HirModule)],
+    reexports: &BTreeMap<(String, String), String>,
+    census: &dyn ModuleCensus,
+    fresh: &BTreeSet<u32>,
+    refused: &mut BTreeMap<String, u32>,
+) -> Vec<RawFamily> {
+    let heritage = modules.iter().map(|(path, hir)| census.heritage(path, hir));
+    let heritage: Vec<_> = heritage.collect();
+    let graph = parents::Parents::new(modules, &heritage, reexports);
     let mut refuse = |c: &Class, why: &str| {
         crate::fallback_diag::family_refused(c.id, why);
         *refused.entry(why.to_string()).or_default() += 1;
@@ -1613,9 +1578,8 @@ fn program_families(
     let accessor = |c: &Class, k: &str| {
         c.getters.iter().any(|(n, _)| n == k) || c.setters.iter().any(|(n, _)| n == k)
     };
-    let fresh = fresh_template_ids(modules.iter().map(|(_, hir)| *hir));
     let shapes = literal_shapes(modules.iter().flat_map(|(_, hir)| &hir.classes));
-    let reflect_made = reflect_construct_classes(modules);
+    let reflect_made = reflect_construct_classes(heritage.iter().map(|found| &found.reflect));
     let mut out = Vec::new();
     'class: for c in modules.iter().flat_map(|(_, hir)| &hir.classes) {
         if reflect_made.contains(&c.name) {
@@ -1766,6 +1730,10 @@ fn program_families(
 mod late;
 use late::{Group, add_late_keys, add_variants, late_budget, module_groups};
 
+mod census;
+use census::ReflectUse;
+pub use census::{Births, FromHir, Heritage, KeyUse, ModuleCensus, Receivers};
+
 /// The `this.k = ...` keys a function body stores, in order (closures not
 /// entered: their `this` is another binding unless an arrow, and an arrow's
 /// stores follow the body's own anyway).
@@ -1886,19 +1854,28 @@ pub fn compute_image<'a>(
     colour: bool,
     reexports: &BTreeMap<(String, String), String>,
 ) -> ProgramLayouts {
-    compute_image_with_facts(modules, families, colour, reexports, &BTreeMap::new())
+    compute_image_with_facts(
+        modules,
+        families,
+        colour,
+        reexports,
+        &BTreeMap::new(),
+        &FromHir,
+    )
 }
 
 /// [`compute_image`] where the whole-program facts name literal classes'
 /// late keys (R-LATE-SLOTS, LAYOUT2's one layout authority): such a literal
 /// family's late keys are the facts' list, in its order, and a literal the
-/// facts saw a delete on keeps its family ([`FactsLate`]).
+/// facts saw a delete on keeps its family ([`FactsLate`]). `census` answers
+/// what each module holds.
 pub fn compute_image_with_facts<'a>(
     modules: impl IntoIterator<Item = (&'a str, &'a HirModule)>,
     families: bool,
     colour: bool,
     reexports: &BTreeMap<(String, String), String>,
     facts_late: &BTreeMap<u32, literal::FactsLate>,
+    census: &dyn ModuleCensus,
 ) -> ProgramLayouts {
     let program: Vec<(&str, &HirModule)> = modules.into_iter().collect();
     let modules: Vec<&HirModule> = program.iter().map(|(_, m)| *m).collect();
@@ -1910,14 +1887,18 @@ pub fn compute_image_with_facts<'a>(
         .collect();
     let literal_ids: BTreeSet<u32> = literal_keys.keys().copied().collect();
     let colours = if colour {
-        colouring(&modules)
+        colouring(&program, census)
     } else {
         ProgramLayouts::default()
     };
+    let births = program.iter().map(|(path, hir)| census.births(path, hir));
+    let births: Vec<_> = births.collect();
+    let fresh = births.iter().flat_map(|module| &module.fresh_templates);
+    let fresh: BTreeSet<u32> = fresh.copied().collect();
     let mut refused = BTreeMap::new();
     let mut fams: Vec<RawFamily> = Vec::new();
     if families && !families_disabled() {
-        fams = program_families(&program, reexports, &mut refused);
+        fams = families_of_program(&program, reexports, census, &fresh, &mut refused);
     }
     // Literal admission must not change the nominal-family use census.
     // Put them in separate compiler-only analysis slices, retaining order.
@@ -1932,8 +1913,12 @@ pub fn compute_image_with_facts<'a>(
         0
     } else {
         let before: usize = owns.iter().sum();
-        let groups: Vec<(Option<u32>, Group)> =
-            modules.iter().flat_map(|hir| module_groups(hir)).collect();
+        let groups: Vec<_> = program
+            .iter()
+            .map(|(path, hir)| census.receivers(path, hir))
+            .collect();
+        let groups: Vec<&(Option<u32>, Group)> =
+            groups.iter().flat_map(|module| &module.0).collect();
         let (nominal, literals) = fams.split_at_mut(nominal_count);
         add_variants(nominal, &groups);
         add_late_keys(nominal, &groups);
@@ -1942,7 +1927,7 @@ pub fn compute_image_with_facts<'a>(
         let creations: Vec<_> = groups
             .iter()
             .filter(|(this, g)| this.is_none() && g.creation && !g.classes.is_empty())
-            .cloned()
+            .copied()
             .collect();
         add_late_keys(literals, &creations);
         kept = literal::facts_late(literals, &owns[nominal_count..], facts_late);
@@ -1957,7 +1942,7 @@ pub fn compute_image_with_facts<'a>(
     // keys through loads no census here follows, so its class keeps the
     // runtime birth that learns them.
     literal::retain_late(&mut fams, &mut owns, &literal_ids, &kept);
-    let filled = filled_records(&modules);
+    let filled = |name: &str| births.iter().any(|module| module.filled.contains(name));
     let names: HashMap<u32, &str> = modules
         .iter()
         .flat_map(|m| &m.classes)
@@ -1967,7 +1952,7 @@ pub fn compute_image_with_facts<'a>(
     let mut at = 0;
     fams.retain(|f| {
         let name = names.get(&f.class_id).copied().unwrap_or("?");
-        let keep = !f.keys.is_empty() || parents.contains(&f.class_id) || !filled.contains(name);
+        let keep = !f.keys.is_empty() || parents.contains(&f.class_id) || !filled(name);
         if !keep {
             let why = "no-keys: instances stored into a property or element";
             crate::fallback_diag::family_refused(f.class_id, why);
@@ -2005,7 +1990,7 @@ pub fn compute_image_with_facts<'a>(
     }
     literal::finish(&mut layouts, &literal_ids);
     literal::record_keys(&mut layouts, literal_keys);
-    layouts.fresh_templates = fresh_template_ids(modules.iter().copied()).into();
+    layouts.fresh_templates = fresh.into();
     layouts.late_total = late as u32;
     layouts.refused = refused;
     // A module body is once per record; exposing the CommonJS loader/cache
