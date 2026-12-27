@@ -493,6 +493,7 @@ mod setproto_noseed;
 mod shaped_key_accessors;
 mod shared_native_call;
 mod shared_run_site;
+mod shared_site_fn;
 mod sitew_literal_iife;
 mod slice_call_array_like;
 mod slice_positions;

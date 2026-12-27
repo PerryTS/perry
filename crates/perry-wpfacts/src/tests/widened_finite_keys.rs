@@ -85,22 +85,28 @@ fn widened_key_merges_a_token_the_solve_made_a_context_for() {
         .find(|k| k.0 == 9)
         .map(|k| (k.1, k.2))
         .expect("a kind-9 run");
+    // The kind-9 context: its template site and the handed-down value.
+    let (site, by) = m.sum.shared_ctx[site as usize];
     assert!(site < n_prog, "a kind-9 run is keyed by a template");
+    let sx = m.shared_ctx(site, by);
     // Every key the unbounded solve made is text-bounded.
     let keys: Vec<_> = m.sum.inst_key.keys().copied().collect();
-    for k in keys
-        .iter()
-        .filter(|k| matches!(k.0, 0 | 7 | 9) && k.1 < n_prog)
-    {
+    let at_prog = |k: &(u8, u32, crate::model::Tok, crate::summary::RunVal)| match k.0 {
+        0 | 7 => k.1 < n_prog,
+        9 => m.sum.shared_ctx[k.1 as usize].0 < n_prog,
+        _ => false,
+    };
+    let keys: Vec<_> = keys.into_iter().filter(at_prog).collect();
+    for k in keys.iter() {
         assert!(m.text_key((k.0, k.1, k.2)), "text key {k:?}");
     }
     let g = m.tok_fn(ft);
     // A program site's context: kept.
     let text = ctx_tok(&mut m, g, LAY_SITE | site, NO_VC);
-    assert_eq!(m.widened_key((9, site, text)), (9, site, text));
+    assert_eq!(m.widened_key((9, sx, text)), (9, sx, text));
     // A context of a call the solve made: merged.
     let made = ctx_tok(&mut m, g, LAY_SITE | (n_prog + 1), NO_VC);
-    assert_eq!(m.widened_key((9, site, made)), (1, LAY_NONE, made));
+    assert_eq!(m.widened_key((9, sx, made)), (1, LAY_NONE, made));
     // A context under a chain keyed by a string the solve made: merged.
     let atom = m.sum.n_prog_atoms as u32 + 7;
     let vc = m.sum.vctx.len() as u32;
@@ -108,7 +114,7 @@ fn widened_key_merges_a_token_the_solve_made_a_context_for() {
         .vctx
         .push((NO_VC, g, crate::summary::RunVal::Atom(atom)));
     let made_val = ctx_tok(&mut m, g, LAY_SITE | site, vc);
-    assert_eq!(m.widened_key((9, site, made_val)), (1, LAY_NONE, made_val));
+    assert_eq!(m.widened_key((9, sx, made_val)), (1, LAY_NONE, made_val));
     // The part decides, not the kind: the same token keeps a rule-C key
     // apart no more than a kind-9 one, nor does a chain-copy site.
     assert!(!m.text_key((7, site, made)));
