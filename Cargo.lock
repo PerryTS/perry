@@ -5037,7 +5037,6 @@ dependencies = [
  "perry-codegen",
  "perry-codegen-arkts",
  "perry-codegen-glance",
- "perry-codegen-js",
  "perry-codegen-swiftui",
  "perry-codegen-wasm",
  "perry-codegen-wear-tiles",
@@ -5154,13 +5153,6 @@ dependencies = [
 [[package]]
 name = "perry-codegen-js"
 version = "0.5.1663"
-dependencies = [
- "anyhow",
- "perry-abi",
- "perry-dispatch",
- "perry-hir",
- "perry-parser",
-]
 
 [[package]]
 name = "perry-codegen-swiftui"
