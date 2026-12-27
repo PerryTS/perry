@@ -187,6 +187,8 @@ pub struct ResponseState {
     /// request after the first one was destroyed. `None` for a standalone
     /// `new http.ServerResponse(req)` and a bare `OutgoingMessage`.
     pub(crate) turnloop: Option<(crate::server::turnloop_route::ResponseConnection, u64)>,
+    /// The last chunk that the program gave.
+    pub(crate) first: FirstChunk,
     /// The `Http2StreamHandle` that answers through this response, or zero.
     pub(crate) h2_stream: i64,
     /// The transport dropped the stream this answers.
@@ -214,6 +216,17 @@ pub struct ResponseState {
     pub chunked_buffer: Vec<u8>,
 }
 
+/// What the body starts with. Node joins a string for UTF-8 to the head, and
+/// sends both as UTF-8, unless the size of a chunk goes between them. Any other
+/// head goes out as latin1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FirstChunk {
+    Text,
+    /// It has no size.
+    EmptyText,
+    Other,
+}
+
 /// Owned shape produced by `.end()` (or by `begin_streaming` for the head
 /// alone) and handed to the connection's encoder.
 pub struct ResponseShape {
@@ -227,9 +240,7 @@ pub struct ResponseShape {
     /// True when Perry synthesized Content-Length for a fully buffered body,
     /// rather than the application setting it explicitly.
     pub auto_content_length: bool,
-    /// The body came as one string. Node joins it to a head that has its
-    /// length, and sends both as UTF-8; any other head goes out as latin1.
-    pub text_body: bool,
+    pub first: FirstChunk,
 }
 
 impl ServerResponse {
@@ -308,6 +319,7 @@ impl ResponseState {
             standalone_req_method: None,
             destroyed: false,
             turnloop: None,
+            first: FirstChunk::Other,
             h2_stream: 0,
             h2_retired: false,
             pair_closed: false,
@@ -1153,6 +1165,15 @@ pub(crate) fn checked_chunk(handle: i64, chunk: f64, encoding: f64, ends: bool) 
     let is_bytes = value.is_any_string()
         || unsafe { js_util_types_is_uint8_array(chunk) }.to_bits() == TAG_TRUE;
     if is_bytes && !crate::client_incoming_emitter::is_key(chunk) {
+        let first = match value.is_any_string() && is_utf8(encoding) {
+            true if heap::truthy(chunk) => FirstChunk::Text,
+            // Node's `end("")` writes nothing.
+            true if !ends => FirstChunk::EmptyText,
+            _ => FirstChunk::Other,
+        };
+        if let Some(sr) = response_state_mut(handle) {
+            sr.first = first;
+        }
         return chunk;
     }
     if ends && (!open || !heap::truthy(chunk)) {
@@ -1167,6 +1188,14 @@ pub(crate) fn checked_chunk(handle: i64, chunk: f64, encoding: f64, ends: bool) 
     }
     let expected = "of type string or an instance of Buffer or Uint8Array";
     server_stream::throw_invalid_type("chunk", expected, chunk)
+}
+
+/// Whether a string written with `encoding` joins its head: Node compares the
+/// name, so `'utf-8'` does not.
+fn is_utf8(encoding: f64) -> bool {
+    !crate::is_string_value(encoding)
+        || unsafe { crate::extract_string_value(encoding) }
+            .is_none_or(|name| name.is_empty() || name == "utf8")
 }
 
 /// `res.write(chunk[, encoding][, callback])` — the full Node surface routed
@@ -1391,7 +1420,7 @@ pub(crate) fn finalize_buffered_end(
         trailers,
         body,
         auto_content_length,
-        text_body: v.is_any_string(),
+        first: sr.first,
     };
     let turnloop = sr.turnloop;
     store_encoded_head(response_root.get());
@@ -1504,7 +1533,7 @@ pub(crate) fn begin_streaming_head(handle: i64, defer_head: bool) -> bool {
         trailers: Vec::new(),
         body: Vec::new(),
         auto_content_length: false,
-        text_body: false,
+        first: sr.first,
     };
     let conn = conn.root(response_socket(response_root.get()));
     let first = std::mem::take(&mut sr.buffered_body);

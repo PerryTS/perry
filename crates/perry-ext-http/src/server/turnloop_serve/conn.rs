@@ -1330,7 +1330,7 @@ pub(crate) fn send_response_notified(
             && shape.trailers.is_empty()
             && let Some(mut out) = wire::plain_head(shape.status, message, &shape.headers, framing)
         {
-            if !shape.text_body {
+            if !joins_body(&shape, framing) {
                 out = latin1::encode_head(out);
             }
             out.extend_from_slice(&body);
@@ -1354,7 +1354,10 @@ pub(crate) fn send_response_notified(
                 ))
             }
         };
-        let mut out = latin1::encode_head(head.bytes);
+        let mut out = match joins_body(&shape, framing) {
+            true => head.bytes,
+            false => latin1::encode_head(head.bytes),
+        };
         if !matches!(framing, Framing::NoBody) && !body.is_empty() {
             match head.encoder {
                 Some(mut encoder) => {
@@ -1468,6 +1471,16 @@ pub(crate) fn send_interim(
     }
 }
 
+/// Whether the head goes out in one string with the first of the body.
+fn joins_body(shape: &ResponseShape, framing: Framing) -> bool {
+    use crate::server::response::FirstChunk;
+    match shape.first {
+        FirstChunk::Text => !matches!(framing, Framing::NoBody | Framing::Chunked),
+        FirstChunk::EmptyText => framing != Framing::NoBody,
+        FirstChunk::Other => false,
+    }
+}
+
 /// `res.flushHeaders()` / the first `res.write(...)`: encode the head and
 /// stream the body afterwards. `defer_head` keeps the head unsent until the
 /// first body bytes or the terminator (a corked first write); otherwise it is
@@ -1504,7 +1517,10 @@ pub(crate) fn begin_stream(
         active.framing = framing;
         active.encoder = head.encoder;
         if defer_head {
-            active.pending_head = latin1::encode_head(head.bytes);
+            active.pending_head = match joins_body(&shape, framing) {
+                true => head.bytes,
+                false => latin1::encode_head(head.bytes),
+            };
             return Some(Vec::new());
         }
         Some(head.bytes)

@@ -14,7 +14,7 @@ use perry_ffi::{
 
 use crate::server::ensure_gc_scanner_registered;
 use crate::server::request::handle_to_pointer_f64;
-use crate::server::response::ResponseShape;
+use crate::server::response::{FirstChunk, ResponseShape};
 use crate::server::types::{
     js_handle_clear_side_tables, js_promise_run_microtasks, js_promise_state,
     jsvalue_to_owned_string, read_string_header, Promise, POINTER_TAG, PTR_MASK, TAG_NULL,
@@ -1820,7 +1820,7 @@ pub(crate) fn synthesize_default_response_if_needed(response_handle: i64) {
                 trailers: Vec::new(),
                 body,
                 auto_content_length,
-                text_body: false,
+                first: FirstChunk::Other,
             };
             if let Some((conn, seq)) = sr.turnloop {
                 let conn = conn.root(crate::server::response::response_socket(response_handle));
