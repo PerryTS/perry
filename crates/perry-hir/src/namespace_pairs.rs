@@ -603,9 +603,12 @@ mod tests {
             panic!("{parts:#?}");
         };
         assert!(crate::tdz_check::is_read_check(check), "{check:#?}");
+        let [Expr::LocalGet(7), Expr::MathMax(operands)] = &call[..] else {
+            panic!("{call:#?}");
+        };
         assert!(
-            matches!(&call[..], [Expr::LocalGet(7), intrinsic] if !matches!(intrinsic, Expr::Call { .. })),
-            "{call:#?}"
+            matches!(operands[..], [Expr::Number(1.0), Expr::Number(2.0)]),
+            "{operands:#?}"
         );
     }
 }
