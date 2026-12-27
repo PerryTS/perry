@@ -108,9 +108,10 @@ unsafe fn leaf_record_from_owned(bits: u64) -> Option<LeafRecord> {
             };
             Some(LeafRecord::BigInt { limbs })
         }
-        // A short string is an immediate with no
-        // StringHeader. It publishes as NONLEAF, and every agent reads the
-        // canonical slot, which holds no heap pointer.
+        // A short string is an immediate with no StringHeader. It publishes
+        // as NONLEAF, and every agent reads the canonical slot, which holds no
+        // heap pointer.
+        _ if crate::value::is_short_string_bits(bits) => None,
         _ => None,
     }
 }

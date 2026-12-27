@@ -49,7 +49,7 @@
   },
   "crates/perry-codegen/src/expr/inline_birth/fixed_alloc.rs": {
     "count": 1,
-    "reason": "emits the inline test of a hot path"
+    "reason": "checks a constant word while compiling; emits nothing"
   },
   "crates/perry-codegen/src/expr/property_get/generic_dispatch.rs": {
     "count": 3,

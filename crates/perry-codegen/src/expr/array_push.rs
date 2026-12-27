@@ -236,6 +236,7 @@ fn emit_dynamic_pointer_push_bookkeeping(
         let blk = ctx.block();
         let top16 = blk.lshr(I64, &value_bits, "48");
         let is_object_pointer = blk.icmp_eq(I64, &top16, crate::nanbox::POINTER_TAG_TOP16_I64);
+        // Emitted inline for speed; `value/string_word.rs` is the runtime's copy.
         let is_heap_string = blk.icmp_eq(I64, &top16, crate::nanbox::STRING_TAG_TOP16_I64);
         let payload = blk.and(I64, &value_bits, crate::nanbox::POINTER_MASK_I64);
         let payload_valid = blk.icmp_uge(I64, &payload, "4096");
