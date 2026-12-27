@@ -402,20 +402,29 @@ fn a_data_view_is_checked_against_the_buffer_that_the_conversion_left() {
             )
         });
         MUTATE_ON_VALUE_OF.with(|m| m.set(None));
-        made
+        made.map(|_| "a view").unwrap_or_else(|error| {
+            let error =
+                crate::value::js_nanbox_get_pointer(error) as *const crate::error::ErrorHeader;
+            crate::error::error_kind_constructor_name(unsafe { (*error).error_kind })
+        })
     };
     let shrink: fn() = || {
         crate::buffer::array_buffer_resize(MUTATED_CELL.with(Cell::get), &[16.0]);
     };
     let detach: fn() = || crate::buffer::detach_array_buffer(MUTATED_CELL.with(Cell::get));
 
-    assert!(
-        construct(0.0, shrink).is_ok(),
-        "9 bytes at 0 still fit in 16"
+    assert_eq!(construct(0.0, shrink), "a view", "9 bytes at 0 fit in 16");
+    assert_eq!(construct(8.0, shrink), "RangeError", "the end is past 16");
+    assert_eq!(
+        construct(17.0, shrink),
+        "RangeError",
+        "the start is past 16"
     );
-    assert!(construct(8.0, shrink).is_err(), "the end is past 16");
-    assert!(construct(17.0, shrink).is_err(), "the start is past 16");
-    assert!(construct(0.0, detach).is_err(), "the buffer is detached");
+    assert_eq!(
+        construct(0.0, detach),
+        "TypeError",
+        "the buffer is detached"
+    );
 }
 
 #[test]
