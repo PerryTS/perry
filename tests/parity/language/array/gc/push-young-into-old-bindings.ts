@@ -1,3 +1,4 @@
+// parity-env: PERRY_GC_SCHEDULE_SEED=41
 // Fresh objects and strings pushed into arrays that outlive many collections.
 // The arrays are old by then and only they hold the new elements, so each push
 // has to record the element for the next collection of the young generation.

@@ -1,3 +1,4 @@
+// parity-env: PERRY_GC_SCHEDULE_SEED=41
 // `new ChildProcess().spawn(options)` checks `file`, then `args`. A `file`
 // getter that collects moves the options before `args` is read.
 import { ChildProcess } from "child_process";
