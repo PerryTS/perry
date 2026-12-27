@@ -400,29 +400,51 @@ impl Module {
     /// export is no runtime export": the facts (no value, no namespace key)
     /// and codegen read it as the namespace builders do.
     pub fn is_type_only_export_binding(&self, name: &str) -> bool {
-        let has_type_declaration = self.interfaces.iter().any(|i| i.name == name)
-            || self.type_aliases.iter().any(|alias| alias.name == name)
-            || self.imports.iter().any(|i| {
-                (i.type_only || i.runtime_erased)
-                    && i.specifiers.iter().any(|s| match s {
-                        ImportSpecifier::Named { local, .. }
-                        | ImportSpecifier::Default { local }
-                        | ImportSpecifier::Namespace { local } => local == name,
-                    })
+        self.erased_names().any(|erased| erased == name)
+            && !self.value_names().any(|value| value == name)
+    }
+
+    /// Every name [`Self::is_type_only_export_binding`] holds of.
+    pub fn type_only_export_bindings(&self) -> std::collections::HashSet<&str> {
+        let values: std::collections::HashSet<&str> = self.value_names().collect();
+        self.erased_names()
+            .filter(|name| !values.contains(name))
+            .collect()
+    }
+
+    /// The names of interfaces, type aliases and type-only imports.
+    fn erased_names(&self) -> impl Iterator<Item = &str> {
+        let imports = self.imports.iter();
+        let locals = imports
+            .filter(|import| import.type_only || import.runtime_erased)
+            .flat_map(|import| &import.specifiers)
+            .map(|specifier| match specifier {
+                ImportSpecifier::Named { local, .. }
+                | ImportSpecifier::Default { local }
+                | ImportSpecifier::Namespace { local } => local.as_str(),
             });
-        has_type_declaration
-            && !(self.functions.iter().any(|f| f.name == name)
-                || self
-                    .exported_functions
-                    .iter()
-                    .any(|(exported, _)| exported == name)
-                || self
-                    .exported_objects
-                    .iter()
-                    .any(|exported| exported == name)
-                || self.classes.iter().any(|c| c.name == name)
-                || self.enums.iter().any(|e| e.name == name)
-                || self.globals.iter().any(|g| g.name == name))
+        let interfaces = self.interfaces.iter().map(|i| i.name.as_str());
+        let aliases = self.type_aliases.iter().map(|alias| alias.name.as_str());
+        interfaces.chain(aliases).chain(locals)
+    }
+
+    /// The names an erased declaration of the same name does not take away.
+    fn value_names(&self) -> impl Iterator<Item = &str> {
+        let functions = self.functions.iter().map(|f| f.name.as_str());
+        let exported = self
+            .exported_functions
+            .iter()
+            .map(|(name, _)| name.as_str());
+        let objects = self.exported_objects.iter().map(String::as_str);
+        let classes = self.classes.iter().map(|c| c.name.as_str());
+        let enums = self.enums.iter().map(|e| e.name.as_str());
+        let globals = self.globals.iter().map(|g| g.name.as_str());
+        functions
+            .chain(exported)
+            .chain(objects)
+            .chain(classes)
+            .chain(enums)
+            .chain(globals)
     }
 
     /// The declared function an export publishes under another name
