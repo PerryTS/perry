@@ -909,18 +909,16 @@ impl Scanner<'_> {
     /// lowering peels it to the same store (`simple_ident_target_name`), so
     /// the scan reads the same store (DEC 255).
     fn record_simple_target(&mut self, t: &ast::SimpleAssignTarget) {
-        let inner = match t {
-            ast::SimpleAssignTarget::Member(m) => return self.record_member_target(m),
-            ast::SimpleAssignTarget::Ident(id) => return self.record_ident_target(&id.id),
-            ast::SimpleAssignTarget::Paren(x) => &x.expr,
-            ast::SimpleAssignTarget::TsAs(x) => &x.expr,
-            ast::SimpleAssignTarget::TsNonNull(x) => &x.expr,
-            ast::SimpleAssignTarget::TsTypeAssertion(x) => &x.expr,
-            ast::SimpleAssignTarget::TsSatisfies(x) => &x.expr,
-            ast::SimpleAssignTarget::SuperProp(s) => return self.record_super_target(s),
-            _ => return,
-        };
-        self.record_target_expr(inner);
+        match t {
+            ast::SimpleAssignTarget::Member(m) => self.record_member_target(m),
+            ast::SimpleAssignTarget::Ident(id) => self.record_ident_target(&id.id),
+            ast::SimpleAssignTarget::SuperProp(s) => self.record_super_target(s),
+            t => {
+                if let Some(e) = stores::wrapped_target(t) {
+                    self.record_target_expr(e);
+                }
+            }
+        }
     }
 
     /// `super.m = v` / `super[k] = v` stores onto `this`, a receiver the scan
@@ -946,6 +944,7 @@ impl Scanner<'_> {
         match peel(e) {
             ast::Expr::Member(m) => self.record_member_target(m),
             ast::Expr::Ident(id) => self.record_ident_target(id),
+            ast::Expr::SuperProp(s) => self.record_super_target(s),
             _ => {}
         }
     }
@@ -1085,6 +1084,11 @@ impl Visit for Scanner<'_> {
                 self.record_member_target(m);
             }
         }
+        u.visit_children_with(self);
+    }
+
+    fn visit_update_expr(&mut self, u: &ast::UpdateExpr) {
+        self.record_target_expr(&u.arg);
         u.visit_children_with(self);
     }
 
@@ -1985,3 +1989,7 @@ mod tests;
 #[cfg(test)]
 #[path = "patched_builtins_code_tests.rs"]
 mod code_tests;
+
+#[cfg(test)]
+#[path = "patched_builtins_targets_tests.rs"]
+mod targets_tests;
