@@ -121,6 +121,10 @@ pub extern "C" fn js_worker_threads_process_pending() -> i32 {
                 }
                 processed += 1;
             }
+            WorkerEvent::DirectMessage(message, source, ack) => {
+                let _ = ack.send(direct_message::deliver_worker_message(&message, source));
+                processed += 1;
+            }
             WorkerEvent::Exit(worker_id, code) => {
                 let (terminate_promises, async_resources) =
                     if let Some(worker) = WORKERS.lock().unwrap().get_mut(&worker_id) {

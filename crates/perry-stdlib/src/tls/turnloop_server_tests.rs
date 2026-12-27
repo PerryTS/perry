@@ -106,7 +106,12 @@ fn snapshot_events() -> Vec<String> {
             PendingTlsEvent::SocketFlow(..) => "end".to_string(),
             PendingTlsEvent::SocketClose(_) => "close".to_string(),
             PendingTlsEvent::SocketGone(_) => "gone".to_string(),
-            PendingTlsEvent::SocketError(_, message) => format!("error:{message}"),
+            PendingTlsEvent::SocketError(_, SocketFailure::Net(syscall, code)) => {
+                format!("error:{syscall} {code}")
+            }
+            PendingTlsEvent::SocketError(_, SocketFailure::Tls(message, _)) => {
+                format!("error:{message}")
+            }
             _ => unreachable!(),
         })
         .collect()

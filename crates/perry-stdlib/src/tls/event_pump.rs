@@ -102,7 +102,7 @@ pub unsafe extern "C" fn js_tls_process_pending() -> i32 {
             PendingTlsEvent::ServerError(id, msg) => {
                 notify(id, &"error".into(), &[build_error_object(&msg)]);
             }
-            PendingTlsEvent::SocketError(id, msg) => flow::on_error(id, &msg),
+            PendingTlsEvent::SocketError(id, failure) => flow::on_error(id, &failure),
             PendingTlsEvent::ServerTlsClientError(server_id, socket_id, msg, code) => {
                 let err = build_error_object_with_code(&msg, code.as_deref());
                 notify(
@@ -129,8 +129,8 @@ pub unsafe extern "C" fn js_tls_process_pending() -> i32 {
             event @ (PendingTlsEvent::SocketClose(socket_id)
             | PendingTlsEvent::SocketGone(socket_id)) => {
                 if matches!(event, PendingTlsEvent::SocketClose(_)) {
-                    flow::on_close(socket_id);
-                    notify(socket_id, &"close".into(), &[]);
+                    let failed = flow::on_close(socket_id);
+                    notify(socket_id, &"close".into(), &[failed]);
                     run_poll_callback_checkpoint();
                 }
                 if flow::owes_callbacks(socket_id) {

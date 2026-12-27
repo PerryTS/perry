@@ -222,6 +222,17 @@ pub(crate) fn deliver_due_eof() -> bool {
     }
 }
 
+/// Deliver ONE parked EOF ahead of its check phase, when no immediate is queued
+/// that has to run first: a reaped child's output ends before its `'exit'`.
+#[cfg(unix)]
+pub(crate) fn deliver_parked_eof() -> bool {
+    if crate::timer::immediate_queued() {
+        return false;
+    }
+    let parked = DEFER.with(|d| d.borrow_mut().parked.pop_front());
+    parked.map(deliver).is_some()
+}
+
 fn deliver(parked: Parked) {
     match parked.key {
         Key::Id(id) => {

@@ -820,6 +820,10 @@ pub(crate) fn writev_result(
                 break;
             }
         }
+        if failed.is_none() && len > 0 && out.written() == 0 {
+            // `writev(2)` of nothing still tells whether the file takes writes.
+            failed = out.write(&[]).err();
+        }
         let total = out.written();
         failed.filter(|_| total == 0).map_or(Ok(total as f64), Err)
     })
