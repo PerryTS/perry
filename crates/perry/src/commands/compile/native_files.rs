@@ -288,8 +288,9 @@ fn compile(
         bail!("`thread` and `join` of native files are not available for Windows yet");
     }
     let sanitizer = sanitizer(ctx);
-    let ir = perry_codegen::native_mode::emit_watched(&module, &triple, sanitizer);
     let target = target.and(Some(triple.as_str()));
+    let has_crc32c = module.has_crc32c && perry_codegen::linker::has_crc32c(target)?;
+    let ir = perry_codegen::native_mode::emit_for(&module, &triple, sanitizer, has_crc32c);
     let object = perry_codegen::linker::compile_native_mode_object(ir, target, sanitizer)
         .context("compiling the native files")?;
     let declared: Vec<&str> = module.externals.iter().map(|c| c.name.as_str()).collect();

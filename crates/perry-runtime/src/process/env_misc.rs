@@ -189,6 +189,7 @@ fn pending_exit_code_or(code: i32) -> i32 {
 /// more, and clearing `process.exitCode` keeps the status `exit` was given.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_process_run_exit_sequence() {
+    crate::mimalloc_os_tag::keep_allocator_through_exit();
     crate::os_hook_slots::rearm_process_exit_event();
     let code = js_process_pending_exit_code();
     let mut finished = false;

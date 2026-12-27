@@ -76,6 +76,7 @@ pub(super) struct Program {
     pub sites: RefCell<Sites>,
     /// Some function starts a thread or waits for one.
     pub has_threads: Cell<bool>,
+    pub has_crc32c: Cell<bool>,
     globals: Vec<ir::Global>,
     /// The C functions the files declare, and for each parameter whether its
     /// type has `null`.
@@ -379,6 +380,7 @@ pub fn lower_program(
             .any(|source| source.place.is_some())
             .then(|| program.sites.take().names),
         has_threads: program.has_threads.get(),
+        has_crc32c: program.has_crc32c.get(),
         externals: program.externals.into_iter().map(|c| c.0).collect(),
         structs: program.structs,
         globals: program.globals,

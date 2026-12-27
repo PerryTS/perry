@@ -1,5 +1,5 @@
 //! What the memory package gives native code: arrays, arenas, addresses,
-//! checked conversions and threads.
+//! checked conversions, threads and checksums.
 
 use anyhow::Result;
 
@@ -171,6 +171,7 @@ impl Body<'_> {
             Some("arena") => Some(Scalar::Arena),
             Some("thread") => Some(Scalar::Thread),
             Some("addressOf") => Some(Scalar::U64),
+            Some("crc32c") => Some(Scalar::U32),
             Some("fromAddress") => match self.type_argument(args.first()?)? {
                 class @ Scalar::Pointer(_) => Some(class),
                 number => array_of(number),
@@ -223,6 +224,7 @@ impl Body<'_> {
             }
             (Some("thread"), [run, job]) => self.start_thread(run, job)?,
             (Some("addressOf"), [memory]) => self.address_of(memory)?,
+            (Some("crc32c"), [crc, bytes, from, to]) => self.crc32c(crc, bytes, from, to)?,
             (Some("fromAddress"), [ty, rest @ ..]) => self.from_address(ty, rest)?,
             (None, [value]) => match self.type_argument(callee) {
                 // Only numbers can be the elements of an array of numbers.
@@ -234,6 +236,50 @@ impl Body<'_> {
             (Some("free" | "join") | None, _) => return Ok(None),
             _ => lower_bail!(self.span(), "`{name}` does not take these arguments"),
         }))
+    }
+
+    /// `crc32c(crc, bytes, from, to)`. A debug build checks that the range is
+    /// one of the array, once and not byte by byte.
+    fn crc32c(&mut self, crc: &Expr, bytes: &Expr, from: &Expr, to: &Expr) -> Result<Typed> {
+        self.program.has_crc32c.set(true);
+        let crc = self.typed(crc, Scalar::U32)?;
+        let array = self.expr(bytes, Use::Exact)?;
+        if array.kind != Kind::Memory(Scalar::Numbers(&Scalar::U8)) {
+            lower_bail!(
+                self.span(),
+                "`crc32c` takes a `Uint8Array`, not {}",
+                self.name(array.kind)
+            );
+        }
+        let long = |value: Value| number::resize(value, Machine::I64, false);
+        let from = self.typed(from, Scalar::U32)?;
+        let to = self.typed(to, Scalar::U32)?;
+        let result = Range::new(0, u32::MAX as i128);
+        if !self.is_debug() {
+            let args = vec![crc, data(array.value), long(from), long(to)];
+            let crc = call(Callee::Crc32c, Some(Machine::I32), args);
+            return Ok(Typed::int(crc, result));
+        }
+        let mut out = Vec::new();
+        let u32 = |value: Value| Typed::int(value, result);
+        let crc = self.keep(u32(crc), &mut out).value;
+        let array = self.keep(array, &mut out).value;
+        let from = long(self.keep(u32(from), &mut out).value);
+        let to = long(self.keep(u32(to), &mut out).value);
+        let count = long(length(array.clone()));
+        let double = |value: Value| Typed::int(value, Range::EXACT).to_double();
+        let is_inside = number::compare(Compare::SLe, to.clone(), count.clone());
+        let problem = Problem::Index(double(to.clone()), double(count));
+        self.require(is_inside, problem, &mut out);
+        let bytes = number::binary(Op::Sub, to.clone(), from.clone());
+        let is_forward = number::compare(Compare::SLe, from.clone(), to.clone());
+        let problem = Problem::Fits(double(bytes.clone()), Scalar::U32);
+        self.require(is_forward, problem, &mut out);
+        // Checked as the bytes of the range, which then starts at 0.
+        let first = self.memory(element(data(array), from, 1), bytes.clone());
+        let args = vec![crc, first, wide(0), bytes];
+        let crc = call(Callee::Crc32c, Some(Machine::I32), args);
+        Ok(Self::after(out, u32(crc)))
     }
 
     /// `thread(run, job)`: a new thread that calls `run(job)`. The program

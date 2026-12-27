@@ -52,7 +52,7 @@ use perry_tls_session::{exporter::ExportError, TlsSession};
 use super::{
     flow::Flow, liveness, push_tls_event, servers, sockets, tls_handle_ended,
     tls_server_connection_finished, tls_server_connection_started, tls_server_is_full,
-    try_new_tls_handle, PendingTlsEvent, TlsSocketState,
+    try_new_tls_handle, PendingTlsEvent, SocketFailure, TlsSocketState,
 };
 
 /// This module's completion-sink slot. perry-ext-net owns 0, perry-ext-http
@@ -201,15 +201,6 @@ extern "C" fn alloc_id() -> i64 {
 }
 
 // ── Listener ────────────────────────────────────────────────────────────────
-
-/// The text the tokio path's `format!("bind {bind}: {e}")` carried for `e`.
-fn os_error_text(error: &tl::NodeError) -> String {
-    if error.errno != 0 {
-        std::io::Error::from_raw_os_error(error.errno.abs()).to_string()
-    } else {
-        error.code.to_string()
-    }
-}
 
 /// What Node's `'error'` of a failed `listen()` tells.
 pub(super) struct ListenFailure {
@@ -406,7 +397,7 @@ fn on_accept(server_id: i64, socket_id: i64) {
     });
     if let Err(error) = tl::read_start(conn_id) {
         with_conn(socket_id, |conn| {
-            fail(socket_id, conn, os_error_text(&error));
+            fail(socket_id, conn, SocketFailure::Net("read", error.code));
         });
     } else if let Some(timeout) = handshake_timeout {
         let ms = timeout.as_millis() as u64;
@@ -466,7 +457,7 @@ fn pump_and_flush(socket_id: i64, conn: &mut Conn) {
         // Nothing after bytes the peer never gets can be sent either.
         match tl::write(tl_id(socket_id), bytes, conn.taken) {
             Ok(_) => conn.submitted = conn.taken,
-            Err(error) => fail(socket_id, conn, os_error_text(&error)),
+            Err(error) => fail(socket_id, conn, SocketFailure::Net("write", error.code)),
         }
     } else if conn.sent == conn.submitted && conn.sent < conn.taken {
         wrote(socket_id, conn, conn.taken);
@@ -483,10 +474,12 @@ fn wrote(socket_id: i64, conn: &mut Conn, id: u64) {
     }
 }
 
-fn failure_message(conn: &Conn) -> Option<String> {
-    conn.session
-        .failure()
-        .map(|failure| failure.message.clone())
+fn failure_of(conn: &Conn) -> Option<SocketFailure> {
+    let failure = conn.session.failure()?;
+    Some(SocketFailure::Tls(
+        failure.message.clone(),
+        Some(failure.code),
+    ))
 }
 
 /// Why a client never became a `'secureConnection'`.
@@ -548,7 +541,7 @@ fn handshake_failed_record(
             cipher: None,
             server_handle: Some(server_id),
             choice: None,
-            flow: Flow::default(),
+            flow: Flow::new(allow_half_open),
             quiet: false,
         },
     );
@@ -609,16 +602,20 @@ fn refuse(socket_id: i64, conn: &mut Conn, failure: Failure) {
 
 /// A transport or TLS error: during the handshake it is `'tlsClientError'`,
 /// afterwards the socket's `'error'` then `'close'`.
-fn fail(socket_id: i64, conn: &mut Conn, message: String) {
+fn fail(socket_id: i64, conn: &mut Conn, failure: SocketFailure) {
     match conn.phase {
         Phase::Handshaking => {
+            let (message, code) = match failure {
+                SocketFailure::Net(syscall, code) => (format!("{syscall} {code}"), Some(code)),
+                SocketFailure::Tls(message, code) => (message, code),
+            };
             let mut failure = Failure::handshake(message);
-            failure.code = conn.session.failure().map(|failure| failure.code);
+            failure.code = code;
             refuse(socket_id, conn, failure);
             close_gracefully(socket_id, conn);
         }
         Phase::Open => {
-            push_tls_event(PendingTlsEvent::SocketError(socket_id, message));
+            push_tls_event(PendingTlsEvent::SocketError(socket_id, failure));
             finish(socket_id, conn);
             let _ = tl::close(tl_id(socket_id));
         }
@@ -715,7 +712,7 @@ fn established(socket_id: i64, conn: &mut Conn) {
                 cipher,
                 server_handle: Some(conn.server_id),
                 choice: None,
-                flow: Flow::default(),
+                flow: Flow::new(conn.allow_half_open),
                 quiet: false,
             },
         );
@@ -734,8 +731,8 @@ fn established(socket_id: i64, conn: &mut Conn) {
 fn advance(socket_id: i64, conn: &mut Conn) {
     pump_and_flush(socket_id, conn);
     if conn.phase == Phase::Handshaking {
-        if let Some(message) = failure_message(conn) {
-            return fail(socket_id, conn, message);
+        if let Some(failure) = failure_of(conn) {
+            return fail(socket_id, conn, failure);
         }
         if conn.session.is_handshaking() {
             return;
@@ -749,8 +746,8 @@ fn advance(socket_id: i64, conn: &mut Conn) {
     if !plaintext.is_empty() {
         push_tls_event(PendingTlsEvent::SocketData(socket_id, plaintext));
     }
-    if let Some(message) = failure_message(conn) {
-        fail(socket_id, conn, message);
+    if let Some(failure) = failure_of(conn) {
+        fail(socket_id, conn, failure);
     } else if conn.session.peer_closed() {
         clean_eof(socket_id, conn);
     }
@@ -763,7 +760,11 @@ fn on_eof(socket_id: i64, conn: &mut Conn) {
             let _ = tl::close(tl_id(socket_id));
         }
         Phase::Open if conn.session.peer_closed() => clean_eof(socket_id, conn),
-        Phase::Open => fail(socket_id, conn, UNEXPECTED_EOF_MESSAGE.to_string()),
+        Phase::Open => fail(
+            socket_id,
+            conn,
+            SocketFailure::Tls(UNEXPECTED_EOF_MESSAGE.to_string(), None),
+        ),
         Phase::Ended => {}
     }
 }
@@ -808,8 +809,8 @@ pub(super) fn write(socket_id: i64, bytes: Vec<u8>, id: u64) {
             conn.session.write(&bytes);
             conn.taken = id;
             pump_and_flush(socket_id, conn);
-            if let Some(message) = failure_message(conn) {
-                fail(socket_id, conn, message);
+            if let Some(failure) = failure_of(conn) {
+                fail(socket_id, conn, failure);
             }
         });
     });
@@ -940,12 +941,12 @@ extern "C" fn sink(completion: *const tl::NetCompletion) {
             let message = if c.errno != 0 {
                 std::io::Error::from_raw_os_error(c.errno.abs()).to_string()
             } else {
-                // SAFETY: `code` points at static string data in the runtime.
+                // SAFETY: both point at static string data in the runtime.
                 unsafe { c.code_str() }.unwrap_or("ECONNRESET").to_string()
             };
             let is_conn = with_conn(handle, |conn| {
                 if conn.phase == Phase::Handshaking {
-                    // SAFETY: `code` points at static string data in the runtime.
+                    // SAFETY: both point at static string data in the runtime.
                     let code = unsafe { c.code_str() }.unwrap_or("ECONNRESET");
                     let failure = Failure {
                         message: format!("read {code}"),
@@ -956,7 +957,10 @@ extern "C" fn sink(completion: *const tl::NetCompletion) {
                     let _ = tl::close(c.id);
                     return;
                 }
-                fail(handle, conn, message.clone());
+                // SAFETY: both point at static string data in the runtime.
+                let code = unsafe { c.code_str() }.unwrap_or("ECONNRESET");
+                let syscall = unsafe { c.syscall_str() }.unwrap_or("read");
+                fail(handle, conn, SocketFailure::Net(syscall, code));
                 // A terminal error ends the handle's operations; close it so
                 // the entry is released.
                 if c.terminal != 0 {
