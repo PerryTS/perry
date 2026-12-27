@@ -218,7 +218,7 @@ impl Model {
             Cons::VisitStop { origin, key, act } => {
                 for &h in toks {
                     self.symbol_access(origin, h, key, act);
-                    self.accessor_hit(origin, h, key, act);
+                    self.stop_visit(origin, h, key, act);
                 }
             }
             _ => unreachable!(),

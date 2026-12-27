@@ -2078,6 +2078,16 @@ impl Model {
             self.add_prim(e, prim::NUM | prim::BIGINT);
         }
         let seed = seed && !b1e;
+        // R-STOP-OWN: asked for every mark, not only the first: `hard` keeps
+        // the first kind alone.
+        if kind != Hard::E5DefineProperty
+            && matches!(self.toks[t as usize], TokKind::Proto(_))
+            && !self.stopown_sabotage
+            && self.stop_lost.insert(t)
+            && self.hard.contains_key(&t)
+        {
+            self.with_s(|m| m.resume_stopped(t));
+        }
         if let Some(&(was, _)) = self.hard.get(&t) {
             // R9BIRTH8: a B1 mark (bytes only, rule B1E) is the one kind a
             // typed array's named keys survive (`derive::native_own_free`):
@@ -2108,7 +2118,9 @@ impl Model {
         }
         if matches!(self.toks[t as usize], TokKind::Proto(_)) {
             self.hard.insert(t, (kind, reason));
-            self.with_s(|m| m.resume_stopped(t));
+            if self.stop_lost.contains(&t) {
+                self.with_s(|m| m.resume_stopped(t));
+            }
         }
         self.hard.insert(t, (kind, reason));
         // Rule C1-B1: B1 alone keeps the `length` getter (`ta_length_getter`).
