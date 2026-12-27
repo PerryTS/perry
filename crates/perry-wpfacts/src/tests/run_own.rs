@@ -332,8 +332,13 @@ fn a_run_has_no_order_against_another_module() {
         .map(|(name, src)| {
             let path = format!("{name}.ts");
             let module = perry_parser::parse_typescript(src, &path).expect("parses");
-            let hir = perry_hir::lower_module(&module, name, &path).expect("lowers");
-            (path, foreign_bare(hir))
+            let mut hir = perry_hir::lower_module(&module, name, &path).expect("lowers");
+            for imp in &mut hir.imports {
+                if let Some(n) = imp.source.strip_prefix("./") {
+                    imp.resolved_path = Some(format!("{n}.ts"));
+                }
+            }
+            (path, hir)
         })
         .collect();
     let list: Vec<(String, &perry_hir::Module)> =
