@@ -15,6 +15,8 @@ mod concat_reverse;
 mod custom_proto_scope_tests;
 mod dense_append;
 #[cfg(test)]
+pub(crate) use self::dense_append::js_array_push_spread;
+#[cfg(test)]
 mod dense_append_tests;
 mod element_kind;
 #[cfg(test)]

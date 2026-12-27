@@ -317,6 +317,175 @@ fn the_archive_is_made_for_another_system_too() {
     }
 }
 
+/// `find` has a rare slow path that nothing else calls. `add` is not large
+/// itself, but the functions it calls are, and nothing else calls them either.
+const SLOW_STEPS: &str = r#""use native"
+import { type u32 } from "@perryts/native"
+
+export class Cache {
+  places: Uint32Array | null = null
+  owners: Uint32Array | null = null
+  used: Uint32Array | null = null
+  changed: Uint8Array | null = null
+  memory: Uint8Array | null = null
+  count: u32 = 0
+  taken: u32 = 1
+  hand: u32 = 1
+  round: u32 = 1
+  status: u32 = 0
+}
+
+export function find(c: Cache, key: u32): u32 {
+  const place = c.places![key]
+  if (place === 0) return add(c, key)
+  c.used![place] = c.round
+  return place * 4096
+}
+
+function add(c: Cache, key: u32): u32 {
+  const place = freePlace(c)
+  if (place === 0) return 0
+  const status = fill(c, key, place * 4096)
+  if (status !== 0) {
+    c.status = status
+    return 0
+  }
+  keep(c, key, place)
+  return place * 4096
+}
+
+function keep(c: Cache, key: u32, place: u32): void {
+  c.places![key] = place
+  c.owners![place] = key
+  c.used![place] = c.round
+  c.changed![place] = 0
+}
+
+function fill(c: Cache, key: u32, at: u32): u32 {
+  const memory = c.memory!
+  if (at + 4096 > memory.length) return 1
+  let h: u32 = key
+  for (let i: u32 = 0; i < 4096; i++) {
+    h = Math.imul(h ^ i, 16777619) >>> 0
+    memory[at + i] = h & 255
+  }
+  for (let i: u32 = 1; i < 4096; i++) if (memory[at + i] < memory[at + i - 1]) memory[at + i] = h & 63
+  return h === 0 ? 2 : 0
+}
+
+function freePlace(c: Cache): u32 {
+  if (c.taken < c.count) return c.taken++
+  const used = c.used!, changed = c.changed!
+  for (let left: u32 = 2 * c.count; left > 0; left--) {
+    const place = c.hand
+    c.hand = place + 1 === c.count ? 1 : place + 1
+    if (changed[place] !== 0 || used[place] === c.round) continue
+    if (used[place] !== 0) {
+      used[place] = 0
+      continue
+    }
+    c.places![c.owners![place]] = 0
+    return place
+  }
+  c.status = 3
+  return 0
+}
+
+export function sum(c: Cache, rows: u32): u32 {
+  let s: u32 = 0
+  for (let i: u32 = 0; i < rows; i++) {
+    const at = find(c, i & 63)
+    if (at === 0) break
+    s = (s + c.memory![at + (i & 4095)]) >>> 0
+  }
+  return s
+}
+export function first(c: Cache, rows: u32): u32 {
+  for (let i: u32 = 0; i < rows; i++) if (c.memory![find(c, i)] === 7) return i
+  return rows
+}
+"#;
+
+/// `frameOf` has a rare slow path that nothing else calls.
+const SLOW_PATH: &str = r#""use native"
+import { type u32 } from "@perryts/native"
+
+function load(table: Uint32Array, n: u32): u32 {
+  let h: u32 = n
+  for (let i: u32 = 0; i < table.length; i++) {
+    h = Math.imul(h ^ table[i], 16777619) >>> 0
+    if ((h & 7) === 3) h = (h + Math.imul(i, 31)) >>> 0
+    else if ((h & 7) === 5) h = (h ^ (h >>> 13)) >>> 0
+    else if ((h & 63) === 9) table[i] = h
+  }
+  for (let i: u32 = 0; i < table.length; i++) if (table[i] > h) table[i] = (table[i] - h) >>> 0
+  for (let i: u32 = 1; i < table.length; i++) {
+    const row = table[i]
+    let k = i
+    for (; k > 0 && table[k - 1] > row; k--) table[k] = table[k - 1]
+    table[k] = row
+  }
+  for (let i: u32 = 1; i < table.length; i++) {
+    if (table[i] === table[i - 1]) table[i] = (h ^ i) >>> 0
+    else if (table[i] < 9) h = (h + table[i - 1]) >>> 0
+    else if ((table[i] & 1) === 0) table[i - 1] = (table[i] >>> 1) ^ h
+  }
+  table[n] = (h % 1000) + 1
+  return table[n]
+}
+export function frameOf(table: Uint32Array, stamp: Uint32Array, n: u32): u32 {
+  const frame = table[n]
+  if (frame === 0) return load(table, n)
+  stamp[frame & 7] = n
+  return frame * 3
+}
+export function scan(table: Uint32Array, stamp: Uint32Array, rows: u32): u32 {
+  let s: u32 = 0
+  for (let i: u32 = 0; i < rows; i++) s = (s + frameOf(table, stamp, i & 7)) >>> 0
+  return s
+}
+export function twice(table: Uint32Array, stamp: Uint32Array, rows: u32): u32 {
+  let s: u32 = 0
+  for (let i: u32 = 0; i < rows; i++) s = (s ^ frameOf(table, stamp, (i * 3) & 7)) >>> 0
+  return s
+}
+"#;
+
+/// How many calls the code has of the function with this name.
+fn calls_of(object: &[u8], name: &str) -> usize {
+    use object::{ObjectSection, RelocationTarget};
+    let file = object::File::parse(object).expect("an object");
+    let code = file
+        .sections()
+        .filter(|s| s.kind() == object::SectionKind::Text);
+    let is_it = |target: RelocationTarget| {
+        let RelocationTarget::Symbol(symbol) = target else {
+            return false;
+        };
+        let symbol = file.symbol_by_index(symbol).expect("a symbol");
+        symbol.name().unwrap_or("").trim_start_matches('_') == name
+    };
+    code.map(|section| {
+        let calls = section.relocations().filter(|(_, r)| is_it(r.target()));
+        calls.count()
+    })
+    .sum()
+}
+
+#[test]
+fn a_small_function_with_a_large_slow_path_is_inlined() {
+    for target in ["linux", "linux-aarch64", "macos"] {
+        for (source, name) in [(SLOW_PATH, "frameOf"), (SLOW_STEPS, "find")] {
+            let dir = tempfile::tempdir().expect("a directory");
+            let compiled = compile(dir.path(), &[("calc.ts", source)], &["--target", target]);
+            assert!(compiled.status.success(), "{target}: {compiled:?}");
+            let bytes = std::fs::read(dir.path().join("libcalc.a")).expect("the archive");
+            let (_, object, _) = contents(&bytes);
+            assert_eq!(calls_of(object, name), 0, "{target} {name}");
+        }
+    }
+}
+
 #[test]
 fn what_a_shared_library_refuses_an_archive_refuses() {
     let refusal = |files: &[(&str, &str)], flags: &[&str]| {

@@ -2,6 +2,7 @@
 
 use super::dense_append::{
     append_dense_run, append_if_plain, dense_spread_birth, js_array_literal_push,
+    js_array_push_spread,
 };
 use super::*;
 use crate::gc::{
@@ -190,6 +191,88 @@ fn a_run_of_numbers_or_objects_notes_no_slot() {
         let numbers = GC_LAYOUT_POINTER_FREE | GC_ARRAY_RAW_F64_LAYOUT;
         assert_eq!(claims == numbers, run[0] == 1.0);
         assert_eq!(claims & GC_LAYOUT_ALL_POINTERS != 0, run[0] != 1.0);
+    }
+}
+
+#[test]
+fn a_pushed_spread_that_grows_the_list_leaves_the_state_of_as_many_pushes() {
+    let _no_move = crate::gc::GcSuppressScope::new();
+    let kinds = kinds();
+    for start in &kinds {
+        for run in &kinds {
+            unsafe {
+                let source = crate::value::js_nanbox_pointer(build(run, 0) as i64);
+                let bulk = js_array_push_spread(build(start, 0), source);
+                let mut pushed = build(start, 0);
+                for &value in run {
+                    let hole = value.to_bits() == TAG_HOLE;
+                    let value = if hole {
+                        f64::from_bits(TAG_UNDEFINED)
+                    } else {
+                        value
+                    };
+                    pushed = js_array_push_f64(pushed, value);
+                }
+                assert_eq!(state(bulk), state(pushed), "{start:?} then {run:?}");
+            }
+        }
+    }
+}
+
+/// The head a list had before it moved to grow `moves` times, and its present one.
+fn moved(moves: u32) -> (*mut ArrayHeader, *mut ArrayHeader) {
+    let old = build(&[1.0], 0);
+    let mut head = old;
+    for _ in 0..moves {
+        // The newest array of the nursery would grow where it stands.
+        js_array_alloc(0);
+        let before = head;
+        while std::ptr::eq(head, before) {
+            head = js_array_push_f64(head, 1.0);
+        }
+    }
+    (old, head)
+}
+
+#[test]
+fn a_list_is_appended_to_through_the_head_it_moved_from() {
+    let _no_move = crate::gc::GcSuppressScope::new();
+    for moves in [1, 2] {
+        unsafe {
+            let (old, head) = moved(moves);
+            let source = build(&[2.0, 3.0], 0);
+            let expected = [words(head), words(source)].concat();
+            let after = append_if_plain(old, source).expect("a plain list takes the run");
+            assert_eq!(words(after), expected);
+            assert_eq!(words(clean_arr_ptr(old)), expected);
+        }
+    }
+}
+
+#[test]
+fn a_moved_list_appends_itself() {
+    let _no_move = crate::gc::GcSuppressScope::new();
+    unsafe {
+        let (old, head) = moved(1);
+        let expected = words(head).repeat(2);
+        assert!(append_if_plain(old, head).is_none());
+        let after = js_array_push_spread(old, crate::value::js_nanbox_pointer(old as i64));
+        assert_eq!(words(after), expected);
+    }
+}
+
+#[test]
+fn a_moved_list_that_is_frozen_throws() {
+    let _no_move = crate::gc::GcSuppressScope::new();
+    unsafe {
+        let (old, head) = moved(1);
+        let before = words(head);
+        let header = head.cast::<u8>().sub(crate::gc::GC_HEADER_SIZE);
+        (*header.cast::<crate::gc::GcHeader>())._reserved |= crate::gc::OBJ_FLAG_FROZEN;
+        let source = crate::value::js_nanbox_pointer(build(&[2.0], 0) as i64);
+        let thrown = crate::exception::catch_js_throw(|| js_array_push_spread(old, source));
+        assert!(thrown.is_err());
+        assert_eq!(words(head), before);
     }
 }
 

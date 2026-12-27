@@ -1990,10 +1990,15 @@ node_flags! {
     /// its one source's values unchanged, so it holds its source's interval:
     /// a delivery grows it like a rule result (`solve::grow_rule_range`), with
     /// no widening of its own. The source widens where a cycle needs it.
+    /// A shared relay (`Node::shared_relay`) too: it holds the join of its
+    /// sources' intervals.
     23 relay set_relay;
     /// Rule R-THIS-CALLABLE: a method node whose `this` half runs
     /// (`Cons::ThisTo`): `Model::this_callable` lists the functions it holds.
     24 this_callee set_this_callee;
+    /// Rule R-SHARED-RELAY: the node of a relay (`Model::relay_node`). It
+    /// holds what its sources hold on the way to where they go.
+    25 shared_relay set_shared_relay;
 }
 
 /// A store site: where, and whether it is a construction-phase writer for
@@ -2143,19 +2148,28 @@ pub struct FnJoined {
 pub type NativeRun = (Tok, Tok);
 pub const NO_RUN: Tok = u32::MAX;
 
-/// Rule R-SHARED-RELAY: what a store name has (`Model::store_relays`).
-pub enum StoreRelay {
-    /// Applied once, directly.
-    First,
-    /// Its set holds the unknown value: always direct.
-    Never,
-    /// Node `x` is stored into each object of `covered` (sorted); `counts`
-    /// (sorted) are the store applications that run counted, by object.
-    Made {
-        x: NodeId,
-        covered: Box<[Tok]>,
-        counts: Box<[(Tok, u8, TmplId, Atom)]>,
-    },
+/// Rule R-SHARED-RELAY: the relays of one store name (`Model::store_relays`).
+#[derive(Default)]
+pub struct StoreName {
+    /// The name's first receiver node: it is applied directly.
+    pub first: Option<NodeId>,
+    pub relays: Vec<StoreRelay>,
+    /// The relay that stores into an object (index into `relays`).
+    pub of_tok: FxHashMap<Tok, u32>,
+    /// The relay a receiver node grows: the first one it uses.
+    pub home: FxHashMap<NodeId, u32>,
+}
+
+/// Node `x` is stored into each object of `covered`, and every receiver node
+/// of `users` holds all of them.
+pub struct StoreRelay {
+    pub x: NodeId,
+    pub users: Vec<NodeId>,
+    pub is_user: crate::pts::FxHashSet<NodeId>,
+    pub covered: Vec<Tok>,
+    /// The store applications the relay's store into an object counted
+    /// (kind, template, key).
+    pub counts: FxHashMap<Tok, Box<[(u8, TmplId, Atom)]>>,
 }
 
 #[derive(Default)]
@@ -3326,22 +3340,22 @@ pub struct Model {
     /// NUMAPP: a numeric name). Rule R-MAP-KEYS: a descriptor map whose
     /// every add is one of these holds the keys those stores name.
     pub adds_by_key: FxHashMap<TmplId, u32>,
-    /// Rule R-SHARED-RELAY (`solve/store_relay.rs`): the relay of each store
-    /// name (interned set of the receiver, key, site, throw region).
-    pub store_relays: FxHashMap<(u64, Key, SiteId, NodeId), StoreRelay>,
-    /// While a relay is made: the store applications `store_into` counted,
-    /// (object of the set, kind, template, key), and the object being
-    /// stored into.
-    pub store_relay_rec: Option<Vec<(Tok, u8, TmplId, Atom)>>,
-    pub store_relay_cur: Tok,
+    /// Rule R-SHARED-RELAY (`solve/store_relay.rs`): the relays of each store
+    /// name (key, site, throw region).
+    pub store_relays: FxHashMap<(Key, SiteId, NodeId), StoreName>,
+    /// While a relay is stored into an object: the store applications
+    /// `store_into` counted (kind, template, key).
+    pub store_relay_rec: Option<Vec<(u8, TmplId, Atom)>>,
     /// Relays made and store applications that went through one
     /// (`Stats::store_relays`, `Stats::store_relay_uses`).
     pub store_relay_made: u64,
     pub store_relay_uses: u64,
-    /// Negative control of rule R-SHARED-RELAY
-    /// (`PERRY_FACTS_SABOTAGE=storerelay`): every store application is
-    /// direct.
-    pub store_relay_sabotage: bool,
+    /// Negative controls of rule R-SHARED-RELAY (`PERRY_FACTS_SABOTAGE`):
+    /// `storerelay` (1: off, every application is direct),
+    /// `storerelay-nogrow` (2), `-nojoin` (3), `-early` (4), `-anyobj` (5),
+    /// `-noregion` (6), `-nosite` (7): one condition of the rule is left
+    /// out; `-held` (8): the relay is an ordinary node (`relay_node`).
+    pub store_relay_sabotage: u8,
     /// The keys a named data descriptor created after birth on a template's
     /// objects (rule D2, ECMA-262 10.1.6.3 step 2): data under the
     /// descriptor's attributes (absent = false: non-writable, non-enumerable,
@@ -5876,6 +5890,9 @@ pub enum CopyEdgeSabotage {
     /// `submemo-dropped`: a target that left a member out earlier counts as
     /// holding what it was sent (rule SUBSET-EDGE, `Model::subset_learn`).
     Dropped,
+    /// `submemo-size`: a delivery with as many members as the source's set
+    /// counts as that set (rule SUBSET-EDGE).
+    Size,
 }
 
 /// The source of a gate copy (`Model::gate_src`).

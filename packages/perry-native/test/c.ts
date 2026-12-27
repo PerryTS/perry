@@ -2,7 +2,7 @@
 // of the C library do in Perry. The file is made where the suite runs, and
 // removed.
 import { equal } from "./check.ts"
-import { failures, readOver, resize, writeAndSum } from "./programs/files.ts"
+import { failures, flagsAndNames, fullSync, readOver, reasons, resize, writeAndSum } from "./programs/files.ts"
 
 /** The bytes of a name, with the 0 byte C ends a string with. */
 function path(name: string): Uint8Array {
@@ -19,4 +19,9 @@ export function testC(): void {
   equal("c: `pread` writes over the array", readOver(scratch), 4007200)
   equal("c: the file grows and is cut", resize(scratch), 51032138)
   equal("c: what fails returns -1", failures(scratch), -9)
+  const other = path("perry-native-c.other")
+  equal("c: `errno` says why", reasons(scratch, other), 170202999)
+  equal("c: the flags of `open`, and `rename`", flagsAndNames(scratch, other), 11111538)
+  const synced = fullSync(scratch)
+  equal("c: `F_FULLFSYNC` works or is refused", synced === 1 || synced === 22, true)
 }

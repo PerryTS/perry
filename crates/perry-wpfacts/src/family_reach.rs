@@ -1715,7 +1715,7 @@ pub(crate) fn derive_dispatch(g: &crate::r#gen::Gen, cfg: &crate::FactsConfig) -
 /// value of this one).
 fn unknown_value(m: &Model) -> Option<String> {
     let mut labels = std::collections::BTreeMap::<&str, (usize, usize)>::new();
-    for (i, n) in m.nodes.iter().enumerate() {
+    for (i, n) in m.value_holders() {
         if i as u32 != m.top_tok_node && n.pts.contains_tok(TOP) {
             let label = m.labels.get(i).copied().unwrap_or("?");
             labels.entry(label).or_insert((i, 0)).1 += 1;

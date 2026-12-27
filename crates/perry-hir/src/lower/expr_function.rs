@@ -766,11 +766,7 @@ fn lower_fn_expr_anon(ctx: &mut LoweringContext, fn_expr: &ast::FnExpr) -> Resul
         .function
         .body
         .as_ref()
-        .map(|b| {
-            crate::lower_decl::forward_referenced_nested_generators(&b.stmts)
-                .into_iter()
-                .collect()
-        })
+        .map(|b| crate::lower_decl::forward_referenced_nested_generators(&b.stmts))
         .unwrap_or_default();
 
     // Generate Let statements for destructuring patterns BEFORE lowering body

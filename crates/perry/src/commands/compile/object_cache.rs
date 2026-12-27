@@ -1161,23 +1161,6 @@ fn compute_object_cache_key_with_env(
         h.field("object_literal_method_candidates", &value);
     }
 
-    // Imported enums — sort by local name, serialize every member.
-    {
-        let mut v: Vec<&(String, Vec<(String, perry_hir::EnumValue)>)> =
-            opts.imported_enums.iter().collect();
-        v.sort_by(|a, b| a.0.cmp(&b.0));
-        let mut buf = String::new();
-        for (name, members) in v {
-            buf.push_str(name);
-            buf.push(':');
-            for (mname, mval) in members {
-                buf.push_str(&format!("{}={:?};", mname, mval));
-            }
-            buf.push('|');
-        }
-        h.field("imported_enums", &buf);
-    }
-
     // Imported param counts (HashMap — MUST sort).
     {
         let mut v: Vec<(&String, &usize)> = opts.imported_func_param_counts.iter().collect();
@@ -1248,18 +1231,6 @@ fn compute_object_cache_key_with_env(
             "imported_vars",
             &v.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(","),
         );
-    }
-
-    // Type aliases (HashMap — MUST sort).
-    {
-        let mut v: Vec<(&String, &perry_hir::types::Type)> = opts.type_aliases.iter().collect();
-        v.sort_by(|a, b| a.0.cmp(b.0));
-        let s = v
-            .iter()
-            .map(|(k, vv)| format!("{}={}", k, stable_type_key(vv)))
-            .collect::<Vec<_>>()
-            .join(",");
-        h.field("type_aliases", &s);
     }
 
     // i18n snapshot — tuple of ordered Vecs + counts, no map involved.

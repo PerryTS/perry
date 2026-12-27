@@ -45,6 +45,8 @@ mod layout_tests;
 #[cfg(test)]
 mod lower_tests;
 #[cfg(test)]
+mod platform_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod thread_tests;
@@ -59,6 +61,9 @@ pub fn is_memory_package(source: &str) -> bool {
 fn is_c_module(source: &str) -> bool {
     source == "@perryts/native/c"
 }
+
+/// Perry's constant for the system a program is compiled for.
+const PLATFORM: &str = "__platform__";
 
 /// Each number array class with the element type `alloc` takes for it.
 const NUMBER_ARRAYS: [(&str, &str); 10] = [
@@ -301,6 +306,7 @@ impl Check {
             ast::Decl::Class(class) => self.class(&class.class),
             ast::Decl::Fn(function) if function.declare => self.c_function(&function.function),
             ast::Decl::Fn(function) => self.function(&function.function),
+            ast::Decl::Var(vars) if vars.declare => platform_constant(vars),
             ast::Decl::Var(vars) => {
                 for var in self.variables(vars)? {
                     match &var.init {
@@ -557,7 +563,8 @@ impl Check {
         if vars.declare {
             lower_bail!(
                 vars.span,
-                "a native file cannot `declare` outside variables"
+                "a native file cannot `declare` outside variables, except \
+                 `declare const __platform__: number` at its top level"
             );
         }
         for var in &vars.decls {
@@ -923,6 +930,29 @@ impl Check {
     }
 }
 
+/// `declare const __platform__: number`, the number of the system the program
+/// is compiled for. A native file can declare no other outside variable.
+fn platform_constant(vars: &ast::VarDecl) -> Result<()> {
+    let is_platform = |var: &ast::VarDeclarator| {
+        let ast::Pat::Ident(name) = &var.name else {
+            return false;
+        };
+        let is_number = name.type_ann.as_ref().is_some_and(|ty| {
+            matches!(&*ty.type_ann, ast::TsType::TsKeywordType(keyword)
+                if keyword.kind == ast::TsKeywordTypeKind::TsNumberKeyword)
+        });
+        &*name.id.sym == PLATFORM && is_number
+    };
+    if vars.kind == ast::VarDeclKind::Const && vars.decls.iter().all(is_platform) {
+        return Ok(());
+    }
+    lower_bail!(
+        vars.span,
+        "a native file cannot `declare` outside variables, except \
+         `declare const __platform__: number`"
+    )
+}
+
 fn check_import(import: &ast::ImportDecl) -> Result<()> {
     if import.type_only {
         return Ok(());
@@ -965,6 +995,11 @@ fn check_constant(expr: &ast::Expr) -> Result<()> {
         ast::Expr::TsAs(inner) => check_constant(&inner.expr),
         ast::Expr::TsSatisfies(inner) => check_constant(&inner.expr),
         ast::Expr::TsConstAssertion(inner) => check_constant(&inner.expr),
+        ast::Expr::Cond(choice) => {
+            check_constant(&choice.test)?;
+            check_constant(&choice.cons)?;
+            check_constant(&choice.alt)
+        }
         ast::Expr::Unary(unary)
             if matches!(
                 unary.op,

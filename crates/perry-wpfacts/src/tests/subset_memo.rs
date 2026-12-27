@@ -5,7 +5,7 @@
 //! negative controls are `submemo-stale` and `submemo-marker`. Rule
 //! SUBSET-EDGE (`Model::subset_learn`): every clean delivery makes a pair,
 //! whatever it carries; its negative controls are `submemo-dropped`,
-//! `copyedge-foreign` and `copyedge-late`.
+//! `submemo-size`, `copyedge-foreign` and `copyedge-late`.
 
 use super::copy_edge::{foreign_edge, late_member, set, sorted};
 use super::*;
@@ -419,4 +419,40 @@ fn an_inert_bodys_edge_is_not_learnt_before_it_activates() {
     m.solve_fixpoint();
     assert_eq!(set(&m, b), sorted(t.clone()));
     assert_eq!(known(&mut m, a, b), Some(true));
+}
+
+/// `d` after: `f` is popped with an escaped value, a plain one and a rest
+/// array whose elements hold ⊤. ⊤ arrives at `f` after the pop took its
+/// delta and the escaped value leaves the set: the delivery has as many
+/// members as the set, and ⊤ is not among them.
+fn exchanged_member(sabotage: CopyEdgeSabotage, off: bool) -> (Vec<Tok>, Vec<Tok>) {
+    let mut m = copy_solver_model();
+    m.sets.subset_off = off;
+    m.copy_edge_sabotage = sabotage;
+    let t = toks(&mut m, 900, 3);
+    let r = m.reason("exchanged member test");
+    m.escape(t[0], r);
+    let (f, d) = (m.node_l("f"), m.node_l("d"));
+    m.edge(f, d);
+    m.add_tok(d, t[2]);
+    m.solve_fixpoint();
+    let rest = late_member(&mut m, f, TOP);
+    m.add(f, &[t[0], t[1], rest], 0);
+    m.solve();
+    assert_eq!(set(&m, f), sorted(vec![t[1], rest, TOP]));
+    (set(&m, d), sorted(vec![t[1], t[2], rest, TOP]))
+}
+
+/// (11) A delivery of the set's size is not the set when a member was
+/// exchanged after the pop took its delta: it makes no pair, and the next
+/// pop delivers the member that came in. The negative control goes by the
+/// size: the target loses ⊤.
+#[test]
+fn a_member_exchanged_during_the_pop_makes_no_pair() {
+    for off in [true, false] {
+        let (got, want) = exchanged_member(CopyEdgeSabotage::None, off);
+        assert_eq!(got, want, "memo off: {off}");
+    }
+    let (got, _) = exchanged_member(CopyEdgeSabotage::Size, false);
+    assert!(!got.contains(&TOP), "submemo-size loses ⊤");
 }

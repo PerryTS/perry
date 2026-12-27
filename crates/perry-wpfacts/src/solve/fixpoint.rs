@@ -349,9 +349,16 @@ impl Model {
             if delta.is_empty() && dprim == 0 && !dstrs && !dsyms && !drange {
                 continue;
             }
+            // Is every member of the delta in the node's set? Each arrival
+            // put it in both, and a prune takes it out of both. Not so once
+            // the front of a rest array brought ⊤ here: an escaped member
+            // left the set and stays in the delta taken above.
+            let mut in_set = true;
             if self.nodes[n as usize].front_watch() && !delta.is_empty() {
                 let ts: Vec<Tok> = delta.iter().copied().collect();
+                let before = self.nodes[n as usize].pts.set_id();
                 self.rest_front_arrived(n, &ts);
+                in_set = before.is_some() && before == self.nodes[n as usize].pts.set_id();
             }
             // Only a node's string constants (`Node::strs`) and/or its
             // intervals (`model::range`: a Number's, a String's code) grew:
@@ -394,6 +401,8 @@ impl Model {
             // here, so covering below stays a pointer test.
             let own = std::mem::take(&mut self.nodes[n as usize].pts);
             self.nodes[n as usize].pts = self.sets.intern(own);
+            // The set this pop's delta is a part of.
+            let held = self.nodes[n as usize].pts.set_id().filter(|_| in_set);
             delta.prepare();
             let delivery_overhead = delta.delivery_overhead();
             // Index loops (no clone of the lists): successors and
@@ -475,9 +484,12 @@ impl Model {
                     self.add_tokens_vd(s, toks, sprim, sstrs, sd, ssyms);
                 } else {
                     // A delivery that leaves no token out makes a subset
-                    // pair (rule SUBSET-EDGE).
+                    // pair (rule SUBSET-EDGE). It is whole when the delta is
+                    // the whole set: a part of it, of the same size.
                     let pts = &self.nodes[n as usize].pts;
-                    let (id, whole) = (pts.set_id(), visits == pts.len() as u64);
+                    let (id, all) = (pts.set_id(), visits == pts.len() as u64);
+                    let by_size = self.copy_edge_sabotage == crate::model::CopyEdgeSabotage::Size;
+                    let whole = all && (id == held || by_size);
                     self.left_out = false;
                     let extra = self.copy_to(n, s, toks, sprim, sstrs, sd, ssyms);
                     if let Some(id) = id {
