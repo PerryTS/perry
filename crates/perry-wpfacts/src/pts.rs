@@ -332,8 +332,8 @@ pub struct SetTable {
     /// The id's two halves and the node: 16 bytes a record.
     offered: FxHashMap<[u32; 3], u32>,
     /// Statistics of that memo: [records learnt, hits, times emptied at the
-    /// bound, most records held].
-    pub offered_stats: [u64; 4],
+    /// bound, most records held, the hits that were made at a pop].
+    pub offered_stats: [u64; 5],
     /// The solve without rule OFFERED (`PERRY_FACTS_OFFERED=0`; tests
     /// compare the two).
     pub offered_off: bool,

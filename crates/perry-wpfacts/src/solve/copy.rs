@@ -336,6 +336,46 @@ impl Model {
         hit
     }
 
+    /// Rule OFFERED at a pop of `src`: `toks`, what the pop delivers to
+    /// `dst`, is a part of the set with id `held` (`None`: of no known set).
+    /// While `src` still is that set, a record of it answers for the part as
+    /// for the whole: every member was offered to `dst` before. One member
+    /// is delivered unasked: the probe costs as much.
+    pub(super) fn offered_known_pop(
+        &mut self,
+        held: Option<u64>,
+        src: NodeId,
+        dst: NodeId,
+        toks: Tokens<'_>,
+    ) -> bool {
+        let changed = self.nodes[src as usize].pts.set_id() != held;
+        if toks.len() < 2 || changed && !self.offered_pop_sabotage {
+            return false;
+        }
+        let hit = self.offered_known(src, dst);
+        self.sets.offered_stats[4] += hit as u64;
+        #[cfg(any(test, debug_assertions))]
+        if hit && !self.offered_sabotaged() {
+            let d = &self.nodes[dst as usize];
+            assert!(
+                d.dropped() || toks.iter().all(|&t| d.pts.contains_tok(t)),
+                "OFFERED: node {dst} ({}) lacks a member of node {src} ({}) and has no mark",
+                self.labels[dst as usize],
+                self.labels[src as usize]
+            );
+        }
+        hit
+    }
+
+    #[cfg(any(test, debug_assertions))]
+    fn offered_sabotaged(&self) -> bool {
+        self.sets.stale_id_sabotage
+            || self.offered_marker_sabotage
+            || self.offered_node_sabotage
+            || self.offered_epoch_sabotage
+            || self.offered_pop_sabotage
+    }
+
     /// Rule OFFERED: every member of `src`'s set (id `id` before the offer)
     /// was just offered to `dst` (`offered_known`). Left-out members count:
     /// the record says what was offered, not what is held.

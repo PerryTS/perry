@@ -465,7 +465,9 @@ impl Model {
                 } else {
                     self.copy_coverage(n, s, Tokens::Delivery(&delta, i as u32))
                 };
-                let covered = covered || self.subset_known(n, s);
+                let covered = covered
+                    || self.subset_known(n, s)
+                    || self.offered_known_pop(held, n, s, Tokens::Delivery(&delta, i as u32));
                 let toks = if covered {
                     Tokens::Slice(&[])
                 } else {
@@ -499,7 +501,7 @@ impl Model {
                     let extra = self.copy_to(n, s, toks, sprim, sstrs, sd, ssyms);
                     if let Some(id) = id {
                         self.subset_learn(id, n, s, whole);
-                        if whole {
+                        if whole || all && self.offered_pop_sabotage {
                             self.offered_learn(id, n, s);
                         }
                     }
