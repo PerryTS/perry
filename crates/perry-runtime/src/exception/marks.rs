@@ -472,7 +472,7 @@ pub(crate) struct CatchStacks {
     pub(crate) map_foreach: RefCell<CatchStack<usize>>,
     pub(crate) prototype_resolution: RefCell<CatchStack<u64>>,
     pub(crate) static_private_owner: RefCell<CatchStack<u64>>,
-    pub(crate) private_lexical_brand: RefCell<CatchStack<u64>>,
+    pub(crate) private_lexical_brand: RefCell<CatchStack<[u64; 2]>>,
     pub(crate) derived_super_binding:
         RefCell<CatchStack<crate::object::this_binding::DerivedSuperBinding>>,
     pub(crate) active_class_evaluation: RefCell<CatchStack<u64>>,

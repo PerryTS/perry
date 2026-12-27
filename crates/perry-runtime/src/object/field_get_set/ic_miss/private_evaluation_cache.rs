@@ -45,7 +45,8 @@ impl PrivateEnvironment {
     /// `None` when an input has no scalar identity. GC leaf.
     #[inline(always)]
     unsafe fn of(brand_owner: f64) -> Option<Self> {
-        let top = PRIVATE_LEXICAL_BRAND_STACK.with(|stack| stack.borrow().last().copied());
+        let top =
+            PRIVATE_LEXICAL_BRAND_STACK.with(|stack| stack.borrow().last().map(|entry| entry[0]));
         let lexical = match top {
             Some(bits) if JSValue::from_bits(bits).is_pointer() => class_object_serial(bits)?,
             _ => 0,

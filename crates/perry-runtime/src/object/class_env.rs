@@ -165,6 +165,14 @@ pub unsafe extern "C" fn js_class_env_refresh(cid: u32, class_value: f64, caps: 
 /// its recorded brand's ancestor for `cid`.
 fn member_evaluation(receiver: f64, cid: u32) -> Option<u64> {
     let lexical = super::field_get_set::current_private_lexical_brand_value(cid);
+    // A body called directly on another instance named no evaluation of its
+    // own: the innermost one is its caller's.
+    if lexical.is_some() && super::field_get_set::private_lexical_brand_is_of_another(receiver) {
+        let own = recorded_evaluation(receiver, cid).map(f64::to_bits);
+        if let Some(own) = own.or_else(|| subclass_instance_evaluation(receiver, cid)) {
+            return Some(own);
+        }
+    }
     // A frame entered at the template's own class value names its first
     // evaluation: the owner. Only the frame says so; a static dispatch or a
     // receiver naming the template still walks to its own evaluation.

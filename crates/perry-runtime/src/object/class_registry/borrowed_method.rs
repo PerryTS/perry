@@ -141,7 +141,16 @@ pub(crate) fn scan_borrowed_method_roots_mut(visitor: &mut crate::gc::RuntimeRoo
 pub(crate) fn call_at_home(home: f64, this: f64, run: impl FnOnce(f64) -> f64) -> f64 {
     let (class_id, brand) = if is_class_object_value(home) {
         let object = crate::value::JSValue::from_bits(home.to_bits()).as_pointer::<ObjectHeader>();
-        (crate::object::js_object_get_class_id(object), home)
+        let class_id = crate::object::js_object_get_class_id(object);
+        // An instance of this evaluation answers for itself, and a body that
+        // `run` calls directly must not take `home` for its own evaluation.
+        let brand = match crate::object::field_get_set::class_evaluation_of(this, class_id) {
+            Some(own) if own.to_bits() == home.to_bits() => {
+                f64::from_bits(crate::value::TAG_UNDEFINED)
+            }
+            _ => home,
+        };
+        (class_id, brand)
     } else {
         let Some(class_id) = crate::object::class_method_home_id(home) else {
             return run(this);
@@ -154,7 +163,7 @@ pub(crate) fn call_at_home(home: f64, this: f64, run: impl FnOnce(f64) -> f64) -
         (class_id, brand)
     };
     let depth = crate::object::derived_super_binding_len();
-    crate::object::private_lexical_brand_push(brand);
+    crate::object::private_lexical_brand_push_for(crate::exception::frame_mark(), brand, this);
     // `super` in an accessor reads its home from this frame.
     let _evaluation = push_active_class_evaluation(home);
     let evaluation = if is_class_object_value(home) {

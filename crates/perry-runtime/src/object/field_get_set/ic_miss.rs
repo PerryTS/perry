@@ -526,9 +526,13 @@ mod sso_tests_1781 {
 /// `undefined` delimiter for ordinary classes, so a nested call never
 /// inherits its caller's private-name environment by accident.
 ///
+/// An entry is the brand and the receiver the method runs on (0: not
+/// recorded). A direct call of a compiled body pushes nothing, so the receiver
+/// tells such a body from the method that pushed the entry.
+///
 /// A field of the per-thread record of frame-marked stacks
 /// ([`crate::exception::marks::CatchStacks`]).
-static PRIVATE_LEXICAL_BRAND_STACK: crate::exception::marks::CatchStackKey<u64> =
+static PRIVATE_LEXICAL_BRAND_STACK: crate::exception::marks::CatchStackKey<[u64; 2]> =
     crate::exception::marks::CatchStackKey::new(|stacks| &stacks.private_lexical_brand);
 
 /// Push the lexical brand for the calling frame's dispatch.
@@ -540,7 +544,23 @@ pub(crate) fn private_lexical_brand_push(value: f64) {
 /// Push the lexical brand for the dispatch the frame `mark` names.
 #[inline]
 pub(crate) fn private_lexical_brand_push_at(mark: usize, value: f64) {
-    PRIVATE_LEXICAL_BRAND_STACK.with(|stack| stack.borrow_mut().push(mark, value.to_bits()));
+    PRIVATE_LEXICAL_BRAND_STACK.with(|stack| stack.borrow_mut().push(mark, [value.to_bits(), 0]));
+}
+
+/// [`private_lexical_brand_push_at`] for a method that runs on `receiver`.
+#[inline]
+pub(crate) fn private_lexical_brand_push_for(mark: usize, value: f64, receiver: f64) {
+    let entry = [value.to_bits(), receiver.to_bits()];
+    PRIVATE_LEXICAL_BRAND_STACK.with(|stack| stack.borrow_mut().push(mark, entry));
+}
+
+/// Whether the innermost entry names a method that runs on another object.
+pub(crate) fn private_lexical_brand_is_of_another(receiver: f64) -> bool {
+    PRIVATE_LEXICAL_BRAND_STACK.with(|stack| {
+        let stack = stack.borrow();
+        let own = stack.last().map_or(0, |entry| entry[1]);
+        own != 0 && own != receiver.to_bits()
+    })
 }
 
 pub(crate) fn private_lexical_brand_pop() {
@@ -582,7 +602,7 @@ pub(crate) fn scan_private_lexical_brand_roots_mut(
     visitor: &mut crate::gc::RuntimeRootVisitor<'_>,
 ) {
     PRIVATE_LEXICAL_BRAND_STACK.with(|stack| {
-        for bits in stack.borrow_mut().iter_mut() {
+        for bits in stack.borrow_mut().iter_mut().flatten() {
             visitor.visit_nanbox_u64_slot(bits);
         }
     });
@@ -591,7 +611,7 @@ pub(crate) fn scan_private_lexical_brand_roots_mut(
 
 fn current_private_lexical_brand(declaring_class_id: u32) -> Option<u64> {
     PRIVATE_LEXICAL_BRAND_STACK.with(|stack| {
-        let bits = *stack.borrow().last()?;
+        let bits = stack.borrow().last()?[0];
         let value = f64::from_bits(bits);
         // The template's own class value is its first evaluation, which no
         // pinned chain walk can name.

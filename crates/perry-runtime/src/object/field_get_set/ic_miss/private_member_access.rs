@@ -605,8 +605,9 @@ pub extern "C" fn js_private_lexical_brand_capture(receiver: f64, is_static: i32
         }
     }
     PRIVATE_LEXICAL_BRAND_STACK
-        .with(|stack| stack.borrow().last().copied())
-        .map(f64::from_bits)
+        .with(|stack| stack.borrow().last().map(|entry| f64::from_bits(entry[0])))
+        // `undefined`: the receiver answers for itself.
+        .filter(|brand| brand.to_bits() != crate::value::TAG_UNDEFINED)
         .or_else(|| private_evaluation_brand_value(receiver))
         .unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED))
 }

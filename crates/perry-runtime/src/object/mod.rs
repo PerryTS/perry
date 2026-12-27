@@ -489,9 +489,9 @@ pub(crate) use field_get_set::FieldLookupCaches;
 pub(crate) use field_get_set::{
     class_object_default_to_string, class_object_registry_serves_static,
     private_evaluation_brand_value, private_lexical_brand_check_marks, private_lexical_brand_pop,
-    private_lexical_brand_push, private_lexical_brand_push_at, private_lexical_brand_unwind_to,
-    private_member_access_hints_check_marks, private_member_access_hints_unwind_to,
-    scan_private_lexical_brand_roots_mut,
+    private_lexical_brand_push, private_lexical_brand_push_at, private_lexical_brand_push_for,
+    private_lexical_brand_unwind_to, private_member_access_hints_check_marks,
+    private_member_access_hints_unwind_to, scan_private_lexical_brand_roots_mut,
 };
 pub use global_fetch::register_blob_prototype;
 #[cfg(test)]

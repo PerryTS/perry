@@ -664,7 +664,7 @@ pub extern "C" fn js_class_method_entry_enter_home(
         }
     };
     let depth = derived_super_binding_len();
-    super::private_lexical_brand_push_at(mark, brand);
+    super::private_lexical_brand_push_for(mark, brand, f64::from_bits(this_bits));
     depth as i64
 }
 

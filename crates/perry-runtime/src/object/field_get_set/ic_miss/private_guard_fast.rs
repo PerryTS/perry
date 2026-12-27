@@ -190,7 +190,7 @@ impl PrivateShapeProof {
 /// the walk.
 #[inline]
 fn private_lexical_brand_is_inert(class_id: u32) -> bool {
-    let top = PRIVATE_LEXICAL_BRAND_STACK.with(|stack| stack.borrow().last().copied());
+    let top = PRIVATE_LEXICAL_BRAND_STACK.with(|stack| stack.borrow().last().map(|entry| entry[0]));
     match top {
         None => true,
         Some(bits) if !JSValue::from_bits(bits).is_pointer() => true,
