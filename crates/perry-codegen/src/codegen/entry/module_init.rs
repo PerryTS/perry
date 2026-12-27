@@ -12,7 +12,7 @@ pub(super) fn compile_module_init(
     methods: &HashMap<(String, String), String>,
     module_globals: &HashMap<u32, String>,
     import_function_prefixes: &HashMap<String, String>,
-    enums: &HashMap<(String, String), perry_hir::EnumValue>,
+    enums: &crate::EnumTable,
     static_field_globals: &HashMap<(String, String), String>,
     class_ids: &HashMap<String, u32>,
     func_signatures: &HashMap<u32, (usize, bool, bool)>,
