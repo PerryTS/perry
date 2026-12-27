@@ -317,6 +317,82 @@ fn the_archive_is_made_for_another_system_too() {
     }
 }
 
+/// Two keys are compared eight bytes at a time, as numbers with the first byte
+/// highest.
+const KEYS: &str = r#""use native"
+import { type i32, type u32, type u64 } from "@perryts/native"
+
+function first8(b: Uint8Array, i: u32): u64 {
+  return (BigInt(b[i]) << 56n) | (BigInt(b[i + 1]) << 48n) | (BigInt(b[i + 2]) << 40n) | (BigInt(b[i + 3]) << 32n) |
+    (BigInt(b[i + 4]) << 24n) | (BigInt(b[i + 5]) << 16n) | (BigInt(b[i + 6]) << 8n) | BigInt(b[i + 7])
+}
+export function differs(a: Uint8Array, b: Uint8Array, i: u32): boolean { return first8(a, i) !== first8(b, i) }
+export function order(a: Uint8Array, ai: u32, an: u32, b: Uint8Array, bi: u32, bn: u32): i32 {
+  const n: u32 = an < bn ? an : bn
+  let i: u32 = 0
+  while (i + 8 <= n) {
+    const x = first8(a, ai + i), y = first8(b, bi + i)
+    if (x !== y) return x < y ? -1 : 1
+    i += 8
+  }
+  while (i < n) {
+    const x = a[ai + i], y = b[bi + i]
+    if (x !== y) return x - y
+    i++
+  }
+  return an - bn
+}
+export function lowest(keys: Uint8Array, count: u32, size: u32): u32 {
+  let at: u32 = 0
+  for (let k: u32 = 1; k < count; k++) if (order(keys, k * size, size, keys, at * size, size) < 0) at = k
+  return at
+}
+export function count(keys: Uint8Array, n: u32, size: u32, key: Uint8Array): u32 {
+  let same: u32 = 0
+  for (let k: u32 = 0; k < n; k++) if (order(keys, k * size, size, key, 0, key.length) === 0) same++
+  return same
+}
+"#;
+
+/// How many swaps of the bytes of a register ARM64 code has.
+fn swaps(object: &[u8]) -> usize {
+    use object::ObjectSection;
+    let file = object::File::parse(object).expect("an object");
+    let code = file
+        .sections()
+        .filter(|s| s.kind() == object::SectionKind::Text);
+    let words = |section: object::Section| {
+        let data = section.data().expect("the code");
+        let words = data.chunks_exact(4);
+        let words = words.map(|w| u32::from_le_bytes([w[0], w[1], w[2], w[3]]));
+        words.filter(|w| w & 0xffff_fc00 == 0xdac0_0c00).count()
+    };
+    code.map(words).sum()
+}
+
+#[test]
+fn numbers_of_eight_bytes_are_compared_before_they_are_swapped() {
+    let build = |source: &str, target: &str| {
+        let dir = tempfile::tempdir().expect("a directory");
+        let compiled = compile(dir.path(), &[("calc.ts", source)], &["--target", target]);
+        assert!(compiled.status.success(), "{target}: {compiled:?}");
+        std::fs::read(dir.path().join("libcalc.a")).expect("the archive")
+    };
+    for target in ["linux", "linux-aarch64", "macos"] {
+        let bytes = build(KEYS, target);
+        // Small enough now that LLVM inlines it into both loops.
+        assert_eq!(calls_of(contents(&bytes).1, "order"), 0, "{target}");
+    }
+    // Whether two numbers are the same does not depend on the order.
+    let differs = &KEYS[..KEYS
+        .find("export function order")
+        .expect("the second function")];
+    for target in ["linux-aarch64", "macos"] {
+        let bytes = build(differs, target);
+        assert_eq!(swaps(contents(&bytes).1), 0, "{target}");
+    }
+}
+
 /// `find` has a rare slow path that nothing else calls. `add` is not large
 /// itself, but the functions it calls are, and nothing else calls them either.
 const SLOW_STEPS: &str = r#""use native"

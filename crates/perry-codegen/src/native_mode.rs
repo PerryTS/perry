@@ -13,6 +13,7 @@ mod checksum;
 mod debug;
 #[path = "native_mode/external.rs"]
 mod external;
+mod join;
 
 fn ty(machine: Machine) -> &'static str {
     match machine {
@@ -179,6 +180,13 @@ impl Sanitizer {
     }
 }
 
+/// Whether the lowest byte of a number comes first in memory. Perry has no
+/// target with the other order; one that is added is left alone.
+fn is_little_endian(triple: &str) -> bool {
+    let of = ["x86_64", "i686", "aarch64", "arm64", "armv7", "wasm32"];
+    of.iter().any(|name| triple.starts_with(name)) && !triple.starts_with("aarch64_be")
+}
+
 /// The IR of the native files of a program.
 pub fn emit(module: &NativeModule, triple: &str) -> String {
     emit_for(module, triple, None, false)
@@ -214,6 +222,7 @@ pub fn emit_for(
             c_convention: Convention::of_c(triple),
             convention: Convention::Native,
             has_jsconv,
+            joins_bytes: sanitizer.is_none() && is_little_endian(triple),
             to_int32: false,
             hides_zero: false,
             has_arenas: false,
@@ -339,6 +348,9 @@ fn emit_fields(module: &NativeModule, out: &mut String) {
 const DECLARATIONS: &str = "
 declare i32 @llvm.aarch64.fjcvtzs(double)
 declare i32 @llvm.ctlz.i32(i32, i1)
+declare i16 @llvm.bswap.i16(i16)
+declare i32 @llvm.bswap.i32(i32)
+declare i64 @llvm.bswap.i64(i64)
 declare i64 @llvm.fptosi.sat.i64.f64(double)
 declare double @llvm.fabs.f64(double)
 declare double @llvm.minimum.f64(double, double)
@@ -509,6 +521,8 @@ struct Emitter<'a> {
     /// How the function being written does.
     convention: Convention,
     has_jsconv: bool,
+    /// Neighbouring bytes are read together. A sanitizer names each access.
+    joins_bytes: bool,
     to_int32: bool,
     hides_zero: bool,
     has_arenas: bool,
@@ -756,6 +770,9 @@ impl Emitter<'_> {
     }
 
     fn value(&mut self, value: &Value) -> String {
+        if let Some(joined) = join::joined(value).filter(|_| self.joins_bytes) {
+            return self.joined(joined, value.machine());
+        }
         match value {
             Value::Int(_, value) => value.to_string(),
             Value::Float(value) => double(*value),
@@ -873,6 +890,23 @@ impl Emitter<'_> {
                 self.stmts(before);
                 self.value(value)
             }
+        }
+    }
+
+    /// The bytes of a number in one load.
+    fn joined(&mut self, joined: join::Joined<'_>, to: Machine) -> String {
+        let address = self.value(joined.first);
+        let tag = self.tag(Access::Number(Scalar::U8));
+        let bits = joined.bits;
+        let mut value = self.set(&format!("load i{bits}, ptr {address}, align 1{tag}"));
+        if joined.is_swapped {
+            value = self.set(&format!(
+                "call i{bits} @llvm.bswap.i{bits}(i{bits} {value})"
+            ));
+        }
+        match to.bits() == bits {
+            true => value,
+            false => self.set(&format!("zext i{bits} {value} to {}", ty(to))),
         }
     }
 
