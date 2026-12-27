@@ -442,8 +442,7 @@ fn value_tag(bits: u64) -> u16 {
 }
 
 fn value_pointer(bits: u64) -> usize {
-    let tag = bits & TAG_MASK;
-    if tag == POINTER_TAG || tag == STRING_TAG || tag == BIGINT_TAG {
+    if crate::value::is_heap_ref_bits(bits) {
         (bits & POINTER_MASK) as usize
     } else {
         0
@@ -735,8 +734,7 @@ fn normalize_raw_object_addr(bits: u64) -> usize {
         // `gc::barrier::decode_heap_addr`. (Heap-allocated receivers hide this;
         // small-string-optimized values such as `JSON.parse(...).value` expose
         // it.)
-        let tag = bits & TAG_MASK;
-        if tag != POINTER_TAG && tag != STRING_TAG && tag != BIGINT_TAG {
+        if !crate::value::is_heap_ref_bits(bits) {
             return 0;
         }
         bits & POINTER_MASK
@@ -998,14 +996,13 @@ pub extern "C" fn js_typed_feedback_object_get_field_by_value_f64(
     key: f64,
 ) -> f64 {
     let bits = key.to_bits();
-    let top16 = bits >> 48;
     // Heap string key: the pointer already exists — unmask and go. No scope,
     // nothing here can allocate.
-    if top16 == 0x7FFF {
+    if crate::value::is_heap_string_bits(bits) {
         let key_ptr = (bits & crate::value::POINTER_MASK) as *const crate::StringHeader;
         return js_typed_feedback_object_get_field_by_name_f64(site_id, obj, key_ptr);
     }
-    if top16 == 0x7FF9 {
+    if crate::value::is_short_string_bits(bits) {
         if let Some(v) = unsafe { crate::object::read_stub::try_read_by_content_bits(obj, bits) } {
             return v;
         }
@@ -2398,8 +2395,7 @@ pub extern "C" fn js_typed_feedback_array_index_get_fallback_boxed(
 
 fn index_value_to_property_key(index: f64) -> *const crate::StringHeader {
     let bits = index.to_bits();
-    let tag = bits & TAG_MASK;
-    if tag == STRING_TAG || tag == SHORT_STRING_TAG {
+    if crate::value::is_string_bits(bits) {
         return crate::value::js_get_string_pointer_unified(index) as *const crate::StringHeader;
     }
 

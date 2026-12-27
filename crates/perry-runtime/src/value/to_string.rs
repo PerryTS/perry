@@ -608,7 +608,7 @@ pub extern "C" fn js_ensure_string_ptr(value: f64) -> i64 {
     }
 
     // Check for NaN-boxed string (STRING_TAG)
-    if (bits & TAG_MASK) == STRING_TAG {
+    if crate::value::is_heap_string_bits(bits) {
         let ptr = (bits & POINTER_MASK) as i64;
         if ptr != 0 {
             let str_header = ptr as *const crate::string::StringHeader;

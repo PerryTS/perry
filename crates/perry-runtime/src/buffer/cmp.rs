@@ -343,7 +343,7 @@ fn buffer_search_needle_with_encoding(
                 .map(<[u8]>::to_vec)
         });
     }
-    if top16 == 0x7FFF {
+    if crate::value::is_heap_string_bits(needle_bits) {
         let str_ptr = (needle_bits & 0x0000_FFFF_FFFF_FFFF) as *const StringHeader;
         if !str_ptr.is_null() {
             return unsafe {
@@ -412,7 +412,7 @@ pub(crate) fn buffer_index_of_in(
         });
     }
     // String needle (STRING_TAG-boxed)
-    if top16 == 0x7FFF {
+    if crate::value::is_heap_string_bits(needle_bits) {
         let str_ptr = (needle_bits & 0x0000_FFFF_FFFF_FFFF) as *const StringHeader;
         if !str_ptr.is_null() {
             unsafe {

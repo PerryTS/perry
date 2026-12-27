@@ -40,12 +40,12 @@ pub extern "C" fn js_value_length_f64(value: f64) -> f64 {
     }
 
     // SHORT_STRING_TAG stores a byte count; JS length counts UTF-16 units.
-    if top16 == 0x7FF9 {
+    if crate::value::is_short_string_bits(bits) {
         return JSValue::from_bits(bits).short_string_utf16_len() as f64;
     }
 
     // STRING_TAG — length is code-unit count from js_string_length.
-    if top16 == 0x7FFF {
+    if crate::value::is_heap_string_bits(bits) {
         let ptr = (bits & POINTER_MASK) as *const crate::string::StringHeader;
         if ptr.is_null() || (ptr as usize) < 0x10000 {
             return 0.0;
@@ -513,7 +513,7 @@ pub unsafe extern "C" fn js_dynamic_object_get_property(
         }
         return f64::from_bits(TAG_UNDEFINED);
     }
-    if (bits & TAG_MASK) == STRING_TAG {
+    if crate::value::is_heap_string_bits(bits) {
         let str_ptr = (bits & POINTER_MASK) as *const crate::string::StringHeader;
         if !str_ptr.is_null() {
             // Get the property name

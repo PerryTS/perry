@@ -145,8 +145,7 @@ pub(crate) unsafe fn raw_json_text_bytes(ptr: *const u8) -> Option<&'static [u8]
     let key = raw_json_key();
     let val = crate::object::js_object_get_field_by_name_f64(obj, key);
     let bits = val.to_bits();
-    let tag = bits & 0xFFFF_0000_0000_0000;
-    if tag == crate::value::STRING_TAG {
+    if crate::value::is_heap_string_bits(bits) {
         let str_ptr = (bits & crate::value::POINTER_MASK) as *const StringHeader;
         if str_ptr.is_null() {
             return None;
@@ -237,11 +236,10 @@ fn raw_json_key() -> *const StringHeader {
 pub unsafe extern "C" fn js_json_raw_json(text: f64) -> f64 {
     let bits = text.to_bits();
     let s: String = {
-        let tag = bits & 0xFFFF_0000_0000_0000;
-        if tag == crate::value::STRING_TAG {
+        if crate::value::is_heap_string_bits(bits) {
             let str_ptr = (bits & crate::value::POINTER_MASK) as *const StringHeader;
             super::stringify_api::string_from_header(str_ptr).unwrap_or_default()
-        } else if tag == crate::value::SHORT_STRING_TAG {
+        } else if crate::value::is_short_string_bits(bits) {
             let jv = JSValue::from_bits(bits);
             let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
             let n = jv.short_string_to_buf(&mut scratch);

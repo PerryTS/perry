@@ -12,8 +12,7 @@ pub(in crate::gc) struct FieldWord {
 impl FieldWord {
     #[inline(always)]
     pub(in crate::gc) fn decode(bits: u64) -> Option<Self> {
-        let tag = bits & TAG_MASK;
-        if tag == POINTER_TAG || tag == STRING_TAG || tag == BIGINT_TAG {
+        if crate::value::is_heap_ref_bits(bits) {
             let addr = (bits & POINTER_MASK) as usize;
             return (addr != 0).then_some(Self { addr, raw: false });
         }

@@ -97,7 +97,7 @@ fn integral_number(value: f64) -> Option<i64> {
 /// [`RuntimeHandleScope`]: crate::gc::RuntimeHandleScope
 #[inline]
 pub(crate) fn property_key_coercion_is_inert(key: f64) -> bool {
-    (key.to_bits() & 0xFFFF_0000_0000_0000) == crate::value::STRING_TAG
+    crate::value::is_heap_string_bits(key.to_bits())
 }
 
 /// `ToPropertyKey(key)` performed inside an existing `scope`, with both the

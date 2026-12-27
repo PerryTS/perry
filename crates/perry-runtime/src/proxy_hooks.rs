@@ -57,7 +57,10 @@ pub fn proxy_target_class_id(value: f64) -> Option<u32> {
         if crate::object::is_class_object_value(value) {
             let bits = value.to_bits();
             let top = bits >> 48;
-            let raw = if top == 0x7FFD || top == 0x7FFF || top == (crate::value::HANDLE_TAG >> 48) {
+            let raw = if top == 0x7FFD
+                || crate::value::is_heap_string_bits(bits)
+                || top == (crate::value::HANDLE_TAG >> 48)
+            {
                 bits & crate::value::POINTER_MASK
             } else if top == 0 {
                 bits

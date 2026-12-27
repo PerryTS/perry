@@ -124,18 +124,9 @@ fn boxed_string_payload(value: f64) -> Option<f64> {
     crate::builtins::boxed_primitive_payload(value).map(|(_, payload)| payload)
 }
 
-pub(crate) unsafe fn string_value_utf16_len(str_value: f64) -> Option<u32> {
-    let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
-    let (ptr, blen) = crate::string::str_bytes_from_jsvalue(str_value, &mut scratch)?;
-    if ptr.is_null() {
-        return Some(0);
-    }
-    Some(crate::string::compute_utf16_len(ptr, blen))
-}
-
 unsafe fn boxed_string_own_property_names(obj_value: f64, str_value: f64) -> f64 {
     let mut names: Vec<String> = Vec::new();
-    let utf16_len = string_value_utf16_len(str_value).unwrap_or(0);
+    let utf16_len = crate::value::string_value_utf16_len(str_value).unwrap_or(0);
     for i in 0..utf16_len {
         names.push(i.to_string());
     }

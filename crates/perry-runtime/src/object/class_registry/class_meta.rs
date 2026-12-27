@@ -305,7 +305,7 @@ fn describe_dispatch_receiver(recv: f64) -> String {
             None => format!("class-ref (id {})", cid),
         };
     }
-    if top16 == 0x7FFF || top16 == 0x7FF9 {
+    if crate::value::is_string_bits(bits) {
         return "string".to_string();
     }
     if top16 == 0x7FFD {

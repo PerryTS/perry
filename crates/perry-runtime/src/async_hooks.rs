@@ -43,7 +43,7 @@ pub use scopes::{
 pub(crate) use scopes::{try_run_captured_promise_scope, try_run_promise_scope};
 
 const POINTER_TAG: u64 = 0x7FFD_0000_0000_0000;
-const STRING_TAG: u64 = 0x7FFF_0000_0000_0000;
+use crate::value::STRING_TAG;
 const TAG_MASK: u64 = 0xFFFF_0000_0000_0000;
 const TAG_UNDEFINED_F64: f64 = f64::from_bits(crate::value::TAG_UNDEFINED);
 
@@ -529,7 +529,7 @@ fn box_string(ptr: *const u8) -> f64 {
 fn ptr_from_nanboxed(value: f64) -> *const u8 {
     let bits = value.to_bits();
     let tag = bits & TAG_MASK;
-    if tag != POINTER_TAG && tag != STRING_TAG {
+    if tag != POINTER_TAG && !crate::value::is_heap_string_bits(bits) {
         return ptr::null();
     }
     (bits & POINTER_MASK) as *const u8

@@ -18,11 +18,10 @@ pub unsafe extern "C" fn js_symbol_new_empty() -> f64 {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_symbol_new(description_f64: f64) -> f64 {
     let bits = description_f64.to_bits();
-    let tag = bits & 0xFFFF_0000_0000_0000;
     let desc_ptr: *mut StringHeader = if bits == TAG_UNDEFINED {
         // `Symbol()` — no description.
         std::ptr::null_mut()
-    } else if tag == STRING_TAG {
+    } else if crate::value::is_heap_string_bits(bits) {
         (bits & POINTER_MASK) as *mut StringHeader
     } else {
         // Spec step 2 (sec-symbol-constructor): descString = ToString(description).
@@ -43,7 +42,6 @@ pub unsafe extern "C" fn js_symbol_new(description_f64: f64) -> f64 {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_symbol_for(key_f64: f64) -> f64 {
     let bits = key_f64.to_bits();
-    let tag = bits & 0xFFFF_0000_0000_0000;
     // Resolve the registry key string. Spec step 1 (sec-symbol.for):
     // `key = ToString(key)`. A NaN-boxed heap string is used directly, as is a
     // raw StringHeader pointer from legacy callsites; every other value is
@@ -51,7 +49,7 @@ pub unsafe extern "C" fn js_symbol_for(key_f64: f64) -> f64 {
     // `Symbol.for(42)` under "42", `Symbol.for(null)`/`true` likewise — and
     // `Symbol.for(x) === Symbol.for(String(x))`. A Symbol key throws a
     // TypeError, matching `ToString(symbol)` (and `Symbol()`'s coercion).
-    let key_ptr = if tag == STRING_TAG {
+    let key_ptr = if crate::value::is_heap_string_bits(bits) {
         (bits & POINTER_MASK) as *const StringHeader
     } else if crate::value::addr_class::is_plausible_heap_addr(bits as usize)
         && crate::value::addr_class::try_read_tracked_gc_header_of_type(

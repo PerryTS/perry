@@ -904,7 +904,7 @@ unsafe fn debug_assert_row_keys_are_image_strings(list: *const u8, count: u32) {
     for i in 0..count as usize {
         let bits = *words.add(i);
         assert!(
-            bits & TAG_MASK == STRING_TAG
+            crate::value::is_heap_string_bits(bits)
                 && crate::value::addr_class::is_static_string_address(
                     (bits & POINTER_MASK) as usize
                 ),

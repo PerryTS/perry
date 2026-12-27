@@ -898,7 +898,9 @@ impl ShapeRecordRef {
                 // positional read path. Retain its image spelling here too:
                 // literal-tail overwrites then use the ordinary identity
                 // proof instead of repeating this content lookup.
-                if (*slots.add(i)).to_bits() != key_bits && key_bits >> 48 == 0x7FFF {
+                if (*slots.add(i)).to_bits() != key_bits
+                    && crate::value::is_heap_string_bits(key_bits)
+                {
                     let key = crate::JSValue::from_bits(key_bits).as_string_ptr();
                     super::canonical_keys::adopt_image_key(r.keys as *mut ArrayHeader, i, key);
                 }
@@ -916,14 +918,14 @@ impl ShapeRecordRef {
 /// has one) is `sso`?
 #[inline]
 unsafe fn stored_bits_name(bytes: &[u8], sso: Option<u64>, bits: u64) -> bool {
-    match bits >> 48 {
-        0x7FFF => {
+    match () {
+        _ if crate::value::is_heap_string_bits(bits) => {
             let sp = (bits & 0x0000_FFFF_FFFF_FFFF) as *const crate::StringHeader;
             !sp.is_null()
                 && (*sp).byte_len as usize == bytes.len()
                 && bytes_eq(crate::string::string_data(sp), bytes.as_ptr(), bytes.len())
         }
-        0x7FF9 => sso == Some(bits),
+        _ if crate::value::is_short_string_bits(bits) => sso == Some(bits),
         _ => false,
     }
 }
@@ -939,8 +941,8 @@ unsafe fn stored_key_matches(key: *const crate::StringHeader, bits: u64) -> bool
         return true;
     }
     let klen = (*key).byte_len as usize;
-    match bits >> 48 {
-        0x7FFF => {
+    match () {
+        _ if crate::value::is_heap_string_bits(bits) => {
             let sp = (bits & 0x0000_FFFF_FFFF_FFFF) as *const crate::StringHeader;
             !sp.is_null()
                 && (*sp).byte_len as usize == klen
@@ -951,7 +953,7 @@ unsafe fn stored_key_matches(key: *const crate::StringHeader, bits: u64) -> bool
                 )
         }
         // An SSO immediate in the list: rare; compare its bytes.
-        0x7FF9 => {
+        _ if crate::value::is_short_string_bits(bits) => {
             let mut buf = [0u8; crate::value::SHORT_STRING_MAX_LEN];
             crate::string::js_string_key_bytes(crate::JSValue::from_bits(bits), &mut buf)
                 == Some(std::slice::from_raw_parts(
