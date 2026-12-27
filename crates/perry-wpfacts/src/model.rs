@@ -3714,10 +3714,13 @@ pub struct Model {
     /// `offered-marker` answers while a parameter marker is live,
     /// `offered-other-node` keys a record by the target's set instead of the
     /// target node, `offered-epoch` answers at a node that holds ⊤ and left
-    /// nothing out yet whatever happened since the record.
+    /// nothing out yet whatever happened since the record,
+    /// `offered-pop-late` asks and learns at a pop also when the node's set
+    /// changed after the pop took its delta.
     pub offered_marker_sabotage: bool,
     pub offered_node_sabotage: bool,
     pub offered_epoch_sabotage: bool,
+    pub offered_pop_sabotage: bool,
     /// Negative controls of the copy edges' invariant (`tests::copy_edge`).
     pub copy_edge_sabotage: CopyEdgeSabotage,
     /// Pops of a node whose body waits in `Act::woken` (its edges are not

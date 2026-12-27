@@ -4,13 +4,14 @@
 //! and `dropped` mark are the same with and without the rule. Each fixture
 //! names what it pins. Negative controls: `offered-stale` (a set grown in
 //! place keeps its id), `offered-marker` (asked while a parameter marker is
-//! live), `offered-other-node` (a record keyed by the target's set) and
+//! live), `offered-other-node` (a record keyed by the target's set),
 //! `offered-epoch` (a ⊤ holder that left nothing out answers whatever
-//! happened since the record).
+//! happened since the record) and `offered-pop-late` (a pop asks and learns
+//! although the node's set changed after the pop took its delta).
 
-use super::copy_edge::set;
+use super::copy_edge::{late_member, set, sorted};
 use super::*;
-use crate::model::{Model, NodeId, Tok, TokKind, TOP};
+use crate::model::{prim, Model, NodeId, Tok, TokKind, TOP};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Arm {
@@ -20,6 +21,7 @@ enum Arm {
     Marker,
     OtherNode,
     Epoch,
+    PopLate,
 }
 
 fn model(arm: Arm) -> Model {
@@ -31,6 +33,7 @@ fn model(arm: Arm) -> Model {
     m.offered_marker_sabotage = arm == Arm::Marker;
     m.offered_node_sabotage = arm == Arm::OtherNode;
     m.offered_epoch_sabotage = arm == Arm::Epoch;
+    m.offered_pop_sabotage = arm == Arm::PopLate;
     m
 }
 
@@ -331,7 +334,10 @@ fn a_source_grown_in_place_is_offered() {
     let (m, d, t) = grown_in_place(Arm::On);
     assert!(m.nodes[d as usize].pts.contains_tok(t));
     let (m, d, t) = grown_in_place(Arm::Stale);
-    assert!(!m.nodes[d as usize].pts.contains_tok(t), "offered-stale loses it");
+    assert!(
+        !m.nodes[d as usize].pts.contains_tok(t),
+        "offered-stale loses it"
+    );
 }
 
 /// `d` after a second offer of a recorded set, made while a member of it
@@ -397,7 +403,10 @@ fn a_record_is_about_the_node_not_its_set() {
     let on = other_node(Arm::On);
     assert_eq!(on, other_node(Arm::Off));
     assert!(on.1, "the second node left the members out too");
-    assert!(!other_node(Arm::OtherNode).1, "offered-other-node loses the mark");
+    assert!(
+        !other_node(Arm::OtherNode).1,
+        "offered-other-node loses the mark"
+    );
 }
 
 /// (10) A mode that records every arrival skips none.
@@ -415,5 +424,203 @@ fn a_recording_mode_skips_no_offer() {
     m.edge(s1, d);
     m.edge(s2, d);
     assert!(m.work_total() - before >= 6);
-    assert_eq!(m.sets.offered_stats, [0; 4]);
+    assert_eq!(m.sets.offered_stats, [0; 5]);
+}
+
+/// Hits made at pops.
+fn pop_hits(m: &Model) -> u64 {
+    m.sets.offered_stats[4]
+}
+
+/// `n` fields, each wired to one reader that holds ⊤ while the fields hold
+/// `before` members (0: they are empty); then all take the same `k` escaped
+/// values, a Number and a String. The work of the pops, the reader, and the
+/// hits at pops.
+fn many_fields(n: usize, k: u32, before: usize, arm: Arm) -> (u64, (Vec<Tok>, bool), u64) {
+    let mut m = model(arm);
+    let a = toks(&mut m, 1000, k);
+    escape_all(&mut m, &a);
+    let d = m.node_l("d");
+    m.add_tok(d, TOP);
+    let first = m.node_l("first");
+    let fields: Vec<NodeId> = (0..n).map(|i| m.node_l(leak(format!("f{i}")))).collect();
+    m.edge(first, d);
+    for &f in &fields {
+        m.add(f, &a[..before], 0);
+        m.edge(f, d);
+    }
+    m.solve_fixpoint();
+    m.add(first, &a, 0);
+    m.solve_fixpoint();
+    let hits = pop_hits(&m);
+    for &f in &fields {
+        m.add(f, &a, prim::NUM | prim::STR);
+    }
+    let work = m.work_total();
+    m.solve_fixpoint();
+    let (work, hits) = (m.work_total() - work, pop_hits(&m) - hits);
+    assert_eq!(m.nodes[d as usize].prim, prim::NUM | prim::STR, "{arm:?}");
+    m.solve();
+    m.later_epoch_check();
+    (work, state(&m, d), hits)
+}
+
+/// (11) A pop asks too: one set stored into many fields goes to their
+/// common reader once. The delta may be the whole set or a part of it (the
+/// fields held some members before). Without the rule the work grows with
+/// fields x members. Numbers and Strings of the delivery still arrive.
+#[test]
+fn a_set_popped_at_many_fields_is_delivered_once() {
+    let (n, k) = (40usize, 200u32);
+    for before in [0usize, 50] {
+        let part = k as u64 - before as u64;
+        let (on1, s1, h1) = many_fields(n, k, before, Arm::On);
+        let (on2, s2, h2) = many_fields(2 * n, k, before, Arm::On);
+        let (off1, t1, _) = many_fields(n, k, before, Arm::Off);
+        let (off2, t2, g2) = many_fields(2 * n, k, before, Arm::Off);
+        eprintln!("OFFERED pops before={before} on={on1}/{on2} off={off1}/{off2}");
+        assert_eq!(s1, (vec![TOP], true));
+        assert!(s1 == s2 && s1 == t1 && s1 == t2);
+        assert_eq!((h1, h2, g2), (n as u64, 2 * n as u64, 0));
+        assert!(off2 - off1 >= n as u64 * part, "off: {off1} -> {off2}");
+        assert!(on2 - on1 <= 6 * n as u64, "on: {on1} -> {on2}");
+    }
+}
+
+/// `f` holds a set that was offered to `d`, takes two members more, and is
+/// popped again. `d` holds a member of its own (no adoption).
+fn grown_between_pops(top: bool, arm: Arm) -> ((Vec<Tok>, bool), Tok) {
+    let mut m = model(arm);
+    let t = toks(&mut m, 900, 5);
+    let (f, d) = (m.node_l("f"), m.node_l("d"));
+    m.add_tok(d, t[2]);
+    if top {
+        m.add_tok(d, TOP);
+    }
+    m.edge(f, d);
+    m.add(f, &t[..2], 0);
+    m.solve_fixpoint();
+    m.add(f, &t[3..], 0);
+    m.solve_fixpoint();
+    (state(&m, d), t[3])
+}
+
+/// (12) The set grows between two pops: it is a new set, its new members
+/// are delivered. `offered-stale` answers from the old set's record and
+/// loses them.
+#[test]
+fn a_set_grown_between_two_pops_is_delivered() {
+    for top in [false, true] {
+        let (on, t) = grown_between_pops(top, Arm::On);
+        assert_eq!(on, grown_between_pops(top, Arm::Off).0, "top {top}");
+        assert!(on.0.contains(&t));
+        let (bad, t) = grown_between_pops(top, Arm::Stale);
+        assert!(!bad.0.contains(&t), "top {top}: offered-stale loses it");
+    }
+}
+
+/// `d` holds ⊤ and the members of a set it left nothing out of; one of them
+/// starts to read as ⊤; a second field takes the set and is popped.
+fn mark_at_pop(arm: Arm) -> (Vec<Tok>, bool) {
+    let mut m = model(arm);
+    let a = toks(&mut m, 900, 3);
+    let (f1, f2, d) = (m.node_l("f1"), m.node_l("f2"), m.node_l("d"));
+    m.add_tok(d, TOP);
+    m.edge(f1, d);
+    m.edge(f2, d);
+    m.add(f1, &a, 0);
+    m.solve_fixpoint();
+    assert!(!m.nodes[d as usize].dropped() && set(&m, d).len() == 4);
+    m.set_marker_top(a[0], "test");
+    m.add(f2, &a, 0);
+    m.solve_fixpoint();
+    m.later_epoch_check();
+    state(&m, d)
+}
+
+/// (13) The epoch at a pop: the second field's delivery marks the reader.
+/// `offered-epoch` skips it and loses the mark.
+#[test]
+fn an_event_between_two_pops_makes_the_delivery_again() {
+    let on = mark_at_pop(Arm::On);
+    assert_eq!(on, mark_at_pop(Arm::Off));
+    assert!(on.1);
+    assert!(!mark_at_pop(Arm::Epoch).1, "offered-epoch loses the mark");
+}
+
+/// `d` holds a set; a second field with that set is popped while a member
+/// of it is a live parameter marker.
+fn marker_at_pop(arm: Arm) -> (Vec<Tok>, bool) {
+    let mut m = model(arm);
+    let t = toks(&mut m, 900, 3);
+    let (f1, f2, d) = (m.node_l("f1"), m.node_l("f2"), m.node_l("d"));
+    m.add_tok(d, t[2]);
+    m.edge(f1, d);
+    m.edge(f2, d);
+    m.add(f1, &t[..2], 0);
+    m.solve_fixpoint();
+    m.add(f2, &t[..2], 0);
+    m.param_marker.insert(t[0], (0, 0));
+    assert!(m.crosses(d, t[0]), "the marker crosses into storage (MRK)");
+    m.solve_fixpoint();
+    state(&m, d)
+}
+
+/// (14) While a parameter marker is live a pop skips nothing: the marker
+/// crosses into the reader. `offered-marker` skips it.
+#[test]
+fn a_live_marker_still_crosses_at_a_pop() {
+    let on = marker_at_pop(Arm::On);
+    assert_eq!(on, marker_at_pop(Arm::Off));
+    assert!(on.1, "the marker crossed");
+    assert!(!marker_at_pop(Arm::Marker).1, "offered-marker skips it");
+}
+
+/// Field `f` takes two escaped values, another value and a rest array. The
+/// pop takes these four; then the rest array's elements, ⊤ and one value,
+/// come back into `f` (a `shift()` whose result `f` holds), and the escaped
+/// values leave the set. The set again has four members, but ⊤ is not one
+/// that this pop delivers. `cycle`: `d` flows back into `f`.
+fn top_during_the_pop(cycle: bool, subset: bool, arm: Arm) -> [(Vec<Tok>, bool); 2] {
+    let mut m = model(arm);
+    m.sets.subset_off = !subset;
+    let t = toks(&mut m, 900, 5);
+    escape_all(&mut m, &t[..2]);
+    let (f, d) = (m.node_l("f"), m.node_l("d"));
+    m.edge(f, d);
+    if cycle {
+        m.edge(d, f);
+        m.edge(f, f);
+    }
+    m.add_tok(d, t[2]);
+    m.solve_fixpoint();
+    let rest = late_member(&mut m, f, TOP);
+    m.add_tok(m.field_any[&rest], t[4]);
+    m.add(f, &[t[0], t[1], t[3], rest], 0);
+    m.solve_fixpoint();
+    let mut want = vec![TOP, t[3], t[4], rest];
+    if cycle {
+        want.push(t[2]);
+    }
+    assert_eq!(set(&m, f), sorted(want), "{arm:?}");
+    m.later_epoch_check();
+    [state(&m, f), state(&m, d)]
+}
+
+/// (15) ⊤ arrives at the popped node after the pop took its delta: the
+/// delivery has as many members as the set and still is not the set. No
+/// record and no subset pair may be made of it, or the next pop, which
+/// brings ⊤, is skipped. `offered-pop-late` makes it: the reader loses ⊤.
+#[test]
+fn a_set_changed_during_its_pop_is_not_recorded_as_offered() {
+    for cycle in [false, true] {
+        for subset in [false, true] {
+            let on = top_during_the_pop(cycle, subset, Arm::On);
+            let off = top_during_the_pop(cycle, subset, Arm::Off);
+            assert_eq!(on, off, "cycle {cycle} subset {subset}");
+            assert!(on[1].0.contains(&TOP), "cycle {cycle} subset {subset}");
+        }
+    }
+    let bad = top_during_the_pop(false, false, Arm::PopLate);
+    assert!(!bad[1].0.contains(&TOP), "offered-pop-late loses ⊤");
 }

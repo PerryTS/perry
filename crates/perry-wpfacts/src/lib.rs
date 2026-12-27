@@ -740,6 +740,7 @@ fn generate<'a>(
     g.m.offered_marker_sabotage = cfg.sabotage.as_deref() == Some("offered-marker");
     g.m.offered_node_sabotage = cfg.sabotage.as_deref() == Some("offered-other-node");
     g.m.offered_epoch_sabotage = cfg.sabotage.as_deref() == Some("offered-epoch");
+    g.m.offered_pop_sabotage = cfg.sabotage.as_deref() == Some("offered-pop-late");
     g.m.submemo_marker_sabotage = cfg.sabotage.as_deref() == Some("submemo-marker");
     g.m.copy_edge_sabotage = match cfg.sabotage.as_deref() {
         Some("copyedge-foreign") => crate::model::CopyEdgeSabotage::Foreign,
