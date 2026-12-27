@@ -4137,6 +4137,8 @@ pub struct Model {
     pub stop_visits: FxHashMap<Tok, crate::pts::FxHashSet<(Tok, Key, ChainAct)>>,
     /// Wrong-fact control `stopvisit`: a stopped lookup is not recorded.
     pub stopvisit_sabotage: bool,
+    /// Wrong-fact control `namesdefine`: `proto_keys` lacks the defined names.
+    pub namesdefine_sabotage: bool,
     /// Keys some accessor may be defined under (known at generation): only
     /// lookups of these keys walk the chain per receiver.
     pub accessor_atoms: crate::pts::FxHashSet<Atom>,
