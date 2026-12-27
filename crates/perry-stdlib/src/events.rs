@@ -12,9 +12,8 @@
 //! no listener state lives anywhere but the emitter's own `_events`.
 
 use perry_runtime::{
-    js_array_length, js_nanbox_get_pointer, js_nanbox_pointer, js_nanbox_string,
-    js_object_get_field_by_name_f64, js_string_from_bytes, ArrayHeader, JSValue, ObjectHeader,
-    StringHeader,
+    ArrayHeader, JSValue, ObjectHeader, StringHeader, js_array_length, js_nanbox_get_pointer,
+    js_nanbox_pointer, js_nanbox_string, js_object_get_field_by_name_f64, js_string_from_bytes,
 };
 
 mod once_helpers;

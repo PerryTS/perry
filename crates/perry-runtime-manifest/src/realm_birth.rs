@@ -1,6 +1,6 @@
 //! Object members beside the expression which actually allocates their holder.
 //! The expression remains runtime code; its allocation family supplies the ABI.
-use super::{facts, info, Token};
+use super::{Token, facts, info};
 use crate::realm_json::Value;
 use perry_abi::realm_header::{Integrity, ObjectBirth, ObjectExotic, ObjectLayout, PrototypeMark};
 use std::collections::{BTreeMap, BTreeSet};
@@ -260,7 +260,7 @@ fn table_members(owner: &str, source: &str, table: &str) -> Result<Members, Stri
             _ => {
                 return Err(format!(
                     "{owner}: member table values are numbers or strings"
-                ))
+                ));
             }
         };
         rows.push(format!(
@@ -802,12 +802,14 @@ mod tests {
             d.get("header").unwrap().get("reserved").unwrap().encode(),
             "512"
         );
-        assert!(super::birth_at(
-            &super::super::tokens("js_object_alloc(MISSING,0)").unwrap(),
-            &super::super::tokens("Example,members={}").unwrap(),
-            source
-        )
-        .is_err());
+        assert!(
+            super::birth_at(
+                &super::super::tokens("js_object_alloc(MISSING,0)").unwrap(),
+                &super::super::tokens("Example,members={}").unwrap(),
+                source
+            )
+            .is_err()
+        );
     }
 
     use super::super::tokens;
@@ -837,16 +839,20 @@ mod tests {
         )
         .unwrap();
         assert_eq!(d.get("header").unwrap().get("reserved"), Some(&number(128)));
-        assert!(birth(
-            &tokens("js_object_alloc(0,0)").unwrap(),
-            &tokens("Example.prototype, never_move = false, members = {}").unwrap(),
-        )
-        .is_err());
-        assert!(birth(
-            &tokens("super::proto_room::alloc_builtin_prototype()").unwrap(),
-            &tokens("Example.prototype, never_move = true, members = {}").unwrap(),
-        )
-        .is_err());
+        assert!(
+            birth(
+                &tokens("js_object_alloc(0,0)").unwrap(),
+                &tokens("Example.prototype, never_move = false, members = {}").unwrap(),
+            )
+            .is_err()
+        );
+        assert!(
+            birth(
+                &tokens("super::proto_room::alloc_builtin_prototype()").unwrap(),
+                &tokens("Example.prototype, never_move = true, members = {}").unwrap(),
+            )
+            .is_err()
+        );
     }
     #[test]
     fn null_births_and_runtime_objects_derive_their_storage_facts() {
@@ -961,11 +967,13 @@ mod tests {
             d.get("births").unwrap().encode(),
             r#"["Example","Example.prototype.size.<get>","Example.prototype.z","Object.prototype"]"#
         );
-        assert!(birth(
-            &tokens("arbitrary()").unwrap(),
-            &tokens("A,members={}").unwrap()
-        )
-        .is_err());
+        assert!(
+            birth(
+                &tokens("arbitrary()").unwrap(),
+                &tokens("A,members={}").unwrap()
+            )
+            .is_err()
+        );
         assert!(members("A", &tokens("x,attrs=writable|configurable;").unwrap()).is_err());
         assert!(members("A", &tokens("x; x;").unwrap()).is_err());
     }

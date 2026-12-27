@@ -18,11 +18,11 @@
 //! invocations, the `.then` invocations, and the resolve-element call counts
 //! are all asserted.
 
-use super::combinators::{combinator_catch_js, combinator_items_caught, CombinatorItems};
+use super::combinators::{CombinatorItems, combinator_catch_js, combinator_items_caught};
 use super::*;
 use crate::array::{js_array_alloc, js_array_get_f64, js_array_set_f64};
 use crate::closure::{js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64};
-use crate::value::{js_nanbox_pointer, JSValue};
+use crate::value::{JSValue, js_nanbox_pointer};
 
 const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
 
@@ -1304,7 +1304,7 @@ mod fast_arm_tests {
     use super::*;
     use crate::array::{js_array_alloc, js_array_get_f64, js_array_set_f64};
     use crate::closure::{js_closure_alloc, js_closure_set_capture_f64};
-    use crate::promise::{js_promise_run_microtasks, PromiseState};
+    use crate::promise::{PromiseState, js_promise_run_microtasks};
 
     fn reset() {
         FAST_ARM_ELEMENTS.with(|c| c.set(0));

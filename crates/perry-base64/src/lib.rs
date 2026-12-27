@@ -230,8 +230,8 @@ mod tests {
 
 #[cfg(test)]
 mod compatibility {
-    use super::{engine::general_purpose as ours, Engine};
-    use base64::{engine::general_purpose as reference, Engine as _};
+    use super::{Engine, engine::general_purpose as ours};
+    use base64::{Engine as _, engine::general_purpose as reference};
     #[test]
     fn codecs_match_reference_on_payloads_and_malformed_inputs() {
         let ours_optional = ours::GeneralPurpose::new(

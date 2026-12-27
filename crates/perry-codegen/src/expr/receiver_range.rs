@@ -30,7 +30,7 @@
 //! of the constants.
 
 use crate::block::LlBlock;
-use crate::types::{I32, I64, I8};
+use crate::types::{I8, I32, I64};
 
 /// Payloads below this are native-registry handles, never heap cells
 /// (`js_native_call_method`'s small-handle test, `addr_class::HANDLE_BAND_MAX`).

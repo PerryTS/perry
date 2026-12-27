@@ -7,8 +7,8 @@
 use indexmap::IndexMap;
 use perry_container_compose::backend::{CliProtocol, DockerProtocol};
 use perry_container_compose::compose::resolve_startup_order;
-use perry_container_compose::error::compose_error_to_js;
 use perry_container_compose::error::ComposeError;
+use perry_container_compose::error::compose_error_to_js;
 use perry_container_compose::types::{
     ComposeService, ComposeSpec, ContainerSpec, DependsOnCondition, DependsOnSpec, VolumeType,
 };

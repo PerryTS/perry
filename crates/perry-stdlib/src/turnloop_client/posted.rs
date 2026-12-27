@@ -35,7 +35,7 @@
 
 use perry_ffi::agent_post::{self, AgentJob};
 
-use super::{exchange::ClientError, Declined, Outcome, RequestSpec, Sink};
+use super::{Declined, Outcome, RequestSpec, Sink, exchange::ClientError};
 
 /// One submission handed to the thread that owns this agent's loop.
 ///

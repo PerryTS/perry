@@ -1,7 +1,7 @@
 //! A collection's intrinsic members come from its own prototype chain.
 use crate::builtins::tok_load;
-use crate::model::{prim, Key, Native, TokKind};
 use crate::r#gen::Gen;
+use crate::model::{Key, Native, TokKind, prim};
 
 #[test]
 fn reads_resolve_on_the_concrete_collection_chain() {

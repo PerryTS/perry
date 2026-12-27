@@ -299,6 +299,7 @@ mod json_reviver_proxy;
 mod json_rt;
 mod json_tojson;
 mod json_wild_parent;
+mod key_replay;
 mod key_signs;
 mod key_strings;
 mod late_slots;
@@ -307,6 +308,7 @@ mod ledger;
 mod list_caps;
 mod lit_accessor;
 mod lit_pos;
+mod load_relay;
 mod locked_builtins;
 mod locked_delete;
 mod locked_store;
@@ -523,8 +525,6 @@ mod step_done;
 mod step_reason;
 mod stop_dump_names;
 mod stop_native_report;
-mod key_replay;
-mod load_relay;
 mod store_relay;
 mod storestab1;
 mod str_regexp_create;
@@ -597,7 +597,7 @@ mod written_global_ctor;
 mod written_prim_method_receiver;
 mod zero_sign;
 
-use crate::{compute, FactsConfig, ProgramFacts, SiteFacts, Verdict};
+use crate::{FactsConfig, ProgramFacts, SiteFacts, Verdict, compute};
 
 /// The program `src` loaded beside an unseen module: `import "unseen-host"`
 /// names a file the program does not contain, so its code runs at load and
@@ -1179,7 +1179,7 @@ fn fn_instance_ctor_stores_are_birth_writers() {
 // Match the generator's reserved globals, so synthetic source node ids
 // cannot accidentally double as the canonical unmodeled-value node.
 fn copy_solver_model() -> crate::model::Model {
-    use crate::model::{prim, Model, TokKind, TOP};
+    use crate::model::{Model, TOP, TokKind, prim};
     let mut m = Model::default();
     assert_eq!(m.tok(TokKind::Top), TOP);
     m.top_tok_node = m.node_l("unmodeled");
@@ -1191,7 +1191,7 @@ fn copy_solver_model() -> crate::model::Model {
 
 #[test]
 fn dense_prototype_copies_preserve_all_values_within_work_bound() {
-    use crate::model::{Key, TokKind, TOP};
+    use crate::model::{Key, TOP, TokKind};
     // Abstract alternatives can form a cycle even though each concrete
     // prototype chain is acyclic. Exercise both sorted and hashed sets.
     for count in [40, 60] {
@@ -1233,7 +1233,7 @@ fn dense_prototype_copies_preserve_all_values_within_work_bound() {
 
 #[test]
 fn copy_updates_keep_independent_members_across_storage_growth() {
-    use crate::model::{TokKind, TOP};
+    use crate::model::{TOP, TokKind};
     let mut m = copy_solver_model();
     assert_eq!(m.tok(TokKind::Top), TOP);
     let src = m.node_l("source");
@@ -1259,7 +1259,7 @@ fn copy_updates_keep_independent_members_across_storage_growth() {
 
 #[test]
 fn copying_a_base_into_a_superset_keeps_extra_values_and_primitives() {
-    use crate::model::{prim, TokKind, TOP};
+    use crate::model::{TOP, TokKind, prim};
     let mut m = copy_solver_model();
     assert_eq!(m.tok(TokKind::Top), TOP);
     let src = m.node_l("source");
@@ -1309,7 +1309,7 @@ fn set_snapshots_keep_sorted_members_across_copy_on_write_and_storage_growth() {
 
 #[test]
 fn singleton_inclusion_keeps_concrete_destination_values_and_later_updates() {
-    use crate::model::{prim, TokKind, TOP};
+    use crate::model::{TOP, TokKind, prim};
     let mut m = copy_solver_model();
     assert_eq!(m.tok(TokKind::Top), TOP);
     let src = m.node_l("singleton source");
@@ -1334,7 +1334,7 @@ fn singleton_inclusion_keeps_concrete_destination_values_and_later_updates() {
 
 #[test]
 fn observed_bases_avoid_recopying_pending_prefixes_and_keep_independent_members() {
-    use crate::model::{prim, TokKind, TOP};
+    use crate::model::{TOP, TokKind, prim};
     for own_members in [false, true] {
         let mut m = copy_solver_model();
         assert_eq!(m.tok(TokKind::Top), TOP);
@@ -1381,7 +1381,7 @@ fn observed_bases_avoid_recopying_pending_prefixes_and_keep_independent_members(
 
 #[test]
 fn observed_relay_bases_share_new_batches_without_enumerating_each_transfer() {
-    use crate::model::{Cons, TokKind, TOP};
+    use crate::model::{Cons, TOP, TokKind};
     let mut m = copy_solver_model();
     assert_eq!(m.tok(TokKind::Top), TOP);
     let src = m.node_l("source relay");
@@ -1439,7 +1439,7 @@ fn ordered_batches_keep_prefixes_and_detach_later_appends() {
 
 #[test]
 fn small_observed_sets_preserve_superset_members_without_recopying_values() {
-    use crate::model::{TokKind, TOP};
+    use crate::model::{TOP, TokKind};
     // The same shape at three sizes: the work is a fixed amount per
     // destination, so it grows with the size and no faster.
     for size in [1000u32, 2000, 4000] {
@@ -1475,9 +1475,11 @@ fn small_observed_sets_preserve_superset_members_without_recopying_values() {
             }
         }
         assert!(!m.nodes[src as usize].pts.contains_tok(TOP));
-        assert!(extras
-            .into_iter()
-            .all(|t| !m.nodes[src as usize].pts.contains_tok(t)));
+        assert!(
+            extras
+                .into_iter()
+                .all(|t| !m.nodes[src as usize].pts.contains_tok(t))
+        );
     }
 }
 
@@ -1977,9 +1979,11 @@ fn dump_helper_fixture(src: &str) {
 
 #[test]
 fn borrowed_function_method_fact_fails_closed_on_alias_and_top_writes() {
-    assert!(facts("console.log((function() { return 1; }).call(null));")
-        .fnproto_borrow_written
-        .is_none());
+    assert!(
+        facts("console.log((function() { return 1; }).call(null));")
+            .fnproto_borrow_written
+            .is_none()
+    );
     assert!(
         facts("const p = Function.prototype; p.call = function() {}; ")
             .fnproto_borrow_written
@@ -1996,9 +2000,11 @@ fn borrowed_function_method_fact_fails_closed_on_alias_and_top_writes() {
             .is_some()
     );
     // A bind-specific write must not prevent a call/apply proof.
-    assert!(facts("Function.prototype.bind = function() {}; ")
-        .fnproto_borrow_written
-        .is_none());
+    assert!(
+        facts("Function.prototype.bind = function() {}; ")
+            .fnproto_borrow_written
+            .is_none()
+    );
 }
 
 mod builtin_fn_storage;
@@ -2180,6 +2186,7 @@ mod ns_own_acc;
 mod ns_prim_call;
 mod nsprim;
 mod object_prototype_method_calls;
+mod offered_memo;
 mod once_removal;
 mod onchange1;
 mod onchg2;
@@ -2281,7 +2288,6 @@ mod spread_proto_define;
 mod static_field_self_new;
 mod static_species_accessor;
 mod str_finite;
-mod offered_memo;
 mod subset_memo;
 mod substr1;
 mod super_ctor;

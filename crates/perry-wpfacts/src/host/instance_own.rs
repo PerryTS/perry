@@ -8,7 +8,7 @@
 //! 7.3.23: `JSON.stringify`'s SerializeJSONObject 25.5.2.5,
 //! `Object.values`) reads those own values only and runs no inherited
 //! getter (`Model::own_values_of`).
-use crate::model::{prim, Model, Native, NodeId, TmplKind, Tok, TokKind};
+use crate::model::{Model, Native, NodeId, TmplKind, Tok, TokKind, prim};
 use perry_hir::realm_manifest::{RealmEntry, RealmKind, RealmOwnValue as V};
 
 /// The host prototype declaration `t` is an instance of: a `BObj` of a

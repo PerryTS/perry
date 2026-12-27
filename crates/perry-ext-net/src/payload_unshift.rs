@@ -1,6 +1,6 @@
 //! `socket.unshift(chunk[, encoding])`, Node's `readableAddChunkUnshiftByteMode`.
 
-use super::payload_socket::{destroy, link, queue_read_end, schedule_readable, HIGH_WATER_MARK};
+use super::payload_socket::{HIGH_WATER_MARK, destroy, link, queue_read_end, schedule_readable};
 use super::{
     payload_delivery::chunk_value, payload_events as events, payload_io, payload_transport as p,
 };

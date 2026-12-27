@@ -5,8 +5,8 @@ use perry_abi::component_io as abi;
 use std::{
     ptr,
     sync::{
-        atomic::{AtomicPtr, Ordering},
         Arc,
+        atomic::{AtomicPtr, Ordering},
     },
     thread::{self, ThreadId},
 };

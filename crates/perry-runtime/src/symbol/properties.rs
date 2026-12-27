@@ -3,7 +3,7 @@
 //! inference, and the class-static symbol registry.
 
 use super::*;
-use crate::string::{js_string_from_bytes, StringHeader};
+use crate::string::{StringHeader, js_string_from_bytes};
 
 /// Look up the cached pointer for the registered `util.inspect.custom` symbol
 /// (description `"nodejs.util.inspect.custom"`). Returns 0 if the symbol has
@@ -150,11 +150,7 @@ pub(crate) unsafe fn reflect_symbol_getter_closure_bits(obj_f64: f64, sym_f64: f
         return None;
     }
     let acc = accessors::symbol_accessor_property_by_key(obj_key, sym_key)?;
-    if acc.get != 0 {
-        Some(acc.get)
-    } else {
-        Some(0)
-    }
+    if acc.get != 0 { Some(acc.get) } else { Some(0) }
 }
 
 pub(crate) unsafe fn js_object_has_own_symbol_property(obj_f64: f64, sym_f64: f64) -> bool {
@@ -169,10 +165,10 @@ pub(crate) unsafe fn js_object_has_own_symbol_property(obj_f64: f64, sym_f64: f6
     }
     match crate::object::shaped_symbols::owner(obj_key) {
         Some(crate::object::descriptor_state::KeyTarget::Object(object)) => {
-            return crate::object::shaped_symbols::position(object, sym_key).is_some()
+            return crate::object::shaped_symbols::position(object, sym_key).is_some();
         }
         Some(crate::object::descriptor_state::KeyTarget::Function(p)) => {
-            return crate::closure::props::fn_sym_has(p, sym_key)
+            return crate::closure::props::fn_sym_has(p, sym_key);
         }
         None => {}
     }

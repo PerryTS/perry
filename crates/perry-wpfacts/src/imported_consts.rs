@@ -27,8 +27,8 @@ use std::collections::{BTreeMap, HashSet};
 use perry_hir::{Export, Expr, Import, ImportSpecifier, Module, Stmt};
 
 use crate::bindings::{BindingFacts, ModuleBindings, Rep};
-use crate::model::{prim, TokKind, TOP};
 use crate::r#gen::Gen;
+use crate::model::{TOP, TokKind, prim};
 
 /// The importer's name `local` is the `const` `origin` of `module`.
 #[derive(Clone, Debug, PartialEq, Eq)]

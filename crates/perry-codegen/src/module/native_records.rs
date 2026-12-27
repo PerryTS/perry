@@ -115,13 +115,19 @@ impl LlModule {
     pub(crate) fn report_native_rep_retention(&self, enabled: bool, module: &str) {
         if enabled {
             if let Some(spool) = &self.function_spool {
-                eprintln!("[perry] codegen: {module}: spooled functions={}, stored bytes={}, largest body read={} bytes",
-                    self.functions.iter().filter(|f| f.is_spooled()).count(), spool.bytes_written(), spool.largest_read());
+                eprintln!(
+                    "[perry] codegen: {module}: spooled functions={}, stored bytes={}, largest body read={} bytes",
+                    self.functions.iter().filter(|f| f.is_spooled()).count(),
+                    spool.bytes_written(),
+                    spool.largest_read()
+                );
             }
             eprintln!(
                 "[perry] codegen: {module}: native records retained={}, discarded={}, discarded Vec inline capacity={} bytes (record size={} bytes; excludes owned heap payloads)",
-                self.native_rep_records.len(), self.discarded_native_rep_records,
-                self.discarded_native_rep_inline_bytes, std::mem::size_of::<NativeRepRecord>(),
+                self.native_rep_records.len(),
+                self.discarded_native_rep_records,
+                self.discarded_native_rep_inline_bytes,
+                std::mem::size_of::<NativeRepRecord>(),
             );
         }
     }

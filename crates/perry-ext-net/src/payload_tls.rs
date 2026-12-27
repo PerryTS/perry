@@ -92,11 +92,7 @@ fn check_peer_identity(owner: f64, resumed: bool) -> Result<f64, f64> {
     let result = unsafe {
         js_tls_client_check_identity_from_metadata(p::raw_owner(owner.get()), &mut threw)
     };
-    if threw != 0 {
-        Err(result)
-    } else {
-        Ok(result)
-    }
+    if threw != 0 { Err(result) } else { Ok(result) }
 }
 
 /// `socket.authorizationError` of a peer `checkServerIdentity` refused: Node's

@@ -54,8 +54,8 @@ use names::{Binding, Names};
 
 #[path = "patched_builtins_const_keys.rs"]
 mod const_keys;
-pub use const_keys::concat_key_sets;
 use const_keys::ConstKeys;
+pub use const_keys::concat_key_sets;
 
 #[path = "patched_builtins_node.rs"]
 mod node_ns;
@@ -79,7 +79,7 @@ mod call_form;
 #[path = "patched_builtins_stores.rs"]
 mod stores;
 pub(crate) use call_form::lowered_namespace_call_form;
-pub use call_form::{namespace_call_form, NamespaceCallForm};
+pub use call_form::{NamespaceCallForm, namespace_call_form};
 pub(crate) use reach::{
     array_prototype_function_fixed, global_function_fixed, namespace_function_fixed,
 };
@@ -1798,11 +1798,7 @@ pub fn static_write_reason(holder: Option<&str>, member: &str) -> &'static str {
         None => s.contains(&(static_key(GLOBAL_HOLDER), member.to_string())),
     })
     .unwrap_or(false);
-    if direct {
-        "written"
-    } else {
-        "escaped"
-    }
+    if direct { "written" } else { "escaped" }
 }
 
 /// NXCALL3: may the program replace member path `path` of node-core module

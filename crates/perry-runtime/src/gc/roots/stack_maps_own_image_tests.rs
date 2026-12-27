@@ -7,7 +7,7 @@
 
 use super::*;
 use crate::own_image::{image_section, own_image_header, runtime_reads_image};
-use std::ffi::{c_void, CString};
+use std::ffi::{CString, c_void};
 use std::os::unix::ffi::OsStrExt;
 use std::process::Command;
 

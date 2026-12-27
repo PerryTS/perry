@@ -6,7 +6,7 @@
 
 use std::path::PathBuf;
 
-use perry_ui::styling_matrix::{drift, MATRIX};
+use perry_ui::styling_matrix::{MATRIX, drift};
 
 fn workspace_root() -> PathBuf {
     // CARGO_MANIFEST_DIR points at crates/perry-ui; up two levels = workspace root.

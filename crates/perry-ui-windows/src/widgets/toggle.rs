@@ -9,7 +9,7 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{BST_CHECKED, BST_UNCHECKED};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use super::{action, alloc_control_id, register_widget, WidgetKind};
+use super::{WidgetKind, action, alloc_control_id, register_widget};
 
 use perry_ffi::copy_string_from_raw as str_from_header;
 

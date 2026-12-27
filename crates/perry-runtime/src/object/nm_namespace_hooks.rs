@@ -150,7 +150,7 @@ pub(crate) unsafe fn nm_delete_member(obj: f64, key: f64) -> Option<i32> {
         None if name == "__module__"
             || super::native_module::native_namespace_prop_override_get(module, name).is_none() =>
         {
-            return None
+            return None;
         }
         _ => {}
     }

@@ -1,8 +1,8 @@
 //! A canonical field-result contract must survive arithmetic; checked facts
 //! and erased declarations must retain their complete value-dependent exits.
 use crate::{
-    compile_module, CompileOptions, ElisionFacts, FactsClass, FactsField, FactsRecv,
-    ProgramFactsView,
+    CompileOptions, ElisionFacts, FactsClass, FactsField, FactsRecv, ProgramFactsView,
+    compile_module,
 };
 use std::sync::Arc;
 

@@ -507,13 +507,15 @@ mod native_symbol_admission_tests {
             .expect_err("warm cache manifest must reject the unavailable wrapper symbol");
         assert!(warm.contains("js_bun_serve") && warm.contains("perry_ext_http"));
 
-        assert!(validate_module_ffi_symbols(
-            &routing,
-            "entry.ts",
-            "compiled",
-            &["js_array_push_f64", "unknown_symbol"],
-        )
-        .is_ok());
+        assert!(
+            validate_module_ffi_symbols(
+                &routing,
+                "entry.ts",
+                "compiled",
+                &["js_array_push_f64", "unknown_symbol"],
+            )
+            .is_ok()
+        );
     }
 }
 
@@ -534,12 +536,14 @@ pub(super) fn run_all(
         )>,
     >],
     slice_shape_ids: &(impl Fn(&PathBuf, &mut perry_codegen::CompileOptions) + Sync),
-    compile_module_job: &(impl Fn(
+    compile_module_job: &(
+         impl Fn(
         &PathBuf,
         perry_hir::Module,
         Result<perry_codegen::CompileOptions, String>,
     ) -> Result<NativeObjectArtifact, String>
-          + Sync),
+         + Sync
+     ),
 ) -> Vec<Result<NativeObjectArtifact, String>> {
     let compile_results: Vec<Result<NativeObjectArtifact, String>> =
         super::super::module_schedule::run_module_jobs(

@@ -1,12 +1,12 @@
 use super::*;
-use crate::common::{drop_handle, get_handle, register_handle, Handle};
+use crate::common::{Handle, drop_handle, get_handle, register_handle};
 use perry_runtime::{
-    js_array_alloc, js_array_push, js_object_alloc_with_shape, js_object_set_field,
-    js_string_from_bytes, ArrayHeader, JSValue, ObjectHeader, StringHeader,
+    ArrayHeader, JSValue, ObjectHeader, StringHeader, js_array_alloc, js_array_push,
+    js_object_alloc_with_shape, js_object_set_field, js_string_from_bytes,
 };
-use rusqlite::{types::Value as SqliteValue, Connection};
-use std::sync::atomic::{AtomicBool, Ordering};
+use rusqlite::{Connection, types::Value as SqliteValue};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const DATABASE_NOT_OPEN: &str = "The database connection is not open";
 
@@ -541,11 +541,7 @@ pub unsafe extern "C" fn js_sqlite_rollback(db_handle: Handle) -> i32 {
 /// Close the database connection.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sqlite_close(db_handle: Handle) -> i32 {
-    if drop_handle(db_handle) {
-        1
-    } else {
-        0
-    }
+    if drop_handle(db_handle) { 1 } else { 0 }
 }
 
 /// db.inTransaction -> boolean

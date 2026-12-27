@@ -15,10 +15,10 @@
 //! Dispatch lives in `object/native_call_method.rs` via the class-id check next
 //! to the array iterator one.
 
-use crate::array::ArrayHeader;
-use crate::object::{js_object_alloc, js_object_get_field, js_object_set_field, ObjectHeader};
-use crate::value::{js_nanbox_get_pointer, js_nanbox_pointer, JSValue, TAG_UNDEFINED};
 use crate::StringHeader;
+use crate::array::ArrayHeader;
+use crate::object::{ObjectHeader, js_object_alloc, js_object_get_field, js_object_set_field};
+use crate::value::{JSValue, TAG_UNDEFINED, js_nanbox_get_pointer, js_nanbox_pointer};
 
 /// Class id reserved for String iterators, in the 0xFFFF prefix reserved for
 /// runtime-defined classes.

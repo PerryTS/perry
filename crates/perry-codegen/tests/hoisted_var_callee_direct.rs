@@ -1,4 +1,4 @@
-use perry_codegen::{compile_module, CompileOptions};
+use perry_codegen::{CompileOptions, compile_module};
 use perry_diagnostics::SourceCache;
 use perry_hir::lower_module;
 use perry_parser::parse_typescript_with_cache;

@@ -1,17 +1,17 @@
 use super::{
-    bindings::http::{outgoing_handler, types::*},
     WasiHttpCtxView,
+    bindings::http::{outgoing_handler, types::*},
 };
 use crate::{
+    WasiCtx,
     http::{
-        body::{IncomingBody, StreamContext},
         Error, FieldMap,
+        body::{IncomingBody, StreamContext},
     },
     io::sync::wasi::io::{
         poll::HostPollable,
         streams::{HostInputStream, HostOutputStream},
     },
-    WasiCtx,
 };
 use bytes::Bytes;
 use futures_lite::future::block_on;
@@ -102,15 +102,19 @@ fn http_wit_header_children_and_body_stream_ownership_are_enforced() {
     let body = HostOutgoingRequest::body(&mut v, borrow(&req))
         .unwrap()
         .unwrap();
-    assert!(HostOutgoingRequest::body(&mut v, borrow(&req))
-        .unwrap()
-        .is_err());
+    assert!(
+        HostOutgoingRequest::body(&mut v, borrow(&req))
+            .unwrap()
+            .is_err()
+    );
     let stream = HostOutgoingBody::write(&mut v, borrow(&body))
         .unwrap()
         .unwrap();
-    assert!(HostOutgoingBody::write(&mut v, borrow(&body))
-        .unwrap()
-        .is_err());
+    assert!(
+        HostOutgoingBody::write(&mut v, borrow(&body))
+            .unwrap()
+            .is_err()
+    );
     assert!(HostOutgoingBody::finish(&mut v, own(&body), None).is_err());
     assert!(HostOutgoingBody::drop(&mut v, own(&body)).is_err());
     // Body is independent of the request; its child stream is not independent of it.
@@ -168,27 +172,29 @@ fn http_wit_request_validation_preserves_previous_values_and_typed_body_errors()
     let fields =
         HostFields::from_list(&mut v, vec![("content-length".into(), b"3".to_vec())]).unwrap();
     let req = HostOutgoingRequest::new(&mut v, fields).unwrap();
-    assert!(HostOutgoingRequest::set_method(
-        &mut v,
-        borrow(&req),
-        Method::Other("bad method".into())
-    )
-    .unwrap()
-    .is_err());
+    assert!(
+        HostOutgoingRequest::set_method(&mut v, borrow(&req), Method::Other("bad method".into()))
+            .unwrap()
+            .is_err()
+    );
     assert!(matches!(
         HostOutgoingRequest::method(&mut v, borrow(&req)).unwrap(),
         Method::Get
     ));
-    assert!(HostOutgoingRequest::set_scheme(
-        &mut v,
-        borrow(&req),
-        Some(Scheme::Other("bad scheme".into()))
-    )
-    .unwrap()
-    .is_err());
-    assert!(HostOutgoingRequest::scheme(&mut v, borrow(&req))
+    assert!(
+        HostOutgoingRequest::set_scheme(
+            &mut v,
+            borrow(&req),
+            Some(Scheme::Other("bad scheme".into()))
+        )
         .unwrap()
-        .is_none());
+        .is_err()
+    );
+    assert!(
+        HostOutgoingRequest::scheme(&mut v, borrow(&req))
+            .unwrap()
+            .is_none()
+    );
     let body = HostOutgoingRequest::body(&mut v, borrow(&req))
         .unwrap()
         .unwrap();
@@ -250,9 +256,11 @@ fn http_wit_outgoing_request_streams_and_returns_response_headers_body_and_trail
             .unwrap()
             .unwrap();
         let future = outgoing_handler::Host::handle(&mut v, req, None).unwrap();
-        assert!(HostFutureIncomingResponse::get(&mut v, borrow(&future))
-            .unwrap()
-            .is_none());
+        assert!(
+            HostFutureIncomingResponse::get(&mut v, borrow(&future))
+                .unwrap()
+                .is_none()
+        );
         HostOutputStream::blocking_write_and_flush(v.table, borrow(&stream), b"ping".to_vec())
             .unwrap();
         HostOutputStream::drop(v.table, stream).unwrap();
@@ -284,9 +292,11 @@ fn http_wit_outgoing_request_streams_and_returns_response_headers_body_and_trail
         let body = HostIncomingResponse::consume(&mut v, borrow(&response))
             .unwrap()
             .unwrap();
-        assert!(HostIncomingResponse::consume(&mut v, borrow(&response))
-            .unwrap()
-            .is_err());
+        assert!(
+            HostIncomingResponse::consume(&mut v, borrow(&response))
+                .unwrap()
+                .is_err()
+        );
         HostIncomingResponse::drop(&mut v, response).unwrap();
         let stream = HostIncomingBody::stream(&mut v, borrow(&body))
             .unwrap()
@@ -362,9 +372,11 @@ fn http_wit_incoming_request_and_outgoing_response_keep_bodies_independent() {
     let body = HostIncomingRequest::consume(&mut v, borrow(&request))
         .unwrap()
         .unwrap();
-    assert!(HostIncomingRequest::consume(&mut v, borrow(&request))
-        .unwrap()
-        .is_err());
+    assert!(
+        HostIncomingRequest::consume(&mut v, borrow(&request))
+            .unwrap()
+            .is_err()
+    );
     HostIncomingRequest::drop(&mut v, request).unwrap();
     let stream = HostIncomingBody::stream(&mut v, borrow(&body))
         .unwrap()

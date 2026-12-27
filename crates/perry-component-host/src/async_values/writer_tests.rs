@@ -5,12 +5,12 @@ use super::{
 use futures_lite::future::{block_on, poll_once};
 use perry_wit::Type;
 use std::sync::{
-    atomic::{AtomicUsize, Ordering},
     Arc,
+    atomic::{AtomicUsize, Ordering},
 };
 use wasmtime::{
-    component::{Func, Linker, Resource, ResourceType, Val},
     Store,
+    component::{Func, Linker, Resource, ResourceType, Val},
 };
 
 fn factory(store: &mut Store<()>, function: Func) -> (Val, Val) {
@@ -117,13 +117,15 @@ fn canonical_factories_write_void_scalars_and_compound_futures_with_reusable_mem
                 plateau = Some(now)
             }
             for id in [id, id + 1] {
-                assert!(signals
-                    .lock()
-                    .unwrap()
-                    .remove(&id)
-                    .unwrap()
-                    .send(())
-                    .is_err());
+                assert!(
+                    signals
+                        .lock()
+                        .unwrap()
+                        .remove(&id)
+                        .unwrap()
+                        .send(())
+                        .is_err()
+                );
             }
         }
     }
@@ -188,13 +190,15 @@ fn canonical_stream_writes_return_partial_remainders_and_preserve_unit_counts() 
             };
             reader = (**next).clone();
             for id in [id, id + 1] {
-                assert!(signals
-                    .lock()
-                    .unwrap()
-                    .remove(&id)
-                    .unwrap()
-                    .send(())
-                    .is_err());
+                assert!(
+                    signals
+                        .lock()
+                        .unwrap()
+                        .remove(&id)
+                        .unwrap()
+                        .send(())
+                        .is_err()
+                );
             }
         }
         assert_eq!(remaining, 0);
@@ -228,7 +232,7 @@ struct Owned {
     drops: Arc<AtomicUsize>,
 }
 fn owned_fixture(stream: bool) -> Owned {
-    let source="package test:write; interface data { resource item; get: func() -> future<tuple<own<item>,string>>; } world plugin {export data;}";
+    let source = "package test:write; interface data { resource item; get: func() -> future<tuple<own<item>,string>>; } world plugin {export data;}";
     let world = perry_wit::parse(
         &source.replace("future<", if stream { "stream<" } else { "future<" }),
         None,

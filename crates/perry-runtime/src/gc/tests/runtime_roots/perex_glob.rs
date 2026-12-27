@@ -3,9 +3,9 @@ use super::*;
 use crate::regex::perex_glob::{GlobProgram, NativeText};
 use crate::regex::perex_memory::MemoryBudget;
 use crate::regex::perex_runtime::EngineError;
-use crate::value::{js_nanbox_get_pointer, js_nanbox_pointer, js_nanbox_string, TAG_FALSE};
+use crate::value::{TAG_FALSE, js_nanbox_get_pointer, js_nanbox_pointer, js_nanbox_string};
 use perex::binding::BoundSubject;
-use perex::{executor::ExecError, Budget};
+use perex::{Budget, executor::ExecError};
 
 fn text<'s>(scope: &'s RuntimeHandleScope, text: &str) -> RuntimeHandle<'s> {
     scope.root_nanbox_f64(js_nanbox_string(crate::string::js_string_from_bytes(
@@ -50,19 +50,21 @@ fn perex_glob_borrows_native_text_and_relocates_its_gc_program() {
     let live = external_side_live_bytes();
     let memory = MemoryBudget::new(1 << 20);
     let mut polls = 0;
-    assert!(program
-        .test_with(
-            &subject,
-            &mut Budget::new(1_000_000),
-            &memory,
-            1,
-            &mut || {
-                polls += 1;
-                gc_collect_minor();
-                Ok(())
-            }
-        )
-        .unwrap());
+    assert!(
+        program
+            .test_with(
+                &subject,
+                &mut Budget::new(1_000_000),
+                &memory,
+                1,
+                &mut || {
+                    polls += 1;
+                    gc_collect_minor();
+                    Ok(())
+                }
+            )
+            .unwrap()
+    );
     assert!(polls > 2);
     assert_ne!(program.program_words_address(), before);
     assert_eq!(

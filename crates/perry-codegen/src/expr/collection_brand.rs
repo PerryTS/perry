@@ -31,9 +31,9 @@
 //! were.
 
 use crate::expr::FnCtx;
-use crate::types::{I1, I64, I8};
-use perry_hir::folded_call::{Site, SITE_MAP, SITE_SET};
+use crate::types::{I1, I8, I64};
 use perry_hir::Expr;
+use perry_hir::folded_call::{SITE_MAP, SITE_SET, Site};
 
 /// `PERRY_COLLECTION_RECEIVER_TESTS=0` (`off`, `false`) keeps every folded
 /// Map / Set node's arm without a receiver test. Read per call; a

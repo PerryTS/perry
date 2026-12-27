@@ -328,10 +328,16 @@ fn an_alias_is_the_declaration_not_the_name() {
         "const { URL: B } = globalThis;",
     ] {
         for src in [
-            format!("function f() {{ const B: any = Buffer; B.byteLength = 1; }} function g() {{ {other} }}"),
-            format!("function g() {{ {other} }} function f() {{ const B: any = Buffer; B.byteLength = 1; }}"),
+            format!(
+                "function f() {{ const B: any = Buffer; B.byteLength = 1; }} function g() {{ {other} }}"
+            ),
+            format!(
+                "function g() {{ {other} }} function f() {{ const B: any = Buffer; B.byteLength = 1; }}"
+            ),
             format!("{other} function f() {{ const B: any = Buffer; B.byteLength = 1; }}"),
-            format!("{other} function f() {{ const {{ Buffer: B }} = globalThis; B.byteLength = 1; }}"),
+            format!(
+                "{other} function f() {{ const {{ Buffer: B }} = globalThis; B.byteLength = 1; }}"
+            ),
         ] {
             assert!(writes_buffer(&src), "{src}");
         }
@@ -347,8 +353,12 @@ fn an_alias_named_like_a_builtin_is_what_it_holds() {
     for name in ["Math", "console", "global", "self", "process", "URL"] {
         for src in [
             format!("function f() {{ const {name}: any = Buffer; {name}.byteLength = 1; }}"),
-            format!("function f() {{ const {name}: any = Buffer; Object.assign({name}, {{ byteLength: 1 }}); }}"),
-            format!("const k = 'byteLength'; function f() {{ const {name}: any = Buffer; {name}[k] = 1; }}"),
+            format!(
+                "function f() {{ const {name}: any = Buffer; Object.assign({name}, {{ byteLength: 1 }}); }}"
+            ),
+            format!(
+                "const k = 'byteLength'; function f() {{ const {name}: any = Buffer; {name}[k] = 1; }}"
+            ),
         ] {
             assert!(writes_buffer(&src), "{src}");
         }

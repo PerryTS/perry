@@ -3,8 +3,8 @@
 //! `#[cfg(test)] mod windows_link_tests;` in compile.rs.
 
 use super::library_search::newest_mt_dir_under;
-use super::library_search::{choose_windows_archiver, WindowsArchiver};
-use super::link::{embed_app_manifest, linker_is_msvc_link_exe, WINDOWS_APP_MANIFEST};
+use super::library_search::{WindowsArchiver, choose_windows_archiver};
+use super::link::{WINDOWS_APP_MANIFEST, embed_app_manifest, linker_is_msvc_link_exe};
 use super::windows_archiver_command;
 use super::windows_default_output_extension;
 use super::windows_pe_subsystem_flag;

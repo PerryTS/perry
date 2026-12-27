@@ -10,7 +10,7 @@ use super::static_receiver::static_receiver_class;
 use crate::ir::*;
 use crate::lower_types::extract_ts_type_with_ctx;
 
-use super::super::{extract_typed_parse_source_order, resolve_typed_parse_ty, LoweringContext};
+use super::super::{LoweringContext, extract_typed_parse_source_order, resolve_typed_parse_ty};
 use super::os::user_info_expr_for_call;
 
 fn peel_webassembly_receiver_expr(mut expr: &ast::Expr) -> &ast::Expr {

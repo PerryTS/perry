@@ -1,5 +1,5 @@
 use super::{LocalIdx, OperandIdx, StackOperand};
-use crate::{core::TypedVal, engine::translator::utils::Instr, ValType};
+use crate::{ValType, core::TypedVal, engine::translator::utils::Instr};
 
 #[cfg(doc)]
 use super::Stack;

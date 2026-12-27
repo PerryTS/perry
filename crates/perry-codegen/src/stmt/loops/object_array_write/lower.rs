@@ -1,7 +1,7 @@
 //! Lowering a matched object-array write loop to its guarded clone and slow path.
 
 use super::*;
-use crate::types::{DOUBLE, I1, I32, I64, I8};
+use crate::types::{DOUBLE, I1, I8, I32, I64};
 
 /// Whole-nest versioning for a dense array of same-shape objects.
 ///

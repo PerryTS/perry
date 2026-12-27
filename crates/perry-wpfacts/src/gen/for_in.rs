@@ -117,11 +117,13 @@ fn for_in_shape<'s>(
     body: &'s [Stmt],
     keys_of: impl Fn(u32) -> Option<KeysOf>,
 ) -> Option<ForIn<'s>> {
-    let [Stmt::If {
-        condition,
-        then_branch,
-        else_branch: None,
-    }] = body
+    let [
+        Stmt::If {
+            condition,
+            then_branch,
+            else_branch: None,
+        },
+    ] = body
     else {
         return None;
     };
@@ -332,17 +334,22 @@ fn defining_loops<'s>(body: &'s [Stmt]) -> Vec<(&'s Expr, ForIn<'s>)> {
     let mut out = Vec::new();
     for l in lists {
         for w in l.windows(4) {
-            let [Stmt::Let {
-                id: obj,
-                init: Some(src),
-                ..
-            }, Stmt::Let {
-                id: keys,
-                init: Some(Expr::ForInKeys(of)),
-                ..
-            }, Stmt::Let {
-                init: Some(bound), ..
-            }, Stmt::For { body: fb, .. }] = w
+            let [
+                Stmt::Let {
+                    id: obj,
+                    init: Some(src),
+                    ..
+                },
+                Stmt::Let {
+                    id: keys,
+                    init: Some(Expr::ForInKeys(of)),
+                    ..
+                },
+                Stmt::Let {
+                    init: Some(bound), ..
+                },
+                Stmt::For { body: fb, .. },
+            ] = w
             else {
                 continue;
             };

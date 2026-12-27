@@ -1137,7 +1137,7 @@ pub fn validate_realm_wide<'a>(
                 Some((first, f)) if *f != &fields[..] => {
                     return Err(format!(
                         "{at}: interned({family}) defines other fields than at {first}"
-                    ))
+                    ));
                 }
                 Some(_) => {}
                 None => {
@@ -1631,7 +1631,9 @@ fn effect_block(
                         || !matches!(this, RealmOperand::Slot(s) if s.root == callee.root && s.steps.is_empty())
                         || !matches!(args.get(usize::from(*i)), Some(RealmOperand::Slot(s)) if s.steps.is_empty())
                     {
-                        return Err(format!("{at}: if_callable requires a receiver method and a checked argument slot"));
+                        return Err(format!(
+                            "{at}: if_callable requires a receiver method and a checked argument slot"
+                        ));
                     }
                 }
                 // A function the result holds may be called later (a
@@ -1829,13 +1831,18 @@ pub mod emit {
                 "{p}RealmOperand::Prim({})",
                 list(kinds, |k| format!("{p}RealmPrim::{k:?}"))
             ),
-            RealmOperand::Str(s) => format!("{p}RealmOperand::Str(::std::borrow::Cow::Borrowed({s:?}))"),
+            RealmOperand::Str(s) => {
+                format!("{p}RealmOperand::Str(::std::borrow::Cow::Borrowed({s:?}))")
+            }
             RealmOperand::Slot(s) => format!("{p}RealmOperand::Slot({})", slot(p, s)),
             RealmOperand::Bound => format!("{p}RealmOperand::Bound"),
             RealmOperand::Json => format!("{p}RealmOperand::Json"),
             RealmOperand::RuntimeError => format!("{p}RealmOperand::RuntimeError"),
             RealmOperand::Clone(RealmCloneOf::Slot(s)) => {
-                format!("{p}RealmOperand::Clone({p}RealmCloneOf::Slot({}))", slot(p, s))
+                format!(
+                    "{p}RealmOperand::Clone({p}RealmCloneOf::Slot({}))",
+                    slot(p, s)
+                )
             }
             RealmOperand::Clone(RealmCloneOf::Any(protos)) => format!(
                 "{p}RealmOperand::Clone({p}RealmCloneOf::Any({}))",
@@ -1853,7 +1860,8 @@ pub mod emit {
                 let field = |f: &RealmField| {
                     format!(
                         "{p}RealmField {{ unique_symbol: {:?}, key: ::std::borrow::Cow::Borrowed({:?}), value: {} }}",
-                        f.unique_symbol, f.key,
+                        f.unique_symbol,
+                        f.key,
                         operand(p, &f.value)
                     )
                 };
@@ -1861,13 +1869,25 @@ pub mod emit {
                     "{p}RealmOperand::Fresh {{ proto: ::std::borrow::Cow::Borrowed({proto:?}), elems: {}, fields: {}, slots: {}, optional: {} }}",
                     list(elems, |e| operand(p, e)),
                     list(fields, |f| match f {
-                        RealmFreshField::Data(data) => format!("{p}RealmFreshField::Data({})", field(data)),
-                        RealmFreshField::Accessor { key, accessor, enumerable, configurable } => {
+                        RealmFreshField::Data(data) =>
+                            format!("{p}RealmFreshField::Data({})", field(data)),
+                        RealmFreshField::Accessor {
+                            key,
+                            accessor,
+                            enumerable,
+                            configurable,
+                        } => {
                             let side = |path: &Option<Cow<'static, str>>| match path {
-                                Some(path) => format!("Some(::std::borrow::Cow::Borrowed({path:?}))"),
+                                Some(path) => {
+                                    format!("Some(::std::borrow::Cow::Borrowed({path:?}))")
+                                }
                                 None => "None".to_owned(),
                             };
-                            format!("{p}RealmFreshField::Accessor {{ key: ::std::borrow::Cow::Borrowed({key:?}), accessor: {p}RealmAccessor {{ get: {}, set: {} }}, enumerable: {enumerable}, configurable: {configurable} }}", side(&accessor.get), side(&accessor.set))
+                            format!(
+                                "{p}RealmFreshField::Accessor {{ key: ::std::borrow::Cow::Borrowed({key:?}), accessor: {p}RealmAccessor {{ get: {}, set: {} }}, enumerable: {enumerable}, configurable: {configurable} }}",
+                                side(&accessor.get),
+                                side(&accessor.set)
+                            )
                         }
                     }),
                     list(slots, field),
@@ -1885,23 +1905,28 @@ pub mod emit {
             RealmOperand::Namespace(path) => {
                 format!("{p}RealmOperand::Namespace(::std::borrow::Cow::Borrowed({path:?}))")
             }
-            RealmOperand::Species { of, args, elems, indices } => format!(
+            RealmOperand::Species {
+                of,
+                args,
+                elems,
+                indices,
+            } => format!(
                 "{p}RealmOperand::Species {{ of: {}, args: {}, elems: {}, indices: {indices} }}",
                 slot(p, of),
                 list(args, |a| operand(p, a)),
                 list(elems, |s| slot(p, s))
             ),
             RealmOperand::Array { site, items } => format!(
-                "{p}RealmOperand::Array {{ site: {site}, items: {} }}", list(items, |i| operand(p, i))
+                "{p}RealmOperand::Array {{ site: {site}, items: {} }}",
+                list(items, |i| operand(p, i))
             ),
             RealmOperand::Union(members) => format!(
                 "{p}RealmOperand::Union({})",
                 list(members, |m| operand(p, m))
             ),
-            RealmOperand::Or(members) => format!(
-                "{p}RealmOperand::Or({})",
-                list(members, |m| operand(p, m))
-            ),
+            RealmOperand::Or(members) => {
+                format!("{p}RealmOperand::Or({})", list(members, |m| operand(p, m)))
+            }
             RealmOperand::Is { slot: s, interface } => format!(
                 "{p}RealmOperand::Is {{ slot: {}, interface: ::std::borrow::Cow::Borrowed({interface:?}) }}",
                 slot(p, s)
@@ -1920,7 +1945,8 @@ pub mod emit {
                 "{p}RealmOperand::Interned {{ family: ::std::borrow::Cow::Borrowed({family:?}), prefix: ::std::borrow::Cow::Borrowed({prefix:?}), suffix: ::std::borrow::Cow::Borrowed({suffix:?}), fields: {} }}",
                 list(fields, |f: &RealmField| format!(
                     "{p}RealmField {{ unique_symbol: {:?}, key: ::std::borrow::Cow::Borrowed({:?}), value: {} }}",
-                    f.unique_symbol, f.key,
+                    f.unique_symbol,
+                    f.key,
                     operand(p, &f.value)
                 ))
             ),
@@ -2131,8 +2157,10 @@ mod operand_tests {
             any,
             RealmOperand::Clone(RealmCloneOf::Any(Cow::Borrowed(&[])))
         );
-        assert!(super::emit::effects("p::", &[RealmEffect::Returns(any)])
-            .contains("p::RealmOperand::Clone(p::RealmCloneOf::Any("));
+        assert!(
+            super::emit::effects("p::", &[RealmEffect::Returns(any)])
+                .contains("p::RealmOperand::Clone(p::RealmCloneOf::Any(")
+        );
         assert!(serde_json::from_str::<RealmOperand>(r#"{"clone":"all"}"#).is_err());
         assert!(serde_json::from_str::<RealmOperand>(r#"{"clone":{"any":["A"],"x":1}}"#).is_err());
         let e: RealmEffect = serde_json::from_str(

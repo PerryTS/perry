@@ -12,7 +12,7 @@
 //! debug-location context (`--debug-symbols`), and emits NONE without it (the
 //! default build stays overhead-free / byte-identical).
 
-use crate::{compile_module, AppMetadata, CompileOptions};
+use crate::{AppMetadata, CompileOptions, compile_module};
 use perry_hir::{Expr, Module, ModuleInitKind, Stmt};
 
 #[path = "front_contract_tests.rs"]

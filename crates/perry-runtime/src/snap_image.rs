@@ -355,7 +355,7 @@ pub(crate) fn build_from(
     live: bool,
     roots: Option<&[u64]>,
 ) -> (Image, Vec<Val>) {
-    use crate::gc::{GcHeader, GC_HEADER_SIZE};
+    use crate::gc::{GC_HEADER_SIZE, GcHeader};
     let mut headers = cell_headers();
     // The shape records minted since the baseline name their key lists and prototypes, and
     // the trie names the backings of its new and changed nodes: the state at the cut holds
@@ -705,7 +705,7 @@ pub(crate) fn mark_live(
     headers: Vec<usize>,
     roots: impl FnOnce(&mut dyn FnMut(u64)),
 ) -> Vec<usize> {
-    use crate::gc::{GcHeader, GC_HEADER_SIZE};
+    use crate::gc::{GC_HEADER_SIZE, GcHeader};
     use crate::value::POINTER_MASK;
     let cell_of = |hs: &[usize], bits: u64| -> Option<usize> {
         let a = if crate::value::is_heap_ref_bits(bits) {

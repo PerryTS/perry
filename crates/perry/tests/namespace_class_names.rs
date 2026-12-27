@@ -93,24 +93,39 @@ console.log(BSON.UUID === UUID);
         .unwrap();
     // The standalone control has no leaking consumer initializer in its graph.
     for (name, expected) in [
-        ("original-main.ts", "\"UUID\"\n\"UUID\"\n\"Binary\"\n\"UUID\"\ntrue\n"),
-        ("main.ts", "named UUID Binary\nnamespace UUID Binary\ninstance UUID UUID\nalias UUID Binary UUID\ncontrol UUID Binary\nidentity true true true\ninheritance true true\n"),
+        (
+            "original-main.ts",
+            "\"UUID\"\n\"UUID\"\n\"Binary\"\n\"UUID\"\ntrue\n",
+        ),
+        (
+            "main.ts",
+            "named UUID Binary\nnamespace UUID Binary\ninstance UUID UUID\nalias UUID Binary UUID\ncontrol UUID Binary\nidentity true true true\ninheritance true true\n",
+        ),
         ("control-main.ts", "UUID Binary UUID\ntrue\n"),
     ] {
         let entry = root.join(name);
         let node = successful(Command::new("node").current_dir(&root).arg(&entry), name);
         assert_eq!(node.stdout, expected.as_bytes(), "Node fixture: {name}");
-        let executable = root.join(if cfg!(windows) { "app.exe" } else { "app-native" });
+        let executable = root.join(if cfg!(windows) {
+            "app.exe"
+        } else {
+            "app-native"
+        });
         successful(
             Command::new(&compiler)
                 .current_dir(&root)
                 .env("PERRY_RUNTIME_DIR", &runtime)
                 .env("PERRY_WORKSPACE_ROOT", &workspace)
                 .args(["compile", "--no-cache", "--no-auto-optimize"])
-                .arg(&entry).arg("-o").arg(&executable),
+                .arg(&entry)
+                .arg("-o")
+                .arg(&executable),
             name,
         );
         let native = successful(Command::new(&executable).current_dir(&root), name);
-        assert_eq!(native.stdout, node.stdout, "class names and identity: {name}");
+        assert_eq!(
+            native.stdout, node.stdout,
+            "class names and identity: {name}"
+        );
     }
 }

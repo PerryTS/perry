@@ -3,10 +3,10 @@
 use super::super::argb;
 use super::{images, text};
 use crate::jni_bridge::{self, call};
+use jni::JValue;
 use jni::errors::Result;
 use jni::objects::JObject;
-use jni::JValue;
-use perry_ui::canvas::path::{clockwise_sweep, Point};
+use perry_ui::canvas::path::{Point, clockwise_sweep};
 use perry_ui::canvas::{Area, Color, DrawCommand, DrawState};
 
 /// Draws in the program's units, which the canvas scales to the bitmap's pixels.

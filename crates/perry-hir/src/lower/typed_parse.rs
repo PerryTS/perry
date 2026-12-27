@@ -30,11 +30,7 @@ pub(crate) fn extract_typed_parse_source_order(
                     }
                 }
             }
-            if keys.is_empty() {
-                None
-            } else {
-                Some(keys)
-            }
+            if keys.is_empty() { None } else { Some(keys) }
         }
         ast::TsType::TsTypeRef(tref) => {
             // `Array<T>` — recurse on the element type argument.

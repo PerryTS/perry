@@ -1,4 +1,4 @@
-use crate::{lower_module, Module};
+use crate::{Module, lower_module};
 use perry_diagnostics::SourceCache;
 
 fn lower(source: &'static str) -> Module {

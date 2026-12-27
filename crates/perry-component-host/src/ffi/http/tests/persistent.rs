@@ -206,19 +206,17 @@ fn persistent_http_ffi_defers_callbacks_and_completes_reverse_order_under_fresh_
                     assert_eq!(resumed, 2);
                     if selected == second {
                         assert_eq!(report["active"], true);
-                        assert!(report["retained"]
-                            .as_array()
-                            .unwrap()
-                            .iter()
-                            .any(
-                                |id| id.as_str().and_then(|s| s.parse::<u64>().ok()) == Some(first)
-                            ));
-                        assert!(!report["retained"]
-                            .as_array()
-                            .unwrap()
-                            .iter()
-                            .any(|id| id.as_str().and_then(|s| s.parse::<u64>().ok())
-                                == Some(second)));
+                        assert!(report["retained"].as_array().unwrap().iter().any(|id| {
+                            id.as_str().and_then(|s| s.parse::<u64>().ok()) == Some(first)
+                        }));
+                        assert!(
+                            !report["retained"]
+                                .as_array()
+                                .unwrap()
+                                .iter()
+                                .any(|id| id.as_str().and_then(|s| s.parse::<u64>().ok())
+                                    == Some(second))
+                        );
                     }
                     break;
                 }

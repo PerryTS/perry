@@ -33,7 +33,7 @@ use crate::tdz_check;
 use crate::types::{LocalId, Type};
 use crate::walker::walk_expr_children_mut;
 
-use super::module_tdz::{function_positions, ModuleTdzFacts};
+use super::module_tdz::{ModuleTdzFacts, function_positions};
 
 /// Prefix of the binding that marks a class declaration's position.
 pub const CLASS_BINDING_PREFIX: &str = "__perry_class_binding_";

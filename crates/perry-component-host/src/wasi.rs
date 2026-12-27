@@ -7,7 +7,7 @@ mod http_execution_tests;
 mod network_execution_tests;
 
 use anyhow::{Context, Result};
-use perry_wasi::{filesystem::FsPerms, WasiCtx, WasiCtxView, WasiView};
+use perry_wasi::{WasiCtx, WasiCtxView, WasiView, filesystem::FsPerms};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::net::{IpAddr, SocketAddr};
@@ -173,11 +173,13 @@ mod tests {
         assert!(!grant.allows("127.0.0.1:8081".parse().unwrap()));
         assert!(!grant.allows("127.0.0.2:8080".parse().unwrap()));
         assert!(!grant.allows("[::1]:8080".parse().unwrap()));
-        assert!(Address {
-            port: None,
-            ..grant
-        }
-        .allows("127.0.0.1:90".parse().unwrap()));
+        assert!(
+            Address {
+                port: None,
+                ..grant
+            }
+            .allows("127.0.0.1:90".parse().unwrap())
+        );
     }
 
     #[test]

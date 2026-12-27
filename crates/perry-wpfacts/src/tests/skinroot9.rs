@@ -204,7 +204,9 @@ fn keep_skinroot13_forin_path_gate_open_is_wide() {
         &unnamed.replace("dst[name] =", "o.s = o; dst[name] ="),
     ));
     assert!(k.top || k.funcs == 0 && k.objs.is_empty(), "{k:?}");
-    let pre = format!("{ENUM_PROTO} class Shifted {{}} const o: any = {{ s: src }}; Object.setPrototypeOf(o, new Shifted());");
+    let pre = format!(
+        "{ENUM_PROTO} class Shifted {{}} const o: any = {{ s: src }}; Object.setPrototypeOf(o, new Shifted());"
+    );
     let body = prog("dst[name] = o.s[name];", &pre)
         .replace("for (const name in src)", "for (const name in o.s)");
     let on = kept(&whole(&body));

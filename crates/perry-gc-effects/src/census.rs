@@ -1,5 +1,5 @@
 //! Diagnostic export; the counterfactual is an upper bound, never a proof.
-use crate::{analyze, load_rules, without_indirect_seeds, ThrowClass, SEEDS};
+use crate::{SEEDS, ThrowClass, analyze, load_rules, without_indirect_seeds};
 use anyhow::Result;
 use std::path::{Path, PathBuf};
 pub fn write(root: &Path, archives: &[PathBuf], out: &Path) -> Result<()> {
@@ -7,7 +7,9 @@ pub fn write(root: &Path, archives: &[PathBuf], out: &Path) -> Result<()> {
     let (g, res) = analyze(archives, &rules, root)?;
     let shadow = crate::shadowed_symbols(root)?;
     let potential = without_indirect_seeds(&g, &rules, Some(root))?;
-    let mut text=String::from("symbol\tthrow_class\tthrows\tpasses\topen_cause\tunmapped_only\tunmapped_producers\tinterpreted\twithout_indirect\n");
+    let mut text = String::from(
+        "symbol\tthrow_class\tthrows\tpasses\topen_cause\tunmapped_only\tunmapped_producers\tinterpreted\twithout_indirect\n",
+    );
     for (name, row) in &res.table {
         let defs = &res.defs[name];
         let choose = defs

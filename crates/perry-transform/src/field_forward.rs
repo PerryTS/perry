@@ -46,7 +46,7 @@ use perry_hir::types::{LocalId, Type};
 use perry_hir::walker::{walk_expr_children, walk_expr_children_mut};
 use perry_hir::{Expr, Function, Module, Stmt};
 
-use crate::effects::{has_accessor, Effects};
+use crate::effects::{Effects, has_accessor};
 use crate::scoped_copies::Census;
 
 struct Cx {

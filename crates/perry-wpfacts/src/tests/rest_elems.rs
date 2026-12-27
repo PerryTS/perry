@@ -240,8 +240,7 @@ console.log(t.get());
     )
 }
 
-const FILL: &str =
-    "for (let i = 0; i < 4 * 4; i++) { seed ^= seed << 13; seed ^= seed >>> 17; this.tab.push(seed); }";
+const FILL: &str = "for (let i = 0; i < 4 * 4; i++) { seed ^= seed << 13; seed ^= seed >>> 17; this.tab.push(seed); }";
 
 /// Push-filled births (`push_fills`): an Array born empty by a field
 /// initializer and filled by a counted loop of pushes in the constructor is

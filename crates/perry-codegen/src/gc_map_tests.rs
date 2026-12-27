@@ -66,7 +66,7 @@ fn sample_asm() -> String {
     asm.push_str("\t.quad\t_probe_fn\n");
     asm.push_str("\t.quad\t144\n"); // stack size
     asm.push_str("\t.quad\t1\n"); // record count
-                                  // record: id, instruction offset, reserved, location count
+    // record: id, instruction offset, reserved, location count
     asm.push_str("\t.quad\t0\n");
     asm.push_str("\t.long\t64\n");
     asm.push_str("\t.short\t0\n");
@@ -587,15 +587,15 @@ fn x86_64_elf_sample_asm(tail: &str) -> String {
 #[test]
 fn elf_personality_slot_attributes_survive_the_rewrite() {
     let asm = x86_64_elf_sample_asm(concat!(
-            "\t.hidden\tDW.ref.perry_eh_personality\n",
-            "\t.weak\tDW.ref.perry_eh_personality\n",
-            "\t.section\t.data.DW.ref.perry_eh_personality,\"awG\",@progbits,DW.ref.perry_eh_personality,comdat\n",
-            "\t.p2align\t3, 0x0\n",
-            "\t.type\tDW.ref.perry_eh_personality,@object\n",
-            "\t.size\tDW.ref.perry_eh_personality, 8\n",
-            "DW.ref.perry_eh_personality:\n",
-            "\t.quad\tperry_eh_personality\n",
-        ));
+        "\t.hidden\tDW.ref.perry_eh_personality\n",
+        "\t.weak\tDW.ref.perry_eh_personality\n",
+        "\t.section\t.data.DW.ref.perry_eh_personality,\"awG\",@progbits,DW.ref.perry_eh_personality,comdat\n",
+        "\t.p2align\t3, 0x0\n",
+        "\t.type\tDW.ref.perry_eh_personality,@object\n",
+        "\t.size\tDW.ref.perry_eh_personality, 8\n",
+        "DW.ref.perry_eh_personality:\n",
+        "\t.quad\tperry_eh_personality\n",
+    ));
     let (out, stats) = compact_stack_map_asm(&asm, "x86_64-unknown-linux-gnu")
         .expect("an x86-64 ELF stack map must parse")
         .expect("an x86-64 ELF stack map must be rewritten");
@@ -1018,12 +1018,14 @@ fn roundtrip_check_catches_a_wrong_per_function_stream_offset() {
 #[test]
 fn no_stack_map_block_is_left_alone() {
     // No block at all is `Ok(None)` — nothing to compact, not a failure.
-    assert!(compact_stack_map_asm(
-        "\t.section\t__TEXT,__text\n\tret\n",
-        "arm64-apple-macosx15.0.0"
-    )
-    .expect("no block is not an error")
-    .is_none());
+    assert!(
+        compact_stack_map_asm(
+            "\t.section\t__TEXT,__text\n\tret\n",
+            "arm64-apple-macosx15.0.0"
+        )
+        .expect("no block is not an error")
+        .is_none()
+    );
 }
 
 #[test]

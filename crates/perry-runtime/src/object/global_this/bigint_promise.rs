@@ -895,7 +895,7 @@ pub(crate) extern "C" fn typed_array_from_thunk(
     // `ToLength(length)`, and each element is read when its turn comes. A
     // throwing user iterator/getter propagates (test262 from/arylk-*-error).
     let source_h = scope.root_nanbox_f64(source);
-    use crate::typedarray_hook_slots::{typed_array_from_source, TypedArraySource};
+    use crate::typedarray_hook_slots::{TypedArraySource, typed_array_from_source};
     let (len, listed) = match unsafe { typed_array_from_source(source) } {
         TypedArraySource::Values(raw) => (raw.len(), Some(scope.root_nanbox_f64_slice(&raw))),
         TypedArraySource::ArrayLike(len) => (len as usize, None),

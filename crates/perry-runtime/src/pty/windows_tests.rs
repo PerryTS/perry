@@ -8,7 +8,7 @@ fn console_fixture() {
     }
     use std::io::BufRead;
     use windows_sys::Win32::System::Console::{
-        GetConsoleScreenBufferInfo, GetStdHandle, CONSOLE_SCREEN_BUFFER_INFO, STD_OUTPUT_HANDLE,
+        CONSOLE_SCREEN_BUFFER_INFO, GetConsoleScreenBufferInfo, GetStdHandle, STD_OUTPUT_HANDLE,
     };
     println!("CONSOLE_READY");
     for line in std::io::stdin().lock().lines() {

@@ -13,7 +13,7 @@
 fn main() {
     use objc2::rc::Retained;
     use objc2::runtime::{AnyClass, AnyObject};
-    use objc2::{msg_send, MainThreadOnly};
+    use objc2::{MainThreadOnly, msg_send};
     use objc2_app_kit::{
         NSAppearance, NSAppearanceCustomization, NSApplication, NSBackingStoreType,
         NSBitmapImageRep, NSView, NSWindow, NSWindowStyleMask,

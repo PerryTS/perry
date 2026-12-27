@@ -1,7 +1,7 @@
 //! `PerryViewController`, the root controller: it sends menu commands to their
 //! callbacks.
 
-use std::ffi::{c_void, CStr};
+use std::ffi::{CStr, c_void};
 
 use objc2::runtime::AnyObject;
 

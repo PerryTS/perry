@@ -1,12 +1,12 @@
 //! What an HTTP/2 compat response answers once its stream is over, as Node's
 //! `Http2ServerResponse`.
 
-use perry_ffi::{get_handle, throw_with_code, ErrorKind};
+use perry_ffi::{ErrorKind, get_handle, throw_with_code};
 
 use super::server_stream::{is_destroyed, stream_error};
 use super::stream_state::{Life, Transport};
 use super::*;
-use crate::server::response::{response_state_mut, ServerResponse};
+use crate::server::response::{ServerResponse, response_state_mut};
 use crate::server::turnloop_h2::target::Target;
 use crate::server::turnloop_route::ResponseConnection::H2Session;
 
@@ -42,11 +42,7 @@ fn life(response: &ServerResponse) -> Life {
         Some((H2Session(session), _)) => !response.h2_retired && Target::Session(session).is_live(),
         _ => true,
     };
-    if live {
-        Life::Open
-    } else {
-        Life::Closed
-    }
+    if live { Life::Open } else { Life::Closed }
 }
 
 /// The answer of `method`, or `None` when the call is for the stream. Before

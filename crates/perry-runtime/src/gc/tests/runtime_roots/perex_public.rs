@@ -3,15 +3,15 @@
 use super::*;
 use crate::array::ArrayHeader;
 use crate::object::ObjectHeader;
+use crate::regex::RegExpHeader;
 use crate::regex::perex_api;
 use crate::regex::perex_memory::MemoryBudget;
 use crate::regex::perex_owner::HeapSubject;
 use crate::regex::perex_runtime as host;
-use crate::regex::RegExpHeader;
 use crate::string::StringHeader;
-use crate::value::{js_nanbox_pointer, TAG_NULL, TAG_UNDEFINED};
-use perex::binding::BoundSubject;
+use crate::value::{TAG_NULL, TAG_UNDEFINED, js_nanbox_pointer};
 use perex::Budget;
+use perex::binding::BoundSubject;
 
 pub(super) fn register_host_roots() {
     // The isolation guard removes the production registry. Restore both the

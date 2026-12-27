@@ -9,7 +9,7 @@
 //! thread-local `Vec<Retained<NSStatusItem>>`.
 
 use objc2::rc::Retained;
-use objc2::{msg_send, AnyThread};
+use objc2::{AnyThread, msg_send};
 use objc2_app_kit::{NSImage, NSStatusBar, NSStatusItem, NSVariableStatusItemLength};
 use objc2_foundation::{MainThreadMarker, NSString};
 use perry_ui::callback::Callback;

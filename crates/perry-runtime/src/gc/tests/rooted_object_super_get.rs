@@ -2,7 +2,7 @@
 //! across a key coercion that can run user code and move the nursery.
 
 use super::support::*;
-use crate::gc::{gc_register_mutable_root_scanner, GcTriggerKind};
+use crate::gc::{GcTriggerKind, gc_register_mutable_root_scanner};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 per_test_global! {

@@ -6,12 +6,12 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use perry_ffi::{js_array_get, js_array_length, ArrayHeader, JsValue};
+use perry_ffi::{ArrayHeader, JsValue, js_array_get, js_array_length};
 // `rustls` is this crate's own direct dependency — the same rustls 0.23
 // `turnloop-tls` re-exports, which is why the config types unify with
 // `turnloop_tls_io`'s `Arc<rustls::ClientConfig>`.
 use rustls::client::danger::ServerCertVerifier;
-use rustls::pki_types::{pem::PemObject, CertificateDer};
+use rustls::pki_types::{CertificateDer, pem::PemObject};
 
 #[derive(Clone, Default)]
 pub(crate) struct TlsClientConfigData {
@@ -384,7 +384,7 @@ pub use algorithms::Algorithms;
 pub use client_context::ClientContext;
 pub use identity::Identity;
 pub use perry_tls_session::verify::permissive::AcceptAnyChain;
-pub use perry_tls_session::verify::{certificate_common_name, NodeVerifier};
+pub use perry_tls_session::verify::{NodeVerifier, certificate_common_name};
 pub(crate) use perry_tls_session::verify::{openssl_chain, permissive};
 
 /// The rustls client configuration Node's options describe. `turnloop_tls_io`

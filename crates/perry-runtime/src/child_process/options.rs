@@ -778,7 +778,7 @@ mod tests {
 
     #[test]
     fn an_embedded_descriptor_is_ignored_in_every_stdio_slot() {
-        use super::{cp_stdio_kind, CpStdio};
+        use super::{CpStdio, cp_stdio_kind};
         let _global = crate::gc::global_side_table_test_lock();
         const NAME: &[u8] = b"embedded-stdio/asset.txt";
         let path = "$perryfs/embedded-stdio/asset.txt";
@@ -830,7 +830,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn every_pipe_slot_reaches_the_child_as_a_socket() {
-        use super::{cp_apply_live_stdio, CpStdio};
+        use super::{CpStdio, cp_apply_live_stdio};
         use std::io::Read;
         let mut command = std::process::Command::new("/bin/sh");
         command.args([
@@ -856,7 +856,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn extra_slots_keep_their_own_sources() {
-        use super::{cp_apply_live_stdio, CpStdio};
+        use super::{CpStdio, cp_apply_live_stdio};
         use std::io::{Read, Write};
         use std::os::fd::AsRawFd;
         // The lowest free numbers, so each source could sit on another's slot.

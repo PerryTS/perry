@@ -649,9 +649,11 @@ fn progress_redraws_a_terminal_line_at_most_every_250_ms() {
         progress.advance(1_000_000, later).as_deref(),
         Some("\r  14.4 / 31.2 MB  46%")
     );
-    assert!(progress
-        .finish(later)
-        .starts_with("\r\x1b[Kdone: 14.4 MB in 0 s"));
+    assert!(
+        progress
+            .finish(later)
+            .starts_with("\r\x1b[Kdone: 14.4 MB in 0 s")
+    );
     // An unknown size never divides by zero.
     let mut unknown = Progress::new(0, true, t0);
     assert!(unknown.advance(5, t0).unwrap().ends_with("0%"));
@@ -716,11 +718,13 @@ fn an_unreachable_release_host_is_named_and_the_npm_command_leads() {
         message.find(npm).expect(&message) < message.find("perry target add --ext").unwrap(),
         "{message}"
     );
-    assert!(!home
-        .join(".perry/ext")
-        .join(ME.version)
-        .join(EXT_TRIPLE)
-        .exists());
+    assert!(
+        !home
+            .join(".perry/ext")
+            .join(ME.version)
+            .join(EXT_TRIPLE)
+            .exists()
+    );
 }
 
 #[test]
@@ -862,15 +866,17 @@ fn the_host_triple_has_no_target_package_to_fetch() {
     let release = root.join("release");
     target_release(&release);
     let home = root.join("home");
-    assert!(fetch_kind_with(
-        PackageKind::Target,
-        Some(&release),
-        false,
-        None,
-        Some(&home),
-        HOST_TRIPLE
-    )
-    .is_none());
+    assert!(
+        fetch_kind_with(
+            PackageKind::Target,
+            Some(&release),
+            false,
+            None,
+            Some(&home),
+            HOST_TRIPLE
+        )
+        .is_none()
+    );
     assert!(!home.join(".perry").exists());
 }
 

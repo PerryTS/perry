@@ -1,14 +1,15 @@
 pub(super) use crate::crypto::util::{
-    b64u_decode_uint, b64u_uint, rsa_e, rsa_n, rsa_private_key_from_components, rsa_public_key,
-    rsa_public_key_from_spki_der, string_fields_object, RSA_MAX_SIGNATURE_LEN,
+    RSA_MAX_SIGNATURE_LEN, b64u_decode_uint, b64u_uint, rsa_e, rsa_n,
+    rsa_private_key_from_components, rsa_public_key, rsa_public_key_from_spki_der,
+    string_fields_object,
 };
 pub(super) use aes::cipher::{
     Array, BlockCipherDecrypt, BlockCipherEncrypt, KeyInit as AesBlockKeyInit,
 };
 pub(super) use aes::{Aes128, Aes192, Aes256};
 pub(super) use cbc::{
-    cipher::{block_padding::Pkcs7, BlockModeDecrypt, BlockModeEncrypt, KeyIvInit},
     Decryptor, Encryptor,
+    cipher::{BlockModeDecrypt, BlockModeEncrypt, KeyIvInit, block_padding::Pkcs7},
 };
 pub(super) use hmac::{Hmac, Mac};
 pub(super) use num_bigint::BigUint as RsaBigUint;
@@ -20,8 +21,8 @@ pub(super) use p256::ecdsa::{
     Signature as P256EcdsaSignature, SigningKey as P256EcdsaSigningKey,
     VerifyingKey as P256EcdsaVerifyingKey,
 };
-pub(super) use p256::elliptic_curve::sec1::ToSec1Point;
 use p256::elliptic_curve::Generate;
+pub(super) use p256::elliptic_curve::sec1::ToSec1Point;
 pub(super) use p256::{PublicKey as P256PublicKey, SecretKey as P256SecretKey};
 pub(super) use p384::ecdh::diffie_hellman as p384_diffie_hellman;
 pub(super) use p384::ecdsa::{
@@ -55,9 +56,9 @@ pub(super) use ml_kem::kem::KeyExport as MlKemKeyExport;
 pub(super) use ml_kem::pkcs8::DecodePublicKey as MlKemDecodePublicKey;
 
 pub(super) use perry_runtime::{
-    buffer::{is_registered_buffer, BufferHeader},
-    js_object_alloc, js_object_set_field_by_name, js_promise_resolved, JSValue, Promise,
-    StringHeader,
+    JSValue, Promise, StringHeader,
+    buffer::{BufferHeader, is_registered_buffer},
+    js_object_alloc, js_object_set_field_by_name, js_promise_resolved,
 };
 
 /// Resolve inline, shared-view, and foreign-backed buffer storage.
@@ -1106,7 +1107,7 @@ pub(super) fn compute_kmac(
     let mut out = vec![0u8; output_bits.div_ceil(8) as usize];
     match algo {
         KeyAlgo::Kmac128 => {
-            use sha3_010::digest::{core_api::CoreProxy, ExtendableOutput, Update, XofReader};
+            use sha3_010::digest::{ExtendableOutput, Update, XofReader, core_api::CoreProxy};
             let core = <sha3_010::CShake128 as CoreProxy>::Core::new_with_function_name(
                 b"KMAC",
                 customization,
@@ -1124,7 +1125,7 @@ pub(super) fn compute_kmac(
             XofReader::read(&mut reader, &mut out);
         }
         KeyAlgo::Kmac256 => {
-            use sha3_010::digest::{core_api::CoreProxy, ExtendableOutput, Update, XofReader};
+            use sha3_010::digest::{ExtendableOutput, Update, XofReader, core_api::CoreProxy};
             let core = <sha3_010::CShake256 as CoreProxy>::Core::new_with_function_name(
                 b"KMAC",
                 customization,

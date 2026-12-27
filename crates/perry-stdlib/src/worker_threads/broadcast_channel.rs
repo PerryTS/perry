@@ -136,16 +136,18 @@ mod tests {
             Some("closed-owner")
         );
         let message = 1.0;
-        assert!(perry_runtime::exception::catch_thrown(|| unsafe {
-            perry_runtime::object::js_native_call_method(
-                channel.get_nanbox_f64(),
-                b"postMessage".as_ptr().cast(),
-                11,
-                &message,
-                1,
-            )
-        })
-        .is_err());
+        assert!(
+            perry_runtime::exception::catch_thrown(|| unsafe {
+                perry_runtime::object::js_native_call_method(
+                    channel.get_nanbox_f64(),
+                    b"postMessage".as_ptr().cast(),
+                    11,
+                    &message,
+                    1,
+                )
+            })
+            .is_err()
+        );
     }
 
     #[test]
@@ -156,14 +158,18 @@ mod tests {
             NEXT_BROADCAST_ID.with(|id| *id.borrow()),
             BROADCAST_CHANNELS.with(|channels| channels.borrow().len()),
         );
-        assert!(perry_runtime::exception::catch_js_throw(|| {
-            js_worker_threads_broadcast_channel_new(symbol.get_nanbox_f64())
-        })
-        .is_err());
-        assert!(perry_runtime::exception::catch_js_throw(|| {
-            perry_runtime::messaging::js_broadcast_channel_new_counted(js_undefined(), 0)
-        })
-        .is_err());
+        assert!(
+            perry_runtime::exception::catch_js_throw(|| {
+                js_worker_threads_broadcast_channel_new(symbol.get_nanbox_f64())
+            })
+            .is_err()
+        );
+        assert!(
+            perry_runtime::exception::catch_js_throw(|| {
+                perry_runtime::messaging::js_broadcast_channel_new_counted(js_undefined(), 0)
+            })
+            .is_err()
+        );
         assert_eq!(
             before,
             (

@@ -231,44 +231,60 @@ fn gen_next_p3_stored_and_passed() {
 
 #[test]
 fn gen_next_fact_u1_own_next() {
-    excluded(&format!("const it: any = gen(); it.next = {USER_NEXT}; for (const s of it) {{ console.log(g(s)); break; }}"));
+    excluded(&format!(
+        "const it: any = gen(); it.next = {USER_NEXT}; for (const s of it) {{ console.log(g(s)); break; }}"
+    ));
 }
 
 #[test]
 fn gen_next_fact_u1b_unknown_key() {
-    excluded(&format!("const it: any = gen(); it[process.argv[2] ?? \"next\"] = {USER_NEXT}; for (const s of it) {{ console.log(g(s)); break; }}"));
+    excluded(&format!(
+        "const it: any = gen(); it[process.argv[2] ?? \"next\"] = {USER_NEXT}; for (const s of it) {{ console.log(g(s)); break; }}"
+    ));
 }
 
 #[test]
 fn gen_next_fact_u1c_own_return() {
-    excluded("const it: any = gen(); it.return = function () { new Called(String(Math.random())); return { value: 0, done: true }; }; for (const s of it) { console.log(g(s)); break; }");
+    excluded(
+        "const it: any = gen(); it.return = function () { new Called(String(Math.random())); return { value: 0, done: true }; }; for (const s of it) { console.log(g(s)); break; }",
+    );
 }
 
 #[test]
 fn gen_next_fact_u2_proto_next() {
-    excluded(&format!("(gen as any).prototype.next = {USER_NEXT}; for (const s of gen()) {{ console.log(g(s)); break; }}"));
+    excluded(&format!(
+        "(gen as any).prototype.next = {USER_NEXT}; for (const s of gen()) {{ console.log(g(s)); break; }}"
+    ));
 }
 
 #[test]
 fn gen_next_fact_u2b_replaced_prototype() {
-    excluded(&format!("(gen as any).prototype = {{ next: {USER_NEXT} }}; for (const s of gen()) {{ console.log(g(s)); break; }}"));
+    excluded(&format!(
+        "(gen as any).prototype = {{ next: {USER_NEXT} }}; for (const s of gen()) {{ console.log(g(s)); break; }}"
+    ));
 }
 
 #[test]
 fn gen_next_fact_u2c_set_prototype_of() {
-    excluded(&format!("Object.setPrototypeOf((gen as any).prototype, {{ next: {USER_NEXT} }}); for (const s of gen()) {{ console.log(g(s)); break; }}"));
+    excluded(&format!(
+        "Object.setPrototypeOf((gen as any).prototype, {{ next: {USER_NEXT} }}); for (const s of gen()) {{ console.log(g(s)); break; }}"
+    ));
 }
 
 /// `%IteratorPrototype%[@@iterator]` is not a locked image member of
 /// `%GeneratorPrototype%`: a write reached through the chain excludes.
 #[test]
 fn gen_next_fact_u3_iterator_prototype_symbol_iterator() {
-    excluded(&format!("Object.getPrototypeOf(Object.getPrototypeOf((gen as any).prototype))[Symbol.iterator] = function () {{ return {{ next: {USER_NEXT} }}; }}; for (const s of gen()) {{ console.log(g(s)); break; }}"));
+    excluded(&format!(
+        "Object.getPrototypeOf(Object.getPrototypeOf((gen as any).prototype))[Symbol.iterator] = function () {{ return {{ next: {USER_NEXT} }}; }}; for (const s of gen()) {{ console.log(g(s)); break; }}"
+    ));
 }
 
 #[test]
 fn gen_next_fact_u4_own_symbol_iterator() {
-    excluded(&format!("const it: any = gen(); it[Symbol.iterator] = function () {{ return {{ next: {USER_NEXT} }}; }}; for (const s of it) {{ console.log(g(s)); break; }}"));
+    excluded(&format!(
+        "const it: any = gen(); it[Symbol.iterator] = function () {{ return {{ next: {USER_NEXT} }}; }}; for (const s of it) {{ console.log(g(s)); break; }}"
+    ));
 }
 
 /// The guarded for-of walks the ordinary Array by index; its iterator arm
@@ -276,7 +292,9 @@ fn gen_next_fact_u4_own_symbol_iterator() {
 /// record there is over the generator alone: a generator source.
 #[test]
 fn gen_next_fact_u5_generator_or_array() {
-    holds("const src: any = process.argv.length > 5 ? gen() : [new Alt()]; for (const s of src) { console.log(g(s)); break; }");
+    holds(
+        "const src: any = process.argv.length > 5 ? gen() : [new Alt()]; for (const s of src) { console.log(g(s)); break; }",
+    );
 }
 
 #[test]

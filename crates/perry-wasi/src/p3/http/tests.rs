@@ -5,10 +5,10 @@ use super::{
 mod cancellation;
 mod canonical;
 use crate::http::{
-    body::{IncomingBody, OutgoingBody, StreamContext, CHUNK_SIZE},
     FieldMap,
+    body::{CHUNK_SIZE, IncomingBody, OutgoingBody, StreamContext},
 };
-use crate::p3::tests::{with_store, State};
+use crate::p3::tests::{State, with_store};
 use futures_channel::oneshot;
 use futures_lite::future::{block_on, poll_once, zip};
 use std::{
@@ -18,10 +18,10 @@ use std::{
     time::{Duration, Instant},
 };
 use wasmtime::{
+    StoreContextMut,
     component::{
         Accessor, FutureReader, Lift, Resource, Source, StreamConsumer, StreamReader, StreamResult,
     },
-    StoreContextMut,
 };
 fn borrow<T: 'static>(resource: &Resource<T>) -> Resource<T> {
     Resource::new_borrow(resource.rep())
@@ -158,11 +158,13 @@ fn p3_http_fields_options_and_processing_results_preserve_ownership() {
                 <WasiHttp as HostRequestWithStore<State>>::consume_body(s, req, result).unwrap()
             });
             let bytes = collect(accessor, contents);
-            assert!(receive(accessor, trailers)
-                .await
-                .unwrap()
-                .unwrap()
-                .is_none());
+            assert!(
+                receive(accessor, trailers)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .is_none()
+            );
             assert!(matches!(
                 receive(accessor, processed).await.unwrap(),
                 Err(ErrorCode::LoopDetected)
@@ -237,7 +239,7 @@ fn large_http_exchange(tls: bool, canonical: bool) {
         });
         let mut options = crate::http::server::Options::default();
         if tls {
-            use turnloop_tls::rustls::pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer};
+            use turnloop_tls::rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()

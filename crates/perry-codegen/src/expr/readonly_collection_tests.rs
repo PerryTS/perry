@@ -1,4 +1,4 @@
-use crate::{compile_module, CompileOptions, ImportedClass};
+use crate::{CompileOptions, ImportedClass, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{
     Class, ClassField, Expr, Function, Interface, InterfaceProperty, Module, Param, Stmt,

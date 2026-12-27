@@ -5,7 +5,7 @@
 //! read may hold `undefined`, `null` or a value the runtime calls no closure
 //! for; the trap call is made for what the read holds.
 use super::*;
-use crate::model::{prim, Model, TOP};
+use crate::model::{Model, TOP, prim};
 
 const PRE: &str = r#"
 declare function external(x: unknown): any;
@@ -121,7 +121,9 @@ fn a_missed_trap_read_holds_undefined() {
             "const h: any = cond ? { get(t: any, k: any) { return 7; } } : {};",
         ),
     ] {
-        let a = arms(&format!("{GET_T}\n{src}\nconst px: any = new Proxy(t, h);\nconsole.log(px.a);"));
+        let a = arms(&format!(
+            "{GET_T}\n{src}\nconst px: any = new Proxy(t, h);\nconsole.log(px.a);"
+        ));
         assert!(!a.is_empty(), "{what}: no trap read");
         assert!(
             a.iter().all(|&(p, top, _)| p & prim::UNDEF != 0 || top),

@@ -34,7 +34,7 @@ impl ScrollMutationGate {
 
 #[cfg(test)]
 mod tests {
-    use super::{ScrollMutationGate, POST_SCROLL_QUIET_PUMPS};
+    use super::{POST_SCROLL_QUIET_PUMPS, ScrollMutationGate};
 
     #[test]
     fn touch_scroll_defers_until_after_quiet_pumps() {

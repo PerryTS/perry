@@ -587,9 +587,9 @@ impl Model {
     /// kinds have none.
     pub(crate) fn typed_array_elem_range(&self, t: Tok) -> Option<crate::model::Iv> {
         use perry_hir::{
-            TYPED_ARRAY_KIND_INT16, TYPED_ARRAY_KIND_INT32, TYPED_ARRAY_KIND_INT8,
-            TYPED_ARRAY_KIND_UINT16, TYPED_ARRAY_KIND_UINT32, TYPED_ARRAY_KIND_UINT8,
-            TYPED_ARRAY_KIND_UINT8_CLAMPED,
+            TYPED_ARRAY_KIND_INT8, TYPED_ARRAY_KIND_INT16, TYPED_ARRAY_KIND_INT32,
+            TYPED_ARRAY_KIND_UINT8, TYPED_ARRAY_KIND_UINT8_CLAMPED, TYPED_ARRAY_KIND_UINT16,
+            TYPED_ARRAY_KIND_UINT32,
         };
         let TokKind::Obj(tm, _) = self.toks[t as usize] else {
             return None;

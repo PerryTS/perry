@@ -164,14 +164,16 @@ pub(super) fn assign<'a>(
     constructor_contracts: &perry_codegen::ResolvedConstructorContracts,
     program_layouts: &std::sync::Arc<perry_codegen::ProgramLayouts>,
     program_facts: &Option<std::sync::Arc<perry_wpfacts::ProgramFacts>>,
-    accessor_symbol: &(impl Fn(
+    accessor_symbol: &(
+         impl Fn(
         &str,
         u32,
         u32,
         &str,
         super::super::program_facts::Member,
     ) -> Option<(String, perry_codegen::DirectAbi)>
-          + Sync),
+         + Sync
+     ),
     exported_object_literals: &BTreeMap<
         (String, String),
         perry_codegen::ExportedObjectLiteralCapability,

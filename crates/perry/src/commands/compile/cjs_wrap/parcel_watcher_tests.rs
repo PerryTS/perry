@@ -38,7 +38,9 @@ fn explicit_and_wildcard_compile_packages_preserve_watcher_facades() {
         )
         .unwrap();
         std::fs::write(package_dir.join("watcher.node"), b"native facade marker").unwrap();
-        let source = format!("const watcher = require('{package}'); watcher.writeSnapshot('tree', 'snapshot', {{}});");
+        let source = format!(
+            "const watcher = require('{package}'); watcher.writeSnapshot('tree', 'snapshot', {{}});"
+        );
         for selection in [package, "*"] {
             let packages = std::collections::HashSet::from([selection.to_string()]);
             let wrapped = wrap_commonjs_for_target(

@@ -4,8 +4,8 @@
 
 use super::*;
 use crate::string::{
-    init_string_header, json_output_storage_alloc, string_storage_alloc,
-    JSON_MALLOC_OUTPUT_THRESHOLD, STRING_FLAG_JSON_ESCAPE_FREE,
+    JSON_MALLOC_OUTPUT_THRESHOLD, STRING_FLAG_JSON_ESCAPE_FREE, init_string_header,
+    json_output_storage_alloc, string_storage_alloc,
 };
 
 const MAX_FIELDS: usize = 4;

@@ -40,7 +40,7 @@ impl AtomTable {
     /// anyway.
     pub(super) unsafe fn seed_program_names(&mut self) {
         use crate::object::layout_desc::{atom_bytes, image_atoms};
-        use crate::object::runtime_layouts::{atom_hash, PERRY_ASCII_CHARS};
+        use crate::object::runtime_layouts::{PERRY_ASCII_CHARS, atom_hash};
         let keys = key_records();
         self.reserve(PERRY_ASCII_CHARS.0.len() + image_atoms().count() + keys.len());
         for (byte, &string) in PERRY_ASCII_CHARS.0.iter().enumerate() {
@@ -90,8 +90,8 @@ impl AtomTable {
         image: &crate::codegen_abi::PerryAtomImageV5,
         claimed: &std::sync::atomic::AtomicBool,
     ) {
-        use crate::object::layout_desc::{atom_bytes, image_atoms, StaticAtom};
-        use crate::object::runtime_layouts::{atom_hash, PERRY_ASCII_CHARS};
+        use crate::object::layout_desc::{StaticAtom, atom_bytes, image_atoms};
+        use crate::object::runtime_layouts::{PERRY_ASCII_CHARS, atom_hash};
         let keys = key_records();
         let runtime = image.runtime_atoms();
         let complete = image.runtime_complete != 0;
@@ -365,8 +365,8 @@ fn program_atom_image() -> Option<&'static crate::codegen_abi::PerryAtomImageV5>
 /// R-COLOUR-CONST: the program's colouring as the driver decided it, when
 /// its atom image carries one (`layout_probe::seed_colours` takes it), and
 /// whether the image asks birth to check it against the computed one.
-pub(crate) fn program_colour_image(
-) -> Option<(&'static crate::codegen_abi::PerryColourImageV1, bool)> {
+pub(crate) fn program_colour_image()
+-> Option<(&'static crate::codegen_abi::PerryColourImageV1, bool)> {
     #[cfg(not(target_family = "wasm"))]
     {
         let image = program_atom_image()?;
@@ -652,7 +652,7 @@ mod tests {
         words[0] = entries.len() as u64 | ((covered.min(records) as u64) << 32);
         words[3] = rows.len() as u64 | (u64::from(runtime_rows != RuntimeRows::None) << 32);
         if let Some(bound) = runtime_bound {
-            use crate::object::runtime_layouts::{atom_hash, PERRY_ASCII_CHARS};
+            use crate::object::runtime_layouts::{PERRY_ASCII_CHARS, atom_hash};
             let hashes = (0..PERRY_ASCII_CHARS.0.len())
                 .map(|b| atom_hash(&[b as u8]))
                 .chain(entries.iter().map(|&(hash, _)| hash))
@@ -957,10 +957,12 @@ mod tests {
                 "worker holds {} foreign atoms",
                 foreign.len()
             );
-            assert!(!worker
-                .slots
-                .iter()
-                .any(|e| primary_atoms.contains(&e.string_ptr)));
+            assert!(
+                !worker
+                    .slots
+                    .iter()
+                    .any(|e| primary_atoms.contains(&e.string_ptr))
+            );
         }
     }
 

@@ -9,12 +9,12 @@
 //! retires it, and that the verifier itself can fail.
 
 use super::super::policy::{
-    force_moving_gc_pacing, gc_budgeted_due_trigger, BudgetedGcTrigger,
-    ScavengeNurseryCapTestGuard, GC_NEXT_MALLOC_TRIGGER, GC_NEXT_TRIGGER_BYTES,
+    BudgetedGcTrigger, GC_NEXT_MALLOC_TRIGGER, GC_NEXT_TRIGGER_BYTES, ScavengeNurseryCapTestGuard,
+    force_moving_gc_pacing, gc_budgeted_due_trigger,
 };
 use super::super::trigger_watermark::{
-    nothing_due, publish_trigger_watermark, published_trigger_watermark,
-    trigger_watermark_fast_path_hits, TriggerWatermark,
+    TriggerWatermark, nothing_due, publish_trigger_watermark, published_trigger_watermark,
+    trigger_watermark_fast_path_hits,
 };
 use super::super::*;
 use super::support::*;

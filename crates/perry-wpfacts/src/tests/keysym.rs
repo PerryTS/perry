@@ -461,7 +461,9 @@ fn keysym_store_survives_global_any_disable() {
 }
 
 fn check_seen(src: &str, w: bool) {
-    let src = format!("class V {{ x = 1 }} class W {{ x = 2 }} let seen = new V();\n{src}\nfunction use() {{ console.log(seen.x); }} use();");
+    let src = format!(
+        "class V {{ x = 1 }} class W {{ x = 2 }} let seen = new V();\n{src}\nfunction use() {{ console.log(seen.x); }} use();"
+    );
     let r = reads(&facts(&src), &src, "x");
     assert_eq!(r.len(), 1, "{r:?}");
     assert!(proven(&r[0].0), "{r:?}");

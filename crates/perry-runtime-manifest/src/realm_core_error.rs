@@ -13,7 +13,7 @@
 //! non-test runtime code writes an own property of literal kind
 //! `ExoticKind::Error` (`exotic_set_property`) outside that one function.
 
-use super::{closing_paren, info, tokens, Token};
+use super::{Token, closing_paren, info, tokens};
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 

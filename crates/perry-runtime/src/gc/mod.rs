@@ -24,14 +24,14 @@
 
 pub(crate) mod allocation_pacing;
 
-use std::alloc::{alloc, dealloc, realloc, Layout};
+use std::alloc::{Layout, alloc, dealloc, realloc};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::ffi::c_void;
 use std::marker::PhantomData;
 use std::sync::{
-    atomic::{AtomicUsize, Ordering},
     Mutex, MutexGuard, OnceLock,
+    atomic::{AtomicUsize, Ordering},
 };
 use std::time::{Duration, Instant};
 
@@ -49,10 +49,10 @@ pub(crate) use external::test_host::{
 };
 #[cfg(feature = "external-gc")]
 pub(crate) use external::{
-    host_active, host_allocate, host_array_growth_prepare, host_array_growth_transfer,
+    HostClass, host_active, host_allocate, host_array_growth_prepare, host_array_growth_transfer,
     host_classify, host_collect, host_header, host_liveness, host_note_external_bytes,
     host_owns_payload, host_reallocate, host_weak_collections_enabled, host_weak_key_is_valid,
-    immortal_weak_key, HostClass,
+    immortal_weak_key,
 };
 mod json_defer;
 mod policy;
@@ -91,15 +91,15 @@ pub use idle_compact::{
     idle_compact_released_bytes, idle_compact_wake_declined,
 };
 pub use idle_reclaim::{
-    idle_reclaim_attempts, idle_reclaim_backoff_shift, idle_reclaim_completions,
-    idle_reclaim_elapsed_starts, idle_reclaim_enabled_from_value, idle_reclaim_freed_bytes,
-    idle_reclaim_old_reclaimed_bytes, idle_reclaim_park_owed_starts, idle_reclaim_post_purges,
-    idle_reclaim_productive, idle_reclaim_slices, idle_reclaim_start_blocked, idle_reclaim_yields,
     IDLE_RECLAIM_MAX_BACKOFF_SHIFT, IDLE_RECLAIM_MIN_INTERVAL_MS,
     IDLE_RECLAIM_PRODUCTIVE_MIN_BYTES, IDLE_RECLAIM_PRODUCTIVE_PCT, IDLE_RECLAIM_QUIET_MS,
-    IDLE_RECLAIM_REARM_MS, IDLE_RECLAIM_SLICE_US,
+    IDLE_RECLAIM_REARM_MS, IDLE_RECLAIM_SLICE_US, idle_reclaim_attempts,
+    idle_reclaim_backoff_shift, idle_reclaim_completions, idle_reclaim_elapsed_starts,
+    idle_reclaim_enabled_from_value, idle_reclaim_freed_bytes, idle_reclaim_old_reclaimed_bytes,
+    idle_reclaim_park_owed_starts, idle_reclaim_post_purges, idle_reclaim_productive,
+    idle_reclaim_slices, idle_reclaim_start_blocked, idle_reclaim_yields,
 };
-pub(crate) use idle_reclaim::{park_hook as idle_reclaim_park_hook, ParkVerdict};
+pub(crate) use idle_reclaim::{ParkVerdict, park_hook as idle_reclaim_park_hook};
 pub(crate) mod diagnostic_hooks;
 mod telemetry;
 pub use telemetry::*;
@@ -134,7 +134,7 @@ pub(crate) use scan_fallback::*;
 // consumers for readability only — Rust module order is irrelevant.
 mod root_words;
 use root_words::*;
-pub(crate) use root_words::{mark_precise_root, PreciseRoot};
+pub(crate) use root_words::{PreciseRoot, mark_precise_root};
 mod layout;
 mod layout_slot_visit;
 pub use layout::*;
@@ -220,7 +220,7 @@ use copying::*;
 use copying_first_cycle::*;
 // Named rather than glob-imported: a glob does not propagate through the
 // transitive re-exports the gc submodules reach these through.
-use copying_pointer_set::{plausible_gc_header, CopyingPointer, CopyingPointerKind};
+use copying_pointer_set::{CopyingPointer, CopyingPointerKind, plausible_gc_header};
 #[cfg(any(
     test,
     debug_assertions,
@@ -337,9 +337,9 @@ pub(crate) mod poll_arm;
 pub(crate) mod schedule;
 pub(crate) use instruments::note_loop_poll_reached;
 pub use instruments::{copying_minor_cycles, loop_polls_reached, moved_objects_total};
+pub use poll_arm::PERRY_GC_POLL_ARMED;
 #[cfg(not(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu")))]
 pub(crate) use poll_arm::poll_armed;
-pub use poll_arm::PERRY_GC_POLL_ARMED;
 pub(crate) use poll_arm::{arm_poll, disarm_poll, resolve_poll_seed};
 pub use schedule::{
     gc_schedule_forced_collections, gc_schedule_safepoints, schedule_liveness_report,
@@ -356,7 +356,7 @@ pub(crate) mod life_why;
 mod regex_census;
 pub use census::{census_poll_signal, gc_census_enabled};
 pub use heap_snapshot::gc_build_v8_heap_snapshot_json;
-pub(crate) use heap_snapshot::{gc_build_v8_heap_snapshot_json_with_format, HeapSnapshotFormat};
+pub(crate) use heap_snapshot::{HeapSnapshotFormat, gc_build_v8_heap_snapshot_json_with_format};
 pub(crate) use heap_stats::{heap_stats, memory_usage_external};
 
 pub fn gc_collect_minor() -> u64 {
@@ -1786,8 +1786,8 @@ mod tests;
 pub(crate) use tests::support::global_side_table_test_lock;
 #[cfg(test)]
 pub(crate) use tests::support::{
-    register_runtime_handle_root_scanner_for_tests, CopyingNurseryTestGuard,
-    GcTriggerThresholdTestGuard,
+    CopyingNurseryTestGuard, GcTriggerThresholdTestGuard,
+    register_runtime_handle_root_scanner_for_tests,
 };
 
 #[cfg(test)]

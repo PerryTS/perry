@@ -9,7 +9,7 @@
 
 #![forbid(unsafe_code)]
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use ed25519_dalek::{Signature, Signer, Verifier, VerifyingKey};
 use perry_base64::Engine as _;
 use semver::Version;

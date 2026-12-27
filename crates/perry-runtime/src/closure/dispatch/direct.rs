@@ -246,6 +246,51 @@ define_direct_call_site!(
     arg2
 );
 
+impl DirectCall3 {
+    /// Resolve the callback of a `forEach` that passes `this_arg` as its
+    /// receiver. `None` when [`native_call_value_this`] would do more than
+    /// enter the body: a class, a Proxy or another exotic callee, a bound
+    /// function, a rest or padded call, a method whose captured `this` it
+    /// rebinds, or a builtin, whose body has no stack check of its own
+    /// (`stack_guard`). Allocates nothing.
+    pub(crate) fn resolve_value(callback: f64, this_arg: f64) -> Option<Self> {
+        let value = crate::value::JSValue::from_bits(callback.to_bits());
+        if cfg!(perry_cteval_runner)
+            || !value.is_pointer()
+            || rebind_explicit_this_allocates(callback, this_arg)
+        {
+            return None;
+        }
+        let info = resolve_direct_info(value.as_pointer(), 3)?;
+        if info.flags & crate::codegen_abi::FN_COMPILED_BODY == 0 {
+            return None;
+        }
+        Some(Self(unsafe {
+            crate::closure::body_call::js_body_fn!(info.code; arg0, arg1, arg2)
+        }))
+    }
+}
+
+/// One call of a `forEach` callback, for which [`DirectCall3::resolve_value`]
+/// returned `direct`: into that body, else through the general value call.
+///
+/// # Safety
+/// `callback` and `args` are live values.
+#[inline(always)]
+pub(crate) unsafe fn call_loop_callback(
+    callback: f64,
+    direct: &Option<DirectCall3>,
+    this: crate::closure::JsThis,
+    args: [f64; 3],
+) {
+    if let Some(direct) = direct {
+        let closure = crate::value::JSValue::from_bits(callback.to_bits()).as_pointer();
+        direct.call(closure, this, args[0], args[1], args[2]);
+    } else {
+        crate::closure::native_call_value_this(callback, this, args.as_ptr(), args.len());
+    }
+}
+
 define_direct_call_site!(
     /// A 4-argument callback — `(accumulator, element, index, array)`, the
     /// `reduce`/`reduceRight` shape — resolved once for a whole loop.
@@ -341,7 +386,7 @@ mod tests {
         value
     }
 
-    use crate::closure::{JsFunctionInfo, FN_ARROW};
+    use crate::closure::{FN_ARROW, JsFunctionInfo};
     use crate::codegen_abi::{JsBody1, JsBody2, JsBody3};
     type C = ClosureHeader;
 
@@ -480,6 +525,36 @@ mod tests {
         );
         // ...and the same body at its own arity still resolves.
         assert!(DirectCall3::resolve(c).is_direct());
+    }
+
+    /// The general value call gives the same output, so only this test shows a
+    /// `forEach` that resolves no callback.
+    #[test]
+    fn a_foreach_callback_resolves_only_when_the_body_is_the_whole_call() {
+        static COMPILED: JsFunctionInfo =
+            JsFunctionInfo::of(add3 as JsBody3<C>).with_flags(crate::codegen_abi::FN_COMPILED_BODY);
+        let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+        let boxed = |closure: *const ClosureHeader| crate::value::js_nanbox_pointer(closure as i64);
+        let callback = boxed(closure_for(&COMPILED));
+        let site = DirectCall3::resolve_value(callback, undefined).expect("a compiled body");
+        let closure = crate::value::JSValue::from_bits(callback.to_bits()).as_pointer();
+        assert_eq!(
+            site.call(
+                closure,
+                crate::closure::plain_call_receiver(),
+                1.0,
+                2.0,
+                3.0
+            ),
+            123.0
+        );
+        // A body without the compiled-body record may be an exotic callee, and
+        // a builtin relies on the general call for its stack check.
+        static BUILTIN: JsFunctionInfo = JsFunctionInfo::of(add3 as JsBody3<C>)
+            .with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR);
+        for info in [&ADD3_ARROW, &BUILTIN] {
+            assert!(DirectCall3::resolve_value(boxed(closure_for(info)), undefined).is_none());
+        }
     }
 
     #[test]

@@ -3,7 +3,7 @@
 //! `typeof sym`, and symbol equality.
 
 use super::*;
-use crate::string::{js_string_from_bytes, StringHeader};
+use crate::string::{StringHeader, js_string_from_bytes};
 use std::collections::HashMap;
 
 /// `Symbol()` with no description — allocates a fresh unique symbol.
@@ -315,11 +315,7 @@ pub unsafe extern "C" fn js_symbol_equals(a: f64, b: f64) -> i32 {
     if (*aptr).magic != SYMBOL_MAGIC || (*bptr).magic != SYMBOL_MAGIC {
         return 0;
     }
-    if (*aptr).id == (*bptr).id {
-        1
-    } else {
-        0
-    }
+    if (*aptr).id == (*bptr).id { 1 } else { 0 }
 }
 
 #[cfg(test)]

@@ -2,7 +2,7 @@ use super::*;
 use crate::WasiCtx;
 use futures_lite::future::block_on;
 use std::{
-    sync::{mpsc, Arc, Mutex},
+    sync::{Arc, Mutex, mpsc},
     time::Duration,
 };
 const WAIT: Duration = Duration::from_secs(10);

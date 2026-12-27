@@ -8,8 +8,8 @@
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
-use perry_hir::types::Type;
 use perry_hir::EnumValue;
+use perry_hir::types::Type;
 
 use crate::read_log::{Places, Query, Table};
 

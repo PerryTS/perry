@@ -14,16 +14,16 @@
 //! the ones its own construction gives. The driver writes the rows' buckets
 //! into the program's static band facts, so the primary agent that adopts
 //! the band does not enter them a second time.
+use crate::ShapeObjectKind;
 use crate::facts::{
-    facts_finish, facts_fold_scalars, fold, list_identity, PROTO_ID_CLASS, PROTO_ID_DEFAULT,
-    ROOT_NODE,
+    PROTO_ID_CLASS, PROTO_ID_DEFAULT, ROOT_NODE, facts_finish, facts_fold_scalars, fold,
+    list_identity,
 };
 use crate::intrinsic_serials::{
     INTRINSIC_SERIAL_ASYNC_FUNCTION, INTRINSIC_SERIAL_ASYNC_GENERATOR_FUNCTION,
     INTRINSIC_SERIAL_CLASS_CONSTRUCTOR_MARKER, INTRINSIC_SERIAL_FUNCTION,
     INTRINSIC_SERIAL_GENERATOR_FUNCTION,
 };
-use crate::ShapeObjectKind;
 
 /// The prototype identity "ask the object" (`shapes::PROTO_ID_UNIQUE`, the
 /// function dictionary's `PROTO_ID_PER_OBJECT`).

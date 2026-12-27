@@ -1,7 +1,7 @@
 //! Alerts.
 
 use crate::callbacks::call_later;
-use crate::queue::{later_on_main, Carried};
+use crate::queue::{Carried, later_on_main};
 use crate::uikit::window::topmost_view_controller;
 use objc2::msg_send;
 use objc2::runtime::{AnyClass, AnyObject};

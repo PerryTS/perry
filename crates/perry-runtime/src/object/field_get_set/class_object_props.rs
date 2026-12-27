@@ -389,7 +389,7 @@ pub(crate) unsafe fn define_class_object_own_properties(
     static_field_mask: u32,
 ) {
     use super::super::class_value::{
-        intrinsic_own_data_value, static_member_owns, INTRINSIC_ATTRS,
+        INTRINSIC_ATTRS, intrinsic_own_data_value, static_member_owns,
     };
     let class_id = (*obj).class_id;
     if class_id == 0 {

@@ -2,7 +2,7 @@
 //! transition cache supplies live target keys; shape records own body facts.
 //! No new registry or closure root is introduced; a miss keeps the ordered mint.
 
-use super::{field_rep, field_rep_store, shapes, ObjectHeader};
+use super::{ObjectHeader, field_rep, field_rep_store, shapes};
 use crate::codegen_abi::LayoutWord;
 
 /// The caller has completed the ordinary Set interception/attribute vet.

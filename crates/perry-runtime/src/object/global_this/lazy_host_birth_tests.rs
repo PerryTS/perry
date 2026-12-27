@@ -16,8 +16,8 @@
 //!
 //! Each test runs in its own child process on a fresh thread with the test
 //! host heap: the host providers are installed once per process.
-use crate::object::host_objects::HostObjectResult;
 use crate::object::BuiltinConstructorIdentity as Id;
+use crate::object::host_objects::HostObjectResult;
 use crate::value::TAG_UNDEFINED;
 use std::cell::Cell;
 

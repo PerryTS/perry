@@ -30,7 +30,7 @@ use crate::lower_decl::{
 use crate::lower_patterns::{get_pat_name, is_rest_param, lower_param_bindings};
 use crate::lower_types::{extract_param_type_with_ctx, extract_ts_type_with_ctx};
 
-use super::{lower_expr, LoweringContext};
+use super::{LoweringContext, lower_expr};
 
 /// Lower an object-literal property *value* with NamedEvaluation: when the
 /// value is an anonymous function / arrow / class expression and the property

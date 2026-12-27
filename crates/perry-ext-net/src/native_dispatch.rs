@@ -209,13 +209,17 @@ mod statics2_tests {
 fn statics2_parse_value_and_dispatch_preserve_argument_types() {
     let _serial = crate::test_serial();
     for value in [f64::from_bits(TAG_UNDEFINED), 1.0] {
-        assert!(perry_runtime::exception::catch_js_throw(|| unsafe {
-            crate::js_net_socket_address_parse_value(value)
-        })
-        .is_err());
-        assert!(perry_runtime::exception::catch_js_throw(|| unsafe {
-            js_ext_net_native_dispatch(b"SocketAddress.parse".as_ptr(), 19, &value, 1)
-        })
-        .is_err());
+        assert!(
+            perry_runtime::exception::catch_js_throw(|| unsafe {
+                crate::js_net_socket_address_parse_value(value)
+            })
+            .is_err()
+        );
+        assert!(
+            perry_runtime::exception::catch_js_throw(|| unsafe {
+                js_ext_net_native_dispatch(b"SocketAddress.parse".as_ptr(), 19, &value, 1)
+            })
+            .is_err()
+        );
     }
 }

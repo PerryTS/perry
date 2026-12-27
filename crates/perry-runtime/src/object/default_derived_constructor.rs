@@ -1,6 +1,6 @@
 //! Default-derived Construct uses the original argument list. Its own-field
 //! entry and constructor kind are immutable ClassDeclaration image facts.
-use super::class_registry::declarations::{class_declaration, CLASS_DECL_DEFAULT_DERIVED};
+use super::class_registry::declarations::{CLASS_DECL_DEFAULT_DERIVED, class_declaration};
 
 pub(crate) unsafe fn try_construct(
     class_id: u32,

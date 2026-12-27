@@ -583,22 +583,26 @@ fn check_objtables_console() {
         let stdout = crate::array::js_array_get(state, 0).bits();
         assert_ne!(stdout & POINTER_MASK, stream as u64);
         assert_eq!(stdout, crate::array::js_array_get(state, 1).bits());
-        assert!(crate::builtins::try_console_instance_method_dispatch(
-            moved,
-            "groupEnd",
-            std::ptr::null(),
-            0
-        )
-        .is_some());
+        assert!(
+            crate::builtins::try_console_instance_method_dispatch(
+                moved,
+                "groupEnd",
+                std::ptr::null(),
+                0
+            )
+            .is_some()
+        );
         // Negative control: without the owner edge, no instance state remains.
         (*(*moved).meta).native_state = 0;
-        assert!(crate::builtins::try_console_instance_method_dispatch(
-            moved,
-            "groupEnd",
-            std::ptr::null(),
-            0
-        )
-        .is_none());
+        assert!(
+            crate::builtins::try_console_instance_method_dispatch(
+                moved,
+                "groupEnd",
+                std::ptr::null(),
+                0
+            )
+            .is_none()
+        );
     }
     js_shadow_slot_set(0, 0);
 }
@@ -650,13 +654,15 @@ fn check_objtables_boxed_payload() {
         let obj = (moved.to_bits() & POINTER_MASK) as *mut crate::ObjectHeader;
         (*(*obj).meta).boxed_primitive = crate::value::TAG_UNDEFINED;
     }
-    assert!(crate::value::JSValue::from_bits(
-        crate::builtins::boxed_primitive_payload(moved)
-            .unwrap()
-            .1
-            .to_bits()
-    )
-    .is_undefined());
+    assert!(
+        crate::value::JSValue::from_bits(
+            crate::builtins::boxed_primitive_payload(moved)
+                .unwrap()
+                .1
+                .to_bits()
+        )
+        .is_undefined()
+    );
     js_shadow_slot_set(0, 0);
 }
 
@@ -791,12 +797,14 @@ fn check_reflect_metadata_record() {
     );
     assert_ne!(result.to_bits(), TAG_UNDEFINED);
     assert_ne!((result.to_bits() & POINTER_MASK) as usize, value as usize);
-    assert!(unsafe {
-        crate::value::addr_class::try_read_tracked_gc_header(
-            (result.to_bits() & POINTER_MASK) as usize,
-        )
-    }
-    .is_some());
+    assert!(
+        unsafe {
+            crate::value::addr_class::try_read_tracked_gc_header(
+                (result.to_bits() & POINTER_MASK) as usize,
+            )
+        }
+        .is_some()
+    );
     let fresh = crate::object::js_object_alloc(0, 0);
     assert_eq!(
         crate::proxy::metadata::js_reflect_get_own_metadata(

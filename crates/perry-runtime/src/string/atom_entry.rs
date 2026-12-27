@@ -1,9 +1,9 @@
 //! Canonical property names. Only host-owned program names have agent lifetime.
 //! Capture that fact at publication, while the string is known live. Tracing
 //! must never inspect a weak entry's payload to decide whether to retain it.
+use super::StringHeader;
 #[cfg(feature = "external-gc")]
 use super::is_program_atom;
-use super::StringHeader;
 
 #[derive(Clone, Copy, Default)]
 #[repr(C)]

@@ -267,7 +267,7 @@ mod tests {
     fn random_bytes_go_into_buffers_only() {
         let _guard = crate::gc::global_side_table_test_lock();
         let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
-        use crate::buffer::bytes::{new_bytes, Brand, Init};
+        use crate::buffer::bytes::{Brand, Init, new_bytes};
         let (buffer, _pin) = new_bytes(Brand::Buffer, 8, Init::Zero);
         let number = f64::from_bits(0x4010 << 48 | buffer.to_bits() & crate::value::POINTER_MASK);
         let short = f64::from_bits(JSValue::try_short_string(b"x").unwrap().bits());
@@ -276,10 +276,12 @@ mod tests {
                 catch_js_throw(|| unsafe { random_fill_sync(value, undefined, undefined) })
                     .is_err()
             );
-            assert!(catch_js_throw(|| unsafe {
-                super::super::native_module_crypto_key_object::key_object_from(value)
-            })
-            .is_err());
+            assert!(
+                catch_js_throw(|| unsafe {
+                    super::super::native_module_crypto_key_object::key_object_from(value)
+                })
+                .is_err()
+            );
         }
         let bytes = crate::buffer::bytes::no_gc(|scope| {
             crate::buffer::bytes::bytes(buffer, scope).map(<[u8]>::to_vec)

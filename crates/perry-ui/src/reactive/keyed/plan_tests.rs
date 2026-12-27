@@ -27,9 +27,11 @@ fn longest_increasing_picks_a_maximal_run() {
     ] {
         let picked = longest_increasing(&seq);
         assert_eq!(picked.len(), len, "{seq:?}");
-        assert!(picked
-            .windows(2)
-            .all(|w| w[0] < w[1] && seq[w[0]] < seq[w[1]]));
+        assert!(
+            picked
+                .windows(2)
+                .all(|w| w[0] < w[1] && seq[w[0]] < seq[w[1]])
+        );
     }
 }
 

@@ -166,7 +166,7 @@ pub(crate) fn test_set_side_deallocation_snapshot() -> (u64, u64) {
 }
 
 mod store;
-use store::{alloc_store, SetStore};
+use store::{SetStore, alloc_store};
 pub(crate) use store::{
     finalize_owned_store, owned_element_slot_range, owned_store_moved_for_gc,
     refresh_elements_alias,
@@ -1817,7 +1817,7 @@ pub extern "C" fn js_set_from_iterable(value: f64) -> *mut SetHeader {
 
 /// The sole iterable initializer, on the receiver with its final prototype.
 pub(crate) fn set_init_iterable(set: *mut SetHeader, value: f64) -> *mut SetHeader {
-    use crate::collection_iter::{constructor_iter, ConstructorIter};
+    use crate::collection_iter::{ConstructorIter, constructor_iter};
 
     if crate::collection_iter::is_null_or_undefined(value) {
         return set;
@@ -1953,7 +1953,7 @@ fn js_set_foreach_impl(
     // TypeError before iterating (and before any null-set early return).
     crate::array::js_validate_array_callback(callback);
     let set = clean_set_ptr(set);
-    if set.is_null() {
+    if set.is_null() || unsafe { (*set).size } == 0 {
         return;
     }
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -1962,6 +1962,7 @@ fn js_set_foreach_impl(
     let this_handle = scope.root_nanbox_f64(this_arg);
     let has_override = collection_override.to_bits() != crate::value::TAG_UNDEFINED;
     let collection_handle = scope.root_nanbox_f64(collection_override);
+    let direct = crate::closure::DirectCall3::resolve_value(callback, this_arg);
     set_foreach_enter(set);
     // A host heap reports a callback's abrupt completion as a value; choose
     // that calling convention once for the whole walk.
@@ -2016,7 +2017,7 @@ fn js_set_foreach_impl(
                 }
                 continue;
             }
-            let _ = crate::closure::native_call_value_this(cb, this_v, args.as_ptr(), args.len());
+            crate::closure::call_loop_callback(cb, &direct, this_v, args);
         }
     }
     let set = set_handle.get_raw_const_ptr::<SetHeader>();
@@ -2079,7 +2080,7 @@ mod tests {
 
     #[test]
     fn native_handles_are_set_identities_across_scan_and_hash_paths() {
-        use crate::value::{addr_class, POINTER_TAG};
+        use crate::value::{POINTER_TAG, addr_class};
         let handles = [
             1,
             4095,

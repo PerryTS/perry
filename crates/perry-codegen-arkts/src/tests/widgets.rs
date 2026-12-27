@@ -139,12 +139,14 @@ fn button_with_closure_emits_onclick_and_captures_callback() {
     assert!(matches!(r.callbacks[0], Expr::Closure { .. }));
     // Page wrapper imports both perryEntry and promptAction so the
     // auto-emitted onClick body resolves at ArkTS compile time.
-    assert!(r
-        .ets_source
-        .contains("import perryEntry from 'libentry.so'"));
-    assert!(r
-        .ets_source
-        .contains("import promptAction from '@ohos.promptAction'"));
+    assert!(
+        r.ets_source
+            .contains("import perryEntry from 'libentry.so'")
+    );
+    assert!(
+        r.ets_source
+            .contains("import promptAction from '@ohos.promptAction'")
+    );
 }
 
 #[test]
@@ -178,9 +180,10 @@ fn textfield_placeholder() {
         vec![Expr::String("Search…".into()), Expr::Number(0.0)],
     )));
     let r = emit_index_ets(&mut m).unwrap().unwrap();
-    assert!(r
-        .ets_source
-        .contains("TextInput({ placeholder: 'Search…' })"));
+    assert!(
+        r.ets_source
+            .contains("TextInput({ placeholder: 'Search…' })")
+    );
 }
 
 #[test]
@@ -193,9 +196,10 @@ fn toggle_with_label_emits_row() {
     let r = emit_index_ets(&mut m).unwrap().unwrap();
     assert!(r.ets_source.contains("Row({ space: 8 })"));
     assert!(r.ets_source.contains("Text('Notifications')"));
-    assert!(r
-        .ets_source
-        .contains("Toggle({ type: ToggleType.Switch, isOn: false })"));
+    assert!(
+        r.ets_source
+            .contains("Toggle({ type: ToggleType.Switch, isOn: false })")
+    );
 }
 
 #[test]
@@ -281,13 +285,15 @@ fn text_with_id_registers_reactive_slot() {
         ],
     )));
     let r = emit_index_ets(&mut m).unwrap().unwrap();
-    assert!(r
-        .ets_source
-        .contains("@State text_counter: string = 'Count: 0'"));
+    assert!(
+        r.ets_source
+            .contains("@State text_counter: string = 'Count: 0'")
+    );
     assert!(r.ets_source.contains("Text(this.text_counter)"));
-    assert!(r
-        .ets_source
-        .contains("case 'counter': this.text_counter = value; break;"));
+    assert!(
+        r.ets_source
+            .contains("case 'counter': this.text_counter = value; break;")
+    );
 }
 
 #[test]
@@ -327,9 +333,10 @@ fn textfield_with_closure_forwards_value_to_invokecallback1() {
     )));
     let r = emit_index_ets(&mut m).unwrap().unwrap();
     assert!(r.ets_source.contains(".onChange((value: string) => {"));
-    assert!(r
-        .ets_source
-        .contains("perryEntry.invokeCallback1(0, value)"));
+    assert!(
+        r.ets_source
+            .contains("perryEntry.invokeCallback1(0, value)")
+    );
 }
 
 #[test]
@@ -340,12 +347,14 @@ fn slider_with_closure_forwards_value_to_invokecallback1() {
         vec![Expr::Number(0.0), Expr::Number(100.0), closure_stub()],
     )));
     let r = emit_index_ets(&mut m).unwrap().unwrap();
-    assert!(r
-        .ets_source
-        .contains(".onChange((value: number, _mode: SliderChangeMode) => {"));
-    assert!(r
-        .ets_source
-        .contains("perryEntry.invokeCallback1(0, value)"));
+    assert!(
+        r.ets_source
+            .contains(".onChange((value: number, _mode: SliderChangeMode) => {")
+    );
+    assert!(
+        r.ets_source
+            .contains("perryEntry.invokeCallback1(0, value)")
+    );
 }
 
 #[test]
@@ -360,9 +369,10 @@ fn button_onclick_drains_both_toast_and_text_update_queues() {
     let r = emit_index_ets(&mut m).unwrap().unwrap();
     assert!(r.ets_source.contains("perryEntry.drainToast()"));
     assert!(r.ets_source.contains("perryEntry.drainTextUpdate()"));
-    assert!(r
-        .ets_source
-        .contains("this.applyTextUpdate(__u.id, __u.value)"));
+    assert!(
+        r.ets_source
+            .contains("this.applyTextUpdate(__u.id, __u.value)")
+    );
 }
 
 // ----- Phase 2 v13: animation / shadow / textDecoration / image asset -----
@@ -384,9 +394,10 @@ fn animation_modifier_maps_curve_string_to_curve_enum() {
         ],
     )));
     let r = emit_index_ets(&mut m).unwrap().unwrap();
-    assert!(r
-        .ets_source
-        .contains(".animation({ duration: 300, curve: Curve.EaseIn })"));
+    assert!(
+        r.ets_source
+            .contains(".animation({ duration: 300, curve: Curve.EaseIn })")
+    );
 }
 
 #[test]
@@ -430,9 +441,10 @@ fn text_decoration_underline_maps_to_decoration_modifier() {
         ],
     )));
     let r = emit_index_ets(&mut m).unwrap().unwrap();
-    assert!(r
-        .ets_source
-        .contains(".decoration({ type: TextDecorationType.Underline })"));
+    assert!(
+        r.ets_source
+            .contains(".decoration({ type: TextDecorationType.Underline })")
+    );
 }
 
 #[test]
@@ -449,9 +461,10 @@ fn text_decoration_strikethrough_maps_to_linethrough() {
         ],
     )));
     let r = emit_index_ets(&mut m).unwrap().unwrap();
-    assert!(r
-        .ets_source
-        .contains(".decoration({ type: TextDecorationType.LineThrough })"));
+    assert!(
+        r.ets_source
+            .contains(".decoration({ type: TextDecorationType.LineThrough })")
+    );
 }
 
 #[test]
@@ -476,9 +489,10 @@ fn image_plain_url_passes_through_as_string() {
         vec![Expr::String("https://example.com/foo.png".into())],
     )));
     let r = emit_index_ets(&mut m).unwrap().unwrap();
-    assert!(r
-        .ets_source
-        .contains("Image('https://example.com/foo.png')"));
+    assert!(
+        r.ets_source
+            .contains("Image('https://example.com/foo.png')")
+    );
 }
 
 // ----- Phase 2 v5: inline style + ForEach -----
@@ -636,9 +650,10 @@ fn for_each_lowers_array_map_in_vstack() {
         vec![Expr::Array(vec![map_expr], None)],
     )));
     let r = emit_index_ets(&mut m).unwrap().unwrap();
-    assert!(r
-        .ets_source
-        .contains("ForEach(['a', 'b', 'c'], (__item: any)"));
+    assert!(
+        r.ets_source
+            .contains("ForEach(['a', 'b', 'c'], (__item: any)")
+    );
     // Body resolves `LocalGet(item_param.id)` → __item.
     assert!(r.ets_source.contains("Text(__item)"));
 }

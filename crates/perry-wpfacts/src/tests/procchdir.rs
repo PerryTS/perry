@@ -33,7 +33,8 @@ fn process_chdir_value_calls_create_no_top() {
     for (name, call) in CALLS {
         let src = format!(
             "class H {{ v: any = 0; }}\nconst h = new H();\nconst d: string = \"/tmp\";\n{}\nconsole.log(h.v);\n",
-            call.replace("X);", "d);").replacen("f(d);", "h.v = f(d);", 1)
+            call.replace("X);", "d);")
+                .replacen("f(d);", "h.v = f(d);", 1)
         );
         let stops = stop_blocks(&src);
         assert!(stops.is_empty(), "{name}: {stops:#?}");

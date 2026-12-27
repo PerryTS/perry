@@ -10,11 +10,11 @@ mod tests;
 mod types;
 
 use crate::{
-    http::{
-        p2::{WasiHttp, WasiHttpCtxView},
-        FieldMapError,
-    },
     TrappableError, WasiView,
+    http::{
+        FieldMapError,
+        p2::{WasiHttp, WasiHttpCtxView},
+    },
 };
 use bindings::http::types as wit;
 pub use body::{Request, Response};

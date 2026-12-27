@@ -1,9 +1,9 @@
 //! `perry/ui` Canvas and `loadImage` over the browser's 2D context, which keeps
 //! the drawing and its state as HTML canvas does.
-use super::dom::{element, rgba, Dom};
-use super::{copy, with_text, Host};
+use super::dom::{Dom, element, rgba};
+use super::{Host, copy, with_text};
 use crate::object::js_object_get_field_by_name_f64;
-use crate::{gc, promise, string, value, StringHeader};
+use crate::{StringHeader, gc, promise, string, value};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::f64::consts::TAU;

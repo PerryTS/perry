@@ -20,8 +20,8 @@ mod wasm {
     use std::ffi::{c_char, c_int, c_ulong, c_void};
 
     pub use rs::{
-        alloc_func, free_func, Z_BUF_ERROR, Z_DATA_ERROR, Z_FINISH, Z_MEM_ERROR, Z_NEED_DICT,
-        Z_NO_FLUSH, Z_OK, Z_STREAM_END,
+        Z_BUF_ERROR, Z_DATA_ERROR, Z_FINISH, Z_MEM_ERROR, Z_NEED_DICT, Z_NO_FLUSH, Z_OK,
+        Z_STREAM_END, alloc_func, free_func,
     };
 
     /// `libz_ng_sys::z_stream`'s shape (non-null allocator pointers, mutable

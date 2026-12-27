@@ -47,23 +47,23 @@
 //! with no GC-managed register live, which is why they are left alone rather
 //! than wrapped.
 
-use anyhow::{anyhow, bail, Result};
-use perry_hir::types::Type as HirType;
+use anyhow::{Result, anyhow, bail};
 use perry_hir::Expr;
+use perry_hir::types::Type as HirType;
 
 use crate::nanbox::double_literal;
 use crate::native_value::{
-    layout_runtime_id, BoundsState, BufferAccessMode, LoweredValue, MaterializationReason,
-    NativeRep, PodLayoutManifest, SemanticKind,
+    BoundsState, BufferAccessMode, LoweredValue, MaterializationReason, NativeRep,
+    PodLayoutManifest, SemanticKind, layout_runtime_id,
 };
 use crate::rooting;
 use crate::type_analysis::is_numeric_expr;
 use crate::types::{DOUBLE, I32, I64, PTR};
 
 use super::{
-    buffer_access_materialization_reason, can_lower_expr_as_i32, i32_bool_to_nanbox,
-    lower_buffer_load, lower_buffer_store, lower_expr, lower_expr_as_i32, materialize_js_value,
-    nanbox_pointer_inline, nanbox_string_inline, unbox_to_i64, BufferAccessSpec, FnCtx,
+    BufferAccessSpec, FnCtx, buffer_access_materialization_reason, can_lower_expr_as_i32,
+    i32_bool_to_nanbox, lower_buffer_load, lower_buffer_store, lower_expr, lower_expr_as_i32,
+    materialize_js_value, nanbox_pointer_inline, nanbox_string_inline, unbox_to_i64,
 };
 
 // #6996: ONE integer-array-index proof, shared with `expr::index_get`. This

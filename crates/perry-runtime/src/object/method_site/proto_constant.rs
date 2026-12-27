@@ -14,7 +14,7 @@
 //! `contract_violated`.
 
 use super::*;
-use crate::object::native_call_method::class_holder::{chain_method, ChainMethod, MethodKey};
+use crate::object::native_call_method::class_holder::{ChainMethod, MethodKey, chain_method};
 
 /// The receiver as the witness asks about it: a live object (not forwarded).
 /// Not the method site's `ordinary_receiver`, which also refuses objects a
@@ -227,7 +227,9 @@ mod tests {
             .unwrap();
         use std::os::unix::process::ExitStatusExt;
         assert_eq!(output.status.signal(), Some(libc::SIGABRT));
-        assert!(String::from_utf8_lossy(&output.stderr)
-            .contains("an unshadowed receiver has an own property"));
+        assert!(
+            String::from_utf8_lossy(&output.stderr)
+                .contains("an unshadowed receiver has an own property")
+        );
     }
 }

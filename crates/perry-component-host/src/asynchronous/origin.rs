@@ -13,7 +13,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
     task::{Context, Poll},
 };
-use wasmtime::{component::GuestTaskId, StoreContextMut};
+use wasmtime::{StoreContextMut, component::GuestTaskId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct InvocationId(u64);

@@ -2346,9 +2346,11 @@ mod stable_dump_tests {
         let na = stable_synthetic_paths(line("/tmp/c-a").into_bytes(), &a);
         let nb = stable_synthetic_paths(line("/var/x/c-b").into_bytes(), &b);
         assert_eq!(na, nb);
-        assert!(String::from_utf8(na)
-            .unwrap()
-            .contains("<cache-dir>/synthetic-modules/perry-cjs-00ff.mjs"));
+        assert!(
+            String::from_utf8(na)
+                .unwrap()
+                .contains("<cache-dir>/synthetic-modules/perry-cjs-00ff.mjs")
+        );
     }
 }
 

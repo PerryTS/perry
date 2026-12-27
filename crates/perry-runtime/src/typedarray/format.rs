@@ -2,8 +2,8 @@
 
 use super::bigint::bigint_slot_bits;
 use super::{
-    clean_ta_ptr, load_at, name_for_kind, TypedArrayHeader, KIND_BIGINT64, KIND_BIGUINT64,
-    KIND_FLOAT16, KIND_FLOAT32, KIND_FLOAT64,
+    KIND_BIGINT64, KIND_BIGUINT64, KIND_FLOAT16, KIND_FLOAT32, KIND_FLOAT64, TypedArrayHeader,
+    clean_ta_ptr, load_at, name_for_kind,
 };
 
 /// Format a typed array Node-style: `Int32Array(N) [ a, b, c ]`. Used by

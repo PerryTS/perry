@@ -22,8 +22,8 @@
 
 use super::install_static::ConstructorStatics;
 use crate::feature_hooks::Hook;
-use crate::object::global_this_tables::BuiltinConstructorIdentity;
 use crate::object::ObjectHeader;
+use crate::object::global_this_tables::BuiltinConstructorIdentity;
 
 #[derive(Clone, Copy)]
 pub(crate) enum WebGroup {

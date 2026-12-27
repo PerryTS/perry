@@ -925,8 +925,8 @@ pub(crate) unsafe fn nm_dispatch_process(ctx: &NmCtx, module_name: &str, method_
 #[cfg(test)]
 mod net_provider_dispatch_tests {
     use super::*;
-    use std::sync::atomic::Ordering;
     use std::sync::Mutex;
+    use std::sync::atomic::Ordering;
 
     static LAST_CALL: Mutex<Option<(String, usize)>> = Mutex::new(None);
 

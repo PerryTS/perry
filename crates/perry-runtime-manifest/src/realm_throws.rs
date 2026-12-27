@@ -1,5 +1,5 @@
 //! The throws clause of the existing source-owned realm carrier.
-use super::{closing_paren, facts, info, source_files, symbols, tokens, Token};
+use super::{Token, closing_paren, facts, info, source_files, symbols, tokens};
 use crate::realm_json::Value;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -205,7 +205,7 @@ mod tests {
     }
     #[test]
     fn declaration_only_carrier_has_a_real_function_and_provenance() {
-        let src="crate::fn_info!(#[realm(throws=passes(1))] declare #[unsafe(no_mangle)] pub extern \"C\" fn f(a:f64,b:f64)->f64 { b });";
+        let src = "crate::fn_info!(#[realm(throws=passes(1))] declare #[unsafe(no_mangle)] pub extern \"C\" fn f(a:f64,b:f64)->f64 { b });";
         let ds = declarations(src, "src/test.rs", |name| {
             Ok((name.into(), format!("source:{name}")))
         })
@@ -215,12 +215,14 @@ mod tests {
             ds[0].get("source").and_then(Value::string),
             Some("src/test.rs")
         );
-        assert!(declarations(
-            "#[realm(throws=passes(0))] declare fn f() {}",
-            "x",
-            |_| unreachable!()
-        )
-        .is_err());
+        assert!(
+            declarations(
+                "#[realm(throws=passes(0))] declare fn f() {}",
+                "x",
+                |_| unreachable!()
+            )
+            .is_err()
+        );
     }
 }
 

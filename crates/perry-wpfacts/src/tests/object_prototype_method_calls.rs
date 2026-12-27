@@ -53,7 +53,9 @@ const KEY: &str = "const k: any = process.argv[2];\n";
 /// (a computed read), with `this` = the object.
 #[test]
 fn object_proto_method_as_array_like_join() {
-    kept(&format!("{KEY}const o: any = {{ n: 1 }};\no.join = o[k];\nconsole.log(Array.prototype.toString.call(o), o.n);"));
+    kept(&format!(
+        "{KEY}const o: any = {{ n: 1 }};\no.join = o[k];\nconsole.log(Array.prototype.toString.call(o), o.n);"
+    ));
 }
 
 /// The same method as the object's own `toString` / `valueOf`, run by
@@ -61,20 +63,26 @@ fn object_proto_method_as_array_like_join() {
 #[test]
 fn object_proto_method_as_to_primitive() {
     for m in ["toString", "valueOf"] {
-        kept(&format!("{KEY}const o: any = {{ n: 1 }};\nconst p: any = {{}};\no.{m} = p[k];\nconsole.log(\"\" + o, `${{o}}`, String(o), o.n);"));
+        kept(&format!(
+            "{KEY}const o: any = {{ n: 1 }};\nconst p: any = {{}};\no.{m} = p[k];\nconsole.log(\"\" + o, `${{o}}`, String(o), o.n);"
+        ));
     }
 }
 
 /// Called as a method of the object it was read from.
 #[test]
 fn object_proto_method_on_receiver() {
-    kept(&format!("{KEY}const o: any = {{ n: 1 }};\nconst r = o[k](\"n\");\no.m = o[k];\nconsole.log(r, o.m(\"n\"), o.n);"));
+    kept(&format!(
+        "{KEY}const o: any = {{ n: 1 }};\nconst r = o[k](\"n\");\no.m = o[k];\nconsole.log(r, o.m(\"n\"), o.n);"
+    ));
 }
 
 /// Given as the argument (a key: its ToPrimitive is Object.prototype's).
 #[test]
 fn object_proto_method_argument() {
-    kept(&format!("{KEY}const o = {{ n: 1 }};\nconst p: any = {{}};\nconst q: any = {{ n2: 0 }};\nq.join = p[k];\nconsole.log(p[k](o), Array.prototype.toString.call(q), o.n);"));
+    kept(&format!(
+        "{KEY}const o = {{ n: 1 }};\nconst p: any = {{}};\nconst q: any = {{ n2: 0 }};\nq.join = p[k];\nconsole.log(p[k](o), Array.prototype.toString.call(q), o.n);"
+    ));
 }
 
 /// Program code the methods run still runs with `this` = the receiver (or
@@ -82,13 +90,23 @@ fn object_proto_method_argument() {
 #[test]
 fn object_proto_method_controls_run_program_code() {
     for src in [
-        format!("{KEY}const o: any = {{ n: 1, get [Symbol.toStringTag]() {{ this.n = 2; return \"x\"; }} }};\nconsole.log(o[k](), o.n);"),
-        format!("{KEY}const o: any = {{ n: 1, toString() {{ this.n = 2; return \"x\"; }} }};\nconsole.log(o[k](), o.n);"),
-        format!("{KEY}const key = {{ n: 1, toString() {{ this.n = 2; return \"a\"; }} }};\nconst p: any = {{}};\nconsole.log(p[k](key), key.n);"),
+        format!(
+            "{KEY}const o: any = {{ n: 1, get [Symbol.toStringTag]() {{ this.n = 2; return \"x\"; }} }};\nconsole.log(o[k](), o.n);"
+        ),
+        format!(
+            "{KEY}const o: any = {{ n: 1, toString() {{ this.n = 2; return \"x\"; }} }};\nconsole.log(o[k](), o.n);"
+        ),
+        format!(
+            "{KEY}const key = {{ n: 1, toString() {{ this.n = 2; return \"a\"; }} }};\nconst p: any = {{}};\nconsole.log(p[k](key), key.n);"
+        ),
     ] {
         let pf = facts(&src);
         let (_, ro) = field_n(&pf);
-        assert!(!ro, "{src}\nn stayed readonly: the method's program code did not run\n{}", pf.dump_text());
+        assert!(
+            !ro,
+            "{src}\nn stayed readonly: the method's program code did not run\n{}",
+            pf.dump_text()
+        );
     }
 }
 

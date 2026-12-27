@@ -15,7 +15,7 @@ use crate::lower_array_method::lower_array_method;
 use crate::lower_string_method::{
     is_known_string_method_name, lower_string_method, lower_string_method_from_proven_box,
 };
-use crate::rooting::{any_operand_may_collect, open_rooted_group, Repr};
+use crate::rooting::{Repr, any_operand_may_collect, open_rooted_group};
 use crate::type_analysis::{
     is_array_expr, is_string_expr, is_typed_array_expr, receiver_class_name,
 };
@@ -54,7 +54,7 @@ pub(crate) use helpers::{
 /// offset)`.
 fn proven_string_member(ctx: &FnCtx<'_>, callee: &Expr) -> Option<(bool, u32)> {
     use perry_hir::folded_call::{
-        named_callee, Site, SITE_STRING_MEMBER, SITE_STRING_MEMBER_OR_NULLISH,
+        SITE_STRING_MEMBER, SITE_STRING_MEMBER_OR_NULLISH, Site, named_callee,
     };
     let Expr::PropertyGet {
         property,
@@ -148,7 +148,7 @@ fn try_lower_tag_guarded_string_method(
     // below, whose runtime entry performs the real `Get` and call — one byte
     // compare and an unlikely branch, ahead of the tag test and the arguments.
     {
-        use crate::builtin_proto::{emit_patched_test, BuiltinProto};
+        use crate::builtin_proto::{BuiltinProto, emit_patched_test};
         let patched = emit_patched_test(ctx, BuiltinProto::String);
         ctx.block().cond_br(&patched, &generic_label, &tag_label);
     }

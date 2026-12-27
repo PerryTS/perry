@@ -135,7 +135,7 @@ pub mod native_routing;
 pub(crate) mod nm_install;
 pub mod providers;
 pub use native_routing::{
-    program_native_routing_key, set_program_native_routing, NativeProvider, NativeRouting,
+    NativeProvider, NativeRouting, program_native_routing_key, set_program_native_routing,
 };
 pub mod opt_report;
 pub mod read_log;
@@ -187,21 +187,21 @@ pub use codegen::fresh_class_templates::accessor_needs_evaluation;
 pub use codegen::helpers::body_has_fixed_generator_state;
 pub use codegen::platform_number;
 pub use codegen::{
-    assign_sparse_static_shape_ids, assign_static_shape_ids, cjs_class_ref_key,
+    AccessorKind, AppMetadata, BirthProto, BirthShape, ClassMethodCall, CompileOptions,
+    ConstFnBirth, ConstructorContracts, CtorAbi, DefinedClassShape, DirectAbi, ElisionFacts,
+    ExportReceiver, ExportedObjectLiteralCapability, FactsArrRep, FactsBody, FactsClass,
+    FactsElemRep, FactsElementRead, FactsEnc, FactsField, FactsFieldReadCall, FactsIndexedOwner,
+    FactsNumericExpr, FactsNumericFunction, FactsRecRep, FactsRecordBirth, FactsRecordFn,
+    FactsRecordLanes, FactsRecordLayout, FactsRecv, FactsRep, FactsResume, FactsSignature,
+    FpContractMode, ImportedClass, ImportedObjectLiteral, ImportedObjectLiteralMethod, ModuleBirth,
+    NamespaceEntry, NamespaceEntryKind, ObjectLiteralMethodCandidate, ProgramClassShapeIds,
+    ProgramFactsView, ResolvedConstructorContracts, STATIC_SEED_FORMAT, TARGET_NAMES, TypedMasks,
+    UnlistedField, assign_sparse_static_shape_ids, assign_static_shape_ids, cjs_class_ref_key,
     cjs_class_ref_namespace, compile_module, compile_module_owned, context_free_ctor_abi,
     context_free_ctor_param_count, decode_static_seed, encode_static_seed, imported_append_key,
     module_birth_shapes, namespace_member_class_key, namespace_member_func_key,
     namespace_member_var_key, resolve_target_triple, take_module_static_seeds, target_os_of,
-    user_function_symbol, AccessorKind, AppMetadata, BirthProto, BirthShape, ClassMethodCall,
-    CompileOptions, ConstFnBirth, ConstructorContracts, CtorAbi, DefinedClassShape, DirectAbi,
-    ElisionFacts, ExportReceiver, ExportedObjectLiteralCapability, FactsArrRep, FactsBody,
-    FactsClass, FactsElemRep, FactsElementRead, FactsEnc, FactsField, FactsFieldReadCall,
-    FactsIndexedOwner, FactsNumericExpr, FactsNumericFunction, FactsRecRep, FactsRecordBirth,
-    FactsRecordFn, FactsRecordLanes, FactsRecordLayout, FactsRecv, FactsRep, FactsResume,
-    FactsSignature, FpContractMode, ImportedClass, ImportedObjectLiteral,
-    ImportedObjectLiteralMethod, ModuleBirth, NamespaceEntry, NamespaceEntryKind,
-    ObjectLiteralMethodCandidate, ProgramClassShapeIds, ProgramFactsView,
-    ResolvedConstructorContracts, TypedMasks, UnlistedField, STATIC_SEED_FORMAT, TARGET_NAMES,
+    user_function_symbol,
 };
 // Whether the stacks of a target list the frames of copied loop helpers.
 pub use codegen::copied_frames_named;
@@ -210,20 +210,20 @@ pub use codegen::copied_frames_named;
 pub use codegen::is_nextjs_runtime_module;
 // #10399: worker entries supplied by the driver before module codegen.
 pub use codegen::{set_worker_entries, worker_entries};
-pub use collectors::{exported_append_targets, CjsPreambleCensus};
+pub use collectors::{CjsPreambleCensus, exported_append_targets};
 // #10073: proper tail calls (`--platform bun`), set by the driver.
 pub use function::{program_proper_tail_calls, set_program_proper_tail_calls};
 // Function layout from a recorded first-execution order, set by the driver.
 pub use function_order::{
-    program_function_layout, program_function_layout_key, set_program_function_layout,
-    FunctionLayout, FunctionOrder,
+    FunctionLayout, FunctionOrder, program_function_layout, program_function_layout_key,
+    set_program_function_layout,
 };
 // #9843: the segment-view for-of matcher's counter. Exported so the
 // driver can run it at the HIR-trace point — after every transform, on
 // exactly the statements codegen consumes — instead of only inside a
 // codegen run, which a 10 MB bundle does not reach in a usable time.
 pub use collectors::segview::{
-    segview_diag_enabled, segview_lowering_enabled, segview_rewrite_module, SegViewDiag,
+    SegViewDiag, segview_diag_enabled, segview_lowering_enabled, segview_rewrite_module,
 };
 // Object model step 3: the program-wide prototype-write census.
 pub use expr::array_proto_guard::{program_array_chain_facts_key, set_program_array_chain_facts};
@@ -232,7 +232,7 @@ pub use layout_desc::create_families::{
     set_program_proto_exports,
 };
 pub use proto_constants::{
-    set_program_proto_census, set_program_shadow_writes, ClassShadowWrites, ProgramShadowWrites,
+    ClassShadowWrites, ProgramShadowWrites, set_program_proto_census, set_program_shadow_writes,
 };
 // #11394: whole-program set of methods written onto a builtin prototype.
 pub use lower_call::property_get::patched_proto::{

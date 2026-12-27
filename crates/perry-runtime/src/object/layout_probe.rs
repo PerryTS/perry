@@ -51,11 +51,11 @@ mod store_target;
 #[path = "layout_probe_unloaded.rs"]
 mod unloaded;
 
-pub(crate) use super::shapes_store::ShapeRecord;
 use super::shapes_store::FLAT_BASE_OFFSET;
+pub(crate) use super::shapes_store::ShapeRecord;
 use crate::codegen_abi::LayoutWord;
-use crate::object::layout_desc::note_run;
 use crate::object::ObjectHeader;
+use crate::object::layout_desc::note_run;
 use crate::value::TAG_HOLE;
 
 /// Lists of at most this many keys are scanned, not indexed.
@@ -925,8 +925,8 @@ unsafe fn direct_position(
     pos: u32,
 ) -> bool {
     use crate::object::key_attrs::{
-        key_storage_slot, keys_entry, ENTRY_ACCESSOR_MASK, ENTRY_PRIVATE, SUMMARY_ACCESSOR,
-        SUMMARY_PRIVATE,
+        ENTRY_ACCESSOR_MASK, ENTRY_PRIVATE, SUMMARY_ACCESSOR, SUMMARY_PRIVATE, key_storage_slot,
+        keys_entry,
     };
     if rec.summary() & (SUMMARY_ACCESSOR | SUMMARY_PRIVATE) != 0
         && keys_entry(keys, pos) & (ENTRY_ACCESSOR_MASK | ENTRY_PRIVATE) != 0
@@ -947,8 +947,8 @@ unsafe fn inline_slot(
     pos: u32,
 ) -> Option<u32> {
     use crate::object::key_attrs::{
-        key_storage_slot, keys_entry, ENTRY_ACCESSOR_MASK, ENTRY_PRIVATE, SUMMARY_ACCESSOR,
-        SUMMARY_PRIVATE,
+        ENTRY_ACCESSOR_MASK, ENTRY_PRIVATE, SUMMARY_ACCESSOR, SUMMARY_PRIVATE, key_storage_slot,
+        keys_entry,
     };
     if rec.summary() & (SUMMARY_ACCESSOR | SUMMARY_PRIVATE) != 0
         && keys_entry(keys, pos) & (ENTRY_ACCESSOR_MASK | ENTRY_PRIVATE) != 0
@@ -972,8 +972,8 @@ unsafe fn spill_slot(
     pos: u32,
 ) -> Option<u32> {
     use crate::object::key_attrs::{
-        key_storage_slot, keys_entry, ENTRY_ACCESSOR_MASK, ENTRY_PRIVATE, SUMMARY_ACCESSOR,
-        SUMMARY_PRIVATE,
+        ENTRY_ACCESSOR_MASK, ENTRY_PRIVATE, SUMMARY_ACCESSOR, SUMMARY_PRIVATE, key_storage_slot,
+        keys_entry,
     };
     if rec.summary() & (SUMMARY_ACCESSOR | SUMMARY_PRIVATE) != 0
         && keys_entry(keys, pos) & (ENTRY_ACCESSOR_MASK | ENTRY_PRIVATE) != 0
@@ -1838,6 +1838,7 @@ unsafe fn bag_record_own(
 
 #[path = "layout_probe/own_store.rs"]
 mod own_store;
+pub(crate) use own_store::OwnStore;
 pub(crate) use own_store::bagless_family_has_own;
 pub(crate) use own_store::bagless_own;
 pub(crate) use own_store::closure_bag_own;
@@ -1848,12 +1849,12 @@ use own_store::overflow_get;
 use own_store::overflow_then_inherited;
 use own_store::probe_get_underived;
 pub(crate) use own_store::store_own_derived;
-pub(crate) use own_store::OwnStore;
 
 #[path = "layout_probe/chain_glue.rs"]
 pub(crate) mod chain_glue;
 #[path = "layout_probe/inherited.rs"]
 mod inherited;
+use inherited::Next;
 use inherited::absent_from;
 use inherited::chain_from;
 use inherited::inherited_get;
@@ -1865,7 +1866,6 @@ use inherited::own_miss;
 use inherited::prototype_of;
 use inherited::realm_default_link;
 use inherited::walks_from;
-use inherited::Next;
 
 #[path = "layout_probe/accessor.rs"]
 mod accessor;
@@ -2707,12 +2707,12 @@ pub(crate) unsafe fn symbol_store(obj_bits: u64, sym_bits: u64, value: f64) -> b
 
 #[path = "layout_probe/write.rs"]
 mod write;
+pub(crate) use write::PROTO_KEY_HASH;
 use write::hole_fill_admitted;
 pub(crate) use write::layouts_admit_add;
 use write::probe_add;
-pub(crate) use write::PROTO_KEY_HASH;
 pub(crate) use write::{
-    function_link_admits_add, function_put_plan, symbol_link_admits_add, FunctionPut,
+    FunctionPut, function_link_admits_add, function_put_plan, symbol_link_admits_add,
 };
 
 #[path = "layout_probe/computed.rs"]
@@ -2731,13 +2731,12 @@ pub use computed::perry_probe_get_keyed;
 pub use computed::perry_probe_get_value;
 pub(crate) use computed::probe_set_keyed;
 pub(crate) use computed::{
-    in_keyed_leaf, in_keyed_miss, in_no_record_presence, in_store_has, keyed_own_slot,
-    keyed_presence_key, no_record_presence, no_record_store_has, InLeaf, NoRecord, OwnSlot,
-    Presence,
+    InLeaf, NoRecord, OwnSlot, Presence, in_keyed_leaf, in_keyed_miss, in_no_record_presence,
+    in_store_has, keyed_own_slot, keyed_presence_key, no_record_presence, no_record_store_has,
 };
 pub(crate) use computed::{
-    keyed_add_admitted, keyed_complete, keyed_leaf, keyed_overflow_append, probe_store_atom,
-    probe_store_keyed, store_key_mintable, table_add_admitted, table_append, KeyedStore,
+    KeyedStore, keyed_add_admitted, keyed_complete, keyed_leaf, keyed_overflow_append,
+    probe_store_atom, probe_store_keyed, store_key_mintable, table_add_admitted, table_append,
 };
 pub(crate) use keyed_delete::probe_delete_keyed;
 

@@ -63,15 +63,19 @@ fn accessor_lookup_returns_getter_functions_from_every_install_form() {
         "const receiver = {}; Object.defineProperty(receiver, 'x', { get: () => payload });",
         "const receiver = {}; receiver.__defineGetter__('x', () => payload);",
     ] {
-        let src = format!(r#"
+        let src = format!(
+            r#"
 class Payload {{ n = 1; }}
 const payload = new Payload();
 {setup}
 const getter = receiver.__lookupGetter__("x");
 const value = getter.call(receiver);
 console.log(value.n); // LOOKUP_N
-"#);
-        if let Err(e) = lookup_site(&src, true) { failures.push(format!("{setup}: {}",e.lines().next().unwrap())); }
+"#
+        );
+        if let Err(e) = lookup_site(&src, true) {
+            failures.push(format!("{setup}: {}", e.lines().next().unwrap()));
+        }
     }
     assert!(failures.is_empty(), "getter values: {failures:?}");
 }
@@ -147,7 +151,8 @@ fn accessor_lookup_real_returned_setter_calls_remain_unproven() {
         "const receiver = {}; Object.defineProperty(receiver, 'x', { set: (value) => external(value) });",
         "const receiver = {}; receiver.__defineSetter__('x', (value) => external(value));",
     ] {
-        let src = format!(r#"
+        let src = format!(
+            r#"
 declare function external(x: unknown): void;
 class Payload {{ n = 1; }}
 const payload = new Payload();
@@ -155,8 +160,11 @@ const payload = new Payload();
 const setter = receiver.__lookupSetter__("x");
 setter.call(receiver, payload);
 console.log(payload.n); // LOOKUP_N
-"#);
-        if let Err(e) = lookup_site(&src, false) { failures.push(format!("{setup}: {}",e.lines().next().unwrap())); }
+"#
+        );
+        if let Err(e) = lookup_site(&src, false) {
+            failures.push(format!("{setup}: {}", e.lines().next().unwrap()));
+        }
     }
     assert!(failures.is_empty(), "setter calls: {failures:?}");
 }
@@ -339,14 +347,20 @@ fn accessor_lookup_unused_query_does_not_run_the_accessor() {
         "const receiver = {}; Object.defineProperty(receiver, 'x', { get: () => external(payload) });",
         "const receiver = {}; receiver.__defineGetter__('x', () => external(payload));",
     ] {
-        lookup_site(&format!(r#"
+        lookup_site(
+            &format!(
+                r#"
 declare function external(x: unknown): void;
 class Payload {{ n = 1; }}
 const payload = new Payload();
 {setup}
 receiver.__lookupGetter__("x");
 console.log(payload.n); // LOOKUP_N
-"#), true).unwrap();
+"#
+            ),
+            true,
+        )
+        .unwrap();
     }
 }
 
@@ -359,14 +373,20 @@ fn accessor_lookup_returns_setter_functions_from_every_install_form() {
         "const receiver = {}; Object.defineProperty(receiver, 'x', { set: (value) => payload });",
         "const receiver = {}; receiver.__defineSetter__('x', (value) => payload);",
     ] {
-        lookup_site(&format!(r#"
+        lookup_site(
+            &format!(
+                r#"
 class Payload {{ n = 1; }}
 const payload = new Payload();
 {setup}
 const setter = receiver.__lookupSetter__("x");
 const value = setter.call(receiver, 0);
 console.log(value.n); // LOOKUP_N
-"#), true).unwrap();
+"#
+            ),
+            true,
+        )
+        .unwrap();
     }
 }
 

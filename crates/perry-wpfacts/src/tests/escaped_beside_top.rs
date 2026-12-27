@@ -8,7 +8,7 @@
 //! keeps its values.
 
 use super::*;
-use crate::model::{TokKind, TOP};
+use crate::model::{TOP, TokKind};
 
 fn holds(m: &crate::model::Model, n: u32, t: u32) -> bool {
     m.nodes[n as usize].pts.contains_tok(t)

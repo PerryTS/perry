@@ -1,5 +1,5 @@
 //! Cancellation signals are native channels scoped to one canonical operation.
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result, ensure};
 use futures_channel::oneshot;
 use std::{
     collections::BTreeMap,

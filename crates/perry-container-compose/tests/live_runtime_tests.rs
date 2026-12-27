@@ -24,8 +24,8 @@
 #![cfg(feature = "integration-tests")]
 
 use indexmap::IndexMap;
-use perry_container_compose::backend::{detect_backend, ContainerBackend};
-use perry_container_compose::compose::{down_by_project, CleanupOptions, ComposeEngine};
+use perry_container_compose::backend::{ContainerBackend, detect_backend};
+use perry_container_compose::compose::{CleanupOptions, ComposeEngine, down_by_project};
 use perry_container_compose::types::{
     ComposeNetwork, ComposeService, ComposeSpec, ComposeVolume, ServiceNetworks,
 };

@@ -47,7 +47,7 @@ use crate::rooting::{self, Arg, Repr};
 use crate::type_analysis::receiver_class_name;
 use crate::types::{DOUBLE, I32, I64, PTR};
 
-use super::{downgrade_buffer_aliases_in_expr, lower_expr, nanbox_pointer_inline, FnCtx};
+use super::{FnCtx, downgrade_buffer_aliases_in_expr, lower_expr, nanbox_pointer_inline};
 
 /// The expression a call argument carries, whatever its spread-ness.
 fn call_arg_expr(a: &CallArg) -> &Expr {
@@ -615,7 +615,7 @@ fn lower_call_spread(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                             ctx, args,
                         );
                     if observes {
-                        use crate::lower_call::lookup_first::{lower, Args, Key};
+                        use crate::lower_call::lookup_first::{Args, Key, lower};
                         return lower(
                             ctx,
                             object,
@@ -674,7 +674,7 @@ fn lower_call_spread(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 key: index,
             } = callee.as_ref()
             {
-                use crate::lower_call::lookup_first::{lower, Args, Key};
+                use crate::lower_call::lookup_first::{Args, Key, lower};
                 return lower(
                     ctx,
                     object,

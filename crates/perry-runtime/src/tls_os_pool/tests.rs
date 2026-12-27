@@ -1,7 +1,7 @@
 use super::*;
 use std::cell::Cell;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 static ORDER: Mutex<Vec<u8>> = Mutex::new(Vec::new());
 struct Probe(u8);
 static FIRST: LocalKey<Probe> = LocalKey::new(|| Probe(1));

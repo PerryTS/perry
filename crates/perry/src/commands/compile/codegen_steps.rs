@@ -18,7 +18,7 @@
 
 use std::process::Command;
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{Result, anyhow, bail};
 
 use super::CompilationContext;
 use crate::OutputFormat;

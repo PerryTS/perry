@@ -4,8 +4,8 @@
 //! logic changes.
 
 use super::*;
-use crate::builtins::arithmetic::{classify_value_typeof, ValueTypeofTag};
-use crate::builtins::{deep_equal, DeepEqualMode as Mode};
+use crate::builtins::arithmetic::{ValueTypeofTag, classify_value_typeof};
+use crate::builtins::{DeepEqualMode as Mode, deep_equal};
 
 fn undefined_f64() -> f64 {
     f64::from_bits(crate::value::JSValue::undefined().bits())
@@ -961,11 +961,7 @@ fn assert_same_value(actual: f64, expected: f64) -> bool {
         // (0x7FF8) and all negative numbers, are numbers. Perry tagged
         // values use 0x7FF9..=0x7FFF, so do not classify them as NaN just
         // because f64::is_nan observes their NaN-box encoding.
-        if value.is_number() {
-            Some(raw)
-        } else {
-            None
-        }
+        if value.is_number() { Some(raw) } else { None }
     }
 
     // Node assert.strictEqual follows SameValue semantics: NaN equals NaN,

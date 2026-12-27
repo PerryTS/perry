@@ -1,6 +1,6 @@
 //! `perry/ui` camera preview over `getUserMedia`; the browser asks permission.
-use super::dom::{element, Dom};
 use super::Host;
+use super::dom::{Dom, element};
 use crate::web_state::{self, Callback, Control};
 use crate::{closure, gc, value};
 use std::cell::RefCell;

@@ -5,7 +5,7 @@
 //! call of that value is no dynamic code.
 
 use super::*;
-use crate::model::{BuiltinNs, Key, Model, NodeId, TokKind, TOP};
+use crate::model::{BuiltinNs, Key, Model, NodeId, TOP, TokKind};
 
 fn holds_function_ctor(m: &Model, n: NodeId) -> bool {
     m.nodes[n as usize]

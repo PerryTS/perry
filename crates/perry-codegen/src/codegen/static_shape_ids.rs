@@ -25,7 +25,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
-use crate::layout_ordinals::{word_cells::WordOperand, StaticWord};
+use crate::layout_ordinals::{StaticWord, word_cells::WordOperand};
 use crate::runtime_abi::{SHAPE_ID_BASE, STATIC_SHAPE_ID_COUNT};
 
 /// The prototype a birth shape names: the anonymous object-literal classes

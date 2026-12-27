@@ -13,11 +13,11 @@ use crate::client_outgoing::{callback_from_bits, pick_trailing_callback};
 use crate::server::http2_server::emit;
 use crate::server::request::handle_to_pointer_f64;
 use crate::server::response::{
-    checked_chunk, finalize_buffered_end, response_event_listeners, socket_write,
-    take_write_callbacks, EndOf, EndOutcome, ServerResponse,
+    EndOf, EndOutcome, ServerResponse, checked_chunk, finalize_buffered_end,
+    response_event_listeners, socket_write, take_write_callbacks,
 };
 use crate::server::turnloop_serve::wire::{self, Framing};
-use crate::server::types::{jsvalue_to_body_bytes, PTR_MASK, TAG_UNDEFINED};
+use crate::server::types::{PTR_MASK, TAG_UNDEFINED, jsvalue_to_body_bytes};
 
 /// `res.end([chunk][, encoding][, callback])` — the full Node surface routed
 /// from the static native dispatch table. Handles the `end(cb)` form (callback

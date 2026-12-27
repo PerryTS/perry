@@ -15,8 +15,8 @@
 //! Both message-set and the entry list were taken verbatim from Node's
 //! `util.getSystemErrorMap()`.
 
-use crate::value::boxed_text::create_string_f64;
 use crate::value::JSValue;
+use crate::value::boxed_text::create_string_f64;
 
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 
@@ -579,8 +579,8 @@ mod tests {
         assert_eq!(win32_error_to_uv(2), Some((-4058, "ENOENT"))); // ERROR_FILE_NOT_FOUND
         assert_eq!(win32_error_to_uv(3), Some((-4058, "ENOENT"))); // ERROR_PATH_NOT_FOUND
         assert_eq!(win32_error_to_uv(123), Some((-4058, "ENOENT"))); // ERROR_INVALID_NAME
-                                                                     // libuv maps a denied Win32 access to EPERM and ERROR_DIRECTORY to
-                                                                     // ENOENT — neither is the errno name a unix reader would guess.
+        // libuv maps a denied Win32 access to EPERM and ERROR_DIRECTORY to
+        // ENOENT — neither is the errno name a unix reader would guess.
         assert_eq!(win32_error_to_uv(5), Some((-4048, "EPERM"))); // ERROR_ACCESS_DENIED
         assert_eq!(win32_error_to_uv(267), Some((-4058, "ENOENT"))); // ERROR_DIRECTORY
         assert_eq!(win32_error_to_uv(183), Some((-4075, "EEXIST"))); // ERROR_ALREADY_EXISTS
@@ -591,8 +591,8 @@ mod tests {
         assert_eq!(win32_error_to_uv(17), Some((-4037, "EXDEV"))); // ERROR_NOT_SAME_DEVICE
         assert_eq!(win32_error_to_uv(1), Some((-4068, "EISDIR"))); // ERROR_INVALID_FUNCTION
         assert_eq!(win32_error_to_uv(112), Some((-4055, "ENOSPC"))); // ERROR_DISK_FULL
-                                                                     // A socket/network arm, or anything libuv does not map, declines so the
-                                                                     // caller keeps its `ErrorKind` fallback.
+        // A socket/network arm, or anything libuv does not map, declines so the
+        // caller keeps its `ErrorKind` fallback.
         assert_eq!(win32_error_to_uv(10061), None); // WSAECONNREFUSED
         assert_eq!(win32_error_to_uv(0), None);
     }

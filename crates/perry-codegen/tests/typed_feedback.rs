@@ -1,4 +1,4 @@
-use perry_codegen::{compile_module, AppMetadata, CompileOptions};
+use perry_codegen::{AppMetadata, CompileOptions, compile_module};
 
 use perry_hir::types::{FunctionType, Type};
 use perry_hir::{
@@ -1748,16 +1748,18 @@ fn profile_replay_selects_numeric_read_with_guard_fallback_and_deterministic_ir(
                 .then(|| serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap())
         })
         .collect();
-    assert!(artifacts
-        .iter()
-        .any(|a| a["records"]
-            .as_array()
-            .unwrap()
+    assert!(
+        artifacts
             .iter()
-            .any(|r| r["consumed_facts"]
+            .any(|a| a["records"]
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|f| f["kind"] == "typed_feedback_replay"))));
+                .any(|r| r["consumed_facts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|f| f["kind"] == "typed_feedback_replay")))
+    );
     std::fs::remove_dir_all(&dir).unwrap();
 }

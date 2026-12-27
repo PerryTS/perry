@@ -2,7 +2,7 @@
 //! P-521 key, and SHA-512 with the smaller curves.
 
 use turnloop_tls::rustls::pki_types::{
-    alg_id, AlgorithmIdentifier, InvalidSignature, SignatureVerificationAlgorithm,
+    AlgorithmIdentifier, InvalidSignature, SignatureVerificationAlgorithm, alg_id,
 };
 
 #[derive(Debug)]
@@ -16,7 +16,7 @@ pub(crate) struct Ecdsa {
 macro_rules! curve {
     ($name:ident) => {
         fn $name(key: &[u8], digest: &[u8], signature: &[u8]) -> Option<()> {
-            use $name::ecdsa::{signature::hazmat::PrehashVerifier, Signature, VerifyingKey};
+            use $name::ecdsa::{Signature, VerifyingKey, signature::hazmat::PrehashVerifier};
             let key = VerifyingKey::from_sec1_bytes(key).ok()?;
             let signature = Signature::from_der(signature).ok()?;
             key.verify_prehash(digest, &signature).ok()

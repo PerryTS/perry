@@ -2,8 +2,8 @@
 use crate::{
     io::poll::Pollable,
     p2::{
-        bindings::sockets::udp::{IncomingDatagram, OutgoingDatagram},
         SocketError, SocketResult,
+        bindings::sockets::udp::{IncomingDatagram, OutgoingDatagram},
     },
     sockets::{
         tcp::Failure,

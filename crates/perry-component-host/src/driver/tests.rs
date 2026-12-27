@@ -1,13 +1,13 @@
 use super::*;
-use crate::{current_invocation, AsyncImport, AsyncImports, InvocationId, Options};
+use crate::{AsyncImport, AsyncImports, InvocationId, Options, current_invocation};
 use futures_channel::oneshot;
 use futures_lite::future::{block_on, poll_once, yield_now};
 use serde_json::json;
 use std::{
     collections::BTreeMap,
     sync::{
-        atomic::{AtomicUsize, Ordering},
         Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
     },
 };
 #[path = "tests/exit_transform.rs"]
@@ -412,10 +412,12 @@ fn private_binary_exit_releases_only_its_completed_root_and_preserves_sibling_co
         ..Fixture::default()
     });
     let (mut driver, client) = host.into_driver().unwrap();
-    assert!(client
-        .state
-        .tracked_exports
-        .contains(&(String::new(), "run".into())));
+    assert!(
+        client
+            .state
+            .tracked_exports
+            .contains(&(String::new(), "run".into()))
+    );
     let mut first = client.call("", "run", &[json!({"$bigint":"1"})]).unwrap();
     let mut second = client.call("", "run", &[json!({"$bigint":"2"})]).unwrap();
     let (a, b) = (first.id(), second.id());
@@ -527,13 +529,15 @@ fn dropping_started_calls_retires_store_and_cancels_native_imports() {
     assert!(ready(&mut driver).is_err());
     assert!(!driver.is_active());
     assert_eq!(drops.load(Ordering::SeqCst), 1);
-    assert!(gates
-        .lock()
-        .unwrap()
-        .remove(&1)
-        .unwrap()
-        .send(Ok(()))
-        .is_err());
+    assert!(
+        gates
+            .lock()
+            .unwrap()
+            .remove(&1)
+            .unwrap()
+            .send(Ok(()))
+            .is_err()
+    );
     assert!(client.call("", "run", &[]).is_err());
     assert_eq!(current_invocation(), None);
 }
@@ -557,13 +561,15 @@ fn a_failed_import_retires_sibling_calls_and_restores_embedding_context() {
     assert!(format!("{error:#}").contains("primary import rejection"));
     assert!(ready(&mut first).is_err());
     assert_eq!(drops.load(Ordering::SeqCst), 2);
-    assert!(gates
-        .lock()
-        .unwrap()
-        .remove(&1)
-        .unwrap()
-        .send(Ok(()))
-        .is_err());
+    assert!(
+        gates
+            .lock()
+            .unwrap()
+            .remove(&1)
+            .unwrap()
+            .send(Ok(()))
+            .is_err()
+    );
     assert_eq!(current_invocation(), None);
 }
 
@@ -593,13 +599,15 @@ fn dropping_last_client_with_background_work_retires_the_component() {
     drop(client);
     assert!(ready(driver).is_err());
     assert_eq!(drops.load(Ordering::SeqCst), 1);
-    assert!(gates
-        .lock()
-        .unwrap()
-        .remove(&1)
-        .unwrap()
-        .send(Ok(()))
-        .is_err());
+    assert!(
+        gates
+            .lock()
+            .unwrap()
+            .remove(&1)
+            .unwrap()
+            .send(Ok(()))
+            .is_err()
+    );
 }
 
 #[test]
@@ -939,13 +947,15 @@ fn retirement_clears_retained_origins_and_old_drivers_do_not_clear_a_restarted_h
     assert!(ready(&mut driver).is_err());
     assert!(client.retained_origins().is_empty());
     assert_eq!(drops.load(Ordering::SeqCst), 1);
-    assert!(gates
-        .lock()
-        .unwrap()
-        .remove(&1)
-        .unwrap()
-        .send(Ok(()))
-        .is_err());
+    assert!(
+        gates
+            .lock()
+            .unwrap()
+            .remove(&1)
+            .unwrap()
+            .send(Ok(()))
+            .is_err()
+    );
     let (host, gates, _, _) = host(false);
     let (mut old, old_client) = host.into_driver().unwrap();
     // Host recovery requires closing all senders, so retain only the old Driver.

@@ -2,7 +2,7 @@
 //! assignment `[[Set]]` semantics when `Object.prototype` can intercept a key.
 
 use perry_diagnostics::SourceCache;
-use perry_hir::{lower_module, Expr, Stmt};
+use perry_hir::{Expr, Stmt, lower_module};
 use perry_parser::parse_typescript_with_cache;
 
 fn lower_src(src: &str) -> perry_hir::Module {
@@ -106,11 +106,19 @@ fn any_census_interception_keeps_the_assignment() {
             "const P: any = Object.prototype;\nObject.defineProperty(P, \"hook\", { set(v: any) {}, configurable: true });",
             "aliased Object.prototype",
         ),
-        ("declare const k: string;\nObject.defineProperty(Object.prototype, k, { set(v: any) {} });", "unnamed key"),
+        (
+            "declare const k: string;\nObject.defineProperty(Object.prototype, k, { set(v: any) {} });",
+            "unnamed key",
+        ),
         ("new Function(\"o\", \"return o\");", "dynamic code"),
-        ("class C {}\nObject.setPrototypeOf(C.prototype, {});", "relink"),
+        (
+            "class C {}\nObject.setPrototypeOf(C.prototype, {});",
+            "relink",
+        ),
     ] {
-        let module = lower_src(&format!("{src}\nconst built: any = {{}};\nbuilt.hook = 42;\n"));
+        let module = lower_src(&format!(
+            "{src}\nconst built: any = {{}};\nbuilt.hook = 42;\n"
+        ));
         assert!(
             has_runtime_set(&module, "hook"),
             "{why}: the assignment must survive as runtime [[Set]]: {:?}",

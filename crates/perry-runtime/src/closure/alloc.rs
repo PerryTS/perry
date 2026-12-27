@@ -597,7 +597,7 @@ pub extern "C" fn js_closure_alloc_init(
                 captures_ptr,
                 false,
                 shape_id,
-            )
+            );
         }
     };
     let ptr = raw as *mut ClosureHeader;

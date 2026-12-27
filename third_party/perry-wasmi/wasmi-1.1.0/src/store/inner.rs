@@ -1,13 +1,13 @@
 use crate::{
+    DataSegmentEntity, DataSegmentIdx, ElementSegment, ElementSegmentIdx, Engine, Error, Func,
+    FuncEntity, FuncIdx, FuncType, Global, GlobalIdx, Instance, InstanceEntity, InstanceIdx,
+    Memory, MemoryIdx, Table, TableIdx,
     collections::arena::{Arena, ArenaIndex, GuardedEntity},
     core::{CoreElementSegment, CoreGlobal, CoreMemory, CoreTable, Fuel},
     engine::DedupFuncType,
     memory::DataSegment,
     reftype::{ExternRef, ExternRefEntity, ExternRefIdx},
     store::error::InternalStoreError,
-    DataSegmentEntity, DataSegmentIdx, ElementSegment, ElementSegmentIdx, Engine, Error, Func,
-    FuncEntity, FuncIdx, FuncType, Global, GlobalIdx, Instance, InstanceEntity, InstanceIdx,
-    Memory, MemoryIdx, Table, TableIdx,
 };
 use core::{
     fmt::Debug,

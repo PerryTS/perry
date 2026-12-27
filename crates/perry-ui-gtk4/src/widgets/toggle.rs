@@ -1,4 +1,4 @@
-use super::input::{quietly, OnChange};
+use super::input::{OnChange, quietly};
 use gtk4::prelude::*;
 use gtk4::{CheckButton, Label, Orientation};
 use perry_ui::geisterhand::{self, Event, Widget};

@@ -1,11 +1,12 @@
 use super::*;
 use perry_runtime::{
+    ArrayHeader, JSValue, ObjectHeader, StringHeader,
     buffer::{is_any_array_buffer, is_data_view, is_registered_buffer},
     js_array_alloc, js_array_get, js_array_length, js_array_push, js_get_string_pointer_unified,
     js_object_alloc_null_proto_ordinary, js_object_get_field_by_name, js_object_set_field,
-    js_object_set_keys, js_string_from_bytes, ArrayHeader, JSValue, ObjectHeader, StringHeader,
+    js_object_set_keys, js_string_from_bytes,
 };
-use rusqlite::{ffi, types::Value as SqliteValue, Connection};
+use rusqlite::{Connection, ffi, types::Value as SqliteValue};
 use std::collections::HashMap;
 use std::ffi::{CStr, CString};
 use std::os::raw::c_int;

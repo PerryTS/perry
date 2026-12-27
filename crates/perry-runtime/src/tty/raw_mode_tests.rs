@@ -1,4 +1,4 @@
-use super::{set_fd_raw_mode, RAW_MODE_SAVED};
+use super::{RAW_MODE_SAVED, set_fd_raw_mode};
 use std::fs::File;
 use std::io::{Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd};

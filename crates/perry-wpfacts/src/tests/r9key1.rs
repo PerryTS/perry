@@ -22,7 +22,7 @@
 //! String operands. K1 KEEP unknown String operand stays any. K2 KEEP a
 //! set of two keys, one absent: the present member only.
 
-use super::key2::{recv, v, PARSE_BIND, TRACK_RE};
+use super::key2::{PARSE_BIND, TRACK_RE, recv, v};
 use super::*;
 
 fn held_unsummarized(src: &str) -> bool {

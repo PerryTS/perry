@@ -36,8 +36,8 @@
 //! mutation (`publish_primary`), so there is no pairing to get wrong.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 use crate::agent::{AgentId, PRIMARY_AGENT};

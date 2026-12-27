@@ -6,7 +6,7 @@ fn main() {
     use objc2_app_kit::{NSApplication, NSButton, NSView, NSWindow};
     use objc2_foundation::MainThreadMarker;
     use perry_ffi::JsThis;
-    use perry_runtime::closure::{js_closure_alloc, ClosureHeader};
+    use perry_runtime::closure::{ClosureHeader, js_closure_alloc};
     use perry_ui_macos::{app, window};
     use std::cell::Cell;
 

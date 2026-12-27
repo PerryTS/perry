@@ -3,8 +3,8 @@
 //! (Spanish `y` → `e` before /i/, `o` → `u` before /o/, Hebrew `ו` before
 //! non-Hebrew text).
 
-use icu_list::options::{ListFormatterOptions, ListLength};
 use icu_list::ListFormatter;
+use icu_list::options::{ListFormatterOptions, ListLength};
 use writeable::{Part, PartsWrite, Writeable};
 
 struct Sink {
