@@ -1140,7 +1140,7 @@ fn object_array_numeric_write_slots(
     // handle is sufficient; requiring INTERNED here made eligibility depend
     // accidentally on whether some unrelated site had interned the same name.
     let decode_key = |boxed: f64| -> Option<*const crate::StringHeader> {
-        let bits = boxed.to_bits();
+        let bits = crate::value::flat_string_bits(boxed.to_bits());
         if !crate::value::is_heap_string_bits(bits) {
             return None;
         }

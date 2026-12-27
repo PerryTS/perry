@@ -129,6 +129,7 @@ pub(crate) fn boxed_primitive_source(value: f64, bits: u64) -> bool {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_array_from_value(boxed: f64) -> *mut ArrayHeader {
+    let boxed = crate::value::flat_string_value(boxed);
     let bits = boxed.to_bits();
     if bits == TAG_UNDEFINED {
         throw_not_iterable("undefined");

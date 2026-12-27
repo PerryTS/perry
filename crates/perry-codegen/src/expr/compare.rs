@@ -6,6 +6,9 @@
 
 #[path = "compare_typeof_object.rs"]
 mod typeof_object;
+use super::nanbox_inline::{
+    emit_is_growing_string, emit_is_inline_string, may_equal_growing_string,
+};
 use typeof_object::lower_typeof_object_inline;
 
 #[path = "compare_chain.rs"]
@@ -309,6 +312,8 @@ pub(crate) fn lower_string_literal_strict_eq_with_others(
     let bl_idx = (n >= 2 && !words).then(|| ctx.new_block("streqlit.bl"));
     let bm_idx = (n == 3).then(|| ctx.new_block("streqlit.bm"));
     let slow_idx = (n > 16).then(|| ctx.new_cold_block("streqlit.slow"));
+    let growing_idx =
+        may_equal_growing_string(n).then(|| ctx.new_cold_block("streqlit.growing.test"));
     let true_idx = ctx.new_block("streqlit.true");
     let false_idx = ctx.new_block("streqlit.false");
     let merge_idx = ctx.new_block("streqlit.merge");
@@ -372,6 +377,7 @@ pub(crate) fn lower_string_literal_strict_eq_with_others(
     // or tiny payload is not a dereferenceable header.
     let hp_ok = ctx.block().icmp_ugt(I64, &hp, "4095");
     let heap_ok = ctx.block().and(I1, &is_heap, &hp_ok);
+    let not_heap_l = growing_idx.map_or_else(|| false_l.clone(), |i| ctx.block_label(i));
     // A literal the pool atomises (non-empty UTF-8 of at most
     // `INTERN_MAX_BYTE_LEN` bytes, `js_string_pool_atom`) IS the one property
     // atom of its spelling in this agent. A heap string that is also a
@@ -385,7 +391,7 @@ pub(crate) fn lower_string_literal_strict_eq_with_others(
     if atom_lit {
         let atom_idx = ctx.new_block("streqlit.atom");
         let atom_l = ctx.block_label(atom_idx);
-        ctx.block().cond_br(&heap_ok, &atom_l, &false_l);
+        ctx.block().cond_br(&heap_ok, &atom_l, &not_heap_l);
         ctx.current_block = atom_idx;
         let hdr = ctx.block().inttoptr(I64, &hp);
         let flags_ptr = ctx
@@ -396,7 +402,7 @@ pub(crate) fn lower_string_literal_strict_eq_with_others(
         let is_atom = ctx.block().icmp_ne(I32, &atom_bit, "0");
         ctx.block().cond_br(&is_atom, &false_l, &len_l);
     } else {
-        ctx.block().cond_br(&heap_ok, &len_l, &false_l);
+        ctx.block().cond_br(&heap_ok, &len_l, &not_heap_l);
     }
 
     // `byte_len` is the pool's `value.len()`, hence a compile-time constant.
@@ -497,6 +503,23 @@ pub(crate) fn lower_string_literal_strict_eq_with_others(
         ctx.block().br(&merge_l);
         (bit, pred)
     });
+    let growing_arm = growing_idx.map(|idx| {
+        ctx.current_block = idx;
+        let growing = emit_is_growing_string(ctx.block(), &bits);
+        let call_idx = ctx.new_cold_block("streqlit.growing");
+        let call_l = ctx.block_label(call_idx);
+        ctx.block().cond_br(&growing, &call_l, &false_l);
+        ctx.current_block = call_idx;
+        let res = ctx.block().call(
+            I32,
+            "js_string_equals_value",
+            &[(DOUBLE, val), (DOUBLE, &lit_box)],
+        );
+        let bit = ctx.block().icmp_ne(I32, &res, "0");
+        let pred = ctx.block().label.clone();
+        ctx.block().br(&merge_l);
+        (bit, pred)
+    });
 
     ctx.current_block = true_idx;
     let true_pred = ctx.block().label.clone();
@@ -507,7 +530,7 @@ pub(crate) fn lower_string_literal_strict_eq_with_others(
 
     ctx.current_block = merge_idx;
     let mut incoming: Vec<(&str, &str)> = vec![("true", &true_pred), ("false", &false_pred)];
-    if let Some((bit, pred)) = slow_arm.as_ref() {
+    for (bit, pred) in slow_arm.iter().chain(&growing_arm) {
         incoming.push((bit, pred));
     }
     ctx.block().phi(I1, &incoming)
@@ -934,7 +957,14 @@ fn lower_strict_eq_inline_any(
         ctx.current_block = rest_idx;
     }
     let may_equal = emit_strict_eq_needs_helper(ctx, &l_tag, &r_tag);
-    ctx.block().cond_br(&may_equal, &slow_l, &false_l);
+    // Two growing strings. It is asked last: against a heap string the test
+    // above already said yes, and an inline string never equals one.
+    let growing_idx = ctx.new_block("stricteq.growing");
+    let growing_l = ctx.block_label(growing_idx);
+    ctx.block().cond_br(&may_equal, &slow_l, &growing_l);
+    ctx.current_block = growing_idx;
+    let growing = emit_is_growing_string(ctx.block(), &l_bits);
+    ctx.block().cond_br(&growing, &slow_l, &false_l);
 
     ctx.current_block = slow_idx;
     let slow_res = ctx
@@ -1336,12 +1366,9 @@ fn lower_string_strict_eq_inline(
     };
 
     ctx.current_block = sso_idx;
-    let l_sso = ctx
-        .block()
-        .icmp_eq(I64, &l_tag, crate::nanbox::SHORT_STRING_TAG_TOP16_I64);
-    let r_sso = ctx
-        .block()
-        .icmp_eq(I64, &r_tag, crate::nanbox::SHORT_STRING_TAG_TOP16_I64);
+    // A growing string is neither, so every pair with one takes the boxed arm.
+    let l_sso = emit_is_inline_string(ctx.block(), &l_bits);
+    let r_sso = emit_is_inline_string(ctx.block(), &r_bits);
     let both_sso = ctx.block().and(I1, &l_sso, &r_sso);
     let mixed_idx = ctx.new_block("streq.mixed");
     let mixed_len_idx = ctx.new_block("streq.mixed.len");

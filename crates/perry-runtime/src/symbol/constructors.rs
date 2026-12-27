@@ -17,7 +17,7 @@ pub unsafe extern "C" fn js_symbol_new_empty() -> f64 {
 /// `description_f64` is a NaN-boxed string JSValue.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_symbol_new(description_f64: f64) -> f64 {
-    let bits = description_f64.to_bits();
+    let bits = crate::value::flat_string_bits(description_f64.to_bits());
     let desc_ptr: *mut StringHeader = if bits == TAG_UNDEFINED {
         // `Symbol()` — no description.
         std::ptr::null_mut()
@@ -41,7 +41,7 @@ pub unsafe extern "C" fn js_symbol_new(description_f64: f64) -> f64 {
 /// symbol, or create and register a new one.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_symbol_for(key_f64: f64) -> f64 {
-    let bits = key_f64.to_bits();
+    let bits = crate::value::flat_string_bits(key_f64.to_bits());
     // Resolve the registry key string. Spec step 1 (sec-symbol.for):
     // `key = ToString(key)`. A NaN-boxed heap string is used directly, as is a
     // raw StringHeader pointer from legacy callsites; every other value is

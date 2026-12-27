@@ -36,7 +36,8 @@ impl Kind {
             if !value.is_string() {
                 return None;
             }
-            return self.prove_raw((value.bits() & POINTER_MASK) as usize);
+            return self
+                .prove_raw((crate::value::flat_string_bits(value.bits()) & POINTER_MASK) as usize);
         }
         // Honest pointers: a POINTER_TAG word names a GC-headed object, so
         // the kind is one header byte; no allocator admission precedes it.

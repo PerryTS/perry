@@ -370,20 +370,19 @@ impl CopyingPointerSet {
     }
 
     #[inline]
-    pub(super) fn decode_bits(&self, bits: u64) -> Option<(usize, bool, u64)> {
-        let tag = bits & TAG_MASK;
+    pub(super) fn decode_bits(&self, bits: u64) -> Option<(usize, bool)> {
         if crate::value::is_heap_ref_bits(bits) {
-            let addr = (bits & POINTER_MASK) as usize;
-            return (addr != 0).then_some((addr, true, tag));
+            let addr = crate::value::heap_ref_addr(bits);
+            return (addr != 0).then_some((addr, true));
         }
-        if tag >= 0x7FF8_0000_0000_0000 {
+        if bits >= 0x7FF8_0000_0000_0000 {
             return None;
         }
         if !Self::raw_pointer_candidate(bits) {
             return None;
         }
         let addr = bits as usize;
-        self.classify(addr).map(|_| (addr, false, 0))
+        self.classify(addr).map(|_| (addr, false))
     }
 
     #[inline]
@@ -391,9 +390,8 @@ impl CopyingPointerSet {
         &self,
         bits: u64,
     ) -> Result<Option<(usize, CopyingPointer)>, CopiedMinorFallbackReason> {
-        let tag = bits & TAG_MASK;
         if crate::value::is_heap_ref_bits(bits) {
-            let addr = (bits & POINTER_MASK) as usize;
+            let addr = crate::value::heap_ref_addr(bits);
             if addr == 0 {
                 return Ok(None);
             }
@@ -401,7 +399,7 @@ impl CopyingPointerSet {
                 .classify_for_preflight(addr, true)
                 .map(|ptr| ptr.map(|ptr| (addr, ptr)));
         }
-        if tag >= 0x7FF8_0000_0000_0000 || !Self::raw_pointer_candidate(bits) {
+        if bits >= 0x7FF8_0000_0000_0000 || !Self::raw_pointer_candidate(bits) {
             return Ok(None);
         }
         let addr = bits as usize;

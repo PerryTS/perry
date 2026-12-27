@@ -108,14 +108,10 @@ pub(super) fn run_native_stack_scan() {
         }
 
         // Try decoding as a NaN-boxed pointer. Perry uses several tags:
-        // POINTER_TAG (0x7FFD) for objects/arrays, STRING_TAG (0x7FFF) for
-        // heap strings, BIGINT_TAG for bigints. All encode the pointer in the
-        // lower 48 bits.
-        let nanboxed_addr = word & 0x0000_FFFF_FFFF_FFFF;
-        let tag = word & 0xFFFF_0000_0000_0000;
-        if tag == 0x7FFD_0000_0000_0000      // POINTER_TAG
-            || crate::value::is_heap_string_bits(word)
-        {
+        // POINTER_TAG for objects/arrays, STRING_TAG for heap strings,
+        // BIGINT_TAG for bigints, GROWING_STRING_TAG for a growing string.
+        if crate::value::is_heap_ref_bits(word) {
+            let nanboxed_addr = crate::value::heap_ref_addr(word) as u64;
             if let Some(slot) = check_word_as_heap_pointer(nanboxed_addr, addr) {
                 offenders.push(slot);
             }

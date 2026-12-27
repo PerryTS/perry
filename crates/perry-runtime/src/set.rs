@@ -424,13 +424,16 @@ fn normalize_zero(value: f64) -> f64 {
     }
     if value == 0.0 {
         0.0
-    } else if value.is_nan() && crate::value::JSValue::from_bits(value.to_bits()).is_number() {
+    } else if !value.is_nan() {
+        value
+    } else if crate::value::JSValue::from_bits(value.to_bits()).is_number() {
         // SameValueZero treats every NaN as the same value (23.2.3.x).
         // Canonicalize genuine number NaNs only — `is_number()` excludes
         // NaN-boxed tagged values (objects/strings/bigints).
         f64::NAN
     } else {
-        value
+        // A stored key is never a growing string.
+        crate::value::flat_string_value(value)
     }
 }
 

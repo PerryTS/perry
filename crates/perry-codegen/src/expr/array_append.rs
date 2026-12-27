@@ -333,9 +333,9 @@ fn emit_plain_layout_transition(
     let object = blk.icmp_eq(I64, &top, crate::nanbox::POINTER_TAG_TOP16_I64);
     // Emitted inline for speed; `value/string_word.rs` is the runtime's copy.
     let string = blk.icmp_eq(I64, &top, crate::nanbox::STRING_TAG_TOP16_I64);
-    let bigint = blk.icmp_eq(I64, &top, crate::nanbox::BIGINT_TAG_TOP16_I64);
+    let growing_or_bigint = super::nanbox_inline::emit_is_growing_string_or_bigint(blk, &bits);
     let tagged = blk.or(I1, &object, &string);
-    let tagged = blk.or(I1, &tagged, &bigint);
+    let tagged = blk.or(I1, &tagged, &growing_or_bigint);
     let payload = blk.and(I64, &bits, crate::nanbox::POINTER_MASK_I64);
     let nonnull = blk.icmp_ne(I64, &payload, "0");
     let tagged_pointer = blk.and(I1, &tagged, &nonnull);

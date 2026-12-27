@@ -87,7 +87,7 @@ unsafe fn emit<const VALIDATE: bool>(
         if key_bits == crate::value::TAG_HOLE || is_symbol_value(key_bits) {
             continue;
         }
-        let bits = *fields.add(f);
+        let bits = crate::value::flat_string_bits(*fields.add(f));
         if VALIDATE && !field_is_primitive(bits) {
             buf.truncate(saved_len);
             return false;

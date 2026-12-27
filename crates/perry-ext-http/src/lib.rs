@@ -532,7 +532,9 @@ unsafe fn extract_string_value(val_f64: f64) -> Option<String> {
             // Inline SSO string (#11519).
             return JsValue::from_bits(bits).to_owned_string();
         }
-        let ptr: *const StringHeader = if JsValue::from_bits(bits).is_string() || upper == 0x7FFD {
+        let ptr: *const StringHeader = if JsValue::from_bits(bits).is_string() {
+            JsValue::from_bits(bits).as_string_ptr()
+        } else if upper == 0x7FFD {
             (bits & PTR_MASK) as *const StringHeader
         } else if upper == 0 && bits >= 0x10000 {
             bits as *const StringHeader

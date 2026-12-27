@@ -180,7 +180,9 @@ pub(super) unsafe fn scalar_piece(bits: u64) -> Option<Piece> {
         _ => {}
     }
     match bits & crate::value::TAG_MASK {
-        _ if crate::value::is_string_bits(bits) => return string_piece(bits),
+        _ if crate::value::is_string_bits(bits) => {
+            return string_piece(crate::value::flat_string_bits(bits))
+        }
         POINTER_TAG | BIGINT_TAG | crate::value::HANDLE_TAG => return None,
         _ => {}
     }

@@ -67,7 +67,7 @@ pub(super) unsafe fn emit_validated(arr: *const crate::ArrayHeader, buf: &mut St
     }
     buf.push('[');
     for (i, &value) in elements.iter().enumerate() {
-        let bits = value.to_bits();
+        let bits = crate::value::flat_string_bits(value.to_bits());
         if i != 0 {
             buf.push(',');
         }

@@ -121,8 +121,7 @@ impl ConstructionArray {
         // finish_layout installs the aggregate before publication or growth.
         slot.write(value);
         let tag = value.bits() & crate::value::TAG_MASK;
-        let pointer =
-            tag == crate::value::POINTER_TAG || crate::value::is_heap_string_bits(value.bits());
+        let pointer = tag == crate::value::POINTER_TAG || value.is_string();
         self.any_pointer |= pointer;
         self.all_pointers &= pointer;
         self.all_numbers &= value.is_number();

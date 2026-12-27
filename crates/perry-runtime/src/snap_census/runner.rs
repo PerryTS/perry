@@ -5599,6 +5599,7 @@ pub(super) fn style_bit(bit: bool, tty: bool, depth: u8) {
 
 /// The text of a string value (heap or inline), or None.
 fn string_text(bits: u64) -> Option<String> {
+    let bits = crate::value::flat_string_bits(bits);
     let v = crate::value::JSValue::from_bits(bits);
     if v.is_short_string() {
         let mut buf = [0u8; crate::value::SHORT_STRING_MAX_LEN];

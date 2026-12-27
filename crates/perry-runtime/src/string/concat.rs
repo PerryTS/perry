@@ -195,6 +195,7 @@ fn concat_string_part(
     value: f64,
     scratch: &mut [u8; crate::value::SHORT_STRING_MAX_LEN],
 ) -> Option<ConcatPart> {
+    let value = crate::value::flat_string_value(value);
     let (data, len, ascii) = str_bytes_ascii_from_jsvalue(value, scratch)?;
     let value = crate::value::JSValue::from_bits(value.to_bits());
     if value.is_string() && !value.as_string_ptr().is_null() {
@@ -253,6 +254,9 @@ pub extern "C" fn js_string_concat_box(l_value: f64, r_value: f64) -> f64 {
         if let Some(joined) = super::short_pair::concat_short_pair(l_value, r_value) {
             return joined;
         }
+    }
+    if let Some(joined) = super::growing::switched_append(l_value, r_value) {
+        return joined;
     }
     concat_box_general(l_value, r_value)
 }
@@ -1041,6 +1045,11 @@ fn concat_formatted_number(
 /// `utf16_len` soundness reason as `js_string_concat_box`'s SSO arm.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_string_concat_value_box(prefix: *const StringHeader, value: f64) -> f64 {
+    super::growing::switched(concat_value_box(prefix, value))
+}
+
+#[inline(always)]
+fn concat_value_box(prefix: *const StringHeader, value: f64) -> f64 {
     // Ordered integer bounds reject NaN-boxed values and avoid validating a
     // prefix when the number cannot fit the formatter's SSO range.
     if (-9_999.0..=99_999.0).contains(&value)
@@ -1595,7 +1604,7 @@ fn concat_chain_sized<const MAX_PARTS: usize>(parts: *const f64, n: usize) -> *m
 
         // SHORT_STRING_TAG = 0x7FF9 — payload encoded inline. Materialize
         // through the slow path (rare in hot loops).
-        if crate::value::is_short_string_bits(bits) {
+        if crate::value::is_string_bits(bits) {
             let s = crate::value::js_jsvalue_to_string(value);
             if is_valid_string_ptr(s) {
                 let blen = unsafe { (*s).byte_len };
@@ -1841,7 +1850,7 @@ pub unsafe extern "C" fn js_string_add_value(l_value: f64, r_value: f64) -> f64 
     if crate::value::JSValue::from_bits(l_value.to_bits()).is_any_string() {
         let handle = string_handle_of(l_value);
         let out = js_string_concat_value(handle, r_value);
-        return crate::value::js_nanbox_string(out as i64);
+        return super::growing::switched(crate::value::js_nanbox_string(out as i64));
     }
     crate::value::js_dynamic_string_or_number_add(l_value, r_value)
 }
@@ -1853,7 +1862,7 @@ pub unsafe extern "C" fn js_value_add_string(l_value: f64, r_value: f64) -> f64 
     if crate::value::JSValue::from_bits(r_value.to_bits()).is_any_string() {
         let handle = string_handle_of(r_value);
         let out = js_value_concat_string(l_value, handle);
-        return crate::value::js_nanbox_string(out as i64);
+        return super::growing::switched(crate::value::js_nanbox_string(out as i64));
     }
     crate::value::js_dynamic_string_or_number_add(l_value, r_value)
 }

@@ -309,6 +309,7 @@ unsafe fn emit_number(value: f64, buf: &mut String) {
 }
 
 unsafe fn emit_primitive(bits: u64, buf: &mut String) {
+    let bits = crate::value::flat_string_bits(bits);
     match bits {
         TAG_NULL => buf.push_str("null"),
         TAG_TRUE => buf.push_str("true"),

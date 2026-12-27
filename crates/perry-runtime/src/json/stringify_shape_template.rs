@@ -488,7 +488,7 @@ pub(crate) unsafe fn try_emit_shape_element(
             let Some(at) = position(f, moved) else {
                 continue;
             };
-            let fb = field_bits_at(at);
+            let fb = crate::value::flat_string_bits(field_bits_at(at));
             let field_val = f64::from_bits(fb);
             // UNDEFINED desyncs comma placement → roll back and let the
             // slow object path emit this element correctly.
@@ -603,7 +603,7 @@ pub(crate) unsafe fn try_emit_shape_element(
             continue;
         };
         buf.push_str(&prefixes[f]);
-        let fb = field_bits_at(at);
+        let fb = crate::value::flat_string_bits(field_bits_at(at));
         let field_val = f64::from_bits(fb);
         let vtag = fb & 0xFFFF_0000_0000_0000;
         if fb == TAG_NULL {

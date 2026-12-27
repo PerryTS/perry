@@ -443,7 +443,7 @@ fn value_tag(bits: u64) -> u16 {
 
 fn value_pointer(bits: u64) -> usize {
     if crate::value::is_heap_ref_bits(bits) {
-        (bits & POINTER_MASK) as usize
+        crate::value::heap_ref_addr(bits)
     } else {
         0
     }
@@ -737,10 +737,10 @@ fn normalize_raw_object_addr(bits: u64) -> usize {
         if !crate::value::is_heap_ref_bits(bits) {
             return 0;
         }
-        bits & POINTER_MASK
+        crate::value::heap_ref_addr(bits)
     } else {
-        bits
-    } as usize;
+        bits as usize
+    };
     // Native module registry handles are carried as small raw values in several
     // dispatch paths. They are not GC objects, and probing `addr - header_size`
     // for them can fault before the generic native-handle dispatcher runs.

@@ -888,7 +888,8 @@ pub(crate) fn emit_jsvalue_slot_store_on_block(
 /// that, and `nanbox::inline_pointer_bearing_top16_set_covers_every_heap_tag`
 /// pins the comparand set against the tag constants.
 pub(crate) fn emit_may_carry_heap_pointer_check(blk: &mut LlBlock, value_bits: &str) -> String {
-    use crate::nanbox::{BIGINT_TAG_TOP16_I64, POINTER_TAG_TOP16_I64, STRING_TAG_TOP16_I64};
+    use super::nanbox_inline::emit_is_growing_string_or_bigint;
+    use crate::nanbox::{POINTER_TAG_TOP16_I64, STRING_TAG_TOP16_I64};
     // `layout_pointer_bearing_bits`' floor (`0x1000`), the lower of the two.
     const BARE_HEAP_ADDR_FLOOR_I64: &str = "4096";
     let top16 = blk.lshr(I64, value_bits, "48");
@@ -898,9 +899,9 @@ pub(crate) fn emit_may_carry_heap_pointer_check(blk: &mut LlBlock, value_bits: &
     let is_pointer_tag = blk.icmp_eq(I64, &top16, POINTER_TAG_TOP16_I64);
     // Emitted inline for speed; `value/string_word.rs` is the runtime's copy.
     let is_string_tag = blk.icmp_eq(I64, &top16, STRING_TAG_TOP16_I64);
-    let is_bigint_tag = blk.icmp_eq(I64, &top16, BIGINT_TAG_TOP16_I64);
+    let is_growing_or_bigint = emit_is_growing_string_or_bigint(blk, value_bits);
     let tagged = blk.or(I1, &is_pointer_tag, &is_string_tag);
-    let tagged = blk.or(I1, &tagged, &is_bigint_tag);
+    let tagged = blk.or(I1, &tagged, &is_growing_or_bigint);
     blk.or(I1, &tagged, &is_raw_addr)
 }
 
@@ -914,15 +915,14 @@ pub(crate) fn emit_may_carry_heap_pointer_check(blk: &mut LlBlock, value_bits: &
 /// only when the runtime itself would return without acting, so the answer
 /// must match the runtime on every input.
 pub(crate) fn emit_layout_pointer_bearing_check(blk: &mut LlBlock, value_bits: &str) -> String {
-    use crate::nanbox::{
-        BIGINT_TAG_TOP16_I64, POINTER_MASK_I64, POINTER_TAG_TOP16_I64, STRING_TAG_TOP16_I64,
-    };
+    use super::nanbox_inline::emit_is_growing_string_or_bigint;
+    use crate::nanbox::{POINTER_MASK_I64, POINTER_TAG_TOP16_I64, STRING_TAG_TOP16_I64};
     let top16 = blk.lshr(I64, value_bits, "48");
     let is_pointer_tag = blk.icmp_eq(I64, &top16, POINTER_TAG_TOP16_I64);
     let is_string_tag = blk.icmp_eq(I64, &top16, STRING_TAG_TOP16_I64);
-    let is_bigint_tag = blk.icmp_eq(I64, &top16, BIGINT_TAG_TOP16_I64);
+    let is_growing_or_bigint = emit_is_growing_string_or_bigint(blk, value_bits);
     let tagged = blk.or(I1, &is_pointer_tag, &is_string_tag);
-    let tagged = blk.or(I1, &tagged, &is_bigint_tag);
+    let tagged = blk.or(I1, &tagged, &is_growing_or_bigint);
     let payload = blk.and(I64, value_bits, POINTER_MASK_I64);
     let payload_nonzero = blk.icmp_ne(I64, &payload, "0");
     let above_floor = blk.icmp_uge(I64, value_bits, "4096");

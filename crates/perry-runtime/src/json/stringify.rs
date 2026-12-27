@@ -493,6 +493,7 @@ pub(crate) unsafe fn stringify_value(value: f64, type_hint: u32, buf: &mut Strin
         return;
     }
 
+    let bits = crate::value::flat_string_bits(bits);
     let tag = bits & 0xFFFF_0000_0000_0000;
     if crate::value::is_heap_string_bits(bits) {
         let str_ptr = (bits & POINTER_MASK) as *const StringHeader;
@@ -804,6 +805,7 @@ pub(crate) unsafe fn stringify_value_depth(
         return;
     }
 
+    let bits = crate::value::flat_string_bits(bits);
     let tag = bits & 0xFFFF_0000_0000_0000;
     if crate::value::is_heap_string_bits(bits) {
         let str_ptr = (bits & POINTER_MASK) as *const StringHeader;
@@ -1189,7 +1191,7 @@ pub(crate) unsafe fn stringify_array_depth(ptr: *const u8, buf: &mut String, dep
             buf.push(',');
         }
         let elem = array.get(i);
-        let elem_bits = elem.to_bits();
+        let elem_bits = crate::value::flat_string_bits(elem.to_bits());
         let elem_tag = elem_bits & 0xFFFF_0000_0000_0000;
 
         if elem_bits == TAG_UNDEFINED {

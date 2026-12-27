@@ -73,10 +73,10 @@ fn boolean(b: bool) -> f64 {
     f64::from_bits(JSValue::bool(b).bits())
 }
 
-/// A heap string's header (one mask, no allocation), or `None`.
+/// A heap string's header (one mask, no collection), or `None`.
 #[inline(always)]
 fn heap_string(v: f64) -> Option<*const StringHeader> {
-    let bits = v.to_bits();
+    let bits = crate::value::flat_string_bits(v.to_bits());
     crate::value::is_heap_string_bits(bits).then_some((bits & POINTER_MASK) as *const StringHeader)
 }
 

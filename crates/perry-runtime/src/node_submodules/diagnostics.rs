@@ -324,7 +324,7 @@ pub(crate) fn boxed_ptr<T>(p: *const T) -> f64 {
 }
 
 pub(crate) fn decode_string_value(value: f64) -> Option<String> {
-    let bits = value.to_bits();
+    let bits = crate::value::flat_string_bits(value.to_bits());
     if crate::value::is_short_string_bits(bits) {
         let js = crate::value::JSValue::from_bits(bits);
         let mut buf = [0u8; crate::value::SHORT_STRING_MAX_LEN];

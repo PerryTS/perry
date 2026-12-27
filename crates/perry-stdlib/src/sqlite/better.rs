@@ -218,7 +218,7 @@ pub(crate) unsafe fn params_from_array(
 
     for i in 0..len {
         let val = *elements.add(i);
-        let bits = val.to_bits();
+        let bits = perry_runtime::value::flat_string_bits(val.to_bits());
 
         const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
         const TAG_NULL: u64 = 0x7FFC_0000_0000_0002;

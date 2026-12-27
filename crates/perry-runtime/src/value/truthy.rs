@@ -82,6 +82,10 @@ pub extern "C" fn js_is_truthy(value: f64) -> i32 {
         let (len, _) = short_string_parts(bits);
         return if len == 0 { 0 } else { 1 };
     }
+    // A growing string is never empty.
+    if is_growing_string_bits(bits) {
+        return 1;
+    }
 
     // A word with clear top 16 bits is a Number (a denormal double, or +0),
     // never a string: a string is a STRING_TAG or SHORT_STRING_TAG value. (A

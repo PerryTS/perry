@@ -116,6 +116,7 @@ mod base64_codec;
 mod char_ops;
 mod compare;
 mod compare_value_eq;
+pub(crate) mod growing;
 #[cfg(test)]
 pub(crate) use compare::test_key_byte_reads;
 pub(crate) mod concat;

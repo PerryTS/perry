@@ -186,7 +186,7 @@ pub(super) unsafe fn try_emit_with_live(
             super::stringify_primitive_array::emit_validated(arr, buf);
             continue;
         }
-        let bits = values[i].assume_init();
+        let bits = crate::value::flat_string_bits(values[i].assume_init());
         match bits {
             TAG_NULL => buf.push_str("null"),
             TAG_TRUE => buf.push_str("true"),
