@@ -9,6 +9,10 @@
 //! static elements finish. A read of the class that can run before the binding
 //! carries a `tdz_check` of it, except in the bracketed statements and the
 //! class body, which read the inner binding. Decorators run after the binding.
+//! A class nested in a function reads its superclass where the function
+//! evaluates it: a `ClassExprFresh` or the `new` of a class expression stands
+//! there, or, for a definition that runs once and leaves no expression, a
+//! [`heritage`] marker.
 //! Markers no check names are removed ([`strip_unused_markers`]), so a module
 //! with no such read keeps exactly the HIR it had.
 //!
@@ -28,6 +32,7 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
+use crate::collection_walk::each_list;
 use crate::ir::*;
 use crate::tdz_check;
 use crate::types::{LocalId, Type};
@@ -40,6 +45,9 @@ pub const CLASS_BINDING_PREFIX: &str = "__perry_class_binding_";
 
 /// Prefix of the statement that starts a class declaration's evaluation.
 const CLASS_START_PREFIX: &str = "__perry_class_start_";
+
+/// Prefix of the statement a nested class reads its superclass at.
+const CLASS_HERITAGE_PREFIX: &str = "__perry_class_heritage_";
 
 /// The marker binding's name for class `class`.
 pub fn binding_name(class: &str) -> String {
@@ -76,6 +84,39 @@ pub(crate) fn marker(id: LocalId, class: &str, byte_offset: u32) -> Stmt {
         mutable: false,
         init: Some(Expr::Bool(true)),
     }
+}
+
+/// The statement that stands where a nested class declaration evaluates its
+/// superclass `parent`, which lowering resolved to a class by name.
+pub(crate) fn heritage(id: LocalId, parent: &str, byte_offset: u32) -> Stmt {
+    Stmt::Let {
+        lexical: true,
+        byte_offset,
+        id,
+        name: format!("{CLASS_HERITAGE_PREFIX}{parent}"),
+        ty: Type::Boolean,
+        mutable: false,
+        init: Some(Expr::Bool(true)),
+    }
+}
+
+/// The superclass a [`heritage`] marker stands for.
+fn heritage_parent(stmt: &Stmt) -> Option<&str> {
+    match stmt {
+        Stmt::Let { name, .. } => name.strip_prefix(CLASS_HERITAGE_PREFIX),
+        _ => None,
+    }
+}
+
+/// Class -> the superclass its definition reads by name alone: no expression
+/// of the class holds that read.
+fn named_parents(module: &Module) -> HashMap<String, String> {
+    module
+        .classes
+        .iter()
+        .filter(|class| class.extends_expr.is_none() && class.native_extends.is_none())
+        .filter_map(|class| Some((class.name.clone(), class.extends_name.clone()?)))
+        .collect()
 }
 
 /// `(init index, binding id, class name)` of every marker in `module`.
@@ -152,8 +193,10 @@ pub fn apply_local(module: &mut Module, in_cycle: bool) {
         .into_iter()
         .filter_map(|(class, start)| Some((start, positions.get(&class).copied()?, class)))
         .collect();
+    let parents = named_parents(module);
     let guard = |threshold: usize, own: Option<String>| Local {
         decl: &decl,
+        parents: &parents,
         threshold,
         own,
     };
@@ -226,11 +269,13 @@ pub fn guard_imported(module: &mut Module, reads: &[(ImportedClassRead, String)]
         return;
     }
     let temps = namespace_temps(module, reads);
+    let parents = named_parents(module);
     rw_module(
         module,
         &Imported {
             reads,
             temps: &temps,
+            parents: &parents,
             own: None,
         },
     );
@@ -243,6 +288,7 @@ pub fn guard_own_classes(module: &mut Module, reads: &[(ImportedClassRead, Strin
         return;
     }
     let temps = namespace_temps(module, reads);
+    let parents = named_parents(module);
     let ids: HashMap<String, LocalId> = markers(module)
         .into_iter()
         .map(|(_, id, class)| (class, id))
@@ -252,6 +298,7 @@ pub fn guard_own_classes(module: &mut Module, reads: &[(ImportedClassRead, Strin
         &Imported {
             reads,
             temps: &temps,
+            parents: &parents,
             own: Some(&ids),
         },
     );
@@ -290,8 +337,18 @@ fn namespace_temps(
     found.found.into_inner()
 }
 
-/// Removes every start marker and every binding no check names.
+/// Removes every start marker, every binding no check names and every
+/// superclass marker that no check took the place of.
 pub fn strip_unused_markers(module: &mut Module) {
+    if module
+        .classes
+        .iter()
+        .any(|class| class.is_nested && class.extends_name.is_some())
+    {
+        each_list(module, &mut |list| {
+            list.retain(|stmt| heritage_parent(stmt).is_none());
+        });
+    }
     let checked = tdz_check::checked_ids(module);
     let exported: HashSet<String> = module
         .exports
@@ -346,9 +403,46 @@ impl Guard for NamespaceTemps<'_> {
     }
 }
 
-/// The class an expression reads by name.
-fn class_named(expr: &Expr) -> Option<&str> {
+/// Whether class `name` is one that `lower_new_non_ident` registers for the
+/// class expression it constructs.
+fn is_defined_in_place(name: &str) -> bool {
+    name.starts_with("__anon_class_")
+}
+
+/// Whether `expr` evaluates a computed member name of class `class`.
+fn evaluates_name(expr: &Expr, class: &str) -> bool {
+    matches!(expr, Expr::StaticFieldSet { class_name, .. }
+        | Expr::RegisterClassComputedMethod { class_name, .. }
+        | Expr::RegisterClassComputedAccessor { class_name, .. } if class_name == class)
+}
+
+/// The class an expression reads by name. `parents`: see [`named_parents`].
+fn class_named<'a>(expr: &'a Expr, parents: &'a HashMap<String, String>) -> Option<&'a str> {
     match expr {
+        // The definition reads the superclass before anything else.
+        Expr::ClassExprFresh {
+            template,
+            evaluated_parent: None,
+            ..
+        } => parents.get(template).map(String::as_str),
+        // So does `new (class extends C {})()`, which is one `New` or, after
+        // its computed names, the last of a sequence (which has its own check
+        // by now, after the names).
+        Expr::New { class_name, .. } if is_defined_in_place(class_name) => {
+            parents.get(class_name).map(String::as_str)
+        }
+        Expr::Sequence(parts) => {
+            let (last, names) = parts.split_last()?;
+            match tdz_check::without_checks(last) {
+                new @ Expr::New { class_name, .. }
+                    if is_defined_in_place(class_name)
+                        && names.iter().all(|name| evaluates_name(name, class_name)) =>
+                {
+                    class_named(new, parents)
+                }
+                _ => None,
+            }
+        }
         Expr::ClassRef(name) | Expr::ExternFuncRef { name, .. } => Some(name),
         Expr::New { class_name, .. }
         | Expr::StaticFieldGet { class_name, .. }
@@ -363,6 +457,7 @@ fn class_named(expr: &Expr) -> Option<&str> {
 
 struct Local<'a> {
     decl: &'a HashMap<String, (usize, LocalId)>,
+    parents: &'a HashMap<String, String>,
     /// A class declared at index `>= threshold` may be uninitialized here.
     threshold: usize,
     /// The class whose own body this is: it reads the inner binding.
@@ -371,7 +466,7 @@ struct Local<'a> {
 
 impl Guard for Local<'_> {
     fn check_for(&self, expr: &Expr) -> Option<Expr> {
-        let class = class_named(expr)?;
+        let class = class_named(expr, self.parents)?;
         if self.own.as_deref() == Some(class) {
             return None;
         }
@@ -384,6 +479,7 @@ struct Imported<'a> {
     reads: &'a [(ImportedClassRead, String)],
     /// Optional-chain temporary -> the namespace it holds.
     temps: &'a HashMap<LocalId, String>,
+    parents: &'a HashMap<String, String>,
     /// The reads name the module's own classes, by marker binding id: the
     /// guard checks the marker, and the paired string is the class.
     own: Option<&'a HashMap<String, LocalId>>,
@@ -392,7 +488,7 @@ struct Imported<'a> {
 impl Imported<'_> {
     /// What `reads` pairs with the read `expr`, if any.
     fn read(&self, expr: &Expr) -> Option<&String> {
-        if let Some(name) = class_named(expr) {
+        if let Some(name) = class_named(expr, self.parents) {
             self.reads.iter().find_map(|(read, binding)| match read {
                 ImportedClassRead::Binding(local) if local == name => Some(binding),
                 _ => None,
@@ -450,6 +546,12 @@ fn rw_stmts(stmts: &mut [Stmt], g: &dyn Guard) {
 }
 
 fn rw_stmt(stmt: &mut Stmt, g: &dyn Guard) {
+    if let Some(parent) = heritage_parent(stmt) {
+        if let Some(check) = g.check_for(&Expr::ClassRef(parent.to_string())) {
+            *stmt = Stmt::Expr(check);
+        }
+        return;
+    }
     match stmt {
         Stmt::Let { init, .. } => {
             if let Some(init) = init {
@@ -614,16 +716,18 @@ fn rw_expr(expr: &mut Expr, g: &dyn Guard) {
     }
 }
 
-/// `(guard, C).p` becomes `(guard, C.p)`, and likewise for a call, `new` or
-/// `instanceof` whose class operand carries the guard: the class operand is
-/// evaluated first, and the access keeps the shape later passes recognize (a
-/// static member read, a static call, a class `instanceof`).
+/// `(guard, C).p` becomes `(guard, C.p)`, and likewise for a call, `new`,
+/// `instanceof` or assignment to a local whose class operand carries the guard:
+/// the class operand is evaluated first, and the access keeps the shape later
+/// passes recognize (a static member read, a static call, a class
+/// `instanceof`).
 fn lift(expr: &mut Expr) {
     let operand = match expr {
         Expr::PropertyGet { object, .. } | Expr::IndexGet { object, .. } => object.as_mut(),
         Expr::Call { callee, .. }
         | Expr::CallSpread { callee, .. }
         | Expr::NewDynamic { callee, .. } => callee.as_mut(),
+        Expr::LocalSet(_, value) => value.as_mut(),
         // An impure left operand runs before the guard, which stays on the class.
         Expr::InstanceOf {
             expr: left,

@@ -1,0 +1,1 @@
+fix(hir): a class inside a function that extends a module-level class throws the ReferenceError when the function runs before the superclass is declared, as in Node. The definition kept only the name of the superclass and never read its binding.

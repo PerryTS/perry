@@ -163,3 +163,60 @@ fn removing_markers_keeps_each_class_on_its_first_statement() {
     assert!(!has_marker(&module));
     assert_eq!(first(&module), before);
 }
+
+#[test]
+fn a_nested_class_reads_its_superclass_where_it_is_evaluated() {
+    // One call from the top level: the definition runs once. Otherwise each
+    // evaluation makes a class.
+    for early in ["make();", "make(); () => make();"] {
+        for body in [
+            "class D extends C {} return D;",
+            "return class extends C {};",
+            "return new (class extends C {})();",
+        ] {
+            let source = |before: &str, after: &str| {
+                format!(
+                    "{before}\nclass C {{}}\n{after}\nfunction make() {{ {body} }}\nexport {{}};"
+                )
+            };
+            let mut module = lower(&source(early, ""));
+            apply_local(&mut module, false);
+            assert_eq!(class_checks(&module), ["C"], "{module:#?}");
+            let mut module = lower(&source("", early));
+            apply_local(&mut module, false);
+            assert!(class_checks(&module).is_empty(), "{module:#?}");
+            strip_unused_markers(&mut module);
+            assert!(!format!("{module:?}").contains("__perry_class_heritage_"));
+        }
+    }
+}
+
+#[test]
+fn a_class_nested_in_its_superclass_reads_the_inner_binding() {
+    let mut module = lower(
+        "class C { static make() { class D extends C {} return D; } static d = C.make(); }\n\
+         export {};",
+    );
+    apply_local(&mut module, true);
+    assert!(class_checks(&module).is_empty(), "{module:#?}");
+}
+
+#[test]
+fn the_superclass_is_read_before_computed_names_and_after_a_comma() {
+    // The names of the class come after the check, the operands of a comma before.
+    for (made, before) in [
+        ("new (class extends C { [key()]() {} })()", false),
+        ("(key(), new (class extends C {})())", true),
+    ] {
+        let mut module = lower(&format!(
+            "make();\nclass C {{}}\nfunction key() {{}}\n\
+             function make() {{ return {made}; }}\nexport {{}};"
+        ));
+        apply_local(&mut module, false);
+        let make = module.functions.iter().find(|f| f.name == "make").unwrap();
+        let body = format!("{:?}", make.body);
+        let check = body.find(tdz_check::TDZ_CHECK).expect("a check");
+        let key = body.find("FuncRef(").expect("a call of key");
+        assert_eq!(key < check, before, "{body}");
+    }
+}
