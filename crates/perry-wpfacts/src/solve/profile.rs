@@ -27,7 +27,7 @@ impl Model {
         }
         p.at = (n, wt, phase);
         if wt >= p.next_curve {
-            p.next_curve = (wt / WorkProfile::STEP + 1) * WorkProfile::STEP;
+            p.next_curve = (wt / WorkProfile::step() + 1) * WorkProfile::step();
             let cons: usize = self.nodes.iter().map(|n| n.cons.len()).sum();
             let succ: usize = self.nodes.iter().map(|n| n.succ.len()).sum();
             let stored_entries = self
