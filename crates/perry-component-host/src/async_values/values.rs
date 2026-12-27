@@ -2,18 +2,18 @@
 //! Tokens are Store-local capabilities; validation never asks the engine to
 //! discover a payload mismatch after ownership has already transferred.
 use super::control::{Control, Operation};
-use anyhow::{ensure, Context, Result};
-use serde_json::{json, Value};
+use anyhow::{Context, Result, ensure};
+use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{
-        atomic::{AtomicU64, Ordering},
         Arc,
+        atomic::{AtomicU64, Ordering},
     },
 };
 use wasmtime::{
-    component::{Func, Linker, Type, Val},
     Store,
+    component::{Func, Linker, Type, Val},
 };
 
 #[derive(Clone)]

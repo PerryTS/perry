@@ -1,5 +1,5 @@
 use super::*;
-use crate::http::body::{OutgoingBody, StreamContext, CHUNK_SIZE};
+use crate::http::body::{CHUNK_SIZE, OutgoingBody, StreamContext};
 use bytes::Bytes;
 use futures_lite::future::block_on;
 use perry_component_io::Driver;
@@ -394,7 +394,7 @@ fn https_checks_certificate_chain_and_authority_using_the_existing_driver() {
     guarded(|| {
         use turnloop_tls::rustls::{
             self,
-            pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer},
+            pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject},
         };
         let cert = include_bytes!("../../../../perry-tls-session/tests/test-cert.pem");
         let key = include_bytes!("../../../../perry-tls-session/tests/test-key.pem");

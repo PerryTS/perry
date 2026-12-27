@@ -5,12 +5,12 @@
 mod tests;
 mod wire;
 
-use super::{p2::HostIncomingRequest, p2::HostOutgoingResponse, transport::after, Error};
+use super::{Error, p2::HostIncomingRequest, p2::HostOutgoingResponse, transport::after};
 use futures_channel::oneshot;
 use perry_component_io::{Driver, Resource, ResourceRequest};
 use std::{net::SocketAddr, time::Duration};
-use turnloop::{backend::Platform, AsyncIo};
-use turnloop_tls::{asynchronous::TlsStream, asynchronous::Transport, ServerConfig};
+use turnloop::{AsyncIo, backend::Platform};
+use turnloop_tls::{ServerConfig, asynchronous::TlsStream, asynchronous::Transport};
 
 #[derive(Clone)]
 pub struct Options {

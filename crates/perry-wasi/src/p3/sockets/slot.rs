@@ -1,7 +1,7 @@
 //! A native owner can be taken across an async call without borrowing a Store.
 //! Other operations see invalid-state unless a control view is exposed. Bind/listen loans
 //! restore their owner on cancellation; connection attempts close on failure.
-use super::{types::ErrorCode, SocketResult};
+use super::{SocketResult, types::ErrorCode};
 use std::sync::{Arc, Mutex};
 pub(super) struct Slot<T>(Arc<Mutex<Cell<T>>>);
 struct Cell<T> {

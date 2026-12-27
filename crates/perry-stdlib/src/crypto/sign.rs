@@ -1,4 +1,4 @@
-use super::rsa_cipher::{self, rsa_arguments, RsaOptions};
+use super::rsa_cipher::{self, RsaOptions, rsa_arguments};
 use super::*;
 
 /// Create HMAC-SHA256

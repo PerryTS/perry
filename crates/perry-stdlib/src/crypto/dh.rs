@@ -1,8 +1,8 @@
 //! `crypto.DiffieHellman` and `crypto.DiffieHellmanGroup`.
 use super::dh_groups::Group;
 use super::dh_math::{is_prime, mod_exp};
-use super::dh_params::{dh_parameters, MODULUS_BITS};
-use super::ecdh::{ecdh_arg, ecdh_key_arg, EcdhError as DhError, EcdhResult as DhResult};
+use super::dh_params::{MODULUS_BITS, dh_parameters};
+use super::ecdh::{EcdhError as DhError, EcdhResult as DhResult, ecdh_arg, ecdh_key_arg};
 use super::*;
 use perry_runtime::fs::validate::{throw_error_with_code, throw_type_error_with_code};
 

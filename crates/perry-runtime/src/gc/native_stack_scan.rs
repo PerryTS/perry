@@ -13,7 +13,7 @@
 //! debugger catches the cycle.
 
 use crate::arena::classify_heap_space_in_range;
-use crate::gc::types::{forwarding_address, GC_FLAG_FORWARDED, GC_HEADER_SIZE};
+use crate::gc::types::{GC_FLAG_FORWARDED, GC_HEADER_SIZE, forwarding_address};
 
 /// Is the native-stack diagnostic enabled?
 ///

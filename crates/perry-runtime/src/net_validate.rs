@@ -170,11 +170,7 @@ pub extern "C" fn js_net_validate_default_auto_select_family(value: f64) -> i32 
         );
         throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE");
     }
-    if jv.as_bool() {
-        1
-    } else {
-        0
-    }
+    if jv.as_bool() { 1 } else { 0 }
 }
 
 /// `net.setDefaultAutoSelectFamilyAttemptTimeout(value)` accepts an integer
@@ -375,7 +371,7 @@ pub extern "C" fn js_net_create_server_handle_stub(
 /// Admit only object options bags (not arrays), while allowing the default.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_net_validate_socket_address_options(value: f64) {
-    use crate::builtins::arithmetic::{classify_value_typeof, ValueTypeofTag};
+    use crate::builtins::arithmetic::{ValueTypeofTag, classify_value_typeof};
 
     let scope = crate::gc::RuntimeHandleScope::new();
     let value = scope.root_nanbox_f64(value);

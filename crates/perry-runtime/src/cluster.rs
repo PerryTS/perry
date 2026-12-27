@@ -18,12 +18,12 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use crate::array::ArrayHeader;
-use crate::closure::{js_closure_get_capture_f64, ClosureHeader};
+use crate::closure::{ClosureHeader, js_closure_get_capture_f64};
 use crate::object::{
-    js_object_alloc, js_object_delete_field, js_object_get_field_by_name_f64, js_object_keys,
-    js_object_set_field_by_name, ObjectHeader,
+    ObjectHeader, js_object_alloc, js_object_delete_field, js_object_get_field_by_name_f64,
+    js_object_keys, js_object_set_field_by_name,
 };
-use crate::string::{js_string_from_bytes, StringHeader};
+use crate::string::{StringHeader, js_string_from_bytes};
 use crate::value::JSValue;
 
 const TAG_UNDEFINED_F64: f64 = f64::from_bits(crate::value::TAG_UNDEFINED);
@@ -1378,11 +1378,7 @@ fn worker_reactor_handle(worker: f64) -> Option<u64> {
         return None;
     }
     let n = h;
-    if n >= 0.0 {
-        Some(n as u64)
-    } else {
-        None
-    }
+    if n >= 0.0 { Some(n as u64) } else { None }
 }
 
 /// Read a numeric field off a parsed IPC message (handles both raw-f64 and

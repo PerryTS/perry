@@ -46,7 +46,7 @@ pub(crate) fn dump(modules: &perry_hir::ModuleMap) {
 /// the guarded clone machinery proves at entry. Off by default.
 pub(crate) fn apply(modules: &mut perry_hir::ModuleMap) {
     use perry_hir::analysis::fn_infer::{
-        apply_param_types, infer_module, ApplyPolicy, InferConfig,
+        ApplyPolicy, InferConfig, apply_param_types, infer_module,
     };
     let policy = match std::env::var("PERRY_FNINFER_APPLY").as_deref() {
         Ok("scalars") => ApplyPolicy::Scalars,

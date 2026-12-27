@@ -324,12 +324,12 @@ mod mpris {
 
     use super::{MediaState, PLAYERS};
     use mpris_server::{
-        zbus::{fdo, Result as ZResult},
         LoopStatus, Metadata, PlaybackRate, PlaybackStatus, PlayerInterface, Property,
         RootInterface, Server, Time, TrackId, Volume,
+        zbus::{Result as ZResult, fdo},
     };
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-    use std::sync::{mpsc, Mutex, OnceLock};
+    use std::sync::{Mutex, OnceLock, mpsc};
 
     /// D-Bus → main thread.
     enum Command {

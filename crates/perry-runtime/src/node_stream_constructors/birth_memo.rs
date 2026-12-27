@@ -1,6 +1,6 @@
 //! Constructor-site replay of an ordinary transition chain. ShapeIds own every
 //! key and descriptor; the memo holds only input ShapeIds and hook presence.
-use super::birth::{walk_shapes, Kind};
+use super::birth::{Kind, walk_shapes};
 use super::*;
 use crate::codegen_abi::LayoutWord;
 use crate::object::ObjectHeader;

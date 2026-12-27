@@ -3,12 +3,12 @@
 use super::calls::{
     cb_call, cb_call_read, maybe_absent, recv_call, shared_result_to_prim, to_prim,
 };
-use super::iteration::{entry_pairs, iter_over, WK_CONCAT_SPREADABLE, WK_ITERATOR};
+use super::iteration::{WK_CONCAT_SPREADABLE, WK_ITERATOR, entry_pairs, iter_over};
 use super::species::species_from;
 use crate::builtins::effects;
 use crate::builtins::*;
-use crate::model::{ArgList, CallSite, RecordOf, NO_NODE};
-use crate::solve::{index_copy_sabotage, ConcatItem, IndexCopySrc};
+use crate::model::{ArgList, CallSite, NO_NODE, RecordOf};
+use crate::solve::{ConcatItem, IndexCopySrc, index_copy_sabotage};
 
 /// What iterating `t` yields: each index below the length, `undefined` at
 /// a hole (`Model::hole`), and at any index of an array-like (ArrayIterator

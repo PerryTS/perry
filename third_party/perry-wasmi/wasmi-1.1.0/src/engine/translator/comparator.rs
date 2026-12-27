@@ -1,7 +1,7 @@
 use crate::{
+    Error,
     core::UntypedVal,
     ir::{BranchOffset, BranchOffset16, Comparator, ComparatorAndOffset, Op, Slot},
-    Error,
 };
 
 /// Types able to allocate function local constant values.

@@ -38,7 +38,7 @@ pub(super) fn propagate<'a>(
                 perry_hir::Export::Named { local, .. }
                     if hir_module.is_type_only_export_binding(local) =>
                 {
-                    continue
+                    continue;
                 }
                 perry_hir::Export::Named { exported, .. }
                 | perry_hir::Export::ReExport { exported, .. } => exported,

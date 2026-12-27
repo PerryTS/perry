@@ -1,6 +1,6 @@
 //! Resolve const TLS storage before running page-metadata operations.
 
-use super::{PageGenerationMap, PAGE_GENERATIONS};
+use super::{PAGE_GENERATIONS, PageGenerationMap};
 use std::cell::RefCell;
 
 /// Address of this thread's page-generation map, also used by the hot cache.

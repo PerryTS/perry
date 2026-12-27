@@ -1,5 +1,5 @@
-use gtk4::prelude::*;
 use gtk4::Button;
+use gtk4::prelude::*;
 use perry_ui::callback::Callback;
 use perry_ui::color::css;
 use perry_ui::geisterhand::{self, Event, Widget};

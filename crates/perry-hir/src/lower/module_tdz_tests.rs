@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use super::{apply, ModuleTdzFacts};
+use super::{ModuleTdzFacts, apply};
 use crate::ir::*;
 use crate::tdz_check;
 use crate::types::{FuncId, LocalId, Type};

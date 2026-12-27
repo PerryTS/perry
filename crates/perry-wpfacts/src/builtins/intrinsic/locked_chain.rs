@@ -55,10 +55,12 @@ pub(crate) fn family_chain_lacks(fam: NativeFamily, name: &str) -> bool {
 /// any of them is a write this lookup sees, with or without the realm held.
 pub(crate) fn native_chain(holder: &str) -> Vec<String> {
     // Each prototype under its constructor's name (`realm_proto_value`).
-    let mut out = vec![holder
-        .strip_suffix(".prototype")
-        .unwrap_or(holder)
-        .to_string()];
+    let mut out = vec![
+        holder
+            .strip_suffix(".prototype")
+            .unwrap_or(holder)
+            .to_string(),
+    ];
     let own = native_chain_start(holder);
     let mut at = own.and_then(|e| e.proto).and_then(members::realm_entry);
     while let Some(e) = at {
@@ -247,7 +249,7 @@ pub(crate) fn lock_key(
     name: &str,
     image: bool,
 ) -> perry_abi::lock::LockKey {
-    use perry_abi::lock::{read_by_close, read_by_protocol, LockKey};
+    use perry_abi::lock::{LockKey, read_by_close, read_by_protocol};
     match image {
         _ if name == "constructor" => LockKey::Constructor,
         true if members::replaceable(holder, name)

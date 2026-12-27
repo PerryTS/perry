@@ -3,10 +3,10 @@
 // ─────────────────────────────────────────────────────────────────────
 
 use super::*;
+use flate2::Compression;
 use flate2::read::{
     DeflateDecoder, DeflateEncoder, GzDecoder, GzEncoder, ZlibDecoder, ZlibEncoder,
 };
-use flate2::Compression;
 use std::io::Read;
 
 /// `new TransformStream(transformer, writableStrategy, readableStrategy)`

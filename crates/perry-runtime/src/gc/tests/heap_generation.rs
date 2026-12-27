@@ -6,7 +6,7 @@
 //! is what makes the test fail when that kind's `HeapChange::begin` is removed,
 //! even where an enclosing scope would still advance the generation.
 
-use super::super::heap_generation::{heap_changes_of_kind, heap_generation, HeapChangeKind};
+use super::super::heap_generation::{HeapChangeKind, heap_changes_of_kind, heap_generation};
 use super::super::promote_in_place::InPlacePromotionTestGuard;
 use super::super::*;
 use super::support::*;

@@ -9,7 +9,7 @@ use anyhow::Result;
 use perry_hir::Expr;
 
 use super::super::new_ctor_args::lower_constructor_arg;
-use crate::expr::{nanbox_pointer_inline, FnCtx};
+use crate::expr::{FnCtx, nanbox_pointer_inline};
 use crate::rooting::{self, EmittedValue, RootedGroup};
 
 /// Does `new <class_name>(…)` run user code — an own or inherited constructor

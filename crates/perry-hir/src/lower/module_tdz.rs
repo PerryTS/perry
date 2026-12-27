@@ -48,7 +48,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::ir::*;
-use crate::tdz_check::{self, for_each_stmt_part, Part};
+use crate::tdz_check::{self, Part, for_each_stmt_part};
 use crate::types::{FuncId, LocalId};
 use crate::walker::{walk_expr_children, walk_expr_children_mut};
 

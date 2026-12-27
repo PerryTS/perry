@@ -1175,12 +1175,6 @@ unsafe fn object_assign_one(target_f64: f64, source_f64: f64, define: bool) -> f
     // Repro: `Object.assign({}, /x/g)` under
     // PERRY_GC_PROTECT_FROMSPACE=1 PERRY_GC_HEAP_LIMIT=8.
 
-    // Set once an own accessor's getter ran (string or symbol key): from then
-    // on each later key is checked for own presence first, since the getter
-    // may have deleted it (CopyDataProperties, ECMA-262 7.3.25 step 4.c: the
-    // key's [[GetOwnProperty]] is read before its value). Until a getter runs
-    // nothing can delete a key, and nothing extra runs.
-    let mut getter_ran = false;
     let positional_plan = if crate::gc_type_is_object!(source_obj_type) {
         positional_source_plan(src)
     } else {
@@ -1192,10 +1186,13 @@ unsafe fn object_assign_one(target_f64: f64, source_f64: f64, define: bool) -> f
     let elements_backed = crate::gc_type_is_object!(source_obj_type)
         && crate::array::subclass_elements::own_elements(src as usize).is_some();
     // The array copy below reads the slots, and a slot does not say whether its
-    // element is enumerable.
+    // element is enumerable. It also reads the named properties first, which a
+    // getter among them would show.
     let array_with_attributes = source_is_array
         && (super::owner_has_property_descriptors(src as usize)
-            || crate::array::array_has_element_descriptors(src.cast()));
+            || crate::array::array_has_element_descriptors(src.cast())
+            || (crate::array::array_has_named_layout(src.cast())
+                && !super::accessor_descriptor_keys_for_obj(src as usize).is_empty()));
     let strict_set_is_shape_equivalent = !define
         && !elements_backed
         && positional_assign_target_is_safe(target, target_is_array, positional_plan);
@@ -1355,50 +1352,26 @@ unsafe fn object_assign_one(target_f64: f64, source_f64: f64, define: bool) -> f
             let key_count = (src_keys.count() as usize).min(
                 crate::array::keys_array_len_capped_to_capacity(src_keys.arr()),
             );
-            // Use the public [[Get]] path, not raw field slots, so accessors run
-            // and abrupt completions propagate the way Object.assign requires.
-            // A class instance's runtime-internal keys are hidden by name. A
-            // private entry (a class's `#x` field #11791, or a runtime
-            // layout's internal slot) is never a property, so a lookup by
-            // name cannot answer for it: the entry at the key's position in
-            // the shape's own list does.
-            let hide_internal = (*src).class_id != 0;
-            let holey = crate::object::key_view::object_may_have_holes(src);
-            // Until an own accessor is read no user code runs, so no key can
-            // be deleted: this is the plain loop. It stops at the first
-            // accessor key, before reading it, and the rest are copied with
-            // the re-check.
-            for i in 0..key_count {
-                if copy_string_key::<false>(
-                    define,
-                    target_is_array,
-                    &tgt_h,
-                    &src_h,
-                    &keys_h,
-                    hide_internal,
-                    holey,
-                    i,
-                ) {
-                    copy_string_keys_rechecking(
-                        define,
-                        target_is_array,
-                        &tgt_h,
-                        &src_h,
-                        &keys_h,
-                        hide_internal,
-                        holey,
-                        i,
-                        key_count,
-                    );
-                    getter_ran = true;
-                    break;
-                }
-            }
+            // The symbol keys belong to the same snapshot: a getter of the
+            // string part may add one, which is not copied.
+            let symbols = symbol_key_snapshot(&scope, &source_h, source_has_no_symbols);
+            // Set once an own accessor's getter ran (string or symbol key):
+            // from then on each later key is checked for own presence first,
+            // since the getter may have deleted it (CopyDataProperties,
+            // ECMA-262 7.3.25 step 4.c: the key's [[GetOwnProperty]] is read
+            // before its value). Until a getter runs nothing can delete a key,
+            // and nothing extra runs.
+            let getter_ran =
+                copy_string_keys(define, target_is_array, &tgt_h, &src_h, &keys_h, key_count);
+            copy_symbol_keys(define, &tgt_h, &src_h, &source_h, symbols, getter_ran);
+            return tgt_h
+                .with_mut_ptr::<ObjectHeader, _>(|t| crate::value::js_nanbox_pointer(t as i64));
         }
     }
 
-    let symbols = symbol_key_snapshot(&source_h, source_has_no_symbols);
-    copy_symbol_keys(define, &tgt_h, &src_h, &source_h, symbols, getter_ran);
+    // The string parts that reach here run no user code.
+    let symbols = symbol_key_snapshot(&scope, &source_h, source_has_no_symbols);
+    copy_symbol_keys(define, &tgt_h, &src_h, &source_h, symbols, false);
 
     // The target may have moved under any of the getters above; hand the caller
     // the post-collection address, not the `target_f64` captured on entry. The
@@ -1414,40 +1387,29 @@ unsafe fn object_assign_one(target_f64: f64, source_f64: f64, define: bool) -> f
 /// surfaces symbols with a stored *value*, missing accessor-only symbols
 /// (`Object.defineProperty(o, sym, { get })`), so a symbol getter never
 /// ran during assign (test262 assign/strings-and-symbol-order). The snapshot
-/// holds the symbol pointers: the inner `[[Get]]` / set re-acquire
-/// SYMBOL_PROPERTIES, so iterating a held snapshot avoids re-entrancy.
+/// is the fresh array of the symbols, rooted in `scope`: a getter can delete a
+/// listed symbol and collect, and a symbol moves like any object. `None` when
+/// the source has no symbol key.
 ///
 /// # Safety
 /// `source_h` roots a live source object.
-pub(super) unsafe fn symbol_key_snapshot(
+pub(super) unsafe fn symbol_key_snapshot<'scope>(
+    scope: &'scope crate::gc::RuntimeHandleScope,
     source_h: &crate::gc::RuntimeHandle<'_>,
     source_has_no_symbols: bool,
-) -> Vec<usize> {
+) -> Option<crate::gc::RuntimeHandle<'scope>> {
     if source_has_no_symbols {
-        Vec::new()
-    } else {
-        let arr_raw = crate::symbol::js_object_get_own_property_symbols(source_h.get_nanbox_f64());
-        let mut v = Vec::new();
-        if arr_raw != 0 {
-            let arr = arr_raw as *const crate::array::ArrayHeader;
-            if !arr.is_null() {
-                let n = crate::array::js_array_length(arr);
-                for i in 0..n {
-                    let sv = crate::array::js_array_get(arr, i);
-                    let p = (sv.bits() & crate::value::POINTER_MASK) as usize;
-                    if p != 0 {
-                        v.push(p);
-                    }
-                }
-            }
-        }
-        v
+        return None;
     }
+    let symbols = crate::symbol::js_object_get_own_property_symbols(source_h.get_nanbox_f64())
+        as *const crate::array::ArrayHeader;
+    (!symbols.is_null() && crate::array::js_array_length(symbols) != 0)
+        .then(|| scope.root_raw_const_ptr(symbols))
 }
 
 /// CopyDataProperties' symbol part (ECMA-262 7.3.25, `[[OwnPropertyKeys]]`
 /// symbol order, after the string keys) from the source `source_h` (its raw
-/// object `src_h`) onto the target `tgt_h`, over `sym_keys`, the source's
+/// object `src_h`) onto the target `tgt_h`, over `symbols`, the source's
 /// symbol keys as [`symbol_key_snapshot`] took them. `getter_ran`: a getter
 /// already ran during the string part, so each symbol is re-checked for own
 /// presence.
@@ -1459,34 +1421,46 @@ pub(super) unsafe fn copy_symbol_keys(
     tgt_h: &crate::gc::RuntimeHandle<'_>,
     src_h: &crate::gc::RuntimeHandle<'_>,
     source_h: &crate::gc::RuntimeHandle<'_>,
-    sym_keys: Vec<usize>,
+    symbols: Option<crate::gc::RuntimeHandle<'_>>,
     mut getter_ran: bool,
 ) {
-    for sym_ptr in sym_keys {
+    let Some(symbols_h) = symbols else {
+        return;
+    };
+    let count = symbols_h
+        .with_const_ptr::<crate::array::ArrayHeader, _>(|a| crate::array::js_array_length(a));
+    for i in 0..count {
+        let sym = symbols_h
+            .with_const_ptr::<crate::array::ArrayHeader, _>(|a| crate::array::js_array_get(a, i));
+        let iter_scope = crate::gc::RuntimeHandleScope::new();
+        let sym_h = iter_scope.root_nanbox_u64(sym.bits());
+        if getter_ran
+            && !crate::symbol::js_object_has_own_symbol(
+                source_h.get_nanbox_f64(),
+                sym_h.get_nanbox_f64(),
+            )
+        {
+            continue;
+        }
         // #7200: `js_object_get_symbol_property` below is a symbol-keyed
         // `[[Get]]` — an accessor there runs user code with the same reach as
         // the string-key loop's. `src_raw` keys the attribute side tables and
         // `target`/`target_f64` are the write destination, so all three are
         // re-derived from their handles each time round.
         let src_raw = src_h.get_raw_const_ptr::<ObjectHeader>() as usize;
+        let sym_ptr = (sym_h.get_nanbox_u64() & crate::value::POINTER_MASK) as usize;
         if !crate::symbol::symbol_property_is_enumerable(src_raw, sym_ptr) {
             continue;
         }
-        let sym_f64 = f64::from_bits(JSValue::pointer(sym_ptr as *const u8).bits());
-        if getter_ran
-            && !crate::symbol::js_object_has_own_symbol(source_h.get_nanbox_f64(), sym_f64)
-        {
-            continue;
-        }
         getter_ran |= crate::object::shaped_symbols::accessor(src_raw, sym_ptr).is_some();
-        let iter_scope = crate::gc::RuntimeHandleScope::new();
-        let sym_h = iter_scope.root_nanbox_f64(sym_f64);
         // Read the source value through `[[Get]]`, not the raw side-table bits,
         // so a symbol-keyed accessor's getter runs during `Object.assign`
         // (test262 assign/strings-and-symbol-order). The earlier string-key
         // copy already uses `[[Get]]` via `js_object_get_field_by_name`.
-        let value_f64 =
-            crate::symbol::js_object_get_symbol_property(source_h.get_nanbox_f64(), sym_f64);
+        let value_f64 = crate::symbol::js_object_get_symbol_property(
+            source_h.get_nanbox_f64(),
+            sym_h.get_nanbox_f64(),
+        );
         let value_h = iter_scope.root_nanbox_f64(value_f64);
         let target_value =
             tgt_h.with_mut_ptr::<ObjectHeader, _>(|t| crate::value::js_nanbox_pointer(t as i64));
@@ -1642,38 +1616,76 @@ unsafe fn copy_string_key<const RECHECK: bool>(
     false
 }
 
-/// Keys `from..key_count` of a spread/assign source, from its first own
-/// accessor key on: each key is re-checked for own presence first, since a
-/// getter may have deleted it. Out of line so the plain loop stays main's.
+/// The own string keys of an ordinary-object spread/assign source, in
+/// [[OwnPropertyKeys]] order. Returns whether a getter ran. Out of line, since
+/// `object_assign_one` copies most sources by position instead.
 ///
 /// # Safety
-/// As [`copy_string_key`].
-#[cold]
+/// As [`copy_string_key`]; the source keys array holds `key_count` keys.
 #[inline(never)]
-#[allow(clippy::too_many_arguments)]
-unsafe fn copy_string_keys_rechecking(
+unsafe fn copy_string_keys(
     define: bool,
     target_is_array: bool,
     tgt_h: &crate::gc::RuntimeHandle<'_>,
     src_h: &crate::gc::RuntimeHandle<'_>,
     keys_h: &crate::gc::RuntimeHandle<'_>,
-    hide_internal: bool,
-    holey: bool,
-    from: usize,
     key_count: usize,
-) {
-    for i in from..key_count {
-        copy_string_key::<true>(
-            define,
-            target_is_array,
-            tgt_h,
-            src_h,
-            keys_h,
-            hide_internal,
-            holey,
-            i,
-        );
+) -> bool {
+    // Use the public [[Get]] path, not raw field slots, so accessors run
+    // and abrupt completions propagate the way Object.assign requires.
+    // A class instance's runtime-internal keys are hidden by name. A
+    // private entry (a class's `#x` field #11791, or a runtime
+    // layout's internal slot) is never a property, so a lookup by
+    // name cannot answer for it: the entry at the key's position in
+    // the shape's own list does.
+    let (hide_internal, holey, may_have_index) = src_h.with_const_ptr::<ObjectHeader, _>(|src| {
+        (
+            (*src).class_id != 0,
+            crate::object::key_view::object_may_have_holes(src),
+            super::shapes::object_shape_record(src)
+                .is_none_or(|record| record.enum_bits() & super::key_attrs::ENUM_INDEX_KEY != 0),
+        )
+    });
+    // The array indices come first, in ascending order: a getter, or a throw,
+    // makes the order visible. The names of a boxed String are listed in that
+    // order already.
+    let order = if may_have_index {
+        keys_h.with_mut_ptr::<crate::array::ArrayHeader, _>(|keys| {
+            ecma_own_key_order(crate::object::ObjectKeys::new(keys, key_count as u32))
+        })
+    } else {
+        None
+    };
+    let mut getter_ran = false;
+    for at in 0..key_count {
+        let i = order.as_ref().map_or(at, |order| order[at] as usize);
+        // Until an own accessor is read no user code runs, so no key can be
+        // deleted. From the first accessor key on, each is re-checked.
+        getter_ran = getter_ran
+            || copy_string_key::<false>(
+                define,
+                target_is_array,
+                tgt_h,
+                src_h,
+                keys_h,
+                hide_internal,
+                holey,
+                i,
+            );
+        if getter_ran {
+            copy_string_key::<true>(
+                define,
+                target_is_array,
+                tgt_h,
+                src_h,
+                keys_h,
+                hide_internal,
+                holey,
+                i,
+            );
+        }
     }
+    getter_ran
 }
 
 #[cfg(test)]

@@ -1,16 +1,16 @@
 use anyhow::Result;
-use perry_hir::types::Type as HirType;
 use perry_hir::Expr;
+use perry_hir::types::Type as HirType;
 
 use crate::native_value::{
     AliasState, BoundsProof, BoundsState, BufferAccessMode, BufferElem, BufferIndexUnit,
     BufferViewSlot, ExpectedNativeRep, LoweredValue, MaterializationReason,
 };
-use crate::types::{DOUBLE, I1, I32, I64, I8, PTR};
+use crate::types::{DOUBLE, I1, I8, I32, I64, PTR};
 
 use super::{
-    attach_buffer_view_facts, buffer_access_materialization_reason, buffer_view_lowered_value,
-    effective_alias_state_for_access, lower_expr_native, unbox_to_i64, FnCtx,
+    FnCtx, attach_buffer_view_facts, buffer_access_materialization_reason,
+    buffer_view_lowered_value, effective_alias_state_for_access, lower_expr_native, unbox_to_i64,
 };
 
 #[derive(Clone)]

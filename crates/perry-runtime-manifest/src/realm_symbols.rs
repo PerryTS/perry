@@ -1,6 +1,6 @@
 //! Transient source symbol resolution. This is built from Rust modules on each
 //! run; no runtime symbol catalogue or reflected symbol strings are inputs.
-use super::{tokens, Token};
+use super::{Token, tokens};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 

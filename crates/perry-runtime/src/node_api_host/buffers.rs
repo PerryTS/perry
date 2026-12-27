@@ -281,7 +281,7 @@ pub unsafe extern "C" fn napi_create_arraybuffer(
                 env,
                 NapiStatus::InvalidArg,
                 "ArrayBuffer length exceeds Perry's i32 limit",
-            )
+            );
         }
     };
     let (value, pin) = crate::buffer::bytes::new_bytes(
@@ -408,7 +408,7 @@ pub unsafe extern "C" fn napi_get_arraybuffer_info(
                 env,
                 NapiStatus::ArraybufferExpected,
                 "value must be an ArrayBuffer",
-            )
+            );
         }
     };
     if !data.is_null() {
@@ -648,7 +648,7 @@ pub unsafe extern "C" fn napi_detach_arraybuffer(
                 env,
                 NapiStatus::DetachableArraybufferExpected,
                 "value must be a detachable ArrayBuffer",
-            )
+            );
         }
     };
     crate::buffer::detach_array_buffer(owner);
@@ -671,7 +671,7 @@ pub unsafe extern "C" fn napi_is_detached_arraybuffer(
                 env,
                 NapiStatus::ArraybufferExpected,
                 "value must be an ArrayBuffer",
-            )
+            );
         }
     };
     *result = crate::buffer::is_detached_buffer(owner);

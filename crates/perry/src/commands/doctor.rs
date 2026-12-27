@@ -2,12 +2,12 @@
 
 use anyhow::Result;
 use clap::Args;
-use console::{style, Emoji};
+use console::{Emoji, style};
 use std::path::PathBuf;
 use std::process::Command;
 
-use crate::update_checker;
 use crate::OutputFormat;
+use crate::update_checker;
 
 #[derive(Args, Debug)]
 pub struct DoctorArgs {
@@ -241,7 +241,7 @@ fn check_system_linker() -> CheckResult {
                     _ => String::from(
                         "no Windows linker. Install EITHER (lightweight ~1.5 GB):\n      \
                          winget install LLVM.LLVM && perry setup windows\n      \
-                         OR (MSVC ~8 GB): Visual Studio Installer → Modify → \"Desktop development with C++\""
+                         OR (MSVC ~8 GB): Visual Studio Installer → Modify → \"Desktop development with C++\"",
                     ),
                 };
                 CheckResult {
@@ -537,7 +537,7 @@ pub fn run(args: DoctorArgs, format: OutputFormat, use_color: bool) -> Result<()
 
 #[cfg(test)]
 mod tests {
-    use super::{classify_clang, CheckStatus};
+    use super::{CheckStatus, classify_clang};
     use std::path::Path;
 
     #[test]

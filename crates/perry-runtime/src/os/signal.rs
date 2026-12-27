@@ -1,5 +1,5 @@
 use crate::fs::validate::{describe_received, is_numeric, throw_type_error_with_code};
-use crate::string::{js_string_from_bytes, StringHeader};
+use crate::string::{StringHeader, js_string_from_bytes};
 use crate::value::{JSValue, TAG_TRUE};
 use std::collections::HashMap;
 #[cfg(any(unix, windows))]
@@ -1280,8 +1280,8 @@ fn win_error_to_kill_code(err: u32) -> &'static str {
 fn win_process_kill(pid: i32, sig: i32) -> Result<(), &'static str> {
     use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, STILL_ACTIVE};
     use windows_sys::Win32::System::Threading::{
-        GetCurrentProcess, GetExitCodeProcess, OpenProcess, TerminateProcess,
-        PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
+        GetCurrentProcess, GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        PROCESS_TERMINATE, TerminateProcess,
     };
 
     // MSVC CRT signal numbers (crt/signal.h); NSIG bound mirrors libuv.
@@ -1509,7 +1509,7 @@ mod tests {
     #[test]
     fn win_console_ctrl_handler_semantics() {
         use windows_sys::Win32::System::Console::{
-            CTRL_BREAK_EVENT, CTRL_CLOSE_EVENT, CTRL_C_EVENT,
+            CTRL_BREAK_EVENT, CTRL_C_EVENT, CTRL_CLOSE_EVENT,
         };
         let _guard = SIGNAL_SLOT_TEST_LOCK.lock().unwrap();
 

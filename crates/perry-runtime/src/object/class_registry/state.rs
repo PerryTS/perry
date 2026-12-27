@@ -1656,10 +1656,10 @@ pub(crate) fn class_decl_prototype_value_selected(class_id: u32) -> f64 {
     // one, which a declared holder would hide from every later instance.
     match class_id {
         crate::weakref::CLASS_ID_WEAKMAP => {
-            return crate::object::builtin_prototype_value("WeakMap")
+            return crate::object::builtin_prototype_value("WeakMap");
         }
         crate::weakref::CLASS_ID_WEAKSET => {
-            return crate::object::builtin_prototype_value("WeakSet")
+            return crate::object::builtin_prototype_value("WeakSet");
         }
         _ => {}
     }

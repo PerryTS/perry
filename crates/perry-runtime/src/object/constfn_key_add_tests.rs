@@ -141,9 +141,11 @@ fn cached_constfn_key_add_refuses_wrong_body_unsafe_this_and_deprecation() {
             9.0f64.to_bits(),
             value::TAG_UNDEFINED,
         ] {
-            assert!(receiver
-                .with_mut_ptr(|receiver_ptr| admit_or_store(receiver_ptr, pred, hit, value))
-                .is_none());
+            assert!(
+                receiver
+                    .with_mut_ptr(|receiver_ptr| admit_or_store(receiver_ptr, pred, hit, value))
+                    .is_none()
+            );
             assert_eq!(
                 receiver.with_mut_ptr(|receiver_ptr| shapes::object_shape_stamp(receiver_ptr)),
                 pred
@@ -155,17 +157,21 @@ fn cached_constfn_key_add_refuses_wrong_body_unsafe_this_and_deprecation() {
                 value::TAG_UNDEFINED
             );
         }
-        assert!(shapes::shape_record_for_word(hit.2)
-            .unwrap()
-            .deprecate_special_to_any(hit.1));
-        assert!(receiver
-            .with_mut_ptr(|receiver_ptr| admit_or_store(
-                receiver_ptr,
-                pred,
-                hit,
-                closure.with_mut_ptr(|closure_ptr| bits(closure_ptr))
-            ))
-            .is_none());
+        assert!(
+            shapes::shape_record_for_word(hit.2)
+                .unwrap()
+                .deprecate_special_to_any(hit.1)
+        );
+        assert!(
+            receiver
+                .with_mut_ptr(|receiver_ptr| admit_or_store(
+                    receiver_ptr,
+                    pred,
+                    hit,
+                    closure.with_mut_ptr(|closure_ptr| bits(closure_ptr))
+                ))
+                .is_none()
+        );
         assert_eq!(
             receiver.with_mut_ptr(|receiver_ptr| shapes::object_shape_stamp(receiver_ptr)),
             pred

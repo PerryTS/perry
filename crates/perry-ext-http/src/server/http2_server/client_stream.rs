@@ -7,7 +7,7 @@
 //! order, so data that came before a reset is delivered before it.
 
 use perry_ffi::{
-    get_handle, get_handle_mut, register_handle, throw_with_code, ErrorKind, TransientRootScope,
+    ErrorKind, TransientRootScope, get_handle, get_handle_mut, register_handle, throw_with_code,
 };
 
 use super::server_stream::{self, stream_error};

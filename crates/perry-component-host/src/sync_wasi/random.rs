@@ -1,6 +1,6 @@
 use super::{
-    bindings::wasi::random::{insecure, insecure_seed, random},
     State,
+    bindings::wasi::random::{insecure, insecure_seed, random},
 };
 
 // Match the locked adapter's default maximum before allocating guest requests.
@@ -56,9 +56,11 @@ mod tests {
     #[test]
     fn random_lengths_limits_and_seed_contract() {
         let mut state = State::new(&WasiOptions::default()).unwrap();
-        assert!(random::Host::get_random_bytes(&mut state, 0)
-            .unwrap()
-            .is_empty());
+        assert!(
+            random::Host::get_random_bytes(&mut state, 0)
+                .unwrap()
+                .is_empty()
+        );
         assert_eq!(
             random::Host::get_random_bytes(&mut state, 257)
                 .unwrap()

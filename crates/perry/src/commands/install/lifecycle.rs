@@ -10,14 +10,14 @@
 //! Approval grants host-shell execution with the user's environment and
 //! privileges; it does not sandbox scripts or authenticate their contents.
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use serde_json::Value;
 use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
 use std::process::Command;
 
-use super::scanner::ScannedPackage;
 use super::InstallArgs;
+use super::scanner::ScannedPackage;
 
 const LIFECYCLE_KEYS: &[&str] = &["preinstall", "install", "postinstall"];
 

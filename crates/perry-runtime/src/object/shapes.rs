@@ -108,9 +108,9 @@ mod shapes_slot_list;
 #[path = "shapes_store.rs"]
 pub(crate) mod shapes_store;
 pub(crate) use shapes_evaluation_brand::{
-    evaluation_copy_birth_edges, evaluation_holder_slot, object_evaluation_brand,
-    object_evaluation_is, prepare_evaluation_holder, stamp_evaluation_holder,
-    EVALUATION_HOLDER_BRAND,
+    EVALUATION_HOLDER_BRAND, evaluation_copy_birth_edges, evaluation_holder_slot,
+    object_evaluation_brand, object_evaluation_is, prepare_evaluation_holder,
+    stamp_evaluation_holder,
 };
 #[path = "shapes_seed_records.rs"]
 mod shapes_seed_records;
@@ -126,27 +126,27 @@ pub(crate) use shapes_prototype::{
     proto_id_carries_word, prune_dead_shape_prototypes, shape_prototype_word, write_identity_word,
 };
 pub(crate) use shapes_seed_records::{
-    birth_seed_records, birth_unbanded_row, copied_records_verified, index_keyless_class_row,
-    seed_proto_id, verify_extras_owners, BandRows,
+    BandRows, birth_seed_records, birth_unbanded_row, copied_records_verified,
+    index_keyless_class_row, seed_proto_id, verify_extras_owners,
 };
+#[cfg(test)]
+pub(crate) use shapes_seed_records::{SeedRecordSabotage, with_seed_record_sabotage};
 #[cfg(test)]
 pub(crate) use shapes_seed_records::{
     born_constfn_record_differs, born_seed_record_differs, seed_record_mint_differs,
 };
-#[cfg(test)]
-pub(crate) use shapes_seed_records::{with_seed_record_sabotage, SeedRecordSabotage};
 #[path = "shapes_store_kind.rs"]
 pub(crate) mod store_kind;
 use crate::codegen_abi::{LayoutWord, ShapeId};
 pub(crate) use shapes_birth_width::{
-    created_birth_shape, keyless_birth_width, note_spill_width, KeylessBirth,
+    KeylessBirth, created_birth_shape, keyless_birth_width, note_spill_width,
 };
 pub(crate) use shapes_prototype::agent_word_dir_hot_addr;
 #[cfg(test)]
 pub(crate) use shapes_slot_list::shape_descriptor_keys_slot;
 pub(crate) use shapes_slot_list::{
-    publish_object_shape_delete_transition, rekey_stable_tombstone_shape_after_squeeze,
-    try_update_stable_tombstone_shape, try_update_stable_tombstone_shape_cached, SlotIndex,
+    SlotIndex, publish_object_shape_delete_transition, rekey_stable_tombstone_shape_after_squeeze,
+    try_update_stable_tombstone_shape, try_update_stable_tombstone_shape_cached,
 };
 pub(crate) use shapes_store::ConstFnSlotInfo;
 #[cfg(any(
@@ -155,12 +155,12 @@ pub(crate) use shapes_store::ConstFnSlotInfo;
 ))]
 use shapes_store::DYNAMIC_BASE_ROWS;
 pub(crate) use shapes_store::PERRY_EMPTY_SHAPE_DIR;
-pub(crate) use shapes_store::{agent_commit_hot_addr, agent_shape_dir_hot_addr};
 use shapes_store::{
-    IdList, ShapeRecord, ShapeSlab, RECORD_FLAG_BIRTH_OWNER, RECORD_FLAG_CACHE_CARRIER,
-    RECORD_FLAG_CARRIED_SEEN, RECORD_FLAG_EXTERNAL_CARRIER, RECORD_FLAG_FACTS_INDEXED,
-    RECORD_FLAG_OLD_CARRIER, RECORD_FLAG_OLD_CARRIER_SEEN,
+    IdList, RECORD_FLAG_BIRTH_OWNER, RECORD_FLAG_CACHE_CARRIER, RECORD_FLAG_CARRIED_SEEN,
+    RECORD_FLAG_EXTERNAL_CARRIER, RECORD_FLAG_FACTS_INDEXED, RECORD_FLAG_OLD_CARRIER,
+    RECORD_FLAG_OLD_CARRIER_SEEN, ShapeRecord, ShapeSlab,
 };
+pub(crate) use shapes_store::{agent_commit_hot_addr, agent_shape_dir_hot_addr};
 pub(crate) use shapes_worker_seed::{install_worker_shape_seed, worker_shape_seed};
 
 /// What one canonical key list owns in the shape table (CKI S2), held on the
@@ -801,7 +801,7 @@ impl ShapeRecordRef {
     #[inline]
     /// Returns whether this call deprecated the lane (it was `F64`).
     pub(crate) fn deprecate_rep_slot(self, slot: u32) -> bool {
-        use super::field_rep::{slot_rep, with_slot_rep, REP_F64, REP_F64_DEPRECATED};
+        use super::field_rep::{REP_F64, REP_F64_DEPRECATED, slot_rep, with_slot_rep};
         let word = self.rep_word();
         let rep = word.load(std::sync::atomic::Ordering::Relaxed);
         if slot_rep(rep, slot) != REP_F64 {
@@ -3902,10 +3902,11 @@ pub unsafe extern "C" fn js_region_loop_prime(
 /// ([`RegionRefusal`]).
 fn region_loop_prime_census(verdict: Result<u64, RegionRefusal>) {
     use crate::hot_diag::{
-        recv_route_note_runtime, RT_ROUTE_RLOOP_PRIME_OK, RT_ROUTE_RLOOP_REFUSE_ABSENT,
-        RT_ROUTE_RLOOP_REFUSE_BAND, RT_ROUTE_RLOOP_REFUSE_F64_STORED, RT_ROUTE_RLOOP_REFUSE_KIND,
-        RT_ROUTE_RLOOP_REFUSE_RANGE, RT_ROUTE_RLOOP_REFUSE_REP, RT_ROUTE_RLOOP_REFUSE_SPILL_STORED,
+        RT_ROUTE_RLOOP_PRIME_OK, RT_ROUTE_RLOOP_REFUSE_ABSENT, RT_ROUTE_RLOOP_REFUSE_BAND,
+        RT_ROUTE_RLOOP_REFUSE_F64_STORED, RT_ROUTE_RLOOP_REFUSE_KIND, RT_ROUTE_RLOOP_REFUSE_RANGE,
+        RT_ROUTE_RLOOP_REFUSE_REP, RT_ROUTE_RLOOP_REFUSE_SPILL_STORED,
         RT_ROUTE_RLOOP_REFUSE_SPILL_UNSERVABLE, RT_ROUTE_RLOOP_REFUSE_SUMMARY,
+        recv_route_note_runtime,
     };
     let route = match verdict {
         Ok(_) => RT_ROUTE_RLOOP_PRIME_OK,
@@ -7122,7 +7123,7 @@ pub(crate) use census::shrink_shape_tables;
 
 #[path = "shapes_integrity.rs"]
 mod integrity;
-pub(crate) use integrity::{transition_object_integrity, INTEGRITY_FLAGS};
+pub(crate) use integrity::{INTEGRITY_FLAGS, transition_object_integrity};
 
 /// Resolve an unchanged global identity. Absent IDs never address the Region.
 #[inline]
@@ -7161,7 +7162,9 @@ pub(crate) fn publish_static_record(
         // SAFETY: a present record of this agent, read immediately.
         let seed_facts = unsafe { (*seed).facts_key_with_keys((*seed).keys) };
         if seed_facts != facts {
-            panic!("static layout publication mismatch: {request:?}: facts {facts:#x} != seed {seed_facts:#x}");
+            panic!(
+                "static layout publication mismatch: {request:?}: facts {facts:#x} != seed {seed_facts:#x}"
+            );
         }
         return Ok(crate::codegen_abi::PublishedShape {
             identity: ShapeId(shapes_branded_birth::EMPTY_ORDINARY_BIRTH_LAYOUT),

@@ -47,13 +47,13 @@
 //! `perry_codegen::temp_root_coverage` (#6988), in `src/`, so it runs in
 //! the per-PR `cargo-test` gate rather than the nightly-only integration tier.
 
-use perry_codegen::testing::temp_slots::{
-    assert_no_temp_rooting, assert_rooted_across, assert_temp_rooting_count, call_operands,
-    derives_from_slot_load, first_call_result, slot_holding, slot_traffic, temp_root_slots,
-    SlotEvent,
-};
 use perry_codegen::testing::NativeRootsPin;
-use perry_codegen::{compile_module, AppMetadata, CompileOptions};
+use perry_codegen::testing::temp_slots::{
+    SlotEvent, assert_no_temp_rooting, assert_rooted_across, assert_temp_rooting_count,
+    call_operands, derives_from_slot_load, first_call_result, slot_holding, slot_traffic,
+    temp_root_slots,
+};
+use perry_codegen::{AppMetadata, CompileOptions, compile_module};
 use perry_hir::{Class, Expr, Module, ModuleInitKind, Stmt};
 
 fn entry_opts() -> CompileOptions {
@@ -1655,7 +1655,11 @@ fn assert_assign_chain(f: &str, entry: &str, source: &Expr, fresh: bool) {
         Expr::MapNew => "js_map_alloc",
         _ => unreachable!(),
     };
-    let first = if fresh { "js_object_assign_fresh" } else { entry };
+    let first = if fresh {
+        "js_object_assign_fresh"
+    } else {
+        entry
+    };
     let before = f.split_once(&format!("@{first}(")).expect("first copy").0;
     assert_eq!(calls_to(before, alloc).len(), 3, "{f}");
     let first_source = first_call_result(f, alloc).unwrap();
@@ -1699,7 +1703,10 @@ fn the_object_assign_accumulator_is_rooted_across_each_source() {
 #[test]
 fn a_sourceless_object_assign_still_validates_the_target() {
     let ir = object_assign_ir(Expr::Null, &Expr::MapNew, 0);
-    assert_eq!(calls_to(init_ir(&ir), "js_object_assign_validate_target").len(), 1);
+    assert_eq!(
+        calls_to(init_ir(&ir), "js_object_assign_validate_target").len(),
+        1
+    );
 }
 
 #[test]
@@ -1708,7 +1715,10 @@ fn the_fresh_object_assign_target_is_born_after_all_sources_and_rooted_across_co
         let ir = object_assign_ir(Expr::Object(Vec::new()), &source, 3);
         let f = init_ir(&ir);
         assert_eq!(calls_to(f, "js_object_assign_fresh").len(), 1, "{f}");
-        assert!(calls_to(f, "js_object_assign_validate_target").is_empty(), "{f}");
+        assert!(
+            calls_to(f, "js_object_assign_validate_target").is_empty(),
+            "{f}"
+        );
         let acc = first_call_result(f, "js_object_assign_fresh").unwrap();
         assert_rooted_across(f, &acc, entry, "fresh target across the second copy");
         assert_assign_chain(f, entry, &source, true);

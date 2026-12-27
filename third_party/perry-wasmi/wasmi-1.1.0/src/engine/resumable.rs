@@ -1,9 +1,9 @@
 use super::Func;
 use crate::{
+    AsContext, AsContextMut, Engine, Error, TrapCode, Val, WasmResults,
     engine::Stack,
     func::{CallResultsTuple, FuncError},
     ir::SlotSpan,
-    AsContext, AsContextMut, Engine, Error, TrapCode, Val, WasmResults,
 };
 use core::{fmt, marker::PhantomData, mem::replace, ops::Deref};
 

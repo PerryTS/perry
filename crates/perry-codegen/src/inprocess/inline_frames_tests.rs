@@ -1,8 +1,8 @@
 use super::*;
+use inkwell::OptimizationLevel;
 use inkwell::context::Context;
 use inkwell::passes::PassBuilderOptions;
 use inkwell::targets::{CodeModel, RelocMode, Target, TargetTriple};
-use inkwell::OptimizationLevel;
 
 /// `prepare`, `always-inline`, `stamp` over `ir`: the chain lines and the
 /// module's IR afterwards.

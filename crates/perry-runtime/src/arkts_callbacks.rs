@@ -46,7 +46,7 @@ use std::ffi::CString;
 use std::os::raw::{c_char, c_int, c_uint};
 use std::sync::Mutex;
 
-use crate::closure::{js_closure_call0, js_closure_call1, ClosureHeader};
+use crate::closure::{ClosureHeader, js_closure_call0, js_closure_call1};
 use crate::value::{POINTER_MASK, TAG_UNDEFINED};
 
 // POINTER_TAG is private to the value module; redeclare the constant here

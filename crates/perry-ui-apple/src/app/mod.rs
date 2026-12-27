@@ -21,7 +21,7 @@ use objc2_ui_kit::UIView;
 pub use crate::callbacks::action::set_timer;
 #[cfg(not(target_os = "visionos"))]
 pub use scene::{
-    connect_scene, register_scene_delegate, run_application, window, SceneWillConnect,
+    SceneWillConnect, connect_scene, register_scene_delegate, run_application, window,
 };
 pub use view_controller::{add_method, register_view_controller};
 

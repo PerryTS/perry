@@ -1,4 +1,4 @@
-use perry_hir::{lower_module, types::LocalId, Stmt};
+use perry_hir::{Stmt, lower_module, types::LocalId};
 use perry_parser::parse_typescript;
 
 fn body(source: &str) -> Vec<Stmt> {

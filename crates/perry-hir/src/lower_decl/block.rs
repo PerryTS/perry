@@ -1,11 +1,11 @@
 use crate::types::{LocalId, Type};
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use swc_ecma_ast as ast;
 
 use crate::analysis::*;
 use crate::destructuring::*;
 use crate::ir::*;
-use crate::lower::{dead_zone, LoweringContext};
+use crate::lower::{LoweringContext, dead_zone};
 
 use super::*;
 

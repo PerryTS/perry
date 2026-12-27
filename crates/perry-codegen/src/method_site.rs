@@ -33,8 +33,8 @@
 //! before.
 
 use crate::expr::FnCtx;
-use perry_hir::folded_call::{Site, SITE_ARRAY_MEMBER, SITE_TYPED_ARRAY};
 use perry_hir::Expr;
+use perry_hir::folded_call::{SITE_ARRAY_MEMBER, SITE_TYPED_ARRAY, Site};
 
 /// `PERRY_FACTS_TYPED_ARRAY_SITES=0` (`off`, `false`) keeps the typed-array
 /// lowering of every annotated receiver. Read per call; a compile-cache

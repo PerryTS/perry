@@ -19,9 +19,9 @@
 
 use crate::array::ArrayHeader;
 use crate::map::MapHeader;
-use crate::object::{js_object_alloc, js_object_get_field, js_object_set_field, ObjectHeader};
+use crate::object::{ObjectHeader, js_object_alloc, js_object_get_field, js_object_set_field};
 use crate::set::SetHeader;
-use crate::value::{js_nanbox_get_pointer, js_nanbox_pointer, JSValue, TAG_UNDEFINED};
+use crate::value::{JSValue, TAG_UNDEFINED, js_nanbox_get_pointer, js_nanbox_pointer};
 
 /// Class id reserved for Map iterators. Sits just past the array iterator
 /// id (0xFFFF0006) in the 0xFFFF prefix reserved for runtime-defined

@@ -42,9 +42,9 @@
 //! spills are the price of the frameless entry. An entry check has no such
 //! trade: a body that carries one sets up its frame at entry either way.
 
-use super::agent_ptr::{agent_ptr_access, AgentPtrAccess};
 use super::FnCtx;
-use crate::types::{I64, I8, PTR};
+use super::agent_ptr::{AgentPtrAccess, agent_ptr_access};
+use crate::types::{I8, I64, PTR};
 
 const AGENT_PTR_STACK_LIMIT: usize = crate::runtime_abi::AGENT_PTR_STACK_LIMIT;
 const HOT_TLS_AGENT_PTRS_OFFSET: usize = crate::runtime_abi::HOT_TLS_AGENT_PTRS_OFFSET;

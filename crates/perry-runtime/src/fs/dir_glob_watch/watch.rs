@@ -27,7 +27,7 @@ use watch_abort::{
 };
 
 use crate::closure::{
-    js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64, ClosureHeader,
+    ClosureHeader, js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64,
 };
 
 const WATCH_FILE_DEFAULT_INTERVAL_MS: f64 = 5007.0;

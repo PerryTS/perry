@@ -7,7 +7,7 @@
 //! ([`bind_own`]); an inlined `new` pushes its own target above that.
 
 use crate::expr::FnCtx;
-use crate::nanbox::{double_literal, TAG_UNDEFINED};
+use crate::nanbox::{TAG_UNDEFINED, double_literal};
 use crate::types::{DOUBLE, PTR};
 
 /// The innermost `new.target` binding in scope.

@@ -111,7 +111,9 @@ fn r9read7_a2_typed_own_length() {
 #[test]
 fn r9read7_a3_typed_proto_written() {
     not_proven(
-        &s("Object.defineProperty(Object.getPrototypeOf(Float32Array.prototype), \"length\", { get() { return 1; } });"),
+        &s(
+            "Object.defineProperty(Object.getPrototypeOf(Float32Array.prototype), \"length\", { get() { return 1; } });",
+        ),
         "length",
     );
 }

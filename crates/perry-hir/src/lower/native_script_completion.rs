@@ -1,6 +1,6 @@
 //! Scope-preserving Script completion tracking. Private HIR locals are never
 //! resolved through author bindings/with environments or reflected as globals.
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use std::collections::HashSet;
 use swc_common::DUMMY_SP;
 use swc_ecma_ast as ast;
@@ -293,18 +293,24 @@ mod tests {
         assert!(module.init.iter().any(
             |s| matches!(s,crate::Stmt::Return(Some(Expr::LocalGet(id)), _) if *id==completion)
         ));
-        assert!(!module
-            .annexb_global_undefined_names
-            .iter()
-            .any(|name| name.starts_with("__perry_native_completion_")));
-        assert!(!module
-            .script_global_functions
-            .iter()
-            .any(|(name, _)| name.starts_with("__perry_native_completion_")));
-        assert!(!module
-            .closure_display_names
-            .values()
-            .any(|name| name.starts_with("__perry_native_completion_")));
+        assert!(
+            !module
+                .annexb_global_undefined_names
+                .iter()
+                .any(|name| name.starts_with("__perry_native_completion_"))
+        );
+        assert!(
+            !module
+                .script_global_functions
+                .iter()
+                .any(|(name, _)| name.starts_with("__perry_native_completion_"))
+        );
+        assert!(
+            !module
+                .closure_display_names
+                .values()
+                .any(|name| name.starts_with("__perry_native_completion_"))
+        );
         assert!(module.native_module_facts.is_some());
     }
     #[test]
@@ -344,7 +350,9 @@ mod tests {
             })
             .collect();
         let json = serde_json::to_string(&fixtures).unwrap();
-        let oracle=format!("const vm=require('node:vm');for(const [original,tracked] of {json}){{function run(s){{try{{const value=vm.runInNewContext(s);return typeof value+':'+String(value)}}catch(e){{return 'throw:'+e.name+':'+e.message}}}}const a=run(original),b=run(tracked);if(a!==b)throw Error(original+' expected '+a+' got '+b);}} ");
+        let oracle = format!(
+            "const vm=require('node:vm');for(const [original,tracked] of {json}){{function run(s){{try{{const value=vm.runInNewContext(s);return typeof value+':'+String(value)}}catch(e){{return 'throw:'+e.name+':'+e.message}}}}const a=run(original),b=run(tracked);if(a!==b)throw Error(original+' expected '+a+' got '+b);}} "
+        );
         // The oracle is the pinned Node (`.node-version`). Without it the
         // comparison is skipped, except on CI, which must provide it.
         let pinned = format!("v{}", include_str!("../../../../.node-version").trim());

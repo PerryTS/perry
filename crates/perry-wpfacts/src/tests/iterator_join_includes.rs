@@ -9,8 +9,8 @@
 //! every argument escaped and the result was ⊤ (Feather PerryCode round 41:
 //! `e.join(this.switchToProfile(e.profile))` escaped a promise beside ⊤).
 
-use crate::model::{Model, TOP};
 use crate::r#gen::Gen;
+use crate::model::{Model, TOP};
 
 fn solve(src: &str) -> Model {
     let ast = perry_parser::parse_typescript(src, "t.ts").expect("parses");

@@ -7,8 +7,8 @@ use rusqlite::types::Value as SqliteValue;
 
 use crate::error::Failure;
 use crate::iterate::Cursor;
-use crate::rows::{owned_row, Mode, RowShape};
-use crate::{bind, database, js, prepare_statement, with_connection, SqliteDbHandle};
+use crate::rows::{Mode, RowShape, owned_row};
+use crate::{SqliteDbHandle, bind, database, js, prepare_statement, with_connection};
 
 pub(crate) const DATABASE_NOT_OPEN: &str = "The database connection is not open";
 pub(crate) const DATABASE_BUSY: &str = "This database connection is busy executing a query";

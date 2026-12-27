@@ -17,7 +17,7 @@
 
 use crate::map::MapHeader;
 use crate::object::descriptor_state::KeyTarget;
-use crate::object::{js_object_set_field_by_name, ObjectHeader};
+use crate::object::{ObjectHeader, js_object_set_field_by_name};
 use crate::set::SetHeader;
 use crate::value::{JSValue, POINTER_MASK};
 

@@ -3,9 +3,9 @@
 use anyhow::Result;
 use perry_hir::Expr;
 
-use crate::expr::{lower_expr, FnCtx};
+use crate::expr::{FnCtx, lower_expr};
 use crate::native_value::LoweredValue;
-use crate::rooting::{any_operand_may_collect, open_rooted_group, Repr};
+use crate::rooting::{Repr, any_operand_may_collect, open_rooted_group};
 use crate::types::{DOUBLE, I64, PTR};
 
 fn receiver_binding(ctx: &FnCtx<'_>, object: &Expr) -> Option<String> {

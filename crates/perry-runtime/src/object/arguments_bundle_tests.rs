@@ -7,7 +7,7 @@
 //! `js_arguments_object_alloc` would have built. The two together must agree
 //! with a `[[Get]]` on that object for every key, which is what these pin.
 
-use super::arguments::{thrower_closure_value, THROWER_FROZEN_FLAGS};
+use super::arguments::{THROWER_FROZEN_FLAGS, thrower_closure_value};
 use super::*;
 
 fn bundle(values: &[f64]) -> f64 {

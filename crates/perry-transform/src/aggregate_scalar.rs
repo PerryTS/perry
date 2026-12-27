@@ -1834,10 +1834,12 @@ mod tests {
                 }
             )
         }));
-        assert!(!module
-            .init
-            .iter()
-            .any(|stmt| matches!(stmt, Stmt::Let { id: 2, .. })));
+        assert!(
+            !module
+                .init
+                .iter()
+                .any(|stmt| matches!(stmt, Stmt::Let { id: 2, .. }))
+        );
         assert!(matches!(
             module.init.last(),
             Some(Stmt::Expr(Expr::LocalGet(_)))
@@ -1859,10 +1861,12 @@ mod tests {
                 }
             )
         }));
-        assert!(module
-            .init
-            .iter()
-            .any(|stmt| matches!(stmt, Stmt::Let { id: 2, .. })));
+        assert!(
+            module
+                .init
+                .iter()
+                .any(|stmt| matches!(stmt, Stmt::Let { id: 2, .. }))
+        );
     }
 
     #[test]
@@ -2026,9 +2030,11 @@ mod tests {
         let mut stmts = returned_record_fixture(false, false);
         assert!(scalarize_return_fixture(&mut stmts));
 
-        assert!(!stmts
-            .iter()
-            .any(|stmt| matches!(stmt, Stmt::Let { id: 1, .. })));
+        assert!(
+            !stmts
+                .iter()
+                .any(|stmt| matches!(stmt, Stmt::Let { id: 1, .. }))
+        );
         assert!(stmts.iter().any(|stmt| {
             matches!(stmt, Stmt::Let { name, .. } if name == "__perry_return_record_1_0")
         }));

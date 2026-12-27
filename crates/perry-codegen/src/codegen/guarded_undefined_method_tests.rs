@@ -1,6 +1,6 @@
 //! Exact-`undefined` optional method versioning.
 
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 use perry_hir::types::{FunctionType, Type};
 use perry_hir::{Class, CompareOp, Expr, Function, LogicalOp, Module, Param, Stmt};
 

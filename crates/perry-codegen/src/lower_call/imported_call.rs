@@ -21,8 +21,8 @@ use anyhow::Result;
 use perry_hir::Expr;
 
 use crate::codegen::ExportReceiver;
-use crate::expr::body_call::{js_body_param_types, JS_THIS_UNDEFINED};
-use crate::expr::{unbox_to_i64, FnCtx};
+use crate::expr::body_call::{JS_THIS_UNDEFINED, js_body_param_types};
+use crate::expr::{FnCtx, unbox_to_i64};
 use crate::nanbox::double_literal;
 use crate::rooting::RootedGroup;
 use crate::types::{DOUBLE, I64};

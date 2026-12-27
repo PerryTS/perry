@@ -27,7 +27,7 @@ use anyhow::Result;
 use perry_hir::Expr;
 
 use crate::expr::{
-    lower_expr, nanbox_pointer_inline, unbox_collection_receiver, unbox_to_i64, FnCtx,
+    FnCtx, lower_expr, nanbox_pointer_inline, unbox_collection_receiver, unbox_to_i64,
 };
 use crate::nanbox::double_literal;
 use crate::rooting;
@@ -41,7 +41,7 @@ pub(crate) fn try_lower_certified_map(
     callee: &Expr,
     args: &[Expr],
 ) -> Result<Option<String>> {
-    use perry_hir::folded_call::{direct_map_call, Site, SITE_DIRECT_MAP, SITE_MAP};
+    use perry_hir::folded_call::{SITE_DIRECT_MAP, SITE_MAP, Site, direct_map_call};
     let Expr::PropertyGet {
         object,
         property,

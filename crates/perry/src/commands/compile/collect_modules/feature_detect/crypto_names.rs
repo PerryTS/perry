@@ -39,8 +39,9 @@ fn reads(expr: &Expr) -> bool {
         }
         _ if is_webcrypto_binding(expr) => return true,
         Expr::PropertyGet { property, .. } if is_webcrypto_name(property) => return true,
-        Expr::IndexGet { index, .. } | Expr::RegionOut { index, .. } if matches!(index.as_ref(), Expr::String(s) if is_webcrypto_name(s)) => {
-            return true
+        Expr::IndexGet { index, .. } | Expr::RegionOut { index, .. } if matches!(index.as_ref(), Expr::String(s) if is_webcrypto_name(s)) =>
+        {
+            return true;
         }
         Expr::Closure { body, .. } if super::stmts_any_expr(body, &mut reads) => return true,
         _ => {}

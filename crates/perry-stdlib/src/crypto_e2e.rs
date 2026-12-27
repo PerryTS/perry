@@ -4,12 +4,12 @@
 //! and HKDF-SHA256 key derivation — all exposed as synchronous FFI functions.
 
 use aes_gcm::{
-    aead::{Aead, KeyInit},
     Aes256Gcm, Nonce,
+    aead::{Aead, KeyInit},
 };
 use hkdf::Hkdf;
 use perry_base64::Engine as _;
-use perry_runtime::{js_string_from_bytes, StringHeader};
+use perry_runtime::{StringHeader, js_string_from_bytes};
 use rand::Rng;
 use sha2::Sha256;
 use x25519_dalek::{PublicKey, StaticSecret};

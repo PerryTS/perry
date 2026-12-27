@@ -34,9 +34,9 @@ pub(crate) use self::{
     utils::WasmiValueType,
 };
 use crate::{
+    Engine, Error, ExternType, FuncType, GlobalType, MemoryType, TableType,
     collections::Map,
     engine::{DedupFuncType, EngineFunc, EngineFuncSpan, EngineFuncSpanIter, EngineWeak},
-    Engine, Error, ExternType, FuncType, GlobalType, MemoryType, TableType,
 };
 use alloc::{boxed::Box, sync::Arc};
 use core::{iter, slice::Iter as SliceIter};

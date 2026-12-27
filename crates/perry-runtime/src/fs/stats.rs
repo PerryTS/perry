@@ -528,7 +528,7 @@ pub extern "C" fn js_fs_stat_sync_options(path_value: f64, options_value: f64) -
             None => {
                 return build_stats_object(
                     false, false, false, 0, 0, -1.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, bigint, None,
-                )
+                );
             }
         };
         if let Some(stats) = embedded_stats(&path_str, bigint) {
@@ -594,7 +594,7 @@ pub extern "C" fn js_fs_lstat_sync_options(path_value: f64, options_value: f64) 
             None => {
                 return build_stats_object(
                     false, false, false, 0, 0, -1.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, bigint, None,
-                )
+                );
             }
         };
         if let Some(stats) = embedded_stats(&path_str, bigint) {

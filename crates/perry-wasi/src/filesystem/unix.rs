@@ -5,7 +5,7 @@ use crate::filesystem::primitives::{
 use crate::filesystem::{
     Advice, DescriptorFlags, DescriptorStat, DescriptorType, MetadataHashValue,
 };
-use rustix::fs::{fcntl_getfl, fcntl_setfl, OFlags};
+use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
 use rustix::io::write;
 use std::fs::File;
 use std::io;
@@ -70,7 +70,7 @@ pub(crate) fn append_cursor_unspecified(file: &File, data: &[u8]) -> io::Result<
     // On Linux, use `pwritev2`.
     #[cfg(target_os = "linux")]
     {
-        use rustix::io::{pwritev2, Errno, ReadWriteFlags};
+        use rustix::io::{Errno, ReadWriteFlags, pwritev2};
         use std::io::IoSlice;
 
         let iovs = [IoSlice::new(data)];

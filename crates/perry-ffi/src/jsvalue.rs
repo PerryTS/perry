@@ -33,7 +33,7 @@
 //! These tag values are part of perry-ffi's stable API — a
 //! perry-runtime renumbering bumps perry-ffi major.
 
-use crate::{alloc_string, ArrayHeader, ObjectHeader, StringHeader};
+use crate::{ArrayHeader, ObjectHeader, StringHeader, alloc_string};
 
 const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
 const TAG_NULL: u64 = 0x7FFC_0000_0000_0002;

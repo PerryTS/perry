@@ -1,5 +1,5 @@
 use crate::jni_bridge;
-use jni::{objects::JObject, JValue};
+use jni::{JValue, objects::JObject};
 
 pub fn create() -> i64 {
     jni_bridge::with_env(|env| {

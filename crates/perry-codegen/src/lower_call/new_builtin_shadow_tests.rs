@@ -17,7 +17,7 @@
 //! separate "cast" test here for that reason; the two forms are provably one
 //! code path once the AST reaches `Expr::New`.
 
-use crate::{compile_module, CompileOptions, ImportedClass};
+use crate::{CompileOptions, ImportedClass, compile_module};
 use perry_hir::{Expr, Module, Stmt};
 
 fn new_headers_call() -> Module {

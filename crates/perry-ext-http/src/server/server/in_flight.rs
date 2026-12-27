@@ -5,8 +5,8 @@
 use perry_ffi::TransientRootScope;
 
 use super::{
-    exchanges, object, object_handle, owned_server_handles, with_base_server, with_base_server_mut,
-    HttpPendingRequest,
+    HttpPendingRequest, exchanges, object, object_handle, owned_server_handles, with_base_server,
+    with_base_server_mut,
 };
 use crate::server::request::{close_incoming_message, end_unread, retire_incoming_message};
 use crate::server::response::{is_legacy_response_handle, response_state};

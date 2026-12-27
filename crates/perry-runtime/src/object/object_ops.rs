@@ -49,13 +49,13 @@ pub use prototype::{
 
 // Internal `pub(crate)` helpers shared between siblings / the rest of the crate.
 pub(crate) use descriptor_helpers::{
+    DESC_CONFIGURABLE, DESC_ENUMERABLE, DESC_GET, DESC_SET, DESC_VALUE, DESC_WRITABLE, DescView,
     decode_own_descriptor_result, decode_property_descriptor, define_property_force_store_value,
     desc_has_field, desc_read_field, describe_value_for_type_error,
     descriptor_compatible_with_current, descriptor_object_from_view,
     enforce_define_property_invariants, nonconfigurable_redefine_allowed,
     normalize_descriptor_operand, registered_buffer_index_own_property_present,
-    throw_object_type_error, throw_object_type_error_with_suffix, value_is_object_like, DescView,
-    DESC_CONFIGURABLE, DESC_ENUMERABLE, DESC_GET, DESC_SET, DESC_VALUE, DESC_WRITABLE,
+    throw_object_type_error, throw_object_type_error_with_suffix, value_is_object_like,
 };
 // The rooted-decode tests prove the fast path itself runs.
 #[cfg(test)]

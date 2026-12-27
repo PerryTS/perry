@@ -29,7 +29,7 @@
 use anyhow::Result;
 use perry_hir::Expr;
 
-use crate::expr::{nanbox_pointer_inline, unbox_to_i64, FnCtx};
+use crate::expr::{FnCtx, nanbox_pointer_inline, unbox_to_i64};
 use crate::nanbox::{TAG_FALSE_I64, TAG_HOLE_I64, TAG_TRUE_I64};
 use crate::rooting::{self, Arg, Repr, RootedAcc, RootedGroup};
 use crate::types::{DOUBLE, I32, I64};

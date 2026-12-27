@@ -318,12 +318,16 @@ fn concat_holds_an_array_that_may_not_be_spreadable() {
         "ext(l);",
     ] {
         holds(
-            &format!("const l: any[] = [new Aa()]; {set} const a: any[] = ([] as any[]).concat(l); a[0].q;"),
+            &format!(
+                "const l: any[] = [new Aa()]; {set} const a: any[] = ([] as any[]).concat(l); a[0].q;"
+            ),
             &["Aa", "Array"],
         );
         // The receiver is an item too.
         holds(
-            &format!("const l: any[] = [new Aa()]; {set} const a: any[] = Array.prototype.concat.call(l, 1); a[0].q;"),
+            &format!(
+                "const l: any[] = [new Aa()]; {set} const a: any[] = Array.prototype.concat.call(l, 1); a[0].q;"
+            ),
             &["Aa", "Array"],
         );
     }

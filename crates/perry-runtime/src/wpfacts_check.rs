@@ -15,8 +15,8 @@
 //! prebuilt runtime (`PERRY_NO_AUTO_OPTIMIZE`) must link its witnesses too.
 //! Release codegen never calls it.
 
-use crate::object::ObjectHeader;
 use crate::StringHeader;
+use crate::object::ObjectHeader;
 
 const TAG_MASK: u64 = 0xFFFF_0000_0000_0000;
 const POINTER_TAG: u64 = 0x7FFD_0000_0000_0000;

@@ -2,8 +2,8 @@
 //! delete goes through the object's overflow, the last-added key included.
 
 use super::super::{
-    js_object_alloc_null_proto, js_object_delete_field, js_object_get_field_by_name,
-    js_object_set_field_by_name, shapes, ObjectHeader,
+    ObjectHeader, js_object_alloc_null_proto, js_object_delete_field, js_object_get_field_by_name,
+    js_object_set_field_by_name, shapes,
 };
 
 unsafe fn key(name: &str) -> *mut crate::StringHeader {

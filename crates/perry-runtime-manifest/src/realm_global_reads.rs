@@ -22,7 +22,7 @@
 //! A call in realm setup (the `populate_*` roots and every function only they
 //! reach) runs before any program code and names nothing either. Any other
 //! name argument is a build error: the set is exact or the build stops.
-use super::{rust_tokens, Token};
+use super::{Token, rust_tokens};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -1320,7 +1320,9 @@ mod tests {
 
     #[test]
     fn an_unnameable_read_stops_the_build() {
-        let src = format!("{READER}fn a(v: f64) {{ let n = lookup(v); builtin_value_core(n); }}\nfn b() {{ builtin_value_core(\"Temporal\"); }}\n");
+        let src = format!(
+            "{READER}fn a(v: f64) {{ let n = lookup(v); builtin_value_core(n); }}\nfn b() {{ builtin_value_core(\"Temporal\"); }}\n"
+        );
         let e = run(&[("x.rs", &src)]).unwrap_err();
         assert!(
             e.contains("x.rs:3: cannot name the global `builtin_value_core` reads"),

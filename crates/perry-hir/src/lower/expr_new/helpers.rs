@@ -4,12 +4,12 @@
 
 use crate::lower::expr_new_builtins::is_reified_global_builtin_constructor;
 use crate::types::Type;
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use swc_ecma_ast as ast;
 
 use crate::ir::Expr;
 
-use super::super::{lower_expr, LoweringContext};
+use super::super::{LoweringContext, lower_expr};
 
 /// Collect the compile-time-constant string fragments of a `+`-concatenation
 /// (or template) expression, skipping any dynamic operands. Used to recognize a

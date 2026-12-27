@@ -7,7 +7,7 @@
 //! here.
 
 #[cfg(not(feature = "wasi-node-modules"))]
-use perry_runtime::promise::{self, native_async::NativeAsyncCompletion, Promise};
+use perry_runtime::promise::{self, Promise, native_async::NativeAsyncCompletion};
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::ffi::c_void;

@@ -18,10 +18,10 @@
 
 use super::*;
 use crate::model::KeyShape;
+use perry_hir::Expr;
 use perry_hir::tdz_check::{
     for_each_class_expr, for_each_expr_in, for_each_function_expr, for_each_stmts_expr,
 };
-use perry_hir::Expr;
 
 /// A module's call-only functions: each parameter that holds only what the
 /// calls pass, and each function's direct calls.

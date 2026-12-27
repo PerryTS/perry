@@ -1,5 +1,5 @@
 //! Dispatcher obligations of HIR-specialized member operations.
-use super::{element, exact_array, receiver_set, DispatchObligation};
+use super::{DispatchObligation, element, exact_array, receiver_set};
 
 impl crate::MemberOpFacts {
     /// The op's obligation (`member_ops`).

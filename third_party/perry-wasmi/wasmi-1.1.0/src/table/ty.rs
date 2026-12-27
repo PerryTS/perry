@@ -1,6 +1,6 @@
 use crate::{
-    core::{CoreTableType, IndexType},
     ValType,
+    core::{CoreTableType, IndexType},
 };
 
 /// A Wasm table descriptor.

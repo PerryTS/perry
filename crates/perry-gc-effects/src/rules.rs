@@ -1,4 +1,4 @@
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use perry_perex::{Budget, Limits, Regex};
 
 pub const SEEDS: &str = include_str!("../../../scripts/gc_call_effects/seeds.txt");

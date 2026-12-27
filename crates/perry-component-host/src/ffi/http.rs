@@ -1,8 +1,8 @@
 //! Nonblocking native HTTP boundary. Polling only transfers owned native
 //! resources; the separate invocation enters Wasm on the caller's Store.
 use super::*;
-use perry_abi::component_host::{WakeCallback, HTTP_PENDING, HTTP_READY};
-use perry_wasi::http::{server, Error as HttpError};
+use perry_abi::component_host::{HTTP_PENDING, HTTP_READY, WakeCallback};
+use perry_wasi::http::{Error as HttpError, server};
 use std::{
     future::Future,
     pin::Pin,

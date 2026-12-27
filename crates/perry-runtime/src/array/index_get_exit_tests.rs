@@ -18,14 +18,14 @@
 //! a BigInt or Float16 lane, an out-of-range or fractional index — routes the
 //! same read to this exit, so the two must produce the same element.
 
-use super::subclass::js_packed_arraylike_index_get;
 use super::ArrayHeader;
+use super::subclass::js_packed_arraylike_index_get;
 use crate::array::{js_array_alloc, js_array_push_f64};
 use crate::object::ObjectHeader;
 use crate::typedarray::{
-    js_typed_array_get, js_typed_array_set, typed_array_alloc, TypedArrayHeader, KIND_BIGINT64,
-    KIND_BIGUINT64, KIND_FLOAT32, KIND_FLOAT64, KIND_INT16, KIND_INT32, KIND_INT8, KIND_UINT16,
-    KIND_UINT32, KIND_UINT8, KIND_UINT8_CLAMPED,
+    KIND_BIGINT64, KIND_BIGUINT64, KIND_FLOAT32, KIND_FLOAT64, KIND_INT8, KIND_INT16, KIND_INT32,
+    KIND_UINT8, KIND_UINT8_CLAMPED, KIND_UINT16, KIND_UINT32, TypedArrayHeader, js_typed_array_get,
+    js_typed_array_set, typed_array_alloc,
 };
 
 /// The reserved parent class id `class X extends Array` records.

@@ -13,7 +13,7 @@
 //! never a rejection** (it costs one materialisation, which is what the loop
 //! pays today); only a use of the segment RECORD is.
 
-use super::segview::{collect_segment_for_of_sites, SegViewVerdict};
+use super::segview::{SegViewVerdict, collect_segment_for_of_sites};
 use perry_hir::types::Type;
 use perry_hir::{CatchClause, Expr, Stmt, UnaryOp};
 

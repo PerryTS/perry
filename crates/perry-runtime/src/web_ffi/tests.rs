@@ -1,5 +1,5 @@
 use super::*;
-use crate::closure::{js_closure_alloc, JsFunctionInfo};
+use crate::closure::{JsFunctionInfo, js_closure_alloc};
 use crate::codegen_abi::{JsBody0, JsBody2};
 use crate::{gc, string, value};
 
@@ -49,11 +49,7 @@ fn call_with(id: i32, words: &[f64]) -> (i32, u64) {
 }
 
 extern "C" fn pair(_: *const ClosureHeader, this: JsThis, a: f64, b: f64) -> f64 {
-    if this.bits() == value::TAG_TRUE {
-        b
-    } else {
-        a
-    }
+    if this.bits() == value::TAG_TRUE { b } else { a }
 }
 static PAIR: JsFunctionInfo = JsFunctionInfo::of(pair as JsBody2<ClosureHeader>).with_declared(2);
 
@@ -180,7 +176,7 @@ fn a_throw_reports_an_error_by_class_and_any_other_value_as_itself() {
 
 /// A page whose object 1 is a promise and which records what it is told to release.
 pub mod page {
-    use crate::web_ffi::{hold, Settled};
+    use crate::web_ffi::{Settled, hold};
     use std::cell::RefCell;
 
     crate::perry_thread_local! {

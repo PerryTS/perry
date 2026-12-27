@@ -87,8 +87,11 @@ fn static_layout_records_are_present_without_an_inline_floor() {
                 .add(std::mem::size_of::<ObjectHeader>())
                 .cast::<u64>();
             for slot in 0..(*desc).slot_count as usize {
-                assert_eq!(*fields.add(slot), crate::value::TAG_UNDEFINED,
-                    "every declared record key must be present even when no caller value is assigned");
+                assert_eq!(
+                    *fields.add(slot),
+                    crate::value::TAG_UNDEFINED,
+                    "every declared record key must be present even when no caller value is assigned"
+                );
             }
         }
     }

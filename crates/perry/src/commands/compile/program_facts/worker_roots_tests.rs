@@ -79,11 +79,13 @@ fn worker_activation_retains_owned_import_but_prunes_unrelated_dead_import() {
     roots.extend(module_roots(&ctx).into_iter().map(PathBuf::from));
     super::super::dynamic_reach::prune(&mut ctx, &roots).unwrap();
     for path in ["main.ts", "file.js", "eval.js", "helper.js"] {
-        assert!(ctx
-            .native_modules
-            .contains_key(&PathBuf::from(format!("/fixture/{path}"))));
+        assert!(
+            ctx.native_modules
+                .contains_key(&PathBuf::from(format!("/fixture/{path}")))
+        );
     }
-    assert!(!ctx
-        .native_modules
-        .contains_key(&PathBuf::from("/fixture/dead.js")));
+    assert!(
+        !ctx.native_modules
+            .contains_key(&PathBuf::from("/fixture/dead.js"))
+    );
 }

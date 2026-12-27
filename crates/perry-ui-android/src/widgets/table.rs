@@ -1,8 +1,8 @@
 //! Android Table: Java owns view/selection state; callback keys retain GC-scanned closures.
 use crate::{callback, jni_bridge};
 use jni::{
-    objects::{JClass, JObject, JString},
     Env, EnvUnowned, JValue,
+    objects::{JClass, JObject, JString},
 };
 unsafe extern "C" {
     fn js_nanbox_get_pointer(value: f64) -> i64;

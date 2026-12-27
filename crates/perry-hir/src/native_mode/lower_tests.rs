@@ -1,5 +1,5 @@
 use super::ir::{BinaryOp, Machine, NativeModule, Stmt, Value};
-use super::{call_native_object, lower_program, native_module, FileError, SourceFile};
+use super::{FileError, SourceFile, call_native_object, lower_program, native_module};
 
 const HEADER: &str = "\"use native\"\nimport { addressOf, alloc, arena, free, fromAddress, u8, type i32, u32, u64, type i64, type Arena, type Structs } from \"@perryts/native\"\n";
 

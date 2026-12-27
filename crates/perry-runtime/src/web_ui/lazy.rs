@@ -2,8 +2,8 @@
 //!
 //! Native lists release a row that scrolls out. A page never frees a widget's node or callbacks,
 //! so building the row again on each return would grow without bound.
-use super::dom::{element, Dom};
-use super::{owners, Host, Kind};
+use super::dom::{Dom, element};
+use super::{Host, Kind, owners};
 use crate::ui_text_registry::{js_ui_owner_pop, js_ui_owner_push};
 use crate::web_state::{self, Callback, Control};
 use crate::{closure, gc, value};

@@ -15,12 +15,12 @@ use anyhow::Result;
 use perry_hir::Expr;
 
 use super::{
-    emit_jsvalue_slot_store_on_block, expr_produces_non_pointer_bits_by_construction,
-    load_inline_arena_state, nanbox_pointer_inline, FnCtx,
+    FnCtx, emit_jsvalue_slot_store_on_block, expr_produces_non_pointer_bits_by_construction,
+    load_inline_arena_state, nanbox_pointer_inline,
 };
 use crate::rooting;
 use crate::type_analysis::is_numeric_expr;
-use crate::types::{DOUBLE, I1, I32, I64, I8, PTR};
+use crate::types::{DOUBLE, I1, I8, I32, I64, PTR};
 
 /// Lower an array literal `[a, b, c, …]`.
 ///
@@ -102,7 +102,7 @@ pub(crate) fn lower_array_literal(ctx: &mut FnCtx<'_>, elements: &[Expr]) -> Res
 
 #[cfg(test)]
 mod empty_birth_tests {
-    use perry_hir::{types::Type, Expr, Function, Module, Stmt};
+    use perry_hir::{Expr, Function, Module, Stmt, types::Type};
 
     #[cfg(not(feature = "native-frontend-host"))]
     #[test]

@@ -1,8 +1,8 @@
 //! Header blocks between JS objects and the wire, by the rules of Node's
 //! `lib/internal/http2/util.js`.
 
-use perry_ffi::{js_array_get, js_array_length, ArrayHeader, ErrorKind, JsValue};
-use perry_ffi::{throw_with_code, TransientRootScope, TransientRootedNanbox};
+use perry_ffi::{ArrayHeader, ErrorKind, JsValue, js_array_get, js_array_length};
+use perry_ffi::{TransientRootScope, TransientRootedNanbox, throw_with_code};
 use turnloop_http::http1::Header;
 
 use super::server_stream::{is_array, throw_invalid_type, truthy};

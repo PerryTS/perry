@@ -1,6 +1,6 @@
 //! `push` of several values through its direct entries.
 use super::*;
-use crate::array::{js_array_get_f64, js_array_length, ArrayHeader};
+use crate::array::{ArrayHeader, js_array_get_f64, js_array_length};
 
 fn push(recv: f64, args: &[f64]) -> f64 {
     let key = TAG_UNDEFINED;

@@ -102,7 +102,7 @@ fn public_listener_registration_array_accessor_observations() {
 
 #[test]
 fn active_emission_installs_a_copy_before_listener_insertion() {
-    use crate::array::{js_array_get_f64, js_array_length, ArrayHeader};
+    use crate::array::{ArrayHeader, js_array_get_f64, js_array_length};
     use crate::closure::{
         js_closure_get_capture_f64 as capture, js_closure_set_capture_f64 as save,
     };

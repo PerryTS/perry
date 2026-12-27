@@ -19,10 +19,10 @@
 //! ([`arith_operand`] adds the byte reads the HIR spells
 //! `Uint8ArrayGet` / `BufferIndexGet` without a numeric-result proof).
 
-use super::ta_element_read::{self, Want};
 use super::FnCtx;
+use super::ta_element_read::{self, Want};
 use crate::types::{DOUBLE, I1, I64};
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use perry_hir::{BinaryOp, Expr, LogicalOp};
 
 /// The receiver and key of an element read.

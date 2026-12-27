@@ -3,7 +3,7 @@
 //! `dispatch` (TypeScript) and `perry_intent_dispatch` (C, for App Intents
 //! and MCP hosts) call one by id with a JSON object of named arguments.
 
-use std::ffi::{c_char, CStr, CString};
+use std::ffi::{CStr, CString, c_char};
 use std::sync::Mutex;
 
 use crate::value::{TAG_TRUE, TAG_UNDEFINED};

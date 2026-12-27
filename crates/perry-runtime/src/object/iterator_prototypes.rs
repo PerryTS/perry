@@ -30,7 +30,7 @@
 //! the function bodies distinct under release identical-code folding, so the
 //! canonical code-pointer proofs below retain their meaning.
 
-use super::{js_object_alloc, set_builtin_property_attrs, ObjectHeader, PropertyAttrs};
+use super::{ObjectHeader, PropertyAttrs, js_object_alloc, set_builtin_property_attrs};
 use crate::value::JSValue;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 
@@ -903,7 +903,7 @@ pub(crate) fn url_search_params_iterator_next_is_canonical() -> bool {
 mod override_probe_allocation_tests {
     use super::*;
     use crate::closure::ClosureHeader;
-    use crate::value::{js_nanbox_get_pointer, js_nanbox_pointer, TAG_UNDEFINED};
+    use crate::value::{TAG_UNDEFINED, js_nanbox_get_pointer, js_nanbox_pointer};
 
     const PATCHED_SENTINEL: f64 = 4242.0;
 
@@ -964,11 +964,10 @@ mod override_probe_allocation_tests {
             let iter_obj = || js_nanbox_get_pointer(iter_h.get_nanbox_f64()) as *mut ObjectHeader;
 
             // Warm once: a first call may lazily build anything it builds.
-            assert!(call_overridden_iterator_next(
-                iter_obj(),
-                crate::array::ARRAY_ITERATOR_CLASS_ID
-            )
-            .is_none());
+            assert!(
+                call_overridden_iterator_next(iter_obj(), crate::array::ARRAY_ITERATOR_CLASS_ID)
+                    .is_none()
+            );
             const N: usize = 1000;
             let minors_before = crate::gc::instruments::copying_minor_cycles();
             let bytes_before = crate::arena::arena_in_use_bytes();
@@ -1832,8 +1831,10 @@ mod native_step_tests {
                     iterator_step_is_builtin(obj),
                     "binding must leave the receiver's shape pristine"
                 );
-                assert!(!iterator_step_method_is_builtin(obj, bound),
-                    "a bound original must call its saved receiver, even after an own next is deleted");
+                assert!(
+                    !iterator_step_method_is_builtin(obj, bound),
+                    "a bound original must call its saved receiver, even after an own next is deleted"
+                );
                 let other = crate::closure::js_closure_alloc(crate::fn_info!(user_next, 0), 0);
                 assert!(
                     !iterator_step_method_is_builtin(obj, js_nanbox_pointer(other as i64)),

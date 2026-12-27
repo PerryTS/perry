@@ -4,10 +4,10 @@ use super::{reader, reader_types::Resources};
 use anyhow::{Context, Result};
 use perry_wit::{Type as Wit, World};
 use std::collections::{BTreeMap, BTreeSet};
-use wac_graph::{types::Package, CompositionGraph, EncodeOptions};
+use wac_graph::{CompositionGraph, EncodeOptions, types::Package};
 use wasmtime::{
-    component::{types::ComponentItem, Component, ResourceType},
     Engine,
+    component::{Component, ResourceType, types::ComponentItem},
 };
 
 pub(crate) const ORIGINAL: &str = "perry-original";

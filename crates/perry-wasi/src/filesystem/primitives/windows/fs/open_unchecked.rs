@@ -6,8 +6,8 @@
 use super::create_file_at_w::CreateFileAtW;
 use super::prepare_open_options_for_open;
 use crate::filesystem::primitives::{
-    errors, file_path, get_access_mode, get_creation_mode, get_flags_and_attributes,
-    FollowSymlinks, OpenOptions, OpenUncheckedError, SymlinkKind,
+    FollowSymlinks, OpenOptions, OpenUncheckedError, SymlinkKind, errors, file_path,
+    get_access_mode, get_creation_mode, get_flags_and_attributes,
 };
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;

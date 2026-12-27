@@ -15,7 +15,7 @@
 //! the prototype and the registration never disagree.
 
 use super::*;
-use crate::object::accessor_pair::{own_accessor, Accessor};
+use crate::object::accessor_pair::{Accessor, own_accessor};
 
 /// Install — or refresh, when a half arrives later — the accessor `name` of
 /// `class_id` on its decl prototype `proto`, from the class's registration.

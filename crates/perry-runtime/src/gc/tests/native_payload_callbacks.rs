@@ -738,9 +738,11 @@ fn native_call_callback_throw_keeps_the_roots_of_live_frames() {
                 Err(())
             );
             assert_eq!(crate::gc::runtime_handle_stack_len(), handles);
-            assert!(!object
-                .get_raw_mut_ptr::<crate::object::ObjectHeader>()
-                .is_null());
+            assert!(
+                !object
+                    .get_raw_mut_ptr::<crate::object::ObjectHeader>()
+                    .is_null()
+            );
         })
     };
     assert_eq!(end, Err(CallEnd::Threw(43.0)));

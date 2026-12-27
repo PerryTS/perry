@@ -1,4 +1,4 @@
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use pretty_assertions::assert_eq;
 use semver::Version;
 use serde::Deserialize;
@@ -8,7 +8,7 @@ use std::{
     fs::{self, File},
     path::{Path, PathBuf},
 };
-use wac_graph::{types::Package, CompositionGraph, EncodeOptions, NodeId, PackageId};
+use wac_graph::{CompositionGraph, EncodeOptions, NodeId, PackageId, types::Package};
 use wit_component::{ComponentEncoder, StringEncoding};
 use wit_parser::Resolve;
 

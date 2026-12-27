@@ -4,7 +4,7 @@ use super::draw::colorref;
 use crate::wide::to_wide;
 use perry_ui::canvas::font::CanvasFont;
 use perry_ui::canvas::path::Point;
-use perry_ui::canvas::{centered_start, Color};
+use perry_ui::canvas::{Color, centered_start};
 use windows::Win32::Foundation::SIZE;
 use windows::Win32::Graphics::Gdi::*;
 

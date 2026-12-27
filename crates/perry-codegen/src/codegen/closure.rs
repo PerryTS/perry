@@ -3,28 +3,27 @@
 
 use std::collections::{HashMap, HashSet};
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result, anyhow};
 
 use crate::collectors::{collect_let_ids, collect_ref_ids_in_stmts};
 use crate::expr::FnCtx;
 use crate::module::LlModule;
 use crate::stmt;
 use crate::strings::StringPool;
-use crate::types::{LlvmType, DOUBLE, I1, I32, I64, PTR};
+use crate::types::{DOUBLE, I1, I32, I64, LlvmType, PTR};
 
 pub(crate) use super::closure_captures::emit_typed_capture_guard;
 use super::closure_captures::{load_typed_capture, supports as capture_values_supported};
 use super::opts::CrossModuleCtx;
 use super::typed_abi::{
-    generic_closure_body_name, lower_typed_f64_body_with_seed_locals_and_reps,
-    lower_typed_i1_body_with_seed_locals, lower_typed_i32_body_with_seed_locals,
-    lower_typed_string_body_with_seed_locals, typed_f64_closure_capture_reps,
-    typed_f64_closure_name, typed_i1_closure_capture_reps, typed_i1_closure_name,
-    typed_i32_closure_capture_reps, typed_i32_closure_name, typed_param_reps_for_params,
-    typed_string_closure_capture_reps, typed_string_closure_name, TypedFunctionTrampolineKind,
-    TypedParamRep,
+    TypedFunctionTrampolineKind, TypedParamRep, generic_closure_body_name,
+    lower_typed_f64_body_with_seed_locals_and_reps, lower_typed_i1_body_with_seed_locals,
+    lower_typed_i32_body_with_seed_locals, lower_typed_string_body_with_seed_locals,
+    typed_f64_closure_capture_reps, typed_f64_closure_name, typed_i1_closure_capture_reps,
+    typed_i1_closure_name, typed_i32_closure_capture_reps, typed_i32_closure_name,
+    typed_param_reps_for_params, typed_string_closure_capture_reps, typed_string_closure_name,
 };
-use super::typed_entry::{emit_tiered_entry_dispatch, typed_entry_arg_guard, EntryArgGuard};
+use super::typed_entry::{EntryArgGuard, emit_tiered_entry_dispatch, typed_entry_arg_guard};
 
 mod trampoline;
 use trampoline::emit_typed_closure_trampoline_fast_value;
@@ -43,7 +42,7 @@ fn emit_public_typed_closure_trampoline(
         _ => {
             return Err(anyhow!(
                 "emit_public_typed_closure_trampoline: expected Expr::Closure"
-            ))
+            ));
         }
     };
     let public_name = crate::fn_info::closure_body_symbol(module_prefix, func_id);
@@ -194,7 +193,7 @@ pub(super) fn compile_typed_string_closure(
         _ => {
             return Err(anyhow!(
                 "compile_typed_string_closure: expected Expr::Closure"
-            ))
+            ));
         }
     };
 

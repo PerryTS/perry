@@ -48,26 +48,71 @@ fn program(f: &str) -> String {
 /// The shapes main proved wrong (each printed a truncated sum; Node prints
 /// the fractions): the read of `x` before `var x = a[k]` in the same loop.
 const READ_BEFORE_DECL: &[(&str, &str)] = &[
-    ("for, ??", "function f(a: number[]): any { let s = 0; for (let k = 0; k < a.length; k++) { s = s + ((x as any) ?? 0); var x = a[k]; } return s; }"),
-    ("for, x === undefined ?:", "function f(a: number[]): any { let s = 0; for (let k = 0; k < a.length; k++) { s = s + (x === undefined ? 0 : x); var x: any = a[k]; } return s; }"),
-    ("while", "function f(a: number[]): any { let s = 0; let k = 0; while (k < a.length) { s = s + ((x as any) ?? 0); var x = a[k]; k++; } return s; }"),
-    ("do-while", "function f(a: number[]): any { let s = 0; let k = 0; do { s = s + ((x as any) ?? 0); var x = a[k]; k++; } while (k < a.length); return s; }"),
-    ("continue between", "function f(a: number[]): any { let s = 0; for (let k = 0; k < a.length; k++) { s = s + ((x as any) ?? 0); if (k % 7 === 3) continue; var x = a[k]; } return s; }"),
-    ("break between", "function f(a: number[]): any { let s = 0; for (let k = 0; k < a.length; k++) { s = s + ((x as any) ?? 0); if (k > 90) break; var x = a[k]; } return s; }"),
-    ("declarator in one branch", "function f(a: number[]): any { let s = 0; for (let k = 0; k < a.length; k++) { s = s + ((x as any) ?? 0); if (k % 2 === 0) { var x = a[k]; } } return s; }"),
-    ("declarator in try/finally", "function f(a: number[]): any { let s = 0; for (let k = 0; k < a.length; k++) { s = s + ((x as any) ?? 0); try { var x = a[k]; } finally { s = s + 0; } } return s; }"),
-    ("labeled continue", "function f(a: number[]): any { let s = 0; outer: for (let r = 0; r < 2; r++) { for (let k = 0; k < a.length; k++) { s = s + ((x as any) ?? 0); var x = a[k]; if (k > 50) continue outer; } } return s; }"),
-    ("declared twice", "function f(a: number[]): any { let s = 0; var x = 0; for (let k = 0; k < a.length; k++) { s = s + x; var x = a[k]; } return s; }"),
+    (
+        "for, ??",
+        "function f(a: number[]): any { let s = 0; for (let k = 0; k < a.length; k++) { s = s + ((x as any) ?? 0); var x = a[k]; } return s; }",
+    ),
+    (
+        "for, x === undefined ?:",
+        "function f(a: number[]): any { let s = 0; for (let k = 0; k < a.length; k++) { s = s + (x === undefined ? 0 : x); var x: any = a[k]; } return s; }",
+    ),
+    (
+        "while",
+        "function f(a: number[]): any { let s = 0; let k = 0; while (k < a.length) { s = s + ((x as any) ?? 0); var x = a[k]; k++; } return s; }",
+    ),
+    (
+        "do-while",
+        "function f(a: number[]): any { let s = 0; let k = 0; do { s = s + ((x as any) ?? 0); var x = a[k]; k++; } while (k < a.length); return s; }",
+    ),
+    (
+        "continue between",
+        "function f(a: number[]): any { let s = 0; for (let k = 0; k < a.length; k++) { s = s + ((x as any) ?? 0); if (k % 7 === 3) continue; var x = a[k]; } return s; }",
+    ),
+    (
+        "break between",
+        "function f(a: number[]): any { let s = 0; for (let k = 0; k < a.length; k++) { s = s + ((x as any) ?? 0); if (k > 90) break; var x = a[k]; } return s; }",
+    ),
+    (
+        "declarator in one branch",
+        "function f(a: number[]): any { let s = 0; for (let k = 0; k < a.length; k++) { s = s + ((x as any) ?? 0); if (k % 2 === 0) { var x = a[k]; } } return s; }",
+    ),
+    (
+        "declarator in try/finally",
+        "function f(a: number[]): any { let s = 0; for (let k = 0; k < a.length; k++) { s = s + ((x as any) ?? 0); try { var x = a[k]; } finally { s = s + 0; } } return s; }",
+    ),
+    (
+        "labeled continue",
+        "function f(a: number[]): any { let s = 0; outer: for (let r = 0; r < 2; r++) { for (let k = 0; k < a.length; k++) { s = s + ((x as any) ?? 0); var x = a[k]; if (k > 50) continue outer; } } return s; }",
+    ),
+    (
+        "declared twice",
+        "function f(a: number[]): any { let s = 0; var x = 0; for (let k = 0; k < a.length; k++) { s = s + x; var x = a[k]; } return s; }",
+    ),
 ];
 
 /// Shapes that were right on main: the write is an assignment, the read
 /// follows the declarator, or the local is captured.
 const CONTROLS: &[(&str, &str)] = &[
-    ("var outside, assigned", "function f(a: number[]): any { let s = 0; var x: any; for (let k = 0; k < a.length; k++) { s = s + (x ?? 0); x = a[k]; } return s; }"),
-    ("let outside, assigned", "function f(a: number[]): any { let s = 0; let x: any; for (let k = 0; k < a.length; k++) { s = s + (x ?? 0); x = a[k]; } return s; }"),
-    ("read after the declarator", "function f(a: number[]): any { let s = 0; for (let k = 0; k < a.length; k++) { var x = a[k]; s = s + x; } return s; }"),
-    ("var without initializer, assigned", "function f(a: number[]): any { let s = 0; for (let k = 0; k < a.length; k++) { s = s + ((x as any) ?? 0); var x: any; x = a[k]; } return s; }"),
-    ("read in a closure", "function f(a: number[]): any { let s = 0; for (let k = 0; k < a.length; k++) { s = s + (() => (x as any) ?? 0)(); var x = a[k]; } return s; }"),
+    (
+        "var outside, assigned",
+        "function f(a: number[]): any { let s = 0; var x: any; for (let k = 0; k < a.length; k++) { s = s + (x ?? 0); x = a[k]; } return s; }",
+    ),
+    (
+        "let outside, assigned",
+        "function f(a: number[]): any { let s = 0; let x: any; for (let k = 0; k < a.length; k++) { s = s + (x ?? 0); x = a[k]; } return s; }",
+    ),
+    (
+        "read after the declarator",
+        "function f(a: number[]): any { let s = 0; for (let k = 0; k < a.length; k++) { var x = a[k]; s = s + x; } return s; }",
+    ),
+    (
+        "var without initializer, assigned",
+        "function f(a: number[]): any { let s = 0; for (let k = 0; k < a.length; k++) { s = s + ((x as any) ?? 0); var x: any; x = a[k]; } return s; }",
+    ),
+    (
+        "read in a closure",
+        "function f(a: number[]): any { let s = 0; for (let k = 0; k < a.length; k++) { s = s + (() => (x as any) ?? 0)(); var x = a[k]; } return s; }",
+    ),
 ];
 
 #[test]

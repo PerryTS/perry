@@ -3,7 +3,7 @@
 //! original content view; only insertion/removal uses the slot.
 
 use objc2::rc::Retained;
-use objc2::{define_class, msg_send, DefinedClass, MainThreadOnly};
+use objc2::{DefinedClass, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{NSLayoutConstraint, NSStackView, NSStackViewGravity, NSView};
 use objc2_foundation::MainThreadMarker;
 use std::cell::RefCell;

@@ -1,17 +1,17 @@
 //! Real Perry WASI guest: typed suspended imports, concurrent children and tails.
-use anyhow::{ensure, Result};
+use anyhow::{Result, ensure};
 use futures_channel::oneshot;
 use futures_lite::future::{block_on, poll_once};
 use perry_component_host::{
     AsyncImport, AsyncImports, Driver, DriverCall, Host, Import, Imports, Options, WasiOptions,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     path::Path,
     sync::{
-        atomic::{AtomicUsize, Ordering},
         Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
     },
 };
 
@@ -78,7 +78,10 @@ fn release(gates: &Gates, id: u32) {
 }
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
-    ensure!((2..=3).contains(&args.len()), "usage: async_guest_imports <world.wit> <component.wasm> [--moving|--cancel|--failure|--inline|--inline-moving]");
+    ensure!(
+        (2..=3).contains(&args.len()),
+        "usage: async_guest_imports <world.wit> <component.wasm> [--moving|--cancel|--failure|--inline|--inline-moving]"
+    );
     let mode = args.get(2).map(String::as_str).unwrap_or("");
     let inline = matches!(mode, "--inline" | "--inline-moving");
     let world = perry_wit::parse_file(Path::new(&args[0]), None)?;
@@ -197,7 +200,9 @@ fn main() -> Result<()> {
             );
         }
         assert_eq!(empty_calls.load(Ordering::SeqCst), 4);
-        println!("PASS: ready Rust imports without embedding dispatch, compound and scalar/void round trips");
+        println!(
+            "PASS: ready Rust imports without embedding dispatch, compound and scalar/void round trips"
+        );
         return Ok(());
     }
     let host = Host::new_for_driver(
@@ -255,9 +260,11 @@ fn main() -> Result<()> {
             }
             assert!(retired);
             assert!(!driver.is_active());
-            assert!(block_on(poll_once(&mut b))
-                .expect("sibling must fail")
-                .is_err());
+            assert!(
+                block_on(poll_once(&mut b))
+                    .expect("sibling must fail")
+                    .is_err()
+            );
             assert!(client.call("", "status", &[]).is_err());
             for (id, send) in std::mem::take(&mut *gates.lock().unwrap()) {
                 assert!(send.send(Ok(Some(reply(id)))).is_err());
@@ -319,6 +326,8 @@ fn main() -> Result<()> {
     assert_eq!(many_calls.load(Ordering::SeqCst), 131);
     assert_eq!(empty_calls.load(Ordering::SeqCst), 2);
     assert_eq!(cancelled.load(Ordering::SeqCst), 0);
-    println!("PASS: generated Perry async imports, 64 reverse pairs, typed indirect buffers, collecting getters, parallel children, scalar/void, initialization/sync guards, post-return child chain, idle");
+    println!(
+        "PASS: generated Perry async imports, 64 reverse pairs, typed indirect buffers, collecting getters, parallel children, scalar/void, initialization/sync guards, post-return child chain, idle"
+    );
     Ok(())
 }

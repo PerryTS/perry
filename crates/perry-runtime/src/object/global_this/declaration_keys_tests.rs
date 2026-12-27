@@ -286,11 +286,7 @@ fn live_declared_object(name: &str) -> Option<f64> {
         let ns = unsafe {
             crate::node_submodules::js_node_submodule_namespace(key.as_ptr(), key.len() as u32)
         };
-        if default {
-            field(ns, "default")
-        } else {
-            ns
-        }
+        if default { field(ns, "default") } else { ns }
     };
     crate::value::JSValue::from_bits(v.to_bits())
         .is_pointer()

@@ -1,12 +1,13 @@
 use super::*;
-use crate::common::{get_handle, Handle};
+use crate::common::{Handle, get_handle};
 use perry_runtime::{
+    ArrayHeader, JSValue, ObjectHeader, StringHeader,
     closure::{
-        js_closure_alloc, js_closure_call_array, js_closure_get_capture_f64,
-        js_closure_set_capture_f64, ClosureHeader,
+        ClosureHeader, js_closure_alloc, js_closure_call_array, js_closure_get_capture_f64,
+        js_closure_set_capture_f64,
     },
     js_array_alloc, js_array_get, js_array_length, js_array_push, js_nanbox_get_pointer,
-    js_string_from_bytes, ArrayHeader, JSValue, ObjectHeader, StringHeader,
+    js_string_from_bytes,
 };
 use rusqlite::ffi;
 use std::sync::atomic::Ordering;

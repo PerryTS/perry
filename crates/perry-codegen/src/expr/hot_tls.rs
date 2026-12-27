@@ -29,7 +29,7 @@
 //! measurement; every other target always takes the runtime call.
 
 use super::FnCtx;
-use crate::types::{I64, I8, PTR};
+use crate::types::{I8, I64, PTR};
 
 /// `HotTls::inline_state` — see `tls_hot::HOT_TLS_INLINE_STATE_OFFSET`.
 pub(crate) const HOT_TLS_INLINE_STATE_OFFSET: &str = "8";

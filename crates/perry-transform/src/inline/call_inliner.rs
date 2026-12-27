@@ -3,7 +3,7 @@ use perry_hir::{CopiedFrame, Expr, Function, Param, Stmt};
 use std::collections::{HashMap, HashSet};
 
 use super::discarded_result::discard_inlined_returns;
-use super::operand_order::{operand_order, EarlierOperands};
+use super::operand_order::{EarlierOperands, operand_order};
 use super::*;
 
 pub fn stmt_contains_return(s: &Stmt) -> bool {

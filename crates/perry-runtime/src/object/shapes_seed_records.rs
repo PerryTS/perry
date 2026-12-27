@@ -446,7 +446,9 @@ pub(crate) unsafe fn birth_seed_records(
         if let Some(what) =
             adopted_band_index_differs(seeds, entries, &expected_facts, &expected_families)
         {
-            eprintln!("Perry internal error: the adopted static band differs from the computed records: {what}");
+            eprintln!(
+                "Perry internal error: the adopted static band differs from the computed records: {what}"
+            );
             ck::broken_seed_image("the adopted band's facts or families differ");
         }
     }

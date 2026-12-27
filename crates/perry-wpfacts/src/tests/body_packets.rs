@@ -1,6 +1,6 @@
 //! A packet's lexical ports and direct seeds precede child admission.
-use crate::model::{Act, Cons, Key, Model, TokKind};
 use crate::r#gen::Gen;
+use crate::model::{Act, Cons, Key, Model, TokKind};
 
 struct Probe {
     bytes: String,
@@ -194,16 +194,20 @@ fn arguments_and_rest_have_explicit_shared_entry_ports() {
                     .unwrap()
                     .body_packet;
             assert!(packet.ready());
-            assert!(packet
-                .header
-                .shared
-                .iter()
-                .any(|p| matches!(p, SharedEntry::Rest { start: 1, .. })));
-            assert!(packet
-                .header
-                .shared
-                .iter()
-                .any(|p| matches!(p, SharedEntry::Arguments { .. })));
+            assert!(
+                packet
+                    .header
+                    .shared
+                    .iter()
+                    .any(|p| matches!(p, SharedEntry::Rest { start: 1, .. }))
+            );
+            assert!(
+                packet
+                    .header
+                    .shared
+                    .iter()
+                    .any(|p| matches!(p, SharedEntry::Arguments { .. }))
+            );
             assert!(!packet.formals.is_empty());
         },
     );
@@ -211,16 +215,24 @@ fn arguments_and_rest_have_explicit_shared_entry_ports() {
 
 #[test]
 fn computed_accessors_and_synthetic_bodies_have_owned_interfaces() {
-    inspect("const k = (globalThis as any).key; class C { x=1; static s=2; get [k]() { return this.x; } } function make(x:any) { return new C(); }",|g| {
-        for f in &g.m.funcs {
-            if f.func_id != u32::MAX {
-                assert!(f.body_packet.ready(),"unsealed source body {}",f.name);
+    inspect(
+        "const k = (globalThis as any).key; class C { x=1; static s=2; get [k]() { return this.x; } } function make(x:any) { return new C(); }",
+        |g| {
+            for f in &g.m.funcs {
+                if f.func_id != u32::MAX {
+                    assert!(f.body_packet.ready(), "unsealed source body {}", f.name);
+                }
             }
-        }
-        for &f in g.field_init_fn.values().chain(g.static_init_fn.values()).chain(g.init_fn_of.values()) {
-            assert!(g.m.funcs[f as usize].body_packet.ready());
-        }
-    });
+            for &f in g
+                .field_init_fn
+                .values()
+                .chain(g.static_init_fn.values())
+                .chain(g.init_fn_of.values())
+            {
+                assert!(g.m.funcs[f as usize].body_packet.ready());
+            }
+        },
+    );
 }
 
 #[test]
@@ -329,10 +341,11 @@ fn inert_creator_registers_a_dormant_child_without_executable_descent() {
             .unwrap();
     assert!(!child.1.body_packet.ready());
     assert!(g.pending_walk.contains_key(&(child.0 as u32)));
-    assert!(!g
-        .read_sites
-        .iter()
-        .any(|site| g.m.atoms[site.key as usize] == "unreached"));
+    assert!(
+        !g.read_sites
+            .iter()
+            .any(|site| g.m.atoms[site.key as usize] == "unreached")
+    );
 }
 
 #[test]

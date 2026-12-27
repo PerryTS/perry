@@ -3,10 +3,10 @@
 //! Other receivers use the same common owner header. Length and storage remain live, including after `.buffer`,
 //! resize, detach and a traced backing rewrite. Native arenas keep their
 //! disposal-aware runtime path.
-use super::byte_cell::{LaneMem, Owners};
 use super::FnCtx;
-use crate::nanbox::{double_literal, TAG_UNDEFINED};
-use crate::types::{DOUBLE, F32, I1, I16, I32, I64, I8};
+use super::byte_cell::{LaneMem, Owners};
+use crate::nanbox::{TAG_UNDEFINED, double_literal};
+use crate::types::{DOUBLE, F32, I1, I8, I16, I32, I64};
 use anyhow::Result;
 use perry_hir::Expr;
 
@@ -837,7 +837,7 @@ fn emit_half(blk: &mut crate::block::LlBlock, lane: &str) -> String {
 mod tests {
     use super::*;
     use crate::block::{LlBlock, RegCounter};
-    use perry_hir::{types::Type, Function, Module, Param, Stmt};
+    use perry_hir::{Function, Module, Param, Stmt, types::Type};
     use std::rc::Rc;
 
     #[test]

@@ -6,9 +6,9 @@
 //! against the target's non-configurable / non-extensible invariants.
 
 use super::{
-    call_trap, create_list_from_array_like, entry, handler_trap, is_callable_function, lookup,
-    pin_proxy_for_native_call, revoked_return, throw_type_error, POINTER_MASK, POINTER_TAG,
-    TAG_NULL, TAG_UNDEFINED,
+    POINTER_MASK, POINTER_TAG, TAG_NULL, TAG_UNDEFINED, call_trap, create_list_from_array_like,
+    entry, handler_trap, is_callable_function, lookup, pin_proxy_for_native_call, revoked_return,
+    throw_type_error,
 };
 
 /// #7949: root the caller's key list before touching the heap.

@@ -11,16 +11,16 @@
 //! `Ok(None)` to let the caller try the next branch.
 
 use anyhow::Result;
-use perry_hir::types::Type as HirType;
 use perry_hir::Expr;
+use perry_hir::types::Type as HirType;
 
 use crate::expr::{
-    emit_typed_feedback_register_site, i32_bool_to_nanbox, lower_expr, nanbox_pointer_inline,
-    unbox_to_i64, FnCtx, TypedFeedbackContract, TypedFeedbackKind,
+    FnCtx, TypedFeedbackContract, TypedFeedbackKind, emit_typed_feedback_register_site,
+    i32_bool_to_nanbox, lower_expr, nanbox_pointer_inline, unbox_to_i64,
 };
 use crate::nanbox::double_literal;
 use crate::native_value::LoweredValue;
-use crate::rooting::{with_rooted_group, RootedGroup};
+use crate::rooting::{RootedGroup, with_rooted_group};
 use crate::types::{DOUBLE, I1, I32, I64, PTR};
 
 /// Materialise the parallel `[N x double]` argument buffer
@@ -219,7 +219,7 @@ pub(crate) fn lower_computed_key_call(
     // the by-name half is the dynamic-key dispatcher below (a string key
     // takes the same route there).
     if crate::expr::method_site::args_may_observe_lookup(ctx, args) {
-        use super::lookup_first::{lower, Args, Key};
+        use super::lookup_first::{Args, Key, lower};
         return lower(
             ctx,
             object,

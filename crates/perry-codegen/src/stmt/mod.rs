@@ -4,10 +4,10 @@
 //! for a recursive fibonacci function plus `console.log(fibonacci(N))` at
 //! top level. Loops and Date.now land in Phase 2.1.
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{Result, anyhow, bail};
 use perry_hir::Stmt;
 
-use crate::expr::{lower_expr, lower_expr_value, materialize_js_value, FnCtx};
+use crate::expr::{FnCtx, lower_expr, lower_expr_value, materialize_js_value};
 use crate::native_value::{LoweredValue, MaterializationReason};
 use crate::types::DOUBLE;
 
@@ -70,7 +70,7 @@ pub(crate) use crate::expr::index_get::descriptor_read::scoped as cold_scoped;
 pub(crate) use loops::bounded_poll;
 pub(crate) use loops::create_poll_refreshed_receiver_cache;
 pub(crate) use loops::this_field_fast_off;
-pub(crate) use loops::{block_successors, NopollPrivate};
+pub(crate) use loops::{NopollPrivate, block_successors};
 mod masked_window_region;
 mod number_local_loop;
 pub(crate) use number_local_loop::numeric_callbacks;

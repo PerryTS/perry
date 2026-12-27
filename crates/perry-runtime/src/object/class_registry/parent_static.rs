@@ -1,5 +1,5 @@
 use super::*;
-use crate::{object::object_ops::throw_object_type_error, JSValue};
+use crate::{JSValue, object::object_ops::throw_object_type_error};
 use std::collections::HashMap;
 
 /// Register a class with its parent class ID in the global registry

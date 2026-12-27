@@ -122,10 +122,10 @@ use std::collections::BTreeMap;
 
 use perry_hir::{Expr, Stmt};
 
-use super::receiver_range::{emit_field_ptr, emit_fused_receiver_test, HANDLE_FLOOR};
 use super::FnCtx;
+use super::receiver_range::{HANDLE_FLOOR, emit_field_ptr, emit_fused_receiver_test};
 use crate::block::TaHold;
-use crate::types::{DOUBLE, I1, I32, I64, I8};
+use crate::types::{DOUBLE, I1, I8, I32, I64};
 
 /// The zeroed cell a non-owner addresses at the inline entry computation:
 /// the handle sits this far into it.

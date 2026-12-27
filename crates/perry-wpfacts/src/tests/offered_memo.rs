@@ -11,7 +11,7 @@
 
 use super::copy_edge::{late_member, set, sorted};
 use super::*;
-use crate::model::{prim, Model, NodeId, Tok, TokKind, TOP};
+use crate::model::{Model, NodeId, TOP, Tok, TokKind, prim};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Arm {

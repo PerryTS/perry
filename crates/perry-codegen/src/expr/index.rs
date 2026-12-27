@@ -1,13 +1,13 @@
 //! Array index-set fast-path lowering (extracted from `expr.rs`, issue
 //! #1098). Pure move — no logic changes.
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 
 use super::write_barrier::emit_append_layout_note_gated;
 use super::{
-    emit_jsvalue_slot_store_on_block, emit_scalar_aware_store_gated_on_pointerness,
+    FnCtx, emit_jsvalue_slot_store_on_block, emit_scalar_aware_store_gated_on_pointerness,
     emit_write_barrier_slot_on_block, emit_write_barrier_slot_value_and_generation_tested,
-    nanbox_pointer_inline, raw_f64_layout_fact, FnCtx,
+    nanbox_pointer_inline, raw_f64_layout_fact,
 };
 use crate::block::LlBlock;
 use crate::nanbox::POINTER_MASK_I64;
@@ -19,8 +19,8 @@ use crate::types::{DOUBLE, I1, I16, I32, I64};
 use super::index_set_head::{emit_local_head_writeback, still_holds, store_into_assignable};
 
 use super::index_get::guarded_array::{
-    emit_array_guard_word, ARRAY_STORE_GUARD_EXPECT_I32, ARRAY_STORE_GUARD_MASK_I32,
-    HEAP_POINTER_BAND_BASE_I64, HEAP_POINTER_STORE_BAND_SPAN_I64,
+    ARRAY_STORE_GUARD_EXPECT_I32, ARRAY_STORE_GUARD_MASK_I32, HEAP_POINTER_BAND_BASE_I64,
+    HEAP_POINTER_STORE_BAND_SPAN_I64, emit_array_guard_word,
 };
 
 /// Check mode, on the arm that fills a hole below `length` with the in-bounds

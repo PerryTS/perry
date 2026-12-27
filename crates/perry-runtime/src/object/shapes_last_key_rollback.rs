@@ -12,7 +12,7 @@ use crate::codegen_abi::LayoutWord;
 
 #[path = "shapes_delete_step.rs"]
 mod shapes_delete_step;
-pub(crate) use shapes_delete_step::{try_delete_named_step, NamedDelete};
+pub(crate) use shapes_delete_step::{NamedDelete, try_delete_named_step};
 
 /// Learn the reverse of an admitted canonical key-add edge. Prefix equality
 /// is checked once at the write; all uses still validate the live records.

@@ -17,8 +17,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use super::report::{Finding, Severity};
 use super::ScannedPackage;
+use super::report::{Finding, Severity};
 
 /// Cap on file size we'll scan — beyond this we assume the file is a
 /// bundled/minified artifact whose contents will set off too many
@@ -265,9 +265,11 @@ mod tests {
                 "fetch('https://discord.com/api/webhooks/123/abc')",
             )],
         );
-        assert!(check(&p)
-            .iter()
-            .any(|f| f.rule == "src-hardcoded-discord-webhook"));
+        assert!(
+            check(&p)
+                .iter()
+                .any(|f| f.rule == "src-hardcoded-discord-webhook")
+        );
     }
 
     #[test]

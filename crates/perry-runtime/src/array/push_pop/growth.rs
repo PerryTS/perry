@@ -1,5 +1,5 @@
 //! No-safepoint helpers for replacing array backing storage.
-use super::{array_elements_ptr, ArrayHeader};
+use super::{ArrayHeader, array_elements_ptr};
 use crate::{gc, value};
 
 /// Install an array-growth forwarding stub after `tracked_header_for` proves

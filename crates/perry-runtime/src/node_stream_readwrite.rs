@@ -4,7 +4,7 @@ use crate::closure::{js_closure_alloc, js_closure_set_capture_f64, js_closure_se
 use crate::gc::RuntimeHandle;
 #[cfg(test)]
 use crate::object::js_object_get_field_by_name_f64;
-use crate::object::{js_object_set_field_by_name, ObjectHeader};
+use crate::object::{ObjectHeader, js_object_set_field_by_name};
 use crate::value::JSValue;
 
 #[path = "node_stream_readwrite/keys.rs"]
@@ -82,10 +82,10 @@ impl StateKey for Slot {
         if std::env::var_os("PERRY_TEST_STREAM_MODE_BY_NAME").is_some() {
             match self {
                 Slot::ReadableObjectMode => {
-                    return StateKey::read(hidden_key(b"readableObjectMode"), value)
+                    return StateKey::read(hidden_key(b"readableObjectMode"), value);
                 }
                 Slot::WritableObjectMode => {
-                    return StateKey::read(hidden_key(b"writableObjectMode"), value)
+                    return StateKey::read(hidden_key(b"writableObjectMode"), value);
                 }
                 _ => {}
             }

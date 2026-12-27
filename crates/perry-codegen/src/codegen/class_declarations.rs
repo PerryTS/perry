@@ -323,7 +323,9 @@ pub(super) fn class_declaration_globals(
             .collect::<Vec<_>>()
             .join(", ");
         let members_global = if members.is_empty() {
-            format!("@{members_symbol} = private unnamed_addr constant [0 x {MEMBER_TYPE}] zeroinitializer")
+            format!(
+                "@{members_symbol} = private unnamed_addr constant [0 x {MEMBER_TYPE}] zeroinitializer"
+            )
         } else {
             format!(
                 "@{members_symbol} = private unnamed_addr constant [{} x {MEMBER_TYPE}] [{body}]",

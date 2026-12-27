@@ -381,7 +381,9 @@ fn a_proven_collection_loop_is_the_index_loop() {
             map_src(&format!(
                 "function f() {{ outer: for ({head} of m) {{ for (;;) {{ if (x) continue outer; return x; }} }} }} f();"
             )),
-            map_src(&format!("const f = () => {{ for ({head} of m) {body} }}; f();")),
+            map_src(&format!(
+                "const f = () => {{ for ({head} of m) {body} }}; f();"
+            )),
         ] {
             let asked = lower(&src);
             let text = format!("{asked:?}");

@@ -10,7 +10,7 @@ use perry_hir::{Expr, Stmt};
 use crate::type_analysis::compute_auto_captures;
 use crate::types::{DOUBLE, I32, I64, PTR};
 
-use super::{lower_expr, nanbox_pointer_inline, FnCtx};
+use super::{FnCtx, lower_expr, nanbox_pointer_inline};
 
 /// The activation cells of the compiler-private step closure for a lowered
 /// plain async activation: every id its terminal `ReleaseBoxes` arms name, or

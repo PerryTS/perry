@@ -38,7 +38,7 @@
 //!
 //! `PERRY_FACTS_ZERO_SIGN=0`: the strict rules; nothing here runs.
 
-use crate::model::{prim, Cons, Model, NodeId, Protocol, RangeOp, TokKind, NO_NODE, TOP};
+use crate::model::{Cons, Model, NO_NODE, NodeId, Protocol, RangeOp, TOP, TokKind, prim};
 
 /// Check mode (`Model::zs_record`), after the demand solve and before the
 /// settle: the absorb claims (`Model::zs_absorbs`). A node with the `-0` bit

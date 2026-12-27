@@ -18,8 +18,8 @@
 
 use crate::commands::publish::{load_config, save_config};
 use crate::telemetry::{
-    self, generate_client_id, load_telemetry_config, save_telemetry_config, CompatibilityReports,
-    TelemetryConfig,
+    self, CompatibilityReports, TelemetryConfig, generate_client_id, load_telemetry_config,
+    save_telemetry_config,
 };
 use perry_diagnostics::compat_report::{CompatibilityReport, PendingReport, ReportSink};
 use serde::{Deserialize, Serialize};
@@ -469,8 +469,8 @@ fn send_compat_report(report: &CompatibilityReport) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use perry_diagnostics::compat_report::{ReportCategory, ReportStage};
     use perry_diagnostics::DiagnosticCode;
+    use perry_diagnostics::compat_report::{ReportCategory, ReportStage};
 
     #[test]
     fn cache_prunes_entries_older_than_30_days() {

@@ -379,7 +379,10 @@ fn codegen_env_vars_are_build_cache_inputs() {
             !COMPILE_ENV_VARS.contains(&name.as_str()) && !exclusions.contains(name.as_str())
         })
         .collect();
-    assert!(missing.is_empty(), "unregistered compiler env reads: {missing:?}; add to compile_env::COMPILE_ENV_VARS or COMPILE_ENV_EXCLUSIONS with a reason (#12582)");
+    assert!(
+        missing.is_empty(),
+        "unregistered compiler env reads: {missing:?}; add to compile_env::COMPILE_ENV_VARS or COMPILE_ENV_EXCLUSIONS with a reason (#12582)"
+    );
     eprintln!("compile env audit: {reads} reads, {} names", found.len());
 }
 

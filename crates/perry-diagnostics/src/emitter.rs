@@ -1,6 +1,6 @@
 //! Diagnostic emitters for different output formats.
 
-use crate::compat_report::{is_reportable_code, maybe_enqueue_for_diagnostic, ReportStage};
+use crate::compat_report::{ReportStage, is_reportable_code, maybe_enqueue_for_diagnostic};
 use crate::diagnostic::{Diagnostic, Diagnostics, Severity};
 use crate::source_cache::SourceCache;
 use crate::span::LabelStyle;
@@ -87,29 +87,17 @@ impl<W: Write> TerminalEmitter<W> {
 
     /// Get ANSI reset code.
     fn reset(&self) -> &'static str {
-        if self.colored {
-            "\x1b[0m"
-        } else {
-            ""
-        }
+        if self.colored { "\x1b[0m" } else { "" }
     }
 
     /// Get bold ANSI code.
     fn bold(&self) -> &'static str {
-        if self.colored {
-            "\x1b[1m"
-        } else {
-            ""
-        }
+        if self.colored { "\x1b[1m" } else { "" }
     }
 
     /// Get cyan ANSI code (for line numbers).
     fn cyan(&self) -> &'static str {
-        if self.colored {
-            "\x1b[36m"
-        } else {
-            ""
-        }
+        if self.colored { "\x1b[36m" } else { "" }
     }
 }
 

@@ -325,7 +325,7 @@ fn gc_type_for_value(value: f64) -> Option<u8> {
 
 /// `typeof value === "function"`: a closure, a class, a proxy of either.
 fn is_function_value(value: f64) -> bool {
-    use crate::builtins::arithmetic::{classify_value_typeof, ValueTypeofTag};
+    use crate::builtins::arithmetic::{ValueTypeofTag, classify_value_typeof};
     classify_value_typeof(value) == ValueTypeofTag::Function
 }
 

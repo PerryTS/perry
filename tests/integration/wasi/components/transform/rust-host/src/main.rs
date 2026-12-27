@@ -3,7 +3,7 @@
 mod resources;
 mod values;
 
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result, ensure};
 use perry_wasi::{WasiCtx, WasiCtxView, WasiView};
 use wasmtime::component::{Component, ComponentType, Lift, Linker, Lower, ResourceTable};
 use wasmtime::{Config, Engine, Store, StoreContextMut, StoreLimits, StoreLimitsBuilder};

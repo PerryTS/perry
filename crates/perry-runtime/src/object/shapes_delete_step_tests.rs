@@ -4,7 +4,7 @@
 
 use super::*;
 
-use crate::object::{js_object_alloc_null_proto, js_object_get_field_by_name, ObjectHeader};
+use crate::object::{ObjectHeader, js_object_alloc_null_proto, js_object_get_field_by_name};
 
 unsafe fn key(name: &str) -> *mut crate::StringHeader {
     crate::string::intern_ascii_literal(name.as_bytes()) as *mut _
@@ -156,11 +156,7 @@ fn constfn_lanes_and_bodies_move_with_their_values() {
         let closure = crate::closure::js_closure_alloc(info, 0);
         let fn_value = crate::value::js_nanbox_pointer(closure as i64);
         let obj = object_with(&["dcf_x", "dcf_y", "dcf_m"], |i| {
-            if i == 2 {
-                fn_value
-            } else {
-                i as f64
-            }
+            if i == 2 { fn_value } else { i as f64 }
         });
         let before = shape_descriptor_for_word(object_shape_stamp(obj)).unwrap();
         assert_eq!(

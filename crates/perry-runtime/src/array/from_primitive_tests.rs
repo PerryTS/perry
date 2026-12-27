@@ -11,7 +11,7 @@
 //!   - the mapped form still applies `mapFn` with the right index.
 
 use super::*;
-use crate::closure::{js_closure_alloc, ClosureHeader};
+use crate::closure::{ClosureHeader, js_closure_alloc};
 use crate::value::JSValue;
 use std::cell::{Cell, RefCell};
 

@@ -22,7 +22,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use anyhow::{anyhow, bail, Context as _, Result};
+use anyhow::{Context as _, Result, anyhow, bail};
 use inkwell::context::{AsContextRef, Context};
 use inkwell::values::{AsValueRef, MetadataValue};
 use llvm_sys::prelude::LLVMMetadataRef;

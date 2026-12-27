@@ -4,11 +4,11 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use crate::closure::{
-    js_closure_alloc, js_closure_call1, js_closure_get_capture_ptr, js_closure_set_capture_ptr,
-    ClosureHeader,
+    ClosureHeader, js_closure_alloc, js_closure_call1, js_closure_get_capture_ptr,
+    js_closure_set_capture_ptr,
 };
-use crate::object::{js_object_alloc, ObjectHeader};
-use crate::value::{js_nanbox_get_pointer, JSValue};
+use crate::object::{ObjectHeader, js_object_alloc};
+use crate::value::{JSValue, js_nanbox_get_pointer};
 
 use super::diagnostics::*;
 

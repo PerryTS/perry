@@ -51,16 +51,34 @@ const HEAD: &str =
 /// A helper's callback, the values a helper yields, the generator behind
 /// its own `[Symbol.iterator]`: inactive without the rules.
 const HOLES: &[(&str, &str)] = &[
-    ("map", "console.log([...gen().map((x: any) => hit(x))].length);"),
-    ("filter", "console.log([...gen().filter((x: any) => hit(x) > 0)].length);"),
-    ("flatMap", "console.log([...gen().flatMap((x: any) => [hit(x)])].length);"),
+    (
+        "map",
+        "console.log([...gen().map((x: any) => hit(x))].length);",
+    ),
+    (
+        "filter",
+        "console.log([...gen().filter((x: any) => hit(x) > 0)].length);",
+    ),
+    (
+        "flatMap",
+        "console.log([...gen().flatMap((x: any) => [hit(x)])].length);",
+    ),
     ("forEach", "gen().forEach((x: any) => { hit(x); });"),
     ("some", "console.log(gen().some((x: any) => hit(x) > 5));"),
     ("every", "console.log(gen().every((x: any) => hit(x) > 5));"),
     ("find", "console.log(gen().find((x: any) => hit(x) > 5));"),
-    ("reduce", "console.log(gen().reduce((a: any, x: any) => a + hit(x), 0));"),
-    ("take then forEach", "gen().take(1).forEach((x: any) => { hit(x); });"),
-    ("drop then map", "console.log(gen().drop(1).map((x: any) => hit(x)).toArray().length);"),
+    (
+        "reduce",
+        "console.log(gen().reduce((a: any, x: any) => a + hit(x), 0));",
+    ),
+    (
+        "take then forEach",
+        "gen().take(1).forEach((x: any) => { hit(x); });",
+    ),
+    (
+        "drop then map",
+        "console.log(gen().drop(1).map((x: any) => hit(x)).toArray().length);",
+    ),
     (
         "a helper's callback receives what the generator yields",
         "function* fns(): any { yield hit; } fns().forEach((f: any) => { f(); });",
@@ -94,9 +112,18 @@ const COVERED: &[(&str, &str)] = &[
         "the self-iterator read as a value and called",
         "function* body(): any { hit(); yield 1; } function drive(g: any) { const f = g[Symbol.iterator]; const it = f.call(g); return it.next().value; } console.log(drive(body()));",
     ),
-    ("for-of", "function* body(): any { hit(); yield 1; } for (const x of body()) console.log(x);"),
-    ("next", "function* body(): any { hit(); yield 1; } console.log(body().next().value);"),
-    ("spread", "function* body(): any { hit(); yield 1; } console.log([...body()].length);"),
+    (
+        "for-of",
+        "function* body(): any { hit(); yield 1; } for (const x of body()) console.log(x);",
+    ),
+    (
+        "next",
+        "function* body(): any { hit(); yield 1; } console.log(body().next().value);",
+    ),
+    (
+        "spread",
+        "function* body(): any { hit(); yield 1; } console.log([...body()].length);",
+    ),
     (
         "a member the program stored on the generator function's prototype",
         "(gen as any).prototype.extra = function () { return hit(); }; console.log((gen() as any).extra());",

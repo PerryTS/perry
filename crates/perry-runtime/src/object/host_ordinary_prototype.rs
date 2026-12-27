@@ -1,6 +1,6 @@
 //! Lazy ordinary function prototypes retain their function's allocation realm.
 //! Only a native code pointer is retained here; all JS edges use current bags.
-use super::{host_objects::HostObjectResult, ObjectHeader};
+use super::{ObjectHeader, host_objects::HostObjectResult};
 use crate::gc::RuntimeHandleScope;
 use std::sync::atomic::{AtomicPtr, Ordering};
 

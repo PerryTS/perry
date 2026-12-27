@@ -83,12 +83,12 @@ pub(crate) use defer_eof::{
     check_phase_begin, check_phase_end, deliver_due_eof, pending as eof_parked, poll_phase_begin,
 };
 pub use defer_eof::{check_phases, wake_at_phase};
-pub use errors::{map_error, NodeError};
+pub use errors::{NodeError, map_error};
 pub use sink::{
-    register_link_sink, register_sink, sink_installed, NetCompletion, SinkFn, MAX_LINK_ROUTES,
-    MAX_SUBSYSTEMS,
+    MAX_LINK_ROUTES, MAX_SUBSYSTEMS, NetCompletion, SinkFn, register_link_sink, register_sink,
+    sink_installed,
 };
-pub use transport::{TransportCore, TransportPayload, TRANSPORT_CORE_WORDS};
+pub use transport::{TRANSPORT_CORE_WORDS, TransportCore, TransportPayload};
 // P6: the completion kinds, for an in-tree subsystem. A separately linked
 // binding reads them through `perry_ffi::turnloop_net`, which declares its
 // own copy; perry-stdlib has a Cargo edge to this crate and must not need a

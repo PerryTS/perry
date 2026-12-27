@@ -22,9 +22,9 @@
 //! native-roots assertions are tracked in #7502; where a mechanic has no native-side
 //! counterpart, that issue names it.
 
-use perry_codegen::testing::root_slots;
 use perry_codegen::testing::NativeRootsPin;
-use perry_codegen::{compile_module, AppMetadata, CompileOptions};
+use perry_codegen::testing::root_slots;
+use perry_codegen::{AppMetadata, CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{Expr, Function, Module, ModuleInitKind, Stmt};
 

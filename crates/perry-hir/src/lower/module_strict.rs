@@ -231,7 +231,9 @@ mod tests {
             ("__perry_cjs_create_require", false),
             ("__perry_cjs_strict_require", true),
         ] {
-            let source = format!("import {{ createRequire as {alias} }} from 'node:module'; function receiver() {{ return this; }}");
+            let source = format!(
+                "import {{ createRequire as {alias} }} from 'node:module'; function receiver() {{ return this; }}"
+            );
             let parsed = perry_parser::parse_typescript(&source, "wrapped.cjs").unwrap();
             let hir = super::super::lower_module(&parsed, "wrapped", "wrapped.cjs").unwrap();
             assert!(hir.is_commonjs_wrap());

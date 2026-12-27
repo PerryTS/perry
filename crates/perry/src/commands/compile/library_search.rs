@@ -19,7 +19,7 @@
 //! `strip_dedup.rs` also uses `find_library`, `find_llvm_tool`, and
 //! `find_stdlib_library` via `super::`.
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -29,8 +29,8 @@ use std::process::Command;
 #[cfg(target_os = "windows")]
 use super::is_native_windows_target;
 use super::{
-    android_target, is_android_target, is_windows_target, rust_target_triple, windows_target_arch,
-    WindowsTargetArch,
+    WindowsTargetArch, android_target, is_android_target, is_windows_target, rust_target_triple,
+    windows_target_arch,
 };
 
 /// The host's Rust target triple: the target this compiler was built for
@@ -1151,7 +1151,7 @@ pub(super) fn package_kind_for(
     name: &str,
     triple: &str,
 ) -> Option<super::target_packages::PackageKind> {
-    use super::target_packages::{PackageKind, HOST_TRIPLE};
+    use super::target_packages::{HOST_TRIPLE, PackageKind};
     let stem = name
         .strip_suffix(".a")
         .or_else(|| name.strip_suffix(".lib"))
@@ -1182,7 +1182,7 @@ fn push_package_candidates(
     exe: Option<&Path>,
     home: Option<&Path>,
 ) {
-    use super::target_packages::{discover, PerryIdentity};
+    use super::target_packages::{PerryIdentity, discover};
     let Some(kind) = package_kind_for(name, triple) else {
         return;
     };
@@ -1231,7 +1231,7 @@ pub(super) fn locate_or_fetch_from(
         &str,
     ) -> Option<crate::commands::target::PackageFetch>,
 ) -> Result<LocatedLibrary, Missed> {
-    use super::target_packages::{discover, PerryIdentity, HOST_TRIPLE};
+    use super::target_packages::{HOST_TRIPLE, PerryIdentity, discover};
     use crate::commands::target::PackageFetch;
     let searched = match locate_among(
         collect_library_candidates_from(name, target, exe, home),

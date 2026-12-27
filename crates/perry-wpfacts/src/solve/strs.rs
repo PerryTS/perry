@@ -4,7 +4,7 @@
 //! string join sets; every other string birth is any string (`STRS_TOP`),
 //! the default of `add_prim`. A set past `STRS_K` atoms is any string.
 use crate::model::*;
-use crate::pts::{mix, FxHashMap};
+use crate::pts::{FxHashMap, mix};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -649,11 +649,7 @@ impl Model {
             }
         }
         let s = self.str_set_hashed(&v, hash);
-        if s >= STRS_SET0 {
-            s | run
-        } else {
-            s
-        }
+        if s >= STRS_SET0 { s | run } else { s }
     }
 
     /// Joins `s` into `n`'s strings; true when they grew.

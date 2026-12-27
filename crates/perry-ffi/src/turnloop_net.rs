@@ -315,7 +315,7 @@ unsafe extern "C" {
         err: *mut RawNetError,
     ) -> i32;
     fn js_perry_net_timer_arm(id: i64, subsystem: i32, delay_ms: u64, err: *mut RawNetError)
-        -> i32;
+    -> i32;
     fn js_perry_net_timer_cancel(id: i64, err: *mut RawNetError) -> i32;
     fn js_perry_net_timer_park(id: i64, err: *mut RawNetError) -> i32;
     fn js_perry_net_transfer(id: i64, subsystem: i32, err: *mut RawNetError) -> i32;

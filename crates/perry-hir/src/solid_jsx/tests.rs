@@ -44,10 +44,12 @@ fn universal_helpers_use_selected_module_and_do_not_collide_with_user_names() {
         panic!()
     };
     assert_eq!(import.src.value, "@opentui/solid");
-    assert!(import
-        .specifiers
-        .iter()
-        .all(|s| s.local().sym.starts_with("__perry_solid_1_")));
+    assert!(
+        import
+            .specifiers
+            .iter()
+            .all(|s| s.local().sym.starts_with("__perry_solid_1_"))
+    );
     let hir = crate::lower_module(&expanded, "test", "test.tsx").unwrap();
     let hir = format!("{hir:?}");
     for helper in [

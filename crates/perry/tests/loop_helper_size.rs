@@ -28,8 +28,7 @@ fn callers(name: &str, calls: usize) -> String {
     (0..calls).map(one).collect()
 }
 
-const HEAD: &str =
-    "const size = Number(process.argv[2] ?? 3), data = new Float64Array(99).fill(1.5);\nlet total = 0;\n";
+const HEAD: &str = "const size = Number(process.argv[2] ?? 3), data = new Float64Array(99).fill(1.5);\nlet total = 0;\n";
 
 struct Compiled {
     /// Bytes the plan adds by its estimate, and the copies it makes.
@@ -262,7 +261,9 @@ fn the_first_modules_of_a_large_program_get_no_more() {
     let lines = |i: usize| -> String {
         let line = |k: usize| format!("t = t * {} + n;", i + k);
         let body: String = (0..50).map(line).collect();
-        format!("function f{i}(n: number): number {{ let t = n; {body} return t; }}\ntotal += f{i}(size);\n")
+        format!(
+            "function f{i}(n: number): number {{ let t = n; {body} return t; }}\ntotal += f{i}(size);\n"
+        )
     };
     modules.push((0..120).map(lines).collect());
     let large = compile(&modules, "diag");

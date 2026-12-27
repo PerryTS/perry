@@ -1,7 +1,7 @@
 //! A call from running JS binds an ordinary Perry closure's receiver in the
 //! current realm. Native bindings, bound functions and authored method handles enter the host provider.
 use crate::closure::{self, ClosureHeader, ReceiverBinding};
-use crate::value::{addr_class::pointer_value_header, POINTER_MASK};
+use crate::value::{POINTER_MASK, addr_class::pointer_value_header};
 
 // A birth fact on closures. The array meaning of bit 6 is kind-specific.
 const GC_CLOSURE_NATIVE_BINDING: u16 = 0x40;

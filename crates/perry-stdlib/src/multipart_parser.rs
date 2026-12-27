@@ -296,26 +296,32 @@ mod tests {
         )
         .unwrap();
         assert_eq!(parts[0].data, b"value");
-        assert!(parse_multipart(
-            b"--boundary--\r\n",
-            "multipart/form-data; boundary=boundary"
-        )
-        .unwrap()
-        .is_empty());
+        assert!(
+            parse_multipart(
+                b"--boundary--\r\n",
+                "multipart/form-data; boundary=boundary"
+            )
+            .unwrap()
+            .is_empty()
+        );
     }
 
     #[test]
     fn rejects_malformed_bodies() {
         assert!(parse_multipart(b"body", "application/json").is_err());
-        assert!(parse_multipart(
-            b"--boundary\r\nContent-Disposition: form-data; name=\"x\"\r\n\r\nvalue",
-            "multipart/form-data; boundary=boundary"
-        )
-        .is_err());
-        assert!(parse_multipart(
-            b"--boundary\r\nContent-Type: text/plain\r\n\r\nvalue\r\n--boundary--\r\n",
-            "multipart/form-data; boundary=boundary"
-        )
-        .is_err());
+        assert!(
+            parse_multipart(
+                b"--boundary\r\nContent-Disposition: form-data; name=\"x\"\r\n\r\nvalue",
+                "multipart/form-data; boundary=boundary"
+            )
+            .is_err()
+        );
+        assert!(
+            parse_multipart(
+                b"--boundary\r\nContent-Type: text/plain\r\n\r\nvalue\r\n--boundary--\r\n",
+                "multipart/form-data; boundary=boundary"
+            )
+            .is_err()
+        );
     }
 }

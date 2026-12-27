@@ -1,11 +1,11 @@
 //! Exercise the configured WASI providers against local OS services. These
 //! checks qualify provider policy, not Perry guest networking or host platforms.
 use super::*;
+use crate::sync_wasi::State;
 use crate::sync_wasi::bindings::wasi::io::poll::HostPollable;
 use crate::sync_wasi::bindings::wasi::sockets::{
     instance_network, ip_name_lookup, network, udp, udp_create_socket,
 };
-use crate::sync_wasi::State;
 use crate::sync_wasi::{
     network::SocketResult,
     sockets::{decode, encode},

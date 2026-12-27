@@ -14,10 +14,10 @@ use perry_runtime::turnloop_net as tl;
 use turnloop_http::client::{self as tlc, Acquire, PoolKey};
 use turnloop_http::http1;
 
-use super::content_decoding::{apply_default_accept_encoding, ContentDecoder};
+use super::content_decoding::{ContentDecoder, apply_default_accept_encoding};
 use super::{
-    deliver, flush_emissions, Conn, Delivery, Engine, Outcome, Req, ResponseOut, BODY_LIMIT,
-    CONNECTED, DECODED, ENGINE, REDIRECTS, REUSED, SUBSYSTEM, TUNNELS,
+    BODY_LIMIT, CONNECTED, Conn, DECODED, Delivery, ENGINE, Engine, Outcome, REDIRECTS, REUSED,
+    Req, ResponseOut, SUBSYSTEM, TUNNELS, deliver, flush_emissions,
 };
 
 /// A transport failure in the shape `fetch` reports it: Node's `cause.code`,

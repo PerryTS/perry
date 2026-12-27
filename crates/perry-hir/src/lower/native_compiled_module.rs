@@ -213,7 +213,10 @@ mod tests {
         );
         assert_eq!(facts("export {} from './empty.js';").requests, 1);
         assert_eq!(facts("export * from './other.js';").exports, u32::MAX);
-        let module = lowered("export {}; if(false) import('./dead.js'); function later(){ return import('./later.js'); }", "facts.ts");
+        let module = lowered(
+            "export {}; if(false) import('./dead.js'); function later(){ return import('./later.js'); }",
+            "facts.ts",
+        );
         assert_eq!(module.native_module_facts.unwrap().dynamic, 2);
         assert_eq!(facts("async function f(){ await value; }").flags, 0);
         assert_eq!(facts("await value;").flags, 3);
@@ -245,7 +248,10 @@ mod tests {
     }
     #[test]
     fn native_facts_import_meta_uses_one_lexical_operation_for_all_reads() {
-        let module = lowered("function bare(){return import.meta;} function read(){return import.meta.url;} function index(key:any){return import.meta[key];} function load(){return import.meta.require(\"./actual.js\");}", "facts.ts");
+        let module = lowered(
+            "function bare(){return import.meta;} function read(){return import.meta.url;} function index(key:any){return import.meta[key];} function load(){return import.meta.require(\"./actual.js\");}",
+            "facts.ts",
+        );
         assert!(lexical_meta(returned(&module, "bare")));
         for function in ["read", "index"] {
             assert!(

@@ -1,10 +1,10 @@
 //! Prepare only borrowed capabilities while the canonical host-call scope is
 //! active. No embedding hook runs here; JS/owned-resource lifting follows yield.
-use crate::{transport, StoreData};
-use anyhow::{ensure, Result};
+use crate::{StoreData, transport};
+use anyhow::{Result, ensure};
 use serde_json::Value;
 use std::collections::VecDeque;
-use wasmtime::{component::Val, AsContextMut, StoreContextMut};
+use wasmtime::{AsContextMut, StoreContextMut, component::Val};
 pub(crate) fn prepare(
     mut store: StoreContextMut<'_, StoreData>,
     values: &[Val],

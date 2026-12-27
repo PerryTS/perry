@@ -10,8 +10,8 @@
 //! key, so the constructor's `[[Set]]`s are own-property creations and fill
 //! the slots. Any other prototype takes the ordinary construction.
 use crate::codegen_abi::LayoutWord;
-use crate::object::layout_desc::{PerryLayoutDesc, LAYOUT_PROTO_NULL, LAYOUT_PROTO_OBJECT};
 use crate::object::ObjectHeader;
+use crate::object::layout_desc::{LAYOUT_PROTO_NULL, LAYOUT_PROTO_OBJECT, PerryLayoutDesc};
 use crate::value::JSValue;
 
 /// A runtime layout's fixed word and the descriptor a match reads. Identity

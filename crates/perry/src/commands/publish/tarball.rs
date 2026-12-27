@@ -642,12 +642,16 @@ mod force_include_tests {
         .unwrap();
 
         let entries = tar_entries(&create_project_tarball(proj.path(), &[], &[]).unwrap());
-        assert!(entries
-            .iter()
-            .any(|p| p == "node_modules/local-dep/index.ts"));
-        assert!(!entries
-            .iter()
-            .any(|p| p == "node_modules/local-dep/escaped.ts"));
+        assert!(
+            entries
+                .iter()
+                .any(|p| p == "node_modules/local-dep/index.ts")
+        );
+        assert!(
+            !entries
+                .iter()
+                .any(|p| p == "node_modules/local-dep/escaped.ts")
+        );
     }
 
     #[test]
@@ -669,9 +673,11 @@ mod force_include_tests {
         let default_tarball = create_project_tarball(proj.path(), &[], &[]).unwrap();
         let default_entries = tar_entries(&default_tarball);
         assert!(default_entries.iter().any(|p| p == "index.ts"));
-        assert!(default_entries
-            .iter()
-            .any(|p| p == ".perry/publish-manifest.json"));
+        assert!(
+            default_entries
+                .iter()
+                .any(|p| p == ".perry/publish-manifest.json")
+        );
         let manifest_files = tar_manifest_files(&default_tarball);
         assert!(manifest_files.iter().any(|p| p == "index.ts"));
         for name in [

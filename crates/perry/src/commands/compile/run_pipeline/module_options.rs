@@ -220,14 +220,16 @@ pub(super) fn prepare_all(
     codegen_modules: &[PathBuf],
     mut options: PreparedOptions,
     program_facts: &Option<std::sync::Arc<perry_wpfacts::ProgramFacts>>,
-    accessor_symbol: &(impl Fn(
+    accessor_symbol: &(
+         impl Fn(
         &str,
         u32,
         u32,
         &str,
         super::super::program_facts::Member,
     ) -> Option<(String, perry_codegen::DirectAbi)>
-          + Sync),
+         + Sync
+     ),
     realm_reach: &std::sync::Arc<perry_hir::realm_reach::RealmReach>,
 ) -> Vec<Result<perry_codegen::CompileOptions, String>> {
     let ctx = env.ctx;

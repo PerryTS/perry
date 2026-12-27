@@ -4,12 +4,12 @@ mod error;
 mod tests;
 
 pub use self::error::InstantiationError;
-use super::{element::ElementSegmentKind, export, ConstExpr, InitDataSegment, Module};
+use super::{ConstExpr, InitDataSegment, Module, element::ElementSegmentKind, export};
 use crate::{
-    core::UntypedVal, error::ErrorKind, errors::MemoryError, func::WasmFuncEntity,
-    memory::DataSegment, module::FuncIdx, value::WithType, AsContext, AsContextMut, ElementSegment,
-    Error, Extern, ExternType, Func, Global, Instance, InstanceEntity, InstanceEntityBuilder,
-    Memory, Ref, Table, Val,
+    AsContext, AsContextMut, ElementSegment, Error, Extern, ExternType, Func, Global, Instance,
+    InstanceEntity, InstanceEntityBuilder, Memory, Ref, Table, Val, core::UntypedVal,
+    error::ErrorKind, errors::MemoryError, func::WasmFuncEntity, memory::DataSegment,
+    module::FuncIdx, value::WithType,
 };
 
 impl Module {

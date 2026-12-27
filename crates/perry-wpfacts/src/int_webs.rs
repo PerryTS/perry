@@ -30,7 +30,7 @@
 
 use crate::bindings::{ModuleBindings, Rep};
 use crate::model::range::eval;
-use crate::model::{prim, Iv, RangeOp};
+use crate::model::{Iv, RangeOp, prim};
 use perry_hir::{BinaryOp, CompareOp, Expr, Function, Module, Stmt, UnaryOp};
 use std::collections::{BTreeMap, HashMap, HashSet};
 

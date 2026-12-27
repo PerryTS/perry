@@ -77,10 +77,10 @@
 //! `Cons::MCall`, `Cons::Store`), so an Array a native `fill` writes with
 //! plain doubles may be admitted.
 
-use crate::bindings::{owner_metadata_written, tok_arr_rep, ElemRep, ModuleBindings};
-use crate::model::{Cons, Model, NodeId, SiteId, TmplId, TmplKind, Tok, TOP};
-use crate::pts::{FxHashMap, FxHashSet};
+use crate::bindings::{ElemRep, ModuleBindings, owner_metadata_written, tok_arr_rep};
 use crate::r#gen::Gen;
+use crate::model::{Cons, Model, NodeId, SiteId, TOP, TmplId, TmplKind, Tok};
+use crate::pts::{FxHashMap, FxHashSet};
 
 /// `PERRY_REST_ELEMS=0` turns the storage kind off.
 pub(crate) fn enabled() -> bool {

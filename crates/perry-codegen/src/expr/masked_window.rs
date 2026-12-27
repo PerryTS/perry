@@ -18,8 +18,8 @@ use crate::native_value::{
 use crate::types::{DOUBLE, I32, I64};
 
 use super::{
-    array_kind_fact, lower_expr, lower_expr_as_i32, raw_f64_layout_fact, FnCtx,
-    MaskedWindowArrayFact, MaskedWindowElem,
+    FnCtx, MaskedWindowArrayFact, MaskedWindowElem, array_kind_fact, lower_expr, lower_expr_as_i32,
+    raw_f64_layout_fact,
 };
 
 /// Look up an active masked-window fact for `(arr, index-expr)`: the index's

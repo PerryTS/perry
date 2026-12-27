@@ -35,7 +35,7 @@
 //! fixture separates the two halves. It is kept because it is #6975's own
 //! formulation and costs a hash lookup.
 
-use perry_codegen::{compile_module, AppMetadata, CompileOptions};
+use perry_codegen::{AppMetadata, CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{BinaryOp, CompareOp, Export, Expr, Module, ModuleInitKind, Stmt, UpdateOp};
 

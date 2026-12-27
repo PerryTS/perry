@@ -2,10 +2,10 @@
 //! builds cannot install JavaScript module loaders after compilation.
 
 use super::{key_ptr, object_field, undefined};
-use crate::closure::{js_closure_alloc, ClosureHeader};
+use crate::closure::{ClosureHeader, js_closure_alloc};
 use crate::gc::{RuntimeHandle, RuntimeHandleScope};
 use crate::object::{js_object_alloc, js_object_set_field_by_name};
-use crate::value::{js_nanbox_pointer, JSValue};
+use crate::value::{JSValue, js_nanbox_pointer};
 
 extern "C" fn ignore(
     _closure: *const ClosureHeader,

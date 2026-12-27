@@ -104,7 +104,7 @@ fn the_prototype_census_is_read_by_answer() {
 #[test]
 fn the_shadow_writes_are_read_by_answer() {
     use crate::proto_constants::{
-        chain_blocker, set_program_shadow_writes, ClassShadowWrites, ProgramShadowWrites,
+        ClassShadowWrites, ProgramShadowWrites, chain_blocker, set_program_shadow_writes,
     };
     // Class ids no other test uses: the store is one per process.
     let facts = |named: &[&str], other: &[&str]| {

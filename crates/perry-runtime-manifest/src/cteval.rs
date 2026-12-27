@@ -323,11 +323,13 @@ mod tests {
     fn a_declaration_above_anything_else_fails() {
         assert!(parse("crate::cteval!(pure);\nfn helper() {}\n", "a.rs").is_err());
         assert!(parse("crate::cteval!(pure);\nstatic X: u8 = 0;\n", "a.rs").is_err());
-        assert!(parse(
-            "crate::cteval!(sometimes);\npub extern \"C\" fn js_a() {}\n",
-            "a.rs"
-        )
-        .is_err());
+        assert!(
+            parse(
+                "crate::cteval!(sometimes);\npub extern \"C\" fn js_a() {}\n",
+                "a.rs"
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -338,11 +340,13 @@ mod tests {
             d.iter().map(|d| d.symbol.as_str()).collect::<Vec<_>>(),
             ["js_b", "js_c"]
         );
-        assert!(parse(
-            "crate::cteval!(pure: js_missing);\nentries! { js_b = 1 }\n",
-            "a.rs"
-        )
-        .is_err());
+        assert!(
+            parse(
+                "crate::cteval!(pure: js_missing);\nentries! { js_b = 1 }\n",
+                "a.rs"
+            )
+            .is_err()
+        );
     }
 
     /// A `dispatch` entry is allowed only because the runner link wraps it:

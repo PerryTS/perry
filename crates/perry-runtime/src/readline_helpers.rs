@@ -2,11 +2,11 @@
 
 use crate::array::{js_array_alloc, js_array_get_f64, js_array_length, js_array_push_f64};
 use crate::closure::{
-    get_valid_func_ptr, js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64,
-    ClosureHeader,
+    ClosureHeader, get_valid_func_ptr, js_closure_alloc, js_closure_get_capture_f64,
+    js_closure_set_capture_f64,
 };
-use crate::string::{js_string_from_bytes, StringHeader};
-use crate::value::{js_jsvalue_to_string, JSValue, TAG_UNDEFINED};
+use crate::string::{StringHeader, js_string_from_bytes};
+use crate::value::{JSValue, TAG_UNDEFINED, js_jsvalue_to_string};
 
 fn undefined() -> f64 {
     f64::from_bits(TAG_UNDEFINED)

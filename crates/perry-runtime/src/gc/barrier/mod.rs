@@ -1181,7 +1181,10 @@ pub(in crate::gc) fn old_arena_array_slot_unrecorded(
     {
         let header = (parent_addr - GC_HEADER_SIZE) as *mut GcHeader;
         assert!(
-            unsafe { crate::gc_type_is_array!((*header).obj_type) && slot_takes_remembered_bit(header, slot_addr) },
+            unsafe {
+                crate::gc_type_is_array!((*header).obj_type)
+                    && slot_takes_remembered_bit(header, slot_addr)
+            },
             "js_write_barrier_slot_array_element: slot {slot_addr:#x} is not an element of the array {parent_addr:#x}"
         );
         if crate::arena::sabotage::skipping(crate::arena::sabotage::BARRIER) {
@@ -1929,7 +1932,7 @@ mod maintenance;
 // lives in a sibling module for the 2000-line file-size gate (#10750).
 mod remembered_mark;
 pub(super) use leaf::{decode_raw_pointer_candidate, raw_child_needs_tracking};
-pub(super) use remembered_mark::{dirty_slot_ranges_for, RememberedSetRootMarkState};
+pub(super) use remembered_mark::{RememberedSetRootMarkState, dirty_slot_ranges_for};
 
 pub(super) use super::barrier_store::{barrier_child_prologue, barrier_remembering_active};
 pub use maintenance::*;

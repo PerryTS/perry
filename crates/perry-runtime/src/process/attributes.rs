@@ -6,7 +6,7 @@
 
 use super::env_misc::read_js_string_lossy;
 use super::*;
-use crate::string::{js_string_from_bytes, StringHeader};
+use crate::string::{StringHeader, js_string_from_bytes};
 use crate::value::JSValue;
 
 /// process.resourceUsage() -> object with getrusage(RUSAGE_SELF)

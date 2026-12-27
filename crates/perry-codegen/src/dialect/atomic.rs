@@ -9,15 +9,15 @@
 //! and `unordered` stores of plain elements in shared storage.
 //! `atomic` loads are read by the `load` arm of `mod.rs`.
 
-use anyhow::{anyhow, bail, Result};
-use inkwell::values::{AsValueRef, BasicValueEnum};
+use anyhow::{Result, anyhow, bail};
 use inkwell::AtomicOrdering;
 use inkwell::AtomicRMWBinOp;
+use inkwell::values::{AsValueRef, BasicValueEnum};
 use llvm_sys::LLVMAtomicOrdering;
 
 use super::{
-    attach_trailing_metadata, basic_type, be, set_alignment_if_any, split_top_level, ty_and_val,
-    FnReader,
+    FnReader, attach_trailing_metadata, basic_type, be, set_alignment_if_any, split_top_level,
+    ty_and_val,
 };
 
 fn ordering(tok: &str) -> Result<AtomicOrdering> {

@@ -23,11 +23,11 @@
 //! pays the entry question and tests of a loop constant: a Boolean, which
 //! needs no root as `it` does. Closing the intrinsic
 //! iterator is unobservable: its prototype has no `return` and is locked.
+use super::LoweringContext;
 use super::for_head::map_set_delete_safe_for_of;
 use super::stmt_loops::{
     iterator_next_method_call, iterator_step_call, wrap_lazy_for_of_body_close_on_throw,
 };
-use super::LoweringContext;
 use crate::iterator_record::runtime;
 use crate::types::{LocalId, Type};
 use crate::{CompareOp, Expr, Stmt, UpdateOp};

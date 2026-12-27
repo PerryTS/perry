@@ -621,10 +621,26 @@ pub(crate) mod intrinsic_private_atoms {
         "#<perry:private-value:0:@0:[[WorkerId]]>",
         "233c70657272793a707269766174652d76616c75653a303a40303a5b5b576f726b657249645d5d3e"
     );
-    runtime_atom!(BROADCAST_CHANNEL_ID, "#<perry:private-value:0:@0:[[BroadcastChannelId]]>", "233c70657272793a707269766174652d76616c75653a303a40303a5b5b42726f6164636173744368616e6e656c49645d5d3e");
-    runtime_atom!(BROADCAST_CHANNEL_NAME, "#<perry:private-value:0:@0:[[BroadcastChannelName]]>", "233c70657272793a707269766174652d76616c75653a303a40303a5b5b42726f6164636173744368616e6e656c4e616d655d5d3e");
-    runtime_atom!(BROADCAST_CHANNEL_CLOSED, "#<perry:private-value:0:@0:[[BroadcastChannelClosed]]>", "233c70657272793a707269766174652d76616c75653a303a40303a5b5b42726f6164636173744368616e6e656c436c6f7365645d5d3e");
-    runtime_atom!(MESSAGE_PORT_ID, "#<perry:private-value:0:@0:[[MessagePortId]]>", "233c70657272793a707269766174652d76616c75653a303a40303a5b5b4d657373616765506f727449645d5d3e");
+    runtime_atom!(
+        BROADCAST_CHANNEL_ID,
+        "#<perry:private-value:0:@0:[[BroadcastChannelId]]>",
+        "233c70657272793a707269766174652d76616c75653a303a40303a5b5b42726f6164636173744368616e6e656c49645d5d3e"
+    );
+    runtime_atom!(
+        BROADCAST_CHANNEL_NAME,
+        "#<perry:private-value:0:@0:[[BroadcastChannelName]]>",
+        "233c70657272793a707269766174652d76616c75653a303a40303a5b5b42726f6164636173744368616e6e656c4e616d655d5d3e"
+    );
+    runtime_atom!(
+        BROADCAST_CHANNEL_CLOSED,
+        "#<perry:private-value:0:@0:[[BroadcastChannelClosed]]>",
+        "233c70657272793a707269766174652d76616c75653a303a40303a5b5b42726f6164636173744368616e6e656c436c6f7365645d5d3e"
+    );
+    runtime_atom!(
+        MESSAGE_PORT_ID,
+        "#<perry:private-value:0:@0:[[MessagePortId]]>",
+        "233c70657272793a707269766174652d76616c75653a303a40303a5b5b4d657373616765506f727449645d5d3e"
+    );
     runtime_atom!(
         REGEXP_MATCHER,
         "#<perry:private-value:0:@0:[[RegExpMatcher]]>",
@@ -688,8 +704,8 @@ mod spawn_sync_result {
         pub(crate) const STDERR: u32 = 6;
     }
 }
-pub(crate) use spawn_sync_result::spawn_sync_slot;
 pub use spawn_sync_result::SPAWN_SYNC_RESULT;
+pub(crate) use spawn_sync_result::spawn_sync_slot;
 
 /// `util.parseArgs`'s result. Node builds `{ values, positionals }` and adds
 /// `tokens` last when the config asks for them: one layout whose `tokens` is
@@ -737,10 +753,10 @@ mod parse_args_result {
 }
 pub use parse_args_result::PARSE_ARGS_RESULT;
 pub(crate) use parse_args_result::{
-    parse_args_slot, PARSE_ARGS_ATOM_ALLOW_NEGATIVE, PARSE_ARGS_ATOM_ALLOW_POSITIONALS,
-    PARSE_ARGS_ATOM_ARGS, PARSE_ARGS_ATOM_DEFAULT, PARSE_ARGS_ATOM_MULTIPLE,
-    PARSE_ARGS_ATOM_OPTIONS, PARSE_ARGS_ATOM_SHORT, PARSE_ARGS_ATOM_STRICT, PARSE_ARGS_ATOM_TOKENS,
-    PARSE_ARGS_ATOM_TYPE,
+    PARSE_ARGS_ATOM_ALLOW_NEGATIVE, PARSE_ARGS_ATOM_ALLOW_POSITIONALS, PARSE_ARGS_ATOM_ARGS,
+    PARSE_ARGS_ATOM_DEFAULT, PARSE_ARGS_ATOM_MULTIPLE, PARSE_ARGS_ATOM_OPTIONS,
+    PARSE_ARGS_ATOM_SHORT, PARSE_ARGS_ATOM_STRICT, PARSE_ARGS_ATOM_TOKENS, PARSE_ARGS_ATOM_TYPE,
+    parse_args_slot,
 };
 
 /// A dgram socket's `'message'` event `rinfo`: node builds it as the literal
@@ -986,6 +1002,14 @@ pub(crate) unsafe fn layout_id(desc: *const PerryLayoutDesc) -> u32 {
 mod literal_atoms;
 use literal_atoms::ATOM_0;
 use literal_atoms::ATOM_1;
+use literal_atoms::ATOM_2;
+use literal_atoms::ATOM_3;
+use literal_atoms::ATOM_4;
+use literal_atoms::ATOM_5;
+use literal_atoms::ATOM_6;
+use literal_atoms::ATOM_7;
+use literal_atoms::ATOM_8;
+use literal_atoms::ATOM_9;
 use literal_atoms::ATOM_10;
 use literal_atoms::ATOM_11;
 use literal_atoms::ATOM_12;
@@ -996,7 +1020,6 @@ use literal_atoms::ATOM_16;
 use literal_atoms::ATOM_17;
 use literal_atoms::ATOM_18;
 use literal_atoms::ATOM_19;
-use literal_atoms::ATOM_2;
 use literal_atoms::ATOM_20;
 use literal_atoms::ATOM_21;
 use literal_atoms::ATOM_22;
@@ -1007,17 +1030,10 @@ use literal_atoms::ATOM_26;
 use literal_atoms::ATOM_27;
 use literal_atoms::ATOM_28;
 use literal_atoms::ATOM_29;
-use literal_atoms::ATOM_3;
 use literal_atoms::ATOM_30;
 use literal_atoms::ATOM_31;
 use literal_atoms::ATOM_32;
 use literal_atoms::ATOM_33;
-use literal_atoms::ATOM_4;
-use literal_atoms::ATOM_5;
-use literal_atoms::ATOM_6;
-use literal_atoms::ATOM_7;
-use literal_atoms::ATOM_8;
-use literal_atoms::ATOM_9;
 #[cfg(test)]
 use literal_atoms::IMAGE_0;
 
@@ -1137,7 +1153,7 @@ pub(crate) const URL_CLASS_ID: u32 = 0xFFFF0063;
 mod global_atoms;
 #[cfg(test)]
 pub(crate) use global_atoms::builtin_global_layout_position;
-pub(crate) use global_atoms::{builtin_global_atom, builtin_global_slot, GLOBAL_OBJECT};
+pub(crate) use global_atoms::{GLOBAL_OBJECT, builtin_global_atom, builtin_global_slot};
 mod stream_prototypes;
 pub(crate) use stream_prototypes::*;
 mod stream_instances;

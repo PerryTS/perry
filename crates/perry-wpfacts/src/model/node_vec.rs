@@ -9,7 +9,7 @@
 //! `realloc` behaviour. Same elements, same order, same ids: only where the
 //! bytes live changes. Reads go through the slice (`Deref`).
 
-use std::alloc::{handle_alloc_error, GlobalAlloc, Layout, System};
+use std::alloc::{GlobalAlloc, Layout, System, handle_alloc_error};
 use std::ptr::NonNull;
 
 pub struct NodeVec<T> {
