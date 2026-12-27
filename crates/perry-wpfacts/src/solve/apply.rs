@@ -22,7 +22,7 @@ impl Model {
         // call, own read, store, define, delete) takes its key objects.
         let rest;
         let toks = match c.converts_key_at(n)
-            && !toks.is_empty()
+            && (!toks.is_empty() || self.objkey_routed(n))
             && !self.key_object_sabotage
             && !self.to_prim_ret_nodes.contains(&n)
         {

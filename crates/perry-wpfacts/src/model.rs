@@ -2172,6 +2172,16 @@ pub struct StoreRelay {
     pub counts: FxHashMap<Tok, Box<[(u8, TmplId, Atom)]>>,
 }
 
+/// Rule KEY-REPLAY: the key objects of a key node's whole set (`len`
+/// tokens, interned set `set`) that are not the side node's: one that is
+/// surely any key (`general`), and those whose chain decides (`open`).
+pub struct ObjKeyMemo {
+    pub len: u32,
+    pub set: Option<u64>,
+    pub general: Option<Tok>,
+    pub open: Vec<Tok>,
+}
+
 /// Rule R-SHARED-RELAY (reads): what a read name has (`Model::load_relays`).
 pub enum LoadRelay {
     /// Applied once, directly.
@@ -3406,6 +3416,14 @@ pub struct Model {
     /// (`Stats::load_relay_part_uses`).
     pub load_relay_srcs: FxHashMap<NodeId, Vec<NodeId>>,
     pub load_relay_part_uses: u64,
+    /// Rule KEY-REPLAY (`Model::key_replay_memo`): per key node, what the
+    /// last look at its whole set found, and the replays it answered
+    /// (`Stats::key_replays`). `PERRY_FACTS_SABOTAGE=keyreplay` (1: off),
+    /// `keyreplay-nogeneral` (2), `keyreplay-noroute` (3),
+    /// `keyreplay-noopen` (4), `keyreplay-stale` (5): negative controls.
+    pub objkey_memo: FxHashMap<NodeId, ObjKeyMemo>,
+    pub key_replays: u64,
+    pub key_replay_sabotage: u8,
     /// The keys a named data descriptor created after birth on a template's
     /// objects (rule D2, ECMA-262 10.1.6.3 step 2): data under the
     /// descriptor's attributes (absent = false: non-writable, non-enumerable,

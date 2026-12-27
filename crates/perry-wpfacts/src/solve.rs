@@ -1358,7 +1358,13 @@ impl Model {
         let mut toks = self.bufs.pop().unwrap_or_default();
         toks.clear();
         match seen {
-            None => self.nodes[n as usize].pts.sorted_into(&mut toks),
+            // Rule KEY-REPLAY: a computed read's key rule on a key node
+            // whose whole set was looked at takes the kept answer.
+            None => {
+                if !self.key_replay_memo(n, &c, &mut toks) {
+                    self.nodes[n as usize].pts.sorted_into(&mut toks);
+                }
+            }
             Some(Some(guard::Admit::Tok(t))) => toks.push(t),
             Some(Some(guard::Admit::Prim) | None) => {}
         }
