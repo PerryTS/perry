@@ -1009,7 +1009,12 @@ impl Model {
             match key {
                 Key::Named(key) => {
                     let data = true;
-                    let define = Cons::DefineKey { key, data, reason };
+                    let define = Cons::DefineKey {
+                        key,
+                        data,
+                        reason,
+                        en: NO_NODE,
+                    };
                     self.apply_define(NO_NODE, &define, Tokens::Slice(&[t]), 0);
                 }
                 Key::Any(_) => self.mark_hard_as(t, Hard::E5DefineProperty, reason, false),

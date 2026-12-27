@@ -973,7 +973,15 @@ pub enum Cons {
     /// whose attributes are the descriptor's), as a class getter is; the
     /// value is stored by the caller. Any other token (a key it holds as
     /// data, a class instance, ⊤, a data descriptor on a literal): E5 HARD.
-    DefineKey { key: Atom, data: bool, reason: u32 },
+    /// `en`: the node of the descriptor's `enumerable` (`NO_NODE`: not
+    /// known), for a member the prototype was born with
+    /// (`Model::member_defs`).
+    DefineKey {
+        key: Atom,
+        data: bool,
+        reason: u32,
+        en: NodeId,
+    },
     /// `Object.defineProperties(o, map)`: the node holds the maps. A literal
     /// with exactly its birth keys defines each of them by the descriptor
     /// under it (`DefineDesc`); any other map defines its own values
@@ -1380,11 +1388,12 @@ pub enum Cons {
     },
     /// The node is the key of `defineProperty(o, k, desc)` in a for-in body:
     /// a run's one key defines it as a constant key does (`DefineKey`);
-    /// any other key is E5 HARD.
+    /// any other key is E5 HARD. `en`: as in `DefineKey`.
     DefineKeyed {
         o: NodeId,
         reason: u32,
         accessor: bool,
+        en: NodeId,
     },
     /// DEL-KEY: the node is the key of `delete o[k]` (ECMA-262 13.5.1.2:
     /// [[Delete]] of the one own property ToPropertyKey(k) names, 10.1.10).
@@ -1445,9 +1454,10 @@ pub enum Cons {
     /// global object returns join the global's any-key field. Any other
     /// receiver or key: E5 HARD, a store of `value` under any key and the
     /// computed-key accessors, as before.
-    /// `desc`: the descriptor node of a call of `Object.defineProperty` as a
-    /// value (`NO_NODE`: the direct call): a key of String constants defines
-    /// each by name as the direct call does (`Cons::DefineDesc`).
+    /// `by_value`: a call of `Object.defineProperty` as a value, whose
+    /// descriptor node `desc` is: a key of String constants defines each by
+    /// name as the direct call does (`Cons::DefineDesc`). Of the direct call
+    /// `desc` is the node of the descriptor's `enumerable` (`DefineAny::en`).
     DefineAnyKey {
         o: NodeId,
         key: NodeId,
@@ -1460,6 +1470,7 @@ pub enum Cons {
         accessor: bool,
         /// `DefineAny::annexb`.
         annexb: bool,
+        by_value: bool,
         desc: NodeId,
     },
     /// The node is the key of a store into `o` in a for-in body: a run's one

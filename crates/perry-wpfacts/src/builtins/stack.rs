@@ -39,6 +39,7 @@ pub(crate) fn capture_stack_on(m: &mut Model, call: CallId, t: Tok) {
             key,
             data: false,
             reason,
+            en: NO_NODE,
         },
     );
     m.cons(
