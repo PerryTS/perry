@@ -33,3 +33,31 @@ for (const make of [() => new Map([[1, 2]]), () => new Set([1])]) {
   const collection = define(make(), recorded);
   console.log(visit(collection), receivers.splice(0).map((r) => r === collection).join());
 }
+
+// Array.from reads the member once and copies the indexed elements when it is
+// no method.
+let reads = 0;
+const methods: PropertyDescriptor[] = [
+  { value: undefined },
+  { value: null },
+  { get: () => { reads++; return undefined; } },
+  { get: () => { reads++; return function* () { yield "own"; }; } },
+  { value: 1 },
+];
+const copies: ((source: any) => any)[] = [
+  (source) => Array.from(source),
+  (source) => Array.from(source, (item, index) => [item, index]),
+  (source) => Array.from.call(Object, source),
+];
+for (const make of [() => new Map([[1, 2]]), () => new Set([1])]) {
+  for (const method of methods) {
+    for (const copy of copies) {
+      const collection = define(Object.assign(make(), { length: 2, 0: "x" }), method);
+      try {
+        console.log(JSON.stringify(copy(collection)), reads);
+      } catch (e) {
+        console.log(e instanceof TypeError, reads);
+      }
+    }
+  }
+}
