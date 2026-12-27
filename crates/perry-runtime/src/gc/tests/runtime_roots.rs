@@ -1,6 +1,7 @@
 use super::super::*;
 use super::support::*;
 use std::cell::Cell;
+mod array_spread_birth;
 mod arraylike_callbacks;
 mod arraylike_mutators;
 mod black_births;

@@ -13,6 +13,9 @@ mod concat_reverse;
 /// #10593: a retargeted array's prototype is a per-array fact.
 #[cfg(test)]
 mod custom_proto_scope_tests;
+mod dense_append;
+#[cfg(test)]
+mod dense_append_tests;
 mod element_kind;
 #[cfg(test)]
 mod element_kind_tests;

@@ -1042,7 +1042,10 @@ fn object_backed_push_fast(arr: *mut ArrayHeader, value: f64) -> bool {
 /// guarded u31 entry reuse the resolved header instead of classifying it a
 /// second time through `js_array_push_f64`.
 #[inline]
-unsafe fn js_array_push_f64_resolved(arr: *mut ArrayHeader, value: f64) -> *mut ArrayHeader {
+pub(super) unsafe fn js_array_push_f64_resolved(
+    arr: *mut ArrayHeader,
+    value: f64,
+) -> *mut ArrayHeader {
     // One resolved header word answers every policy/layout question below.
     // Re-entering the public helpers here would run `clean_arr_ptr` (and its
     // allocator-ownership proof) once for each individual bit test.
@@ -1087,7 +1090,7 @@ unsafe fn js_array_push_f64_resolved(arr: *mut ArrayHeader, value: f64) -> *mut 
 /// lazy/external receivers, Proxies, subclasses, typed arrays — returns `None`
 /// and keeps its complete route.
 #[inline(always)]
-fn direct_plain_push_receiver(arr: *mut ArrayHeader) -> Option<*mut ArrayHeader> {
+pub(super) fn direct_plain_push_receiver(arr: *mut ArrayHeader) -> Option<*mut ArrayHeader> {
     unsafe { value::addr_class::try_read_gc_header(arr as usize) }
         .filter(|header| {
             crate::gc_type_is_array!(header.obj_type)

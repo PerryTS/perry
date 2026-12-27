@@ -564,6 +564,34 @@ fn c262_array_spread_uses_strict_iterator_append_and_preserves_holes() {
 }
 
 #[test]
+fn a_leading_spread_is_the_birth_of_the_array_literal() {
+    let list = |value| Stmt::Let {
+        lexical: false,
+        byte_offset: 0,
+        id: 1,
+        name: "iter".to_string(),
+        ty: Type::Any,
+        mutable: false,
+        init: Some(Expr::Array(vec![Expr::Number(value)], None)),
+    };
+    let literal = Expr::ArraySpread(vec![
+        ArrayElement::Spread(Expr::LocalGet(1)),
+        ArrayElement::Expr(Expr::Number(1.0)),
+        ArrayElement::Spread(Expr::LocalGet(1)),
+    ]);
+    let module = base_module(
+        "leading_spread.ts",
+        vec![list(2.0), Stmt::Return(Some(literal), 0)],
+        Vec::new(),
+    );
+    let ir = ir_for(module);
+    let count = |callee: &str| ir.matches(&format!("call i64 @{callee}(")).count();
+    assert_eq!(count("js_array_spread_first"), 1, "{ir}");
+    assert_eq!(count("js_array_spread_append"), 1, "{ir}");
+    assert_eq!(count("js_array_literal_push"), 1, "{ir}");
+}
+
+#[test]
 fn c262_array_has_own_property_uses_object_prototype_dispatch() {
     let module = base_module(
         "c262_array_has_own_property.ts",

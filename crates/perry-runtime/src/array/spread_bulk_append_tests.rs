@@ -1,6 +1,5 @@
-//! `js_array_concat`'s bulk append: a dense source at least as long as the
-//! destination is copied in one pass. The layout-note counter is the subject;
-//! the element checks hold for both paths.
+//! `js_array_concat`'s bulk append: a dense source is copied in one pass. The
+//! layout-note counter is the subject.
 
 use super::header::{array_has_raw_f64_layout_flag, clear_array_numeric_layout};
 use super::header_gc_slots::{
@@ -128,7 +127,7 @@ fn a_destination_that_must_grow_takes_one_bulk_copy() {
 }
 
 #[test]
-fn a_source_shorter_than_the_destination_stores_only_its_own_elements() {
+fn a_source_shorter_than_the_destination_is_copied_without_a_scan_of_it() {
     // Many small spreads into one literal must cost the appended range, not the
     // whole destination each time.
     let mut out = of(&[pointer(), pointer(), pointer()]);
@@ -138,7 +137,7 @@ fn a_source_shorter_than_the_destination_stores_only_its_own_elements() {
     for _ in 0..1000 {
         out = js_array_concat(out, chunk);
     }
-    assert_eq!(notes() - before, 2000);
+    assert_eq!(notes(), before);
     assert_eq!(test_dense_move_layout_classified_slots(), 0);
     assert_eq!(bits(out).len(), 2003);
 }
