@@ -3091,6 +3091,9 @@ pub struct Model {
     /// Negative control (`PERRY_FACTS_SABOTAGE=sliceowner`): no species
     /// check and no species construct.
     pub ta_slice_sabotage: bool,
+    /// Negative control (`FactsConfig::sabotage` = `viewspecies`): every
+    /// species of a view is constructed with the view itself.
+    pub view_species_sabotage: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=tafrom`): `%TypedArray%.from`
     /// with the realm constructor calls no map function and converts no element.
     pub ta_from_sabotage: bool,

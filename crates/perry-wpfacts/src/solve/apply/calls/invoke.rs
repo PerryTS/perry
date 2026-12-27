@@ -48,6 +48,15 @@ impl Model {
                     self.construct(call, t);
                 }
             }
+            Cons::NewViewSpecies { call, view } => {
+                for &t in toks {
+                    if self.past_work_bound() {
+                        return;
+                    }
+                    self.prov_tok(pv, t);
+                    self.view_species(call, view, t);
+                }
+            }
             Cons::NewProgram { call } => {
                 for &t in toks {
                     self.construct_program(call, t);
