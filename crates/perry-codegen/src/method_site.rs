@@ -320,11 +320,25 @@ pub(crate) fn inline_tier_needs_pointer_test(
 /// record, and in check mode the dropped test on the receiver value `recv`
 /// (an Array that resolves `name` to the built-in), "method site".
 pub(crate) fn witness_array_member(ctx: &mut FnCtx<'_>, recv: &str, name: &str) {
+    witness_member(ctx, recv, name, "js_array_member_witness", "an Array");
+}
+
+/// [`witness_array_member`] for a receiver that is a typed array.
+pub(crate) fn witness_typed_array_member(ctx: &mut FnCtx<'_>, recv: &str, name: &str) {
+    let witness = "js_typed_array_member_witness";
+    witness_member(ctx, recv, name, witness, "a typed array");
+}
+
+fn witness_member(ctx: &mut FnCtx<'_>, recv: &str, name: &str, witness: &str, kind: &str) {
     use crate::types::{DOUBLE, I32};
+    let receiver = match kind {
+        "an Array" => "array member",
+        _ => "typed array member",
+    };
     crate::facts_consumed::used();
     crate::verify_facts::covered(
         crate::verify_facts::Fact::MethodSite,
-        || serde_json::json!({ "key": name, "receiver": "array member" }),
+        || serde_json::json!({ "key": name, "receiver": receiver }),
     );
     if !crate::verify_facts::enabled() {
         return;
@@ -333,11 +347,7 @@ pub(crate) fn witness_array_member(ctx: &mut FnCtx<'_>, recv: &str, name: &str) 
     let key_handle = format!("@{}", ctx.strings.entry(idx).handle_global);
     let blk = ctx.block();
     let key = blk.load(DOUBLE, &key_handle);
-    let member = blk.call(
-        I32,
-        "js_array_member_witness",
-        &[(DOUBLE, recv), (DOUBLE, &key)],
-    );
+    let member = blk.call(I32, witness, &[(DOUBLE, recv), (DOUBLE, &key)]);
     let holds = blk.icmp_ne(I32, &member, "0");
     let miss = ctx.new_cold_block("methodsite.verify_miss");
     let next = ctx.new_block("methodsite.admitted");
@@ -345,7 +355,7 @@ pub(crate) fn witness_array_member(ctx: &mut FnCtx<'_>, recv: &str, name: &str) 
     crate::verify_facts::tick(ctx);
     ctx.block().cond_br(&holds, &next_l, &miss_l);
     ctx.current_block = miss;
-    let what = format!("the receiver of .{name}() is an Array whose {name} is the built-in");
+    let what = format!("the receiver of .{name}() is {kind} whose {name} is the built-in");
     let site =
         crate::verify_facts::site_arg(ctx, &what, crate::verify_facts::Fact::MethodSite, &[]);
     let _ = crate::verify_facts::check(
