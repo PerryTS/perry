@@ -178,6 +178,7 @@ mod elem_guard;
 mod elem_undef;
 mod element_reads;
 mod element_sites;
+mod enum_define;
 mod enum_member_type;
 mod enum_read_after_delete;
 mod env_run;

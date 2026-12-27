@@ -4148,6 +4148,12 @@ pub struct Model {
     /// not known). Asked when needed (`Model::member_enumerable`): a value
     /// the node gets later counts.
     pub member_defs: FxHashMap<(Tok, Atom), Vec<NodeId>>,
+    /// The definitions whose descriptor held no true `enumerable` when they
+    /// were met: (token, key, the node of `enumerable`), looked at again in
+    /// `settle_enum_defs`.
+    pub enum_defs: crate::pts::FxHashSet<(Tok, Atom, NodeId)>,
+    /// Wrong-fact control `enumdefine`: no definition makes a key enumerable.
+    pub enumdefine_sabotage: bool,
     /// `Model::define_enumerable`.
     pub define_en: FxHashMap<(NodeId, Atom), NodeId>,
     /// Wrong-fact control `forininst`: a member of a class prototype is

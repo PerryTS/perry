@@ -595,16 +595,21 @@ impl Model {
     /// descriptor lacks it or holds `false`, `undefined` or `null` there.
     fn member_enumerable(&self, t: Tok, a: Atom) -> bool {
         !self.forininst_sabotage
-            && self.member_defs.get(&(t, a)).is_some_and(|v| {
-                v.iter().any(|&en| {
-                    en == NO_NODE || {
-                        let nd = &self.nodes[en as usize];
-                        nd.dropped()
-                            || !nd.pts.is_empty()
-                            || nd.prim & !(prim::FALSE | prim::UNDEF | prim::NULL) != 0
-                    }
-                })
-            })
+            && self
+                .member_defs
+                .get(&(t, a))
+                .is_some_and(|v| v.iter().any(|&en| self.may_be_enumerable(en)))
+    }
+
+    /// May a descriptor whose `enumerable` is what `en` holds (`NO_NODE`:
+    /// not known) make its property enumerable (ToBoolean, 6.2.6.5 step 3)?
+    pub(crate) fn may_be_enumerable(&self, en: NodeId) -> bool {
+        en == NO_NODE || {
+            let nd = &self.nodes[en as usize];
+            nd.dropped()
+                || !nd.pts.is_empty()
+                || nd.prim & !(prim::FALSE | prim::UNDEF | prim::NULL) != 0
+        }
     }
 
     /// Is `a` a member class prototype `t` was born with, and still not
