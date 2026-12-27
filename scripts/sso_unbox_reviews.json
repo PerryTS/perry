@@ -148,17 +148,7 @@
     {
       "path": "crates/perry-runtime/src/object/builtin_proto_entries.rs",
       "function": "heap_string",
-      "body_sha256": "c44aea64a8c7908f2032bcbd331edc847ec222a17ad0df4ca018d6ef1c57f060",
-      "claim": "Returns only an optional heap header. fast_recv explicitly materializes inline receivers; inline operands decline via Option to string_entry/string_by_name, the full native operation.",
-      "rule": "mask-cast",
-      "support_files": [
-        "crates/perry-runtime/src/object/builtin_proto_entries.rs"
-      ]
-    },
-    {
-      "path": "crates/perry-runtime/src/object/builtin_proto_entries.rs",
-      "function": "heap_string",
-      "body_sha256": "c44aea64a8c7908f2032bcbd331edc847ec222a17ad0df4ca018d6ef1c57f060",
+      "body_sha256": "a8fd69069963b8639646f8746b35e328643436768c35ff45a2060ee30f346b81",
       "claim": "Returns only an optional heap header. fast_recv explicitly materializes inline receivers; inline operands decline via Option to string_entry/string_by_name, the full native operation.",
       "rule": "heap-tag-only",
       "support_files": [
@@ -208,7 +198,7 @@
     {
       "path": "crates/perry-runtime/src/array/join.rs",
       "function": "direct_string",
-      "body_sha256": "4296c7d6019e966ddce720e9cb2bae11d4c65ab5b8e32a0fb567a1548f5f3634",
+      "body_sha256": "f86b14abbec1a6e5b7d440b0cba04253b1f64d9328a23cc3482048b8db80d275",
       "claim": "Both well_formed_join_size and its proven copy pass handle is_short_string first, counting or writing inline payload bytes. direct_string handles only the remaining heap-string case; pointer_tagged_string rejects non-pointer tags before checking allocator ownership. A declined size proof takes the ordinary join path. Re-audited 2026-11-02: both passes now test the exact heap STRING_TAG first (the is_string arm of direct_string) and read that header; inline strings carry a different tag and still reach the is_short_string arm, so no inline payload is dereferenced as a header.",
       "rule": "heap-tag-only",
       "support_files": [
@@ -312,15 +302,7 @@
     {
       "path": "crates/perry-runtime/src/string/quote/stringify_string.rs",
       "function": "try_heap_string",
-      "body_sha256": "705cdabd22b66d4c612ea047218050edf92cca4dfd8a34410179f4aa33b23492",
-      "claim": "Reviewed 2026-11-15 (moved here from json/stringify_string.rs): returns None for every value not tagged exactly STRING_TAG before the cast, and for heap strings under 64 bytes; None sends the caller to its ordinary quoting path, which handles inline strings.",
-      "rule": "mask-cast",
-      "support_files": []
-    },
-    {
-      "path": "crates/perry-runtime/src/string/quote/stringify_string.rs",
-      "function": "try_heap_string",
-      "body_sha256": "705cdabd22b66d4c612ea047218050edf92cca4dfd8a34410179f4aa33b23492",
+      "body_sha256": "4410dd978865c058de12f57b031f9be04567d5cfe03427285f8ff30c984d9117",
       "claim": "Reviewed 2026-11-15 (moved here from json/stringify_string.rs): returns None for every value not tagged exactly STRING_TAG before the cast, and for heap strings under 64 bytes; None sends the caller to its ordinary quoting path, which handles inline strings.",
       "rule": "heap-tag-only",
       "support_files": []
