@@ -182,6 +182,7 @@ pub extern "C" fn js_register_global_fetch_body_init_ptr(
     init_ptr: extern "C" fn(f64) -> i64,
     convert: extern "C" fn(f64) -> f64,
 ) {
+    // GC_STORE_AUDIT(POINTER_FREE): a code address.
     GLOBAL_FETCH_BODY_INIT_PTR.store(init_ptr as *mut (), Ordering::Release);
     GLOBAL_FETCH_BODY_CONVERT.store(convert as *mut (), Ordering::Release);
 }

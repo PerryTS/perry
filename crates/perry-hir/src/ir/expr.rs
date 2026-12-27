@@ -43,7 +43,6 @@ pub enum WithSetFallback {
     /// TypeError after it.
     ThrowConstAssignment(LocalId),
     Ignore,
-    SloppyImplicit(LocalId),
 }
 
 /// One source-ordered static initialization step on a per-evaluation class

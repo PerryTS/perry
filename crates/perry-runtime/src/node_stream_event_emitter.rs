@@ -28,7 +28,7 @@ pub extern "C" fn js_node_stream_method_set_max_listeners(stream_handle: i64, va
 mod max_listeners;
 use max_listeners::set_stream_max_listeners;
 use max_listeners::stream_max_listeners;
-pub(crate) use max_listeners::validate_max_listeners;
+pub use max_listeners::validate_max_listeners;
 
 pub(super) extern "C" fn ns_get_max_listeners(
     closure: *const ClosureHeader,

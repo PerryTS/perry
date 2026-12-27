@@ -1,9 +1,10 @@
 //! What a module's lowering asked the whole-program stores.
 //!
-//! Five stores hold facts of the whole program: the layout plan
+//! Six stores hold facts of the whole program: the layout plan
 //! ([`crate::layout_ordinals`]), the prototype census and the shadow writes
-//! ([`crate::proto_constants`]), the class layouts ([`crate::ProgramLayouts`])
-//! and the program facts ([`crate::ProgramFactsView`]). A module reads a few answers of each. The
+//! ([`crate::proto_constants`]), the class layouts ([`crate::ProgramLayouts`]),
+//! the program facts ([`crate::ProgramFactsView`]) and what names of
+//! other modules stand for ([`crate::TypeAliases`], [`crate::ImportedEnums`]). A module reads a few answers of each. The
 //! functions that answer it note every question with a hash of the answer in
 //! the module's [`ReadLog`], so a cached object can be reused exactly when the
 //! stores of this build still give those answers ([`changed_read`]): lowering
@@ -24,7 +25,7 @@ use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex};
 
 use perry_hir::folded_call::Site;
-use perry_hir::stable_hash::Places;
+pub(crate) use perry_hir::stable_hash::Places;
 use serde::{Deserialize, Serialize};
 
 /// One question to a store. Arguments that are large contents are hashes.
@@ -92,6 +93,8 @@ pub enum Query {
 pub enum RowKey {
     Id(u32),
     Name(String),
+    /// An enum and its member.
+    Names((String, String)),
     /// A source offset or class id, and a member name.
     Member((u32, String)),
     Pair((u32, u32)),
@@ -110,6 +113,7 @@ impl RowKey {
         Some(match self {
             Self::Id(at) => Self::Id(to(*at)?),
             Self::Name(name) => Self::Name(name.clone()),
+            Self::Names(names) => Self::Names(names.clone()),
             Self::Member((at, name)) => Self::Member((to(*at)?, name.clone())),
             Self::Pair((start, end)) => Self::Pair((to(*start)?, to(*end)?)),
             Self::Nested((at, op, nest)) => Self::Nested((to(*at)?, *op, *nest)),
@@ -190,6 +194,7 @@ macro_rules! composite_keys {
 }
 stored_keys!(u32 => Id, String => Name);
 composite_keys!(
+    (String, String) => Names,
     (u32, String) => Member,
     (u32, u32) => Pair,
     (u32, u8, u8) => Nested,
@@ -311,6 +316,8 @@ pub fn changed_read<'a>(
                 .or_else(|| crate::proto_constants::answer(query))
                 .or_else(|| opts.program_layouts.answer(query, places))
                 .or_else(|| opts.program_facts.answer(query, places))
+                .or_else(|| opts.type_aliases.answer_noted(query, places))
+                .or_else(|| opts.imported_enums.answer_noted(query, places))
                 .or_else(|| opts.performance_now_is_clock.answer_noted(query, places))
                 .or_else(|| opts.process_stdio_unlinked.answer_noted(query, places));
             now != Some(*answer)

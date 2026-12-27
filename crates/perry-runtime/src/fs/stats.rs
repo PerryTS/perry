@@ -583,13 +583,6 @@ pub extern "C" fn js_fs_stat_sync_options(path_value: f64, options_value: f64) -
     }
 }
 
-/// `fs.lstatSync(path)` — same Stats shape as `statSync`, but uses
-/// symlink metadata so `isSymbolicLink()` works for links.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_fs_lstat_sync(path_value: f64) -> f64 {
-    js_fs_lstat_sync_options(path_value, f64::from_bits(crate::value::TAG_UNDEFINED))
-}
-
 // The Stats object build_stats_object makes: own predicate closures, own
 // numbers, the four Date accessors of its class (data-like: get/set the slot).
 // node reads `bigint` and `throwIfNoEntry` of the options and returns

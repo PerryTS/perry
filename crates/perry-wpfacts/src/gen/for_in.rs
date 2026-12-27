@@ -1461,8 +1461,7 @@ fn local_written_by(e: &Expr) -> Option<u32> {
     match e {
         Expr::LocalSet(id, _) | Expr::Update { id, .. } => Some(*id),
         Expr::WithSet {
-            fallback:
-                perry_hir::WithSetFallback::Local(id) | perry_hir::WithSetFallback::SloppyImplicit(id),
+            fallback: perry_hir::WithSetFallback::Local(id),
             ..
         } => Some(*id),
         _ => None,

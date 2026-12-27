@@ -124,6 +124,7 @@ pub(super) fn function(callee: Callee) -> Option<&'static str> {
         Callee::Function(_)
         | Callee::External(_)
         | Callee::Move
+        | Callee::Crc32c
         | Callee::StartThread(_)
         | Callee::JoinThread => return None,
     })

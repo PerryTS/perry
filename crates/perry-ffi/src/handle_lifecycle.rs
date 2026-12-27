@@ -149,7 +149,7 @@ struct Parked {
     /// Epoch of the last trace during which native code borrowed the payload
     /// mutably (a possible edge store after `observe` took its edges).
     written: u64,
-    /// A retirement with a grace deadline (`drop_handle_until`) is not
+    /// A retirement with a grace deadline (`free_handle_id_until`) is not
     /// released by a trace that began before it.
     not_before: Option<Instant>,
 }

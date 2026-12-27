@@ -660,7 +660,7 @@ pub(super) fn compile_function(
     module_globals: &HashMap<u32, String>,
     module_global_types: &HashMap<u32, perry_hir::types::Type>,
     import_function_prefixes: &HashMap<String, String>,
-    enums: &HashMap<(String, String), perry_hir::EnumValue>,
+    enums: &crate::EnumTable,
     static_field_globals: &HashMap<(String, String), String>,
     class_ids: &HashMap<String, u32>,
     func_signatures: &HashMap<u32, (usize, bool, bool)>,

@@ -288,8 +288,9 @@ fn compile(
         bail!("`thread` and `join` of native files are not available for Windows yet");
     }
     let sanitizer = sanitizer(ctx);
-    let ir = perry_codegen::native_mode::emit_watched(&module, &triple, sanitizer);
     let target = target.and(Some(triple.as_str()));
+    let has_crc32c = module.has_crc32c && perry_codegen::linker::has_crc32c(target)?;
+    let ir = perry_codegen::native_mode::emit_for(&module, &triple, sanitizer, has_crc32c);
     let object = perry_codegen::linker::compile_native_mode_object(ir, target, sanitizer)
         .context("compiling the native files")?;
     let declared: Vec<&str> = module.externals.iter().map(|c| c.name.as_str()).collect();
@@ -464,8 +465,10 @@ pub(crate) fn missing_c_functions(ctx: &CompilationContext, linker_errors: &str)
 
 /// What the C library or the compiler's own library may provide. LLVM makes
 /// calls of `bzero` and `memset_pattern16` out of loops on Apple systems, and
-/// Windows objects name `_fltused` when they use floating point.
-const C_FUNCTIONS: [&str; 19] = [
+/// Windows objects name `_fltused` when they use floating point. A loop that
+/// looks for the first 0 becomes `strlen` in an array of bytes and `wcslen` in
+/// one of numbers as wide as `wchar_t`: 32 bits, on Windows 16.
+const C_FUNCTIONS: [&str; 21] = [
     "malloc",
     "calloc",
     "free",
@@ -474,6 +477,8 @@ const C_FUNCTIONS: [&str; 19] = [
     "memmove",
     "bzero",
     "memset_pattern16",
+    "strlen",
+    "wcslen",
     "fmod",
     "floor",
     "ceil",
@@ -584,6 +589,15 @@ mod tests {
         }
         assert!(is_known_symbol("malloc", false, false));
         assert!(!is_known_symbol("realloc", false, true));
+    }
+
+    #[test]
+    fn a_loop_may_become_strlen_or_wcslen() {
+        for name in ["strlen", "wcslen"] {
+            assert!(is_known_symbol(name, false, false), "{name}");
+            // Such a loop would call a function of the library instead.
+            assert_eq!(taken(name), Some("a function of the C library"));
+        }
     }
 
     #[test]

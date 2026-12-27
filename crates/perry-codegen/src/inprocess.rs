@@ -44,6 +44,7 @@ mod root_box;
 pub(crate) mod stack_checks;
 mod tail_calls;
 mod verify_facts_copies;
+pub(crate) use optimize_emit::has_crc32c;
 use optimize_emit::optimize_and_emit;
 
 use std::ffi::CString;

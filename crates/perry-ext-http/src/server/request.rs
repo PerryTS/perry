@@ -2086,14 +2086,6 @@ pub unsafe extern "C" fn js_node_http_im_add_header_line(
     }
 }
 
-pub(crate) fn _force_jsvalue_link(v: f64) -> Option<String> {
-    jsvalue_to_owned_string(v)
-}
-
-pub(crate) fn _force_jsvalue_extract(v: f64) -> bool {
-    JsValue::from_bits(v.to_bits()).is_pointer()
-}
-
 #[cfg(test)]
 mod add_header_line_tests {
     use super::*;

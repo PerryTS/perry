@@ -514,6 +514,147 @@ fn a_bodys_classification_is_read_by_answer() {
     }
 }
 
+fn alias_of(name: &str) -> perry_hir::types::Type {
+    perry_hir::types::Type::Named(name.to_string())
+}
+
+fn with_aliases(aliases: &[(&str, perry_hir::types::Type)]) -> crate::CompileOptions {
+    let aliases = aliases.iter().map(|(n, t)| (n.to_string(), t.clone()));
+    crate::CompileOptions {
+        type_aliases: Arc::new(aliases.collect()),
+        ..opts()
+    }
+}
+
+#[test]
+fn a_type_alias_is_read_by_name() {
+    use perry_hir::types::Type;
+    let row = |name: &str| Query::Row(9, RowKey::Name(name.to_string()));
+    let base = [
+        ("A", alias_of("B")),
+        ("B", alias_of("C")),
+        ("C", Type::Number),
+    ];
+    let o = with_aliases(&base);
+    let reads = told(|| {
+        // The chain step by step, and a name that is no alias.
+        let mut name = "A".to_string();
+        while let Some(Type::Named(next)) = o.type_aliases.get(&name) {
+            name = next.clone();
+        }
+        assert_eq!(o.type_aliases.get("Node"), None);
+    });
+    assert_eq!(
+        reads.iter().map(|(q, _)| q.clone()).collect::<Vec<_>>(),
+        ["A", "B", "C", "Node"].map(row)
+    );
+    assert_eq!(changed_read(&reads, &o), None);
+
+    let changed = |edit: &dyn Fn(&mut Vec<(&'static str, Type)>)| {
+        let mut aliases = base.to_vec();
+        edit(&mut aliases);
+        changed_read(&reads, &with_aliases(&aliases)).cloned()
+    };
+    // An alias nobody asked for.
+    assert_eq!(changed(&|a| a.push(("Other", Type::String))), None);
+    // Each step of the chain.
+    assert_eq!(changed(&|a| a[0].1 = alias_of("C")), Some(row("A")));
+    assert_eq!(changed(&|a| a[1].1 = Type::String), Some(row("B")));
+    assert_eq!(changed(&|a| a[2].1 = Type::String), Some(row("C")));
+    // One that is gone, and one that was not there.
+    assert_eq!(changed(&|a| drop(a.remove(2))), Some(row("C")));
+    assert_eq!(
+        changed(&|a| a.push(("Node", Type::Number))),
+        Some(row("Node"))
+    );
+}
+
+#[test]
+fn an_imported_enum_member_is_read_by_name() {
+    use perry_hir::EnumValue::{self, Computed, Number};
+    let text = |s: &str| EnumValue::String(s.to_string());
+    let name = |e: &str, m: &str| (e.to_string(), m.to_string());
+    let row = |e: &str, m: &str| Query::Row(10, RowKey::Names(name(e, m)));
+    let with = |members: &[(&str, EnumValue)]| {
+        let mut o = opts();
+        let members: Vec<_> = members
+            .iter()
+            .map(|(m, v)| (m.to_string(), v.clone()))
+            .collect();
+        o.imported_enums.add("Kind", &members);
+        o
+    };
+    let own = perry_hir::Enum {
+        id: 1,
+        name: "Own".to_string(),
+        members: vec![perry_hir::EnumMember {
+            name: "A".to_string(),
+            value: Number(7.0),
+        }],
+        is_exported: false,
+    };
+    let base = with(&[("A", Number(0.0)), ("B", text("b"))]);
+    let reads = told(|| {
+        let table = crate::EnumTable::new(&[own], base.imported_enums.clone());
+        assert!(matches!(table.get(&name("Own", "A")), Some(Number(n)) if *n == 7.0));
+        assert!(table.get(&name("Kind", "A")).is_some());
+        assert!(table.get(&name("Kind", "C")).is_none());
+    });
+    // The module's own enum is no question.
+    assert_eq!(
+        reads.iter().map(|(q, _)| q.clone()).collect::<Vec<_>>(),
+        [row("Kind", "A"), row("Kind", "C")]
+    );
+    assert_eq!(changed_read(&reads, &base), None);
+    let changed = |members: &[(&str, EnumValue)]| changed_read(&reads, &with(members)).cloned();
+    // Another member is added, moved, changed or gone.
+    assert_eq!(changed(&[("D", Number(9.0)), ("A", Number(0.0))]), None);
+    for other in [Number(1.0), Number(-0.0), text(""), Computed] {
+        assert_eq!(changed(&[("A", other)]), Some(row("Kind", "A")));
+    }
+    assert_eq!(changed(&[]), Some(row("Kind", "A")));
+    assert_eq!(
+        changed(&[("A", Number(0.0)), ("C", Number(2.0))]),
+        Some(row("Kind", "C"))
+    );
+    // The first enum of a name keeps its members.
+    let mut twice = base.clone();
+    let again = [("A".to_string(), Number(5.0))];
+    twice.imported_enums.add("Kind", &again);
+    assert_eq!(changed_read(&reads, &twice), None);
+}
+
+/// The hash of an alias covers the types in it, in any order of its map.
+#[test]
+fn a_type_alias_is_hashed_by_content() {
+    use perry_hir::types::{ObjectType, PropertyInfo, Type};
+    let object = |fields: &[(&str, Type)]| {
+        let info = |ty: &Type| PropertyInfo {
+            ty: ty.clone(),
+            optional: false,
+            readonly: false,
+        };
+        Type::Object(ObjectType {
+            name: None,
+            properties: fields
+                .iter()
+                .map(|(n, t)| (n.to_string(), info(t)))
+                .collect(),
+            property_order: None,
+            index_signature: None,
+        })
+    };
+    let ask = |ty: Type| {
+        let o = with_aliases(&[("T", ty)]);
+        told(|| assert!(o.type_aliases.get("T").is_some()))
+    };
+    let (a, b) = (("a", Type::Number), ("b", alias_of("PerryI32")));
+    let both = ask(object(&[a.clone(), b.clone()]));
+    assert_eq!(both, ask(object(&[b.clone(), a.clone()])));
+    assert_ne!(both, ask(object(&[a.clone()])));
+    assert_ne!(both, ask(object(&[a, ("b", alias_of("PerryI16"))])));
+}
+
 #[test]
 fn the_log_is_the_jobs_and_survives_serialization() {
     let reads = told(|| {

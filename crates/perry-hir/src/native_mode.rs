@@ -33,6 +33,8 @@ use crate::lower_bail;
 #[cfg(test)]
 mod array_tests;
 #[cfg(test)]
+mod checksum_tests;
+#[cfg(test)]
 mod class_tests;
 #[cfg(test)]
 mod debug_tests;

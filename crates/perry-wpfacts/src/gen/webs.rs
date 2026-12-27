@@ -363,7 +363,7 @@ impl EligWalk {
                 set_id: array_id, ..
             } => self.occur(b, *array_id),
             Expr::WithSet { fallback, .. } => {
-                if let WithSetFallback::Local(id) | WithSetFallback::SloppyImplicit(id) = fallback {
+                if let WithSetFallback::Local(id) = fallback {
                     self.occur(b, *id);
                     self.exclude(*id, Excl::With);
                 }

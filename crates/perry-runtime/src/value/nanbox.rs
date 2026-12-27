@@ -402,17 +402,6 @@ pub extern "C" fn js_switch_strict_equals(a: f64, b: f64) -> i32 {
 #[used(compiler)]
 static KEEP_JS_SWITCH_STRICT_EQUALS: extern "C" fn(f64, f64) -> i32 = js_switch_strict_equals;
 
-/// Check if a NaN-boxed f64 value represents a string.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_nanbox_is_string(value: f64) -> i32 {
-    let jsval = JSValue::from_bits(value.to_bits());
-    if jsval.is_string() {
-        1
-    } else {
-        0
-    }
-}
-
 /// Scratch copies of SSO string arguments for native entry points that take a
 /// `*const StringHeader` as an `i64` (#11430).
 ///

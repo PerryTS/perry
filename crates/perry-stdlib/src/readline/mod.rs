@@ -1621,7 +1621,7 @@ use events::{close_interface, deliver_line, deliver_lines};
 mod emitter;
 pub use emitter::{
     js_readline_emit, js_readline_event_names, js_readline_get_max_listeners,
-    js_readline_listeners, js_readline_set_max_listeners,
+    js_readline_listeners, js_readline_raw_listeners, js_readline_set_max_listeners,
 };
 pub use events::{
     js_readline_close, js_readline_listener_count, js_readline_off, js_readline_on,

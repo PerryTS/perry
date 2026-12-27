@@ -1,7 +1,7 @@
 # Native gate: C and Perry kernels K1-K9
 
 Each kernel exists in C (`kernels.c`) and, where Perry can express it, in TypeScript
-(`kernels.ts`). K1, K2, K3, K5, K7, K8 and K9 also exist in native TypeScript (`native.ts`, a file
+(`kernels.ts`). K1, K2, K3 and K5 to K9 also exist in native TypeScript (`native.ts`, a file
 that starts with `"use native"`) and in Rust (`kernels.rs`, without checks). All take `<name> <iterations> <seed>` and print
 `<name> <iterations> <checksum>`; the runner fails if the two checksums differ.
 `run_gate.py` measures instructions retired per op and CPU time per op, and writes
@@ -38,7 +38,7 @@ now. The table lists what else each kernel's compilers can see.
 | K3 | FNV state starts at `offset_basis ^ seed` | was a constant start on both sides; now seeded |
 | K4 | 1,024 words `i * 2654435761 ^ seed` | seq_cst load on both sides (`atomic_load_explicit`, `Atomics.load`) |
 | K5 | 1 MB row buffer and LCG row choice from the seed | C reads with `memcpy`, TS with little-endian `DataView` reads; both are plain loads on arm64. C never tests its bounds; Perry tests the window of all rows once per call |
-| K6 | 16 KB page from the seed; table built at run time on both sides | C uses the CRC32C instruction (`-DFORCE_SOFT_CRC` selects the table). Perry has no CRC intrinsic, so part of this gap is the instruction, not the compiler |
+| K6 | 16 KB page from the seed; table built at run time on both sides | C uses the CRC32C instruction (`-DFORCE_SOFT_CRC` selects the table). `native.ts` uses it through `crc32c` of `@perryts/native`, and `kernels.rs` through `std::arch`; all three take 8 bytes per instruction. `kernels.ts` has only the table, so its gap is the instruction, not the compiler |
 | K7 | column values from the seed | both sides sum a batch in 64 bits: a TypeScript sum of uint32 values is exact, so C uses `uint64_t`. Both vectorize the inner loop |
 | K8 | thread id and index. `LOG_RECORDS` and the 8 threads are literals on both sides, `n` comes from argv. Every side works in rounds of at most `LOG_RECORDS` records, starts its 8 threads once per round, and starts the index at 0 in each | C's ring and LSN counter are static globals. In TypeScript they are heap memory: two `SharedArrayBuffer`s in `kernels.ts`, with views made inside each `parallelMap` callback, and two arrays reached through the job object in `native.ts`, read into locals before the loop. The loop counter is 64-bit in C and in `native.ts`. C reserves the LSN with `memory_order_relaxed`; `Atomics.add` is `seq_cst` |
 | K9 | keys from an LCG started at the seed | page pool and tree state are heap data on both sides. In C, page stores may alias the `tree_root` and `tree_next_page` globals; in TS they live in a separate `Uint32Array`. Neither compiler is told they are distinct |
@@ -124,8 +124,30 @@ TypeScript to the same limits against both.
 | K2 sequential u32 read | 0.16 | 0.16 | 0.16 | 1.00x | 1.00x |
 | K3 64-bit FNV step | 1.25 | 1.25 | 1.25 | 1.00x | 1.00x |
 | K5 row field read by offset | 1.03 | 1.03 | 1.03 | 1.00x | 1.00x |
-| K7 filter and sum, 1,024-row batches | 80.82 | 80.70 | 80.78 | 1.00x | 1.00x |
+| K6 CRC-32C of a 16 KB page | 1,919.81 | 1,919.14 | 1,918.71 | 1.00x | 1.00x |
+| K7 filter and sum, 1,024-row batches | 80.82 | 80.51 | 80.48 | 1.00x | 1.00x |
 | K9 B+ tree insert and lookup | 254.24 | 262.40 | 258.55 | 1.02x | 0.99x |
+
+K6 and K7 come from a later run than the other rows, the median of three; the 1-minute load average
+was between 1.4 and 1.8. An M1 finishes one CRC-32C instruction every 3 cycles when each needs the
+result of the one before, which is the time of K6 on every side. The instruction counts differ: 6
+per 8 bytes in C, where clang shifts the index before it compares it, and 5 in Rust and native
+TypeScript. K6 in regular TypeScript, a table, takes 40,929 ns (21.3x).
+
+### K6 and K7 on x86-64 (EPYC 7443P, Linux, LLVM 23.1.8 for C and Perry)
+
+All sides are built for `x86-64-v3`, Perry's default. CPU time per op, best of 11 interleaved runs
+per count; the runner's instruction counts need `perf`, which this machine does not have.
+
+| Kernel | C ns/op | Rust ns/op | native ns/op | to C | to Rust |
+|---|---|---|---|---|---|
+| K6 CRC-32C of a 16 KB page | 2,165.3 | 2,169.0 | 2,171.3 | 1.00x | 1.00x |
+| K7 filter and sum, 1,024-row batches | 158.3 | 159.0 | 163.9 | 1.04x | 1.03x |
+
+The loop over a page has the same instructions in C and in native TypeScript. So has the loop over
+the rows of a batch in K7. What is left in K7 is the total of all batches: it is a `number` in
+TypeScript, so each batch is added as a double, and a `uint64_t` in C. C with the table
+(`-DFORCE_SOFT_CRC`) takes 46,147 ns for K6 (21.4x).
 
 ### K8 on eight threads (Apple M1, macOS, LLVM 23.1.8 for C and Perry)
 

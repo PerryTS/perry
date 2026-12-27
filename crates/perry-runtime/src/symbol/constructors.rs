@@ -295,14 +295,6 @@ pub unsafe extern "C" fn js_symbol_to_string(sym_f64: f64) -> i64 {
     js_string_from_bytes(rendered.as_ptr(), rendered.len() as u32) as i64
 }
 
-/// Return the `typeof` string for a symbol value: "symbol".
-/// Codegen can call this in the runtime type-tag dispatch.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_symbol_typeof() -> *mut StringHeader {
-    let s = b"symbol";
-    js_string_from_bytes(s.as_ptr(), s.len() as u32)
-}
-
 /// Compare two Symbol JSValues for equality. Two symbols are equal iff they
 /// point to the same SymbolHeader (including Symbol.for dedup).
 #[unsafe(no_mangle)]

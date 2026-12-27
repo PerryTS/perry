@@ -131,7 +131,7 @@ fn empty_opts() -> CompileOptions {
         constructor_param_counts: Default::default(),
         imported_classes: Vec::new(),
         object_literal_method_candidates: std::sync::Arc::default(),
-        imported_enums: Vec::new(),
+        imported_enums: Default::default(),
         type_aliases: Default::default(),
         imported_func_param_counts: std::collections::HashMap::new(),
         imported_func_has_rest: std::collections::HashSet::new(),
@@ -1295,7 +1295,7 @@ fn pod_layout_constant_opts() -> CompileOptions {
         ("count", Type::Named("PerryU32".to_string())),
     ]);
     let mut opts = empty_opts();
-    std::sync::Arc::make_mut(&mut opts.type_aliases).insert("Packet".to_string(), packet_ty);
+    opts.type_aliases = std::sync::Arc::new([("Packet".to_string(), packet_ty)].into());
     opts
 }
 
@@ -1316,8 +1316,8 @@ fn pod_layout_specialization_opts() -> CompileOptions {
         ("payload", Type::Number),
     ]);
     let mut opts = empty_opts();
-    std::sync::Arc::make_mut(&mut opts.type_aliases).insert("Tiny".to_string(), tiny_ty);
-    std::sync::Arc::make_mut(&mut opts.type_aliases).insert("Wide".to_string(), wide_ty);
+    let aliases = [("Tiny".to_string(), tiny_ty), ("Wide".to_string(), wide_ty)];
+    opts.type_aliases = std::sync::Arc::new(aliases.into());
     opts
 }
 

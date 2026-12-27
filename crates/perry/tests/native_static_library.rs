@@ -410,3 +410,60 @@ fn an_archive_calls_c_functions() {
     assert_eq!(String::from_utf8_lossy(&ran.stdout), FILES_EXPECTED);
     assert_eq!(std::fs::read_dir(&scratch).expect("the folder").count(), 0);
 }
+
+/// Places of two neighbouring numbers, each a computed one.
+const NEIGHBOURS: &str = r#""use native"
+import { type i32, type u32 } from "@perryts/native"
+function r16(b: Uint8Array, i: u32): u32 { return b[i] | (b[i + 1] << 8) }
+export function sum(b: Uint8Array, i: u32, j: u32): u32 { return b[i + j] | (b[i + j + 1] << 8) }
+export function local(b: Uint8Array, i: u32, j: u32): u32 { const p: u32 = i + j; return b[p] | (b[p + 1] << 8) }
+export function fromSigned(b: Uint8Array, i: i32): u32 { return b[i] | (b[i + 1] << 8) }
+export function four(b: Uint8Array, i: i32): u32 {
+  return (b[i] | (b[i + 1] << 8) | (b[i + 2] << 16) | (b[i + 3] << 24)) >>> 0
+}
+export function before(b: Uint8Array, i: u32): u32 { return b[i - 2] | (b[i - 1] << 8) }
+export function twice(b: Uint8Array, i: u32): u32 { return b[2 * i] | (b[2 * i + 1] << 8) }
+export function page(b: Uint8Array, p: u32): u32 { const at = p * 16384 + 24; return b[at] | (b[at + 1] << 8) }
+export function through(b: Uint8Array, p: u32): u32 { return r16(b, p + r16(b, p + 32) + 4) }
+"#;
+
+/// The instructions of an ARM64 object that load one byte.
+fn byte_loads(object: &[u8]) -> usize {
+    use object::ObjectSection;
+    let file = object::File::parse(object).expect("an object");
+    let code = file
+        .sections()
+        .filter(|s| s.kind() == object::SectionKind::Text);
+    code.map(|section| {
+        let data = section.data().expect("the code");
+        let words = data
+            .chunks_exact(4)
+            .map(|w| u32::from_le_bytes([w[0], w[1], w[2], w[3]]));
+        // `ldrb` with a fixed offset and with a register, and `ldurb`.
+        let is_byte = |w: &u32| {
+            w & 0xffc0_0000 == 0x3940_0000
+                || w & 0xffe0_0c00 == 0x3860_0800
+                || w & 0xffe0_0c00 == 0x3840_0000
+        };
+        words.filter(is_byte).count()
+    })
+    .sum()
+}
+
+#[test]
+fn neighbouring_bytes_are_loaded_together() {
+    let wraps = "\"use native\"
+import { type u32 } from \"@perryts/native\"
+export function wraps(b: Uint8Array, i: u32): u32 { return b[i] | (b[(i + 1) >>> 0] << 8) }
+";
+    for target in ["linux-aarch64", "macos"] {
+        for (source, expected) in [(NEIGHBOURS, 0), (wraps, 2)] {
+            let dir = tempfile::tempdir().expect("a directory");
+            let compiled = compile(dir.path(), &[("calc.ts", source)], &["--target", target]);
+            assert!(compiled.status.success(), "{target}: {compiled:?}");
+            let bytes = std::fs::read(dir.path().join("libcalc.a")).expect("the archive");
+            let (_, object, _) = contents(&bytes);
+            assert_eq!(byte_loads(object), expected, "{target}\n{source}");
+        }
+    }
+}

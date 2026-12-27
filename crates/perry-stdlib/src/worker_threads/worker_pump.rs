@@ -2,7 +2,7 @@
 //!
 //! Split out of `worker_threads.rs` to keep that file under the 2000-line lint
 //! cap (`scripts/check_file_size.sh`). Items are moved verbatim;
-//! `deliver_parent_port_message` / `start_stdin_reader` are widened to
+//! `deliver_parent_port_message` is widened to
 //! `pub(super)` and the two `#[unsafe(no_mangle)]` entry points are re-exported from
 //! the parent module so `crate::worker_threads::js_worker_threads_*_pending`
 //! keeps resolving.
@@ -24,47 +24,6 @@ pub(super) fn deliver_parent_port_message(message: SerializedValue) {
         port_transport::enqueue(lease, message);
     }
     js_worker_threads_channels_process_pending();
-}
-
-/// Start the background stdin reader thread
-pub(super) fn start_stdin_reader() {
-    let already_started = STDIN_READER_STARTED.with(|s| {
-        let was = *s.borrow();
-        *s.borrow_mut() = true;
-        was
-    });
-    if already_started {
-        return;
-    }
-
-    // Threads never run on wasi: no reader, so no stdin messages.
-    if cfg!(target_os = "wasi") {
-        return;
-    }
-    // Spawn a thread to read lines from stdin
-    // We use a regular thread (not tokio) because stdin reading is blocking
-    std::thread::spawn(move || {
-        // The program's stdin (an embedded agent's host-given descriptor 0).
-        let reader = io::BufReader::new(perry_runtime::agent_state::stdio::StdinReader);
-        for line in reader.lines() {
-            match line {
-                Ok(line) => {
-                    if line.is_empty() {
-                        continue;
-                    }
-                    // Queue the message for main thread processing
-                    PENDING_MESSAGES.with(|q| {
-                        q.borrow_mut().push(line);
-                    });
-                }
-                Err(_) => break,
-            }
-        }
-        // stdin EOF
-        STDIN_EOF.with(|eof| {
-            *eof.borrow_mut() = true;
-        });
-    });
 }
 
 /// Process pending messages - called from main thread event loop
@@ -119,6 +78,10 @@ pub extern "C" fn js_worker_threads_process_pending() -> i32 {
                 if !dispatch_worker_event(worker_id, "error", Some(error)) {
                     run_host_callback(|| perry_runtime::exception::throw_open(error));
                 }
+                processed += 1;
+            }
+            WorkerEvent::DirectMessage(message, source, ack) => {
+                let _ = ack.send(direct_message::deliver_worker_message(&message, source));
                 processed += 1;
             }
             WorkerEvent::Exit(worker_id, code) => {

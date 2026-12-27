@@ -1,4 +1,4 @@
-use super::lower_tests::{lower, refuses, text};
+use super::lower_tests::{lower, lower_files, refuses, text};
 
 const SLOT: &str = "class Slot { key: u64 = 0n; off: u32 = 0; len: u32 = 0 }\n";
 
@@ -367,4 +367,43 @@ fn what_atomics_cannot_do_in_native_code_is_refused() {
             &format!("`{name}` is not yet in native files"),
         );
     }
+}
+
+/// `a[i + 1]` is the address of `a[i]` and one more, in 64 bits: LLVM then
+/// sees that the two are neighbours.
+#[test]
+fn a_constant_in_an_index_is_the_last_step() {
+    let wide = |cast: &str| format!("Cast({cast}, I64, Local(1, I32))");
+    for (index, op, nuw, from) in [
+        ("i + 1", "Add", true, wide("ZExt")),
+        ("i - 2", "Sub", false, wide("ZExt")),
+        ("s + 1", "Add", false, wide("SExt").replace("(1,", "(2,")),
+        ("s - 1", "Sub", false, wide("SExt").replace("(1,", "(2,")),
+    ] {
+        let text = text(&format!(
+            "export function f(a: Uint8Array, i: u32, s: i32): u32 {{ return a[{index}] }}"
+        ));
+        let sum = format!(
+            "Binary {{ op: {op}, ty: I64, nuw: {nuw}, nsw: true, left: {from}, right: Int(I64,"
+        );
+        assert!(text.contains(&sum), "{index}\n{sum}\n{text}");
+    }
+}
+
+/// `(i + 1) >>> 0` can be 0, which is not the place after `i`.
+#[test]
+fn an_index_that_is_cut_to_32_bits_stays_so() {
+    let text = text("export function f(a: Uint8Array, i: u32): u32 { return a[(i + 1) >>> 0] }");
+    assert!(text.contains("Cast(ZExt, I64, Cast(Trunc, I32,"), "{text}");
+}
+
+#[test]
+fn an_index_does_not_mix_bigints_and_numbers() {
+    let source = "export function f(a: Uint8Array, i: u64): u32 { return a[INDEX] }";
+    let error = |index: &str| {
+        let source = source.replace("INDEX", index);
+        let (_, error) = lower_files(&[("a.ts", &source)]).expect_err(index);
+        error.to_string()
+    };
+    assert_eq!(error("i + 1"), error("i * 1"));
 }

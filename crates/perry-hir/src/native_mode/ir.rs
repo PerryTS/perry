@@ -275,6 +275,9 @@ pub enum Callee {
     StartThread(u32),
     /// Waits until a thread has returned.
     JoinThread,
+    /// The CRC-32C of bytes that goes on from another one: that one, the address
+    /// of the array, and the first and the end of the range as 64-bit integers.
+    Crc32c,
     /// An address and the bytes used from there: the address, once they are
     /// known to be in memory that was not freed. Only in a debug build.
     CheckMemory,
@@ -451,6 +454,8 @@ pub struct NativeModule {
     pub sites: Option<Vec<String>>,
     /// Some function starts a thread or waits for one.
     pub has_threads: bool,
+    /// Some function takes a CRC-32C.
+    pub has_crc32c: bool,
     /// The C header of a library, when the files are compiled to one.
     pub header: Option<String>,
     /// The functions of C the files declare.
