@@ -132,7 +132,7 @@ fn a_colour_tie_goes_to_the_key_more_layouts_hold() {
     reads.insert("spa".into(), 1);
     positions.insert("data", BTreeMap::from([(1, 1)]));
     reads.insert("data".into(), 9);
-    let chosen = colour_candidates(&positions, &reads);
+    let chosen = super::colouring::colour_candidates(&positions, &reads);
     assert_eq!(chosen.len(), MAX_COLOURED_KEYS);
     assert_eq!(chosen[0], "data");
     assert_eq!(chosen[1], "spa");
