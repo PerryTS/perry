@@ -1585,8 +1585,10 @@ pub(crate) fn annexb_define(m: &mut Model, origin: Tok, call: CallId, setter: bo
                 let f = m.node_l("annexb-define-fn");
                 m.edge(c.args[1], f);
                 let none = m.node_l("annexb-define-none");
+                // `__defineSetter__` alone defines no getter (B.2.2.3
+                // step 4: a descriptor with [[Set]] only).
                 let (get, set) = match setter {
-                    true => (none, f),
+                    true => (m.prim_src(prim::UNDEF, "undef"), f),
                     false => (f, none),
                 };
                 let define = m.define_rule(crate::model::DefineAny {
@@ -1617,6 +1619,10 @@ pub(crate) fn annexb_define(m: &mut Model, origin: Tok, call: CallId, setter: bo
                         en: crate::model::NO_NODE,
                     },
                 );
+                if setter {
+                    let get = m.prim_src(prim::UNDEF, "undef");
+                    m.cons(holder, Cons::NoGetter { key, get });
+                }
             }
         }
         // Spread positions are not retained in CallSite: any direct or

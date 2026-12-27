@@ -109,7 +109,10 @@ impl Model {
                 d,
                 ..
             } => format!("restspread {n} src={src} joined={joined} foreign={foreign} d={d}"),
-            Cons::TypeIs { mask, dst } => format!("typeis {n} {mask:#x} {dst}"),
+            Cons::TypeIs { mask, unknown, dst } => {
+                let known = if *unknown { "" } else { " known" };
+                format!("typeis {n} {mask:#x} {dst}{known}")
+            }
             Cons::NotBuffer { shared, dst } => format!("notbuffer {n} {dst} shared={shared}"),
             Cons::NotRegExp { dst } => format!("notregexp {n} {dst}"),
             Cons::CallableValues { dst } => format!("callablevalues {n} {dst}"),
@@ -145,6 +148,9 @@ impl Model {
                 )
             }
             Cons::AddsKeys => format!("addskeys {n}"),
+            Cons::NoGetter { key, get } => {
+                format!("nogetter {n} {} {get}", self.key_name(Key::Named(*key)))
+            }
             Cons::DefineKey {
                 key,
                 data,

@@ -321,6 +321,7 @@ impl Model {
                 idx,
                 Cons::TypeIs {
                     mask: prim::STR | prim::SYMBOL,
+                    unknown: true,
                     dst: k,
                 },
             );
@@ -630,6 +631,7 @@ impl Model {
             raw,
             Cons::TypeIs {
                 mask: prim::NULL,
+                unknown: true,
                 dst: pn,
             },
         );
@@ -1923,6 +1925,7 @@ impl Model {
                 given,
                 Cons::TypeIs {
                     mask: prim::UNDEF,
+                    unknown: true,
                     dst: omitted,
                 },
             );
