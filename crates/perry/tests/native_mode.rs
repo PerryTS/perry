@@ -155,6 +155,87 @@ console.log(any(-0, 2), any(0, -2), any(6, 2), any(1, 0), any(-1, 0), any(NaN, 1
 }
 
 #[test]
+fn a_bigint_made_a_number_compares_as_that_number() {
+    let native = format!(
+        "{HEADER}
+        export function count(n: i64): u32 {{
+          let c: u32 = 0
+          const end = Number(n)
+          for (let i = 0; i < end; i++) c++
+          for (let i = 0; i < Number(n); i++) c++
+          for (let i = 10; i >= end; i--) c++
+          return c
+        }}
+        export function countWide(n: u64): u32 {{
+          let c: u32 = 0
+          const end = Number(n)
+          for (let i = 0; i <= end; i++) {{ c++; if (i === 20) break }}
+          for (let i = 0; Number(n) !== i; i++) {{ c++; if (i === 20) break }}
+          return c
+        }}
+        export function signs(a: i64, b: i64, x: number): u32 {{
+          const l = Number(a), r = Number(b)
+          let bits: u32 = 0
+          if (l === r) bits += 1
+          if (l < r) bits += 2
+          if (Number(a) <= x) bits += 4
+          if (l === x) bits += 8
+          if (l === 9007199254740992) bits += 16
+          if (l + 1 === r) bits += 32
+          if (a === b) bits += 64
+          if (l > 9007199254740991) bits += 128
+          return bits
+        }}"
+    );
+    let main = "import { count, countWide, signs } from \"./native.ts\"
+      const near = 9007199254740992n
+      console.log([-3n, 0n, 1n, 7n, 10n].map(count).join())
+      console.log([0n, 5n, 19n, near + 1n, 18446744073709551615n].map(countWide).join())
+      const all = [-near - 1n, -near, -1n, 0n, near - 1n, near, near + 1n, near + 2n, 9223372036854775807n]
+      for (const a of all) {
+        console.log(all.map((b) => signs(a, b, Number(near))).join() + \" \" + signs(a, a, NaN))
+      }";
+    let near = 1i64 << 53;
+    let all = [
+        -near - 1,
+        -near,
+        -1,
+        0,
+        near - 1,
+        near,
+        near + 1,
+        near + 2,
+        i64::MAX,
+    ];
+    let signs = |a: i64, b: i64, x: f64| {
+        let (l, r) = (a as f64, b as f64);
+        let tests = [
+            l == r,
+            l < r,
+            l <= x,
+            l == x,
+            l == 9007199254740992.0,
+            l + 1.0 == r,
+            a == b,
+            l > 9007199254740991.0,
+        ];
+        tests
+            .iter()
+            .rev()
+            .fold(0, |bits, test| bits * 2 + *test as u32)
+    };
+    let mut expected = "14,11,12,18,21\n1,11,39,42,42\n".to_string();
+    for a in all {
+        let row: Vec<String> = all
+            .iter()
+            .map(|b| signs(a, *b, near as f64).to_string())
+            .collect();
+        expected += &format!("{} {}\n", row.join(","), signs(a, a, f64::NAN));
+    }
+    assert_eq!(run(&[("native.ts", &native), ("main.ts", main)]), expected);
+}
+
+#[test]
 fn objects_live_in_memory_of_their_own() {
     let native = r#""use native"
 import { free, type u8, type u32, type u64, type i64 } from "@perryts/native"
