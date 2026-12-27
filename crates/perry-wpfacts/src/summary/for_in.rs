@@ -690,13 +690,17 @@ impl Model {
         ) || self.foreign.contains_key(&tm)
             || tpl.has_computed_members
             || self.is_escaped(t)
-            || self.hard.contains_key(&t)
+            || self.proto_names_lost(t)
             || self.enum_any_written(t)
         {
             return None;
         }
         let star = |a: Atom| self.atoms[a as usize] == crate::STAR_KEY;
-        let acc = self.accessor_keys.get(&t).into_iter().flatten();
+        let acc = match self.namesdefine_sabotage {
+            true => None,
+            false => self.accessor_keys.get(&t),
+        };
+        let acc = acc.into_iter().flatten();
         // A field node a lookup made (`o.k` read through the chain, a realm
         // read of `@@toStringTag`) names no property: [[Get]] creates none
         // (ECMA-262 10.1.8.1). A written one holds the stored value.
@@ -733,6 +737,18 @@ impl Model {
             }
         }
         Some(keys)
+    }
+
+    /// R-NAMES-DEFINE: may the HARD class prototype `t` have an own name
+    /// `proto_keys` does not list? Not while only definitions under NAMED
+    /// keys marked it (`hard_unseeded`, and no other kind: `stop_lost`): each
+    /// creates or changes that one property (ECMA-262 20.1.2.4 -> 7.3.8 ->
+    /// 10.1.6.3) and removes none, and its key is a member of the class or
+    /// an accessor key of the prototype (`Cons::DefineKey`), both listed
+    /// whatever value the descriptor has.
+    fn proto_names_lost(&self, t: Tok) -> bool {
+        self.hard.contains_key(&t)
+            && (!self.hard_unseeded.contains(&t) || self.stop_lost.contains(&t))
     }
 
     /// Rule PK (`Cons::OwnNames`): dst ⊇ the own String keys of `t`
