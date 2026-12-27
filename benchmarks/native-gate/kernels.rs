@@ -65,6 +65,31 @@ unsafe fn k5(n: u64, seed: u32) -> u64 {
     s as u64
 }
 
+/// The CRC-32C instruction on 8 bytes, as kernels.c uses it.
+#[cfg(target_arch = "aarch64")]
+use std::arch::aarch64::__crc32cd as crc32c_word;
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "sse4.2")]
+fn crc32c_word(crc: u32, word: u64) -> u32 {
+    std::arch::x86_64::_mm_crc32_u64(crc as u64, word) as u32
+}
+
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "crc"))]
+#[cfg_attr(target_arch = "x86_64", target_feature(enable = "sse4.2"))]
+unsafe fn k6(n: u64, seed: u32) -> u64 {
+    let page: Vec<u8> = (0..16384u32)
+        .map(|i| (i * 7 + (i >> 8)).wrapping_add(seed) as u8)
+        .collect();
+    let words = page.as_ptr() as *const u64;
+    let mut crc = u32::MAX;
+    for _ in 0..n {
+        for i in 0..2048 {
+            crc = crc32c_word(crc, words.add(i).read_unaligned());
+        }
+    }
+    crc as u64
+}
+
 unsafe fn k7(n: u64, seed: u32) -> u64 {
     let col: Vec<u32> = (0..1u32 << 20)
         .map(|i| (i * 37 + (i >> 10)).wrapping_add(seed) & 4095)
@@ -294,6 +319,7 @@ fn main() {
             "k2_seq_u32" => k2(n, seed),
             "k3_fnv64" => k3(n, seed),
             "k5_row_field" => k5(n, seed),
+            "k6_crc32c_page" => k6(n, seed),
             "k7_filter_sum" => k7(n, seed),
             "k8_log_append" => k8(n),
             "k9_btree" => k9(n, seed),

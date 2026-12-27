@@ -1,7 +1,7 @@
 "use native"
 // The kernels of kernels.c in native TypeScript. native-main.ts prints the same
 // line for the same input; the fairness rule is in kernels.c.
-import { addressOf, alloc, free, fromAddress, join, thread, type Thread, u8, u32, type u64 } from "@perryts/native"
+import { addressOf, alloc, crc32c, free, fromAddress, join, thread, type Thread, u8, u32, type u64 } from "@perryts/native"
 
 function lcg(x: u32): u32 { return (Math.imul(x, 1103515245) + 12345) >>> 0 }
 
@@ -48,6 +48,16 @@ export function k3(count: u32, seed: u32): u64 {
   let h: u64 = 0xcbf29ce484222325n ^ BigInt(seed)
   for (let i = 0; i < count; i++) h = BigInt.asUintN(64, (h ^ BigInt(i & 255)) * 0x100000001b3n)
   return h
+}
+
+// The register goes from page to page as it is, as in C; `crc32c` takes and gives
+// it inverted.
+export function k6(count: u32, seed: u32): u32 {
+  using page = alloc(u8, 16384)
+  for (let i = 0; i < 16384; i++) page[i] = i * 7 + (i >> 8) + seed
+  let crc: u32 = 0
+  for (let i = 0; i < count; i++) crc = crc32c(crc, page, 0, 16384)
+  return ~crc >>> 0
 }
 
 export function k7(count: u32, seed: u32): number {
