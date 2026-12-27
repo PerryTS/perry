@@ -1,0 +1,1 @@
+- `perry dev` rebuilds are cheaper: the linker inputs made from the program's objects are named by what they read of the objects, so an edit that leaves that unchanged reuses them, and the compiler and the runtime archive are identified once per session instead of hashed in every build.
