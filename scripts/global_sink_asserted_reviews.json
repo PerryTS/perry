@@ -431,7 +431,7 @@
   "crates/perry-runtime/src/wpfacts_check/native_promise.rs::ENFORCED": {
     "claim": "The test checks absence of its own still-live promise address after settlement. No other promise can use that allocation at the same time. It does not assert a global count.",
     "source_sha256": {
-      "crates/perry-runtime/src/wpfacts_check/native_promise.rs": "ad5783ba7562408aea73f178d257bcf07dd0097a7ec3c54cd42ef7d51644cef3"
+      "crates/perry-runtime/src/wpfacts_check/native_promise.rs": "c9369966a2038e05ed7ef2c8ac549c91de5f717e53de19eafcea3a342e95309c"
     }
   }
 }

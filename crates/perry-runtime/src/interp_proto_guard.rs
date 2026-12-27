@@ -33,6 +33,22 @@ crate::perry_thread_local! {
     static INTERP_WRITE_TARGET: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+#[cfg(feature = "dyn-eval")]
+pub(crate) fn scan_interp_guard_roots(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
+    INTERP_CALLEE.with(|slot| {
+        let mut word = slot.get();
+        if visitor.visit_nanbox_u64_slot(&mut word) {
+            slot.set(word);
+        }
+    });
+    INTERP_WRITE_TARGET.with(|slot| {
+        let mut holder = slot.get();
+        if visitor.visit_usize_slot(&mut holder) {
+            slot.set(holder);
+        }
+    });
+}
+
 /// Did the interpreter call the function object `closure` directly? Clears
 /// the word either way: what this function calls is not that call.
 #[inline]

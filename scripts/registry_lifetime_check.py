@@ -221,6 +221,10 @@ def strip_cfg_test(text: str) -> str:
                 break
             if not opened and line.rstrip().endswith(";"):
                 break
+            # A cfg-gated field can end immediately before the struct's
+            # closing brace. Keep the next declaration in the scan.
+            if not opened and re.fullmatch(r"\s*(?:pub(?:\([^)]*\))?\s+)?(?:r#)?\w+\s*:\s*[^;{}]+,\s*", line):
+                break
             # A unit enum variant is a complete cfg-gated item too. Do not
             # consume its enum's closing brace and the next TLS macro while
             # searching for a semicolon (ContextGuardAction::TestNoop).

@@ -56,9 +56,29 @@ struct Watch {
 /// The pending checked promises, by address (see the module note).
 static WATCHED: Mutex<Option<HashMap<usize, Watch>>> = Mutex::new(None);
 
+fn release_watched_promises_in_freed_ranges(freed: &crate::arena::thread_exit::FreedRanges) {
+    if let Some(pending) = WATCHED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_mut()
+    {
+        pending.retain(|address, _| !freed.contains(*address));
+    }
+}
+
 /// The functions whose pending promises carry [`REJECTS_ENFORCED`], by the
 /// promise's address, for the `TypeError`'s text alone.
 static ENFORCED: Mutex<Option<HashMap<usize, (usize, usize)>>> = Mutex::new(None);
+
+fn release_enforced_promises_in_freed_ranges(freed: &crate::arena::thread_exit::FreedRanges) {
+    if let Some(pending) = ENFORCED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_mut()
+    {
+        pending.retain(|address, _| !freed.contains(*address));
+    }
+}
 
 type Settle = unsafe fn(*mut Promise, f64, bool) -> f64;
 
@@ -120,6 +140,12 @@ pub extern "C" fn perry_verify_facts_native_promise(value: f64, kind: i32, site:
                     std::sync::atomic::Ordering::Relaxed,
                 );
                 (*promise).vf_payload = kind | ((*promise).vf_payload & REJECTS_ENFORCED);
+                static REGISTER: std::sync::Once = std::sync::Once::new();
+                REGISTER.call_once(|| {
+                    crate::arena::thread_exit::register_thread_exit_range_hook(
+                        release_watched_promises_in_freed_ranges,
+                    );
+                });
                 WATCHED
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -183,6 +209,12 @@ pub extern "C" fn js_native_abi_promise_rejects_error(value: f64, name: *const u
                     std::sync::atomic::Ordering::Relaxed,
                 );
                 (*promise).vf_payload |= REJECTS_ENFORCED;
+                static REGISTER: std::sync::Once = std::sync::Once::new();
+                REGISTER.call_once(|| {
+                    crate::arena::thread_exit::register_thread_exit_range_hook(
+                        release_enforced_promises_in_freed_ranges,
+                    );
+                });
                 ENFORCED
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner())
