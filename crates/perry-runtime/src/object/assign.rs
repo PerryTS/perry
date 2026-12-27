@@ -1770,3 +1770,58 @@ mod handle_tests {
         crate::object::class_handles::swap_handle_property_set_dispatch_for_test(previous);
     }
 }
+
+#[cfg(test)]
+mod plain_bag_tests {
+    use super::plain_bag_keys;
+    use crate::object::exotic_expando::test_define_exotic_property;
+
+    /// The bag of a Map, a Date or an Error with two added properties is copied
+    /// from its key list. One with a symbol, an array index or a getter, and a
+    /// value without a bag, takes [[OwnPropertyKeys]].
+    #[test]
+    fn a_bag_of_plain_data_is_its_own_key_list() {
+        let _lock = crate::gc::global_side_table_test_lock();
+        let _no_gc = crate::gc::GcSuppressScope::new();
+        let pointer = |addr: usize| crate::value::js_nanbox_pointer(addr as i64);
+        let makes: [fn() -> f64; 3] = [
+            || crate::value::js_nanbox_pointer(crate::map::js_map_alloc(0) as i64),
+            || crate::date::js_date_new_from_timestamp(0.0),
+            || crate::value::js_nanbox_pointer(crate::error::js_error_new() as i64),
+        ];
+        let count = |value: f64| unsafe { plain_bag_keys(value) }.map(|(_, count)| count);
+        for make in makes {
+            assert_eq!(count(make()), None);
+            let with = |names: &[&str]| {
+                let addr = crate::value::js_nanbox_get_pointer(make()) as usize;
+                for name in names {
+                    test_define_exotic_property(addr, name, 1.0f64.to_bits());
+                }
+                addr
+            };
+            assert_eq!(count(pointer(with(&["a", "b"]))), Some(2));
+            assert_eq!(count(pointer(with(&["a", "1"]))), None);
+
+            let symbol = pointer(with(&["a"]));
+            unsafe {
+                crate::symbol::js_object_set_symbol_property(
+                    symbol,
+                    pointer(crate::symbol::well_known_symbol("iterator") as usize),
+                    1.0,
+                );
+            }
+            assert_eq!(count(symbol), None);
+
+            let getter = with(&["a"]);
+            crate::object::descriptor_state::set_accessor_descriptor(
+                getter,
+                "g".to_string(),
+                crate::object::descriptor_state::AccessorDescriptor {
+                    get: crate::JSValue::pointer(0x1000 as *const u8).bits(),
+                    set: 0,
+                },
+            );
+            assert_eq!(count(pointer(getter)), None);
+        }
+    }
+}
