@@ -1074,18 +1074,18 @@ fn trace_object_array_numeric_write_stage<T>(value: Option<T>, reason: &'static 
 /// receiver, key, or layout state that could require ordinary `[[Set]]`
 /// semantics. The fixed array is stack-only; no descriptor allocation is
 /// introduced on the preflight path.
-///
-/// Refuses while a cycle marks, because the licensed stores write no snapshot
-/// log. A target can still hold a reference after the peeled first round: a key
-/// from a table may name another property in a later round, and a setter may
-/// define the property on its receiver. Neither this scan nor the raw loop
-/// allocates, so no cycle starts before the last store.
 fn object_array_numeric_write_slots(
     array: f64,
     keys: &[f64],
     receiver_start: u32,
     receiver_end: u32,
 ) -> Option<[u16; 4]> {
+    // SATB: the call-free clone stores numbers with no barrier, and a slot it
+    // overwrites may hold a reference. While a cycle marks, the ordinary loop
+    // (whose stores log) runs instead. The clone has no collection point.
+    if crate::gc::satb_marking() {
+        return None;
+    }
     // Reuse the process gate js_gc_init disables for typed-feedback tracing,
     // typed-layout verification, and the explicit inline-field escape hatch.
     // This loop bypasses the same observations/checks as the class-field
@@ -1093,10 +1093,6 @@ fn object_array_numeric_write_slots(
     if keys.is_empty() || keys.len() > 4 || crate::typed_feedback::typed_feedback_trace_requested()
     {
         trace_object_array_numeric_write_rejection("disabled gate or invalid field/count bound");
-        return None;
-    }
-    if crate::gc::satb_marking() {
-        trace_object_array_numeric_write_rejection("a cycle marks");
         return None;
     }
 

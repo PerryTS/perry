@@ -1003,6 +1003,9 @@ impl Model {
         let deferred_pos = std::mem::take(&mut self.sum.deferred_pos);
         let nd = deferred.len();
         for (di, d) in deferred.into_iter().enumerate() {
+            if self.stopped() {
+                break;
+            }
             // The step stands where generation deferred it.
             let p = deferred_pos.get(di).copied();
             let saved = match (self.stop_top.as_mut(), p) {

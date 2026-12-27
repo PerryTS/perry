@@ -21,7 +21,9 @@ use swc_ecma_ast as ast;
 use swc_ecma_visit::{Visit, VisitWith};
 
 use super::code::{is_this_param, is_type_import};
+use super::names::{Binding, Names};
 use super::node_ns::{self, NodeBindings, NsPath};
+use super::stores::wrapped_target;
 use super::{object_literal_keys, peel, prop_name_key, static_member_name, str_arg, Kept};
 
 /// The name of whatever a module exports as its default.
@@ -73,10 +75,16 @@ pub(super) struct Helpers {
 
 /// Add what `module` has to `parts`, unless a source scanned before, or the
 /// module itself in an earlier walk, had the same.
-pub(super) fn scan(module: &ast::Module, bindings: &NodeBindings, parts: &mut Vec<Kept<Helpers>>) {
+pub(super) fn scan(
+    module: &ast::Module,
+    names: &Names,
+    bindings: &NodeBindings,
+    parts: &mut Vec<Kept<Helpers>>,
+) {
     let mut own = Helpers::default();
     module.visit_with(&mut Collector {
         out: &mut own,
+        names,
         bindings,
         frames: Vec::new(),
     });
@@ -214,15 +222,16 @@ fn anything_below(value: &Value) -> Option<(String, String)> {
     Some(node_ns::entry(&(module.clone(), first.into()), None))
 }
 
-/// A function being visited: its parameters by name, with the bindings made
-/// from them.
+/// A function being visited: its parameters, with the declarations made from
+/// them.
 struct Frame {
-    params: BTreeMap<String, (usize, String)>,
+    params: BTreeMap<Binding, (usize, String)>,
     uses: Uses,
 }
 
 struct Collector<'a> {
     out: &'a mut Helpers,
+    names: &'a Names,
     bindings: &'a NodeBindings,
     frames: Vec<Frame>,
 }
@@ -271,12 +280,13 @@ impl Collector<'_> {
         }
         match e {
             ast::Expr::Ident(id) => {
+                let binding = self.names.binding(id)?;
                 let (depth, (index, path)) = self
                     .frames
                     .iter()
                     .enumerate()
                     .rev()
-                    .find_map(|(d, f)| Some((d, f.params.get(id.sym.as_ref())?)))?;
+                    .find_map(|(d, f)| Some((d, f.params.get(&binding)?)))?;
                 Some((depth, *index, path.clone()))
             }
             _ => None,
@@ -291,9 +301,8 @@ impl Collector<'_> {
         match self.param(e) {
             Some((d, index, path)) if Some(d) == depth => Value::Param(index, path),
             Some(_) => Value::Unknown,
-            None => {
-                node_ns::resolve(unparen(e), self.bindings).map_or(Value::Unknown, Value::Module)
-            }
+            None => node_ns::resolve(unparen(e), self.names, self.bindings)
+                .map_or(Value::Unknown, Value::Module),
         }
     }
 
@@ -310,6 +319,13 @@ impl Collector<'_> {
             ast::MemberProp::Computed(k) => c.value(&k.expr, Some(depth)),
             prop => static_member_name(prop).map_or(Value::Unknown, Value::Text),
         });
+    }
+
+    /// `e` as the target of a store, under any parentheses and type operators.
+    fn store_target(&mut self, e: &ast::Expr) {
+        if let Some(m) = super::member_of(e) {
+            self.store_member(m);
+        }
     }
 
     fn call(&mut self, callee: Option<String>, args: &[ast::ExprOrSpread]) {
@@ -344,9 +360,10 @@ impl Collector<'_> {
     ) {
         let named = params
             .enumerate()
-            .filter_map(|(i, p)| Some((p?.id.sym.to_string(), (i, String::new()))));
+            .filter_map(|(i, p)| Some((self.names.binding(&p?.id)?, (i, String::new()))));
+        let params = named.collect();
         self.frames.push(Frame {
-            params: named.collect(),
+            params,
             uses: Uses::default(),
         });
         body(self);
@@ -476,11 +493,13 @@ impl Visit for Collector<'_> {
         let Some(init) = &d.init else { return };
         match &d.name {
             ast::Pat::Ident(name) => {
-                let name = name.id.sym.to_string();
-                if let Some((depth, index, path)) = self.param(init) {
+                if let (Some((depth, index, path)), Some(binding)) =
+                    (self.param(init), self.names.binding(&name.id))
+                {
                     let params = &mut self.frames[depth].params;
-                    params.insert(name.clone(), (index, path));
+                    params.insert(binding, (index, path));
                 }
+                let name = name.id.sym.to_string();
                 self.named(Some(name), init);
             }
             ast::Pat::Object(o) => {
@@ -500,8 +519,17 @@ impl Visit for Collector<'_> {
     }
 
     fn visit_assign_expr(&mut self, a: &ast::AssignExpr) {
-        let name = match &a.left {
-            ast::AssignTarget::Simple(ast::SimpleAssignTarget::Member(m)) => {
+        let target = match &a.left {
+            ast::AssignTarget::Simple(t) => wrapped_target(t).map(peel),
+            ast::AssignTarget::Pat(_) => None,
+        };
+        let member = match (&a.left, target) {
+            (ast::AssignTarget::Simple(ast::SimpleAssignTarget::Member(m)), _) => Some(m),
+            (_, Some(ast::Expr::Member(m))) => Some(m),
+            _ => None,
+        };
+        let name = match (&a.left, target) {
+            _ if member.is_some() => member.and_then(|m| {
                 self.store_member(m);
                 m.visit_children_with(self);
                 match (static_member_name(&m.prop), peel(&m.obj)) {
@@ -510,11 +538,12 @@ impl Visit for Collector<'_> {
                     }
                     (name, _) => name,
                 }
-            }
-            ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(id)) => {
+            }),
+            (ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(id)), _) => {
                 Some(id.id.sym.to_string())
             }
-            left => {
+            (_, Some(ast::Expr::Ident(id))) => Some(id.sym.to_string()),
+            (left, _) => {
                 left.visit_with(self);
                 None
             }
@@ -523,10 +552,23 @@ impl Visit for Collector<'_> {
     }
 
     fn visit_unary_expr(&mut self, u: &ast::UnaryExpr) {
-        if let (ast::UnaryOp::Delete, Some(m)) = (u.op, super::member_of(&u.arg)) {
-            self.store_member(m);
+        if u.op == ast::UnaryOp::Delete {
+            self.store_target(&u.arg);
         }
         u.visit_children_with(self);
+    }
+
+    fn visit_update_expr(&mut self, u: &ast::UpdateExpr) {
+        self.store_target(&u.arg);
+        u.visit_children_with(self);
+    }
+
+    /// An element of a destructuring assignment, or the head of a `for`.
+    fn visit_pat(&mut self, p: &ast::Pat) {
+        if let ast::Pat::Expr(e) = p {
+            self.store_target(e);
+        }
+        p.visit_children_with(self);
     }
 
     fn visit_key_value_prop(&mut self, p: &ast::KeyValueProp) {

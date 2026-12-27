@@ -64,7 +64,9 @@ unsafe fn cut_copy_within(h: usize, _x: u64) {
         crate::array::js_array_copy_within(h as *mut crate::array::ArrayHeader, 1.0, 2.0, 0, 0.0);
 }
 unsafe fn cut_fill(h: usize, _x: u64) {
-    crate::array::js_array_fill(h as *mut crate::array::ArrayHeader, 1.0);
+    // [N, x, N].fill(N): x is overwritten by the fill value.
+    let _ =
+        crate::array::js_array_fill(h as *mut crate::array::ArrayHeader, f64::from_bits(NUMBER));
 }
 unsafe fn cut_fill_const(h: usize, _x: u64) {
     crate::array::js_array_fill_f64_const_extend(h as *mut crate::array::ArrayHeader, 3, 1.0);

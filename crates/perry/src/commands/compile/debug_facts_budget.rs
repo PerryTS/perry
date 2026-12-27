@@ -96,8 +96,7 @@ pub(super) struct Memory {
 
 impl Memory {
     /// `None` when there is nothing to remember: another budget than the
-    /// debug build's, caches off, or an analysis-only or dump run (it wants
-    /// the attempt).
+    /// debug build's, or [`always_attempts`].
     pub(super) fn open(
         stage: Stage,
         cache_dir: &Path,
@@ -105,13 +104,7 @@ impl Memory {
         roots: &[String],
         flags: &str,
     ) -> Option<Self> {
-        let on = |name: &str| std::env::var(name).is_ok_and(|v| v == "1");
-        if !active()
-            || NO_CACHE.load(Ordering::Relaxed)
-            || on("PERRY_NO_CACHE")
-            || on("PERRY_FACTS_ONLY")
-            || std::env::var_os("PERRY_FACTS_DUMP").is_some()
-        {
+        if !active() || always_attempts() {
             return None;
         }
         Some(Self::new(stage, cache_dir, modules, roots, flags))
@@ -124,20 +117,8 @@ impl Memory {
         roots: &[String],
         flags: &str,
     ) -> Self {
-        let stage = match stage {
-            Stage::Activation => "activation",
-            Stage::Solve => "solve",
-        };
-        // One file per program and stage: a new outcome replaces the old one.
-        let mut program = Sha256::new();
-        for root in roots {
-            field(&mut program, root);
-        }
-        let program = perry_hex::encode(program.finalize());
         Self {
-            path: cache_dir
-                .join("facts-budget")
-                .join(format!("{stage}-{}.key", &program[..16])),
+            path: outcome_path(stage, cache_dir, roots, ""),
             key: shape_key(modules, flags),
         }
     }
@@ -147,13 +128,91 @@ impl Memory {
         std::fs::read_to_string(&self.path).is_ok_and(|kept| kept == self.key)
     }
 
-    /// Keep the outcome. A failed write costs the next build the attempt.
+    /// Keep the outcome.
     pub(super) fn remember(&self) {
-        if let Some(dir) = self.path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        let _ = std::fs::write(&self.path, &self.key);
+        keep(&self.path, &self.key);
     }
+}
+
+/// Caches off, or an analysis-only or dump run (it wants the attempt).
+fn always_attempts() -> bool {
+    let on = |name: &str| std::env::var(name).is_ok_and(|v| v == "1");
+    NO_CACHE.load(Ordering::Relaxed)
+        || on("PERRY_NO_CACHE")
+        || on("PERRY_FACTS_ONLY")
+        || std::env::var_os("PERRY_FACTS_DUMP").is_some()
+}
+
+/// One file per program and stage: a new outcome replaces the old one.
+fn outcome_path(stage: Stage, cache_dir: &Path, roots: &[String], limit: &str) -> PathBuf {
+    let stage = match stage {
+        Stage::Activation => "activation",
+        Stage::Solve => "solve",
+    };
+    let mut program = Sha256::new();
+    for root in roots {
+        field(&mut program, root);
+    }
+    let program = perry_hex::encode(program.finalize());
+    cache_dir
+        .join("facts-budget")
+        .join(format!("{limit}{stage}-{}.key", &program[..16]))
+}
+
+/// The memory of a program whose analysis was stopped at the memory limit
+/// (`facts_memory`), in every build: until the limit is passed again the
+/// next build would only fill the memory. Any edit forgets it: the key covers
+/// every module's content, the settings and the limit.
+pub(super) struct MemoryStop<'a> {
+    path: PathBuf,
+    modules: &'a perry_hir::ModuleMap,
+    flags: String,
+}
+
+impl<'a> MemoryStop<'a> {
+    /// `None` without a limit and where [`always_attempts`].
+    pub(super) fn open(
+        stage: Stage,
+        cache_dir: &Path,
+        modules: &'a perry_hir::ModuleMap,
+        roots: &[String],
+        flags: &str,
+        limit: Option<super::facts_memory::Limit>,
+    ) -> Option<Self> {
+        let limit = limit.filter(|_| !always_attempts())?;
+        Some(Self {
+            path: outcome_path(stage, cache_dir, roots, "memory-"),
+            modules,
+            flags: format!("{flags} {}", limit.bytes),
+        })
+    }
+
+    fn key(&self) -> String {
+        let mut h = Sha256::new();
+        field(&mut h, &shape_key(self.modules, &self.flags));
+        for m in self.modules.values() {
+            h.update(perry_hir::stable_hash::hash_module(m).to_le_bytes());
+        }
+        perry_hex::encode(h.finalize())
+    }
+
+    /// Whether an earlier build of this program was stopped. The key is made
+    /// only for a program that has an outcome.
+    pub(super) fn ran_out(&self) -> bool {
+        std::fs::read_to_string(&self.path).is_ok_and(|kept| kept == self.key())
+    }
+
+    pub(super) fn remember(&self) {
+        keep(&self.path, &self.key());
+    }
+}
+
+/// A failed write costs the next build the attempt.
+fn keep(path: &Path, key: &str) {
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(path, key);
 }
 
 fn field(h: &mut Sha256, value: &str) {
@@ -275,6 +334,31 @@ mod tests {
         // The stages do not share an outcome: they see different modules.
         let one = program(&[("main.ts", A)]);
         assert!(!Memory::new(Stage::Activation, dir.path(), &one, &roots, "").ran_out());
+    }
+
+    #[test]
+    fn a_memory_stop_is_forgotten_after_any_edit_and_under_another_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let roots = ["main.ts".to_string()];
+        let ran_out = |src: &str, limit: &str, remember: bool| {
+            let modules = program(&[("main.ts", src)]);
+            let stop = MemoryStop {
+                path: outcome_path(Stage::Solve, dir.path(), &roots, "memory-"),
+                modules: &modules,
+                flags: limit.to_string(),
+            };
+            if remember {
+                stop.remember();
+            }
+            stop.ran_out()
+        };
+        assert!(!ran_out(A, "8", false));
+        assert!(ran_out(A, "8", true));
+        assert!(ran_out(A, "8", false));
+        assert!(!ran_out(A, "12", false));
+        assert!(!ran_out(&A.replace("a + 1", "a * 2 - 7"), "8", false));
+        // It is not the outcome of a debug build's work budget.
+        assert!(!memory(dir.path(), A, "8").ran_out());
     }
 
     #[test]

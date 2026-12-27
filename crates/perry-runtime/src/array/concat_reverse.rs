@@ -229,6 +229,8 @@ pub extern "C" fn js_array_reverse(arr: *mut ArrayHeader) -> *mut ArrayHeader {
             return reverse_array_spec_path(arr);
         }
         let elements = crate::array::array_elements_ptr(arr as *const ArrayHeader) as *mut f64;
+        // SATB: the swaps move every element inside the cell; log the old words first.
+        crate::gc::satb_log_range(elements as *const u64, len);
         let mut i = 0usize;
         let mut j = len - 1;
         while i < j {
@@ -591,7 +593,8 @@ unsafe fn fill_slots(
         value = value_handle.get_nanbox_f64();
     }
     let elements = crate::array::array_elements_ptr(arr as *const ArrayHeader) as *mut f64;
-    crate::gc::satb_log_range(elements.add(start).cast(), end - start);
+    // SATB: the filled range drops its elements; log the old words first.
+    crate::gc::satb_log_range(elements.add(start) as *const u64, end - start);
     for i in start..end {
         // GC_STORE_AUDIT(BARRIERED): fill slot writes are followed by layout/barrier rebuild.
         *elements.add(i) = value;

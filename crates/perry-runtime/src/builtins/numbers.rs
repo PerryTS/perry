@@ -618,17 +618,13 @@ fn number_coerce_non_plain<const BIGINT_CONVERTS: bool>(value: f64) -> f64 {
         // A Timeout is an ordinary object whose prototype carries `Symbol.toPrimitive`, so the
         // generic ToPrimitive path below converts it (#340/#341). An Immediate, whose prototype
         // deliberately carries none, yields `NaN`, matching `+setImmediate(...)` in Node (#10542).
-        // Array → ToPrimitive(number) finds no `valueOf` override, so it
-        // falls to `Array.prototype.toString` = `join(",")`, then ToNumber on
-        // that string: `Number([]) === 0`, `Number([5]) === 5`,
-        // `Number([1,2]) === NaN` ("1,2"). `js_to_primitive` doesn't apply
-        // this, so handle arrays explicitly before the generic path. #2378.
-        const TAG_TRUE_BITS: u64 = 0x7FFC_0000_0000_0004;
-        if crate::array::js_array_is_array(value).to_bits() == TAG_TRUE_BITS {
-            let arr_ptr = jsval.as_pointer::<crate::array::ArrayHeader>();
-            let comma = crate::string::js_string_from_bytes(b",".as_ptr(), 1);
-            let joined = crate::array::js_array_join(arr_ptr, comma);
-            return to_number::<BIGINT_CONVERTS>(crate::value::js_nanbox_string(joined as i64));
+        // Array → ToPrimitive(number), then ToNumber: an ordinary array is its
+        // `join(",")`, so `Number([]) === 0`, `Number([5]) === 5` and
+        // `Number([1,2])` is NaN ("1,2"). #2378.
+        if let Some(primitive) =
+            unsafe { crate::value::to_string_array::array_to_primitive(value, 1, false) }
+        {
+            return to_number::<BIGINT_CONVERTS>(primitive);
         }
         // TypedArray → OrdinaryToPrimitive(number): a *patched own*
         // `valueOf`/`toString` expando (stored in the typed-array own-props

@@ -3293,6 +3293,9 @@ impl Model {
         let mut out: Vec<Atom> = Vec::new();
         let mut past = PastLimit::default();
         for a in left.iter().copied() {
+            if self.stopped() {
+                break;
+            }
             // Rule PREFIX-AND-FREE: `p X s + r` starts with `p`, followed by
             // `X s` and ToString(r): with each part of r known, `p X (s t)`
             // (an empty `s` or one (E, s)), `p (X s) t` or `p (X s Y) s2`

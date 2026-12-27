@@ -36,6 +36,8 @@ mod fill_tests;
 mod slice_ops;
 pub(crate) use slice_ops::slice_with_length;
 #[cfg(test)]
+mod species_tests;
+#[cfg(test)]
 mod this_arg_tests;
 #[cfg(test)]
 mod thread_exit_tests;

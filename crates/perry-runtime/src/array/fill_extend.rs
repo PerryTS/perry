@@ -83,8 +83,8 @@ pub extern "C" fn js_array_fill_f64_const_extend(
         }
         let elements_ptr = crate::array::array_elements_ptr(out as *const ArrayHeader) as *mut f64;
         if !raw_before {
-            // The replaced elements may be references.
-            crate::gc::satb_log_range(elements_ptr.cast(), old_length as usize);
+            // SATB: numbers overwrite the elements of a non-raw array; log the old words first.
+            crate::gc::satb_log_range(elements_ptr as *const u64, old_length.min(end) as usize);
         }
         for i in 0..end as usize {
             // GC_STORE_AUDIT(POINTER_FREE): bulk numeric fill writes raw f64s only.
@@ -191,8 +191,8 @@ pub extern "C" fn js_array_fill_f64_iota_extend(
         }
         let elements_ptr = crate::array::array_elements_ptr(out as *const ArrayHeader) as *mut f64;
         if !raw_before {
-            // The replaced elements may be references.
-            crate::gc::satb_log_range(elements_ptr.cast(), old_length as usize);
+            // SATB: numbers overwrite the elements of a non-raw array; log the old words first.
+            crate::gc::satb_log_range(elements_ptr as *const u64, old_length.min(end) as usize);
         }
         for i in 0..end as usize {
             // GC_STORE_AUDIT(POINTER_FREE): bulk iota fill writes raw f64s only.

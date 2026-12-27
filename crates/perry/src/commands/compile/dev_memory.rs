@@ -3,6 +3,7 @@
 //! A session keeps every module of the program. It gives that up, and never
 //! the build, where the compiler gets too large for the machine.
 
+use super::host_memory::{available, resident, return_freed};
 use std::sync::OnceLock;
 
 /// The part of the memory the compiler may hold with a session.
@@ -37,77 +38,6 @@ fn limit() -> Option<u64> {
         if let Some(set) = set.and_then(|value| value.trim().parse::<u64>().ok()) {
             return Some(set.saturating_mul(MIB));
         }
-        let all = physical().into_iter().chain(cgroup_limit()).min()?;
-        Some(all / SHARE)
+        Some(available()? / SHARE)
     })
-}
-
-/// The memory limit of the control group this process runs in, or of one
-/// around it.
-fn cgroup_limit() -> Option<u64> {
-    if !cfg!(target_os = "linux") {
-        return None;
-    }
-    let groups = std::fs::read_to_string("/proc/self/cgroup").ok()?;
-    let own = groups.lines().find_map(|line| line.strip_prefix("0::"))?;
-    let root = std::path::Path::new("/sys/fs/cgroup");
-    let own = root.join(own.trim().trim_start_matches('/'));
-    own.ancestors()
-        .take_while(|group| group.starts_with(root))
-        .filter_map(|group| std::fs::read_to_string(group.join("memory.max")).ok())
-        .filter_map(|limit| limit.trim().parse::<u64>().ok())
-        .min()
-}
-
-#[cfg(not(target_os = "macos"))]
-fn resident() -> Option<u64> {
-    perry_codegen::workers::resident_bytes().map(|(resident, _)| resident)
-}
-
-#[cfg(target_os = "macos")]
-fn resident() -> Option<u64> {
-    // SAFETY: the call fills the version of the struct it is asked for, which
-    // is plain numbers.
-    unsafe {
-        let mut usage: libc::rusage_info_v0 = std::mem::zeroed();
-        let into = std::ptr::addr_of_mut!(usage).cast();
-        let failed = libc::proc_pid_rusage(libc::getpid(), libc::RUSAGE_INFO_V0, into) != 0;
-        (!failed).then_some(usage.ri_phys_footprint)
-    }
-}
-
-/// Return memory the allocators hold but nobody uses to the system: the
-/// compiler's own, and the C library's, which LLVM allocates from.
-pub(super) fn return_freed() {
-    #[cfg(all(unix, target_pointer_width = "64", not(test)))]
-    {
-        unsafe extern "C" {
-            fn mi_collect(force: bool);
-        }
-        // SAFETY: only frees pages nothing is allocated in.
-        unsafe { mi_collect(true) };
-    }
-    #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    // SAFETY: only frees pages nothing is allocated in.
-    unsafe {
-        libc::malloc_trim(0);
-    }
-}
-
-fn physical() -> Option<u64> {
-    #[cfg(unix)]
-    {
-        // SAFETY: `sysconf` reads a constant of the system.
-        let (pages, size) = unsafe {
-            (
-                libc::sysconf(libc::_SC_PHYS_PAGES),
-                libc::sysconf(libc::_SC_PAGESIZE),
-            )
-        };
-        u64::try_from(pages)
-            .ok()?
-            .checked_mul(u64::try_from(size).ok()?)
-    }
-    #[cfg(not(unix))]
-    None
 }

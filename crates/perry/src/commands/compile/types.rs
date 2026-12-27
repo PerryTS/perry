@@ -554,6 +554,14 @@ pub struct CompileArgs {
     #[arg(long, value_name = "UNITS|unlimited")]
     pub facts_budget: Option<String>,
 
+    /// The memory the compiler may hold during the whole-program analysis, in
+    /// gigabytes, or `unlimited`. Unset: half of the computer's memory, or of
+    /// the container's. Past it the program is compiled without whole-program
+    /// optimization (correct, slower). `--facts-budget unlimited` does not lift
+    /// this limit. Also `PERRY_FACTS_MAX_MEMORY` (0 = unlimited).
+    #[arg(long, value_name = "GB|unlimited")]
+    pub facts_memory: Option<String>,
+
     /// With `--facts dev`: stop at the n-th value the analysis cannot know
     /// (default 1). Also `PERRY_FACTS_STOP_AT_UNKNOWN`.
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..), conflicts_with = "facts_list_unknown")]
@@ -904,6 +912,9 @@ pub struct GeneratedAssetModule {
 pub struct CompilationContext {
     /// This compilation executed build-time code with external inputs.
     pub(crate) has_build_time_execution: bool,
+    /// The whole-program analysis was left out at its memory limit
+    /// (`facts_memory`): with more memory the same build is another one.
+    pub(crate) analysis_out_of_memory: bool,
     /// Active importing modules, forwarded to native macro compiler children.
     pub(crate) macro_import_stack: Vec<PathBuf>,
     /// Native TypeScript modules to compile
@@ -1829,6 +1840,7 @@ impl CompilationContext {
             native_modules: Default::default(),
             native_files: Default::default(),
             has_build_time_execution: false,
+            analysis_out_of_memory: false,
             macro_import_stack: Vec::new(),
             reexport_pruner: Default::default(),
             inline_pool: Default::default(),

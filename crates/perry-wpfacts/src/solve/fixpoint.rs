@@ -164,6 +164,9 @@ impl Model {
         // Only a node holding ⊤ has a member to drop: the ⊤ holders, in node
         // order. The prune adds no node and no ⊤.
         for wi in 0..self.top_holders.len() {
+            if self.stopped() {
+                break;
+            }
             let mut bits = self.top_holders[wi];
             while bits != 0 {
                 let n = wi * 64 + bits.trailing_zeros() as usize;
