@@ -370,8 +370,20 @@ impl<'a> ModuleWalk<'a> {
     }
 }
 
+/// The module a stage finished, on its way into the program.
+#[derive(Clone)]
+pub(crate) struct FinishedModule(pub(crate) PathBuf, pub(crate) perry_hir::Module);
+
+/// No two are known to be equal: a record holds the module beside the
+/// contribution, and compares it there.
+impl PartialEq for FinishedModule {
+    fn eq(&self, _: &Self) -> bool {
+        false
+    }
+}
+
 /// Everything collecting one module adds to the program state.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 pub(crate) struct Contribution {
     // Program requirements: a flag, once set, stays set.
     pub(crate) needs_ui: bool,
@@ -426,7 +438,7 @@ pub(crate) struct Contribution {
     pub(crate) native_files: NativeFiles,
     pub(crate) cjs_support_keys: Vec<String>,
     pub(crate) loop_copy_growth: Option<perry_transform::inline::GrowthStep>,
-    pub(crate) finished: Option<(PathBuf, perry_hir::Module)>,
+    pub(crate) finished: Option<FinishedModule>,
     pub(crate) assigned_exports: Option<(PathBuf, Assigned)>,
 
     // What lowering saw. `patched_builtins` is the whole set after this
@@ -571,7 +583,9 @@ impl Contribution {
         if let Some(step) = loop_copy_growth {
             ctx.loop_copy_growth = ctx.loop_copy_growth.then(step);
         }
-        ctx.native_modules.extend(finished);
+        if let Some(FinishedModule(path, module)) = finished {
+            ctx.native_modules.insert(path, module);
+        }
         ctx.assigned_exports.extend(assigned_exports);
         lowering_notes.install();
         if let Some(patched) = patched_builtins {

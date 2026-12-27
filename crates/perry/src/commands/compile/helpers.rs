@@ -218,8 +218,10 @@ pub(crate) fn print_deferred_eval_notice(format: OutputFormat) {
     } else {
         ("", "", "")
     };
-    eprintln!();
-    eprintln!("{y}{b}notice:{r}{y} {n} ahead-of-time-unsupported {plural} handled at runtime:{r}");
+    perry_parser::say!("");
+    perry_parser::say!(
+        "{y}{b}notice:{r}{y} {n} ahead-of-time-unsupported {plural} handled at runtime:{r}"
+    );
     // Align the locations into a column for readability. #6559: dynamic-code
     // sites (`eval(...)` / `new Function(...)`) now run on the runtime
     // interpreter; every other kind still compiles to a deferred runtime
@@ -244,7 +246,7 @@ pub(crate) fn print_deferred_eval_notice(format: OutputFormat) {
             "deferred runtime error (throws only if reached)"
         };
         let detail = s.detail.as_deref().unwrap_or("");
-        eprintln!(
+        perry_parser::say!(
             "  - {:<kw$}   {:<dw$}   {:<lw$}   → {disposition}",
             s.kind,
             detail,
@@ -265,12 +267,12 @@ pub(crate) fn print_deferred_eval_notice(format: OutputFormat) {
             continue;
         }
         shown.push(remedy);
-        eprintln!("  {y}{remedy}{r}");
+        perry_parser::say!("  {y}{remedy}{r}");
     }
-    eprintln!(
+    perry_parser::say!(
         "  Pass {b}--strict-unimplemented{r}/{b}--strict-dynamic-import{r} (or set {b}perry.strict = true{r}) to make these a compile-time error instead."
     );
-    eprintln!();
+    perry_parser::say!("");
 }
 
 #[cfg(test)]
