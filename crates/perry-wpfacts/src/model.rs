@@ -5876,6 +5876,9 @@ pub enum CopyEdgeSabotage {
     /// `submemo-dropped`: a target that left a member out earlier counts as
     /// holding what it was sent (rule SUBSET-EDGE, `Model::subset_learn`).
     Dropped,
+    /// `submemo-size`: a delivery with as many members as the source's set
+    /// counts as that set (rule SUBSET-EDGE).
+    Size,
 }
 
 /// The source of a gate copy (`Model::gate_src`).
