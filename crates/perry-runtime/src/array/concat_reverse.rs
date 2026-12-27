@@ -591,6 +591,7 @@ unsafe fn fill_slots(
         value = value_handle.get_nanbox_f64();
     }
     let elements = crate::array::array_elements_ptr(arr as *const ArrayHeader) as *mut f64;
+    crate::gc::satb_log_range(elements.add(start).cast(), end - start);
     for i in start..end {
         // GC_STORE_AUDIT(BARRIERED): fill slot writes are followed by layout/barrier rebuild.
         *elements.add(i) = value;

@@ -34,6 +34,8 @@ pub(crate) use exotic_snapshot::{
 mod fill_birth;
 pub use fill_birth::js_array_fill_birth;
 mod fill_extend;
+#[cfg(test)]
+pub(crate) use self::fill_extend::{js_array_fill_f64_const_extend, js_array_fill_f64_iota_extend};
 mod flat_clone;
 mod forwarding;
 mod from_concat;
