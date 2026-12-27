@@ -177,7 +177,7 @@ pub(crate) fn run_check_phase() -> i32 {
     }
     // An EOF read behind data waits for the end of the next check phase to
     // begin, after the immediates its data handler queued (`defer_eof`).
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(any(not(target_arch = "wasm32"), target_os = "wasi"))]
     crate::turnloop_net::check_phase_begin();
     let horizon = store::with_current(|timers| timers.seq_horizon());
     let mut fired = 0;
