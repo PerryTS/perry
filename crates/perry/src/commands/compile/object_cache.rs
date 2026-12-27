@@ -30,6 +30,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
 
+use perry_parser::reads::AskPath;
+
 mod build_id;
 
 pub fn djb2_hash(bytes: &[u8]) -> u64 {
@@ -158,8 +160,8 @@ fn perry_toml_cache_dir(project_root: &Path) -> Option<String> {
     let mut dir = project_root.to_path_buf();
     loop {
         let candidate = dir.join("perry.toml");
-        if candidate.exists() {
-            return fs::read_to_string(&candidate)
+        if candidate.ask_exists() {
+            return perry_parser::reads::read_to_string(&candidate)
                 .ok()
                 .and_then(|s| s.parse::<toml::Table>().ok())
                 .and_then(|table| {
@@ -184,8 +186,8 @@ fn package_json_cache_dir(project_root: &Path) -> Option<String> {
     let mut dir = project_root.to_path_buf();
     loop {
         let candidate = dir.join("package.json");
-        if candidate.exists() {
-            return fs::read_to_string(&candidate)
+        if candidate.ask_exists() {
+            return perry_parser::reads::read_to_string(&candidate)
                 .ok()
                 .and_then(|content| serde_json::from_str::<serde_json::Value>(&content).ok())
                 .and_then(|pkg| {

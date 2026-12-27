@@ -12,6 +12,7 @@
 use object::read::elf::{ElfFile, FileHeader};
 use object::read::macho::{LoadCommandVariant, MachHeader, MachOFile};
 use object::{elf, Endianness};
+use perry_parser::reads::AskPath;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Component, Path, PathBuf};
 
@@ -126,7 +127,7 @@ pub(super) fn node_modules_dependencies(
                 },
                 Format::Elf => Vec::new(),
             };
-            let Some((path, floor)) = candidates.into_iter().find(|(path, _)| path.is_file())
+            let Some((path, floor)) = candidates.into_iter().find(|(path, _)| path.ask_is_file())
             else {
                 continue;
             };

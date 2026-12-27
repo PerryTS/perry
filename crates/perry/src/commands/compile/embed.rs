@@ -26,6 +26,7 @@
 //! and registers through MSVC's `.CRT$XCU` initializer section.
 
 use anyhow::{anyhow, Result};
+use perry_parser::reads;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -185,7 +186,7 @@ pub(super) fn resolve_embedded_assets(
 /// `perry.embed` from `<project_root>/package.json` (array of strings).
 fn read_package_json_embed(project_root: &Path) -> Vec<String> {
     let path = project_root.join("package.json");
-    let Ok(text) = fs::read_to_string(&path) else {
+    let Ok(text) = reads::read_to_string(&path) else {
         return Vec::new();
     };
     let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) else {
@@ -205,7 +206,7 @@ fn read_package_json_embed(project_root: &Path) -> Vec<String> {
 /// `[compile] embed` from `<project_root>/perry.toml` (array of strings).
 fn read_perry_toml_embed(project_root: &Path) -> Vec<String> {
     let path = project_root.join("perry.toml");
-    let Ok(text) = fs::read_to_string(&path) else {
+    let Ok(text) = reads::read_to_string(&path) else {
         return Vec::new();
     };
     let Ok(toml) = text.parse::<toml::Value>() else {

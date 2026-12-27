@@ -45,7 +45,7 @@ pub(super) fn close(
     // that the closed R equals the file. The cache keys hash the path
     // (compile_env), not the file, so the gate compiles with PERRY_NO_CACHE.
     if let Some(path) = std::env::var_os("PERRY_REALM_REACH_NAMES") {
-        let text = std::fs::read_to_string(&path)
+        let text = perry_parser::reads::read_to_string(&path)
             .map_err(|e| anyhow::anyhow!("PERRY_REALM_REACH_NAMES {path:?}: {e}"))?;
         let names: Vec<String> = serde_json::from_str::<serde_json::Value>(&text)
             .ok()

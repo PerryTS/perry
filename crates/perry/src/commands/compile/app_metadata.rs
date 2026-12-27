@@ -9,6 +9,8 @@
 use std::fs;
 use std::path::Path;
 
+use perry_parser::reads::{self, AskPath};
+
 use super::wasi_flavour::Flavour;
 use super::{android_target, is_android_target, is_windows_target, windows_target_arch};
 
@@ -63,8 +65,8 @@ fn package_bundle_id_from_input(input: &Path) -> Option<String> {
     }
     loop {
         let pkg = dir.join("package.json");
-        if pkg.exists() {
-            let data = fs::read_to_string(&pkg).ok()?;
+        if pkg.ask_exists() {
+            let data = reads::read_to_string(&pkg).ok()?;
             let json: serde_json::Value = serde_json::from_str(&data).ok()?;
             if let Some(bundle_id) = json.get("bundleId").and_then(|v| v.as_str()) {
                 // #999: an explicit `bundleId` is passed to codesign argv; reject obviously-hostile
@@ -85,8 +87,8 @@ fn package_version_from_input(input: &Path) -> Option<String> {
     let mut dir = input.canonicalize().ok()?.parent()?.to_path_buf();
     for _ in 0..5 {
         let package = dir.join("package.json");
-        if package.exists() {
-            let data = fs::read_to_string(package).ok()?;
+        if package.ask_exists() {
+            let data = reads::read_to_string(package).ok()?;
             let json: serde_json::Value = serde_json::from_str(&data).ok()?;
             return json
                 .get("version")
