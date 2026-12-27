@@ -657,9 +657,7 @@ fn count_expr(expr: &Expr, c: &mut Counter) {
     match expr {
         Expr::LocalGet(id) | Expr::ScopedTemp { id, .. } => c.any(*id),
         Expr::WithSet { fallback, .. } => {
-            if let perry_hir::WithSetFallback::Local(id)
-            | perry_hir::WithSetFallback::SloppyImplicit(id) = fallback
-            {
+            if let perry_hir::WithSetFallback::Local(id) = fallback {
                 c.write(*id);
                 c.other_stores.insert(*id);
             }

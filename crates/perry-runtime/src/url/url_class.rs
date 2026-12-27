@@ -116,18 +116,6 @@ pub extern "C" fn js_url_get_protocol(url: *mut ObjectHeader) -> f64 {
     component(url, Component::Protocol)
 }
 
-/// `url.username`: sliced from href.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_url_get_username(url: *mut ObjectHeader) -> f64 {
-    component(url, Component::Username)
-}
-
-/// `url.password`: sliced from href.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_url_get_password(url: *mut ObjectHeader) -> f64 {
-    component(url, Component::Password)
-}
-
 /// `url.host`: sliced from href.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_url_get_host(url: *mut ObjectHeader) -> f64 {

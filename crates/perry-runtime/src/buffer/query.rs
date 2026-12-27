@@ -231,15 +231,6 @@ pub extern "C" fn js_buffer_is_utf8(value: f64) -> f64 {
     f64::from_bits(crate::JSValue::bool(inspect_binary_input(value, true)).bits())
 }
 
-/// Get the byte length of a string (when encoded to UTF-8)
-#[unsafe(no_mangle)]
-pub extern "C" fn js_buffer_byte_length(str_ptr: *const StringHeader) -> i32 {
-    if str_ptr.is_null() || (str_ptr as usize) < 0x1000 {
-        return 0;
-    }
-    unsafe { (*str_ptr).byte_len as i32 }
-}
-
 /// Node-style `Buffer.byteLength(value, encoding?)`.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_byte_length_value(value: f64, encoding: f64) -> i32 {

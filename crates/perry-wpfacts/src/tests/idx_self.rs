@@ -42,7 +42,14 @@ const MK: &str = "function mk(...params: any[]) { return new P(...mapIn(params))
 
 /// `top` at the top level, `pre` before and `stmt` in the loop over
 /// `array`, `mk` the maker of the array, then `call`.
-fn run_full(top: &str, pre: &str, stmt: &str, mk: &str, call: &str, sabotage: Option<&str>) -> bool {
+fn run_full(
+    top: &str,
+    pre: &str,
+    stmt: &str,
+    mk: &str,
+    call: &str,
+    sabotage: Option<&str>,
+) -> bool {
     let src = format!(
         "{HEAD}
      {top}
@@ -100,7 +107,12 @@ fn callee_holding_the_array_and_writing_later_is_seen() {
 
 #[test]
 fn index_changed_in_the_right_side_merges() {
-    assert!(run_with("", "array[i] = wrap(array[i++]); i--;", FIRST, None));
+    assert!(run_with(
+        "",
+        "array[i] = wrap(array[i++]); i--;",
+        FIRST,
+        None
+    ));
 }
 
 #[test]
@@ -112,7 +124,12 @@ fn index_written_by_a_closure_merges() {
 #[test]
 fn array_captured_by_a_closure_merges() {
     let pre = "const size = () => array.length;";
-    assert!(run_with(pre, "array[i] = wrap(array[i]); if (len > 99) size();", FIRST, None));
+    assert!(run_with(
+        pre,
+        "array[i] = wrap(array[i]); if (len > 99) size();",
+        FIRST,
+        None
+    ));
 }
 
 #[test]
@@ -143,12 +160,18 @@ fn length_written_in_the_loop_merges() {
 #[test]
 fn array_reached_through_a_field_merges() {
     let pre = "holder.arr = array;";
-    assert!(run_with(pre, "holder.arr[i] = wrap(holder.arr[i]);", FIRST, None));
+    assert!(run_with(
+        pre,
+        "holder.arr[i] = wrap(holder.arr[i]);",
+        FIRST,
+        None
+    ));
 }
 
 #[test]
 fn getter_on_an_index_merges() {
-    let pre = "Object.defineProperty(array, 1, { get() { return cur; }, set(v: any) { cur = v; } });";
+    let pre =
+        "Object.defineProperty(array, 1, { get() { return cur; }, set(v: any) { cur = v; } });";
     assert!(run_with(pre, SELF, FIRST, None));
 }
 
@@ -172,8 +195,22 @@ fn result_of_an_arrow_reaches_its_slot() {
 
 #[test]
 fn result_of_a_declared_function_reaches_its_slot() {
-    assert!(run_full(TO_A_FN, "", TO_A_STMT, MK, "mk(new S(), 7);", None));
-    assert!(!run_full(TO_A_FN, "", TO_A_STMT, MK, "mk(7, new S());", None));
+    assert!(run_full(
+        TO_A_FN,
+        "",
+        TO_A_STMT,
+        MK,
+        "mk(new S(), 7);",
+        None
+    ));
+    assert!(!run_full(
+        TO_A_FN,
+        "",
+        TO_A_STMT,
+        MK,
+        "mk(7, new S());",
+        None
+    ));
 }
 
 #[test]
@@ -191,7 +228,14 @@ fn callee_declared_further_down_keeps_positions() {
     let stmt = "array[i] = later(array[i]);";
     assert!(run_full("", "", stmt, &mk, "mk(new S(), 7);", None));
     assert!(!run_full("", "", stmt, &mk, "mk(7, new S());", None));
-    assert!(run_full("", "", stmt, &mk, "mk(7, new S());", Some("idxself")));
+    assert!(run_full(
+        "",
+        "",
+        stmt,
+        &mk,
+        "mk(7, new S());",
+        Some("idxself")
+    ));
 }
 
 #[test]
@@ -222,46 +266,98 @@ fn builtin_conversion_merges() {
 #[test]
 fn method_call_merges() {
     let top = format!("{TO_A_FN} const ns: any = {{ toA }};");
-    assert!(run_full(&top, "", "array[i] = ns.toA(array[i]);", MK, "mk(new S(), 7);", None));
+    assert!(run_full(
+        &top,
+        "",
+        "array[i] = ns.toA(array[i]);",
+        MK,
+        "mk(new S(), 7);",
+        None
+    ));
 }
 
 // (b) Other writers of the array reach the slots by their own constraints.
 
 #[test]
 fn push_reaches_the_slots() {
-    assert!(run_with("array.push(array[0]);", SELF, "mk(new A());", None));
-    assert!(run_with("", "array[i] = wrap(array[i]); if (len < 2) array.push(array[0]);", "mk(new A());", None));
+    assert!(run_with(
+        "array.push(array[0]);",
+        SELF,
+        "mk(new A());",
+        None
+    ));
+    assert!(run_with(
+        "",
+        "array[i] = wrap(array[i]); if (len < 2) array.push(array[0]);",
+        "mk(new A());",
+        None
+    ));
 }
 
 #[test]
 fn sort_reaches_the_slots() {
     assert!(run_with("array.sort();", SELF, FIRST, None));
-    assert!(run_with("", "array[i] = wrap(array[i]); array.sort();", FIRST, None));
+    assert!(run_with(
+        "",
+        "array[i] = wrap(array[i]); array.sort();",
+        FIRST,
+        None
+    ));
 }
 
 #[test]
 fn alias_store_with_a_number_key_reaches_the_slots() {
-    assert!(run_with("const al = array; al[len - 1] = al[0];", SELF, FIRST, None));
-    assert!(run_with("const al = array;", "array[i] = wrap(array[i]); al[i + 1] = al[i];", FIRST, None));
+    assert!(run_with(
+        "const al = array; al[len - 1] = al[0];",
+        SELF,
+        FIRST,
+        None
+    ));
+    assert!(run_with(
+        "const al = array;",
+        "array[i] = wrap(array[i]); al[i + 1] = al[i];",
+        FIRST,
+        None
+    ));
 }
 
 #[test]
 fn element_movers_reach_the_slots() {
     assert!(run_with("array.copyWithin(1, 0);", SELF, FIRST, None));
     assert!(run_with("array.fill(array[0]);", SELF, FIRST, None));
-    assert!(run_with("const al = array; al.splice(1, 0, al[0]);", SELF, FIRST, None));
+    assert!(run_with(
+        "const al = array; al.splice(1, 0, al[0]);",
+        SELF,
+        FIRST,
+        None
+    ));
     assert!(run_with("array.unshift(0);", SELF, FIRST, None));
-    assert!(run_with("Reflect.set(array, 1, array[0]);", SELF, FIRST, None));
+    assert!(run_with(
+        "Reflect.set(array, 1, array[0]);",
+        SELF,
+        FIRST,
+        None
+    ));
 }
 
 #[test]
 fn define_property_of_a_value_reaches_the_slots() {
-    assert!(run_with("Object.defineProperty(array, 1, { value: array[0] });", SELF, FIRST, None));
+    assert!(run_with(
+        "Object.defineProperty(array, 1, { value: array[0] });",
+        SELF,
+        FIRST,
+        None
+    ));
 }
 
 #[test]
 fn length_written_then_filled_reaches_the_slots() {
-    assert!(run_with("const first = array[0]; array.length = 0; array.push(0, first);", SELF, FIRST, None));
+    assert!(run_with(
+        "const first = array[0]; array.length = 0; array.push(0, first);",
+        SELF,
+        FIRST,
+        None
+    ));
 }
 
 // (c) The store is weak: a pass that never ran leaves the old value.

@@ -36,17 +36,16 @@ pub(crate) use record::Slot;
 // path (used by `object::native_module_dispatch`) keeps resolving.
 pub use ffi::{
     js_dgram_create_socket, js_dgram_socket_add_membership, js_dgram_socket_add_source_membership,
-    js_dgram_socket_address, js_dgram_socket_bind, js_dgram_socket_chain, js_dgram_socket_close,
-    js_dgram_socket_connect, js_dgram_socket_disconnect, js_dgram_socket_drop_membership,
+    js_dgram_socket_address, js_dgram_socket_bind, js_dgram_socket_close, js_dgram_socket_connect,
+    js_dgram_socket_disconnect, js_dgram_socket_drop_membership,
     js_dgram_socket_drop_source_membership, js_dgram_socket_emit, js_dgram_socket_event_names,
     js_dgram_socket_get_recv_buffer_size, js_dgram_socket_get_send_buffer_size,
-    js_dgram_socket_listener_count, js_dgram_socket_noop, js_dgram_socket_on, js_dgram_socket_once,
-    js_dgram_socket_ref, js_dgram_socket_remote_address, js_dgram_socket_remove_listener,
-    js_dgram_socket_send, js_dgram_socket_sendto, js_dgram_socket_set_broadcast,
-    js_dgram_socket_set_multicast_interface, js_dgram_socket_set_multicast_loopback,
-    js_dgram_socket_set_multicast_ttl, js_dgram_socket_set_recv_buffer_size,
-    js_dgram_socket_set_send_buffer_size, js_dgram_socket_set_ttl, js_dgram_socket_unref,
-    js_dgram_socket_zero,
+    js_dgram_socket_listener_count, js_dgram_socket_on, js_dgram_socket_once, js_dgram_socket_ref,
+    js_dgram_socket_remote_address, js_dgram_socket_remove_listener, js_dgram_socket_send,
+    js_dgram_socket_sendto, js_dgram_socket_set_broadcast, js_dgram_socket_set_multicast_interface,
+    js_dgram_socket_set_multicast_loopback, js_dgram_socket_set_multicast_ttl,
+    js_dgram_socket_set_recv_buffer_size, js_dgram_socket_set_send_buffer_size,
+    js_dgram_socket_set_ttl, js_dgram_socket_unref, js_dgram_socket_zero,
 };
 
 // Listener storage / emit (used by trunk SOCKET_METHODS thunks + FFI siblings).

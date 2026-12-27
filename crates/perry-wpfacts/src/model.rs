@@ -424,59 +424,6 @@ pub enum Shared {
     NativeProto(String),
 }
 
-/// What a unit's solve can observe of the [`Shared`] objects: the ones its
-/// code reaches (their fields, members, prototype lookups), and the keys of
-/// its lookups that still pass a native prototype or read a program-owned
-/// global (`Model::native_missing`), which a write of ⊤ under the key would
-/// turn opaque. The driver solves a unit again only for a write it can see
-/// (`units::run`).
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct SharedReads {
-    /// The shared objects it reads fields of, by key (`None`: under a
-    /// computed key, so every key).
-    pub objects: std::collections::BTreeMap<Shared, Option<std::collections::BTreeSet<String>>>,
-    pub keys: std::collections::BTreeSet<String>,
-}
-
-impl SharedReads {
-    /// It reads `s` under key `k` (`None`: a computed write, any key).
-    fn reads(&self, s: &Shared, k: Option<&String>) -> bool {
-        match (self.objects.get(s), k) {
-            (None, _) => false,
-            (Some(None), _) | (Some(Some(_)), None) => true,
-            (Some(Some(ks)), Some(k)) => ks.contains(k),
-        }
-    }
-
-    pub fn sees(&self, w: &SharedWrite) -> bool {
-        match w {
-            SharedWrite::Handed(_) => false,
-            // E23: every lookup.
-            SharedWrite::Accessor(Shared::ObjectProto, _) => true,
-            SharedWrite::Store(Shared::Top, k) => match k {
-                Some(k) => self.keys.contains(k),
-                None => !self.keys.is_empty(),
-            },
-            SharedWrite::Accessor(Shared::Top, k) => self.keys.contains(k),
-            SharedWrite::Accessor(s, k) => self.reads(s, Some(k)) || self.keys.contains(k),
-            SharedWrite::Store(s, k) => {
-                self.reads(s, k.as_ref())
-                    || match k {
-                        Some(k) => self.keys.contains(k),
-                        None => !self.keys.is_empty(),
-                    }
-            }
-            SharedWrite::Unmodeled(s) => self.objects.contains_key(s) || !self.keys.is_empty(),
-            // Every chain reaches Object.prototype.
-            SharedWrite::Hard(Shared::ObjectProto, _) => true,
-            // DECISIONS 234: a key may be gone from any escaped object.
-            SharedWrite::Hard(Shared::Top, Hard::E5DefineProperty) => true,
-            SharedWrite::Removed(_) => true,
-            SharedWrite::Hard(s, _) => self.objects.contains_key(s),
-        }
-    }
-}
-
 /// What a unit does to a [`Shared`] object that other units' lookups can
 /// see: published by every unit (`ProgramFacts::shared_out`) and replayed in
 /// every unit's solve (`Model::replay_shared`), as whole-program facts see

@@ -29,13 +29,11 @@ pub(crate) fn declare_web(module: &mut LlModule) {
     module.declare_function("js_url_get_hostname", DOUBLE, &[I64]);
     module.declare_function("js_url_get_href", DOUBLE, &[I64]);
     module.declare_function("js_url_get_origin", DOUBLE, &[I64]);
-    module.declare_function("js_url_get_password", DOUBLE, &[I64]);
     module.declare_function("js_url_get_pathname", DOUBLE, &[I64]);
     module.declare_function("js_url_get_port", DOUBLE, &[I64]);
     module.declare_function("js_url_get_protocol", DOUBLE, &[I64]);
     module.declare_function("js_url_get_search", DOUBLE, &[I64]);
     module.declare_function("js_url_get_search_params", DOUBLE, &[I64]);
-    module.declare_function("js_url_get_username", DOUBLE, &[I64]);
     module.declare_function("js_url_new", I64, &[I64]);
     module.declare_function("js_url_new_with_base", I64, &[I64, I64]);
     module.declare_function("js_url_pattern_new", I64, &[DOUBLE, DOUBLE]);

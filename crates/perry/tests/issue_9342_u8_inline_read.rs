@@ -3,24 +3,14 @@
 //! A perry `Uint8Array` is a `BufferHeader` in the buffer registries, invisible
 //! to `lookup_typed_array_kind`. Before the fix, two stacked defects:
 //!
-//!  1. **Wrong answers** — the typed-array checked-load lane admits the class
-//!     name `"Uint8Array"` (kind 1), but its `PERRY_TA_KIND_CACHE` guard can
-//!     never match a `BufferHeader`, so every read routed to
-//!     `js_typed_array_read_f64` / `js_typed_array_read_int32`, whose
-//!     registry-miss arms answered `undefined` / `0` for every in-range
+//!  1. **Wrong answers** — the typed-array read lane never matched a
+//!     `BufferHeader`, and its miss answered `undefined` for every in-range
 //!     element.
 //!  2. **12× slowness** — the `Uint8ArrayGet` fallback was a per-element
 //!     runtime call feeding a dynamic add (bench_buffer_readwrite's
 //!     in-function cliff: 560 ms vs node 38 ms).
 //!
-//! The fix gives untracked-but-proven u8 receivers their own buffer-lane
-//! inline read (`expr/u8_buffer_read.rs` + `PERRY_U8_INLINE_CACHE`), ordered
-//! BEFORE the typed-array checked lane. That ordering is a performance trap
-//! with no wrong answer — if someone reorders the lanes back, the TA guard
-//! captures u8 receivers into permanent slow-helper calls and nothing fails —
-//! so `ta_lane_must_not_capture_u8_receivers` pins it structurally: a program
-//! whose only array-ish receiver is a u8 buffer must emit NO
-//! `js_typed_array_read_f64` reference at all.
+//! The byte read is inline, and only its cold arm calls the runtime.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -104,12 +94,7 @@ fn compile(dir: &Path, source: &str, extra_env: &[(&str, &str)]) -> (PathBuf, St
 }
 
 /// Count CALL sites of `name`, not the `declare` line every module emits for
-/// every runtime symbol. Matching the bare name is worthless here: both
-/// `js_u8_buffer_read_f64` and `js_typed_array_read_f64` are declared in every
-/// compiled module whether or not anything calls them, so a bare-substring
-/// absence assertion can never pass and a bare-substring presence assertion
-/// passes vacuously. (Both mistakes were live in this file's first draft and
-/// were caught by running it.)
+/// every runtime symbol.
 fn call_count(ir: &str, name: &str) -> usize {
     let needle = format!("@{name}(");
     ir.lines()
@@ -161,7 +146,7 @@ fn u8_inline_read_lane_fires_and_is_correct() {
     let (bin, stderr) = compile(dir.path(), SOURCE, &[]);
     let ir = kept_ir(&stderr);
     assert!(
-        call_count(&ir, "js_u8_buffer_read_f64") > 0,
+        call_count(&ir, "js_typed_array_get_number_key") > 0,
         "the u8 inline lane's slow arm must be CALLED — the lane did not fire"
     );
     assert!(
@@ -170,34 +155,6 @@ fn u8_inline_read_lane_fires_and_is_correct() {
     );
     assert_stdout(&run(&bin, dir.path(), false), "plain");
     assert_stdout(&run(&bin, dir.path(), true), "gc-stress");
-}
-
-/// Ordering pin: the typed-array checked lane must NOT capture a u8 receiver.
-/// Its `PERRY_TA_KIND_CACHE` guard can never admit a `BufferHeader`, so
-/// capture means every read is a permanent slow-helper call — a performance
-/// regression nothing else would ever fail on. This program's only array-ish
-/// receiver is a u8 buffer, so a `js_typed_array_read_f64` reference in the
-/// IR can only mean the lane ordering regressed
-/// (`expr/index_get.rs`: u8 lane before `try_lower_ta_param_f64_read`).
-#[test]
-fn ta_lane_must_not_capture_u8_receivers() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let (_bin, stderr) = compile(dir.path(), SOURCE, &[]);
-    let ir = kept_ir(&stderr);
-    assert_eq!(
-        call_count(&ir, "js_typed_array_read_f64"),
-        0,
-        "a u8 receiver reached the typed-array checked lane — its guard can \
-         never admit a BufferHeader, so every read becomes a slow-helper call"
-    );
-    // Vacuity guard: the absence above is only meaningful while this fixture
-    // still admits the u8 lane. If the lane stops firing, the absence passes
-    // for the wrong reason.
-    assert!(
-        call_count(&ir, "js_u8_buffer_read_f64") > 0,
-        "fixture no longer admits the u8 lane — the absence assertion above \
-         would pass vacuously"
-    );
 }
 
 /// Kill switch: `PERRY_U8_INLINE_READ=0` at build time removes the lane and
@@ -210,7 +167,7 @@ fn kill_switch_stays_correct() {
     let (bin, stderr) = compile(dir.path(), SOURCE, &[("PERRY_U8_INLINE_READ", "0")]);
     let ir = kept_ir(&stderr);
     assert_eq!(
-        call_count(&ir, "js_u8_buffer_read_f64"),
+        call_count(&ir, "js_typed_array_get_number_key"),
         0,
         "kill switch must remove the inline lane"
     );

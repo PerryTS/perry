@@ -858,9 +858,7 @@ impl<'a> Scan<'a> {
                 self.walk_children(e);
             }
             Expr::WithSet { fallback, .. } => {
-                if let perry_hir::WithSetFallback::Local(id)
-                | perry_hir::WithSetFallback::SloppyImplicit(id) = fallback
-                {
+                if let perry_hir::WithSetFallback::Local(id) = fallback {
                     self.assigned.insert(*id);
                     self.opaque_bindings.insert(*id);
                 }

@@ -356,43 +356,9 @@ impl DiagnosticBuilder {
         self
     }
 
-    /// Add a primary label (in addition to the main span).
-    pub fn with_primary_label(mut self, span: Span, message: impl Into<String>) -> Self {
-        self.inner.labels.push(Label::primary(span, message));
-        self
-    }
-
-    /// Add a suggestion.
-    pub fn with_suggestion(mut self, suggestion: Suggestion) -> Self {
-        self.inner.suggestions.push(suggestion);
-        self
-    }
-
-    /// Add a simple replacement suggestion.
-    pub fn suggest_replace(
-        mut self,
-        span: Span,
-        replacement: impl Into<String>,
-        message: impl Into<String>,
-    ) -> Self {
-        self.inner
-            .suggestions
-            .push(Suggestion::replace(span, replacement, message));
-        self
-    }
-
     /// Add help text.
     pub fn with_help(mut self, help: impl Into<String>) -> Self {
         self.inner.explanation = Some(help.into());
-        self
-    }
-
-    /// Add related information.
-    pub fn with_related(mut self, span: Span, message: impl Into<String>) -> Self {
-        self.inner.related.push(RelatedInfo {
-            span,
-            message: message.into(),
-        });
         self
     }
 

@@ -641,11 +641,6 @@ fn flush_pending_shortcuts(mtm: MainThreadMarker) {
     flush_pending_shortcuts_inner(mtm);
 }
 
-/// Public entry point for flushing pending shortcuts (called from menu::menubar_attach).
-pub fn flush_pending_shortcuts_pub(mtm: MainThreadMarker) {
-    flush_pending_shortcuts_inner(mtm);
-}
-
 fn flush_pending_shortcuts_inner(mtm: MainThreadMarker) {
     PENDING_SHORTCUTS.with(|ps| {
         let pending: Vec<PendingShortcut> = ps.borrow_mut().drain(..).collect();

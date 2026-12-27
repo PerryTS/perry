@@ -553,14 +553,6 @@ extern "C" fn read_records_this(
     f64::from_bits(TAG_UNDEFINED)
 }
 
-extern "C" fn read_throws(
-    closure: *const ClosureHeader,
-    _this: crate::closure::JsThis,
-    _size: f64,
-) -> f64 {
-    crate::exception::test_throw(crate::closure::js_closure_get_capture_f64(closure, 0))
-}
-
 extern "C" fn transform_upper_callback(
     _closure: *const ClosureHeader,
     receiver: crate::closure::JsThis,
@@ -604,25 +596,6 @@ extern "C" fn transform_identity_callback(
             crate::closure::plain_call_receiver(),
             args.as_ptr(),
             args.len(),
-        );
-    }
-    f64::from_bits(TAG_UNDEFINED)
-}
-
-extern "C" fn transform_error_callback(
-    closure: *const ClosureHeader,
-    _this: crate::closure::JsThis,
-    _chunk: f64,
-    _enc: f64,
-    cb: f64,
-) -> f64 {
-    let err = crate::closure::js_closure_get_capture_f64(closure, 0);
-    unsafe {
-        let _ = crate::closure::js_native_call_value(
-            cb,
-            crate::closure::plain_call_receiver(),
-            [err].as_ptr(),
-            1,
         );
     }
     f64::from_bits(TAG_UNDEFINED)
