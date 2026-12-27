@@ -452,9 +452,9 @@ fn live_receiver(handle: &crate::gc::RuntimeHandle<'_>) -> *const u8 {
 /// runs at most once per value: the returned value is then serialized as an
 /// ordinary object/array WITHOUT re-invoking `toJSON` on it (only its child
 /// properties get their own `toJSON` applied). When the result is an OBJECT,
-/// ARRAY or Error we arm the one-shot `SUPPRESS_NEXT_TO_JSON` guard so the
-/// result's own probe (`object_get_to_json` / `array_get_to_json`, or the
-/// Error walk's lookup) is
+/// ARRAY or a cell with a property bag we arm the one-shot
+/// `SUPPRESS_NEXT_TO_JSON` guard so the result's own probe
+/// (`object_get_to_json` / `array_get_to_json`, or `stringify_bagged`'s) is
 /// skipped, then always disarm it afterward so a result that never reaches
 /// either probe (a plain `class_id == 0` literal with no own `toJSON` field)
 /// can't leak the flag onto an unrelated later object/array.
@@ -468,7 +468,7 @@ pub(crate) unsafe fn arm_to_json_result_guard(result: f64) {
         let ty = gc_obj_type(res_ptr);
         if (crate::gc_type_is_object!(ty)
             || crate::gc_type_is_array!(ty)
-            || ty == crate::gc::GC_TYPE_ERROR)
+            || super::stringify_proxy::keeps_properties_in_bag(ty))
             && !crate::buffer::is_registered_buffer(res_ptr as usize)
         {
             SUPPRESS_NEXT_TO_JSON.with(|c| c.set(true));

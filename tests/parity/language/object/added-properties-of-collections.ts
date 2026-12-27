@@ -30,9 +30,19 @@ for (const [kind, make] of kinds) {
   console.log(kind, "| getter |", JSON.stringify(Object.values(live)));
   live.later = 1;
   console.log(kind, "| getter |", JSON.stringify(live));
+  const named = make();
+  named["名前"] = "ü"; named["é"] = 2;
+  console.log(kind, "| names |", JSON.stringify(Object.entries(named)), JSON.stringify(Object.values(named)), JSON.stringify(named));
   const own = make();
   own.toJSON = function (key: string) { return { own: this === own, key }; };
   console.log(kind, "| toJSON |", JSON.stringify({ a: own }), JSON.stringify(own, null, 1), JSON.stringify([own], ["own"]));
+  console.log(kind, "| toJSON |", JSON.stringify(own, (_, v) => v), JSON.stringify({ own }, (_, v) => v, 1));
+  // The value that toJSON returns is written without a second call.
+  let calls = 0;
+  const result = make();
+  result.toJSON = () => { calls++; return "again"; };
+  const holder = { toJSON: () => result };
+  console.log(kind, "| result |", JSON.stringify(holder), JSON.stringify([holder], null, 1), JSON.stringify(holder, (_, v) => v), JSON.stringify(holder, ["a"]), calls);
   const circular = make();
   circular.self = circular;
   console.log(kind, "| circular |", attempt(() => JSON.stringify(circular)));
