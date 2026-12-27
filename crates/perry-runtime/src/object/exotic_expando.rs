@@ -351,24 +351,32 @@ pub(crate) fn exotic_default_enumerable(kind: ExoticKind, name: &str) -> bool {
     !(kind == ExoticKind::Error && matches!(name, "message" | "stack"))
 }
 
-/// Is every enumerable key of the property bag `bag` an enumerable own key of
-/// its cell? The `message` or `stack` a program stored on an Error is not, and
-/// neither is the runtime's own storage.
+/// Is every enumerable key of `bag`, the property bag of the cell at `addr`, an
+/// enumerable own key of the cell? A value that a program stored on a builtin
+/// slot of an Error (`message`, `stack`, or the `cause` of its constructor) is
+/// not, and neither is the runtime's own storage.
 ///
 /// # Safety
-/// `bag` is the live property bag of a cell of `kind`.
+/// `addr` is a live cell of `kind`, and `bag` its live property bag.
 pub(crate) unsafe fn bag_lists_own_enumerable_keys(
     kind: ExoticKind,
+    addr: usize,
     bag: *const super::ObjectHeader,
 ) -> bool {
+    let hidden = |name: &str| {
+        super::is_internal_runtime_key(name)
+            || !exotic_default_enumerable(kind, name)
+            || (kind == ExoticKind::Error
+                && crate::error::js_error_has_builtin_own_property(
+                    addr as *mut crate::error::ErrorHeader,
+                    name,
+                ))
+    };
     let keys = super::object_keys(bag);
     let mut short = [0u8; crate::value::SHORT_STRING_MAX_LEN];
     (0..keys.count()).all(|i| {
-        crate::string::js_string_key_bytes(keys.get(i), &mut short).is_none_or(|name| {
-            std::str::from_utf8(name).is_ok_and(|name| {
-                exotic_default_enumerable(kind, name) && !super::is_internal_runtime_key(name)
-            })
-        })
+        crate::string::js_string_key_bytes(keys.get(i), &mut short)
+            .is_none_or(|name| std::str::from_utf8(name).is_ok_and(|name| !hidden(name)))
     })
 }
 

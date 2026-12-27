@@ -252,7 +252,7 @@ pub(super) unsafe fn plain_property_bag(source: f64) -> Option<f64> {
     let bag = super::exotic_expando::property_bag(addr);
     (!bag.is_null()
         && !matches!(positional_source_plan(bag), PositionalPlan::Refused)
-        && super::exotic_expando::bag_lists_own_enumerable_keys(kind, bag))
+        && super::exotic_expando::bag_lists_own_enumerable_keys(kind, addr, bag))
     .then(|| crate::value::js_nanbox_pointer(bag as i64))
 }
 

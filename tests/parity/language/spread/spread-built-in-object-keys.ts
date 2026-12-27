@@ -53,6 +53,28 @@ for (const [kind, make] of kinds) {
   mixed.j = 4;
   console.log(kind, "| mixed |", Object.keys(mixed).join(), "|", Reflect.ownKeys(mixed).join(), "|", show({ ...mixed }), "|", show(Object.assign({}, mixed)));
 }
+// A getter gets the source itself as `this`, and an index that comes later still goes first.
+for (const [kind, make] of kinds) {
+  const source = make();
+  source.code = 1;
+  source[1] = "one"; source.x = "x"; source[0] = "zero";
+  console.log(kind, "| indices |", show({ ...source }), "|", show(Object.assign({}, source)));
+  const seen: boolean[] = [];
+  for (const key of ["text", Symbol("tag")]) {
+    const o = make();
+    o.code = 1;
+    Object.defineProperty(o, key, { enumerable: true, get() { seen.push(this === o); return 2; } });
+    for (const [, copy] of copies) seen.push(copy(o)[key] === 2);
+  }
+  console.log(kind, "| this |", seen.join());
+}
+// A value stored on a builtin slot of an Error keeps the slot hidden; a new `cause` is a property.
+const slots: [string, any][] = [["message", new Error("e")], ["stack", new Error("e")], ["cause", new Error("e")]];
+for (const [slot, error] of slots) {
+  error[slot] = "changed";
+  error.code = 1;
+  console.log("slot |", slot, "|", show({ ...error }), "|", show(Object.assign({}, error)));
+}
 const logged: any = missing();
 logged[1] = "added";
 console.log(JSON.stringify(logged), JSON.stringify({ ...logged }));
