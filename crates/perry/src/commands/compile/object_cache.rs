@@ -1691,4 +1691,5 @@ impl ObjectCache {
 #[cfg(test)]
 mod object_cache_tests;
 mod reads;
+pub(crate) use reads::KeptEntries;
 pub use reads::{ToldEntry, check_key_slice};

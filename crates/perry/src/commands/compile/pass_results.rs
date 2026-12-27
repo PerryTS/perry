@@ -19,6 +19,7 @@ use anyhow::Result;
 use super::collect_modules::feature_detect::FeaturePass;
 use super::dev_session::verify_requested;
 use super::kept_build::KeptBuild;
+use super::object_cache::KeptEntries;
 use super::run_pipeline::{AtomCensuses, BirthsPass, KeptTables};
 
 /// What a session keeps of the passes, from its last build.
@@ -33,6 +34,7 @@ pub(crate) struct KeptPasses {
     pub(super) build: KeptBuild,
     pub(super) facts: KeptFacts,
     pub(super) exports: KeptTables,
+    pub(super) cache_entries: KeptEntries,
 }
 
 /// What the passes that only read the modules find in each. They are given
