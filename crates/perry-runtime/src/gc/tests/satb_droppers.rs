@@ -63,6 +63,17 @@ unsafe fn cut_copy_within(h: usize, _x: u64) {
     let _ =
         crate::array::js_array_copy_within(h as *mut crate::array::ArrayHeader, 1.0, 2.0, 0, 0.0);
 }
+unsafe fn cut_fill(h: usize, _x: u64) {
+    // [N, x, N].fill(N): x is overwritten by the fill value.
+    let _ =
+        crate::array::js_array_fill(h as *mut crate::array::ArrayHeader, f64::from_bits(NUMBER));
+}
+unsafe fn cut_fill_const(h: usize, _x: u64) {
+    crate::array::js_array_fill_f64_const_extend(h as *mut crate::array::ArrayHeader, 3, 1.0);
+}
+unsafe fn cut_fill_iota(h: usize, _x: u64) {
+    crate::array::js_array_fill_f64_iota_extend(h as *mut crate::array::ArrayHeader, 3);
+}
 unsafe fn make_map(x: u64) -> usize {
     let (map, _, _) = alloc_old_test_map(8);
     let map = crate::map::js_map_set(map, KEY, f64::from_bits(x));
@@ -305,6 +316,21 @@ const DROPPERS: &[Dropper] = &[
         name: "array copyWithin",
         make: make_array_middle,
         cut: cut_copy_within,
+    },
+    Dropper {
+        name: "array fill",
+        make: make_array_middle,
+        cut: cut_fill,
+    },
+    Dropper {
+        name: "array fill loop, one number",
+        make: make_array_middle,
+        cut: cut_fill_const,
+    },
+    Dropper {
+        name: "array fill loop, the index",
+        make: make_array_middle,
+        cut: cut_fill_iota,
     },
     Dropper {
         name: "Map delete",

@@ -14,7 +14,6 @@ crates/perry-runtime/src/value/jsvalue.rs | fmt | 1 | Debug formatting of a heap
 crates/perry-runtime/src/value/nanbox.rs | js_nanbox_is_pointer | 1 | FFI representation test (POINTER_TAG only) for callers that read a header.
 crates/perry-runtime/src/value/nanbox.rs | js_get_string_pointer_unified | 1 | Legacy cross-module string pointer extraction.
 crates/perry-runtime/src/value/tags.rs | is_reference_bits | 1 | The definition of the canonical reference test.
-crates/perry-runtime/src/value/to_string_array.rs | array_prototype_to_string_override | 2 | Proves a heap prototype object / closure method before a header read or call.
 crates/perry-runtime/src/value/to_string_array.rs | call_array_prototype_to_string_method | 1 | Proves a heap prototype object before a header read.
 crates/perry-runtime/src/value/to_string_primitive.rs | value_is_null_proto_object | 1 | Reads the heap object prototype; a handle is never null-prototype.
 crates/perry-runtime/src/value/to_string_primitive.rs | function_to_string_method_result | 1 | Proves a heap closure.

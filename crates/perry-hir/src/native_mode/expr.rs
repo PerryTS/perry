@@ -1556,7 +1556,6 @@ impl<'a> Body<'a> {
                 "this shift count can be negative; use a `u64` or a `u32` in `BigInt(...)`"
             );
         }
-        let (before, left, count) = self.plain(left, count);
         if is_left && !keeps_low {
             let factor = u32::try_from(counts.hi).ok().filter(|count| *count < 126);
             let limit = Range::new(i128::MIN / 4, i128::MAX / 4);
@@ -1575,7 +1574,7 @@ impl<'a> Body<'a> {
                 (ty, _) => ty,
             };
             let value = number::binary(Op::Shl, left.to(ty), count.to(ty));
-            return Ok(Self::after(before, Typed::big(value, exact)));
+            return Ok(Typed::big(value, exact));
         }
         let ty = if is_left {
             Machine::I64
@@ -1588,8 +1587,14 @@ impl<'a> Body<'a> {
             (false, true) => Op::AShr,
             (false, false) => Op::LShr,
         };
-        // Shifting by the width or more is not defined for a register.
-        let is_far = (counts.hi > last).then(|| {
+        // Shifting by the width or more is not defined for a register. Only the
+        // test for that reads both sides more than once.
+        let can_be_far = counts.hi > last;
+        let (before, left, count) = match can_be_far {
+            true => self.plain(left, count),
+            false => (Vec::new(), left, count),
+        };
+        let is_far = can_be_far.then(|| {
             let last = Typed::big_literal(last);
             number::ordered(Order::Gt, count.clone(), last)
         });

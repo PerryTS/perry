@@ -1,99 +1,94 @@
-//! `Array.prototype.toString` resolution — the reflective override check for
-//! `String(arr)` / `` `${arr}` `` / `"" + arr`, and the method used for an
-//! explicit `array.toString()` call site.
+//! `ToPrimitive` of an array (`String(arr)`, `` `${arr}` ``, `"" + arr`,
+//! `Number(arr)`, `obj[arr]`), and the method used for an explicit
+//! `array.toString()` call site.
 //!
 //! Split out of `to_string.rs`, which sits at the 2000-line cap (#8480 series).
 
-use super::to_string_primitive::is_primitive_value;
+use super::to_string_class_ref::custom_to_primitive;
+use super::to_string_primitive::ordinary_to_primitive_for_toprimitive;
 use super::*;
 
-/// Resolve `obj[method_name]` (own + prototype chain) and, if it is a
-/// callable closure, invoke it with `this = obj` (no args). Returns whether
-/// the result was a primitive, a non-primitive, or whether the method was
-/// absent / non-callable.
-/// `Array.prototype.toString` override check for `String(arr)` / `` `${arr}` ``
-/// / `"" + arr` (test262 `S15.5.1.1_A1_T8`). Arrays are `GC_TYPE_ARRAY`, not
-/// `ObjectHeader`s, so unlike ordinary objects their `toString` can't be
-/// looked up as an "own/inherited field" on the array value itself — the
-/// hardcoded `Array.prototype.join(",")` fallback normally used for arrays
-/// must instead be skipped when `Array.prototype.toString` has been
-/// reassigned away from its installed default (a noop thunk kept only for
-/// `typeof`/`.name` introspection, see `populate_builtin_prototype_methods`).
-/// Outcome of consulting `Array.prototype.toString` for the string-hint
-/// `ToPrimitive`. `UseDefaultJoin` covers both "still the installed noop
-/// default" and any shape we don't have a callable method for (e.g. the
-/// property was overwritten with a non-callable value) — those fall back to
-/// the ordinary `join(",")` behavior. A callable override that's actually
-/// invoked must otherwise follow `OrdinaryToPrimitive`: a primitive result
-/// wins, a non-primitive result exhausts `ToPrimitive` (no separate
-/// `valueOf` override path exists for arrays here) and throws, rather than
-/// silently falling back to `join`.
-pub(crate) enum ArrayToStringOutcome {
-    UseDefaultJoin,
-    Primitive(f64),
-    TypeError,
-}
-
-pub(crate) unsafe fn array_prototype_to_string_override(value: f64) -> ArrayToStringOutcome {
-    // `value`, the prototype, its key, and the resolved method are all live
-    // across allocating operations below. Keep each one visible to the moving
-    // collector and re-read its address after every allocation.
+/// `ToPrimitive(value, hint)` (ECMA-262 7.1.1) of an array; `None` when
+/// `value` is not one. `hint`: 0 = default, 1 = number, 2 = string.
+/// `to_primitive_ran`: the caller already looked for `@@toPrimitive`, or runs
+/// an explicit `.toString()`, which never does.
+///
+/// An array of the canonical shape (`%Array.prototype%`, no own property
+/// beyond its elements) with `%Array.prototype%` and `%Object.prototype%`
+/// unwritten has no `@@toPrimitive`, a `valueOf` that returns the array, and
+/// the built-in `toString` and `join` (23.1.3.36): its primitive is the
+/// element join, and no property is looked up. Any other array reads each
+/// method through `[[Get]]`, own properties first, then its chain. The
+/// inherited built-in `toString` reads `join` the same way.
+///
+/// # Safety
+/// `value` is a live value.
+pub(crate) unsafe fn array_to_primitive(
+    value: f64,
+    hint: i32,
+    to_primitive_ran: bool,
+) -> Option<f64> {
+    let header = crate::value::addr_class::pointer_value_header(value.to_bits())?;
+    if !matches!(
+        header.obj_type,
+        crate::gc_array_type_pat!() | crate::gc::GC_TYPE_LAZY_ARRAY
+    ) {
+        return None;
+    }
+    // Resolving a lazy array materializes it, which can collect.
     let scope = crate::gc::RuntimeHandleScope::new();
     let value_handle = scope.root_nanbox_f64(value);
-    let key_handle = scope.root_string_ptr(crate::string::canonical_key(b"toString"));
-    let proto = crate::object::builtin_prototype_value("Array");
-    let proto_handle = scope.root_nanbox_f64(proto);
-    let proto_bits = proto_handle.get_nanbox_f64().to_bits();
-    if (proto_bits & 0xFFFF_0000_0000_0000) != POINTER_TAG {
-        return ArrayToStringOutcome::UseDefaultJoin;
+    let resolved = |value: f64| {
+        crate::array::clean_arr_ptr(
+            (value.to_bits() & POINTER_MASK) as *const crate::array::ArrayHeader,
+        )
+    };
+    let builtins_unwritten = || {
+        crate::object::builtin_proto::pristine(crate::object::builtin_proto::BuiltinProto::Array)
+    };
+    let join = |array: *const crate::array::ArrayHeader| {
+        let joined = crate::array::js_array_join(array, std::ptr::null());
+        Some(crate::value::js_nanbox_string(joined as i64))
+    };
+    let array = resolved(value);
+    if !array.is_null()
+        && crate::array::array_has_plain_shape_resolved(array)
+        && builtins_unwritten()
+    {
+        return join(array);
     }
-    if (proto_bits & POINTER_MASK) == 0 {
-        return ArrayToStringOutcome::UseDefaultJoin;
+    if !to_primitive_ran {
+        let hint: &[u8] = match hint {
+            1 => b"number",
+            2 => b"string",
+            _ => b"default",
+        };
+        if let Some(primitive) =
+            custom_to_primitive(value_handle.get_nanbox_f64(), hint).primitive_or_throw()
+        {
+            return Some(primitive);
+        }
     }
-    // #7341: `js_object_get_field_by_name` ALLOCATES, and on this key it does so
-    // on a path that is reachable, not hypothetical — an ObjectHeader receiver
-    // falls through to `get_field_by_name_object_tail`, whose accessor arms call
-    // `invoke_accessor_getter`, so `Object.defineProperty(Array.prototype,
-    // "toString", { get() {…} })` runs arbitrary user JS inside this call. (Its
-    // `.size` arm opens a `RuntimeHandleScope` for the same reason, but that arm
-    // is gated on the key being `"size"` and cannot fire here.) Neither raw
-    // argument may therefore be bound before the call: the prototype address
-    // gets a root of its own alongside the key, both are produced inside scoped
-    // borrows, and neither is nameable once the lookup returns.
-    let proto_ptr_handle =
-        scope.root_raw_mut_ptr((proto_bits & POINTER_MASK) as *mut crate::object::ObjectHeader);
-    let method = proto_ptr_handle.with_mut_ptr::<crate::object::ObjectHeader, _>(|proto_ptr| {
-        key_handle.with_const_ptr::<crate::string::StringHeader, _>(|key| {
-            crate::object::js_object_get_field_by_name(proto_ptr, key)
-        })
-    });
-    let method_handle = scope.root_nanbox_u64(method.bits());
-    let method_bits = method_handle.get_nanbox_u64();
-    if (method_bits & 0xFFFF_0000_0000_0000) != POINTER_TAG {
-        return ArrayToStringOutcome::UseDefaultJoin;
+    // An own property that is no conversion method (tsc's `pos` and `end`)
+    // leaves the built-in conversion in place, and so does a member added to
+    // `%Array.prototype%`: `toString` and `join` there are locked (DEC 250),
+    // an added `valueOf` is read for the number and default hints only. The
+    // lookup above can run code, so the array is resolved again.
+    let array = resolved(value_handle.get_nanbox_f64());
+    let own = |name: &str| crate::array::array_named_property_has_by_name(array, name);
+    if !array.is_null()
+        && crate::array::array_has_default_prototype_resolved(array)
+        && !crate::array::array_has_element_descriptors_resolved(array)
+        && !own("toString")
+        && !own("join")
+        && (hint == 2 || (!own("valueOf") && builtins_unwritten()))
+    {
+        return join(array);
     }
-    let method_ptr = (method_bits & POINTER_MASK) as usize;
-    if !crate::closure::is_closure_ptr(method_ptr) {
-        return ArrayToStringOutcome::UseDefaultJoin;
-    }
-    let closure = method_ptr as *const crate::closure::ClosureHeader;
-    if (*closure).code() == crate::object::global_this_builtin_noop_thunk as *const u8 {
-        return ArrayToStringOutcome::UseDefaultJoin;
-    }
-    let receiver = value_handle.get_nanbox_f64();
-    let bound = crate::closure::clone_closure_rebind_this(method_bits, receiver);
-    let bound_handle = scope.root_nanbox_u64(bound);
-    let ret = crate::closure::native_call_value_this(
-        bound_handle.get_nanbox_f64(),
-        crate::closure::JsThis::from_f64(value_handle.get_nanbox_f64()),
-        std::ptr::null(),
-        0,
-    );
-    if is_primitive_value(ret) {
-        ArrayToStringOutcome::Primitive(ret)
-    } else {
-        ArrayToStringOutcome::TypeError
-    }
+    Some(ordinary_to_primitive_for_toprimitive(
+        value_handle.get_nanbox_f64(),
+        hint == 2,
+    ))
 }
 
 /// Resolve and invoke the current `Array.prototype.toString` method for a
@@ -120,10 +115,10 @@ pub(crate) fn call_array_prototype_to_string_method(
             );
         }
 
-        // #7341: same contract as `array_prototype_to_string_override` above —
-        // the lookup can allocate, so the prototype address is rooted rather
-        // than held as a bare local and both raw arguments are produced inside
-        // scoped borrows off their roots.
+        // #7341: the lookup can allocate (an accessor runs program code), so
+        // the prototype address is rooted rather than held as a bare local and
+        // both raw arguments are produced inside scoped borrows off their
+        // roots.
         let prototype_ptr_handle = scope.root_raw_const_ptr(
             (prototype_bits & POINTER_MASK) as *const crate::object::ObjectHeader,
         );

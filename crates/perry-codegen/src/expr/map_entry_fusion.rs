@@ -13,7 +13,8 @@
 //!   could move or retire the entry always leaves the cell null on that path;
 //! * the `set` stores only when the cell is non-null AND its key bits equal the
 //!   bits the `get` looked up (bit identity is SameValueZero for a stored key),
-//!   AND the value is not a heap reference (a scalar store owes no barrier);
+//!   AND the value is not a heap reference, AND no cycle marks (the store drops
+//!   the entry's old value, which the snapshot log would have to keep);
 //!   anything else is the ordinary `js_map_set`;
 //! * the receiver is the same never-reassigned local at both sites, and an
 //!   absent key leaves the cell null, so an insertion is always the ordinary
@@ -304,7 +305,7 @@ pub(crate) fn emit_set(
     let vbits = blk.bitcast_double_to_i64(v_box);
     let live = blk.icmp_ne(I64, &slot, "0");
     let same = blk.icmp_eq(I64, &kbits, &held);
-    // A plain double owes no barrier: its high 16 bits are not zero (a zero
+    // A plain double is no heap reference: its high 16 bits are not zero (a zero
     // top could be a raw pointer) and it is outside the tag range
     // 0x7FF9..=0x7FFF (`vbits - 0x7FF9<<48` is not below 7<<48).
     let hi = blk.lshr(I64, &vbits, "48");
@@ -313,7 +314,11 @@ pub(crate) fn emit_set(
     let plain = blk.icmp_uge(I64, &rel, &format!("{}", 0x0007_0000_0000_0000u64 as i64));
     let a = blk.and(I1, &live, &same);
     let b = blk.and(I1, &tagged, &plain);
-    let ok = blk.and(I1, &a, &b);
+    let scalar = blk.and(I1, &a, &b);
+    // The entry may hold a reference: while a cycle marks, `js_map_set` logs it.
+    let marking = super::write_barrier::emit_satb_marking_check(blk);
+    let idle = blk.xor(I1, &marking, "true");
+    let ok = blk.and(I1, &scalar, &idle);
     let fast_idx = ctx.new_block("map_entry.set.fast");
     let slow_idx = ctx.new_cold_block("map_entry.set.slow");
     let merge_idx = ctx.new_block("map_entry.set.merge");

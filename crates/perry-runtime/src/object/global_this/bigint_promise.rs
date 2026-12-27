@@ -379,17 +379,12 @@ fn bigint_to_bigint_arg(value: f64) -> f64 {
         if crate::typedarray::lookup_typed_array_kind(addr).is_some() {
             return crate::bigint_coerce::to_bigint(value);
         }
-        // Array → ToPrimitive finds no `valueOf` override and falls to
-        // `Array.prototype.toString` = `join(",")`, then ToBigInt on that string
-        // (`[] => "" => 0n`, `[10n] => "10" => 10n`, `[1,2] => "1,2" => throws`).
-        // `js_to_primitive` doesn't apply array join, so handle it first —
-        // mirrors the array arm in `js_number_coerce`. #2378.
-        const TAG_TRUE_BITS: u64 = 0x7FFC_0000_0000_0004;
-        if crate::array::js_array_is_array(value).to_bits() == TAG_TRUE_BITS {
-            let arr_ptr = jv.as_pointer::<crate::array::ArrayHeader>();
-            let comma = crate::string::js_string_from_bytes(b",".as_ptr(), 1);
-            let joined = crate::array::js_array_join(arr_ptr, comma);
-            return bigint_to_bigint_arg(crate::value::js_nanbox_string(joined as i64));
+        // Array → ToPrimitive(number), then ToBigInt (`[] => "" => 0n`,
+        // `[10n] => "10" => 10n`, `[1,2] => "1,2" => throws`). #2378.
+        if let Some(primitive) =
+            unsafe { crate::value::to_string_array::array_to_primitive(value, 1, false) }
+        {
+            return bigint_to_bigint_arg(primitive);
         }
         // Object: ToPrimitive("number") then re-coerce. Try a custom
         // [Symbol.toPrimitive] first, then OrdinaryToPrimitive

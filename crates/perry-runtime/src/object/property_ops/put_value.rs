@@ -1080,6 +1080,12 @@ fn object_array_numeric_write_slots(
     receiver_start: u32,
     receiver_end: u32,
 ) -> Option<[u16; 4]> {
+    // SATB: the call-free clone stores numbers with no barrier, and a slot it
+    // overwrites may hold a reference. While a cycle marks, the ordinary loop
+    // (whose stores log) runs instead. The clone has no collection point.
+    if crate::gc::satb_marking() {
+        return None;
+    }
     // Reuse the process gate js_gc_init disables for typed-feedback tracing,
     // typed-layout verification, and the explicit inline-field escape hatch.
     // This loop bypasses the same observations/checks as the class-field
@@ -1392,7 +1398,24 @@ pub extern "C" fn js_object_array_keytable_write_guard(
     {
         return 0;
     }
-    if unsafe { (*(kt_addr as *const crate::array::ArrayHeader)).length } < required_len {
+    let table = kt_addr as *const crate::array::ArrayHeader;
+    // The raw loop never reads the table again, and a refusal makes the
+    // ordinary loop read it from the start: reading it here must run no user
+    // code. So every key is a value in its own slot, not an accessor nor a
+    // hole, which reads the prototype chain.
+    // SAFETY: a live array head by the header checks above; nothing here
+    // allocates, and the slots read are within its capacity.
+    let keys_are_own_values = unsafe {
+        (*table).length.min((*table).capacity) >= required_len
+            && !crate::array::array_has_element_accessors_resolved(table)
+            && std::slice::from_raw_parts(
+                crate::array::array_elements_ptr(table) as *const u64,
+                required_len as usize,
+            )
+            .iter()
+            .all(|&bits| bits != crate::value::TAG_HOLE)
+    };
+    if !keys_are_own_values {
         return 0;
     }
     let scope = crate::gc::RuntimeHandleScope::new();

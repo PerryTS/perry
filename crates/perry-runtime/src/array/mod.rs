@@ -34,6 +34,8 @@ pub(crate) use exotic_snapshot::{
 mod fill_birth;
 pub use fill_birth::js_array_fill_birth;
 mod fill_extend;
+#[cfg(test)]
+pub(crate) use self::fill_extend::{js_array_fill_f64_const_extend, js_array_fill_f64_iota_extend};
 mod flat_clone;
 mod forwarding;
 mod from_concat;
@@ -427,6 +429,7 @@ pub(crate) use self::flat_clone::{
 };
 pub(crate) use self::header::{
     array_byte_size, array_byte_size_within_ceiling, array_gc_header,
+    array_has_default_prototype_resolved, array_has_element_accessors_resolved,
     array_has_element_descriptors, array_has_element_descriptors_resolved, array_has_named_layout,
     array_has_plain_shape_resolved, array_is_frozen, array_is_sealed_or_no_extend,
     array_numeric_layout_resolved, array_numeric_raw_f64_get,
@@ -450,10 +453,10 @@ pub(crate) use self::named_props::{
     array_has_named_properties_resolved, array_named_property_delete,
     array_named_property_delete_by_name, array_named_property_enumeration_names,
     array_named_property_get, array_named_property_get_by_name, array_named_property_has,
-    array_named_property_names, array_named_property_set, array_property_bag,
-    array_property_bag_ensure, array_property_bag_resolved, array_prototype_property_bag_ensure,
-    carry_key_attrs_reserve, ensure_key_attrs_slot, key_attrs_reserve, key_attrs_slot,
-    store_key_attrs_word,
+    array_named_property_has_by_name, array_named_property_names, array_named_property_set,
+    array_property_bag, array_property_bag_ensure, array_property_bag_resolved,
+    array_prototype_property_bag_ensure, carry_key_attrs_reserve, ensure_key_attrs_slot,
+    key_attrs_reserve, key_attrs_slot, store_key_attrs_word,
 };
 
 // Sole caller is the regex-engine-gated `regex::perex_results`, so the helpers
