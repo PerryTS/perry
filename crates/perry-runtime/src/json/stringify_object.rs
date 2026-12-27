@@ -41,7 +41,7 @@ use std::fmt::Write as FmtWrite;
 /// so it is left to the normal dispatch. Date/Temporal cells carry their own
 /// `GC_TYPE_*` tags, so the `gc_obj_type` match's `_` arm already skips them.
 /// The pending `toJSON` key must already be recorded.
-unsafe fn member_to_json(value: f64) -> ToJson<f64> {
+pub(super) unsafe fn member_to_json(value: f64) -> ToJson<f64> {
     if crate::proxy_hooks::proxy_is_proxy(value) != 0 {
         return super::stringify_proxy::to_json(value);
     }
@@ -79,6 +79,9 @@ unsafe fn member_to_json(value: f64) -> ToJson<f64> {
                 ToJson::Absent(f64::from_bits(make_pointer_bits(live)))
             }
         },
+        kind if super::stringify_proxy::keeps_properties_in_bag(kind) => {
+            super::stringify_proxy::to_json(value)
+        }
         _ => ToJson::Absent(value),
     }
 }

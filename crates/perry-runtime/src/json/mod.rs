@@ -281,7 +281,7 @@ thread_local! {
 }
 
 crate::perry_thread_local! {
-    /// The object whose `toJSON` lookup (ECMA-262 §25.5.2.2 step 2) its
+    /// The object or the array whose `toJSON` lookup (ECMA-262 §25.5.2.2 step 2) its
     /// PARENT has just performed and found nothing callable (#10696). The
     /// member loop and the root entry each probe a value before dispatching
     /// it, and the dispatched object's own `stringify_object_inner` used to

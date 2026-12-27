@@ -125,7 +125,8 @@ pub(super) unsafe fn serializable_member(value: f64) -> bool {
 /// the top-level one — so a plain object recurses through
 /// `stringify_object_with_array_replacer` and an array through
 /// `stringify_array_with_array_replacer`. Scalars, boxed primitive wrappers,
-/// buffers, Map/Set, etc. defer to the ordinary (whitelist-agnostic) serializer.
+/// buffers, etc. defer to the ordinary (whitelist-agnostic) serializer. The
+/// caller has run the value's `toJSON`.
 pub(crate) unsafe fn stringify_value_with_array_replacer(
     val: f64,
     allowed_keys: &[Vec<u8>],
@@ -142,7 +143,7 @@ pub(crate) unsafe fn stringify_value_with_array_replacer(
             indent,
             depth,
             super::super::stringify_proxy::Replacer::Keys(allowed_keys),
-            false,
+            true,
         ) {
             return;
         }
@@ -181,7 +182,7 @@ pub(crate) unsafe fn stringify_value_with_array_replacer(
                         indent,
                         depth,
                         super::super::stringify_proxy::Replacer::Keys(allowed_keys),
-                        false,
+                        true,
                     );
                     return;
                 }

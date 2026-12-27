@@ -40,6 +40,9 @@ pub(crate) unsafe fn call_replacer(
     value_f64: f64,
     holder_f64: f64,
 ) -> f64 {
+    // The function can answer with another value: the verdict of the lookup that
+    // came before it has no walk to go to.
+    TO_JSON_RESOLVED_FOR.with(|c| c.set(0));
     let result = crate::closure::js_closure_call2(
         replacer,
         crate::closure::JsThis::from_f64(holder_f64),
@@ -159,12 +162,14 @@ unsafe fn apply_to_json_lookup(value: f64) -> ToJson<f64> {
                 }
             };
         }
-        // Plain JS objects, and the cells that keep properties in a bag, carry a
-        // `toJSON` worth probing (a cell's resolves through [[Get]]); buffers
-        // and other native layouts don't, and probing them would walk an
-        // unrelated layout.
-        if (crate::gc_type_is_object!(gc_obj_type(ptr))
-            || super::stringify_proxy::keeps_properties_in_bag(gc_obj_type(ptr)))
+        // A cell that keeps its properties in a bag: the verdict is handed to
+        // its own walk, as a proxy's is.
+        if super::stringify_proxy::keeps_properties_in_bag(gc_obj_type(ptr)) {
+            return super::stringify_proxy::to_json(value);
+        }
+        // Plain JS objects carry a `toJSON` worth probing; buffers and other
+        // native layouts don't, and probing them would walk an unrelated layout.
+        if crate::gc_type_is_object!(gc_obj_type(ptr))
             && !crate::buffer::is_registered_buffer(ptr as usize)
         {
             return match object_get_to_json(ptr) {
@@ -1065,6 +1070,7 @@ pub(crate) unsafe fn stringify_object_pretty(
     depth: usize,
 ) {
     check_stringify_nesting_depth(depth);
+    let resolved_by_parent = TO_JSON_RESOLVED_FOR.with(|c| c.replace(0)) == ptr as usize;
     let ptr = super::stringify_object::refresh_environment_receiver(ptr);
 
     // Same deref-safety gate the plain path applies in `is_object_pointer`: the
@@ -1091,8 +1097,13 @@ pub(crate) unsafe fn stringify_object_pretty(
     }
     STRINGIFY_STACK.with(|s| s.borrow_mut().push(ptr as usize));
 
-    // Check for toJSON method
-    let ptr = match object_get_to_json(ptr) {
+    // Check for toJSON method, unless the parent did.
+    let lookup = if resolved_by_parent {
+        ToJson::Absent(ptr)
+    } else {
+        object_get_to_json(ptr)
+    };
+    let ptr = match lookup {
         ToJson::Called(to_json_val) => {
             STRINGIFY_STACK.with(|s| s.borrow_mut().pop());
             arm_to_json_result_guard(to_json_val);
@@ -1877,29 +1888,32 @@ pub unsafe extern "C" fn js_json_stringify_full(
         if after_bits != root_bits {
             arm_to_json_result_guard(value_after_to_json);
         }
+        // The root's `toJSON` lookup just ran and found nothing callable;
+        // hand that verdict to the root's own walk instead of repeating
+        // it there (#10696). The guard repeats `apply_to_json`'s, so the
+        // token names only a value it really probed.
+        if after_bits == root_bits {
+            if let Some(ptr) = extract_pointer(after_bits) {
+                if !crate::value::addr_class::is_handle_band(ptr as usize)
+                    && ptr_derefable(ptr as usize)
+                    && matches!(
+                        gc_obj_type(ptr),
+                        crate::gc_object_type_pat!() | crate::gc_array_type_pat!()
+                    )
+                    && !crate::buffer::is_registered_buffer(ptr as usize)
+                {
+                    TO_JSON_RESOLVED_FOR.with(|c| c.set(ptr as usize));
+                }
+            }
+        }
         if use_pretty {
             // No replacer, but has spacer — pretty-print
             stringify_value_pretty(value_after_to_json, TYPE_UNKNOWN, &mut buf, &indent_str, 0);
         } else {
-            // The root's `toJSON` lookup just ran and found nothing callable;
-            // hand that verdict to the root's own walk instead of repeating
-            // it there (#10696). The guard repeats `apply_to_json`'s, so the
-            // token names only an object it really probed.
-            if after_bits == root_bits {
-                if let Some(ptr) = extract_pointer(after_bits) {
-                    if !crate::value::addr_class::is_handle_band(ptr as usize)
-                        && ptr_derefable(ptr as usize)
-                        && crate::gc_type_is_object!(gc_obj_type(ptr))
-                        && !crate::buffer::is_registered_buffer(ptr as usize)
-                    {
-                        TO_JSON_RESOLVED_FOR.with(|c| c.set(ptr as usize));
-                    }
-                }
-            }
             // Plain stringify
             stringify_value(value_after_to_json, TYPE_UNKNOWN, &mut buf);
-            TO_JSON_RESOLVED_FOR.with(|c| c.set(0));
         }
+        TO_JSON_RESOLVED_FOR.with(|c| c.set(0));
         SUPPRESS_NEXT_TO_JSON.with(|c| c.set(false));
     }
 

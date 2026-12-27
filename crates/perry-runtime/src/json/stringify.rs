@@ -387,6 +387,10 @@ pub(crate) unsafe fn array_get_to_json(
     if SUPPRESS_NEXT_TO_JSON.with(|c| c.replace(false)) {
         return ToJson::Absent(arr);
     }
+    // The parent looked already, and hands the verdict over.
+    if super::TO_JSON_RESOLVED_FOR.with(|c| c.replace(0)) == arr as usize {
+        return ToJson::Absent(arr);
+    }
     // An own accessor `toJSON` and an inherited one run a getter: the array
     // is rooted from here on and read back from the root.
     let scope = crate::gc::RuntimeHandleScope::new();

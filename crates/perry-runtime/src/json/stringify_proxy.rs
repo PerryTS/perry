@@ -7,9 +7,11 @@
 
 use super::*;
 
-/// Run SerializeJSONProperty's toJSON lookup on a proxy. Even a missing
-/// method is observable through `get`, so pass that verdict to the value walk,
-/// keyed by the proxy's address after the lookup (its `get` trap can move it).
+/// Run SerializeJSONProperty's toJSON lookup on a proxy or on a cell with a
+/// property bag. The holder runs it, once, before it writes the member's key.
+/// Even a missing method is observable through `get` or a getter, so pass that
+/// verdict to the value walk, keyed by the value's address after the lookup
+/// (user code can move it).
 pub(super) unsafe fn to_json(value: f64) -> ToJson<f64> {
     let Some(ptr) = extract_pointer(value.to_bits()) else {
         return ToJson::Absent(value);
