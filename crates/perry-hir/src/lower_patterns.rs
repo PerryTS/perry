@@ -483,6 +483,7 @@ pub(crate) fn lower_param_bindings<'a>(
     let forward = crate::lower_decl::pre_register_forward_params(ctx, &pats);
     let mut bindings = Vec::new();
     for (param, pat) in params.iter_mut().zip(pats) {
+        param.optional = matches!(pat, ast::Pat::Ident(ident) if ident.optional);
         param.default = get_param_default(ctx, pat)?;
         let stmts = generate_param_destructuring_stmts(ctx, pat, param.id)?;
         if !stmts.is_empty() {

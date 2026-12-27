@@ -483,6 +483,7 @@ mod tests {
                         name: "callback".into(),
                         ty: Type::Any,
                         is_rest: false,
+                        optional: false,
                         default: None,
                         decorators: vec![],
                         arguments_object: None,

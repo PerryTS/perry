@@ -185,6 +185,7 @@ fn push_module(elem: Type, value: Expr, classes: Vec<Class>) -> Module {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }],
         return_type: Type::Void,

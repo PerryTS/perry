@@ -211,6 +211,7 @@ fn literal_proof_rejects_duplicates_and_rebindable_rest_bodies() {
             default: None,
             decorators: Vec::new(),
             is_rest: true,
+            optional: false,
             arguments_object: None,
         });
     }
@@ -402,6 +403,7 @@ fn closed_literal_constructor_emits_a_separate_final_shape() {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }],
         return_type: Type::Void,

@@ -4,6 +4,7 @@
 //! Pure code-movement from `mod.rs`. Behaviour is unchanged.
 
 use super::*;
+use perry_hir::expected_argument_count;
 
 impl WasmModuleEmitter {
     pub(super) fn compile(
@@ -677,7 +678,7 @@ impl WasmModuleEmitter {
                         mod_idx,
                         fid,
                         name.unwrap_or_default(),
-                        fn_length(&params),
+                        expected_argument_count(&params),
                         !is_arrow && kind == FnProtoKind::Function,
                     ));
                     closure_funcs.push((fid, params, body, caps, mut_caps, this, mod_idx));
@@ -849,7 +850,7 @@ impl WasmModuleEmitter {
                     let length = class
                         .constructor
                         .as_ref()
-                        .map_or(0, |c| fn_length(&c.params));
+                        .map_or(0, |c| expected_argument_count(&c.params));
                     let name_id = self.intern_string(&class.name);
                     self.fn_names.insert(user_func_idx, name_id);
                     self.fn_lengths.insert(user_func_idx, length);
@@ -884,7 +885,7 @@ impl WasmModuleEmitter {
                     let name_id = self.intern_string(&method.name);
                     self.fn_names.insert(user_func_idx, name_id);
                     self.fn_lengths
-                        .insert(user_func_idx, fn_length(&method.params));
+                        .insert(user_func_idx, expected_argument_count(&method.params));
                     self.record_rest_param(user_func_idx, 1, &method.params);
                     user_func_idx += 1;
                 }
@@ -908,7 +909,7 @@ impl WasmModuleEmitter {
                     let name_id = self.intern_string(&method.name);
                     self.fn_names.insert(user_func_idx, name_id);
                     self.fn_lengths
-                        .insert(user_func_idx, fn_length(&method.params));
+                        .insert(user_func_idx, expected_argument_count(&method.params));
                     self.record_rest_param(user_func_idx, 0, &method.params);
                     user_func_idx += 1;
                 }
@@ -961,8 +962,10 @@ impl WasmModuleEmitter {
                         user_func_idx,
                         FnProtoKind::of_function(module, &member.function),
                     );
-                    self.fn_lengths
-                        .insert(user_func_idx, fn_length(&member.function.params));
+                    self.fn_lengths.insert(
+                        user_func_idx,
+                        expected_argument_count(&member.function.params),
+                    );
                     self.record_rest_param(user_func_idx, 1, &member.function.params);
                     user_func_idx += 1;
                 }
@@ -1001,7 +1004,8 @@ impl WasmModuleEmitter {
                     let name = module.closure_display_names.get(&f.id).unwrap_or(&f.name);
                     let id = self.intern_string(name);
                     self.fn_names.insert(idx, id);
-                    self.fn_lengths.insert(idx, fn_length(&f.params));
+                    self.fn_lengths
+                        .insert(idx, expected_argument_count(&f.params));
                     self.fn_info_globals.insert(idx, 0);
                     if FnProtoKind::of_function(module, f) == FnProtoKind::Function {
                         self.fn_constructors.insert(idx);
@@ -2002,17 +2006,3 @@ impl WasmModuleEmitter {
 #[cfg(test)]
 #[path = "tests.rs"]
 mod tests;
-
-/// A function's `length`: its parameters before the first one with a default or the rest,
-/// less the capture parameters a class constructor takes after its own.
-fn fn_length(params: &[perry_hir::ir::Param]) -> u32 {
-    params
-        .iter()
-        .take_while(|p| {
-            p.default.is_none()
-                && !p.is_rest
-                && p.arguments_object.is_none()
-                && !perry_hir::cap_fields::is_cap_field_name(&p.name)
-        })
-        .count() as u32
-}

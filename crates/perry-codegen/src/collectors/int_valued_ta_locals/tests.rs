@@ -59,6 +59,7 @@ fn int32_array_param(id: u32) -> Param {
         default: None,
         decorators: vec![],
         is_rest: false,
+        optional: false,
         arguments_object: None,
     }
 }
@@ -79,6 +80,7 @@ fn number_param(id: u32) -> Param {
         default: None,
         decorators: vec![],
         is_rest: false,
+        optional: false,
         arguments_object: None,
     }
 }
@@ -92,6 +94,7 @@ fn any_param(id: u32) -> Param {
         default: None,
         decorators: vec![],
         is_rest: false,
+        optional: false,
         arguments_object: None,
     }
 }
