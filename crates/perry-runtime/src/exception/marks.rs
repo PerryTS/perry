@@ -265,15 +265,14 @@ impl<T> CatchStack<T> {
         self.entries.get_mut(index).map(|(_, value)| value)
     }
 
-    /// The value at height `height` (1 is the bottom one) when the innermost
-    /// pushing frame owns it.
+    /// The value at height `height` (1 is the bottom one) and the mark of the
+    /// frame that pushed it.
     #[inline(always)]
-    pub(crate) fn of_top_frame(&self, height: usize) -> Option<T>
+    pub(crate) fn at_height(&self, height: usize) -> Option<(usize, T)>
     where
         T: Copy,
     {
-        let (mark, value) = self.entries.get(height.checked_sub(1)?)?;
-        (*mark == self.entries.last()?.0).then_some(*value)
+        self.entries.get(height.checked_sub(1)?).copied()
     }
 
     /// The values, bottom to top.

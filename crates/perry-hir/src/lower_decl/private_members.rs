@@ -96,6 +96,7 @@ fn lower_private_method_in_scope(
     ctx.enter_type_param_scope(&type_params);
 
     let scope_mark = ctx.enter_scope();
+    let outer_brand = super::outer_private_names::begin(ctx, &method.function);
     let class_expr_capture_mark = ctx.body_class_expr_captures.len();
     let saved_in_nonarrow_fn = ctx.in_nonarrow_fn;
     ctx.in_nonarrow_fn = true;
@@ -184,6 +185,7 @@ fn lower_private_method_in_scope(
     crate::lower::expr_function::apply_class_expr_capture_refreshes(&mut body, class_expr_entries);
 
     ctx.exit_strict_mode();
+    super::outer_private_names::finish(ctx, &mut body, outer_brand, &method.function);
     ctx.exit_scope(scope_mark);
     ctx.in_nonarrow_fn = saved_in_nonarrow_fn;
     ctx.exit_type_param_scope();
@@ -238,6 +240,7 @@ fn lower_private_getter_in_scope(
 ) -> Result<Function> {
     let name = format!("get_#{}", method.key.name);
     let scope_mark = ctx.enter_scope();
+    let outer_brand = super::outer_private_names::begin(ctx, &method.function);
     let saved_in_nonarrow_fn = ctx.in_nonarrow_fn;
     ctx.in_nonarrow_fn = true;
     ctx.enter_strict_mode(true);
@@ -250,13 +253,14 @@ fn lower_private_getter_in_scope(
         .map(|rt| extract_ts_type_with_ctx(&rt.type_ann, Some(ctx)))
         .unwrap_or(Type::Any);
 
-    let body = if let Some(ref block) = method.function.body {
+    let mut body = if let Some(ref block) = method.function.body {
         lower_fn_body_block_stmt(ctx, block.span, &block.stmts)?
     } else {
         Vec::new()
     };
 
     ctx.exit_strict_mode();
+    super::outer_private_names::finish(ctx, &mut body, outer_brand, &method.function);
     ctx.exit_scope(scope_mark);
     ctx.in_nonarrow_fn = saved_in_nonarrow_fn;
 
@@ -296,6 +300,7 @@ fn lower_private_setter_in_scope(
 ) -> Result<Function> {
     let name = format!("set_#{}", method.key.name);
     let scope_mark = ctx.enter_scope();
+    let outer_brand = super::outer_private_names::begin(ctx, &method.function);
     let saved_in_nonarrow_fn = ctx.in_nonarrow_fn;
     ctx.in_nonarrow_fn = true;
     ctx.enter_strict_mode(true);
@@ -332,6 +337,7 @@ fn lower_private_setter_in_scope(
 
     prepend_param_prologue(&params, destructured, &mut body);
     ctx.exit_strict_mode();
+    super::outer_private_names::finish(ctx, &mut body, outer_brand, &method.function);
     ctx.exit_scope(scope_mark);
     ctx.in_nonarrow_fn = saved_in_nonarrow_fn;
 

@@ -626,7 +626,7 @@ pub extern "C" fn js_private_lexical_brand_capture(receiver: f64, is_static: i32
 #[inline(never)]
 pub extern "C" fn js_private_lexical_brand_push(brand: f64, this: f64) -> f64 {
     let mark = crate::exception::caller_frame_mark();
-    push_lexical_brand(mark, brand, [this.to_bits(), 1]);
+    push_lexical_brand(mark, brand, [this.to_bits(), ENTERED_OUTER]);
     f64::from_bits(crate::value::TAG_UNDEFINED)
 }
 
@@ -1012,6 +1012,34 @@ mod repeated_evaluation_tests {
             assert_eq!(running(of_b), None);
             js_direct_body_leave(entered);
             assert_eq!(running(of_b), Some(a.to_bits()));
+            private_lexical_brand_pop();
+        }
+    }
+
+    /// Entries for the classes around a body do not hide the entry that the call
+    /// of that body pushed in the frame below, and no other one.
+    #[test]
+    fn an_outer_entry_leads_to_the_own_entry_of_its_body() {
+        const OUTER: u32 = 62_543;
+        const NESTED: u32 = 62_544;
+        unsafe {
+            let (outer, nested) = (class_object(OUTER), class_object(NESTED));
+            let receiver = |cid| {
+                let object = crate::object::js_object_alloc(cid, 0);
+                crate::value::js_nanbox_pointer(object as i64)
+            };
+            let (this, other) = (receiver(NESTED), receiver(NESTED));
+            let mark = crate::exception::frame_mark();
+            let running = |cid| current_private_lexical_brand(cid);
+            private_lexical_brand_push_for(mark, nested, this);
+            push_lexical_brand(mark - 64, outer, [this.to_bits(), ENTERED_OUTER]);
+            assert_eq!(running(OUTER), Some(outer.to_bits()));
+            assert_eq!(running(NESTED), Some(nested.to_bits()));
+            assert!(sole_lexical_brand().is_none());
+            private_lexical_brand_pop();
+            push_lexical_brand(mark - 64, outer, [other.to_bits(), ENTERED_OUTER]);
+            assert_eq!(running(NESTED), None, "the entry of a caller");
+            private_lexical_brand_pop();
             private_lexical_brand_pop();
         }
     }

@@ -537,6 +537,23 @@ static PRIVATE_LEXICAL_BRAND_STACK: crate::exception::marks::CatchStackKey<Lexic
 
 use crate::exception::marks::LexicalBrand;
 
+/// `entered` of an entry that a body pushed for a class around its own.
+const ENTERED_OUTER: u64 = 2;
+
+/// The entry under the one at `height` when both are of one activation: one
+/// frame pushed them, or a body pushed the upper one for a class around its own
+/// and the lower one is that body's.
+#[inline(always)]
+fn entry_under(
+    stack: &crate::exception::marks::CatchStack<LexicalBrand>,
+    height: usize,
+) -> Option<LexicalBrand> {
+    let (mark, [_, receiver, entered]) = stack.at_height(height)?;
+    let (under, entry) = stack.at_height(height - 1)?;
+    (mark == under || entered == ENTERED_OUTER && receiver != 0 && receiver == entry[1])
+        .then_some(entry)
+}
+
 /// Push the lexical brand for the calling frame's dispatch.
 #[cfg(test)]
 #[inline(always)]
@@ -634,7 +651,7 @@ pub(crate) fn scan_private_lexical_brand_roots_mut(
 }
 
 /// The evaluation of `declaring_class_id` that the running code belongs to:
-/// the first one the entries of the innermost frame name. A body that reads the
+/// the first one the entries of the innermost activation name. A body that reads the
 /// private names of several classes around it pushes one entry for each.
 fn current_private_lexical_brand(declaring_class_id: u32) -> Option<u64> {
     running_evaluation(declaring_class_id, None)
@@ -649,7 +666,8 @@ fn running_evaluation(declaring_class_id: u32, this: Option<f64>) -> Option<u64>
     let (bits, receiver) = PRIVATE_LEXICAL_BRAND_STACK.with(|stack| {
         let stack = stack.borrow();
         let mut depth = stack.len();
-        while let Some([bits, receiver, _]) = stack.of_top_frame(depth) {
+        let mut entry = stack.last().copied();
+        while let Some([bits, receiver, _]) = entry {
             let value = f64::from_bits(bits);
             // Ordinary inherited dispatch can publish the most-derived
             // evaluation. Resolve the declaring template on that pinned chain;
@@ -668,6 +686,7 @@ fn running_evaluation(declaring_class_id: u32, this: Option<f64>) -> Option<u64>
             if bits == crate::value::TAG_UNDEFINED && receiver != 0 {
                 break;
             }
+            entry = entry_under(&stack, depth);
             depth -= 1;
         }
         None
@@ -709,15 +728,15 @@ pub(crate) fn is_built_by_evaluation(this: f64, evaluation: f64) -> bool {
     }
 }
 
-/// The innermost entry when no other of its frame can answer: `Some(None)` for
-/// none, `None` when the frame pushed several.
+/// The innermost entry when no other of its activation can answer: `Some(None)`
+/// for none, `None` when there are several.
 #[inline(always)]
 fn sole_lexical_brand() -> Option<Option<LexicalBrand>> {
     PRIVATE_LEXICAL_BRAND_STACK.with(|stack| {
         let stack = stack.borrow();
         let top = stack.last().copied();
         (top.is_none_or(|[bits, ..]| bits == crate::value::TAG_UNDEFINED)
-            || stack.of_top_frame(stack.len() - 1).is_none())
+            || entry_under(&stack, stack.len()).is_none())
         .then_some(top)
     })
 }
@@ -806,7 +825,10 @@ pub extern "C" fn js_direct_body_enter(this: f64, lexical: u32) -> i32 {
         if *receiver != this.to_bits() || *brand == crate::value::TAG_UNDEFINED {
             return None;
         }
-        let first = std::mem::replace(entered, 1) == 0;
+        let first = *entered == 0;
+        if first {
+            *entered = 1;
+        }
         (!first && lexical == 0).then_some((height, *brand))
     });
     let Some((height, brand)) = caller else {
