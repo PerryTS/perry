@@ -174,8 +174,8 @@ pub(crate) unsafe fn stringify_value_with_array_replacer(
                 }
                 // An Error: the PropertyList's keys read through [[Get]]
                 // (own expandos and inherited `name`/`message` alike).
-                crate::gc::GC_TYPE_ERROR => {
-                    super::super::stringify_proxy::stringify_error(
+                kind if super::super::stringify_proxy::keeps_properties_in_bag(kind) => {
+                    super::super::stringify_proxy::stringify_bagged(
                         val,
                         buf,
                         indent,

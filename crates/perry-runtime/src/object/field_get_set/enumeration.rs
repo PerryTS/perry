@@ -23,42 +23,18 @@ pub(super) fn map_set_exotic_enum(
     stripped: *const ObjectHeader,
     what: MapSetEnum,
 ) -> *mut ArrayHeader {
-    let addr = stripped as usize;
-    let kind = if crate::map::is_registered_map(addr) {
-        super::super::exotic_expando::ExoticKind::Map
-    } else {
-        super::super::exotic_expando::ExoticKind::Set
-    };
-    let keys = super::super::exotic_expando::exotic_own_keys(kind, addr, true);
-    let arr = crate::array::js_array_alloc(keys.len().max(1) as u32);
-    let mut out = arr;
-    let receiver = f64::from_bits(JSValue::pointer(addr as *const u8).bits());
-    for name in keys {
-        let value = || unsafe {
-            super::super::exotic_expando::exotic_get_own_property(addr, kind, &name, receiver)
-                .unwrap_or(f64::from_bits(crate::value::TAG_UNDEFINED))
-        };
-        match what {
-            MapSetEnum::Keys => {
-                let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
-                out = crate::array::js_array_push(out, JSValue::string_ptr(key));
-            }
-            MapSetEnum::Values => {
-                out = crate::array::js_array_push_f64(out, value());
-            }
-            MapSetEnum::Entries => {
-                let pair = crate::array::js_array_alloc(2);
-                let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
-                crate::array::js_array_push(pair, JSValue::string_ptr(key));
-                crate::array::js_array_push_f64(pair, value());
-                out = crate::array::js_array_push(
-                    out,
-                    JSValue::from_bits(JSValue::pointer(pair as *const u8).bits()),
-                );
-            }
+    let value = crate::value::js_nanbox_pointer(stripped as i64);
+    match what {
+        MapSetEnum::Keys => {
+            let keys = super::super::exotic_expando::exotic_expando_kind_of_value(value)
+                .map(|(addr, kind)| super::super::exotic_expando::exotic_own_keys(kind, addr, true))
+                .unwrap_or_default();
+            let names = super::super::descriptors::names_array(&keys);
+            crate::value::js_nanbox_get_pointer(names) as *mut ArrayHeader
         }
+        MapSetEnum::Values => own_values_or_entries(value, HandleEnum::Values),
+        MapSetEnum::Entries => own_values_or_entries(value, HandleEnum::Entries),
     }
-    out
 }
 
 /// Build `Object.values` / `Object.entries` from the virtual export surface of
@@ -984,7 +960,7 @@ pub extern "C" fn js_object_values_value(value: f64) -> *mut ArrayHeader {
         // (`handle.foo = 1`) shows up here exactly as it does in `Object.keys`
         // (#6363), instead of dereferencing unmapped low memory.
         if crate::value::addr_class::is_handle_band(ptr) {
-            return handle_own_entries(value, HandleEnum::Values);
+            return own_values_or_entries(value, HandleEnum::Values);
         }
         if crate::typedarray_hook_slots::lookup_typed_array_kind(ptr).is_some() {
             return unsafe {
@@ -999,7 +975,7 @@ pub extern "C" fn js_object_values_value(value: f64) -> *mut ArrayHeader {
         // Date / RegExp / Error exotic instances: the side-table expandos
         // `Object.keys` lists (the cell is not an `ObjectHeader`).
         if super::super::exotic_expando::exotic_expando_kind(ptr).is_some() {
-            return handle_own_entries(value, HandleEnum::Values);
+            return own_values_or_entries(value, HandleEnum::Values);
         }
         return js_object_values(ptr as *const ObjectHeader);
     }
@@ -1013,46 +989,75 @@ enum HandleEnum {
 }
 
 /// #6363: `Object.values` / `Object.entries` for a native HANDLE receiver, and
-/// for a Date/RegExp/Error exotic instance (whose expandos live in side tables).
+/// for a Date, Error, Map, Set, Promise or Temporal value, whose added
+/// properties live outside an `ObjectHeader`.
 ///
-/// Reuses `js_object_keys_value`'s own-key list (so all three agree on what a
-/// handle owns) and reads each value back through the ordinary dynamic property
-/// get — which routes to the handle dispatcher and thus honours both the typed
-/// surface and the expando table, including a `defineProperty` getter.
-fn handle_own_entries(value: f64, what: HandleEnum) -> *mut ArrayHeader {
-    let keys = js_object_keys_value(value);
-    let n = crate::array::js_array_length(keys);
-    let mut out = crate::array::js_array_alloc(n);
+/// Reuses `js_object_keys_value`'s own-key list (so all three agree on what the
+/// value owns) and reads each value back through the ordinary dynamic property
+/// get, including a `defineProperty` getter. The getter can collect, so every
+/// address is read from its root, and it can delete or hide a later key, which
+/// EnumerableOwnProperties (ECMA-262 7.3.23) then skips.
+fn own_values_or_entries(value: f64, what: HandleEnum) -> *mut ArrayHeader {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let source = scope.root_nanbox_f64(value);
+    let keys = scope.root_raw_const_ptr(js_object_keys_value(value));
+    let n = keys.with_const_ptr::<ArrayHeader, _>(|keys| crate::array::js_array_length(keys));
+    let out = scope.root_raw_mut_ptr(crate::array::js_array_alloc(n));
+    let push = |array: &crate::gc::RuntimeHandle<'_>, value: f64| {
+        let grown = array
+            .with_mut_ptr::<ArrayHeader, _>(|array| crate::array::js_array_push_f64(array, value));
+        array.set_raw_mut_ptr(grown);
+    };
+    let has_getter = !JSValue::from_bits(value.to_bits()).is_handle()
+        && !super::super::accessor_descriptor_keys_for_obj(
+            (source.get_nanbox_u64() & crate::value::POINTER_MASK) as usize,
+        )
+        .is_empty();
     for i in 0..n {
-        let kv = crate::array::js_array_get(keys, i);
-        let key_f64 = f64::from_bits(kv.bits());
+        let step = crate::gc::RuntimeHandleScope::new();
+        let key = keys.with_const_ptr::<ArrayHeader, _>(|keys| crate::array::js_array_get(keys, i));
+        let key = step.root_nanbox_u64(key.bits());
         let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
-        let Some(name) = (unsafe { crate::string::js_string_key_bytes(kv, &mut scratch) }) else {
+        let name = unsafe {
+            crate::string::js_string_key_bytes(
+                JSValue::from_bits(key.get_nanbox_u64()),
+                &mut scratch,
+            )
+        };
+        let Some(name) = name.map(<[u8]>::to_vec) else {
             continue;
         };
-        let v = unsafe {
+        if has_getter
+            && !unsafe {
+                super::super::assign::own_property_is_enumerable(
+                    source.get_nanbox_f64(),
+                    key.get_nanbox_f64(),
+                )
+            }
+        {
+            continue;
+        }
+        let read = step.root_nanbox_f64(unsafe {
             crate::value::js_dynamic_object_get_property(
-                value,
+                source.get_nanbox_f64(),
                 name.as_ptr() as *const i8,
                 name.len(),
             )
-        };
+        });
         match what {
-            HandleEnum::Values => {
-                out = crate::array::js_array_push_f64(out, v);
-            }
+            HandleEnum::Values => push(&out, read.get_nanbox_f64()),
             HandleEnum::Entries => {
-                let mut pair = crate::array::js_array_alloc(2);
-                pair = crate::array::js_array_push_f64(pair, key_f64);
-                pair = crate::array::js_array_push_f64(pair, v);
-                out = crate::array::js_array_push_f64(
-                    out,
-                    f64::from_bits(JSValue::pointer(pair as *const u8).bits()),
-                );
+                let pair = step.root_raw_mut_ptr(crate::array::js_array_alloc(2));
+                push(&pair, key.get_nanbox_f64());
+                push(&pair, read.get_nanbox_f64());
+                let boxed = pair.with_mut_ptr::<ArrayHeader, _>(|pair| {
+                    crate::value::js_nanbox_pointer(pair as i64)
+                });
+                push(&out, boxed);
             }
         }
     }
-    out
+    out.with_mut_ptr::<ArrayHeader, _>(|out| out)
 }
 
 /// Tag-dispatching `Object.entries(value)` — see [`js_object_keys_value`].
@@ -1113,7 +1118,7 @@ pub extern "C" fn js_object_entries_value(value: f64) -> *mut ArrayHeader {
         // A native handle (HANDLE_TAG) — see `js_object_keys_value` / the
         // `Object.values` twin above (#6363).
         if crate::value::addr_class::is_handle_band(ptr) {
-            return handle_own_entries(value, HandleEnum::Entries);
+            return own_values_or_entries(value, HandleEnum::Entries);
         }
         if crate::typedarray_hook_slots::lookup_typed_array_kind(ptr).is_some() {
             return unsafe {
@@ -1126,7 +1131,7 @@ pub extern "C" fn js_object_entries_value(value: f64) -> *mut ArrayHeader {
             return js_closure_dynamic_entries(ptr);
         }
         if super::super::exotic_expando::exotic_expando_kind(ptr).is_some() {
-            return handle_own_entries(value, HandleEnum::Entries);
+            return own_values_or_entries(value, HandleEnum::Entries);
         }
         return js_object_entries(ptr as *const ObjectHeader);
     }

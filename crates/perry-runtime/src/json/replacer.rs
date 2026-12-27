@@ -348,11 +348,11 @@ pub(super) unsafe fn dispatch_pointer_with_replacer(
                 buf.push_str("null");
             }
         }
-        crate::gc::GC_TYPE_ERROR => {
+        kind if super::stringify_proxy::keeps_properties_in_bag(kind) => {
             // An Error is an ordinary object to JSON (#928: `{}` only when it
             // has no own enumerable property); its members are read through
             // internal operations, with the replacer applied to each.
-            super::stringify_proxy::stringify_error(
+            super::stringify_proxy::stringify_bagged(
                 replaced,
                 buf,
                 indent,
@@ -360,12 +360,6 @@ pub(super) unsafe fn dispatch_pointer_with_replacer(
                 super::stringify_proxy::Replacer::Function(replacer),
                 true,
             );
-        }
-        crate::gc::GC_TYPE_MAP | crate::gc::GC_TYPE_SET => {
-            // Map/Set have a non-ObjectHeader layout; Node serializes both
-            // as "{}". Must not reach the catch-all (segfault) — same fix as
-            // the plain-stringify paths in `stringify.rs`.
-            buf.push_str("{}");
         }
         _ => {
             // Untagged pointer: structural fallback (no replacer recursion is
@@ -979,8 +973,8 @@ pub(crate) unsafe fn stringify_value_pretty(
         // An Error's own enumerable properties (an fs error's `errno`/`code`/
         // `syscall`/`path`) and its `toJSON` are read through internal
         // operations, as in the compact walk.
-        if gc_obj_type(ptr) == crate::gc::GC_TYPE_ERROR {
-            super::stringify_proxy::stringify_error(
+        if super::stringify_proxy::keeps_properties_in_bag(gc_obj_type(ptr)) {
+            super::stringify_proxy::stringify_bagged(
                 value,
                 buf,
                 indent,
@@ -997,19 +991,6 @@ pub(crate) unsafe fn stringify_value_pretty(
         #[cfg(feature = "url-engine")]
         if crate::object::url_layout::is_url_object_shape(ptr as *mut crate::ObjectHeader) {
             super::stringify::write_url_href_json(ptr as *mut crate::ObjectHeader, buf);
-            return;
-        }
-        if matches!(
-            gc_obj_type(ptr),
-            crate::gc::GC_TYPE_MAP
-                | crate::gc::GC_TYPE_SET
-                // A Promise has no enumerable own properties either — Node emits `{}`.
-                // Perry's PromiseHeader is not an ObjectHeader, so the generic walk
-                // below read its slots as fields (it fell all the way through to the
-                // StringHeader fallback and emitted `""`).
-                | crate::gc::GC_TYPE_PROMISE
-        ) {
-            buf.push_str("{}");
             return;
         }
         // An empty object (incl. a class instance with no own fields — only

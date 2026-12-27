@@ -1,6 +1,6 @@
 //! Serialization through internal operations, never the object's storage:
-//! a Proxy (its traps) and an Error cell (own properties in the exotic
-//! property bag, not an ObjectHeader). SerializeJSONObject reads such an
+//! a Proxy (its traps) and an Error, a Map, a Set or a Promise (own properties in
+//! the exotic property bag, not an ObjectHeader). SerializeJSONObject reads such an
 //! object only through EnumerableOwnProperties / the PropertyList, [[Get]]
 //! and the toJSON lookup, in every mode (compact, indent, replacer function,
 //! property list).
@@ -45,10 +45,21 @@ pub(super) enum Replacer<'a> {
 enum Members {
     /// A Proxy: `ownKeys`/`getOwnPropertyDescriptor` and `get` traps.
     Proxy,
-    /// An Error cell (`GC_TYPE_ERROR`): own properties live in the exotic
+    /// An Error, a Map, a Set or a Promise: own properties live in the exotic
     /// property bag (`io_error::attach_fs_error_props`, user expandos);
     /// `name`/`message`/`toJSON` may be inherited.
-    Error,
+    Bag,
+}
+
+/// Is `obj_type` a cell whose members [`stringify_bagged`] reads?
+pub(super) fn keeps_properties_in_bag(obj_type: u8) -> bool {
+    matches!(
+        obj_type,
+        crate::gc::GC_TYPE_ERROR
+            | crate::gc::GC_TYPE_MAP
+            | crate::gc::GC_TYPE_SET
+            | crate::gc::GC_TYPE_PROMISE
+    )
 }
 
 /// Dispatch a proxy before the native-handle rejection in the ordinary walks.
@@ -76,11 +87,11 @@ pub(super) unsafe fn try_stringify(
     true
 }
 
-/// Serialize an Error cell (the caller read `GC_TYPE_ERROR` from its header):
-/// an ordinary object to JSON, whose own enumerable properties (an fs error's
+/// Serialize an Error, a Map, a Set or a Promise (the caller read its type from
+/// its header): an ordinary object to JSON, whose own enumerable properties (an fs error's
 /// `errno`/`code`/`syscall`/`path`, user expandos) and inherited `toJSON`
 /// are visible only through internal operations.
-pub(super) unsafe fn stringify_error(
+pub(super) unsafe fn stringify_bagged(
     value: f64,
     buf: &mut String,
     indent: &str,
@@ -88,15 +99,7 @@ pub(super) unsafe fn stringify_error(
     replacer: Replacer<'_>,
     prepared: bool,
 ) {
-    stringify_members(
-        value,
-        Members::Error,
-        buf,
-        indent,
-        depth,
-        replacer,
-        prepared,
-    );
+    stringify_members(value, Members::Bag, buf, indent, depth, replacer, prepared);
 }
 
 unsafe fn stringify_members(
@@ -169,15 +172,17 @@ unsafe fn stringify_members(
                     keys.push(nanbox_string_f64(key));
                 }
             }
-            _ if members == Members::Error => {
+            _ if members == Members::Bag => {
                 // EnumerableOwnProperties: the same enumeration `Object.keys`
-                // reads on an error, snapshotted before any value Get.
-                // The Error's address, read from its root at the call.
-                let names = crate::object::exotic_expando::exotic_own_keys(
-                    crate::object::exotic_expando::ExoticKind::Error,
-                    (receiver.get_nanbox_f64().to_bits() & POINTER_MASK) as usize,
-                    true,
-                );
+                // reads on the value, snapshotted before any value Get.
+                // The value's address, read from its root at the call.
+                let names = crate::object::exotic_expando::exotic_expando_kind_of_value(
+                    receiver.get_nanbox_f64(),
+                )
+                .map(|(addr, kind)| {
+                    crate::object::exotic_expando::exotic_own_keys(kind, addr, true)
+                })
+                .unwrap_or_default();
                 for name in names {
                     let key = crate::js_string_from_bytes(name.as_ptr(), name.len() as u32);
                     keys.push(nanbox_string_f64(key));
@@ -215,7 +220,7 @@ unsafe fn stringify_members(
             Members::Proxy => {
                 crate::proxy_hooks::proxy_get(receiver.get_nanbox_f64(), key.get_nanbox_f64())
             }
-            Members::Error => crate::proxy::js_reflect_get(
+            Members::Bag => crate::proxy::js_reflect_get(
                 receiver.get_nanbox_f64(),
                 key.get_nanbox_f64(),
                 receiver.get_nanbox_f64(),

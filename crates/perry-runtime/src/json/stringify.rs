@@ -298,11 +298,11 @@ pub(crate) unsafe fn object_get_to_json(ptr: *const u8) -> ToJson<*const u8> {
     // guard the replacer path already applies before calling this helper.
     let recv = f64::from_bits(make_pointer_bits(ptr));
     let is_proxy = crate::proxy_hooks::proxy_is_proxy(recv) != 0;
-    // An Error cell is an ordinary object to JSON: its own or inherited
-    // `toJSON` resolves through [[Get]] below, as a proxy's does.
-    let is_error = !is_proxy && gc_obj_type(ptr) == crate::gc::GC_TYPE_ERROR;
+    // An Error, a Map, a Set and a Promise are ordinary objects to JSON: an own
+    // or inherited `toJSON` resolves through [[Get]] below, as a proxy's does.
+    let is_bagged = !is_proxy && super::stringify_proxy::keeps_properties_in_bag(gc_obj_type(ptr));
     if !is_proxy
-        && !is_error
+        && !is_bagged
         && (crate::gc_type_is_not_object!(gc_obj_type(ptr))
             || crate::buffer::is_registered_buffer(ptr as usize))
     {
@@ -313,7 +313,7 @@ pub(crate) unsafe fn object_get_to_json(ptr: *const u8) -> ToJson<*const u8> {
     // `js_object_get_field_by_name` dispatch (whose miss path recursively
     // re-enters itself through the subclass/prototype fallbacks) and all the
     // per-probe allocations below. It reads ObjectHeader storage.
-    if !is_proxy && !is_error && to_json_definitely_absent(ptr) {
+    if !is_proxy && !is_bagged && to_json_definitely_absent(ptr) {
         return ToJson::Absent(ptr);
     }
     // `js_object_get_field_by_name` expects a raw (masked) heap pointer for the
@@ -701,7 +701,7 @@ pub(crate) unsafe fn stringify_value(value: f64, type_hint: u32, buf: &mut Strin
                     buf.push_str("null");
                 }
             }
-            crate::gc::GC_TYPE_ERROR => {
+            kind if super::stringify_proxy::keeps_properties_in_bag(kind) => {
                 // Issue #928: Built-in Error objects (and subclasses like
                 // TypeError) have a dedicated `ErrorHeader` layout — not the
                 // JSObject keys/values layout — so they must never reach
@@ -720,8 +720,8 @@ pub(crate) unsafe fn stringify_value(value: f64, type_hint: u32, buf: &mut Strin
                 // Hardcoding "{}" silently dropped every one of those, so any
                 // code that logs a caught error as JSON lost its whole payload.
                 // Its members are read through internal operations
-                // (`stringify_proxy::stringify_error`), as in every mode.
-                super::stringify_proxy::stringify_error(
+                // (`stringify_proxy::stringify_bagged`), as in every mode.
+                super::stringify_proxy::stringify_bagged(
                     value,
                     buf,
                     "",
@@ -729,21 +729,6 @@ pub(crate) unsafe fn stringify_value(value: f64, type_hint: u32, buf: &mut Strin
                     super::stringify_proxy::Replacer::None,
                     false,
                 );
-            }
-            crate::gc::GC_TYPE_MAP | crate::gc::GC_TYPE_SET => {
-                // Map/Set have a `{size, capacity, entries/elements}` header,
-                // NOT the JSObject keys/values layout — routing them through
-                // the catch-all `is_object_pointer` path derefs their internals
-                // as a `keys_array` pointer and segfaults. Node serializes both
-                // as "{}" (their contents aren't enumerable own props).
-                buf.push_str("{}");
-            }
-            // A Promise has no enumerable own properties — Node emits "{}". Its
-            // `PromiseHeader` is not the JSObject keys/values layout, so falling
-            // through to the structural heuristics below read its slots as a
-            // StringHeader and emitted `""`.
-            crate::gc::GC_TYPE_PROMISE => {
-                buf.push_str("{}");
             }
             _ => {
                 // Unknown/untagged pointer: fall back to the structural
@@ -951,9 +936,9 @@ pub(crate) unsafe fn stringify_value_depth(
                     buf.push_str("null");
                 }
             }
-            crate::gc::GC_TYPE_ERROR => {
+            kind if super::stringify_proxy::keeps_properties_in_bag(kind) => {
                 // Issue #928: see the matching branch in `stringify_value`.
-                super::stringify_proxy::stringify_error(
+                super::stringify_proxy::stringify_bagged(
                     value,
                     buf,
                     "",
@@ -961,18 +946,6 @@ pub(crate) unsafe fn stringify_value_depth(
                     super::stringify_proxy::Replacer::None,
                     false,
                 );
-            }
-            crate::gc::GC_TYPE_MAP | crate::gc::GC_TYPE_SET => {
-                // See the matching branch in `stringify_value` — Map/Set
-                // serialize as "{}" and must not reach the object catch-all.
-                buf.push_str("{}");
-            }
-            // A Promise has no enumerable own properties — Node emits "{}". Its
-            // `PromiseHeader` is not the JSObject keys/values layout, so falling
-            // through to the structural heuristics below read its slots as a
-            // StringHeader and emitted `""`.
-            crate::gc::GC_TYPE_PROMISE => {
-                buf.push_str("{}");
             }
             _ => {
                 if is_object_pointer(ptr) {
