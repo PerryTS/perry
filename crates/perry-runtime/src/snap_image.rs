@@ -1325,14 +1325,7 @@ pub(crate) unsafe fn ext_slot_traced(h: usize, slots: &[(u32, Val)]) -> Option<u
     let mut visited: Vec<usize> = Vec::new();
     // SAFETY: the caller passes a live cell; the slots are only read.
     unsafe {
-        crate::gc::image_cells::visit_cell_slots_raw(
-            h as *mut crate::gc::GcHeader,
-            &mut |slot, _, own| {
-                if own {
-                    visited.push(slot.wrapping_sub(h));
-                }
-            },
-        );
+        crate::gc::image_cells::visit_own_slots(h, |off, _| visited.push(off));
     }
     slots
         .iter()

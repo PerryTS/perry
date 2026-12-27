@@ -244,24 +244,22 @@ impl Verify {
         let mut out = Vec::new();
         // SAFETY: a live cell (an image cell or one the inits just built).
         unsafe {
-            crate::gc::image_cells::visit_cell_slots_raw(
-                header as *mut crate::gc::GcHeader,
-                &mut |slot, bits, own| {
-                    if own {
-                        out.push((slot.wrapping_sub(header), bits));
-                    }
-                },
-            );
+            crate::gc::image_cells::visit_own_slots(header, |off, bits| out.push((off, bits)));
         }
         out.sort_unstable();
         out
     }
 
     fn cell(&mut self, path: &str, ai: usize, af: usize) {
-        use crate::gc::{GC_HEADER_SIZE, GcHeader};
+        use crate::gc::{GC_HEADER_SIZE, header_from_trusted_user_ptr};
         let (hi, hf) = (ai - GC_HEADER_SIZE, af - GC_HEADER_SIZE);
         // SAFETY: both are cell user addresses (see `word`).
-        let (gi, gf) = unsafe { (&*(hi as *const GcHeader), &*(hf as *const GcHeader)) };
+        let (gi, gf) = unsafe {
+            (
+                &*header_from_trusted_user_ptr(ai as *const u8),
+                &*header_from_trusted_user_ptr(af as *const u8),
+            )
+        };
         // The runtime's own recognizers must read the attached image cell as
         // they read the fresh one: an image cell lives outside the heap, and a
         // recognizer that proves a cell by its allocator would not see it.

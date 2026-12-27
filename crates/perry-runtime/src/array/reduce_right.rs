@@ -91,14 +91,16 @@ pub extern "C" fn js_array_reduce_right(
                     continue;
                 };
                 // Spec callback `(accumulator, currentValue, currentIndex, array)`.
-                let next = cb_site.call(
-                    cb_handle.get_raw_const_ptr::<ClosureHeader>(),
-                    crate::closure::plain_call_receiver(),
-                    acc_rooted.get_nanbox_f64(),
-                    element,
-                    i as f64,
-                    array.receiver(),
-                );
+                let next = cb_handle.with_const_ptr(|cb: *const ClosureHeader| {
+                    cb_site.call(
+                        cb,
+                        crate::closure::plain_call_receiver(),
+                        acc_rooted.get_nanbox_f64(),
+                        element,
+                        i as f64,
+                        array.receiver(),
+                    )
+                });
                 acc_rooted.set_nanbox_f64(next);
             }
         }

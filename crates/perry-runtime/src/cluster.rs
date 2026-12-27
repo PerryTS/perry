@@ -1091,10 +1091,9 @@ fn copy_object_fields(src: f64, dst: f64) {
         return;
     }
     let keys = scope.root_raw_mut_ptr(keys);
-    let n = crate::array::js_array_length(keys.get_raw_mut_ptr::<crate::array::ArrayHeader>());
+    let n = keys.with_const_ptr(|p| crate::array::js_array_length(p));
     for i in 0..n {
-        let key_val =
-            crate::array::js_array_get_f64(keys.get_raw_mut_ptr::<crate::array::ArrayHeader>(), i);
+        let key_val = keys.with_const_ptr(|p| crate::array::js_array_get_f64(p, i));
         let Some(name) = value_to_string(key_val) else {
             continue;
         };

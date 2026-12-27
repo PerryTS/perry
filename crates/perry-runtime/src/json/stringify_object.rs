@@ -561,7 +561,7 @@ unsafe fn stringify_object_walk(
     }
     let ptr = if to_json_possible && !to_json_resolved {
         *global_proof = false;
-        match object_get_to_json(obj_handle.get_raw_const_ptr::<u8>()) {
+        match obj_handle.with_const_ptr(|p| object_get_to_json(p)) {
             ToJson::Called(to_json_val) => {
                 if depth > MAX_FAST_DEPTH {
                     STRINGIFY_STACK.with(|s| s.borrow_mut().pop());

@@ -1736,8 +1736,7 @@ pub extern "C" fn js_set_to_array(set: *const SetHeader) -> *mut crate::array::A
     let scope = crate::gc::RuntimeHandleScope::new();
     let set_handle = scope.root_raw_const_ptr(set);
     unsafe {
-        let set = set_handle.get_raw_const_ptr::<SetHeader>();
-        let size = (*set).size as usize;
+        let size = set_handle.with_const_ptr(|set: *const SetHeader| (*set).size as usize);
         let array = crate::array::js_array_alloc(size as u32);
         let result_handle = scope.root_raw_mut_ptr(array);
         maybe_force_helper_gc_for_test();

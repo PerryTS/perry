@@ -805,7 +805,7 @@ unsafe fn gc_pointer_and_type_from_value(value: f64) -> Option<(*const u8, u8)> 
         // Number (a denormal, or +0), not a raw pointer.
         return None;
     };
-    if ptr.is_null() || (ptr as usize) < crate::gc::GC_HEADER_SIZE + 0x1000 {
+    if !crate::value::addr_class::is_plausible_heap_addr(ptr as usize) {
         return None;
     }
     let addr = ptr as usize;
@@ -816,9 +816,6 @@ unsafe fn gc_pointer_and_type_from_value(value: f64) -> Option<(*const u8, u8)> 
     }
     if crate::typedarray_hook_slots::lookup_typed_array_kind(addr).is_some() {
         return Some((ptr, crate::gc::GC_TYPE_TYPED_ARRAY));
-    }
-    if !is_valid_obj_ptr(ptr as *const u8) {
-        return None;
     }
     // #7850. Read the `GcHeader` first: it already records the kind that the side-registry
     // probes look for. `is_registered_symbol` in particular takes a process-global `Mutex` plus a
@@ -847,8 +844,7 @@ unsafe fn gc_pointer_and_type_from_value(value: f64) -> Option<(*const u8, u8)> 
     {
         return None;
     }
-    let gc_header = (ptr as *const u8).sub(crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader;
-    let obj_type = (*gc_header).obj_type;
+    let obj_type = crate::value::addr_class::try_read_gc_header_known_plausible(addr)?.obj_type;
     let excluded = match obj_type {
         crate::gc::GC_TYPE_SET => crate::set::is_registered_set(addr),
         crate::gc::GC_TYPE_MAP => crate::map::is_registered_map(addr),

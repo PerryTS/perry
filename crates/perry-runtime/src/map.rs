@@ -2942,9 +2942,10 @@ pub extern "C" fn js_map_entries(map: *const MapHeader) -> *mut crate::array::Ar
             // Write the NaN-boxed pair pointer directly into the outer
             // array's element slot — no push.
             let pair_boxed = crate::value::js_nanbox_pointer(pair as i64);
-            let result = result_handle.get_raw_mut_ptr::<crate::array::ArrayHeader>();
             // GC_STORE_AUDIT(BARRIERED): outer entries array slot uses the shared array slot-store helper.
-            crate::array::store_array_slot(result, i, pair_boxed.to_bits());
+            result_handle.with_mut_ptr(|result| {
+                crate::array::store_array_slot(result, i, pair_boxed.to_bits())
+            });
         }
         let result = result_handle.get_raw_mut_ptr::<crate::array::ArrayHeader>();
         crate::array::rebuild_array_layout_exact(result);

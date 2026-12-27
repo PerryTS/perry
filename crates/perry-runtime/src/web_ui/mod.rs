@@ -108,7 +108,7 @@ trait Host {
 
 /// Lends the bytes of a guest string to `write`, unless the pointer is null.
 fn with_text(text: &gc::RuntimeHandle<'_>, write: impl FnOnce(&[u8])) {
-    if text.get_raw_const_ptr::<StringHeader>().is_null() {
+    if text.with_const_ptr(|p: *const StringHeader| p.is_null()) {
         return;
     }
     // SAFETY: every `write` here is a host call, which cannot reenter the guest.

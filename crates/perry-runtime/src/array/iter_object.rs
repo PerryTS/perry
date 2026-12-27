@@ -212,15 +212,8 @@ pub fn arguments_values_iter(obj: *const ObjectHeader) -> f64 {
 // `unbox_to_i64`) and return the RAW iterator-object pointer as i64; the
 // caller NaN-boxes it via `nanbox_pointer_inline`.
 
-/// GcHeader `obj_type` byte for a receiver, or 0 if the pointer is too low to
-/// carry a header. Mirrors `flat_clone::receiver_gc_type` (that fn is private).
 unsafe fn receiver_obj_type(arr: *const ArrayHeader) -> u8 {
-    let addr = arr as usize;
-    if addr < crate::gc::GC_HEADER_SIZE + 0x1000 {
-        return 0;
-    }
-    let gc_header = (addr - crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader;
-    (*gc_header).obj_type
+    crate::value::addr_class::try_read_gc_header(arr as usize).map_or(0, |h| h.obj_type)
 }
 
 unsafe fn fs_dir_entries_iter_obj(arr: *const ArrayHeader, kind: i32) -> Option<i64> {
