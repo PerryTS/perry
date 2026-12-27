@@ -375,6 +375,12 @@ pub(super) fn optimize_and_emit(
         None => optimization_pipeline(opt),
     };
     let optimize_started = std::time::Instant::now();
+    if !fast_compile && super::small_functions::mark(module) {
+        let pass = super::small_functions::PASS;
+        module
+            .run_passes(pass, &tm, PassBuilderOptions::create())
+            .map_err(|e| anyhow!("pass `{pass}` failed:\n{}", e.to_string()))?;
+    }
     module
         .run_passes(pipeline, &tm, PassBuilderOptions::create())
         .map_err(|e| anyhow!("pass pipeline `{pipeline}` failed:\n{}", e.to_string()))?;
