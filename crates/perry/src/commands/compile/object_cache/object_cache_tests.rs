@@ -394,15 +394,6 @@ fn key_stable_for_nested_type_hashmap_order() {
 
     let mut a = empty_opts();
     let mut b = empty_opts();
-    std::sync::Arc::make_mut(&mut a.type_aliases).insert("RecordRow".into(), type_a.clone());
-    std::sync::Arc::make_mut(&mut b.type_aliases).insert("RecordRow".into(), type_b.clone());
-    assert_eq!(
-        compute_object_cache_key(&a, 1, "0.5.156"),
-        compute_object_cache_key(&b, 1, "0.5.156")
-    );
-
-    a = empty_opts();
-    b = empty_opts();
     a.imported_func_return_types
         .insert("loadRecord".into(), type_a.clone());
     b.imported_func_return_types

@@ -139,6 +139,9 @@ pub use native_routing::{
 };
 pub mod opt_report;
 pub mod read_log;
+
+mod program_names;
+pub use program_names::TypeAliases;
 pub(crate) mod root_reload;
 pub mod rooting;
 pub mod runtime_decls;

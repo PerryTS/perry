@@ -1250,18 +1250,6 @@ fn compute_object_cache_key_with_env(
         );
     }
 
-    // Type aliases (HashMap — MUST sort).
-    {
-        let mut v: Vec<(&String, &perry_hir::types::Type)> = opts.type_aliases.iter().collect();
-        v.sort_by(|a, b| a.0.cmp(b.0));
-        let s = v
-            .iter()
-            .map(|(k, vv)| format!("{}={}", k, stable_type_key(vv)))
-            .collect::<Vec<_>>()
-            .join(",");
-        h.field("type_aliases", &s);
-    }
-
     // i18n snapshot — tuple of ordered Vecs + counts, no map involved.
     // Only the entry module embeds this, but hash it unconditionally so
     // a mis-flagged non-entry module can't collide with an entry one.
