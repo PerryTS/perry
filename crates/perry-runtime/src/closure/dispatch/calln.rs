@@ -93,14 +93,30 @@ macro_rules! native_bound_call {
     };
 }
 
+/// The absent arguments the per-arity entry passes to a builtin's body.
+const PADDED_ARGS: u32 = 2;
+
+/// Is `info` the record of a runtime builtin with fixed parameters that a call
+/// of `argc` arguments fills with at most [`PADDED_ARGS`] absent ones? The
+/// entry enters its body at once, after the stack check that body has not. A
+/// bound value's record and a body that collects its arguments are neither.
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+#[inline(always)]
+fn enters_builtin_body(info: &crate::closure::JsFunctionInfo, argc: u32) -> bool {
+    info.flags & (crate::closure::FN_BUILTIN | crate::closure::FN_REST_MASK)
+        == crate::closure::FN_BUILTIN
+        && u32::from(info.params) <= argc + PADDED_ARGS
+}
+
 /// Define the per-arity entry `js_closure_call{N}`.
 ///
 /// Where the target has guaranteed tail calls, a plain body is reached with
 /// `become`: one validation, one compare of the body's `plain_params`, then a
 /// jump with the caller's argument registers untouched, so the entry leaves
 /// no frame behind and the body returns straight to the compiled caller.
-/// Other compiled calls enter the callee's argument-vector entry. Legacy and
-/// bound values jump to the out-of-line ladder (`$slow`), which routes them
+/// Other compiled calls enter the callee's argument-vector entry. A builtin
+/// with fixed parameters is entered here ([`enters_builtin_body`]). Bound
+/// values and the rest jump to the out-of-line ladder (`$slow`), which routes them
 /// exactly as [`closure_call_dispatch!`] does. wasm keeps the call: its
 /// `return_call` needs a target feature perry does not enable.
 ///
@@ -135,6 +151,14 @@ macro_rules! closure_call_entry {
                 }
                 if let Some(entry) = info.call_entry() {
                     return unsafe { crate::closure::body_call::call_entry_cells(closure, entry, this, &[$(std::cell::UnsafeCell::new($a)),*]) };
+                }
+                if enters_builtin_body(info, $n) {
+                    crate::stack_guard::check_native_stack();
+                    let absent = f64::from_bits(crate::value::TAG_UNDEFINED);
+                    // SAFETY: a fixed-parameter body of the live function
+                    // object `closure`, which reads no argument past the ones
+                    // passed here.
+                    return unsafe { crate::closure::body_call::js_body_call!(info.code, closure, this $(, $a)*, absent, absent) };
                 }
                 become $slow(closure, this $(, $a)*)
             }
@@ -388,6 +412,48 @@ mod plain_call_tests {
             unsafe { dispatch_body_slice(closure, info, undefined, &[3.0; 2048]) },
             3.0
         );
+    }
+
+    /// A builtin with fixed parameters is entered with `undefined` for the
+    /// parameters the call leaves out; one that misses more than the entry pads
+    /// takes the ladder, which answers the same.
+    #[test]
+    fn a_builtin_body_reads_undefined_past_the_arguments() {
+        extern "C" fn count_present(
+            _: *const crate::closure::ClosureHeader,
+            _: crate::closure::JsThis,
+            a: f64,
+            b: f64,
+            c: f64,
+        ) -> f64 {
+            [a, b, c]
+                .iter()
+                .filter(|v| v.to_bits() != crate::value::TAG_UNDEFINED)
+                .count() as f64
+        }
+        let info = crate::fn_info!(count_present, 3; with_flags(crate::closure::FN_BUILTIN));
+        let closure = crate::closure::js_closure_alloc(info, 0);
+        let this = crate::closure::plain_call_receiver();
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+        assert_eq!(
+            [0, 1, 2, 3, 4].map(|argc| enters_builtin_body(unsafe { &*info }, argc)),
+            [false, true, true, true, true]
+        );
+        assert_eq!(js_closure_call0(closure, this), 0.0);
+        assert_eq!(js_closure_call1(closure, this, 1.0), 1.0);
+        assert_eq!(js_closure_call2(closure, this, 1.0, 1.0), 2.0);
+        assert_eq!(js_closure_call3(closure, this, 1.0, 1.0, 1.0), 3.0);
+        assert_eq!(js_closure_call4(closure, this, 1.0, 1.0, 1.0, 1.0), 3.0);
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+        for info in [
+            &crate::closure::BOUND_FUNCTION_INFO,
+            &crate::closure::BOUND_METHOD_INFO,
+            unsafe {
+                &*crate::fn_info!(count_present, 3; with_rest(2), with_flags(crate::closure::FN_BUILTIN))
+            },
+        ] {
+            assert!(!enters_builtin_body(info, 16));
+        }
     }
 
     /// Only a compiled body is plain: a bound value, a body with a rest kind
