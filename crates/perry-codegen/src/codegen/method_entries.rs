@@ -506,7 +506,11 @@ mod tests {
             "function make(k: string) { class C { #v = 1; cap() { return k; } both() { return k + this.#v; } none(d = k) { return d; } } return C; } make(\"a\"); make(\"b\");",
             "captures.ts").unwrap();
         let hir = perry_hir::lower_module(&ast, "captures.ts", "captures.ts").unwrap();
-        let class = hir.classes.iter().find(|c| c.name.starts_with('C')).unwrap();
+        let class = hir
+            .classes
+            .iter()
+            .find(|c| c.name.starts_with('C'))
+            .unwrap();
         let method = |name: &str| class.methods.iter().find(|m| m.name == name).unwrap();
         let reads = |name| {
             let m = method(name);

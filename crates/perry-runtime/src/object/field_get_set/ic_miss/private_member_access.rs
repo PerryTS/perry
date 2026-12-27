@@ -642,8 +642,7 @@ static KEEP_PRIVATE_LEXICAL_CAPTURE: extern "C" fn(f64, i32) -> f64 =
     js_private_lexical_brand_capture;
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]
-static KEEP_PRIVATE_LEXICAL_PUSH: extern "C" fn(f64, f64) -> f64 =
-    js_private_lexical_brand_push;
+static KEEP_PRIVATE_LEXICAL_PUSH: extern "C" fn(f64, f64) -> f64 = js_private_lexical_brand_push;
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]
 static KEEP_PRIVATE_LEXICAL_POP: extern "C" fn() -> f64 = js_private_lexical_brand_pop;
