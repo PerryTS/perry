@@ -499,9 +499,11 @@ pub extern "C" fn js_native_memory_fill_u32(view_raw: u64, value: f64) {
             Some(KIND_UINT32),
             b"NativeMemory.fillU32 expects a Uint32Array view",
         );
+        // The conversion can run a `valueOf` that detaches or shrinks the
+        // buffer, so the bytes are read after it.
+        let value = jsvalue_to_f64(value) as i64 as u32;
         let (data, len) = typed_array_raw_bytes_mut(view);
         let word_count = len / std::mem::size_of::<u32>();
-        let value = jsvalue_to_f64(value) as i64 as u32;
         for i in 0..word_count {
             *(data as *mut u32).add(i) = value;
         }

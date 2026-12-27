@@ -385,7 +385,9 @@ pub extern "C" fn js_array_indexOf_jsvalue(
             Some(s) => s as i32,
             None => return -1,
         };
-        for i in start..len {
+        // An index that the conversion took from the array fails HasProperty.
+        let live = unsafe { crate::typedarray_hook_slots::element_length(ta) } as i32;
+        for i in start..len.min(live) {
             if crate::value::js_jsvalue_equals(
                 crate::typedarray_hook_slots::js_typed_array_get(ta, i),
                 value.get_nanbox_f64(),
@@ -493,7 +495,9 @@ pub extern "C" fn js_array_last_index_of_jsvalue(
                 return -1;
             }
         };
-        let mut i = start;
+        // An index that the conversion took from the array fails HasProperty.
+        let live = unsafe { crate::typedarray_hook_slots::element_length(ta) } as i64;
+        let mut i = start.min(live - 1);
         while i >= 0 {
             if crate::value::js_jsvalue_equals(
                 crate::typedarray_hook_slots::js_typed_array_get(ta, i as i32),

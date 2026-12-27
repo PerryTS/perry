@@ -384,6 +384,32 @@ fn a_value_of_that_detaches_or_shrinks_is_seen_by_the_bound() {
 }
 
 #[test]
+fn native_memory_fill_writes_only_what_the_conversion_left() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    let scope = RuntimeHandleScope::new();
+    let value = value_with_mutating_value_of(&scope);
+    let buf = crate::buffer::alloc_resizable_array_buffer(16, 16) as usize;
+    let view = crate::typedarray_view::js_typed_array_view(
+        crate::typedarray::KIND_UINT32 as i32,
+        crate::value::js_nanbox_pointer(buf as i64),
+        0.0,
+        f64::from_bits(crate::value::TAG_UNDEFINED),
+    );
+    MUTATED_CELL.with(|c| c.set(buf));
+    MUTATE_ON_VALUE_OF.with(|m| {
+        m.set(Some(|| {
+            crate::buffer::array_buffer_resize(MUTATED_CELL.with(Cell::get), &[8.0]);
+        }))
+    });
+    crate::typedarray::js_native_memory_fill_u32(view as u64, value.get_nanbox_f64());
+    MUTATE_ON_VALUE_OF.with(|m| m.set(None));
+    let words = unsafe {
+        std::slice::from_raw_parts(crate::buffer::store::owner_data(buf) as *const u32, 4)
+    };
+    assert_eq!(words, [9, 9, 0, 0]);
+}
+
+#[test]
 fn a_collection_between_two_element_stores_moves_nothing_the_witness_names() {
     // A moving collection inside the first store's valueOf: the cell is
     // rooted across the conversion and admitted again at its post-collection
