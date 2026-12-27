@@ -1,0 +1,1 @@
+- Compiling large programs is cheaper: the passes after the module walk resolve each exported name and each re-export chain once instead of scanning every module's tables again.
