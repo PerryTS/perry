@@ -1663,6 +1663,9 @@ pub struct CompilationContext {
     pub(crate) pass_results: Option<std::sync::Arc<super::pass_results::KeptPasses>>,
     /// Which program the walks of a session came to.
     pub(crate) walked: Option<super::collect_modules::record::Walked>,
+    /// The identities of the final modules, once the HIR is final and where
+    /// this build keeps results.
+    pub(crate) final_identities: super::pass_results::Identities,
     /// #5247 (CJS-wrap coordinate skew): for each CommonJS module rewritten by
     /// `cjs_wrap::wrap_commonjs_for_target`, the final wrapped source
     /// text plus the number of newline characters the injected wrapper prefix
@@ -2018,6 +2021,7 @@ impl CompilationContext {
             unit_names: None,
             pass_results: None,
             walked: None,
+            final_identities: Default::default(),
             cjs_wrap_debug_sources: HashMap::new(),
             cjs_require_diagnostics: true,
             debug_symbols: false,
