@@ -1020,13 +1020,21 @@ pub(crate) fn collect_written_suspended_loop_captures(
     collect_assigned_ids(body, &mut assigned);
     mutably_captured.retain(|id| assigned.contains(id));
 
+    let loop_scoped = loop_scoped_ids(body, outer);
     let mut out = HashSet::new();
-    scan_written_loops(
-        body,
-        &loop_scoped_ids(body, outer),
-        &mutably_captured,
-        &mut out,
-    );
+    scan_written_loops(body, &loop_scoped, &mutably_captured, &mut out);
+
+    // The same holds for a binding that starts each iteration in its dead zone
+    // and has no declaration of its own per iteration, such as a `case`'s
+    // `const` that another `case` reads: the activation's box would keep the
+    // value of an earlier iteration.
+    let mut dead_zones = HashSet::new();
+    collect_suspended_loop_dead_zones(body, false, &mut dead_zones);
+    if !dead_zones.is_empty() {
+        let per_iteration = collect_per_iteration_ids(body, outer);
+        dead_zones.retain(|id| loop_scoped.contains(id) && !per_iteration.contains(id));
+        out.extend(dead_zones);
+    }
 
     // The fallback of a `with` assignment names its local, not an element of it:
     // such a binding keeps its shared box.
@@ -1036,6 +1044,19 @@ pub(crate) fn collect_written_suspended_loop_captures(
         out.retain(|id| !fallbacks.contains(id));
     }
     out
+}
+
+/// Ids a `PreallocateTdzBoxes` seeds inside a loop that suspends.
+fn collect_suspended_loop_dead_zones(stmts: &[Stmt], suspends: bool, out: &mut HashSet<LocalId>) {
+    for s in stmts {
+        if let (Stmt::PreallocateTdzBoxes(ids), true) = (s, suspends) {
+            out.extend(ids);
+        }
+        let suspends = suspends || as_loop(s).is_some_and(loop_contains_suspend);
+        each_child_stmt_list(s, &mut |list| {
+            collect_suspended_loop_dead_zones(list, suspends, out)
+        });
+    }
 }
 
 /// The local a `with` assignment falls back to.
@@ -2486,6 +2507,50 @@ mod tests {
         assert_eq!(cells(&[]), HashSet::from([X]));
         // `var x` that redeclares a parameter.
         assert!(cells(&[X]).is_empty());
+    }
+
+    /// `while (true) { yield; switch (..) { case 0: const x = 1; default: x } }`:
+    /// no suspend stands between the dead zone and the read, but the next
+    /// iteration reads `x` without its declaration.
+    #[test]
+    fn a_dead_zone_that_another_branch_reads_restarts_in_a_loop_that_suspends() {
+        let declare = || Stmt::Let {
+            lexical: true,
+            byte_offset: 0,
+            id: X,
+            name: "x".into(),
+            ty: Type::Any,
+            mutable: false,
+            init: Some(Expr::Integer(1)),
+        };
+        let suspend = || {
+            Stmt::Expr(Expr::Yield {
+                value: None,
+                delegate: false,
+                byte_offset: 0,
+            })
+        };
+        let cells = |body: Vec<Stmt>| {
+            let body = vec![Stmt::While {
+                condition: Expr::Bool(true),
+                body,
+            }];
+            collect_written_suspended_loop_captures(&body, &HashSet::new())
+        };
+        let branches = || Stmt::If {
+            condition: Expr::GlobalGet(0),
+            then_branch: vec![declare()],
+            else_branch: Some(vec![Stmt::Expr(read_x())]),
+        };
+        let seed = || Stmt::PreallocateTdzBoxes(vec![X]);
+        assert_eq!(
+            cells(vec![suspend(), seed(), branches()]),
+            HashSet::from([X])
+        );
+        // The box of a loop in one state is made by each iteration.
+        assert!(cells(vec![seed(), branches()]).is_empty());
+        // So is the box of a declaration that dominates its reads.
+        assert!(cells(vec![suspend(), seed(), declare(), Stmt::Expr(read_x())]).is_empty());
     }
 
     #[test]
