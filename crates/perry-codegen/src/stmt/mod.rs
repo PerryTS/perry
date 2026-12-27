@@ -35,6 +35,8 @@ mod const_array_walk;
 #[cfg(test)]
 mod const_array_walk_tests;
 #[cfg(test)]
+mod constant_loop_read_tests;
+#[cfg(test)]
 mod contents_stable_ir_tests;
 mod counter_range;
 pub(crate) mod eh_actions;

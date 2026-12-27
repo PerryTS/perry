@@ -724,7 +724,9 @@ fn numeric_function<'a>(
     }
     let id = match callee {
         Expr::FuncRef(id) => *id,
-        Expr::LocalGet(id) => {
+        // The region does not read the variable: a read that can throw keeps
+        // the original loop.
+        Expr::LocalGet(id) if !ctx.strings.tdz_seeded.contains(id) => {
             let bodies = ctx.wpfacts.local_bodies.get(id)?;
             if bodies.len() != 1 || bodies[0].closure {
                 return None;
@@ -794,6 +796,10 @@ fn static_interval(ctx: &FnCtx<'_>, p: &Plan, e: &Expr, bound: i64) -> Option<(i
         return Some(w);
     }
     if let Expr::LocalGet(id) = e {
+        // A fixed nested bound is not read: a read that can throw has none.
+        if ctx.strings.tdz_seeded.contains(id) {
+            return None;
+        }
         if *id == p.counter {
             return Some((0, bound.saturating_sub(1)));
         }
