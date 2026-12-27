@@ -609,3 +609,25 @@ fn a_checked_delete_keeps_its_member_operand_under_the_check() {
         dbg(&vec![ret(guarded(X, "x", del))])
     );
 }
+
+#[test]
+fn only_a_sequence_that_loses_its_check_is_unwrapped() {
+    let mut module = Module::new("m.ts");
+    let one_step = Stmt::Expr(Expr::Sequence(vec![Expr::Integer(7)]));
+    let access = call(Expr::LocalGet(Y));
+    module.functions = vec![function(
+        1,
+        "f",
+        vec![one_step.clone(), ret(guarded(X, "x", access.clone()))],
+    )];
+    module.init = vec![
+        let_stmt(X, "x", Expr::Integer(1)),
+        let_stmt(Y, "y", Expr::Integer(2)),
+        Stmt::Expr(call(Expr::FuncRef(1))),
+    ];
+    run(&mut module, false);
+    assert_eq!(
+        dbg(&module.functions[0].body),
+        dbg(&vec![one_step, ret(access)])
+    );
+}
