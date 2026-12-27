@@ -12,8 +12,7 @@ mod proto_chain;
 mod read_cold;
 pub(crate) use keyed::js_array_set_index_or_string_with_strictness;
 pub use keyed::{
-    js_array_get_index_or_string, js_array_set_index_or_string,
-    js_array_set_index_or_string_strict, js_array_set_string_key,
+    js_array_get_index_or_string, js_array_set_index_or_string, js_array_set_string_key,
 };
 use proto_chain::array_oob_prototype_get;
 pub(crate) use proto_chain::{

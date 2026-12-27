@@ -193,12 +193,6 @@ pub fn stats_line() -> String {
     )
 }
 
-/// Tunnels established on this thread. The liveness assertion for the proxy
-/// path: a green proxy fixture with this at zero went direct.
-pub fn tunnels_total() -> u64 {
-    TUNNELS.load(Ordering::Relaxed)
-}
-
 /// Whether this phase carried any request at all — the liveness assertion a
 /// test needs before believing a green run says anything.
 pub fn submitted_total() -> u64 {

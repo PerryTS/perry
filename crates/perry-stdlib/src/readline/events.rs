@@ -47,7 +47,7 @@ fn emit(handle: i64, event: &str, line: Option<&str>) -> i32 {
         return 0;
     };
     if !several && !first.1 {
-        call_listener(first.0, line);
+        call_listener(handle, first.0, line);
         return 1;
     }
     let scope = RuntimeHandleScope::new();
@@ -68,13 +68,18 @@ fn emit(handle: i64, event: &str, line: Option<&str>) -> i32 {
         if *once {
             remove_listener(handle, event, callback, true);
         }
-        call_listener(callback, line);
+        call_listener(handle, callback, line);
     }
     callbacks.len() as i32
 }
 
-pub(super) fn call_listener(callback: i64, line: Option<&str>) {
-    let this = perry_runtime::closure::plain_call_receiver();
+/// The `this` of a listener.
+pub(super) fn receiver(handle: i64) -> perry_runtime::closure::JsThis {
+    perry_runtime::closure::JsThis::from_f64(handle_value(handle))
+}
+
+pub(super) fn call_listener(handle: i64, callback: i64, line: Option<&str>) {
+    let this = receiver(handle);
     let scope = RuntimeHandleScope::new();
     let callback = scope.root_raw_const_ptr(callback as *const ClosureHeader);
     match line.map(callback_arg) {
@@ -126,19 +131,19 @@ pub(super) fn deliver_line(handle: i64, line: String, answers: bool) -> i32 {
     let sole = with_interface_mut(handle, |state| {
         state.line.clear();
         if answers && state.question.is_some() {
-            return take_question(state);
+            let question = take_question(state)?;
+            return Some((question, perry_runtime::closure::plain_call_receiver()));
         }
         match state.listeners.as_slice() {
             [line] | [line, Listener { is_line: false, .. }]
                 if line.is_line && !line.once && !state.async_iter_active =>
             {
-                Some(line.callback)
+                Some((line.callback, receiver(handle)))
             }
             _ => None,
         }
     });
-    if let Some(Some(callback)) = sole {
-        let this = perry_runtime::closure::plain_call_receiver();
+    if let Some(Some((callback, this))) = sole {
         js_closure_call1(callback as *const ClosureHeader, this, text);
         return 1;
     }
@@ -459,7 +464,8 @@ pub extern "C" fn js_readline_prepend_once(
 /// `rl.off(event, callback)`.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_readline_off(handle: i64, event: *const StringHeader, callback: i64) -> i64 {
-    remove_listener(handle, &string_header_to_string(event), callback, false);
+    let event = string_header_to_string(event);
+    remove_listener(handle, &event, emitter::unwrapped(callback), false);
     handle
 }
 

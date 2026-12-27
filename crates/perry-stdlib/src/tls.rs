@@ -181,7 +181,15 @@ enum PendingTlsEvent {
     SocketClose(i64),
     /// The socket was closed before a listener could hear it.
     SocketGone(i64),
-    SocketError(i64, String),
+    SocketError(i64, SocketFailure),
+}
+
+/// Why a secure connection failed.
+enum SocketFailure {
+    /// The call and the error code of the transport.
+    Net(&'static str, &'static str),
+    /// The message and the code of the TLS session.
+    Tls(String, Option<&'static str>),
 }
 
 fn undefined() -> f64 {
@@ -246,10 +254,6 @@ unsafe fn object_field_string(value: f64, name: &str) -> Option<String> {
 unsafe fn set_field(obj: *mut ObjectHeader, key: &str, value: f64) {
     let key_ptr = js_string_from_bytes(key.as_ptr(), key.len() as u32);
     js_object_set_field_by_name(obj, key_ptr, value);
-}
-
-unsafe fn set_str_field(obj: *mut ObjectHeader, key: &str, value: &str) {
-    set_field(obj, key, nanbox_str(value));
 }
 
 fn type_name(value: f64) -> &'static str {

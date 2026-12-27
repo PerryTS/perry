@@ -8,7 +8,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, VecDeque};
-use std::io::{self, BufRead, Write};
+use std::io::Write;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Sender};
@@ -82,19 +82,17 @@ use message_port::message_port_object;
 pub(crate) use message_port::register_codec as register_message_port_codec;
 #[cfg(test)]
 use worker_pump::deliver_parent_port_message;
-use worker_pump::start_stdin_reader;
 
 use worker_options::{WorkerOptions, WorkerResourceLimits};
 use worker_surface::{
     empty_object, js_worker_threads_is_worker, js_worker_threads_worker_off,
-    js_worker_threads_worker_on, js_worker_threads_worker_once,
-    js_worker_threads_worker_post_message, js_worker_threads_worker_ref,
+    js_worker_threads_worker_on, js_worker_threads_worker_once, js_worker_threads_worker_ref,
     js_worker_threads_worker_reload, js_worker_threads_worker_terminate,
     js_worker_threads_worker_unref, worker_id_from_receiver, worker_object, worker_profile_handle,
     worker_readable_stream_object, worker_resource_limits_object,
 };
 
-// JSON functions are in perry-stdlib/src/framework/json.rs (behind http-server feature).
+// JSON functions are in perry-runtime/src/json/.
 // They are #[unsafe(no_mangle)] pub extern "C" so we can link to them at link time.
 // JSValue is #[repr(transparent)] over u64, so it's u64 at C ABI level.
 unsafe extern "C" {
@@ -406,6 +404,12 @@ enum WorkerEvent {
     /// The worker ended on an uncaught exception: a clone of the thrown value.
     Error(u64, worker_error::WorkerErrorMessage),
     Exit(u64, i32),
+    /// `postMessageToThread(0, ...)`: the message, its sender, the answer.
+    DirectMessage(
+        SerializedValue,
+        u64,
+        Sender<direct_message::DirectMessageResult>,
+    ),
 }
 
 fn ensure_environment_data_gc_scanner() {
@@ -1735,23 +1739,6 @@ pub extern "C" fn js_worker_threads_post_message(data: f64, transfer: f64) -> f6
     js_undefined()
 }
 
-/// Legacy native entry: use the same listener state as MessagePort methods.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_worker_threads_on(event_ptr: i64, callback: i64) -> f64 {
-    parent_port::worker_parent_port_object();
-    if CURRENT_WORKER_ID.with(Cell::get) == 0 {
-        start_stdin_reader();
-    }
-    let port = parent_port::worker_parent_port_object();
-    perry_runtime::event_target_hook_slots::add_node_style_listener(
-        port,
-        f64::from_bits(event_ptr as u64),
-        perry_runtime::value::js_nanbox_pointer(callback),
-        false,
-    );
-    js_undefined()
-}
-
 // `#[used]` keepalive anchors (#3157/#3159) — these `#[unsafe(no_mangle)]` entry points
 // are emitted by codegen (native-table dispatch) and called only from generated
 // `.o`. The auto-optimize whole-program-LLVM rebuild internalizes + dead-strips
@@ -1775,9 +1762,6 @@ static KEEP_WT_WORKER_NEW_BY_SPEC: extern "C" fn(f64, f64) -> f64 =
 #[used(compiler)]
 static KEEP_WT_REGISTER_ENTRY: unsafe extern "C" fn(*const u8, i64, i64) =
     js_worker_threads_register_entry;
-#[used(compiler)]
-static KEEP_WT_WORKER_POST_MESSAGE: extern "C" fn(i64, f64, f64) -> f64 =
-    js_worker_threads_worker_post_message;
 #[used(compiler)]
 static KEEP_WT_WORKER_ON: extern "C" fn(i64, f64, i64) -> f64 = js_worker_threads_worker_on;
 #[used(compiler)]

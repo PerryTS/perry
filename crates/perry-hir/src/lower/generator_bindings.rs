@@ -95,7 +95,7 @@ impl Bindings {
                 self.other.extend(params.iter().map(|p| p.id));
             }
             Node::Expr(Expr::WithSet {
-                fallback: WithSetFallback::Local(id) | WithSetFallback::SloppyImplicit(id),
+                fallback: WithSetFallback::Local(id),
                 ..
             }) => {
                 self.other.insert(*id);

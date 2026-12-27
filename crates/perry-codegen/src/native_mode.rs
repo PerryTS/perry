@@ -7,6 +7,8 @@ use perry_hir::native_mode::ir::{
 use std::collections::BTreeSet;
 use std::fmt::Write;
 
+#[path = "native_mode/checksum.rs"]
+mod checksum;
 #[path = "native_mode/debug.rs"]
 mod debug;
 #[path = "native_mode/external.rs"]
@@ -179,11 +181,17 @@ impl Sanitizer {
 
 /// The IR of the native files of a program.
 pub fn emit(module: &NativeModule, triple: &str) -> String {
-    emit_watched(module, triple, None)
+    emit_for(module, triple, None, false)
 }
 
-/// [`emit`], with every function the IR defines watched by `sanitizer`.
-pub fn emit_watched(module: &NativeModule, triple: &str, sanitizer: Option<Sanitizer>) -> String {
+/// [`emit`], with every function the IR defines watched by `sanitizer`, for a
+/// processor that has the CRC-32C instruction or has none.
+pub fn emit_for(
+    module: &NativeModule,
+    triple: &str,
+    sanitizer: Option<Sanitizer>,
+    has_crc32c: bool,
+) -> String {
     let mut out = format!("target triple = \"{triple}\"\n\n");
     for (index, global) in module.globals.iter().enumerate() {
         let _ = writeln!(
@@ -230,6 +238,9 @@ pub fn emit_watched(module: &NativeModule, triple: &str, sanitizer: Option<Sanit
     }
     if hides_zero {
         out.push_str(MINUS_ZERO);
+    }
+    if module.has_crc32c {
+        checksum::emit(triple, has_crc32c, &mut out);
     }
     match &module.sites {
         Some(sites) => debug::emit(sites, &mut out),
@@ -1017,6 +1028,7 @@ impl Emitter<'_> {
                 return self.set(&format!("call noalias nonnull ptr @calloc({texts})"));
             }
             Callee::NewArena => return self.set(&format!("call ptr @perry.new_arena({texts})")),
+            Callee::Crc32c => return self.set(&format!("call i32 @perry.crc32c({texts})")),
             Callee::ArenaAllocate => {
                 return self.set(&format!("call nonnull ptr @perry.arena_allocate({texts})"));
             }
@@ -1451,13 +1463,13 @@ mod tests {
     fn a_sanitizer_watches_what_the_ir_defines_and_nothing_else() {
         let triple = "x86_64-unknown-linux-gnu";
         let plain = emit(&module(true), triple);
-        assert_eq!(emit_watched(&module(true), triple, None), plain);
+        assert_eq!(emit_for(&module(true), triple, None, false), plain);
         assert!(!plain.contains("sanitize"), "{plain}");
         for (sanitizer, attribute) in [
             (Sanitizer::Thread, "sanitize_thread"),
             (Sanitizer::Address, "sanitize_address"),
         ] {
-            let ir = emit_watched(&module(true), triple, Some(sanitizer));
+            let ir = emit_for(&module(true), triple, Some(sanitizer), false);
             let (defined, declared) = attributes(&ir);
             let expected = format!(
                 "attributes #0 = {{ nounwind null_pointer_is_valid \"no-builtin-calloc\" {attribute} }}"

@@ -22,10 +22,6 @@ fn hash_with_set_fallback<H: StableHasher>(h: &mut H, fallback: &WithSetFallback
             id.hash(h);
         }
         WithSetFallback::Ignore => tag(h, 3),
-        WithSetFallback::SloppyImplicit(id) => {
-            tag(h, 4);
-            id.hash(h);
-        }
     }
 }
 

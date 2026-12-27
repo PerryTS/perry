@@ -1,7 +1,7 @@
 //! What `perry dev` keeps from one build to the next.
 //!
-//! Beside the parsed sources a session keeps the record of every module's
-//! collection ([`record`]). The next build asks the recorded questions again
+//! A session keeps the record of every module's collection ([`record`]), and
+//! no parsed source. The next build asks the recorded questions again
 //! and takes over each stage whose answers are the same. A one-shot compile
 //! has no session: it records nothing and takes nothing over. The passes over
 //! the finished program keep their results per module the same way
@@ -153,6 +153,11 @@ impl KeptWalks {
         perry_hir::lowering_notes::begin_build();
         self.summary = None;
         self.units = UnitNames::default();
+    }
+
+    /// Does the next build start from the records of the last one?
+    pub(super) fn has_records(&self) -> bool {
+        !self.records.is_empty()
     }
 
     /// No later build takes anything over.

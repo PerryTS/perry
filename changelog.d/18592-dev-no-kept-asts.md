@@ -1,0 +1,1 @@
+- `perry dev` sessions hold less memory: a session that records what its module collection read keeps no parsed files between builds.

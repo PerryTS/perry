@@ -5,9 +5,10 @@
 //! re-parse is skipped when the source bytes haven't changed since the
 //! last call. Counters track hit / miss for diagnostics.
 //!
-//! Scope is strictly per-process: `perry dev` retains one across rebuilds,
-//! while `perry compile` uses a build-scoped instance so its intentional
-//! cross-module metadata re-lowering pass can reuse the first pass's ASTs.
+//! An AST lives for one collection: its second walk lowers the ASTs the first
+//! one parsed. A `perry dev` session keeps the records of the collection
+//! instead ([`super::dev_session`]), and a module whose record is taken over is
+//! not parsed. Only a session without records keeps the ASTs across rebuilds.
 
 use anyhow::{anyhow, Result};
 use std::collections::{HashMap, VecDeque};
@@ -61,8 +62,10 @@ impl ParseCache {
         }
     }
 
-    pub(super) fn finish_lowering(&mut self) {
-        if !self.retain_across_rebuilds {
+    /// The collection is over. With `recorded` the next one starts from this
+    /// one's records and has no use for the ASTs.
+    pub(super) fn finish_lowering(&mut self, recorded: bool) {
+        if recorded || !self.retain_across_rebuilds {
             self.entries = HashMap::new();
             self.order = VecDeque::new();
         }
@@ -171,7 +174,7 @@ mod tests {
         parse_cached(&mut cache, &path, SRC_V1, "greet.ts").unwrap();
         parse_cached(&mut cache, &path, SRC_V1, "greet.ts").unwrap();
         assert_eq!((cache.hits(), cache.misses()), (1, 1));
-        cache.finish_lowering();
+        cache.finish_lowering(false);
         assert!(cache.entries.is_empty());
         assert!(cache.order.is_empty());
         assert_eq!((cache.hits(), cache.misses()), (1, 1));
@@ -180,13 +183,16 @@ mod tests {
     }
 
     #[test]
-    fn dev_asts_survive_lowering_for_the_next_rebuild() {
-        let mut cache = ParseCache::default();
-        let path = PathBuf::from("/virtual/greet.ts");
-        parse_cached(&mut cache, &path, SRC_V1, "greet.ts").unwrap();
-        cache.finish_lowering();
-        parse_cached(&mut cache, &path, SRC_V1, "greet.ts").unwrap();
-        assert_eq!((cache.hits(), cache.misses()), (1, 1));
+    fn dev_asts_survive_lowering_only_where_nothing_was_recorded() {
+        for (recorded, counts) in [(false, (1, 1)), (true, (0, 2))] {
+            let mut cache = ParseCache::default();
+            let path = PathBuf::from("/virtual/greet.ts");
+            parse_cached(&mut cache, &path, SRC_V1, "greet.ts").unwrap();
+            cache.finish_lowering(recorded);
+            assert_eq!(cache.entries.is_empty(), recorded);
+            parse_cached(&mut cache, &path, SRC_V1, "greet.ts").unwrap();
+            assert_eq!((cache.hits(), cache.misses()), counts);
+        }
     }
 
     #[test]

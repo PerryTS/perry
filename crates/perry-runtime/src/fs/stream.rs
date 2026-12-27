@@ -875,12 +875,12 @@ fn read_next_chunk(id: usize) -> Result<Option<Vec<u8>>, FsReadFailure> {
         };
         // Without `start` the read continues from the fd's own offset, which
         // is also all a pipe or tty has.
-        if let Some(pos) = pos {
-            file.seek(SeekFrom::Start(pos))
-                .map_err(FsReadFailure::read)?;
-        }
         let mut buffer = vec![0; amount];
-        let read = file.read(&mut buffer).map_err(FsReadFailure::read)?;
+        let read = match pos {
+            Some(pos) => file.read_at(&mut buffer, pos),
+            None => file.read(&mut buffer),
+        };
+        let read = read.map_err(FsReadFailure::read)?;
         buffer.truncate(read);
         Ok(buffer)
     })?;

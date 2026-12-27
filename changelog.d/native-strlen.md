@@ -1,0 +1,1 @@
+fix(native): a loop that looks for the first 0 of an array compiles. LLVM makes a call of `strlen` or `wcslen` out of it, which Perry refused as an error of its own. A C library of native files can no longer export functions of these two names.

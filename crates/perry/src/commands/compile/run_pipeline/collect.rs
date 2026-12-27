@@ -119,7 +119,7 @@ pub(super) fn run(
     )?;
 
     if let Some(cache) = parse_cache.as_deref_mut() {
-        cache.finish_lowering();
+        cache.finish_lowering(ctx.walk_records.is_some());
     }
 
     collect_modules::record::walks_ended(ctx)?;
