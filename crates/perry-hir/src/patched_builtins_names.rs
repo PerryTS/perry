@@ -9,7 +9,7 @@
 //! direct `eval` may add a `var`, the name may be the global whatever the
 //! source declares. The same holds wherever the source does not say.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use swc_common::{BytePos, Span};
 use swc_ecma_ast as ast;
@@ -17,11 +17,12 @@ use swc_ecma_visit::{Visit, VisitWith};
 
 use super::code::{is_this_param, is_type_import};
 use super::peel;
+use crate::fx::{FxHashMap, FxHashSet};
 use crate::lower::is_sloppy_commonjs_wrap_import;
 use crate::lower::stmt_list_starts_with_use_strict_directive;
 
 /// A declared name of the module: one per name and scope.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) struct Binding(u32);
 
 /// A scope, by its place in [`Names::scopes`]. The module is the first.
@@ -32,6 +33,21 @@ struct Scope {
     parent: ScopeId,
     /// A name can be bound here at run time.
     open: bool,
+    /// The body of a function: the scope around it has the parameters.
+    body: bool,
+    /// The scope of the exported names, for a block of a namespace.
+    members: Option<ScopeId>,
+}
+
+impl Scope {
+    fn new(parent: ScopeId) -> Self {
+        Self {
+            parent,
+            open: false,
+            body: false,
+            members: None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -45,7 +61,6 @@ enum Kind {
 }
 
 struct Bound {
-    scope: ScopeId,
     binding: Binding,
     kind: Kind,
 }
@@ -54,7 +69,11 @@ pub(super) struct Names {
     scopes: Vec<Scope>,
     /// The scope of the source from each position to the next, in order.
     regions: Vec<(BytePos, ScopeId)>,
-    bound: HashMap<String, Vec<Bound>>,
+    /// Each declared name, by its number in `bound`.
+    declared: FxHashMap<String, u32>,
+    bound: FxHashMap<(u32, ScopeId), Bound>,
+    /// The members of each enum, whichever of its declarations has them.
+    enum_members: FxHashSet<(Binding, String)>,
 }
 
 impl Names {
@@ -64,15 +83,18 @@ impl Names {
         let mut walk = Walk {
             names: Names {
                 scopes: vec![Scope {
-                    parent: MODULE,
                     open: source,
+                    ..Scope::new(MODULE)
                 }],
                 regions: Vec::new(),
-                bound: HashMap::new(),
+                declared: FxHashMap::default(),
+                bound: FxHashMap::default(),
+                enum_members: FxHashSet::default(),
             },
+            namespaces: FxHashMap::default(),
+            exported: false,
             covers: Vec::new(),
             in_blocks: Vec::new(),
-            count: 0,
             scope: MODULE,
             var_scope: MODULE,
             strict: strictness(module),
@@ -92,24 +114,35 @@ impl Names {
         .map(|at| (at, &self.scopes[at as usize]))
     }
 
-    /// The declaration `id` refers to, and whether it may be the global.
-    fn resolve(&self, id: &ast::Ident) -> (Option<Binding>, bool) {
-        let Some(bound) = self.bound.get(id.sym.as_ref()) else {
+    /// The declaration `id` refers to, and whether it may be the global. An
+    /// identifier that is not of the source has no position to ask from.
+    pub(super) fn resolve(&self, id: &ast::Ident) -> (Option<Binding>, bool) {
+        let Some(&name) = self.declared.get(id.sym.as_ref()) else {
             return (None, true);
         };
+        if id.span.is_dummy() {
+            return (None, true);
+        }
         let mut open = false;
         for (at, scope) in self.around(id) {
             open |= scope.open;
-            if let Some(b) = bound.iter().find(|b| b.scope == at) {
+            let member = || self.bound.get(&(name, scope.members?));
+            if let Some(b) = self.bound.get(&(name, at)).or_else(member) {
                 return (Some(b.binding), open || b.kind == Kind::MayBeType);
             }
         }
         (None, true)
     }
 
+    fn bound(&self, name: &str, scope: ScopeId) -> Option<&Bound> {
+        self.bound.get(&(*self.declared.get(name)?, scope))
+    }
+
     /// Is `id` the global whatever runs?
     pub(super) fn is_global(&self, id: &ast::Ident) -> bool {
-        self.binding(id).is_none() && self.around(id).all(|(_, scope)| !scope.open)
+        !id.span.is_dummy()
+            && self.binding(id).is_none()
+            && self.around(id).all(|(_, scope)| !scope.open)
     }
 
     pub(super) fn binding(&self, id: &ast::Ident) -> Option<Binding> {
@@ -118,6 +151,11 @@ impl Names {
 
     pub(super) fn may_be_global(&self, id: &ast::Ident) -> bool {
         self.resolve(id).1
+    }
+
+    /// Is `name` a name of its own in the initializers of the enum?
+    pub(super) fn is_member(&self, of: Binding, name: &str) -> bool {
+        !self.enum_members.is_empty() && self.enum_members.contains(&(of, name.to_string()))
     }
 
     /// What `map` has of the declaration `id` refers to.
@@ -173,7 +211,11 @@ struct Walk {
     /// The sloppy functions declared in a block, with the block and the scope
     /// a `var` in it belongs to.
     in_blocks: Vec<(String, ScopeId, ScopeId)>,
-    count: u32,
+    /// The scope of the exported names of each namespace, by the scope the
+    /// namespace is declared in and its name: all its blocks see them.
+    namespaces: FxHashMap<(ScopeId, String), ScopeId>,
+    /// The declaration being visited is exported.
+    exported: bool,
     scope: ScopeId,
     var_scope: ScopeId,
     strict: Strictness,
@@ -195,6 +237,13 @@ fn declares(stmts: &[ast::Stmt]) -> bool {
     })
 }
 
+pub(super) fn enum_member_name(m: &ast::TsEnumMember) -> Option<String> {
+    match &m.id {
+        ast::TsEnumMemberId::Ident(i) => Some(i.sym.to_string()),
+        ast::TsEnumMemberId::Str(s) => s.value.as_str().map(str::to_string),
+    }
+}
+
 /// Does the head of a `for` have a declaration of its own for each turn?
 fn head_declares(head: &ast::ForHead) -> bool {
     match head {
@@ -208,20 +257,18 @@ impl Walk {
     fn finish(mut self) -> Names {
         // Annex B.3.2 of the specification: a function in a block of sloppy
         // code is a `var` of the function too, unless a declaration between
-        // the two is in the way of that `var`.
+        // the two is in the way of that `var`. It is none under the name of a
+        // parameter, which `variable` sees to.
         for (name, block, function) in std::mem::take(&mut self.in_blocks) {
             let mut at = self.names.scopes[block as usize].parent;
             let mut free = true;
             while at != function && free {
-                free = !self.names.bound.get(&name).is_some_and(|bound| {
-                    bound
-                        .iter()
-                        .any(|b| b.scope == at && b.kind == Kind::Lexical)
-                });
+                let bound = self.names.bound(&name, at);
+                free = bound.is_none_or(|b| b.kind != Kind::Lexical);
                 at = self.names.scopes[at as usize].parent;
             }
             if free {
-                self.declare(&name, function, Kind::Var);
+                self.variable(&name, function);
             }
         }
         // Scopes nest: the one around comes first, and ends last.
@@ -243,19 +290,39 @@ impl Walk {
     }
 
     fn declare(&mut self, name: &str, scope: ScopeId, kind: Kind) {
-        let bound = self.names.bound.entry(name.to_string()).or_default();
-        match bound.iter_mut().find(|b| b.scope == scope) {
-            // A value beside a type of the name.
-            Some(b) if b.kind == Kind::MayBeType => b.kind = kind,
-            Some(_) => {}
+        let names = &mut self.names;
+        let name = match names.declared.get(name) {
+            Some(known) => *known,
             None => {
-                bound.push(Bound {
-                    scope,
-                    binding: Binding(self.count),
-                    kind,
-                });
-                self.count += 1;
+                let new = names.declared.len() as u32;
+                names.declared.insert(name.to_string(), new);
+                new
             }
+        };
+        let binding = Binding(names.bound.len() as u32);
+        let bound = names.bound.entry((name, scope));
+        let bound = bound.or_insert(Bound { binding, kind });
+        // A value beside a type of the name.
+        if bound.kind == Kind::MayBeType {
+            bound.kind = kind;
+        }
+    }
+
+    /// A `var`. In the body of a function it starts with the value of the
+    /// parameter of its name: the two are one declaration here.
+    fn variable(&mut self, name: &str, scope: ScopeId) {
+        let Scope { parent, body, .. } = self.names.scopes[scope as usize];
+        if !body || self.names.bound(name, parent).is_none() {
+            self.declare(name, scope, Kind::Var);
+        }
+    }
+
+    /// Where a declaration at this place binds its name, in `scope` unless it
+    /// is exported from a namespace.
+    fn place(&mut self, scope: ScopeId) -> ScopeId {
+        match std::mem::take(&mut self.exported) {
+            true => self.names.scopes[scope as usize].members.unwrap_or(scope),
+            false => scope,
         }
     }
 
@@ -263,10 +330,7 @@ impl Walk {
     /// `var` declarations.
     fn within(&mut self, lo: BytePos, hi: BytePos, var: bool, visit: impl FnOnce(&mut Self)) {
         let scope = self.names.scopes.len() as ScopeId;
-        self.names.scopes.push(Scope {
-            parent: self.scope,
-            open: false,
-        });
+        self.names.scopes.push(Scope::new(self.scope));
         if lo < hi {
             self.covers.push((Span::new(lo, hi), scope));
         }
@@ -309,6 +373,7 @@ impl Walk {
         self.within(lo, body.span.hi, true, |w| {
             params(w);
             w.within(body.span.lo, body.span.hi, true, |w| {
+                w.names.scopes[w.scope as usize].body = true;
                 body.stmts.visit_with(w);
             });
         });
@@ -330,6 +395,32 @@ impl Walk {
             d.visit_with(self);
             self.scope = scope;
         }
+    }
+
+    /// One block of a namespace. What it exports is in scope in all of them.
+    fn namespace(&mut self, name: &ast::Ident, body: &ast::TsNamespaceBody) {
+        let around = self.place(self.scope);
+        self.declare(&name.sym, around, Kind::Lexical);
+        let scopes = &mut self.names.scopes;
+        let members = *self
+            .namespaces
+            .entry((around, name.sym.to_string()))
+            .or_insert_with(|| {
+                scopes.push(Scope::new(around));
+                scopes.len() as ScopeId - 1
+            });
+        let span = swc_common::Spanned::span(body);
+        self.within(span.lo, span.hi, true, |w| {
+            w.names.scopes[w.scope as usize].members = Some(members);
+            match body {
+                ast::TsNamespaceBody::TsModuleBlock(b) => b.body.visit_with(w),
+                // `B { .. }` of `namespace A.B { .. }`, an exported member.
+                ast::TsNamespaceBody::TsNamespaceDecl(b) => {
+                    w.exported = true;
+                    w.namespace(&b.id, &b.body);
+                }
+            }
+        });
     }
 
     /// A class sees its own name; its decorators do not.
@@ -354,9 +445,16 @@ impl Walk {
 impl Visit for Walk {
     only_code!();
 
+    /// Every position is asked for by [`Names::resolve`].
+    fn visit_ident(&mut self, id: &ast::Ident) {
+        debug_assert!(!id.span.is_dummy(), "`{}` has no position", id.sym);
+    }
+
     fn visit_binding_ident(&mut self, b: &ast::BindingIdent) {
-        if let Some((scope, kind)) = self.into {
-            self.declare(&b.id.sym, scope, kind);
+        match self.into {
+            Some((scope, Kind::Var)) => self.variable(&b.id.sym, scope),
+            Some((scope, kind)) => self.declare(&b.id.sym, scope, kind),
+            None => {}
         }
     }
 
@@ -371,6 +469,7 @@ impl Visit for Walk {
             ast::VarDeclKind::Var => (self.var_scope, Kind::Var),
             _ => (self.scope, Kind::Lexical),
         };
+        let scope = self.place(scope);
         for d in &v.decls {
             self.bind(&d.name, scope, kind);
             d.init.visit_with(self);
@@ -379,13 +478,23 @@ impl Visit for Walk {
 
     /// One of a `using` declaration, or a compile-time constant.
     fn visit_var_declarator(&mut self, d: &ast::VarDeclarator) {
-        self.bind(&d.name, self.scope, Kind::Lexical);
+        let exported = self.exported;
+        let scope = self.place(self.scope);
+        self.bind(&d.name, scope, Kind::Lexical);
         d.init.visit_with(self);
+        self.exported = exported;
+    }
+
+    fn visit_export_decl(&mut self, e: &ast::ExportDecl) {
+        self.exported = true;
+        e.decl.visit_with(self);
+        self.exported = false;
     }
 
     fn visit_fn_decl(&mut self, f: &ast::FnDecl) {
         if self.scope == self.var_scope {
-            self.declare(&f.ident.sym, self.scope, Kind::Var);
+            let scope = self.place(self.scope);
+            self.declare(&f.ident.sym, scope, Kind::Var);
         } else {
             self.declare(&f.ident.sym, self.scope, Kind::Lexical);
             let plain = !f.function.is_async && !f.function.is_generator;
@@ -480,7 +589,8 @@ impl Visit for Walk {
     }
 
     fn visit_class_decl(&mut self, c: &ast::ClassDecl) {
-        self.declare(&c.ident.sym, self.scope, Kind::Lexical);
+        let scope = self.place(self.scope);
+        self.declare(&c.ident.sym, scope, Kind::Lexical);
         self.class(Some(&c.ident), &c.class);
     }
 
@@ -572,7 +682,9 @@ impl Visit for Walk {
             ast::TsModuleRef::TsEntityName(_) => Kind::MayBeType,
             ast::TsModuleRef::TsExternalModuleRef(_) => Kind::Lexical,
         };
-        self.declare(&i.id.sym, self.scope, kind);
+        self.exported = i.is_export;
+        let scope = self.place(self.scope);
+        self.declare(&i.id.sym, scope, kind);
     }
 
     fn visit_export_default_decl(&mut self, d: &ast::ExportDefaultDecl) {
@@ -588,23 +700,20 @@ impl Visit for Walk {
     }
 
     fn visit_ts_enum_decl(&mut self, e: &ast::TsEnumDecl) {
-        self.declare(&e.id.sym, self.scope, Kind::Lexical);
+        let scope = self.place(self.scope);
+        self.declare(&e.id.sym, scope, Kind::Lexical);
+        if let Some(own) = self.names.bound(&e.id.sym, scope).map(|b| b.binding) {
+            let members = e.members.iter().filter_map(enum_member_name);
+            self.names.enum_members.extend(members.map(|m| (own, m)));
+        }
         e.visit_children_with(self);
     }
 
     fn visit_ts_module_decl(&mut self, m: &ast::TsModuleDecl) {
-        if let ast::TsModuleName::Ident(name) = &m.id {
-            self.declare(&name.sym, self.scope, Kind::Lexical);
+        match (&m.id, &m.body) {
+            (ast::TsModuleName::Ident(name), Some(body)) => self.namespace(name, body),
+            _ => m.body.visit_with(self),
         }
-        m.body.visit_with(self);
-    }
-
-    /// `B { .. }` of `namespace A.B { .. }`, a member of `A`.
-    fn visit_ts_namespace_decl(&mut self, n: &ast::TsNamespaceDecl) {
-        self.within(n.span.lo, n.span.hi, true, |w| {
-            w.declare(&n.id.sym, w.scope, Kind::Lexical);
-            n.body.visit_with(w);
-        });
     }
 
     fn visit_ts_module_block(&mut self, b: &ast::TsModuleBlock) {
