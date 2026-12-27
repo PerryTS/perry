@@ -24,22 +24,76 @@ use crate::lower_decl::{collect_var_binding_names_from_pat, collect_var_binding_
 pub(crate) struct AssignedBindings {
     pub(crate) module: HashSet<String>,
     pub(crate) nested_classes: HashSet<u32>,
+    /// Class expressions (by span start) whose value initializes a binding
+    /// that holds another value at some point: it is written elsewhere too, or
+    /// this write is a logical assignment. The binding is then an ordinary
+    /// variable, and its name says nothing about the class it holds.
+    pub(crate) rebound_class_exprs: HashSet<u32>,
+    /// The binding each class expression (by span start) initializes: the name
+    /// NamedEvaluation gives an anonymous one.
+    pub(crate) class_expr_names: std::collections::HashMap<u32, String>,
 }
 
 pub(super) fn collect_assigned_bindings(module: &ast::Module) -> AssignedBindings {
     let mut scan = Scan::default();
     module.visit_with(&mut scan);
-    scan.out
+    let Scan {
+        mut out,
+        writes,
+        class_values,
+        ..
+    } = scan;
+    out.class_expr_names = class_values
+        .iter()
+        .map(|(span, (_, name))| (*span, name.clone()))
+        .collect();
+    out.rebound_class_exprs = class_values
+        .into_iter()
+        .filter(|(_, binding)| writes.get(binding).is_some_and(|&count| count > 1))
+        .map(|(span, _)| span)
+        .collect();
+    out
+}
+
+impl AssignedBindings {
+    /// Whether `value` is a class expression whose binding holds other values too.
+    pub(crate) fn is_rebound_class(&self, value: &ast::Expr) -> bool {
+        class_value(value).is_some_and(|class| self.rebound_class_exprs.contains(&class))
+    }
+}
+
+/// A binding by its scope (0 for the module) and name.
+type Binding = (u32, String);
+
+/// The class expression an initializer or assigned value is.
+fn class_value(mut expr: &ast::Expr) -> Option<u32> {
+    loop {
+        expr = match expr {
+            ast::Expr::Paren(e) => &e.expr,
+            ast::Expr::TsAs(e) => &e.expr,
+            ast::Expr::TsNonNull(e) => &e.expr,
+            ast::Expr::TsSatisfies(e) => &e.expr,
+            ast::Expr::TsTypeAssertion(e) => &e.expr,
+            ast::Expr::Class(class) => return Some(class.class.span.lo.0),
+            _ => return None,
+        }
+    }
 }
 
 #[derive(Default)]
 struct Scan {
     scopes: Vec<Scope>,
+    last_scope: u32,
+    /// How often each binding gets a value: initializers, parameters and
+    /// assignments. A write that keeps or depends on the old value counts twice.
+    writes: std::collections::HashMap<Binding, u32>,
+    class_values: Vec<(u32, Binding)>,
     out: AssignedBindings,
 }
 
 #[derive(Default)]
 struct Scope {
+    id: u32,
     names: HashSet<String>,
     // The declaration span distinguishes siblings before lowering renames them.
     classes: std::collections::HashMap<String, u32>,
@@ -132,16 +186,43 @@ impl Scan {
         );
     }
 
-    fn in_scope(&mut self, scope: Scope, f: impl FnOnce(&mut Self)) {
+    fn in_scope(&mut self, mut scope: Scope, f: impl FnOnce(&mut Self)) {
         if scope.names.is_empty() && scope.classes.is_empty() {
             return f(self);
         }
+        self.last_scope += 1;
+        scope.id = self.last_scope;
         self.scopes.push(scope);
         f(self);
         self.scopes.pop();
     }
 
+    fn binding(&self, name: &str) -> Binding {
+        let scope = self.scopes.iter().rev().find(|s| s.names.contains(name));
+        (scope.map_or(0, |s| s.id), name.to_string())
+    }
+
+    fn count_write(&mut self, name: &str, count: u32) {
+        *self.writes.entry(self.binding(name)).or_default() += count;
+    }
+
+    /// Each name of a pattern gets a value (a parameter, a declarator).
+    fn count_pat(&mut self, pat: &ast::Pat) {
+        let mut names = HashSet::new();
+        pat_names(pat, &mut names);
+        for name in names {
+            self.count_write(&name, 1);
+        }
+    }
+
+    fn record_class_value(&mut self, name: &str, value: &ast::Expr) {
+        if let Some(span) = class_value(value) {
+            self.class_values.push((span, self.binding(name)));
+        }
+    }
+
     fn record(&mut self, name: &str) {
+        self.count_write(name, 2);
         for scope in self.scopes.iter().rev() {
             if scope.names.contains(name) {
                 return;
@@ -247,6 +328,15 @@ impl Visit for Scan {
                         assign.right.as_ref(),
                         ast::Expr::Ident(rhs) if rhs.sym == ident.id.sym
                     ) => {}
+            ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(ident)) => {
+                self.record(&ident.id.sym);
+                self.record_class_value(&ident.id.sym, &assign.right);
+                if assign.op == ast::AssignOp::Assign {
+                    if let Some(count) = self.writes.get_mut(&self.binding(&ident.id.sym)) {
+                        *count -= 1;
+                    }
+                }
+            }
             ast::AssignTarget::Simple(simple) => self.record_simple(simple),
             ast::AssignTarget::Pat(ast::AssignTargetPat::Array(array)) => {
                 for elem in array.elems.iter().flatten() {
@@ -266,12 +356,32 @@ impl Visit for Scan {
         update.visit_children_with(self);
     }
 
+    fn visit_var_declarator(&mut self, decl: &ast::VarDeclarator) {
+        if let Some(init) = &decl.init {
+            self.count_pat(&decl.name);
+            if let ast::Pat::Ident(ident) = &decl.name {
+                self.record_class_value(&ident.id.sym, init);
+            }
+        }
+        decl.visit_children_with(self);
+    }
+
+    fn visit_fn_decl(&mut self, function: &ast::FnDecl) {
+        self.count_write(&function.ident.sym, 1);
+        function.visit_children_with(self);
+    }
+
     fn visit_function(&mut self, function: &ast::Function) {
         let names = function_names(
             function.params.iter().map(|p| &p.pat),
             function.body.as_ref().map(|b| b.stmts.as_slice()),
         );
-        self.scoped(names, |s| function.visit_children_with(s));
+        self.scoped(names, |s| {
+            for param in &function.params {
+                s.count_pat(&param.pat);
+            }
+            function.visit_children_with(s)
+        });
     }
 
     fn visit_arrow_expr(&mut self, arrow: &ast::ArrowExpr) {
@@ -280,7 +390,12 @@ impl Visit for Scan {
             _ => None,
         };
         let names = function_names(arrow.params.iter(), body);
-        self.scoped(names, |s| arrow.visit_children_with(s));
+        self.scoped(names, |s| {
+            for param in &arrow.params {
+                s.count_pat(param);
+            }
+            arrow.visit_children_with(s)
+        });
     }
 
     fn visit_constructor(&mut self, ctor: &ast::Constructor) {
@@ -299,7 +414,14 @@ impl Visit for Scan {
                 },
             }
         }
-        self.scoped(names, |s| ctor.visit_children_with(s));
+        self.scoped(names, |s| {
+            for param in &ctor.params {
+                if let ast::ParamOrTsParamProp::Param(param) = param {
+                    s.count_pat(&param.pat);
+                }
+            }
+            ctor.visit_children_with(s)
+        });
     }
 
     fn visit_static_block(&mut self, block: &ast::StaticBlock) {
@@ -432,6 +554,49 @@ mod tests {
         assert!(class("Written").extends.is_none());
         assert!(class("Stable").extends.is_some());
         assert!(class("Stable").extends_expr.is_none());
+    }
+
+    /// The text of every class expression whose binding holds other values too.
+    fn rebound(src: &str) -> Vec<String> {
+        let module = perry_parser::parse_typescript(src, "t.ts").expect("parse");
+        let base = module.span.lo.0;
+        let mut found: Vec<String> = collect_assigned_bindings(&module)
+            .rebound_class_exprs
+            .into_iter()
+            .map(|at| src[(at - base) as usize..].chars().take(9).collect())
+            .collect();
+        found.sort();
+        found
+    }
+
+    #[test]
+    fn a_class_value_is_rebound_only_when_its_binding_gets_another_value() {
+        let none: [&str; 0] = [];
+        assert_eq!(rebound("let a = class A {}; new a();"), none);
+        assert_eq!(rebound("let a; a = class A {}; new a();"), none);
+        assert_eq!(
+            rebound("let a = class A {}; { let a = 1; a = 2; } function f(a) { a = 3; }"),
+            none
+        );
+        assert_eq!(rebound("let a = class A {}; a = B;"), ["class A {"]);
+        assert_eq!(rebound("let a; a ??= class A {};"), ["class A {"]);
+        assert_eq!(
+            rebound("let a = class A {}; function f() { a = class B {}; }"),
+            ["class A {", "class B {"]
+        );
+        assert_eq!(
+            rebound("let a = class A {}; for (a of [B]) {}"),
+            ["class A {"]
+        );
+        assert_eq!(rebound("function f(a) { a = class A {}; }"), ["class A {"]);
+    }
+
+    #[test]
+    fn a_class_value_has_the_name_of_its_binding() {
+        let src = "export let a: any = (class {}) as any; b(class {});";
+        let module = perry_parser::parse_typescript(src, "t.ts").expect("parse");
+        let names = collect_assigned_bindings(&module).class_expr_names;
+        assert_eq!(names.into_values().collect::<Vec<_>>(), ["a"]);
     }
 
     #[test]

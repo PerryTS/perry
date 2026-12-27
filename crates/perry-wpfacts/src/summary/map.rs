@@ -732,6 +732,7 @@ pub fn map_cons(
             set,
             at,
             accessor,
+            annexb,
             desc,
         } => DefineAnyKey {
             o: n(o),
@@ -741,6 +742,7 @@ pub fn map_cons(
             set: n(set),
             at,
             accessor,
+            annexb,
             desc: if desc == NO_NODE { NO_NODE } else { n(desc) },
         },
         Arith { dst, other } => Arith {

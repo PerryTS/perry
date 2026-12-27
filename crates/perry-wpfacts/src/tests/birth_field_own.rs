@@ -218,6 +218,7 @@ fn proxy_symbol_descriptor_replays_when_target_becomes_callable() {
         reason,
         site: u32::MAX,
         accessor: true,
+        annexb: false,
         desc: NO_NODE,
     });
     for n in [o, key, get, set] {

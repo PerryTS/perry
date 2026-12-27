@@ -186,7 +186,7 @@ impl Model {
         }
         let covered = self.copy_coverage(a, b, Tokens::Slice(&toks)).0;
         self.bufs.push(toks);
-        let covered = covered || self.subset_known(a, b);
+        let covered = covered || self.subset_known(a, b) || self.offered_known(a, b);
         // Registration is a value-copy delivery: `a`'s Numbers arrive with
         // `a`'s interval.
         let saved_range = self.cur_range.replace(self.rg(a));
@@ -216,6 +216,7 @@ impl Model {
         self.copy_to(a, b, Tokens::Slice(&toks), prim, strs, None, syms);
         if let Some(id) = whole {
             self.subset_learn(id, a, b, true);
+            self.offered_learn(id, a, b);
         }
         self.prov_mode = pm;
         (self.cur_src, self.cur_why) = saved;
@@ -292,6 +293,150 @@ impl Model {
         };
         self.charge_step(1);
         hit
+    }
+
+    /// Rule OFFERED (cost only; the solver's own identity: an arrival that
+    /// was made before changes nothing). Every member of `src`'s interned
+    /// set was offered to the NODE `dst` before, by a registration or a
+    /// whole pop delivery (`offered_learn`), so offering them again adds no
+    /// token: the caller skips them as it does for equal storage, for one
+    /// probe of work. Unlike SUBSET-MEMO the record is about the node, not
+    /// about its content, so it also answers when `dst` grew since and when
+    /// `dst` holds ⊤ and left members out (`add_tokens`): which tokens read
+    /// as ⊤ only grows (`marker_top`, `esc_writer_bits`; a marker is a
+    /// marker from its first token on), a node loses members only beside its
+    /// ⊤ and only such tokens, so a member not held now is left out again.
+    /// The one other effect of an arrival beside ⊤ is the node's `dropped`
+    /// mark. It is set already, or `dst` holds no ⊤ (then it holds every
+    /// member), or nothing happened since the record that changes an
+    /// arrival beside ⊤ (`later_changed`): else the offer is made as before.
+    /// Not while a parameter marker is live (a held token may still cross
+    /// into `dst` as its marker, MRK), and not while a mode records each
+    /// arrival (`offer_observed`).
+    pub(super) fn offered_known(&mut self, src: NodeId, dst: NodeId) -> bool {
+        if self.sets.offered_off || self.offer_observed() {
+            return false;
+        }
+        if !self.param_marker.is_empty() && !self.offered_marker_sabotage {
+            return false;
+        }
+        let Some(a) = self.nodes[src as usize].pts.set_id() else {
+            return false;
+        };
+        self.charge_step(1);
+        let Some(at) = self.sets.offered_at(a, self.offered_key(dst)) else {
+            return false;
+        };
+        let d = &self.nodes[dst as usize];
+        let hit = !d.pts.contains_tok(TOP)
+            || d.dropped()
+            || at == self.later_epoch as u32
+            || self.offered_epoch_sabotage;
+        self.sets.offered_stats[1] += hit as u64;
+        hit
+    }
+
+    /// Rule OFFERED at a pop of `src`: `toks`, what the pop delivers to
+    /// `dst`, is a part of the set with id `held` (`None`: of no known set).
+    /// While `src` still is that set, a record of it answers for the part as
+    /// for the whole: every member was offered to `dst` before. One member
+    /// is delivered unasked: the probe costs as much.
+    pub(super) fn offered_known_pop(
+        &mut self,
+        held: Option<u64>,
+        src: NodeId,
+        dst: NodeId,
+        toks: Tokens<'_>,
+    ) -> bool {
+        let changed = self.nodes[src as usize].pts.set_id() != held;
+        if toks.len() < 2 || changed && !self.offered_pop_sabotage {
+            return false;
+        }
+        let hit = self.offered_known(src, dst);
+        self.sets.offered_stats[4] += hit as u64;
+        #[cfg(any(test, debug_assertions))]
+        if hit && !self.offered_sabotaged() {
+            let d = &self.nodes[dst as usize];
+            assert!(
+                d.dropped() || toks.iter().all(|&t| d.pts.contains_tok(t)),
+                "OFFERED: node {dst} ({}) lacks a member of node {src} ({}) and has no mark",
+                self.labels[dst as usize],
+                self.labels[src as usize]
+            );
+        }
+        hit
+    }
+
+    #[cfg(any(test, debug_assertions))]
+    fn offered_sabotaged(&self) -> bool {
+        self.sets.stale_id_sabotage
+            || self.offered_marker_sabotage
+            || self.offered_node_sabotage
+            || self.offered_epoch_sabotage
+            || self.offered_pop_sabotage
+    }
+
+    /// Rule OFFERED: every member of `src`'s set (id `id` before the offer)
+    /// was just offered to `dst` (`offered_known`). Left-out members count:
+    /// the record says what was offered, not what is held.
+    pub(super) fn offered_learn(&mut self, id: u64, src: NodeId, dst: NodeId) {
+        if self.sets.offered_off
+            || self.offer_observed()
+            || !self.param_marker.is_empty()
+            || src == dst
+            || self.nodes[src as usize].pts.set_id() != Some(id)
+        {
+            return;
+        }
+        // A record names a set some node holds and a node: bounded by what
+        // exists (16 bytes a record).
+        let bound = self.nodes.len().max(1 << 20);
+        let (key, epoch) = (self.offered_key(dst), self.later_epoch as u32);
+        self.sets.offered_learn(id, key, epoch, bound);
+    }
+
+    fn offered_key(&self, dst: NodeId) -> u32 {
+        match self.nodes[dst as usize].pts.set_id() {
+            Some(b) if self.offered_node_sabotage => b as u32 | 1 << 31,
+            _ => dst,
+        }
+    }
+
+    /// A mode that records something at every arrival, also one that adds
+    /// no token (the census of ⊤ edges by source, the relations lines, the
+    /// filter check, the hold ledger and the k3 census, which read the
+    /// node's sinks of that moment): rule OFFERED skips no arrival then.
+    fn offer_observed(&self) -> bool {
+        self.ledger.is_some()
+            || self.k3_held.is_some()
+            || self.relations.is_some()
+            || self.ft_check.is_some()
+            || self.diagnostic.as_ref().is_some_and(|d| d.census.is_some())
+    }
+
+    /// An event that changes what an arrival does at a node that holds ⊤:
+    /// a marker starts to read as ⊤ (`set_marker_top`), a value is marked
+    /// escaped (`mark_writer`), ⊤ arrives at a node (`set_top_holder`).
+    /// These three are the only writers of their bit sets
+    /// (`later_epoch_check`). A record of rule OFFERED made before it no
+    /// longer answers for a ⊤ holder that left nothing out yet.
+    pub(crate) fn later_changed(&mut self) {
+        self.later_epoch += 1;
+        if self.later_epoch as u32 == 0 {
+            self.sets.offered_clear();
+        }
+    }
+
+    /// The epoch counted every bit of the three sets (debug and test
+    /// solves, at each late-escape prune and at the end of the solve).
+    #[cfg(any(test, debug_assertions))]
+    pub(crate) fn later_epoch_check(&self) {
+        let ones = |v: &[u64]| v.iter().map(|w| w.count_ones() as u64).sum::<u64>();
+        let bits = ones(&self.marker_top) + ones(&self.esc_writer_bits) + ones(&self.top_holders);
+        assert_eq!(
+            self.later_epoch, bits,
+            "OFFERED: a marker-top, escaped-writer or ⊤-holder bit was set past `later_changed`"
+        );
     }
 
     /// Rule SUBSET-EDGE (cost only): after a delivery along `src` -> `dst`

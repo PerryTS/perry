@@ -130,6 +130,7 @@ impl Model {
                     }
             };
             !self.super_relink.iter().copied().any(holder)
+                && self.birth_proto_kept(t)
                 && !self.native_given.iter().any(|&(h, _)| holder(h))
                 && !self.native_writes.iter().any(|(&(h, a), w)| {
                     (w.accessor || !w.setters.is_empty()) && holder(h) && a.is_none_or(admits)

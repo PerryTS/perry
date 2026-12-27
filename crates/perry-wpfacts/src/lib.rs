@@ -255,6 +255,12 @@ pub struct FactsConfig {
     /// edges and into constraints), default none; past a set limit the
     /// compile fails like `max_pts`. `None` or `Some(0)`: no limit.
     pub max_work: Option<u64>,
+    /// The caller sets this flag, from another thread, to stop the analysis
+    /// for a reason of its own (the compiler: memory). The analysis reads it
+    /// where it reads its limits and in its long loops, drops its graph and
+    /// claims nothing, as past a limit. Once set it stays set until the
+    /// analysis has returned.
+    pub stop: Option<&'static std::sync::atomic::AtomicBool>,
     /// The driver knows the program can run interpreted code (a deferred
     /// `new Function`/`eval` site or `node:vm`). Not a kill (decision 150):
     /// interpreted code is the ⊤ summary node; see
@@ -349,6 +355,15 @@ pub struct Stats {
     /// were one edge into a relay.
     pub store_relays: u64,
     pub store_relay_uses: u64,
+    /// Rule R-SHARED-RELAY for reads: relays made, and applications of a
+    /// read whose own-field edges were one edge out of a relay.
+    pub load_relays: u64,
+    pub load_relay_uses: u64,
+    /// Of those, by an application that covered a part of its set.
+    pub load_relay_part_uses: u64,
+    /// Rule KEY-REPLAY: replays of a computed read's key rule that took the
+    /// key node's kept answer.
+    pub key_replays: u64,
     /// Closure contexts made (design §14.2).
     pub contexts: u64,
     /// Rule REQLIT: summary runs of one Number literal.
@@ -723,7 +738,15 @@ fn generate<'a>(
     g.m.held_state_sabotage = cfg.sabotage.as_deref() == Some("heldstate");
     g.m.protodef_sabotage = sabotage_names(&cfg, "protodef");
     g.m.work_sabotage = cfg.sabotage.as_deref() == Some("work");
-    g.m.sets.stale_id_sabotage = cfg.sabotage.as_deref() == Some("submemo-stale");
+    g.m.sets.stale_id_sabotage = matches!(
+        cfg.sabotage.as_deref(),
+        Some("submemo-stale" | "offered-stale")
+    );
+    g.m.sets.offered_off = std::env::var("PERRY_FACTS_OFFERED").as_deref() == Ok("0");
+    g.m.offered_marker_sabotage = cfg.sabotage.as_deref() == Some("offered-marker");
+    g.m.offered_node_sabotage = cfg.sabotage.as_deref() == Some("offered-other-node");
+    g.m.offered_epoch_sabotage = cfg.sabotage.as_deref() == Some("offered-epoch");
+    g.m.offered_pop_sabotage = cfg.sabotage.as_deref() == Some("offered-pop-late");
     g.m.submemo_marker_sabotage = cfg.sabotage.as_deref() == Some("submemo-marker");
     g.m.copy_edge_sabotage = match cfg.sabotage.as_deref() {
         Some("copyedge-foreign") => crate::model::CopyEdgeSabotage::Foreign,
@@ -790,6 +813,15 @@ fn generate<'a>(
         Some("storerelay-held") => 8,
         _ => 0,
     };
+    g.m.load_relay_sabotage = match cfg.sabotage.as_deref() {
+        Some("loadrelay") => 1,
+        Some("loadrelay-noconfirm") => 2,
+        Some("loadrelay-nocheck") => 3,
+        Some("loadrelay-nolate") => 4,
+        Some("loadrelay-noclause") => 5,
+        Some("loadrelay-held") => 6,
+        _ => 0,
+    };
     g.m.desckey_sabotage = cfg.sabotage.as_deref() == Some("desckey");
     g.m.desckey_wrong = cfg.sabotage.as_deref() == Some("desckey-wrong");
     g.m.desc_obj_sabotage = cfg.sabotage.as_deref() == Some("descobj");
@@ -852,11 +884,20 @@ fn generate<'a>(
     ) || std::env::var("PERRY_FACTS_OBS_ALL").is_ok_and(|v| v == "0");
     g.m.mixed_key_sabotage = cfg.sabotage.as_deref() == Some("mixedkey");
     g.m.key_object_sabotage = cfg.sabotage.as_deref() == Some("keyobject");
+    g.m.key_replay_sabotage = match cfg.sabotage.as_deref() {
+        Some("keyreplay") => 1,
+        Some("keyreplay-nogeneral") => 2,
+        Some("keyreplay-noroute") => 3,
+        Some("keyreplay-noopen") => 4,
+        Some("keyreplay-stale") => 5,
+        _ => 0,
+    };
     g.m.acc_bfn_sabotage = cfg.sabotage.as_deref() == Some("accbfn");
     g.m.groups_arg_sabotage = cfg.sabotage.as_deref() == Some("groupsarg");
     g.m.args_iterator_sabotage = cfg.sabotage.as_deref() == Some("argsiterator");
     g.m.match_indices_sabotage = cfg.sabotage.as_deref() == Some("nomatchindices");
     g.m.new_target_adder_sabotage = cfg.sabotage.as_deref() == Some("nonewtargetadder");
+    g.m.birth_proto_sabotage = cfg.sabotage.as_deref() == Some("nobirthproto");
     g.m.copy_holes_sabotage = cfg.sabotage.as_deref() == Some("copyholes");
     g.m.number_call_sabotage = cfg.sabotage.as_deref() == Some("numbercall");
     g.m.const_numbers = !cfg.no_const_numbers;
@@ -1037,6 +1078,7 @@ fn generate<'a>(
     g.m.family_reach.on = !cfg.unit && family_reach::enabled();
     (g.m.max_pts, g.m.max_work, g.m.max_nodes) = cfg.solve_bounds();
     g.m.work_before = work_before;
+    g.m.stop = cfg.stop;
     g.m.gen_budget = true;
     g.m.interp_free = cfg.dynamic_code.is_none()
         && !cfg.dynamic_code_reach.globals
@@ -1375,6 +1417,24 @@ fn activation_pass<'a>(
     Ok(Some((a, std::mem::take(&mut g.dynimport_seen))))
 }
 
+/// What an analysis its caller stopped returns (`FactsConfig::stop`): no
+/// fact, `Stats::aborted`, and how far it got. The graph is dropped here.
+fn stopped_facts(g: r#gen::Gen, t0: std::time::Instant) -> ProgramFacts {
+    ProgramFacts {
+        bound_error: Some(g.m.bound_error("precise solve", t0)),
+        stats: Stats {
+            modules: g.modules.len(),
+            nodes: g.m.nodes.len(),
+            work: g.m.work_total(),
+            phase_work: g.m.phase_work(),
+            pops: g.m.pops,
+            aborted: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
+
 fn compute_act<'a>(
     modules: &'a [(String, &'a Module)],
     cfg: &FactsConfig,
@@ -1495,6 +1555,16 @@ fn compute_act<'a>(
         }
         (g, gen_ms, t1, activation, checks, first_solve_ms, checks_ms)
     };
+    // The caller asked to stop: nothing more is computed, so the graph can
+    // go at once.
+    macro_rules! stop_point {
+        () => {
+            if g.m.stopped() {
+                return stopped_facts(g, t0);
+            }
+        };
+    }
+    stop_point!();
     g.m.native_values_unknown_to_verdicts();
     // D2: the set at the fixpoint is final: the walked bodies outside it
     // were inert.
@@ -1694,6 +1764,7 @@ fn compute_act<'a>(
     g.resolve_param_guards();
     g.copies = copies::Copies::new(&g.m);
     laps.lap("copies");
+    stop_point!();
     // I32 at rest (PR A): a field's representation (`FieldFacts::rep`, a
     // Number field's I32 or an `Arr` field's `elem`) reads int demand, so
     // demand is solved before the derive. It reads only the solved graph.
@@ -1708,6 +1779,7 @@ fn compute_act<'a>(
         zero_sign::solve(&mut g.m, &g.copies, cfg.diagnostics)
     };
     laps.lap("zero-sign");
+    stop_point!();
     let zero_sign_tolerated_elems =
         g.m.all_fields
             .values()
@@ -1718,11 +1790,13 @@ fn compute_act<'a>(
         demand::solve(&mut g.m, &g.copies);
     }
     laps.lap("int-demand");
+    stop_point!();
     let (mut templates, mut sites) = if g.m.aborted {
         (Vec::new(), Vec::new())
     } else {
         derive::derive(&mut g, &mut laps)
     };
+    stop_point!();
     k3_census::write(&g);
     // Value records: a verdict per literal template, after
     // the templates and sites, before any representation reads them.
@@ -1762,8 +1836,10 @@ fn compute_act<'a>(
         rest_elems::mark_fields(&g.m, &mut templates);
     }
     laps.lap("rest-elems");
+    stop_point!();
     let mut bindings = bindings::collect(&g, cfg.verify_facts);
     laps.lap("bindings");
+    stop_point!();
     // NXETAG1: TRUNC-ONLY locals take the facts of the program whose
     // writes of them are `| 0` (`trunc_locals`); before every pass that
     // reads a binding's representation.
@@ -1795,6 +1871,7 @@ fn compute_act<'a>(
     }
     rest_elems::export(&g, &mut bindings);
     laps.lap("int-webs");
+    stop_point!();
     records::export(&g, &mut bindings);
     fill_births::export(&g.m, &mut bindings);
     push_fills::export(&g.m, &mut bindings);
@@ -1887,6 +1964,7 @@ fn compute_act<'a>(
         cfg.diagnostics.then_some(&mut rep_probe),
     );
     laps.lap("held-lengths");
+    stop_point!();
     named_lengths::collect(
         &g,
         &mut bindings,
@@ -1960,6 +2038,8 @@ fn compute_act<'a>(
     // exporters' bindings.
     imported_consts::collect(&g, &mut bindings);
     laps.lap("imported-consts");
+    // The last one: every loop that left early on the flag ran before it.
+    stop_point!();
     if g.m.aborted {
         // Over budget: claim nothing (sound), keep the shapes for the dump.
         templates.clear();
@@ -2002,6 +2082,10 @@ fn compute_act<'a>(
         solver_calls: g.m.solver_made,
         store_relays: g.m.store_relay_made,
         store_relay_uses: g.m.store_relay_uses,
+        load_relays: g.m.load_relay_made,
+        load_relay_uses: g.m.load_relay_uses,
+        load_relay_part_uses: g.m.load_relay_part_uses,
+        key_replays: g.m.key_replays,
         contexts: g.m.sum.ctx_nodes.len() as u64,
         num_runs: g
             .m

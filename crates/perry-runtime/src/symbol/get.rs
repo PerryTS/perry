@@ -652,6 +652,33 @@ pub(crate) unsafe fn js_object_get_symbol_property_with_receiver(
         }
         return f64::from_bits(TAG_UNDEFINED);
     }
+    // A Number, Boolean or BigInt inherits from its constructor's prototype;
+    // an accessor found there runs with the primitive itself.
+    let primitive = crate::JSValue::from_bits(bits);
+    let constructor = if primitive.is_number() {
+        Some("Number")
+    } else if primitive.is_bool() {
+        Some("Boolean")
+    } else if primitive.is_bigint() {
+        Some("BigInt")
+    } else {
+        None
+    };
+    if let Some(constructor) = constructor {
+        // Materializing the prototype can allocate.
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let sym = scope.root_nanbox_f64(sym_f64);
+        let receiver = scope.root_nanbox_f64(receiver_f64);
+        let proto = crate::object::builtin_prototype_value(constructor);
+        if !crate::JSValue::from_bits(proto.to_bits()).is_pointer() {
+            return f64::from_bits(TAG_UNDEFINED);
+        }
+        return js_object_get_symbol_property_with_receiver(
+            proto,
+            sym.get_nanbox_f64(),
+            receiver.get_nanbox_f64(),
+        );
+    }
     // #1545: Web Stream handles are registry ids, not heap objects. Resolve
     // their well-known symbol surface before pointer-oriented fallback paths
     // treat the payload as an address. ReadableStream is
@@ -1075,8 +1102,11 @@ pub(crate) unsafe fn js_object_get_symbol_property_with_receiver(
     // #2856: `Map.prototype[Symbol.iterator]` aliases `entries`, and
     // `Set.prototype[Symbol.iterator]` aliases `values`. Bind the matching
     // method so `m[Symbol.iterator]()` returns a real iterator object (and
-    // `Symbol.iterator in m` / `typeof m[Symbol.iterator]` are correct).
-    if raw_addr >= 0x10000 {
+    // `Symbol.iterator in m` / `typeof m[Symbol.iterator]` are correct). One with
+    // a recorded prototype inherits only what that prototype has.
+    if raw_addr >= 0x10000
+        && crate::object::prototype_chain::object_static_prototype(raw_addr).is_none()
+    {
         let iter_wk = well_known_symbol("iterator");
         if !iter_wk.is_null() {
             let iter_f64 =

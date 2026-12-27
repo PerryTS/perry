@@ -1,0 +1,1 @@
+Fixed: `String(array)`, template literals, `Number(array)` and arrays used as property keys now call the `toString`, `valueOf`, `join` and `Symbol.toPrimitive` the program gave the array, as `"" + array` already did.

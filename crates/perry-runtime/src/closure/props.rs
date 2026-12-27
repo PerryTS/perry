@@ -897,6 +897,8 @@ pub(crate) unsafe fn bag_define_data_with_attrs_bytes(
         } else {
             let slot = prototype_slot(ptr);
             if !slot.is_null() {
+                // SATB: the function's old prototype leaves the slot; log it first.
+                crate::gc::satb_pre_store(slot as *const u64);
                 *slot = crate::value::TAG_HOLE;
             }
         }

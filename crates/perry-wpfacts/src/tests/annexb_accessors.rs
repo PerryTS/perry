@@ -157,18 +157,27 @@ fn named_getter_result_flows_to_the_read() {
     );
 }
 
+/// Rule R-ANNEXB-ANY: under a key of unknown value the accessor is one of
+/// unknown code; under a key the solve knows it is the function.
 #[test]
-fn computed_getter_result_flows_to_the_read() {
-    check(
-        r#"
-        declare const key: string;
-        class Machine { witness = 1; }
-        const o: any = {};
-        o.__defineGetter__(key, function () { return new Machine(); });
+fn computed_getter_result_flows_to_the_read_of_a_known_key() {
+    for (key, proven) in [
+        ("declare const key: string;", false),
+        ("let key = 'k'; if (Math.random() < 0.5) key = 'l';", true),
+    ] {
+        check(
+            &format!(
+                r#"
+        {key}
+        class Machine {{ witness = 1; }}
+        const o: any = {{}};
+        o.__defineGetter__(key, function () {{ return new Machine(); }});
         console.log(o.k.witness);
-    "#,
-        true,
-    );
+    "#
+            ),
+            proven,
+        );
+    }
 }
 
 #[test]

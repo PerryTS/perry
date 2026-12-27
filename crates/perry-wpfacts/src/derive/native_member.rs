@@ -24,7 +24,8 @@ use crate::model::{Model, TmplKind, Tok, TokKind};
 ///    families keep the site unproven (owner scope; Array has its own arm).
 /// 2. The family's intrinsic chain defines the key: a function for a call,
 ///    a function or a data member for a read (`builtins::native_described`).
-/// 3. No receiver holds the key as an own property ([`native_own_free`]).
+/// 3. No receiver holds the key as an own property, and each object still
+///    has the prototype it was born with ([`native_own_free`]).
 /// 4. No builtin prototype is written under the key or under any key: no
 ///    accessor on `Object.prototype` (E23), no redefinition of a builtin
 ///    prototype's key (defineProperty on one or through ⊤) and no hard

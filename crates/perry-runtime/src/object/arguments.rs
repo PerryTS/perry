@@ -1699,6 +1699,8 @@ pub(crate) unsafe fn arguments_define_element(
     // hole, and key `index` takes the box word when a data define keeps
     // `writable` (the alias holds, wherever the property lives), else the
     // value.
+    // SATB: the element word (the value, or a mapped parameter's box) leaves the elements; log it first.
+    crate::gc::satb_pre_store(slot as *const u64);
     // GC_STORE_AUDIT(POINTER_FREE): TAG_HOLE is a non-pointer sentinel.
     slot.write(crate::value::TAG_HOLE);
     let scope = crate::gc::RuntimeHandleScope::new();
