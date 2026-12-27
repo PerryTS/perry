@@ -10,13 +10,16 @@
 //! its id when classes, imports or modules are added elsewhere, and the
 //! objects of the modules that name it stay valid.
 //!
-//! The runtime indexes tables by class id, so named ids stay in a band sized
-//! to the program ([`band_for`]) and below `2^16`. The driver walks a program
-//! twice. The first walk places each class as it is met, in the widest band,
-//! and notes its key. [`ClassIds::plan`] places those keys in the program's
-//! band: sorted, so that the result depends on the set of keys and not on the
-//! walk's order. The second walk looks its classes up. A class only the second
-//! walk makes takes the first free slot after its own.
+//! The runtime indexes tables by class id, so named ids stay in a band below
+//! `2^16`. The driver walks a program twice. The first walk places each class
+//! as it is met and notes its key. [`ClassIds::plan`] places those keys anew:
+//! sorted, so that the result depends on the set of keys and not on the walk's
+//! order. The second walk looks its classes up. A class only the second walk
+//! makes takes the first free slot after its own.
+//!
+//! Both walks number in the widest band, whatever the size of the program. So
+//! a class has one id in both unless its slot is taken, and the modules that
+//! name it come out of both the same: a `perry dev` session holds them once.
 //!
 //! A program of one module has no second walk, so the first one numbers the
 //! classes of the entry module in sequence.
@@ -32,17 +35,6 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 /// Named ids are below this; ids past a full band count up from it.
 const BAND_LIMIT: u32 = 1 << 16;
-const MIN_BAND: u32 = 256;
-
-/// The size of the band for a program of `count` classes: sixteen slots a
-/// class, as a power of two. It changes, and every id with it, only when the
-/// count crosses a power of two.
-fn band_for(count: usize) -> u32 {
-    count
-        .saturating_mul(16)
-        .clamp(MIN_BAND as usize, BAND_LIMIT as usize)
-        .next_power_of_two() as u32
-}
 
 /// The key of the `nth` class named `name` that `module` makes.
 fn key_of(module: &str, name: &str, nth: u32) -> u64 {
@@ -287,15 +279,14 @@ impl ClassIds {
 
     /// The numbering of the second walk, by the names of the classes this one
     /// numbered; `None` unless this is a [`Self::first_walk`]. `band` replaces
-    /// the size the program's class count asks for.
+    /// the size of the first walk's band.
     pub fn plan(&self, band: Option<u32>) -> Option<Self> {
         let Numbering::Named(first) = &*self.numbering() else {
             return None;
         };
         first.entry.as_ref()?;
         let keys: Vec<u64> = first.given.iter().map(|given| given.key).collect();
-        let size = band.unwrap_or_else(|| band_for(keys.len()));
-        let band = Band::plan(keys, size);
+        let band = Band::plan(keys, band.unwrap_or(BAND_LIMIT));
         Some(Self::new(Numbering::Named(Named::new(band, None))))
     }
 
