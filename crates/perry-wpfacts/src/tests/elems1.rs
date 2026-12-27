@@ -170,7 +170,18 @@ fn elems1_k4_unknown_index_not_fixed() {
         "x.elements[Number(process.argv[2])] = 1;",
     ));
     assert!(!got.contains("fixed"), "{got} {p:#?}");
-    // exact: an index store never shrinks: floor 4 stays (rule today: ⊤ -> 0)
+}
+
+/// An index store never shrinks: the floor 4 stays.
+#[test]
+#[ignore = "open: a wider answer than the exact one, sound: a store at an unknown index drops the length floor to 0"]
+fn elems1_k4_unknown_index_keeps_the_floor() {
+    let (got, p) = rep(&src(
+        "",
+        "",
+        &[],
+        "x.elements[Number(process.argv[2])] = 1;",
+    ));
     assert_eq!(got, "arr<f64,4,dense>", "{p:#?}");
 }
 

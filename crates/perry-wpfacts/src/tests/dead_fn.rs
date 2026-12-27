@@ -454,11 +454,9 @@ fn dfn16_enhanced_funnel_any_tail_with_object_in_warn_runs() {
 fn dfn16_enhanced_spread_percent_j_runs() {
     assert_ne!(verdict_of(&format!("{INH}{ENH16}function f(...p) {{ p = enh(p); console.warn(\"%j\", ...p); }}\nf(new A());\n")), crate::Verdict::Dead);
 }
-// DEADFN18: the r2 state, an ACTIVE toJSON whose sites are Dead. The
-// activation pass walks the shared `enh` once for both funnels, so `error`
-// may build a `%` message from the tail `warn` passes, and its console
-// request on the A instance activates B::toJSON; the final solve runs `enh`
-// per call site (each message exact, no `%`), so no request reaches it.
+// DEADFN18: `enh` runs per call site in the activation pass too, so each
+// message is exact, `error`'s holds no `%`, and no console request reaches
+// the A instance: B::toJSON is inactive and its body has no site.
 // Beside it in the same module, `console.log("%j", c)` does reach C::toJSON.
 fn site_verdict(src: &str, key: &str) -> Option<crate::Verdict> {
     let h = hirs(&[("a", src)]);
@@ -479,11 +477,9 @@ error(\"Object3D.add: object can not be added as a child of itself.\", new A());
 console.log(\"%j\", new C());
 ";
 #[test]
-fn dfn18_active_to_json_without_a_final_request_is_dead_beside_percent_j() {
+fn dfn18_to_json_without_a_request_has_no_site_beside_percent_j() {
     let src = format!("{INH}{ENH16}{DFN18}");
-    // Walked (active) and Dead: the funnel's only request was the
-    // activation pass's merged one.
-    assert_eq!(site_verdict(&src, "z"), Some(crate::Verdict::Dead));
+    assert_eq!(site_verdict(&src, "z"), None);
     // `%j` really calls C::toJSON (util.format `%j`: JSON.stringify).
     let y = site_verdict(&src, "y");
     assert!(y.is_some() && y != Some(crate::Verdict::Dead), "{y:?}");
