@@ -1325,6 +1325,54 @@ fn threads_compile_for_another_system_but_not_for_windows() {
     );
 }
 
+/// LLVM makes a call of `strlen` or `wcslen` out of a loop that looks for the
+/// first 0. The numbers before it have bytes and halves that are 0, so a
+/// function for numbers of another width would stop too early.
+#[test]
+fn a_loop_to_the_first_zero_counts_numbers_of_every_width() {
+    let kinds = [
+        ("Uint8Array", "u8", "1"),
+        ("Int8Array", "i8", "-128"),
+        ("Uint16Array", "u16", "0x100"),
+        ("Int16Array", "i16", "-0x8000"),
+        ("Uint32Array", "u32", "0x10000"),
+        ("Int32Array", "i32", "0x1000000"),
+    ];
+    let mut native = "\"use native\"
+import { alloc, free, i8, i16, i32, u8, u16, u32 } from \"@perryts/native\"
+"
+    .to_string();
+    let mut main = String::new();
+    for (array, ty, value) in kinds {
+        native += &format!(
+            "export function from_{ty}(a: {array}, at: u32): u32 {{
+               let n: u32 = at
+               while (a[n] !== 0) n++
+               return n - at
+             }}
+             export function own_{ty}(length: u32): u32 {{
+               const a = alloc({ty}, length + 1)
+               for (let i = 0; i < length; i++) a[i] = {value}
+               a[length] = 0
+               let n: u32 = 0
+               while (a[n] !== 0) n++
+               free(a)
+               return n
+             }}\n"
+        );
+        main += &format!(
+            "import {{ from_{ty}, own_{ty} }} from \"./native.ts\"
+             {{
+               const a = new {array}(100).fill({value}, 0, 67)
+               a[90] = 1
+               console.log(from_{ty}(a, 0), from_{ty}(a, 1), from_{ty}(a, 67), own_{ty}(0), own_{ty}(1000))
+             }}\n"
+        );
+    }
+    let output = run(&[("native.ts", &native), ("main.ts", &main)]);
+    assert_eq!(output, "67 66 0 0 1000\n".repeat(kinds.len()));
+}
+
 const FILES: &str = include_str!("../../../packages/perry-native/test/programs/files.ts");
 const FILES_MAIN: &str = include_str!("fixtures/native_c/main.ts");
 /// What Node prints for `main.ts`, where the functions work on `node:fs`:
