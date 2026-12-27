@@ -34,6 +34,7 @@ pub(crate) mod sync_program;
 // `pub(crate)` so `commands::deps` can reuse `cjs_wrap::detect`'s
 // comment/string masker for its source scans (D005) instead of duplicating a
 // subtle scanner.
+mod c_arenas;
 mod cjs_link;
 pub(crate) mod cjs_wrap;
 mod class_imports;

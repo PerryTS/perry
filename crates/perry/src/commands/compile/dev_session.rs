@@ -25,6 +25,8 @@ use super::ParseCache;
 pub struct DevSession {
     pub(super) parse_cache: ParseCache,
     pub(super) walks: KeptWalks,
+    /// [`Self::return_freed_once`] did.
+    freed_returned: bool,
 }
 
 impl DevSession {
@@ -47,6 +49,14 @@ impl DevSession {
     /// nothing.
     pub fn summary(&self) -> Option<&str> {
         self.walks.summary.as_deref()
+    }
+
+    /// After the first build that compiled modules, return the memory its jobs
+    /// freed: the session waits for an edit now, and a rebuild compiles few.
+    pub fn return_freed_once(&mut self) {
+        if !std::mem::replace(&mut self.freed_returned, true) {
+            super::dev_memory::return_freed();
+        }
     }
 
     /// Give up what is kept when this process holds more than it may with a
