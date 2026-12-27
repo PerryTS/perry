@@ -51,6 +51,7 @@ pub use calln::{
     js_closure_call3, js_closure_call4, js_closure_call5, js_closure_call6, js_closure_call7,
     js_closure_call8, js_closure_call9,
 };
+pub(crate) use direct::call_loop_callback;
 pub use direct::{DirectCall1, DirectCall2, DirectCall3, DirectCall4};
 
 pub(crate) use value_call::{
