@@ -382,7 +382,9 @@ fn every_coloured_key_has_a_record_that_only_codegen_defines() {
     for target in [
         "x86_64-unknown-linux-gnu",
         "aarch64-apple-darwin",
+        #[cfg(feature = "target-wasi")]
         "wasm32-wasip1",
+        #[cfg(feature = "target-wasi")]
         "wasm32-wasip2",
     ] {
         for (key, record) in [

@@ -1,35 +1,7 @@
 #!/usr/bin/env bash
-# Compile the `benchmarks/app-patterns` kernels through the AUTO-OPTIMIZE path
-# and diff their output against the pinned Node oracle.
-#
-# WHY THIS EXISTS (#7475)
-#
-# The auto-optimize path — the default, i.e. exactly how `perry file.ts -o out`
-# behaves and how the benchmark harness invokes it — rebuilds perry-runtime and
-# perry-stdlib with a per-app Cargo feature set into `target/perry-auto-<hash>/`
-# and links THOSE archives over whatever `PERRY_RUNTIME_DIR` points at. That is
-# a different binary from the one every other gate in this repo tests:
-# `gc-ratchet`, the gap suite's hand-rolled probes and most `crates/perry/tests`
-# cases all set `PERRY_NO_AUTO_OPTIMIZE=1` for a deterministic link.
-#
-# #7475 is what that blind spot costs. `object_deep_clone` threw
-# `TypeError: next is not a function` under auto-optimize while printing the
-# correct checksum under `PERRY_NO_AUTO_OPTIMIZE=1`. The defect was in neither
-# the kernel nor the feature set: `js_iterator_to_array` held the iterator, the
-# accumulator array and the result object in bare Rust locals across a `.next()`
-# call that allocates, so a copying minor moved them and left the pre-move
-# addresses behind. Both builds had it — `PERRY_GC_PROTECT_FROMSPACE=1` faults
-# on both — but only the feature-stripped one allocated in the order that made
-# the stale read observable. A latent stale-root read is invisible until some
-# unrelated change perturbs allocation timing, and the auto-optimize link
-# perturbs it on every app.
-#
-# THIS SCRIPT IS DESIGNED TO BE ABLE TO FAIL. In particular it ASSERTS ITS
-# SUBJECT WAS LIVE rather than assuming it: a run in which the auto-optimizer
-# silently fell back to the prebuilt archives would exercise nothing this gate
-# exists for while passing every output comparison. So for each kernel it
-# requires the linker command line (from `perry -v`) to name a
-# `perry-auto-*/…/libperry_runtime.a` that exists on disk. No archive, no pass.
+# Compare the app-pattern kernels built by the default driver with Node.
+# Feature selection generates an installer object. The linker discards
+# unreachable sections of the runtime built by the workflow.
 #
 # Usage:
 #   scripts/auto_opt_app_patterns.sh              # every kernel except the skips
@@ -69,59 +41,50 @@ fi
 # leave the gate RUNNING, not abort it before the first kernel.
 SKIPS=()
 
-# LIVENESS MATCHER. Reads the archive the linker was actually handed out of a
-# `perry -v` compile log. Deliberately reads the `[link] invoking:` command
-# line and NOT the `auto-optimize: built …` status message: the driver prints
-# that message and can still fall back afterwards, and the fallback is exactly
-# what this gate must not mistake for a pass.
-archive_from_log() {
-  grep '\[link\] invoking:' "$1" \
-    | grep -o '[^ ]*perry-auto-[^ ]*libperry_runtime\.a' \
-    | head -1 || true
+# Require all three inputs on the same invocation. A compiler status
+# message or a different archive on the final link cannot prove selection.
+check_link() {
+  awk -v expected="$2" '
+    /\[link\] invoking:/ {
+      archive = installer = strip = 0
+      for (i = 1; i <= NF; i++) {
+        if ($i ~ /(^|\/)libperry_runtime[^\/]*[.]a$/) {
+          if ($i != expected) exit 1
+          archive++
+        }
+        if ($i ~ /(^|\/)_perry_feature_installs[.]o$/) installer = 1
+        if ($i == "-Wl,--gc-sections" || $i == "-Wl,-dead_strip" || $i == "-dead_strip") strip = 1
+      }
+      if (archive == 1 && installer && strip) matched = 1
+    }
+    END { if (!matched) exit 1 }
+  ' "$1"
 }
 
-# Guard the matcher against its own regressions. A matcher that silently stops
-# matching reports "no archive" forever (loud), but one that matches too much
-# reports a pass for a fallback run (silent) — so both directions are asserted.
 if [[ "${1:-}" == "--self-test" ]]; then
   tmp="$(mktemp)"
   trap 'rm -f "$tmp"' EXIT
-  fails=0
-
-  cat >"$tmp" <<'LOG'
-  auto-optimize: built /w/target/perry-auto-11d6bccda5436414/release/libperry_runtime.a (18.7 MB)
-[link] invoking: cc -o /tmp/k /tmp/k.o /w/target/perry-auto-11d6bccda5436414/release/libperry_runtime.a -dead_strip
-LOG
-  got="$(archive_from_log "$tmp")"
-  if [[ "$got" != "/w/target/perry-auto-11d6bccda5436414/release/libperry_runtime.a" ]]; then
-    echo "self-test FAILED: matcher missed a real auto-optimize link line (got '$got')" >&2
-    fails=1
-  fi
-
-  # THE ONE THAT MATTERS. The driver announced the rebuild and then linked the
-  # PREBUILT archive anyway — its documented behaviour when the cargo rebuild
-  # fails. A matcher keyed on the message would call this a pass.
-  cat >"$tmp" <<'LOG'
-  auto-optimize: built /w/target/perry-auto-11d6bccda5436414/release/libperry_runtime.a (18.7 MB)
-  auto-optimize: cargo build failed (exit status: 101), using prebuilt libraries.
-[link] invoking: cc -o /tmp/k /tmp/k.o /w/target/release/libperry_runtime.a -dead_strip
-LOG
-  if [[ -n "$(archive_from_log "$tmp")" ]]; then
-    echo "self-test FAILED: matcher accepted a run that linked the PREBUILT archive" >&2
-    fails=1
-  fi
-
-  : >"$tmp"
-  if [[ -n "$(archive_from_log "$tmp")" ]]; then
-    echo "self-test FAILED: matcher found an archive in an empty log" >&2
-    fails=1
-  fi
-
-  [[ $fails -eq 0 ]] || exit 1
-  echo "self-test ok: the liveness matcher accepts a real auto-optimize link,"
-  echo "              rejects a prebuilt-archive fallback, and rejects an empty log."
+  archive=/w/target/release/libperry_runtime.a
+  link="[link] invoking: cc -o /tmp/k /tmp/k.o"
+  installer=/tmp/_perry_feature_installs.o
+  echo "$link $installer $archive -Wl,--gc-sections" >"$tmp"
+  check_link "$tmp" "$archive" || { echo "self-test: valid link rejected" >&2; exit 1; }
+  for bad in "" "built $installer $archive -Wl,--gc-sections" \
+      "$link $archive -Wl,--gc-sections" "$link $installer $archive" \
+      "$link $installer /stale/libperry_runtime.a -Wl,--gc-sections" \
+      "$link $installer $archive /stale/libperry_runtime.a -Wl,--gc-sections"; do
+    echo "$bad" >"$tmp"
+    if check_link "$tmp" "$archive"; then
+      echo "self-test: accepted invalid link '$bad'" >&2
+      exit 1
+    fi
+  done
+  echo "self-test ok: checked archive identity, feature installer and section stripping"
   exit 0
 fi
+
+export PERRY_RUNTIME_DIR="${PERRY_RUNTIME_DIR:-$(dirname "$PERRY_BIN")}"
+archive="$PERRY_RUNTIME_DIR/libperry_runtime.a"
 
 if [[ ! -x "$PERRY_BIN" ]]; then
   echo "error: perry binary not found at $PERRY_BIN (set PERRY_BIN)" >&2
@@ -223,15 +186,9 @@ for name in "${selected[@]}"; do
     continue
   fi
 
-  # LIVENESS. Pull the auto-optimize archive out of the linker invocation, not
-  # out of a status message: a message can be printed by a path that then falls
-  # back, the link line cannot. `--self-test` proves this can still fail.
-  archive="$(archive_from_log "$log")"
-  if [[ -z "$archive" ]]; then
-    echo "FAIL  $name — the link line names no perry-auto-*/libperry_runtime.a."
-    echo "        The auto-optimizer fell back to a prebuilt archive, so this run"
-    echo "        exercised nothing this gate exists for. Compile log tail:"
-    grep -E 'auto-optimize|\[link\] invoking' "$log" | sed 's/^/        /' | tail -10
+  if ! check_link "$log" "$archive"; then
+    echo "FAIL  $name ? expected $archive, the feature installer and section stripping on one link line."
+    grep -F '[link] invoking:' "$log" | tail -3 || true
     failures=$((failures + 1))
     continue
   fi
@@ -265,7 +222,7 @@ for name in "${selected[@]}"; do
     continue
   fi
 
-  echo "PASS  $name  ($(basename "$(dirname "$(dirname "$archive")")"))"
+  echo "PASS  $name  ($archive)"
 done
 
 echo
@@ -283,5 +240,5 @@ if [[ $failures -gt 0 ]]; then
   exit 1
 fi
 echo
-echo "OK: every selected kernel linked a freshly built perry-auto runtime archive"
+echo "OK: every selected kernel linked the selected runtime and feature installer"
 echo "    and matched the node oracle byte for byte."

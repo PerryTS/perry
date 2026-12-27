@@ -124,6 +124,7 @@ _CODEGEN_SUITES = [
     "class_keys_gc_root",
     "constructor_recursion",
     "crypto_hash_chain_lowering",
+    "debug_build_bodies",
     "destructure_call_location",
     "error_construct_location",
     "error_subclass_field_init",
