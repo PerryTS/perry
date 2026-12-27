@@ -32,6 +32,7 @@ Regular files import and call `checksum` like any other function.
   `compareExchange` on arrays of integers. Each is one instruction that other
   threads see as a whole, as the `atomic_*` functions of C are.
 - `thread` and `join`, see [Threads](#threads).
+- `crc32c`, see [Checksums](#checksums).
 - Functions and classes of other native files.
 - Functions of C, see [Calling C](#calling-c).
 
@@ -136,6 +137,38 @@ report when it makes a mistake.
 - The flag is for programs on macOS and Linux, one sanitizer per build, and not
   together with `--native-debug`. Clang links the program, with the sanitizer
   libraries that come with it (compiler-rt); clang 23 is the one that is tested.
+
+## Checksums
+
+`crc32c(crc, bytes, from, to)` is the CRC-32C of `bytes[from]` up to and without
+`bytes[to]`: the checksum of iSCSI, ext4 and many storage engines, and not the
+CRC-32 of zip files and of `node:zlib`. Start with 0, or go on from the CRC of
+the bytes before:
+
+```typescript
+"use native"
+import { crc32c, type u32 } from "@perryts/native"
+
+export function pageChecksum(header: Uint8Array, page: Uint8Array): u32 {
+  const crc = crc32c(0, header, 0, header.length)
+  return crc32c(crc, page, 0, page.length)
+}
+```
+
+In a native file this is the CRC-32C instruction of the processor, 8 bytes at a
+time, as a C program does it with `_mm_crc32_u64` or `__crc32cd`. The processor
+that the program is compiled for must have the instruction:
+
+| Compiled for | CRC-32C |
+| --- | --- |
+| x86-64 on Linux, macOS and Windows, Macs with Apple silicon | the instruction |
+| 64-bit ARM on Linux, Android and iOS | a table, about 20 times slower |
+| The same with a `--march` that has the instruction, such as `neoverse-n1` | the instruction |
+| x86-64 with `--march x86-64` or `generic` | a table |
+
+The result is the same everywhere. Perry chooses when it compiles, and the
+program does not look at the processor it runs on. In Node.js, Bun and regular
+files `crc32c` is a table in TypeScript.
 
 ## Calling C
 

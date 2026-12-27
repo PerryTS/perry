@@ -633,6 +633,93 @@ console.log(plain(a), a.join())
     assert_eq!(output, expected);
 }
 
+const CHECKSUM: &str = "\"use native\"
+import { alloc, crc32c, free, u8, type u32 } from \"@perryts/native\"
+export function f(from: u32, to: u32): u32 {
+  const bytes = alloc(u8, 9)
+  for (let i = 0; i < 9; i++) bytes[i] = 49 + i
+  if (from === 4) free(bytes)
+  const crc = crc32c(0, bytes, from, to)
+  if (from !== 4) free(bytes)
+  return crc
+}
+";
+const CHECKSUM_MAIN: &str = "import { f } from \"./native.ts\"
+const [from, to] = process.argv.slice(2)
+console.log(f(Number(from), Number(to)).toString(16))
+";
+
+#[test]
+fn a_debug_build_names_the_line_of_a_checksum_outside_of_an_array() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let files = [("native.ts", CHECKSUM), ("main.ts", CHECKSUM_MAIN)];
+    let compiled = compile_with(dir.path(), &files, &["--native-debug"]);
+    assert!(compiled.status.success(), "{compiled:?}");
+    let run = |from: &str, to: &str| {
+        let ran = Command::new(dir.path().join("main_bin"))
+            .args([from, to])
+            .output()
+            .expect("run the program");
+        let output = String::from_utf8_lossy(&ran.stdout).into_owned();
+        (output, String::from_utf8_lossy(&ran.stderr).into_owned())
+    };
+    assert_eq!(run("0", "9"), ("e3069283\n".to_string(), String::new()));
+    assert_eq!(run("9", "9"), ("0\n".to_string(), String::new()));
+    for (from, to, message) in [
+        ("0", "10", "index 10 is outside of an array with length 9"),
+        ("5", "3", "-2 does not fit `u32`"),
+        ("4", "9", "used after it was freed"),
+    ] {
+        let (output, errors) = run(from, to);
+        assert_eq!(output, "", "{from} {to}: {errors}");
+        assert!(errors.contains(message), "{from} {to}: {errors}");
+        assert!(errors.contains("native.ts:7:"), "{from} {to}: {errors}");
+    }
+}
+
+#[test]
+fn a_checksum_is_the_same_on_every_processor() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let files = [("native.ts", CHECKSUM), ("main.ts", CHECKSUM_MAIN)];
+    // Apple's processors all have the instruction.
+    let levels: &[&str] = match cfg!(target_arch = "x86_64") {
+        true => &["x86-64", "x86-64-v2", "x86-64-v3"],
+        false => &["native"],
+    };
+    for level in levels {
+        let compiled = compile_with(dir.path(), &files, &["--march", level]);
+        assert!(compiled.status.success(), "{level}: {compiled:?}");
+        let ran = Command::new(dir.path().join("main_bin"))
+            .args(["0", "9"])
+            .output()
+            .expect("run the program");
+        assert_eq!(
+            String::from_utf8_lossy(&ran.stdout),
+            "e3069283\n",
+            "{level}"
+        );
+    }
+}
+
+#[test]
+fn the_address_sanitizer_sees_what_a_checksum_reads() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let files = [("native.ts", CHECKSUM), ("main.ts", CHECKSUM_MAIN)];
+    if compile_watched(dir.path(), &files, "address").is_none() {
+        return;
+    }
+    let program = dir.path().join("main_bin");
+    let clean = run_watched(&program, &["0", "9"]);
+    assert_eq!(clean, (true, "e3069283\n".to_string(), String::new()));
+    for (from, to, report) in [
+        ("0", "17", "AddressSanitizer: heap-buffer-overflow"),
+        ("4", "9", "AddressSanitizer: heap-use-after-free"),
+    ] {
+        let (succeeded, _, errors) = run_watched(&program, &[from, to]);
+        assert!(!succeeded && errors.contains(report), "{errors}");
+    }
+}
+
 #[test]
 fn an_array_stays_in_native_code() {
     let refuses = |function: &str, message: &str| {

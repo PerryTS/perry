@@ -36,6 +36,7 @@ function build(n: u32): u32 {
 | `fromAddress(u32, at, n)` | `n` numbers at an address, sharing the same memory |
 | `thread(run, job)` | Starts `run(job)` on a new thread and returns the `Thread` |
 | `join(t)` | Waits until the thread `t` has returned. A thread is joined once |
+| `crc32c(crc, bytes, from, to)` | The CRC-32C of `bytes[from]` up to and without `bytes[to]`. `crc` is 0, or the CRC of the bytes before |
 
 A struct is an ordinary class whose constructor takes no arguments.
 
@@ -58,6 +59,13 @@ Memory is kept as declared in Perry's native files, those that start with
 - `perry compile --native-sanitize thread` reports two threads that use the same
   memory with nothing that orders them, and `--native-sanitize address` memory
   that is used after `free` or outside of what was allocated.
+
+- `crc32c` is the instruction of the processor, 8 bytes at a time, where the
+  processor the program is compiled for has it. That is the case by default on
+  x86-64 and on Macs with Apple silicon, and with a `--march` such as
+  `neoverse-n1` on other 64-bit ARM systems. Elsewhere it is a table, with the
+  same result. The range must be inside the array; `--native-debug` checks it,
+  and in Node.js, Bun and regular files a wrong one throws a `RangeError`.
 
 ## Functions of C
 
