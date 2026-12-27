@@ -93,7 +93,7 @@ pub(crate) fn dense_spread_source(value: f64) -> Option<*const ArrayHeader> {
 /// code and allocates nothing as long as `each` does neither. The caller reads
 /// on from there with the ordinary `Get`; the count is 0 for any other array.
 #[inline]
-pub(crate) fn dense_number_prefix(arr: *const ArrayHeader, mut each: impl FnMut(f64)) -> u32 {
+pub(crate) fn dense_number_prefix(arr: *const ArrayHeader, each: impl FnMut(f64)) -> u32 {
     let arr = crate::array::clean_arr_ptr(arr);
     if arr.is_null() || super::header::receiver_may_be_registered_exotic(arr) {
         return 0;
@@ -105,16 +105,28 @@ pub(crate) fn dense_number_prefix(arr: *const ArrayHeader, mut each: impl FnMut(
         if len > (*arr).capacity || crate::array::array_has_element_descriptors_resolved(arr) {
             return 0;
         }
-        let elements = crate::array::array_elements_ptr(arr) as *const f64;
-        for i in 0..len {
-            let value = *elements.add(i as usize);
-            if !crate::value::JSValue::from_bits(value.to_bits()).is_number() {
-                return i;
-            }
-            each(value);
-        }
-        len
+        number_prefix_resolved(arr, each)
     }
+}
+
+/// [`dense_number_prefix`] of an array [`dense_spread_source`] answered.
+///
+/// # Safety
+/// `arr` is that answer, and `each` neither collects nor resizes it.
+#[inline]
+pub(crate) unsafe fn number_prefix_resolved(
+    arr: *const ArrayHeader,
+    mut each: impl FnMut(f64),
+) -> u32 {
+    let elements = crate::array::array_elements_ptr(arr) as *const f64;
+    for i in 0..(*arr).length {
+        let value = *elements.add(i as usize);
+        if !crate::value::JSValue::from_bits(value.to_bits()).is_number() {
+            return i;
+        }
+        each(value);
+    }
+    (*arr).length
 }
 
 /// Cheap call-spread admission for the overwhelmingly common plain Array.
