@@ -8,6 +8,7 @@
 use super::*;
 
 use anyhow::Result;
+use perry_parser::reads::AskPath;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -167,7 +168,7 @@ pub(crate) fn object_cache_project_root(input: &Path, fallback_project_root: &Pa
 
     if let Some(mut dir) = input_parent.clone() {
         loop {
-            if dir.join("package.json").exists() || dir.join("perry.toml").exists() {
+            if dir.join("package.json").ask_exists() || dir.join("perry.toml").ask_exists() {
                 return dir;
             }
             if !dir.pop() {

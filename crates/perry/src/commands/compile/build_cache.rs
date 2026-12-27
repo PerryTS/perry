@@ -1,7 +1,8 @@
 use anyhow::Result;
+use perry_parser::reads::{Answer, Ask, BuildLog, FileRead};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -19,7 +20,7 @@ use super::{
     BuildCacheStats, CompilationContext, CompileArgs, CompileResult,
 };
 
-const BUILD_CACHE_MANIFEST_VERSION: u32 = 3;
+const BUILD_CACHE_MANIFEST_VERSION: u32 = 4;
 
 #[cfg(test)]
 mod tests {
@@ -39,9 +40,13 @@ mod tests {
         );
     }
 
+    use perry_parser::reads::{self, AskPath};
+    use sha2::{Digest, Sha256};
+
     use super::{
-        absolute_identity, current_env, current_perry_fingerprint, file_fingerprint,
-        file_fingerprint_from_str, BuildCacheManifest, BuildCacheProbe, LinkInputs, RestOfBuild,
+        absolute_identity, answers_beside, current_env, current_perry_fingerprint,
+        file_fingerprint, file_fingerprint_from_str, Answer, Ask, BuildCacheManifest,
+        BuildCacheProbe, BuildLog, CompilationContext, FileRead, LinkInputs, RestOfBuild,
         BUILD_CACHE_MANIFEST_VERSION, COMPILE_ENV_VARS,
     };
 
@@ -178,7 +183,7 @@ mod tests {
         for file in files.into_iter().chain(["in.ts"]) {
             write(file, "{}");
         }
-        let probe = BuildCacheProbe {
+        let started_at = |started| BuildCacheProbe {
             args_key: "args".to_string(),
             manifest_path: at("manifest.json"),
             cache_dir: at("cache"),
@@ -188,9 +193,11 @@ mod tests {
             project_root: project.clone(),
             cache_root: project.clone(),
             eligible: Ok(()),
-            // Whatever the test writes was there before.
-            started: std::time::SystemTime::now() + std::time::Duration::from_secs(3600),
+            started,
+            asked: BuildLog::open(),
         };
+        // Whatever the test writes was there before.
+        let probe = started_at(std::time::SystemTime::now() + std::time::Duration::from_secs(3600));
         let print = |name: &str| file_fingerprint(&at(name)).expect("fingerprint");
         let rest = || RestOfBuild {
             manifest: BuildCacheManifest {
@@ -205,6 +212,11 @@ mod tests {
                 compiled_features: Vec::new(),
                 sources: vec![print("in.ts"), print("read.json")],
                 config_inputs: vec![print("package.json")],
+                answers: vec![FileRead {
+                    ask: Ask::IsFile,
+                    path: at("absent.ts"),
+                    answer: Answer::Is(false),
+                }],
                 runtime_inputs: vec![print("libx.a")],
                 object_fingerprints: Vec::new(),
                 native_modules: 1,
@@ -219,10 +231,7 @@ mod tests {
         let rest = || rest().linked_with(Some(&inputs), &probe).expect("known");
         let kept = rest();
         assert!(probe.stands(&kept));
-        let later = BuildCacheProbe {
-            started: std::time::SystemTime::UNIX_EPOCH,
-            ..probe.clone()
-        };
+        let later = started_at(std::time::SystemTime::UNIX_EPOCH);
         assert!(rest().linked_with(Some(&inputs), &later).is_err());
         std::fs::create_dir_all(at("cache/synthetic-modules")).expect("directories");
         write("cache/synthetic-modules/a.mjs", "");
@@ -241,8 +250,17 @@ mod tests {
         assert!(probe.stands(&kept), "the walks tell of modules");
         std::fs::write(&probe.manifest_path, "none").expect("write");
         assert!(!probe.probe().hit);
+        // A question only this build's walks asked goes along.
+        assert!(!at("nearer.ts").ask_is_file());
         probe.write_with_sources_of_now(&kept);
+        only_answers_below(&project, &probe.manifest_path);
         assert!(probe.probe().hit, "the disk knows the module as it is now");
+        for absent in ["absent.ts", "nearer.ts"] {
+            write(absent, "");
+            assert_eq!(probe.probe().reason, "file-answer");
+            assert_eq!(probe.stands(&kept), absent == "nearer.ts");
+            std::fs::remove_file(at(absent)).expect("remove");
+        }
         write("in.ts", "{}");
         assert!(!probe.probe().hit);
         write("in.ts", "{ }");
@@ -308,6 +326,7 @@ mod tests {
             compiled_features: Vec::new(),
             sources: Vec::new(),
             config_inputs: Vec::new(),
+            answers: Vec::new(),
             runtime_inputs: Vec::new(),
             object_fingerprints: Vec::new(),
             native_modules: 0,
@@ -332,6 +351,7 @@ mod tests {
             cache_root: dir.path().to_path_buf(),
             eligible: Ok(()),
             started: std::time::SystemTime::now(),
+            asked: BuildLog::open(),
         };
 
         let stats = probe.probe();
@@ -340,6 +360,113 @@ mod tests {
             stats.reason, "perry-build-id",
             "must miss on the build id specifically, not incidentally on a later check"
         );
+    }
+
+    /// The other tests of this process ask too, and take away what they made:
+    /// leave their questions out of the manifest at `path`.
+    fn only_answers_below(root: &std::path::Path, path: &std::path::Path) {
+        let text = std::fs::read_to_string(path).unwrap();
+        let mut manifest: BuildCacheManifest = serde_json::from_str(&text).unwrap();
+        manifest.answers.retain(|read| read.path.starts_with(root));
+        std::fs::write(path, serde_json::to_string(&manifest).unwrap()).unwrap();
+    }
+
+    /// A build that looked for `import "./a"` and took `a.js`.
+    struct Stored {
+        dir: tempfile::TempDir,
+        probe: BuildCacheProbe,
+    }
+
+    impl Stored {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let root = dir.path().canonicalize().expect("canonical tempdir");
+            let [input, output] = ["main.ts", "out.bin"].map(|name| root.join(name));
+            std::fs::write(&input, "import './a';").unwrap();
+            std::fs::write(root.join("a.js"), "old").unwrap();
+            std::fs::write(&output, "binary").unwrap();
+            let probe = BuildCacheProbe {
+                args_key: "args".to_string(),
+                manifest_path: root.join("cache/manifest.json"),
+                output_path: output.clone(),
+                target_name: "native".to_string(),
+                input_path: input.clone(),
+                project_root: root.clone(),
+                cache_root: root.clone(),
+                cache_dir: root.join("cache"),
+                eligible: Ok(()),
+                // Whatever the test writes was there before.
+                started: std::time::SystemTime::now() + std::time::Duration::from_secs(3600),
+                asked: BuildLog::open(),
+            };
+            assert!(!root.join("cache").ask_is_dir());
+            let mut ctx = CompilationContext::new(root.clone());
+            for name in ["a.ts", "a.js"] {
+                if root.join(name).ask_is_file() {
+                    reads::read(root.join(name)).unwrap();
+                    ctx.resolve_inputs.insert(root.join(name));
+                }
+            }
+            assert!(!root.join("nearer/node_modules/x").ask_is_dir());
+            ctx.resolve_inputs.insert(input);
+            let mut stats = super::miss("manifest-missing");
+            let rest = probe.write_manifest_after_success(
+                &mut stats,
+                &ctx,
+                &output,
+                None,
+                &[],
+                &[],
+                &[],
+                0,
+            );
+            assert!(rest.is_ok());
+            assert_eq!(stats.reason, "stored");
+            only_answers_below(&root, &probe.manifest_path);
+            let stored = Self { dir, probe };
+            assert_eq!(stored.reason(), "manifest-match");
+            stored
+        }
+
+        fn reason(&self) -> String {
+            self.probe.probe().reason
+        }
+
+        fn path(&self, name: &str) -> std::path::PathBuf {
+            self.dir.path().join(name)
+        }
+    }
+
+    #[test]
+    fn a_new_file_in_the_place_of_an_imported_one_misses() {
+        let stored = Stored::new();
+        std::fs::write(stored.path("beside.ts"), "").unwrap();
+        assert_eq!(stored.reason(), "manifest-match", "nobody asked about it");
+        std::fs::write(stored.path("a.ts"), "new").unwrap();
+        assert_eq!(stored.reason(), "file-answer");
+        std::fs::remove_file(stored.path("a.ts")).unwrap();
+        assert_eq!(stored.reason(), "manifest-match");
+        std::fs::create_dir_all(stored.path("nearer/node_modules/x")).unwrap();
+        assert_eq!(stored.reason(), "file-answer");
+    }
+
+    #[test]
+    fn a_text_is_kept_as_an_answer_only_where_no_fingerprint_has_it() {
+        let stored = Stored::new();
+        let manifest = std::fs::read_to_string(&stored.probe.manifest_path).unwrap();
+        let manifest: BuildCacheManifest = serde_json::from_str(&manifest).unwrap();
+        let root = stored.dir.path().canonicalize().unwrap();
+        let mut answers = manifest.answers.iter();
+        assert!(answers.any(|read| !read.path.exists()));
+        assert!(answers.all(|read| read.ask != Ask::Bytes));
+
+        let read = |text: &str| FileRead {
+            ask: Ask::Bytes,
+            path: root.join("a.js"),
+            answer: Answer::Content(Sha256::digest(text).into()),
+        };
+        let kept = answers_beside(vec![read("old"), read("other")], manifest.sources.iter());
+        assert_eq!(kept, [read("other")]);
     }
 
     #[test]
@@ -353,7 +480,7 @@ mod tests {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub(super) struct BuildCacheProbe {
     args_key: String,
     manifest_path: PathBuf,
@@ -366,6 +493,8 @@ pub(super) struct BuildCacheProbe {
     eligible: Result<(), String>,
     /// When the build started.
     started: SystemTime,
+    /// What this build asks of the file system.
+    asked: BuildLog,
 }
 
 /// What a finished build rests on beside the modules it was made of, and the
@@ -401,6 +530,9 @@ impl RestOfBuild {
     pub(super) fn first_difference(&self, now: &Self) -> Option<String> {
         let compared = |rest: &Self| {
             let mut manifest = rest.manifest.clone();
+            // Asked again on their own, and not the same ones in every build:
+            // the order of a map decides which module asks first.
+            manifest.answers.clear();
             for source in &mut manifest.sources {
                 if rest.walked.contains(&source.path) {
                     (source.size, source.sha256) = (0, "walked".to_string());
@@ -446,6 +578,11 @@ struct BuildCacheManifest {
     compiled_features: Vec<String>,
     sources: Vec<FileFingerprint>,
     config_inputs: Vec<FileFingerprint>,
+    /// What the build asked of the file system and the answers it got, those
+    /// that a path does not exist among them: a file that takes the place of
+    /// another is not one of the files above. A text that one of these
+    /// fingerprints covers is left out.
+    answers: Vec<FileRead>,
     runtime_inputs: Vec<FileFingerprint>,
     object_fingerprints: Vec<String>,
     native_modules: usize,
@@ -477,6 +614,7 @@ impl BuildCacheProbe {
         cache_root: &Path,
         cache_dir: &Path,
         started: SystemTime,
+        asked: BuildLog,
     ) -> Self {
         let output_path = default_output_path(args);
         let output_identity = absolute_identity(&output_path);
@@ -510,6 +648,7 @@ impl BuildCacheProbe {
             cache_root: cache_root.to_path_buf(),
             eligible,
             started,
+            asked,
         }
     }
 
@@ -537,6 +676,22 @@ impl BuildCacheProbe {
                 }
             }
         }
+        // The walks of this build may have asked something new that made no
+        // difference to the program.
+        let Ok(asked) = self.asked.questions() else {
+            return;
+        };
+        let known: HashSet<_> = manifest
+            .answers
+            .iter()
+            .map(|read| (read.ask, read.path.clone()))
+            .collect();
+        let new = asked
+            .into_iter()
+            .filter(|read| !known.contains(&(read.ask, read.path.clone())));
+        manifest.answers.extend(new);
+        let files = manifest.sources.iter().chain(&manifest.config_inputs);
+        manifest.answers = answers_beside(manifest.answers, files);
         if !self.changed_meanwhile(&manifest.sources) {
             self.write(&manifest);
         }
@@ -656,6 +811,9 @@ impl BuildCacheProbe {
         }
         if verify_files(manifest.config_inputs.iter()).is_err() {
             return Some("config");
+        }
+        if !manifest.answers.iter().all(FileRead::holds) {
+            return Some("file-answer");
         }
         if verify_runtime_files(&manifest.runtime_inputs).is_err() {
             return Some("runtime-input");
@@ -842,6 +1000,17 @@ impl BuildCacheProbe {
         if self.changed_meanwhile(&sources) || self.changed_meanwhile(&config_inputs) {
             return Err("input-changed-during-build".to_string());
         }
+        // The build asked before it made its cache directory, and the next one
+        // asks after.
+        if let Some(parent) = self.manifest_path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        BuildLog::made(&self.manifest_path);
+        let answers = self
+            .asked
+            .questions()
+            .map_err(|_| "file-answers".to_string())?;
+        let answers = answers_beside(answers, sources.iter().chain(&config_inputs));
         // The effects table codegen reads lies beside its archive.
         let effects = runtime_inputs.iter().map(|path| {
             let mut name = path.clone().into_os_string();
@@ -881,6 +1050,7 @@ impl BuildCacheProbe {
             compiled_features: compiled_features.to_vec(),
             sources,
             config_inputs,
+            answers,
             runtime_inputs,
             object_fingerprints: object_fingerprints.to_vec(),
             native_modules: ctx.native_modules.len(),
@@ -895,6 +1065,23 @@ impl BuildCacheProbe {
 /// disk nor in a session.
 fn disabled() -> bool {
     std::env::var("PERRY_DISABLE_BUILD_CACHE").ok().as_deref() == Some("1")
+}
+
+/// `answers` without the texts that `files` fingerprints as they were read.
+fn answers_beside<'f>(
+    mut answers: Vec<FileRead>,
+    files: impl Iterator<Item = &'f FileFingerprint>,
+) -> Vec<FileRead> {
+    let known: HashMap<_, _> = files
+        .map(|file| (Path::new(&file.path), &file.sha256))
+        .collect();
+    answers.retain(|read| match &read.answer {
+        Answer::Content(digest) if read.ask == Ask::Bytes => known
+            .get(read.path.as_path())
+            .is_none_or(|sha256| **sha256 != perry_hex::encode(digest)),
+        _ => true,
+    });
+    answers
 }
 
 fn miss(reason: &str) -> BuildCacheStats {

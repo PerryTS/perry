@@ -168,6 +168,7 @@ fn compile_target(
     if let Some(walks) = walks.as_deref_mut() {
         walks.begin_build();
     }
+    let asked = reads::BuildLog::open();
     #[cfg(feature = "target-wasi")]
     let web_runtime = args.target.as_deref() == Some(explicit_target::WEB_PAGE_TARGET);
     #[cfg(feature = "target-wasi")]
@@ -197,6 +198,7 @@ fn compile_target(
         &ctx.cache_root,
         &ctx.cache_dir,
         started,
+        asked,
     );
     let build_cache_stats = build_cache_probe.probe();
     if build_cache_stats.hit {
