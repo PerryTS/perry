@@ -41,9 +41,6 @@ use std::sync::{Arc, RwLock};
 /// The runtime entry a recording build calls at the top of every function.
 pub const RECORD_HOOK: &str = "js_function_order_first_call";
 
-/// The environment variable a recording binary reads for its output path.
-pub const RECORD_OUTPUT_ENV: &str = "PERRY_FUNCTION_ORDER_OUT";
-
 /// Prefix of the per-function ELF sections that carry a rank. GNU ld's
 /// default linker script gathers `SORT(.text.sorted.*)` ahead of the rest of
 /// `.text`, so the zero-padded rank orders them.

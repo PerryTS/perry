@@ -239,7 +239,7 @@ fn written_local(expr: &Expr) -> Option<LocalId> {
         Expr::LocalSet(id, _)
         | Expr::Update { id, .. }
         | Expr::WithSet {
-            fallback: WithSetFallback::Local(id) | WithSetFallback::SloppyImplicit(id),
+            fallback: WithSetFallback::Local(id),
             ..
         } => Some(*id),
         _ => None,

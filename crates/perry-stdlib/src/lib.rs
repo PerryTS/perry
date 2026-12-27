@@ -5,7 +5,6 @@
 //!
 //! # Features
 //! - `core` - Minimal runtime (always included)
-//! - `http-server` - Native HTTP server (hyper-based)
 //! - `http-client` - Web Fetch and Axios compatibility surface
 //! - `database` - In-stdlib databases (sqlite only; postgres/mysql/redis/mongodb
 //!   are served by the perry-ext-* wrappers)
@@ -63,10 +62,8 @@ pub mod querystring;
 pub mod vm;
 pub mod worker_threads;
 
-// Binary-safe multipart parsing is shared by the independent HTTP-server and
-// Web Fetch feature families. Keep the core outside `framework`, which is not
-// compiled for a minimal `web-fetch` build.
-#[cfg(any(feature = "http-server", feature = "web-fetch"))]
+// Binary-safe multipart parsing for Web Fetch bodies.
+#[cfg(feature = "web-fetch")]
 mod multipart_parser;
 
 // Re-export core
@@ -80,12 +77,6 @@ pub use readline::*;
 pub use string_decoder::*;
 pub use vm::*;
 pub use worker_threads::*;
-
-// === HTTP Server ===
-#[cfg(feature = "http-server")]
-pub mod framework;
-#[cfg(feature = "http-server")]
-pub use framework::*;
 
 // === Fastify ===
 // `import 'fastify'` compiles the real npm package from source, same as any

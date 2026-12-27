@@ -13,7 +13,6 @@
 //! per-locale translation tables.
 
 use std::collections::{BTreeMap, HashMap};
-use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::Result;

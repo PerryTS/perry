@@ -899,12 +899,6 @@ unsafe fn statfs_type(_c_path: *const libc::c_char) -> u64 {
     0
 }
 
-/// `fs.statfsSync(path)` — stable StatFs subset used by Node/Bun tests.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_fs_statfs_sync(path_value: f64) -> f64 {
-    js_fs_statfs_sync_options(path_value, f64::from_bits(crate::value::TAG_UNDEFINED))
-}
-
 // node statfsSync: getValidatedPath, options.bigint, the StatFs record.
 crate::realm_decl! { "node:fs.statfsSync", effects = { path(arg(0)); reads(field(arg(1), bigint)); stores(fresh); returns(fresh(Object.prototype, fields = {type: prim(num | bigint), bsize: prim(num | bigint), frsize: prim(num | bigint), blocks: prim(num | bigint), bfree: prim(num | bigint), bavail: prim(num | bigint), files: prim(num | bigint), ffree: prim(num | bigint)})) } }
 #[unsafe(no_mangle)]

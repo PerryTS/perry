@@ -5,12 +5,6 @@ use super::*;
 fn owner(handle: i64) -> f64 {
     crate::payload_transport::boxed_addr(handle)
 }
-fn tls_field(handle: i64, key: &str) -> f64 {
-    let scope = perry_ffi::TransientRootScope::enter();
-    let owner = scope.root_nanbox(owner(handle));
-    let state = scope.root_nanbox(crate::payload_socket::state(owner.get()));
-    crate::payload_transport::own_get(state.get(), key)
-}
 
 /// TLS compatibility facts are ordinary Socket JS state, never an id record.
 /// Non-null byte pointers must be readable for their paired length.
@@ -65,46 +59,7 @@ pub unsafe extern "C" fn js_ext_net_set_tls_metadata(
     }
 }
 
-/// Non-null byte pointers must be readable for their paired length.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_ext_net_socket_tls_encrypted(handle: i64) -> f64 {
-    tls_field(handle, "encrypted")
-}
-/// Non-null byte pointers must be readable for their paired length.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_ext_net_socket_tls_authorized(handle: i64) -> f64 {
-    tls_field(handle, "authorized")
-}
-/// Non-null byte pointers must be readable for their paired length.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_ext_net_socket_tls_servername(handle: i64) -> f64 {
-    tls_field(handle, "servername")
-}
-/// Non-null byte pointers must be readable for their paired length.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_ext_net_socket_tls_session_reused(handle: i64) -> f64 {
-    tls_field(handle, "sessionReused")
-}
-/// Non-null byte pointers must be readable for their paired length.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_ext_net_socket_peer_certificate_json(handle: i64) -> *mut StringHeader {
-    unsafe {
-        let cn = crate::jsvalue_to_owned_string(tls_field(handle, "peerCertificateCn"));
-        let value = cn
-            .map(|cn| serde_json::json!({"subject":{"CN":cn}}))
-            .unwrap_or_else(|| serde_json::json!({}));
-        alloc_string(&value.to_string()).as_raw()
-    }
-}
 #[unsafe(no_mangle)]
 pub extern "C" fn js_ext_net_is_socket_handle(handle: i64) -> i32 {
     crate::payload_transport::socket_link(owner(handle)).is_ok() as i32
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn js_ext_net_socket_set_ref(handle: i64, refed: i32) {
-    crate::payload_socket::set_ref(owner(handle), refed != 0);
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn js_ext_net_socket_has_ref(handle: i64) -> i32 {
-    crate::native_transport::has_ref(owner(handle)) as i32
 }

@@ -80,6 +80,18 @@ fn step_of(id: LocalId, value: &Expr) -> Option<i128> {
     }
 }
 
+/// `+`, `-` or `*` of two numbers for this use of the result.
+pub(super) fn sum(op: Op, left: Typed, right: Typed, usage: Use) -> Typed {
+    if let Use::Trusted(range) | Use::TrustedFactor(range) = usage {
+        let may_wrap = matches!(usage, Use::TrustedFactor(_));
+        let (left, right) = (left.clone(), right.clone());
+        if let Some(result) = number::trusted_arithmetic(op, left, right, range, may_wrap) {
+            return result;
+        }
+    }
+    number::arithmetic(op, left, right, usage.zero_sign())
+}
+
 impl<'a> Body<'a> {
     /// The value in the memory form of a declared type.
     pub(super) fn typed(&mut self, expr: &Expr, ty: Scalar) -> Result<Value> {
@@ -951,19 +963,8 @@ impl<'a> Body<'a> {
                     BinaryOp::Sub => Op::Sub,
                     _ => Op::Mul,
                 };
-                let (left_use, right_use) = self.parts_of_a_trusted_result(op, left, right, usage);
-                let left = self.number(left, left_use)?;
-                let right = self.number(right, right_use)?;
-                if let Use::Trusted(range) | Use::TrustedFactor(range) = usage {
-                    let may_wrap = matches!(usage, Use::TrustedFactor(_));
-                    let (left, right) = (left.clone(), right.clone());
-                    if let Some(result) =
-                        number::trusted_arithmetic(op, left, right, range, may_wrap)
-                    {
-                        return Ok(result);
-                    }
-                }
-                Ok(number::arithmetic(op, left, right, usage.zero_sign()))
+                let (left, right) = self.parts_of_a_sum(op, left, right, usage)?;
+                Ok(sum(op, left, right, usage))
             }
             BinaryOp::Div => {
                 let left = self.number(left, usage.operand())?;
@@ -977,6 +978,18 @@ impl<'a> Body<'a> {
             }
             _ => lower_bail!(self.span(), "`**` is not available in native code yet"),
         }
+    }
+
+    /// The operands of `+`, `-` or `*` for this use of the result.
+    pub(super) fn parts_of_a_sum(
+        &mut self,
+        op: Op,
+        left: &Expr,
+        right: &Expr,
+        usage: Use,
+    ) -> Result<(Typed, Typed)> {
+        let (left_use, right_use) = self.parts_of_a_trusted_result(op, left, right, usage);
+        Ok((self.number(left, left_use)?, self.number(right, right_use)?))
     }
 
     /// What is known about the operands of a result that is trusted to fit:
