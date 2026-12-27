@@ -11,3 +11,6 @@
 98cb294bd2417dda6b100ef3c9f57dd29025a806
 e464fa292cc7f0fdf6dcc4cd4ad4576b353174cb
 41da0d70e0851d024d361bc13ad8c0c71992afba
+
+# rustfmt style_edition 2024: the output of cargo fmt --all (#18648)
+0a99b92d0fa660b4d94d21b7de74687d29c46778
