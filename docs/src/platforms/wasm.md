@@ -168,6 +168,11 @@ wasi` with either `--wasi-preview` does the same.
 
 ## UI Mapping
 
+A row created by `ForEach` owns its widgets, listeners and text bindings.
+A count-based rebuild releases the widgets from the preceding pass. A keyed
+list keeps the widgets for surviving rows and releases those whose keys leave
+the list. Detaching a widget from the DOM alone keeps its callbacks alive.
+
 Perry widgets map to HTML elements:
 
 | Perry Widget | HTML Element |
