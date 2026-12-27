@@ -169,9 +169,8 @@ const UNKNOWN_MEMBER: &str = "escape: receiver of a call of an unknown function 
 
 /// A class event (`note_inst`, `keys_unsure`): a computed delete on the
 /// literal, reached through the call's result, may remove
-/// `createIdentifier`. Only the re-check of the lookups on the literal's
-/// class gives the calls the unknown member the store into ⊤ may have put
-/// on `Object.prototype`.
+/// `createIdentifier`. The delete is a HARD mark of the literal (E7), so it
+/// fails the calls itself before the re-check of the lookups on its class.
 #[test]
 fn a_delete_on_the_literal_after_the_call_revokes_the_shadow() {
     let more = "leak: () => factory";
@@ -181,7 +180,7 @@ fn a_delete_on_the_literal_after_the_call_revokes_the_shadow() {
     );
     assert_eq!(
         revoked_calls(more, "delete r.leak()[name]; console.log(r.leak().flags);"),
-        vec![UNKNOWN_MEMBER, UNKNOWN_MEMBER]
+        vec!["hard: E7 E7 delete", "hard: E7 E7 delete"]
     );
 }
 

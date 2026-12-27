@@ -135,8 +135,8 @@ fn one_level_composition_copies_the_callee_body_only() {
         console.log(a, b);"
     ));
     // `f`'s two site instances hold `g`'s body; the `h(o)` call copied with
-    // it binds `h`'s one receiver-less instance: 2 + 1.
-    assert_eq!(pf.stats.instances, 3, "{}", pf.dump_text());
+    // each binds an instance of `h` of its own: 2 + 2.
+    assert_eq!(pf.stats.instances, 4, "{}", pf.dump_text());
     // Expanded: g into f, h into g (g's own summary keeps its callee).
     assert_eq!(pf.stats.composed, 2, "{}", pf.dump_text());
 }
