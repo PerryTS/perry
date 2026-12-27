@@ -101,7 +101,8 @@ mod tests {
     use crate::commands::compile::collect_modules::native_esm_namespace::rewrite_static;
 
     /// `source` as `collect_modules` lowers it: a namespace import used as a
-    /// value reads the synthetic module.
+    /// value reads the synthetic module, and so does `export * from` a builtin:
+    /// its loaders are found when that module is collected.
     fn found(source: &str) -> bool {
         let ast = perry_parser::parse_typescript(source, "entry.ts").expect("parse");
         let cache = tempfile::tempdir().expect("cache directory");
@@ -129,7 +130,6 @@ mod tests {
             "import Module from 'node:module'; export default Module;",
             "class A { m() { return import('node:module'); } } new A().m();",
             "export * as M from 'node:module';",
-            "export * from 'node:module';",
             "export { createRequire } from 'node:module';",
             "import { getBuiltinModule } from 'node:process'; const g = [getBuiltinModule]; g[0]('fs');",
             "export { getBuiltinModule } from 'node:process';",

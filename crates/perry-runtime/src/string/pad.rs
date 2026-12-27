@@ -2,13 +2,6 @@
 
 use super::*;
 
-/// Allocate a string containing a single space character " "
-/// Used as default pad string for padStart/padEnd
-#[unsafe(no_mangle)]
-pub extern "C" fn js_string_alloc_space() -> *mut StringHeader {
-    js_string_from_bytes(" ".as_ptr(), 1)
-}
-
 /// Coerce a `padStart`/`padEnd` `fillString` argument (ECMA-262 §22.1.3.16
 /// `StringPad`): `undefined` keeps the default — returned as a null pointer so
 /// `js_string_pad_*` substitutes `" "` — while any other value is

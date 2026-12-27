@@ -256,10 +256,6 @@ unsafe fn set_field(obj: *mut ObjectHeader, key: &str, value: f64) {
     js_object_set_field_by_name(obj, key_ptr, value);
 }
 
-unsafe fn set_str_field(obj: *mut ObjectHeader, key: &str, value: &str) {
-    set_field(obj, key, nanbox_str(value));
-}
-
 fn type_name(value: f64) -> &'static str {
     let jsv = JSValue::from_bits(value.to_bits());
     if jsv.is_undefined() {

@@ -665,22 +665,6 @@ pub extern "C" fn js_catch_enter() -> f64 {
     take_exception()
 }
 
-/// Mark entering a finally block
-#[unsafe(no_mangle)]
-pub extern "C" fn js_enter_finally() {
-    with_exception_state(|s| unsafe {
-        (*s).in_finally = true;
-    });
-}
-
-/// Mark leaving a finally block
-#[unsafe(no_mangle)]
-pub extern "C" fn js_leave_finally() {
-    with_exception_state(|s| unsafe {
-        (*s).in_finally = false;
-    });
-}
-
 /// Read a StringHeader into an owned Rust String (empty on null/garbage).
 pub(crate) unsafe fn string_header_to_string(ptr: *const crate::string::StringHeader) -> String {
     if ptr.is_null() || (ptr as usize) < 0x10000 {

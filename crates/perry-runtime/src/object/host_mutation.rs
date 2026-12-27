@@ -171,11 +171,3 @@ pub(crate) fn assign(
     }
     Some(value.get_nanbox_f64())
 }
-
-pub(crate) fn delete_operator(target: f64, key: f64, strict: bool) -> Option<f64> {
-    let accepted = delete(target, key)?;
-    if strict && accepted.to_bits() == TAG_FALSE {
-        super::throw_object_type_error(b"Native object rejected a property deletion");
-    }
-    Some(accepted)
-}

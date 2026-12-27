@@ -30,7 +30,7 @@ pub(super) fn throw_invalid_index(index: f64) -> ! {
 /// `undefined`.
 unsafe fn copy_slots(arr: *const ArrayHeader, from: usize, to: usize, dst: *mut f64) {
     let src = crate::array::array_elements_ptr(arr) as *const f64;
-    // GC_STORE_AUDIT(BARRIERED): the caller's result is unpublished and rebuilt after the copy.
+    // GC_STORE_AUDIT(INIT): the caller's result is unpublished and rebuilt after the copy.
     std::ptr::copy_nonoverlapping(src.add(from), dst, to - from);
     // The dense prefix holds no hole.
     for i in from.max((*arr).ek_prefix as usize)..to {

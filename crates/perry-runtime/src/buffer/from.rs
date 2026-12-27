@@ -1065,13 +1065,6 @@ pub(super) fn buffer_receiver(buf: *mut BufferHeader) -> Option<*mut BufferHeade
     super::is_registered_buffer(addr).then_some(addr as *mut BufferHeader)
 }
 
-/// Fill an existing buffer with a byte value. Returns the same buffer pointer.
-/// Implements Uint8Array.prototype.fill(value)
-#[unsafe(no_mangle)]
-pub extern "C" fn js_buffer_fill(buf: *mut BufferHeader, value: i32) -> *mut BufferHeader {
-    js_buffer_fill_range(buf, value, 0, i32::MAX)
-}
-
 /// Fill an existing buffer with a byte value over a clamped [start, end) range.
 /// Implements the deterministic numeric subset of Buffer.prototype.fill.
 #[unsafe(no_mangle)]

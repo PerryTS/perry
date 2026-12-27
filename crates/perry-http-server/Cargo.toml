@@ -14,7 +14,6 @@ turnloop-http.workspace = true
 http = "1"
 # Node sends `Date` on every response; this is the IMF-fixdate formatter
 # `perry-ext-http` already uses for the same header.
-httpdate = "1"
 
 [dev-dependencies]
 perry-ffi = { workspace = true, features = ["runtime-link"] }

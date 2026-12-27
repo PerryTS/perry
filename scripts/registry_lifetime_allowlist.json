@@ -311,13 +311,6 @@
       "why": "A fresh handle id per images query via register_image_info_list; nothing removes entries"
     },
     {
-      "file": "crates/perry-stdlib/src/tls/socket_api.rs",
-      "name": "NAMES",
-      "fn": "original_servernames",
-      "verdict": "open_leak",
-      "why": "Keyed by runtime TLS server handle; take_original_servername only pop_fronts the deque, the key stays after close"
-    },
-    {
       "file": "crates/perry-stdlib/src/worker_threads/entry_table.rs",
       "name": "WORKER_ENTRIES",
       "verdict": "bounded_by_program",

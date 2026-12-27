@@ -56,7 +56,7 @@ use super::{
 };
 
 /// This module's completion-sink slot. perry-ext-net owns 0, perry-ext-http
-/// 1 and 6, this crate's HTTP client 2, SMTP client 3 and framework server 5,
+/// 1 and 6, this crate's HTTP client 2, SMTP client 3,
 /// perry-ext-ws 7 and 8, the reserved band 9..=12, and perry-runtime's own
 /// tests use 13.
 pub(super) const SUBSYSTEM: u8 = 14;

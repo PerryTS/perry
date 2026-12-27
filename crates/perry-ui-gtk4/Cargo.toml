@@ -15,7 +15,6 @@ perry-ui = { path = "../perry-ui" }
 perry-audio-miniaudio = { workspace = true }
 perry-runtime = { path = "../perry-runtime" }
 perry-ffi.workspace = true
-perry-base64.workspace = true
 libc.workspace = true
 gtk4 = { version = "0.11", features = ["v4_10"] }
 cairo-rs = "0.22"
