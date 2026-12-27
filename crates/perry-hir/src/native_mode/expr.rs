@@ -205,6 +205,48 @@ impl<'a> Body<'a> {
         self.set(id, value, false, out)
     }
 
+    /// The integer of `Number(bigint)`, before it is rounded to a double;
+    /// `None` when `expr` is something else or no value is rounded.
+    fn whole(&mut self, expr: &Expr) -> Result<Option<Typed>> {
+        let Expr::NumberCoerce(value) = expr else {
+            return Ok(None);
+        };
+        if !self.is_big(value) {
+            return Ok(None);
+        }
+        let value = self.expr(value, Use::Exact)?;
+        match value.kind {
+            Kind::Big(range) if range.fits_64() => Ok(Some(Typed::int(value.value, range))),
+            _ => self.too_wide(),
+        }
+    }
+
+    /// `const id = Number(bigint)`: a double, and beside it the integer that a
+    /// comparison uses.
+    pub(super) fn set_rounded(
+        &mut self,
+        id: LocalId,
+        value: &Expr,
+        out: &mut Vec<ir::Stmt>,
+    ) -> Result<bool> {
+        if !matches!(self.declared.get(&id), None | Some(Scalar::F64)) {
+            return Ok(false);
+        }
+        let Some(whole) = self.whole(value)? else {
+            return Ok(false);
+        };
+        let whole = self.keep(whole, out);
+        let number = match whole.kind {
+            Kind::Int(range) if range.is_in(Range::EXACT) => whole,
+            _ => {
+                self.whole.insert(id, whole.clone());
+                Typed::float(whole.to_double())
+            }
+        };
+        self.set(id, number, false, out)?;
+        Ok(true)
+    }
+
     /// Sets a variable to a value that does not come from adding to it.
     fn set(
         &mut self,
@@ -842,8 +884,17 @@ impl<'a> Body<'a> {
         Ok(value)
     }
 
-    /// One side of a comparison: a sum or product of integers stays exact.
+    /// One side of a comparison: a sum or product of integers and a bigint made
+    /// a number stay exact.
     fn side(&mut self, expr: &Expr) -> Result<Typed> {
+        if let Expr::LocalGet(id) = expr {
+            if let Some(whole) = self.whole.get(id) {
+                return Ok(whole.clone());
+            }
+        }
+        if let Some(whole) = self.whole(expr)? {
+            return Ok(whole);
+        }
         let Expr::Binary {
             op,
             left,
@@ -1292,6 +1343,9 @@ impl<'a> Body<'a> {
                 params.len(),
                 args.len()
             );
+        }
+        if let Callee::External(index) = target {
+            return self.call_external(*index, signature, args);
         }
         let mut values: Vec<Value> = this.into_iter().collect();
         for (arg, ty) in args.iter().zip(params) {

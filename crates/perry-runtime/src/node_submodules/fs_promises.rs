@@ -8,8 +8,7 @@
 //! resolved/rejected Promises through them.
 
 use crate::closure::{
-    get_valid_func_ptr, js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64,
-    js_native_call_value, ClosureHeader,
+    js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64, ClosureHeader,
 };
 use crate::event_target_hook_slots::abort_signal_ptr_from_value;
 use crate::object::{
@@ -549,7 +548,10 @@ pub(crate) extern "C" fn thunk_fs_promises_access(
 const RL_IF_INPUT: &[u8] = b"__perryReadlinePromisesInput";
 const RL_IF_OUTPUT: &[u8] = b"__perryReadlinePromisesOutput";
 const RL_IF_PENDING_TEXT: &[u8] = b"__perryReadlinePromisesPendingText";
+/// The bytes of a character that the last chunk cut, one per UTF-16 unit.
+const RL_IF_PARTIAL: &[u8] = b"__perryReadlinePromisesPartial";
 const RL_IF_PENDING_PROMISE: &[u8] = b"__perryReadlinePromisesPendingPromise";
+const RL_IF_QUERY: &[u8] = b"__perryReadlinePromisesQuery";
 const RL_IF_ABORT_SIGNAL: &[u8] = b"__perryReadlinePromisesAbortSignal";
 const RL_IF_ABORT_LISTENER: &[u8] = b"__perryReadlinePromisesAbortListener";
 const RL_IF_CLOSED: &[u8] = b"__perryReadlinePromisesClosed";
@@ -622,8 +624,12 @@ fn key_ptr(key: &[u8]) -> *mut StringHeader {
 }
 
 fn object_field(value: f64, key: &[u8]) -> Option<f64> {
-    let obj = object_ptr_from_value(value)?;
-    let field = js_object_get_field_by_name_f64(obj as *const ObjectHeader, key_ptr(key));
+    // The key allocates: the object pointer is taken behind it.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let value = scope.root_nanbox_f64(value);
+    let key = key_ptr(key);
+    let obj = object_ptr_from_value(value.get_nanbox_f64())?;
+    let field = js_object_get_field_by_name_f64(obj as *const ObjectHeader, key);
     if JSValue::from_bits(field.to_bits()).is_undefined() {
         None
     } else {
@@ -631,13 +637,12 @@ fn object_field(value: f64, key: &[u8]) -> Option<f64> {
     }
 }
 
-fn set_object_field_value(obj: *mut ObjectHeader, key: &[u8], value: f64) {
-    js_object_set_field_by_name(obj, key_ptr(key), value);
-}
-
 fn set_value_field(object: f64, key: &[u8], value: f64) {
-    if let Some(obj) = object_ptr_from_value(object) {
-        set_object_field_value(obj, key, value);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let [object, value] = [object, value].map(|value| scope.root_nanbox_f64(value));
+    let key = key_ptr(key);
+    if let Some(obj) = object_ptr_from_value(object.get_nanbox_f64()) {
+        js_object_set_field_by_name(obj, key, value.get_nanbox_f64());
     }
 }
 
@@ -660,46 +665,22 @@ fn is_false_value(value: f64) -> bool {
     js.is_bool() && !js.as_bool()
 }
 
-fn is_callable(value: f64) -> bool {
-    raw_ptr_from_value(value)
-        .map(|raw| !get_valid_func_ptr(raw as *const ClosureHeader).is_null())
-        .unwrap_or(false)
-}
-
-fn stream_is_readable(value: f64) -> bool {
-    is_true_value(crate::node_stream::js_node_stream_is_readable(value))
-}
-
-fn stream_is_writable(value: f64) -> bool {
-    is_true_value(crate::node_stream::js_node_stream_is_writable(value))
-}
-
 fn call_write_value(output: f64, text: &str) {
-    if text.is_empty() {
-        return;
+    if !is_null_or_undefined(output) {
+        crate::readline_helpers::write_to_output(output, text.as_bytes(), &[]);
     }
-    let chunk = boxed_str(text.as_bytes());
-    if stream_is_writable(output) {
-        if let Some(raw) = raw_ptr_from_value(output) {
-            let _ = crate::node_stream::js_node_stream_method_write(
-                raw,
-                chunk,
-                undefined(),
-                undefined(),
-            );
-            return;
-        }
-    }
-    if let Some(write) = object_field(output, b"write").filter(|v| is_callable(*v)) {
-        let args = [chunk];
-        unsafe {
-            let _ = js_native_call_value(
-                write,
-                crate::closure::plain_call_receiver(),
-                args.as_ptr(),
-                args.len(),
-            );
-        }
+}
+
+fn call_method(object: f64, name: &str, args: &[f64]) {
+    // SAFETY: the name and `args` outlive the call.
+    unsafe {
+        crate::object::js_native_call_method(
+            object,
+            name.as_ptr().cast(),
+            name.len(),
+            args.as_ptr(),
+            args.len(),
+        );
     }
 }
 
@@ -707,11 +688,13 @@ fn promise_ptr_from_value(value: f64) -> Option<*mut crate::promise::Promise> {
     raw_ptr_from_value(value).map(|raw| raw as *mut crate::promise::Promise)
 }
 
-/// A readline method closure bound to `this_value`; `info` records the
-/// method body's declared arity.
+/// A readline closure bound to `this_value`; `info` records the body's
+/// declared arity.
 fn readline_bound_method(info: *const crate::closure::JsFunctionInfo, this_value: f64) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let this_value = scope.root_nanbox_f64(this_value);
     let closure = js_closure_alloc(info, 1);
-    js_closure_set_capture_f64(closure, 0, this_value);
+    js_closure_set_capture_f64(closure, 0, this_value.get_nanbox_f64());
     f64::from_bits(JSValue::pointer(closure as *const u8).bits())
 }
 
@@ -720,50 +703,70 @@ fn this_value(closure: *const ClosureHeader) -> f64 {
 }
 
 fn cleanup_question_abort_listener(interface: f64) {
-    let signal = object_field(interface, RL_IF_ABORT_SIGNAL).unwrap_or_else(undefined);
-    let listener = object_field(interface, RL_IF_ABORT_LISTENER).unwrap_or_else(undefined);
-    if !is_undefined_value(signal) && !is_undefined_value(listener) {
-        if let Some(signal_ptr) = abort_signal_ptr_from_value(signal) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let interface = scope.root_nanbox_f64(interface);
+    let [signal, listener] = [RL_IF_ABORT_SIGNAL, RL_IF_ABORT_LISTENER].map(|key| {
+        let value = object_field(interface.get_nanbox_f64(), key).unwrap_or_else(undefined);
+        scope.root_nanbox_f64(value)
+    });
+    if !is_undefined_value(signal.get_nanbox_f64())
+        && !is_undefined_value(listener.get_nanbox_f64())
+    {
+        let event = scope.root_nanbox_f64(boxed_str(b"abort"));
+        if let Some(signal_ptr) = abort_signal_ptr_from_value(signal.get_nanbox_f64()) {
             crate::event_target_hook_slots::js_abort_signal_remove_listener(
                 signal_ptr,
-                boxed_str(b"abort"),
-                listener,
+                event.get_nanbox_f64(),
+                listener.get_nanbox_f64(),
             );
         }
     }
-    set_value_field(interface, RL_IF_ABORT_SIGNAL, undefined());
-    set_value_field(interface, RL_IF_ABORT_LISTENER, undefined());
-}
-
-fn take_pending_question_promise(interface: f64) -> Option<*mut crate::promise::Promise> {
-    let promise_value = object_field(interface, RL_IF_PENDING_PROMISE)?;
-    if is_undefined_value(promise_value) {
-        return None;
+    for key in [RL_IF_ABORT_SIGNAL, RL_IF_ABORT_LISTENER] {
+        set_value_field(interface.get_nanbox_f64(), key, undefined());
     }
-    set_value_field(interface, RL_IF_PENDING_PROMISE, undefined());
-    promise_ptr_from_value(promise_value)
 }
 
-fn resolve_pending_question(interface: f64, line: String) {
+/// The promise of the question that waits, which then waits no more.
+fn take_pending_question_promise(interface: f64) -> Option<f64> {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let interface = scope.root_nanbox_f64(interface);
+    let promise = object_field(interface.get_nanbox_f64(), RL_IF_PENDING_PROMISE)?;
+    let promise = scope.root_nanbox_f64(promise);
+    set_value_field(
+        interface.get_nanbox_f64(),
+        RL_IF_PENDING_PROMISE,
+        undefined(),
+    );
+    cleanup_question_abort_listener(interface.get_nanbox_f64());
+    Some(promise.get_nanbox_f64())
+}
+
+fn resolve_pending_question(interface: f64, line: &str) {
     let Some(promise) = take_pending_question_promise(interface) else {
         return;
     };
-    cleanup_question_abort_listener(interface);
-    crate::promise::js_promise_resolve(promise, boxed_str(line.as_bytes()));
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let promise = scope.root_nanbox_f64(promise);
+    let line = boxed_str(line.as_bytes());
+    if let Some(promise) = promise_ptr_from_value(promise.get_nanbox_f64()) {
+        crate::promise::js_promise_resolve(promise, line);
+    }
 }
 
 fn abort_pending_question(interface: f64) {
-    let output = object_field(interface, RL_IF_OUTPUT).unwrap_or_else(undefined);
-    let Some(promise) = take_pending_question_promise(interface) else {
-        cleanup_question_abort_listener(interface);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let interface = scope.root_nanbox_f64(interface);
+    let Some(promise) = take_pending_question_promise(interface.get_nanbox_f64()) else {
+        cleanup_question_abort_listener(interface.get_nanbox_f64());
         return;
     };
-    cleanup_question_abort_listener(interface);
-    call_write_value(output, "\r\n");
-    crate::promise::js_promise_reject(
-        promise,
-        crate::event_target_hook_slots::js_abort_error_value(),
-    );
+    let promise = scope.root_nanbox_f64(promise);
+    let output = object_field(interface.get_nanbox_f64(), RL_IF_OUTPUT);
+    call_write_value(output.unwrap_or_else(undefined), "\r\n");
+    let error = crate::event_target_hook_slots::js_abort_error_value();
+    if let Some(promise) = promise_ptr_from_value(promise.get_nanbox_f64()) {
+        crate::promise::js_promise_reject(promise, error);
+    }
 }
 
 extern "C" fn readline_promises_abort_question(
@@ -774,24 +777,46 @@ extern "C" fn readline_promises_abort_question(
     undefined()
 }
 
+/// The text of a chunk, without a character that it cuts.
+fn interface_chunk_text(interface: f64, chunk: f64) -> String {
+    let bytes = crate::buffer::bytes::no_gc(|scope| {
+        crate::buffer::bytes::bytes(chunk, scope).map(<[u8]>::to_vec)
+    });
+    let Ok(bytes) = bytes else {
+        return value_to_string(chunk);
+    };
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let interface = scope.root_nanbox_f64(interface);
+    let held = object_field(interface.get_nanbox_f64(), RL_IF_PARTIAL).map(value_to_string);
+    let mut partial: Vec<u8> = held.unwrap_or_default().chars().map(|c| c as u8).collect();
+    let had = !partial.is_empty();
+    let text = crate::readline_helpers::decode_chunk(&mut partial, &bytes);
+    if had || !partial.is_empty() {
+        let held: String = partial.into_iter().map(char::from).collect();
+        let held = boxed_str(held.as_bytes());
+        set_value_field(interface.get_nanbox_f64(), RL_IF_PARTIAL, held);
+    }
+    text
+}
+
 fn append_interface_input(interface: f64, chunk: f64) {
-    let mut pending = object_field(interface, RL_IF_PENDING_TEXT)
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let interface = scope.root_nanbox_f64(interface);
+    let text = interface_chunk_text(interface.get_nanbox_f64(), chunk);
+    let mut pending = object_field(interface.get_nanbox_f64(), RL_IF_PENDING_TEXT)
         .map(value_to_string)
         .unwrap_or_default();
-    pending.push_str(&value_to_string(chunk));
+    pending.push_str(&text);
 
     while let Some(pos) = pending.find('\n') {
-        let mut line: String = pending.drain(..=pos).collect();
-        if line.ends_with('\n') {
-            line.pop();
-        }
-        if line.ends_with('\r') {
-            line.pop();
-        }
-        resolve_pending_question(interface, line);
+        let line: String = pending.drain(..=pos).collect();
+        let line = &line[..pos];
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        resolve_pending_question(interface.get_nanbox_f64(), line);
     }
 
-    set_value_field(interface, RL_IF_PENDING_TEXT, boxed_str(pending.as_bytes()));
+    let pending = boxed_str(pending.as_bytes());
+    set_value_field(interface.get_nanbox_f64(), RL_IF_PENDING_TEXT, pending);
 }
 
 extern "C" fn readline_promises_input_data(
@@ -807,41 +832,48 @@ extern "C" fn readline_promises_input_close(
     closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
 ) -> f64 {
-    let interface = this_value(closure);
-    cleanup_question_abort_listener(interface);
-    set_value_field(interface, RL_IF_CLOSED, bool_value(true));
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let interface = scope.root_nanbox_f64(this_value(closure));
+    cleanup_question_abort_listener(interface.get_nanbox_f64());
+    set_value_field(interface.get_nanbox_f64(), RL_IF_CLOSED, bool_value(true));
     undefined()
 }
 
 fn attach_interface_input(interface: f64, input: f64) {
-    if !stream_is_readable(input) {
-        return;
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let [interface, input] = [interface, input].map(|value| scope.root_nanbox_f64(value));
+    let data = crate::fn_info!(readline_promises_input_data, 1; with_declared(1));
+    let close = crate::fn_info!(readline_promises_input_close, 0; with_declared(0));
+    for (event, info) in [("data", data), ("end", close), ("close", close)] {
+        let listener = readline_bound_method(info, interface.get_nanbox_f64());
+        let listener = scope.root_nanbox_f64(listener);
+        let event = boxed_str(event.as_bytes());
+        let args = [event, listener.get_nanbox_f64()];
+        call_method(input.get_nanbox_f64(), "on", &args);
     }
-    let Some(raw) = raw_ptr_from_value(input) else {
-        return;
-    };
-
-    let data = js_closure_alloc(crate::fn_info!(readline_promises_input_data, 1), 1);
-    js_closure_set_capture_f64(data, 0, interface);
-    let data_value = f64::from_bits(JSValue::pointer(data as *const u8).bits());
-
-    let close = js_closure_alloc(crate::fn_info!(readline_promises_input_close, 0), 1);
-    js_closure_set_capture_f64(close, 0, interface);
-    let close_value = f64::from_bits(JSValue::pointer(close as *const u8).bits());
-
-    let _ = crate::node_stream::js_node_stream_method_on(raw, boxed_str(b"data"), data_value);
-    let _ = crate::node_stream::js_node_stream_method_on(raw, boxed_str(b"end"), close_value);
-    let _ = crate::node_stream::js_node_stream_method_on(raw, boxed_str(b"close"), close_value);
 }
 
 extern "C" fn readline_promises_close(
     closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
 ) -> f64 {
-    let interface = this_value(closure);
-    cleanup_question_abort_listener(interface);
-    set_value_field(interface, RL_IF_PENDING_PROMISE, undefined());
-    set_value_field(interface, RL_IF_CLOSED, bool_value(true));
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let interface = scope.root_nanbox_f64(this_value(closure));
+    let field = |key| object_field(interface.get_nanbox_f64(), key);
+    if field(RL_IF_CLOSED).is_some_and(is_true_value) {
+        return undefined();
+    }
+    cleanup_question_abort_listener(interface.get_nanbox_f64());
+    set_value_field(
+        interface.get_nanbox_f64(),
+        RL_IF_PENDING_PROMISE,
+        undefined(),
+    );
+    set_value_field(interface.get_nanbox_f64(), RL_IF_CLOSED, bool_value(true));
+    // node's `close()` pauses the input, and a paused stdin lets the program end.
+    if let Some(input) = field(RL_IF_INPUT) {
+        call_method(input, "pause", &[]);
+    }
     undefined()
 }
 
@@ -851,78 +883,99 @@ extern "C" fn readline_promises_question(
     query: f64,
     options: f64,
 ) -> f64 {
-    let interface = this_value(closure);
-    let output = object_field(interface, RL_IF_OUTPUT).unwrap_or_else(undefined);
-    call_write_value(output, &value_to_string(query));
-
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let interface = scope.root_nanbox_f64(this_value(closure));
+    let [query, options] = [query, options].map(|value| scope.root_nanbox_f64(value));
+    let field = |key| object_field(interface.get_nanbox_f64(), key);
     let promise = crate::promise::js_promise_new();
-    let promise_value = f64::from_bits(JSValue::pointer(promise as *const u8).bits());
-    set_value_field(interface, RL_IF_PENDING_PROMISE, promise_value);
-
-    if let Some(signal) = object_field(options, b"signal") {
-        if let Some(signal_ptr) = abort_signal_ptr_from_value(signal) {
-            if crate::event_target_hook_slots::js_abort_signal_is_aborted(signal_ptr) != 0 {
-                abort_pending_question(interface);
-                return promise_value;
-            }
-
-            let listener =
-                js_closure_alloc(crate::fn_info!(readline_promises_abort_question, 0), 1);
-            js_closure_set_capture_f64(listener, 0, interface);
-            let listener_value = f64::from_bits(JSValue::pointer(listener as *const u8).bits());
-            set_value_field(interface, RL_IF_ABORT_SIGNAL, signal);
-            set_value_field(interface, RL_IF_ABORT_LISTENER, listener_value);
-            crate::event_target_hook_slots::js_abort_signal_add_listener(
-                signal_ptr,
-                boxed_str(b"abort"),
-                listener_value,
-            );
+    let promise = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(promise as i64));
+    let reject = |error| {
+        if let Some(promise) = promise_ptr_from_value(promise.get_nanbox_f64()) {
+            crate::promise::js_promise_reject(promise, error);
         }
+        promise.get_nanbox_f64()
+    };
+    let signal = object_field(options.get_nanbox_f64(), b"signal").unwrap_or_else(undefined);
+    let signal = scope.root_nanbox_f64(signal);
+    let signal_ptr = abort_signal_ptr_from_value(signal.get_nanbox_f64());
+    if signal_ptr
+        .is_some_and(|ptr| crate::event_target_hook_slots::js_abort_signal_is_aborted(ptr) != 0)
+    {
+        return reject(crate::event_target_hook_slots::js_abort_error_value());
     }
-
-    promise_value
+    if field(RL_IF_CLOSED).is_some_and(is_true_value) {
+        return reject(crate::readline_helpers::use_after_close_error().value());
+    }
+    // One question waits at a time: another only shows the first again.
+    if field(RL_IF_PENDING_PROMISE).is_some() {
+        let query = field(RL_IF_QUERY).map(value_to_string).unwrap_or_default();
+        call_write_value(field(RL_IF_OUTPUT).unwrap_or_else(undefined), &query);
+        return promise.get_nanbox_f64();
+    }
+    let query = value_to_string(query.get_nanbox_f64());
+    let set = |key, value| set_value_field(interface.get_nanbox_f64(), key, value);
+    set(RL_IF_PENDING_PROMISE, promise.get_nanbox_f64());
+    set(RL_IF_QUERY, boxed_str(query.as_bytes()));
+    call_write_value(field(RL_IF_OUTPUT).unwrap_or_else(undefined), &query);
+    if signal_ptr.is_none() {
+        return promise.get_nanbox_f64();
+    }
+    let listener = readline_bound_method(
+        crate::fn_info!(readline_promises_abort_question, 0),
+        interface.get_nanbox_f64(),
+    );
+    let listener = scope.root_nanbox_f64(listener);
+    for (key, value) in [
+        (RL_IF_ABORT_SIGNAL, &signal),
+        (RL_IF_ABORT_LISTENER, &listener),
+    ] {
+        set_value_field(interface.get_nanbox_f64(), key, value.get_nanbox_f64());
+    }
+    let event = boxed_str(b"abort");
+    if let Some(signal_ptr) = abort_signal_ptr_from_value(signal.get_nanbox_f64()) {
+        crate::event_target_hook_slots::js_abort_signal_add_listener(
+            signal_ptr,
+            event,
+            listener.get_nanbox_f64(),
+        );
+    }
+    promise.get_nanbox_f64()
 }
 
 fn readline_promises_create_interface(opts: f64) -> f64 {
-    let obj = js_object_alloc(0, 8);
-    let obj_value = f64::from_bits(JSValue::pointer(obj as *const u8).bits());
-
-    let input = object_field(opts, b"input").unwrap_or_else(undefined);
-    if is_undefined_value(input)
-        || (!stream_is_readable(input) && !object_field(input, b"on").is_some_and(is_callable))
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let opts = scope.root_nanbox_f64(opts);
+    let option = |name| {
+        let value = object_field(opts.get_nanbox_f64(), name).unwrap_or_else(undefined);
+        scope.root_nanbox_f64(value)
+    };
+    let input = option(b"input");
+    if is_undefined_value(input.get_nanbox_f64())
+        || !crate::readline_helpers::has_method(input.get_nanbox_f64(), "on")
     {
         let message = b"input.on is not a function";
         let msg = js_string_from_bytes(message.as_ptr(), message.len() as u32);
         crate::exception::throw_core(crate::error::CoreError::type_error(msg));
     }
+    let output = option(b"output");
 
-    let output = object_field(opts, b"output").unwrap_or_else(undefined);
-    set_object_field_value(obj, RL_IF_INPUT, input);
-    set_object_field_value(obj, RL_IF_OUTPUT, output);
-    set_object_field_value(obj, RL_IF_PENDING_TEXT, boxed_str(b""));
-    set_object_field_value(obj, RL_IF_PENDING_PROMISE, undefined());
-    set_object_field_value(obj, RL_IF_ABORT_SIGNAL, undefined());
-    set_object_field_value(obj, RL_IF_ABORT_LISTENER, undefined());
-    set_object_field_value(obj, RL_IF_CLOSED, bool_value(false));
-    set_object_field_value(
-        obj,
-        b"close",
-        readline_bound_method(
-            crate::fn_info!(readline_promises_close, 0; with_declared(0)),
-            obj_value,
-        ),
-    );
-    set_object_field_value(
-        obj,
-        b"question",
-        readline_bound_method(
-            crate::fn_info!(readline_promises_question, 2; with_declared(2)),
-            obj_value,
-        ),
-    );
-
-    attach_interface_input(obj_value, input);
-    obj_value
+    let interface = crate::value::js_nanbox_pointer(js_object_alloc(0, 8) as i64);
+    let interface = scope.root_nanbox_f64(interface);
+    let set = |key: &[u8], value| set_value_field(interface.get_nanbox_f64(), key, value);
+    set(RL_IF_INPUT, input.get_nanbox_f64());
+    set(RL_IF_OUTPUT, output.get_nanbox_f64());
+    set(RL_IF_PENDING_TEXT, boxed_str(b""));
+    set(RL_IF_PENDING_PROMISE, undefined());
+    set(RL_IF_ABORT_SIGNAL, undefined());
+    set(RL_IF_ABORT_LISTENER, undefined());
+    set(RL_IF_CLOSED, bool_value(false));
+    let close = crate::fn_info!(readline_promises_close, 0; with_declared(0));
+    let question = crate::fn_info!(readline_promises_question, 2; with_declared(2));
+    for (key, info) in [(b"close".as_slice(), close), (b"question", question)] {
+        set(key, readline_bound_method(info, interface.get_nanbox_f64()));
+    }
+    attach_interface_input(interface.get_nanbox_f64(), input.get_nanbox_f64());
+    interface.get_nanbox_f64()
 }
 
 #[allow(non_snake_case)] // thunk name mirrors JS API surface
@@ -958,14 +1011,21 @@ fn readline_action_auto_commit(value: f64) -> bool {
 }
 
 fn flush_readline_actions(value: f64) {
-    let queue = object_field(value, RL_ACTION_QUEUE)
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let value = scope.root_nanbox_f64(value);
+    let field = |key| object_field(value.get_nanbox_f64(), key);
+    let queue = field(RL_ACTION_QUEUE)
         .map(value_to_string)
         .unwrap_or_default();
-    set_value_field(value, RL_ACTION_QUEUE, boxed_str(b""));
-    set_value_field(value, RL_ACTION_AUTO_PENDING, bool_value(false));
+    let empty = boxed_str(b"");
+    set_value_field(value.get_nanbox_f64(), RL_ACTION_QUEUE, empty);
+    set_value_field(
+        value.get_nanbox_f64(),
+        RL_ACTION_AUTO_PENDING,
+        bool_value(false),
+    );
     if !queue.is_empty() {
-        let output = object_field(value, RL_ACTION_OUTPUT).unwrap_or_else(undefined);
-        call_write_value(output, &queue);
+        call_write_value(field(RL_ACTION_OUTPUT).unwrap_or_else(undefined), &queue);
     }
 }
 
@@ -977,29 +1037,34 @@ extern "C" fn readline_auto_commit_callback(
     undefined()
 }
 
-fn schedule_readline_auto_commit(value: f64) {
-    if !readline_action_auto_commit(value) {
+fn schedule_readline_auto_commit(value: &crate::gc::RuntimeHandle<'_>) {
+    let pending = object_field(value.get_nanbox_f64(), RL_ACTION_AUTO_PENDING);
+    if !readline_action_auto_commit(value.get_nanbox_f64()) || pending.is_some_and(is_true_value) {
         return;
     }
-    if object_field(value, RL_ACTION_AUTO_PENDING)
-        .map(is_true_value)
-        .unwrap_or(false)
-    {
-        return;
-    }
-    set_value_field(value, RL_ACTION_AUTO_PENDING, bool_value(true));
-    let callback = js_closure_alloc(crate::fn_info!(readline_auto_commit_callback, 0), 1);
-    js_closure_set_capture_f64(callback, 0, value);
-    crate::timer::schedule_native_immediate(callback as i64, &[], "Immediate");
+    set_value_field(
+        value.get_nanbox_f64(),
+        RL_ACTION_AUTO_PENDING,
+        bool_value(true),
+    );
+    let info = crate::fn_info!(readline_auto_commit_callback, 0);
+    let callback = readline_bound_method(info, value.get_nanbox_f64());
+    let callback = crate::value::js_nanbox_get_pointer(callback);
+    crate::timer::schedule_native_immediate(callback, &[], "Immediate");
 }
 
-fn append_readline_action(value: f64, sequence: String) {
-    let mut queue = object_field(value, RL_ACTION_QUEUE)
+/// Queues `sequence` and answers the `Readline` itself.
+fn append_readline_action(value: f64, sequence: String) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let value = scope.root_nanbox_f64(value);
+    let mut queue = object_field(value.get_nanbox_f64(), RL_ACTION_QUEUE)
         .map(value_to_string)
         .unwrap_or_default();
     queue.push_str(&sequence);
-    set_value_field(value, RL_ACTION_QUEUE, boxed_str(queue.as_bytes()));
-    schedule_readline_auto_commit(value);
+    let queue = boxed_str(queue.as_bytes());
+    set_value_field(value.get_nanbox_f64(), RL_ACTION_QUEUE, queue);
+    schedule_readline_auto_commit(&value);
+    value.get_nanbox_f64()
 }
 
 extern "C" fn readline_action_clear_line(
@@ -1013,8 +1078,7 @@ extern "C" fn readline_action_clear_line(
         -1 => 1,
         _ => 2,
     };
-    append_readline_action(value, format!("\x1b[{mode}K"));
-    value
+    append_readline_action(value, format!("\x1b[{mode}K"))
 }
 
 extern "C" fn readline_action_clear_screen_down(
@@ -1022,8 +1086,7 @@ extern "C" fn readline_action_clear_screen_down(
     _this: crate::closure::JsThis,
 ) -> f64 {
     let value = this_value(closure);
-    append_readline_action(value, "\x1b[0J".to_string());
-    value
+    append_readline_action(value, "\x1b[0J".to_string())
 }
 
 extern "C" fn readline_action_cursor_to(
@@ -1040,8 +1103,7 @@ extern "C" fn readline_action_cursor_to(
         let row = number_to_i32(y).saturating_add(1);
         format!("\x1b[{row};{col}H")
     };
-    append_readline_action(value, sequence);
-    value
+    append_readline_action(value, sequence)
 }
 
 extern "C" fn readline_action_move_cursor(
@@ -1064,8 +1126,7 @@ extern "C" fn readline_action_move_cursor(
     } else if dy < 0 {
         sequence.push_str(&format!("\x1b[{}A", dy.saturating_abs()));
     }
-    append_readline_action(value, sequence);
-    value
+    append_readline_action(value, sequence)
 }
 
 extern "C" fn readline_action_commit(
@@ -1080,73 +1141,63 @@ extern "C" fn readline_action_rollback(
     closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
 ) -> f64 {
-    let value = this_value(closure);
-    set_value_field(value, RL_ACTION_QUEUE, boxed_str(b""));
-    set_value_field(value, RL_ACTION_AUTO_PENDING, bool_value(false));
-    value
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let value = scope.root_nanbox_f64(this_value(closure));
+    let empty = boxed_str(b"");
+    set_value_field(value.get_nanbox_f64(), RL_ACTION_QUEUE, empty);
+    set_value_field(
+        value.get_nanbox_f64(),
+        RL_ACTION_AUTO_PENDING,
+        bool_value(false),
+    );
+    value.get_nanbox_f64()
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_readline_promises_readline_new(output: f64, options: f64) -> f64 {
-    let obj = js_object_alloc(0, 8);
-    let obj_value = f64::from_bits(JSValue::pointer(obj as *const u8).bits());
-    let auto_commit = object_field(options, b"autoCommit")
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let [output, options] = [output, options].map(|value| scope.root_nanbox_f64(value));
+    let auto_commit = object_field(options.get_nanbox_f64(), b"autoCommit")
         .map(|v| !is_false_value(v))
         .unwrap_or(true);
 
-    set_object_field_value(obj, RL_ACTION_OUTPUT, output);
-    set_object_field_value(obj, RL_ACTION_QUEUE, boxed_str(b""));
-    set_object_field_value(obj, RL_ACTION_AUTO, bool_value(auto_commit));
-    set_object_field_value(obj, RL_ACTION_AUTO_PENDING, bool_value(false));
-    set_object_field_value(
-        obj,
-        b"clearLine",
-        readline_bound_method(
+    let readline = crate::value::js_nanbox_pointer(js_object_alloc(0, 8) as i64);
+    let readline = scope.root_nanbox_f64(readline);
+    let set = |key: &[u8], value| set_value_field(readline.get_nanbox_f64(), key, value);
+    set(RL_ACTION_OUTPUT, output.get_nanbox_f64());
+    set(RL_ACTION_QUEUE, boxed_str(b""));
+    set(RL_ACTION_AUTO, bool_value(auto_commit));
+    set(RL_ACTION_AUTO_PENDING, bool_value(false));
+    let methods: [(&[u8], *const crate::closure::JsFunctionInfo); 6] = [
+        (
+            b"clearLine",
             crate::fn_info!(readline_action_clear_line, 1; with_declared(1)),
-            obj_value,
         ),
-    );
-    set_object_field_value(
-        obj,
-        b"clearScreenDown",
-        readline_bound_method(
+        (
+            b"clearScreenDown",
             crate::fn_info!(readline_action_clear_screen_down, 0; with_declared(0)),
-            obj_value,
         ),
-    );
-    set_object_field_value(
-        obj,
-        b"cursorTo",
-        readline_bound_method(
+        (
+            b"cursorTo",
             crate::fn_info!(readline_action_cursor_to, 2; with_declared(2)),
-            obj_value,
         ),
-    );
-    set_object_field_value(
-        obj,
-        b"moveCursor",
-        readline_bound_method(
+        (
+            b"moveCursor",
             crate::fn_info!(readline_action_move_cursor, 2; with_declared(2)),
-            obj_value,
         ),
-    );
-    set_object_field_value(
-        obj,
-        b"commit",
-        readline_bound_method(
+        (
+            b"commit",
             crate::fn_info!(readline_action_commit, 0; with_declared(0)),
-            obj_value,
         ),
-    );
-    set_object_field_value(
-        obj,
-        b"rollback",
-        readline_bound_method(
+        (
+            b"rollback",
             crate::fn_info!(readline_action_rollback, 0; with_declared(0)),
-            obj_value,
         ),
-    );
-    obj_value
+    ];
+    for (key, info) in methods {
+        set(key, readline_bound_method(info, readline.get_nanbox_f64()));
+    }
+    readline.get_nanbox_f64()
 }
 
 #[allow(non_snake_case)] // thunk name mirrors JS API surface

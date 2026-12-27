@@ -148,10 +148,6 @@ fn retained_bytes(s: &ResponseState) -> usize {
             .iter()
             .map(|(k, v)| k.capacity() + v.capacity())
             .sum::<usize>()
-        + s.raw_trailer_names
-            .iter()
-            .map(|(k, v)| k.capacity() + v.capacity())
-            .sum::<usize>()
         + s.status_message.as_ref().map_or(0, String::capacity)
         + s.standalone_req_method.as_ref().map_or(0, String::capacity)
 }

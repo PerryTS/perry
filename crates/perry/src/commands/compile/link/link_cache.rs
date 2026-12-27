@@ -1,12 +1,16 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Mutex, PoisonError};
+use std::time::SystemTime;
 
 use super::super::LinkCacheStats;
+use super::LinkInputs;
 
 const LINK_CACHE_MANIFEST_VERSION: u32 = 1;
 
@@ -45,6 +49,7 @@ pub(in crate::commands::compile) struct LinkCacheStatus {
     /// `PERRY_INCR_VERIFY`: this link could have been skipped; the hash of the
     /// executable it must produce again.
     must_equal: Option<String>,
+    pub(super) inputs: Option<LinkInputs>,
 }
 
 impl LinkCacheStatus {
@@ -53,14 +58,16 @@ impl LinkCacheStatus {
             linked: true,
             state,
             must_equal: None,
+            inputs: None,
         }
     }
 
-    fn skipped(state: LinkCacheState) -> Self {
+    fn skipped(state: LinkCacheState, inputs: Option<LinkInputs>) -> Self {
         Self {
             linked: false,
             state: Some(state),
             must_equal: None,
+            inputs,
         }
     }
 
@@ -74,6 +81,17 @@ impl LinkCacheStatus {
             }
         }
         Ok(())
+    }
+
+    /// What the link that made the executable took; `None` when that is not
+    /// known.
+    pub(in crate::commands::compile) fn inputs(&self) -> Option<&LinkInputs> {
+        self.inputs.as_ref()
+    }
+
+    /// The link is kept, so what it took is worth asking.
+    pub(super) fn is_kept(&self) -> bool {
+        self.state.is_some()
     }
 
     pub(in crate::commands::compile) fn stats(&self) -> LinkCacheStats {
@@ -112,6 +130,8 @@ struct LinkCacheManifest {
     link_fingerprint: String,
     output_hash: String,
     output_size: u64,
+    #[serde(default)]
+    inputs: Option<LinkInputs>,
 }
 
 #[derive(Debug, Clone)]
@@ -146,6 +166,7 @@ pub(in crate::commands::compile) fn write_link_cache_manifest(
         link_fingerprint: state.link_fingerprint.clone(),
         output_hash,
         output_size,
+        inputs: status.inputs.clone(),
     };
     let Some(parent) = state.manifest_path.parent() else {
         return;
@@ -206,7 +227,7 @@ pub(super) fn prepare_link_cache_status(
                 ..LinkCacheStatus::linked(Some(state))
             };
         }
-        LinkCacheStatus::skipped(state)
+        LinkCacheStatus::skipped(state, manifest.inputs)
     } else {
         LinkCacheStatus::linked(Some(state))
     }
@@ -223,13 +244,15 @@ fn compute_link_cache_state(
     let cwd = command_cwd(cmd);
     let output_identity = absolute_output_identity_from(exe_path, &cwd);
     let mut hasher = Sha256::new();
-    feed_hash_field(&mut hasher, "schema", "perry-link-cache-v3");
+    feed_hash_field(&mut hasher, "schema", "perry-link-cache-v4");
     feed_hash_field(&mut hasher, "target", target.unwrap_or("native"));
     feed_hash_field(&mut hasher, "output", &output_identity);
 
     feed_effective_env(&mut hasher, cmd);
     feed_program_fingerprint(&mut hasher, cmd, &cwd)?;
-    if let Ok(exe) = std::env::current_exe() {
+    if let Some(id) = super::super::object_cache::linker_build_id() {
+        feed_hash_field(&mut hasher, "perry-build-id", &id);
+    } else if let Ok(exe) = std::env::current_exe() {
         feed_file_fingerprint_from(&mut hasher, "perry", &exe, &cwd)?;
     }
 
@@ -742,31 +765,51 @@ fn feed_file_fingerprint_from(
     Some(())
 }
 
+/// What reading a file found, by the file's size and modification time.
+pub(in crate::commands::compile) struct ByStamp<T>(Mutex<BTreeMap<PathBuf, (FileStamp, T)>>);
+
+pub(in crate::commands::compile) type FileStamp = (u64, SystemTime);
+
+/// `None` when the file system says no modification time.
+pub(in crate::commands::compile) fn file_stamp(path: &Path) -> Option<FileStamp> {
+    let meta = fs::metadata(path).ok()?;
+    Some((meta.len(), meta.modified().ok()?))
+}
+
+impl<T: Clone> ByStamp<T> {
+    pub(in crate::commands::compile) const fn new() -> Self {
+        Self(Mutex::new(BTreeMap::new()))
+    }
+
+    /// What was found at `path` when it had this `stamp`.
+    pub(in crate::commands::compile) fn get(&self, path: &Path, stamp: FileStamp) -> Option<T> {
+        let known = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let (then, found) = known.get(path)?;
+        (*then == stamp).then(|| found.clone())
+    }
+
+    pub(in crate::commands::compile) fn put(&self, path: &Path, stamp: FileStamp, found: T) {
+        let mut known = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        known.insert(path.into(), (stamp, found));
+    }
+}
+
 /// The content digest of a file the link reads and no build step writes while
 /// the compiler runs (an archive), read once per process: again only when its
 /// size or modification time changed.
 pub(in crate::commands::compile) fn input_file_digest(path: &Path) -> Option<String> {
-    type Known = std::collections::HashMap<PathBuf, (u64, std::time::SystemTime, String)>;
-    static KNOWN: std::sync::Mutex<Option<Known>> = std::sync::Mutex::new(None);
-    let meta = fs::metadata(path).ok()?;
+    static KNOWN: ByStamp<String> = ByStamp::new();
     let archive = path
         .extension()
         .is_some_and(|ext| ext == "a" || ext == "lib");
-    let stamp = meta.modified().ok().filter(|_| archive);
-    if let Some(modified) = stamp {
-        let known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((size, at, digest)) = known.as_ref().and_then(|known| known.get(path)) {
-            if *size == meta.len() && *at == modified {
-                return Some(digest.clone());
-            }
-        }
+    let stamp = archive.then(|| file_stamp(path)).flatten();
+    if let Some(digest) = stamp.and_then(|stamp| KNOWN.get(path, stamp)) {
+        return Some(digest);
     }
     let (hash, size) = hash_file_with_size(path).ok()?;
     let digest = format!("{size}:{hash}");
-    if let Some(modified) = stamp {
-        let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
-        let entry = (meta.len(), modified, digest.clone());
-        known.get_or_insert_default().insert(path.into(), entry);
+    if let Some(stamp) = stamp {
+        KNOWN.put(path, stamp, digest.clone());
     }
     Some(digest)
 }

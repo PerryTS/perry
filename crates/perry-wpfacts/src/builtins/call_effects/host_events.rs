@@ -55,8 +55,9 @@ pub(crate) fn host_report_readers(m: &mut Model, host: NodeId) {
 ///   with this = the value, whatever its key.
 /// - The value of `cause` is projected in its turn: a reported value itself,
 ///   to any depth.
-/// - A value that is no Error, a `cause` that is none and the value of `code`
-///   are cloned (StructuredSerialize).
+/// - A value that is no Error and a `cause` that is none are cloned
+///   (StructuredSerialize), and so is the value of every property found: what
+///   a getter returned and what a prototype holds, not only own values.
 ///
 /// What a reader throws is dropped, or ends the Worker in place of the value
 /// (worker_threads.rs, the outer trap): a reported value too. Made once, by
@@ -86,7 +87,7 @@ fn worker_report_readers(m: &mut Model) -> [(NodeId, NodeId); 3] {
         );
     }
     let reason = m.reason("Worker error sent to the parent");
-    for n in [rep, code] {
+    for n in [rep, code, read] {
         m.cons(
             n,
             Cons::Implicit {

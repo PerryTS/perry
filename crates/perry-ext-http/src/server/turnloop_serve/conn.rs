@@ -33,6 +33,7 @@ use perry_ffi::{JsValue, TransientRootScope};
 use turnloop_http::http1;
 
 use super::wire::{self, Framing};
+use crate::latin1;
 use crate::server::client_error::{self, ClientError, ClientErrorKind};
 use crate::server::request::{alloc_incoming_message, incoming_socket_assign, IncomingMessage};
 use crate::server::request_payload::ParsedRequest;
@@ -1128,7 +1129,7 @@ fn building_from(head: http1::Head) -> Building {
     let raw_headers: Vec<(String, String)> = head
         .headers
         .into_iter()
-        .filter_map(|header| Some((header.name, String::from_utf8(header.value).ok()?)))
+        .map(|header| (header.name, crate::latin1::decode(header.value)))
         .collect();
     let connection = last_header(&raw_headers, "connection").map(str::to_owned);
     let upgrade_to = last_header(&raw_headers, "upgrade");
@@ -1247,7 +1248,16 @@ fn prepare_headers(c: &mut Conn, shape: &mut ResponseShape) -> bool {
     };
     // The client may never send a body it was not told to continue.
     let body_unasked = c.active.as_ref().is_some_and(|a| a.awaits_continue);
-    let default_connection = if server_closing || body_unasked {
+    // node: a coding on a response without a body ends the connection, and
+    // HTTP/1.0 is kept only for a length the handler set.
+    let header = |name: &str| {
+        let mut headers = shape.headers.iter();
+        headers.find(|(k, _)| k.eq_ignore_ascii_case(name))
+    };
+    let unframed = matches!(shape.status, 204 | 304)
+        && header("transfer-encoding").is_some_and(|(_, v)| wire::names_chunked(v))
+        || version == 0 && (shape.auto_content_length || header("content-length").is_none());
+    let default_connection = if server_closing || body_unasked || unframed {
         Some("close".to_string())
     } else {
         connection
@@ -1329,6 +1339,9 @@ pub(crate) fn send_response_notified(
             && shape.trailers.is_empty()
             && let Some(mut out) = wire::plain_head(shape.status, message, &shape.headers, framing)
         {
+            if !joins_body(&shape, framing) {
+                out = latin1::encode_head(out);
+            }
             out.extend_from_slice(&body);
             if let Some(active) = c.active.as_mut() {
                 active.head_sent = true;
@@ -1350,25 +1363,28 @@ pub(crate) fn send_response_notified(
                 ))
             }
         };
-        let mut out = head.bytes;
-        if !matches!(framing, Framing::NoBody) && !body.is_empty() {
+        let mut out = match joins_body(&shape, framing) {
+            true => head.bytes,
+            false => latin1::encode_head(head.bytes),
+        };
+        if !matches!(framing, Framing::NoBody) {
             match head.encoder {
                 Some(mut encoder) => {
-                    let _ = encoder.body(&body, &mut out);
+                    if !body.is_empty() {
+                        let _ = encoder.body(&body, &mut out);
+                    }
                     let trailers: Vec<http1::Header> = shape
                         .trailers
                         .iter()
                         .map(|(name, value)| http1::Header {
                             name: name.clone(),
-                            value: value.as_bytes().to_vec(),
+                            value: latin1::encode_field(value),
                         })
                         .collect();
                     let _ = encoder.finish(&trailers, &mut out);
                 }
                 None => out.extend_from_slice(&body),
             }
-        } else if let Some(mut encoder) = head.encoder {
-            let _ = encoder.finish(&[], &mut out);
         }
         if let Some(active) = c.active.as_mut() {
             active.head_sent = true;
@@ -1464,6 +1480,16 @@ pub(crate) fn send_interim(
     }
 }
 
+/// Whether the head goes out in one string with the first of the body.
+fn joins_body(shape: &ResponseShape, framing: Framing) -> bool {
+    use crate::server::response::FirstChunk;
+    match shape.first {
+        FirstChunk::Text => !matches!(framing, Framing::NoBody | Framing::Chunked),
+        FirstChunk::EmptyText => framing != Framing::NoBody,
+        FirstChunk::Other => false,
+    }
+}
+
 /// `res.flushHeaders()` / the first `res.write(...)`: encode the head and
 /// stream the body afterwards. `defer_head` keeps the head unsent until the
 /// first body bytes or the terminator (a corked first write); otherwise it is
@@ -1500,7 +1526,10 @@ pub(crate) fn begin_stream(
         active.framing = framing;
         active.encoder = head.encoder;
         if defer_head {
-            active.pending_head = head.bytes;
+            active.pending_head = match joins_body(&shape, framing) {
+                true => head.bytes,
+                false => latin1::encode_head(head.bytes),
+            };
             return Some(Vec::new());
         }
         Some(head.bytes)
@@ -1609,7 +1638,7 @@ pub(crate) fn finish_body_notified(
                 .iter()
                 .map(|(name, value)| http1::Header {
                     name: name.clone(),
-                    value: value.as_bytes().to_vec(),
+                    value: latin1::encode_field(value),
                 })
                 .collect();
             let _ = encoder.finish(&headers, &mut out);
@@ -2438,11 +2467,7 @@ mod building_tests {
         ]);
         assert_eq!(b.connection.as_deref(), Some("keep-alive, Upgrade"));
         assert!(b.upgrade && b.websocket && b.expects_continue);
-        assert_eq!(
-            b.raw_headers.len(),
-            5,
-            "a value that is not UTF-8 is dropped"
-        );
+        assert_eq!(b.raw_headers.last().unwrap().1, "\u{ff}");
         assert_eq!(
             lowercase_headers(&b.raw_headers).get("connection").unwrap(),
             "keep-alive, Upgrade"

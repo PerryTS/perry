@@ -610,7 +610,7 @@ pub(crate) fn build_and_run_link(
                 }
             } else {
                 if ctx.needs_stdlib {
-                    eprintln!(
+                    perry_parser::say!(
                         "Warning: stdlib required but {} not found, using runtime-only",
                         if is_windows {
                             "perry_stdlib.lib"
@@ -674,7 +674,7 @@ pub(crate) fn build_and_run_link(
                 cmd.arg(wk);
             }
         } else {
-            eprintln!("Warning: stdlib required but libperry_stdlib.a not found");
+            perry_parser::say!("Warning: stdlib required but libperry_stdlib.a not found");
         }
     }
     // Optional archives can provide runtime-level services (for example the
@@ -1825,7 +1825,7 @@ pub(crate) fn build_and_run_link(
         }
     }
 
-    let link_cache_status = prepare_link_cache_status(
+    let mut link_cache_status = prepare_link_cache_status(
         &ctx.cache_dir,
         target,
         &cmd,
@@ -1905,6 +1905,21 @@ pub(crate) fn build_and_run_link(
         }
     }
 
+    // A kept link says what it read. Asked after the link-cache key too: the
+    // answer is no part of the executable.
+    let read_by_link = (link_cache_status.is_kept()
+        && is_native_glibc_executable(is_linux, is_musl, is_android, is_harmonyos, target)
+        && super::elf_linker::driver_runs_lld(cmd.get_args()))
+    .then(|| {
+        ctx.cache_dir
+            .join(format!("link-inputs-{}.d", std::process::id()))
+    });
+    let library_dirs = super::link_inputs::library_dirs(cmd.get_args());
+    if let Some(answer) = &read_by_link {
+        fs::create_dir_all(&ctx.cache_dir)?;
+        super::link_inputs::ask(&mut cmd, answer);
+    }
+
     let mut response_file_to_clean: Option<PathBuf> = None;
     if cfg!(target_os = "windows")
         || std::env::var_os("PERRY_FORCE_LINK_RESPONSE_FILE").is_some()
@@ -1931,12 +1946,30 @@ pub(crate) fn build_and_run_link(
             .collect();
         eprintln!("[link] invoking: {} {}", program, rendered.join(" "));
     }
-    let status_result = super::super::tool_output::run_internal_tool(&mut cmd, verbose);
+    let status_result = super::super::tool_output::run_internal_tool_with_errors(&mut cmd, verbose);
     if verbose > 0 {
         match &status_result {
-            Ok(status) => eprintln!("[link] linker exited: {status}"),
+            Ok((status, _)) => eprintln!("[link] linker exited: {status}"),
             Err(e) => eprintln!("[link] linker spawn failed: {e}"),
         }
+    }
+    if let Some(answer) = read_by_link {
+        if matches!(&status_result, Ok((status, _)) if status.success()) {
+            let tools = match well_known_libs.is_empty() {
+                true => Vec::new(),
+                false => super::archive_cache::archive_tools(),
+            };
+            let tools = tools.into_iter().flatten().collect();
+            link_cache_status.inputs = super::link_inputs::answered(
+                &cmd,
+                &answer,
+                obj_paths,
+                &ctx.cache_dir,
+                tools,
+                library_dirs,
+            );
+        }
+        let _ = fs::remove_file(answer);
     }
     if let Some(path) = response_file_to_clean {
         let _ = fs::remove_file(path);
@@ -1950,9 +1983,14 @@ pub(crate) fn build_and_run_link(
     if let Some(path) = embedded_info_plist_path {
         let _ = fs::remove_file(path);
     }
-    let status = status_result?;
+    let (status, linker_errors) = status_result?;
 
     if !status.success() {
+        // A name a native file declares as a C function and nothing defines.
+        if let Some(missing) = super::super::native_files::missing_c_functions(ctx, &linker_errors)
+        {
+            return Err(anyhow!("Linking failed: {missing}"));
+        }
         return Err(anyhow!("Linking failed"));
     }
 

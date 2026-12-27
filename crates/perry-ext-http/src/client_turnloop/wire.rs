@@ -147,7 +147,7 @@ pub(super) fn reason_phrase(head: &[u8]) -> String {
         .windows(2)
         .position(|w| w == b"\r\n")
         .unwrap_or(head.len());
-    let line = String::from_utf8_lossy(&head[..line_end]);
+    let line = crate::latin1::decode(head[..line_end].to_vec());
     let mut parts = line.splitn(3, ' ');
     let _version = parts.next();
     let _status = parts.next();

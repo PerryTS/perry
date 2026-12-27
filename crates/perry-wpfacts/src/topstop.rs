@@ -55,6 +55,9 @@ pub const NOPOS: (u32, u32) = (u32::MAX, u32::MAX);
 /// program positions.
 pub const SHARED: u32 = u32::MAX - 1;
 
+mod origins;
+pub(crate) use origins::{NoposEdge, Origins};
+
 #[derive(Default)]
 pub struct StopTop {
     skip: u64,
@@ -77,10 +80,10 @@ pub struct StopTop {
     /// The (module, byte offset) generation is at: the innermost expression
     /// that carries a source offset.
     pub(crate) gen_pos: (u32, u32),
-    pub(crate) node_pos: Vec<(u32, u32)>,
-    /// A node made without a program position (by the solver, after
-    /// generation): the node whose rule was running, and that rule.
-    pub(crate) node_from: Vec<(NodeId, Option<Cons>)>,
+    /// Where each node, rule and copy edge was made. The position of a rule
+    /// is that of the expression generation walks when it attaches it, else
+    /// that of the rule whose application attached it.
+    pub(crate) origins: Origins,
     pub(crate) fn_pos: FxHashMap<u32, (u32, u32)>,
     /// Named ⊤ holders (`Model::top_val` under the switch): why, the solver
     /// line that made it, the program position.
@@ -89,30 +92,11 @@ pub struct StopTop {
     pub(crate) rule: Option<(NodeId, Cons)>,
     /// The program position of the rule being applied (`cons_pos`).
     pub(crate) rule_pos: (u32, u32),
-    /// The program position of each attached rule, by (node, index in its
-    /// `cons`): the expression generation walks when it attaches it, else
-    /// the position of the rule whose application attached it.
-    pub(crate) cons_pos: FxHashMap<(NodeId, u32), (u32, u32)>,
-    /// A node made outside a program expression: the solver line that made it.
-    pub(crate) node_at: FxHashMap<NodeId, &'static Location<'static>>,
     /// Operations attached with no program position, by (solver line, kind
     /// of operation, solver context): each one a bug of that line.
     pub(crate) nopos: FxHashMap<(&'static Location<'static>, &'static str, &'static str), u64>,
     /// The solver line that attached a rule with no position, by (node, index).
     pub(crate) cons_at: FxHashMap<(NodeId, u32), &'static Location<'static>>,
-    /// The program position of each copy edge. Keyed by the pair, not `a << 32 | b`:
-    /// FxHasher buckets by the low bits, so every edge into one node collided.
-    pub(crate) edge_pos: FxHashMap<(NodeId, NodeId), (u32, u32)>,
-    /// A copy edge made with no program position, keyed as `edge_pos`: the
-    /// solver line that made it, the rule being applied and the phase.
-    pub(crate) edge_at: FxHashMap<
-        (NodeId, NodeId),
-        (
-            &'static Location<'static>,
-            Option<(NodeId, Cons)>,
-            &'static str,
-        ),
-    >,
     /// Shared operations: what each is, and its callers' positions (program
     /// positions or `(SHARED, id)` of the shared operation that asked).
     pub(crate) shared: Vec<(String, Vec<(u32, u32)>)>,
@@ -307,7 +291,7 @@ impl StopTop {
     /// its position and the shared operation before it, to restore after
     /// (`leave_rule`).
     pub(crate) fn enter_rule(&mut self, n: NodeId, c: Cons, ci: u32) -> RuleSaved {
-        let p = self.cons_pos.get(&(n, ci)).copied().unwrap_or(NOPOS);
+        let p = self.origins.rule_pos(n, ci);
         (
             self.rule.replace((n, c)),
             std::mem::replace(&mut self.rule_pos, p),
@@ -335,9 +319,9 @@ impl StopTop {
         (self.gen_pos, self.rule_pos) = saved;
     }
 
-    /// The program position of node `n` (`node_pos`).
+    /// The program position of node `n`.
     pub(crate) fn pos_of(&self, n: NodeId) -> (u32, u32) {
-        self.node_pos.get(n as usize).copied().unwrap_or(NOPOS)
+        self.origins.node_pos(n)
     }
 
     /// The program position of what runs now: the shared operation being
@@ -677,8 +661,8 @@ impl Model {
                     .collect();
                 let s = self.stop_top.as_ref().unwrap();
                 let at = s
-                    .node_at
-                    .get(&(n as NodeId))
+                    .origins
+                    .node_line(n as NodeId)
                     .map_or(String::new(), |l| format!("{}:{}", l.file(), l.line()));
                 b.push_str(&format!(
                     "  callee:  node {n} `{}` made at {at} at {} {} values {toks:?}\n",
@@ -704,7 +688,7 @@ impl Model {
             return;
         };
         let made = |n: NodeId| {
-            s.node_at.get(&n).map_or_else(
+            s.origins.node_line(n).map_or_else(
                 || "generation".to_string(),
                 |l| format!("{}:{}", l.file(), l.line()),
             )
@@ -789,10 +773,11 @@ impl Model {
         let mut ps: Vec<(u32, u32)> = Vec::new();
         let mut nopos: Vec<NodeId> = Vec::new();
         let mut k = 0usize;
+        let at = s.origins.edge_positions(|_, b| b == n);
         for (a, nd) in self.nodes.iter().enumerate() {
             if nd.succ.contains(&n) {
                 k += 1;
-                let p = s.edge_pos.get(&(a as NodeId, n)).copied().unwrap_or(NOPOS);
+                let p = at.get(&(a as NodeId, n)).copied().unwrap_or(NOPOS);
                 if p == NOPOS {
                     nopos.push(a as NodeId);
                 }
@@ -820,9 +805,18 @@ impl Model {
         }
         // An edge with no position: where it comes from and the solver
         // line that made it (each one a position bug of that line).
+        let made = match nopos.is_empty() {
+            true => Default::default(),
+            false => s.origins.nopos_edges_into(n),
+        };
         for &a in nopos.iter().take(5) {
-            let (at, rule, phase) = match s.edge_at.get(&(a as NodeId, n)) {
-                Some(&(l, r, ph)) => (format!("{}:{}", l.file(), l.line()), r, ph),
+            let (at, rule, phase) = match made.get(&a) {
+                Some(e) => (
+                    format!("{}:{}", e.line.file(), e.line.line()),
+                    e.rule
+                        .map(|(rn, ci)| (rn, &self.nodes[rn as usize].cons[ci as usize])),
+                    e.phase,
+                ),
                 None => ("(not recorded)".to_string(), None, ""),
             };
             b.push_str(&format!(
@@ -1118,7 +1112,7 @@ impl Model {
             }
             eprintln!(
                 "TOPSTOP nopos-ops total {ops} (root operations that can stop); inherited {inh} (inside a rule without a position); nopos-edges total {edges}; edges with a position {}; shared operations {}",
-                s.edge_pos.len(),
+                s.origins.edges(),
                 s.shared.len()
             );
         }
@@ -1159,7 +1153,7 @@ impl Model {
                 }
             }
         }
-        s.node_pos.get(n as usize).copied().unwrap_or(NOPOS)
+        s.origins.node_pos(n)
     }
 
     /// The rule applications that made node `n` (`via:`).
@@ -1187,14 +1181,12 @@ impl Model {
         let p = self.node_program_pos(n);
         let mut cur = n;
         for _ in 0..256 {
-            let Some(&(from, c)) = s.node_from.get(cur as usize) else {
-                break;
-            };
+            let (from, kind) = s.origins.node_maker(cur);
             if from == NO_NODE || from == cur || from as usize >= self.nodes.len() {
                 break;
             }
-            let r = match c {
-                Some(c) => format!("rule {}", c.kind_name()),
+            let r = match kind {
+                Some(k) => format!("rule {k}"),
                 None => "the sender".into(),
             };
             steps.push(format!(
@@ -1402,14 +1394,7 @@ impl Model {
                 .get(i as usize)
                 .copied()
                 .unwrap_or(NO_NODE);
-            let p = self
-                .stop_top
-                .as_ref()
-                .unwrap()
-                .node_pos
-                .get(pn as usize)
-                .copied()
-                .unwrap_or(NOPOS);
+            let p = self.stop_top.as_ref().unwrap().origins.node_pos(pn);
             b.push_str(&format!(
                 "  param:   {} (the parameter's declaration)\n",
                 self.pos_text(p)
@@ -1471,12 +1456,15 @@ impl Model {
                 }
             }
         }
+        let at = s
+            .origins
+            .edge_positions(|a, _| self.nodes[a as usize].pts.contains_tok(t));
         let mut seen: crate::pts::FxHashSet<NodeId> = Default::default();
         let mut q = std::collections::VecDeque::from([n]);
         seen.insert(n);
         while let Some(b) = q.pop_front() {
             for &a in preds.get(&b).map_or(&[][..], |v| &v[..]) {
-                let p = s.edge_pos.get(&(a, b)).copied().unwrap_or(NOPOS);
+                let p = at.get(&(a, b)).copied().unwrap_or(NOPOS);
                 if p != NOPOS {
                     return p;
                 }
@@ -1634,7 +1622,6 @@ mod pos_tests {
         if let Some((t, n)) = wrapped {
             s.wrapped.insert(0, (t.to_string(), n));
         }
-        s.node_pos = vec![NOPOS, NOPOS];
         m.stop_top = Some(Box::new(s));
         m
     }
@@ -1667,7 +1654,11 @@ mod pos_tests {
         let src = std::fs::read_to_string(&f).unwrap();
         let mut m = model(None, vec![f.to_string_lossy().into_owned()]);
         let at = src.find("bar()").unwrap() as u32;
-        m.stop_top.as_mut().unwrap().node_pos[1] = (0, at);
+        m.stop_top
+            .as_mut()
+            .unwrap()
+            .origins
+            .set_node_pos(1, (0, at));
         assert_eq!(
             m.pos_text(m.node_program_pos(1)),
             format!("{}:3:3", f.display())

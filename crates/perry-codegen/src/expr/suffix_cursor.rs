@@ -23,11 +23,10 @@ pub(crate) fn try_lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Option<Strin
             (*id, "length", 0)
         }
         Expr::LocalSet(id, value) => {
-            let Some((receiver, count)) = crate::collectors::suffix_strings::method(value, "slice")
-            else {
+            let Some((receiver, count)) = crate::collectors::suffix_strings::suffix(value) else {
                 return Ok(None);
             };
-            if *id != receiver || count < 0 {
+            if *id != receiver {
                 return Ok(None);
             }
             (*id, "advance", count)

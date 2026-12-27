@@ -190,6 +190,22 @@ impl Model {
                                     false => Key::Named(a),
                                 };
                                 self.load_from(origin, obj, key, dst);
+                                // P-PROTOKEY: a reflective own name of a
+                                // builtin constructor (an entry that may
+                                // spell it) reads its `prototype`, which no
+                                // shape read of the function gives.
+                                if matches!(key, Key::Any(_))
+                                    && matches!(
+                                        self.toks[obj as usize],
+                                        TokKind::Builtin(_) | TokKind::BuiltinFn(_)
+                                    )
+                                    && self.key_may_name_str(key, "prototype")
+                                {
+                                    let a = self.atom("prototype");
+                                    if self.idx_atom_done.insert((n, obj, dst, a)) {
+                                        self.load_from(origin, obj, Key::Named(a), dst);
+                                    }
+                                }
                             }
                         }
                     }

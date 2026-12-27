@@ -12,13 +12,14 @@ use std::collections::HashMap;
 use std::fmt::Debug;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use anyhow::Result;
 
 use super::collect_modules::feature_detect::FeaturePass;
 use super::dev_session::verify_requested;
-use super::run_pipeline::BirthsPass;
+use super::kept_build::KeptBuild;
+use super::run_pipeline::{AtomCensuses, BirthsPass};
 
 /// What a session keeps of the passes, from its last build.
 #[derive(Default)]
@@ -27,6 +28,117 @@ pub(crate) struct KeptPasses {
     /// The modules scanned again for the generic calls they keep.
     pub(super) final_features: FeaturePass,
     pub(super) births: BirthsPass,
+    pub(super) censuses: AtomCensuses,
+    /// All that comes after the walks.
+    pub(super) build: KeptBuild,
+    pub(super) facts: KeptFacts,
+}
+
+/// What the passes that only read the modules find in each. They are given
+/// the module and nothing else, so what they find follows from its content.
+#[derive(Default)]
+pub(crate) struct KeptFacts {
+    pub(super) methods: FactsOf<(MethodNames, MethodNames)>,
+    pub(super) literals: FactsOf<(
+        HashMap<String, perry_codegen::ExportedObjectLiteralCapability>,
+        Vec<(String, String)>,
+    )>,
+    pub(super) return_shapes: FactsOf<HashMap<String, String>>,
+    pub(super) realm: FactsOf<perry_hir::realm_reach::RealmReach>,
+}
+
+type MethodNames = HashMap<String, Vec<String>>;
+
+/// Kept by the module's content and its source positions.
+pub(crate) type FactsOf<Facts> = PassResults<(u64, u64), (), Facts>;
+
+impl<Facts: Clone + PartialEq + Debug> FactsOf<Facts> {
+    /// What `find` finds in the module at `path`: what it found in the build
+    /// before when that module had the same `identity`. The lines of the
+    /// optimization report are written while a pass runs, so a build that
+    /// writes them takes nothing over.
+    pub(super) fn of(
+        kept: Option<&Self>,
+        path: &Path,
+        identity: Option<&Identity>,
+        find: impl FnOnce() -> Facts,
+    ) -> Result<Facts> {
+        let kept = kept.zip(identity);
+        let Some((kept, identity)) = kept.filter(|_| !perry_codegen::opt_report::enabled()) else {
+            return Ok(find());
+        };
+        let input = (identity.hash, identity.places.unmoved());
+        kept.result(
+            path,
+            input,
+            |()| true,
+            || {
+                Ok(PassResult {
+                    questions: (),
+                    result: find(),
+                })
+            },
+        )
+    }
+}
+
+/// What tells a module apart from what it was in the build before: the hash
+/// of its content, and its source positions.
+#[derive(Clone)]
+pub(crate) struct Identity {
+    pub(super) hash: u64,
+    pub(super) places: Arc<perry_hir::stable_hash::Places>,
+}
+
+impl Identity {
+    pub(super) fn of(module: &perry_hir::Module) -> Self {
+        let (hash, places) = perry_hir::stable_hash::identify_module(module);
+        Self {
+            hash,
+            places: Arc::new(places),
+        }
+    }
+}
+
+/// The identities of a program's modules, for the passes between two changes
+/// of the HIR. Empty where nothing is kept.
+#[derive(Clone, Default)]
+pub(crate) struct Identities(HashMap<PathBuf, Identity>);
+
+impl Identities {
+    /// The identities of `modules` as they are now, for a build that keeps
+    /// results.
+    pub(super) fn now(kept: Option<&KeptPasses>, modules: &perry_hir::ModuleMap) -> Self {
+        use rayon::prelude::*;
+        if kept.is_none() {
+            return Self::default();
+        }
+        let of = |(path, module): (&PathBuf, &Arc<perry_hir::Module>)| {
+            (path.clone(), Identity::of(module))
+        };
+        Self(modules.shared().par_iter().map(of).collect())
+    }
+
+    pub(super) fn get(&self, path: &Path) -> Option<&Identity> {
+        self.0.get(path)
+    }
+
+    /// The identity of `module` at `path`: the one it had when these were
+    /// taken. `PERRY_DEV_VERIFY` checks that nothing changed it since.
+    pub(super) fn of(&self, path: &Path, module: &perry_hir::Module) -> Identity {
+        let Some(then) = self.get(path) else {
+            return Identity::of(module);
+        };
+        if verify_requested() {
+            let now = Identity::of(module);
+            assert!(
+                now.hash == then.hash && now.places.positions() == then.places.positions(),
+                "dev session: {} changed after its HIR was final",
+                path.display()
+            );
+        }
+        then.clone()
+    }
 }
 
 /// One pass's results, by module.
@@ -101,6 +213,12 @@ impl<Input: PartialEq, Questions: PartialEq + Debug, Output: Clone + PartialEq +
         Ok(result)
     }
 
+    /// Whether a result of `path` is kept.
+    #[cfg(test)]
+    pub(super) fn keeps(&self, path: &Path) -> bool {
+        self.modules().contains_key(path)
+    }
+
     /// The pass is done: forget the modules that are not `in_program` any
     /// more.
     pub(super) fn finish(&self, pass: &str, in_program: impl Fn(&Path) -> bool) {
@@ -159,6 +277,36 @@ mod tests {
         assert_eq!(ask(&results, 7, &[5, 0], "two"), ("one".into(), false));
         assert_eq!(ask(&results, 7, &[5, 1], "two"), ("two".into(), true));
         assert_eq!(ask(&results, 8, &[5, 1], "three"), ("three".into(), true));
+    }
+
+    #[test]
+    fn a_fact_is_kept_while_the_module_reads_the_same() {
+        let kept = FactsOf::<HashMap<String, String>>::default();
+        let find = |module: &perry_hir::Module, finds: &str| {
+            let identity = Identity::of(module);
+            let found = HashMap::from([("f".to_owned(), finds.to_owned())]);
+            let facts = FactsOf::of(Some(&kept), Path::new("/a.ts"), Some(&identity), || found);
+            facts.unwrap().remove("f").unwrap()
+        };
+        let mut module = perry_hir::Module::new("a".to_owned());
+        assert_eq!(find(&module, "one"), "one");
+        assert_eq!(find(&module.clone(), "two"), "one");
+        module.has_top_level_await = !module.has_top_level_await;
+        assert_eq!(find(&module, "two"), "two");
+    }
+
+    #[test]
+    fn a_build_that_keeps_nothing_identifies_nothing() {
+        let mut modules = perry_hir::ModuleMap::new();
+        modules.insert("/a.ts".into(), perry_hir::Module::new("a".to_owned()));
+        let path = Path::new("/a.ts");
+        assert!(Identities::now(None, &modules).get(path).is_none());
+        let kept = KeptPasses::default();
+        let now = Identities::now(Some(&kept), &modules);
+        assert_eq!(
+            now.get(path).unwrap().hash,
+            Identity::of(modules.get(path).unwrap()).hash
+        );
     }
 
     #[test]

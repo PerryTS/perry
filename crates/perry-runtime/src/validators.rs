@@ -17,6 +17,7 @@
 mod encoding;
 pub mod received;
 
+pub use crate::node_stream::validate_max_listeners;
 pub(crate) use encoding::{default_encoding, validate_encoding, validate_write_encoding};
 
 use crate::value::JSValue;

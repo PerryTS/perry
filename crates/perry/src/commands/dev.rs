@@ -13,18 +13,14 @@
 //! It runs the pipeline of `perry compile` and relies on Perry's auto-optimize
 //! library cache for speed.
 //!
-//! V2.1 (this file): an in-memory AST cache keyed by canonical path is held
-//! across rebuilds in a single `perry dev` session. On a rebuild, unchanged
-//! files reuse the previous parsed `swc_ecma_ast::Module` and skip the parse
-//! step entirely. Invalidation is content-addressed (full source byte
-//! comparison), so editor-format-on-save, timestamp-only touches, and git
-//! checkouts all behave correctly. Set `PERRY_DEV_VERBOSE=1` to print the
-//! hit/miss counts per rebuild.
-//!
-//! The same session keeps what collecting each module read, and the lowered and
-//! transformed module. A rebuild takes both over where every question the work
+//! A `perry dev` session keeps what collecting each module read, and the lowered
+//! and transformed module. A rebuild takes both over where every question the work
 //! asked, of the files and of the rest of the program, has the same answer
-//! (`compile/dev_session.rs`). Per-module objects are reused from disk.
+//! (`compile/dev_session.rs`). Files are compared by content, so timestamp-only
+//! touches and git checkouts redo nothing. Per-module objects are reused from
+//! disk. Parsed files are not kept, but where the program is too large for a
+//! session (`compile/parse_cache.rs`). Set `PERRY_DEV_VERBOSE=1` to print per
+//! rebuild what was taken over and how many files were parsed.
 
 use anyhow::{anyhow, Result};
 use clap::Args;
@@ -325,6 +321,14 @@ fn build_once(
     if let Some(summary) = summary {
         eprintln!("  {} session: {summary}", paint("•", "dim", use_color));
     }
+    let compiled = result.as_ref().is_ok_and(|built| {
+        built
+            .codegen_cache_stats
+            .is_none_or(|(_, misses, ..)| misses > 0)
+    });
+    if compiled {
+        session.return_freed_once();
+    }
     if let Some(large) = session.forget_if_large() {
         eprintln!("  {} {large}", paint("•", "dim", use_color));
     }
@@ -435,6 +439,7 @@ fn compile_args(input: &Path, output: &Path) -> CompileArgs {
         no_auto_optimize: false,
         debug_symbols: false,
         native_debug: false,
+        native_sanitize: None,
         // The save-to-restart time is what `perry dev` is for.
         debug: true,
         report_size: false,

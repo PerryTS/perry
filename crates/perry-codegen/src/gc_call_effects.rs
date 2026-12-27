@@ -49,6 +49,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::function::ir_line::{Body, Op};
 use crate::function::{FinalItem, LlFunction};
 use crate::inst::LlInst;
 
@@ -453,55 +454,9 @@ pub(crate) const SHADOW_SLOT_SET: &str = "js_shadow_slot_set";
 /// slow arm: an LLVM intrinsic is no call, and a `js_shadow_*` callee is
 /// shadow-frame bookkeeping, the root directives among them. The one
 /// predicate of the emitter (`LlBlock::push_inst` and its invoke paths) and
-/// of the directive reader ([`directive_args`]).
+/// of the directive reader (`function/ir_line.rs`).
 pub(crate) fn site_never_cold(callee: &str) -> bool {
     callee.starts_with("llvm.") || callee.starts_with("js_shadow_")
-}
-
-/// The argument list of the root directive `name` on `line`, or `None` when
-/// the line is another instruction. The line ends at the directive's `)`:
-/// [`site_never_cold`] holds for every directive, so the emitter never puts
-/// a site attribute behind it.
-pub(crate) fn directive_args<'a>(line: &'a str, name: &str) -> Option<&'a str> {
-    debug_assert!(
-        site_never_cold(name),
-        "directive @{name} may be emitted with `cold`"
-    );
-    line.trim()
-        .strip_prefix("call void @")?
-        .strip_prefix(name)?
-        .strip_prefix('(')?
-        .strip_suffix(')')
-}
-
-fn matching_call_paren(line: &str, open: usize) -> Option<usize> {
-    let mut depth = 0usize;
-    let mut quoted = false;
-    let mut escaped = false;
-    for (offset, ch) in line[open..].char_indices() {
-        if quoted {
-            if escaped {
-                escaped = false;
-            } else if ch == '\\' {
-                escaped = true;
-            } else if ch == '"' {
-                quoted = false;
-            }
-            continue;
-        }
-        match ch {
-            '"' => quoted = true,
-            '(' => depth += 1,
-            ')' => {
-                depth = depth.checked_sub(1)?;
-                if depth == 0 {
-                    return Some(open + offset);
-                }
-            }
-            _ => {}
-        }
-    }
-    None
 }
 
 /// Add LLVM's call-site leaf marker to direct calls of `known_leaf_callees`.
@@ -510,32 +465,25 @@ fn matching_call_paren(line: &str, open: usize) -> Option<usize> {
 /// audited runtime-helper table. It handles both `call` and `invoke`; for an
 /// invoke the attribute belongs between `@callee(args)` and `to label`.
 pub(crate) fn annotate_transitive_leaf_calls(
-    ir: &str,
+    body: &mut Body,
     known_leaf_callees: &HashSet<String>,
-) -> String {
+) {
     if known_leaf_callees.is_empty() {
-        return ir.to_string();
+        return;
     }
-    let mut out = String::with_capacity(ir.len());
-    for line in ir.lines() {
-        let rewritten = (line_is_call_like(line) && !line.contains(" asm "))
-            .then(|| direct_callee_span(line))
-            .flatten()
-            .and_then(|(callee, open)| {
-                if !known_leaf_callees.contains(callee) || line.contains("\"gc-leaf-function\"") {
-                    return None;
+    body.rewrite(|out, _, line| {
+        if let Op::Call(site) = line.op {
+            if let (false, false, Some(callee), Some(at)) =
+                (site.asm, site.leaf, site.callee, site.args_end)
+            {
+                let callee = out.body().global(callee);
+                if callee.is_some_and(|callee| known_leaf_callees.contains(callee)) {
+                    return out.push_leaf_marked(line, at);
                 }
-                let end = call_site_end(line, matching_call_paren(line, open)?);
-                let mut marked = String::with_capacity(line.len() + 19);
-                marked.push_str(&line[..end]);
-                marked.push_str(" \"gc-leaf-function\"");
-                marked.push_str(&line[end..]);
-                Some(marked)
-            });
-        out.push_str(rewritten.as_deref().unwrap_or(line));
-        out.push('\n');
-    }
-    out
+            }
+        }
+        out.keep(line);
+    });
 }
 
 #[derive(Default)]
@@ -764,17 +712,17 @@ fn leaf_closure(
 
 #[cfg(test)]
 mod tests {
+    fn annotate_transitive_leaf_calls(ir: &str, known: &HashSet<String>) -> String {
+        let mut body = Body::parse(ir.to_string());
+        super::annotate_transitive_leaf_calls(&mut body, known);
+        body.into_text()
+    }
+
     #[test]
     fn root_directives_are_never_cold_sites() {
         for name in [SHADOW_SLOT_BIND, SHADOW_SLOT_SET] {
             assert!(site_never_cold(name), "{name}");
         }
-        let bind = "  call void @js_shadow_slot_bind(i32 0, ptr %slot)";
-        assert_eq!(
-            directive_args(bind, SHADOW_SLOT_BIND),
-            Some("i32 0, ptr %slot")
-        );
-        assert_eq!(directive_args(bind, SHADOW_SLOT_SET), None);
     }
 
     use super::*;

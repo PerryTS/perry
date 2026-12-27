@@ -406,6 +406,12 @@ enum WorkerEvent {
     /// The worker ended on an uncaught exception: a clone of the thrown value.
     Error(u64, worker_error::WorkerErrorMessage),
     Exit(u64, i32),
+    /// `postMessageToThread(0, ...)`: the message, its sender, the answer.
+    DirectMessage(
+        SerializedValue,
+        u64,
+        Sender<direct_message::DirectMessageResult>,
+    ),
 }
 
 fn ensure_environment_data_gc_scanner() {

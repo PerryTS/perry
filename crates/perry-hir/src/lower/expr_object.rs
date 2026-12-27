@@ -592,7 +592,10 @@ fn lower_accessor_prop(
     // the setter's single identifier parameter is a simple parameter list.
     let user_has_arguments_param =
         setter_param.is_some_and(|pat| get_pat_name(pat).ok().as_deref() == Some("arguments"));
-    if !user_has_arguments_param && body.is_some_and(|b| body_uses_arguments(&b.stmts)) {
+    if !user_has_arguments_param
+        && (body.is_some_and(|b| body_uses_arguments(&b.stmts))
+            || setter_param.is_some_and(crate::lower_decl::param_pat_uses_arguments))
+    {
         let mapped = !accessor_strict;
         let mapped_parameter_ids = if mapped {
             mapped_argument_parameter_ids(

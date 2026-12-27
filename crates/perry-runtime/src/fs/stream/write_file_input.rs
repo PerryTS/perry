@@ -9,7 +9,9 @@
 use super::*;
 
 mod deferred;
-pub(crate) use deferred::{close_after_writes, try_start_deferred_write_file};
+pub(crate) use deferred::{
+    close_after_writes, hold_for_writer, is_closing, release_writer, try_start_deferred_write_file,
+};
 
 fn write_file_data_type_error(value: f64) -> f64 {
     let message = format!(
@@ -27,7 +29,9 @@ fn write_file_signal_type_error(value: f64) -> f64 {
     crate::fs::validate::build_type_error_with_code_value(&message, "ERR_INVALID_ARG_TYPE")
 }
 
-fn write_file_signal_from_options(options_value: f64) -> Result<Option<*mut ObjectHeader>, f64> {
+pub(crate) fn write_file_signal_from_options(
+    options_value: f64,
+) -> Result<Option<*mut ObjectHeader>, f64> {
     let value = JSValue::from_bits(options_value.to_bits());
     if value.is_undefined() || value.is_null() || value.is_any_string() {
         return Ok(None);

@@ -8,7 +8,9 @@ use perry_ffi::bun_body::{CHUNK, DONE, PENDING};
 use perry_ffi::{GcRootVisitor, TransientRootScope, TransientRootedAddr, TransientRootedNanbox};
 
 use super::{abort_request, Promise};
-use crate::server::response::{response_socket, response_state, response_state_mut, ResponseShape};
+use crate::server::response::{
+    response_socket, response_state, response_state_mut, FirstChunk, ResponseShape,
+};
 use crate::server::server::{
     object_handle, synthesize_default_response_if_needed, with_base_server, with_base_server_mut,
 };
@@ -108,6 +110,7 @@ pub(super) fn start(
         trailers: Vec::new(),
         body: Vec::new(),
         auto_content_length: false,
+        first: FirstChunk::Other,
     };
     state.headers_sent = true;
     state.turnloop_streaming = true;

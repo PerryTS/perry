@@ -202,10 +202,11 @@ pub(crate) fn on_peer_settings(conn: &mut H2Conn) {
 pub(crate) fn on_headers(
     conn: &mut H2Conn,
     h2_id: u32,
-    headers: Vec<Header>,
+    mut headers: Vec<Header>,
     end_stream: bool,
     kind: HeadersKind,
 ) {
+    headers.retain(|h| crate::latin1::keeps_h2_field(&h.name, &h.value));
     if conn.role == Role::Client {
         return on_client_headers(conn, h2_id, headers, end_stream, kind);
     }
@@ -226,7 +227,7 @@ pub(crate) fn on_headers(
         // END_STREAM and follows a head.
         let trailers = headers
             .into_iter()
-            .map(|h| (h.name, String::from_utf8_lossy(&h.value).into_owned()))
+            .map(|h| (h.name, crate::latin1::decode(h.value)))
             .collect();
         let stream = &conn.streams[i];
         if stream.handed_out {
@@ -348,7 +349,7 @@ fn dispatch_request(conn: &mut H2Conn, i: usize, head: Vec<Header>) {
     let mut block = Vec::with_capacity(head.len());
     let mut raw_headers = Vec::with_capacity(head.len());
     for h in head {
-        let value = String::from_utf8_lossy(&h.value).into_owned();
+        let value = crate::latin1::decode(h.value);
         headers.insert(h.name.to_ascii_lowercase(), value.clone());
         if !h.name.starts_with(':') {
             raw_headers.push((h.name.clone(), value.clone()));
@@ -438,7 +439,7 @@ fn on_client_headers(
     };
     let headers = headers
         .into_iter()
-        .map(|h| (h.name, String::from_utf8_lossy(&h.value).into_owned()))
+        .map(|h| (h.name, crate::latin1::decode(h.value)))
         .collect();
     crate::server::http2_server::push_h2_event(Http2PendingEvent::StreamHeaders {
         stream_handle: conn.streams[i].handle,
@@ -644,6 +645,7 @@ fn retire(conn: &mut H2Conn, h2_id: u32) {
         return;
     };
     let stream = conn.streams.remove(i);
+    crate::server::response::retire_h2(stream.response_handle, conn.session_handle, h2_id);
     if stream.handle != 0 {
         crate::server::http2_server::mark_turnloop_stream_closed(stream.handle, stream.handed_out);
     }
@@ -666,7 +668,9 @@ pub(crate) fn response_headers(status: u16, headers: &[(String, String)]) -> Vec
         if lower.starts_with(':') || FORBIDDEN.contains(&lower.as_str()) {
             continue;
         }
-        out.push(Header::new(&lower, value.clone()));
+        if let Some(value) = crate::latin1::encode_h2_field(&lower, value) {
+            out.push(Header::new(&lower, value));
+        }
     }
     out
 }
@@ -913,7 +917,10 @@ pub(crate) fn pump_outbox(conn: &mut H2Conn) {
                     let trailers: Vec<Header> = conn.streams[i]
                         .send_trailers
                         .iter()
-                        .map(|(k, v)| Header::new(&k.to_ascii_lowercase(), v.clone()))
+                        .filter_map(|(k, v)| {
+                            let value = crate::latin1::encode_h2_field(k, v)?;
+                            Some(Header::new(&k.to_ascii_lowercase(), value))
+                        })
                         .collect();
                     let Some(core) = conn.core.as_mut() else {
                         break;
@@ -1019,7 +1026,8 @@ fn maybe_drain(conn_id: impl Into<Target>) {
 
 // ── Outbound: the client request path ───────────────────────────────────────
 
-/// `session.request(headers)`: the new stream's id, which is a placeholder
+/// `session.request(headers)`: the new stream's id. The caller flushes a head
+/// that does not end the stream. The id is a placeholder
 /// while the transport or the peer's stream limit makes it wait. `None` when
 /// the session has no transport.
 pub(crate) fn request(
@@ -1037,7 +1045,11 @@ pub(crate) fn request(
         let placeholder = stream.h2_id;
         conn.streams.push(stream);
         open_pending(conn);
-        flush(conn);
+        // The head of a request with a body leaves with what the program sends
+        // in this turn, so that the peer reads both at once.
+        if end_stream {
+            flush(conn);
+        }
         let opened = conn.streams.iter().find(|s| s.handle == stream_handle);
         opened.map_or(placeholder, |s| s.h2_id)
     })
@@ -1051,6 +1063,7 @@ pub(crate) fn open_pending(conn: &mut H2Conn) {
     }
     let mut opened = false;
     while let Some(i) = conn.streams.iter().position(|s| s.pending_head.is_some()) {
+        let conn_id = conn.id;
         let H2Conn { core, streams, .. } = &mut *conn;
         let (Some(core), Some((headers, end_stream))) = (core, &streams[i].pending_head) else {
             return;
@@ -1063,7 +1076,14 @@ pub(crate) fn open_pending(conn: &mut H2Conn) {
                 stream.pending_head = None;
                 stream.headers_sent = true;
                 stream.local_end = end_stream;
-                crate::server::http2_server::bind_turnloop_stream_id(stream.handle, conn.id, h2_id);
+                if let Some(code) = crate::server::http2_server::bind_turnloop_stream_id(
+                    stream.handle,
+                    conn_id,
+                    h2_id,
+                ) {
+                    let _ = core.reset(h2_id, code);
+                    terminate(conn, h2_id, false);
+                }
                 opened = true;
             }
             Err(error) if error.code == "REFUSED_STREAM" => break,

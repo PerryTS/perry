@@ -869,7 +869,7 @@ pub fn select_linker_command(
         // PERRY_IOS_SYSROOT/PERRY_WINDOWS_SYSROOT builder pattern).
         // Only the cross-compile block below mutates `c`; building on Linux
         // hands back a bare `cc`.
-        let mut c = Command::new("cc");
+        let mut c = host_driver(ctx)?;
         #[cfg(not(target_os = "linux"))]
         {
             c.arg("-target").arg("x86_64-unknown-linux-gnu");
@@ -1058,8 +1058,17 @@ pub fn select_linker_command(
             .arg("-dead_strip");
         c
     } else {
-        Command::new("cc")
+        host_driver(ctx)?
     };
 
     Ok(cmd)
+}
+
+/// What links a program for this system: `cc`, or the clang that has the
+/// library of the sanitizer that watches the native files.
+fn host_driver(ctx: &CompilationContext) -> Result<Command> {
+    match super::super::native_files::sanitizer(ctx) {
+        Some(sanitizer) => super::sanitizer::driver(sanitizer),
+        None => Ok(Command::new("cc")),
+    }
 }

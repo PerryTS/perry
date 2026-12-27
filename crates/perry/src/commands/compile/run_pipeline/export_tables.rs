@@ -9,6 +9,17 @@ mod function_reexports;
 mod module_reexports;
 mod object_literal_writes;
 
+/// The entries of `table` for the exports of `module`, in name order.
+fn of_module<'t, V>(
+    table: &'t BTreeMap<(String, String), V>,
+    module: &'t str,
+) -> impl Iterator<Item = (&'t String, &'t V)> {
+    table
+        .range((module.to_owned(), String::new())..)
+        .take_while(move |((path, _), _)| path == module)
+        .map(|((_, name), value)| (name, value))
+}
+
 /// The export tables codegen reads; class entries borrow the final HIR.
 pub(super) struct ExportTables<'a> {
     pub(super) exported_classes: BTreeMap<(String, String), &'a perry_hir::Class>,
@@ -35,7 +46,7 @@ pub(super) fn build<'a>(
         perry_codegen::ExportedObjectLiteralCapability,
     >,
     object_literal_writes: BTreeMap<PathBuf, Vec<(String, String)>>,
-) -> ExportTables<'a> {
+) -> Result<ExportTables<'a>> {
     // Build a map of all exported classes from all modules
     // Key: (resolved_path, class_name) -> Class reference
     let mut exported_classes: BTreeMap<(String, String), &perry_hir::Class> = BTreeMap::new();
@@ -120,6 +131,7 @@ pub(super) fn build<'a>(
         &mut exported_classes,
     );
     declared::functions(
+        ctx,
         native_modules,
         &mut exported_func_has_rest,
         &mut exported_func_param_counts,
@@ -128,7 +140,7 @@ pub(super) fn build<'a>(
         &mut exported_func_rest_and_arguments,
         &mut exported_func_receivers,
         &mut exported_return_shapes,
-    );
+    )?;
     declared::variables(native_modules, &mut exported_var_names);
     let exported_append_names = native_modules
         .iter()
@@ -178,7 +190,7 @@ pub(super) fn build<'a>(
     );
 
     class_reexports::propagate(ctx, native_modules, &mut exported_classes);
-    ExportTables {
+    Ok(ExportTables {
         exported_classes,
         class_canonical_path,
         exported_var_names,
@@ -192,7 +204,7 @@ pub(super) fn build<'a>(
         exported_return_shapes,
         all_module_exports,
         all_module_export_origin_names,
-    }
+    })
 }
 
 /// Whether `import x from` the module at `path` binds its namespace

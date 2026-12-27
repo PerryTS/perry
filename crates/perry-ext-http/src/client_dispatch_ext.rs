@@ -212,6 +212,8 @@ fn is_client_request_property(name: &str) -> bool {
                 | "writableFinished"
                 | "writableHighWaterMark"
                 | "writableNeedDrain"
+                | "writableObjectMode"
+                | "errored"
                 | "writableLength"
                 | "writableCorked"
                 | "headersSent"
@@ -266,6 +268,8 @@ fn is_incoming_message_property(name: &str) -> bool {
                 | "statusMessage"
                 | "headers"
                 | "trailers"
+                | "rawTrailers"
+                | "trailersDistinct"
                 | "socket"
                 | "connection"
                 | "req"
@@ -474,6 +478,8 @@ unsafe extern "C" fn http_client_property_dispatch_ext(
             }
             "headers" => im::js_http_response_headers(handle),
             "trailers" => im::js_http_response_trailers(handle),
+            "rawTrailers" => im::raw_trailers(handle),
+            "trailersDistinct" => im::trailers_distinct(handle),
             "socket" | "connection" => im::js_http_incoming_message_socket(handle),
             _ => im::js_http_incoming_message_req(handle),
         };
@@ -510,7 +516,7 @@ mod tests {
             status_code: 200,
             status_message: "OK".to_string(),
             headers: Vec::new(),
-            trailers: HashMap::new(),
+            trailers: Vec::new(),
             body: Vec::new(),
             listeners: HashMap::new(),
             encoding: None,

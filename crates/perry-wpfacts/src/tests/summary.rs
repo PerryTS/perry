@@ -111,8 +111,18 @@ fn store_through_a_helper_reaches_only_its_receiver() {
         const h1 = setv(new H1(), new A()); const h2 = setv(new H2(), new B());
         console.log(h1.v.a, h2.v.b);"
     ));
-    exact(&pf, "a", 1);
-    exact(&pf, "b", 1);
+    // Beside the class each field may still hold the `0` it is born with.
+    for (key, class) in [("a", "t.ts:A"), ("b", "t.ts:B")] {
+        for s in sites(&pf, key) {
+            let objects: Vec<_> = s
+                .receivers
+                .iter()
+                .filter(|r| !r.starts_with("primitive:"))
+                .collect();
+            assert_eq!(objects, [class], "{key}");
+            assert!(!s.top, "{key}");
+        }
+    }
 }
 
 #[test]

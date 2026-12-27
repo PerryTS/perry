@@ -34,6 +34,7 @@ use crate::types::{DOUBLE, I32, I64};
 
 use super::index_get::load_packed_loop_index_i32;
 pub(super) use super::index_get::packed_f64_loop_fact;
+use super::index_set_head::{emit_local_box_writeback, may_assign, store_into_assignable};
 use super::index_set_packed_loop::lower_packed_numeric_loop_index_set;
 use super::index_set_typed_array::lower_inline_dyn_typed_array_set;
 use super::{
@@ -286,6 +287,7 @@ fn lower_array_index_set_via_runtime_key(
     rep: Option<super::index_get::proven_array::RepRead>,
 ) -> Result<String> {
     let layout_note_needed = array_store_needs_layout_note(ctx, object, value);
+    let may_assign = matches!(object, Expr::LocalGet(id) if may_assign(ctx, *id, &[index, value]));
     // A value the facts prove a Number (`a[j] ?? 0` over an Array of
     // Numbers whose static type says nothing) selects the guarded store's
     // number-over-number arm as a statically numeric one does: the arm
@@ -349,6 +351,7 @@ fn lower_array_index_set_via_runtime_key(
                 emit_array_runtime_key_store(
                     ctx,
                     object,
+                    may_assign,
                     &arr_box,
                     &idx_double,
                     &val_double,
@@ -369,7 +372,7 @@ fn lower_array_index_set_via_runtime_key(
                     layout_note_needed,
                     value_needs_barrier,
                     value_is_numeric,
-                    super::index_set_guarded::AppendGrow::for_receiver(object),
+                    super::index_set_guarded::AppendGrow::for_receiver(object, may_assign),
                     exact,
                 )
             };
@@ -502,45 +505,10 @@ fn try_lower_loop_proven_array_store(
     Ok(None)
 }
 
-/// Write the live array head `new_handle` back to the binding of local `id`:
-/// through its box, else its stack slot, else its module-global root. A
-/// binding with none of these (a closure capture) is left alone and keeps
-/// reaching the array through the forwarding stub. The exact store below and
-/// the guarded tier's append grow (`index_set_guarded::AppendGrow::Local`)
-/// share this chain.
-pub(super) fn emit_local_head_writeback(
-    ctx: &mut FnCtx<'_>,
-    id: u32,
-    new_handle: &str,
-) -> Result<()> {
-    if ctx.boxed_vars.contains(&id)
-        || ctx.locals.contains_key(&id)
-        || ctx.module_globals.contains_key(&id)
-    {
-        let new_box = nanbox_pointer_inline(ctx.block(), new_handle);
-        emit_local_box_writeback(ctx, id, &new_box)?;
-    }
-    Ok(())
-}
-
-/// [`emit_local_head_writeback`] of a helper's result that is a value already.
-fn emit_local_box_writeback(ctx: &mut FnCtx<'_>, id: u32, new_box: &str) -> Result<()> {
-    if ctx.boxed_vars.contains(&id) {
-        // Through the box (or, for a boxed id with no box in this context,
-        // the capture / slot / global it falls through to).
-        super::array_push::emit_push_writeback(ctx, id, new_box, "IndexSet")?;
-    } else if let Some(slot) = ctx.locals.get(&id).cloned() {
-        ctx.block().store(DOUBLE, new_box, &slot);
-    } else if let Some(global_name) = ctx.module_globals.get(&id).cloned() {
-        let g_ref = format!("@{}", global_name);
-        emit_root_nanbox_store_on_block(ctx.block(), new_box, &g_ref);
-    }
-    Ok(())
-}
-
 /// The exact store for a numeric key the inline tier declined: the helper
 /// resolves `ToPropertyKey`, extends/reallocates, and returns the live head,
-/// which is written back to the receiver's binding.
+/// which is written back to the receiver's binding; with `may_assign`
+/// (`index_set_head::may_assign`) only while that still holds the array.
 ///
 /// #11335: the write-back goes through `emit_push_writeback`, the one storage
 /// chain `push` / `unshift` already use. Storing the new head straight into
@@ -552,6 +520,7 @@ fn emit_local_box_writeback(ctx: &mut FnCtx<'_>, id: u32, new_box: &str) -> Resu
 fn emit_array_runtime_key_store(
     ctx: &mut FnCtx<'_>,
     object: &Expr,
+    may_assign: bool,
     arr_box: &str,
     idx_double: &str,
     val_double: &str,
@@ -567,7 +536,7 @@ fn emit_array_runtime_key_store(
         TypedFeedbackContract::array_set_index_or_string(),
     );
     let strict_flag = if assignment_strict { "1" } else { "0" };
-    let (new_box, kept) =
+    let store = |ctx: &mut FnCtx<'_>| {
         super::helpers::store_keeping_value(ctx, val_double, value_needs_barrier, |ctx| {
             ctx.block().call(
                 DOUBLE,
@@ -580,7 +549,12 @@ fn emit_array_runtime_key_store(
                     (I32, strict_flag),
                 ],
             )
-        });
+        })
+    };
+    if let (Expr::LocalGet(id), true) = (object, may_assign) {
+        return Ok(store_into_assignable(ctx, *id, arr_box, store)?.1);
+    }
+    let (new_box, kept) = store(ctx);
     if let Expr::LocalGet(id) = object {
         emit_local_box_writeback(ctx, *id, &new_box)?;
     }
@@ -1617,6 +1591,7 @@ fn lower_unguarded(
                         protect: !value_discarded && write_barrier_needed,
                     };
                     if let Some(id) = local_id {
+                        let may_assign = may_assign(ctx, id, &[index, value]);
                         // #11335: a BOXED local's slot holds the box pointer,
                         // not the array head, so it cannot take the slot
                         // write-back `lower_index_set_fast` does on growth —
@@ -1640,6 +1615,7 @@ fn lower_unguarded(
                                 value_is_canonical_raw_f64,
                                 assignment_strict,
                                 &feedback_site_id,
+                                may_assign,
                             )
                         } else if let Some(global_name) = ctx.module_globals.get(&id).cloned() {
                             // A module-global receiver took a bare extend call
@@ -1661,8 +1637,15 @@ fn lower_unguarded(
                             // root, as the slow arm's does.
                             let append_grow = super::index_set_guarded::AppendGrow::for_receiver(
                                 &Expr::LocalGet(id),
+                                may_assign,
                             );
                             let slow_store = |ctx: &mut FnCtx<'_>| -> Result<String> {
+                                if may_assign {
+                                    let stored = store_into_assignable(ctx, id, &arr_box, |ctx| {
+                                        emit_annotated_set_extend(ctx, &store, &idx_i32)
+                                    })?;
+                                    return Ok(stored.1);
+                                }
                                 let (new_box, kept) =
                                     emit_annotated_set_extend(ctx, &store, &idx_i32);
                                 let g_ref = format!("@{}", global_name);
@@ -1723,13 +1706,20 @@ fn lower_unguarded(
                             // R-APPEND-GROW: the grown head goes where the
                             // slow arm's goes (the box), else stays forwarded.
                             let append_grow = if write_back_boxed {
-                                super::index_set_guarded::AppendGrow::for_receiver(&Expr::LocalGet(
-                                    id,
-                                ))
+                                super::index_set_guarded::AppendGrow::for_receiver(
+                                    &Expr::LocalGet(id),
+                                    may_assign,
+                                )
                             } else {
                                 super::index_set_guarded::AppendGrow::forwarded()
                             };
                             let slow_store = |ctx: &mut FnCtx<'_>| -> Result<String> {
+                                if write_back_boxed && may_assign {
+                                    let stored = store_into_assignable(ctx, id, &arr_box, |ctx| {
+                                        emit_annotated_set_extend(ctx, &store, &idx_i32)
+                                    })?;
+                                    return Ok(stored.1);
+                                }
                                 let (new_box, kept) =
                                     emit_annotated_set_extend(ctx, &store, &idx_i32);
                                 if write_back_boxed {

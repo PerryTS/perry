@@ -1,0 +1,1 @@
+- Compiling is cheaper: the codegen options of a module are prepared once per build and shared by the passes that read them, instead of once per pass.

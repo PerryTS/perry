@@ -45,6 +45,7 @@ unsafe extern "C" {
 mod agent_tests;
 pub(crate) mod async_iterator;
 pub(crate) mod client_stream;
+pub(crate) mod compat_response;
 mod controls;
 pub(crate) mod dispatch;
 pub(crate) mod emitter;
@@ -409,7 +410,15 @@ pub(crate) fn push_stream_data(stream_handle: i64, body: Vec<u8>, joins: bool) {
 }
 
 pub(crate) fn empty_object_value() -> f64 {
-    let text = alloc_string("{}");
+    json_value(&serde_json::json!({}))
+}
+
+pub(crate) fn json_value(value: &serde_json::Value) -> f64 {
+    json_text(&value.to_string())
+}
+
+pub(crate) fn json_text(text: &str) -> f64 {
+    let text = alloc_string(text);
     unsafe { f64::from_bits(js_json_parse(text.as_raw())) }
 }
 

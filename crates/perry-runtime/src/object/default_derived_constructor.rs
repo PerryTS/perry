@@ -27,8 +27,9 @@ pub(crate) unsafe fn try_construct(
     let owner = owner
         .map(|h| h.get_nanbox_f64())
         .unwrap_or_else(|| super::class_value::class_value(class_id));
-    let _evaluation = super::class_registry::push_active_class_evaluation(owner);
-    let parent = scope.root_nanbox_f64(super::js_object_get_prototype_of(owner));
+    let owner = scope.root_nanbox_f64(owner);
+    let _evaluation = super::class_registry::push_active_class_evaluation(owner.get_nanbox_f64());
+    let parent = scope.root_nanbox_f64(super::js_object_get_prototype_of(owner.get_nanbox_f64()));
     let _new_target = super::SuperNewTargetScope::bind(&scope, receiver.get_nanbox_f64());
     let args = crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&args);
     let result = super::class_registry::js_class_value_super_construct_site(
@@ -45,6 +46,12 @@ pub(crate) unsafe fn try_construct(
     // fixed parameter band nor replays any superclass field initializer.
     let initialize =
         crate::closure::body_call::js_bare_body_fn_unwind!(initializer as *const u8; a0);
+    super::private_lexical_brand_push_for(
+        crate::exception::frame_mark(),
+        owner.get_nanbox_f64(),
+        receiver.get_nanbox_f64(),
+    );
     initialize(receiver.get_nanbox_f64());
+    super::private_lexical_brand_pop();
     Some(receiver.get_nanbox_f64())
 }

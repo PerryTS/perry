@@ -179,6 +179,33 @@ fn a_computed_require_is_any_builtin_module() {
     );
 }
 
+/// A specifier the solve knows the start of names only the builtin modules
+/// it may spell, by either accepted spelling: `"async_" + x` and
+/// `"node:async" + x` may be `async_hooks`, a path is none.
+#[test]
+fn a_require_of_a_known_start_is_the_builtin_modules_it_may_spell() {
+    for spec in [
+        "\"async_\" + process.argv[2]",
+        "\"node:async\" + process.argv[2]",
+    ] {
+        let hook = create_require_member(spec, "createHook");
+        assert!(
+            hook.iter().any(|t| t.contains("createHook")),
+            "{spec}: {hook:?}"
+        );
+    }
+    for spec in [
+        "\"/app/\" + process.argv[2]",
+        "\"node:f\" + process.argv[2]",
+    ] {
+        let hook = create_require_member(spec, "createHook");
+        assert!(
+            !hook.iter().any(|t| t.contains("createHook")),
+            "{spec}: {hook:?}"
+        );
+    }
+}
+
 /// A literal builtin specifier names its own module object only.
 #[test]
 fn a_literal_builtin_require_is_its_module() {

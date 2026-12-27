@@ -139,12 +139,20 @@ pub(super) fn readable_encoding_value(stream: f64) -> f64 {
     get_hidden_value(stream, Slot::ReadableEncoding).unwrap_or(f64::from_bits(TAG_NULL))
 }
 
+/// The encoding of node's `new StringDecoder(encoding)`: none is UTF-8, and one
+/// that nobody knows throws.
 pub(super) fn normalize_readable_encoding(encoding: f64) -> f64 {
-    if JSValue::from_bits(encoding.to_bits()).is_any_string() {
-        encoding
-    } else {
-        f64::from_bits(TAG_NULL)
+    let value = JSValue::from_bits(encoding.to_bits());
+    if value.is_null()
+        || value.is_undefined()
+        || value.is_any_string() && crate::value::js_is_truthy(encoding) == 0
+    {
+        return super::literal_string_value(b"utf8");
     }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let encoding = scope.root_nanbox_f64(encoding);
+    crate::validators::validate_encoding(encoding.get_nanbox_f64());
+    encoding.get_nanbox_f64()
 }
 
 pub(super) fn set_visible_readable_encoding(stream: f64, encoding: f64) {
@@ -444,7 +452,7 @@ mod pipeline;
 mod web_adapter;
 
 pub(crate) use builders::{
-    ensure_lazy_stream, event_emitter_init, init_readable_native, reads_a_source,
+    ensure_lazy_stream, event_emitter_init, init_readable_native, reads_a_source, StreamInit,
 };
 pub use builders::{
     init_transform_in_place, init_writable_payload_in_place,

@@ -249,7 +249,7 @@ fn store_header(handle: Handle, name: &str, value: f64, append: bool) {
     let scope = perry_ffi::TransientRootScope::enter();
     let value = scope.root_nanbox(value);
     client_stream::check_open_head(handle, if append { "append" } else { "set" });
-    header_values::validate(name, value.get());
+    header_values::validate(0, name, value.get());
     let old = get_handle::<ClientRequestHandle>(handle)
         .filter(|_| append)
         .and_then(|req| req.headers.get(name));
@@ -777,6 +777,9 @@ fn dispatch_property(handle: Handle, property: &str) -> Option<f64> {
         "writableFinished" => js_http_client_request_writable_finished(handle),
         "writableHighWaterMark" => client_stream::HIGH_WATER_MARK as f64,
         "writableNeedDrain" => state_bool(handle, "writableNeedDrain"),
+        "writableObjectMode" => bool_value(false),
+        // As in node, whose `destroy(error)` does not set it for a client.
+        "errored" => null_value(),
         "headersSent" => state_bool(handle, "headersSent"),
         "_header" => client_stream::head_text(handle)
             .map_or(f64::from_bits(JsValue::NULL.bits()), |text| {

@@ -1773,7 +1773,13 @@ impl Model {
     pub(crate) fn no_frac_number(&mut self, x: NodeId, numeric: bool) -> bool {
         let (p, toks, rg, frac, cr) = {
             let nd = &self.nodes[x as usize];
-            (nd.prim, nd.pts.to_sorted(), nd.range, nd.frac(), nd.crange)
+            (
+                nd.prim,
+                nd.pts.to_sorted(),
+                nd.range,
+                nd.frac(),
+                nd.crange.iv(),
+            )
         };
         if p & prim::NUM != 0
             && frac
@@ -2004,6 +2010,8 @@ impl Model {
                     self.objtag_probe_of(t, true);
                     // `(n, t)` is done once, `k` is `n`'s alone and a chain
                     // names an object once: no list holds the pair yet.
+                    // One registration per link, counted as work (R-WORK).
+                    self.charge_step(chain.len() as u64);
                     for c in chain {
                         self.objkey_watch.entry(c).or_default().push((k, t));
                     }

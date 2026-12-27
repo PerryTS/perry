@@ -335,6 +335,12 @@ impl Model {
                 return;
             }
         }
+        // Each time: `t` itself, an intrinsic, is written by no code it is
+        // handed to (`escape_writes`), but this code may be the first that
+        // may write the object of its `prototype`.
+        if !self.chain_escape && builtins::builtin_function(self, t) {
+            builtins::host_prototype_escapes(self, t, reason);
+        }
         if let Some(&old) = self.escaped.get(&t) {
             let contract = |m: &Self, r: u32| {
                 m.pub_reason == Some(r)

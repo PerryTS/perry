@@ -379,6 +379,7 @@ impl Model {
             .unwrap_or_else(|| self.reason("field of a built-in object interpreted code may read"));
         let all = self.all_fields(holder);
         self.sink_node(all, r);
+        builtins::host_prototype_escapes(self, holder, r);
         self.held_state_sink(holder, r);
     }
 
@@ -483,6 +484,7 @@ impl Model {
         }
         let all = self.all_fields(t);
         self.sink_node(all, r);
+        builtins::host_prototype_escapes(self, t, r);
     }
 
     /// Interpreted code can obtain native functions by their realm paths.

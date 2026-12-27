@@ -77,7 +77,7 @@ pub extern "C" fn js_node_stream_is_writable(stream: f64) -> f64 {
     }
     let ended = writable_side_ended(stream);
     let errored = writable_errored_value(stream).is_some();
-    if ended || errored {
+    if ended || errored || writable_destroyed(stream) {
         f64::from_bits(TAG_FALSE)
     } else {
         f64::from_bits(TAG_TRUE)
@@ -208,7 +208,7 @@ pub(crate) fn attach_abort_signal(signal: f64, stream: f64) {
     let stream = scope.root_nanbox_f64(stream);
     if signal_is_aborted(signal.get_nanbox_f64()) {
         let error = abort_error_of(signal.get_nanbox_f64());
-        destroy_stream(stream.get_nanbox_f64(), error);
+        abort_stream(stream.get_nanbox_f64(), error);
         return;
     }
     let listener = rooted_closure(

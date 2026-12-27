@@ -110,9 +110,34 @@ impl Model {
             }
         }
         let lay = match key.0 {
-            0 | 7 | 9 => LAY_SITE | key.1,
+            0 | 7 => LAY_SITE | key.1,
+            // The template site alone, never the handed-down function
+            // value: a closure's token is its maker run's lexical context
+            // (`closure_tok`), so the runs of one site make one token
+            // whatever value keys them, and the value keys no new token.
+            9 => LAY_SITE | self.sum.shared_ctx[key.1 as usize].0,
             5 => LAY_BIRTH | key.1,
-            1 if this != NO_NODE => key.1,
+            // R-PLAIN-RUN-CTX: the plain-call run `(1, LAY_NONE, ft)` of a
+            // function with a `this` slot stands in the lexical context of
+            // its function value, as an arrow's does (the arms below): the
+            // environment of a call has F.[[Environment]] as its outer one
+            // whatever F.[[ThisMode]] is (ECMA-262 10.2.1.1 step 7,
+            // 9.1.2.4), so what two closures of one declaration create is
+            // each closure's own. Not where that context is a method
+            // instance of an object (`LAY_TOK`): that lay says `this` is
+            // the object, which holds for an arrow (10.2.1.2: lexical
+            // `this`) and not for this run, whose `this` is undefined; and
+            // a receiver made under it stands for that object
+            // (`maker_key`), so the callbacks a method makes would run the
+            // methods of everything they create as one run. There the run
+            // keeps LAY_NONE.
+            1 if this != NO_NODE
+                && (key.1 != LAY_NONE
+                    || (ctx != NO_CTX
+                        && self.sum.ctx_lay[ctx as usize] & !LAY_MASK == LAY_TOK)) =>
+            {
+                key.1
+            }
             8 if this != NO_NODE => self.sum.trap_ctx[key.1 as usize].0,
             2 if this != NO_NODE => self.layout_of(TOP),
             _ if ctx == NO_CTX => LAY_NONE,
@@ -154,6 +179,11 @@ impl Model {
             },
             vc,
             val,
+            hands: match key.0 {
+                1 if key.1 == LAY_NONE => Some(key.2),
+                9 => self.sum.shared_ctx[key.1 as usize].1,
+                _ => None,
+            },
         });
         self.sum.inst_key.insert(vkey, inst);
         if key.0 == 0 && self.sum.site_fns.insert((key.1, f)) && key.1 as usize >= self.sum.n_prog {
@@ -205,6 +235,19 @@ impl Model {
         let c = self.sum.trap_ctx.len() as u32;
         self.sum.trap_ctx.push((lay, sh));
         self.sum.trap_ctx_of.insert((lay, sh), c);
+        c
+    }
+
+    /// Rules SHARED-SITE-RUN and SHARED-SITE-FN: the kind-9 context of
+    /// template site `site` and handed-down function value `by`, made on
+    /// first use.
+    pub(crate) fn shared_ctx(&mut self, site: CallId, by: Option<Tok>) -> u32 {
+        if let Some(&c) = self.sum.shared_ctx_of.get(&(site, by)) {
+            return c;
+        }
+        let c = self.sum.shared_ctx.len() as u32;
+        self.sum.shared_ctx.push((site, by));
+        self.sum.shared_ctx_of.insert((site, by), c);
         c
     }
 
@@ -265,16 +308,19 @@ impl Model {
                 (7, self.text_site(call), ft)
             }
             _ if let Some(site) = self.site_of_call(call) => (0, site, ft),
-            _ if let Some((kind, site)) = self.nested_site(call, ft) => (kind, site, ft),
+            _ if let Some((kind, site)) = self.nested_site(call, ft) => match kind {
+                9 => (9, self.shared_ctx(site, None), ft),
+                _ => (kind, site, ft),
+            },
             Some(t) if self.constructs(f, t) => (5, t, ft),
             // Rule PXGET: a trap call passed the key of one access runs
             // the run of its key shape (10.5.8 step 8: the trap gets that
             // access's P, never another access's).
             _ if let Some(&sh) = self.sum.trap_shape.get(&call) => (8, self.trap_ctx(lay, sh), ft),
             _ if lay == LAY_NONE
-                && let Some(site) = self.shared_run_site(call) =>
+                && let Some((site, by)) = self.shared_run_site(call) =>
             {
-                (9, site, ft)
+                (9, self.shared_ctx(site, by), ft)
             }
             _ => (1, lay, ft),
         };
@@ -368,7 +414,12 @@ impl Model {
     /// a new run per token) merges the key.
     pub(crate) fn text_key(&mut self, key: (u8, u32, Tok)) -> bool {
         let program_key = match key.0 {
-            0 | 7 | 9 => (key.1 as usize) < self.sum.n_prog,
+            0 | 7 => (key.1 as usize) < self.sum.n_prog,
+            // The handed-down function value is a part of the key too.
+            9 => {
+                let (site, by) = self.sum.shared_ctx[key.1 as usize];
+                (site as usize) < self.sum.n_prog && by.is_none_or(|t| self.text_tok(t))
+            }
             // A constructor run binds this to the object it initializes.
             // Both coordinates of this receiver are fixed by generation.
             5 => matches!(self.toks[key.1 as usize], TokKind::Obj(tm, site)
@@ -565,8 +616,30 @@ impl Model {
     /// reads (perry-web css/layout.ts `b.margin = edges(..)` and the edge
     /// reads of `layoutInline`). A kind-9 run is no site run: its own plain
     /// calls are kind-9 runs of their templates again, so no chain grows
-    /// below it and the runs are at most templates x function tokens.
-    fn shared_run_site(&self, call: CallId) -> Option<CallId> {
+    /// below it.
+    ///
+    /// Rule SHARED-SITE-FN: the run is also keyed by the function value
+    /// that keys the caller's run (`Inst::hands`). The shared run of a
+    /// closure is one run per function value (kind 1, `LAY_NONE`, token):
+    /// two closures of one function text, each with its own environment,
+    /// are two runs, and both make the call at one template. Keyed by the
+    /// template alone the callee ran once for both, so a callee that
+    /// returns its argument (three.js `assignNode` -> `nodeObject`, nested
+    /// in the maker of every node proxy) returned to each closure what
+    /// every closure passed. A call runs the body with that call's
+    /// arguments and returns that run's value (ECMA-262 10.2.1.1,
+    /// 10.2.1.4); every execution of the callee from the site happens
+    /// inside an execution of one caller run, so the runs per (site,
+    /// caller value) partition them and each still gets every argument its
+    /// pair passes. A kind-9 caller hands the value its own key holds on,
+    /// never its own token, so a chain of helpers stays split and the key
+    /// holds one value however deep the chain is: the runs are at most
+    /// templates x function tokens x function tokens. No token is made
+    /// by the value: a kind-9 run's lexical context is its template site
+    /// (`instance_v`), so the closures the runs of one site make are one
+    /// token, as before this rule, and a function that returns a closure
+    /// of itself through a helper folds as it did.
+    fn shared_run_site(&self, call: CallId) -> Option<(CallId, Option<Tok>)> {
         if call == NO_NODE || (call as usize) < self.sum.n_prog {
             return None;
         }
@@ -575,7 +648,7 @@ impl Model {
             return None;
         }
         let cur = *self.sum.call_inst.get(&call)?;
-        (!self.sum.site_run.contains(&cur)).then_some(t)
+        (!self.sum.site_run.contains(&cur)).then(|| (t, self.sum.insts[cur as usize].hands))
     }
 
     fn site_of_call(&self, call: CallId) -> Option<CallId> {

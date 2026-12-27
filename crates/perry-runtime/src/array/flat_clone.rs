@@ -78,7 +78,9 @@ pub(crate) fn dense_spread_source(value: f64) -> Option<*const ArrayHeader> {
     if crate::gc_type_is_not_array!(header.obj_type) {
         return None;
     }
-    if crate::array::array_iteration_is_exotic(arr) {
+    // SAFETY: `arr` is the live head just resolved, and its header names it an
+    // Array, which no registered Buffer or typed array is.
+    if unsafe { crate::array::array_iteration_is_exotic_resolved(arr) } {
         return None;
     }
     if !unsafe { super::iterator_step::array_iteration_is_intrinsic(arr) } {
@@ -93,7 +95,7 @@ pub(crate) fn dense_spread_source(value: f64) -> Option<*const ArrayHeader> {
 /// code and allocates nothing as long as `each` does neither. The caller reads
 /// on from there with the ordinary `Get`; the count is 0 for any other array.
 #[inline]
-pub(crate) fn dense_number_prefix(arr: *const ArrayHeader, mut each: impl FnMut(f64)) -> u32 {
+pub(crate) fn dense_number_prefix(arr: *const ArrayHeader, each: impl FnMut(f64)) -> u32 {
     let arr = crate::array::clean_arr_ptr(arr);
     if arr.is_null() || super::header::receiver_may_be_registered_exotic(arr) {
         return 0;
@@ -105,16 +107,28 @@ pub(crate) fn dense_number_prefix(arr: *const ArrayHeader, mut each: impl FnMut(
         if len > (*arr).capacity || crate::array::array_has_element_descriptors_resolved(arr) {
             return 0;
         }
-        let elements = crate::array::array_elements_ptr(arr) as *const f64;
-        for i in 0..len {
-            let value = *elements.add(i as usize);
-            if !crate::value::JSValue::from_bits(value.to_bits()).is_number() {
-                return i;
-            }
-            each(value);
-        }
-        len
+        number_prefix_resolved(arr, each)
     }
+}
+
+/// [`dense_number_prefix`] of an array [`dense_spread_source`] answered.
+///
+/// # Safety
+/// `arr` is that answer, and `each` neither collects nor resizes it.
+#[inline]
+pub(crate) unsafe fn number_prefix_resolved(
+    arr: *const ArrayHeader,
+    mut each: impl FnMut(f64),
+) -> u32 {
+    let elements = crate::array::array_elements_ptr(arr) as *const f64;
+    for i in 0..(*arr).length {
+        let value = *elements.add(i as usize);
+        if !crate::value::JSValue::from_bits(value.to_bits()).is_number() {
+            return i;
+        }
+        each(value);
+    }
+    (*arr).length
 }
 
 /// Cheap call-spread admission for the overwhelmingly common plain Array.
@@ -162,69 +176,13 @@ pub extern "C" fn js_array_destructure_needs_iterator(value: f64) -> i32 {
     i32::from(dense_spread_source(value).is_none())
 }
 
-/// Element-copy an array [`dense_spread_source`] has already proven ordinary.
-///
-/// `value` is the NaN-boxed receiver rather than a raw pointer because
-/// `js_array_alloc` below is a collection point, so an address read before it may be
-/// retired from-space. Root first, allocate, then re-read BOTH
-/// addresses from their handles.
-///
-/// Holes are the one place a raw copy and the iterator drain disagree: the drain
-/// reads `arr[i]`, which yields `undefined` for a hole, while the slot itself
-/// holds `TAG_HOLE`. Normalize on the way out so `[...[1, , 3]]` stays
-/// `[1, undefined, 3]` and `1 in [...[1, , 3]]` stays `true`.
-///
-/// Both reads of the source go through `clean_arr_ptr`, so a `js_array_grow`
-/// forwarding header (#233) is followed rather than mistaken for the array.
+/// Element-copy an array [`dense_spread_source`] has already proven ordinary
+/// (any other value copies as an empty array). A hole copies as `undefined`,
+/// which is what the iterator reads for it.
 pub(crate) fn dense_spread_copy(value: f64) -> *mut ArrayHeader {
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let src_h = scope.root_nanbox_f64(value);
-    let read_src = || {
-        clean_arr_ptr(
-            crate::value::js_nanbox_get_pointer(src_h.get_nanbox_f64()) as *const ArrayHeader
-        )
-    };
-    unsafe {
-        let src = read_src();
-        if src.is_null() {
-            return js_array_alloc(0);
-        }
-        let len = (*src).length;
-        let result_h =
-            scope.root_nanbox_f64(crate::value::js_nanbox_pointer(js_array_alloc(len) as i64));
-        // Re-read AFTER the allocation: `js_array_alloc` is a collection point,
-        // so an address read before it points into retired from-space.
-        let src = read_src();
-        let array =
-            crate::value::js_nanbox_get_pointer(result_h.get_nanbox_f64()) as *mut ArrayHeader;
-        if src.is_null() || array.is_null() {
-            return js_array_alloc(0);
-        }
-        if len > 0 {
-            let src_elements =
-                crate::array::array_elements_ptr(src as *const ArrayHeader) as *const u64;
-            let dst_elements =
-                crate::array::array_elements_ptr(array as *const ArrayHeader) as *mut u64;
-            // GC_STORE_AUDIT(BARRIERED): bulk copy into an unpublished array,
-            // followed by the exact layout/barrier rebuild below.
-            ptr::copy_nonoverlapping(src_elements, dst_elements, len as usize);
-            // The source's dense prefix (`ek_prefix`, element_kind.rs) proves
-            // `[0, P)` holds no hole, so only `[P, len)` can need the
-            // conversion: a hole-free array copies exactly like
-            // `js_array_clone`, a holey one still reads `undefined` per hole.
-            let prefix = (*src).ek_prefix.min(len) as usize;
-            for i in prefix..len as usize {
-                if ptr::read(dst_elements.add(i)) == crate::value::TAG_HOLE {
-                    // GC_STORE_AUDIT(POINTER_FREE): replaces a hole word with the immediate undefined tag in the fresh clone; no heap edge is stored or overwritten.
-                    ptr::write(dst_elements.add(i), crate::value::TAG_UNDEFINED);
-                }
-            }
-            (*array).length = len;
-            rebuild_array_layout_exact(array);
-            // After the conversion no slot is a hole: the copy is dense.
-            crate::array::ek_birth_prefix(array, len);
-        }
-        array
+    match dense_spread_source(value) {
+        Some(source) => super::dense_append::dense_spread_birth(source, 0),
+        None => js_array_alloc(0),
     }
 }
 
@@ -408,7 +366,10 @@ crate::cteval!(pure);
 /// `crates/perry-codegen/src/expr/objects_arrays_lit.rs`.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_array_clone_for_spread(boxed: f64) -> *mut ArrayHeader {
-    super::iterator::array_from_spread_value(boxed)
+    match dense_spread_source(boxed) {
+        Some(source) => super::dense_append::dense_spread_birth(source, 0),
+        None => super::iterator::array_from_spread_value(boxed),
+    }
 }
 
 /// Clone an array from a NaN-boxed f64 pointer value.

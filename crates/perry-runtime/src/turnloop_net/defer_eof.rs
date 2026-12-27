@@ -57,6 +57,9 @@ struct DeferState {
     fed_phase: u64,
     fed: HashSet<Key>,
     parked: VecDeque<Parked>,
+    /// Timer completions owed to a sink: the phase each waits for, the
+    /// subsystem and the id.
+    wakes: VecDeque<(u64, u8, i64)>,
     /// The generated event loop delivers parked EOFs in its poll phase
     /// (`deliver_due_eof`), so the check phase's end no longer does.
     poll_delivers: bool,
@@ -126,9 +129,39 @@ pub(super) fn park(key: Key, subsystem: u8, handle: Option<Handle>) -> bool {
     })
 }
 
-/// Whether an EOF waits for a check phase (the park must not block on it).
+/// Whether an EOF or a wake waits for a check phase (the park must not block
+/// on it).
 pub(crate) fn pending() -> bool {
-    DEFER.with(|d| d.try_borrow().is_ok_and(|d| !d.parked.is_empty()))
+    DEFER.with(|d| {
+        d.try_borrow()
+            .is_ok_and(|d| !d.parked.is_empty() || !d.wakes.is_empty())
+    })
+}
+
+/// How many check phases have begun on this thread.
+pub fn check_phases() -> u64 {
+    DEFER.with(|d| d.borrow().phase)
+}
+
+/// Deliver a `NET_TIMER` for `id` once `phase` check phases have begun, after
+/// every EOF that is due then.
+pub fn wake_at_phase(id: i64, subsystem: u8, phase: u64) {
+    DEFER.with(|d| d.borrow_mut().wakes.push_back((phase, subsystem, id)));
+}
+
+/// Deliver one wake that is due. Returns whether there was one.
+fn deliver_due_wake() -> bool {
+    let wake = DEFER.with(|d| {
+        let mut d = d.borrow_mut();
+        let now = d.phase;
+        let at = d.wakes.iter().position(|w| w.0 <= now)?;
+        d.wakes.remove(at)
+    });
+    let Some((_, subsystem, id)) = wake else {
+        return false;
+    };
+    sink::emit(subsystem, NetCompletion::timer(id));
+    true
 }
 
 /// The generated loop's poll phase begins. Data the stdlib pump read before it
@@ -166,9 +199,10 @@ pub(crate) fn check_phase_end() {
     }) {
         deliver(parked);
     }
+    while deliver_due_wake() {}
 }
 
-/// The generated loop's poll phase begins: deliver ONE EOF parked before the
+/// The generated loop's poll phase begins: deliver ONE EOF or wake parked before the
 /// last check phase began (arrival order). Returns whether one was delivered,
 /// so the caller can run the checkpoint after it, as after any I/O callback.
 pub(crate) fn deliver_due_eof() -> bool {
@@ -184,8 +218,19 @@ pub(crate) fn deliver_due_eof() -> bool {
             deliver(parked);
             true
         }
-        None => false,
+        None => deliver_due_wake(),
     }
+}
+
+/// Deliver ONE parked EOF ahead of its check phase, when no immediate is queued
+/// that has to run first: a reaped child's output ends before its `'exit'`.
+#[cfg(unix)]
+pub(crate) fn deliver_parked_eof() -> bool {
+    if crate::timer::immediate_queued() {
+        return false;
+    }
+    let parked = DEFER.with(|d| d.borrow_mut().parked.pop_front());
+    parked.map(deliver).is_some()
 }
 
 fn deliver(parked: Parked) {
@@ -225,6 +270,7 @@ pub(super) fn take_all() -> Vec<usize> {
     DEFER.with(|d| {
         let mut d = d.borrow_mut();
         d.fed.clear();
+        d.wakes.clear();
         d.parked
             .drain(..)
             .filter_map(|p| match p.key {

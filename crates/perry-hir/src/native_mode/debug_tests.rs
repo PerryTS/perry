@@ -48,7 +48,7 @@ fn a_debug_build_accepts_what_a_release_build_does() {
     );
 }
 
-fn debug(body: &str) -> NativeModule {
+pub(super) fn debug(body: &str) -> NativeModule {
     let module = native_module(&super::lower_tests::hir(body));
     let source = SourceFile {
         module: &module,

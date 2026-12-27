@@ -1,6 +1,7 @@
 //! What each module declares it exports: classes, functions with their
 //! signature facts, variables, and the module export maps.
 
+use super::super::super::pass_results::FactsOf;
 use super::super::*;
 
 pub(super) fn module_exports<'a>(
@@ -170,6 +171,7 @@ pub(super) fn variables<'a>(
 }
 
 pub(super) fn functions<'a>(
+    ctx: &CompilationContext,
     native_modules: &'a perry_hir::ModuleMap,
     exported_func_has_rest: &mut BTreeMap<(String, String), bool>,
     exported_func_param_counts: &mut BTreeMap<(String, String), usize>,
@@ -178,10 +180,15 @@ pub(super) fn functions<'a>(
     exported_func_rest_and_arguments: &mut BTreeSet<(String, String)>,
     exported_func_receivers: &mut BTreeMap<(String, String), perry_codegen::ExportReceiver>,
     exported_return_shapes: &mut BTreeMap<(String, String), &'a perry_hir::Class>,
-) {
+) -> Result<()> {
+    let kept = ctx.pass_results.clone();
+    let kept = kept.as_deref().map(|kept| &kept.facts.return_shapes);
     for (path, hir_module) in native_modules {
         let path_str = path.to_string_lossy().to_string();
-        for (export_name, class_name) in perry_codegen::module_exported_return_shapes(hir_module) {
+        let shapes = FactsOf::of(kept, path, ctx.final_identities.get(path), || {
+            perry_codegen::module_exported_return_shapes(hir_module)
+        })?;
+        for (export_name, class_name) in shapes {
             if let Some(class) = hir_module
                 .classes
                 .iter()
@@ -303,6 +310,10 @@ pub(super) fn functions<'a>(
             }
         }
     }
+    if let Some(kept) = kept {
+        kept.finish("return shapes", |path| native_modules.contains_key(path));
+    }
+    Ok(())
 }
 
 pub(super) fn classes<'a>(

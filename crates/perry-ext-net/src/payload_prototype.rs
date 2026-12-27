@@ -202,7 +202,9 @@ socket_getters!(
     remote_address => "remoteAddress", remote_port => "remotePort", remote_family => "remoteFamily",
     readable_state => "_readableState", writable_state => "_writableState",
     flowing => "readableFlowing", closed => "closed", writable_object_mode => "writableObjectMode",
-    readable_object_mode => "readableObjectMode", readable_length => "readableLength"
+    readable_object_mode => "readableObjectMode", readable_length => "readableLength",
+    errored => "errored", readable_aborted => "readableAborted",
+    readable_did_read => "readableDidRead"
 );
 method0!(is_paused, |owner| socket::get(owner, "isPaused"));
 unsafe extern "C" fn listening(_: *const RawClosureHeader, this: JsThis) -> f64 {
@@ -488,7 +490,8 @@ pub(crate) unsafe extern "C" fn install_socket(raw: *mut c_void) {
             "_readableState" => readable_state, "_writableState" => writable_state,
             "readableFlowing" => flowing, "closed" => closed,
             "writableObjectMode" => writable_object_mode, "readableObjectMode" => readable_object_mode,
-            "readableLength" => readable_length
+            "readableLength" => readable_length, "errored" => errored,
+            "readableAborted" => readable_aborted, "readableDidRead" => readable_did_read
         );
         if let Some(install) = SOCKET_TLS_MEMBERS.get() {
             install(&mut proto);
@@ -604,11 +607,14 @@ pub(crate) unsafe extern "C" fn install_server(raw: *mut c_void) {
                 calls(field(this, once), this = this, args = [str("listening"), last_arg], if_callable = 1);
                 reads(field(arg(0), path), field(arg(0), host), field(arg(0), port),
                     field(arg(0), backlog), field(arg(0), exclusive),
-                    field(arg(0), ipv6Only), field(arg(0), reusePort), field(arg(0), signal));
+                    field(arg(0), ipv6Only), field(arg(0), reusePort));
+                bind(field(arg(0), signal));
                 coerce(arg(0), ShallowInspect);
                 // The signal closes this server, and 'close' forgets the signal.
-                calls(field(this, once), this = this, args = [str("close"), unknown]);
-                calls(field(this, close), this = this, args = []);
+                when(local(0), defined, {
+                    calls(field(this, once), this = this, args = [str("close"), unknown]);
+                    calls(field(this, close), this = this, args = []);
+                });
                 coerce(arg(1), ToPrimitive); coerce(arg(2), ToPrimitive);
                 calls(field(this, _listen2), this = this, args = [prim(str | null), prim(num),
                     prim(num), prim(num | bool), prim(undefined), prim(num | undefined)]);

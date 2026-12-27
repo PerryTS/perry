@@ -371,9 +371,7 @@ pub extern "C" fn js_node_stream_duplex_from_options(body: f64, _opts: f64) -> f
         };
         return node_stream_duplex_from_source_chunks(bytes);
     }
-    if is_fs_write_stream(body)
-        || (is_classic_stream_instance_value(body) && !js_node_stream_has_readable_side(body))
-    {
+    if is_classic_stream_instance_value(body) && !js_node_stream_has_readable_side(body) {
         let scope = crate::gc::RuntimeHandleScope::new();
         let writable = scope.root_nanbox_f64(body);
         let open = takes_writes(writable.get_nanbox_f64());
@@ -453,6 +451,14 @@ pub extern "C" fn js_node_stream_finished(args: *const crate::array::ArrayHeader
     let callback = scope.root_nanbox_f64(arg(if has_options { 2 } else { 1 }));
     // A LazyTransform (crypto) carries no stream flags until first use.
     ensure_lazy_stream(stream.get_nanbox_f64());
+    let given = JSValue::from_bits(stream.get_nanbox_u64());
+    if is_callable_value(callback.get_nanbox_f64()) && !given.is_reference() {
+        crate::validators::throw_invalid_arg_type(
+            "stream",
+            "an instance of ReadableStream, WritableStream, or Stream",
+            stream.get_nanbox_f64(),
+        );
+    }
     // shortcut: a web stream is not watched, until it has an `eos()` of its own.
     if !is_callable_value(callback.get_nanbox_f64())
         || !eos::is_node_stream(stream.get_nanbox_f64())

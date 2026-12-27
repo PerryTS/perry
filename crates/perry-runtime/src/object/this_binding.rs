@@ -51,6 +51,14 @@ pub(crate) fn static_private_owner_current() -> Option<f64> {
     STATIC_PRIVATE_OWNER_STACK.with(|stack| stack.borrow().last().copied().map(f64::from_bits))
 }
 
+/// The owner for a body of `class_id` on `receiver`: a static body has no
+/// instance receiver of its own, so on an instance the owner is of a caller.
+pub(crate) fn static_private_owner_for(receiver: f64, class_id: u32) -> Option<f64> {
+    static_private_owner_current().filter(|_| {
+        !super::class_registry::borrowed_method::inherits_first_evaluation(receiver, class_id)
+    })
+}
+
 pub(crate) fn static_private_owner_unwind_to(sp: usize) {
     STATIC_PRIVATE_OWNER_STACK.with(|stack| {
         stack.borrow_mut().unwind_to(sp);
@@ -606,7 +614,8 @@ pub extern "C" fn js_static_method_entry_enter_home(class_id: u32, this_bits: u6
     } else {
         f64::from_bits(crate::value::TAG_UNDEFINED)
     };
-    super::private_lexical_brand_push_at(mark, brand);
+    let this = f64::from_bits(this_bits);
+    super::static_lexical_brand_push(mark, brand, this, class_id);
     if !is_home {
         static_method_entry_enter_at(mark, class_id, this_bits);
         return;
@@ -636,36 +645,113 @@ pub extern "C" fn js_class_method_entry_enter_home(
 ) -> i64 {
     // The brand entry belongs to the calling method's frame.
     let mark = crate::exception::caller_frame_mark();
-    let home = if callee == 0 {
+    let this = f64::from_bits(this_bits);
+    let home = method_entry_home(callee);
+    // The evaluation that built an instance is a class object.
+    let own = super::field_get_set::template_evaluated_again()
+        && super::field_get_set::is_built_by_evaluation(this, home)
+        && is_evaluation_of_template(home, class_id);
+    let brand = if own {
+        home
+    } else {
+        let brand = method_entry_brand(class_id, this, home);
+        super::field_get_set::note_borrowed_receiver(this, brand);
+        brand
+    };
+    let depth = derived_super_binding_len();
+    super::private_lexical_brand_push_for(mark, brand, this);
+    depth as i64
+}
+
+#[cfg(feature = "keepalive-anchors")]
+#[used(compiler)]
+static KEEP_JS_CLASS_METHOD_ENTRY_ENTER_CAPTURES: extern "C" fn(u32, u64, i64, i32) -> i64 =
+    js_class_method_entry_enter_captures;
+
+/// [`js_class_method_entry_enter_home`] for a body that reads the class's
+/// captured variables from its receiver: a receiver of another evaluation does
+/// not have them (`class_registry/borrowed_method.rs`). `captures_only` says
+/// that the body reads nothing else of its evaluation: an instance of this
+/// very evaluation then needs no entry, and the depth is -1.
+#[unsafe(no_mangle)]
+#[inline(never)]
+pub extern "C" fn js_class_method_entry_enter_captures(
+    class_id: u32,
+    this_bits: u64,
+    callee: i64,
+    captures_only: i32,
+) -> i64 {
+    let mark = crate::exception::caller_frame_mark();
+    let this = f64::from_bits(this_bits);
+    let home = method_entry_home(callee);
+    let own = super::field_get_set::is_built_by_evaluation(this, home)
+        && is_evaluation_of_template(home, class_id);
+    if own && captures_only != 0 && super::field_get_set::receiver_answers_without_entry(this) {
+        return -1;
+    }
+    let brand = if own {
+        home
+    } else {
+        method_entry_brand(class_id, this, home)
+    };
+    let depth = derived_super_binding_len();
+    super::private_lexical_brand_push_for(mark, brand, this);
+    if !own {
+        super::field_get_set::note_borrowed_receiver(this, brand);
+        if let Some(evaluation) =
+            super::field_get_set::current_private_lexical_brand_value(class_id)
+        {
+            super::class_registry::borrowed_method::arm_borrowed_method(
+                class_id,
+                Some(evaluation),
+                this,
+            );
+        }
+    }
+    depth as i64
+}
+
+/// The evaluation the method function object `callee` belongs to: its home.
+#[inline(always)]
+fn method_entry_home(callee: i64) -> f64 {
+    f64::from_bits(if callee == 0 {
         crate::value::TAG_UNDEFINED
     } else {
         crate::closure::js_closure_get_capture_bits(
             callee as *const crate::closure::ClosureHeader,
             0,
         )
-    };
-    let home = f64::from_bits(home);
-    let brand = if super::class_registry::is_class_object_value(home)
-        && super::js_object_get_class_id(
-            crate::value::JSValue::from_bits(home.to_bits()).as_pointer::<super::ObjectHeader>(),
-        ) == class_id
+    })
+}
+
+/// Whether the class object `home` is an evaluation of the class `class_id`.
+#[inline(always)]
+fn is_evaluation_of_template(home: f64, class_id: u32) -> bool {
+    let object = crate::value::JSValue::from_bits(home.to_bits()).as_pointer();
+    super::js_object_get_class_id(object) == class_id
+}
+
+/// The brand of a call on `this` of a method whose home is `home`.
+#[inline(always)]
+fn method_entry_brand(class_id: u32, this: f64, home: f64) -> f64 {
+    if super::class_registry::is_class_object_value(home)
+        && is_evaluation_of_template(home, class_id)
     {
-        home
-    } else {
-        let recorded = super::private_evaluation_brand_value(f64::from_bits(this_bits));
-        match recorded {
-            // A method of the template's first evaluation, called on an
-            // instance another evaluation of the template built: its own
-            // class value is its home, not the receiver's evaluation.
-            Some(_) if super::class_method_home_id(home) == Some(class_id) => {
-                super::class_constructor_ref_value(class_id)
-            }
-            _ => recorded.unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED)),
-        }
-    };
-    let depth = derived_super_binding_len();
-    super::private_lexical_brand_push_at(mark, brand);
-    depth as i64
+        return home;
+    }
+    let recorded = super::private_evaluation_brand_value(this);
+    // A method of the template's first evaluation has its own class value for
+    // home, not the receiver's evaluation. Only that evaluation's instances,
+    // which carry no brand, answer for it.
+    if super::class_method_home_id(home) == Some(class_id)
+        && (recorded.is_some()
+            || !super::class_registry::borrowed_method::is_instance_of_first_evaluation(
+                this, class_id,
+            ))
+    {
+        return super::class_constructor_ref_value(class_id);
+    }
+    recorded.unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED))
 }
 
 #[cfg(feature = "keepalive-anchors")]
@@ -673,9 +759,12 @@ pub extern "C" fn js_class_method_entry_enter_home(
 static KEEP_JS_CLASS_METHOD_ENTRY_LEAVE: extern "C" fn(i64) = js_class_method_entry_leave;
 
 /// Epilogue of `<method>__eclo`: drops what
-/// [`js_class_method_entry_enter_home`] set up.
+/// [`js_class_method_entry_enter_home`] set up, if it set up anything.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_class_method_entry_leave(depth: i64) {
+    if depth < 0 {
+        return;
+    }
     super::private_lexical_brand_pop();
     derived_super_binding_truncate(depth as usize);
 }

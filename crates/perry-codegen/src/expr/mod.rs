@@ -329,6 +329,8 @@ mod index_set_barrier_tests;
 #[cfg(test)]
 mod index_set_boxed_tests;
 #[cfg(test)]
+mod index_set_head_tests;
+#[cfg(test)]
 mod instanceof_imported_rhs_tests;
 #[cfg(test)]
 mod method_value_shape_tests;
@@ -3668,6 +3670,7 @@ pub(crate) mod builtin_write_guard;
 mod computed_store_rooting_tests;
 mod index_set;
 mod index_set_guarded;
+mod index_set_head;
 mod index_set_packed_loop;
 mod index_set_rep;
 mod index_set_typed_array;
@@ -3710,6 +3713,7 @@ pub(crate) mod property_set;
 pub(crate) mod short_string;
 pub(crate) use named_accessor::contained_number_get;
 pub(crate) mod checked_super;
+pub(crate) mod instance_capture;
 pub(crate) mod proxy_reflect;
 pub(crate) mod put_value_store_ic;
 pub(crate) mod receiver_range;

@@ -32,6 +32,33 @@ pub(crate) fn fresh_class_templates(hir: &perry_hir::Module) -> HashSet<String> 
     templates_where(hir, |_| true)
 }
 
+/// Does accessor half `half` of `class` use `super` while `class` has a home
+/// object per evaluation? Its body then runs only through the function object
+/// of its evaluation, which names that home.
+pub fn accessor_needs_evaluation(
+    hir: &perry_hir::Module,
+    class: &perry_hir::Class,
+    half: &perry_hir::Function,
+) -> bool {
+    fn uses_super(e: &Expr) -> bool {
+        let mut found = matches!(
+            e,
+            Expr::ClassMethodHome { .. }
+                | Expr::SuperMethodCall { .. }
+                | Expr::SuperMethodCallSpread { .. }
+                | Expr::SuperPropertyGet { .. }
+                | Expr::SuperPropertySet { .. }
+        ) || matches!(e, Expr::Closure { body, .. } if body_uses_super(body));
+        perry_hir::walker::walk_expr_children(e, &mut |child| found |= uses_super(child));
+        found
+    }
+    fn body_uses_super(body: &[Stmt]) -> bool {
+        body.iter()
+            .any(|s| perry_hir::walker::stmt_any_expr(s, &mut uses_super))
+    }
+    body_uses_super(&half.body) && fresh_class_templates(hir).contains(&class.name)
+}
+
 /// The templates whose first evaluation is the shared class (#11759 (c′),
 /// `ClassExprFresh { shared_first_evaluation: Some(_) }`) or that a
 /// `ClassIsFirstEvaluation` names, in a stable order.
@@ -106,6 +133,7 @@ fn collect(
             .chain(class.static_methods.iter())
             .chain(class.getters.iter().map(|(_, f)| f))
             .chain(class.setters.iter().map(|(_, f)| f))
+            .chain(class.computed_members.iter().map(|m| &m.function))
         {
             visit_body(&f.body, &mut out, on_expr);
         }

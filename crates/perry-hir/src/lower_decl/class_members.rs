@@ -168,11 +168,17 @@ fn lower_constructor_in_scope(
     // conflicts come from explicit `arguments` params or other rest params).
     let user_has_arguments_param = params.iter().any(|p| p.name == "arguments");
     let needs_arguments_synth = !user_has_arguments_param
-        && ctor
+        && (ctor
             .body
             .as_ref()
-            .map(|b| body_uses_arguments(&b.stmts))
-            .unwrap_or(false);
+            .is_some_and(|b| body_uses_arguments(&b.stmts))
+            || ctor.params.iter().any(|param| match param {
+                ast::ParamOrTsParamProp::Param(param) => param_pat_uses_arguments(&param.pat),
+                ast::ParamOrTsParamProp::TsParamProp(param) => matches!(
+                    &param.param,
+                    ast::TsParamPropParam::Assign(param) if expr_uses_arguments(&param.right)
+                ),
+            }));
     if needs_arguments_synth {
         append_synthetic_arguments_param(
             ctx,
@@ -499,6 +505,7 @@ fn lower_class_method_in_scope(
 
     let scope_mark = ctx.enter_scope();
     let method_home = super::class_home::begin(ctx, &method.function);
+    let method_brand = super::outer_private_names::begin(ctx, &method.function);
     let class_expr_capture_mark = ctx.body_class_expr_captures.len();
     let saved_in_nonarrow_fn = ctx.in_nonarrow_fn;
     ctx.in_nonarrow_fn = true;
@@ -664,6 +671,7 @@ fn lower_class_method_in_scope(
 
     ctx.exit_strict_mode();
     ctx.current_strict = saved_current_strict;
+    super::outer_private_names::finish(ctx, &mut body, method_brand, &method.function);
     super::class_home::finish(ctx, &mut body, method_home, method.is_static);
     ctx.exit_scope(scope_mark);
     ctx.in_nonarrow_fn = saved_in_nonarrow_fn;
@@ -757,6 +765,7 @@ fn lower_getter_method_in_scope(
 ) -> Result<Function> {
     let scope_mark = ctx.enter_scope();
     let method_home = super::class_home::begin(ctx, &method.function);
+    let method_brand = super::outer_private_names::begin(ctx, &method.function);
     let saved_in_nonarrow_fn = ctx.in_nonarrow_fn;
     ctx.in_nonarrow_fn = true;
     ctx.enter_strict_mode(true);
@@ -821,6 +830,7 @@ fn lower_getter_method_in_scope(
 
     ctx.exit_strict_mode();
     ctx.current_strict = saved_current_strict;
+    super::outer_private_names::finish(ctx, &mut body, method_brand, &method.function);
     super::class_home::finish(ctx, &mut body, method_home, method.is_static);
     ctx.exit_scope(scope_mark);
     ctx.in_nonarrow_fn = saved_in_nonarrow_fn;
@@ -886,6 +896,7 @@ fn lower_setter_method_in_scope(
 ) -> Result<Function> {
     let scope_mark = ctx.enter_scope();
     let method_home = super::class_home::begin(ctx, &method.function);
+    let method_brand = super::outer_private_names::begin(ctx, &method.function);
     let class_expr_capture_mark = ctx.body_class_expr_captures.len();
     let saved_in_nonarrow_fn = ctx.in_nonarrow_fn;
     ctx.in_nonarrow_fn = true;
@@ -980,6 +991,7 @@ fn lower_setter_method_in_scope(
 
     ctx.exit_strict_mode();
     ctx.current_strict = saved_current_strict;
+    super::outer_private_names::finish(ctx, &mut body, method_brand, &method.function);
     super::class_home::finish(ctx, &mut body, method_home, method.is_static);
     ctx.exit_scope(scope_mark);
     ctx.in_nonarrow_fn = saved_in_nonarrow_fn;

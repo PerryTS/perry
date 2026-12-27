@@ -77,9 +77,12 @@ mod write_queue;
 pub(crate) mod tests;
 
 pub(crate) use closing::{pending as close_queued, ready as close_ready, run as close_phase};
+#[cfg(unix)]
+pub(crate) use defer_eof::deliver_parked_eof;
 pub(crate) use defer_eof::{
     check_phase_begin, check_phase_end, deliver_due_eof, pending as eof_parked, poll_phase_begin,
 };
+pub use defer_eof::{check_phases, wake_at_phase};
 pub use errors::{map_error, NodeError};
 pub use sink::{
     register_link_sink, register_sink, sink_installed, NetCompletion, SinkFn, MAX_LINK_ROUTES,

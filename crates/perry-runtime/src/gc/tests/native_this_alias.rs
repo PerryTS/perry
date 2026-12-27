@@ -60,12 +60,9 @@ fn the_alias_follows_its_object_through_minor_and_full_collections() {
     assert_eq!(handle.to_bits(), handle_value(HANDLE).to_bits());
     assert!(composite);
     js_gc_collect();
-    // The raw-i64 receiver form reads the same alias.
-    let raw = f64::from_bits(boxed(&obj).to_bits() & crate::value::POINTER_MASK);
-    assert_eq!(
-        alias_handle_for_object(raw).map(|(h, _)| h.to_bits()),
-        Some(handle.to_bits())
-    );
+    // The address alone is the bits of a Number.
+    let number = f64::from_bits(boxed(&obj).to_bits() & crate::value::POINTER_MASK);
+    assert!(alias_handle_for_object(number).is_none());
     // A re-construction re-aliases the same object.
     register_this_to_handle_alias(boxed(&obj), handle_value(HANDLE + 1), false);
     assert_eq!(

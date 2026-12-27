@@ -23,7 +23,19 @@ unsafe extern "C" fn ns_remove_all_listeners_args(
     args: *const f64,
     len: usize,
 ) -> f64 {
-    let stream = emitter_this_value(closure, this);
+    let given = if args.is_null() {
+        &[]
+    } else {
+        std::slice::from_raw_parts(args, len)
+    };
+    if let Some(result) = crate::object::native_this_alias::on_client_request(
+        this.as_f64(),
+        "removeAllListeners",
+        given,
+    ) {
+        return result;
+    }
+    let stream = emitter_receiver(closure, this, "_events");
     if len == 0 {
         crate::node_stream::event_emitter::remove_all_stream_listeners(
             stream,

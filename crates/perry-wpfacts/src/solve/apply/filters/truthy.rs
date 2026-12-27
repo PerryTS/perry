@@ -296,10 +296,11 @@ impl Model {
             }
             Cons::RequireSpec { call } => {
                 // R-SPEC: each string constant resolves once, as that
-                // literal does; any string, a token or ⊤ once as a value
-                // no constant spells.
+                // literal does, and each entry of a known part once, as the
+                // names it may spell; any string, a token or ⊤ once as a
+                // value no constant spells.
                 let strs = self.nodes[n as usize].strs;
-                let any_str = prim & prim::STR != 0 && self.strs_any(strs);
+                let any_str = prim & prim::STR != 0 && crate::model::strs_unrestricted(strs);
                 if prim & prim::STR != 0 && !any_str {
                     let atoms = self.flat_atoms(strs);
                     for a in atoms {

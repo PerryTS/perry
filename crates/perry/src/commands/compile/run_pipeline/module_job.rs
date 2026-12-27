@@ -39,11 +39,15 @@ pub(super) struct ModuleIdentity {
 impl ModuleIdentity {
     pub(super) fn of(
         ctx: &CompilationContext,
+        path: &Path,
         hir: &perry_hir::Module,
         opts: &perry_codegen::CompileOptions,
     ) -> Self {
         use std::hash::{Hash, Hasher};
-        let (hir_hash, places) = perry_hir::stable_hash::identify_module(hir);
+        let super::super::pass_results::Identity {
+            hash: hir_hash,
+            places,
+        } = ctx.final_identities.of(path, hir);
         let mut object_hash = super::super::defines::object_hash(hir_hash, &ctx.expression_defines);
         // A verification build writes the positions themselves into its checks.
         if opts.program_facts.verification_sites.is_some() {
@@ -62,7 +66,7 @@ impl ModuleIdentity {
         Self {
             object_hash,
             hir_hash,
-            places: std::sync::Arc::new(places),
+            places,
         }
     }
 }
@@ -142,7 +146,7 @@ pub(super) fn compile_module_job(
             object_hash,
             hir_hash,
             places,
-        } = ModuleIdentity::of(ctx, hir_module, &opts);
+        } = ModuleIdentity::of(ctx, path, hir_module, &opts);
         (
             Some(compute_object_cache_key(&opts, object_hash, perry_version)),
             Some(hir_hash),

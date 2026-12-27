@@ -12,15 +12,10 @@ pub(super) struct Layouts {
 pub(super) fn compute(
     args: &CompileArgs,
     ctx: &CompilationContext,
-    prepare_module: &impl Fn(
-        &PathBuf,
-        &perry_hir::Module,
-        bool,
-    ) -> Result<perry_codegen::CompileOptions, String>,
+    options: &module_options::PreparedOptions,
     facts: Option<&perry_wpfacts::ProgramFacts>,
 ) -> Result<Layouts> {
-    // Retain one compact edge/count per class, never every module's options.
-    // Classless modules and context-free constructors need no import prepass.
+    // Classless modules and context-free constructors ask for no imports.
     let mut constructor_contracts = perry_codegen::ConstructorContracts::default();
     for (path, module) in &ctx.native_modules {
         if module.classes.is_empty() {
@@ -38,8 +33,9 @@ pub(super) fn compute(
         {
             constructor_contracts.record(&prefix, module, &[]);
         } else {
-            let opts = prepare_module(path, module, true).map_err(|error| anyhow!(error))?;
-            constructor_contracts.record(&prefix, module, &opts.imported_classes);
+            let imported = options.imported_classes(path);
+            let imported = imported.map_err(|error| anyhow!(error))?;
+            constructor_contracts.record(&prefix, module, imported);
         }
     }
     let constructor_contracts = constructor_contracts.resolve();

@@ -1482,6 +1482,10 @@ pub(crate) fn cp_reactor_pump() {
     CP_PUMPING.with(|p| p.set(false));
 }
 
+/// Turns that a reaped child's output gets before its `exit`.
+#[cfg(all(unix, not(target_arch = "wasm32")))]
+const OUTPUT_TURNS: usize = 4;
+
 fn cp_reactor_pump_inner() {
     // --- Phase 0: emit `spawn` for newly-registered children. ---
     // Snapshot under a brief lock, then emit OUTSIDE the lock (emit calls user
@@ -1709,10 +1713,16 @@ fn cp_reactor_pump_inner() {
     // A reaped peer has closed its descriptors. Collect its socket completions
     // before onexit destroys stdin and cancels pending writes with a generic
     // error. Socket-backed stdio does not populate turnloop_proc's table.
+    // libuv gives the rest of the output and its end ahead of the exit. The bound
+    // is for a pipe that a grandchild keeps open.
     #[cfg(all(unix, not(target_arch = "wasm32")))]
-    if reaped_child {
+    for _ in 0..if reaped_child { OUTPUT_TURNS } else { 0 } {
+        crate::turnloop_net::poll_phase_begin();
         crate::event_pump::settle_loop_once();
         crate::promise::microtasks::js_promise_run_microtasks_checkpoint();
+        while crate::turnloop_net::deliver_parked_eof() {
+            crate::promise::microtasks::js_promise_run_microtasks_checkpoint();
+        }
     }
 
     // --- Phase B: emit `exit` once a child has exited, and `close` once every

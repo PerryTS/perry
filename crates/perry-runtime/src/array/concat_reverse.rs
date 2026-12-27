@@ -150,22 +150,9 @@ pub extern "C" fn js_array_concat(
             return result;
         }
 
-        if src_len >= (*dest_resolved).length
-            && src_len <= (*src).capacity
-            && kind == Some(crate::gc::GC_TYPE_ARRAY)
-            && let Some(result) = append_dense_bulk(dest_resolved, src)
-        {
-            return result;
-        }
-
-        // Grow once, then publish only the newly appended slots through the
-        // ordinary array store protocol. The destination's existing layout
-        // and remembered-set coverage survive `js_array_grow`; rebuilding the
-        // layout from slot zero after every fixed-size append made repeated
-        // `push(...chunk)` scan the complete accumulated prefix and therefore
-        // grow quadratically. Advancing `length` one slot at a time keeps the
-        // all-pointer and homogeneous-element append proofs exact, while each
-        // new edge receives its layout note and write barrier.
+        // Grow once, then append the run. The destination's existing layout and
+        // remembered-set coverage survive `js_array_grow`, so the cost follows
+        // the appended elements and not the accumulated prefix.
         let scope = crate::gc::RuntimeHandleScope::new();
         let source_handle = scope.root_raw_const_ptr(src);
         let dest_handle = scope.root_raw_mut_ptr(dest_resolved);
@@ -188,80 +175,9 @@ pub extern "C" fn js_array_concat(
         if source.is_null() || result.is_null() {
             return result;
         }
-        let source_elements = crate::array::array_elements_ptr(source) as *const f64;
-        for i in 0..src_len as usize {
-            let source_value = *source_elements.add(i);
-            // Array iteration observes a hole as `undefined`; the internal
-            // TAG_HOLE sentinel must not escape into the destination.
-            let value = if source_value.to_bits() == crate::value::TAG_HOLE {
-                f64::from_bits(crate::value::TAG_UNDEFINED)
-            } else {
-                source_value
-            };
-            let index = (*result).length as usize;
-            // GC_STORE_AUDIT(BARRIERED): note_array_slot records layout and
-            // emits the write barrier before the slot becomes reachable.
-            note_array_slot(result, index, value.to_bits());
-            (*result).length += 1;
-        }
+        super::dense_append::append_dense_run(result, source, src_len);
         result
     }
-}
-
-/// Copy the whole of `src` behind `dest` and rebuild the metadata once. The
-/// rebuild reads every slot of the result, so the caller admits only a source at
-/// least as long as the destination: many short appends stay linear.
-///
-/// `None` with nothing changed for a destination that is not a plain extensible
-/// Array without named properties.
-///
-/// # Safety
-/// `dest` and `src` are distinct forwarding-resolved arrays, and every slot
-/// below `src`'s length is inside its allocation.
-unsafe fn append_dense_bulk(
-    dest: *mut ArrayHeader,
-    src: *const ArrayHeader,
-) -> Option<*mut ArrayHeader> {
-    let header = super::header::array_gc_header(dest)?;
-    let integrity =
-        crate::gc::OBJ_FLAG_FROZEN | crate::gc::OBJ_FLAG_SEALED | crate::gc::OBJ_FLAG_NO_EXTEND;
-    if crate::gc_type_is_not_array!((*header).obj_type)
-        || (*header)._reserved & integrity != 0
-        || !(*dest).named.is_null()
-    {
-        return None;
-    }
-    let dest_len = (*dest).length;
-    let src_len = (*src).length;
-    let new_len = dest_len.checked_add(src_len)?;
-    // The grow can collect and move the source; `js_array_grow` roots and
-    // returns the destination itself.
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let source_handle = scope.root_raw_const_ptr(src);
-    let (dest, src) = source_handle.across_const::<ArrayHeader, _>(|| {
-        if new_len > (*dest).capacity {
-            js_array_grow(dest, new_len)
-        } else {
-            dest
-        }
-    });
-    let src = clean_arr_ptr(src);
-    if src.is_null() || dest.is_null() {
-        return Some(dest);
-    }
-    let out = crate::array::array_elements_ptr(dest).add(dest_len as usize);
-    // GC_STORE_AUDIT(BARRIERED): bulk copy, followed by the layout/barrier rebuild below.
-    std::ptr::copy_nonoverlapping(crate::array::array_elements_ptr(src), out, src_len as usize);
-    // Spread reads a hole as `undefined`; `[0, ek_prefix)` holds none.
-    for i in (*src).ek_prefix.min(src_len) as usize..src_len as usize {
-        if *out.add(i) == crate::value::TAG_HOLE {
-            // GC_STORE_AUDIT(POINTER_FREE): an immediate replaces the hole word.
-            *out.add(i) = crate::value::TAG_UNDEFINED;
-        }
-    }
-    (*dest).length = new_len;
-    crate::array::rebuild_array_layout(dest);
-    Some(dest)
 }
 
 /// JS-semantic `Array.prototype.concat`: returns a NEW array with the

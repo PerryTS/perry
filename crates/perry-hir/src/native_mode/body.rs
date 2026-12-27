@@ -76,7 +76,11 @@ pub(super) struct Program {
     pub sites: RefCell<Sites>,
     /// Some function starts a thread or waits for one.
     pub has_threads: Cell<bool>,
+    pub has_crc32c: Cell<bool>,
     globals: Vec<ir::Global>,
+    /// The C functions the files declare, and for each parameter whether its
+    /// type has `null`.
+    pub externals: Vec<(ir::External, Vec<bool>)>,
 }
 
 /// The files so that each comes after those it imports, except in a cycle.
@@ -111,6 +115,8 @@ fn native_imports(sources: &[SourceFile<'_>], at: usize) -> Vec<(String, usize, 
             let mut exports = super::interface::exports(sources[from].module);
             if let Some((name, _)) = exports.find(|(_, exported)| exported == imported) {
                 names.push((local.clone(), from, name.to_string()));
+            } else if super::interface::exports_c_function(sources[from].module, imported) {
+                names.push((local.clone(), from, imported.clone()));
             }
         }
     }
@@ -262,6 +268,20 @@ pub fn lower_program(
             .starts_as_zeros
             .extend(classes.map(class::starts_as_zeros));
     }
+    for (at, source) in sources.iter().enumerate() {
+        for (name, params, result) in &source.module.extern_funcs {
+            let declared = files[at]
+                .external(name, params, result, source.module.byte_offset)
+                .map_err(|error| (at, error))?;
+            let signature = Signature {
+                params: declared.0.params.clone(),
+                result: declared.0.result,
+            };
+            let target = Callee::External(program.externals.len() as u32);
+            program.externals.push(declared);
+            files[at].imports.insert(name.clone(), (target, signature));
+        }
+    }
     let import_constants = |files: &mut Vec<File<'_>>, at: usize| {
         for (local, from, name) in &imports[at] {
             if let Some(Global::Constant(value)) = files[*from].global(sources[*from].module, name)
@@ -305,6 +325,11 @@ pub fn lower_program(
             if let Some(function) = module.functions.iter().find(|f| f.name == *name) {
                 let target = files[*from].functions[&function.id].clone();
                 files[at].imports.insert(local.clone(), target);
+            } else if module.extern_funcs.iter().any(|(own, ..)| own == name) {
+                // The C function the other file declares.
+                if let Some(target) = files[*from].imports.get(name).cloned() {
+                    files[at].imports.insert(local.clone(), target);
+                }
             } else if let Some(Global::Variable(..)) = files[*from].global(module, name) {
                 let error = crate::error::LowerError::new(
                     format!(
@@ -355,6 +380,8 @@ pub fn lower_program(
             .any(|source| source.place.is_some())
             .then(|| program.sites.take().names),
         has_threads: program.has_threads.get(),
+        has_crc32c: program.has_crc32c.get(),
+        externals: program.externals.into_iter().map(|c| c.0).collect(),
         structs: program.structs,
         globals: program.globals,
         functions: lowered,
@@ -447,6 +474,51 @@ impl<'a> File<'a> {
             );
         }
         Ok(Signature { params, result })
+    }
+
+    /// The C function `declare function name(params): result` names, and
+    /// which of its parameters take `null`. C gets numbers, the address of an
+    /// array of numbers and the address of an object.
+    fn external(
+        &self,
+        name: &str,
+        params: &[Type],
+        result: &Type,
+        at: u32,
+    ) -> Result<(ir::External, Vec<bool>)> {
+        let is_passed = |ty: Option<Scalar>| match ty {
+            Some(Scalar::Structs(_) | Scalar::Arena | Scalar::Thread) | None => None,
+            ty => ty,
+        };
+        let mut scalars = Vec::new();
+        for param in params {
+            let Some(ty) = is_passed(self.scalar(param)) else {
+                lower_bail!(
+                    position(at),
+                    "`declare function {name}`: a C function takes numbers, booleans, arrays \
+                     of numbers and objects of native classes"
+                );
+            };
+            scalars.push(ty);
+        }
+        let result = match result {
+            Type::Void => None,
+            ty => match self.scalar(ty).filter(|ty| !ty.is_reference()) {
+                Some(ty) => Some(ty),
+                None => lower_bail!(
+                    position(at),
+                    "`declare function {name}`: a C function returns a number, a boolean or \
+                     nothing; declare an address as `u64` and use `fromAddress`"
+                ),
+            },
+        };
+        let is_nullable = |ty: &Type| matches!(ty, Type::Union(all) if all.contains(&Type::Null));
+        let function = ir::External {
+            name: name.to_string(),
+            params: scalars,
+            result,
+        };
+        Ok((function, params.iter().map(is_nullable).collect()))
     }
 
     fn lower_globals(&mut self, module: &hir::Module, program: &mut Program) -> Result<()> {
@@ -585,6 +657,9 @@ pub(super) struct Body<'a> {
     next_jump: JumpId,
     /// The source position of the last node that had one.
     pub at: u32,
+    /// Constants that are a bigint made a number, as the integer from before
+    /// the rounding.
+    pub whole: HashMap<LocalId, Typed>,
     /// Locals `using` can release.
     disposable: HashSet<LocalId>,
     /// What the open `using` declarations release, the last one first.
@@ -616,6 +691,7 @@ impl<'a> Body<'a> {
             sums: Sums::default(),
             next_jump: 0,
             at,
+            whole: HashMap::new(),
             disposable: HashSet::new(),
             releases: Vec::new(),
         }
@@ -646,6 +722,7 @@ impl<'a> Body<'a> {
         self.pass += 1;
         self.has_changed = false;
         self.facts.clear();
+        self.whole.clear();
         self.slots.clear();
         self.locals.clear();
         self.sums.start_pass();
@@ -708,6 +785,10 @@ impl<'a> Body<'a> {
         if self.pass > 3 {
             new = match new {
                 Kind::Int(_) if self.pass > MAX_PASSES => Kind::Float,
+                // A counter stays below 2^53, where no other number rounds to it.
+                Kind::Int(range) if range.is_in(Range::UNIQUE) => {
+                    Kind::Int(range.widen(Range::UNIQUE))
+                }
                 Kind::Int(range) => Kind::Int(range.widen(Range::EXACT)),
                 Kind::Big(range) => Kind::Big(range.widen(Range::I64.join(Range::U64))),
                 other => other,
@@ -772,6 +853,7 @@ impl<'a> Body<'a> {
                 id,
                 name,
                 ty,
+                mutable,
                 init,
                 byte_offset,
                 ..
@@ -797,6 +879,7 @@ impl<'a> Body<'a> {
                     None | Some(hir::Expr::Undefined) => {
                         self.facts.remove(id);
                     }
+                    Some(init) if !mutable && self.set_rounded(*id, init, out)? => {}
                     Some(init) => {
                         self.assign(*id, init, out)?;
                     }

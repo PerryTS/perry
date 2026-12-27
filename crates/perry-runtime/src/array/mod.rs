@@ -13,6 +13,9 @@ mod concat_reverse;
 /// #10593: a retargeted array's prototype is a per-array fact.
 #[cfg(test)]
 mod custom_proto_scope_tests;
+mod dense_append;
+#[cfg(test)]
+mod dense_append_tests;
 mod element_kind;
 #[cfg(test)]
 mod element_kind_tests;
@@ -380,9 +383,9 @@ pub(crate) use self::push_pop::GrowInPlaceTestGuard;
 pub use self::push_pop::{
     js_array_delete, js_array_grow, js_array_grow_for_push, js_array_numeric_push_f64_unboxed,
     js_array_pop_f64, js_array_push_f64, js_array_push_f64_spec, js_array_push_hole,
-    js_array_push_list, js_array_push_spread_f64, js_array_push_u31_with_length,
-    js_array_push_variadic, js_array_set_length, js_array_set_length_strict, js_array_shift_f64,
-    js_array_unshift_f64, js_array_unshift_jsvalue, js_array_unshift_variadic,
+    js_array_push_list, js_array_push_u31_with_length, js_array_push_variadic, js_array_set_length,
+    js_array_set_length_strict, js_array_shift_f64, js_array_unshift_f64, js_array_unshift_jsvalue,
+    js_array_unshift_variadic,
 };
 pub(crate) use self::push_pop::{push_spec_declined, push_spec_if_plain};
 pub use self::reduce_right::js_array_reduce_right;
@@ -418,7 +421,7 @@ pub(crate) use self::alloc::{
 };
 pub(crate) use self::flat_clone::{
     dense_number_prefix, dense_spread_copy, dense_spread_source, flattenable_array_ptr,
-    plain_call_spread_source,
+    number_prefix_resolved, plain_call_spread_source,
 };
 pub(crate) use self::header::{
     array_byte_size, array_byte_size_within_ceiling, array_gc_header,

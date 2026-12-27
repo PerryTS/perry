@@ -42,12 +42,6 @@
       "why": "The queue owns only agent/socket/server handle IDs, status codes, Rust String and Vec<u8> payloads. PendingWsEvent and WsPayload contain no JSValue or GC pointer; close callbacks remain in the separately scanned listener maps and JS values are created only after an event is removed for its owning agent."
     },
     {
-      "file": "crates/perry-runtime/src/fs/stream/write_turn.rs",
-      "name": "CALLS",
-      "verdict": "test_only",
-      "why": "Test-only record of write callbacks: an index and a flag, never a heap value."
-    },
-    {
       "file": "crates/perry-runtime/src/gc/tenuring.rs",
       "name": "CAP_PHASE_CYCLES",
       "verdict": "not_a_gc_pointer",
@@ -2538,10 +2532,6 @@
       "name": "NEXT_STREAM_ITER_ID"
     },
     {
-      "file": "crates/perry-runtime/src/fs/filehandle.rs",
-      "name": "NEXT_WRITER_ID"
-    },
-    {
       "file": "crates/perry-runtime/src/fs/mod.rs",
       "name": "DIR_REGISTRY"
     },
@@ -3019,6 +3009,16 @@
       "name": "WARN_NULL_PTR_STATE"
     },
     {
+      "file": "crates/perry-runtime/src/object/field_get_set/class_object_props.rs",
+      "name": "EVALUATION_PROTOTYPE_SLOT",
+      "why": "A ShapeId and a slot number; no heap address."
+    },
+    {
+      "file": "crates/perry-runtime/src/object/field_get_set/ic_miss/private_evaluation_cache.rs",
+      "name": "EVALUATED_PROOF_CACHE",
+      "why": "Identity serials, a ShapeId, a class id, a slot number, a &'static str and the address of a name in the image; no heap address."
+    },
+    {
       "file": "crates/perry-runtime/src/object/field_get_set/ic_miss/private_member_access.rs",
       "name": "PRIVATE_METHOD_OWNER_HINT",
       "why": "RefCell<Option<(u32, String)>>: a declaring class_id plus an OWNED Rust String naming the private method. Neither field is, or is derived from, a heap address, so a copying collection cannot invalidate it and there is nothing for a scanner to visit."
@@ -3433,14 +3433,6 @@
     {
       "file": "crates/perry-stdlib/src/fetch/mod.rs",
       "name": "PENDING_FETCH_BODY_CONTENT_TYPE"
-    },
-    {
-      "file": "crates/perry-stdlib/src/readline/mod.rs",
-      "name": "CLOSE_FIRED"
-    },
-    {
-      "file": "crates/perry-stdlib/src/readline/mod.rs",
-      "name": "NEXT_READLINE_HANDLE"
     },
     {
       "file": "crates/perry-stdlib/src/streams/gc.rs",

@@ -2571,9 +2571,9 @@ impl<'a> super::Gen<'a> {
                 let n = self
                     .m
                     .node_named("local", || format!("local({mi},{id})#w{k}"));
-                if self.m.stop_top.is_some() {
-                    let pos = self.m.stop_top.as_ref().unwrap().node_pos[j as usize];
-                    self.m.stop_top.as_mut().unwrap().node_pos[n as usize] = pos;
+                if let Some(s) = self.m.stop_top.as_mut() {
+                    let pos = s.origins.node_pos(j);
+                    s.origins.set_node_pos(n, pos);
                 }
                 let owner = self.m.node_fn[j as usize];
                 self.m.set_owner(n, owner);

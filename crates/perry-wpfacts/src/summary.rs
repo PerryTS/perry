@@ -284,6 +284,11 @@ pub struct Inst {
     /// The value that keys the run (`RunVal`); `RunVal::Any`: whatever the
     /// calls pass.
     pub val: RunVal,
+    /// Rule SHARED-SITE-FN: the function value the kind-9 runs below this
+    /// run are keyed by (`Model::shared_ctx`): a run keyed by its function
+    /// value alone (kind 1, `LAY_NONE`) hands its own token, a kind-9 run
+    /// the value its key holds, unchanged; every other run none.
+    pub hands: Option<Tok>,
 }
 
 /// The value that keys a run beside its (kind, layout, function)
@@ -346,9 +351,10 @@ pub struct SumState {
     /// 7 a closure maker's run for one call site (rule C, `closure_maker`:
     /// the call's template, so one run per site of the program text).
     /// 8 a Proxy trap's run for one key shape (rule PXGET: `trap_ctx`).
-    /// 9 a call of a shared run, for the call's template (rule
-    /// SHARED-SITE-RUN, `shared_run_site`): no site run, so its own calls
-    /// are template runs again.
+    /// 9 a call of a shared run, for the call's template and the function
+    /// value the caller's run hands down (rules SHARED-SITE-RUN and
+    /// SHARED-SITE-FN, `shared_run_site`; the pair is interned,
+    /// `shared_ctx`): no site run, so its own calls are template runs again.
     /// The fourth component is the function value a run's called
     /// parameter is bound to (`Summary::called`), else `RunVal::Any`.
     /// Nothing in a key is another instance: the count is (sites +
@@ -389,6 +395,11 @@ pub struct SumState {
     /// key shape), interned (`Model::trap_ctx`).
     pub trap_ctx: Vec<(u32, u32)>,
     pub trap_ctx_of: FxHashMap<(u32, u32), u32>,
+    /// Kind-9 run contexts: id -> (the call's template site, the function
+    /// value the caller's run hands down: `Inst::hands`), interned
+    /// (`Model::shared_ctx`).
+    pub shared_ctx: Vec<(CallId, Option<Tok>)>,
+    pub shared_ctx_of: FxHashMap<(CallId, Option<Tok>), u32>,
     /// A call an instance made -> the instance's lexical context
     /// (`Inst::lay`): what the call births is per (site, context).
     pub call_lay: FxHashMap<CallId, (u32, u32)>,
@@ -817,11 +828,7 @@ impl Model {
                 // The binding stands at the parameter's declaration (the
                 // position generation recorded for the parameter's node).
                 let saved = self.stop_top.as_mut().map(|s| {
-                    let at = s
-                        .node_pos
-                        .get(p as usize)
-                        .copied()
-                        .unwrap_or(crate::topstop::NOPOS);
+                    let at = s.origins.node_pos(p);
                     std::mem::replace(&mut s.gen_pos, at)
                 });
                 self.edge(b, p);

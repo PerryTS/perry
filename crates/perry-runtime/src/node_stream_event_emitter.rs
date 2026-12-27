@@ -1,6 +1,8 @@
 use crate::closure::{
     js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64, ClosureHeader,
 };
+use crate::object::native_this_alias::on_client_request;
+use crate::object::property_ops::primitive_base::{put_on_primitive, PrimitiveBase};
 use crate::value::JSValue;
 
 #[path = "node_stream_event_emitter_shape.rs"]
@@ -26,13 +28,13 @@ pub extern "C" fn js_node_stream_method_set_max_listeners(stream_handle: i64, va
 mod max_listeners;
 use max_listeners::set_stream_max_listeners;
 use max_listeners::stream_max_listeners;
-pub(crate) use max_listeners::validate_max_listeners;
+pub use max_listeners::validate_max_listeners;
 
 pub(super) extern "C" fn ns_get_max_listeners(
     closure: *const ClosureHeader,
     this: crate::closure::JsThis,
 ) -> f64 {
-    stream_max_listeners(super::emitter_this_value(closure, this))
+    stream_max_listeners(super::emitter_receiver(closure, this, "_maxListeners"))
 }
 
 #[unsafe(no_mangle)]
@@ -72,6 +74,9 @@ pub(super) extern "C" fn ns_on2(
     event: f64,
     cb: f64,
 ) -> f64 {
+    if let Some(result) = on_client_request(this.as_f64(), "on", &[event, cb]) {
+        return result;
+    }
     let scope = crate::gc::RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(super::emitter_this_value(closure, this));
     register_listener(stream.get_nanbox_f64(), event, cb, false);
@@ -114,6 +119,9 @@ pub(super) extern "C" fn ns_once2(
     event: f64,
     cb: f64,
 ) -> f64 {
+    if let Some(result) = on_client_request(this.as_f64(), "once", &[event, cb]) {
+        return result;
+    }
     let stream = super::emitter_this_value(closure, this);
     register_once(stream, event, cb, crate::runtime_state_key!(b"on"))
 }
@@ -124,6 +132,9 @@ pub(super) extern "C" fn ns_prepend_listener2(
     event: f64,
     cb: f64,
 ) -> f64 {
+    if let Some(result) = on_client_request(this.as_f64(), "prependListener", &[event, cb]) {
+        return result;
+    }
     let stream = super::emitter_this_value(closure, this);
     register_listener(stream, event, cb, true);
     stream
@@ -135,6 +146,9 @@ pub(super) extern "C" fn ns_prepend_once_listener2(
     event: f64,
     cb: f64,
 ) -> f64 {
+    if let Some(result) = on_client_request(this.as_f64(), "prependOnceListener", &[event, cb]) {
+        return result;
+    }
     let stream = super::emitter_this_value(closure, this);
     register_once(
         stream,
@@ -150,7 +164,10 @@ pub(super) extern "C" fn ns_remove_listener2(
     event: f64,
     cb: f64,
 ) -> f64 {
-    let stream = super::emitter_this_value(closure, this);
+    if let Some(result) = on_client_request(this.as_f64(), "removeListener", &[event, cb]) {
+        return result;
+    }
+    let stream = super::emitter_receiver(closure, this, "_events");
     remove_stream_listener_for_event(stream, event, cb);
     stream
 }
@@ -252,7 +269,10 @@ pub(super) extern "C" fn ns_listener_count(
     event: f64,
     listener: f64,
 ) -> f64 {
-    let stream = super::emitter_this_value(closure, this);
+    if let Some(result) = on_client_request(this.as_f64(), "listenerCount", &[event, listener]) {
+        return result;
+    }
+    let stream = super::emitter_receiver(closure, this, "_events");
     let listener_value = JSValue::from_bits(listener.to_bits());
     if listener_value.is_undefined() || listener_value.is_null() {
         return stream_listener_count_for_event(stream, event) as f64;
@@ -301,7 +321,10 @@ pub(super) extern "C" fn ns_event_names(
     closure: *const ClosureHeader,
     this: crate::closure::JsThis,
 ) -> f64 {
-    let stream = super::emitter_this_value(closure, this);
+    if let Some(result) = on_client_request(this.as_f64(), "eventNames", &[]) {
+        return result;
+    }
+    let stream = super::emitter_receiver(closure, this, "_eventsCount");
     f64::from_bits(JSValue::pointer(stream_event_names_array(stream) as *const u8).bits())
 }
 
@@ -315,7 +338,10 @@ pub(super) extern "C" fn ns_listeners(
     this: crate::closure::JsThis,
     event: f64,
 ) -> f64 {
-    let stream = super::emitter_this_value(closure, this);
+    if let Some(result) = on_client_request(this.as_f64(), "listeners", &[event]) {
+        return result;
+    }
+    let stream = super::emitter_receiver(closure, this, "_events");
     f64::from_bits(
         JSValue::pointer(stream_listeners_array_for_event(stream, event, false) as *const u8)
             .bits(),
@@ -327,7 +353,10 @@ pub(super) extern "C" fn ns_raw_listeners(
     this: crate::closure::JsThis,
     event: f64,
 ) -> f64 {
-    let stream = super::emitter_this_value(closure, this);
+    if let Some(result) = on_client_request(this.as_f64(), "rawListeners", &[event]) {
+        return result;
+    }
+    let stream = super::emitter_receiver(closure, this, "_events");
     f64::from_bits(
         JSValue::pointer(stream_listeners_array_for_event(stream, event, true) as *const u8).bits(),
     )
@@ -1045,11 +1074,18 @@ fn register_once(
     if !is_callable_value(cb) {
         throw_invalid_listener_type(cb);
     }
+    let name = std::str::from_utf8(key.bytes).unwrap_or_default();
+    super::throw_if_nullish(stream, name);
     let scope = crate::gc::RuntimeHandleScope::new();
     let target = scope.root_nanbox_f64(stream);
     let event = scope.root_nanbox_f64(event);
     let cb = scope.root_nanbox_f64(cb);
     let method = scope.root_nanbox_f64(get_named(target.get_nanbox_f64(), key));
+    if !is_callable_value(method.get_nanbox_f64()) {
+        crate::node_submodules::diagnostics::throw_type_error_no_code(
+            format!("this.{name} is not a function").as_bytes(),
+        );
+    }
     let wrapper = once_wrap(
         target.get_nanbox_f64(),
         event.get_nanbox_f64(),
@@ -1072,6 +1108,11 @@ fn register_listener(stream: f64, event: f64, cb: f64, prepend: bool) {
         throw_invalid_listener_type(cb);
     }
     if add_listener_fast(stream, event, cb, prepend) {
+        return;
+    }
+    super::throw_if_nullish(stream, "_events");
+    if let Some(kind) = PrimitiveBase::of(stream) {
+        put_on_primitive(kind, stream, name_key(EVENTS_KEY), undefined_value(), 1);
         return;
     }
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -1625,6 +1666,17 @@ fn emit_remove_listener_if_watched(target: f64, events: f64, event: f64, listene
 
 /// node's `removeListener(type, listener)`. True when a listener was removed.
 pub(super) fn remove_stream_listener_for_event(stream: f64, event: f64, cb: f64) -> bool {
+    if !super::string_value_eq(event, b"readable") {
+        return remove_listener(stream, event, cb);
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    let removed = remove_listener(stream.get_nanbox_f64(), event, cb);
+    super::readable_from_iterator::readable_listener_removed(stream.get_nanbox_f64());
+    removed
+}
+
+fn remove_listener(stream: f64, event: f64, cb: f64) -> bool {
     if !is_callable_value(cb) {
         throw_invalid_listener_type(cb);
     }
@@ -1754,6 +1806,16 @@ pub(super) fn data_removal_only_clears_shape_mode(events: f64) -> bool {
 /// coerced by the `_events` lookup like node's `events[type]` — so an explicit
 /// `undefined` removes the `"undefined"` key, not the whole emitter.
 pub(super) fn remove_all_stream_listeners(stream: f64, event: f64, all: bool) {
+    let readable = all || super::string_value_eq(event, b"readable");
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    remove_all_listeners(stream.get_nanbox_f64(), event, all);
+    if readable {
+        super::readable_from_iterator::readable_listener_removed(stream.get_nanbox_f64());
+    }
+}
+
+fn remove_all_listeners(stream: f64, event: f64, all: bool) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let target = scope.root_nanbox_f64(stream);
     let event = scope.root_nanbox_f64(event);
@@ -2210,14 +2272,6 @@ pub(super) fn emit_stream_event_from_array(
         args.push(crate::array::js_array_get_f64(args_arr, i));
     }
     emit_stream_event(stream, event, &args)
-}
-
-/// #9493: whether `stream` has a listener for `event` in THIS registry. The
-/// fs-stream bridge asks before forwarding an `'error'` its own registry has
-/// already delivered, so the unhandled-error throw below fires only when
-/// neither registry had a listener.
-pub(super) fn has_stream_listeners(stream: f64, event: f64) -> bool {
-    stream_listener_count_for_event(stream, event) > 0
 }
 
 #[path = "node_stream_event_emitter/listener_array.rs"]

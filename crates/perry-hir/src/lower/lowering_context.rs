@@ -463,6 +463,10 @@ pub struct LoweringContext {
     /// Home-object local for object-literal methods while their bodies are
     /// lowered. Used to preserve `super` in object methods.
     pub(crate) object_super_home_stack: Vec<LocalId>,
+    /// The bindings of enclosing methods that hold the evaluation of their
+    /// class, for the private names a nested class reads, each with the length
+    /// of `private_scopes` in that method.
+    pub(crate) private_brand_stack: Vec<(LocalId, usize)>,
     /// Extern function types: name -> (param_types, return_type)
     /// Stores type information for declare function statements (FFI)
     pub(crate) extern_func_types: Vec<(String, Vec<Type>, Type)>,
@@ -502,6 +506,10 @@ pub struct LoweringContext {
     /// function/class rhs. This slot is set only while lowering that rhs.
     /// The function or class it names takes it, so nothing inside is named.
     pub(crate) assignment_inferred_name: Option<String>,
+    /// The class about to be lowered is a destructuring or parameter default.
+    /// It takes the target's name, but the target may hold another value, so
+    /// the name must not resolve to this class. The class takes the flag.
+    pub(crate) class_is_default: bool,
     /// The NamedEvaluation name of the value an expression-bodied arrow
     /// returns: set by a lowering that wraps a named position in an arrow.
     pub(crate) arrow_result_name: Option<String>,

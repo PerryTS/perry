@@ -1606,9 +1606,16 @@ impl Writer<'_> {
             match result {
                 Ok(value) => {
                     let value = self.scope.root_nanbox_f64(value);
-                    let text = crate::value::js_get_string_pointer_unified(value.get_nanbox_f64())
-                        as *const crate::string::StringHeader;
-                    (!text.is_null()).then(|| string_bytes(text))
+                    // Only a string is cloned as the stack; any other value
+                    // leaves the clone without one.
+                    if JSValue::from_bits(value.get_nanbox_u64()).is_any_string() {
+                        let text =
+                            crate::value::js_get_string_pointer_unified(value.get_nanbox_f64())
+                                as *const crate::string::StringHeader;
+                        (!text.is_null()).then(|| string_bytes(text))
+                    } else {
+                        None
+                    }
                 }
                 Err(error) => {
                     self.failure = Some(Failure::Thrown(error.root(self.scope)));

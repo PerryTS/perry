@@ -592,7 +592,9 @@ pub(super) fn readable_data_listener_added(stream: f64) {
     {
         return;
     }
-    set_readable_flowing(stream, f64::from_bits(TAG_TRUE));
+    if !super::readable_from_iterator::read_by_listener(stream) {
+        set_readable_flowing(stream, f64::from_bits(TAG_TRUE));
+    }
     schedule_readable_resume(stream);
 }
 
@@ -1274,13 +1276,13 @@ pub(super) fn readable_hidden_error(value: f64) -> Option<f64> {
 /// [`readable_hidden_error`] instead, or nobody would hear it.
 pub(super) fn errored_value(stream: f64) -> Option<f64> {
     let [emitted, given] = readable_side_errors(stream);
-    emitted.or(given)
+    given.or(emitted)
 }
 
 /// [`errored_value`] of the writable side.
 pub(super) fn writable_errored_value(stream: f64) -> Option<f64> {
-    get_hidden_value(stream, hidden_error_key())
-        .or_else(|| get_hidden_value(stream, Slot::DestroyError))
+    get_hidden_value(stream, Slot::DestroyError)
+        .or_else(|| get_hidden_value(stream, hidden_error_key()))
 }
 
 /// The stream itself failed: node's `state.errored`, which no `emit('error')`
@@ -1452,6 +1454,7 @@ pub(super) fn finish_transform_stream(stream: f64, callback: Option<f64>) -> boo
     let cb = js_closure_alloc(crate::fn_info!(transform_flush_callback, 2), 1);
     js_closure_set_capture_f64(cb, 0, stream.get_nanbox_f64());
     let cb_value = f64::from_bits(JSValue::pointer(cb as *const u8).bits());
+    super::write_state::set_writable_sync(stream.get_nanbox_f64(), true);
     unsafe {
         let _ = crate::closure::native_call_value_this(
             flush.get_nanbox_f64(),
@@ -1460,6 +1463,7 @@ pub(super) fn finish_transform_stream(stream: f64, callback: Option<f64>) -> boo
             1,
         );
     }
+    super::write_state::set_writable_sync(stream.get_nanbox_f64(), false);
     true
 }
 
@@ -1516,22 +1520,6 @@ pub(super) fn set_writable_corked_count(stream: f64, count: f64) {
         let count = count.max(0.0);
         set_hidden_value(stream, hidden_writable_corked_key(), count);
     }
-}
-
-pub(super) fn cork_stream(stream: f64) -> f64 {
-    set_writable_corked_count(stream, writable_corked_count(stream) + 1.0);
-    f64::from_bits(TAG_UNDEFINED)
-}
-
-pub(super) fn uncork_stream(stream: f64) -> f64 {
-    let corked = writable_corked_count(stream);
-    if corked > 0.0 {
-        set_writable_corked_count(stream, corked - 1.0);
-        if corked <= 1.0 {
-            super::write_state::clear_buffer(stream);
-        }
-    }
-    f64::from_bits(TAG_UNDEFINED)
 }
 
 pub(super) fn buffered_writable_writes(stream: f64) -> Option<f64> {
@@ -1658,6 +1646,7 @@ pub(super) fn final_callback_from_options(opts: &RuntimeHandle<'_>) -> Option<f6
 pub(super) fn install_common_lifecycle_callbacks(
     stream: &RuntimeHandle<'_>,
     opts: &RuntimeHandle<'_>,
+    how: super::constructors::StreamInit,
 ) {
     if let Some(destroy) = destroy_callback_from_options(opts) {
         let scope = crate::gc::RuntimeHandleScope::new();
@@ -1672,6 +1661,14 @@ pub(super) fn install_common_lifecycle_callbacks(
             STREAM_DESTROY_KEY,
             destroy.get_nanbox_f64(),
         );
+    } else if how == super::constructors::StreamInit::Subclass {
+        // node's `destroy()` calls `this._destroy(err, cb)`: a subclass's own
+        // (IncomingMessage's, a program class's) is the hook when no option
+        // gave one.
+        let own = crate::runtime_state_key!(b"_destroy").read_value(stream.get_nanbox_f64());
+        if let Some(destroy) = super::user_hook_value(own) {
+            set_hidden_value(stream.get_nanbox_f64(), STREAM_DESTROY_KEY, destroy);
+        }
     }
 }
 
@@ -2332,6 +2329,7 @@ pub(super) use tables::{emitter_methods, readable_methods, writable_methods};
 #[path = "node_stream_finish.rs"]
 mod finish;
 pub(super) use finish::{
+    join_pending_writable_finish_callback, pending_writable_finish_callback,
     schedule_pending_writable_finish_if_ready, schedule_writable_finish,
     schedule_writable_finish_then_transform_end, set_pending_writable_finish_callback,
     take_pending_writable_finish_callback,

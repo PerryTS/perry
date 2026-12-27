@@ -8,9 +8,7 @@ use super::*;
 /// completed with the object-literal shapes it imports.
 #[allow(clippy::type_complexity)]
 pub(super) fn by_module(
-    ctx: &CompilationContext,
-    prepare_module: &(impl Fn(&PathBuf, &perry_hir::Module, bool) -> Result<perry_codegen::CompileOptions, String>
-          + Sync),
+    options: &module_options::PreparedOptions,
     module_births: Vec<(&PathBuf, Vec<perry_codegen::ModuleBirth>)>,
     static_shape_ids: &HashMap<perry_codegen::BirthShape, u32>,
     static_shape_started: Instant,
@@ -36,10 +34,9 @@ pub(super) fn by_module(
         let mut module_seeds = static_shape_ids_by_module;
         // Complete seed inputs before options are frozen and import inputs released.
         for (path, (ids, _)) in &mut module_seeds {
-            let module = ctx.native_modules.get(path).expect("birth module");
-            let imports = prepare_module(path, module, true).map_err(|error| anyhow!(error))?;
-            for object in imports
-                .imported_classes
+            let imported = options.imported_classes(path);
+            let imported = imported.map_err(|error| anyhow!(error))?;
+            for object in imported
                 .iter()
                 .filter_map(|class| class.object_literal.as_ref())
             {
@@ -105,8 +102,11 @@ pub(crate) type BirthsPass =
     PassResults<u64, Vec<(perry_codegen::read_log::Query, u64)>, ModuleBirths>;
 
 /// The births of `hir`, for the module options `opts`.
-fn births_of(hir: &perry_hir::Module, opts: perry_codegen::CompileOptions) -> Result<ModuleBirths> {
-    let births = perry_codegen::module_birth_shapes(hir, opts)?;
+fn births_of(
+    hir: &perry_hir::Module,
+    opts: &perry_codegen::CompileOptions,
+) -> Result<ModuleBirths> {
+    let births = perry_codegen::module_birth_shapes(hir, opts.clone())?;
     Ok(ModuleBirths {
         births,
         descriptor_inputs: perry_codegen::layout_ordinals::take_module_layout_inputs(),
@@ -120,21 +120,16 @@ fn births_again(
     kept: &BirthsPass,
     path: &Path,
     hir: &perry_hir::Module,
-    opts: perry_codegen::CompileOptions,
+    opts: &perry_codegen::CompileOptions,
 ) -> Result<ModuleBirths> {
-    let identity = module_job::ModuleIdentity::of(ctx, hir, &opts);
-    let key = compute_object_cache_key(&opts, identity.object_hash, env!("CARGO_PKG_VERSION"));
+    let identity = module_job::ModuleIdentity::of(ctx, path, hir, opts);
+    let key = compute_object_cache_key(opts, identity.object_hash, env!("CARGO_PKG_VERSION"));
     let places = identity.places;
-    let opts = std::cell::RefCell::new(Some(opts));
-    let told_the_same = |reads: &Vec<_>| {
-        let opts = opts.borrow();
-        let opts = opts.as_ref().expect("asked before the module is lowered");
-        perry_codegen::read_log::changed_read(reads, opts, &places).is_none()
-    };
+    let told_the_same =
+        |reads: &Vec<_>| perry_codegen::read_log::changed_read(reads, opts, &places).is_none();
     kept.result(path, key, told_the_same, || {
         let log = perry_codegen::read_log::ReadLog::new(places.clone());
         let _logged = perry_codegen::read_log::enter(Some(log.clone()));
-        let opts = opts.take().expect("the module is lowered once");
         Ok(PassResult {
             result: births_of(hir, opts)?,
             questions: log.reads(),
@@ -142,12 +137,30 @@ fn births_again(
     })
 }
 
+/// Give the prepared options of `hir` the constructor contracts and the
+/// program's layouts.
+pub(super) fn complete(
+    ctx: &CompilationContext,
+    path: &Path,
+    hir: &perry_hir::Module,
+    opts: &mut perry_codegen::CompileOptions,
+    constructor_contracts: &perry_codegen::ResolvedConstructorContracts,
+    program_layouts: &std::sync::Arc<perry_codegen::ProgramLayouts>,
+) {
+    let prefix = compute_module_prefix(
+        &path.to_string_lossy(),
+        &ctx.project_root,
+        &ctx.module_prefix_overrides,
+    );
+    constructor_contracts.apply(&prefix, hir, opts);
+    opts.program_layouts = std::sync::Arc::clone(program_layouts);
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn assign<'a>(
     ctx: &'a CompilationContext,
     module_pool: &rayon::ThreadPool,
-    prepare_module: &(impl Fn(&PathBuf, &perry_hir::Module, bool) -> Result<perry_codegen::CompileOptions, String>
-          + Sync),
+    options: &mut module_options::PreparedOptions,
     constructor_contracts: &perry_codegen::ResolvedConstructorContracts,
     program_layouts: &std::sync::Arc<perry_codegen::ProgramLayouts>,
     program_facts: &Option<std::sync::Arc<perry_wpfacts::ProgramFacts>>,
@@ -175,21 +188,20 @@ pub(super) fn assign<'a>(
     let desc_rows = std::sync::Mutex::new(Vec::new());
     let module_births: Vec<(&PathBuf, Vec<perry_codegen::ModuleBirth>)> = module_pool
         .install(|| {
-            ctx.native_modules
-                .shared()
-                .par_iter()
-                .map(|(path, hir_module)| -> Result<_, String> {
-                    let mut opts = prepare_module(path, hir_module, false)?;
-                    constructor_contracts.apply(
-                        &compute_module_prefix(
-                            &path.to_string_lossy(),
-                            &ctx.project_root,
-                            &ctx.module_prefix_overrides,
-                        ),
+            options
+                .par_iter_mut()
+                .map(|(path, opts)| -> Result<_, String> {
+                    let opts = opts.as_mut().map_err(|error| error.clone())?;
+                    let modules = &ctx.native_modules;
+                    let (path, hir_module) = modules.get_key_value(path).expect("prepared module");
+                    complete(
+                        ctx,
+                        path,
                         hir_module,
-                        &mut opts,
+                        opts,
+                        constructor_contracts,
+                        program_layouts,
                     );
-                    opts.program_layouts = std::sync::Arc::clone(&program_layouts);
                     opts.program_facts = super::super::program_facts::view_for(
                         &program_facts,
                         path,
@@ -202,6 +214,8 @@ pub(super) fn assign<'a>(
                         None => births_of(hir_module, opts),
                     }
                     .map_err(|e| format!("{}: {e:#}", path.display()))?;
+                    // Module codegen gets a view of its own.
+                    opts.program_facts = Default::default();
                     descriptor_inputs
                         .lock()
                         .unwrap()

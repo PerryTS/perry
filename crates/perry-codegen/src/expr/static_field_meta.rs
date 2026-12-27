@@ -529,6 +529,9 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             fallback,
             prefer_fallback,
         } => {
+            if super::instance_capture::is_instance_capture(expr) {
+                return super::instance_capture::lower(ctx, expr);
+            }
             // The fallback (a synthesized `__perry_cap_*` ctor param) must be
             // lowered FIRST so its value is available regardless of whether the
             // class id resolves — and so its side-effect-free read happens in

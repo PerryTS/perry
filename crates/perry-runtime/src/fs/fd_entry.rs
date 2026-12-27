@@ -37,6 +37,108 @@ impl FdEntry {
     pub(crate) fn is_embedded(&self) -> bool {
         matches!(self, FdEntry::Embedded(_))
     }
+
+    /// node's `pread(2)`: the file stays where it stands.
+    pub(crate) fn read_at(&mut self, buf: &mut [u8], position: u64) -> io::Result<usize> {
+        #[cfg(unix)]
+        if let Some(file) = self.os_file() {
+            return std::os::unix::fs::FileExt::read_at(file, buf, position);
+        }
+        let stands = self.stream_position()?;
+        self.seek(SeekFrom::Start(position))?;
+        let read = self.read(buf);
+        self.seek(SeekFrom::Start(stands))?;
+        read
+    }
+
+    /// Writes at `position`, or where the file stands without one.
+    pub(crate) fn writer_at(&mut self, position: Option<u64>) -> WriterAt<'_> {
+        WriterAt {
+            entry: self,
+            position,
+            written: 0,
+        }
+    }
+}
+
+/// A run of writes, each behind the one before. With a position it is node's
+/// `pwrite(2)`: the file stays where it stands, and a file opened to append
+/// takes the bytes where the system lets it (Linux appends them).
+pub(crate) struct WriterAt<'a> {
+    entry: &'a mut FdEntry,
+    position: Option<u64>,
+    written: u64,
+}
+
+impl WriterAt<'_> {
+    /// The bytes that are in the file, also after a failure.
+    pub(crate) fn written(&self) -> u64 {
+        self.written
+    }
+
+    fn count(&mut self, written: usize) -> usize {
+        self.written += written as u64;
+        if let Some(position) = &mut self.position {
+            *position += written as u64;
+        }
+        written
+    }
+}
+
+impl Write for WriterAt<'_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let written = match self.position {
+            Some(position) => {
+                let file = self.entry.os_file();
+                pwrite(
+                    file.ok_or_else(super::errors::ebadf_os_error)?,
+                    buf,
+                    position,
+                )?
+            }
+            None => self.entry.write(buf)?,
+        };
+        Ok(self.count(written))
+    }
+
+    fn write_vectored(&mut self, bufs: &[io::IoSlice<'_>]) -> io::Result<usize> {
+        if self.position.is_some() {
+            let first = bufs.iter().find(|buf| !buf.is_empty());
+            return self.write(first.map_or(&[], |buf| &**buf));
+        }
+        let written = self.entry.write_vectored(bufs)?;
+        Ok(self.count(written))
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.entry.flush()
+    }
+}
+
+#[cfg(unix)]
+fn pwrite(file: &fs::File, buf: &[u8], position: u64) -> io::Result<usize> {
+    std::os::unix::fs::FileExt::write_at(file, buf, position)
+}
+
+#[cfg(windows)]
+fn pwrite(mut file: &fs::File, buf: &[u8], position: u64) -> io::Result<usize> {
+    // `seek_write` leaves the file behind what it wrote.
+    let stands = file.stream_position();
+    let written = std::os::windows::fs::FileExt::seek_write(file, buf, position);
+    if let Ok(stands) = stands {
+        let _ = file.seek(SeekFrom::Start(stands));
+    }
+    written
+}
+
+#[cfg(target_os = "wasi")]
+fn pwrite(file: &fs::File, buf: &[u8], position: u64) -> io::Result<usize> {
+    use std::os::fd::AsRawFd;
+    let position = position as libc::off_t;
+    // SAFETY: `buf` is readable for its length and the file keeps its fd.
+    let written =
+        unsafe { libc::pwrite(file.as_raw_fd(), buf.as_ptr().cast(), buf.len(), position) };
+    usize::try_from(written).map_err(|_| io::Error::last_os_error())
 }
 
 impl From<fs::File> for FdEntry {
@@ -72,6 +174,14 @@ impl Write for FdEntry {
         }
     }
 
+    fn write_vectored(&mut self, bufs: &[io::IoSlice<'_>]) -> io::Result<usize> {
+        match self {
+            FdEntry::Owned(file) => file.write_vectored(bufs),
+            FdEntry::Adopted(file) => file.write_vectored(bufs),
+            FdEntry::Embedded(_) => Err(super::errors::ebadf_os_error()),
+        }
+    }
+
     fn flush(&mut self) -> io::Result<()> {
         match self {
             FdEntry::Owned(file) => file.flush(),
@@ -90,3 +200,7 @@ impl Seek for FdEntry {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "fd_entry_tests.rs"]
+mod tests;

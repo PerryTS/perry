@@ -63,9 +63,7 @@ pub(super) fn takes_stages(stages: &RuntimeHandle<'_>) -> bool {
 pub(super) fn has_native_stage(stages: &RuntimeHandle<'_>) -> bool {
     (0..rooted_array_len(stages)).any(|i| {
         let stage = rooted_array_at(stages, i);
-        !is_classic_stream_instance_value(stage)
-            && !is_fs_write_stream(stage)
-            && eos::is_node_stream(stage)
+        !is_classic_stream_instance_value(stage) && eos::is_node_stream(stage)
     })
 }
 
@@ -94,7 +92,7 @@ pub(super) fn is_iterable(value: f64) -> bool {
 /// node's `next.closed || next.destroyed`.
 fn is_gone(stage: &RuntimeHandle<'_>) -> bool {
     let value = stage.get_nanbox_f64();
-    if is_classic_stream_instance_value(value) || is_fs_write_stream(value) {
+    if is_classic_stream_instance_value(value) {
         return pipeline_destination_closed(stage.get_nanbox_f64());
     }
     eos::flag_of(stage, crate::runtime_state_key!(b"closed")) == Some(true)
@@ -245,7 +243,8 @@ fn finish(state: &RuntimeHandle<'_>, error: Option<f64>) {
 
 /// `error.key` is the string `expected`.
 fn error_says(error: &RuntimeHandle<'_>, key: NamedStateKey, expected: &'static [u8]) -> bool {
-    object_ptr_from_value(error.get_nanbox_f64()).is_some()
+    // An `Error` is no `ObjectHeader`.
+    JSValue::from_bits(error.get_nanbox_u64()).is_pointer()
         && string_value_eq(key.read_value(error.get_nanbox_f64()), expected)
 }
 
@@ -319,10 +318,6 @@ extern "C" fn call_back(closure: *const ClosureHeader, _this: crate::closure::Js
 
 /// node's `destroyer(stream, err)`.
 pub(super) fn destroy_stage(stage: f64, error: f64) {
-    if is_fs_write_stream(stage) {
-        destroy_stream(stage, error);
-        return;
-    }
     let scope = RuntimeHandleScope::new();
     let stage = scope.root_nanbox_f64(stage);
     let error = scope.root_nanbox_f64(error);
@@ -608,18 +603,11 @@ fn join(
         add_cleanup(state, cleanup);
     }
 
-    let ended_file = is_fs_write_stream(sink.get_nanbox_f64())
-        && eos::flag_of(sink, crate::runtime_state_key!(b"writableEnded")) == Some(true);
-    if ended_file || is_gone(sink) {
-        // Behind an iterable (`run` refuses the other ones), or a file stream,
-        // whose `write` does not fail once it ended. No event is left to say
-        // that the chunks are lost.
-        let error = if is_gone(sink) {
-            lost_destination_error(sink.get_nanbox_f64(), true)
-                .unwrap_or_else(pipeline_premature_close_error)
-        } else {
-            writable_write_after_end_error()
-        };
+    if is_gone(sink) {
+        // Behind an iterable (`run` refuses the other ones). No event is left to
+        // say that the chunks are lost.
+        let error = lost_destination_error(sink.get_nanbox_f64(), true)
+            .unwrap_or_else(pipeline_premature_close_error);
         rooted_array_set(&pair, STOPPED, boolean(true));
         finish_impl(state, Some(error), false);
         return;

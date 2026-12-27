@@ -52,6 +52,7 @@ struct ClosingHandle {
 crate::perry_thread_local! {
     static OPERATIONS: RefCell<HashMap<usize, Operation>> = RefCell::new(HashMap::new());
     static CLOSING_HANDLES: RefCell<Vec<ClosingHandle>> = const { RefCell::new(Vec::new()) };
+    static WRITERS: RefCell<Vec<i32>> = const { RefCell::new(Vec::new()) };
     static NEXT_OPERATION: Cell<usize> = const { Cell::new(1) };
 }
 
@@ -71,8 +72,31 @@ fn scan_pending(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
     });
 }
 
+fn register_scanner() {
+    crate::gc::gc_register_mutable_root_scanner_named_once(
+        "crate::fs::pending_iterable_writes",
+        scan_pending,
+    );
+}
+
 fn has_writes_to(fd: i32) -> bool {
-    OPERATIONS.with(|operations| operations.borrow().values().any(|op| op.writes_to(fd)))
+    WRITERS.with(|writers| writers.borrow().contains(&fd))
+        || OPERATIONS.with(|operations| operations.borrow().values().any(|op| op.writes_to(fd)))
+}
+
+/// `close()` waits for the `writer()` of `fd`, of which there is one at a time.
+pub(crate) fn hold_for_writer(fd: i32) {
+    WRITERS.with(|writers| writers.borrow_mut().push(fd));
+}
+
+/// The writer of `fd` ended: a `close()` that waited runs now.
+pub(crate) fn release_writer(fd: i32) {
+    WRITERS.with(|writers| writers.borrow_mut().retain(|held| *held != fd));
+    close_waiting_handle(fd);
+}
+
+pub(crate) fn is_closing(fd: i32) -> bool {
+    CLOSING_HANDLES.with(|closing| closing.borrow().iter().any(|close| close.fd == fd))
 }
 
 /// The promise of a `close()` that waits for the writes still using `fd`;
@@ -88,6 +112,7 @@ pub(crate) fn close_after_writes(fd: i32, handle: f64) -> Option<f64> {
     if waiting.is_some() {
         return waiting;
     }
+    register_scanner();
     let scope = crate::gc::RuntimeHandleScope::new();
     let handle = scope.root_nanbox_f64(handle);
     let promise = crate::value::js_nanbox_pointer(crate::promise::js_promise_new() as i64);
@@ -614,10 +639,7 @@ pub(crate) fn try_start_deferred_write_file(
         Err(error) => return Err(error),
     };
     let iterator = scope.root_nanbox_f64(iterator);
-    crate::gc::gc_register_mutable_root_scanner_named_once(
-        "crate::fs::pending_iterable_writes",
-        scan_pending,
-    );
+    register_scanner();
     let id = NEXT_OPERATION.with(|next| {
         let id = next.get();
         next.set(id + 1);

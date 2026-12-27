@@ -1072,286 +1072,169 @@ pub extern "C" fn js_fs_futimes_callback(
     f64::from_bits(TAG_UNDEFINED)
 }
 
-// `fs.read(fd, buffer, offset, length, position, callback)`.
-crate::realm_decl! { "node:fs.read", effects = { coerce(arg(0), ShallowInspect); reads(field(arg(1), buffer)); reads(field(arg(1), offset)); reads(field(arg(1), length)); reads(field(arg(1), position)); reads(field(arg(2), offset)); reads(field(arg(2), length)); reads(field(arg(2), position)); stores_bytes(arg(1)); stores_bytes(field(arg(1), buffer)); coerce(arg(1), ShallowInspect); coerce(arg(2), ShallowInspect); coerce(arg(3), ShallowInspect); coerce(arg(5), ShallowInspect); calls(arg(1), this = prim(undefined), args = [runtime_error | prim(null), prim(num), arg(1) | field(arg(1), buffer) | fresh(Buffer.prototype)], throws = host); calls(arg(2), this = prim(undefined), args = [runtime_error | prim(null), prim(num), arg(1) | field(arg(1), buffer) | fresh(Buffer.prototype)], throws = host); calls(arg(3), this = prim(undefined), args = [runtime_error | prim(null), prim(num), arg(1) | field(arg(1), buffer) | fresh(Buffer.prototype)], throws = host); calls(arg(5), this = prim(undefined), args = [runtime_error | prim(null), prim(num), arg(1) | field(arg(1), buffer) | fresh(Buffer.prototype)], throws = host); stores(fresh); returns(prim(undefined)) } }
-#[unsafe(no_mangle)]
-pub extern "C" fn js_fs_read_callback(
-    fd_value: f64,
-    buffer_value: f64,
-    offset_value: f64,
-    length_value: f64,
-    position_value: f64,
-    callback: f64,
-) -> f64 {
-    const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
-    const TAG_NULL: u64 = 0x7FFC_0000_0000_0002;
-    crate::fs::validate::validate_fd(fd_value);
-    crate::fs::validate_read_buffer(buffer_value);
-    let cb = required_callback(callback);
-    if let Some(err_val) = crate::fs::validate::fd_open_callback_error(fd_value, "read") {
-        defer_fs_callback(cb, &[err_val, 0.0, buffer_value]);
-        return f64::from_bits(TAG_UNDEFINED);
-    }
-    let bytes = match crate::fs::read_sync_result(
-        fd_value,
-        buffer_value,
-        offset_value,
-        length_value,
-        position_value,
-    ) {
-        Ok(bytes) => bytes,
-        // The callback form reports the syscall error, it does not throw.
-        Err(err) => {
-            let err_val = unsafe { build_fs_error_value_no_path(&err, "read") };
-            defer_fs_callback(cb, &[err_val, 0.0, buffer_value]);
-            return f64::from_bits(TAG_UNDEFINED);
+// `fs.read`: the forms of node's `read(fd, buffer, offsetOrOptions, length,
+// position, callback)`, told apart by the number of arguments.
+crate::realm_decl! { "node:fs.read", effects = { coerce(arg(0), ShallowInspect); reads(field(arg(1), buffer)); reads(field(arg(1), offset)); reads(field(arg(1), length)); reads(field(arg(1), position)); reads(field(arg(2), offset)); reads(field(arg(2), length)); reads(field(arg(2), position)); stores_bytes(arg(1)); stores_bytes(field(arg(1), buffer)); coerce(arg(1), ShallowInspect); coerce(arg(2), ShallowInspect); coerce(arg(3), ShallowInspect); coerce(arg(5), ShallowInspect); coerce(arg(3), ToPrimitive); coerce(field(arg(1), offset), ToPrimitive); coerce(field(arg(1), length), ToPrimitive); coerce(field(arg(2), offset), ToPrimitive); coerce(field(arg(2), length), ToPrimitive); calls(arg(1), this = prim(undefined), args = [runtime_error | prim(null), prim(num), arg(1) | field(arg(1), buffer) | fresh(Buffer.prototype)], throws = host); calls(arg(2), this = prim(undefined), args = [runtime_error | prim(null), prim(num), arg(1) | field(arg(1), buffer) | fresh(Buffer.prototype)], throws = host); calls(arg(3), this = prim(undefined), args = [runtime_error | prim(null), prim(num), arg(1) | field(arg(1), buffer) | fresh(Buffer.prototype)], throws = host); calls(arg(5), this = prim(undefined), args = [runtime_error | prim(null), prim(num), arg(1) | field(arg(1), buffer) | fresh(Buffer.prototype)], throws = host); stores(fresh); returns(prim(undefined)) } }
+pub(crate) fn fs_read(args: [f64; 6], count: usize) -> f64 {
+    use crate::fs::io_args::{option_field, validate_nullable_options, IoArgs, ABSENT};
+    crate::fs::validate::validate_fd(args[0]);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let args = args.map(|value| scope.root_nanbox_f64(value));
+    let arg = |index: usize| args[index].get_nanbox_f64();
+    // Where the options are; five arguments or more have none.
+    let options = match count {
+        4 => {
+            validate_nullable_options(arg(2));
+            Some(2)
         }
+        3 if !crate::fs::is_view(arg(1)) => Some(1),
+        _ => None,
     };
-    if !cb.is_null() {
-        defer_fs_callback(cb, &[f64::from_bits(TAG_NULL), bytes, buffer_value]);
-    }
-    f64::from_bits(TAG_UNDEFINED)
-}
-
-/// `fs.read(fd, buffer, options, callback)` object-options form.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_fs_read_callback_options(
-    fd_value: f64,
-    buffer_value: f64,
-    options_value: f64,
-    callback: f64,
-) -> f64 {
-    const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
-    const TAG_NULL: u64 = 0x7FFC_0000_0000_0002;
-    crate::fs::validate::validate_fd(fd_value);
-    crate::fs::validate_read_buffer(buffer_value);
-    let cb = required_callback(callback);
-    if let Some(err_val) = crate::fs::validate::fd_open_callback_error(fd_value, "read") {
-        defer_fs_callback(cb, &[err_val, 0.0, buffer_value]);
-        return f64::from_bits(TAG_UNDEFINED);
-    }
-    let buffer_len = buffer_len_from_value(buffer_value) as f64;
-    let offset = unsafe { options_number_field(options_value, b"offset") }.unwrap_or(0.0);
-    let length = unsafe { options_number_field(options_value, b"length") }
-        .unwrap_or_else(|| (buffer_len - offset).max(0.0));
-    // A number or a bigint (Node accepts both); absent/null reads at the
-    // current file position.
-    let position = unsafe { crate::fs::dirent::options_field_value(options_value, b"position") }
-        .map(|v| f64::from_bits(v.bits()))
-        .unwrap_or(f64::from_bits(crate::value::TAG_NULL));
-    let bytes = match crate::fs::read_sync_result(fd_value, buffer_value, offset, length, position)
-    {
-        Ok(bytes) => bytes,
-        // The callback form reports the syscall error, it does not throw.
-        Err(err) => {
-            let err_val = unsafe { build_fs_error_value_no_path(&err, "read") };
-            defer_fs_callback(cb, &[err_val, 0.0, buffer_value]);
-            return f64::from_bits(TAG_UNDEFINED);
-        }
-    };
-    if !cb.is_null() {
-        defer_fs_callback(cb, &[f64::from_bits(TAG_NULL), bytes, buffer_value]);
-    }
-    f64::from_bits(TAG_UNDEFINED)
-}
-
-/// `fs.read(fd, callback)`, `fs.read(fd, options, callback)` and
-/// `fs.read(fd, buffer, callback)`: the buffer is `options.buffer` (or the
-/// buffer argument), else a fresh 16 KiB Buffer, as in Node.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_fs_read_callback_short(fd_value: f64, second: f64, callback: f64) -> f64 {
-    let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
-    let (buffer, options) = if crate::fs::is_view(second) {
-        (second, undefined)
+    let data = if count >= 4 || count == 3 && options.is_none() {
+        arg(1)
     } else {
-        let from_options = unsafe { crate::fs::dirent::options_field_value(second, b"buffer") }
-            .map(|v| f64::from_bits(v.bits()))
-            .filter(|v| !is_undefined_value(*v));
-        let buffer = from_options.unwrap_or_else(|| {
+        let given = options.and_then(|index| option_field(&args[index], b"buffer"));
+        given.unwrap_or_else(|| {
             let fresh = crate::buffer::js_buffer_alloc(16384, 0);
             f64::from_bits(crate::value::JSValue::pointer(fresh as *const u8).bits())
+        })
+    };
+    let data = scope.root_nanbox_f64(data);
+    let io = if count > 4 {
+        IoArgs::given(&scope, [arg(2), arg(3), arg(4)])
+    } else {
+        let options = options.map_or(ABSENT, &arg);
+        if !is_undefined_value(options) {
+            validate_nullable_options(options);
+        }
+        IoArgs::from_options(&scope, &data, options)
+    };
+    crate::fs::validate_read_buffer(data.get_nanbox_f64());
+    let callback = match count {
+        0..=2 => 1,
+        3 => 2,
+        4 => 3,
+        _ => 5,
+    };
+    required_callback(arg(callback));
+    let range = io.read_range(&data);
+    let result = range.map_or(Ok(0.0), |range| {
+        fd_request(arg(0), "read", |fd| {
+            crate::fs::read_sync_result(fd, data.get_nanbox_f64(), &range)
+        })
+    });
+    answer(&args[callback], result, &data);
+    ABSENT
+}
+
+/// One request on an open fd: the count, or the error for its callback.
+fn fd_request(
+    fd: f64,
+    syscall: &'static str,
+    request: impl FnOnce(i32) -> std::io::Result<f64>,
+) -> Result<f64, f64> {
+    match crate::fs::validate::fd_open_callback_error(fd, syscall) {
+        Some(error) => Err(error),
+        None => {
+            request(fd as i32).map_err(|err| unsafe { build_fs_error_value_no_path(&err, syscall) })
+        }
+    }
+}
+
+/// `callback(err, count, data)`.
+fn answer(
+    callback: &crate::gc::RuntimeHandle<'_>,
+    result: Result<f64, f64>,
+    data: &crate::gc::RuntimeHandle<'_>,
+) {
+    let null = f64::from_bits(crate::value::TAG_NULL);
+    let (error, count) = match result {
+        Ok(count) => (null, count),
+        Err(error) => (error, 0.0),
+    };
+    let callback = extract_closure_ptr(callback.get_nanbox_f64());
+    defer_fs_callback(callback, &[error, count, data.get_nanbox_f64()]);
+}
+
+// `fs.write`: node's `write(fd, buffer, offsetOrOptions, length, position,
+// callback)` and `write(fd, string, position, encoding, callback)`.
+crate::realm_decl! { "node:fs.write", effects = { coerce(arg(0), ShallowInspect); reads(field(arg(2), offset)); reads(field(arg(2), length)); reads(field(arg(2), position)); coerce(field(arg(2), offset), ToPrimitive); coerce(arg(2), ShallowInspect); coerce(arg(3), ShallowInspect); coerce(arg(4), ShallowInspect); coerce(arg(5), ShallowInspect); calls(arg(2), this = prim(undefined), args = [runtime_error | prim(null), prim(num), arg(1)], throws = host); calls(arg(3), this = prim(undefined), args = [runtime_error | prim(null), prim(num), arg(1)], throws = host); calls(arg(4), this = prim(undefined), args = [runtime_error | prim(null), prim(num), arg(1)], throws = host); calls(arg(5), this = prim(undefined), args = [runtime_error | prim(null), prim(num), arg(1)], throws = host); stores(fresh); returns(prim(undefined)) } }
+pub(crate) fn fs_write(args: [f64; 6]) -> f64 {
+    use crate::fs::io_args::ABSENT;
+    crate::fs::validate::validate_fd(args[0]);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let args = args.map(|value| scope.root_nanbox_f64(value));
+    let arg = |index: usize| args[index].get_nanbox_f64();
+    let data = &args[1];
+    if !crate::fs::is_view(arg(1)) {
+        crate::fs::validate_write_data(arg(1));
+        let is_function = |index| crate::object::value_is_callable(arg(index));
+        let (position, encoding, callback) = match () {
+            () if is_function(4) => (arg(2), arg(3), 4),
+            () if is_function(2) => (ABSENT, ABSENT, 2),
+            () => (arg(2), ABSENT, 3),
+        };
+        crate::fs::validate_hex_length(arg(1), encoding);
+        required_callback(arg(callback));
+        let result = fd_request(arg(0), "write", |fd| {
+            crate::fs::write_string_sync_result(fd, arg(1), position, encoding)
         });
-        (buffer, second)
-    };
-    js_fs_read_callback_options(fd_value, buffer, options, callback)
-}
-
-// `fs.write(fd, string, callback)` / deterministic string subset.
-crate::realm_decl! { "node:fs.write", effects = { coerce(arg(0), ShallowInspect); reads(field(arg(2), offset)); reads(field(arg(2), length)); reads(field(arg(2), position)); coerce(arg(2), ShallowInspect); coerce(arg(3), ShallowInspect); coerce(arg(5), ShallowInspect); calls(arg(2), this = prim(undefined), args = [runtime_error | prim(null), prim(num), arg(1)], throws = host); calls(arg(3), this = prim(undefined), args = [runtime_error | prim(null), prim(num), arg(1)], throws = host); calls(arg(5), this = prim(undefined), args = [runtime_error | prim(null), prim(num), arg(1)], throws = host); stores(fresh); returns(prim(undefined)) } }
-#[unsafe(no_mangle)]
-pub extern "C" fn js_fs_write_callback(fd_value: f64, data_value: f64, callback: f64) -> f64 {
-    const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
-    const TAG_NULL: u64 = 0x7FFC_0000_0000_0002;
-    crate::fs::validate::validate_fd(fd_value);
-    crate::fs::validate_write_data(data_value);
-    let cb = required_callback(callback);
-    if let Some(err_val) = crate::fs::validate::fd_open_callback_error(fd_value, "write") {
-        defer_fs_callback(cb, &[err_val, 0.0, data_value]);
-        return f64::from_bits(TAG_UNDEFINED);
+        answer(&args[callback], result, data);
+        return ABSENT;
     }
-    let bytes = match crate::fs::write_string_sync_result(
-        fd_value as i32,
-        data_value,
-        f64::from_bits(crate::value::TAG_UNDEFINED),
-    ) {
-        Ok(bytes) => bytes,
-        Err(err) => {
-            let err_val = unsafe { build_fs_error_value_no_path(&err, "write") };
-            defer_fs_callback(cb, &[err_val, 0.0, data_value]);
-            return f64::from_bits(TAG_UNDEFINED);
-        }
-    };
-    if !cb.is_null() {
-        defer_fs_callback(cb, &[f64::from_bits(TAG_NULL), bytes, data_value]);
-    }
-    f64::from_bits(TAG_UNDEFINED)
-}
-
-/// `fs.write(fd, buffer, options, callback)` object-options form.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_fs_write_buffer_callback_options(
-    fd_value: f64,
-    buffer_value: f64,
-    options_value: f64,
-    callback: f64,
-) -> f64 {
-    const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
-    const TAG_NULL: u64 = 0x7FFC_0000_0000_0002;
-    crate::fs::validate::validate_fd(fd_value);
-    crate::fs::validate_write_data(buffer_value);
-    let cb = required_callback(callback);
-    if let Some(err_val) = crate::fs::validate::fd_open_callback_error(fd_value, "write") {
-        defer_fs_callback(cb, &[err_val, 0.0, buffer_value]);
-        return f64::from_bits(TAG_UNDEFINED);
-    }
-    // `fs.write(fd, string, position, callback)`: node writes the string
-    // (utf8) at `position`, the current position unless it is a number
-    // (`fs.write(fd, s, "utf8", cb)`, sonic-boom). It is no options object.
-    if crate::value::JSValue::from_bits(buffer_value.to_bits()).is_any_string() {
-        let bytes =
-            match crate::fs::write_string_sync_result(fd_value as i32, buffer_value, options_value)
-            {
-                Ok(bytes) => bytes,
-                Err(err) => {
-                    let err_val = unsafe { build_fs_error_value_no_path(&err, "write") };
-                    defer_fs_callback(cb, &[err_val, 0.0, buffer_value]);
-                    return f64::from_bits(TAG_UNDEFINED);
-                }
-            };
-        defer_fs_callback(cb, &[f64::from_bits(TAG_NULL), bytes, buffer_value]);
-        return f64::from_bits(TAG_UNDEFINED);
-    }
-    let buffer_len = buffer_len_from_value(buffer_value) as f64;
-    let offset = unsafe { options_number_field(options_value, b"offset") }.unwrap_or(0.0);
-    let length = unsafe { options_number_field(options_value, b"length") }
-        .unwrap_or_else(|| (buffer_len - offset).max(0.0));
-    let position = unsafe { options_number_field(options_value, b"position") }
-        .unwrap_or(f64::from_bits(crate::value::TAG_NULL));
-    let bytes = match crate::fs::write_buffer_sync_result(
-        fd_value as i32,
-        buffer_value,
-        offset,
-        length,
-        position,
-    ) {
-        Ok(bytes) => bytes,
-        Err(err) => {
-            let err_val = unsafe { build_fs_error_value_no_path(&err, "write") };
-            defer_fs_callback(cb, &[err_val, 0.0, buffer_value]);
-            return f64::from_bits(TAG_UNDEFINED);
-        }
-    };
-    if !cb.is_null() {
-        defer_fs_callback(cb, &[f64::from_bits(TAG_NULL), bytes, buffer_value]);
-    }
-    f64::from_bits(TAG_UNDEFINED)
-}
-
-/// `fs.write(fd, buffer, offset, length, position, callback)`.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_fs_write_buffer_callback(
-    fd_value: f64,
-    buffer_value: f64,
-    offset_value: f64,
-    length_value: f64,
-    position_value: f64,
-    callback: f64,
-) -> f64 {
-    const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
-    const TAG_NULL: u64 = 0x7FFC_0000_0000_0002;
-    crate::fs::validate::validate_fd(fd_value);
-    crate::fs::validate_write_data(buffer_value);
-    let cb = required_callback(callback);
-    if let Some(err_val) = crate::fs::validate::fd_open_callback_error(fd_value, "write") {
-        defer_fs_callback(cb, &[err_val, 0.0, buffer_value]);
-        return f64::from_bits(TAG_UNDEFINED);
-    }
-    let bytes = match crate::fs::write_buffer_sync_result(
-        fd_value as i32,
-        buffer_value,
-        offset_value,
-        length_value,
-        position_value,
-    ) {
-        Ok(bytes) => bytes,
-        Err(err) => {
-            let err_val = unsafe { build_fs_error_value_no_path(&err, "write") };
-            defer_fs_callback(cb, &[err_val, 0.0, buffer_value]);
-            return f64::from_bits(TAG_UNDEFINED);
-        }
-    };
-    if !cb.is_null() {
-        defer_fs_callback(cb, &[f64::from_bits(TAG_NULL), bytes, buffer_value]);
-    }
-    f64::from_bits(TAG_UNDEFINED)
+    // `callback ||= position || length || offset`
+    let callback = [5, 4, 3]
+        .into_iter()
+        .find(|index| crate::value::js_is_truthy(arg(*index)) != 0)
+        .unwrap_or(2);
+    required_callback(arg(callback));
+    let io = crate::fs::view_write_args(&scope, data, [arg(2), arg(3), arg(4)]);
+    io.drop_callable_offset();
+    let range = io.write_range(data);
+    let result = fd_request(arg(0), "write", |fd| {
+        crate::fs::write_buffer_sync_result(fd, arg(1), &range)
+    });
+    answer(&args[callback], result, data);
+    ABSENT
 }
 
 // `fs.readv(fd, buffers[, position], callback)`.
-crate::realm_decl! { "node:fs.readv", effects = { coerce(arg(0), ShallowInspect); coerce(arg(3), ShallowInspect); stores_bytes(elems(arg(1))); calls(arg(3), this = prim(undefined), args = [runtime_error | prim(null), prim(num), arg(1)], throws = host); stores(fresh); returns(prim(undefined)) } }
-#[unsafe(no_mangle)]
-pub extern "C" fn js_fs_readv_callback(
-    fd_value: f64,
-    buffers_value: f64,
-    position_value: f64,
-    callback: f64,
-) -> f64 {
-    const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
-    const TAG_NULL: u64 = 0x7FFC_0000_0000_0002;
-    crate::fs::validate::validate_fd(fd_value);
-    let cb = required_callback(callback);
-    if let Some(err_val) = crate::fs::validate::fd_open_callback_error(fd_value, "read") {
-        defer_fs_callback(cb, &[err_val, 0.0, buffers_value]);
-        return f64::from_bits(TAG_UNDEFINED);
-    }
-    let bytes = js_fs_readv_sync(fd_value, buffers_value, position_value);
-    if !cb.is_null() {
-        defer_fs_callback(cb, &[f64::from_bits(TAG_NULL), bytes, buffers_value]);
-    }
-    f64::from_bits(TAG_UNDEFINED)
+crate::realm_decl! { "node:fs.readv", effects = { coerce(arg(0), ShallowInspect); coerce(arg(2), ShallowInspect); coerce(arg(3), ShallowInspect); stores_bytes(elems(arg(1))); calls(arg(2), this = prim(undefined), args = [runtime_error | prim(null), prim(num), arg(1)], throws = host); calls(arg(3), this = prim(undefined), args = [runtime_error | prim(null), prim(num), arg(1)], throws = host); stores(fresh); returns(prim(undefined)) } }
+pub(crate) fn fs_readv(args: [f64; 4]) -> f64 {
+    vector_request(args, "read", crate::fs::readv_result)
 }
 
 // `fs.writev(fd, buffers[, position], callback)`.
-crate::realm_decl! { "node:fs.writev", effects = { coerce(arg(0), ShallowInspect); coerce(arg(3), ShallowInspect); reads(elems(arg(1))); calls(arg(3), this = prim(undefined), args = [runtime_error | prim(null), prim(num), arg(1)], throws = host); stores(fresh); returns(prim(undefined)) } }
-#[unsafe(no_mangle)]
-pub extern "C" fn js_fs_writev_callback(
-    fd_value: f64,
-    buffers_value: f64,
-    position_value: f64,
-    callback: f64,
+crate::realm_decl! { "node:fs.writev", effects = { coerce(arg(0), ShallowInspect); coerce(arg(2), ShallowInspect); coerce(arg(3), ShallowInspect); reads(elems(arg(1))); calls(arg(2), this = prim(undefined), args = [runtime_error | prim(null), prim(num), arg(1)], throws = host); calls(arg(3), this = prim(undefined), args = [runtime_error | prim(null), prim(num), arg(1)], throws = host); stores(fresh); returns(prim(undefined)) } }
+pub(crate) fn fs_writev(args: [f64; 4]) -> f64 {
+    vector_request(args, "write", crate::fs::writev_result)
+}
+
+fn vector_request(
+    args: [f64; 4],
+    syscall: &'static str,
+    request: fn(i32, f64, f64) -> std::io::Result<f64>,
 ) -> f64 {
-    const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
-    const TAG_NULL: u64 = 0x7FFC_0000_0000_0002;
-    crate::fs::validate::validate_fd(fd_value);
-    let cb = required_callback(callback);
-    if let Some(err_val) = crate::fs::validate::fd_open_callback_error(fd_value, "write") {
-        defer_fs_callback(cb, &[err_val, 0.0, buffers_value]);
-        return f64::from_bits(TAG_UNDEFINED);
-    }
-    let bytes = js_fs_writev_sync(fd_value, buffers_value, position_value);
-    if !cb.is_null() {
-        defer_fs_callback(cb, &[f64::from_bits(TAG_NULL), bytes, buffers_value]);
-    }
-    f64::from_bits(TAG_UNDEFINED)
+    crate::fs::validate::validate_fd(args[0]);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let args = args.map(|value| scope.root_nanbox_f64(value));
+    let arg = |index: usize| args[index].get_nanbox_f64();
+    crate::fs::validate_buffer_array(arg(1));
+    // `callback ||= position`
+    let callback = if crate::value::js_is_truthy(arg(3)) != 0 {
+        3
+    } else {
+        2
+    };
+    required_callback(arg(callback));
+    let nothing = syscall == "write" && crate::fs::is_empty_vector(arg(1));
+    let result = if nothing {
+        Ok(0.0)
+    } else {
+        fd_request(arg(0), syscall, |fd| request(fd, arg(1), arg(2)))
+    };
+    answer(&args[callback], result, &args[1]);
+    crate::fs::io_args::ABSENT
 }
 
 // `fs.rename(oldPath, newPath, callback)` — sync rename + immediate callback.

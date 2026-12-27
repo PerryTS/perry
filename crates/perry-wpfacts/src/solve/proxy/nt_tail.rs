@@ -26,7 +26,14 @@ impl Model {
         };
         for (name, dst) in ["value", "get", "set"].into_iter().zip(fields) {
             let a = self.atom(name);
-            self.cons(desc, Cons::Load { key: Key::Named(a), dst, region: self.read_region() });
+            self.cons(
+                desc,
+                Cons::Load {
+                    key: Key::Named(a),
+                    dst,
+                    region: self.read_region(),
+                },
+            );
         }
         let target = self.proxy_forward(p, "getOwnPropertyDescriptor", None);
         self.cons(target, Cons::OwnDescriptor { key, fields });
@@ -1253,7 +1260,8 @@ impl Model {
             // getOwnPropertyDescriptor / getPrototypeOf traps and the walk on,
             // `proxy_own_keys`); the keys it yields are the ownKeys trap's
             // Strings: the store under any String key (`enum_key_any`).
-            Cons::EnumKeyStore { o, src, site, copy, from } => {
+            Cons::EnumKeyStore { o, src, site, from, .. } => {
+                let (from, copy) = (from.get(), c.same_copy());
                 let r = self.reason("for-in: the enumerated object is a Proxy");
                 self.proxy_own_keys(p, r);
                 // R-FNPROTO-NOENUM (b): in `for (k in X) X[k] = v` the

@@ -1571,6 +1571,7 @@ fn install_declared_static_accessor_bytes(class_id: u32, name: &[u8]) {
                 true,
                 name,
                 setter_length,
+                None,
             )
             .to_bits()
         }

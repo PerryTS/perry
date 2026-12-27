@@ -243,6 +243,7 @@ fn build_eligibility(
         || args.focus.is_some()
         || args.debug_symbols
         || args.native_debug
+        || args.native_sanitize.is_some()
         || args.opt_report.is_some()
         || args.emit_types.is_some()
         || args.statepoint_report.is_some()
@@ -360,6 +361,7 @@ mod tests {
             |a: &mut CompileArgs| a.print_hir = true,
             |a: &mut CompileArgs| a.debug_symbols = true,
             |a: &mut CompileArgs| a.native_debug = true,
+            |a: &mut CompileArgs| a.native_sanitize = Some("thread".into()),
             |a: &mut CompileArgs| a.trace = Some("llvm".into()),
             |a: &mut CompileArgs| a.focus = Some("main".into()),
             |a: &mut CompileArgs| a.explain_lowering = true,

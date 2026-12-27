@@ -444,12 +444,11 @@ fn drain(id: i64) {
 fn building_from(head: &http1::Head) -> Building {
     let mut headers = Vec::with_capacity(head.headers.len());
     for header in &head.headers {
-        let Ok(value) = std::str::from_utf8(&header.value) else {
-            continue;
-        };
+        // One character for each byte, as Node reads a field.
+        let value: String = header.value.iter().copied().map(char::from).collect();
         // `http1::Header::name` is already lowercase: `Decoder` lowercases as
         // it parses, which matches Node's `req.headers`.
-        headers.push((header.name.clone(), value.to_string()));
+        headers.push((header.name.clone(), value));
     }
     let connection = headers
         .iter()

@@ -823,6 +823,60 @@ pub struct DefineAny {
     pub desc: NodeId,
 }
 
+impl Model {
+    /// The rule of define `d` (`Model::define_any` reads it back).
+    pub fn define_rule(&mut self, d: DefineAny) -> Cons {
+        // A data define has a site of its own, an accessor define none.
+        debug_assert_eq!(d.accessor, d.site == u32::MAX);
+        if !d.accessor {
+            let r = self.define_reasons.insert(d.site, d.reason);
+            debug_assert!(r.is_none_or(|r| r == d.reason));
+        }
+        Cons::DefineAnyKey {
+            o: d.o,
+            key: d.key,
+            value: d.value,
+            get: d.get,
+            set: d.set,
+            at: if d.accessor { d.reason } else { d.site },
+            accessor: d.accessor,
+            desc: d.desc,
+        }
+    }
+
+    /// The define a `Cons::DefineAnyKey` stands for.
+    pub fn define_any(&self, c: &Cons) -> Option<DefineAny> {
+        let Cons::DefineAnyKey {
+            o,
+            key,
+            value,
+            get,
+            set,
+            at,
+            accessor,
+            desc,
+        } = *c
+        else {
+            return None;
+        };
+        let (site, reason) = match accessor {
+            true => (u32::MAX, at),
+            false => (at, self.define_reasons[&at]),
+        };
+        Some(DefineAny {
+            o,
+            key,
+            value,
+            get,
+            set,
+            site,
+            reason,
+            accessor,
+            desc,
+        })
+    }
+}
+
 impl DefineAny {
     /// One define: its key node and its own `get` node (each define site
     /// reads its descriptor's `get` into a node of its own).
@@ -1098,6 +1152,21 @@ pub enum EnumFiled {
 }
 
 impl Key {
+    /// Whether the key is one name, and its atom or shape.
+    pub fn parts(self) -> (bool, u32) {
+        match self {
+            Key::Named(a) => (true, a),
+            Key::Any(s) => (false, s),
+        }
+    }
+
+    pub fn of_parts(named: bool, key: u32) -> Self {
+        match named {
+            true => Key::Named(key),
+            false => Key::Any(key),
+        }
+    }
+
     /// A computed key of no known shape.
     pub const fn any() -> Key {
         Key::Any(0)
@@ -1754,11 +1823,15 @@ pub enum GuardWake {
 }
 
 mod filed;
+mod id_set;
+mod labels;
 mod node_constraints;
 mod node_vec;
+pub mod once;
 mod succ_list;
 pub use cons::*;
 pub use filed::Filed;
+pub use labels::Labels;
 pub(crate) use node_constraints::GuardSeen;
 pub use node_constraints::NodeConstraints;
 pub use node_vec::NodeVec;
@@ -1829,10 +1902,6 @@ pub struct Node {
     pub syms: StrSet,
     pub succ: SuccList,
     pub cons: NodeConstraints,
-    /// Successor set, once the list is long (exact edge dedup for hubs: a
-    /// function's return node can be offered the same edge millions of
-    /// times).
-    pub succ_set: Option<std::rc::Rc<crate::pts::FxHashSet<NodeId>>>,
     /// An observation node: a parameter-derived node of a summarized
     /// function's shared body. It holds the union over every call for the
     /// read sites; only read rules apply to it, it never feeds a node that
@@ -1853,7 +1922,7 @@ pub struct Node {
     pub rsteps: u8,
     /// The code interval of the Strings it holds (`range::CHAR_ANY`: each
     /// is `""` or one code unit); ⊤ says nothing.
-    pub crange: range::Iv,
+    pub crange: range::CodeIv,
     /// Growths of `crange` so far.
     pub csteps: u8,
     /// The node's one-bit fields (`node_flags!` below): read and written
@@ -1861,9 +1930,9 @@ pub struct Node {
     flags: u32,
 }
 
-// The node record stays at 168 bytes (it is the solve's largest array).
+// The node record stays at 144 bytes (it is the solve's largest array).
 #[cfg(all(not(test), target_pointer_width = "64"))]
-const _: () = assert!(std::mem::size_of::<Node>() == 168);
+const _: () = assert!(std::mem::size_of::<Node>() == 144);
 
 /// One-bit fields of a node, stored as bits of `Node::flags`: `f()` reads
 /// one, `set_f(v)` writes it.
@@ -2079,7 +2148,7 @@ pub struct AnyWriters {
 pub struct WorkProfile {
     /// The work since `at.1` is charged to node `at.0` (`NO_NODE`: phase `at.2`).
     pub at: (NodeId, u64, &'static str),
-    pub node: FxHashMap<NodeId, u64>,
+    pub node: NodeVec<u64>,
     pub phase: FxHashMap<&'static str, u64>,
     /// Rule kind: (applications, work, attach replays, attach replay work).
     pub kind: FxHashMap<&'static str, (u64, u64, u64, u64)>,
@@ -2161,8 +2230,10 @@ pub struct Model {
     pub tmpls: Vec<Template>,
     pub funcs: Vec<FuncInfo>,
     pub nodes: NodeVec<Node>,
+    /// The reason of each data define site (`Model::define_any`).
+    pub define_reasons: FxHashMap<SiteId, u32>,
     pub node_names: Vec<String>,
-    pub labels: NodeVec<&'static str>,
+    pub labels: Labels,
     /// Points-to entries ever inserted (work bound; see `max_pts`).
     pub pts_entries: u64,
     pub max_pts: u64,
@@ -3492,7 +3563,7 @@ pub struct Model {
     /// OWN1 census (PERRY_FACTS_PROFILE): own-only reads generated, gates
     /// that made one ordinary, object/⊤ keys that ran the full lookup.
     pub own_read_census: [u64; 3],
-    pub callthis_done: crate::pts::FxHashSet<(NodeId, CallId, Tok)>,
+    pub callthis_done: once::CallThisDone,
     /// (prototype node, receiver, stored value node) of a `StoreTopProto`:
     /// one rule per store, not per receiver. An unknown prototype on the
     /// chain may hold a setter that gets the value of every store through
@@ -3528,7 +3599,6 @@ pub struct Model {
     /// `Cons::ProtoKey`: per `dst`, the node holding the prototypes read
     /// through a receiver that names no native (it loads the key into `dst`).
     pub proto_key_relays: FxHashMap<NodeId, NodeId>,
-    pub relay_done: crate::pts::FxHashSet<(CallId, NodeId)>,
     pub callee_sites: FxHashMap<NodeId, Vec<(CallId, Tok)>>,
     /// The calls bound through each (method node, receiver): a summarized
     /// target's instance for the call takes exactly the receivers whose
@@ -4602,7 +4672,7 @@ pub struct Model {
     pub str_store_done: crate::pts::FxHashSet<(NodeId, NodeId, NodeId, SiteId, Atom)>,
     /// (key node, holder, destination, entry) a rule-M3 `IdxKey` read has
     /// been made for: one per string constant or known prefix of the key.
-    pub idx_atom_done: crate::pts::FxHashSet<(NodeId, Tok, NodeId, Atom)>,
+    pub idx_atom_done: once::AtomsDone,
     /// (key node, holder, call, entry) a rule-M3-CALL `IdxKeyCall` lookup
     /// has been made for: one per string constant or known prefix of the key.
     pub idx_call_atom_done: crate::pts::FxHashSet<(NodeId, Tok, CallId, Atom)>,
@@ -4691,8 +4761,8 @@ pub struct Model {
     pub require_parts: Option<(Tok, Tok)>,
     /// The GC-rooted ordinary object held in the realm's NULL_STUB_SLOT.
     pub unresolved_namespace: Option<Tok>,
-    /// The `prototype` object of a host function whose declaration describes
-    /// none (`builtins::host_prototype`), one for all of them.
+    /// The `prototype` object MakeConstructor gives a host function
+    /// (`builtins::host_prototype`), one for all of them.
     pub host_prototype: Option<Tok>,
     /// The records the runtime's `link_parent` (`module_require.rs`) links
     /// to the requiring module's record (`builtins::cjs_linked`).
@@ -4773,6 +4843,15 @@ pub struct Model {
     /// (`Model::native_recv`); each receiver the call runs with adds its
     /// token to it.
     pub native_recvs: FxHashMap<(CallId, &'static str), NodeId>,
+    /// ToObject of a node's values (7.1.18), one node per (value node, the
+    /// four wrapper tokens of the birth) (`builtins::to_object`): the
+    /// result depends on nothing else, so each run of a native body over
+    /// the same operand reads the same node.
+    pub to_objects: FxHashMap<(NodeId, [Tok; 4]), NodeId>,
+    /// `Object(value)` results stated (`builtins::object_ctor_result`):
+    /// (call, the ordinary object's token, the ToObject node). The result
+    /// does not depend on the receiver the call runs with.
+    pub object_ctors: crate::pts::FxHashSet<(CallId, Tok, NodeId)>,
     /// GLOBK G2: the global object's fields under String keys the solver
     /// cannot name: what the program stores there under a key proven a
     /// String (ECMA-262 7.1.19, 10.1.9), one field per key shape (0: any

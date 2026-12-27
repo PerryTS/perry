@@ -350,20 +350,23 @@ fn site_template(
 
 /// ToObject(`v`) (ECMA-262 7.1.18) into a new node (`to_object_into`),
 /// its wrapper objects born at `call` (one per primitive kind, as
-/// `method_on_prim` names them).
+/// `method_on_prim` names them). One node per (`v`, wrapper tokens)
+/// (`Model::to_objects`): a body that runs once per receiver of its call
+/// reads the same conversion each time.
 pub(crate) fn to_object(m: &mut Model, v: NodeId, call: CallId) -> NodeId {
-    let mut ws = [(0 as Tok, 0 as NodeId); 4];
-    for (i, what) in ["BoxedNumber", "BoxedString", "BoxedBoolean", "Object(prim)"]
-        .into_iter()
-        .enumerate()
-    {
-        let t = site_tmpl(m, call, what);
+    let ts = ["BoxedNumber", "BoxedString", "BoxedBoolean", "Object(prim)"]
+        .map(|what| site_tmpl(m, call, what));
+    if let Some(&to) = m.to_objects.get(&(v, ts)) {
+        return to;
+    }
+    let ws = ts.map(|t| {
         let w = m.node_l("to-object-wrapper");
         m.add_tok(w, t);
-        ws[i] = (t, w);
-    }
+        (t, w)
+    });
     let to = m.node_l("to-object");
     to_object_into(m, v, ws, to);
+    m.to_objects.insert((v, ts), to);
     to
 }
 
@@ -372,7 +375,9 @@ pub(crate) fn to_object(m: &mut Model, v: NodeId, call: CallId) -> NodeId {
 /// ordinary object (`OrdinaryObjectCreate(%Object.prototype%)`, the
 /// `Object()` template); for any other value ToObject(value) (7.1.18): the
 /// object itself, or a wrapper of the primitive's kind (`to_object`). With
-/// spread arguments the first argument is not one node: `None`.
+/// spread arguments the first argument is not one node: `None`. The
+/// receiver is not read: every run of the call after the first states the
+/// same result (`Model::object_ctors`).
 pub(crate) fn object_ctor_result(m: &mut Model, call: CallId) -> Option<()> {
     let c = m.calls[call as usize].clone();
     if !c.spread.is_empty() {
@@ -384,6 +389,9 @@ pub(crate) fn object_ctor_result(m: &mut Model, call: CallId) -> Option<()> {
         return Some(());
     };
     let to = to_object(m, v, call);
+    if !m.object_ctors.insert((call, ordinary, to)) {
+        return Some(());
+    }
     m.edge(to, c.ret);
     let o = m.node_l("object-ctor-ordinary");
     m.add_tok(o, ordinary);

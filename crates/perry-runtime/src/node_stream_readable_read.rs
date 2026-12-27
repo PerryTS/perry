@@ -23,6 +23,30 @@ pub(super) fn read_stream_with_size_arg(stream: f64, size: f64) -> f64 {
     chunk.get_nanbox_f64()
 }
 
+/// `read(n)` as the program calls it: node's also emits what it returns as
+/// 'data', for the listeners and pipes beside a 'readable' listener.
+pub(super) fn read_and_emit(stream: f64, size: f64) -> f64 {
+    let scope = RuntimeHandleScope::new();
+    let s = scope.root_nanbox_f64(stream);
+    let chunk = scope.root_nanbox_f64(read_stream_with_size_arg(stream, size));
+    if chunk.get_nanbox_u64() == TAG_NULL {
+        return chunk.get_nanbox_f64();
+    }
+    let [errored, closed] = read_slots(
+        s.get_nanbox_f64(),
+        [super::hidden_error_key(), Slot::CloseEmitted],
+    );
+    if errored.to_bits() == TAG_UNDEFINED && closed.to_bits() != TAG_TRUE {
+        let _ = emit_stream_event(
+            s.get_nanbox_f64(),
+            literal_string_value(b"data"),
+            &[chunk.get_nanbox_f64()],
+        );
+        write_chunk_to_pipe_destinations(s.get_nanbox_f64(), chunk.get_nanbox_f64());
+    }
+    chunk.get_nanbox_f64()
+}
+
 fn read_stream_with_size_arg_inner(stream: f64, size: f64) -> f64 {
     let size_value = JSValue::from_bits(size.to_bits());
     if size_value.is_undefined() || !size_value.is_number() {
@@ -574,3 +598,37 @@ pub(super) fn read_stream_object_mode_chunk(stream: f64) -> f64 {
 #[cfg(test)]
 #[path = "node_stream_rooted_gc_tests.rs"]
 mod rooted_gc_tests;
+
+/// The tag of `js_encoding_tag_from_value` for UTF-8.
+pub(super) const UTF8_TAG: i32 = 0;
+
+/// The tag of the second argument of `push()` and `unshift()`. Only a string
+/// that goes into a byte stream is converted, so only there it has to be known.
+pub(super) fn chunk_encoding_tag(stream: f64, chunk: f64, encoding: f64) -> i32 {
+    if !JSValue::from_bits(encoding.to_bits()).is_any_string()
+        || crate::value::js_is_truthy(encoding) == 0
+    {
+        return UTF8_TAG;
+    }
+    if JSValue::from_bits(chunk.to_bits()).is_any_string() && !readable_object_mode(stream) {
+        crate::validators::validate_encoding(encoding);
+    }
+    crate::buffer::js_encoding_tag_from_value(encoding)
+}
+
+/// A string that goes into a byte stream is its bytes, unless the stream gives
+/// strings of that same encoding.
+pub(super) fn readable_string_as_bytes(
+    stream: &RuntimeHandle<'_>,
+    chunk: f64,
+    encoding: i32,
+) -> f64 {
+    if !JSValue::from_bits(chunk.to_bits()).is_any_string()
+        || readable_object_mode(stream.get_nanbox_f64())
+        || readable_encoding_tag(stream.get_nanbox_f64()) == Some(encoding)
+    {
+        return chunk;
+    }
+    let text = crate::value::js_get_string_pointer_unified(chunk) as *const crate::StringHeader;
+    box_pointer(crate::buffer::js_buffer_from_string(text, encoding) as *const u8)
+}

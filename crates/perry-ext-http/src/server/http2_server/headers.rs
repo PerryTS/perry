@@ -438,7 +438,10 @@ pub(super) fn request_head(
             .iter()
             .filter(|(name, _)| name.starts_with(':') == pseudo)
         {
-            block.extend(values.iter().map(|value| Header::new(name, value.clone())));
+            block.extend(values.iter().filter_map(|value| {
+                let value = crate::latin1::encode_h2_field(name, value)?;
+                Some(Header::new(name, value))
+            }));
         }
     }
     RequestHead {

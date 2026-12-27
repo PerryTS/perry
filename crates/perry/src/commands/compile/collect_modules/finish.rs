@@ -256,6 +256,6 @@ pub(crate) fn collect_module_finish(
         collected: Some(collected_after_insert),
         ..Default::default()
     });
-    ctx.out.finished = Some((canonical, hir_module));
+    ctx.out.finished = Some(walk_io::FinishedModule(canonical, hir_module));
     Ok(())
 }

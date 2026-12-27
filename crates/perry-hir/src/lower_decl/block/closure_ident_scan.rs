@@ -416,6 +416,18 @@ pub(super) fn cic_pat(p: &ast::Pat, out: &mut HashSet<String>) {
     });
 }
 
+/// Every name `e` reads, now or in a closure it creates.
+pub(super) fn expr_reads(e: &ast::Expr, out: &mut HashSet<String>) {
+    e.visit_with(&mut ClosureRefs {
+        in_cl: true,
+        targets: false,
+        hidden_members: false,
+        own: Vec::new(),
+        shadowing: true,
+        out,
+    });
+}
+
 /// The names a function's parameter list (defaults, patterns' computed names)
 /// and body reference: everything that runs when the function is called.
 pub(crate) fn cic_function(f: &ast::Function, out: &mut HashSet<String>) {

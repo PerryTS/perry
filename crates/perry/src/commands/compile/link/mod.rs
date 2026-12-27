@@ -56,6 +56,7 @@ mod hot_text_order_macho;
 mod hot_text_start;
 pub(crate) mod lazy_imports;
 mod link_cache;
+mod link_inputs;
 mod linux_dylib_libs;
 mod linux_ui_libs;
 mod macos_libs;
@@ -63,6 +64,7 @@ mod mobile_system_libs;
 mod native_features;
 mod pkg_config;
 mod platform_cmd;
+mod sanitizer;
 mod staticlib;
 #[cfg(feature = "target-wasi")]
 pub(super) mod wasi;
@@ -74,7 +76,10 @@ use archive_cache::{prepare_well_known_archives, PreparedArchiveInputs};
 pub(super) use build_and_run::build_and_run_link;
 pub(super) use elf_linker::debug_build_linker;
 use link_cache::prepare_link_cache_status;
-pub(super) use link_cache::{input_file_digest, write_link_cache_manifest, LinkCacheStatus};
+pub(super) use link_cache::{
+    file_stamp, input_file_digest, write_link_cache_manifest, ByStamp, LinkCacheStatus,
+};
+pub(super) use link_inputs::{LinkInputState, LinkInputs};
 pub(super) use linux_dylib_libs::push_unix_dylib_output;
 pub use platform_cmd::select_linker_command;
 pub(super) use staticlib::staticlib_link_args;

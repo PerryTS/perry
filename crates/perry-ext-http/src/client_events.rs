@@ -539,7 +539,7 @@ pub(crate) unsafe fn handle_upgrade_event(
             status_code: status,
             status_message,
             headers,
-            trailers: HashMap::new(),
+            trailers: Vec::new(),
             body: Vec::new(),
             listeners: HashMap::new(),
             encoding: None,
@@ -626,7 +626,7 @@ pub(crate) unsafe fn handle_response_head_event(
             status_code: status,
             status_message,
             headers,
-            trailers: HashMap::new(),
+            trailers: Vec::new(),
             body: Vec::new(),
             listeners: HashMap::new(),
             encoding: None,
@@ -714,7 +714,7 @@ pub(crate) unsafe fn handle_response_end_event(
         client_abort::cleanup_request_signal(request_handle);
         if !trailers.is_empty() {
             with_handle_mut::<IncomingMessageHandle, _, _>(incoming, |im| {
-                im.trailers = trailers.into_iter().collect();
+                im.trailers = trailers;
             });
         }
         // #10467 — `res.complete` flips before any `'end'` listener observes it.

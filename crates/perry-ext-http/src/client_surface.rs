@@ -214,7 +214,7 @@ pub extern "C" fn js_http_response_trailers(handle: Handle) -> f64 {
     }
     let mut out = f64::from_bits(TAG_UNDEFINED);
     with_handle_mut::<IncomingMessageHandle, _, _>(handle, |res| {
-        out = map_to_js_object(&res.trailers);
+        out = build_response_headers_object(&res.trailers);
     });
     if out.to_bits() == TAG_UNDEFINED {
         if let Some(server_out) = server_incoming_property(handle, "trailers") {
@@ -222,6 +222,32 @@ pub extern "C" fn js_http_response_trailers(handle: Handle) -> f64 {
         }
     }
     out
+}
+
+/// `res.rawTrailers`: `[name, value, ...]`, the names as they came.
+pub(crate) fn raw_trailers(handle: Handle) -> f64 {
+    let trailers =
+        with_handle_mut::<IncomingMessageHandle, _, _>(handle, |res| res.trailers.clone());
+    crate::response_headers::build_raw_headers_array(&trailers.unwrap_or_default())
+}
+
+/// `res.trailersDistinct`: every value of each name.
+pub(crate) fn trailers_distinct(handle: Handle) -> f64 {
+    let mut distinct: Vec<(String, Vec<String>)> = Vec::new();
+    with_handle_mut::<IncomingMessageHandle, _, _>(handle, |res| {
+        for (name, value) in &res.trailers {
+            let name = name.to_ascii_lowercase();
+            match distinct.iter_mut().find(|(known, _)| *known == name) {
+                Some((_, values)) => values.push(value.clone()),
+                None => distinct.push((name, vec![value.clone()])),
+            }
+        }
+    });
+    let fields: Vec<String> = distinct
+        .iter()
+        .map(|(name, values)| format!("{}:{}", serde_json::json!(name), serde_json::json!(values)))
+        .collect();
+    crate::server::http2_server::json_text(&format!("{{{}}}", fields.join(",")))
 }
 
 #[unsafe(no_mangle)]

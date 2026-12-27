@@ -1,7 +1,7 @@
 //! What `perry dev` keeps from one build to the next.
 //!
-//! Beside the parsed sources a session keeps the record of every module's
-//! collection ([`record`]). The next build asks the recorded questions again
+//! A session keeps the record of every module's collection ([`record`]), and
+//! no parsed source. The next build asks the recorded questions again
 //! and takes over each stage whose answers are the same. A one-shot compile
 //! has no session: it records nothing and takes nothing over. The passes over
 //! the finished program keep their results per module the same way
@@ -16,6 +16,7 @@ use anyhow::Result;
 use super::collect_modules::record::{
     differences, finished_as_recorded, ModuleRecord, StageKey, WalkRecords,
 };
+use super::collect_modules::reexport_prune::scan::KeptTexts;
 use super::pass_results::KeptPasses;
 use super::types::CompilationContext;
 use super::ParseCache;
@@ -24,6 +25,8 @@ use super::ParseCache;
 pub struct DevSession {
     pub(super) parse_cache: ParseCache,
     pub(super) walks: KeptWalks,
+    /// [`Self::return_freed_once`] did.
+    freed_returned: bool,
 }
 
 impl DevSession {
@@ -46,6 +49,14 @@ impl DevSession {
     /// nothing.
     pub fn summary(&self) -> Option<&str> {
         self.walks.summary.as_deref()
+    }
+
+    /// After the first build that compiled modules, return the memory its jobs
+    /// freed: the session waits for an edit now, and a rebuild compiles few.
+    pub fn return_freed_once(&mut self) {
+        if !std::mem::replace(&mut self.freed_returned, true) {
+            super::dev_memory::return_freed();
+        }
     }
 
     /// Give up what is kept when this process holds more than it may with a
@@ -126,6 +137,7 @@ pub(super) struct KeptWalks {
     /// The units of the last build, with `PERRY_DEV_VERIFY`.
     units: UnitNames,
     records: HashMap<StageKey, ModuleRecord>,
+    texts: KeptTexts,
     passes: Arc<KeptPasses>,
     summary: Option<String>,
     /// The program is too large to be kept, or is built once: no build records
@@ -143,9 +155,15 @@ impl KeptWalks {
         self.units = UnitNames::default();
     }
 
+    /// Does the next build start from the records of the last one?
+    pub(super) fn has_records(&self) -> bool {
+        !self.records.is_empty()
+    }
+
     /// No later build takes anything over.
     fn give_up(&mut self) {
         self.records = HashMap::new();
+        self.texts = KeptTexts::default();
         self.passes = Arc::default();
         self.given_up = true;
     }
@@ -163,20 +181,27 @@ impl KeptWalks {
             return collect(ctx);
         }
         let earlier = std::mem::take(&mut self.records);
-        ctx.walk_records = Some(Box::new(WalkRecords::after(earlier)));
+        let mut records = WalkRecords::after(earlier);
+        records.texts = std::mem::take(&mut self.texts);
+        ctx.walk_records = Some(Box::new(records));
         ctx.pass_results = Some(Arc::clone(&self.passes));
         let collected = collect(ctx);
-        let Some(records) = ctx.walk_records.take() else {
+        let Some(mut records) = ctx.walk_records.take() else {
             ctx.pass_results = None;
             self.give_up();
             return collected;
         };
         self.summary = Some(records.summary());
+        ctx.walked = records.walked().filter(|_| collected.is_ok());
         let checked = match verify_requested() {
-            true => Self::compare(&records, collected.as_ref().err(), &mut collect, anew),
+            true => records.texts.verified().and_then(|()| {
+                Self::compare(&records, collected.as_ref().err(), &mut collect, anew)
+            }),
             false => Ok(()),
         };
+        let texts = std::mem::take(&mut records.texts);
         self.records = records.for_next(collected.is_ok());
+        self.texts = texts.for_next(collected.is_ok());
         checked?;
         collected
     }

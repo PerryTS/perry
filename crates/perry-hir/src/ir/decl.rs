@@ -175,7 +175,7 @@ pub enum ImportSpecifier {
 }
 
 /// An export declaration
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Export {
     /// Named export: export { foo, bar as baz }
     Named { local: String, exported: String },

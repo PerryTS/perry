@@ -767,3 +767,27 @@ fn a_library_compiles_for_another_system() {
         assert_eq!(hidden, Vec::<&str>::new(), "{target}");
     }
 }
+
+const FILES: &str = include_str!("../../../packages/perry-native/test/programs/files.ts");
+const FILES_CALLER: &str = include_str!("fixtures/native_c/caller.c");
+const FILES_EXPECTED: &str = include_str!("fixtures/native_c/expected.txt");
+
+#[test]
+fn a_library_calls_c_functions() {
+    if !has_tool("cc") {
+        return;
+    }
+    let dir = tempfile::tempdir().expect("a directory");
+    let library = library(dir.path(), &[("calc.ts", FILES)], &[]);
+    // The functions of C it calls are no functions of the library.
+    assert_eq!(
+        exported(&library),
+        ["failures", "readOver", "resize", "writeAndSum"]
+    );
+    let scratch = dir.path().join("scratch");
+    std::fs::create_dir_all(&scratch).expect("a folder for the file");
+    let ran = run_c(dir.path(), FILES_CALLER, &[&scratch.to_string_lossy()]);
+    assert!(ran.status.success(), "{ran:?}");
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), FILES_EXPECTED);
+    assert_eq!(std::fs::read_dir(&scratch).expect("the folder").count(), 0);
+}

@@ -10,6 +10,11 @@ static RAW_EXTERNAL_HTTP_CLIENT: Hook<RawMethodArm> = Hook::empty();
 static ARM_STREAMS: Hook<MethodArm> = Hook::empty();
 static ARM_NODE_SQLITE: Hook<MethodArm> = Hook::empty();
 static ARM_CRYPTO: Hook<MethodArm> = Hook::empty();
+static ARM_READLINE: Hook<MethodArm> = Hook::empty();
+
+pub(crate) fn install_readline(arm: MethodArm) {
+    ARM_READLINE.set(arm);
+}
 static ARM_TLS: Hook<MethodArm> = Hook::empty();
 static ARM_SQLITE: Hook<MethodArm> = Hook::empty();
 static ARM_HTTP_CLIENT: Hook<MethodArm> = Hook::empty();
@@ -323,6 +328,8 @@ pub unsafe extern "C" fn js_handle_method_dispatch(
     // fastify arm is needed here.
 
     try_arm!(ARM_CRYPTO, handle, method_name, &args);
+
+    try_arm!(ARM_READLINE, handle, method_name, &args);
 
     try_arm!(ARM_TLS, handle, method_name, &args);
 

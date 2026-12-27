@@ -56,7 +56,11 @@ pub(super) extern "C" fn ns_destroy_error_microtask(
         && !super::stream_destroyed(stream.get_nanbox_f64())
         && errors[1].is_none_or(|own| own.to_bits() != bits);
     let emitted = scope.root_nanbox_f64(errors[0].unwrap_or(f64::from_bits(TAG_UNDEFINED)));
-    if bits != TAG_UNDEFINED && bits != TAG_NULL {
+    // node's `errorEmitted`: a stream without `autoDestroy` failed before.
+    let failed_before = errors[0].is_some_and(|emitted| {
+        errors[1].is_some_and(|own| own.to_bits() == emitted.to_bits()) && emitted.to_bits() != bits
+    });
+    if bits != TAG_UNDEFINED && bits != TAG_NULL && !failed_before {
         let err = scope.root_nanbox_f64(err);
         set_hidden_value(
             stream.get_nanbox_f64(),
@@ -151,10 +155,13 @@ fn queue_destroy_events(stream: f64, err: f64, after_end: bool) {
         );
         return;
     }
+    let failed = err.get_nanbox_u64() != TAG_UNDEFINED && err.get_nanbox_u64() != TAG_NULL;
     if super::read_more::read_failed(stream.get_nanbox_f64())
         && super::async_iterator::loop_reads(stream.get_nanbox_f64())
+        || failed && super::async_iterator::left_by_loop(stream.get_nanbox_f64())
     {
-        // Behind the chunk that the loop got from the same `_read`.
+        // Behind the chunk that the loop got from the same `_read`, or what its
+        // own end wakes.
         crate::builtins::js_queue_next_tick(closure as i64);
     } else {
         crate::builtins::js_queue_microtask(closure as i64);
@@ -220,13 +227,6 @@ pub(super) fn destroy_stream_after_end(stream: f64) {
 }
 
 fn destroy_stream_with(stream: f64, err: f64, after_end: bool) {
-    // An `fs.WriteStream` keeps its state and listeners in the fs registry,
-    // so only the fs destroy applies; destroying it again is a no-op, as in
-    // node, and must not close it under listeners still being dispatched.
-    if crate::fs_hook_slots::is_fs_stream_instance_value(stream, "WriteStream") {
-        crate::fs_hook_slots::write_stream_destroy_value(stream);
-        return;
-    }
     if super::async_iterator::is_readable_handle(stream) {
         unsafe {
             crate::runtime_state_key!(b"destroy").call_value(stream, &err, 1);
@@ -259,6 +259,29 @@ fn destroy_stream_with(stream: f64, err: f64, after_end: bool) {
     }
     super::write_state::queue_error_buffer(rooted[0].get_nanbox_f64());
     let [stream, err] = rooted.map(|value| value.get_nanbox_f64());
+    if super::has_truthy_hidden(stream, Slot::ConstructPending) {
+        set_hidden_value(stream, Slot::DestroyWaits, f64::from_bits(TAG_TRUE));
+        return;
+    }
+    run_destroy(stream, err, after_end);
+}
+
+/// Runs the `destroy()` that waited for `_construct`, which gave `err`.
+/// `false`: none waits.
+pub(super) fn run_waiting_destroy(stream: f64, err: f64) -> bool {
+    if !super::has_truthy_hidden(stream, Slot::DestroyWaits) {
+        return false;
+    }
+    let done = f64::from_bits(TAG_FALSE);
+    set_hidden_value(stream, Slot::DestroyWaits, done);
+    set_hidden_value(stream, Slot::ConstructPending, done);
+    let given = get_hidden_value(stream, Slot::DestroyError);
+    run_destroy(stream, given.unwrap_or(err), false);
+    true
+}
+
+/// node's `_destroy(self, err, cb)` of `destroyImpl`.
+fn run_destroy(stream: f64, err: f64, after_end: bool) {
     if let Some(destroy) = get_hidden_value(stream, super::STREAM_DESTROY_KEY) {
         if super::is_callable_value(destroy) {
             let scope = crate::gc::RuntimeHandleScope::new();

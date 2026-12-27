@@ -3,7 +3,8 @@
 //! branch; unknown syntax/resolution keeps the edge. Static effect proofs
 //! include dependencies outside the declaring package (and terminate cycles).
 
-use perry_parser::reads::{self, AskPath, Evidence};
+use perry_parser::defines::Defines;
+use perry_parser::reads::{self, Answers, AskPath, Evidence};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -11,6 +12,7 @@ use std::sync::Arc;
 use swc_ecma_ast as ast;
 use swc_ecma_visit::{Visit, VisitWith};
 
+use super::super::super::dev_session::verify_requested;
 use super::super::import_helpers::cached_resolve_import_with_lexical_base;
 use super::super::walk_io::ResolvedImports;
 use super::super::ModuleWalk;
@@ -26,100 +28,27 @@ struct Summary {
     pure: bool,
 }
 
-/// What it found, each with what the finding rests on.
-#[derive(Default)]
-pub(crate) struct Scanner {
-    summaries: HashMap<PathBuf, (Summary, Basis)>,
-    droppable: HashMap<PathBuf, (bool, Basis)>,
-    exports: HashMap<(PathBuf, Option<String>), (bool, Basis)>,
-    contracts: Contracts,
+/// What the text of a file says, before any of its imports is resolved.
+#[derive(Debug, Default, PartialEq)]
+struct Text {
+    names: HashSet<String>,
+    /// What it loads, in order.
+    loads: Vec<Load>,
+    unknown_exports: bool,
+    unknown_dependencies: bool,
+    pure: bool,
 }
 
-/// What a finding rests on, and how the imports on the way to it resolved. A
-/// recorded module that uses a finding has both as if it had made it: a later
-/// build may take over that module and not the one that did. So a finding
-/// notes every question it needs answered, also one whose answer the module
-/// that makes it knew before, and none that only its maker had.
-#[derive(Clone, Default)]
-struct Basis {
-    evidence: Evidence,
-    resolved: Option<Arc<ResolvedImports>>,
+#[derive(Debug, PartialEq)]
+struct Load {
+    source: String,
+    /// By `export *`.
+    star: bool,
 }
 
-impl Basis {
-    fn of<R>(ctx: &mut ModuleWalk<'_>, work: impl FnOnce(&mut ModuleWalk<'_>) -> R) -> (R, Self) {
-        if !reads::capturing() {
-            return (work(ctx), Self::default());
-        }
-        let before = ctx.begin_resolved();
-        let (result, evidence) = Evidence::of(true, || work(ctx));
-        let resolved = ctx.end_resolved(before);
-        (
-            result,
-            Self {
-                evidence,
-                resolved: Some(Arc::new(resolved)),
-            },
-        )
-    }
-
-    /// What a finding made from others rests on.
-    fn all(parts: &[Basis], ctx: &mut ModuleWalk<'_>) -> Self {
-        Self::of(ctx, |ctx| parts.iter().for_each(|part| part.note(ctx))).1
-    }
-
-    fn note(&self, ctx: &mut ModuleWalk<'_>) {
-        self.evidence.note();
-        if let Some(resolved) = &self.resolved {
-            ctx.add_resolved(resolved);
-        }
-    }
-}
-
-/// A file whose tree is being decided.
-struct Open {
-    path: PathBuf,
-    canonical: PathBuf,
-    /// What is known to matter so far.
-    rests_on: Vec<Basis>,
-    /// Those still to be looked at, the next one last.
-    dependencies: Vec<PathBuf>,
-}
-
-fn canonical_of(path: &Path) -> PathBuf {
-    path.ask_canonicalize().unwrap_or_else(|_| path.to_owned())
-}
-
-impl Scanner {
-    pub(super) fn module_is_pure(&mut self, path: &Path, ctx: &mut ModuleWalk<'_>) -> bool {
-        let canonical = canonical_of(path);
-        self.contracts
-            .is_pure(&canonical)
-            .unwrap_or_else(|| self.summary(path, ctx).pure)
-    }
-
-    fn summary(&mut self, path: &Path, ctx: &mut ModuleWalk<'_>) -> Summary {
-        // By the path as written: its imports resolve from there.
-        if let Some((summary, basis)) = self.summaries.get(path) {
-            basis.note(ctx);
-            return summary.clone();
-        }
-        let (summary, basis) = Basis::of(ctx, |ctx| {
-            let canonical = canonical_of(path);
-            Self::summarize(path, &canonical, ctx)
-        });
-        basis.note(ctx);
-        let kept = (summary.clone(), basis);
-        self.summaries.insert(path.to_owned(), kept);
-        summary
-    }
-
-    fn summarize(path: &Path, canonical: &Path, ctx: &mut ModuleWalk<'_>) -> Summary {
-        // Omitted source still participates in the build-cache proof: edits
-        // can add a requested export or an effectful dependency. Its enclosing
-        // package manifests are fingerprinted by config_inputs_for as well.
-        ctx.add_resolve_input(canonical);
-        let mut result = Summary::default();
+impl Text {
+    fn read(path: &Path, defines: &Defines) -> Self {
+        let mut result = Self::default();
         let parsed = reads::read_to_string(path).ok().and_then(|source| {
             if super::super::super::cjs_wrap::is_commonjs_file(&source, path) {
                 return None;
@@ -127,7 +56,7 @@ impl Scanner {
             perry_parser::parse_typescript(&source, &path.to_string_lossy()).ok()
         });
         if let Some(module) = parsed {
-            let defined = ctx.config.parsed_defines.apply(&module);
+            let defined = defines.apply(&module);
             let module = defined.as_ref().unwrap_or(&module);
             result.pure = super::purity::module_is_pure(module);
             let mut opaque = OpaqueLoads::default();
@@ -209,36 +138,230 @@ impl Scanner {
                     _ => {}
                 }
                 if let Some(source) = dependency {
-                    let source = source.value.to_string_lossy();
-                    let source = ctx
-                        .config
-                        .package_aliases
-                        .get(source.as_ref())
-                        .cloned()
-                        .unwrap_or_else(|| source.into_owned());
-                    if let Some(resolved) =
-                        cached_resolve_import_with_lexical_base(&source, path, canonical, ctx)
-                    {
-                        if resolved.kind == perry_hir::ModuleKind::NativeRust {
-                            result.unknown_dependencies = true;
-                            result.unknown_exports |= star;
-                        } else if !super::super::super::is_declaration_file(
-                            &resolved.canonical_path,
-                        ) {
-                            result.dependencies.push(resolved.source_path.clone());
-                            if star {
-                                result.stars.push(resolved.source_path);
-                            }
-                        }
-                    } else {
-                        result.unknown_dependencies = true;
-                        result.unknown_exports |= star;
-                    }
+                    let source = source.value.to_string_lossy().into_owned();
+                    result.loads.push(Load { source, star });
                 }
             }
         } else {
             result.unknown_exports = true;
             result.unknown_dependencies = true;
+        }
+        result
+    }
+}
+
+/// What the scanned files say, from one build of a session to the next. A
+/// text is read anew when a file it rests on changed.
+#[derive(Default)]
+pub(crate) struct KeptTexts {
+    by_path: HashMap<PathBuf, (Arc<Text>, Evidence)>,
+    /// The definitions they were read with.
+    defines: Defines,
+    /// What the file system answers in this build.
+    pub(in super::super) files: Answers,
+    taken_over: usize,
+    /// With `PERRY_DEV_VERIFY`: the texts taken over that are not what the
+    /// files say.
+    differences: Vec<String>,
+}
+
+impl KeptTexts {
+    pub(in super::super) fn begin_walk(&mut self, defines: &Defines) {
+        if self.defines != *defines {
+            self.by_path.clear();
+            self.defines = defines.clone();
+        }
+    }
+
+    /// The text of the file at `path`, which `read` reads now.
+    fn text(&mut self, path: &Path, read: impl Fn() -> Text) -> Arc<Text> {
+        let files = &mut self.files;
+        let kept = self.by_path.get(path).filter(|(_, evidence)| {
+            let asked = evidence.files();
+            asked.is_some_and(|asked| asked.into_iter().all(|read| files.agrees(read)))
+        });
+        if let Some((text, evidence)) = kept {
+            self.taken_over += 1;
+            if verify_requested() {
+                let (now, rests_on) = Evidence::of(true, &read);
+                let path = path.display();
+                if now != **text {
+                    let other = format!("{path}: kept {text:?}, now {now:?}");
+                    self.differences.push(other);
+                }
+                if rests_on.files() != evidence.files() {
+                    let other = format!("{path}: rests on other questions");
+                    self.differences.push(other);
+                }
+            }
+            evidence.note();
+            return Arc::clone(text);
+        }
+        let (text, evidence) = Evidence::of(true, &read);
+        evidence.note();
+        let text = Arc::new(text);
+        let kept = (Arc::clone(&text), evidence);
+        self.by_path.insert(path.to_owned(), kept);
+        text
+    }
+
+    /// Fail when this build took a text over that a full one does not read.
+    pub(crate) fn verified(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.differences.is_empty(),
+            "dev session: {} kept file summaries are not what a full build finds:\n  {}",
+            self.differences.len(),
+            self.differences.join("\n  ")
+        );
+        if self.taken_over > 0 {
+            eprintln!(
+                "dev session verified: file summaries, {} taken over",
+                self.taken_over
+            );
+        }
+        Ok(())
+    }
+
+    /// For the next build. After one that collected its `whole` program, a
+    /// text that no record rests on is not kept.
+    pub(crate) fn for_next(mut self, whole: bool) -> Self {
+        if whole {
+            self.by_path.retain(|_, (_, evidence)| evidence.is_shared());
+        }
+        Self {
+            by_path: self.by_path,
+            defines: self.defines,
+            ..Self::default()
+        }
+    }
+}
+
+/// What it found, each with what the finding rests on.
+#[derive(Default)]
+pub(crate) struct Scanner {
+    summaries: HashMap<PathBuf, (Summary, Basis)>,
+    droppable: HashMap<PathBuf, (bool, Basis)>,
+    exports: HashMap<(PathBuf, Option<String>), (bool, Basis)>,
+    contracts: Contracts,
+    /// The session's, while a module is walked that is recorded.
+    pub(in super::super) lent: Option<KeptTexts>,
+}
+
+/// What a finding rests on, and how the imports on the way to it resolved. A
+/// recorded module that uses a finding has both as if it had made it: a later
+/// build may take over that module and not the one that did. So a finding
+/// notes every question it needs answered, also one whose answer the module
+/// that makes it knew before, and none that only its maker had.
+#[derive(Clone, Default)]
+struct Basis {
+    evidence: Evidence,
+    resolved: Option<Arc<ResolvedImports>>,
+}
+
+impl Basis {
+    fn of<R>(ctx: &mut ModuleWalk<'_>, work: impl FnOnce(&mut ModuleWalk<'_>) -> R) -> (R, Self) {
+        if !reads::capturing() {
+            return (work(ctx), Self::default());
+        }
+        let before = ctx.begin_resolved();
+        let (result, evidence) = Evidence::of(true, || work(ctx));
+        let resolved = ctx.end_resolved(before);
+        (
+            result,
+            Self {
+                evidence,
+                resolved: Some(Arc::new(resolved)),
+            },
+        )
+    }
+
+    /// What a finding made from others rests on.
+    fn all(parts: &[Basis], ctx: &mut ModuleWalk<'_>) -> Self {
+        Self::of(ctx, |ctx| parts.iter().for_each(|part| part.note(ctx))).1
+    }
+
+    fn note(&self, ctx: &mut ModuleWalk<'_>) {
+        self.evidence.note();
+        if let Some(resolved) = &self.resolved {
+            ctx.add_resolved(resolved);
+        }
+    }
+}
+
+/// A file whose tree is being decided.
+struct Open {
+    path: PathBuf,
+    canonical: PathBuf,
+    /// What is known to matter so far.
+    rests_on: Vec<Basis>,
+    /// Those still to be looked at, the next one last.
+    dependencies: Vec<PathBuf>,
+}
+
+fn canonical_of(path: &Path) -> PathBuf {
+    path.ask_canonicalize().unwrap_or_else(|_| path.to_owned())
+}
+
+impl Scanner {
+    pub(super) fn module_is_pure(&mut self, path: &Path, ctx: &mut ModuleWalk<'_>) -> bool {
+        let canonical = canonical_of(path);
+        self.contracts
+            .is_pure(&canonical)
+            .unwrap_or_else(|| self.summary(path, ctx).pure)
+    }
+
+    fn summary(&mut self, path: &Path, ctx: &mut ModuleWalk<'_>) -> Summary {
+        // By the path as written: its imports resolve from there.
+        if let Some((summary, basis)) = self.summaries.get(path) {
+            basis.note(ctx);
+            return summary.clone();
+        }
+        let (summary, basis) = Basis::of(ctx, |ctx| {
+            let canonical = canonical_of(path);
+            self.summarize(path, &canonical, ctx)
+        });
+        basis.note(ctx);
+        let kept = (summary.clone(), basis);
+        self.summaries.insert(path.to_owned(), kept);
+        summary
+    }
+
+    fn summarize(&mut self, path: &Path, canonical: &Path, ctx: &mut ModuleWalk<'_>) -> Summary {
+        // Omitted source still participates in the build-cache proof: edits
+        // can add a requested export or an effectful dependency. Its enclosing
+        // package manifests are fingerprinted by config_inputs_for as well.
+        ctx.add_resolve_input(canonical);
+        let read = || Text::read(path, ctx.config.parsed_defines);
+        let text = match &mut self.lent {
+            Some(lent) => lent.text(path, read),
+            None => Arc::new(read()),
+        };
+        let mut result = Summary {
+            names: text.names.clone(),
+            unknown_exports: text.unknown_exports,
+            unknown_dependencies: text.unknown_dependencies,
+            pure: text.pure,
+            ..Summary::default()
+        };
+        for Load { source, star } in &text.loads {
+            let aliases = ctx.config.package_aliases;
+            let source = aliases.get(source).unwrap_or(source).clone();
+            if let Some(resolved) =
+                cached_resolve_import_with_lexical_base(&source, path, canonical, ctx)
+            {
+                if resolved.kind == perry_hir::ModuleKind::NativeRust {
+                    result.unknown_dependencies = true;
+                    result.unknown_exports |= *star;
+                } else if !super::super::super::is_declaration_file(&resolved.canonical_path) {
+                    result.dependencies.push(resolved.source_path.clone());
+                    if *star {
+                        result.stars.push(resolved.source_path);
+                    }
+                }
+            } else {
+                result.unknown_dependencies = true;
+                result.unknown_exports |= *star;
+            }
         }
         result
     }
@@ -455,5 +578,52 @@ impl Visit for OpaqueLoads {
     }
     fn visit_jsx_fragment(&mut self, _: &ast::JSXFragment) {
         self.0 = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_text_is_kept_while_its_file_and_the_definitions_stay() {
+        let dir = std::env::temp_dir().join(format!("perry-kept-texts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.ts");
+        std::fs::write(&file, "export const one = 1; export * from './b';").unwrap();
+        // The names and whether they were taken over, asked as a module does
+        // whose record is kept.
+        let ask = |texts: &mut KeptTexts| {
+            let before = texts.taken_over;
+            let defines = texts.defines.clone();
+            let read = || Text::read(&file, &defines);
+            let (text, record) = Evidence::of(true, || texts.text(&file, read));
+            let names: Vec<_> = text.names.iter().cloned().collect();
+            assert_eq!(text.loads.len(), 1);
+            assert!(text.loads[0].star);
+            ((names.join(","), texts.taken_over > before), record)
+        };
+        let mut texts = KeptTexts::default();
+        let (first, _record) = ask(&mut texts);
+        assert_eq!(first, ("one".to_owned(), false));
+        assert_eq!(ask(&mut texts).0, ("one".to_owned(), true));
+        let mut texts = texts.for_next(true);
+        assert_eq!(ask(&mut texts).0, ("one".to_owned(), true));
+
+        std::fs::write(&file, "export const two = 2; export * from './b';").unwrap();
+        let mut texts = texts.for_next(true);
+        let (changed, record) = ask(&mut texts);
+        assert_eq!(changed, ("two".to_owned(), false));
+
+        let values = std::collections::BTreeMap::from([("DEV".to_owned(), "true".to_owned())]);
+        texts.begin_walk(&Defines::parse(&values).unwrap());
+        let (defined, defined_record) = ask(&mut texts);
+        assert_eq!(defined, ("two".to_owned(), false));
+
+        // Nothing rests on it any more.
+        drop((record, defined_record));
+        assert_eq!(texts.for_next(true).by_path.len(), 0);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -183,6 +183,15 @@ what they must be.
   return an object that has the array as a field, and export a function that
   frees it.
 
+## Calling C from the library
+
+A native file of the library can call functions of C that it declares, see
+[Calling C](native-files.md#calling-c). The library then needs these functions
+where it is loaded or linked. Those of the C library of the system are always
+there. A shared library is linked with nothing else, so a function of another
+library fails the link. An archive leaves the name open, and the program that
+links the archive links the other library too.
+
 ## Nothing is checked
 
 As in every native file, the library does not check its arguments. A wrong

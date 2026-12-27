@@ -138,8 +138,6 @@ unsafe extern "C" {
     fn js_node_http_res_cork(handle: i64);
     fn js_node_http_res_uncork(handle: i64);
     fn js_node_http_res_set_timeout(handle: i64, msecs: f64, callback: i64) -> i64;
-    fn js_node_http_res_write_continue(handle: i64);
-    fn js_node_http_res_write_processing(handle: i64);
     fn js_node_http_res_on(handle: i64, event_name_ptr: *const StringHeader, callback: i64) -> f64;
     fn js_node_http_res_once(
         handle: i64,
@@ -972,13 +970,14 @@ pub unsafe extern "C" fn js_ext_http_server_response_dispatch_method(
                     _ => undef,
                 }
             }
-            "writeContinue" => {
-                js_node_http_res_write_continue(response_root.get());
-                undef
-            }
-            "writeProcessing" => {
-                js_node_http_res_write_processing(response_root.get());
-                undef
+            "writeContinue" | "writeProcessing" => {
+                let status = if method == "writeContinue" { 100 } else { 102 };
+                let callback = closure_arg(args.first().copied());
+                let sent = super::response::write_interim(response_root.get(), status, callback);
+                match super::response::response_state(response_root.get()) {
+                    Some(state) if state.http2_compat => bool_value(sent),
+                    _ => undef,
+                }
             }
             // #4975: `outgoingMessage.destroy()` flips the `destroyed` flag (read
             // back by the `destroyed` getter) and returns `this`. A subsequent

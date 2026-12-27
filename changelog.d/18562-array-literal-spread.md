@@ -1,0 +1,1 @@
+An array literal that starts with a spread (`[...a]`, `[...a, x]`) is created with the elements of `a` and room for the rest. Every other spread of an ordinary array (`[x, ...a]`, and the argument list of a call such as `f(...a, ...b)`) appends its elements in one copy, also when it is shorter than what it is appended to.

@@ -404,7 +404,7 @@ fn time_budget_warning(secs: u64) -> String {
 /// A facts phase stopped before its end: the warning, and, in an
 /// analysis-only run, the end of the compile (there is nothing to dump).
 fn stopped(message: String, report: &str) {
-    eprintln!("{message}");
+    perry_parser::say!("{message}");
     if std::env::var("PERRY_FACTS_REPORT").is_ok_and(|v| v == "1") {
         eprintln!("perry: wpfacts: {report}: no facts");
     }
@@ -904,7 +904,7 @@ pub(crate) fn run(
 /// module prefix, class name, "__set_" + setter fn name)`). `None` unless the
 /// module holds one class with that id and name whose own `key` accessor is
 /// the function `func` and the class has no evaluated or static accessor of
-/// that name.
+/// that name, and the body does not need to know its class evaluation.
 pub(crate) fn accessor_symbol_in(
     hir: &perry_hir::Module,
     prefix: &str,
@@ -925,7 +925,7 @@ pub(crate) fn accessor_symbol_in(
     let list = if set { &c.setters } else { &c.getters };
     let mut own = list.iter().filter(|(k, _)| k == key);
     let (_, f) = own.next()?;
-    if own.next().is_some() || f.id != func {
+    if own.next().is_some() || f.id != func || perry_codegen::accessor_needs_evaluation(hir, c, f) {
         return None;
     }
     let member = format!("{}{}", if set { "__set_" } else { "__get_" }, f.name);

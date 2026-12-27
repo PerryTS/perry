@@ -28,8 +28,9 @@ pub(crate) enum ForHeadBinding {
     /// `for (x …)` / `for ((x) …)` where `x` resolves to an existing
     /// binding — plain assignment each iteration (the binding leaks).
     AssignLocal { name: String, id: LocalId },
-    /// `for (x …)` inside `with`, whose object may have the name.
-    AssignInWith { name: String },
+    /// `for (x …)` where the name has no binding: a member of an enclosing
+    /// `with` object, or a property of the global object.
+    AssignName { name: String },
     /// `for (x.y …)` / `for (x[k] …)` — member store each iteration.
     AssignMember { member: ast::MemberExpr },
     /// `for ([a, b] …)` with pre-existing targets — destructuring
@@ -117,12 +118,18 @@ pub(crate) fn predefine_for_head(
 
 fn assign_ident(ctx: &mut LoweringContext, name: String) -> ForHeadBinding {
     if !ctx.active_with_envs_for_ident(&name).is_empty() {
-        return ForHeadBinding::AssignInWith { name };
+        return ForHeadBinding::AssignName { name };
     }
-    let id = ctx
-        .lookup_local(&name)
-        .unwrap_or_else(|| ctx.define_sloppy_implicit_global(name.clone()));
-    ForHeadBinding::AssignLocal { name, id }
+    match ctx.lookup_local(&name) {
+        Some(id) => ForHeadBinding::AssignLocal { name, id },
+        // A plain assignment to a function or class name writes no binding, so
+        // the head keeps one of its own.
+        None if ctx.lookup_func(&name).is_some() || ctx.lookup_class(&name).is_some() => {
+            let id = ctx.define_sloppy_implicit_global(name.clone());
+            ForHeadBinding::AssignLocal { name, id }
+        }
+        None => ForHeadBinding::AssignName { name },
+    }
 }
 
 /// Phase B: build the per-iteration statements that bind/assign `source`
@@ -175,7 +182,7 @@ pub(crate) fn for_head_binding_stmts(
             let source = ctx.guard_store(*id, name, source, 0);
             Ok(vec![Stmt::Expr(Expr::LocalSet(*id, Box::new(source)))])
         }
-        ForHeadBinding::AssignInWith { name } => Ok(vec![Stmt::Expr(
+        ForHeadBinding::AssignName { name } => Ok(vec![Stmt::Expr(
             super::expr_assign::lower_ident_assignment(ctx, name.clone(), Box::new(source), 0)?,
         )]),
         ForHeadBinding::AssignMember { member } => {
