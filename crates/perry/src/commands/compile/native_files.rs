@@ -22,6 +22,14 @@ pub(crate) struct NativeFile {
     prefix: String,
 }
 
+/// Its module has no comparison that covers source positions, so no two are
+/// known to be equal.
+impl PartialEq for NativeFile {
+    fn eq(&self, _: &Self) -> bool {
+        false
+    }
+}
+
 /// The digest of the files as lowered.
 pub(crate) fn digest(files: &NativeFiles) -> reads::Digest {
     let files = files.iter().map(|(path, file)| {

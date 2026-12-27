@@ -865,7 +865,7 @@ pub enum StatepointReportFormat {
 }
 
 /// Information about a JavaScript module that will be interpreted at runtime
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct JsModule {
     /// Absolute path to the JS file
     pub path: PathBuf,
@@ -1661,6 +1661,8 @@ pub struct CompilationContext {
     /// What the passes over the finished program found in the session's last
     /// build, module by module.
     pub(crate) pass_results: Option<std::sync::Arc<super::pass_results::KeptPasses>>,
+    /// Which program the walks of a session came to.
+    pub(crate) walked: Option<super::collect_modules::record::Walked>,
     /// #5247 (CJS-wrap coordinate skew): for each CommonJS module rewritten by
     /// `cjs_wrap::wrap_commonjs_for_target`, the final wrapped source
     /// text plus the number of newline characters the injected wrapper prefix
@@ -1701,7 +1703,7 @@ pub struct CompilationContext {
 
 /// #5247 / #7036: source mapping for a CJS-wrapped module, used by debug
 /// locations and text opt reports. See `cjs_wrap_debug_sources`.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct CjsWrapDebugSource {
     /// The WRAPPED module source text (the injected-IIFE text perry parsed).
     /// Byte offsets on the HIR are in these coordinates, so codegen counts
@@ -2015,6 +2017,7 @@ impl CompilationContext {
             walk_records: None,
             unit_names: None,
             pass_results: None,
+            walked: None,
             cjs_wrap_debug_sources: HashMap::new(),
             cjs_require_diagnostics: true,
             debug_symbols: false,
@@ -2033,7 +2036,7 @@ impl CompilationContext {
 /// `source_path` and `package_dir` are compile-time inputs only; generated
 /// code and sidecar manifests use `logical_id` and `entry_relative` so build
 /// machine paths never enter an artifact or cache key.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct NativeAddonModule {
     pub logical_id: String,
     pub package: String,
@@ -2058,7 +2061,7 @@ pub struct NativeAddonModule {
 }
 
 /// External native library manifest parsed from package.json `perry.nativeLibrary` field
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct NativeLibraryManifest {
     /// Package module name (e.g., "@honeide/editor")
     pub module: String,
@@ -2080,7 +2083,7 @@ pub struct NativeLibraryManifest {
 }
 
 /// An FFI function declaration from a native library manifest
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct NativeFunctionDecl {
     pub name: String,
     pub params: Vec<perry_api_manifest::NativeAbiType>,
@@ -2108,7 +2111,7 @@ impl NativeBackend {
 /// Optional package metadata for backend-owned artifacts. This is
 /// intentionally descriptive: Perry packages and copies artifacts but
 /// does not create an app-level graphics API surface from this block.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct NativeBackendPackageMetadata {
     pub name: Option<String>,
     pub version: Option<String>,
@@ -2117,7 +2120,7 @@ pub struct NativeBackendPackageMetadata {
 
 /// Backend-specific packaging metadata nested under
 /// `perry.nativeLibrary.targets.<target>.backends.<backend>`.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct NativeBackendConfig {
     pub backend: NativeBackend,
     /// False means the backend is intentionally unavailable for this
@@ -2144,7 +2147,7 @@ pub struct NativeBackendConfig {
 }
 
 /// Target-specific native library build configuration
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct TargetNativeConfig {
     /// False means the package explicitly does not ship this target.
     /// Compile/link should skip it without treating missing crate/lib

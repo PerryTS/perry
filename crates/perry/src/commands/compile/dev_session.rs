@@ -177,6 +177,7 @@ impl KeptWalks {
             return collected;
         };
         self.summary = Some(records.summary());
+        ctx.walked = records.walked().filter(|_| collected.is_ok());
         let checked = match verify_requested() {
             true => records.texts.verified().and_then(|()| {
                 Self::compare(&records, collected.as_ref().err(), &mut collect, anew)
