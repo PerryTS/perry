@@ -156,6 +156,10 @@ pub fn map_cons(
             this,
         },
         New { call } => New { call: k(call) },
+        NewViewSpecies { call, view } => NewViewSpecies {
+            call: k(call),
+            view,
+        },
         NewProgram { call } => NewProgram { call: k(call) },
         FromArrayLike { dst } => FromArrayLike { dst: n(dst) },
         ReflectNew { call, new_target } => ReflectNew {
@@ -992,6 +996,7 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | Store { .. }
             | Call { .. }
             | New { .. }
+            | NewViewSpecies { .. }
             | NewProgram { .. }
             | FromArrayLike { .. }
             | ReflectNew { .. }

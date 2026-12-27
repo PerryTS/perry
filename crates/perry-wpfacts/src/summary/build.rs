@@ -591,7 +591,12 @@ fn key_birth_roots(
                 continue;
             }
             for &(h, ci) in ix.call_refs.get(&b).map(|v| v.as_slice()).unwrap_or(&[]) {
-                if own(h) && matches!(m.nodes[h as usize].cons[ci as usize], Cons::New { .. }) {
+                if own(h)
+                    && matches!(
+                        m.nodes[h as usize].cons[ci as usize],
+                        Cons::New { .. } | Cons::NewViewSpecies { .. }
+                    )
+                {
                     out.push(h);
                 }
             }

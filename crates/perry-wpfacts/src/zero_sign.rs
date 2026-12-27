@@ -277,6 +277,7 @@ fn classify(m: &Model, n: NodeId, c: &Cons, ruled: &mut Ruled) -> Use {
         | Cons::AddsKeys
         | Cons::Call { .. }
         | Cons::New { .. }
+        | Cons::NewViewSpecies { .. }
         | Cons::NewProgram { .. }
         | Cons::ReflectNew { .. }
         | Cons::ReflectNewTarget { .. }

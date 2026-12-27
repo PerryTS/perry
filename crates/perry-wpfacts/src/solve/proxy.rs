@@ -1745,6 +1745,10 @@ impl Model {
             Cons::New { call } | Cons::NewProgram { call } => {
                 self.proxy_construct(p, call, NO_NODE)
             }
+            Cons::NewViewSpecies { call, view } => {
+                let pt = self.tok(TokKind::Proxy(p));
+                self.view_species(call, view, pt);
+            }
             // Reflect.construct( p, args, newTarget ) (28.1.2):
             // p.[[Construct]]( args, newTarget ).
             Cons::ReflectNew { call, new_target } => self.proxy_construct(p, call, new_target),

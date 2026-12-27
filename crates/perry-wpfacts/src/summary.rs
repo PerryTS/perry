@@ -92,6 +92,9 @@ pub const MK_PROMISE_CAP: u8 = 16;
 /// The adder call of a collection constructor run with another new target
 /// (`builtins::new_target_collection_adder`).
 pub const MK_NEW_TARGET_ADDER: u8 = 17;
+/// The construct of a view's species that is no intrinsic typed-array
+/// constructor (`Cons::NewViewSpecies`); aux: the view's token.
+pub const MK_VIEW_SPECIES: u8 = 18;
 /// A closure context key for a closure whose captured cells are its
 /// creator's context's (`CAP_OUTER`): the creator's context id with this
 /// bit. Lexical contexts never set it (kinds stop at 7 << 28).
@@ -739,6 +742,7 @@ impl Model {
             | Cons::CallThis { call, .. }
             | Cons::NativeThis { call, .. }
             | Cons::New { call }
+            | Cons::NewViewSpecies { call, .. }
             | Cons::NewProgram { call }
             | Cons::ReflectNew { call, .. }
             | Cons::ReflectNewTarget { call, .. }

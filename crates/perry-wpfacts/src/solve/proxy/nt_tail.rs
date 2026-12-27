@@ -625,6 +625,7 @@ impl Model {
             Cons::Call { .. }
             | Cons::CallThis { .. }
             | Cons::New { .. }
+            | Cons::NewViewSpecies { .. }
             | Cons::NewProgram { .. }
             | Cons::ReflectNew { .. }
             | Cons::ReflectNewTarget { .. }

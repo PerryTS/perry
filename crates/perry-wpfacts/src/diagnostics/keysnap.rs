@@ -350,7 +350,11 @@ impl Model {
                         ..
                     } if Some(*a) == name_a => stores.push((n, *src, *site)),
                     Cons::Call { call } if Some(*call) == uc => callee.push((n, "Call".into())),
-                    Cons::New { call } | Cons::NewProgram { call } if Some(*call) == uc => {
+                    Cons::New { call }
+                    | Cons::NewViewSpecies { call, .. }
+                    | Cons::NewProgram { call }
+                        if Some(*call) == uc =>
+                    {
                         callee.push((n, "New".into()))
                     }
                     Cons::CallThis { call, this } if Some(*call) == uc => {

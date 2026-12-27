@@ -566,6 +566,15 @@ pub enum Cons {
     CallThis { call: CallId, this: Tok },
     /// The node is a `new` callee.
     New { call: CallId },
+    /// The node holds the species `subarray` constructs its result with
+    /// (ECMA-262 23.2.3.30 steps 14-19, TypedArraySpeciesCreate) for the
+    /// view `view`. An intrinsic typed-array constructor is `new` by
+    /// `call`, whose arguments stand for the view's internal slots: it
+    /// hands them to no program code. Every other value is constructed
+    /// with the list the clause gives, « buffer, beginByteOffset,
+    /// newLength », buffer the view's [[ViewedArrayBuffer]]
+    /// (`Model::view_species`).
+    NewViewSpecies { call: CallId, view: Tok },
     /// The node holds the constructor a built-in makes its result with
     /// (the `this` of `Array.from`/`Array.of`, an array's species): a
     /// program constructor (a class or function of the program's code) is
@@ -1963,6 +1972,7 @@ impl Cons {
             Cons::Call { .. } => "call",
             Cons::CallThis { .. } => "callthis",
             Cons::New { .. } => "new",
+            Cons::NewViewSpecies { .. } => "newviewspecies",
             Cons::NewProgram { .. } => "newprogram",
             Cons::FromArrayLike { .. } => "fromarraylike",
             Cons::ReflectNew { .. } => "reflectnew",
@@ -2290,6 +2300,7 @@ impl Cons {
             | Cons::Call { .. }
             | Cons::CallThis { .. }
             | Cons::New { .. }
+            | Cons::NewViewSpecies { .. }
             | Cons::NewProgram { .. }
             | Cons::FromArrayLike { .. }
             | Cons::ReflectNew { .. }
