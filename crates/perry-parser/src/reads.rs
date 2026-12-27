@@ -362,16 +362,33 @@ pub fn digest_of(value: &(impl Hash + ?Sized)) -> Digest {
 /// The digest of a value by its `Debug` text, which must not depend on the
 /// order of an unordered collection.
 pub fn digest_of_text(value: &(impl std::fmt::Debug + ?Sized)) -> Digest {
-    struct Feed(Sha256);
+    /// The text comes in pieces of a few bytes: hashed by the buffer.
+    struct Feed {
+        hash: Sha256,
+        text: String,
+    }
+    const BUFFER: usize = 4096;
     impl std::fmt::Write for Feed {
         fn write_str(&mut self, text: &str) -> std::fmt::Result {
-            self.0.update(text);
+            if self.text.len() + text.len() > BUFFER {
+                self.hash.update(&self.text);
+                self.text.clear();
+                if text.len() > BUFFER {
+                    self.hash.update(text);
+                    return Ok(());
+                }
+            }
+            self.text.push_str(text);
             Ok(())
         }
     }
-    let mut feed = Feed(Sha256::new());
+    let mut feed = Feed {
+        hash: Sha256::new(),
+        text: String::new(),
+    };
     let _ = std::fmt::Write::write_fmt(&mut feed, format_args!("{value:?}"));
-    feed.0.finalize().into()
+    feed.hash.update(&feed.text);
+    feed.hash.finalize().into()
 }
 
 fn content(bytes: &[u8]) -> Answer {

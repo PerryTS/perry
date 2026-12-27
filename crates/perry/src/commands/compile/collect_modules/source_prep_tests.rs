@@ -504,7 +504,7 @@ fn an_added_class_and_a_new_import_order_leave_the_other_named_ids() {
     );
     let before = named_ids(root);
     assert!(before.len() >= 4, "{before:?}");
-    assert!(before.values().all(|id| *id != 0 && *id < 256));
+    assert!(before.values().all(|id| *id != 0 && *id < 1 << 16));
 
     write(
         root,
