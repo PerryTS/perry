@@ -700,8 +700,8 @@ pub(super) fn never_negative_zero(ctx: &FnCtx<'_>, e: &Expr) -> bool {
             else_expr,
             ..
         } => never_negative_zero(ctx, then_expr) && never_negative_zero(ctx, else_expr),
-        Expr::MathMin(args) | Expr::MathMax(args) => {
-            args.iter().all(|a| never_negative_zero(ctx, a))
+        Expr::MathMin(_) | Expr::MathMax(_) => {
+            perry_hir::walker::all_expr_children(e, |child| never_negative_zero(ctx, child))
         }
         // An integer-kind element (an exact int32 here, so the inline lane).
         Expr::IndexGet {
@@ -1320,8 +1320,8 @@ fn evaluates_again(ctx: &FnCtx<'_>, e: &Expr) -> bool {
     match e {
         Expr::Integer(_) | Expr::Number(_) => true,
         Expr::LocalGet(_) => crate::type_analysis::is_numeric_expr(ctx, e),
-        Expr::Binary { left, right, .. } => {
-            evaluates_again(ctx, left) && evaluates_again(ctx, right)
+        Expr::Binary { .. } => {
+            perry_hir::walker::all_expr_children(e, |child| evaluates_again(ctx, child))
         }
         Expr::IndexGet {
             object,
