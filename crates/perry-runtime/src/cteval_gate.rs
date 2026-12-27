@@ -20,7 +20,7 @@
 
 use std::sync::atomic::Ordering;
 
-use crate::value::{POINTER_MASK, POINTER_TAG, STRING_TAG, TAG_MASK};
+use crate::value::{POINTER_MASK, POINTER_TAG};
 
 /// Info addresses of the builtins declared pure, sorted.
 static DECLARED: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());

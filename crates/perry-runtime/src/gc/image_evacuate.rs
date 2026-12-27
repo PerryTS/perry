@@ -63,7 +63,6 @@ fn forward_bits(evacuation: &RealmEvacuation, bits: u64) -> Option<u64> {
 /// Does `bits` (a tagged pointer or a raw pointer word) name a CTEVAL program
 /// cell (`value::addr_class::program_image`)?
 fn names_program_cell(bits: u64) -> bool {
-    let tag = bits & TAG_MASK;
     let addr = if bits >> 48 == 0 {
         bits as usize
     } else if crate::value::is_heap_ref_bits(bits) {
