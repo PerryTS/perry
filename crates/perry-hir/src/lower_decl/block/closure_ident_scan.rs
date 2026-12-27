@@ -360,7 +360,7 @@ fn body_declared_names(body: &[ast::Stmt], out: &mut HashSet<String>) {
     }
 }
 
-pub(super) fn cic_stmt(s: &ast::Stmt, in_cl: bool, out: &mut HashSet<String>) {
+pub(crate) fn cic_stmt(s: &ast::Stmt, in_cl: bool, out: &mut HashSet<String>) {
     s.visit_with(&mut ClosureRefs {
         in_cl,
         targets: false,
