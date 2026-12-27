@@ -347,7 +347,8 @@ pub(crate) fn atom(
 }
 
 /// A separate record keeps the program's colour when the linker chooses
-/// the runtime's atom definition for a declared global or prototype key.
+/// the runtime's atom definition of the key: a declared global or prototype
+/// key, or a name that the runtime's own objects use (`name`, `type`).
 /// Both records refer to the same spelling. The seed colours its canonical
 /// atom, and `@llvm.used` keeps the record through section collection.
 fn colour_record(llmod: &mut LlModule, strings: &mut StringPool, key: &str) {
@@ -1190,12 +1191,7 @@ pub(crate) fn emit_module_layouts(
     if is_entry_module {
         for key in layouts.colored.keys() {
             let _ = atom(llmod, strings, &mut atoms, key);
-            if perry_abi::realm_global_position(key).is_some()
-                || perry_abi::realm_own_member_slot(key).is_some()
-                || perry_abi::realm_constructor_member_slot(key).is_some()
-            {
-                colour_record(llmod, strings, key);
-            }
+            colour_record(llmod, strings, key);
         }
     }
     let sect = section(
