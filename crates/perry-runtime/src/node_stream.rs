@@ -626,6 +626,11 @@ unsafe extern "C" fn ns_emit_args(
     } else {
         std::slice::from_raw_parts(args, len)
     };
+    if let Some(result) =
+        crate::object::native_this_alias::on_client_request(this.as_f64(), "emit", args)
+    {
+        return result;
+    }
     let target = emitter_this_value(closure, this);
     match args.split_first() {
         Some((event, rest)) => event_emitter::emit_stream_event(target, *event, rest),

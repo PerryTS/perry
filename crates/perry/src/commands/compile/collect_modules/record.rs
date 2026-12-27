@@ -32,6 +32,7 @@ use super::super::dev_memory;
 use super::super::foreign_native_census;
 use super::super::types::CompilationContext;
 use super::inline_pool::Offer;
+use super::reexport_prune::scan::KeptTexts;
 use super::walk_config::WalkConfig;
 use super::walk_io::Contribution;
 use super::{ModuleDiscovery, PreparedModule};
@@ -235,8 +236,9 @@ pub(crate) struct WalkRecords {
     session: Vec<Entry>,
     /// The stages earlier builds recorded and this one did not reach yet.
     earlier: HashMap<StageKey, ModuleRecord>,
-    /// What the file system answers in this build.
-    files: Answers,
+    /// What the re-export scan read of files, and what the file system
+    /// answers in this build.
+    pub(crate) texts: KeptTexts,
     taken_over: usize,
     /// No module uses what another one found ([`Self::reference`]).
     apart: bool,
@@ -316,7 +318,7 @@ impl WalkRecords {
             None => Some("no record".to_owned()),
             Some(record) => record.moved(
                 ctx,
-                &mut self.files,
+                &mut self.texts.files,
                 self.walks.last(),
                 class_ids,
                 same_input,
@@ -371,6 +373,7 @@ pub(super) fn begin_walk(ctx: &mut CompilationContext) {
     let settings = settings(config);
     if let Some(records) = &mut ctx.walk_records {
         records.walks.push(settings);
+        records.texts.begin_walk(&ctx.parsed_defines);
     }
 }
 
@@ -531,7 +534,7 @@ pub(super) fn same_files(ctx: &mut CompilationContext, path: &Path) -> bool {
     let Some(record) = records.earlier.get(&key) else {
         return false;
     };
-    let files = &mut records.files;
+    let files = &mut records.texts.files;
     record.may_repeat(records.walks.last())
         && !first_of(
             &record.log,

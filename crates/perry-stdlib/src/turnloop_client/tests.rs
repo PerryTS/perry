@@ -11,7 +11,7 @@ use turnloop_http::client::{self as tlc, Acquire, PoolKey, RedirectMode};
 use turnloop_http::compression::StreamingDecoder;
 use turnloop_http::http1;
 
-use super::exchange;
+use super::{exchange, field_bytes};
 
 /// The ids this engine names turnloop handles with must not collide with the
 /// two handle registries that both run `[1, 0x40000)` — perry-ffi's (which
@@ -1168,4 +1168,32 @@ fn a_fetch_submits_its_signals_address_after_the_stream_allocation() {
         1,
         "an abort must find the request under the signal's current address"
     );
+}
+
+#[test]
+fn an_idle_connection_is_given_up_before_its_server_closes_it() {
+    let idle = |keep_alive: Option<&str>| {
+        exchange::idle_time(&http1::Head {
+            method: String::new(),
+            target: String::new(),
+            status: 200,
+            version: 1,
+            headers: keep_alive
+                .map(|value| http1::Header::new("keep-alive", value))
+                .into_iter()
+                .collect(),
+            keep_alive: true,
+        })
+    };
+    assert_eq!(idle(None), Some(Duration::from_secs(4)));
+    assert_eq!(idle(Some("max=3")), Some(Duration::from_secs(4)));
+    assert_eq!(idle(Some("timeout=5, max=3")), Some(Duration::from_secs(3)));
+    assert_eq!(idle(Some("timeout=2")), None);
+    assert_eq!(idle(Some("timeout=9000")), Some(Duration::from_secs(600)));
+}
+
+#[test]
+fn a_field_has_a_byte_for_each_character() {
+    assert_eq!(field_bytes("caf\u{e9}"), b"caf\xe9");
+    assert_eq!(field_bytes("\u{10a}"), "\u{10a}".as_bytes());
 }

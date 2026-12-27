@@ -139,8 +139,15 @@ pub(super) extern "C" fn ns_stream_abort_listener(
     let scope = crate::gc::RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(js_closure_get_capture_f64(closure, 0));
     let error = abort_error_of(js_closure_get_capture_f64(closure, 1));
-    destroy_stream(stream.get_nanbox_f64(), error);
+    abort_stream(stream.get_nanbox_f64(), error);
     f64::from_bits(TAG_UNDEFINED)
+}
+
+/// Destroy the stream of an aborted signal, through its own `destroy()` as in
+/// Node: that of a socket or an HTTP/2 stream closes more than the stream.
+pub(super) fn abort_stream(stream: f64, error: f64) {
+    // SAFETY: a live stream and one live argument; the call roots both.
+    unsafe { crate::runtime_state_key!(b"destroy").call_value(stream, &error, 1) };
 }
 
 pub(super) extern "C" fn ns_iter_to_array(

@@ -215,6 +215,23 @@ fn array_of<T>(items: &[T], value: impl Fn(&T) -> f64) -> f64 {
     headers::array(&items)
 }
 
+/// The callbacks to run for `event`, without the `once` ones from now on. For an
+/// event with more arguments than a `once` wrapper passes on.
+pub(super) fn take(handle: i64, event: &str) -> Vec<i64> {
+    let scope = TransientRootScope::enter();
+    let listeners = scope.root_addrs(&listeners_of(handle, event));
+    let targets: Vec<_> = listeners
+        .iter()
+        .map(|listener| scope.root_addr(original(listener.get())))
+        .collect();
+    for listener in &listeners {
+        if request::once_target(listener.get()).is_some() {
+            remove(handle, event, listener.get());
+        }
+    }
+    targets.iter().map(|target| target.get()).collect()
+}
+
 /// `emit()` by the program: a throw reaches it.
 fn emit_now(handle: i64, event: &str, args: &[f64]) -> bool {
     let scope = TransientRootScope::enter();

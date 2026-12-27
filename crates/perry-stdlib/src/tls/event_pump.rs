@@ -63,9 +63,11 @@ pub unsafe extern "C" fn js_tls_process_pending() -> i32 {
                 notify(id, &"listening".into(), &[]);
             }
             PendingTlsEvent::ServerSecureConnection(server_id, socket_id) => {
-                for name in ["secureConnection", "connection"] {
-                    notify(server_id, &name.into(), &[nanbox_handle(socket_id)]);
-                }
+                turnloop_server::announce(socket_id, || {
+                    for name in ["secureConnection", "connection"] {
+                        notify(server_id, &name.into(), &[nanbox_handle(socket_id)]);
+                    }
+                });
             }
             PendingTlsEvent::ServerClose(server_id) => {
                 notify(server_id, &"close".into(), &[]);

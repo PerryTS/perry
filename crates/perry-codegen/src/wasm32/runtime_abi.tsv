@@ -1953,7 +1953,6 @@ js_http_client_request_reused_socket	f64	i64
 js_http_client_request_set_keep_alive	f64	i64,f64,f64
 js_http_client_request_set_no_delay	f64	i64,f64
 js_http_client_request_socket	f64	i64
-js_http_client_request_standalone_new	i64	f64
 js_http_client_request_uncork	f64	i64
 js_http_client_request_writable_ended	f64	i64
 js_http_client_request_writable_finished	f64	i64

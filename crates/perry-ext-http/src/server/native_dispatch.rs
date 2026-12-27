@@ -89,7 +89,7 @@ unsafe fn client_overload(module: &str, method: &str, args: Args) -> i64 {
         let array = array.get();
         match (module, method) {
             ("http", "get") => crate::js_http_get_overload(array),
-            ("http", "request") => crate::js_http_request_overload(array),
+            ("http", "request" | "ClientRequest") => crate::js_http_request_overload(array),
             ("https", "get") => crate::js_https_get_overload(array),
             _ => crate::js_https_request_overload(array),
         }
@@ -226,13 +226,14 @@ pub unsafe extern "C" fn js_ext_http_native_dispatch(
                 let receiver = super::request_payload::construct_this(arg(0), arg(1));
                 (receiver.to_bits() & POINTER_MASK) as i64
             }
-            ("http" | "https", "get" | "request") => client_overload(module, method, args),
+            ("http" | "https", "get" | "request") | ("http", "ClientRequest") => {
+                client_overload(module, method, args)
+            }
             ("http", "Agent") => crate::js_http_agent_new(arg(0)),
             ("https", "Agent") => crate::js_https_agent_new(arg(0)),
             ("http" | "https", "#Agent.new") => {
                 crate::agent::js_agent_new_for_instance(arg(0), module == "https")
             }
-            ("http", "ClientRequest") => crate::js_http_client_request_standalone_new(arg(0)),
             ("http2", _) => create_server(module, method, args),
             _ => 0,
         };

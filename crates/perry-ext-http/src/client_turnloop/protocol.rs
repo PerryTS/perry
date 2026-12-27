@@ -436,12 +436,7 @@ fn process(conn: &mut Conn, fx: &mut Vec<Effect>) {
                     // are lowercase, as in Node (only `rawTrailers` keeps it).
                     ex.trailers = trailers
                         .into_iter()
-                        .map(|h| {
-                            (
-                                h.name.to_ascii_lowercase(),
-                                String::from_utf8_lossy(&h.value).into_owned(),
-                            )
-                        })
+                        .map(|h| (h.name.to_ascii_lowercase(), crate::latin1::decode(h.value)))
                         .collect();
                 }
             }
@@ -466,12 +461,7 @@ fn on_informational(conn: &mut Conn, head: http1::Head, reason: String, fx: &mut
 fn fields(head: &http1::Head) -> Vec<(String, String)> {
     head.headers
         .iter()
-        .map(|h| {
-            (
-                h.name.clone(),
-                String::from_utf8_lossy(&h.value).into_owned(),
-            )
-        })
+        .map(|h| (h.name.clone(), crate::latin1::decode(h.value.clone())))
         .collect()
 }
 
