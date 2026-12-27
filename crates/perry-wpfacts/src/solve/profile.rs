@@ -82,6 +82,11 @@ impl Model {
             "perry: wpfacts subset memo learnt={learnt} hits={hits} emptied={emptied} most={most} bytes<={}",
             most.next_power_of_two().max(4) * 8 / 7 * 17
         );
+        let [learnt, hits, emptied, most] = self.sets.offered_stats;
+        eprintln!(
+            "perry: wpfacts offered memo learnt={learnt} hits={hits} emptied={emptied} most={most} bytes<={}",
+            (most * 8 / 7).next_power_of_two().max(4) * 17
+        );
         let mut natives: Vec<_> = p.natives.iter().collect();
         natives.sort_by(|a, b| a.0.cmp(b.0));
         for (name, (runs, sites)) in natives {
