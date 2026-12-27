@@ -21,8 +21,9 @@ pub(in crate::derive) fn builtin_chain_plain(m: &Model, key: &str, a: Atom) -> b
 /// that is no array index and not `length`: an Array's [[Set]] is
 /// OrdinarySet and its [[DefineOwnProperty]] is OrdinaryDefineOwnProperty
 /// for such a key (10.4.2.1 step 3; the chain `Array.prototype` /
-/// `Object.prototype` has no setter for it, `builtin_chain_plain`), on an
-/// array never HARD, escaped or relinked and with no own accessor.
+/// `Object.prototype` has no setter for it, `builtin_chain_plain`; the
+/// array still has that chain, `birth_proto_kept`), on an array never HARD,
+/// escaped or relinked and with no own accessor.
 pub(in crate::derive) fn builtin_store_sets(m: &Model, t: Tok, key: &str, a: Atom) -> bool {
     let array = || {
         exact_array(m, t)
@@ -31,6 +32,7 @@ pub(in crate::derive) fn builtin_store_sets(m: &Model, t: Tok, key: &str, a: Ato
             && !m.is_escaped(t)
             && !m.hard.contains_key(&t)
             && !m.super_relink.contains(&t)
+            && m.birth_proto_kept(t)
             && !m.accessors.contains_key(&(t, a))
             && m.accessor_keys.get(&t).is_none_or(|k| !k.contains(&a))
     };

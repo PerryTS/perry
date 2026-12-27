@@ -891,6 +891,7 @@ fn generate<'a>(
     g.m.args_iterator_sabotage = cfg.sabotage.as_deref() == Some("argsiterator");
     g.m.match_indices_sabotage = cfg.sabotage.as_deref() == Some("nomatchindices");
     g.m.new_target_adder_sabotage = cfg.sabotage.as_deref() == Some("nonewtargetadder");
+    g.m.birth_proto_sabotage = cfg.sabotage.as_deref() == Some("nobirthproto");
     g.m.copy_holes_sabotage = cfg.sabotage.as_deref() == Some("copyholes");
     g.m.number_call_sabotage = cfg.sabotage.as_deref() == Some("numbercall");
     g.m.const_numbers = !cfg.no_const_numbers;

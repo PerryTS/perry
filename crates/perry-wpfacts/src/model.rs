@@ -3167,6 +3167,9 @@ pub struct Model {
     /// Sabotage `nonewtargetadder`: `Reflect.construct` of a collection with
     /// another new target calls no `set` / `add`.
     pub(crate) new_target_adder_sabotage: bool,
+    /// Sabotage `nobirthproto`: every builtin object counts as having the
+    /// prototype it was born with (`Model::birth_proto_kept`).
+    pub(crate) birth_proto_sabotage: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=copyholes`): a species
     /// result that keeps its receiver's indices takes none of its holes.
     pub copy_holes_sabotage: bool,

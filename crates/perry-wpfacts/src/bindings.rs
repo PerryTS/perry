@@ -1084,7 +1084,8 @@ fn element_read(
         let TokKind::Obj(tm, _) = m.toks[t as usize] else {
             return None;
         };
-        if owner_metadata_written(m, tm) {
+        // Past the end, and at a hole, the read goes up the chain.
+        if owner_metadata_written(m, tm) || !m.birth_proto_kept(t) {
             return None;
         }
     }
@@ -1345,6 +1346,7 @@ pub(crate) fn arr_rep_beside(m: &Model, nodes: &[NodeId], ignored: u16) -> Optio
             if m.foreign.contains_key(&tm)
                 || m.is_escaped(t)
                 || m.hard.contains_key(&t)
+                || !m.birth_proto_kept(t)
                 || owner_metadata_written(m, tm)
             {
                 return None;
