@@ -362,6 +362,8 @@ mod call_return_array_index_tests;
 #[cfg(test)]
 mod call_spread_rooting_tests;
 #[cfg(test)]
+mod constant_key_store_tests;
+#[cfg(test)]
 mod issue7628_rooting_tests;
 #[cfg(test)]
 mod readonly_collection_tests;

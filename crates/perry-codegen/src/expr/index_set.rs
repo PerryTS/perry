@@ -1806,11 +1806,12 @@ fn lower_unguarded(
                 // `o["k"] += v`) reach here as `IndexSet`. The receiver is
                 // evaluated once and rooted across the value
                 // (`property_set::lower_static_key_store`).
+                let value = super::proxy_reflect::value_after_static_key(ctx, index, value);
                 return super::property_set::lower_put_value_property_set_by_name(
                     ctx,
                     object,
                     &property,
-                    value,
+                    &value,
                     assignment_strict,
                 );
             }
