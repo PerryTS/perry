@@ -1,34 +1,22 @@
 // `NativeMemory.fillU32` converts its value before it writes. The conversion can
-// collect garbage, or give the bytes of the view to another buffer.
+// give the bytes of the view to another buffer, which the fill leaves alone.
 // Node has no NativeMemory: the ReferenceError there selects a stand-in.
-const fillWords = (buffer: ArrayBuffer, value: any) => {
+const fillWords = (view: Uint32Array, value: any) => {
   try {
-    // Only the call holds the view.
-    NativeMemory.fillU32(new Uint32Array(buffer), value)
+    NativeMemory.fillU32(view, value)
   } catch (error) {
     if (!(error instanceof ReferenceError)) throw error
-    const view = new Uint32Array(buffer)
     const word = Number(value)
     if (view.length) view.fill(word)
   }
 }
-const count = (buffer: ArrayBuffer, word: number) => new Uint32Array(buffer).filter((found) => found === word).length
-
-let kept: unknown[] = []
-const allocate = () => {
-  for (let i = 0; i < 5000; i++) {
-    const item = { index: i, text: `item ${i}`, list: [i, i + 1] }
-    if (i % 100 === 0) kept.push(item)
+for (const words of [4, 8192]) {
+  for (const offset of [0, 8]) {
+    const source = new ArrayBuffer(words * 4)
+    const view = new Uint32Array(source, offset)
+    let moved = new ArrayBuffer(0)
+    fillWords(view, { valueOf() { moved = (source as any).transfer(); return 7 } })
+    const written = new Uint32Array(moved).filter((word) => word === 7).length
+    console.log(words, offset, view.length, moved.byteLength / 4, written)
   }
 }
-for (const words of [4, 8192]) {
-  const buffer = new ArrayBuffer(words * 4)
-  fillWords(buffer, { valueOf() { allocate(); return 7 } })
-  console.log('collects', words, count(buffer, 7))
-
-  const source = new ArrayBuffer(words * 4)
-  let moved = new ArrayBuffer(0)
-  fillWords(source, { valueOf() { moved = (source as any).transfer(); allocate(); return 7 } })
-  console.log('transfers', words, source.byteLength, moved.byteLength / 4, count(moved, 7))
-}
-console.log(kept.length)

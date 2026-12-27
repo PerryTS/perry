@@ -456,7 +456,7 @@ fn native_memory_fill_leaves_the_buffer_that_took_the_bytes_alone() {
     let view = crate::typedarray_view::js_typed_array_view(
         crate::typedarray::KIND_UINT32 as i32,
         crate::value::js_nanbox_pointer(buf as i64),
-        0.0,
+        16.0,
         f64::from_bits(crate::value::TAG_UNDEFINED),
     );
     MUTATED_CELL.with(|c| c.set(buf));
@@ -474,6 +474,57 @@ fn native_memory_fill_leaves_the_buffer_that_took_the_bytes_alone() {
     assert_eq!(after, before, "the transfer must move the bytes");
     let words = unsafe { std::slice::from_raw_parts(after as *const u32, 2048) };
     assert!(words.iter().all(|&word| word == 0));
+}
+
+#[test]
+fn a_native_arena_disposed_in_the_conversion_is_a_type_error() {
+    // Every access through a view of a disposed arena throws: a search does not
+    // answer -1, and a fill does not end as if it had nothing to write.
+    let _lock = crate::gc::global_side_table_test_lock();
+    let scope = RuntimeHandleScope::new();
+    let operand = value_with_mutating_value_of(&scope);
+    let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+    type Run = fn(*const crate::array::ArrayHeader, f64, f64);
+    let runs: [(&str, Run); 4] = [
+        ("indexOf", |view, needle, from| {
+            crate::array::js_array_indexOf_jsvalue(view, needle, from, 1);
+        }),
+        ("lastIndexOf", |view, needle, from| {
+            crate::array::js_array_last_index_of_jsvalue(view, needle, from, 1);
+        }),
+        ("includes", |view, needle, from| {
+            crate::array::js_array_includes_jsvalue(view, needle, from, 1);
+        }),
+        ("fillU32", |view, _, value| {
+            crate::typedarray::js_native_memory_fill_u32(view as u64, value);
+        }),
+    ];
+    for (name, run) in runs {
+        let owner = crate::native_arena::js_native_arena_alloc(64);
+        let view = crate::native_arena::js_native_arena_view(
+            owner as u64,
+            crate::typedarray::KIND_UINT32 as i32,
+            4,
+            12,
+        );
+        MUTATED_CELL.with(|c| c.set(owner as usize));
+        MUTATE_ON_VALUE_OF.with(|m| {
+            m.set(Some(|| {
+                crate::native_arena::js_native_arena_dispose(MUTATED_CELL.with(Cell::get) as u64)
+            }))
+        });
+        let error = crate::exception::catch_js_throw(|| {
+            run(view.cast(), undefined, operand.get_nanbox_f64())
+        })
+        .expect_err(name);
+        MUTATE_ON_VALUE_OF.with(|m| m.set(None));
+        let error = crate::value::js_nanbox_get_pointer(error) as *const crate::error::ErrorHeader;
+        assert_eq!(
+            unsafe { (*error).error_kind },
+            crate::error::ERROR_KIND_TYPE_ERROR,
+            "{name}"
+        );
+    }
 }
 
 #[test]

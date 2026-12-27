@@ -171,14 +171,18 @@ pub(crate) fn typed_array_length_or_throw(val: f64) -> u32 {
     integer as u32
 }
 
+/// The bytes of a view's elements now. The length is read before an address is
+/// made: a view of a detached buffer has no bytes to point at. A view of a
+/// disposed native arena throws.
 unsafe fn typed_array_raw_bytes(ta: *const TypedArrayHeader) -> (*const u8, usize) {
-    let data = data_ptr(ta);
+    crate::native_arena::validate_view_alive(crate::native_arena::native_view_from_typed_array(ta));
     let len = (crate::typedarray::element_length(ta) as usize).saturating_mul(
         crate::typedarray::elem_size_for_kind(crate::typedarray::element_kind(ta)) as usize,
     );
     if len == 0 {
         return (ptr::NonNull::<u8>::dangling().as_ptr(), 0);
     }
+    let data = data_ptr(ta);
     if data.is_null() {
         throw_type_error(b"Expected typed array");
     }
@@ -186,17 +190,8 @@ unsafe fn typed_array_raw_bytes(ta: *const TypedArrayHeader) -> (*const u8, usiz
 }
 
 unsafe fn typed_array_raw_bytes_mut(ta: *mut TypedArrayHeader) -> (*mut u8, usize) {
-    let data = data_ptr_mut(ta);
-    let len = (crate::typedarray::element_length(ta) as usize).saturating_mul(
-        crate::typedarray::elem_size_for_kind(crate::typedarray::element_kind(ta)) as usize,
-    );
-    if len == 0 {
-        return (ptr::NonNull::<u8>::dangling().as_ptr(), 0);
-    }
-    if data.is_null() {
-        throw_type_error(b"Expected typed array");
-    }
-    (data, len)
+    let (data, len) = typed_array_raw_bytes(ta);
+    (data.cast_mut(), len)
 }
 
 unsafe fn native_memory_copy_src_bytes(raw: u64) -> (*const u8, usize) {
