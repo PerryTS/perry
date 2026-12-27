@@ -782,6 +782,10 @@ impl Scanner<'_> {
     }
 
     fn record_member_target(&mut self, m: &ast::MemberExpr) {
+        // `o.#x = v` names no property.
+        if matches!(m.prop, ast::MemberProp::PrivateName(_)) {
+            return;
+        }
         let key = static_member_name(&m.prop).or_else(|| well_known_symbol_key(&m.prop));
         if let (None, ast::MemberProp::Computed(c)) = (&key, &m.prop) {
             if let Some(kind) = self.symbol_key(&c.expr) {
@@ -951,6 +955,9 @@ impl Visit for Scanner<'_> {
     }
 
     fn visit_member_expr(&mut self, m: &ast::MemberExpr) {
+        if matches!(m.prop, ast::MemberProp::PrivateName(_)) {
+            return m.visit_children_with(self);
+        }
         // Taking a descriptor-producing builtin as a value is enough: a
         // call through any alias can install indexed accessors later.
         if matches!(

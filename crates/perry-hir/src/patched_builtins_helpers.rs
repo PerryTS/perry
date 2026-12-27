@@ -315,6 +315,10 @@ impl Collector<'_> {
     }
 
     fn store_member(&mut self, m: &ast::MemberExpr) {
+        // `o.#x = v` names no property.
+        if matches!(m.prop, ast::MemberProp::PrivateName(_)) {
+            return;
+        }
         self.store(&m.obj, |c, depth| match &m.prop {
             ast::MemberProp::Computed(k) => c.value(&k.expr, Some(depth)),
             prop => static_member_name(prop).map_or(Value::Unknown, Value::Text),
