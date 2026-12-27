@@ -201,6 +201,33 @@ fn native_browser_fetch_family_selects_no_stdlib() {
     }
 }
 
+/// A name of the fetch family that the program binds itself, a member called
+/// `fetch` and the word in a string are not the globals of perry-stdlib.
+#[test]
+fn names_of_the_fetch_family_bound_by_the_program_select_no_stdlib() {
+    let selected: Vec<&str> = [
+        "class Headers { n = 1 } export const h = new Headers();",
+        "import { Headers } from './headers.ts'; export const h = new Headers();",
+        "import { Response } from './m.ts'; export const r = new Response('x');",
+        "import { Response } from './m.ts'; export function f(x: unknown) { return x instanceof Response; }",
+        "import { Request } from './m.ts'; export class R extends Request {}",
+        "import { Response } from './m.ts'; export const r = Response.json(1);",
+        "import { Blob, File, FormData } from './m.ts'; export const v = [new Blob([]), new File([], 'a'), new FormData()];",
+        "import type { Response } from './m.ts'; export function f(r: Response) { return r.status; }",
+        "import type { Response } from './m.ts'; export interface Net { fetch(input: string): Promise<Response>; }",
+        "export function f(hal: { net: { fetch(u: string): Promise<unknown> } }) { return hal.net.fetch('u'); }",
+        "export const net = { fetch(u: string) { return u; } }; net.fetch('x');",
+        "console.log('fetch', 'Headers');",
+    ]
+    .into_iter()
+    .filter(|source| {
+        let ctx = detect_for_source(source);
+        ctx.uses_fetch || ctx.needs_stdlib
+    })
+    .collect();
+    assert!(selected.is_empty(), "{selected:#?}");
+}
+
 /// A native-browser program reads every global from the host realm:
 /// `new Blob()`, `x instanceof File`, `BroadcastChannel`, `crypto` and the
 /// Web Streams constructors select no perry-stdlib feature.
