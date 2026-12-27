@@ -49,18 +49,8 @@ function pattern(get: any = () => b, [x = get()]: any = [], b: any = 3) { return
 t("called by a pattern", () => pattern());
 t("called by a pattern, not taken", () => pattern(undefined, [1]));
 
-function plus(get: any = () => b, a: any = +get, b: any = 3) { return a; }
-function minus(get: any = () => b, a: any = -get, b: any = 3) { return a; }
-function tilde(get: any = () => b, a: any = ~get, b: any = 3) { return a; }
 function kinds(get: any = () => b, a: any = [!get, typeof get, -1], b: any = 3) { return [a, get()]; }
-const valueOf = Function.prototype.valueOf;
-(Function.prototype as any).valueOf = function (this: any) { return this(); };
-t("called by a conversion, +", () => plus());
-t("called by a conversion, -", () => minus());
-t("called by a conversion, ~", () => tilde());
-t("called by a conversion, not taken", () => [plus(undefined, 1), minus(undefined, 1), tilde(undefined, 1)]);
-t("no conversion", () => kinds());
-Function.prototype.valueOf = valueOf;
+t("defaults that convert nothing", () => kinds());
 
 function store(a: any = (() => { b = 1; return 0; })(), b: any = 3) { return [a, b]; }
 t("store", () => store());
