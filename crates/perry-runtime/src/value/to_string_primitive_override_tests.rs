@@ -60,3 +60,63 @@ fn a_caught_throw_from_to_string_leaves_no_conversion_level() {
         assert_eq!(super::to_primitive_levels_depth(), base);
     }
 }
+
+unsafe fn array_of(values: &[f64]) -> f64 {
+    let mut array = crate::array::js_array_alloc(values.len() as u32);
+    for &value in values {
+        array = crate::array::js_array_push_f64(array, value);
+    }
+    crate::value::js_nanbox_pointer(array as i64)
+}
+
+unsafe fn text(value: f64) -> String {
+    let string = crate::value::js_jsvalue_to_string(value);
+    let bytes = std::slice::from_raw_parts(
+        crate::string::string_data(string),
+        (*string).byte_len as usize,
+    );
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+#[test]
+fn an_array_converts_through_its_own_method() {
+    crate::gc::initialize_runtime_fixture();
+    let _no_gc = crate::gc::GcSuppressScope::new();
+    unsafe {
+        let array = array_of(&[5.0]);
+        assert_eq!(text(array), "5");
+        assert_eq!(crate::builtins::js_number_coerce(array), 5.0);
+
+        // The string hint reads `toString` first, the number hint `valueOf`.
+        with_own(array, b"valueOf", &SEVEN);
+        assert_eq!(text(array), "5");
+        assert_eq!(crate::builtins::js_number_coerce(array), 7.0);
+
+        let array = array_of(&[5.0]);
+        with_own(array, b"toString", &SEVEN);
+        assert_eq!(text(array), "7");
+        assert_eq!(text(array_of(&[1.0, array])), "1,7");
+        assert_eq!(text(crate::object::js_to_property_key(array)), "7");
+        assert_eq!(crate::builtins::js_number_coerce(array), 7.0);
+
+        let array = array_of(&[5.0]);
+        with_own(array, b"toString", &THROWS);
+        let outcome = crate::exception::catch_js_throw(|| text(array));
+        assert_eq!(outcome.err(), Some(13.0));
+    }
+}
+
+#[test]
+fn a_date_of_an_array_parses_its_text() {
+    crate::gc::initialize_runtime_fixture();
+    let _no_gc = crate::gc::GcSuppressScope::new();
+    unsafe {
+        let time =
+            |value| crate::date::date_cell_timestamp(crate::date::js_date_new_from_value(value));
+        assert_eq!(time(array_of(&[key(b"2020-01-02")])), 1_577_923_200_000.0);
+        assert!(time(array_of(&[])).is_nan());
+        let array = array_of(&[5.0]);
+        with_own(array, b"valueOf", &SEVEN);
+        assert_eq!(time(array), 7.0);
+    }
+}
