@@ -1,0 +1,1 @@
+A class that extends `Readable` keeps its stream methods (`resume`, `on`, `pipe`) and is an instance of `Readable` when the program made an `fs` stat before: `Stats` no longer has the internal class id of a stream. A lock of `worker_threads` is no longer an instance of `WASI`.

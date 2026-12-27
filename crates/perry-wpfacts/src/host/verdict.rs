@@ -99,10 +99,11 @@ pub(crate) fn site(
         // The chain from the receiver to the holder: each node unwritten.
         // A host instance (a birth's object) is no declaration of its own:
         // its own fields are `t`'s and its declaration `s` is its
-        // prototype's, whose node is that prototype's token. A singleton,
+        // prototype's, whose node is that prototype's token, while it keeps
+        // the prototype it was born with. A singleton,
         // a host prototype and the global object are their declaration.
         let instance = instance(m, t);
-        if instance && !own_free(m, t, a) {
+        if instance && !(own_free(m, t, a) && m.birth_proto_kept(t)) {
             return None;
         }
         // HOSTINDEX: an indexed or named property may answer instead.

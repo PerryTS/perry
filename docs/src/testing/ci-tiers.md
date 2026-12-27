@@ -388,7 +388,7 @@ the baseline. Re-baseline with `scripts/test262_ratchet.py --update <reports>`.
 
 The **CI** Actions workflow defaults to `suite=core`, preserving the tiered `pr-gate`, `main-gate`, and `full-suite-gate`. Select `suite=coverage`, `suite=security-audit`, or another auxiliary ID to run that nested workflow independently; `suite=all` adds all auxiliary workflows to core CI. The `tier` selector continues to control core CI.
 
-The Actions sidebar has seven repository workflows. GitHub also registers four independent entries for Dependabot Updates, Dependency Graph, Copilot, and Pages, making eleven entries once retired workflow history is cleaned up.
+The Actions sidebar has eight repository workflows. GitHub also registers four independent entries for Dependabot Updates, Dependency Graph, Copilot, and Pages, making twelve entries once retired workflow history is cleaned up.
 
 | Workflow | Categories and suite selection |
 | --- | --- |
@@ -397,6 +397,7 @@ The Actions sidebar has seven repository workflows. GitHub also registers four i
 | **GC** | Six collector suites; choose an individual suite or `suite=all` |
 | **Repository** (`maintenance.yml`) | Documentation and repository maintenance; defaults to offline `suite=validate`; select `suite=docs-check` for docs checks or `suite=docs` for deployment. Every 30 minutes `auto-label` adds `platform:`, `area:` and `type:` labels to new issues and PRs (`scripts/auto_label.py`) |
 | **Publish to npm / GitHub Release** | Compiler packages, platform archives, and GitHub releases |
+| **Repeat release jobs without a runner** (`release-retry.yml`) | Repeats the jobs of a nightly release that GitHub gave no runner to; see [Releasing Perry](../contributing/releasing.md#nightly-jobs-without-a-runner) |
 | **Publish to npm / @perryts/hono-server** | Independent adapter package publication |
 | **Publish to npm / @perryts/native** | Publication of `packages/perry-native` from a `perry-native-v*` tag |
 

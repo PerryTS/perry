@@ -1989,10 +1989,19 @@ impl Model {
         toks: crate::solve::Tokens<'_>,
     ) -> Vec<Tok> {
         let mut rest = Vec::new();
-        let mut routed = false;
+        // Every rule of `n` is applied to each object of `n`, so a rule of
+        // a key node that has a side node is the side node's as well.
+        let mut routed = self.objkey_routed(n);
+        let whole = toks.len() == self.nodes[n as usize].pts.len();
+        let (mut general, mut open) = (None, Vec::new());
         for &t in toks {
             if self.objkey_done.contains(&(n, t)) {
                 routed = true;
+                continue;
+            }
+            if self.objkey_never(t) {
+                general = Some(t);
+                rest.push(t);
                 continue;
             }
             match self.object_tag_chain_of(t, true) {
@@ -2024,14 +2033,98 @@ impl Model {
                     }
                     routed = true;
                 }
-                None => rest.push(t),
+                None => {
+                    open.push(t);
+                    rest.push(t);
+                }
             }
+        }
+        if whole {
+            let set = self.nodes[n as usize].pts.set_id();
+            self.objkey_memo.insert(
+                n,
+                crate::model::ObjKeyMemo {
+                    len: toks.len() as u32,
+                    set,
+                    general,
+                    open,
+                },
+            );
         }
         if routed {
             let k = self.objkey_node[&n];
             self.cons(k, *c);
         }
         rest
+    }
+
+    /// Key node `n` has a side node (rule R-KEY-OBJECT).
+    pub(crate) fn objkey_routed(&self, n: NodeId) -> bool {
+        !matches!(self.key_replay_sabotage, 1 | 3) && self.objkey_node.contains_key(&n)
+    }
+
+    /// `t` is never the side node's key object (`object_tag_chain_of` with
+    /// `key` is `None` for it from now on): ⊤, a marker, no ordinary
+    /// program object, or itself escaped, hardened, relinked or opened.
+    /// Each of these only ever becomes true.
+    fn objkey_never(&self, t: Tok) -> bool {
+        if t == TOP || self.is_marker(t) {
+            return true;
+        }
+        let ordinary = match self.toks[t as usize] {
+            TokKind::Obj(tm, _) => matches!(
+                self.tmpls[tm as usize].kind,
+                TmplKind::Class { .. }
+                    | TmplKind::Lit { .. }
+                    | TmplKind::FnInst { .. }
+                    | TmplKind::ObjCreate { .. }
+            ),
+            _ => false,
+        };
+        !ordinary
+            || self.is_escaped(t)
+            || self.hard.contains_key(&t)
+            || self.super_relink.contains(&t)
+            || self.objkey_open.contains(&t)
+    }
+
+    /// Rule KEY-REPLAY (ECMA-262 7.1.19 ToPropertyKey): the replay of a
+    /// computed read's key rule (`Cons::IdxKey`) on key node `n`. The rule
+    /// reads of its key objects only whether there is one that may be any
+    /// key (`apply_idx_key`: every use of the tokens is "none or some"),
+    /// and R-KEY-OBJECT (`key_objects`) takes the others to the side node,
+    /// a pair (key node, object) once and for good. So a replay on a set
+    /// that was looked at whole needs one object that is surely any key
+    /// (`objkey_never`), the objects whose chain decided so far (looked at
+    /// again, as before), and the side node; the objects of the side node
+    /// are not walked again. A key node whose set changed since is replayed
+    /// in full. `PERRY_FACTS_SABOTAGE=keyreplay`: every replay in full.
+    pub(crate) fn key_replay_memo(&mut self, n: NodeId, c: &Cons, toks: &mut Vec<Tok>) -> bool {
+        if self.key_replay_sabotage == 1
+            || !matches!(c, Cons::IdxKey { .. })
+            || !c.converts_key_at(n)
+            || self.key_object_sabotage
+            || self.to_prim_ret_nodes.contains(&n)
+        {
+            return false;
+        }
+        let pts = &self.nodes[n as usize].pts;
+        let Some(m) = self.objkey_memo.get(&n) else {
+            return false;
+        };
+        let same = m.len as usize == pts.len() && m.set == pts.set_id();
+        if !same && self.key_replay_sabotage != 5 {
+            return false;
+        }
+        if self.key_replay_sabotage != 2 {
+            toks.extend(m.general);
+        }
+        if self.key_replay_sabotage != 4 {
+            toks.extend_from_slice(&m.open);
+        }
+        toks.sort_unstable();
+        self.key_replays += 1;
+        true
     }
 
     /// Rule R-KEY-OBJECT: ToPropertyKey of object `t` may be any key: every
@@ -3200,6 +3293,9 @@ impl Model {
         let mut out: Vec<Atom> = Vec::new();
         let mut past = PastLimit::default();
         for a in left.iter().copied() {
+            if self.stopped() {
+                break;
+            }
             // Rule PREFIX-AND-FREE: `p X s + r` starts with `p`, followed by
             // `X s` and ToString(r): with each part of r known, `p X (s t)`
             // (an empty `s` or one (E, s)), `p (X s) t` or `p (X s Y) s2`

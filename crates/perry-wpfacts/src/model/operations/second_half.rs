@@ -435,6 +435,9 @@ impl Model {
         }
         let fresh = self.marker_top[w] & (1 << (t & 63)) == 0;
         self.marker_top[w] |= 1 << (t & 63);
+        if fresh {
+            self.later_changed();
+        }
         if fresh && self.stop_top.is_some() {
             self.top_marker_created(t, why, std::panic::Location::caller());
         }

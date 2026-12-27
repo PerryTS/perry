@@ -231,6 +231,7 @@ pub(crate) fn collect(
                                     && !m.is_escaped(t)
                                     && !m.foreign.contains_key(&tm)
                                     && !owner_metadata_written(m, tm)
+                                    && m.birth_proto_kept(t)
                             }
                             _ => false,
                         })

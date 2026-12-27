@@ -642,6 +642,7 @@ counts the type errors an annotation adds to the file.
 | `--fast-math` | Permit floating-point reassociation; see [Fast-math](fast-math.md). |
 | `--facts production\|off\|dev` | Choose the normal analysis (default), skip analysis or stop at the first unknown value. See [Whole-program analysis](whole-program-analysis.md). |
 | `--facts-budget <UNITS\|unlimited>` | Set a work budget (default: unlimited). Zero also means unlimited. |
+| `--facts-memory <GB\|unlimited>` | The memory the compiler may hold during the whole-program analysis (default: half of the computer's or container's memory). Past it the program is built without the analysis. See [Whole-program analysis](whole-program-analysis.md#the-memory-limit). |
 | `--facts-stop-at <N>` | In dev mode, stop at unknown number N (default 1). |
 | `--facts-list-unknown` | In dev mode, list all unknown values and continue. |
 | `--fp-contract off\|on\|fast` | Control fused multiply-add contraction separately from reassociation. |
@@ -707,6 +708,7 @@ shrink less, proportionally.
 | `RUST_LOG` | Debug logging level (`debug`, `info`, `trace`) |
 | `PERRY_FACTS_MODE` | Same modes as `--facts`. The flag takes precedence. |
 | `PERRY_FACTS_MAX_WORK` | The whole-program analysis's work budget, same as `--facts-budget` (0 = unlimited; the flag wins) |
+| `PERRY_FACTS_MAX_MEMORY` | The memory limit of the whole-program analysis in gigabytes, same as `--facts-memory` (0 = unlimited; the flag wins) |
 | `PERRY_PROGRAM_FACTS=0` | No whole-program analysis, same as `--facts off` |
 | `PERRY_OPT_REPORT` | `1`/`text` or `json` — same as `--opt-report[=json]`, for driving the report from an environment where adding a flag is awkward |
 

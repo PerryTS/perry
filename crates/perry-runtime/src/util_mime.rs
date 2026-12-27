@@ -11,8 +11,8 @@ use crate::value::{bool_value, js_jsvalue_to_string, js_nanbox_pointer, JSValue}
 use crate::{ArrayHeader, StringHeader};
 use std::sync::Once;
 
-pub const CLASS_ID_MIME_TYPE: u32 = 0xFFFF_00C0;
-pub const CLASS_ID_MIME_PARAMS: u32 = 0xFFFF_00C1;
+pub const CLASS_ID_MIME_TYPE: u32 = 0xFFFF_0095;
+pub const CLASS_ID_MIME_PARAMS: u32 = 0xFFFF_0096;
 
 const MIME_TYPE_TYPE: u32 = 0;
 const MIME_TYPE_SUBTYPE: u32 = 1;
