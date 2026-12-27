@@ -1,8 +1,17 @@
 // What `files.ts` does, written in C.
+#define _GNU_SOURCE
+#include <errno.h>
 #include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <unistd.h>
+
+#ifndef F_FULLFSYNC
+#define F_FULLFSYNC -1
+#endif
+#ifdef __APPLE__
+int fdatasync(int fd); // in the library, but not in the headers
+#endif
 
 static uint32_t next(uint32_t x) {
   x ^= x << 13;
@@ -78,14 +87,66 @@ static int failures(const char *path) {
   return all;
 }
 
+static int reasons(const char *path, const char *other) {
+  int fd = open(path, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
+  if (fd < 0) return -1;
+  int all = 0;
+  if (open(path, O_WRONLY | O_CREAT | O_EXCL, 0644) == -1) all = errno;
+  if (open(other, O_RDONLY, 0) == -1) all = all * 100 + errno;
+  if (rename(other, path) == -1) all = all * 100 + errno;
+  if (fdatasync(-1) == -1) all = all * 10 + errno;
+  if (fsync(-1) == -1) all = all * 10 + errno;
+  if (close(-1) == -1) all = all * 10 + errno;
+  close(fd);
+  unlink(path);
+  return all;
+}
+
+static int flags_and_names(const char *path, const char *other) {
+  uint8_t bytes[8];
+  for (int i = 0; i < 8; i++) bytes[i] = (uint8_t)(i + 1);
+  int all = 0;
+  int first = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+  all += (int)write(first, bytes, 8);
+  close(first);
+  int end = open(path, O_WRONLY | O_APPEND | O_DSYNC, 0);
+  all += (int)write(end, bytes, 3) * 10;
+  close(end);
+  int both = open(path, O_RDWR | O_SYNC, 0);
+  all += (int)pread(both, bytes, 8, 6) * 100;
+  all += bytes[2] * 1000;
+  all += (fdatasync(both) + 1) * 10000;
+  close(both);
+  all += (rename(path, other) + 1) * 100000;
+  if (open(path, O_RDONLY, 0) == -1) all += 1000000;
+  int cut = open(other, O_RDWR | O_TRUNC, 0);
+  all += (int)read(cut, bytes, 8) + 10000000;
+  close(cut);
+  unlink(other);
+  return all;
+}
+
+static int full_sync(const char *path) {
+  int fd = creat(path, 0644);
+  int why = fcntl(fd, F_FULLFSYNC, 0) == 0 ? 1 : errno;
+  close(fd);
+  unlink(path);
+  return why;
+}
+
 int main(int argc, char **argv) {
   if (argc < 2) return 2;
-  static char path[4096];
+  static char path[4096], other[4096];
   snprintf(path, sizeof path, "%s/scratch.bin", argv[1]);
+  snprintf(other, sizeof other, "%s/scratch.bix", argv[1]);
   printf("%u %u %u\n", write_and_sum(path, 3, 12345), write_and_sum(path, 0, 1),
          write_and_sum(path, 17, 4000000000u));
   printf("%u\n", read_over(path));
   printf("%.0f\n", resize(path));
   printf("%d\n", failures(path));
+  printf("%d\n", reasons(path, other));
+  printf("%d\n", flags_and_names(path, other));
+  int synced = full_sync(path);
+  printf("%s\n", synced == 1 || synced == 22 ? "true" : "false");
   return 0;
 }

@@ -178,7 +178,7 @@ pub(super) fn register(
                 ));
             }
             if let Some(members) = exported_enums.get(&key) {
-                imported_enums.push((local.clone(), members.clone()));
+                imported_enums.add(&local, members);
             }
         }
     }

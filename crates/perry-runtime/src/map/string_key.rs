@@ -17,8 +17,7 @@
 
 use super::{jsvalue_eq, string_view_from_bits};
 use crate::value::{
-    POINTER_TAG, SHORT_STRING_DATA_MASK, SHORT_STRING_LEN_MASK, SHORT_STRING_LEN_SHIFT,
-    SHORT_STRING_MAX_LEN, SHORT_STRING_TAG, STRING_TAG,
+    short_string_parts, POINTER_TAG, SHORT_STRING_MAX_LEN, SHORT_STRING_TAG, STRING_TAG,
 };
 
 const SSO_UPPER: u64 = SHORT_STRING_TAG >> 48;
@@ -32,21 +31,6 @@ pub(super) enum StrKey {
     Short { len: u32, data: u64 },
     /// Heap string whose GC header was validated as `GC_TYPE_STRING`.
     Heap { ptr: *const u8, len: u32 },
-}
-
-/// `(byte_len, data)` of an inline string, with every byte at or past `len`
-/// cleared, so two encodings of the same content compare equal as words even
-/// if a producer left stale bytes in the unused tail — the byte-wise decode
-/// this replaces only ever read the first `len` bytes.
-#[inline(always)]
-fn sso_parts(bits: u64) -> (u32, u64) {
-    let len = ((bits & SHORT_STRING_LEN_MASK) >> SHORT_STRING_LEN_SHIFT) as u32;
-    let live = if len as usize >= SHORT_STRING_MAX_LEN {
-        SHORT_STRING_DATA_MASK
-    } else {
-        (1u64 << (len * 8)) - 1
-    };
-    (len, bits & live)
 }
 
 /// Heap bytes `[ptr, ptr+len)` against an inline string's data word.
@@ -108,7 +92,7 @@ impl StrKey {
     pub(super) fn decode(bits: u64) -> Option<Self> {
         match bits >> 48 {
             SSO_UPPER => {
-                let (len, data) = sso_parts(bits);
+                let (len, data) = short_string_parts(bits);
                 Some(StrKey::Short { len, data })
             }
             STRING_UPPER => {
@@ -144,7 +128,7 @@ impl StrKey {
         }
         match entry_bits >> 48 {
             SSO_UPPER => {
-                let (elen, edata) = sso_parts(entry_bits);
+                let (elen, edata) = short_string_parts(entry_bits);
                 match self {
                     StrKey::Short { len, data } => len == elen && data == edata,
                     StrKey::Heap { ptr, len } => {

@@ -35,6 +35,7 @@ Regular files import and call `checksum` like any other function.
 - `crc32c`, see [Checksums](#checksums).
 - Functions and classes of other native files.
 - Functions of C, see [Calling C](#calling-c).
+- `__platform__`, see [One file for several systems](#one-file-for-several-systems).
 
 Strings, closures, regular arrays and objects, inheritance, generics, `throw` and
 `async` are compile errors for now, and so is a call of a regular function.
@@ -231,7 +232,8 @@ freed. What the C function then reads and writes is not checked.
 
 `@perryts/native/c` has the declarations of some functions of the C library:
 `open`, `creat`, `close`, `read`, `write`, `pread`, `pwrite`, `fsync`,
-`ftruncate` and `unlink`. In Node.js and Bun the same names do the same thing
+`fdatasync`, `fcntl`, `ftruncate`, `unlink` and `rename`, for Linux, Android and
+Apple's systems, not for Windows. In Node.js and Bun the same names do the same thing
 with `node:fs`, so a native file that imports them gives the same results in all
 three.
 
@@ -255,9 +257,65 @@ export function roundTrip(path: Uint8Array): u32 {
 }
 ```
 
-A function that fails returns -1, as in C. The `flags` of `open` are the numbers
-of the system, and they differ between Linux and macOS, except 0, which opens a
-file for reading. `creat` makes a file or empties it, and is the same everywhere.
+A function that fails returns -1, as in C, and `errno()` gives the number of the
+reason. Read it right after the call that failed: 2 means that there is no such
+file and 28 that the disk is full, on Linux and macOS alike.
+
+The flags of `open` have other numbers on each system. The module has them for
+the system the program is compiled for: `O_RDONLY`, `O_WRONLY`, `O_RDWR`,
+`O_CREAT`, `O_EXCL`, `O_TRUNC`, `O_APPEND`, `O_CLOEXEC`, `O_DSYNC` and `O_SYNC`.
+
+```typescript,no-test
+"use native"
+import { type i32 } from "@perryts/native"
+import { errno, F_FULLFSYNC, fcntl, fdatasync, O_CREAT, O_EXCL, O_RDWR, open } from "@perryts/native/c"
+
+declare const __platform__: number
+
+// A new file, or the reason with a minus.
+export function create(path: Uint8Array): i32 {
+  const fd = open(path, O_RDWR | O_CREAT | O_EXCL, 0o644)
+  return fd < 0 ? -errno() : fd
+}
+
+// Waits until the disk has what was written.
+export function sync(fd: i32): i32 {
+  if (__platform__ === 0) return fcntl(fd, F_FULLFSYNC, 0)
+  return fdatasync(fd)
+}
+```
+
+On macOS `fsync` gives the data to the disk, which may keep it in its own memory
+for a while. `fcntl(fd, F_FULLFSYNC, 0)` waits until it is stored. `F_FULLFSYNC`
+is -1 on other systems, and `fcntl` then fails. `fdatasync` belongs to Linux and
+Android; use the other two on macOS. In Node.js and Bun, `fcntl` knows only
+`F_FULLFSYNC`.
+
+### One file for several systems
+
+`declare const __platform__: number` at the top level of a native file is the
+[number of the system](../platforms/overview.md#platform-detection) that the
+program is compiled for, as in regular files: 0 is macOS and 4 is Linux. Perry
+knows it when it compiles. The side of an `if`, a `?:`, an `&&` or an `||` that
+the number rules out is not compiled, so a C function that only one system has
+can be called there. Top-level constants can use it too:
+
+```typescript,no-test
+"use native"
+import { type i32 } from "@perryts/native"
+
+declare const __platform__: number
+const APPLE = __platform__ === 0
+
+declare function clonefile(from: Uint8Array, to: Uint8Array, flags: i32): i32
+declare function link(from: Uint8Array, to: Uint8Array): i32
+
+export function copyOrLink(from: Uint8Array, to: Uint8Array): i32 {
+  return APPLE ? clonefile(from, to, 0) : link(from, to)
+}
+```
+
+Node.js and Bun do not have `__platform__`.
 
 ## Native objects in regular files
 

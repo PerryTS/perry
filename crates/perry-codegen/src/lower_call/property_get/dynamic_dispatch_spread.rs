@@ -34,7 +34,10 @@
 //! `f(...args)` on a module function is the same producer with one arm
 //! ([`emit_function`]): a fixed-arity body takes the stack or vector form; a
 //! rest or `arguments` body takes the vector form, so its arrays are the
-//! drain's fresh copy and never the caller's source.
+//! drain's fresh copy and never the caller's source. A local that holds
+//! exactly one known plain body is called the same way ([`emit_value`]); a
+//! refused source that is its last operand is applied to the function object,
+//! which reads an Array in place where the vector would copy it.
 
 use anyhow::Result;
 use perry_hir::{CallArg, Expr};
@@ -190,6 +193,9 @@ fn late_may_collect(ctx: &FnCtx<'_>, late: &[&Expr]) -> bool {
 ///   its `default` label is the vector form.
 /// * **vector form**: one argument array built in source order with the one
 ///   spread drain, then `vector`. The array is fresh: it is never the source.
+/// * `refused_last`, when given, replaces the vector form of a refused source
+///   that is the last operand. It gets the held values, the operands before
+///   the source and the source.
 ///
 /// The operands are evaluated in source order above the admission, up to the
 /// first one after the spread with an effect. That one and the rest, the
@@ -211,6 +217,7 @@ fn produce<'f, 'a>(
         &str,
     ) -> Result<Vec<(String, String)>>,
     vector: impl Fn(&mut FnCtx<'f>, &[String], &str) -> Result<String>,
+    refused_last: Option<fn(&mut FnCtx<'f>, &[String], &[String], &Expr, &str) -> Result<String>>,
 ) -> Result<String> {
     let Some(k) = stack_at else {
         // Vector form: evaluating the operands in order is the drain.
@@ -289,7 +296,12 @@ fn produce<'f, 'a>(
     let mut vector_route =
         |ctx: &mut FnCtx<'f>, idx: usize, held: &[String], vals: &[String], late: &[&Expr]| {
             ctx.current_block = idx;
-            let v = vector_from_values(ctx, args, k, held, vals, late, &vector)?;
+            let v = match refused_last {
+                Some(call) if k + 1 == args.len() => {
+                    call(ctx, held, &vals[..k], arg_expr(&args[k]), &vals[k])?
+                }
+                _ => vector_from_values(ctx, args, k, held, vals, late, &vector)?,
+            };
             let after = ctx.block().label.clone();
             ctx.block().br(&merge_l);
             phi.push((v, after));
@@ -434,6 +446,7 @@ pub(super) fn emit(ctx: &mut FnCtx<'_>, s: Site<'_>) -> Result<String> {
             tower.emit_direct_switch(ctx, &h[0], parts, default_l, merge_l)
         },
         |ctx, h, vector| tower.emit_vector(ctx, &h[0], vector, h.get(1).map(String::as_str)),
+        None,
     )?;
     roots.release(ctx);
     Ok(result)
@@ -485,6 +498,7 @@ pub(crate) fn emit_function(
                 let values = params(ctx, &parts, fixed, &undefined);
                 Ok(call(ctx, &values))
             },
+            None,
         )?;
         roots.release(ctx);
         return Ok(result);
@@ -539,6 +553,78 @@ pub(crate) fn emit_function(
             Ok(call(ctx, &values))
         })?;
     roots.release(ctx);
+    Ok(result)
+}
+
+/// `f(...args)` where the local `f` holds the one plain body `body`: the call
+/// of that body with the same argument producer. The function object is read
+/// before the arguments.
+pub(crate) fn emit_value(
+    ctx: &mut FnCtx<'_>,
+    callee: &Expr,
+    body: &crate::lower_call::proven_call::SoleBody,
+    args: &[CallArg],
+) -> Result<String> {
+    let undefined = double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
+    let fixed = body.params;
+    let stack_at = stack_position(ctx, args);
+    let need = stack_at.map_or(0, |k| needed_slots(fixed.saturating_sub(k)));
+    let mut roots = rooting::open_rooted_group(1 + args.len());
+    let collects =
+        stack_at.is_none() || rooting::any_operand_may_collect(ctx, args.iter().map(arg_expr));
+    let callee_idx = roots.lower(ctx, callee, collects)?;
+    let result = produce(
+        ctx,
+        &mut roots,
+        &[Held::Root(callee_idx)],
+        args,
+        stack_at,
+        need,
+        |ctx, held, parts, _, merge_l| {
+            let values = params(ctx, parts, fixed, &undefined);
+            let v = body.emit_call(ctx, &held[0], &values);
+            let after = ctx.block().label.clone();
+            ctx.block().br(merge_l);
+            Ok(vec![(v, after)])
+        },
+        |ctx, held, vector| {
+            let mut words = Default::default();
+            let parts = vector_parts(ctx, vector, &mut words);
+            let values = params(ctx, &parts, fixed, &undefined);
+            Ok(body.emit_call(ctx, &held[0], &values))
+        },
+        Some(apply_last_spread),
+    )?;
+    roots.release(ctx);
+    Ok(result)
+}
+
+/// `callee(...pre, ...source)` for a source the stack form refused, through
+/// the function object.
+fn apply_last_spread(
+    ctx: &mut FnCtx<'_>,
+    held: &[String],
+    pre: &[String],
+    operand: &Expr,
+    source: &str,
+) -> Result<String> {
+    let mut group = rooting::open_rooted_group(1 + pre.len());
+    let callee = group.adopt_emitted(ctx, Repr::Boxed, &held[0], true);
+    let pre: Vec<_> = pre
+        .iter()
+        .map(|v| group.adopt_emitted(ctx, Repr::Boxed, v, true))
+        .collect();
+    let handle = crate::expr::call_spread::emit_last_spread_handle(ctx, operand, source);
+    let callee = group.reread_emitted(ctx, callee);
+    let pre: Vec<String> = pre.iter().map(|r| group.reread_emitted(ctx, *r)).collect();
+    let result = crate::expr::call_spread::emit_closure_apply(
+        ctx,
+        &callee,
+        crate::expr::body_call::JS_THIS_UNDEFINED,
+        &pre,
+        &handle,
+    );
+    group.release(ctx);
     Ok(result)
 }
 

@@ -33,10 +33,7 @@
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use super::{StringHeader, STRING_FLAG_WTF8_VALIDATED};
-use crate::value::{
-    POINTER_MASK, SHORT_STRING_LEN_SHIFT, SHORT_STRING_MAX_LEN, SHORT_STRING_TAG, STRING_TAG,
-    TAG_MASK,
-};
+use crate::value::{POINTER_MASK, SHORT_STRING_LEN_SHIFT, SHORT_STRING_MAX_LEN, SHORT_STRING_TAG};
 
 /// The high bit of each of the five payload bytes: an inline payload with any
 /// of them set holds a non-ASCII byte.
@@ -73,31 +70,24 @@ pub(crate) fn switch_from_value(raw: Option<&str>) -> bool {
     crate::gc::env_default_on_from_value(raw)
 }
 
-/// Mask of the low `len` payload bytes (`len <= 5`).
-#[inline(always)]
-fn low_bytes_mask(len: u64) -> u64 {
-    (1u64 << (len * 8)) - 1
-}
-
 /// `(payload, byte_len)` of a short ASCII string operand, or `None`.
 ///
 /// The payload holds the operand's bytes in inline-string order (byte 0 in the
 /// low bits), with every byte above `byte_len` zero.
 #[inline(always)]
 fn short_ascii_operand(bits: u64) -> Option<(u64, u64)> {
-    let tag = bits & TAG_MASK;
-    if tag == SHORT_STRING_TAG {
-        let len = (bits >> SHORT_STRING_LEN_SHIFT) & 0xFF;
+    if crate::value::is_short_string_bits(bits) {
+        let (len, payload) = crate::value::short_string_parts(bits);
+        let len = len as u64;
         if len > SHORT_STRING_MAX_LEN as u64 {
             return None;
         }
-        let payload = bits & low_bytes_mask(len);
         if payload & PAYLOAD_HIGH_BITS != 0 {
             return None;
         }
         return Some((payload, len));
     }
-    if tag != STRING_TAG {
+    if !crate::value::is_heap_string_bits(bits) {
         return None;
     }
     let hdr = (bits & POINTER_MASK) as *const StringHeader;

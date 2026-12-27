@@ -1139,24 +1139,19 @@ pub fn array_of_full(c: f64, vals: &[f64]) -> f64 {
 }
 
 /// Peek a source's dense length for the concat capacity estimate: `Some(len)`
-/// for a genuine plain `ArrayHeader`, `Some(0)` for null, `None` for anything
-/// whose element count this can't cheaply know (proxy, lazy array, set/map/
-/// typed-array/buffer reading as array-typed). Pure header reads — never runs
-/// user code.
+/// for a genuine plain `ArrayHeader`, `None` for anything whose element count
+/// this can't cheaply know (proxy, lazy array, set/map/typed-array/buffer
+/// reading as array-typed) and for a value that is one element. Pure header
+/// reads — never runs user code.
 unsafe fn peek_plain_array_len(arr: *const ArrayHeader) -> Option<u32> {
     if crate::array::array_ptr_as_proxy(arr).is_some() {
         return None;
     }
-    // #7574: `clean_arr_ptr` REFUSES a `GC_TYPE_OBJECT` allocation, so an array-like object (a
-    // `class X extends Array` instance among them) would fall into the null arm below and be
-    // mis-sized as an EMPTY array. It must answer `None` ("un-peekable, size it as 1 and take
-    // the spec-shaped per-source flow"): classify BEFORE the null shortcut.
-    if crate::array::subclass::raw_receiver_is_heap_object(arr) {
-        return None;
-    }
+    // Null: no plain array (an object, a function, a Map; #7574). The caller
+    // sizes it as one element.
     let arr = clean_arr_ptr(arr);
     if arr.is_null() {
-        return Some(0);
+        return None;
     }
     let raw = arr as usize;
     if raw < crate::gc::GC_HEADER_SIZE + 0x1000 {
@@ -1191,48 +1186,20 @@ unsafe fn concat_capacity_hint(recv: *const ArrayHeader, args_ptr: *const f64, c
 }
 
 /// Validate one concat source for the all-dense bulk path: a genuine plain
-/// dense `ArrayHeader` whose holes (if any) are provably absent. `Some((ptr, len))` on success (null →
-/// `Some((null, 0))`), `None` for anything the bulk path must not touch.
+/// dense `ArrayHeader` whose holes (if any) are provably absent. `Some((ptr, len))` on success,
+/// `None` for anything the bulk path must not touch.
 /// Pure reads — runs no user code, allocates nothing.
 unsafe fn dense_concat_array_source(src: *const ArrayHeader) -> Option<(*const ArrayHeader, u32)> {
     if crate::array::array_ptr_as_proxy(src).is_some() {
         return None;
     }
-    // #7574: same hazard as `peek_plain_array_len` — but here mis-classifying a
-    // `class X extends Array` argument as an empty dense source would SILENTLY
-    // DROP its elements, because this bulk path returns `Some(out)` and the
-    // spec-shaped `append_concat_arg` flow (which has the subclass snapshot
-    // arm) never runs. `[1, 2].concat(sub)` yielded `1,2`. Reject it here so
-    // the caller falls through, exactly as it did before `clean_arr_ptr`
-    // started refusing object receivers.
-    if crate::array::subclass::raw_receiver_is_heap_object(src) {
-        return None;
-    }
-    // #2879: the same silent-drop hazard the comment above describes, for a
-    // typed array rather than a subclass. `clean_arr_ptr` nulls every tracked
-    // typed array, the `src.is_null()` arm below then reports "empty dense
-    // source", and the bulk path returns `Some(out)` — so the spec-shaped
-    // `append_concat_arg` flow never runs and the argument disappears.
-    // `[1,2].concat(new Uint8Array([3,4]))` yielded `1,2`.
-    //
-    // The rejection further down covers exactly these registries; it is simply
-    // BELOW the clean, which makes it unreachable for the values it names.
-    // Asking first is what lets the caller fall through to the spec path, where
-    // a typed array is appended as ONE element because `IsArray` is false for
-    // it.
-    let raw_before_clean = crate::array::array_receiver_addr(src as *mut ArrayHeader);
-    // `array_receiver_addr` only strips the NaN-box tag, and neither registry
-    // helper validates what it is handed, so filter the handle band with the
-    // canonical predicate first rather than open-coding a floor here.
-    if crate::value::addr_class::is_plausible_heap_addr(raw_before_clean)
-        && (crate::typedarray_hook_slots::lookup_typed_array_kind(raw_before_clean).is_some()
-            || crate::buffer::is_registered_buffer(raw_before_clean))
-    {
-        return None;
-    }
+    // `clean_arr_ptr` answers null for every receiver that is not a plain array:
+    // a function, a Map, a Date, a typed array, an Array subclass instance
+    // (#7574, #2879). Such a value is one element, or has its own way to
+    // spread; it is never an empty array. `append_concat_arg` decides.
     let src = clean_arr_ptr(src);
     if src.is_null() {
-        return Some((src, 0));
+        return None;
     }
     let raw = src as usize;
     if raw < crate::gc::GC_HEADER_SIZE + 0x1000 {
@@ -1372,9 +1339,11 @@ unsafe fn try_append_spread_array_dense(
         // the existing proxy guard so the ordinary bulk-copy path is unchanged.
         return Some(append_concat_proxy(array, proxy));
     }
+    // Null: not a plain array, so its elements are not known here. That is
+    // no proof that it has none: the caller reads them.
     let src = clean_arr_ptr(src);
     if src.is_null() {
-        return Some(array);
+        return None;
     }
     let raw = src as usize;
     if raw < crate::gc::GC_HEADER_SIZE + 0x1000 {

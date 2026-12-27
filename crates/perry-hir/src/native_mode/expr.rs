@@ -61,6 +61,21 @@ fn no() -> Value {
     Value::Int(Machine::I1, 0)
 }
 
+/// What a test always gives, if the compiler knows it.
+pub(super) fn known(test: &Value) -> Option<bool> {
+    match test {
+        Value::Int(Machine::I1, value) => Some(*value != 0),
+        _ => None,
+    }
+}
+
+fn not(test: Value) -> Value {
+    match known(&test) {
+        Some(is_true) => Value::Int(Machine::I1, !is_true as i128),
+        None => number::compare(Compare::Eq, test, no()),
+    }
+}
+
 /// `{ op, left, right }` of a constant step such as `i + 1`.
 fn step_of(id: LocalId, value: &Expr) -> Option<i128> {
     let Expr::Binary {
@@ -427,6 +442,13 @@ impl<'a> Body<'a> {
             } => {
                 let is_and = *op == LogicalOp::And;
                 let test = self.condition(left)?;
+                if let Some(is_true) = known(&test) {
+                    if is_true != is_and {
+                        return Ok(test);
+                    }
+                    self.narrow(left, is_true)?;
+                    return self.condition(right);
+                }
                 let skipped = self.facts.clone();
                 self.narrow(left, is_and)?;
                 let rest = self.condition(right)?;
@@ -440,7 +462,7 @@ impl<'a> Body<'a> {
             Expr::Unary {
                 op: UnaryOp::Not,
                 operand,
-            } => Ok(number::compare(Compare::Eq, self.condition(operand)?, no())),
+            } => Ok(not(self.condition(operand)?)),
             Expr::BooleanCoerce(operand) => self.condition(operand),
             expr => Ok(self.expr(expr, Use::NoZeroSign)?.truth()),
         }
@@ -585,6 +607,19 @@ impl<'a> Body<'a> {
             };
             return Ok(number::compare(op, left.address(), right.address()));
         }
+        if let (Some(_), Some(_)) = (left.range(), right.range()) {
+            if let (Some(a), Some(b)) = (left.constant(), right.constant()) {
+                let holds = match order {
+                    Order::Eq => a == b,
+                    Order::Ne => a != b,
+                    Order::Lt => a < b,
+                    Order::Le => a <= b,
+                    Order::Gt => a > b,
+                    Order::Ge => a >= b,
+                };
+                return Ok(Value::Int(Machine::I1, holds as i128));
+            }
+        }
         Ok(number::ordered(order, left, right))
     }
 
@@ -725,6 +760,10 @@ impl<'a> Body<'a> {
                 ..
             } => {
                 let test = self.condition(condition)?;
+                if let Some(is_true) = known(&test) {
+                    self.narrow(condition, is_true)?;
+                    return self.expr(if is_true { then_expr } else { else_expr }, usage);
+                }
                 let before = self.facts.clone();
                 self.narrow(condition, true)?;
                 let yes = self.expr(then_expr, usage)?;
@@ -862,7 +901,7 @@ impl<'a> Body<'a> {
         match op {
             UnaryOp::Not => {
                 let test = self.condition(operand)?;
-                Ok(Typed::bool(number::compare(Compare::Eq, test, no())))
+                Ok(Typed::bool(not(test)))
             }
             UnaryOp::Pos if !is_big => {
                 let value = self.expr(operand, usage)?;

@@ -353,7 +353,7 @@ pub unsafe extern "C" fn js_url_create_object_url(blob_handle: f64) -> *mut Stri
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_url_revoke_object_url(url: f64) {
     let bits = url.to_bits();
-    if (bits >> 48) != 0x7FFF {
+    if !perry_runtime::value::is_heap_string_bits(bits) {
         return;
     }
     let p = (bits & 0x0000_FFFF_FFFF_FFFF) as *const StringHeader;

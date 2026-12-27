@@ -2003,4 +2003,16 @@ mod tests {
         );
         assert_eq!(header_word(&inline(&linked).unwrap()[0]), "2688");
     }
+
+    /// The build scripts run the generator over these sources, and it reads
+    /// the constants they name as literals: an alias stops every build.
+    #[test]
+    fn the_generator_accepts_the_runtime_sources() {
+        let runtime = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../perry-runtime/src");
+        let out = std::env::temp_dir().join(format!("perry-realm-source-{}", std::process::id()));
+        std::fs::create_dir_all(&out).expect("temporary folder");
+        let error = super::generate(&runtime, &out).err();
+        let _ = std::fs::remove_dir_all(&out);
+        assert_eq!(error, None);
+    }
 }

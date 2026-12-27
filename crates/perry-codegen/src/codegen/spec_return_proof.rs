@@ -18,11 +18,11 @@ struct ProofCtx<'a> {
     functions: HashMap<u32, &'a Function>,
     classes: HashMap<String, &'a Class>,
     plans: &'a HashMap<u32, SpecFnPlan>,
-    aliases: &'a HashMap<String, Type>,
+    aliases: &'a crate::TypeAliases,
     candidates: &'a HashSet<u32>,
 }
 
-fn normalize(aliases: &HashMap<String, Type>, ty: &Type) -> Type {
+fn normalize(aliases: &crate::TypeAliases, ty: &Type) -> Type {
     let mut current = ty.clone();
     for _ in 0..32 {
         let Type::Named(name) = &current else {
@@ -39,12 +39,7 @@ fn normalize(aliases: &HashMap<String, Type>, ty: &Type) -> Type {
     current
 }
 
-fn assignable(
-    aliases: &HashMap<String, Type>,
-    actual: &Type,
-    expected: &Type,
-    depth: usize,
-) -> bool {
+fn assignable(aliases: &crate::TypeAliases, actual: &Type, expected: &Type, depth: usize) -> bool {
     if actual == expected {
         return true;
     }
@@ -523,7 +518,7 @@ fn root_local(expr: &Expr) -> Option<u32> {
     }
 }
 
-pub(crate) fn is_reference_like(aliases: &HashMap<String, Type>, ty: &Type, depth: usize) -> bool {
+pub(crate) fn is_reference_like(aliases: &crate::TypeAliases, ty: &Type, depth: usize) -> bool {
     if depth > 32 {
         return true;
     }
@@ -891,7 +886,7 @@ fn verify_function(ctx: &ProofCtx<'_>, function: &Function) -> bool {
 pub(crate) fn collect_proven_returns(
     hir: &Module,
     plans: &HashMap<u32, SpecFnPlan>,
-    aliases: &HashMap<String, Type>,
+    aliases: &crate::TypeAliases,
 ) -> HashMap<u32, Type> {
     let functions: HashMap<u32, &Function> = hir.functions.iter().map(|f| (f.id, f)).collect();
     let classes: HashMap<String, &Class> =
@@ -1138,7 +1133,7 @@ mod tests {
             (4, plan(&payload)),
             (5, plan(&payload)),
         ]);
-        let proofs = collect_proven_returns(&module, &plans, &HashMap::new());
+        let proofs = collect_proven_returns(&module, &plans, &Default::default());
         assert!(proofs.contains_key(&1));
         assert!(proofs.contains_key(&2));
         assert!(!proofs.contains_key(&3));

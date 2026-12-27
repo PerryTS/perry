@@ -242,7 +242,7 @@ impl<const M: usize> SimpleParts<M> {
             return Some(());
         }
         let bits = slot.word;
-        if bits >> 48 == 0x7FFF {
+        if crate::value::is_heap_string_bits(bits) {
             let header = (bits & 0x0000_FFFF_FFFF_FFFF) as *const StringHeader;
             if !is_valid_string_ptr(header) {
                 return None;
@@ -389,7 +389,10 @@ fn concat_parts_rooted_copy<const M: usize>(
     let mut handles = [None; M];
     for i in 0..n {
         let slot = unsafe { *parts.add(i) };
-        if slot.part_meta == CONCAT_PART_VALUE && slot.word >> 48 == 0x7FFF && piece_lens[i] != 0 {
+        if slot.part_meta == CONCAT_PART_VALUE
+            && crate::value::is_heap_string_bits(slot.word)
+            && piece_lens[i] != 0
+        {
             handles[i] = Some(
                 scope.root_string_ptr((slot.word & 0x0000_FFFF_FFFF_FFFF) as *const StringHeader),
             );
@@ -448,9 +451,8 @@ fn concat_parts_general<const M: usize>(
         }
         let value = f64::from_bits(slot.word);
         let bits = slot.word;
-        let tag = bits >> 48;
 
-        if tag == 0x7FFF {
+        if crate::value::is_heap_string_bits(bits) {
             let header = (bits & 0x0000_FFFF_FFFF_FFFF) as *const StringHeader;
             if is_valid_string_ptr(header) {
                 let blen = unsafe { (*header).byte_len };

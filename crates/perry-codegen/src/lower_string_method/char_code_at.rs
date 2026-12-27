@@ -117,6 +117,7 @@ pub(super) fn emit_string_receiver_entry_test(
     use crate::nanbox::POINTER_MASK_I64;
     let bits = ctx.block().bitcast_double_to_i64(recv_box);
     let tag = ctx.block().lshr(I64, &bits, "48");
+    // Emitted inline for speed; `value/string_word.rs` is the runtime's copy.
     let is_heap = ctx
         .block()
         .icmp_eq(I64, &tag, crate::nanbox::STRING_TAG_TOP16_I64);

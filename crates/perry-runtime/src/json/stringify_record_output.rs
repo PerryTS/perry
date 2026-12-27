@@ -121,7 +121,7 @@ enum Field {
 /// record-output module also leaves tiny-object dispatch byte-identical.
 #[inline]
 unsafe fn record_value_piece(bits: u64) -> Option<Piece> {
-    if bits & crate::value::TAG_MASK == STRING_TAG {
+    if crate::value::is_heap_string_bits(bits) {
         let header = (bits & POINTER_MASK) as *const StringHeader;
         if !header.is_null()
             && (*header).flags & crate::string::STRING_FLAG_JSON_ESCAPE_FREE != 0

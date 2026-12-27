@@ -244,7 +244,7 @@ impl Model {
             } => {
                 self.store_at = Some(n);
                 self.store_region = Some(region);
-                // Rule R-SHARED-RELAY: one application per (set, key, site,
+                // Rule R-SHARED-RELAY: one application per (object, key, site,
                 // region), each further one an edge (`store_relayed`).
                 if !self.store_relayed(n, key, src, site, region, toks, pv) {
                     for &t in toks {

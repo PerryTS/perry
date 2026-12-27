@@ -1537,3 +1537,107 @@ fn regular_code_does_not_call_a_declared_c_function() {
     );
     assert!(message.contains("only a native file calls it"), "{message}");
 }
+
+/// The program for one system, in which each branch calls a function that no
+/// library has, except the one of this system.
+#[test]
+fn a_c_function_of_another_system_is_not_needed() {
+    let here = if cfg!(target_os = "macos") { 0 } else { 4 };
+    let native = format!(
+        "\"use native\"
+import {{ type i32 }} from \"@perryts/native\"
+declare const __platform__: number
+const HERE = __platform__ === {here}
+declare function nothing_has_this_one(): i32
+declare function abs(x: i32): i32
+export function f(x: i32): i32 {{
+  if (!HERE) return nothing_has_this_one()
+  if (HERE || nothing_has_this_one() === 1) x--
+  return HERE ? abs(x) : nothing_has_this_one()
+}}
+export function platform(): i32 {{ return __platform__ }}
+"
+    );
+    let main = "import { f, platform } from \"./native.ts\"
+declare const __platform__: number
+console.log(f(-6), platform() === __platform__)
+";
+    for flags in [&[][..], &["--native-debug"]] {
+        let dir = tempfile::tempdir().expect("a directory");
+        let files = [("native.ts", native.as_str()), ("main.ts", main)];
+        let compiled = compile_with(dir.path(), &files, flags);
+        assert!(compiled.status.success(), "{flags:?}: {compiled:?}");
+        let ran = Command::new(dir.path().join("main_bin"))
+            .output()
+            .expect("run the program");
+        assert_eq!(
+            String::from_utf8_lossy(&ran.stdout),
+            "7 true\n",
+            "{flags:?}"
+        );
+    }
+}
+
+/// The numbers of `@perryts/native/c` are those of the headers of this system.
+#[test]
+fn the_numbers_of_the_c_module_are_those_of_the_system() {
+    if Command::new("cc").arg("--version").output().is_err() {
+        eprintln!("skipped: there is no `cc` here");
+        return;
+    }
+    let names = [
+        "O_RDONLY",
+        "O_WRONLY",
+        "O_RDWR",
+        "O_CREAT",
+        "O_EXCL",
+        "O_TRUNC",
+        "O_APPEND",
+        "O_CLOEXEC",
+        "O_DSYNC",
+        "O_SYNC",
+        "F_FULLFSYNC",
+    ];
+    let prints: String = (names.iter())
+        .map(|name| format!("printf(\"{name} %d\\n\", {name});\n"))
+        .collect();
+    let c = format!(
+        "#define _GNU_SOURCE\n#include <fcntl.h>\n#include <stdio.h>\n\
+         #ifndef F_FULLFSYNC\n#define F_FULLFSYNC -1\n#endif\n\
+         int main(void) {{\n{prints}return 0;\n}}\n"
+    );
+    let reads: String = (names.iter())
+        .map(|name| format!("export function read_{name}(): i32 {{ return {name} }}\n"))
+        .collect();
+    let list = names.join(", ");
+    let native = format!(
+        "\"use native\"\nimport {{ type i32 }} from \"@perryts/native\"\n\
+         import {{ {list} }} from \"@perryts/native/c\"\n{reads}"
+    );
+    let prints: String = (names.iter())
+        .map(|name| format!("console.log(\"{name} \" + read_{name}())\n"))
+        .collect();
+    let functions = names.map(|name| format!("read_{name}")).join(", ");
+    let main = format!("import {{ {functions} }} from \"./native.ts\"\n{prints}");
+    let dir = tempfile::tempdir().expect("a directory");
+    let compiled = compile_with(
+        dir.path(),
+        &[("native.ts", &native), ("main.ts", &main)],
+        &[],
+    );
+    assert!(compiled.status.success(), "{compiled:?}");
+    std::fs::write(dir.path().join("flags.c"), c).expect("write the C program");
+    let built = Command::new("cc")
+        .current_dir(dir.path())
+        .args(["flags.c", "-o", "flags_c"])
+        .output()
+        .expect("run cc");
+    assert!(built.status.success(), "{built:?}");
+    let run = |name: &str| {
+        let ran = Command::new(dir.path().join(name)).output().expect("run");
+        String::from_utf8_lossy(&ran.stdout).into_owned()
+    };
+    let expected = run("flags_c");
+    assert_eq!(expected.lines().count(), names.len(), "{expected}");
+    assert_eq!(run("main_bin"), expected);
+}

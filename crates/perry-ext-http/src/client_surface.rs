@@ -290,7 +290,7 @@ pub extern "C" fn js_http_response_http_version(handle: Handle) -> *mut StringHe
     }
     if let Some(server_out) = server_incoming_property(handle, "httpVersion") {
         let bits = server_out.to_bits();
-        if bits >> 48 == 0x7FFF || bits >> 48 == 0x7FFD {
+        if JsValue::from_bits(bits).is_string() || JsValue::from_bits(bits).is_pointer() {
             return (bits & PTR_MASK) as *mut StringHeader;
         }
     }

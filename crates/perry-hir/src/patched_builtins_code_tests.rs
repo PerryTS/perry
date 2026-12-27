@@ -190,3 +190,134 @@ fn a_helper_with_a_typed_this_is_followed() {
     );
     assert!(set.iter().any(|(_, m)| m == "existsSync"), "{set:?}");
 }
+
+const AMBIENT: &[&str] = &[
+    "declare const X: any;",
+    "declare let X: any;",
+    "declare var X: any;",
+    "declare const a: any, X: any;",
+    "declare function X(a: any): any;",
+    "declare class X { static a: any; }",
+    "declare enum X { A }",
+    "declare const enum X { A = 'a' }",
+    "declare namespace X { const a: any; }",
+    "declare module X { const a: any; }",
+    "namespace X { export type A = any; }",
+    "namespace X { export namespace B { interface A {} } }",
+    "declare global { const X: any; }",
+    "declare global { interface Window {} var X: any; namespace X {} }",
+    "declare module 'm' { const X: any; export default X; }",
+    "import type X from 'm';",
+    "import type * as X from 'm';",
+    "import type { X } from 'm';",
+    "import type { a as X } from 'm';",
+    "import { type X } from 'm';",
+    "import type X = require('m');",
+    "type X = any;",
+    "interface X {}",
+    "function f(X: any): void; function f() {}",
+    "function g() { declare const X: any; }",
+];
+
+/// An ambient declaration makes no binding: the name stays the global one.
+#[test]
+fn an_ambient_declaration_shadows_no_global() {
+    for ambient in AMBIENT {
+        let ambient = ambient.replace('X', "Buffer");
+        for store in [
+            "Buffer.byteLength = f;",
+            "(Buffer as any).byteLength = f;",
+            "const B: any = Buffer; B.byteLength = f;",
+            "globalThis.Buffer.byteLength = f;",
+        ] {
+            let set = scan(&format!("{ambient}\n{store}"));
+            assert!(
+                static_written_in(&set, "Buffer", "byteLength"),
+                "{ambient} {store}: {set:?}"
+            );
+            assert!(!static_written_in(&set, "Buffer", "from"), "{ambient}");
+        }
+        for store in ["globalThis.Buffer = f;", "Buffer = f;"] {
+            let set = scan(&format!("{ambient}\n{store}"));
+            assert!(global_written_in(&set, "Buffer"), "{ambient} {store}");
+        }
+    }
+}
+
+/// A real binding of the name still shadows the global, also beside an
+/// ambient one.
+#[test]
+fn a_real_binding_beside_an_ambient_one_shadows() {
+    for ambient in [
+        "",
+        "declare const Buffer: any;",
+        "declare global { var Buffer: any; }",
+    ] {
+        for local in [
+            "function h() { const Buffer: any = {}; Buffer.byteLength = f; }",
+            "function h(Buffer: any) { Buffer.byteLength = f; }",
+            "{ class Buffer { static byteLength: any; } Buffer.byteLength = f; }",
+            "{ let Buffer: any; Buffer = {}; Buffer.byteLength = f; }",
+            "namespace N { export const Buffer: any = {}; Buffer.byteLength = f; }",
+            "namespace Buffer { export let byteLength: any; } Buffer.byteLength = f;",
+            "enum Buffer { byteLength } (Buffer as any).byteLength = f;",
+        ] {
+            let set = scan(&format!("{ambient}\n{local}"));
+            assert!(
+                !static_written_in(&set, "Buffer", "byteLength"),
+                "{ambient} {local}: {set:?}"
+            );
+        }
+    }
+}
+
+/// `declare const process: any` binds no other value to the name.
+#[test]
+fn an_ambient_process_is_the_global_one() {
+    same(
+        "declare const process: any; (globalThis as any).process = process;",
+        "globalThis.process = process;",
+    );
+    read("let process: any;", "globalThis.process = process;");
+}
+
+/// The value of an ambient enum or constant is the host's, not its text here.
+#[test]
+fn an_ambient_constant_is_no_known_key() {
+    let key = |src: &str| scan(src).contains(&(static_key("Math"), RUN_TIME_KEY.into()));
+    for (known, ambient, bare) in [
+        (
+            "enum E { A = 'max' } Math[E.A] = f;",
+            "declare enum E { A = 'max' } Math[E.A] = f;",
+            "Math[E.A] = f;",
+        ),
+        (
+            "namespace N { const k = 'max'; } Math[k] = f;",
+            "declare namespace N { const k = 'max'; } Math[k] = f;",
+            "Math[k] = f;",
+        ),
+    ] {
+        assert!(!key(known), "{known}");
+        assert!(key(ambient), "{ambient}");
+        same(ambient, bare);
+    }
+}
+
+/// The compile-time constants keep their declared binding.
+#[test]
+fn a_compile_time_constant_is_bound() {
+    let set = scan("declare const __platform__: number; f(__platform__);");
+    assert!(!set.contains(&(STATIC_ESCAPED.into(), "__platform__".into())));
+}
+
+#[test]
+fn an_overload_or_abstract_member_is_no_code() {
+    same(
+        "class C { constructor(Buffer: T); constructor() {} [Math.a](): T; [Math.a]() {} }",
+        "class C { constructor() {} [Math.a]() {} }",
+    );
+    same(
+        "abstract class C { abstract [Math.a]: T; declare b: T; abstract m(Buffer: T): void; }",
+        "class C {}",
+    );
+}

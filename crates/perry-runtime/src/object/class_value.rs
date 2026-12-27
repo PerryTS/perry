@@ -176,7 +176,7 @@ struct ClassValueDir {
 /// an index by itself: it is an OFFSET from its band's base, so a directory is
 /// sized by how many ids of that band exist, never by the id's magnitude.
 /// (Indexing by the raw id made the first `0xFFFF_xxxx` builtin — fs.Stats,
-/// `0xFFFF_0070` — grow one directory to 16M pages: 128 MiB zero-filled.)
+/// `0xFFFF_0090` — grow one directory to 16M pages: 128 MiB zero-filled.)
 ///
 /// * band 0: compiled classes, `1..0x7FFF_FF00` — dense from 1 per program;
 /// * band 1: the runtime builtin band `0x7FFF_FF00..=0x7FFF_FFFF` (256 ids);

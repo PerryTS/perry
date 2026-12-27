@@ -326,7 +326,7 @@ pub(crate) const TAG_NULL: u64 = 0x7FFC_0000_0000_0002;
 pub(crate) const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
 pub(crate) const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
 pub(crate) const POINTER_TAG: u64 = 0x7FFD_0000_0000_0000;
-pub(crate) const STRING_TAG: u64 = 0x7FFF_0000_0000_0000;
+pub(crate) use crate::value::STRING_TAG;
 pub(crate) const BIGINT_TAG: u64 = 0x7FFA_0000_0000_0000;
 pub(crate) const POINTER_MASK: u64 = 0x0000_FFFF_FFFF_FFFF;
 

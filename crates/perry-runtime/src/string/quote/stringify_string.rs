@@ -6,12 +6,12 @@ use crate::string::{
     init_string_header, string_data, string_storage_alloc, StringHeader,
     STRING_FLAG_JSON_ESCAPE_FREE,
 };
-use crate::value::{POINTER_MASK, STRING_TAG, TAG_MASK};
+use crate::value::POINTER_MASK;
 
 /// Only call when replacer/spacer processing cannot run user code.
 #[inline]
 pub(crate) unsafe fn try_heap_string(bits: u64) -> Option<*mut StringHeader> {
-    if bits & TAG_MASK != STRING_TAG {
+    if !crate::value::is_heap_string_bits(bits) {
         return None;
     }
     let source = (bits & POINTER_MASK) as *const StringHeader;

@@ -1,0 +1,1 @@
+`list.push(...a)` onto a plain array grows the list at most once and copies the elements of `a` in one run, without building an argument list first. A `push` with other arguments beside the spread appends its argument list in one run.

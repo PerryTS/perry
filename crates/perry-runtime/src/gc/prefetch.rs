@@ -83,9 +83,8 @@ fn prefetch_line(addr: usize) {
 /// that is not a tagged heap pointer.
 #[inline(always)]
 pub(super) fn prefetch_boxed_child(bits: u64) {
-    use crate::value::{BIGINT_TAG, POINTER_MASK, POINTER_TAG, STRING_TAG, TAG_MASK};
-    let tag = bits & TAG_MASK;
-    if tag == POINTER_TAG || tag == STRING_TAG || tag == BIGINT_TAG {
+    use crate::value::POINTER_MASK;
+    if crate::value::is_heap_ref_bits(bits) {
         let addr = (bits & POINTER_MASK) as usize;
         // The classifier's first read is the GC header, which sits below the
         // user pointer — prefetch that line, not the payload's.

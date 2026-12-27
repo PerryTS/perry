@@ -111,7 +111,7 @@ fn is_own_string_key(base: &RuntimeHandle<'_>, key: &RuntimeHandle<'_>) -> bool 
         return false;
     };
     // SAFETY: `base` is a string value.
-    unsafe { crate::object::descriptors::string_value_utf16_len(base.get_nanbox_f64()) }
+    unsafe { crate::value::string_value_utf16_len(base.get_nanbox_f64()) }
         .is_some_and(|length| index < length)
 }
 
