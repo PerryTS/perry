@@ -728,11 +728,13 @@ impl Scanner<'_> {
         self.out.insert((namespace, member));
     }
 
-    /// The node-core namespace value `e` is; `process` by name, but for an
-    /// alias of something else.
+    /// The node-core namespace value `e` is: what its declaration holds, else
+    /// `process` by name, but for an alias of something else.
     fn node_namespace(&self, e: &ast::Expr) -> Option<node_ns::NsPath> {
         match peel(e) {
-            ast::Expr::Ident(id) if !self.aliases.by_name(id) => None,
+            ast::Expr::Ident(id) if !self.aliases.by_name(id) => {
+                self.aliases.names.get(self.node_bindings, id).cloned()
+            }
             _ => node_ns::resolve(e, self.aliases.names, self.node_bindings),
         }
     }
