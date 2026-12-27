@@ -41,6 +41,7 @@ mod extras;
 #[path = "key_add_edge.rs"]
 pub(crate) mod key_add_edge;
 pub(super) use extras::ShapeExtras;
+pub(crate) use extras::SpreadStep;
 
 pub(crate) use perry_abi::shape_record::ConstFnSlotInfo;
 use perry_abi::shape_record::IMAGE_EXTRAS;
