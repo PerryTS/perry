@@ -1,4 +1,7 @@
-use super::spread::js_object_spread_fresh_leading;
+use super::spread::SpreadSite;
+use super::spread::{
+    js_object_literal_store, js_object_spread_fresh_leading, js_object_spread_keys,
+};
 use super::*;
 
 unsafe fn object(entries: &[(&str, f64)]) -> f64 {
@@ -634,18 +637,20 @@ fn a_spread_step_names_a_live_layout() {
         let record = record.unwrap();
         let word = |value| shapes::object_shape_stamp(receiver(value));
         let target = |prefix, tail, absent| {
-            record.spread_target(shapes::SpreadStep {
+            let keys = shapes::SpreadKeys::room_for(tail);
+            let step = shapes::SpreadStep {
                 prefix,
-                tail,
+                keys,
                 absent,
-            })
+            };
+            record.spread_target(step).map(|(_, target)| target.layout)
         };
         let copy = |tail| js_object_spread_fresh_leading(empty_prefix(), source, tail);
 
         let first = word(copy(7));
         assert!(target(0, 7, 0).is_none(), "a layout made just now");
         assert_eq!(word(copy(7)), first);
-        assert_eq!(target(0, 7, 0).unwrap().layout_word(), first);
+        assert_eq!(target(0, 7, 0), Some(first));
         assert!(target(0, 6, 0).is_none());
         assert!(target(first.0, 7, 0).is_none());
         assert!(target(0, 7, 1).is_none());
@@ -661,14 +666,153 @@ fn a_spread_step_names_a_live_layout() {
         assert_eq!(get(again, "step_a"), 1.0);
         assert_eq!(get(again, "step_b"), 2.0);
         assert_eq!(word(copy(7)), second);
-        assert_eq!(target(0, 7, 0).unwrap().layout_word(), second);
+        assert_eq!(target(0, 7, 0), Some(second));
 
-        for tail in 20..40 {
+        for tail in 20..400 {
             copy(tail);
-            let copied = copy(tail);
-            assert_eq!(get(copied, "step_a"), 1.0);
+            assert_eq!(get(copy(tail), "step_a"), 1.0);
         }
-        assert!(target(0, 39, 0).is_none(), "the steps are bounded");
-        assert_eq!(target(0, 7, 0).unwrap().layout_word(), second);
+        assert!(target(0, 399, 0).is_some());
+        assert_eq!(target(0, 7, 0), Some(second));
     }
+}
+
+unsafe fn own_names(value: f64) -> Vec<String> {
+    let keys = crate::object::js_object_keys(receiver(value));
+    let mut short = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+    (0..crate::array::js_array_length(keys))
+        .map(|i| {
+            let name = crate::array::js_array_get(keys, i);
+            let bytes = crate::string::js_string_key_bytes(name, &mut short).unwrap();
+            String::from_utf8(bytes.to_vec()).unwrap()
+        })
+        .collect()
+}
+
+/// `{ keys before, ...source, keys after }` with the values `before`, then
+/// `after`, as a compiled literal makes it when its site does not answer.
+unsafe fn literal(
+    names: &'static str,
+    before: &[f64],
+    source: f64,
+    after: &[f64],
+    site: *mut SpreadSite,
+) -> f64 {
+    let counts = (before.len() << 16 | after.len() << 24 | names.len() << 32) as u64;
+    let mut slots = 0;
+    let undefined = empty_prefix();
+    let packed = names.as_ptr();
+    let result = js_object_spread_keys(
+        undefined,
+        source,
+        packed,
+        counts,
+        before.as_ptr(),
+        site,
+        &mut slots,
+    );
+    let names = names.split_terminator('\0').skip(before.len());
+    for (at, (name, &value)) in names.zip(after).enumerate() {
+        let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
+        let key = crate::value::js_nanbox_string(key as i64);
+        js_object_literal_store(result, key, value, (slots >> (8 * at)) as u32 & 0xff);
+    }
+    result
+}
+
+fn site() -> Box<SpreadSite> {
+    // SAFETY: all zero is a site that has met no layout.
+    unsafe { Box::new(std::mem::zeroed()) }
+}
+
+/// The keys of a literal keep the place of their first definition and the
+/// value of the last, on one layout for equal sources.
+#[test]
+fn a_literal_is_born_with_the_keys_around_its_spread() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    let _suppress = crate::gc::GcSuppressScope::new();
+    unsafe {
+        let mut site = site();
+        let source = object(&[("b", 2.0), ("c", 3.0)]);
+        let mut layouts = Vec::new();
+        for round in 0..3 {
+            let of = f64::from(round);
+            let names = "a\0b\0c\0d\0";
+            let made = literal(names, &[1.0, of], source, &[30.0, 40.0], &mut *site);
+            assert_eq!(
+                ["a", "b", "c", "d"].map(|name| get(made, name)),
+                [1.0, 2.0, 30.0, 40.0],
+                "round {round}"
+            );
+            assert_eq!(own_names(made), ["a", "b", "c", "d"]);
+            layouts.push(shapes::object_shape_stamp(receiver(made)));
+        }
+        assert!(layouts.iter().all(|layout| *layout == layouts[0]));
+        let null = f64::from_bits(crate::value::TAG_NULL);
+        // The second time the site knows the layout of the keys before.
+        for first in [1.0, 5.0] {
+            let made = literal("a\0d\0", &[first], null, &[4.0], &mut *site);
+            assert_eq!(own_names(made), ["a", "d"]);
+            assert_eq!([get(made, "a"), get(made, "d")], [first, 4.0]);
+        }
+    }
+}
+
+/// A step keeps its target: the layout is there while only the source lives.
+#[test]
+fn a_collection_keeps_the_layout_a_live_source_steps_to() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    let scope = crate::gc::RuntimeHandleScope::new();
+    unsafe {
+        let source = scope.root_nanbox_f64(object(&[("kept_a", 1.0), ("kept_b", 2.0)]));
+        let mut site = site();
+        let mut copy = || literal("kept_c\0", &[], source.get_nanbox_f64(), &[3.0], &mut *site);
+        copy();
+        let layout = shapes::object_shape_stamp(receiver(copy()));
+        assert!(shapes::shape_record_for_word(layout).is_some());
+        for _ in 0..3 {
+            crate::gc::js_gc_collect();
+        }
+        assert!(
+            shapes::shape_record_for_word(layout).is_some(),
+            "the source's shape keeps it"
+        );
+        assert_eq!(shapes::object_shape_stamp(receiver(copy())), layout);
+    }
+}
+
+/// The step of a source that lives from a prefix that does not goes with the
+/// prefix: spreading one object after many others leaves nothing behind.
+#[test]
+fn a_collection_drops_the_steps_from_dead_prefixes() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    let scope = crate::gc::RuntimeHandleScope::new();
+    unsafe {
+        let source = scope.root_nanbox_f64(object(&[("last_a", 1.0), ("last_b", 2.0)]));
+        let word = shapes::object_shape_stamp(receiver(source.get_nanbox_f64()));
+        let steps = || {
+            let all = shapes::prefixed_spread_steps();
+            let record = shapes::shape_record_for_word(word).unwrap();
+            (all.len(), record.spread_step_count())
+        };
+        let before = steps();
+        for round in 0..200 {
+            let step = scope_step(&source, round);
+            assert_eq!(get(step, "last_b"), 2.0, "{round}");
+        }
+        assert_eq!(steps().1, before.1 + 200);
+        for _ in 0..3 {
+            crate::gc::js_gc_collect();
+        }
+        assert!(steps().1 < before.1 + 20, "{:?} of {before:?}", steps());
+        assert!(shapes::shape_record_for_word(word).is_some());
+    }
+}
+
+/// `{ ...{ own<round> }, ...source }`, twice: the second copy takes the step.
+unsafe fn scope_step(source: &crate::gc::RuntimeHandle<'_>, round: u32) -> f64 {
+    let _suppress = crate::gc::GcSuppressScope::new();
+    let own = object(&[(format!("own{round}").as_str(), f64::from(round))]);
+    js_object_spread_fresh(own, source.get_nanbox_f64(), 0);
+    js_object_spread_fresh(own, source.get_nanbox_f64(), 0)
 }

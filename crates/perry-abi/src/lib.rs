@@ -478,6 +478,8 @@ pub const OBJ_FLAG_PLAIN_ORDINARY: u16 = 0x0200;
 // identity (`PROTO_ID_NULL`), not a header bit. The bit is free.
 /// At least one own property carries non-default descriptor attributes.
 pub const OBJ_FLAG_HAS_DESCRIPTORS: u16 = 0x800;
+/// A shaped object with keys deleted in place: its layout lists them still.
+pub const OBJ_FLAG_STABLE_TOMBSTONES: u16 = 0x400;
 /// An array has one front-reserve pointer to its key-attribute array.
 pub const GC_ARRAY_KEY_ATTRS: u16 = 0x100;
 

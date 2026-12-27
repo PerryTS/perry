@@ -90,6 +90,13 @@ pub(crate) fn recompute_after_full_trace(exact: bool) {
             }
         }
     });
+    for (prefix, target) in shapes::prefixed_spread_steps() {
+        if exact {
+            waiting.push((prefix, target));
+        } else {
+            note_shape_id(target);
+        }
+    }
     shapes::recompute_record_handle_carriers();
     shapes::arm_targets_of_live_predecessors(waiting);
 }

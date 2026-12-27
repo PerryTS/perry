@@ -1,6 +1,5 @@
 //! CopyDataProperties admission from the existing shape authority.
-use super::{ShapeObjectKind, ShapeRecordRef, ShapeSlab, SpreadStep};
-use crate::codegen_abi::LayoutWord;
+use super::{ShapeObjectKind, ShapeRecordRef, ShapeSlab, SpreadStep, SpreadTarget};
 
 impl ShapeRecordRef {
     /// An immutable all-default ordinary key list answers identity without
@@ -90,22 +89,22 @@ impl ShapeRecordRef {
     /// The layout a copy of this shape's keys is born on
     /// (`ShapeSteps::spreads`), when the step is known and its target lives.
     #[inline]
-    pub(crate) fn spread_target(self, step: SpreadStep) -> Option<ShapeRecordRef> {
+    pub(crate) fn spread_target(self, step: SpreadStep) -> Option<(ShapeRecordRef, SpreadTarget)> {
         let target = unsafe { &*self.0.as_ptr() }.spread_target(step)?;
-        ShapeSlab::agent_record_for_word_present(target)
-            .and_then(std::ptr::NonNull::new)
-            .map(ShapeRecordRef)
+        let record = ShapeSlab::agent_record_for_word_present(target.layout)
+            .and_then(std::ptr::NonNull::new)?;
+        Some((ShapeRecordRef(record), target))
     }
 
-    #[inline]
-    pub(crate) fn layout_word(self) -> LayoutWord {
-        // SAFETY: a live slab record (type docs).
-        unsafe { (*self.0.as_ptr()).layout_word }
-    }
-
-    pub(crate) fn note_spread_target(self, step: SpreadStep, target: LayoutWord) {
+    #[cfg(test)]
+    pub(crate) fn spread_step_count(self) -> usize {
         // SAFETY: a live slab record of this agent (type docs).
-        unsafe { &mut *self.0.as_ptr() }.note_spread_target(step, target);
+        unsafe { &*self.0.as_ptr() }.spread_steps().count()
+    }
+
+    pub(crate) fn note_spread_target(self, step: SpreadStep, target: SpreadTarget) {
+        // SAFETY: a live slab record of this agent (type docs).
+        unsafe { &mut *self.0.as_ptr() }.note_spread_target(step, target)
     }
 }
 
