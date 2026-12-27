@@ -976,6 +976,8 @@ pub(crate) fn clear_promise_context(promise: *mut Promise) {
         return;
     }
     unsafe {
+        // SATB: the snapshot holder leaves the promise; log it first.
+        crate::gc::satb_pre_store_ptr(std::ptr::addr_of!((*promise).callback_context));
         (*promise).callback_context = ptr::null_mut();
         (*promise)._shape_word_pad[0] = 0;
     }

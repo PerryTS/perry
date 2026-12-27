@@ -41,8 +41,9 @@ pub extern "C" fn js_array_remove_value(arr: *mut ArrayHeader, value: JSValue) -
             return 1;
         }
         let (removed, tail) = (elements.add(index), len - index - 1);
-        // The removed word leaves the object: a marking cycle must see it.
-        crate::gc::satb_log_range(removed, 1);
+        // The removed word leaves the object and the tail changes slots: a
+        // marking cycle must see them.
+        crate::gc::satb_log_range(removed, tail + 1);
         // GC_STORE_AUDIT(BARRIERED): the dense-move finisher below translates
         // the moved slots' remembered pages.
         ptr::copy(removed.add(1), removed, tail);
