@@ -32,13 +32,24 @@ pub(in crate::emit) fn reflection_bridge(expr: &Expr) -> Option<(&'static str, V
             target,
             key,
             receiver,
-        } => ("reflect_get", vec![target, key, receiver]),
+        } => (
+            "reflect_get",
+            vec![target, key, receiver.as_deref().unwrap_or(&Expr::Undefined)],
+        ),
         Expr::ReflectSet {
             target,
             key,
             value,
             receiver,
-        } => ("reflect_set", vec![target, key, value, receiver]),
+        } => (
+            "reflect_set",
+            vec![
+                target,
+                key,
+                value,
+                receiver.as_deref().unwrap_or(&Expr::Undefined),
+            ],
+        ),
         Expr::ReflectDelete { target, key } => ("reflect_delete_property", vec![target, key]),
         Expr::ReflectIsExtensible(target) => ("reflect_is_extensible", vec![target]),
         Expr::ReflectPreventExtensions(target) => ("reflect_prevent_extensions", vec![target]),

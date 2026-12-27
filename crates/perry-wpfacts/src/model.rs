@@ -2051,6 +2051,9 @@ pub struct StoreSite {
     /// [[DefineOwnProperty]] that calls no setter, the `__proto__` accessor
     /// included (10.1.6.3): `Model::own_define_site`.
     pub copy_define: bool,
+    /// What `Reflect.set(target, key, value, receiver)` writes on its
+    /// receiver: a definition (10.1.9.2 step 2, `Model::own_define_site`).
+    pub reflect_receiver: bool,
     /// DECISIONS 217 (OPT2): the compiled program checks this [[Set]]
     /// site's key before the write: every site a [[Set]] node with a
     /// non-literal key makes (`perry_hir::proto_key::checked_set_key`, set in

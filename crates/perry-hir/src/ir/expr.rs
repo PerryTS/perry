@@ -2919,9 +2919,9 @@ pub enum Expr {
     ReflectGet {
         target: Box<Expr>,
         key: Box<Expr>,
-        /// #2766: optional `receiver` argument (the `this` binding for accessor
-        /// getters). Lowering supplies `target` when the call omits it.
-        receiver: Box<Expr>,
+        /// Optional `receiver` argument (the `this` binding for accessor
+        /// getters). `None` when the call omits it: the target stands in.
+        receiver: Option<Box<Expr>>,
     },
     ReflectSet {
         target: Box<Expr>,
@@ -2929,9 +2929,9 @@ pub enum Expr {
         value: Box<Expr>,
         /// Optional `receiver` argument (4th): the object actually written
         /// when the target's own/inherited descriptor allows it (observable
-        /// for Integer-Indexed exotic targets). Lowering supplies `target`
-        /// when the call omits it.
-        receiver: Box<Expr>,
+        /// for Integer-Indexed exotic targets). `None` when the call omits
+        /// it: the target stands in.
+        receiver: Option<Box<Expr>>,
     },
     /// Assignment PutValue for property references. Evaluates target/key/value
     /// in source order, performs ordinary [[Set]] with an explicit receiver,

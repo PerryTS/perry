@@ -569,9 +569,17 @@ pub(crate) extern "C" fn reflect_get_thunk(
     _this: crate::closure::JsThis,
     target: f64,
     key: f64,
-    receiver: f64,
+    rest: f64,
 ) -> f64 {
+    let receiver = rest_first(rest).unwrap_or(target);
     crate::proxy::js_reflect_get(target, key, receiver)
+}
+
+/// The argument a rest array starts with: a call that passes `undefined` there
+/// differs from one that passes nothing.
+fn rest_first(rest: f64) -> Option<f64> {
+    let rest = crate::value::js_nanbox_get_pointer(rest) as *const crate::array::ArrayHeader;
+    (crate::array::js_array_length(rest) > 0).then(|| crate::array::js_array_get_f64(rest, 0))
 }
 
 pub(crate) extern "C" fn reflect_set_thunk(
@@ -580,8 +588,9 @@ pub(crate) extern "C" fn reflect_set_thunk(
     target: f64,
     key: f64,
     value: f64,
-    receiver: f64,
+    rest: f64,
 ) -> f64 {
+    let receiver = rest_first(rest).unwrap_or(target);
     // R-INTERP-NS: called by interpreted code, it writes for that code.
     crate::dyn_eval_hooks::interp_write_scope(
         crate::object::builtin_proto::interp_target(closure, target),

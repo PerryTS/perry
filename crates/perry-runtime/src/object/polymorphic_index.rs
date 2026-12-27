@@ -162,8 +162,8 @@ fn get_index_polymorphic_rest(obj_handle: i64, idx: f64) -> f64 {
         // path. Class refs must NOT be rejected as primitives: route them
         // through `js_dyn_index_get`, which has the dedicated class-ref arm
         // (static methods / CLASS_DYNAMIC_PROPS / ToString key). (#6945)
-        // BIGINT (0x7FFA) and the undefined/null/bool tags (0x7FFC) remain
-        // primitives — indexing them yields `undefined` per JS. Treating an
+        // A Boolean or BigInt reads its constructor's prototype there too;
+        // undefined and null answer `undefined`. Treating an
         // INT32 *number* payload as a pointer would SIGSEGV (Next.js
         // app-page-turbo: 0xf000f indexed inside a class `get`); only a
         // *registered* class-id takes the class-ref arm.
@@ -191,7 +191,13 @@ fn get_index_polymorphic_rest(obj_handle: i64, idx: f64) -> f64 {
                     idx,
                 );
             }
-            _ => return f64::from_bits(crate::value::TAG_UNDEFINED),
+            _ => {
+                let receiver = crate::JSValue::from_bits(obj_handle as u64);
+                if receiver.is_bool() || receiver.is_bigint() {
+                    return crate::value::js_dyn_index_get(f64::from_bits(receiver.bits()), idx);
+                }
+                return f64::from_bits(crate::value::TAG_UNDEFINED);
+            }
         }
     } else if (obj_handle as u64) >> 48 != 0 {
         // A Number: codegen hands a receiver that is no heap pointer over
