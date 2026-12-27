@@ -409,6 +409,42 @@ fn native_memory_fill_writes_only_what_the_conversion_left() {
     assert_eq!(words, [9, 9, 0, 0]);
 }
 
+thread_local! {
+    static MOVED_BUFFER: Cell<f64> = const { Cell::new(0.0) };
+}
+
+#[test]
+fn native_memory_fill_leaves_the_buffer_that_took_the_bytes_alone() {
+    // A transfer moves bytes that live outside the cell without a copy: the
+    // address from before the conversion belongs to the new buffer after it.
+    let _lock = crate::gc::global_side_table_test_lock();
+    let scope = RuntimeHandleScope::new();
+    let value = value_with_mutating_value_of(&scope);
+    let buf = crate::buffer::alloc_resizable_array_buffer(8192, 8192) as usize;
+    let before = unsafe { crate::buffer::store::owner_data(buf) };
+    let view = crate::typedarray_view::js_typed_array_view(
+        crate::typedarray::KIND_UINT32 as i32,
+        crate::value::js_nanbox_pointer(buf as i64),
+        0.0,
+        f64::from_bits(crate::value::TAG_UNDEFINED),
+    );
+    MUTATED_CELL.with(|c| c.set(buf));
+    MUTATE_ON_VALUE_OF.with(|m| {
+        m.set(Some(|| {
+            let moved =
+                crate::buffer::array_buffer_transfer(MUTATED_CELL.with(Cell::get), &[], true);
+            MOVED_BUFFER.with(|m| m.set(moved));
+        }))
+    });
+    crate::typedarray::js_native_memory_fill_u32(view as u64, value.get_nanbox_f64());
+    MUTATE_ON_VALUE_OF.with(|m| m.set(None));
+    let moved = crate::value::js_nanbox_get_pointer(MOVED_BUFFER.with(Cell::get)) as usize;
+    let after = unsafe { crate::buffer::store::owner_data(moved) };
+    assert_eq!(after, before, "the transfer must move the bytes");
+    let words = unsafe { std::slice::from_raw_parts(after as *const u32, 2048) };
+    assert!(words.iter().all(|&word| word == 0));
+}
+
 #[test]
 fn a_collection_between_two_element_stores_moves_nothing_the_witness_names() {
     // A moving collection inside the first store's valueOf: the cell is
