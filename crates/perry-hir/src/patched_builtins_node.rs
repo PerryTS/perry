@@ -179,7 +179,11 @@ pub(super) fn resolve(e: &ast::Expr, names: &Names, bindings: &NodeBindings) -> 
 
 /// The global `process`, by name: a local one can only add a write.
 pub(super) fn process(id: &ast::Ident) -> Option<NsPath> {
-    (id.sym == "process").then(|| ("node:process".to_string(), String::new()))
+    (id.sym == "process").then(process_namespace)
+}
+
+pub(super) fn process_namespace() -> NsPath {
+    ("node:process".to_string(), String::new())
 }
 
 fn import_name(n: &ast::ModuleExportName) -> Option<String> {

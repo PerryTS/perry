@@ -626,3 +626,78 @@ fn a_name_without_a_position_may_be_the_global() {
         assert!(names.binding(&id).is_none(), "{name}");
     }
 }
+
+fn hands_on(src: &str, holder: &str) -> bool {
+    has(&scan(src), STATIC_ESCAPED, holder)
+}
+
+#[test]
+fn an_alias_the_scan_does_not_follow_is_handed_on() {
+    for src in [
+        "const A: any = Buffer; const B: any = A;",
+        "const A: any = globalThis.Buffer; let B: any = A as any;",
+        "const { Buffer: A } = globalThis; const B: any = A;",
+        "const g: any = globalThis; const B: any = g.Buffer; const C = B;",
+        "var B: any = Buffer; var B: any = URL;",
+        "var B: any = Buffer; var B: any = Math;",
+        "var B: any = Buffer; var B: any = Array.prototype;",
+        "var B: any = Buffer; var B: any = globalThis;",
+        "var B: any = Buffer; var B: any = require('fs');",
+        "var { Buffer: B } = globalThis; var B: any = URL;",
+    ] {
+        assert!(hands_on(src, "Buffer"), "{src}");
+    }
+    assert!(hands_on(
+        "var P: any = process; var P: any = require('fs');",
+        "process"
+    ));
+    assert!(hands_on(
+        "const g = globalThis; const h = g;",
+        GLOBAL_HOLDER
+    ));
+    for src in [
+        "const B: any = Buffer; B.byteLength = 1;",
+        "const B: any = globalThis.Buffer; B.byteLength = 1;",
+        "const { Buffer: B } = globalThis; B.byteLength = 1;",
+        "const B: any = globalThis.console; B.log = 1;",
+        "const P: any = process; P.cwd = 1;",
+        "import proc from 'node:process'; const P: any = process; P.cwd = 1;",
+        "const g: any = globalThis; const B: any = Buffer; g.Buffer.byteLength = 1;",
+        "const A: any = Buffer; function f() { const A = 1; const B = A; }",
+    ] {
+        for holder in ["Buffer", "console", "process", GLOBAL_HOLDER] {
+            assert!(!hands_on(src, holder), "{src}");
+        }
+    }
+}
+
+#[test]
+fn an_exported_alias_is_handed_on() {
+    for src in [
+        "export const B: any = Buffer;",
+        "export let a = 1, B: any = globalThis.Buffer;",
+        "export const { Buffer: B } = globalThis;",
+        "const B: any = Buffer; export { B };",
+        "const B: any = Buffer; export { B as default };",
+        "const B: any = Buffer; export default B;",
+        "namespace N { export const B: any = Buffer; }",
+        "export namespace N.M { export const B: any = Buffer; }",
+    ] {
+        assert!(hands_on(src, "Buffer"), "{src}");
+    }
+    assert!(hands_on("export const g = globalThis;", GLOBAL_HOLDER));
+    assert!(hands_on(
+        "const g = globalThis; export { g };",
+        GLOBAL_HOLDER
+    ));
+    for src in [
+        "export const f = () => { const B: any = Buffer; B.byteLength = 1; };",
+        "export function f() { const B: any = Buffer; B.byteLength = 1; }",
+        "const B: any = Buffer; export { B } from 'm';",
+        "const B: any = Buffer; export type { B };",
+        "const B: any = Buffer; export const a = B.length;",
+        "namespace N { const B: any = Buffer; }",
+    ] {
+        assert!(!hands_on(src, "Buffer"), "{src}");
+    }
+}

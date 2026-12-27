@@ -492,6 +492,22 @@ impl<'a> Aliases<'a> {
         })
     }
 
+    /// What the declaration `id` refers to is read as wherever it is written
+    /// through: the builtin it holds, and no other.
+    fn follows(&self, id: &ast::Ident) -> Option<&str> {
+        let b = &self.names.binding(id)?;
+        // In the order `Scanner::record_write` asks them.
+        if let Some(ns) = self.namespaces.get(b) {
+            Some(ns)
+        } else if self.prototypes.contains_key(b) {
+            None
+        } else if self.globals.contains_key(b) {
+            Some(GLOBAL_HOLDER)
+        } else {
+            self.statics.get(b).map(String::as_str)
+        }
+    }
+
     /// May `id` be the builtin of its name? By name and not by scope, but for
     /// an alias: a local `Math` can only add a patch that never happens, which
     /// costs a lookup and never a wrong call.
@@ -1171,8 +1187,10 @@ fn scan_program_code(module: &ast::Module, source: bool, out: &mut PatchedBuilti
             out: &mut escaped,
             statics: &mut static_escaped,
             aliases: &aliases,
+            node_bindings: &node_bindings,
             const_keys: &const_keys,
             symbol_keys,
+            exported: false,
         });
         scanned.visit_with(&mut Scanner {
             out: &mut *out,
@@ -1206,13 +1224,17 @@ fn scan_program_code(module: &ast::Module, source: bool, out: &mut PatchedBuilti
 ///
 /// STATICWRITE1: the same positions decide whether a free holder (`Buffer`,
 /// `globalThis.URL`, an alias of one) or the global object itself is handed
-/// on ([`STATIC_ESCAPED`]); a `const B = X` alias declaration is not.
+/// on ([`STATIC_ESCAPED`]); a `const B = X` alias declaration is not, where the
+/// scan reads every write through `B` as one to `X`.
 struct EscapeScan<'a> {
     out: &'a mut BTreeSet<String>,
     statics: &'a mut BTreeSet<String>,
     aliases: &'a Aliases<'a>,
+    node_bindings: &'a node_ns::NodeBindings,
     const_keys: &'a ConstKeys<'a>,
     symbol_keys: Option<&'a symkey::SymbolKeys>,
+    /// The declarator being visited is exported.
+    exported: bool,
 }
 
 /// `("Object", "assign")` for a call `Object.assign(..)` / `Reflect.set(..)`.
@@ -1270,6 +1292,15 @@ impl EscapeScan<'_> {
     fn hand_on(&mut self, e: &ast::Expr) {
         self.statics.extend(self.holder_of(e));
         self.statics.extend(self.aliases.instead(e));
+    }
+    /// Is `name` an alias of `holder` whose writes the scan all reads? Other
+    /// code writes through an exported one.
+    fn stays(&self, exported: bool, name: &ast::Ident, holder: &str) -> bool {
+        !exported
+            && self.aliases.follows(name) == Some(holder)
+            // `const P = process` is the module's namespace under its name.
+            && (self.aliases.names.get(self.node_bindings, name))
+                .is_none_or(|ns| holder == "process" && *ns == node_ns::process_namespace())
     }
     /// The computed member of the global object `e` reads (`globalThis[k]`),
     /// under a key that is no literal.
@@ -1403,10 +1434,40 @@ impl Visit for EscapeScan<'_> {
         }
         e.visit_children_with(self);
     }
+    fn visit_export_decl(&mut self, e: &ast::ExportDecl) {
+        let ast::Decl::Var(v) = &e.decl else {
+            return e.visit_children_with(self);
+        };
+        for d in &v.decls {
+            if !crate::lower::ambient::declarator_binds_nothing(v, d) {
+                self.exported = true;
+                d.visit_with(self);
+            }
+        }
+    }
+    fn visit_named_export(&mut self, e: &ast::NamedExport) {
+        if e.src.is_some() {
+            return;
+        }
+        for s in &e.specifiers {
+            if let ast::ExportSpecifier::Named(ast::ExportNamedSpecifier {
+                orig: ast::ModuleExportName::Ident(id),
+                is_type_only: false,
+                ..
+            }) = s
+            {
+                if self.aliases.is_alias(id) {
+                    self.hand_on(&ast::Expr::Ident(id.clone()));
+                }
+            }
+        }
+    }
     fn visit_var_declarator(&mut self, d: &ast::VarDeclarator) {
+        let exported = std::mem::take(&mut self.exported);
         // `const B = X`: an alias the scan follows, not a hand-on.
-        if let (ast::Pat::Ident(_), Some(init)) = (&d.name, &d.init) {
-            if self.holder_of(init).is_some() && !Self::ns_ident(init) {
+        if let (ast::Pat::Ident(name), Some(init)) = (&d.name, &d.init) {
+            let holder = self.holder_of(init).filter(|_| !Self::ns_ident(init));
+            if holder.is_some_and(|x| self.stays(exported, &name.id, &x)) {
                 return;
             }
         }
@@ -1419,6 +1480,12 @@ impl Visit for EscapeScan<'_> {
                 None => !global && !matches!(p, ast::ObjectPatProp::Rest(_)),
             }) && (!global || is_global_object(init))
             {
+                let taken = o.props.iter().filter_map(destructured_name);
+                for (key, local) in taken.filter(|_| global) {
+                    if !self.stays(exported, local, &key) {
+                        self.statics.insert(key);
+                    }
+                }
                 d.name.visit_with(self);
                 self.holder_stays(init);
                 return;
