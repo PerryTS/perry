@@ -43,11 +43,11 @@ pub const fn is_heap_ref_bits(bits: u64) -> bool {
 /// if a producer left stale bytes in the unused tail.
 #[inline(always)]
 pub(crate) const fn short_string_parts(bits: u64) -> (u32, u64) {
-    let len = ((bits & SHORT_STRING_LEN_MASK) >> SHORT_STRING_LEN_SHIFT) as u32;
-    (
-        len,
-        bits & SHORT_STRING_DATA_MASK & ((1u64 << ((len & 7) * 8)) - 1),
-    )
+    const MAX: u32 = SHORT_STRING_MAX_LEN as u32;
+    let claimed = ((bits & SHORT_STRING_LEN_MASK) >> SHORT_STRING_LEN_SHIFT) as u32;
+    // A length past the word would send a reader past its buffer.
+    let len = if claimed > MAX { MAX } else { claimed };
+    (len, bits & ((1u64 << (len * 8)) - 1))
 }
 
 /// SSO-aware decoder. Returns `Some((ptr, len))` view over the
@@ -221,5 +221,20 @@ mod tests {
         assert_eq!(short_string_parts(clean | 0xFF_0000), (2, 0x6261));
         let full = JSValue::try_short_string(b"abcde").unwrap().bits();
         assert_eq!(short_string_parts(full), (5, 0x65_6463_6261));
+    }
+
+    #[test]
+    fn a_claimed_length_stays_inside_the_word() {
+        let full = JSValue::try_short_string(b"abcde").unwrap().bits();
+        for claimed in [6u64, 8, 255] {
+            let bits = (full & !SHORT_STRING_LEN_MASK) | (claimed << SHORT_STRING_LEN_SHIFT);
+            let mut scratch = [0; SHORT_STRING_MAX_LEN];
+            let (ptr, len) = str_bytes_from_jsvalue(f64::from_bits(bits), &mut scratch).unwrap();
+            assert_eq!(
+                (ptr, len as usize),
+                (scratch.as_ptr(), SHORT_STRING_MAX_LEN)
+            );
+            assert_eq!(short_string_parts(bits), (5, 0x65_6463_6261));
+        }
     }
 }
