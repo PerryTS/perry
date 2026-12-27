@@ -74,7 +74,7 @@ pub(crate) fn typed_array_receiver_proven(ctx: &FnCtx<'_>, site: Option<Site>, n
 /// nothing about the member: a name outside this list (`hasOwnProperty` and
 /// the rest of `Object.prototype`, an Array-only `concat`) is found further up
 /// the chain or not at all, so its call is the ordinary one.
-fn typed_array_owns_method(name: &str) -> bool {
+pub(crate) fn typed_array_owns_method(name: &str) -> bool {
     matches!(
         name,
         "at" | "copyWithin"
