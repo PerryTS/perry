@@ -1,0 +1,1 @@
+- `perry dev` rebuilds are cheaper: what the passes that only read a module find in it (proven methods, object-literal facts, return shapes, realm reach) is kept between builds and taken over for a module whose content did not change.
