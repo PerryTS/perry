@@ -117,7 +117,27 @@ impl Model {
             // whatever value keys them, and the value keys no new token.
             9 => LAY_SITE | self.sum.shared_ctx[key.1 as usize].0,
             5 => LAY_BIRTH | key.1,
-            1 if this != NO_NODE => key.1,
+            // R-PLAIN-RUN-CTX: the plain-call run `(1, LAY_NONE, ft)` of a
+            // function with a `this` slot stands in the lexical context of
+            // its function value, as an arrow's does (the arms below): the
+            // environment of a call has F.[[Environment]] as its outer one
+            // whatever F.[[ThisMode]] is (ECMA-262 10.2.1.1 step 7,
+            // 9.1.2.4), so what two closures of one declaration create is
+            // each closure's own. Not where that context is a method
+            // instance of an object (`LAY_TOK`): that lay says `this` is
+            // the object, which holds for an arrow (10.2.1.2: lexical
+            // `this`) and not for this run, whose `this` is undefined; and
+            // a receiver made under it stands for that object
+            // (`maker_key`), so the callbacks a method makes would run the
+            // methods of everything they create as one run. There the run
+            // keeps LAY_NONE.
+            1 if this != NO_NODE
+                && (key.1 != LAY_NONE
+                    || (ctx != NO_CTX
+                        && self.sum.ctx_lay[ctx as usize] & !LAY_MASK == LAY_TOK)) =>
+            {
+                key.1
+            }
             8 if this != NO_NODE => self.sum.trap_ctx[key.1 as usize].0,
             2 if this != NO_NODE => self.layout_of(TOP),
             _ if ctx == NO_CTX => LAY_NONE,
