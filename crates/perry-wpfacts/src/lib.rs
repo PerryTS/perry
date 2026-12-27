@@ -704,6 +704,8 @@ fn generate<'a>(
         Some("guardonce-test") => crate::model::guard::GuardOnceSabotage::Test,
         Some("guardonce-marker") => crate::model::guard::GuardOnceSabotage::Marker,
         Some("guardonce-attach-fired") => crate::model::guard::GuardOnceSabotage::AttachFired,
+        Some("guardsplit-drop") => crate::model::guard::GuardOnceSabotage::SplitDrop,
+        Some("guardsplit-plain") => crate::model::guard::GuardOnceSabotage::SplitPlain,
         Some("guardattach-stale") => crate::model::guard::GuardOnceSabotage::AttachStale,
         _ => crate::model::guard::GuardOnceSabotage::None,
     };

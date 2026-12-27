@@ -13,7 +13,7 @@ use crate::client_outgoing::{callback_from_bits, pick_trailing_callback};
 use crate::server::http2_server::emit;
 use crate::server::request::handle_to_pointer_f64;
 use crate::server::response::{
-    checked_chunk, finalize_buffered_end, response_event_listeners, socket_write_str,
+    checked_chunk, finalize_buffered_end, response_event_listeners, socket_write,
     take_write_callbacks, EndOf, EndOutcome, ServerResponse,
 };
 use crate::server::turnloop_serve::wire::{self, Framing};
@@ -307,7 +307,7 @@ unsafe fn standalone_end(handle: i64, chunk: f64, callback: i64) {
                 scope.root_addrs(&super::response::take_write_callbacks(response_root.get()));
             super::response_payload::close(response_root.get());
             if JsValue::from_bits(socket.get().to_bits()).is_pointer() {
-                socket_write_str(socket.get(), &String::from_utf8_lossy(&payload));
+                socket_write(socket.get(), &payload);
                 super::response_payload::finish_on_flush(
                     response_root.get(),
                     socket.get(),
@@ -333,8 +333,8 @@ unsafe fn standalone_end(handle: i64, chunk: f64, callback: i64) {
             &EndTail::current(&close),
         );
         if !JsValue::from_bits(socket.get().to_bits()).is_undefined() {
-            socket_write_str(socket.get(), &String::from_utf8_lossy(&payload));
-            socket_write_str(socket.get(), "");
+            socket_write(socket.get(), &payload);
+            socket_write(socket.get(), b"");
         }
         tail.run();
     }

@@ -1,0 +1,1 @@
+The runtime functions `js_array_push_spread_f64` and `js_array_push_spread_any` and their lowering are removed. No program reached them: a spread `push` goes through the argument-list and method-call routes.

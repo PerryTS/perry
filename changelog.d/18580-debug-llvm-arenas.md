@@ -1,0 +1,1 @@
+- Debug builds use less memory on Linux: LLVM's allocations come from a bounded number of arenas, so memory one compile job frees serves the next, and a `perry dev` session returns what its first build freed.

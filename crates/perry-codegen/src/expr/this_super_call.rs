@@ -295,10 +295,7 @@ fn lower_impl(ctx: &mut FnCtx<'_>, expr: &Expr, heritage_checked: bool) -> Resul
                                 // (`super(...arguments)`), arrays, sets/maps, typed
                                 // arrays, and strings, AND propagates an abrupt
                                 // completion from a throwing iterator step/value — the
-                                // `call-spread-*-iter` / `call-spread-err-*` cases. The
-                                // old `js_array_push_spread_any` only handled arrays and
-                                // array-like (`.length`) objects, so a plain iterable
-                                // (no `.length`) contributed zero args.
+                                // `call-spread-*-iter` / `call-spread-err-*` cases.
                                 let v = lower_expr(ctx, e)?;
                                 acc.advance(
                                     ctx,

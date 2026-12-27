@@ -295,13 +295,6 @@
       "category": "untriaged",
       "reason": ""
     },
-    "node-suite/readline/question/abort-recovery": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
     "node-suite/readline/question/pre-aborted": {
       "status": "parity_fail",
       "issue": null,

@@ -37,6 +37,17 @@ use crate::types::{DOUBLE, I32, I64};
 
 use super::{lower_array_literal, lower_expr, lower_object_literal, nanbox_pointer_inline, FnCtx};
 
+/// Slots to reserve for `elements` of an array literal. A spread's count is
+/// known only when it runs, so it gets what the smallest array holds: a short
+/// operand then needs no growth.
+fn room_for(elements: &[perry_hir::ArrayElement]) -> String {
+    let slots = |element: &perry_hir::ArrayElement| match element {
+        perry_hir::ArrayElement::Spread(_) => perry_abi::MIN_ARRAY_CAPACITY,
+        _ => 1,
+    };
+    elements.iter().map(slots).sum::<u32>().to_string()
+}
+
 pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
     match expr {
         Expr::Object(props) => {
@@ -103,8 +114,26 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // `advance` exists — it fuses "call the helper" to "publish what it
             // handed back", so the republish is not a statement a later edit can
             // drop.
-            let cap_str = (elements.len() as u32).to_string();
-            let current_arr = ctx.block().call(I64, "js_array_alloc", &[(I32, &cap_str)]);
+            //
+            // A leading spread is the birth itself: the array is born with the
+            // operand's elements and room for the rest of the literal.
+            let (current_arr, rest) = match elements.as_slice() {
+                [ArrayElement::Spread(first), rest @ ..] => {
+                    let src_box = lower_expr(ctx, first)?;
+                    let extra = room_for(rest);
+                    let born = ctx.block().call(
+                        I64,
+                        "js_array_spread_first",
+                        &[(DOUBLE, &src_box), (I32, &extra)],
+                    );
+                    (born, rest)
+                }
+                all => {
+                    let cap = room_for(all);
+                    let born = ctx.block().call(I64, "js_array_alloc", &[(I32, &cap)]);
+                    (born, all)
+                }
+            };
             // `protect` is STATED, not derived from the elements. Two of the
             // three appends can re-enter user code on their own —
             // `js_array_spread_append` runs the iterator protocol, and a
@@ -121,11 +150,15 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 &current_arr,
                 true,
                 |ctx, acc| {
-                    for elem in elements {
+                    for elem in rest {
                         match elem {
                             ArrayElement::Expr(e) => {
                                 let v = lower_expr(ctx, e)?;
-                                acc.advance(ctx, "js_array_push_f64", &[Arg::Plain(DOUBLE, &v)]);
+                                acc.advance(
+                                    ctx,
+                                    "js_array_literal_push",
+                                    &[Arg::Plain(DOUBLE, &v)],
+                                );
                             }
                             ArrayElement::Hole => {
                                 acc.advance(ctx, "js_array_push_hole", &[]);

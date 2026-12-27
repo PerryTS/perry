@@ -86,8 +86,6 @@ pub fn declare_phase_b_arrays(module: &mut LlModule) {
     module.declare_function("js_own_data_or_undefined", DOUBLE, &[DOUBLE, DOUBLE]);
     module.declare_function("js_array_push_hole", I64, &[I64]);
     module.declare_function("js_array_numeric_push_f64_unboxed", I64, &[I64, DOUBLE]);
-    // Refs #488: bulk push for `arr.push(...src)` spread call.
-    module.declare_function("js_array_push_spread_f64", I64, &[I64, I64]);
     module.declare_function("js_array_get_f64", DOUBLE, &[I64, I32]);
     // The indexed inline cache's lazy tier: `lazy_get`'s two non-allocating
     // branches, reached once the receiver's GC header proves a live
@@ -387,6 +385,8 @@ pub fn declare_phase_b_arrays(module: &mut LlModule) {
     // Spread `[...x]` — strict GetIterator/materialization.
     module.declare_function("js_array_clone_for_spread", I64, &[DOUBLE]);
     module.declare_function("js_array_spread_append", I64, &[I64, DOUBLE]);
+    module.declare_function("js_array_spread_first", I64, &[DOUBLE, I32]);
+    module.declare_function("js_array_literal_push", I64, &[I64, DOUBLE]);
     // The spread drain of an iterator the site obtained itself.
     module.declare_function("js_array_spread_append_iterator", I64, &[I64, DOUBLE]);
     // Generator / iterator protocol: walk `.next()`/`.value` loop and collect into array.

@@ -113,7 +113,9 @@ pub fn run_in_session(
     use_color: bool,
     verbose: u8,
 ) -> Result<CompileResult> {
-    let DevSession { parse_cache, walks } = session;
+    let DevSession {
+        parse_cache, walks, ..
+    } = session;
     let walks = (!args.type_check && dev_session::is_on()).then_some(walks);
     run(args, Some(parse_cache), walks, format, use_color, verbose)
 }
@@ -164,9 +166,11 @@ fn compile_target(
     verbose: u8,
     web_ui: Option<&mut bool>,
 ) -> Result<CompileResult> {
+    let started = std::time::SystemTime::now();
     if let Some(walks) = walks.as_deref_mut() {
         walks.begin_build();
     }
+    let asked = reads::BuildLog::open();
     #[cfg(feature = "target-wasi")]
     let web_runtime = args.target.as_deref() == Some(explicit_target::WEB_PAGE_TARGET);
     #[cfg(feature = "target-wasi")]
@@ -190,8 +194,14 @@ fn compile_target(
         bunfs_text_modules,
         explain_lowering,
     } = context::create(&args, opt_report_format)?;
-    let build_cache_probe =
-        BuildCacheProbe::new(&args, &project_root, &ctx.cache_root, &ctx.cache_dir);
+    let build_cache_probe = BuildCacheProbe::new(
+        &args,
+        &project_root,
+        &ctx.cache_root,
+        &ctx.cache_dir,
+        started,
+        asked,
+    );
     let build_cache_stats = build_cache_probe.probe();
     if build_cache_stats.hit {
         if let OutputFormat::Json = format {
@@ -245,6 +255,21 @@ fn compile_target(
             is_dylib: false,
             codegen_cache_stats: None,
         });
+    }
+
+    // A session whose program is the one it built last has its executable.
+    if let Some(kept) = &ctx.pass_results {
+        let target = args.target.as_deref();
+        if kept
+            .build
+            .ends_here(ctx.walked.as_ref(), &build_cache_probe, target)
+        {
+            let built = build_cache_probe.compile_result_for_hit();
+            if let OutputFormat::Text = format {
+                println!("Program unchanged: {}", built.output_path.display());
+            }
+            return Ok(built);
+        }
     }
 
     // A C library is its native files alone: nothing of the regular pipeline
@@ -405,7 +430,7 @@ fn compile_target(
         &ctx.native_modules,
         &mut exported_object_literals,
         object_literal_writes,
-    );
+    )?;
 
     let target = args.target.clone();
 

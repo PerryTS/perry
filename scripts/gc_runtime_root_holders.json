@@ -3435,10 +3435,6 @@
       "name": "PENDING_FETCH_BODY_CONTENT_TYPE"
     },
     {
-      "file": "crates/perry-stdlib/src/readline/mod.rs",
-      "name": "NEXT_READLINE_HANDLE"
-    },
-    {
       "file": "crates/perry-stdlib/src/streams/gc.rs",
       "name": "GC_REGISTERED"
     },

@@ -257,6 +257,17 @@ fn arg_is_order_free(ctx: &FnCtx<'_>, e: &perry_hir::Expr, any_read: bool) -> bo
     }
 }
 
+/// Of the order-free operands, those with an effect of their own: an update
+/// (`i++`), and `this`, which throws before a derived constructor's `super()`.
+pub(crate) fn writes_or_throws(e: &perry_hir::Expr) -> bool {
+    use perry_hir::Expr;
+    let mut found = matches!(e, Expr::Update { .. } | Expr::This);
+    if !matches!(e, Expr::Closure { .. }) {
+        perry_hir::walker::walk_expr_children(e, &mut |child| found |= writes_or_throws(child));
+    }
+    found
+}
+
 /// `GC_TYPE_OBJECT` as the `i8` an `obj_type` header byte holds.
 
 /// Emit the site. `recv_box` and `lowered_args` are already evaluated and

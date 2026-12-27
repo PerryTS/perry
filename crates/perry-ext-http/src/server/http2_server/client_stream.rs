@@ -170,10 +170,11 @@ fn set_id(stream: i64, id: u32) {
 }
 
 /// The transport opened the stream. One that had to wait tells the program.
-pub(crate) fn bind_turnloop_stream_id(handle: i64, conn_id: i64, h2_id: u32) {
-    let Some(stream) = get_handle_mut::<Http2StreamHandle>(handle) else {
-        return;
-    };
+/// The code to reset it with at once, when it was closed meanwhile.
+pub(crate) fn bind_turnloop_stream_id(handle: i64, conn_id: i64, h2_id: u32) -> Option<u32> {
+    let stream = get_handle_mut::<Http2StreamHandle>(handle)?;
+    let closed = stream.state.is_some_and(|state| state.reset_due);
+    let code = stream.rst_code as u32;
     let waited = stream.id != 0;
     stream.pending = false;
     stream.turnloop_conn = conn_id;
@@ -183,6 +184,7 @@ pub(crate) fn bind_turnloop_stream_id(handle: i64, conn_id: i64, h2_id: u32) {
             stream_handle: handle,
         });
     }
+    closed.then_some(code)
 }
 
 /// The reader took some of the body. The window follows it, so an unread body

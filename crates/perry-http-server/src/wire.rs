@@ -51,8 +51,8 @@ pub enum Framing {
 /// A serialized head plus the encoder that frames the body that follows.
 pub struct EncodedHead {
     pub bytes: Vec<u8>,
-    /// `None` for [`Framing::UntilClose`] and [`Framing::NoBody`], whose bodies
-    /// are written raw or not at all.
+    /// `None` unless the body is chunked: any other is written raw or not at
+    /// all. A length the handler declared does not limit the body (Node).
     pub encoder: Option<Encoder>,
 }
 
@@ -97,10 +97,9 @@ pub fn framing_for(
     {
         return Framing::Chunked;
     }
-    if let Some(cl) =
-        header_value(headers, "content-length").and_then(|v| v.trim().parse::<u64>().ok())
-    {
-        return Framing::Sized(cl);
+    if let Some(cl) = header_value(headers, "content-length") {
+        // Node frames nothing itself once the header is there, whatever it says.
+        return Framing::Sized(cl.trim().parse().unwrap_or(0));
     }
     if let Some(len) = known_len {
         return Framing::Sized(len);
@@ -144,6 +143,13 @@ pub fn align_headers(
     }
 }
 
+fn is_field(name: &str, value: &str) -> bool {
+    let token = |b: u8| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b);
+    !name.is_empty()
+        && name.bytes().all(token)
+        && !value.bytes().any(|b| (b < 32 && b != b'\t') || b == 127)
+}
+
 /// The head [`encode_head`] serializes, written straight from `headers`:
 /// `None` when the encoder has something to refuse or to add (an invalid
 /// field, a length that is missing, repeated or not the framing's own).
@@ -155,11 +161,7 @@ pub fn plain_head(
 ) -> Option<Vec<u8>> {
     let (mut lengths, mut codings) = (0, 0);
     for (name, value) in headers {
-        let token = |b: u8| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b);
-        if name.is_empty()
-            || !name.bytes().all(token)
-            || value.bytes().any(|b| (b < 32 && b != b'\t') || b == 127)
-        {
+        if !is_field(name, value) {
             return None;
         }
         if name.eq_ignore_ascii_case("content-length") {
@@ -228,7 +230,13 @@ pub fn encode_head(
         keep_alive: true,
     };
 
-    if matches!(framing, Framing::UntilClose | Framing::NoBody) {
+    let sized = matches!(framing, Framing::Sized(_));
+    let raw = matches!(framing, Framing::UntilClose | Framing::NoBody)
+        || sized && header_value(headers, "content-length").is_some();
+    if raw {
+        if sized && !headers.iter().all(|(name, value)| is_field(name, value)) {
+            return Err("invalid header field".to_string());
+        }
         let mut bytes = Vec::with_capacity(256);
         write_status_line(&mut bytes, status, status_message);
         write_fields(&mut bytes, headers);
@@ -250,7 +258,7 @@ pub fn encode_head(
     }
     Ok(EncodedHead {
         bytes,
-        encoder: Some(encoder),
+        encoder: (!sized).then_some(encoder),
     })
 }
 
@@ -394,7 +402,20 @@ mod tests {
         assert!(text.starts_with("HTTP/1.1 200 OK\r\n"), "{text:?}");
         assert!(text.contains("Content-Type: text/plain\r\n"), "{text:?}");
         assert!(text.ends_with("\r\n\r\n"), "{text:?}");
-        assert!(encoded.encoder.is_some());
+        assert!(encoded.encoder.is_none(), "the body follows as it is");
+    }
+
+    #[test]
+    fn a_length_that_is_no_number_is_sent_as_it_is() {
+        let headers = vec![("content-length".to_string(), "abc".to_string())];
+        let framing = framing_for(&headers, 200, "GET", 1, None, false);
+        let encoded = encode_head(200, None, &headers, framing).expect("head");
+        assert_eq!(
+            encoded.bytes,
+            b"HTTP/1.1 200 OK\r\ncontent-length: abc\r\n\r\n"
+        );
+        let split = vec![("content-length".to_string(), "1\r\nX: y".to_string())];
+        assert!(encode_head(200, None, &split, framing).is_err());
     }
 
     #[test]

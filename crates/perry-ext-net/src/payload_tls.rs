@@ -437,6 +437,7 @@ pub(crate) unsafe fn write_proven(
             let fields = &mut payload.ext;
             if let Some(layer) = fields.tls.as_mut() {
                 layer.session.write(bytes);
+                fields.submitted = fields.submitted.saturating_add(bytes.len() as u64);
                 layer.pending.push_back(TlsWrite {
                     user,
                     plain_len: bytes.len(),
@@ -452,7 +453,9 @@ pub(crate) unsafe fn write_proven(
                     .map(|write| write.0.len())
                     .sum());
             } else {
-                return tl::link_write(&mut payload.core, link, bytes, user);
+                let queued = tl::link_write(&mut payload.core, link, bytes, user)?;
+                fields.submitted = fields.submitted.saturating_add(bytes.len() as u64);
+                return Ok(queued);
             }
         };
         let scope = TransientRootScope::enter();

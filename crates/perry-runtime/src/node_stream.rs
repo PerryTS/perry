@@ -193,6 +193,23 @@ fn emitter_this_value(closure: *const ClosureHeader, this: crate::closure::JsThi
     crate::stream_hooks::ensure_lazy_stream(method_receiver(closure, this))
 }
 
+/// The receiver of an emitter method, which reads `this[key]` first.
+#[inline]
+fn emitter_receiver(closure: *const ClosureHeader, this: crate::closure::JsThis, key: &str) -> f64 {
+    let target = emitter_this_value(closure, this);
+    throw_if_nullish(target, key);
+    target
+}
+
+#[inline]
+fn throw_if_nullish(target: f64, key: &str) {
+    let value = JSValue::from_bits(target.to_bits());
+    if value.is_null() || value.is_undefined() {
+        let null = u32::from(value.is_null());
+        crate::error::js_throw_type_error_property_access(null, key.as_ptr(), key.len());
+    }
+}
+
 /// `writable.setDefaultEncoding(encoding)`.
 extern "C" fn ns_set_default_encoding(
     closure: *const ClosureHeader,
@@ -607,7 +624,7 @@ extern "C" fn ns_emit_rest(
     rest: f64,
 ) -> f64 {
     emit_stream_event_from_array(
-        emitter_this_value(closure, this),
+        emitter_receiver(closure, this, "_events"),
         event,
         raw_ptr_from_value(rest) as *const _,
     )
@@ -631,7 +648,7 @@ unsafe extern "C" fn ns_emit_args(
     {
         return result;
     }
-    let target = emitter_this_value(closure, this);
+    let target = emitter_receiver(closure, this, "_events");
     match args.split_first() {
         Some((event, rest)) => event_emitter::emit_stream_event(target, *event, rest),
         None => event_emitter::emit_stream_event(target, f64::from_bits(TAG_UNDEFINED), &[]),

@@ -1148,6 +1148,7 @@ pub(super) fn promote_debug_build_env(args: &CompileArgs) {
         unsafe { std::env::set_var("PERRY_LL_OPT_LEVEL", level) };
         DEBUG_KNOB_SET_LEVEL.store(true, Ordering::Relaxed);
     }
+    super::c_arenas::apply(is_debug_build());
     super::huge_pages::apply(is_debug_build());
 }
 

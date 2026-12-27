@@ -199,7 +199,8 @@ LEDGER = Path("scripts/native_result_ledger.tsv")
 # 146 -> 144 providers, as the script reports on the resolved tree.
 # +8 rows / +6 providers (readline listener methods): `on` returns the interface,
 # and `once`, `off` and the rest of the emitter's methods have rows of their own.
-EXPECTED_ROWS = 148
+# +1 row / +1 provider: `setMaxListeners` returns the interface.
+EXPECTED_ROWS = 149
 # -6 rows / -5 providers (cc514a0bbc "Construct HTTP servers on their JavaScript
 # receiver"): the node http server rows left native_table/http_server.rs.
 # 156 -> 150 rows, 144 -> 139 providers.
@@ -212,7 +213,7 @@ EXPECTED_ROWS = 148
 # server. Earlier merges had left both counts too high. 148 -> 140 rows,
 # 137 -> 131 providers; each figure is what the script reports on the
 # resolved tree, not arithmetic.
-EXPECTED_PROVIDERS = 137
+EXPECTED_PROVIDERS = 138
 KINDS = {
     "NR_GCPTR",
     "NR_NULLABLE_GCPTR",

@@ -176,7 +176,8 @@ pub(crate) use namespace_members::natives::{
 };
 use namespace_members::own_loads::namespace_getter_load;
 pub(crate) use namespace_members::own_loads::{
-    getter_only, global_function, namespace_receiver_getter, native_own_load,
+    getter_only, global_function, host_prototype_any, host_prototype_escapes,
+    namespace_receiver_getter, native_own_load,
 };
 pub(crate) use namespace_members::presence::{
     builtin_fn_own_length, builtin_fn_proto_method, builtin_value_absent, builtin_value_sets,

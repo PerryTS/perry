@@ -404,7 +404,7 @@ fn time_budget_warning(secs: u64) -> String {
 /// A facts phase stopped before its end: the warning, and, in an
 /// analysis-only run, the end of the compile (there is nothing to dump).
 fn stopped(message: String, report: &str) {
-    eprintln!("{message}");
+    perry_parser::say!("{message}");
     if std::env::var("PERRY_FACTS_REPORT").is_ok_and(|v| v == "1") {
         eprintln!("perry: wpfacts: {report}: no facts");
     }

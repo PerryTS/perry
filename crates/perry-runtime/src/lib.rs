@@ -1538,7 +1538,7 @@ mod date_layout;
 mod perf_clock;
 mod perf_hook_slots;
 
-mod event_emitter_error;
+pub mod event_emitter_error;
 mod os_hook_slots;
 mod process_startup;
 

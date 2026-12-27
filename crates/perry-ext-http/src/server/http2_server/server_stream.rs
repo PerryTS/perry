@@ -901,6 +901,10 @@ fn is_pending(handle: i64) -> bool {
 /// A client stream that waited is open now.
 pub(super) fn ready(handle: i64) {
     emit_own(handle, "ready");
+    if state_of(handle).is_some_and(|state| state.reset_due) {
+        transition(handle, |state| state.report(Transport::Done));
+        tick(handle, Step::Later, None);
+    }
     match state_of(handle) {
         Some(state) if state.writable() == Writable::Ending => tick(handle, Step::Finish, None),
         Some(state) if state.writing => tick(handle, Step::Written, None),
@@ -1262,7 +1266,9 @@ pub(super) fn close(handle: i64, code: u32) {
             crate::server::turnloop_h2::h2_finish_body(conn, h2_id, &[]);
         }
     }
-    if close.resets {
+    if close.resets && is_pending(handle) {
+        transition(handle, |state| state.reset_due = true);
+    } else if close.resets {
         let target = turnloop_target_of_stream(handle).filter(|_| code != 0);
         let unsent = target
             .is_some_and(|(conn, id)| crate::server::turnloop_h2::stream::has_unsent(conn, id));

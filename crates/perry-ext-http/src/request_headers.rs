@@ -102,7 +102,7 @@ impl Given {
                         perry_ffi::ErrorKind::TypeError,
                     );
                 }
-                values::validate(&name, value.get());
+                values::validate(0, &name, value.get());
                 let same = |(key, _): &(String, _)| key.eq_ignore_ascii_case(&name);
                 match out.fields.iter().position(same) {
                     Some(own) => out.fields[own] = (name, value),

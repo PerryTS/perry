@@ -202,10 +202,11 @@ pub(crate) fn on_peer_settings(conn: &mut H2Conn) {
 pub(crate) fn on_headers(
     conn: &mut H2Conn,
     h2_id: u32,
-    headers: Vec<Header>,
+    mut headers: Vec<Header>,
     end_stream: bool,
     kind: HeadersKind,
 ) {
+    headers.retain(|h| crate::latin1::keeps_h2_field(&h.name, &h.value));
     if conn.role == Role::Client {
         return on_client_headers(conn, h2_id, headers, end_stream, kind);
     }
@@ -667,7 +668,9 @@ pub(crate) fn response_headers(status: u16, headers: &[(String, String)]) -> Vec
         if lower.starts_with(':') || FORBIDDEN.contains(&lower.as_str()) {
             continue;
         }
-        out.push(Header::new(&lower, crate::latin1::encode_field(value)));
+        if let Some(value) = crate::latin1::encode_h2_field(&lower, value) {
+            out.push(Header::new(&lower, value));
+        }
     }
     out
 }
@@ -914,8 +917,9 @@ pub(crate) fn pump_outbox(conn: &mut H2Conn) {
                     let trailers: Vec<Header> = conn.streams[i]
                         .send_trailers
                         .iter()
-                        .map(|(k, v)| {
-                            Header::new(&k.to_ascii_lowercase(), crate::latin1::encode_field(v))
+                        .filter_map(|(k, v)| {
+                            let value = crate::latin1::encode_h2_field(k, v)?;
+                            Some(Header::new(&k.to_ascii_lowercase(), value))
                         })
                         .collect();
                     let Some(core) = conn.core.as_mut() else {
@@ -1059,6 +1063,7 @@ pub(crate) fn open_pending(conn: &mut H2Conn) {
     }
     let mut opened = false;
     while let Some(i) = conn.streams.iter().position(|s| s.pending_head.is_some()) {
+        let conn_id = conn.id;
         let H2Conn { core, streams, .. } = &mut *conn;
         let (Some(core), Some((headers, end_stream))) = (core, &streams[i].pending_head) else {
             return;
@@ -1071,7 +1076,14 @@ pub(crate) fn open_pending(conn: &mut H2Conn) {
                 stream.pending_head = None;
                 stream.headers_sent = true;
                 stream.local_end = end_stream;
-                crate::server::http2_server::bind_turnloop_stream_id(stream.handle, conn.id, h2_id);
+                if let Some(code) = crate::server::http2_server::bind_turnloop_stream_id(
+                    stream.handle,
+                    conn_id,
+                    h2_id,
+                ) {
+                    let _ = core.reset(h2_id, code);
+                    terminate(conn, h2_id, false);
+                }
                 opened = true;
             }
             Err(error) if error.code == "REFUSED_STREAM" => break,

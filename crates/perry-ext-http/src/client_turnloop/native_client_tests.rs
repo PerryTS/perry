@@ -214,7 +214,7 @@ fn fragmented_response(public_factory: bool) {
         let cell = net::socket_link(socket.get()).unwrap();
         let trailer = || {
             perry_ffi::get_handle::<crate::IncomingMessageHandle>(INCOMING.with(Cell::get))
-                .and_then(|incoming| incoming.trailers.get("x-end").cloned())
+                .and_then(|incoming| incoming.trailers.first().map(|t| t.1.clone()))
         };
         drive_until(|| RESPONSE.with(Cell::get) && trailer().is_some());
         assert_eq!(trailer().as_deref(), Some("yes"));

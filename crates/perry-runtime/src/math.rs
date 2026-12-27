@@ -316,16 +316,26 @@ pub extern "C" fn js_math_random() -> f64 {
     }
 }
 
-/// Math.min(...array) -> number — find minimum value in an array
+/// `Math.min(...value)` when `is_min` is not 0, else `Math.max(...value)`.
 #[unsafe(no_mangle)]
-pub extern "C" fn js_math_min_array(arr_ptr: i64) -> f64 {
-    math_minmax_array(arr_ptr, true)
-}
-
-/// Math.max(...array) -> number — find maximum value in an array
-#[unsafe(no_mangle)]
-pub extern "C" fn js_math_max_array(arr_ptr: i64) -> f64 {
-    math_minmax_array(arr_ptr, false)
+pub extern "C" fn js_math_minmax_spread(value: f64, is_min: i32) -> f64 {
+    let is_min = is_min != 0;
+    if let Some(arr) = crate::array::dense_spread_source(value) {
+        let mut acc = MinMax::new(is_min);
+        // SAFETY: nothing ran since `arr` was answered, and `add` only compares.
+        let (done, len) = unsafe {
+            (
+                crate::array::number_prefix_resolved(arr, |n| acc.add(n)),
+                (*arr).length,
+            )
+        };
+        if done == len {
+            return acc.finish();
+        }
+        return math_minmax_from(acc, arr, done, len);
+    }
+    let list = crate::object::js_array_like_to_array(value);
+    math_minmax_array(list as i64, is_min)
 }
 
 /// The running result of `Math.min` / `Math.max` (sec-math.min step 4). NaN
@@ -377,11 +387,7 @@ impl MinMax {
     }
 }
 
-/// `Math.min` / `Math.max` over the elements of an array a spread or `apply`
-/// passes. They are the arguments: all are read before the first is converted.
-/// A Number needs no conversion, so only from the first other value on are the
-/// remaining elements listed, in roots, because a `valueOf` can collect and can
-/// change the array.
+/// `Math.min` / `Math.max` over the elements of an array a spread passes.
 fn math_minmax_array(arr_ptr: i64, is_min: bool) -> f64 {
     let mut acc = MinMax::new(is_min);
     if arr_ptr == 0 {
@@ -390,19 +396,28 @@ fn math_minmax_array(arr_ptr: i64, is_min: bool) -> f64 {
     let arr = arr_ptr as *const crate::ArrayHeader;
     let len = crate::array::js_array_length(arr);
     let done = crate::array::dense_number_prefix(arr, |n| acc.add(n));
-    if done < len {
-        let scope = crate::gc::RuntimeHandleScope::new();
-        let source = scope.root_raw_const_ptr(arr);
-        let values: Vec<_> = (done..len)
-            .map(|i| {
-                scope.root_nanbox_f64(source.with_const_ptr::<crate::ArrayHeader, _>(|arr| {
-                    crate::array::js_array_get_f64(arr, i)
-                }))
-            })
-            .collect();
-        for value in &values {
-            acc.add(crate::builtins::js_number_coerce(value.get_nanbox_f64()));
-        }
+    if done == len {
+        return acc.finish();
+    }
+    math_minmax_from(acc, arr, done, len)
+}
+
+/// Goes on from `acc`, the result over the first `done` of the `len` elements
+/// of `arr`, which were Numbers. The elements are the arguments: all are read
+/// before the first is converted. A `valueOf` can collect and can change the
+/// array, so the rest is listed first, in roots.
+fn math_minmax_from(mut acc: MinMax, arr: *const crate::ArrayHeader, done: u32, len: u32) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let source = scope.root_raw_const_ptr(arr);
+    let values: Vec<_> = (done..len)
+        .map(|i| {
+            scope.root_nanbox_f64(source.with_const_ptr::<crate::ArrayHeader, _>(|arr| {
+                crate::array::js_array_get_f64(arr, i)
+            }))
+        })
+        .collect();
+    for value in &values {
+        acc.add(crate::builtins::js_number_coerce(value.get_nanbox_f64()));
     }
     acc.finish()
 }

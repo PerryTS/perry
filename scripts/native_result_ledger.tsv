@@ -100,6 +100,7 @@ js_readline_prepend	NR_HANDLE_ID	crates/perry-stdlib/src/readline/events.rs	i64
 js_readline_prepend_once	NR_HANDLE_ID	crates/perry-stdlib/src/readline/events.rs	i64
 js_readline_remove_all_listeners	NR_HANDLE_ID	crates/perry-stdlib/src/readline/events.rs	i64
 js_readline_resume	NR_HANDLE_ID	crates/perry-stdlib/src/readline/events.rs	i64
+js_readline_set_max_listeners	NR_HANDLE_ID	crates/perry-stdlib/src/readline/emitter.rs	i64
 js_sharp_auto_orient	NR_HANDLE_ID	crates/perry-ext-sharp/src/lib.rs	Handle
 js_sharp_avif	NR_HANDLE_ID	crates/perry-ext-sharp/src/lib.rs	Handle
 js_sharp_blur	NR_HANDLE_ID	crates/perry-ext-sharp/src/lib.rs	Handle

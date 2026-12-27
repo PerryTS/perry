@@ -2,6 +2,7 @@ use crate::closure::{
     js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64, ClosureHeader,
 };
 use crate::object::native_this_alias::on_client_request;
+use crate::object::property_ops::primitive_base::{put_on_primitive, PrimitiveBase};
 use crate::value::JSValue;
 
 #[path = "node_stream_event_emitter_shape.rs"]
@@ -33,7 +34,7 @@ pub(super) extern "C" fn ns_get_max_listeners(
     closure: *const ClosureHeader,
     this: crate::closure::JsThis,
 ) -> f64 {
-    stream_max_listeners(super::emitter_this_value(closure, this))
+    stream_max_listeners(super::emitter_receiver(closure, this, "_maxListeners"))
 }
 
 #[unsafe(no_mangle)]
@@ -166,7 +167,7 @@ pub(super) extern "C" fn ns_remove_listener2(
     if let Some(result) = on_client_request(this.as_f64(), "removeListener", &[event, cb]) {
         return result;
     }
-    let stream = super::emitter_this_value(closure, this);
+    let stream = super::emitter_receiver(closure, this, "_events");
     remove_stream_listener_for_event(stream, event, cb);
     stream
 }
@@ -271,7 +272,7 @@ pub(super) extern "C" fn ns_listener_count(
     if let Some(result) = on_client_request(this.as_f64(), "listenerCount", &[event, listener]) {
         return result;
     }
-    let stream = super::emitter_this_value(closure, this);
+    let stream = super::emitter_receiver(closure, this, "_events");
     let listener_value = JSValue::from_bits(listener.to_bits());
     if listener_value.is_undefined() || listener_value.is_null() {
         return stream_listener_count_for_event(stream, event) as f64;
@@ -323,7 +324,7 @@ pub(super) extern "C" fn ns_event_names(
     if let Some(result) = on_client_request(this.as_f64(), "eventNames", &[]) {
         return result;
     }
-    let stream = super::emitter_this_value(closure, this);
+    let stream = super::emitter_receiver(closure, this, "_eventsCount");
     f64::from_bits(JSValue::pointer(stream_event_names_array(stream) as *const u8).bits())
 }
 
@@ -340,7 +341,7 @@ pub(super) extern "C" fn ns_listeners(
     if let Some(result) = on_client_request(this.as_f64(), "listeners", &[event]) {
         return result;
     }
-    let stream = super::emitter_this_value(closure, this);
+    let stream = super::emitter_receiver(closure, this, "_events");
     f64::from_bits(
         JSValue::pointer(stream_listeners_array_for_event(stream, event, false) as *const u8)
             .bits(),
@@ -355,7 +356,7 @@ pub(super) extern "C" fn ns_raw_listeners(
     if let Some(result) = on_client_request(this.as_f64(), "rawListeners", &[event]) {
         return result;
     }
-    let stream = super::emitter_this_value(closure, this);
+    let stream = super::emitter_receiver(closure, this, "_events");
     f64::from_bits(
         JSValue::pointer(stream_listeners_array_for_event(stream, event, true) as *const u8).bits(),
     )
@@ -1073,11 +1074,18 @@ fn register_once(
     if !is_callable_value(cb) {
         throw_invalid_listener_type(cb);
     }
+    let name = std::str::from_utf8(key.bytes).unwrap_or_default();
+    super::throw_if_nullish(stream, name);
     let scope = crate::gc::RuntimeHandleScope::new();
     let target = scope.root_nanbox_f64(stream);
     let event = scope.root_nanbox_f64(event);
     let cb = scope.root_nanbox_f64(cb);
     let method = scope.root_nanbox_f64(get_named(target.get_nanbox_f64(), key));
+    if !is_callable_value(method.get_nanbox_f64()) {
+        crate::node_submodules::diagnostics::throw_type_error_no_code(
+            format!("this.{name} is not a function").as_bytes(),
+        );
+    }
     let wrapper = once_wrap(
         target.get_nanbox_f64(),
         event.get_nanbox_f64(),
@@ -1100,6 +1108,11 @@ fn register_listener(stream: f64, event: f64, cb: f64, prepend: bool) {
         throw_invalid_listener_type(cb);
     }
     if add_listener_fast(stream, event, cb, prepend) {
+        return;
+    }
+    super::throw_if_nullish(stream, "_events");
+    if let Some(kind) = PrimitiveBase::of(stream) {
+        put_on_primitive(kind, stream, name_key(EVENTS_KEY), undefined_value(), 1);
         return;
     }
     let scope = crate::gc::RuntimeHandleScope::new();

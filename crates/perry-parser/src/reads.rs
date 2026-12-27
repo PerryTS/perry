@@ -10,6 +10,9 @@
 //!
 //! The work also reads what the modules before it left in the program. Those
 //! questions join the same log as [`Question`] values ([`note_state`]).
+//!
+//! The build cache keeps a whole build. It rests on the file questions of
+//! every thread, which a [`BuildLog`] holds.
 
 use std::any::Any;
 use std::cell::RefCell;
@@ -17,13 +20,14 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::Hash;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
 /// One question about one path.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Ask {
     IsFile,
     IsDir,
@@ -37,7 +41,7 @@ pub enum Ask {
     Listing,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Answer {
     Is(bool),
     Path(PathBuf),
@@ -46,7 +50,7 @@ pub enum Answer {
     Failed,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileRead {
     pub ask: Ask,
     pub path: PathBuf,
@@ -210,13 +214,142 @@ pub fn capturing() -> bool {
 }
 
 fn note(ask: Ask, path: &Path, answer: impl FnOnce() -> Answer) {
-    if capturing() {
-        let read = FileRead {
+    let capturing = capturing();
+    if !capturing && !BuildLog::wants(ask, path) {
+        return;
+    }
+    let answer = answer();
+    BuildLog::note(ask, path, &answer);
+    if capturing {
+        push(Entry::File(FileRead {
             ask,
             path: path.to_path_buf(),
-            answer: answer(),
-        };
-        push(Entry::File(read));
+            answer,
+        }));
+    }
+}
+
+/// The file questions of a build, asked on any thread and inside a capture or
+/// not, each with the first answer it got.
+#[derive(Debug)]
+pub struct BuildLog(Arc<Mutex<Asked>>);
+
+type Asked = HashMap<PathBuf, Vec<(Ask, Answer)>>;
+
+/// The logs that are open: more than one when builds run side by side. Each
+/// has the questions of all, as a thread does not say whose work it does.
+static LOGS: Mutex<Vec<Arc<Mutex<Asked>>>> = Mutex::new(Vec::new());
+/// How many they are, to ask without the lock.
+static OPEN_LOGS: AtomicUsize = AtomicUsize::new(0);
+
+impl BuildLog {
+    pub fn open() -> Self {
+        let log = Arc::new(Mutex::new(Asked::new()));
+        let mut logs = LOGS.lock().unwrap_or_else(PoisonError::into_inner);
+        logs.push(Arc::clone(&log));
+        OPEN_LOGS.store(logs.len(), Ordering::SeqCst);
+        Self(log)
+    }
+
+    fn each(mut visit: impl FnMut(&mut Asked)) {
+        if OPEN_LOGS.load(Ordering::SeqCst) == 0 {
+            return;
+        }
+        let logs = LOGS.lock().unwrap_or_else(PoisonError::into_inner);
+        for log in logs.iter() {
+            visit(&mut log.lock().unwrap_or_else(PoisonError::into_inner));
+        }
+    }
+
+    /// Is there a log without this question?
+    fn wants(ask: Ask, path: &Path) -> bool {
+        let mut wanted = false;
+        Self::each(|asked| {
+            let known = asked.get(path);
+            wanted |= !known.is_some_and(|known| known.iter().any(|(of, _)| *of == ask));
+        });
+        wanted
+    }
+
+    fn note(ask: Ask, path: &Path, answer: &Answer) {
+        Self::each(|asked| match asked.get_mut(path) {
+            Some(known) if known.iter().any(|(of, _)| *of == ask) => {}
+            Some(known) => known.push((ask, answer.clone())),
+            None => {
+                asked.insert(path.to_owned(), vec![(ask, answer.clone())]);
+            }
+        });
+    }
+
+    /// The build wrote the file at `path` itself: what it answered before is
+    /// void.
+    fn written(path: &Path) {
+        Self::each(|asked| {
+            for (ask, answer) in asked.get_mut(path).into_iter().flatten() {
+                *answer = FileRead::now(*ask, path);
+            }
+        });
+        Self::made(path);
+    }
+
+    /// The build made `path`, and the directories above it that were not
+    /// there: a directory that differs from what was answered in nothing else
+    /// answers as it does now.
+    pub fn made(path: &Path) {
+        Self::each(|asked| {
+            for made in path.ancestors() {
+                let (Some(above), Some(name)) = (made.parent(), made.file_name()) else {
+                    return;
+                };
+                let Some(known) = asked.get_mut(above) else {
+                    continue;
+                };
+                let Ok(entries) = std::fs::read_dir(above) else {
+                    continue;
+                };
+                let of_others =
+                    |entry: &io::Result<_>| !matches!(entry, Ok(entry) if is_named(entry, name));
+                let others: Vec<_> = entries.filter(of_others).collect();
+                let listed = listing(&others);
+                for (ask, answer) in known {
+                    let was_there = *ask == Ask::Listing && *answer == listed;
+                    let was_absent = matches!(answer, Answer::Is(false) | Answer::Failed);
+                    if was_there || (was_absent && others.is_empty()) {
+                        *answer = FileRead::now(*ask, above);
+                    }
+                }
+            }
+        });
+    }
+
+    /// The questions so far, by path. Those about a relative path are about
+    /// the one it stands for in this process.
+    pub fn questions(&self) -> io::Result<Vec<FileRead>> {
+        let asked = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut questions = Vec::new();
+        for (path, known) in asked.iter() {
+            // An empty path names nothing, wherever it is asked about.
+            let path = match path.as_os_str().is_empty() {
+                true => path.clone(),
+                false => std::path::absolute(path)?,
+            };
+            questions.extend(known.iter().map(|(ask, answer)| FileRead {
+                ask: *ask,
+                path: path.clone(),
+                answer: answer.clone(),
+            }));
+        }
+        questions.sort_by(|a, b| (&a.path, a.ask as u8).cmp(&(&b.path, b.ask as u8)));
+        questions.dedup();
+        Ok(questions)
+    }
+}
+
+impl Drop for BuildLog {
+    fn drop(&mut self) {
+        let mut logs = LOGS.lock().unwrap_or_else(PoisonError::into_inner);
+        logs.retain(|log| !Arc::ptr_eq(log, &self.0));
+        OPEN_LOGS.store(logs.len(), Ordering::SeqCst);
     }
 }
 
@@ -362,16 +495,33 @@ pub fn digest_of(value: &(impl Hash + ?Sized)) -> Digest {
 /// The digest of a value by its `Debug` text, which must not depend on the
 /// order of an unordered collection.
 pub fn digest_of_text(value: &(impl std::fmt::Debug + ?Sized)) -> Digest {
-    struct Feed(Sha256);
+    /// The text comes in pieces of a few bytes: hashed by the buffer.
+    struct Feed {
+        hash: Sha256,
+        text: String,
+    }
+    const BUFFER: usize = 4096;
     impl std::fmt::Write for Feed {
         fn write_str(&mut self, text: &str) -> std::fmt::Result {
-            self.0.update(text);
+            if self.text.len() + text.len() > BUFFER {
+                self.hash.update(&self.text);
+                self.text.clear();
+                if text.len() > BUFFER {
+                    self.hash.update(text);
+                    return Ok(());
+                }
+            }
+            self.text.push_str(text);
             Ok(())
         }
     }
-    let mut feed = Feed(Sha256::new());
+    let mut feed = Feed {
+        hash: Sha256::new(),
+        text: String::new(),
+    };
     let _ = std::fmt::Write::write_fmt(&mut feed, format_args!("{value:?}"));
-    feed.0.finalize().into()
+    feed.hash.update(&feed.text);
+    feed.hash.finalize().into()
 }
 
 fn content(bytes: &[u8]) -> Answer {
@@ -456,6 +606,7 @@ static WRITTEN: AtomicU64 = AtomicU64::new(0);
 pub fn note_written(path: impl AsRef<Path>) {
     let path = path.as_ref();
     WRITTEN.fetch_add(1, Ordering::Relaxed);
+    BuildLog::written(path);
     note(Ask::Bytes, path, || FileRead::now(Ask::Bytes, path));
 }
 
@@ -473,6 +624,10 @@ pub fn read_dir_entries(path: impl AsRef<Path>) -> io::Result<Vec<io::Result<std
         Err(_) => Answer::Failed,
     });
     result
+}
+
+fn is_named(entry: &std::fs::DirEntry, name: &std::ffi::OsStr) -> bool {
+    entry.file_name() == name
 }
 
 fn listing(entries: &[io::Result<std::fs::DirEntry>]) -> Answer {
@@ -493,6 +648,11 @@ fn listing(entries: &[io::Result<std::fs::DirEntry>]) -> Answer {
 }
 
 impl FileRead {
+    /// Does the file system still answer as it did?
+    pub fn holds(&self) -> bool {
+        Self::now(self.ask, &self.path) == self.answer
+    }
+
     /// What the file system answers now.
     fn now(ask: Ask, path: &Path) -> Answer {
         match ask {
@@ -534,6 +694,7 @@ impl Answers {
             }
         }
         let answer = FileRead::now(read.ask, &read.path);
+        BuildLog::note(read.ask, &read.path, &answer);
         let same = answer == read.answer;
         self.known
             .entry(read.path.clone())
@@ -642,6 +803,78 @@ mod tests {
         std::fs::write(&file, "1").unwrap();
         std::fs::write(dir.join("b.ts"), "").unwrap();
         assert_eq!(agree(), [true, false, false, false]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_build_log_has_the_questions_of_every_thread_and_capture() {
+        let dir = scratch("build-log");
+        let [here, inside, apart, again] = ["1", "2", "3", "4"].map(|name| dir.join(name));
+        let made = dir.join("made/file");
+        let log = BuildLog::open();
+        here.ask_is_file();
+        capture(|| inside.ask_exists());
+        std::thread::scope(|threads| {
+            threads.spawn(|| assert!(read(&apart).is_err()));
+        });
+        // A kept value is asked about, not worked out again.
+        let kept = FileRead {
+            ask: Ask::IsDir,
+            path: again.clone(),
+            answer: Answer::Is(false),
+        };
+        assert!(Answers::default().agrees(&kept));
+        made.ask_is_file();
+        dir.join("made").ask_exists();
+        let ours = || {
+            let mut questions = log.questions().unwrap();
+            // Other tests of the process ask too.
+            questions.retain(|read| read.path.starts_with(&dir));
+            questions
+        };
+        let asked: Vec<_> = ours()
+            .into_iter()
+            .map(|read| (read.path, read.ask))
+            .collect();
+        let expected = [
+            (here.clone(), Ask::IsFile),
+            (inside, Ask::Exists),
+            (apart, Ask::Bytes),
+            (again, Ask::IsDir),
+            (dir.join("made"), Ask::Exists),
+            (made.clone(), Ask::IsFile),
+        ];
+        assert_eq!(asked, expected);
+        assert!(ours().iter().all(FileRead::holds));
+
+        // What the build makes itself is there the next time.
+        std::fs::create_dir(dir.join("made")).unwrap();
+        std::fs::write(&made, "made").unwrap();
+        note_written(&made);
+        assert!(ours().iter().all(FileRead::holds));
+        // A directory it adds to is the same but for that, and one that got
+        // something else beside it is not.
+        read_dir(&dir).unwrap();
+        let others = dir.join("others");
+        others.ask_is_dir();
+        std::fs::create_dir_all(dir.join("cache/kept")).unwrap();
+        BuildLog::made(&dir.join("cache/kept"));
+        assert!(ours().iter().all(FileRead::holds));
+        std::fs::create_dir_all(others.join("cache")).unwrap();
+        std::fs::write(others.join("else"), "").unwrap();
+        BuildLog::made(&others.join("cache"));
+        let moved = |read: &FileRead| !read.holds();
+        let of_others: Vec<_> = ours().into_iter().filter(moved).collect();
+        assert!(of_others.iter().any(|read| read.path == others));
+        // What comes from elsewhere is another answer, also when the build
+        // meets it later on.
+        std::fs::write(&here, "").unwrap();
+        assert!(here.ask_is_file());
+        let moved = ours().into_iter().filter(moved).map(|read| read.path);
+        assert_eq!(
+            moved.collect::<BTreeSet<_>>(),
+            [dir.clone(), here, others].into()
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

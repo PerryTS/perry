@@ -2,6 +2,7 @@
 //! object literals, proven `this` methods, cross-module type fix-ups, type
 //! aliases, source need and the whole-program facts.
 
+use super::super::pass_results::{FactsOf, Identities};
 use super::*;
 
 /// Program-wide facts gathered before the HIR is frozen.
@@ -53,9 +54,15 @@ pub(super) fn run(
         std::collections::HashMap::new();
     let mut class_proven_this_tower_methods: std::collections::HashMap<usize, Vec<String>> =
         std::collections::HashMap::new();
-    for hir_module in ctx.native_modules.values() {
-        let (by_name, tower_by_name) =
-            perry_codegen::exported_proven_this_method_capabilities(hir_module);
+    let kept = ctx.pass_results.clone();
+    let identities = Identities::now(kept.as_deref(), &ctx.native_modules);
+    let facts = kept.as_deref().map(|kept| &kept.facts);
+    let in_program = |path: &Path| ctx.native_modules.contains_key(path);
+    let methods = facts.map(|facts| &facts.methods);
+    for (path, hir_module) in &ctx.native_modules {
+        let (by_name, tower_by_name) = FactsOf::of(methods, path, identities.get(path), || {
+            perry_codegen::exported_proven_this_method_capabilities(hir_module)
+        })?;
         for class in &hir_module.classes {
             if let Some(methods) = by_name.get(&class.name) {
                 class_proven_this_methods
@@ -68,6 +75,10 @@ pub(super) fn run(
         }
     }
 
+    if let Some(methods) = methods {
+        methods.finish("proven methods", in_program);
+    }
+
     // Immutable object-literal method capabilities are keyed exactly like the
     // other producer facts below. Import resolution later follows barrels to
     // this defining path/name before installing a consumer-local binding.
@@ -76,15 +87,22 @@ pub(super) fn run(
         perry_codegen::ExportedObjectLiteralCapability,
     > = BTreeMap::new();
     let mut object_literal_writes = BTreeMap::new();
+    let literals = facts.map(|facts| &facts.literals);
     for (path, hir_module) in &ctx.native_modules {
         let path_str = path.to_string_lossy().to_string();
-        let (capabilities, writes) =
-            perry_codegen::exported_object_literal_method_facts(hir_module);
+        let (capabilities, writes) = FactsOf::of(literals, path, identities.get(path), || {
+            perry_codegen::exported_object_literal_method_facts(hir_module)
+        })?;
         object_literal_writes.insert(path.clone(), writes);
         for (export_name, capability) in capabilities {
             exported_object_literals.insert((path_str.clone(), export_name), capability);
         }
     }
+
+    if let Some(literals) = literals {
+        literals.finish("object literals", in_program);
+    }
+    drop(identities);
 
     // Propagate enum re-exports: when module A has `export * from "./B"`,
     // all enums exported from B should also be accessible via A's path.
@@ -264,6 +282,9 @@ pub(super) fn run(
     }
     super::super::program_facts::link_imported_consts(&program_facts, &mut ctx.native_modules);
     collect_modules::feature_detect::detect_kept_generic_calls(ctx, &generic_kept)?;
+    // The HIR is final: every pass from here on, and the module jobs, read the
+    // modules under these identities.
+    ctx.final_identities = Identities::now(ctx.pass_results.as_deref(), &ctx.native_modules);
     Ok(Prepass {
         exported_enums,
         class_proven_this_methods,

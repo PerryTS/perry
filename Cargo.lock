@@ -5571,6 +5571,7 @@ version = "0.5.1663"
 dependencies = [
  "anyhow",
  "perry-diagnostics",
+ "serde",
  "sha2 0.11.3",
  "swc_common",
  "swc_ecma_ast",

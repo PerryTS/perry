@@ -98,7 +98,7 @@ fn gc_mutable_scanner_rewrites_request_response_listener_roots() {
         status_code: 200,
         status_message: "OK".to_string(),
         headers: Vec::new(),
-        trailers: HashMap::new(),
+        trailers: Vec::new(),
         body: Vec::new(),
         listeners: incoming_listeners,
         encoding: None,

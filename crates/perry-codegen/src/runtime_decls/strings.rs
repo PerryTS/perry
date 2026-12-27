@@ -388,8 +388,7 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     module.declare_function("js_for_in_loop_fact", I64, &[DOUBLE, I64]);
     module.declare_function("js_for_in_key_live", DOUBLE, &[DOUBLE, DOUBLE, DOUBLE, I64]);
     module.declare_function("js_is_finite", DOUBLE, &[DOUBLE]);
-    module.declare_function("js_math_min_array", DOUBLE, &[I64]);
-    module.declare_function("js_math_max_array", DOUBLE, &[I64]);
+    module.declare_function("js_math_minmax_spread", DOUBLE, &[DOUBLE, I32]);
     module.declare_function("js_math_min_n", DOUBLE, &[PTR, I32]);
     module.declare_function("js_math_min_2", DOUBLE, &[DOUBLE, DOUBLE]);
     module.declare_function("js_math_min_3", DOUBLE, &[DOUBLE, DOUBLE, DOUBLE]);
@@ -1800,7 +1799,6 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
         DOUBLE,
         &[I32, DOUBLE, DOUBLE, DOUBLE],
     );
-    module.declare_function("js_array_push_spread_any", I64, &[I64, DOUBLE]);
     // Retain the legacy registration ABI. New assignments use ordinary
     // PutValue and synchronize function metadata only from the stored value.
     module.declare_function("js_set_function_prototype", I32, &[DOUBLE, DOUBLE]);

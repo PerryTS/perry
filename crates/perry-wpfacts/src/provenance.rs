@@ -300,6 +300,10 @@ impl Model {
         // shared run.
         for (&(k, l, t, v), &i) in self.sum.inst_key.iter() {
             let f = self.sum.insts[i as usize].f;
+            let l = match k {
+                9 => self.sum.shared_ctx[l as usize].0,
+                _ => l,
+            };
             let _ = match v.recorder_code() {
                 None => writeln!(out, "I {i} {k} {f} {t} {l} -"),
                 Some(v) => writeln!(out, "I {i} {k} {f} {t} {l} {v}"),

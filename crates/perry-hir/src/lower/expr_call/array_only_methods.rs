@@ -457,8 +457,6 @@ pub(super) fn try_array_only_methods(
                 // `Expr::CallSpread`, whose member-callee arm flattens the spread
                 // into one argument array and dispatches the array method by name
                 // with `this` bound to the receiver (`js_native_call_method_apply_by_id`).
-                // `push` is excluded: it has a dedicated spread-aware arm below
-                // (`push_spread`) that materializes the spread correctly.
                 if call.args.iter().any(|a| a.spread.is_some()) {
                     return Ok(Err(args));
                 }

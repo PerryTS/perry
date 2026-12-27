@@ -122,6 +122,8 @@ pub(super) fn run(
         cache.finish_lowering();
     }
 
+    collect_modules::record::walks_ended(ctx)?;
+
     super::super::lowered_program::settle(ctx)?;
     // Select from the surviving HIR, never from the wrapper's discarded
     // dynamic loader. In particular a dead createRequire import cannot
