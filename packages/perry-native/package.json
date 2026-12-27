@@ -1,6 +1,6 @@
 {
   "name": "@perryts/native",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Structs, contiguous arrays, arenas and explicit free for TypeScript. Runs in Node.js, Bun and Perry.",
   "type": "module",
   "exports": {
