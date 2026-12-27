@@ -195,6 +195,10 @@ pub(crate) fn shadow_writes(m: &Model) -> (BTreeMap<u32, ShadowWrites>, ShadowLi
         if m.super_relink.contains(&t) || m.json_relink.contains(&t) {
             ShadowWrites::any(relinked, || "relink".to_string());
         }
+        // Made with the prototype of another new target.
+        if m.proxy_nt_toks.contains(&t) && !m.birth_proto_sabotage {
+            ShadowWrites::any(relinked, || "made with a given prototype".to_string());
+        }
         if escaped_class || m.is_escaped(t) {
             *top = true;
             if top_any {

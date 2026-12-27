@@ -766,6 +766,9 @@ pub struct DefineAny {
     pub site: SiteId,
     pub reason: u32,
     pub accessor: bool,
+    /// A define of `__defineGetter__` / `__defineSetter__` (rule
+    /// R-ANNEXB-ANY, `Model::unknown_annexb_accessor`).
+    pub annexb: bool,
     /// The descriptor node of a value call (`NO_NODE`: the direct call).
     pub desc: NodeId,
 }
@@ -787,6 +790,7 @@ impl Model {
             set: d.set,
             at: if d.accessor { d.reason } else { d.site },
             accessor: d.accessor,
+            annexb: d.annexb,
             desc: d.desc,
         }
     }
@@ -801,6 +805,7 @@ impl Model {
             set,
             at,
             accessor,
+            annexb,
             desc,
         } = *c
         else {
@@ -819,6 +824,7 @@ impl Model {
             site,
             reason,
             accessor,
+            annexb,
             desc,
         })
     }
@@ -2115,6 +2121,20 @@ pub struct WorkProfile {
 
 impl WorkProfile {
     pub const STEP: u64 = 5_000_000;
+
+    /// Work between two growth lines: `PERRY_FACTS_CURVE_STEP`, else `STEP`.
+    /// A line counts the rules and edges of every node, so on a large solve
+    /// a small step is most of the run's time.
+    pub fn step() -> u64 {
+        static S: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+        *S.get_or_init(|| {
+            std::env::var("PERRY_FACTS_CURVE_STEP")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .filter(|&v| v > 0)
+                .unwrap_or(Self::STEP)
+        })
+    }
 }
 
 /// An object literal with spreads: the keys it defines itself, and per
@@ -2170,6 +2190,48 @@ pub struct StoreRelay {
     /// The store applications the relay's store into an object counted
     /// (kind, template, key).
     pub counts: FxHashMap<Tok, Box<[(u8, TmplId, Atom)]>>,
+}
+
+/// Rule KEY-REPLAY: the key objects of a key node's whole set (`len`
+/// tokens, interned set `set`) that are not the side node's: one that is
+/// surely any key (`general`), and those whose chain decides (`open`).
+pub struct ObjKeyMemo {
+    pub len: u32,
+    pub set: Option<u64>,
+    pub general: Option<Tok>,
+    pub open: Vec<Tok>,
+}
+
+/// Rule R-SHARED-RELAY (reads): what a read name has (`Model::load_relays`).
+pub enum LoadRelay {
+    /// Applied once, directly.
+    First,
+    /// A reader of the whole set could not take the relay: always direct.
+    Never,
+    /// Node `x` holds the own fields of `n` different source nodes.
+    Made { x: NodeId, n: u32 },
+}
+
+/// The relay scope of one application of a read rule
+/// (`Model::load_relay_fire`): the receiver's interned set, the read node,
+/// whether the application covers the whole set, and the keys it read.
+pub struct LoadRelayFire {
+    pub set: u64,
+    pub dst: NodeId,
+    pub whole: bool,
+    pub hint: usize,
+    pub keys: Vec<LoadRelayUse>,
+}
+
+/// One key of a relay scope: the relay `x` (`NO_NODE`: direct), whether
+/// this application makes it (`n` counts its sources) or confirms it
+/// (`n` is the relay's count, `seen` the sources confirmed).
+pub struct LoadRelayUse {
+    pub key: Key,
+    pub x: NodeId,
+    pub make: bool,
+    pub n: u32,
+    pub seen: Vec<NodeId>,
 }
 
 #[derive(Default)]
@@ -3111,6 +3173,9 @@ pub struct Model {
     /// Sabotage `nonewtargetadder`: `Reflect.construct` of a collection with
     /// another new target calls no `set` / `add`.
     pub(crate) new_target_adder_sabotage: bool,
+    /// Sabotage `nobirthproto`: every builtin object counts as having the
+    /// prototype it was born with (`Model::birth_proto_kept`).
+    pub(crate) birth_proto_sabotage: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=copyholes`): a species
     /// result that keeps its receiver's indices takes none of its holes.
     pub copy_holes_sabotage: bool,
@@ -3356,6 +3421,32 @@ pub struct Model {
     /// `-noregion` (6), `-nosite` (7): one condition of the rule is left
     /// out; `-held` (8): the relay is an ordinary node (`relay_node`).
     pub store_relay_sabotage: u8,
+    /// Rule R-SHARED-RELAY for reads (`solve/load_relay.rs`): the relay of
+    /// each read name (interned set of the receiver, key), the scope of the
+    /// read rule being applied, relays made and uses
+    /// (`Stats::load_relays`, `Stats::load_relay_uses`).
+    pub load_relays: FxHashMap<(u64, Key), LoadRelay>,
+    pub load_relay_fire: Option<LoadRelayFire>,
+    pub load_relay_made: u64,
+    pub load_relay_uses: u64,
+    /// `PERRY_FACTS_SABOTAGE=loadrelay` (1: every read direct),
+    /// `loadrelay-noconfirm` (2) .. `loadrelay-noclause` (5),
+    /// `loadrelay-held` (6: the relay is an ordinary node, `relay_node`):
+    /// negative controls (`solve/load_relay.rs`).
+    pub load_relay_sabotage: u8,
+    /// The sources of each relay node, sorted (`load_relay_end`), and the
+    /// uses by an application that covered a part of its receiver's set
+    /// (`Stats::load_relay_part_uses`).
+    pub load_relay_srcs: FxHashMap<NodeId, Vec<NodeId>>,
+    pub load_relay_part_uses: u64,
+    /// Rule KEY-REPLAY (`Model::key_replay_memo`): per key node, what the
+    /// last look at its whole set found, and the replays it answered
+    /// (`Stats::key_replays`). `PERRY_FACTS_SABOTAGE=keyreplay` (1: off),
+    /// `keyreplay-nogeneral` (2), `keyreplay-noroute` (3),
+    /// `keyreplay-noopen` (4), `keyreplay-stale` (5): negative controls.
+    pub objkey_memo: FxHashMap<NodeId, ObjKeyMemo>,
+    pub key_replays: u64,
+    pub key_replay_sabotage: u8,
     /// The keys a named data descriptor created after birth on a template's
     /// objects (rule D2, ECMA-262 10.1.6.3 step 2): data under the
     /// descriptor's attributes (absent = false: non-writable, non-enumerable,
@@ -3625,6 +3716,20 @@ pub struct Model {
     /// Negative control (`FactsConfig::sabotage` = `submemo-marker`): rule
     /// SUBSET-MEMO skips a delivery also while a parameter marker is live.
     pub submemo_marker_sabotage: bool,
+    /// Rule OFFERED's epoch (`Model::later_changed`): the number of events
+    /// so far that change what an arrival does at a node that holds ⊤.
+    pub(crate) later_epoch: u64,
+    /// Negative controls of rule OFFERED (`FactsConfig::sabotage`):
+    /// `offered-marker` answers while a parameter marker is live,
+    /// `offered-other-node` keys a record by the target's set instead of the
+    /// target node, `offered-epoch` answers at a node that holds ⊤ and left
+    /// nothing out yet whatever happened since the record,
+    /// `offered-pop-late` asks and learns at a pop also when the node's set
+    /// changed after the pop took its delta.
+    pub offered_marker_sabotage: bool,
+    pub offered_node_sabotage: bool,
+    pub offered_epoch_sabotage: bool,
+    pub offered_pop_sabotage: bool,
     /// Negative controls of the copy edges' invariant (`tests::copy_edge`).
     pub copy_edge_sabotage: CopyEdgeSabotage,
     /// Pops of a node whose body waits in `Act::woken` (its edges are not
@@ -3733,6 +3838,10 @@ pub struct Model {
     /// R-FNPROTO-NOENUM: the functions born with an own `prototype`
     /// (`Model::born_proto_fn`), by the syntactic kind gen registers.
     pub born_proto_fns: crate::pts::FxHashSet<FnIdx>,
+    /// R-FN-CTOR: the methods and accessors of the program's classes and
+    /// object literals (`Module::non_constructor_funcs`): made without
+    /// MakeConstructor (ECMA-262 15.4.4).
+    pub method_fns: crate::pts::FxHashSet<FnIdx>,
     /// R-FNPROTO-NOENUM (b): the store sites `X[k] = v` in `for (k in X)`,
     /// `X` the one binding the loop enumerates (`Gen::enum_delete_subject`):
     /// the object stored into is the object enumerated
@@ -3904,6 +4013,9 @@ pub struct Model {
     /// 23.1.3.36 step 3): a callee without [[Call]] is no throw there, the
     /// result is the String of Object.prototype.toString (20.1.3.6).
     pub tostring_join_calls: crate::pts::FxHashSet<CallId>,
+    /// What the program put under `join` where `Array.prototype.toString`
+    /// looks it up on this array (`builtins::collections::arrays`).
+    pub array_program_join: crate::pts::FxHashMap<Tok, NodeId>,
     /// The runtime's own runs of a step closure: the first run of an async
     /// activation and each resume after an `await` or an async generator's
     /// queue (`Gen::async_callback`). No program call: the callee is the
@@ -4888,8 +5000,9 @@ pub struct Model {
     /// HARD), by `DefineAny::id`: two defines under one key node (one local
     /// key) each install their own descriptor.
     /// The second node holds the receivers whose HARD mark writes every
-    /// field.
-    pub define_any_old: crate::pts::FxHashMap<(NodeId, NodeId), (NodeId, NodeId)>,
+    /// field. The flag: the receivers of an Annex B define under an unknown
+    /// key (R-ANNEXB-ANY), which take none of its functions by name.
+    pub define_any_old: crate::pts::FxHashMap<((NodeId, NodeId), bool), (NodeId, NodeId)>,
     /// PROCON4: the receiver node of a computed-key data define on a host
     /// object whose own properties the realm declares, by `DefineAny::id`.
     /// One per key: `Some(key)` for each String constant of a key of

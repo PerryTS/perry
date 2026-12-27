@@ -53,6 +53,7 @@ pub(crate) mod proxy;
 
 #[path = "solve/store.rs"]
 mod store;
+mod load_relay;
 mod store_relay;
 mod typed_stores;
 
@@ -1357,7 +1358,13 @@ impl Model {
         let mut toks = self.bufs.pop().unwrap_or_default();
         toks.clear();
         match seen {
-            None => self.nodes[n as usize].pts.sorted_into(&mut toks),
+            // Rule KEY-REPLAY: a computed read's key rule on a key node
+            // whose whole set was looked at takes the kept answer.
+            None => {
+                if !self.key_replay_memo(n, &c, &mut toks) {
+                    self.nodes[n as usize].pts.sorted_into(&mut toks);
+                }
+            }
             Some(Some(guard::Admit::Tok(t))) => toks.push(t),
             Some(Some(guard::Admit::Prim) | None) => {}
         }
@@ -1448,6 +1455,29 @@ impl Model {
         matches!(self.toks[p as usize], TokKind::ObjectProto)
             || (matches!(self.toks[p as usize], TokKind::NativeProto(..))
                 && self.birth_protos.get(&t).is_some_and(|v| v.contains(&p)))
+    }
+
+    /// Is the [[Prototype]] of builtin object `t` the one it was born with?
+    /// Every value of its prototype node is a [`Model::collapsed_end`] of
+    /// `t`. A builtin constructor gives its object the `prototype` of the
+    /// new target (OrdinaryCreateFromConstructor, ECMA-262 10.1.13), so an
+    /// object no operation relinks (`super_relink`) may still inherit from
+    /// another object. A prototype node nothing asked for has no value but
+    /// the birth one; `%Object.prototype%` given as a prototype adds ⊤
+    /// (`Cons::ProtoGiven`), which is no birth prototype. The answer goes
+    /// from true to false only, as the node grows.
+    pub(crate) fn birth_proto_kept(&self, t: Tok) -> bool {
+        self.birth_proto_sabotage
+            || self.proto_node.get(&t).is_none_or(|&n| {
+                let nd = &self.nodes[n as usize];
+                !nd.dropped()
+                    && nd.prim == 0
+                    && nd
+                        .pts
+                        .to_sorted()
+                        .into_iter()
+                        .all(|p| self.collapsed_end(t, p))
+            })
     }
 
     pub fn proto_node(&mut self, t: Tok) -> NodeId {

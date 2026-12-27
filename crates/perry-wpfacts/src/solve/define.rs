@@ -365,6 +365,9 @@ impl Model {
             (Some(atoms), true) => Some(atoms.clone()),
             (None, true) => self.exact_global_keys(d.key),
         };
+        // R-ANNEXB-ANY: the key may be any name.
+        let unknown = d.annexb && !sym && self.const_str_keys(d.key).is_none();
+        let mut unknown_on = false;
         // Per receiver: `o` may also hold what a read of `globalThis`
         // yields after such a define (`globalThis` is configurable).
         let mut glob = None;
@@ -417,12 +420,19 @@ impl Model {
                         self.ordinary_define_part(d, t, Key::Named(a));
                     }
                 }
+                false if unknown => {
+                    self.define_any_marks(d, t, true);
+                    unknown_on = true;
+                }
                 false => {
                     if !self.define_shaped_key(d, t) {
                         self.define_any_old(d, t);
                     }
                 }
             }
+        }
+        if unknown_on {
+            self.unknown_annexb_accessor(d);
         }
         let Some(g) = glob else {
             return;
@@ -1079,6 +1089,57 @@ impl Model {
             }
             return;
         }
+        self.define_any_marks(d, t, false);
+    }
+
+    /// Rule R-ANNEXB-ANY: `o.__defineGetter__(k, f)` / `__defineSetter__`
+    /// under a key that may be any name. ECMA-262 B.2.2.2 / B.2.2.3 define
+    /// an accessor under ToPropertyKey(k) when `f` is callable (step 2, else
+    /// a TypeError and no define). Which key, and which of the functions
+    /// `f` may be, is one unknown accessor per receiver: each receiver
+    /// (`define_any_marks`) has an accessor of unknown function value under
+    /// any key, and the functions escape, so that value may be any of them,
+    /// run with any `this` and arguments. A call of any method of
+    /// `Object.prototype` (a member read under an unknown key) reaches here
+    /// with every function its second argument holds: naming each as the
+    /// accessor of each key of each receiver made the result of every
+    /// function a value of every field, and so again a receiver, a function
+    /// and an argument of such a call.
+    fn unknown_annexb_accessor(&mut self, d: DefineAny) {
+        let (h, _) = self.define_any_old[&(d.id(), true)];
+        let star = self.atom(crate::STAR_KEY);
+        let reason = self.reason("E5 __defineGetter__ argument");
+        for (from, setter) in [(d.get, false), (d.set, true)] {
+            let fs: Vec<Tok> = self.nodes[from as usize]
+                .pts
+                .to_sorted()
+                .into_iter()
+                .filter(|&f| crate::builtins::accessor_callable(self, f))
+                .collect();
+            if fs.is_empty() {
+                continue;
+            }
+            self.cons(
+                h,
+                Cons::AccessorInstall {
+                    key: star,
+                    f: TOP,
+                    setter,
+                    from,
+                },
+            );
+            for f in fs {
+                if f != TOP {
+                    self.escape(f, reason);
+                }
+            }
+        }
+    }
+
+    /// The holder node of computed-key define `d` takes receiver `t`, with
+    /// the marks of a define under any key. `unknown`: no function of `d` is
+    /// installed by name (`unknown_annexb_accessor`).
+    fn define_any_marks(&mut self, d: DefineAny, t: Tok, unknown: bool) {
         // On an ordinary object of the program the define writes what the
         // descriptor names, under any key: the store and the accessors
         // below, and `undefined` for an accessor without `get` (10.1.8.1
@@ -1093,12 +1154,12 @@ impl Model {
                 self.add_prim(any, prim::UNDEF);
             }
         }
-        let (h, hard) = match self.define_any_old.get(&d.id()) {
+        let (h, hard) = match self.define_any_old.get(&(d.id(), unknown)) {
             Some(&hs) => hs,
             None => {
                 let h = self.node_l("define-any-holder");
                 let hard = self.node_l("define-any-hard");
-                self.define_any_old.insert(d.id(), (h, hard));
+                self.define_any_old.insert((d.id(), unknown), (h, hard));
                 self.cons(
                     hard,
                     Cons::Hard {
@@ -1106,7 +1167,9 @@ impl Model {
                         reason: d.reason,
                     },
                 );
-                self.define_any_installs(d, h);
+                if !unknown {
+                    self.define_any_installs(d, h);
+                }
                 (h, hard)
             }
         };

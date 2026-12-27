@@ -96,7 +96,7 @@ impl Model {
     /// store (`declared_setter_store`), an Array records the receiver node of
     /// each store (`len_event`), a marker hands the source to its readers by
     /// node, a native-born object to foreign code.
-    fn relay_tok(&self, t: Tok) -> bool {
+    pub(super) fn relay_tok(&self, t: Tok) -> bool {
         if t == TOP {
             return false;
         }
