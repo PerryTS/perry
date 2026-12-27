@@ -372,7 +372,7 @@ impl CopyingPointerSet {
     #[inline]
     pub(super) fn decode_bits(&self, bits: u64) -> Option<(usize, bool, u64)> {
         let tag = bits & TAG_MASK;
-        if tag == POINTER_TAG || tag == STRING_TAG || tag == BIGINT_TAG {
+        if crate::value::is_heap_ref_bits(bits) {
             let addr = (bits & POINTER_MASK) as usize;
             return (addr != 0).then_some((addr, true, tag));
         }
@@ -392,7 +392,7 @@ impl CopyingPointerSet {
         bits: u64,
     ) -> Result<Option<(usize, CopyingPointer)>, CopiedMinorFallbackReason> {
         let tag = bits & TAG_MASK;
-        if tag == POINTER_TAG || tag == STRING_TAG || tag == BIGINT_TAG {
+        if crate::value::is_heap_ref_bits(bits) {
             let addr = (bits & POINTER_MASK) as usize;
             if addr == 0 {
                 return Ok(None);

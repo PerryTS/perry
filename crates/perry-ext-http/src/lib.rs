@@ -528,11 +528,11 @@ unsafe fn extract_string_value(val_f64: f64) -> Option<String> {
     unsafe {
         let bits = val_f64.to_bits();
         let upper = bits >> 48;
-        if upper == 0x7FF9 {
+        if JsValue::from_bits(bits).is_short_string() {
             // Inline SSO string (#11519).
             return JsValue::from_bits(bits).to_owned_string();
         }
-        let ptr: *const StringHeader = if upper == 0x7FFF || upper == 0x7FFD {
+        let ptr: *const StringHeader = if JsValue::from_bits(bits).is_string() || upper == 0x7FFD {
             (bits & PTR_MASK) as *const StringHeader
         } else if upper == 0 && bits >= 0x10000 {
             bits as *const StringHeader
@@ -611,8 +611,7 @@ unsafe fn options_of(arg: f64) -> serde_json::Value {
 }
 
 fn is_string_value(val: f64) -> bool {
-    let upper = val.to_bits() >> 48;
-    upper == 0x7FFF || upper == 0x7FF9 // STRING_TAG or SHORT_STRING_TAG
+    JsValue::from_bits(val.to_bits()).is_any_string()
 }
 
 /// Parse a NaN-boxed JS object via `json_stringify` → `serde_json::Value`.

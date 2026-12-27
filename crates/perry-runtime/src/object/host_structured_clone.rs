@@ -45,7 +45,7 @@ fn pointer_of(bits: u64) -> Option<usize> {
 /// no RuntimeHeap owner, so it is copied into a managed string (identity of a
 /// string primitive is unobservable). Every other value is returned as is.
 fn host_owned(bits: u64) -> u64 {
-    if bits & TAG_MASK != crate::value::STRING_TAG {
+    if !crate::value::is_heap_string_bits(bits) {
         return bits;
     }
     let header = (bits & POINTER_MASK) as *const crate::StringHeader;
@@ -330,7 +330,7 @@ pub extern "C" fn perry_host_structured_error_new_v1(name: u64, message: u64, st
         let name_bytes =
             string_bytes(name_root.get_nanbox_u64()).unwrap_or_else(|| b"Error".to_vec());
         let kind = crate::error::error_kind_for_name(&name_bytes);
-        let message_ptr = if message_root.get_nanbox_u64() & TAG_MASK == crate::value::STRING_TAG {
+        let message_ptr = if crate::value::is_heap_string_bits(message_root.get_nanbox_u64()) {
             (message_root.get_nanbox_u64() & POINTER_MASK) as *mut crate::string::StringHeader
         } else {
             std::ptr::null_mut()
@@ -340,7 +340,7 @@ pub extern "C" fn perry_host_structured_error_new_v1(name: u64, message: u64, st
             message_ptr,
             f64::from_bits(TAG_UNDEFINED),
         );
-        if stack_root.get_nanbox_u64() & TAG_MASK == crate::value::STRING_TAG {
+        if crate::value::is_heap_string_bits(stack_root.get_nanbox_u64()) {
             crate::error::error_set_stack(
                 err,
                 (stack_root.get_nanbox_u64() & POINTER_MASK) as *mut crate::string::StringHeader,
@@ -380,7 +380,7 @@ pub extern "C" fn perry_host_structured_error_set_cause_v1(error: u64, cause: u6
 }
 
 unsafe fn string_bytes(bits: u64) -> Option<Vec<u8>> {
-    if bits & TAG_MASK != crate::value::STRING_TAG {
+    if !crate::value::is_heap_string_bits(bits) {
         return None;
     }
     let ptr = (bits & POINTER_MASK) as *const crate::string::StringHeader;

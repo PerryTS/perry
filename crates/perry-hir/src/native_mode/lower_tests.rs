@@ -11,6 +11,14 @@ pub(super) fn hir(body: &str) -> crate::Module {
 
 /// Lowers native files that import each other by name.
 pub(super) fn lower_files(files: &[(&str, &str)]) -> Result<NativeModule, FileError> {
+    lower_files_for(4, files)
+}
+
+/// The same for the system with this number.
+pub(super) fn lower_files_for(
+    platform: u32,
+    files: &[(&str, &str)],
+) -> Result<NativeModule, FileError> {
     let modules: Vec<crate::Module> = files
         .iter()
         .map(|(_, body)| native_module(&hir(body)))
@@ -29,7 +37,7 @@ pub(super) fn lower_files(files: &[(&str, &str)]) -> Result<NativeModule, FileEr
             place: None,
         })
         .collect();
-    lower_program(&sources, None)
+    lower_program(&sources, None, platform)
 }
 
 pub(super) fn lower(body: &str) -> NativeModule {

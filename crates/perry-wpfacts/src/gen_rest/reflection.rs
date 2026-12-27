@@ -201,7 +201,9 @@ impl<'a> Gen<'a> {
                 // target's chain (`this`) and a Proxy's get trap (its
                 // `receiver` argument), runs with it below (`Cons::SuperFrom`;
                 // an unknown chain escapes it there).
-                let rv = self.expr(fx, receiver);
+                let rv = receiver
+                    .as_ref()
+                    .map_or(t, |receiver| self.expr(fx, receiver));
                 let key = match key.as_ref() {
                     Expr::String(s) => Key::Named(self.m.atom(s)),
                     _ => Key::any(),
@@ -277,7 +279,9 @@ impl<'a> Gen<'a> {
                     },
                 );
                 let v = self.expr(fx, value);
-                let rv = self.expr(fx, receiver);
+                let rv = receiver
+                    .as_ref()
+                    .map_or(t, |receiver| self.expr(fx, receiver));
                 let key = match key.as_ref() {
                     Expr::String(s) => Key::Named(self.m.atom(s)),
                     _ => Key::any(),
@@ -286,11 +290,22 @@ impl<'a> Gen<'a> {
                 // 10.1.9.2 step 2: what target.[[Set]] writes on the receiver
                 // is a definition, which no setter of the receiver's chain
                 // intercepts.
-                let desc = match rv == t {
-                    true => "Reflect.set receiver",
-                    false => crate::model::Model::REFLECT_RECEIVER,
-                };
-                self.store(fx, rv, key, v, desc.into(), None, false);
+                if rv != t {
+                    let desc = "Reflect.set receiver".into();
+                    let site = self.store_site(fx.module, fx.f, desc, None, false);
+                    // The solve is online: the flag precedes the constraint.
+                    self.m.stores[site as usize].reflect_receiver = true;
+                    let (src, region) = (v, self.region());
+                    self.m.cons(
+                        rv,
+                        Cons::Store {
+                            key,
+                            src,
+                            site,
+                            region,
+                        },
+                    );
+                }
                 // 28.1.12: target.[[Set]](key, v, receiver); a setter found on
                 // target's chain runs with this = receiver (10.1.9.2 step 7).
                 self.m.cons(

@@ -879,7 +879,7 @@ pub(super) extern "C" fn promise_reject_fn(
 pub(super) fn callable_closure_value(value: f64) -> Option<*const crate::closure::ClosureHeader> {
     let bits = value.to_bits();
     let tag = bits & crate::value::TAG_MASK;
-    let raw = if tag == crate::value::POINTER_TAG || tag == crate::value::STRING_TAG {
+    let raw = if tag == crate::value::POINTER_TAG || crate::value::is_heap_string_bits(bits) {
         (bits & crate::value::POINTER_MASK) as usize
     } else {
         bits as usize

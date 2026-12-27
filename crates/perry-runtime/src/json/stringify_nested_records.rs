@@ -313,20 +313,18 @@ unsafe fn emit_primitive(bits: u64, buf: &mut String) {
         TAG_NULL => buf.push_str("null"),
         TAG_TRUE => buf.push_str("true"),
         TAG_FALSE => buf.push_str("false"),
-        _ => match bits & crate::value::TAG_MASK {
-            STRING_TAG => {
-                let ptr = (bits & POINTER_MASK) as *const StringHeader;
-                if !write_heap_string(buf, ptr) {
-                    buf.push_str("null");
-                }
+        _ if crate::value::is_heap_string_bits(bits) => {
+            let ptr = (bits & POINTER_MASK) as *const StringHeader;
+            if !write_heap_string(buf, ptr) {
+                buf.push_str("null");
             }
-            crate::value::SHORT_STRING_TAG => {
-                let mut scratch = [0; crate::value::SHORT_STRING_MAX_LEN];
-                let len = JSValue::from_bits(bits).short_string_to_buf(&mut scratch);
-                emit_short_primitive(&scratch[..len], buf);
-            }
-            _ => emit_number(f64::from_bits(bits), buf),
-        },
+        }
+        _ if crate::value::is_short_string_bits(bits) => {
+            let mut scratch = [0; crate::value::SHORT_STRING_MAX_LEN];
+            let len = JSValue::from_bits(bits).short_string_to_buf(&mut scratch);
+            emit_short_primitive(&scratch[..len], buf);
+        }
+        _ => emit_number(f64::from_bits(bits), buf),
     }
 }
 

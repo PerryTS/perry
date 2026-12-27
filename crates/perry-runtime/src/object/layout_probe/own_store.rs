@@ -743,7 +743,7 @@ pub(super) unsafe fn store_has_own(
     if hash != h(b"prototype") {
         return Ok(false);
     }
-    if key_bits & TAG_MASK != STRING_TAG {
+    if !crate::value::is_heap_string_bits(key_bits) {
         return Err(());
     }
     let key = (key_bits & POINTER_MASK) as *const crate::StringHeader;
@@ -964,7 +964,7 @@ pub(super) unsafe fn class_has_own(
     hash: u64,
 ) -> Result<bool, ()> {
     use crate::object::runtime_layouts::atom_hash as h;
-    if key_bits & TAG_MASK != STRING_TAG {
+    if !crate::value::is_heap_string_bits(key_bits) {
         return Err(());
     }
     let bag = crate::closure::props::own_store_in(c as usize).0;
@@ -1327,7 +1327,7 @@ unsafe fn function_own_intrinsic_keyed(
         _ => b"prototype",
     };
     // A hash equal to an intrinsic's is that key only if the texts agree.
-    if key_bits & TAG_MASK != STRING_TAG {
+    if !crate::value::is_heap_string_bits(key_bits) {
         return Some(hole());
     }
     let key = (key_bits & POINTER_MASK) as *const crate::StringHeader;

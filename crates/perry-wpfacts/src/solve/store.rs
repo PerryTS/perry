@@ -1,10 +1,6 @@
 use super::*;
 
 impl Model {
-    /// The site text of what `Reflect.set(target, key, value, receiver)` writes on
-    /// its receiver: a definition (`Model::own_define_site`).
-    pub(crate) const REFLECT_RECEIVER: &str = "define Reflect.set receiver";
-
     /// DECISIONS 118/149: `src` stored under `key` into parameter `i`'s
     /// argument of contract function `f` (or what it reaches, marker `t`)
     /// is a flow of `f`'s contract (`Cons::StoreOut`).
@@ -1004,7 +1000,7 @@ impl Model {
             && self
                 .stores
                 .get(site as usize)
-                .is_some_and(|s| s.desc == Self::REFLECT_RECEIVER)
+                .is_some_and(|s| s.reflect_receiver)
         {
             let reason = self.reason("E5 Reflect.set receiver");
             match key {
@@ -1915,6 +1911,7 @@ impl Model {
             || self.stores.get(site as usize).is_some_and(|s| {
                 s.define_attrs.is_some()
                     || s.copy_define
+                    || s.reflect_receiver
                     || s.desc.starts_with("field ")
                     || s.desc.starts_with("define ")
             })

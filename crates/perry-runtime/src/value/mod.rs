@@ -42,6 +42,7 @@ pub(crate) mod equality;
 mod handle;
 mod jsvalue;
 mod nanbox;
+pub(crate) mod string_word;
 mod tags;
 pub(crate) mod to_string;
 pub(crate) mod to_string_array;
@@ -60,11 +61,14 @@ mod tests;
 // ----- Tag constants (load-bearing for codegen + cross-module match patterns) -----
 // `TAG_MARKER` lives in `tags.rs`, not re-exported: no in-crate consumer
 // outside it references it.
+pub use string_word::{
+    is_heap_ref_bits, is_heap_string_bits, is_short_string_bits, is_string_bits,
+};
+pub(crate) use string_word::{short_string_parts, string_value_utf16_len};
 pub(crate) use tags::{
-    BIGINT_TAG, INTERNAL_WORD_TAG, JS_HANDLE_TAG, POINTER_MASK, POINTER_TAG,
-    SHORT_STRING_DATA_MASK, SHORT_STRING_LEN_MASK, SHORT_STRING_LEN_SHIFT, SHORT_STRING_TAG,
-    STRING_TAG, TAG_FALSE, TAG_HOLE, TAG_MARKER, TAG_MASK, TAG_NULL, TAG_TDZ, TAG_TRUE,
-    TAG_UNDEFINED,
+    BIGINT_TAG, INTERNAL_WORD_TAG, JS_HANDLE_TAG, POINTER_MASK, POINTER_TAG, SHORT_STRING_LEN_MASK,
+    SHORT_STRING_LEN_SHIFT, SHORT_STRING_TAG, STRING_TAG, TAG_FALSE, TAG_HOLE, TAG_MARKER,
+    TAG_MASK, TAG_NULL, TAG_TDZ, TAG_TRUE, TAG_UNDEFINED,
 };
 pub use tags::{
     HANDLE_TAG, JS_HANDLE_CALL_METHOD, JS_HANDLE_TYPEOF, JS_NATIVE_ASYNC_HOOKS_CONSTRUCT,

@@ -896,6 +896,7 @@ pub(crate) fn emit_may_carry_heap_pointer_check(blk: &mut LlBlock, value_bits: &
     let above_floor = blk.icmp_uge(I64, value_bits, BARE_HEAP_ADDR_FLOOR_I64);
     let is_raw_addr = blk.and(I1, &top16_zero, &above_floor);
     let is_pointer_tag = blk.icmp_eq(I64, &top16, POINTER_TAG_TOP16_I64);
+    // Emitted inline for speed; `value/string_word.rs` is the runtime's copy.
     let is_string_tag = blk.icmp_eq(I64, &top16, STRING_TAG_TOP16_I64);
     let is_bigint_tag = blk.icmp_eq(I64, &top16, BIGINT_TAG_TOP16_I64);
     let tagged = blk.or(I1, &is_pointer_tag, &is_string_tag);

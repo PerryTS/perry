@@ -68,6 +68,28 @@ function method(source: any): string {
   }
   return `${result} ${i}`;
 }
+function alias(source: any): string {
+  const h: any = two;
+  let i = 0;
+  let result: string;
+  try {
+    result = h(...source, i++);
+  } catch (e) {
+    result = (e as Error).name;
+  }
+  return `${result} ${i}`;
+}
+function arrow(source: any): string {
+  const g: any = (a?: any, b?: any): string => two(b, a);
+  let i = 0;
+  let result: string;
+  try {
+    result = g(...source, i++);
+  } catch (e) {
+    result = (e as Error).name;
+  }
+  return `${result} ${i}`;
+}
 // The receiver's method decides the route after the source is accepted: a body
 // that reads its parameters directly, one that takes a list, or an own function.
 // `i++` runs once on each.
@@ -105,6 +127,8 @@ for (const [name, make] of sources) {
   console.log(name, "after a prefix", afterPrefix(make()));
   console.log(name, "nested", nested(make()));
   console.log(name, "method", method(make()));
+  console.log(name, "alias", alias(make()));
+  console.log(name, "arrow", arrow(make()));
   console.log(name, "this before super", new Derived(make()).first);
 }
 for (const [name, target] of targets) {

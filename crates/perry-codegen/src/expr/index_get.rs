@@ -1992,6 +1992,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 let blk = ctx.block();
                 let idx_bits = blk.bitcast_double_to_i64(&idx_box);
                 let top16 = blk.lshr(I64, &idx_bits, "48");
+                // Emitted inline for speed; `value/string_word.rs` is the runtime's copy.
                 // STRING_TAG (0x7FFF = 32767): heap StringHeader pointer.
                 let is_str_tag_heap = blk.icmp_eq(I64, &top16, "32767");
                 let lower48 = blk.and(I64, &idx_bits, POINTER_MASK_I64);

@@ -155,7 +155,7 @@ const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
 const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
 const POINTER_TAG: u64 = 0x7FFD_0000_0000_0000;
 const INTERNAL_WORD_TAG: u64 = 0x7FFE_0000_0000_0000;
-const STRING_TAG: u64 = 0x7FFF_0000_0000_0000;
+use crate::value::STRING_TAG;
 const BIGINT_TAG: u64 = 0x7FFA_0000_0000_0000;
 const POINTER_MASK: u64 = 0x0000_FFFF_FFFF_FFFF;
 const TAG_MASK: u64 = 0xFFFF_0000_0000_0000;
@@ -179,7 +179,7 @@ fn is_truthy_bits(bits: u64) -> bool {
         return true;
     }
     // String: empty string is falsy (check length == 0)
-    if (bits & TAG_MASK) == STRING_TAG {
+    if crate::value::is_heap_string_bits(bits) {
         let ptr = (bits & POINTER_MASK) as *const crate::string::StringHeader;
         if ptr.is_null() || (ptr as usize) < 0x1000 {
             return false;

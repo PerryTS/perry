@@ -944,7 +944,7 @@ impl<'a, 'g> Scan<'a, 'g> {
             .map(|(i, _)| i as TmplId)
             .collect();
         let mut holders: FxHashMap<TmplId, Vec<NodeId>> = FxHashMap::default();
-        for (n, node) in m.nodes.iter().enumerate() {
+        for (n, node) in m.value_holders() {
             if node.pts.is_empty() {
                 continue;
             }

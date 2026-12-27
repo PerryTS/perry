@@ -53,6 +53,7 @@ mod imported_class_stubs;
 mod method_abi_routes;
 mod method_signature_tables;
 mod module_constants;
+pub use module_constants::platform_number;
 mod typed_clone_sets;
 pub(super) use compile_progress::CompileProgress;
 

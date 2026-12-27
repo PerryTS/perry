@@ -1,6 +1,6 @@
 //! R-SHARED-RELAY (stores, `solve/store_relay.rs`): receivers that hold the
-//! same set of objects and are stored into at one site under one key share
-//! one application of the store; each further application is one edge.
+//! same objects and are stored into at one site under one key share one
+//! application of the store per object; each further one is one edge.
 //! The facts are those of the direct solve. Each fixture asserts that the
 //! relay really ran (`Stats::store_relays`, `Stats::store_relay_uses`) and
 //! compares with `PERRY_FACTS_SABOTAGE=storerelay` (every application
@@ -20,14 +20,8 @@ fn same_facts(src: &str) -> ProgramFacts {
     let pf = facts(src);
     let off = facts_with(src, direct());
     assert!(!pf.stats.aborted && !off.stats.aborted);
-    // A relay needs an application of two or more objects at once. The
-    // suite's other worklist orders (`PERRY_FACTS_TEST_ORDER=lifo|shuffle`)
-    // hand these small receivers their objects one at a time: there the
-    // fixture compares the facts only.
-    let one_at_a_time = std::env::var("PERRY_FACTS_TEST_ORDER")
-        .is_ok_and(|o| o == "lifo" || o.starts_with("shuffle"));
     assert!(
-        one_at_a_time || (pf.stats.store_relays > 0 && pf.stats.store_relay_uses > 0),
+        pf.stats.store_relays > 0 && pf.stats.store_relay_uses > 0,
         "the relay did not run: relays {} uses {}",
         pf.stats.store_relays,
         pf.stats.store_relay_uses
@@ -104,8 +98,8 @@ fn a_relay_holds_its_own_set_only() {
     );
 }
 
-/// The receivers' set grows after a relay was used: the grown set is
-/// another name, with a relay over all of its objects.
+/// The receivers' set grows after a relay was used: the relay grows by the
+/// object every user holds.
 #[test]
 fn the_set_grows_after_a_use() {
     same_facts(&format!(
@@ -210,4 +204,433 @@ for (let i = 0; i < 10; i++) {{ a(i); b(i); c(i); d(i); g1(i); g2(i); }}
 console.log(seen.length, (n as any).h, (m as any).h);
 {TAIL}"#
     ));
+}
+
+/// The receivers arrive one object at a time: each instance of the storing
+/// method births the next receiver, under a composed key.
+#[test]
+fn receivers_that_arrive_one_by_one_share_the_store() {
+    let mut src = String::from(
+        r#"
+class Builder {
+  cache: any = new Map();
+  data(node: any): any {
+    let d = this.cache.get(node);
+    if (d === undefined) { d = {}; this.cache.set(node, d); }
+    return d;
+  }
+}
+class Node {
+  getType(b: any, output: any): any {
+    const d = b.data(this);
+    d.types = d.types || {};
+    let type = d.types[output];
+    if (type === undefined) { type = this.generate(b, output); d.types[output] = type; }
+    return type;
+  }
+  generate(b: any, output: any): any { return "void"; }
+}
+function pre(i: number): string { const p = ["a0", "a1"]; return p[i % 2]; }
+function suf(i: number): string { const s = ["b0", "b1"]; return s[i % 2]; }
+"#,
+    );
+    for i in 0..8 {
+        src += &format!(
+            "class N{i} extends Node {{ generate(b: any, output: any): any {{ \
+             const t = new N{}().getType(b, pre({i}) + suf({i})); return {}; }} }}\n",
+            i + 1,
+            if i % 2 == 0 { "t" } else { "this" }
+        );
+    }
+    src += "class N8 extends Node {}\nconsole.log(typeof new N0().getType(new Builder(), pre(0) + suf(1)));\n";
+    same_facts(&src);
+}
+
+/// Receivers stored into by hand, so that the order of arrival is the
+/// test's.
+struct Hand {
+    m: crate::model::Model,
+    objs: std::collections::HashMap<&'static str, u32>,
+    region: u32,
+}
+
+impl Hand {
+    fn new(sabotage: u8) -> Hand {
+        let src = r#"
+const all: any = { keys: 1,
+  a: { r1: 1, f: 0 }, b: { r2: 1, f: 0 }, set: { r3: 1, set f(v: any) { throw v; } }, arr: [1],
+  v1: { v1: 1 }, v2: { v2: 1 }, v3: { v3: 1 }, v4: { v4: 1 } };
+try { all.set.f = 1; } catch (e) { console.log(e); }
+console.log(all.keys, all.a.r1, all.b.r2, all.set.r3, all.arr[0], all.v1.v1, all.v2.v2, all.v3.v3, all.v4.v4);
+"#;
+        let ast = perry_parser::parse_typescript(src, "t.ts").expect("parses");
+        let hir = perry_hir::lower_module(&ast, "t", "t.ts").expect("lowers");
+        let mut g = crate::r#gen::Gen::new(vec![("t.ts", &hir)], false, false);
+        g.register_all();
+        g.link_exports();
+        g.walk_all();
+        g.m.summarize_and_replay();
+        g.m.solve();
+        let mut m = g.m;
+        assert!(!m.aborted && m.sum.ready);
+        m.store_relay_sabotage = sabotage;
+        let first = m.atom("keys");
+        let tm = (m.tmpls.iter())
+            .position(|t| t.birth_keys.first() == Some(&first))
+            .expect("the literal") as u32;
+        let all = m.tmpl_toks(tm);
+        let mut objs = std::collections::HashMap::new();
+        for name in ["a", "b", "set", "arr", "v1", "v2", "v3", "v4"] {
+            let f = m.atom(name);
+            let held = (all.iter())
+                .filter_map(|&t| m.fields.get(&(t, f)))
+                .map(|&n| m.nodes[n as usize].pts.to_sorted())
+                .find(|v| v.len() == 1)
+                .expect("the field holds one object");
+            objs.insert(name, held[0]);
+        }
+        let region = m.node_l("test-region");
+        Hand { m, objs, region }
+    }
+
+    fn node(&mut self, objs: &[&str]) -> u32 {
+        let n = self.m.node_l("test");
+        self.give(n, objs);
+        n
+    }
+
+    fn give(&mut self, n: u32, objs: &[&str]) {
+        let toks: Vec<u32> = objs.iter().map(|o| self.objs[o]).collect();
+        self.m.add(n, &toks, 0);
+        self.m.solve();
+    }
+
+    /// A receiver that holds `objs` and stores `value` into field `f`.
+    fn store(&mut self, objs: &[&str], value: &str, site: u32, region: u32) -> (u32, u32) {
+        let (n, src) = (self.node(objs), self.node(&[value]));
+        let key = crate::model::Key::Named(self.m.atom("f"));
+        self.m.cons(
+            n,
+            crate::model::Cons::Store {
+                key,
+                src,
+                site,
+                region,
+            },
+        );
+        self.m.solve();
+        (n, src)
+    }
+
+    fn holds(&mut self, obj: &str, value: &str) -> bool {
+        let f = self.m.atom("f");
+        let n = self.m.field(self.objs[obj], f);
+        self.m.nodes[n as usize].pts.contains_tok(self.objs[value])
+    }
+}
+
+/// A receiver that lacks one of the relay's objects is no user of it: its
+/// value does not reach that object.
+#[test]
+fn a_receiver_without_all_objects_does_not_join() {
+    let run = |sabotage: u8| {
+        let mut h = Hand::new(sabotage);
+        let r = h.region;
+        h.store(&["a", "b"], "v1", 0, r);
+        h.store(&["a", "b"], "v2", 0, r);
+        h.store(&["a"], "v3", 0, r);
+        for (o, v) in [
+            ("a", "v1"),
+            ("b", "v1"),
+            ("a", "v2"),
+            ("b", "v2"),
+            ("a", "v3"),
+        ] {
+            assert!(h.holds(o, v), "{o}.f lost {v} (sabotage {sabotage})");
+        }
+        (h.m.store_relay_made > 0, h.holds("b", "v3"))
+    };
+    assert_eq!(run(0), (true, false));
+    assert_eq!(run(1), (false, false), "every store direct");
+    assert_eq!(run(3), (true, true), "negative control: no join check");
+}
+
+/// A relay does not grow by an object one of its users lacks; it does once
+/// every user holds it.
+#[test]
+fn a_relay_grows_by_what_every_user_holds() {
+    let run = |sabotage: u8| {
+        let mut h = Hand::new(sabotage);
+        let r = h.region;
+        h.store(&["a"], "v1", 0, r);
+        let (n2, _) = h.store(&["a"], "v2", 0, r);
+        let (n3, _) = h.store(&["a"], "v3", 0, r);
+        h.give(n2, &["b"]);
+        let early = h.holds("b", "v3");
+        assert!(h.holds("b", "v2") && !h.holds("b", "v1"));
+        h.give(n3, &["b"]);
+        assert!(h.holds("b", "v3"));
+        // The relay covers both now: a new user reaches both.
+        h.store(&["a", "b"], "v4", 0, r);
+        assert!(h.holds("a", "v4") && h.holds("b", "v4") && !h.holds("b", "v1"));
+        (h.m.store_relay_made > 0, early)
+    };
+    assert_eq!(run(0), (true, false));
+    assert_eq!(run(1), (false, false), "every store direct");
+    assert_eq!(run(2), (true, true), "negative control: no growth check");
+}
+
+/// A summary copies the edges of a body's nodes into each run. A run whose
+/// receiver holds `a` only is not stored into `b` when a receiver of the
+/// body gets `b` later.
+#[test]
+fn no_relay_before_the_summaries() {
+    let run = |sabotage: u8| {
+        let mut h = Hand::new(sabotage);
+        let r = h.region;
+        h.m.sum.ready = false;
+        h.store(&["a"], "v1", 0, r);
+        let (n2, src) = h.store(&["a"], "v2", 0, r);
+        // The run's copy of the source, with the copied edges.
+        let run_src = h.node(&["v4"]);
+        let succ: Vec<u32> = h.m.nodes[src as usize].succ.iter().copied().collect();
+        for s in succ {
+            h.m.edge(run_src, s);
+        }
+        h.m.sum.ready = true;
+        h.give(n2, &["b"]);
+        assert!(h.holds("a", "v4") && h.holds("b", "v2"));
+        h.holds("b", "v4")
+    };
+    assert!(!run(0) && !run(1));
+    assert!(run(4), "negative control: a relay made too early");
+}
+
+/// The site and the throw region are parts of the name: each region gets
+/// what the store throws there, each site is a writer of the field.
+#[test]
+fn the_site_and_the_region_are_in_the_name() {
+    let thrown = |sabotage: u8| {
+        let mut h = Hand::new(sabotage);
+        let (r1, r2) = (h.region, h.m.node_l("test-region-2"));
+        h.store(&["set"], "v1", 0, r1);
+        h.store(&["set"], "v2", 0, r1);
+        h.store(&["set"], "v3", 0, r2);
+        h.store(&["set"], "v4", 0, r2);
+        let held = |n: u32| h.m.nodes[n as usize].pts.contains_tok(h.objs["v3"]);
+        held(r2)
+    };
+    assert!(thrown(0) && thrown(1));
+    assert!(
+        !thrown(6),
+        "negative control: the region is not in the name"
+    );
+    let writers = |sabotage: u8| {
+        let mut h = Hand::new(sabotage);
+        let r = h.region;
+        for (v, site) in [("v1", 0), ("v2", 0), ("v3", 1), ("v4", 1)] {
+            h.store(&["a"], v, site, r);
+        }
+        let f = h.m.atom("f");
+        let crate::model::TokKind::Obj(tm, _) = h.m.toks[h.objs["a"] as usize] else {
+            panic!("a is an object");
+        };
+        format!("{:?}", h.m.writers.get(&(tm, f)).expect("a writer"))
+    };
+    assert_eq!(writers(0), writers(1));
+    assert_ne!(
+        writers(7),
+        writers(1),
+        "negative control: the site is not in the name"
+    );
+}
+
+/// An object that is no plain program object is stored into by every
+/// receiver itself: an Array keeps the receiver node of each `length`
+/// store (`Model::len_events`, read by the length rules).
+#[test]
+fn an_object_with_its_own_store_is_direct() {
+    let events = |sabotage: u8| {
+        let mut h = Hand::new(sabotage);
+        h.m.held_lengths = true;
+        h.m.len_events.clear();
+        let (r, key) = (h.region, crate::model::Key::Named(h.m.atom("length")));
+        let stores = ["v1", "v2", "v3"].map(|v| {
+            let (n, src) = (h.node(&["a", "arr"]), h.node(&[v]));
+            let c = crate::model::Cons::Store {
+                key,
+                src,
+                site: 0,
+                region: r,
+            };
+            h.m.cons(n, c);
+            h.m.solve();
+            (h.objs["arr"], n)
+        });
+        assert!(sabotage == 1 || h.m.store_relay_uses > 0);
+        (stores.iter())
+            .filter(|&&(t, n)| h.m.len_events.iter().any(|e| (e.0, e.3) == (t, n)))
+            .count()
+    };
+    assert_eq!((events(0), events(1)), (3, 3));
+    assert!(events(5) < 3, "negative control: any object on a relay");
+}
+
+/// Arrays, a function, a Proxy and a plain object in one set.
+#[test]
+fn special_objects_beside_a_plain_one() {
+    same_facts(SPECIAL);
+}
+
+/// Objects on a relay become a prototype, escape to unknown code and get an
+/// accessor of their own after the relay was used; more receivers and
+/// values arrive after each step.
+#[test]
+fn objects_change_after_a_use() {
+    same_facts(&format!(
+        r#"{HEAD}
+const seen: any[] = [];
+const kid: any = Object.create(m);
+s1.push(kid); s2.push(kid);
+for (let i = 0; i < 8; i++) {{ a(i); b(i); c(i); d(i); }}
+(globalThis as any).someHook?.(n, {{ inner: o1 }});
+function e(i: number) {{ w(s1[i % s1.length], [i]); wk(s1[i % s1.length], "g", [i]); }}
+for (let i = 0; i < 8; i++) {{ e(i); a(i); b(i); }}
+Object.defineProperty(o2, "f", {{ set(v: any) {{ seen.push(v); }}, get() {{ return seen; }}, configurable: true }});
+function h(i: number) {{ w(s2[i % s2.length], {{ h: i }}); wk(s2[i % s2.length], "g", {{ h: i }}); }}
+for (let i = 0; i < 8; i++) {{ h(i); d(i); e(i); }}
+console.log(kid.f, kid.g, seen.length, (o2 as any).f.length);
+{TAIL}"#
+    ));
+}
+
+const SPECIAL: &str = r#"
+class P { 0: any = "init"; }
+function w(o: any, i: number, v: any): void { o[i] = v; }
+const arrs: any[] = [[1], new P()];
+function u1(i: number) { w(arrs[i % 2], 0, i); }
+function u2(i: number) { w(arrs[i % 2], 7, "s" + i); }
+function u3(i: number) { w(arrs[i % 2], i, i > 1); }
+for (let i = 0; i < 6; i++) { u1(i); u2(i); u3(i); }
+const f: any = function () {}; f.k = 1;
+const px: any = new Proxy({ k: 0 }, { set(t: any, p: any, v: any) { t[p] = [v]; return true; } });
+const more: any[] = [f, px, new P(), arrs[0]];
+function wk(o: any, v: any): void { o.k = v; }
+function k1(i: number) { wk(more[i % 4], i); }
+function k2(i: number) { wk(more[i % 4], "s"); }
+function k3(i: number) { wk(more[i % 4], { i }); }
+for (let i = 0; i < 6; i++) { k1(i); k2(i); k3(i); }
+console.log(arrs[0].length, arrs[1][0], f.k, px.k, more[2].k, more[3].k);
+"#;
+
+/// A relay is no place of the program (`Model::relay_node`): on, off and
+/// with the relay as an ordinary node (negative control), what `facts` reads.
+fn three<T>(src: &str, read: impl Fn(&ProgramFacts) -> T) -> [T; 3] {
+    ["", "storerelay", "storerelay-held"].map(|s| {
+        let pf = facts_with(
+            src,
+            FactsConfig {
+                sabotage: (!s.is_empty()).then(|| s.into()),
+                value_records: true,
+                ..Default::default()
+            },
+        );
+        assert!(!pf.stats.aborted);
+        assert_eq!(pf.stats.store_relays > 0, s != "storerelay", "{s}: {src}");
+        read(&pf)
+    })
+}
+
+/// `method_identity`: a method on its way into the property is not read.
+#[test]
+fn a_method_on_a_relay_is_not_read() {
+    let mk = "function mk(i: number) { return { id: i, m(mark: number) { return mark + 1; } }; }\n";
+    let called = "const xs = [mk(1), mk(2)];\nlet s = 0;\nfor (let i = 0; i < xs.length; i++) s += xs[i].m(1);\nconsole.log(s);\n";
+    let read = "const a = mk(1), b = mk(2);\nconsole.log(a.m === b.m);\n";
+    let unread = |src: &str| three(&format!("{mk}{src}"), |pf| pf.unread_methods.len());
+    assert_eq!(unread(called), [1, 1, 0]);
+    assert_eq!(unread(read), [0, 0, 0]);
+}
+
+/// Numbers that may be `-0`, stored through a relay into a field `read` uses.
+fn signed(read: &str) -> String {
+    format!(
+        r#"
+class M {{ f = 0; n = "m"; }}
+class N {{ f = 0; n = "n"; }}
+const ms: any[] = [new M(), new N()];
+function w(o: any, v: number): void {{ o.f = v; }}
+function a(i: number) {{ w(ms[i & 1], (i & 2 ? 1 : -1) * (i & 3)); }}
+function b(i: number) {{ w(ms[i & 1], (i & 4 ? 1 : -1) * (i & 3)); }}
+function c(i: number) {{ w(ms[i & 1], (i & 8 ? 1 : -1) * (i & 3)); }}
+for (let i = 0; i < 16; i++) {{ a(i); b(i); c(i); }}
+function r(i: number) {{ return {read}; }}
+console.log(r(0), r(1));
+"#
+    )
+}
+
+/// `zero_sign`: the uses of a relay's value are those of the fields.
+#[test]
+fn a_relay_does_not_observe_a_negative_zero() {
+    let tolerated = |pf: &ProgramFacts| pf.zero_sign_tolerated;
+    let [on, off, held] = three(&signed("ms[i & 1].f | 0"), tolerated);
+    assert_eq!(on, off);
+    // Negative control: the uses of the relay are not known.
+    assert!(held < on, "{held} {on}");
+    // Observed for real: in every solve.
+    let [seen, off, _] = three(&signed("1 / ms[i & 1].f"), tolerated);
+    assert_eq!(seen, off);
+    assert!(seen < on, "{seen} {on}");
+}
+
+/// `records`: a record on its way into the wrapper of a native argument.
+#[test]
+fn a_record_on_a_relay_keeps_its_verdict() {
+    let src = "const u = { a: Math.random() > 2 ? 1 : 2, b: Math.random() > 2 };\nfunction show(x: unknown) { console.log({ u: x }); }\nshow(u);\nshow(5);\nshow(\"s\");\n";
+    let [on, off, _] = three(src, |pf| {
+        let t = (pf.templates.iter())
+            .find(|t| t.birth_keys == ["a", "b"])
+            .expect("the record");
+        match &t.record {
+            Ok(_) => "admitted".to_string(),
+            Err(r) => r.why.to_string(),
+        }
+    });
+    assert_eq!(on, off);
+}
+
+/// A relay widens nothing: a source that grows step by step after its first
+/// use leaves an object that arrives later with the join of the sources.
+#[test]
+fn a_relay_does_not_widen_an_interval() {
+    use crate::model::{prim, range::Rg, Iv};
+    let run = |sabotage: u8| {
+        let mut h = Hand::new(sabotage);
+        h.m.exact_rules = true;
+        let r = h.region;
+        h.store(&["a"], "v1", 0, r);
+        let (n2, src) = h.store(&["a"], "v2", 0, r);
+        // The source itself holds what it gets.
+        h.m.nodes[src as usize].set_relay(true);
+        for i in 0..10 {
+            h.m.cur_range = Some(Rg {
+                num: Iv::int(0, i),
+                chr: Iv::TOP,
+                frac: false,
+            });
+            h.m.add(src, &[], prim::NUM);
+            h.m.cur_range = None;
+            h.m.solve();
+        }
+        h.give(n2, &["b"]);
+        assert_eq!(h.m.store_relay_made > 0, sabotage != 1);
+        let f = h.m.atom("f");
+        let f = h.m.field(h.objs["b"], f);
+        h.m.nodes[f as usize].range
+    };
+    // `b.f` holds its first value 0 and the source's interval.
+    assert_eq!(run(1), Iv::int(0, 9));
+    assert_eq!(run(0), Iv::int(0, 9));
+    assert_ne!(run(8), Iv::int(0, 9), "negative control: the relay widens");
 }

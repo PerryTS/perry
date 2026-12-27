@@ -644,8 +644,8 @@ pub fn scan_node_api_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) 
 
 /// The heap address a weak reference's target occupies, if it has one.
 fn weak_target_addr(bits: u64) -> Option<usize> {
-    use crate::value::{BIGINT_TAG, POINTER_MASK, POINTER_TAG, STRING_TAG, TAG_MASK};
-    if !matches!(bits & TAG_MASK, POINTER_TAG | STRING_TAG | BIGINT_TAG) {
+    use crate::value::POINTER_MASK;
+    if !crate::value::is_heap_ref_bits(bits) {
         return None;
     }
     let addr = (bits & POINTER_MASK) as usize;

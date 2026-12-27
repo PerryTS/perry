@@ -107,6 +107,7 @@ fn scan(ctx: &mut FnCtx<'_>, data: &str, len: &str, slow: &str) {
     let slot = ctx.block().gep(I8, &base, &[(I64, &off)]);
     let bits = ctx.block().load(I64, &slot);
     let tag = ctx.block().lshr(I64, &bits, "48");
+    // Emitted inline for speed; `value/string_word.rs` is the runtime's copy.
     let is_heap = ctx
         .block()
         .icmp_eq(I64, &tag, crate::nanbox::STRING_TAG_TOP16_I64);
