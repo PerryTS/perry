@@ -43,7 +43,7 @@ use crate::lowering_notes;
 
 #[path = "patched_builtins_code.rs"]
 #[macro_use]
-mod code;
+pub(crate) mod code;
 
 #[path = "proto_census.rs"]
 pub mod proto_census;

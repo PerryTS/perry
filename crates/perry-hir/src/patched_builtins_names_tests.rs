@@ -607,9 +607,10 @@ fn a_namespace_of_types_hides_nothing() {
         "namespace $ { interface I { a: number } export type T = I; } REF",
         "namespace $ {} REF",
         "namespace $.A { export type T = number; } REF",
-        "namespace $ { export declare const a: number; } REF",
         "namespace N { export namespace $ { export type T = number; } } namespace N { REF }",
     ]);
+    // TypeScript makes an object for one with an ambient value.
+    is_bound(&["namespace $ { export declare const a: number; } REF"]);
 }
 
 #[test]
