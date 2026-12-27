@@ -178,10 +178,6 @@ pub(crate) fn value_remove(_kind: ExoticKind, addr: usize, key: &str) -> bool {
     expando_remove(addr, key)
 }
 
-fn value_keys(_kind: ExoticKind, addr: usize) -> Vec<String> {
-    unsafe { super::descriptor_state::holder_key_names(property_bag(addr), false) }
-}
-
 #[cfg(test)]
 pub(crate) fn test_define_exotic_property(addr: usize, key: &str, value_bits: u64) {
     expando_store(addr, key, value_bits);
@@ -384,7 +380,15 @@ pub(crate) unsafe fn bag_lists_own_enumerable_keys(
 /// props in insertion order, then accessor-only keys. Optionally filtered to
 /// enumerable ones.
 pub(crate) fn exotic_own_keys(kind: ExoticKind, addr: usize, enumerable_only: bool) -> Vec<String> {
-    let mut keys = value_keys(kind, addr);
+    // The bag holds every own key but the builtin slots of an Error on a host.
+    let bag = unsafe { property_bag(addr) };
+    let empty = bag.is_null();
+    #[cfg(feature = "native-host-objects")]
+    let empty = empty && !(kind == ExoticKind::Error && crate::gc::host_active());
+    if empty {
+        return Vec::new();
+    }
+    let mut keys = unsafe { super::descriptor_state::holder_key_names(bag, false) };
     // Compiler-owned storage (a class's captured locals on an Error subclass
     // instance) is not an own property, as on ordinary objects.
     keys.retain(|k| !super::is_internal_runtime_key(k));

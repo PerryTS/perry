@@ -68,6 +68,18 @@ for (const [kind, make] of kinds) {
   }
   console.log(kind, "| this |", seen.join());
 }
+// A setter of the target can change the source: a deleted key is not copied, a changed value is.
+for (const [kind, make] of kinds) {
+  const source = make();
+  source.a = 1; source.b = 2; source.c = 3; source.d = 4;
+  const log: string[] = [];
+  const target: any = { set a(v: any) { log.push("a" + v); delete source.b; source.d = churn(); source.e = 5; } };
+  Object.assign(target, source);
+  Object.defineProperty(target, "c", { enumerable: true, configurable: true, set(v) { log.push("c" + v); Object.defineProperty(source, "d", { enumerable: false }); } });
+  delete target.d;
+  Object.assign(target, source);
+  console.log(kind, "| setter |", log.join(), "|", Object.keys(target).join(), "|", target.d, target.e);
+}
 // A value stored on a builtin slot of an Error keeps the slot hidden; a new `cause` is a property.
 const slots: [string, any][] = [["message", new Error("e")], ["stack", new Error("e")], ["cause", new Error("e")]];
 for (const [slot, error] of slots) {

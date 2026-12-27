@@ -748,16 +748,26 @@ unsafe fn copy_enumerated_source(
     // address, and its tag is what keeps the collector off it.
     let tgt_h = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(target as i64));
     let source_h = scope.root_nanbox_f64(source_f64);
-    let keys_arr = crate::proxy::js_reflect_own_keys(source_h.get_nanbox_f64());
-    let keys_val = JSValue::from_bits(keys_arr.to_bits());
-    if !keys_val.is_pointer() {
-        return;
-    }
-    let arr = keys_val.as_pointer::<crate::array::ArrayHeader>();
-    if arr.is_null() {
-        return;
-    }
-    let n = crate::array::js_array_length(arr);
+    // The key list of a bag of plain data is the snapshot itself: a later store
+    // replaces the list of the bag, and does not edit this one.
+    let plain_bag = plain_property_bag(source_f64)
+        .and_then(|bag| super::spread::plain_data_len(bag).map(|n| (bag, n)));
+    let from_bag = plain_bag.is_some();
+    let (arr, n) = if let Some((bag, n)) = plain_bag {
+        let bag = JSValue::from_bits(bag.to_bits()).as_pointer::<ObjectHeader>();
+        (super::object_keys(bag).arr().cast_const(), n)
+    } else {
+        let keys_arr = crate::proxy::js_reflect_own_keys(source_h.get_nanbox_f64());
+        let keys_val = JSValue::from_bits(keys_arr.to_bits());
+        if !keys_val.is_pointer() {
+            return;
+        }
+        let arr = keys_val.as_pointer::<crate::array::ArrayHeader>();
+        if arr.is_null() {
+            return;
+        }
+        (arr, crate::array::js_array_length(arr))
+    };
     // #7200: the widest window in the file. TWO trap invocations per key —
     // `getOwnPropertyDescriptor` and `get` — each arbitrary user code, with the
     // `ownKeys` result array and the target held across both and used after.
@@ -765,7 +775,11 @@ unsafe fn copy_enumerated_source(
     for i in 0..n {
         let arr = keys_h.get_raw_const_ptr::<crate::array::ArrayHeader>();
         let source_f64 = source_h.get_nanbox_f64();
-        let key = crate::array::js_array_get(arr, i);
+        let key = if from_bag {
+            super::ObjectKeys::new(arr.cast_mut(), n).get(i)
+        } else {
+            crate::array::js_array_get(arr, i)
+        };
         if excluded.is_some_and(|excluded| rest_excludes(excluded, key)) {
             continue;
         }
@@ -775,14 +789,27 @@ unsafe fn copy_enumerated_source(
         // Resolve the live descriptor without materializing ordinary property
         // facts. Proxy/exotic descriptors keep their public representation and
         // traps; the subsequent Get must still observe any intervening changes.
-        let enumerable = own_property_is_enumerable(source_f64, key_f64);
-        if !enumerable {
-            continue;
-        }
-        // `[[Get]]` — fires the get trap.
-        let key_f64 = f64::from_bits(key_h.get_nanbox_u64());
-        let source_value = source_h.get_nanbox_f64();
-        let value_f64 = crate::proxy::js_reflect_get(source_value, key_f64, source_value);
+        // A bag that still holds plain data, with this key at its position,
+        // answers both at once.
+        let entry = from_bag
+            .then(|| super::exotic_expando::exotic_expando_kind_of_value(source_f64))
+            .flatten()
+            .and_then(|(addr, _)| {
+                let bag = super::exotic_expando::property_bag(addr);
+                super::spread::plain_data_entry(crate::value::js_nanbox_pointer(bag as i64), i)
+            })
+            .filter(|&(listed, _)| listed == key.bits());
+        let value_f64 = if let Some((_, value)) = entry {
+            f64::from_bits(value)
+        } else {
+            if !own_property_is_enumerable(source_f64, key_f64) {
+                continue;
+            }
+            // `[[Get]]` — fires the get trap.
+            let key_f64 = f64::from_bits(key_h.get_nanbox_u64());
+            let source_value = source_h.get_nanbox_f64();
+            crate::proxy::js_reflect_get(source_value, key_f64, source_value)
+        };
         let value_h = iter_scope.root_nanbox_f64(value_f64);
         let key_f64 = f64::from_bits(key_h.get_nanbox_u64());
         if key.is_any_string() {
@@ -1074,19 +1101,9 @@ unsafe fn object_assign_one(target_f64: f64, source_f64: f64, define: bool) -> f
         if exotic && super::exotic_expando::property_bag(src_raw).is_null() {
             return target_f64;
         }
-        // A copy of plain data runs no code of the program, unless the target's
-        // [[Set]] does.
-        if let Some(bag) = exotic.then(|| plain_property_bag(source_f64)).flatten()
-            && (define || {
-                let object = JSValue::from_bits(bag.to_bits()).as_pointer::<ObjectHeader>();
-                super::spread::proves_no_symbols(bag)
-                    && positional_assign_target_is_safe(
-                        target,
-                        target_is_array,
-                        positional_source_plan(object),
-                    )
-            })
-        {
+        // A definition runs no code of the program, so plain data is copied as
+        // from an ordinary object.
+        if define && let Some(bag) = plain_property_bag(source_f64) {
             return object_assign_one(target_f64, bag, define);
         }
         let scope = crate::gc::RuntimeHandleScope::new();
