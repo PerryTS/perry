@@ -525,6 +525,7 @@ mod step_done;
 mod step_reason;
 mod stop_dump_names;
 mod stop_native_report;
+mod stop_own;
 mod store_relay;
 mod storestab1;
 mod str_regexp_create;

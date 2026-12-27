@@ -4121,6 +4121,22 @@ pub struct Model {
     /// Shared chain unions that stopped at a declared member: resumed when
     /// that prototype is mutated.
     pub stopped_shared: FxHashMap<Tok, Vec<(Key, NodeId, bool)>>,
+    /// R-STOP-OWN: class prototypes a HARD mark other than a definition
+    /// reached. A definition (ECMA-262 10.1.6.3
+    /// ValidateAndApplyPropertyDescriptor) creates or changes a property and
+    /// removes none, so a prototype outside this set still has every member
+    /// it was born with (`stopping_members`).
+    pub stop_lost: crate::pts::FxHashSet<Tok>,
+    /// Wrong-fact control `stopown`: no HARD mark loses the stop.
+    pub stopown_sabotage: bool,
+    /// R-STOP-OWN: lookups that ended at an own member of this prototype
+    /// (`Model::stop_visit`). An accessor installed there later runs for
+    /// them (`visits_of_key`), as for the lookups of `visits`; apart from
+    /// `visits` because no walk starts again behind a stop
+    /// (`deferred_walks`).
+    pub stop_visits: FxHashMap<Tok, crate::pts::FxHashSet<(Tok, Key, ChainAct)>>,
+    /// Wrong-fact control `stopvisit`: a stopped lookup is not recorded.
+    pub stopvisit_sabotage: bool,
     /// Keys some accessor may be defined under (known at generation): only
     /// lookups of these keys walk the chain per receiver.
     pub accessor_atoms: crate::pts::FxHashSet<Atom>,
