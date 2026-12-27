@@ -63,6 +63,7 @@ fn shape_with(headers: Vec<(String, String)>) -> ResponseShape {
         trailers: Vec::new(),
         body: Vec::new(),
         auto_content_length: false,
+        first: FirstChunk::Other,
     }
 }
 

@@ -142,6 +142,11 @@ thread_local! {
     static ACCEPTORS: RefCell<HashMap<i64, Acceptor>> = RefCell::new(HashMap::new());
 }
 
+perry_runtime::perry_thread_local! {
+    /// The socket whose `'secureConnection'` listeners run, and what they sent.
+    static HELD: RefCell<Option<(i64, Vec<LoopJob>)>> = const { RefCell::new(None) };
+}
+
 // ── Which thread submits ────────────────────────────────────────────────────
 
 static REGISTERED: AtomicBool = AtomicBool::new(false);
@@ -765,9 +770,37 @@ fn on_eof(socket_id: i64, conn: &mut Conn) {
 
 // ── JS-side commands ────────────────────────────────────────────────────────
 
+/// Run the `'secureConnection'` listeners of a socket. What they send leaves
+/// after them, as in Node: a `destroy()` among them drops it. Sent at once, it
+/// would be closed with data under way, a reset that macOS can lose (#18380).
+pub(super) fn announce(socket_id: i64, listeners: impl FnOnce()) {
+    HELD.with(|held| held.replace(Some((socket_id, Vec::new()))));
+    listeners();
+    for LoopJob(send) in HELD
+        .with(RefCell::take)
+        .map_or_else(Vec::new, |(_, sends)| sends)
+    {
+        send();
+    }
+}
+
+/// [`on_loop`], after the listeners that [`announce`] runs.
+fn send(socket_id: i64, op: impl FnOnce() + Send + 'static) {
+    let op = HELD.with(|held| match &mut *held.borrow_mut() {
+        Some((held, sends)) if *held == socket_id => {
+            sends.push(LoopJob(Box::new(op)));
+            None
+        }
+        _ => Some(op),
+    });
+    if let Some(op) = op {
+        on_loop(op);
+    }
+}
+
 /// `socket.write(data)`, the write `id` of this socket.
 pub(super) fn write(socket_id: i64, bytes: Vec<u8>, id: u64) {
-    on_loop(move || {
+    send(socket_id, move || {
         with_conn(socket_id, |conn| {
             if conn.phase != Phase::Open || conn.write_closed {
                 return;
@@ -785,7 +818,7 @@ pub(super) fn write(socket_id: i64, bytes: Vec<u8>, id: u64) {
 /// `socket.end([data])`: flush, send `close_notify`, shut the write side;
 /// the read side stays open for the peer's reply.
 pub(super) fn end(socket_id: i64, bytes: Option<Vec<u8>>) {
-    on_loop(move || {
+    send(socket_id, move || {
         with_conn(socket_id, |conn| {
             if conn.phase != Phase::Open || conn.write_closed {
                 return;

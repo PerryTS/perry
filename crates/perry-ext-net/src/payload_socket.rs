@@ -17,6 +17,7 @@ pub(crate) const HIGH_WATER_MARK: usize = 64 * 1024;
 unsafe extern "C" {
     fn js_value_is_closure(bits: i64) -> i32;
     fn js_net_validate_connect_port(port: f64);
+    fn js_node_stream_add_abort_signal(signal: f64, stream: f64) -> f64;
     fn js_node_stream_method_once(owner: i64, event: f64, callback: f64) -> f64;
     fn js_queue_next_tick(callback: i64);
     fn js_is_truthy(value: f64) -> i32;
@@ -255,6 +256,14 @@ pub(crate) fn initialize_socket(
     provider::notify(resource.get());
     apply_duplex_options(owner.get(), options.get());
     adopt_fd_option(owner.get(), options.get());
+    // Last, as in Node: an aborted signal destroys the socket at once.
+    let signal = scope.root_nanbox(p::own_get(options.get(), "signal"));
+    // SAFETY: rooted live values; the runtime validates the signal.
+    unsafe {
+        if js_is_truthy(signal.get()) != 0 {
+            js_node_stream_add_abort_signal(signal.get(), owner.get());
+        }
+    }
     owner.get()
 }
 

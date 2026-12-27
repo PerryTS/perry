@@ -19,6 +19,9 @@
 //! Listeners are node's: `on`/`once`/`emit` come from `EventEmitter.prototype`
 //! through the chain and keep their data in the instance's `_events`; the
 //! native response fires `finish`/`close` through `this.emit`.
+use super::native_this_alias::{
+    client_request_of, native_receiver, response_state_without_payload,
+};
 use crate::closure::ClosureHeader;
 use crate::codegen_abi::LayoutWord;
 use crate::object::runtime_layouts as layouts;
@@ -411,29 +414,6 @@ pub(crate) extern "C" fn http_nop_thunk(
     undefined()
 }
 
-/// The receiver a prototype method dispatches on: a live server's numeric
-/// handle, or a heap object carrying a native response or request payload.
-fn native_receiver(receiver: f64) -> Option<f64> {
-    let v = JSValue::from_bits(receiver.to_bits());
-    if v.is_handle() {
-        return Some(receiver);
-    }
-    let obj = crate::object::field_get_set::runtime_read_site::object_receiver(receiver)?;
-    // SAFETY: a live ordinary object.
-    let attached = unsafe { crate::native_payload::payload_cell_of_object(obj) }.is_some();
-    (attached
-        || response_state_without_payload(obj).is_some()
-        || crate::node_stream::js_node_http_request_lean_flags(receiver).to_bits()
-            != crate::value::TAG_UNDEFINED)
-        .then_some(receiver)
-}
-
-/// The caller already ruled out an attached payload on this live receiver.
-fn response_state_without_payload(obj: *mut ObjectHeader) -> Option<u64> {
-    crate::node_stream::response_own_state(obj)
-        .filter(|bits| !matches!(*bits, crate::value::TAG_HOLE | crate::value::TAG_UNDEFINED))
-}
-
 /// A response carries either its typed payload or its private lean state.
 /// The binding separately checks the payload vtable before dereferencing Rust
 /// data. Neither check consults the receiver's prototype or invokes getters.
@@ -596,6 +576,7 @@ pub extern "C" fn js_node_http_method_fallback(
     let Some(dispatch) = crate::object::class_handles::handle_method_dispatch() else {
         return undefined();
     };
+    let target = scope.root_nanbox_f64(target);
     let args = [arg0, arg1, arg2];
     let mut len = args.len();
     while len > 0 && args[len - 1].to_bits() == crate::value::TAG_UNDEFINED {
@@ -603,7 +584,7 @@ pub extern "C" fn js_node_http_method_fallback(
     }
     let result = unsafe {
         dispatch(
-            (target.to_bits() & crate::value::POINTER_MASK) as i64,
+            (target.get_nanbox_u64() & crate::value::POINTER_MASK) as i64,
             name_ptr,
             name_len,
             args.as_ptr(),
@@ -611,7 +592,7 @@ pub extern "C" fn js_node_http_method_fallback(
         )
     };
     let result = crate::object::class_handles::handle_method_result(result);
-    let target_bits = receiver.get_nanbox_u64() & crate::value::POINTER_MASK;
+    let target_bits = target.get_nanbox_u64() & crate::value::POINTER_MASK;
     if JSValue::from_bits(result.to_bits()).is_reference()
         && result.to_bits() & crate::value::POINTER_MASK == target_bits
     {
@@ -678,7 +659,8 @@ extern "C" fn http_getter_thunk(
 ) -> f64 {
     let (name_ptr, name_len) = unsafe { captured_name(closure) };
     let name = unsafe { std::slice::from_raw_parts(name_ptr, name_len) };
-    let receiver = this.as_f64();
+    // The fields of a `ClientRequest` subclass are those of its request.
+    let mut receiver = client_request_of(this.as_f64()).unwrap_or(this.as_f64());
     let heap = !JSValue::from_bits(receiver.to_bits()).is_handle()
         && crate::object::field_get_set::runtime_read_site::object_receiver(receiver).is_some();
     if heap {
@@ -710,9 +692,10 @@ extern "C" fn http_getter_thunk(
             }
             _ => {}
         }
-        if native_receiver(receiver).is_none() {
+        let Some(target) = native_receiver(receiver) else {
             return undefined();
-        }
+        };
+        receiver = target;
     }
     match crate::object::class_handles::handle_property_dispatch() {
         Some(dispatch) => unsafe {
@@ -1046,11 +1029,11 @@ extern "C" fn http_setter_thunk(
             return undefined();
         }
     }
-    if native_receiver(receiver).is_some() {
+    if let Some(target) = native_receiver(receiver) {
         if let Some(dispatch) = crate::object::class_handles::handle_property_set_dispatch() {
             unsafe {
                 dispatch(
-                    (receiver.to_bits() & crate::value::POINTER_MASK) as i64,
+                    (target.to_bits() & crate::value::POINTER_MASK) as i64,
                     name_ptr,
                     name_len,
                     value,

@@ -212,6 +212,8 @@ fn is_client_request_property(name: &str) -> bool {
                 | "writableFinished"
                 | "writableHighWaterMark"
                 | "writableNeedDrain"
+                | "writableObjectMode"
+                | "errored"
                 | "writableLength"
                 | "writableCorked"
                 | "headersSent"

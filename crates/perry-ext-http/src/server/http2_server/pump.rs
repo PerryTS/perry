@@ -130,11 +130,18 @@ pub(crate) fn process_pending_h2(mut pending: HttpPendingRequest) {
         // An HTTP/1.1 request's body reaches its stream after the `'request'`
         // callbacks run, as on the HTTP path (`server::process_pending`).
         crate::server::server::deliver_heap_body(req_root.get(), connection.as_ref());
-        if announces {
+        let of_session = own_stream_listeners(pending.response_handle());
+        if !of_session.is_empty() && pending.h2_stream_handle == 0 {
+            super::server_stream::of_compat(pending.response_handle());
+            pending.h2_stream_handle = attached(pending.response_handle());
+        }
+        if announces || !of_session.is_empty() {
+            let of_session = exchange_roots.root_addrs(&of_session);
             let block = &pending.h2_stream_headers;
             let headers = exchange_roots.root_nanbox(headers::headers_object(block));
             let raw = exchange_roots.root_nanbox(headers::raw_headers(block));
             let stream_listeners = get_handle_mut::<Http2SecureServer>(pending.server_handle)
+                .filter(|_| announces)
                 .map(|server| {
                     crate::server::server::take_server_event_listeners(&mut server.base, "stream")
                 })
@@ -154,6 +161,12 @@ pub(crate) fn process_pending_h2(mut pending: HttpPendingRequest) {
             let flags = f64::from(4 | u32::from(ended));
             let stream = handle_to_pointer_f64(pending.h2_stream_handle);
             emit(server_this, &stream_listeners, || {
+                [stream, headers.get(), flags, raw.get()]
+            });
+            let of_session: Vec<i64> = of_session.iter().map(|it| it.get()).collect();
+            let session = get_handle::<Http2StreamHandle>(pending.h2_stream_handle)
+                .map_or(0, |stream| stream.session_handle);
+            emit(handle_to_pointer_f64(session), &of_session, || {
                 [stream, headers.get(), flags, raw.get()]
             });
         }
@@ -195,6 +208,22 @@ pub(crate) fn process_pending_h2(mut pending: HttpPendingRequest) {
     pending.response = res_root.get();
     pending.request = req_root.get();
     finalize_or_park_request(&pending);
+}
+
+/// The `'stream'` listeners of the session that `response` answers on, which
+/// hear of a request after those of its server.
+fn own_stream_listeners(response: i64) -> Vec<i64> {
+    use crate::server::turnloop_route::ResponseConnection::H2Session;
+    let route = crate::server::response::response_state(response).and_then(|it| it.turnloop);
+    let Some((H2Session(session), _)) = route else {
+        return Vec::new();
+    };
+    let listens = get_handle::<Http2SessionHandle>(session)
+        .is_some_and(|session| session.listeners.contains_key("stream"));
+    if !listens {
+        return Vec::new();
+    }
+    super::emitter::take(session, "stream")
 }
 
 /// A session's `'close'`, from its transport's close: a server session's
@@ -393,6 +422,10 @@ fn fail_session(session_handle: i64, error: impl FnOnce() -> f64) {
     let error = scope.root_nanbox(error());
     super::session::destroy_streams(session_handle, Some(error.get()), None, true);
     unsafe { js_promise_run_microtasks_await_loop() };
+    if get_handle::<Http2SessionHandle>(session_handle).is_some_and(|it| it.session_type == 0) {
+        emit_destroy_error(session_handle, error.get());
+        return;
+    }
     let listeners = get_handle::<Http2SessionHandle>(session_handle)
         .and_then(|session| session.listeners.get("error").cloned())
         .unwrap_or_default();
@@ -492,8 +525,11 @@ fn dispatch_h2_event(event: Http2PendingEvent) {
                 push_h2_event(Http2PendingEvent::ClientConnect { session_handle });
                 return;
             }
-            let listeners = session_listeners(session_handle, "connect");
-            emit(handle_to_pointer_f64(session_handle), &listeners, || []);
+            let listeners = super::emitter::take(session_handle, "connect");
+            let session = handle_to_pointer_f64(session_handle);
+            emit(session, &listeners, || {
+                [session, dispatch::session_socket(session_handle)]
+            });
             if let Some(session) = get_handle_mut::<Http2SessionHandle>(session_handle) {
                 session.connect_event_emitted = true;
             }

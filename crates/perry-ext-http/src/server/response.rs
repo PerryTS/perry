@@ -187,8 +187,12 @@ pub struct ResponseState {
     /// request after the first one was destroyed. `None` for a standalone
     /// `new http.ServerResponse(req)` and a bare `OutgoingMessage`.
     pub(crate) turnloop: Option<(crate::server::turnloop_route::ResponseConnection, u64)>,
+    /// The last chunk that the program gave.
+    pub(crate) first: FirstChunk,
     /// The `Http2StreamHandle` that answers through this response, or zero.
     pub(crate) h2_stream: i64,
+    /// The transport dropped the stream this answers.
+    pub(crate) h2_retired: bool,
     /// The compat pair emitted its `'close'`, or is about to.
     pub(crate) pair_closed: bool,
     /// The milliseconds of an HTTP/2 stream's `setTimeout()`, and the timer
@@ -212,6 +216,17 @@ pub struct ResponseState {
     pub chunked_buffer: Vec<u8>,
 }
 
+/// What the body starts with. Node joins a string for UTF-8 to the head, and
+/// sends both as UTF-8, unless the size of a chunk goes between them. Any other
+/// head goes out as latin1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FirstChunk {
+    Text,
+    /// It has no size.
+    EmptyText,
+    Other,
+}
+
 /// Owned shape produced by `.end()` (or by `begin_streaming` for the head
 /// alone) and handed to the connection's encoder.
 pub struct ResponseShape {
@@ -225,6 +240,7 @@ pub struct ResponseShape {
     /// True when Perry synthesized Content-Length for a fully buffered body,
     /// rather than the application setting it explicitly.
     pub auto_content_length: bool,
+    pub first: FirstChunk,
 }
 
 impl ServerResponse {
@@ -303,7 +319,9 @@ impl ResponseState {
             standalone_req_method: None,
             destroyed: false,
             turnloop: None,
+            first: FirstChunk::Other,
             h2_stream: 0,
+            h2_retired: false,
             pair_closed: false,
             timeout: 0.0,
             timer: 0,
@@ -416,6 +434,9 @@ pub extern "C" fn js_node_http_res_set_status(handle: i64, code: f64) {
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
     if heap::program_set(response_root.get(), b"statusCode", code) {
+        return;
+    }
+    if crate::server::http2_server::compat_response::set_status(response_root.get(), code) {
         return;
     }
     if let Some(sr) = response_state_mut(response_root.get()) {
@@ -1144,6 +1165,15 @@ pub(crate) fn checked_chunk(handle: i64, chunk: f64, encoding: f64, ends: bool) 
     let is_bytes = value.is_any_string()
         || unsafe { js_util_types_is_uint8_array(chunk) }.to_bits() == TAG_TRUE;
     if is_bytes && !crate::client_incoming_emitter::is_key(chunk) {
+        let first = match value.is_any_string() && is_utf8(encoding) {
+            true if heap::truthy(chunk) => FirstChunk::Text,
+            // Node's `end("")` writes nothing.
+            true if !ends => FirstChunk::EmptyText,
+            _ => FirstChunk::Other,
+        };
+        if let Some(sr) = response_state_mut(handle) {
+            sr.first = first;
+        }
         return chunk;
     }
     if ends && (!open || !heap::truthy(chunk)) {
@@ -1158,6 +1188,14 @@ pub(crate) fn checked_chunk(handle: i64, chunk: f64, encoding: f64, ends: bool) 
     }
     let expected = "of type string or an instance of Buffer or Uint8Array";
     server_stream::throw_invalid_type("chunk", expected, chunk)
+}
+
+/// Whether a string written with `encoding` joins its head: Node compares the
+/// name, so `'utf-8'` does not.
+fn is_utf8(encoding: f64) -> bool {
+    !crate::is_string_value(encoding)
+        || unsafe { crate::extract_string_value(encoding) }
+            .is_none_or(|name| name.is_empty() || name == "utf8")
 }
 
 /// `res.write(chunk[, encoding][, callback])` — the full Node surface routed
@@ -1382,6 +1420,7 @@ pub(crate) fn finalize_buffered_end(
         trailers,
         body,
         auto_content_length,
+        first: sr.first,
     };
     let turnloop = sr.turnloop;
     store_encoded_head(response_root.get());
@@ -1494,6 +1533,7 @@ pub(crate) fn begin_streaming_head(handle: i64, defer_head: bool) -> bool {
         trailers: Vec::new(),
         body: Vec::new(),
         auto_content_length: false,
+        first: sr.first,
     };
     let conn = conn.root(response_socket(response_root.get()));
     let first = std::mem::take(&mut sr.buffered_body);
@@ -2046,6 +2086,7 @@ pub(crate) use turnloop_shape::{
     exchange_response, limit_exchange, req_handle_of, response_route, stream_receiver_gone,
     ResponseRoute,
 };
+pub(crate) use turnloop_shape::{retire_h2, write_interim};
 
 #[cfg(test)]
 #[path = "response_tests.rs"]

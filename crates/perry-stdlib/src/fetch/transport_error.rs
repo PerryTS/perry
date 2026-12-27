@@ -43,7 +43,7 @@ impl FetchFailure {
             errno: (code == "ENOTFOUND").then_some(-3008),
             syscall,
             hostname,
-            cause_name: None,
+            cause_name: (code == "UND_ERR_SOCKET").then_some(b"SocketError"),
         }
     }
 

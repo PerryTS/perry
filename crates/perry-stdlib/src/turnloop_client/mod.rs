@@ -117,9 +117,13 @@ const ID_BASE: i64 = 1 << 40;
 const ID_CEILING: i64 = 1 << 55;
 
 /// Maximum total connecting, active and idle connections per origin.
-/// Idle sockets expire after 90 seconds.
 const POOL_MAX_PER_HOST: usize = 16;
-const POOL_IDLE: Duration = Duration::from_secs(90);
+/// undici's `keepAliveTimeout`, for a server that names no timeout, its
+/// `keepAliveMaxTimeout`, and the `keepAliveTimeoutThreshold` it stays short of
+/// the timeout that a server names.
+const POOL_IDLE: Duration = Duration::from_secs(4);
+const POOL_IDLE_MAX: Duration = Duration::from_secs(600);
+const KEEP_ALIVE_MARGIN: Duration = Duration::from_secs(2);
 
 /// Existing limit for buffered bodies and compressed decoded output.
 /// Streaming identity bodies are bounded by consumer credit, not this total.
@@ -386,12 +390,13 @@ struct Conn {
     request: Option<u64>,
     /// Armed while the socket is idle in the pool; `NET_TIMER` closes it.
     idle_timer: Option<i64>,
+    /// `tl::check_phases()` when its last response ended.
+    released: u64,
+    /// `request` is attached and nothing of it is written yet: the loop has
+    /// not polled since the last response ended, so a close may be unread.
+    held: bool,
     /// Set once `close` has been submitted so a late completion is ignored.
     closing: bool,
-    /// The connection has served at least one complete response. A reused
-    /// connection that dies before its first byte is retried once (the classic
-    /// idle-connection race); a fresh one is not.
-    used: bool,
     /// The HTTP proxy this socket is dialled through, if any. The socket's peer
     /// is the PROXY, not the origin, so this is also what makes the pool key
     /// distinct — a tunnelled connection must never be handed to a direct
@@ -449,9 +454,6 @@ struct Req {
     cross_origin_redirect: bool,
     /// True once the final head has been streamed to a streaming sink.
     streaming: bool,
-    /// Set when the request has been retried once after an idle-connection
-    /// race, so a second failure is reported rather than looping.
-    retried: bool,
     /// Terminal: the sink has been called. Guards exactly-once delivery
     /// (DESIGN D4) against a completion that arrives after the outcome.
     delivered: bool,
@@ -510,7 +512,7 @@ impl Engine {
 
     fn pool(&mut self) -> &mut tlc::Pool {
         self.pool
-            .get_or_insert_with(|| tlc::Pool::new(POOL_MAX_PER_HOST, POOL_IDLE))
+            .get_or_insert_with(|| tlc::Pool::new(POOL_MAX_PER_HOST, POOL_IDLE_MAX))
     }
 }
 
@@ -822,6 +824,13 @@ fn submit_on_owner(spec: RequestSpec, sink: Sink) -> Result<(), Declined> {
     start_here(spec, sink, prepared)
 }
 
+/// The bytes of a field: one for each character, as undici writes them. A value
+/// with a character that is no byte keeps its UTF-8.
+fn field_bytes(value: &str) -> Vec<u8> {
+    let bytes: Result<Vec<u8>, _> = value.chars().map(u8::try_from).collect();
+    bytes.unwrap_or_else(|_| value.as_bytes().to_vec())
+}
+
 /// Enter a prepared request into THIS thread's engine and start it.
 fn start_here(spec: RequestSpec, sink: Sink, prepared: Prepared) -> Result<(), Declined> {
     if let Some(on_start) = sink.on_start {
@@ -839,7 +848,7 @@ fn start_here(spec: RequestSpec, sink: Sink, prepared: Prepared) -> Result<(), D
         request.headers = spec
             .headers
             .iter()
-            .map(|(name, value)| http1::Header::new(name, value.as_bytes()))
+            .map(|(name, value)| http1::Header::new(name, field_bytes(value)))
             .collect();
         if let Some(body) = spec.body.clone() {
             request.body = body;
@@ -865,7 +874,6 @@ fn start_here(spec: RequestSpec, sink: Sink, prepared: Prepared) -> Result<(), D
                 redirected: false,
                 cross_origin_redirect: false,
                 streaming: false,
-                retried: false,
                 delivered: false,
             },
         );
