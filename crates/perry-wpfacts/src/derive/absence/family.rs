@@ -226,8 +226,9 @@ pub(in crate::derive) fn native_own_free(
                         && (m.own_define_site(site) || !fam.refuses_own_set(&m.atoms[a as usize]))
                 })
             });
-            !owns_key
-                && !m.super_relink.contains(&t)
+            let off = |c| fam == NativeFamily::TypedArray && m.ta_member_off(c);
+            (!owns_key || off("3"))
+                && (!m.super_relink.contains(&t) || off("5"))
                 && !m.is_escaped(t)
                 && m.hard.get(&t).is_none_or(|&(k, _)| {
                     // R9BIRTH8: B1 (a `.buffer` read, a view over a shared
@@ -240,8 +241,9 @@ pub(in crate::derive) fn native_own_free(
                     // buffer's too and back no property at all (25.3.4).
                     k == crate::model::Hard::B1Exposed
                         && matches!(fam, NativeFamily::TypedArray | NativeFamily::DataView)
+                        || off("3")
                 })
-                && m.accessor_keys.get(&t).is_none_or(|k| k.is_empty())
+                && (m.accessor_keys.get(&t).is_none_or(|k| k.is_empty()) || off("3"))
         }
     }
 }
