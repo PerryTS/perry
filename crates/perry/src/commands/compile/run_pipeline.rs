@@ -1088,6 +1088,12 @@ fn compile_target(
         &slice_shape_ids,
         &compile_module_job,
     );
+    if let Some(kept) = &ctx.pass_results {
+        let entries = &kept.cache_entries;
+        entries.finish("cache entries", |path| {
+            ctx.native_modules.contains_key(path)
+        });
+    }
     if let Some(report) = &mut source_need {
         report.capture(&ctx, &codegen_modules, &compile_results);
     }
