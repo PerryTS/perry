@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn cjs_literal_registry_paths_do_not_merge_unrelated_exports() {
-    let pf = facts(
+    let pf = cjs_facts(
         r#"
         class Left { x = 1; }
         class Right { x = "right"; }
@@ -25,7 +25,7 @@ fn cjs_literal_registry_paths_do_not_merge_unrelated_exports() {
 
 #[test]
 fn cjs_nonliteral_publication_can_replace_literal_path() {
-    let pf = facts(
+    let pf = cjs_facts(
         r#"
         class Left { x = 1; }
         class Right { x = "right"; }
@@ -41,7 +41,7 @@ fn cjs_nonliteral_publication_can_replace_literal_path() {
 
 #[test]
 fn cjs_dynamic_lookup_keeps_all_publications() {
-    let pf = facts(
+    let pf = cjs_facts(
         r#"
         class Left { x = 1; }
         class Right { x = "right"; }
@@ -70,7 +70,7 @@ fn cjs_registry_summary_does_not_reach_every_module() {
         source.push_str(&format!("class C{i} {{ x = {i}; }} __perry_register_path_module(\"/cjsr-{i}.js\", new C{i}());\n"));
     }
     source.push_str("console.log(__perry_require_path_module(\"/cjsr-0.js\").x);");
-    let pf = facts(&source);
+    let pf = cjs_facts(&source);
     for i in 0..20 {
         assert!(
             tmpl(&pf, &format!("C{i}")).prefix_stable,
@@ -89,7 +89,7 @@ fn cjs_cache_slot_holds_its_own_record() {
     // own canonical path only, so that slot holds the record published under
     // it (and whatever user code stores there), never every record the
     // registry summary holds.
-    let pf = facts(
+    let pf = cjs_facts(
         r#"
         class A { x = 1; }
         class B { x = 2; }

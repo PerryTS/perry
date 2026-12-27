@@ -619,6 +619,15 @@ pub(crate) fn fixture_source_path(name: &str) -> String {
     format!("/nonexistent-perry-wpfacts-fixtures/{name}")
 }
 
+const CJS_ROOT: &str = if cfg!(windows) { "C:/" } else { "/" };
+
+fn cjs_facts(src: &str) -> ProgramFacts {
+    // The path registry only specializes absolute names. Windows needs a drive.
+    #[cfg(windows)]
+    let src = &src.replace("\"/", &format!("\"{CJS_ROOT}"));
+    facts(src)
+}
+
 fn facts(src: &str) -> ProgramFacts {
     facts_with(src, FactsConfig::default())
 }
