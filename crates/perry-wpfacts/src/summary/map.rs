@@ -221,7 +221,11 @@ pub fn map_cons(
             d,
             region: n(region),
         },
-        TypeIs { mask, dst } => TypeIs { mask, dst: n(dst) },
+        TypeIs { mask, unknown, dst } => TypeIs {
+            mask,
+            unknown,
+            dst: n(dst),
+        },
         ProtoObjects { dst } => ProtoObjects { dst: n(dst) },
         NotRegExp { dst } => NotRegExp { dst: n(dst) },
         NotBuffer { shared, dst } => NotBuffer {
@@ -285,6 +289,7 @@ pub fn map_cons(
             reason,
             en: if en == NO_NODE { NO_NODE } else { n(en) },
         },
+        NoGetter { key, get } => NoGetter { key, get: n(get) },
         DefineAll {
             o,
             descs,
@@ -1051,6 +1056,7 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | OwnProp { .. }
             | Meta { .. }
             | DefineKey { .. }
+            | NoGetter { .. }
             | DefineAll { .. }
             | AddsKeys
             | Implicit { .. }

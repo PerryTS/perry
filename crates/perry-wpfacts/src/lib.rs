@@ -758,6 +758,7 @@ fn generate<'a>(
     g.m.del_definite_sabotage = cfg.sabotage.as_deref() == Some("delkeydefinite");
     g.m.numkey_wrong = cfg.sabotage.as_deref() == Some("numkey-wrong");
     g.m.mapkeys_sabotage = cfg.sabotage.as_deref() == Some("mapkeys");
+    g.m.nogetter_sabotage = cfg.sabotage.as_deref() == Some("nogetter");
     g.m.store_relay_sabotage = match cfg.sabotage.as_deref() {
         Some("storerelay") => 1,
         Some("storerelay-nogrow") => 2,

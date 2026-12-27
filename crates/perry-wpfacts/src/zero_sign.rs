@@ -288,6 +288,7 @@ fn classify(m: &Model, n: NodeId, c: &Cons, ruled: &mut Ruled) -> Use {
         | Cons::ThisTo { .. }
         | Cons::DeleteKey { .. }
         | Cons::DefineKey { .. }
+        | Cons::NoGetter { .. }
         | Cons::DefineAll { .. }
         | Cons::DefineDesc { .. }
         | Cons::CreateProto { .. }

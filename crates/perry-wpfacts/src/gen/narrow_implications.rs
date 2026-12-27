@@ -1190,7 +1190,14 @@ impl<'a> Gen<'a> {
                 },
             ),
             Presence::ArrayRecord => self.m.cons(src, Cons::ArrayRecordEntry { dst }),
-            Presence::TypeIs(mask) => self.m.cons(src, Cons::TypeIs { mask, dst }),
+            Presence::TypeIs(mask) => self.m.cons(
+                src,
+                Cons::TypeIs {
+                    mask,
+                    unknown: true,
+                    dst,
+                },
+            ),
             // Rule TYPEOF-OBJECT: the objects, and the primitives of
             // the mask (`null` under "object").
             // Rule TYPEOF-CALL: of the objects, those without [[Call]]
@@ -1203,7 +1210,14 @@ impl<'a> Gen<'a> {
                     self.m.cons(src, Cons::Objects { dst });
                 }
                 if mask != 0 {
-                    self.m.cons(src, Cons::TypeIs { mask, dst });
+                    self.m.cons(
+                        src,
+                        Cons::TypeIs {
+                            mask,
+                            unknown: true,
+                            dst,
+                        },
+                    );
                 }
             }
             // Rule R-IDX-MEMBER: the method the receiver finds, and
@@ -1361,7 +1375,14 @@ impl<'a> Gen<'a> {
 
             Presence::Falsy => {
                 let mask = crate::model::guard::prims(crate::model::guard::FALSY);
-                self.m.cons(src, Cons::TypeIs { mask, dst })
+                self.m.cons(
+                    src,
+                    Cons::TypeIs {
+                        mask,
+                        unknown: true,
+                        dst,
+                    },
+                )
             }
             // Rule AND-JOIN: each side's filters in a row (a value passes
             // the side when it passes each), both sides into `dst`.

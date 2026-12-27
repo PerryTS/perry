@@ -1925,6 +1925,7 @@ mod navigator_decl;
 mod navigator_store;
 mod new_target_adder;
 mod new_verdicts;
+mod no_getter;
 mod nocall1;
 mod node_certificate;
 mod node_promise_hooks;

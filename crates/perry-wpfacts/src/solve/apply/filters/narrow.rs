@@ -430,9 +430,9 @@ impl Model {
                 }
             }
             // TOP can pass any primitive type test. Objects cannot.
-            Cons::TypeIs { mask, dst } => {
+            Cons::TypeIs { mask, unknown, dst } => {
                 for &t in toks {
-                    if t == TOP {
+                    if unknown && t == TOP {
                         self.add_tok(dst, t);
                     }
                 }

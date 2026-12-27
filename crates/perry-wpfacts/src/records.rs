@@ -315,7 +315,9 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
         }
         // Stores into the record or its layout.
         Cons::Store { key: k, .. } => Reject(R2Write(key(k))),
-        Cons::DeleteKey { key: a, .. } | Cons::DefineKey { key: a, .. } => {
+        Cons::DeleteKey { key: a, .. }
+        | Cons::DefineKey { key: a, .. }
+        | Cons::NoGetter { key: a, .. } => {
             Reject(R2Write(m.atoms[*a as usize].clone()))
         }
         Cons::DefineAll { .. }
@@ -1931,6 +1933,7 @@ impl<'a, 'g> Scan<'a, 'g> {
                 Cons::Store { .. }
                 | Cons::DeleteKey { .. }
                 | Cons::DefineKey { .. }
+                | Cons::NoGetter { .. }
                 | Cons::DefineAll { .. }
                 | Cons::DefineDesc { .. }
                 | Cons::AddsKeys
