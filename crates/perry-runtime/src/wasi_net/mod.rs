@@ -263,6 +263,10 @@ struct State {
     events: VecDeque<Event>,
     /// Closes in call order, delivered by [`close_phase`].
     closing: Vec<Closing>,
+    /// Check phases begun.
+    phase: u64,
+    /// `NET_TIMER`s owed to a sink: the phase each waits for, subsystem and id.
+    wakes: Vec<(u64, u8, i64)>,
 }
 crate::perry_thread_local! { static STATE: RefCell<State> = RefCell::new(State::default()); }
 
@@ -562,6 +566,20 @@ pub(crate) fn close_phase() {
         crate::promise::microtasks::js_promise_run_microtasks_checkpoint();
     }
 }
+/// How many check phases have begun, as the native transport counts them.
+pub fn check_phases() -> u64 {
+    STATE.with(|s| s.borrow().phase)
+}
+pub(crate) fn check_phase_begin() {
+    STATE.with(|s| s.borrow_mut().phase += 1);
+}
+/// Deliver a `NET_TIMER` for `id` once `phase` check phases have begun. The
+/// [`pump`] delivers it behind what it reads in that turn, so an EOF that has
+/// arrived reaches the sink first.
+pub fn wake_at_phase(id: i64, subsystem: u8, phase: u64) {
+    initialize();
+    STATE.with(|s| s.borrow_mut().wakes.push((phase, subsystem, id)));
+}
 pub fn set_ref(id: i64, referenced: bool) -> NetResult<()> {
     with_handle(id, "ref", |h| {
         h.referenced = referenced;
@@ -659,6 +677,7 @@ extern "C" fn has_active() -> i32 {
         i32::from(
             !s.events.is_empty()
                 || !s.closing.is_empty()
+                || !s.wakes.is_empty()
                 || s.handles.values().any(Handle::holds_loop),
         )
     })
@@ -669,7 +688,8 @@ extern "C" fn has_active() -> i32 {
 pub(crate) fn next_wake_ms() -> f64 {
     STATE.with(|s| {
         let s = s.borrow();
-        if !s.events.is_empty() || !s.closing.is_empty() {
+        // A wake waits for a check phase, which only a loop that turns reaches.
+        if !s.events.is_empty() || !s.closing.is_empty() || !s.wakes.is_empty() {
             return 0.0;
         }
         // A connect still pending (`connecting`) is not work: its descriptor
@@ -752,6 +772,8 @@ extern "C" fn pump() -> i32 {
             handles,
             timers,
             events,
+            phase,
+            wakes,
             ..
         } = &mut *s;
         for (&id, h) in handles.iter_mut() {
@@ -961,6 +983,13 @@ extern "C" fn pump() -> i32 {
             } else {
                 true
             }
+        });
+        wakes.retain(|&(at, subsystem, id)| {
+            let waits = at > *phase;
+            if !waits {
+                completion(events, subsystem, None, NetCompletion::timer(id));
+            }
+            waits
         });
         std::mem::take(events)
     });
