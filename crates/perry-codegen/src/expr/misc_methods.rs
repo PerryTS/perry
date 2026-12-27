@@ -15,8 +15,8 @@ use crate::types::{DOUBLE, I1, I32, I64, PTR};
 
 use super::{
     FnCtx, i32_bool_to_nanbox, lower_expr, lower_expr_native, lower_expr_value,
-    lower_js_args_array, lower_math_operand, materialize_js_value, nanbox_pointer_inline,
-    nanbox_string_inline, unbox_str_handle, unbox_to_i64,
+    lower_js_args_array, lower_math_operand, nanbox_pointer_inline, nanbox_string_inline,
+    unbox_str_handle, unbox_to_i64,
 };
 
 fn is_definite_bool_iter_result_payload(value: &Expr) -> bool {
