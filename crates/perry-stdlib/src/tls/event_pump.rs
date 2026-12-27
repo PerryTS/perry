@@ -99,9 +99,10 @@ pub unsafe extern "C" fn js_tls_process_pending() -> i32 {
                     perry_ext_net::native_transport::uncaught(error);
                 }
             }
-            PendingTlsEvent::ServerError(id, msg) | PendingTlsEvent::SocketError(id, msg) => {
+            PendingTlsEvent::ServerError(id, msg) => {
                 notify(id, &"error".into(), &[build_error_object(&msg)]);
             }
+            PendingTlsEvent::SocketError(id, msg) => flow::on_error(id, &msg),
             PendingTlsEvent::ServerTlsClientError(server_id, socket_id, msg, code) => {
                 let err = build_error_object_with_code(&msg, code.as_deref());
                 notify(

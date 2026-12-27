@@ -42,3 +42,11 @@ untyped.on("line", (text: string) => lines.push(text));
 const close = once(rl, "close");
 input.end("second\nthird");
 console.log("once close", await close, lines);
+
+const typed = new PassThrough();
+const iterated = readline.createInterface({ input: typed });
+setTimeout(() => {
+  console.log("emit line", iterated.emit("line", "by hand"));
+  typed.end("typed\n");
+}, 20);
+for await (const text of iterated) console.log("iterated", text);

@@ -150,6 +150,8 @@ fn emit_values(handle: i64, event: &str, args: &[f64]) -> bool {
             .collect()
     })
     .unwrap_or_default();
+    let iterates = event == "line"
+        && with_interface(handle, |state| state.async_iter_active && !state.ended) == Some(true);
     if listeners.is_empty() && event == "error" {
         let args = RuntimeHandleScope::refreshed_nanbox_f64_slice(&args);
         perry_runtime::event_emitter_error::throw_unhandled_error_event(&args);
@@ -173,7 +175,13 @@ fn emit_values(handle: i64, event: &str, args: &[f64]) -> bool {
             );
         }
     }
-    !listeners.is_empty()
+    if iterates {
+        let line = args
+            .first()
+            .map(|line| value_to_string(line.get_nanbox_f64()));
+        deliver_async_iter_line(handle, line.unwrap_or_default());
+    }
+    iterates || !listeners.is_empty()
 }
 
 /// `rl.emit(event, ...args)`.

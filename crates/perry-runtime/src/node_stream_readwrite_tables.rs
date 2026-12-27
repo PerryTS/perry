@@ -35,7 +35,7 @@ unsafe extern "C" fn ns_remove_all_listeners_args(
     ) {
         return result;
     }
-    let stream = emitter_this_value(closure, this);
+    let stream = emitter_receiver(closure, this, "_events");
     if len == 0 {
         crate::node_stream::event_emitter::remove_all_stream_listeners(
             stream,

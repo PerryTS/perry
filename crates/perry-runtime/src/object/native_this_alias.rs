@@ -24,19 +24,13 @@
 
 use crate::value::JSValue;
 
-/// Extract a plausible ObjectHeader address from a value that may be
-/// NaN-boxed (POINTER_TAG) or a raw i64 pointer bit-cast to f64 (top 16
-/// bits zero — the codegen's I64 object convention). 0 = not an object.
+/// The heap address that `value` names, 0 for any other value. A word with no
+/// tag is a Number, also when its bits look like an address.
 fn object_addr_of(value: f64) -> usize {
-    let bits = value.to_bits();
-    let top = bits >> 48;
-    let addr = if top == 0x7FFD {
-        (bits & crate::value::POINTER_MASK) as usize
-    } else if top == 0 {
-        bits as usize
-    } else {
+    if !JSValue::from_bits(value.to_bits()).is_pointer() {
         return 0;
-    };
+    }
+    let addr = (value.to_bits() & crate::value::POINTER_MASK) as usize;
     if crate::value::addr_class::is_above_handle_band(addr) {
         addr
     } else {
@@ -108,9 +102,8 @@ pub(crate) unsafe fn object_alias(obj: *const super::ObjectHeader) -> Option<(f6
         .or_else(|| decode_alias_word(crate::stream_hooks::record_alias_word(word)))
 }
 
-/// Look up the forwarding handle for an arbitrary receiver (NaN-boxed or raw
-/// pointer value), and whether to dispatch it through the composite
-/// dispatcher. None for anything that is not a live ordinary object carrying
+/// Look up the forwarding handle for an arbitrary receiver, and whether to
+/// dispatch it through the composite dispatcher. None for anything that is not a live ordinary object carrying
 /// an alias.
 pub(crate) fn alias_handle_for_object(receiver: f64) -> Option<(f64, bool)> {
     let addr = object_addr_of(receiver);

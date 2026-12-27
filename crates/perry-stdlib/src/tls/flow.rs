@@ -11,6 +11,9 @@
 use super::*;
 use perry_runtime::closure::{call_value, JsThis};
 use perry_runtime::gc::RuntimeHandleScope;
+use perry_runtime::object::handle_expando::{
+    handle_expando_get, handle_expando_set, CLOSE_ERROR_KEY,
+};
 use perry_runtime::promise::microtasks::run_poll_callback_checkpoint;
 use std::collections::VecDeque;
 
@@ -216,7 +219,8 @@ fn view<R>(handle: i64, f: impl FnOnce(&Flow) -> R) -> Option<R> {
     crate::common::handle::with_handle(handle, last).flatten()
 }
 
-/// Keep what a closed socket tells, without the JavaScript values.
+/// Keep what a closed socket tells. Its error goes to the properties of the
+/// handle, which the collector traces while the program holds the socket.
 pub(super) fn keep(handle: i64, socket: &TlsSocketState) {
     let flow = &socket.flow;
     let last = Flow {
@@ -232,6 +236,9 @@ pub(super) fn keep(handle: i64, socket: &TlsSocketState) {
     };
     if socket.live_transport {
         crate::common::handle::with_handle(handle, |closed: &TlsHandle| closed.last.set(last));
+        if let Some(error) = flow.error {
+            handle_expando_set(handle, CLOSE_ERROR_KEY, error);
+        }
     }
 }
 
@@ -721,6 +728,24 @@ pub(super) unsafe fn on_late_write(handle: i64) {
     fail_writes(handle, |write| write.refused.is_some());
 }
 
+/// The transport failed: that destroys the socket with this error, unless the
+/// program destroyed it first.
+pub(super) unsafe fn on_error(handle: i64, message: &str) {
+    let scope = RuntimeHandleScope::new();
+    let error = scope.root_nanbox_f64(build_error_object(message));
+    let first = with_flow(handle, |flow| {
+        if std::mem::replace(&mut flow.destroyed, true) {
+            return false;
+        }
+        flow.error = Some(error.get_nanbox_f64());
+        flow.error_emitted = true;
+        true
+    });
+    if first == Some(true) {
+        notify(handle, &"error".into(), &[error.get_nanbox_f64()]);
+    }
+}
+
 /// Before `'close'`: the writes that were not sent, and `destroy()`'s error.
 pub(super) unsafe fn on_close(handle: i64) {
     with_flow(handle, |flow| flow.destroyed = true);
@@ -852,6 +877,12 @@ pub(super) fn property(handle: i64, name: &str) -> Option<f64> {
             (false, false) => "closed",
         }));
     }
+    if name == "errored" {
+        // Read without the lock, for the same reason.
+        let error = view(handle, |flow| flow.error)?;
+        let error = error.or_else(|| handle_expando_get(handle, CLOSE_ERROR_KEY));
+        return Some(error.unwrap_or_else(null));
+    }
     view(handle, |flow| match name {
         "readableFlowing" => Some(match flow.flowing {
             Some(flowing) => boolean(flowing),
@@ -862,7 +893,6 @@ pub(super) fn property(handle: i64, name: &str) -> Option<f64> {
         "writableLength" => Some(flow.queued as f64),
         "writableNeedDrain" => Some(boolean(flow.need_drain && !flow.ended && !flow.destroyed)),
         "destroyed" | "closed" | "pending" => Some(boolean(flow.destroyed)),
-        "errored" => Some(flow.error.unwrap_or_else(null)),
         "readable" => Some(boolean(flow.reads())),
         "writable" => Some(boolean(flow.refuses_bytes().is_none())),
         "writableEnded" => Some(boolean(flow.ended)),

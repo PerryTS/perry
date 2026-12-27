@@ -986,18 +986,22 @@ pub unsafe extern "C" fn js_tls_client_preflight(
 }
 
 unsafe fn build_error_object(message: &str) -> f64 {
-    let obj = js_object_alloc(perry_runtime::error::CLASS_ID_ERROR, 0);
-    set_str_field(obj, "name", "Error");
-    set_str_field(obj, "message", message);
-    js_nanbox_pointer(obj as i64)
+    build_error_object_with_code(message, None)
 }
 
 unsafe fn build_error_object_with_code(message: &str, code: Option<&str>) -> f64 {
-    let error = build_error_object(message);
-    if let (Some(code), Some(address)) = (code, pointer_addr(error)) {
-        set_str_field(address as *mut ObjectHeader, "code", code);
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let error = js_object_alloc(perry_runtime::error::CLASS_ID_ERROR, 0);
+    let error = scope.root_nanbox_f64(js_nanbox_pointer(error as i64));
+    let fields = [("name", "Error"), ("message", message)];
+    for (key, text) in fields.into_iter().chain(code.map(|code| ("code", code))) {
+        // Both texts are allocated before the address of the object is read.
+        let text = scope.root_nanbox_f64(nanbox_str(text));
+        let key = js_string_from_bytes(key.as_ptr(), key.len() as u32);
+        let error = perry_runtime::value::js_nanbox_get_pointer(error.get_nanbox_f64());
+        js_object_set_field_by_name(error as *mut ObjectHeader, key, text.get_nanbox_f64());
     }
-    error
+    error.get_nanbox_f64()
 }
 
 #[unsafe(no_mangle)]
