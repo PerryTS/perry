@@ -424,3 +424,25 @@ fn a_fresh_object_of_the_name_does_not_make_the_global_fresh() {
     assert!(!stored(fresh));
     assert!(stored(&format!("{fresh} Q.from = 1;")));
 }
+
+#[test]
+fn a_write_through_an_alias_of_process_is_a_write_to_the_module() {
+    let written = |src: &str| has(&scan(src), "node:process", "cwd");
+    for src in [
+        "const P: any = process; P.cwd = f;",
+        "const P = process as any; P.cwd! = f;",
+        "const P: any = globalThis.process; P.cwd = f;",
+        "const P: any = process; delete P.cwd;",
+        "const P: any = process; Object.defineProperty(P, 'cwd', { value: f });",
+        "const P: any = process; function put(P: any) { P.x = 1; } P.cwd = f;",
+        "import proc from \"node:process\"; const P: any = process; P.cwd = f; proc.cwd();",
+    ] {
+        assert!(written(src), "{src}");
+    }
+    for src in [
+        "const process: any = Buffer; process.cwd = f;",
+        "const P: any = process; function put(P: any) { P.cwd = f; }",
+    ] {
+        assert!(!written(src), "{src}");
+    }
+}
