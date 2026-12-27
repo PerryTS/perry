@@ -631,6 +631,15 @@ pub(crate) const BUILTIN_METHODS: &[(&str, usize, u8)] = &[
     ("with", 2, 2),
 ];
 
+/// The families whose receiver the direct entry for `recv.<method>(argc args)`
+/// calls, 0 when there is no entry.
+pub(crate) fn builtin_entry_families(method: &str, argc: usize) -> u8 {
+    BUILTIN_METHODS
+        .iter()
+        .find(|(m, n, _)| *m == method && *n == argc)
+        .map_or(0, |(_, _, families)| *families)
+}
+
 /// The direct builtin-method entry for `recv.<method>(argc args)`, if any.
 pub(crate) fn builtin_method(method: &str, argc: usize) -> Option<String> {
     BUILTIN_METHODS

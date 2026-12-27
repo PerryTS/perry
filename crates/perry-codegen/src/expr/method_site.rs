@@ -679,14 +679,17 @@ pub(crate) fn emit_method_site(
         Some(idx) => ctx.block_label(idx),
         None => lanes_l.clone(),
     };
-    // A primitive, a native handle: the slow call. So is a heap receiver
-    // other than an ordinary object (an array, a function, a collection)
-    // when the key names a builtin method: its direct entry
-    // (`emit_slow_call`) proves the receiver's kind, that it has no own key
-    // of the name and that its family's prototype is unmodified, and
-    // otherwise takes the universal dispatcher, so the probe's prototype
-    // walk would only find the same builtin.
-    let builtin = crate::builtin_proto::builtin_method(property, lowered_args.len()).is_some();
+    // A primitive, a native handle: the slow call. So is a heap receiver the
+    // key's direct entry (`emit_slow_call`) names a builtin of: the entry
+    // proves the receiver's kind, that it has no own key of the name and that
+    // its family's prototype is unmodified, and otherwise takes the universal
+    // dispatcher, so the probe's prototype walk would only find the same
+    // builtin. Of the names an entry serves, those of a String alone, or of a
+    // String and an Array, leave every other heap receiver to the probe.
+    let families = crate::builtin_proto::builtin_entry_families(property, lowered_args.len());
+    let (string, array) = (1, 2);
+    let builtin = families & !string != 0;
+    let only_array = families & !string == array;
     let kind_idx = builtin.then(|| ctx.new_block("msite.kind"));
     // MAPMIXED R-KIND-ARM (`SITE_DIRECT_MAP_ARM`): a heap receiver whose cell
     // kind is not an ordinary object is a realm-born Map whose member is the
@@ -720,12 +723,17 @@ pub(crate) fn emit_method_site(
         // GcHeader precedes the cell: obj_type @-8 (i8).
         let tp = emit_field_ptr(blk, &biased, -8);
         let ty = blk.load(crate::types::I8, &tp);
-        let ordinary = crate::target_layout::emit_gc_type_is_object(blk, crate::types::I8, &ty);
-        let other = match map_idx {
-            Some(m) => ctx.block_label(m),
-            None => slow_l.clone(),
-        };
-        ctx.block().cond_br(&ordinary, &on_ordinary, &other);
+        if only_array && map_idx.is_none() {
+            let array = crate::target_layout::emit_gc_type_is_array(blk, crate::types::I8, &ty);
+            blk.cond_br(&array, &slow_l, &on_ordinary);
+        } else {
+            let ordinary = crate::target_layout::emit_gc_type_is_object(blk, crate::types::I8, &ty);
+            let other = match map_idx {
+                Some(m) => ctx.block_label(m),
+                None => slow_l.clone(),
+            };
+            ctx.block().cond_br(&ordinary, &on_ordinary, &other);
+        }
     }
     if let Some(idx) = map_idx {
         ctx.current_block = idx;

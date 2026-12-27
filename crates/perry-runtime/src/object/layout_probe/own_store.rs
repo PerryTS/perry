@@ -244,6 +244,31 @@ unsafe fn bagless_function_get<const ABSENT: bool>(
     )
 }
 
+/// The own key `key_bits` of the ordinary object `named`, which holds an
+/// exotic receiver's own named properties: its value, or the hole for one the
+/// probe does not read; `Err(true)` when it proves the key absent, `Err(false)`
+/// when it cannot answer.
+#[inline(always)]
+pub(super) unsafe fn named_own(
+    dir: *const u8,
+    named: *const ObjectHeader,
+    key_bits: u64,
+    hash: u64,
+) -> Result<f64, bool> {
+    let word = (*named).parent_class_id;
+    let r = record_of(dir, LayoutWord(word));
+    if r.is_null() {
+        return Err(false);
+    }
+    match own_position(r, key_bits, hash) {
+        Ok(pos) => Ok(value_at(named, r, pos)),
+        Err(true) if word & crate::object::overflow::SHADOW_BIT != 0 => {
+            overflow_get(named, key_bits, hash).ok_or(true)
+        }
+        Err(absent) => Err(absent),
+    }
+}
+
 /// [`exotic_get`] after the receiver's kind gave its bag `named`, its
 /// [[Prototype]] identity `proto` and whether it is a plain `function` with
 /// a bag: the bag's key (`BAG`), the function's intrinsic keys, the chain.
@@ -259,19 +284,8 @@ unsafe fn exotic_rest<const ABSENT: bool, const BAG: bool>(
 ) -> f64 {
     let header = crate::gc::header_from_trusted_user_ptr(obj.cast());
     if BAG && !named.is_null() {
-        let word = (*named).parent_class_id;
-        let r = record_of(dir, LayoutWord(word));
-        if r.is_null() {
-            return hole();
-        }
-        match own_position(r, key_bits, hash) {
-            Ok(pos) => return value_at(named, r, pos),
-            Err(true) if word & crate::object::overflow::SHADOW_BIT != 0 => {
-                match overflow_get(named, key_bits, hash) {
-                    Some(v) => return v,
-                    None => {}
-                }
-            }
+        match named_own(dir, named, key_bits, hash) {
+            Ok(v) => return v,
             Err(true) => {}
             Err(false) => return hole(),
         }
