@@ -50,7 +50,7 @@ MIN_TS_INSTRUCTIONS = 200_000_000
 SEED = "12345"
 # The C side repeats this many times more iterations for kernels it finishes in
 # well under a millisecond; otherwise process start-up noise swamps the time.
-C_SCALE = {"k1_private": 2, "k1_shared": 2, "k6_crc32c_page": 5}
+C_SCALE = {"k1_private": 2, "k1_shared": 2, "k6_crc32c_page": 50}
 
 # name, iteration count n1 (the run uses n1 and 2*n1), and whether a
 # TypeScript version exists. K8 needs a multiple of 8. Perry's
@@ -72,7 +72,7 @@ KERNELS = [
     ("k9_btree", 200000, True),
 ]
 # Kernels with a native TypeScript version (native.ts) and one in Rust.
-NATIVE = ("k1_private", "k2_seq_u32", "k3_fnv64", "k5_row_field", "k7_filter_sum", "k8_log_append", "k9_btree")
+NATIVE = ("k1_private", "k2_seq_u32", "k3_fnv64", "k5_row_field", "k6_crc32c_page", "k7_filter_sum", "k8_log_append", "k9_btree")
 UNSUPPORTED_TS = {}
 
 
