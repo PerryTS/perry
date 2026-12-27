@@ -2278,6 +2278,7 @@ mod spread_proto_define;
 mod static_field_self_new;
 mod static_species_accessor;
 mod str_finite;
+mod offered_memo;
 mod subset_memo;
 mod substr1;
 mod super_ctor;

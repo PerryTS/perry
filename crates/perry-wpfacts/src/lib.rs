@@ -732,7 +732,14 @@ fn generate<'a>(
     g.m.held_state_sabotage = cfg.sabotage.as_deref() == Some("heldstate");
     g.m.protodef_sabotage = sabotage_names(&cfg, "protodef");
     g.m.work_sabotage = cfg.sabotage.as_deref() == Some("work");
-    g.m.sets.stale_id_sabotage = cfg.sabotage.as_deref() == Some("submemo-stale");
+    g.m.sets.stale_id_sabotage = matches!(
+        cfg.sabotage.as_deref(),
+        Some("submemo-stale" | "offered-stale")
+    );
+    g.m.sets.offered_off = std::env::var("PERRY_FACTS_OFFERED").as_deref() == Ok("0");
+    g.m.offered_marker_sabotage = cfg.sabotage.as_deref() == Some("offered-marker");
+    g.m.offered_node_sabotage = cfg.sabotage.as_deref() == Some("offered-other-node");
+    g.m.offered_epoch_sabotage = cfg.sabotage.as_deref() == Some("offered-epoch");
     g.m.submemo_marker_sabotage = cfg.sabotage.as_deref() == Some("submemo-marker");
     g.m.copy_edge_sabotage = match cfg.sabotage.as_deref() {
         Some("copyedge-foreign") => crate::model::CopyEdgeSabotage::Foreign,

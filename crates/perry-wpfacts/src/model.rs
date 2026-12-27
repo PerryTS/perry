@@ -3693,6 +3693,17 @@ pub struct Model {
     /// Negative control (`FactsConfig::sabotage` = `submemo-marker`): rule
     /// SUBSET-MEMO skips a delivery also while a parameter marker is live.
     pub submemo_marker_sabotage: bool,
+    /// Rule OFFERED's epoch (`Model::later_changed`): the number of events
+    /// so far that change what an arrival does at a node that holds ⊤.
+    pub(crate) later_epoch: u64,
+    /// Negative controls of rule OFFERED (`FactsConfig::sabotage`):
+    /// `offered-marker` answers while a parameter marker is live,
+    /// `offered-other-node` keys a record by the target's set instead of the
+    /// target node, `offered-epoch` answers at a node that holds ⊤ and left
+    /// nothing out yet whatever happened since the record.
+    pub offered_marker_sabotage: bool,
+    pub offered_node_sabotage: bool,
+    pub offered_epoch_sabotage: bool,
     /// Negative controls of the copy edges' invariant (`tests::copy_edge`).
     pub copy_edge_sabotage: CopyEdgeSabotage,
     /// Pops of a node whose body waits in `Act::woken` (its edges are not
