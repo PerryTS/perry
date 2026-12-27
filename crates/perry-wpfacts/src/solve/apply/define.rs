@@ -116,8 +116,21 @@ impl Model {
                     }
                 }
             }
-            Cons::DefineKey { key, data, reason } => {
+            Cons::DefineKey {
+                key,
+                data,
+                reason,
+                en,
+            } => {
                 for &t in toks {
+                    // Whether the property is enumerable from now on is the
+                    // descriptor's [[Enumerable]] (`member_enumerable`).
+                    if matches!(self.toks[t as usize], TokKind::Proto(_)) {
+                        let v = self.member_defs.entry((t, key)).or_default();
+                        if !v.contains(&en) {
+                            v.push(en);
+                        }
+                    }
                     // Defining an index or `length` may leave a hole (`hole`).
                     let k = &self.atoms[key as usize];
                     if crate::solve::numeric_key(k) || k == "length" {
