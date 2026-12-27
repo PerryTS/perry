@@ -1216,6 +1216,14 @@ pub enum NativeMiss {
     Store(NodeId, SiteId),
 }
 
+impl NativeMiss {
+    /// Is the answer made only of the accessors the reaching writes
+    /// installed (`NativeWrite::{accessor, getters, setters}`)?
+    pub(crate) fn reads_accessors_only(self) -> bool {
+        matches!(self, NativeMiss::Lookup(..) | NativeMiss::ShapedLookup(..))
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ChainAct {
     /// Return the installed accessor function, without invoking its body.
@@ -4617,6 +4625,10 @@ pub struct Model {
     /// answer it may change (`builtins::native_protocol::reached`).
     /// `native_missing` holds the lookups no replay has seen yet.
     pub native_parked: std::collections::BTreeMap<(Atom, Tok), Vec<NativeMiss>>,
+    /// The accessor queries among them (`NativeMiss::reads_accessors_only`):
+    /// a plain store or a delete never answers one, so its replay leaves
+    /// them.
+    pub native_parked_accessors: std::collections::BTreeMap<(Atom, Tok), Vec<NativeMiss>>,
     /// The keys of [`Model::native_answer_nodes`], by (key, native
     /// prototype), with the same node: what a write may refill.
     pub native_answer_keys: std::collections::BTreeMap<(Atom, Tok), NodeId>,

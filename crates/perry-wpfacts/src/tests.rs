@@ -2201,6 +2201,7 @@ mod peelk21;
 mod peelk22;
 mod peelk23;
 mod performance_store;
+mod plain_store_replay;
 mod prim_call;
 mod prim_eq;
 mod prim_eq_sym;
