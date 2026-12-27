@@ -111,13 +111,14 @@ fn a_zero_argument_call_of_a_member_never_read_here_invokes_it() {
         ("http", Some("Agent"), "getName"),
         ("tls", Some("Server"), "_getServerData"),
     ] {
-        let ir = build_function_ir(&compile_native_instance_call(
+        let module_ir = compile_native_instance_call(
             module,
             class,
             Some(Expr::Number(1.0)),
             method,
             Vec::new(),
-        ));
+        );
+        let ir = build_function_ir(&module_ir);
         assert!(
             ir.contains("call double @js_native_call_method("),
             "{module} {class:?}.{method}() must be called:\n{ir}"
@@ -131,12 +132,8 @@ fn a_zero_argument_call_of_a_member_never_read_here_invokes_it() {
 
 #[test]
 fn a_member_the_hir_reads_through_a_native_call_keeps_the_reading_entry() {
-    let ir = build_function_ir(&compile_native_instance_call(
-        "dgram",
-        None,
-        Some(Expr::Number(1.0)),
-        "custom",
-        Vec::new(),
-    ));
+    let module_ir =
+        compile_native_instance_call("dgram", None, Some(Expr::Number(1.0)), "custom", Vec::new());
+    let ir = build_function_ir(&module_ir);
     assert!(ir.contains("@js_native_call_method_nullsafe("), "{ir}");
 }
