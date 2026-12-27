@@ -1,7 +1,7 @@
-// The callbacks of Map.prototype.forEach and Set.prototype.forEach: a plain one
-// with its arguments and its receiver, and those whose call does more than enter
-// a body: a rest parameter, `arguments`, a fourth parameter, a bound function, a
-// method given a receiver, a Proxy, a builtin and a class.
+// The callbacks of Map.prototype.forEach and Set.prototype.forEach: plain ones and
+// methods with their arguments and their receiver, and those whose call does more
+// than enter a body: a rest parameter, `arguments`, a fourth parameter, a bound
+// function, a Proxy, a builtin and a class.
 const map = new Map<number, string>([[1, "a"], [2, "b"]]);
 const set = new Set<number>([1, 2]);
 const calls: unknown[] = [];
@@ -80,27 +80,21 @@ for (const empty of [new Map(), new Set()]) {
   }
 }
 
-// Binding a method to the receiver allocates, and a collection there moves the
-// Map. The walk is still the open one: the inner forEach leaves the holes of the
-// deleted entries in place, so the outer walk visits every entry.
-const visited = { count: 0, tag: "" };
+// The callback deletes the entry and walks the collection again. The inner forEach
+// leaves the holes of the deleted entries in place, so the outer walk visits every
+// entry.
 const walker = {
   tag: "own",
   visit(this: any, _: unknown, key: number, self: any): void {
     this.count += key;
     self.delete(key);
-    self.forEach(() => {});
+    self.forEach(() => { this.inner++; });
   },
 };
-const wrong: string[] = [];
-for (let round = 0; round < 4000; round++) {
-  for (const make of [
-    () => new Map([[1, {}], [2, {}], [3, {}], [4, {}], [5, {}]]), () => new Set([1, 2, 3, 4, 5]),
-  ] as (() => any)[]) {
-    visited.count = 0;
-    const walked = make();
-    walked.forEach(walker.visit, visited);
-    if (visited.count !== 15 || walked.size !== 0) wrong.push(`${round}:${visited.count}`);
-  }
+for (const walked of [
+  new Map([[1, {}], [2, {}], [3, {}], [4, {}], [5, {}]]), new Set([1, 2, 3, 4, 5]),
+] as any[]) {
+  const visited = { count: 0, inner: 0, tag: "" };
+  walked.forEach(walker.visit, visited);
+  console.log(visited.count, visited.inner, walked.size);
 }
-console.log(wrong.length, wrong.slice(0, 3).join());

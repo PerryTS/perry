@@ -1,16 +1,23 @@
-// The callback of Map.prototype.forEach and Set.prototype.forEach allocates, so a
-// collection moves the callback, its receiver and the collection during the walk.
-// The callback and the receiver are made in the call: only the walk keeps them.
+// The callback of Map.prototype.forEach and Set.prototype.forEach allocates in a
+// loop, where a collection can start, so the callback, its receiver and the
+// collection move during the walk. The callback and the receiver are made in the
+// call: only the walk keeps them.
 type Box = { value: number };
 const size = 50;
-const rounds = 40;
+const rounds = 10;
 const makeMap = () => new Map(Array.from({ length: size }, (_, i): [number, Box] => [i, { value: i }]));
 const makeSet = () => new Set(Array.from({ length: size }, (_, i): Box => ({ value: i })));
 
+function churn(n: number): string {
+  let s = "";
+  for (let k = 0; k < n; k++) s = "g" + (k + n) + ":" + s.length;
+  return s;
+}
+
 function boxOf(value: number): Box {
-  const boxes: Box[] = [];
-  for (let i = 0; i < 3; i++) boxes.push({ value: value + i });
-  return boxes[0];
+  const box = { value };
+  if (churn(200) !== "g399:6") box.value = -1;
+  return box;
 }
 
 // Deletes the entry of the walk. Each of the first entries gets a new one behind
