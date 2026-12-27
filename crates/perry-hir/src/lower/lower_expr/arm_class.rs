@@ -113,9 +113,11 @@ pub(crate) fn lower_class_expr(
                     format!("{}__anon_dup_{}", name, ctx.fresh_class(&name))
                 }
                 None => {
-                    // The registry key must be unique, but an uninferred
-                    // anonymous class expression has the observable name "".
-                    display_override = Some(String::new());
+                    // The registry key must be unique. The observable name is
+                    // that of the declarator or assignment, else "".
+                    let names = &ctx.assigned_bindings.class_expr_names;
+                    let name = names.get(&class_expr.class.span.lo.0).cloned();
+                    display_override = Some(name.unwrap_or_default());
                     format!("__anon_class_{}", ctx.fresh_class("__anon_class_"))
                 }
             }

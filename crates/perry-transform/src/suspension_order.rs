@@ -81,8 +81,8 @@ mod class_definition;
 
 /// The parts of a callee, a receiver and an assignment target.
 mod references;
-pub(crate) use references::scan_module;
 pub use references::{assigned_exports, set_imported_names, ImportedName};
+pub(crate) use references::{is_check_of_object, scan_module};
 
 /// Visit the operands of `expr` in evaluation order.
 ///

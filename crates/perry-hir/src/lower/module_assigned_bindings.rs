@@ -29,6 +29,9 @@ pub(crate) struct AssignedBindings {
     /// this write is a logical assignment. The binding is then an ordinary
     /// variable, and its name says nothing about the class it holds.
     pub(crate) rebound_class_exprs: HashSet<u32>,
+    /// The binding each class expression (by span start) initializes: the name
+    /// NamedEvaluation gives an anonymous one.
+    pub(crate) class_expr_names: std::collections::HashMap<u32, String>,
 }
 
 pub(super) fn collect_assigned_bindings(module: &ast::Module) -> AssignedBindings {
@@ -40,6 +43,10 @@ pub(super) fn collect_assigned_bindings(module: &ast::Module) -> AssignedBinding
         class_values,
         ..
     } = scan;
+    out.class_expr_names = class_values
+        .iter()
+        .map(|(span, (_, name))| (*span, name.clone()))
+        .collect();
     out.rebound_class_exprs = class_values
         .into_iter()
         .filter(|(_, binding)| writes.get(binding).is_some_and(|&count| count > 1))
@@ -582,6 +589,14 @@ mod tests {
             ["class A {"]
         );
         assert_eq!(rebound("function f(a) { a = class A {}; }"), ["class A {"]);
+    }
+
+    #[test]
+    fn a_class_value_has_the_name_of_its_binding() {
+        let src = "export let a: any = (class {}) as any; b(class {});";
+        let module = perry_parser::parse_typescript(src, "t.ts").expect("parse");
+        let names = collect_assigned_bindings(&module).class_expr_names;
+        assert_eq!(names.into_values().collect::<Vec<_>>(), ["a"]);
     }
 
     #[test]
