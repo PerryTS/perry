@@ -2603,6 +2603,9 @@ pub struct Model {
     pub rest_tmpls: crate::pts::FxHashSet<TmplId>,
     pub rest_refused: FxHashMap<TmplId, String>,
     pub max_work: u64,
+    /// The caller's stop flag (`FactsConfig::stop`), read with the bounds
+    /// (`Model::stopped`).
+    pub stop: Option<&'static std::sync::atomic::AtomicBool>,
     /// Work the compile's earlier passes over the same program already did
     /// (the activation pass, an earlier round, a restart): `max_work` is one
     /// budget for the whole facts phase (`Model::phase_work`).

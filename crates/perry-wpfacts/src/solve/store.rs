@@ -755,6 +755,10 @@ impl Model {
     }
 
     pub(crate) fn store_into(&mut self, t: Tok, key: Key, src: NodeId, site: SiteId) {
+        // One rule can store into every object there is (`apply_rule`).
+        if self.stopped() {
+            return;
+        }
         if self.is_native_value(t) {
             let region = self.store_region.unwrap_or(self.thrown);
             return self.native_value_set(t, key, src, region);
