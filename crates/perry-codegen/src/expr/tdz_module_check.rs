@@ -20,6 +20,16 @@ use perry_hir::tdz_check::{TDZ_CHECK, TDZ_CHECK_THEN};
 use super::FnCtx;
 use crate::types::{DOUBLE, I64};
 
+/// Evaluate the read of local `id` where codegen uses the value the
+/// declaration gives it and not the value read: a read that can throw is
+/// emitted, any other read has no effect and emits nothing.
+pub(crate) fn lower_read_of_known_local(ctx: &mut FnCtx<'_>, id: u32) -> Result<()> {
+    if ctx.strings.tdz_seeded.contains(&id) {
+        super::lower_expr(ctx, &Expr::LocalGet(id))?;
+    }
+    Ok(())
+}
+
 /// Lower `callee(args)` when it is a TDZ check; `None` for any other call.
 pub(crate) fn try_lower(
     ctx: &mut FnCtx<'_>,

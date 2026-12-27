@@ -526,3 +526,28 @@ fn a_spread_call_of_a_local_bound_to_a_function_is_the_call_of_the_function() {
     );
     assert!(body.contains("sdispatch.stack"), "{body}");
 }
+
+/// The reads of a variable that throw while its declaration has not run.
+fn throwing_reads(statements: &str) -> usize {
+    let src = format!(
+        "function add(a: any, b: any) {{ return a; }}\n\
+         function test(op: number, list: any) {{ {statements} }}\n\
+         console.log(test(1, [1, 2]));\n"
+    );
+    ir(&lower(&src), ElisionFacts::default())
+        .lines()
+        .filter(|l| l.contains(" call i64 @js_box_get_bits") && l.contains("_named("))
+        .count()
+}
+
+#[test]
+fn a_call_of_a_function_alias_reads_it_only_where_the_read_can_throw() {
+    for call in ["f(1, 2)", "f(...list)", "f`a${1}`"] {
+        let skipped = format!(
+            "switch (op) {{ case 0: const f: any = add; return 0; default: return {call}; }}"
+        );
+        assert!(throwing_reads(&skipped) > 0, "{call}");
+        let declared = format!("const f: any = add; return {call};");
+        assert_eq!(throwing_reads(&declared), 0, "{call}");
+    }
+}
