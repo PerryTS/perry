@@ -1091,8 +1091,8 @@ pub use records::{
     AnyWriters, ChainAct, DESCRIPTOR_KEYS, DescriptorPart, FieldWriters, Hard,
     INSPECT_CUSTOM_METHOD, INSPECT_DEFAULT_LIMIT, INSPECT_HARD_CAP, INSPECT_PCT_O_LIMIT, InspectAt,
     LitSpread, LoadRelay, LoadRelayFire, LoadRelayUse, NativeMiss, NativeWrite, Node, ObjKeyMemo,
-    Protocol, StoreName, StoreRelay, StoreSite, WK_HAS_INSTANCE, WK_TO_PRIMITIVE, WK_TO_STRING_TAG,
-    WorkProfile,
+    Protocol, RunOwn, RunOwnSabotage, StoreName, StoreRelay, StoreSite, WK_HAS_INSTANCE,
+    WK_TO_PRIMITIVE, WK_TO_STRING_TAG, WorkProfile,
 };
 pub(crate) use records::{OBJECT_TAG_KEYS, OBJKEY_PROBE};
 mod cons;
@@ -2267,6 +2267,7 @@ pub struct Model {
     /// with reload (the runtime's path registry may evaluate the module
     /// again after its `require.cache` entry was deleted).
     pub once_fns: FxHashMap<FnIdx, (u32, bool)>,
+    pub run_own_sabotage: RunOwnSabotage,
     /// RPG1b: each module's static evaluation dependencies (imports that
     /// are not dynamic, type-only, erased or a deferred require): their
     /// evaluation completes before the module's starts, unless they reach

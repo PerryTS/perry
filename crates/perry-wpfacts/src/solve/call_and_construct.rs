@@ -1094,6 +1094,7 @@ impl Model {
             ctor_fn: None,
             key_value: None,
             in_loop: None,
+            run_own: RunOwn::No,
             define_attrs: None,
             proto_named: false,
             assign: false,

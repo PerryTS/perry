@@ -19,10 +19,10 @@
 //! of a module with a `with` statement (its references are by name).
 //!
 //! One read is exempt: the factory a wrapper hands the runtime's path
-//! registry (`registerPathModulePartial`). The runtime calls it only to
-//! evaluate the module again after its `require.cache` entry was deleted.
-//! Such a body is once *with reload*: `derive` takes it as once only while
-//! the program's cache has no deletion (it is not HARD, escaped or ⊤).
+//! registry (`registerPathModulePartial`). The runtime calls it to evaluate
+//! the module again after its `require.cache` entry left the cache. Such a
+//! body is once *with reload*: `derive` orders its stores within one run
+//! only, on the objects born in that run (`run_own`, R-RUN-OWN).
 //!
 //! The same shape `perry_hir::lower::run_once` admits for class definitions,
 //! computed here on the lowered HIR. Nothing of it reaches the binary.
@@ -67,6 +67,7 @@
 use perry_hir::walker::walk_expr_children;
 use perry_hir::{Expr, LogicalOp, Module, Stmt};
 
+use super::run_own::RunOwnLocals;
 use crate::pts::{FxHashMap, FxHashSet};
 
 /// How often a body runs (`once_closures`).
@@ -104,15 +105,18 @@ enum Kind {
 /// The once and at-most-once closures and functions of `module` by function
 /// id. Empty for a module with top-level await (its evaluation interleaves
 /// with other modules') or with a `with` statement.
-pub(crate) fn once_closures(
-    module: &Module,
-    guard: bool,
-) -> (FxHashMap<u32, Once>, super::exports_key::ModuleExports) {
+///
+/// Sabotage `runown-written`: `written` is false, and a local written again
+/// counts as run-own.
+pub(crate) fn once_closures(module: &Module, guard: bool, written: bool) -> OnceFacts {
     let mut out = FxHashMap::default();
     if module.has_top_level_await {
         return Default::default();
     }
-    let mut refs = Refs::default();
+    let mut refs = Refs {
+        written,
+        ..Refs::default()
+    };
     let mut with = false;
     perry_hir::tdz_check::for_each_module_expr(module, &mut |e| match e {
         Expr::LocalGet(id) => *refs.reads.entry(*id).or_default() += 1,
@@ -153,8 +157,24 @@ pub(crate) fn once_closures(
     }
     perry_hir::tdz_check::for_each_module_stmt_list(module, &mut |list| {
         for s in list {
+            // The declaration in a loop head stands in no statement list.
+            let mut inner = s;
+            while let Stmt::Labeled { body, .. } = inner {
+                inner = body;
+            }
+            let head = match inner {
+                Stmt::For { init: Some(i), .. } => Some(i.as_ref()),
+                _ => None,
+            };
             if let Stmt::Let { id, .. } = s {
                 *refs.lets.entry(*id).or_default() += 1;
+            }
+            for s in std::iter::once(s).chain(head) {
+                if let Stmt::Let { id, init, .. } = s {
+                    if !matches!(init, None | Some(Expr::Undefined)) {
+                        *refs.inits.entry(*id).or_default() += 1;
+                    }
+                }
             }
         }
     });
@@ -171,13 +191,29 @@ pub(crate) fn once_closures(
         lets: FxHashMap::default(),
         wrappers: &wrappers,
         single: FxHashSet::default(),
+        module,
+        run_own: RunOwnLocals::default(),
     };
-    w.body(&module.init, Kind::Ordered { reload: false });
+    w.body(&module.init, &[], Kind::Ordered { reload: false }, true);
     if at_most {
         w.regions(module);
     }
+    let run_own = w.run_own;
     let exports = super::exports_key::module_exports(module, &out, &refs, &wrappers, guard);
-    (out, exports)
+    OnceFacts {
+        once: out,
+        exports,
+        run_own,
+    }
+}
+
+/// What [`once_closures`] finds in one module.
+#[derive(Default)]
+pub(crate) struct OnceFacts {
+    /// The once and at-most-once bodies by function id.
+    pub(crate) once: FxHashMap<u32, Once>,
+    pub(crate) exports: super::exports_key::ModuleExports,
+    pub(crate) run_own: RunOwnLocals,
 }
 
 #[derive(Default)]
@@ -194,6 +230,9 @@ pub(super) struct Refs {
     pub(super) lets: FxHashMap<u32, u32>,
     /// Reads as the registry's factory argument (also counted in `reads`).
     registry: FxHashMap<u32, u32>,
+    /// Declarations with a value (a `var` has one more, of its hoisting).
+    inits: FxHashMap<u32, u32>,
+    written: bool,
 }
 
 /// The values that switch a flag off: always truthy for a test `g || P`
@@ -215,6 +254,13 @@ impl Off {
 }
 
 impl Refs {
+    /// `id` gets its value from one declaration and is never written again.
+    pub(super) fn stays(&self, id: u32) -> bool {
+        self.inits.get(&id).copied() == Some(1)
+            && !self.opaque.contains(&id)
+            && (!self.written || !self.writes.contains_key(&id))
+    }
+
     /// Every write of `id` puts a value that `off` accepts, created without
     /// running code.
     fn writes_switch_off(&self, id: u32, off: Off) -> bool {
@@ -237,11 +283,17 @@ struct Walk<'r, 'a> {
     /// Locals declared at the top level of a body that runs at most once:
     /// one binding instance (rule ONCE region form).
     single: FxHashSet<u32>,
+    module: &'a Module,
+    run_own: RunOwnLocals,
 }
 
 impl<'r, 'a> Walk<'r, 'a> {
-    /// A once or at-most-once body.
-    fn body(&mut self, stmts: &'a [Stmt], kind: Kind) {
+    /// A once or at-most-once body. `straight`: its call stands in the
+    /// statement list of a body for which that holds too.
+    fn body(&mut self, stmts: &'a [Stmt], params: &[u32], kind: Kind, straight: bool) {
+        if straight && kind == (Kind::Ordered { reload: true }) {
+            self.run_own.body(self.module, stmts, params, self.refs);
+        }
         if kind != (Kind::Ordered { reload: true }) {
             for s in stmts {
                 if let Stmt::Let { id, .. } = s {
@@ -251,7 +303,9 @@ impl<'r, 'a> Walk<'r, 'a> {
         }
         let saved = std::mem::take(&mut self.lets);
         collect_lets(stmts, &mut self.lets);
-        self.stmts(stmts, false, kind);
+        for s in stmts {
+            self.at(s, false, kind, straight);
+        }
         self.lets = saved;
     }
 
@@ -262,11 +316,16 @@ impl<'r, 'a> Walk<'r, 'a> {
     }
 
     fn stmt(&mut self, s: &'a Stmt, in_loop: bool, kind: Kind) {
+        self.at(s, in_loop, kind, false);
+    }
+
+    /// `straight`: `s` stands in the statement list of a straight body.
+    fn at(&mut self, s: &'a Stmt, in_loop: bool, kind: Kind, straight: bool) {
         match s {
-            Stmt::Let { init: Some(e), .. } => self.expr(e, in_loop, kind),
-            Stmt::Expr(e) | Stmt::Throw(e) | Stmt::Return(Some(e), _) => {
-                self.expr(e, in_loop, kind)
-            }
+            Stmt::Let { init: Some(e), .. }
+            | Stmt::Expr(e)
+            | Stmt::Throw(e)
+            | Stmt::Return(Some(e), _) => self.called(e, in_loop, kind, straight),
             Stmt::If {
                 condition,
                 then_branch,
@@ -334,11 +393,15 @@ impl<'r, 'a> Walk<'r, 'a> {
     }
 
     fn expr(&mut self, e: &'a Expr, in_loop: bool, kind: Kind) {
+        self.called(e, in_loop, kind, false);
+    }
+
+    fn called(&mut self, e: &'a Expr, in_loop: bool, kind: Kind, straight: bool) {
         if let (Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. }, false) =
             (e, in_loop)
         {
             match callee.as_ref() {
-                Expr::Closure { .. } => self.once(callee, kind),
+                Expr::Closure { .. } => self.once(callee, kind, straight),
                 Expr::LocalGet(id) => {
                     if let Some(&c) = self.lets.get(id) {
                         let r = self.refs;
@@ -351,9 +414,10 @@ impl<'r, 'a> Walk<'r, 'a> {
                                     Kind::Ordered {
                                         reload: reload || registry > 0,
                                     },
+                                    straight,
                                 ),
                                 // A registry factory may run again.
-                                Kind::AtMost if registry == 0 => self.once(c, kind),
+                                Kind::AtMost if registry == 0 => self.once(c, kind, false),
                                 Kind::AtMost => {}
                             }
                         }
@@ -365,7 +429,7 @@ impl<'r, 'a> Walk<'r, 'a> {
                         kind == (Kind::Ordered { reload: true }),
                     ) {
                         if let Some(c @ Expr::Closure { .. }) = args.get(at) {
-                            self.once(c, Kind::AtMost);
+                            self.once(c, Kind::AtMost, false);
                         }
                     }
                 }
@@ -373,12 +437,13 @@ impl<'r, 'a> Walk<'r, 'a> {
             }
         }
         // A closure's body is not this body's: walked only when once.
-        walk_expr_children(e, &mut |c| self.expr(c, in_loop, kind));
+        walk_expr_children(e, &mut |c| self.called(c, in_loop, kind, straight));
     }
 
-    fn once(&mut self, c: &'a Expr, kind: Kind) {
+    fn once(&mut self, c: &'a Expr, kind: Kind, straight: bool) {
         let Expr::Closure {
             func_id,
+            params,
             body,
             is_async,
             is_generator,
@@ -395,7 +460,11 @@ impl<'r, 'a> Walk<'r, 'a> {
             Kind::AtMost => Once::AtMost,
         };
         self.out.insert(*func_id, once);
-        self.body(body, kind);
+        if straight && kind == (Kind::Ordered { reload: true }) {
+            self.run_own.bodies.insert(*func_id);
+        }
+        let params: Vec<u32> = params.iter().map(|p| p.id).collect();
+        self.body(body, &params, kind, straight);
     }
 
     /// Rule ONCE region form, to a fixpoint (a region's top-level locals are
@@ -441,7 +510,7 @@ impl<'r, 'a> Walk<'r, 'a> {
                     continue;
                 }
                 self.out.insert(id, Once::AtMostAfter(n as u32));
-                self.body(&body[n..], Kind::AtMost);
+                self.body(&body[n..], &[], Kind::AtMost, false);
                 changed = true;
             }
             if !changed {

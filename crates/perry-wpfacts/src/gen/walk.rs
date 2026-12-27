@@ -38,10 +38,13 @@ impl<'a> Gen<'a> {
         let modules = self.modules.clone();
         // RPG1b: the once closures and the evaluation order (`derive`'s
         // ordered writers).
-        (self.once_ids, self.exports_keys) = modules
-            .iter()
-            .map(|(_, m)| once::once_closures(m, !self.exportskey_sabotage))
-            .unzip();
+        let written = self.m.run_own_sabotage != RunOwnSabotage::Written;
+        for (_, m) in &modules {
+            let o = once::once_closures(m, !self.exportskey_sabotage, written);
+            self.once_ids.push(o.once);
+            self.exports_keys.push(o.exports);
+            self.run_own.push(o.run_own);
+        }
         // Rule ONCE: the declared functions are registered already
         // (`Gen::new`); closures take theirs in `register_fn`.
         for mi in 0..self.once_ids.len() {

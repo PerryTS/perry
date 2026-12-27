@@ -2,8 +2,9 @@
 //!
 //! A real three-module program goes through the real wrapper and the real
 //! support module (`support.rs`), is lowered, and is solved whole-program.
-//! Every read the wrapper performs on its own objects (`require.cache[<path>]`,
-//! a record's `exports`, `link`'s `parent` / `children`) must be proven, and
+//! Every read the wrapper performs on its own records (`exports`, `link`'s
+//! `parent` / `children`) must be proven, `require.cache[<path>]` must reach
+//! the cache object only, and
 //! no wrapper site may read a `globalThis` property or a property of a
 //! builtin `require`. Each of these fails when the corresponding object stops
 //! being compiler-owned (the record as a builtin object, the parent link on
@@ -106,7 +107,9 @@ fn the_wrappers_own_reads_are_proven_one_load_sites() {
     let dump = pf.dump_text();
     let support = support_index(&pf);
     let wrapped = |s: &perry_wpfacts::SiteFacts| s.module != support;
-    // `require.cache["<path>"]`: a declared key of the cache, one slot.
+    // `require.cache["<path>"]`: a key of the cache object and of nothing
+    // else. Not at a proven slot: `b.js` may run again after `c.js` added its
+    // key (R-RUN-OWN).
     let cache_reads: Vec<_> = pf
         .sites
         .iter()
@@ -117,8 +120,8 @@ fn the_wrappers_own_reads_are_proven_one_load_sites() {
     assert_eq!(cache_reads.len(), 6, "{names:?}\n{dump}");
     for s in &cache_reads {
         assert!(
-            proven(&s.verdict),
-            "cache read {} not proven\n{dump}",
+            !proven(&s.verdict),
+            "cache read {} at a slot\n{dump}",
             s.key
         );
         assert!(
@@ -462,51 +465,56 @@ fn cache_reads(dir: &tempfile::TempDir, pf: &ProgramFacts) -> Vec<(String, bool)
         .collect()
 }
 
-/// RPG1b: a cache key keeps its slot because its module's evaluation adds it
-/// before any later key's module evaluates. With the declared order against
-/// the evaluation order (`c.js` first, but `c.js` requires `b.js`, which
-/// evaluates first and adds the later key), `c.js` is added while `b.js` is
-/// present: its slot is the hole, and its reads are not proven.
+/// R-RUN-OWN: every module's body adds its own cache key, and each body may
+/// run again (its entry left the cache: a deletion, an overwrite, a throw)
+/// and then adds its key after the others. So a key before another module's
+/// has no slot, whatever the order the modules evaluate in.
 #[test]
-fn a_cache_key_added_after_a_later_key_is_not_a_slot() {
-    let (dir, _names, pf) = solve(&[("c.js", C), ("b.js", B), ("a.js", A)]);
-    let dump = pf.dump_text();
-    let reads = cache_reads(&dir, &pf);
-    assert!(reads.iter().any(|(k, _)| k == "c.js"), "{reads:?}\n{dump}");
-    for (k, p) in &reads {
-        match k.as_str() {
-            "c.js" => assert!(!p, "c.js is added after b.js: {reads:?}\n{dump}"),
-            _ => assert!(p, "{k} is added in order: {reads:?}\n{dump}"),
+fn a_cache_key_before_another_modules_key_is_not_a_slot() {
+    for order in [
+        [("b.js", B), ("c.js", C), ("a.js", A)],
+        [("c.js", C), ("b.js", B), ("a.js", A)],
+    ] {
+        let (dir, _names, pf) = solve(&order);
+        let dump = pf.dump_text();
+        let reads = cache_reads(&dir, &pf);
+        for key in ["b.js", "c.js"] {
+            assert!(reads.iter().any(|(k, _)| k == key), "{reads:?}\n{dump}");
         }
+        assert!(reads.iter().all(|(_, p)| !p), "{reads:?}\n{dump}");
     }
 }
 
-/// RPG1b: a deleted cache entry lets the runtime evaluate its module again
-/// (the path registry runs its factory): the factory's stores are no longer
-/// once, so the exports keys it adds keep no order (and the cache, HARD
-/// after the delete, no slot).
+/// R-RUN-OWN: a deleted cache entry lets the runtime run the module's body
+/// again. Each run fills its own exports object in the order of the text, so
+/// the exports keys keep their slots; the cache, HARD after the delete, has
+/// none.
 #[test]
-fn a_cache_deletion_ends_the_factory_order() {
+fn a_cache_deletion_keeps_the_order_of_one_run() {
     let a = "const b = require('./b.js');\nconst k = Object.keys(require.cache)[0];\ndelete require.cache[k];\nconsole.log(b.name);\n";
     let b = "exports.name = 'b';\nexports.twice = function (n) { return n * 2; };\nconsole.log(exports.name);\n";
-    let (dir, _names, pf) = solve(&[("b.js", b), ("c.js", C), ("a.js", a)]);
-    let dump = pf.dump_text();
-    for (k, p) in cache_reads(&dir, &pf) {
-        assert!(!p, "cache read {k} proven after a deletion\n{dump}");
-    }
-    let reads: Vec<_> = pf
-        .sites
-        .iter()
-        .filter(|s| s.key == "name" && !s.is_call && !s.access.is_store())
-        .filter(|s| {
-            s.receivers
-                .iter()
-                .all(|r| r.contains("b.js:__PerryDeclaredKeysObject_"))
-        })
-        .collect();
-    assert!(!reads.is_empty(), "{dump}");
-    for s in reads {
-        assert!(!proven(&s.verdict), "an exports read is proven\n{dump}");
+    // The same keys on an object an earlier run may have made.
+    let old = "globalThis.o ||= exports;\nglobalThis.o.name = 'b';\nexports.twice = function (n) { return n * 2; };\nconsole.log(exports.name);\n";
+    for (b, ordered) in [(b, true), (old, false)] {
+        let (dir, _names, pf) = solve(&[("b.js", b), ("c.js", C), ("a.js", a)]);
+        let dump = pf.dump_text();
+        for (k, p) in cache_reads(&dir, &pf) {
+            assert!(!p, "cache read {k} proven after a deletion\n{dump}");
+        }
+        let reads: Vec<_> = pf
+            .sites
+            .iter()
+            .filter(|s| s.key == "name" && !s.is_call && !s.access.is_store())
+            .filter(|s| {
+                s.receivers
+                    .iter()
+                    .all(|r| r.contains("b.js:__PerryDeclaredKeysObject_"))
+            })
+            .collect();
+        assert!(!reads.is_empty(), "{dump}");
+        for s in reads {
+            assert_eq!(proven(&s.verdict), ordered, "{b}\n{dump}");
+        }
     }
 }
 
