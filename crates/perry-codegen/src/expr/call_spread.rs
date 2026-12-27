@@ -588,8 +588,13 @@ fn lower_call_spread(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // binds `this = recv`; a receiver whose read nothing can observe
             // takes `js_native_call_method_value_apply`. An array element
             // (`fns[i](...args)`) is a property reference too.
-            if let Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. } =
-                callee.as_ref()
+            // So is a member of a binding known to hold a Proxy.
+            if let Expr::IndexGet { object, index, .. }
+            | Expr::RegionOut { object, index, .. }
+            | Expr::ProxyGet {
+                proxy: object,
+                key: index,
+            } = callee.as_ref()
             {
                 use crate::lower_call::lookup_first::{lower, Args, Key};
                 return lower(
