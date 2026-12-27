@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn flat_default_class_export_does_not_redeclare_sibling_bindings() {
     let source = r#"
-const shared = 7, marker = 8;
+const shared = Number(7), marker = 8;
 const { other } = { other: 9 };
 class First { value() { return shared; } }
 class Second { value() { return shared; } }
