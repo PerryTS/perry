@@ -730,6 +730,7 @@ fn generate<'a>(
         Some("copyedge-late") => crate::model::CopyEdgeSabotage::Late,
         Some("copyedge-woken") => crate::model::CopyEdgeSabotage::Woken,
         Some("submemo-dropped") => crate::model::CopyEdgeSabotage::Dropped,
+        Some("submemo-size") => crate::model::CopyEdgeSabotage::Size,
         _ => crate::model::CopyEdgeSabotage::None,
     };
     g.m.assign_pairs_sabotage = cfg.sabotage.as_deref() == Some("assignpairs");
