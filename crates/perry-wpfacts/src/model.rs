@@ -2115,6 +2115,20 @@ pub struct WorkProfile {
 
 impl WorkProfile {
     pub const STEP: u64 = 5_000_000;
+
+    /// Work between two growth lines: `PERRY_FACTS_CURVE_STEP`, else `STEP`.
+    /// A line counts the rules and edges of every node, so on a large solve
+    /// a small step is most of the run's time.
+    pub fn step() -> u64 {
+        static S: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+        *S.get_or_init(|| {
+            std::env::var("PERRY_FACTS_CURVE_STEP")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .filter(|&v| v > 0)
+                .unwrap_or(Self::STEP)
+        })
+    }
 }
 
 /// An object literal with spreads: the keys it defines itself, and per
