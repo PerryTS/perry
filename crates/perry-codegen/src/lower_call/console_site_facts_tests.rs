@@ -697,8 +697,8 @@ fn a_proven_string_or_set_member_has_no_other_arm() {
 }
 
 /// Every method and arity `member_call::typed_array_entry` admits calls its
-/// runtime entry and nothing by name; `slice`, one argument more than the
-/// method takes and a site without the fact are by name.
+/// runtime entry and nothing by name; one argument more than the method takes
+/// and a site without the fact are by name.
 #[test]
 fn a_proven_typed_array_member_calls_its_entry() {
     use perry_hir::folded_call::{SITE_TYPED_ARRAY, SITE_TYPED_ARRAY_MEMBER_OR_NULLISH};
@@ -716,6 +716,7 @@ fn a_proven_typed_array_member_calls_its_entry() {
     for (key, most, entry) in [
         ("set", 2, "js_typed_array_set_from"),
         ("subarray", 2, "js_typed_array_subarray"),
+        ("slice", 2, "js_typed_array_slice_value"),
         ("fill", 3, "js_typed_array_fill"),
         ("copyWithin", 3, "js_typed_array_copy_within"),
         ("sort", 1, "js_typed_array_sort_"),

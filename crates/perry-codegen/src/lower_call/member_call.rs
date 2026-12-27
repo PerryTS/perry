@@ -147,12 +147,11 @@ pub(crate) fn try_lower(
 /// The most arguments of the `%TypedArray%.prototype` method `name` whose
 /// body has an entry [`emit_typed_array_entry`] calls. Each entry converts
 /// its arguments in the order of the specification, tests the receiver's
-/// buffer again after them and looks no member up. `slice` has none that
-/// takes unconverted bounds.
+/// buffer again after them and looks no member up.
 fn typed_array_entry(name: &str) -> Option<usize> {
     match name {
         "sort" => Some(1),
-        "set" | "subarray" => Some(2),
+        "set" | "subarray" | "slice" => Some(2),
         "fill" | "copyWithin" => Some(3),
         _ => None,
     }
@@ -204,6 +203,11 @@ fn emit_typed_array_entry(ctx: &mut FnCtx<'_>, name: &str, vals: &[String]) -> S
                 (DOUBLE, &end),
             ];
             blk.call(I64, "js_typed_array_subarray", &operands)
+        }
+        "slice" => {
+            let (start, end) = (arg(1, &undefined), arg(2, &undefined));
+            let operands = [(I64, ta.as_str()), (DOUBLE, &start), (DOUBLE, &end)];
+            blk.call(I64, "js_typed_array_slice_value", &operands)
         }
         "fill" => {
             let (value, start, end) = (arg(1, &undefined), arg(2, &undefined), arg(3, &undefined));
