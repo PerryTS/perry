@@ -1399,6 +1399,14 @@ impl Model {
                 && self.birth_protos.get(&t).is_some_and(|v| v.contains(&p)))
     }
 
+    /// Is condition `c` of the typed-array member call switched off by the
+    /// negative control (`Model::ta_member_sabotage`, conditions joined by
+    /// `+`)?
+    pub(crate) fn ta_member_off(&self, c: &str) -> bool {
+        let off = self.ta_member_sabotage.as_deref();
+        off.is_some_and(|off| off.split('+').any(|o| o == c))
+    }
+
     /// Is the [[Prototype]] of builtin object `t` the one it was born with?
     /// Every value of its prototype node is a [`Model::collapsed_end`] of
     /// `t`. A builtin constructor gives its object the `prototype` of the
