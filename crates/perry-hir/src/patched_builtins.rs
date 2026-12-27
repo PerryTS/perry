@@ -41,6 +41,10 @@ use swc_ecma_visit::{Visit, VisitWith};
 
 use crate::lowering_notes;
 
+#[path = "patched_builtins_code.rs"]
+#[macro_use]
+mod code;
+
 #[path = "proto_census.rs"]
 pub mod proto_census;
 
@@ -533,6 +537,7 @@ pub fn concat_key_sets(a: &BTreeSet<String>, b: &BTreeSet<String>) -> Option<BTr
 }
 
 impl Visit for ConstKeys {
+    only_code!();
     fn visit_var_decl(&mut self, d: &ast::VarDecl) {
         if d.kind == ast::VarDeclKind::Const {
             for decl in &d.decls {
@@ -629,6 +634,7 @@ impl BoundNames<'_> {
 }
 
 impl Visit for BoundNames<'_> {
+    only_code!();
     fn visit_binding_ident(&mut self, b: &ast::BindingIdent) {
         if !self.assigned {
             self.out.insert(b.id.sym.to_string());
@@ -685,6 +691,7 @@ impl Visit for BoundNames<'_> {
 }
 
 impl Visit for AliasCollector<'_> {
+    only_code!();
     fn visit_var_declarator(&mut self, d: &ast::VarDeclarator) {
         if let (ast::Pat::Ident(name), Some(init)) = (&d.name, &d.init) {
             if let Some(owner) = prototype_receiver(init, &BTreeMap::new()) {
@@ -997,6 +1004,7 @@ impl Scanner<'_> {
 }
 
 impl Visit for Scanner<'_> {
+    only_code!();
     fn visit_import_decl(&mut self, import: &ast::ImportDecl) {
         if !import.type_only && matches!(import.src.value.as_str(), Some("module" | "node:module"))
         {
@@ -1236,6 +1244,7 @@ struct BindsName {
 }
 
 impl Visit for BindsName {
+    only_code!();
     fn visit_binding_ident(&mut self, b: &ast::BindingIdent) {
         self.found |= b.id.sym == self.name;
     }
@@ -1533,6 +1542,7 @@ impl EscapeScan<'_> {
 }
 
 impl Visit for EscapeScan<'_> {
+    only_code!();
     fn visit_expr(&mut self, e: &ast::Expr) {
         if let ast::Expr::Ident(id) = e {
             if is_builtin_namespace(id.sym.as_ref()) {
@@ -1971,3 +1981,7 @@ pub fn patched_prototype_methods(set: &PatchedBuiltins) -> Vec<String> {
 #[cfg(test)]
 #[path = "patched_builtins_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "patched_builtins_code_tests.rs"]
+mod code_tests;
