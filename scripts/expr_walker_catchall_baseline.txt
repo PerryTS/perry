@@ -189,7 +189,6 @@
 1 rewrite_call_init  # crates/perry-transform/src/inline/factory_specialize.rs:537
 1 rewrite_cells_in_stmt  # crates/perry-transform/src/generator/per_iteration.rs:1233
 1 rewrite_imul_calls_in_expr  # crates/perry-transform/src/inline/imul.rs:104
-1 rewrite_stmt  # crates/perry-hir/src/lower/shared_mutable_capture.rs:1448
 1 rhs_is_pure_number  # crates/perry-codegen/src/expr/typed_array_rmw.rs:479
 1 root_local  # crates/perry-codegen/src/codegen/spec_return_proof.rs:506
 1 run_value_free  # crates/perry-codegen/src/layout_desc/function_families.rs:614
