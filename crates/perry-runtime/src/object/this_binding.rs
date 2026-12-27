@@ -646,8 +646,18 @@ pub extern "C" fn js_class_method_entry_enter_home(
     // The brand entry belongs to the calling method's frame.
     let mark = crate::exception::caller_frame_mark();
     let this = f64::from_bits(this_bits);
-    let brand = method_entry_brand(class_id, this, method_entry_home(callee));
-    super::field_get_set::note_borrowed_receiver(this, brand);
+    let home = method_entry_home(callee);
+    // The evaluation that built an instance is a class object.
+    let own = super::field_get_set::template_evaluated_again()
+        && super::field_get_set::is_built_by_evaluation(this, home)
+        && is_evaluation_of_template(home, class_id);
+    let brand = if own {
+        home
+    } else {
+        let brand = method_entry_brand(class_id, this, home);
+        super::field_get_set::note_borrowed_receiver(this, brand);
+        brand
+    };
     let depth = derived_super_binding_len();
     super::private_lexical_brand_push_for(mark, brand, this);
     depth as i64

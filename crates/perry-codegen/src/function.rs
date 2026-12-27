@@ -315,8 +315,6 @@ pub struct LlFunction {
     /// Entry/module-init functions use this for process-level diagnostics
     /// that must run regardless of which block reaches the normal epilogue.
     pre_return_void_calls: Vec<String>,
-    /// [`Self::pre_return_void_calls`] with the `i32` a slot of this frame holds.
-    pre_return_calls_with: Vec<(String, String)>,
     /// Thread-local globals whose current-thread address this function has
     /// already computed in its entry block, with the SSA register holding it
     /// (see [`Self::entry_tls_address`]).
@@ -474,7 +472,6 @@ impl LlFunction {
             stack_map_slot_count: 0,
             outline_straight_line_store_ics: false,
             pre_return_void_calls: Vec::new(),
-            pre_return_calls_with: Vec::new(),
             entry_tls_addresses: Vec::new(),
         }
     }
@@ -652,10 +649,6 @@ impl LlFunction {
 
     pub fn add_pre_return_void_call(&mut self, func_name: impl Into<String>) {
         self.pre_return_void_calls.push(func_name.into());
-    }
-
-    pub(crate) fn add_pre_return_call_with(&mut self, func_name: &str, slot: String) {
-        self.pre_return_calls_with.push((func_name.into(), slot));
     }
 
     /// Invoke-EH (#7302): enter/leave a handler scope. While a scope is
@@ -1608,9 +1601,8 @@ impl LlFunction {
             }
             return Ok(());
         }
-        let rewrite_rets = self.rendered_shadow_frame_slot().is_some()
-            || !self.pre_return_void_calls.is_empty()
-            || !self.pre_return_calls_with.is_empty();
+        let rewrite_rets =
+            self.rendered_shadow_frame_slot().is_some() || !self.pre_return_void_calls.is_empty();
         let mut seq: u32 = 0;
         for (i, blk) in self.blocks.iter().enumerate() {
             if i > 0 {
@@ -1764,16 +1756,6 @@ impl LlFunction {
     ) -> Result<(), E> {
         for func_name in &self.pre_return_void_calls {
             sink(FinalItem::Text(&format!("  call void @{}()", func_name)))?;
-        }
-        for (func_name, slot) in &self.pre_return_calls_with {
-            let load_reg = format!("%pre_return_l_{seq}");
-            *seq += 1;
-            sink(FinalItem::Text(&format!(
-                "  {load_reg} = load i32, ptr {slot}"
-            )))?;
-            sink(FinalItem::Text(&format!(
-                "  call void @{func_name}(i32 {load_reg})"
-            )))?;
         }
         if let Some(handle_slot) = self.rendered_shadow_frame_slot() {
             let load_reg = format!("%shadow_pop_l_{}", seq);

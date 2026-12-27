@@ -44,9 +44,14 @@ unsafe fn class_object_serial(bits: u64) -> Option<u64> {
 
 impl PrivateEnvironment {
     /// The environment of an access whose brand owner is `brand_owner`, or
-    /// `None` when an input has no scalar identity. GC leaf.
+    /// `None` when an input has no scalar identity. `receiver` is the
+    /// receiver's [`private_plain_receiver_shape`]. GC leaf.
     #[inline(always)]
-    unsafe fn of(brand_owner: f64) -> Option<Self> {
+    unsafe fn of(
+        brand_owner: f64,
+        obj: f64,
+        receiver: (*const ObjectHeader, LayoutWord),
+    ) -> Option<Self> {
         // A frame with several entries resolves `#x` by its class as well.
         let top = sole_lexical_brand();
         let lexical = match top? {
@@ -59,7 +64,11 @@ impl PrivateEnvironment {
         if !JSValue::from_bits(brand_owner.to_bits()).is_pointer() {
             return Some(Self { lexical, owner: 0 });
         }
-        let (object, shape) = private_plain_receiver_shape(brand_owner)?;
+        let (object, shape) = if brand_owner.to_bits() == obj.to_bits() {
+            receiver
+        } else {
+            private_plain_receiver_shape(brand_owner)?
+        };
         let owner = if crate::codegen_abi::is_ordinary_record_word(
             crate::object::layout_desc::layout_id_of_word(shape.0),
         ) {
@@ -140,7 +149,7 @@ unsafe fn evaluated_private_hit(
         return None;
     }
     let (object, shape_id) = private_plain_receiver_shape(obj)?;
-    let environment = PrivateEnvironment::of(brand_owner)?;
+    let environment = PrivateEnvironment::of(brand_owner, obj, (object, shape_id))?;
     let set = evaluated_proof_set(environment, shape_id, name.as_ptr() as usize);
     let matches = |proof: &EvaluatedPrivateProof| {
         proof.shape_id == shape_id
@@ -214,9 +223,11 @@ unsafe fn evaluated_private_learn(
     if !private_template_may_be_evaluated(class_id) {
         return;
     }
-    let (Some((object, shape_id)), Some(environment), Some(interned)) = (
-        private_plain_receiver_shape(obj),
-        PrivateEnvironment::of(brand_owner),
+    let Some((object, shape_id)) = private_plain_receiver_shape(obj) else {
+        return;
+    };
+    let (Some(environment), Some(interned)) = (
+        PrivateEnvironment::of(brand_owner, obj, (object, shape_id)),
         intern_private_name(name),
     ) else {
         return;

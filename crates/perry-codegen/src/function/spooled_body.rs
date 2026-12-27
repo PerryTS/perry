@@ -46,7 +46,6 @@ impl LlFunction {
         self.entry_allocas = Vec::new();
         self.entry_post_init_setup = Vec::new();
         self.pre_return_void_calls = Vec::new();
-        self.pre_return_calls_with = Vec::new();
         self.entry_tls_addresses = Vec::new();
         self.reg_counter.release_completed_storage();
     }

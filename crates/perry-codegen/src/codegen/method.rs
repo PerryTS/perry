@@ -1862,7 +1862,9 @@ pub(super) fn compile_method(
     crate::expr::numeric_order::parameters_ready(&mut ctx, &method.params);
     let stack_guard_site = crate::expr::stack_guard::emit_stack_guard(&mut ctx);
     crate::expr::agent_ptr::begin_activation(&mut ctx);
-    let own_frame = !is_constructor_method && super::direct_body::enter(&mut ctx, class, method);
+    if !is_constructor_method {
+        super::direct_body::enter(&mut ctx, class, method);
+    }
     super::facts_number_locals::emit_param_witnesses(
         &mut ctx,
         &facts_number_params,
@@ -1978,10 +1980,6 @@ pub(super) fn compile_method(
     crate::expr::ta_hold::prove_regions(&mut ctx)?;
     crate::expr::ta_resolve::prove_uses(&mut ctx)?;
     let artifacts = take_lowered_fn_artifacts(&mut ctx);
-    ctx.func.no_inline |= own_frame;
-    ctx.func.force_inline &= !own_frame;
-    ctx.func.pre_statepoint_inline &= !own_frame;
-    let index_admitted = index_admitted || own_frame;
     drop(ctx);
 
     // Under native roots, ordinary `force_inline` is intentionally only an

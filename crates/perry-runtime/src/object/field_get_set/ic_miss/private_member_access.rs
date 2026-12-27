@@ -978,6 +978,61 @@ mod repeated_evaluation_tests {
         }
     }
 
+    /// The first body after an entry is the one it was pushed for; a later one
+    /// on the same receiver was called directly and answers by the receiver.
+    #[test]
+    fn a_second_body_on_a_borrowed_receiver_hides_the_entry_of_the_first() {
+        const CID: u32 = 62_541;
+        unsafe {
+            let (a, b) = (class_object(CID), class_object(CID));
+            let instance = |class| {
+                let object = crate::object::js_object_alloc(CID, 0);
+                stamp_private_birth_evaluation_brand(object, class);
+                crate::value::js_nanbox_pointer(object as i64)
+            };
+            let (of_a, of_b) = (instance(a), instance(b));
+            assert!(is_built_by_evaluation(of_a, a) && is_built_by_evaluation(of_b, b));
+            assert!(!is_built_by_evaluation(of_a, b) && !is_built_by_evaluation(a, a));
+
+            TEMPLATE_EVALUATED_AGAIN.store(true, std::sync::atomic::Ordering::Relaxed);
+            let borrowed = || PERRY_BORROWED_RECEIVER.load(std::sync::atomic::Ordering::Relaxed);
+            note_borrowed_receiver(of_a, a);
+            assert_eq!(borrowed(), 0, "a member of its own evaluation");
+            note_borrowed_receiver(of_b, a);
+            assert_eq!(borrowed(), 1);
+
+            let running = |this| running_evaluation_value(CID, this).map(f64::to_bits);
+            private_lexical_brand_push_for(crate::exception::frame_mark(), a, of_b);
+            assert_eq!(js_direct_body_enter(of_b, 0), 0, "the borrowed body itself");
+            assert_eq!(js_direct_body_enter(of_a, 0), 0, "another receiver");
+            assert_eq!(js_direct_body_enter(of_b, 1), 0, "a private member");
+            assert_eq!(running(of_b), Some(a.to_bits()));
+            let entered = js_direct_body_enter(of_b, 0);
+            assert_ne!(entered, 0);
+            assert_eq!(js_direct_body_enter(of_b, 0), 0, "its second activation");
+            assert_eq!(running(of_b), None);
+            js_direct_body_leave(entered);
+            assert_eq!(running(of_b), Some(a.to_bits()));
+            private_lexical_brand_pop();
+        }
+    }
+
+    /// The static owner is of a static body: a member that runs on an instance
+    /// is another body, called inside it.
+    #[test]
+    fn a_static_owner_does_not_answer_for_an_instance() {
+        const CID: u32 = 62_542;
+        let class = unsafe { class_object(CID) };
+        let object = crate::object::js_object_alloc(CID, 0);
+        let instance = crate::value::js_nanbox_pointer(object as i64);
+        crate::object::static_private_owner_push(class);
+        let owner = |this| crate::object::static_private_owner_for(this, CID).map(f64::to_bits);
+        assert_eq!(owner(instance), None);
+        let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+        assert_eq!(owner(undefined), Some(class.to_bits()));
+        crate::object::static_private_owner_pop();
+    }
+
     /// A nested class's body pushes an entry for each class around it, and a
     /// name resolves by its class.
     #[test]

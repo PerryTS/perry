@@ -108,7 +108,7 @@ mod shapes_slot_list;
 #[path = "shapes_store.rs"]
 pub(crate) mod shapes_store;
 pub(crate) use shapes_evaluation_brand::{
-    evaluation_copy_birth_edges, evaluation_holder_slot, object_evaluation_brand,
+    evaluation_copy_birth_edges, evaluation_holder_slot, object_evaluation_brand, object_evaluation_is,
     prepare_evaluation_holder, stamp_evaluation_holder, EVALUATION_HOLDER_BRAND,
 };
 #[path = "shapes_seed_records.rs"]

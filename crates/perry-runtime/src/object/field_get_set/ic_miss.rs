@@ -676,10 +676,25 @@ fn running_evaluation(declaring_class_id: u32, this: Option<f64>) -> Option<u64>
 /// leaf; `false` proves nothing (an instance of a derived class).
 #[inline]
 pub(crate) fn is_built_by_evaluation(this: f64, evaluation: f64) -> bool {
-    let bits = evaluation.to_bits();
-    JSValue::from_bits(bits).is_pointer()
-        && unsafe { private_plain_receiver_shape(this) }
-            .is_some_and(|(object, _)| unsafe { private_receiver_evaluation_bits(object) } == bits)
+    let object = |value: f64| {
+        crate::value::addr_class::pointer_value_header(value.to_bits())
+            .filter(|header| {
+                !crate::gc_type_is_not_object!(header.obj_type)
+                    && header.gc_flags & crate::gc::GC_FLAG_FORWARDED == 0
+            })
+            .map(|_| (value.to_bits() & crate::value::POINTER_MASK) as *const ObjectHeader)
+    };
+    let (Some(this), Some(class)) = (object(this), object(evaluation)) else {
+        return false;
+    };
+    unsafe {
+        // A1_UNPROVEN: record-first: ic_miss entry (kind-A/B question for S0f).
+        let meta = crate::meta_read!(crate::meta_obj_runtime_born!(this as *mut _));
+        if !meta.is_null() && (*meta).private_evaluation_brand != 0 {
+            return (*meta).private_evaluation_brand == evaluation.to_bits();
+        }
+        crate::object::shapes::object_evaluation_is(this, class)
+    }
 }
 
 /// The innermost entry when no other of its frame can answer: `Some(None)` for
@@ -717,24 +732,47 @@ pub static PERRY_BORROWED_RECEIVER: std::sync::atomic::AtomicU32 =
 static TEMPLATE_EVALUATED_AGAIN: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
+/// Whether the evaluation that built `this` extends the evaluation `home`, by
+/// the prototypes of the class objects. GC leaf; `false` proves nothing.
+fn evaluation_extends(this: f64, home: f64) -> bool {
+    let Some(mut class) = private_evaluation_brand_value(this) else {
+        return false;
+    };
+    for _ in 0..8 {
+        let object = JSValue::from_bits(class.to_bits()).as_pointer::<ObjectHeader>();
+        let parent = unsafe { crate::object::shapes::object_prototype_word(object) };
+        if parent == home.to_bits() {
+            return true;
+        }
+        class = f64::from_bits(parent);
+        if !super::super::class_registry::is_class_object_value(class) {
+            break;
+        }
+    }
+    false
+}
+
+/// Whether some template has several evaluations, so that a receiver may be of
+/// another one than the member that runs on it.
+#[inline]
+pub(crate) fn template_evaluated_again() -> bool {
+    TEMPLATE_EVALUATED_AGAIN.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// A member at home in `home` (`undefined`: in the evaluation of `this`) is
 /// about to run on `this`.
 #[inline]
 pub(crate) fn note_borrowed_receiver(this: f64, home: f64) {
     use std::sync::atomic::Ordering::Relaxed;
     if home.to_bits() != crate::value::TAG_UNDEFINED
-        && TEMPLATE_EVALUATED_AGAIN.load(Relaxed)
+        && template_evaluated_again()
         && PERRY_BORROWED_RECEIVER.load(Relaxed) == 0
         && !is_built_by_evaluation(this, home)
+        && !evaluation_extends(this, home)
     {
         PERRY_BORROWED_RECEIVER.store(1, Relaxed);
     }
 }
-
-/// `js_direct_body_enter`: the body resolves its own private name.
-const DIRECT_BODY_LEXICAL: u32 = 1;
-/// `js_direct_body_enter`: the body shares no frame with its caller.
-const DIRECT_BODY_OWN_FRAME: u32 = 2;
 
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]
@@ -743,11 +781,12 @@ static KEEP_JS_DIRECT_BODY_ENTER: extern "C" fn(f64, u32) -> i32 = js_direct_bod
 /// Compiled code: a member body starts on `this`. The first body after an entry
 /// is the one the entry was pushed for. A later one on the same receiver was
 /// called directly, so it pushes an entry that lets `this` answer. Returns the
-/// height [`js_direct_body_leave`] restores, plus one, or 0 for no entry.
+/// height [`js_direct_body_leave`] restores, plus one, or 0 for no entry: the
+/// body then runs as it is. `lexical`: a private member, which its caller's
+/// evaluation resolved.
 #[unsafe(no_mangle)]
 #[inline(never)]
-pub extern "C" fn js_direct_body_enter(this: f64, flags: u32) -> i32 {
-    let mark = crate::exception::caller_frame_mark();
+pub extern "C" fn js_direct_body_enter(this: f64, lexical: u32) -> i32 {
     let caller = PRIVATE_LEXICAL_BRAND_STACK.with(|stack| {
         let mut stack = stack.borrow_mut();
         let height = stack.len();
@@ -756,7 +795,7 @@ pub extern "C" fn js_direct_body_enter(this: f64, flags: u32) -> i32 {
             return None;
         }
         let first = std::mem::replace(entered, 1) == 0;
-        (!first && flags & DIRECT_BODY_LEXICAL == 0).then_some((height, *brand))
+        (!first && lexical == 0).then_some((height, *brand))
     });
     let Some((height, brand)) = caller else {
         return 0;
@@ -764,8 +803,8 @@ pub extern "C" fn js_direct_body_enter(this: f64, flags: u32) -> i32 {
     if private_evaluation_brand_value(this).is_some_and(|own| own.to_bits() == brand) {
         return 0;
     }
-    // A pad of the caller, in the same frame, must drop the entry.
-    let mark = mark - usize::from(flags & DIRECT_BODY_OWN_FRAME == 0);
+    // Inlined, the body shares its caller's frame, whose pads drop the entry.
+    let mark = crate::exception::caller_frame_mark() - 1;
     let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
     push_lexical_brand(mark, undefined, [this.to_bits(), 1]);
     height as i32 + 1

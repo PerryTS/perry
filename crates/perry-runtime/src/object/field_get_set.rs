@@ -405,6 +405,7 @@ pub(crate) use ic_miss::{
     bind_primitive_proto_method_static, cannot_be_private_member_name, class_evaluation_of,
     current_private_lexical_brand_value, define_static_private_field, is_built_by_evaluation,
     note_borrowed_receiver, note_private_template_evaluated, private_evaluation_brand_value,
+    template_evaluated_again,
     private_field_of, private_lexical_brand_check_marks, private_lexical_brand_pop,
     private_lexical_brand_push_at, private_lexical_brand_push_for,
     static_lexical_brand_push,

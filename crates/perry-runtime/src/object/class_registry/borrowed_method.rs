@@ -152,6 +152,7 @@ pub(crate) fn scan_borrowed_method_roots_mut(visitor: &mut crate::gc::RuntimeRoo
 /// evaluation `home` names (a class object, or a class's home word for the
 /// first one).
 pub(crate) fn call_at_home(home: f64, code: usize, this: f64, run: impl FnOnce(f64) -> f64) -> f64 {
+    use crate::object::field_get_set::note_borrowed_receiver;
     let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
     // An instance of this evaluation answers for itself.
     let brand = if crate::object::field_get_set::is_built_by_evaluation(this, home) {
@@ -160,6 +161,7 @@ pub(crate) fn call_at_home(home: f64, code: usize, this: f64, run: impl FnOnce(f
         let object = crate::value::JSValue::from_bits(home.to_bits()).as_pointer::<ObjectHeader>();
         let class_id = crate::object::js_object_get_class_id(object);
         enter_borrowed_method(class_id, code, Some(home), this);
+        note_borrowed_receiver(this, home);
         home
     } else {
         let Some(class_id) = crate::object::class_method_home_id(home) else {
@@ -167,11 +169,14 @@ pub(crate) fn call_at_home(home: f64, code: usize, this: f64, run: impl FnOnce(f
         };
         enter_borrowed_method(class_id, code, None, this);
         match crate::object::private_evaluation_brand_value(this) {
-            Some(_) => crate::object::class_constructor_ref_value(class_id),
+            Some(_) => {
+                let first = crate::object::class_constructor_ref_value(class_id);
+                note_borrowed_receiver(this, first);
+                first
+            }
             None => undefined,
         }
     };
-    crate::object::field_get_set::note_borrowed_receiver(this, brand);
     let depth = crate::object::derived_super_binding_len();
     crate::object::private_lexical_brand_push_for(crate::exception::frame_mark(), brand, this);
     // `super` in an accessor reads its home from this frame.

@@ -501,6 +501,23 @@ mod tests {
     }
 
     #[test]
+    fn a_body_that_reads_only_captures_says_so() {
+        let ast = perry_parser::parse_typescript(
+            "function make(k: string) { class C { #v = 1; cap() { return k; } both() { return k + this.#v; } none(d = k) { return d; } } return C; } make(\"a\"); make(\"b\");",
+            "captures.ts").unwrap();
+        let hir = perry_hir::lower_module(&ast, "captures.ts", "captures.ts").unwrap();
+        let class = hir.classes.iter().find(|c| c.name.starts_with('C')).unwrap();
+        let method = |name: &str| class.methods.iter().find(|m| m.name == name).unwrap();
+        let reads = |name| {
+            let m = method(name);
+            (reads_instance_captures(m), reads_home_besides_captures(m))
+        };
+        assert_eq!(reads("cap"), (true, false));
+        assert_eq!(reads("both"), (true, true));
+        assert_eq!(reads("none"), (true, false), "a parameter default");
+    }
+
+    #[test]
     fn declaration_entries_forward_the_receiver_without_a_home_scope() {
         let ir = entry(false);
         assert!(ir.contains("define double @method_body__eclo"));
