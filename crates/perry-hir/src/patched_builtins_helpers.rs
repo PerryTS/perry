@@ -21,6 +21,7 @@ use swc_ecma_ast as ast;
 use swc_ecma_visit::{Visit, VisitWith};
 
 use super::code::{is_this_param, is_type_import};
+use super::names::{Binding, Names};
 use super::node_ns::{self, NodeBindings, NsPath};
 use super::stores::wrapped_target;
 use super::{object_literal_keys, peel, prop_name_key, static_member_name, str_arg, Kept};
@@ -74,10 +75,16 @@ pub(super) struct Helpers {
 
 /// Add what `module` has to `parts`, unless a source scanned before, or the
 /// module itself in an earlier walk, had the same.
-pub(super) fn scan(module: &ast::Module, bindings: &NodeBindings, parts: &mut Vec<Kept<Helpers>>) {
+pub(super) fn scan(
+    module: &ast::Module,
+    names: &Names,
+    bindings: &NodeBindings,
+    parts: &mut Vec<Kept<Helpers>>,
+) {
     let mut own = Helpers::default();
     module.visit_with(&mut Collector {
         out: &mut own,
+        names,
         bindings,
         frames: Vec::new(),
     });
@@ -215,15 +222,16 @@ fn anything_below(value: &Value) -> Option<(String, String)> {
     Some(node_ns::entry(&(module.clone(), first.into()), None))
 }
 
-/// A function being visited: its parameters by name, with the bindings made
-/// from them.
+/// A function being visited: its parameters, with the declarations made from
+/// them.
 struct Frame {
-    params: BTreeMap<String, (usize, String)>,
+    params: BTreeMap<Binding, (usize, String)>,
     uses: Uses,
 }
 
 struct Collector<'a> {
     out: &'a mut Helpers,
+    names: &'a Names,
     bindings: &'a NodeBindings,
     frames: Vec<Frame>,
 }
@@ -272,12 +280,13 @@ impl Collector<'_> {
         }
         match e {
             ast::Expr::Ident(id) => {
+                let binding = self.names.binding(id)?;
                 let (depth, (index, path)) = self
                     .frames
                     .iter()
                     .enumerate()
                     .rev()
-                    .find_map(|(d, f)| Some((d, f.params.get(id.sym.as_ref())?)))?;
+                    .find_map(|(d, f)| Some((d, f.params.get(&binding)?)))?;
                 Some((depth, *index, path.clone()))
             }
             _ => None,
@@ -292,9 +301,8 @@ impl Collector<'_> {
         match self.param(e) {
             Some((d, index, path)) if Some(d) == depth => Value::Param(index, path),
             Some(_) => Value::Unknown,
-            None => {
-                node_ns::resolve(unparen(e), self.bindings).map_or(Value::Unknown, Value::Module)
-            }
+            None => node_ns::resolve(unparen(e), self.names, self.bindings)
+                .map_or(Value::Unknown, Value::Module),
         }
     }
 
@@ -352,9 +360,10 @@ impl Collector<'_> {
     ) {
         let named = params
             .enumerate()
-            .filter_map(|(i, p)| Some((p?.id.sym.to_string(), (i, String::new()))));
+            .filter_map(|(i, p)| Some((self.names.binding(&p?.id)?, (i, String::new()))));
+        let params = named.collect();
         self.frames.push(Frame {
-            params: named.collect(),
+            params,
             uses: Uses::default(),
         });
         body(self);
@@ -484,11 +493,13 @@ impl Visit for Collector<'_> {
         let Some(init) = &d.init else { return };
         match &d.name {
             ast::Pat::Ident(name) => {
-                let name = name.id.sym.to_string();
-                if let Some((depth, index, path)) = self.param(init) {
+                if let (Some((depth, index, path)), Some(binding)) =
+                    (self.param(init), self.names.binding(&name.id))
+                {
                     let params = &mut self.frames[depth].params;
-                    params.insert(name.clone(), (index, path));
+                    params.insert(binding, (index, path));
                 }
+                let name = name.id.sym.to_string();
                 self.named(Some(name), init);
             }
             ast::Pat::Object(o) => {
