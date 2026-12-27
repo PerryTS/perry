@@ -260,9 +260,16 @@ extern "C" fn grown_to_json(
     grown(&["custom", ":nested"])
 }
 
-/// The writers take the bits of a `toJSON` result as they come.
+extern "C" fn grown_getter(
+    _: *const crate::closure::ClosureHeader,
+    _: crate::closure::JsThis,
+) -> f64 {
+    grown(&["from", " a getter"])
+}
+
+/// The writers take the bits that a `toJSON` or a getter returned as they come.
 #[test]
-fn a_to_json_result_that_grows_is_written_as_text() {
+fn json_writes_the_growing_result_of_user_code_as_text() {
     let _no_gc = crate::gc::GcSuppressScope::new();
     let object = |key: &[u8], value: f64| {
         let object = crate::object::js_object_alloc(0, 0);
@@ -276,10 +283,31 @@ fn a_to_json_result_that_grows_is_written_as_text() {
     let to_json = crate::closure::js_closure_alloc(crate::fn_info!(grown_to_json, 1), 0);
     let inner = object(b"toJSON", crate::value::js_nanbox_pointer(to_json as i64));
     let outer = object(b"nested", inner);
+    let getter = crate::closure::js_closure_alloc(crate::fn_info!(grown_getter, 0), 0);
+    crate::object::js_object_define_getter(
+        outer,
+        heap("read"),
+        crate::value::js_nanbox_pointer(getter as i64),
+    );
     let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
     let out = unsafe { crate::json::js_json_stringify_full(outer, undefined, undefined) };
     assert_eq!(
         text(f64::from_bits(out as u64)),
-        "{\"nested\":\"custom:nested\"}"
+        "{\"nested\":\"custom:nested\",\"read\":\"from a getter\"}"
     );
+}
+
+/// The guarded loop reads each length out of the word or its header.
+#[test]
+fn a_string_window_with_a_growing_string_keeps_the_general_loop() {
+    let _no_gc = crate::gc::GcSuppressScope::new();
+    let window = |second: f64| {
+        let list = crate::array::js_array_alloc(2);
+        let list = crate::array::js_array_push_f64(list, heap("a heap string"));
+        let list = crate::array::js_array_push_f64(list, second);
+        crate::value::js_nanbox_pointer(list as i64)
+    };
+    let guard = crate::typed_feedback::js_string_array_range_loop_guard;
+    assert_eq!(guard(window(heap("another one")), 0, 2), 1);
+    assert_eq!(guard(window(grown(&["another", " one"])), 0, 2), 0);
 }

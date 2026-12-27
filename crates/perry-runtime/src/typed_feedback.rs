@@ -1529,7 +1529,9 @@ pub extern "C" fn js_string_array_range_loop_guard(
             crate::array::array_elements_ptr(raw_addr as *const ArrayHeader) as *const f64;
         for index in min_idx..max_idx_exclusive {
             let value = *elements.add(index as usize);
-            if !crate::value::JSValue::from_bits(value.to_bits()).is_any_string() {
+            let value = value.to_bits();
+            // The loop reads lengths inline, which a growing string has not.
+            if !crate::value::is_string_bits(value) || crate::value::is_growing_string_bits(value) {
                 return 0;
             }
         }

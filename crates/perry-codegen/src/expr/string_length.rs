@@ -46,7 +46,9 @@ pub(crate) fn try_lower(ctx: &mut FnCtx<'_>, object: &Expr) -> Result<Option<Str
     ctx.block().cond_br(&is_sso, &sso_label, &non_sso_label);
 
     ctx.current_block = sso_idx;
-    let sso_len = lower_sso_length(ctx, &bits, Some(&recv_box));
+    // The loop guard refuses a window that holds a growing string.
+    let in_window = super::string_window::proves_index_string(ctx, object);
+    let sso_len = lower_sso_length(ctx, &bits, (!in_window).then_some(recv_box.as_str()));
     let sso_pred = ctx.block().label.clone();
     ctx.block().br(&merge_label);
 
