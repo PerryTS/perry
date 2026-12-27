@@ -5255,9 +5255,6 @@ dependencies = [
 [[package]]
 name = "perry-container-e2e"
 version = "0.5.1663"
-dependencies = [
- "anyhow",
-]
 
 [[package]]
 name = "perry-diagnostics"
@@ -5378,7 +5375,6 @@ dependencies = [
  "perry-ffi",
  "perry-runtime",
  "perry-tls-session",
- "perry-x509",
  "pkcs5",
  "ring",
  "rustls",
@@ -5386,7 +5382,6 @@ dependencies = [
  "serde_json",
  "turnloop-tls",
  "webpki-roots",
- "x509-cert",
 ]
 
 [[package]]
@@ -5530,7 +5525,6 @@ name = "perry-http-server"
 version = "0.5.1663"
 dependencies = [
  "http",
- "httpdate",
  "perry-ffi",
  "turnloop-http",
 ]
@@ -5823,7 +5817,6 @@ dependencies = [
  "jni",
  "libc",
  "perry-audio-miniaudio",
- "perry-base64",
  "perry-ext-sharp",
  "perry-ffi",
  "perry-runtime",
@@ -5842,7 +5835,6 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-foundation",
  "objc2-ui-kit",
- "perry-base64",
  "perry-ffi",
  "perry-ui",
 ]
@@ -5874,7 +5866,6 @@ dependencies = [
  "libshumate",
  "mpris-server",
  "perry-audio-miniaudio",
- "perry-base64",
  "perry-ffi",
  "perry-runtime",
  "perry-ui",
@@ -5891,7 +5882,6 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-foundation",
  "objc2-ui-kit",
- "perry-base64",
  "perry-ffi",
  "perry-runtime",
  "perry-ui",
@@ -5908,7 +5898,6 @@ dependencies = [
  "objc2-app-kit",
  "objc2-core-foundation",
  "objc2-foundation",
- "perry-base64",
  "perry-ffi",
  "perry-runtime",
  "perry-ui",
@@ -5937,7 +5926,6 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-foundation",
  "objc2-ui-kit",
- "perry-base64",
  "perry-ffi",
  "perry-runtime",
  "perry-ui",
@@ -5954,7 +5942,6 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-foundation",
  "objc2-ui-kit",
- "perry-base64",
  "perry-ffi",
  "perry-runtime",
  "perry-ui",
@@ -5981,7 +5968,6 @@ version = "0.5.1663"
 dependencies = [
  "libc",
  "perry-audio-miniaudio",
- "perry-base64",
  "perry-ffi",
  "perry-runtime",
  "perry-ui",
@@ -5998,7 +5984,6 @@ name = "perry-ui-windows-winui"
 version = "0.5.1663"
 dependencies = [
  "libc",
- "perry-base64",
  "perry-ffi",
  "perry-runtime",
  "perry-ui",
