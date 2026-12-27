@@ -455,6 +455,8 @@ struct ConstKeys<'a> {
     names: &'a Names,
     /// By declaration, and by member for an enum.
     keys: BTreeMap<(Binding, Option<String>), BTreeSet<String>>,
+    /// The enum whose initializer is read: its members are names there.
+    within: Option<Binding>,
 }
 
 impl ConstKeys<'_> {
@@ -477,7 +479,12 @@ impl ConstKeys<'_> {
     /// run-time one). A number is no name and makes the key unknown too.
     fn of(&self, e: &ast::Expr) -> Option<BTreeSet<String>> {
         match peel(e) {
-            ast::Expr::Ident(id) => self.declared(id, None),
+            ast::Expr::Ident(id) => match self.within {
+                Some(e) if self.names.is_member(e, &id.sym) => {
+                    self.keys.get(&(e, Some(id.sym.to_string()))).cloned()
+                }
+                _ => self.declared(id, None),
+            },
             ast::Expr::Member(m) => match (peel(&m.obj), static_member_name(&m.prop)) {
                 (ast::Expr::Ident(id), Some(p)) => self.declared(id, Some(p)),
                 _ => None,
@@ -546,18 +553,19 @@ impl Visit for ConstKeys<'_> {
         d.visit_children_with(self);
     }
     fn visit_ts_enum_decl(&mut self, e: &ast::TsEnumDecl) {
+        let Some(own) = self.names.binding(&e.id) else {
+            return e.visit_children_with(self);
+        };
+        self.within = Some(own);
         for member in &e.members {
-            let name = match &member.id {
-                ast::TsEnumMemberId::Ident(i) => i.sym.to_string(),
-                ast::TsEnumMemberId::Str(s) => match s.value.as_str() {
-                    Some(s) => s.to_string(),
-                    None => continue,
-                },
+            let Some(name) = names::enum_member_name(member) else {
+                continue;
             };
             if let Some(keys) = member.init.as_ref().and_then(|init| self.of(init)) {
                 self.declare(&e.id, Some(name), keys);
             }
         }
+        self.within = None;
         e.visit_children_with(self);
     }
 }
@@ -650,11 +658,10 @@ impl<'a> Aliases<'a> {
     /// bind it.
     fn instead(&self, e: &ast::Expr) -> Option<String> {
         match peel(e) {
-            ast::Expr::Ident(id)
-                if self.names.may_be_global(id) && self.names.binding(id).is_some() =>
-            {
-                Some(id.sym.to_string())
-            }
+            ast::Expr::Ident(id) => match self.names.resolve(id) {
+                (Some(_), true) => Some(id.sym.to_string()),
+                _ => None,
+            },
             _ => None,
         }
     }
@@ -1270,6 +1277,7 @@ fn scan_program_code(module: &ast::Module, source: bool, out: &mut PatchedBuilti
     let mut const_keys = ConstKeys {
         names,
         keys: BTreeMap::new(),
+        within: None,
     };
     module.visit_with(&mut const_keys);
     let mut escaped = BTreeSet::new();
@@ -1352,18 +1360,25 @@ impl EscapeScan<'_> {
     /// The free holder (or [`GLOBAL_HOLDER`]) an expression's value is.
     fn holder_of(&self, e: &ast::Expr) -> Option<String> {
         let names = self.aliases.names;
-        let global = |e: &ast::Expr| {
-            matches!(peel(e), ast::Expr::Ident(id)
-                if names.get(&self.aliases.globals, id).is_some()
-                    || is_global_object(e) && names.may_be_global(id))
+        let holder = |id: &ast::Ident| {
+            let (binding, may_be_global) = names.resolve(id);
+            let known = binding.filter(|b| self.aliases.globals.contains_key(b));
+            if known.is_some() || may_be_global && GLOBAL_OBJECT_NAMES.contains(&id.sym.as_ref()) {
+                return Some(GLOBAL_HOLDER.to_string());
+            }
+            match binding.and_then(|b| self.aliases.statics.get(&b)) {
+                Some(x) => Some(x.clone()),
+                None => may_be_global.then(|| id.sym.to_string()),
+            }
         };
         match peel(e) {
-            ast::Expr::Ident(_) if global(e) => Some(GLOBAL_HOLDER.to_string()),
-            ast::Expr::Ident(id) => match names.get(&self.aliases.statics, id) {
-                Some(x) => Some(x.clone()),
-                None => names.may_be_global(id).then(|| id.sym.to_string()),
+            ast::Expr::Ident(id) => holder(id),
+            ast::Expr::Member(m) => match peel(&m.obj) {
+                ast::Expr::Ident(id) if holder(id).as_deref() == Some(GLOBAL_HOLDER) => {
+                    static_member_name(&m.prop)
+                }
+                _ => None,
             },
-            ast::Expr::Member(m) if global(&m.obj) => static_member_name(&m.prop),
             _ => None,
         }
     }

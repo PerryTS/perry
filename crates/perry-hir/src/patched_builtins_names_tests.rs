@@ -446,3 +446,183 @@ fn a_write_through_an_alias_of_process_is_a_write_to_the_module() {
         assert!(!written(src), "{src}");
     }
 }
+
+/// Does the program see `swap(1, fs)` replace `fs.existsSync`?
+fn helper_writes(helper: &str) -> bool {
+    let src = format!("import fs from \"node:fs\"; {helper} swap(1, fs);");
+    has(&scan(&src), "node:fs", "existsSync")
+}
+
+#[test]
+fn a_var_of_a_parameters_name_is_the_parameter() {
+    for body in [
+        "var o: any; o.existsSync = 1;",
+        "o.existsSync = 1; var o: any;",
+        "if (a) { for (var o: any; ; ) {} } o.existsSync = 1;",
+        "for (var o of a) {} o.existsSync = 1;",
+        "var { o } = a; o.existsSync = 1;",
+        "try {} catch { var [o]: any = a; } o.existsSync = 1;",
+        "var o: any; const p = o; p.existsSync = 1;",
+        "var o: any; { let o: any = 1; } o.existsSync = 1;",
+    ] {
+        for helper in [
+            format!("function swap(a: any, o: any) {{ {body} }}"),
+            format!("function swap(a: any, o: any, d: any = 1) {{ {body} }}"),
+            format!("function swap(a: any, o: any, d: any = () => o) {{ {body} }}"),
+            format!("function swap(a: any, o: any = {{}}) {{ {body} }}"),
+            format!("const swap = (a: any, o: any) => {{ {body} }};"),
+        ] {
+            assert!(helper_writes(&helper), "{helper}");
+        }
+    }
+    // Another value from the start, and a name of an inner function.
+    for body in [
+        "function o() {} o.existsSync = 1;",
+        "var o: any; function o() {} o.existsSync = 1;",
+        "(() => { var o: any = {}; o.existsSync = 1; })();",
+    ] {
+        let helper = format!("function swap(a: any, o: any) {{ {body} }}");
+        assert!(!helper_writes(&helper), "{helper}");
+    }
+    is_bound(&[
+        "function f($: any) { var $: any; REF }",
+        "function f($: any, a: any = (() => { REF })()) { var $: any; }",
+    ]);
+    let src = "function f(B: any) { var B: any = Buffer; B.byteLength = 1; }";
+    assert!(writes_buffer(src));
+}
+
+#[test]
+fn a_function_in_a_block_leaves_the_parameter_of_its_name() {
+    for params in ["a, o", "a, o, d = 1"] {
+        let src = sloppy(&format!(
+            "const fs = require(\"node:fs\"); function swap({params}) {{ {{ function o() {{}} }} o.existsSync = 1; }} swap(1, fs);"
+        ));
+        assert!(has(&scan(&src), "node:fs", "existsSync"), "{src}");
+    }
+    is_bound(&[&sloppy("function f($) { { function $() {} } REF }")]);
+}
+
+#[test]
+fn an_exported_name_is_seen_in_every_block_of_the_namespace() {
+    for (one, other) in [
+        (
+            "namespace N { export const B: any = Buffer; }",
+            "namespace N { B.byteLength = 1; }",
+        ),
+        (
+            "export namespace N { export let B: any = Buffer; }",
+            "export namespace N { function f() { B.byteLength = 1; } }",
+        ),
+        (
+            "namespace N { export const { Buffer: B } = globalThis; }",
+            "namespace N { B.byteLength = 1; }",
+        ),
+        (
+            "namespace A.C { export const B: any = Buffer; }",
+            "namespace A.C { B.byteLength = 1; }",
+        ),
+        (
+            "namespace A.C { export const B: any = Buffer; }",
+            "namespace A { export namespace C { B.byteLength = 1; } }",
+        ),
+        (
+            "namespace A { export const B: any = Buffer; }",
+            "namespace A.C { B.byteLength = 1; }",
+        ),
+    ] {
+        for src in [format!("{one} {other}"), format!("{other} {one}")] {
+            assert!(writes_buffer(&src), "{src}");
+        }
+        let src = format!("const B: any = URL; {one} {other}");
+        assert!(writes_buffer(&src), "{src}");
+    }
+    is_bound(&[
+        "namespace N { export const $: any = 1; } namespace N { REF }",
+        "namespace N { REF export const b = 1; } namespace N { export class $ {} }",
+        "namespace N { export function $() {} } namespace N { REF }",
+        "namespace N { export enum $ { A } } namespace N { REF }",
+        "namespace N { export namespace $ { export const a = 1; } } namespace N { REF }",
+        "namespace N { export const [a, $]: any = x; } namespace N { REF }",
+    ]);
+    is_global(&[
+        "namespace N { const $: any = 1; export const a = $; } namespace N { REF }",
+        "namespace N { export const $: any = 1; } namespace M { REF }",
+        "namespace N { export const $: any = 1; } REF",
+        "namespace N { export const a = () => { const $: any = 1; }; } namespace N { REF }",
+        "namespace N { export declare const $: any; } namespace N { REF }",
+        "namespace N { namespace M { export const $: any = 1; } } namespace N { export namespace M { REF } }",
+    ]);
+    // A type or a value, which `m.c` decides.
+    is_unknown(&["import m from 'm'; namespace N { export import $ = m.c; } namespace N { REF }"]);
+}
+
+#[test]
+fn a_member_is_a_name_in_every_declaration_of_the_enum() {
+    let run_time = |src: &str| has(&scan(src), &static_key("Buffer"), RUN_TIME_KEY);
+    for enums in [
+        "enum K { A = 'byteLength', B = A }",
+        "enum K { A = 'byteLength' } enum K { B = A }",
+        "enum K { 'A' = 'byteLength' } enum K { B = `${A}` }",
+        "enum K { A = 'byte' } enum K { B = A + 'Length' }",
+        "namespace N { export enum K { A = 'byteLength' } } namespace N { export enum K { B = A } }",
+    ] {
+        for outer in ["", "const A = 'zzz';"] {
+            let key = match enums.starts_with("namespace") {
+                true => "namespace N { Buffer[K.B] = 1; }",
+                false => "Buffer[K.B] = 1;",
+            };
+            let src = format!("{outer} {enums} {key}");
+            assert!(writes_buffer(&src) && !run_time(&src), "{src}");
+            assert!(!has(&scan(&src), &static_key("Buffer"), "zzz"), "{src}");
+        }
+    }
+    // The value of `A` is not known where `B` takes it.
+    for enums in [
+        "enum K { A = f(), B = A }",
+        "enum K { B = A, A = 'byteLength' }",
+        "enum K { B = A } enum K { A = 'byteLength' }",
+    ] {
+        let src = format!("const A = 'zzz'; {enums} Buffer[K.B] = 1;");
+        assert!(run_time(&src), "{src}");
+    }
+    let src = "const A = 'byteLength'; enum L { A = 'zzz' } enum K { B = A } Buffer[K.B] = 1;";
+    assert!(writes_buffer(src));
+}
+
+#[test]
+fn a_namespace_of_types_hides_nothing() {
+    is_global(&[
+        "namespace $ { export type T = number; } REF",
+        "namespace $ { interface I { a: number } export type T = I; } REF",
+        "namespace $ {} REF",
+        "namespace $.A { export type T = number; } REF",
+        "namespace $ { export declare const a: number; } REF",
+        "namespace N { export namespace $ { export type T = number; } } namespace N { REF }",
+    ]);
+}
+
+#[test]
+fn a_name_of_many_functions_is_told_apart() {
+    let bound: String = (0..3000)
+        .map(|i| format!("function f{i}(B: any) {{ return (e: any) => e + B; }}"))
+        .collect();
+    let src = format!("{bound} function g() {{ const B: any = Buffer; B.byteLength = 1; }}");
+    assert!(writes_buffer(&src));
+    let src = format!("{bound} function g(B: any) {{ B.byteLength = 1; }}");
+    assert!(!writes_buffer(&src));
+}
+
+#[test]
+fn a_name_without_a_position_may_be_the_global() {
+    let mut cache = perry_diagnostics::SourceCache::new();
+    let src = "const Buffer = 1;";
+    let parsed = perry_parser::parse_typescript_with_cache(src, "test.ts", &mut cache).unwrap();
+    let names = Names::of(&parsed.module, false);
+    for name in ["Buffer", "URL"] {
+        let id = ast::Ident::new_no_ctxt(name.into(), swc_common::DUMMY_SP);
+        assert!(names.may_be_global(&id), "{name}");
+        assert!(!names.is_global(&id), "{name}");
+        assert!(names.binding(&id).is_none(), "{name}");
+    }
+}
