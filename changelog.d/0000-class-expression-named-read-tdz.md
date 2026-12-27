@@ -1,0 +1,1 @@
+fix(hir): `new C()` and an access to a static field of a module-level `const C = class {}` or `let C = class {}` throw the ReferenceError when a function runs them before the declaration, as in Node. A hoisted function reached the class without reading its binding.

@@ -59,12 +59,17 @@ impl InferredClassBindings {
         self.by_local.insert(local, class_key);
     }
 
+    /// The registration key of the class the declaration of `local` evaluated.
+    pub(crate) fn recorded_class(&self, local: LocalId) -> Option<&str> {
+        self.by_local.get(&local).map(String::as_str)
+    }
+
     /// The registration key of the class the in-scope local `local` (a binding
     /// named `name`) provably holds, or `None` when it must be treated as an
     /// arbitrary runtime value.
     pub(crate) fn class_key_for(&self, local: LocalId, name: &str) -> Option<&str> {
-        if let Some(key) = self.by_local.get(&local) {
-            return Some(key.as_str());
+        if let Some(key) = self.recorded_class(local) {
+            return Some(key);
         }
         (self.names.contains(name) && !self.contested.contains(name))
             .then(|| self.names.get(name).map(String::as_str))

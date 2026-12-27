@@ -163,3 +163,73 @@ fn removing_markers_keeps_each_class_on_its_first_statement() {
     assert!(!has_marker(&module));
     assert_eq!(first(&module), before);
 }
+
+#[test]
+fn a_binding_of_a_class_expression_is_checked_where_the_class_is_named() {
+    for declaration in [
+        "const C = class { static s = 1; };",
+        "let C = class { static s = 1; };",
+        "const C = class Inner { static s = new Inner(); };",
+        "export const C = class { static s = 1; };",
+    ] {
+        let mut module = lower(&format!(
+            "early();\n\
+             {declaration}\n\
+             function early() {{ return [new C(), C.s]; }}\n\
+             export {{}};"
+        ));
+        apply_local(&mut module, false);
+        assert_eq!(class_checks(&module), ["C", "C"], "{module:#?}");
+    }
+}
+
+#[test]
+fn a_binding_of_a_class_expression_read_only_later_has_no_marker() {
+    let mut module = lower(
+        "const C = class { static s = 1; };\n\
+         early();\n\
+         function early() { return [new C(), C.s]; }\n\
+         export {};",
+    );
+    apply_local(&mut module, false);
+    assert!(class_checks(&module).is_empty(), "{module:#?}");
+    strip_unused_markers(&mut module);
+    assert!(!has_marker(&module));
+}
+
+#[test]
+fn a_var_that_holds_a_class_expression_has_no_dead_zone() {
+    let mut module = lower(
+        "early();\n\
+         var C = class {};\n\
+         function early() { return new C(); }\n\
+         export {};",
+    );
+    assert!(!has_marker(&module));
+    apply_local(&mut module, false);
+    assert!(class_checks(&module).is_empty(), "{module:#?}");
+}
+
+#[test]
+fn a_class_registered_under_another_key_reports_its_binding() {
+    let mut module = lower(
+        "early();\n\
+         { const C = class {}; new C(); }\n\
+         const C = class { x = 1; };\n\
+         function early() { return new C(); }\n\
+         export {};",
+    );
+    apply_local(&mut module, false);
+    let reported: Vec<String> = {
+        let mut names = Vec::new();
+        tdz_check::for_each_module_expr(&module, &mut |expr| {
+            if let (Some(_), Expr::Call { args, .. }) = (tdz_check::checked_binding(expr), expr) {
+                if let Some(Expr::String(name)) = args.get(1) {
+                    names.push(name.clone());
+                }
+            }
+        });
+        names
+    };
+    assert_eq!(reported, ["C"], "{module:#?}");
+}

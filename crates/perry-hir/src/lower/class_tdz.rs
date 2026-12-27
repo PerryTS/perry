@@ -1,4 +1,5 @@
-//! Temporal Dead Zone for module-level class declarations (#15750).
+//! Temporal Dead Zone for module-level class declarations (#15750), and for a
+//! `let` or `const` whose initializer is a class expression.
 //!
 //! A class declaration's binding is uninitialized until the declaration runs.
 //! Perry registers classes statically and reads them by id, so lowering
@@ -9,6 +10,9 @@
 //! static elements finish. A read of the class that can run before the binding
 //! carries a `tdz_check` of it, except in the bracketed statements and the
 //! class body, which read the inner binding. Decorators run after the binding.
+//! A `let` or `const` that holds a class expression gets the same markers around
+//! its declarator: a read of the binding is `module_tdz`'s, but `new C()` and
+//! an access to a static field name the class.
 //! Markers no check names are removed ([`strip_unused_markers`]), so a module
 //! with no such read keeps exactly the HIR it had.
 //!
@@ -28,6 +32,7 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
+use crate::destructuring::var_decl::class_expr_value_key;
 use crate::ir::*;
 use crate::tdz_check;
 use crate::types::{LocalId, Type};
@@ -93,6 +98,20 @@ fn markers(module: &Module) -> Vec<(usize, LocalId, String)> {
         .collect()
 }
 
+/// The name a dead-zone ReferenceError reports for the class whose marker is at
+/// init index `index`: the binding the statement before it declares, when that
+/// holds the class expression, else the class's own.
+fn reported_name(module: &Module, index: usize, class: &str) -> String {
+    match index.checked_sub(1).map(|before| &module.init[before]) {
+        Some(Stmt::Let {
+            name,
+            init: Some(init),
+            ..
+        }) if class_expr_value_key(init) == Some(class) => name.clone(),
+        _ => class.to_string(),
+    }
+}
+
 /// Class name -> init index of its start marker.
 pub(super) fn starts(module: &Module) -> HashMap<String, usize> {
     module
@@ -134,9 +153,12 @@ pub fn apply_local(module: &mut Module, in_cycle: bool) {
         .iter()
         .map(|(index, _, class)| (class.clone(), *index))
         .collect();
-    let decl: HashMap<String, (usize, LocalId)> = marks
+    let decl: HashMap<String, (usize, LocalId, String)> = marks
         .iter()
-        .map(|(index, id, class)| (class.clone(), (*index, *id)))
+        .map(|(index, id, class)| {
+            let name = reported_name(module, *index, class);
+            (class.clone(), (*index, *id, name))
+        })
         .collect();
     let no_lexical = HashSet::new();
     let reach = function_positions(
@@ -362,7 +384,8 @@ fn class_named(expr: &Expr) -> Option<&str> {
 }
 
 struct Local<'a> {
-    decl: &'a HashMap<String, (usize, LocalId)>,
+    /// Class -> its marker's init index and id, and the name a check reports.
+    decl: &'a HashMap<String, (usize, LocalId, String)>,
     /// A class declared at index `>= threshold` may be uninitialized here.
     threshold: usize,
     /// The class whose own body this is: it reads the inner binding.
@@ -375,8 +398,8 @@ impl Guard for Local<'_> {
         if self.own.as_deref() == Some(class) {
             return None;
         }
-        let (index, id) = self.decl.get(class)?;
-        (*index >= self.threshold).then(|| tdz_check::check(*id, class, 0))
+        let (index, id, name) = self.decl.get(class)?;
+        (*index >= self.threshold).then(|| tdz_check::check(*id, name, 0))
     }
 }
 
