@@ -502,6 +502,10 @@ pub struct LoweringContext {
     /// function/class rhs. This slot is set only while lowering that rhs.
     /// The function or class it names takes it, so nothing inside is named.
     pub(crate) assignment_inferred_name: Option<String>,
+    /// The class about to be lowered is a destructuring or parameter default.
+    /// It takes the target's name, but the target may hold another value, so
+    /// the name must not resolve to this class. The class takes the flag.
+    pub(crate) class_is_default: bool,
     /// The NamedEvaluation name of the value an expression-bodied arrow
     /// returns: set by a lowering that wraps a named position in an arrow.
     pub(crate) arrow_result_name: Option<String>,
