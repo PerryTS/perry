@@ -1,5 +1,5 @@
 use super::*;
-use std::ffi::{c_char, c_void, CString};
+use std::ffi::{CString, c_char, c_void};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 fn test_env() -> NapiEnv {

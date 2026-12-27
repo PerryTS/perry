@@ -31,7 +31,7 @@ mod tsfn;
 mod values;
 
 use std::cell::RefCell;
-use std::ffi::{c_char, c_void, CString};
+use std::ffi::{CString, c_char, c_void};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 pub use async_work::*;

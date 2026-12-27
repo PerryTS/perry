@@ -1,10 +1,10 @@
 use super::{
+    State,
     bindings::wasi::{
         cli,
         io::{poll, streams},
     },
     errors::IoError,
-    State,
 };
 use cap_std::fs::File;
 use std::{

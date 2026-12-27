@@ -1,5 +1,5 @@
 //! Function metadata is indexed by an explicit image owner and entry ordinal.
-use crate::{JsFunctionInfo, FN_CALL_ENTRY_SHIFT, FN_HAS_CONSTRUCTOR_LAYOUT, FN_HAS_NAME};
+use crate::{FN_CALL_ENTRY_SHIFT, FN_HAS_CONSTRUCTOR_LAYOUT, FN_HAS_NAME, JsFunctionInfo};
 use core::{ffi::c_void, sync::atomic::AtomicPtr};
 
 /// Licenses a final `FunctionMetadataIdentity` tail, after all existing tails.
@@ -215,9 +215,11 @@ mod tests {
         assert_eq!(native.info.metadata_identity().unwrap().ordinal, 0);
         native.identity.ordinal = 1;
         assert!(native.info.metadata_identity().is_none());
-        assert!(unsafe { JsFunctionInfo::from_code(1 as *const u8, 0) }
-            .metadata_identity()
-            .is_none());
+        assert!(
+            unsafe { JsFunctionInfo::from_code(1 as *const u8, 0) }
+                .metadata_identity()
+                .is_none()
+        );
         #[cfg(target_pointer_width = "64")]
         {
             assert_eq!(core::mem::size_of::<FunctionMetadataOwner>(), 24);

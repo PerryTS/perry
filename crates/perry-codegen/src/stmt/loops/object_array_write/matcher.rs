@@ -156,12 +156,14 @@ pub(super) fn match_object_array_write_loop(
     let mut dyn_len_source: Option<u32> = None;
     let (inner_counter_id, inner_start, inner_bound, inner_body): (u32, i32, i32, &[Stmt]) =
         match body {
-            [Stmt::For {
-                init: inner_init,
-                condition: inner_condition,
-                update: inner_update,
-                body: inner_body,
-            }] => {
+            [
+                Stmt::For {
+                    init: inner_init,
+                    condition: inner_condition,
+                    update: inner_update,
+                    body: inner_body,
+                },
+            ] => {
                 if let Some((id, start, bound)) = match_constant_counted_for(
                     ctx,
                     inner_init.as_deref(),
@@ -227,14 +229,17 @@ pub(super) fn match_object_array_write_loop(
             // control flow can be present in a matched body. The emitter
             // already finalizes both counter slots after the fast nest, so
             // the function-scoped `i` observes its post-loop value.
-            [Stmt::Let {
-                id: while_counter,
-                init: Some(counter_init),
-                ..
-            }, Stmt::While {
-                condition: while_cond,
-                body: while_body,
-            }] => {
+            [
+                Stmt::Let {
+                    id: while_counter,
+                    init: Some(counter_init),
+                    ..
+                },
+                Stmt::While {
+                    condition: while_cond,
+                    body: while_body,
+                },
+            ] => {
                 use perry_hir::{CompareOp, UpdateOp};
                 let start = match_nonnegative_constant_i32_with_ctx(ctx, counter_init)?;
                 let bound = match while_cond {

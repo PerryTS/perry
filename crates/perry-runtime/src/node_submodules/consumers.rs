@@ -10,11 +10,11 @@ use std::sync::atomic::{AtomicPtr, Ordering};
 use super::blob::blob_value_from_bytes;
 use super::fs_promises::{promise_rejected, promise_value};
 use crate::closure::{
-    js_closure_alloc, js_closure_get_capture_f64, js_closure_get_capture_ptr,
-    js_closure_set_capture_f64, js_closure_set_capture_ptr, ClosureHeader,
+    ClosureHeader, js_closure_alloc, js_closure_get_capture_f64, js_closure_get_capture_ptr,
+    js_closure_set_capture_f64, js_closure_set_capture_ptr,
 };
-use crate::object::{js_object_get_field_by_name_f64, ObjectHeader};
-use crate::string::{js_string_from_bytes, StringHeader};
+use crate::object::{ObjectHeader, js_object_get_field_by_name_f64};
+use crate::string::{StringHeader, js_string_from_bytes};
 use crate::value::JSValue;
 
 pub(crate) fn buffer_from_bytes(
@@ -121,11 +121,7 @@ pub extern "C" fn js_register_stream_consumer_callbacks(
 
 impl CollectMethod {
     fn from_i64(value: i64) -> Self {
-        if value == 1 {
-            Self::Read
-        } else {
-            Self::Next
-        }
+        if value == 1 { Self::Read } else { Self::Next }
     }
 
     fn name(self) -> &'static [u8] {

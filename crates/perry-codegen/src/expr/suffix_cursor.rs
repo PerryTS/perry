@@ -1,7 +1,7 @@
 //! Virtual suffix lowering. Only offsets are stored outside ordinary locals;
 //! the existing source-local root remains responsible for GC relocation.
 
-use crate::expr::{lower_expr, FnCtx};
+use crate::expr::{FnCtx, lower_expr};
 use crate::types::{DOUBLE, I1, I32, I64};
 use anyhow::Result;
 use perry_hir::Expr;

@@ -1,7 +1,7 @@
 //! Array named properties are an ordinary object reached through ArrayHeader.named.
 //! Elements never move when a property is added; the collector traces the header edge.
-use super::header::{clean_arr_ptr, clean_arr_ptr_mut, string_header_as_str, string_header_bytes};
 use super::ArrayHeader;
+use super::header::{clean_arr_ptr, clean_arr_ptr_mut, string_header_as_str, string_header_bytes};
 use crate::gc::RuntimeHandleScope;
 use crate::value::TAG_HOLE;
 

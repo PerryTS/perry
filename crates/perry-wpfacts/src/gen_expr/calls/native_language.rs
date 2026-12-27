@@ -1,8 +1,8 @@
 //! The native-browser lowering's direct and spread member calls.
 
 use super::build::ArgItem;
-use crate::model::*;
 use crate::r#gen::{Fx, Gen};
+use crate::model::*;
 use perry_hir::{ArrayElement, Expr};
 
 impl<'a> Gen<'a> {

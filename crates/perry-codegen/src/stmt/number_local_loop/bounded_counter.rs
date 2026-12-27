@@ -50,7 +50,7 @@ pub(super) fn match_plan(
             Expr::Update { id, op, .. }
                 if *id == bound || (*id == counter && *op != UpdateOp::Increment) =>
             {
-                return None
+                return None;
             }
             Expr::Closure { .. } | Expr::Await(_, _) | Expr::Yield { .. } => return None,
             _ => {}

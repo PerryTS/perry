@@ -1,6 +1,6 @@
 use super::*;
-use crate::commands::progress::VerboseProgress;
 use crate::OutputFormat;
+use crate::commands::progress::VerboseProgress;
 use std::path::PathBuf;
 
 /// The context after a walk of `files`, whose last one is the entry.
@@ -35,8 +35,14 @@ fn a_pool_grown_module_by_module_is_the_pool_of_all_modules() {
     let (_dir, ctx) = collected(&[
         ("b.ts", BOX),
         ("a.ts", "export class Box { v = 0; get1() { return 7; } }\n"),
-        ("holder.ts", "import { Box } from './b';\nexport class Holder { box: Box = new Box(); }\n"),
-        ("main.ts", "import './a'; import { Holder } from './holder';\nconsole.log(new Holder().box.get1());\n"),
+        (
+            "holder.ts",
+            "import { Box } from './b';\nexport class Holder { box: Box = new Box(); }\n",
+        ),
+        (
+            "main.ts",
+            "import './a'; import { Holder } from './holder';\nconsole.log(new Holder().box.get1());\n",
+        ),
     ]);
     let paths: Vec<&PathBuf> = ctx.native_modules.keys().collect();
     // Whatever order the modules arrive in, the smaller path provides a key.
@@ -74,7 +80,10 @@ fn a_barrel_publishes_its_targets_candidates() {
         ("b.ts", BOX),
         ("star.ts", "export * from './b';\n"),
         ("named.ts", "export { twice as double } from './star';\n"),
-        ("near.ts", "export function thrice(x: number) { return x * 3; }\n"),
+        (
+            "near.ts",
+            "export function thrice(x: number) { return x * 3; }\n",
+        ),
         // Both of its statements publish `twice`: the shorter way wins.
         (
             "two.ts",

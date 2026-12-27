@@ -25,7 +25,9 @@ use crate::codegen_abi::LayoutWord;
 fn overflow_store_bits(value: f64, obj: *mut ObjectHeader, new_index: usize) -> u64 {
     let vbits = value.to_bits();
     if (vbits >> 48) == 0x7FFD && (vbits & 0x0000_FFFF_FFFF_FFFF) == 0 {
-        eprintln!("[WARN_NULL_PTR] overflow new store: null POINTER_TAG at obj={obj:p} new_index={new_index} — replacing with undefined");
+        eprintln!(
+            "[WARN_NULL_PTR] overflow new store: null POINTER_TAG at obj={obj:p} new_index={new_index} — replacing with undefined"
+        );
         crate::value::TAG_UNDEFINED
     } else {
         vbits

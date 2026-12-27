@@ -178,8 +178,9 @@ fn k3b_t2_escaped_literal_method_this_is_top() {
 fn k3b_t3_copied_escaped_method_this_is_top() {
     let base = "class P { x = 1; m() { return /*A*/ this.x; } }\nclass Q { y = 0; x = 3; }\n";
     let only = format!("{DECL}{base}new P().m(); sink(new Q());\nsink(P.prototype.m);\n");
-    let copied =
-        format!("{DECL}{base}(Q.prototype as any).m = P.prototype.m;\nnew P().m(); sink(new Q());\nsink(P.prototype.m);\n");
+    let copied = format!(
+        "{DECL}{base}(Q.prototype as any).m = P.prototype.m;\nnew P().m(); sink(new Q());\nsink(P.prototype.m);\n"
+    );
     assert_top_this(&only, "/*A*/", "x", "an escaped class method");
     assert_top_this(&copied, "/*A*/", "x", "a copied escaped method");
 }
@@ -271,7 +272,9 @@ fn k3b_t9_escaped_class_prototype_stays_its_own() {
 /// `X.prototype`: its prototype's chain holds X's prototype, no ⊤.
 #[test]
 fn k3b_t9b_subclass_of_escaped_class_has_no_top_chain() {
-    let src = format!("{DECL}class X {{ m() {{ return 1; }} }}\nsink(X);\nconst ns = {{ X }};\nclass Y extends ns.X {{ r() {{ return 2; }} }}\nconst q = Object.getPrototypeOf(Y.prototype);\n/*A*/ q.z;\n");
+    let src = format!(
+        "{DECL}class X {{ m() {{ return 1; }} }}\nsink(X);\nconst ns = {{ X }};\nclass Y extends ns.X {{ r() {{ return 2; }} }}\nconst q = Object.getPrototypeOf(Y.prototype);\n/*A*/ q.z;\n"
+    );
     let (v, top, r) = recv_after(&src, "/*A*/", "z");
     assert!(
         !top && r.iter().all(|n| n.starts_with("proto:")),
@@ -337,7 +340,9 @@ const TOPW: &str = "declare function get(): any;\nconst w: any = Math.random() >
 
 #[test]
 fn stream_write_beside_top_keeps_the_literal_store() {
-    let src = format!("const c: any = {{ m() {{ return 1; }} }};\n{TOPW}if (Math.random() > 0.5) /*A*/ c.f = 2;\nconsole.log(c.f);\n");
+    let src = format!(
+        "const c: any = {{ m() {{ return 1; }} }};\n{TOPW}if (Math.random() > 0.5) /*A*/ c.f = 2;\nconsole.log(c.f);\n"
+    );
     let v = site_after(&src, "/*A*/", "f", false);
     assert!(!v.starts_with("No("), "the written chunk became ⊤: {v}");
 }

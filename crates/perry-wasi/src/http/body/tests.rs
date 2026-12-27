@@ -151,14 +151,18 @@ fn incoming_partial_reads_backpressure_and_cancelled_delivery_preserve_exact_byt
         assert!(poll_once(input.ready()).await.is_none());
         sender.push(Bytes::from_static(b"abc")).await.unwrap();
         sender.push(Bytes::new()).await.unwrap();
-        assert!(poll_once(sender.push(Bytes::from_static(b"wrong")))
-            .await
-            .is_none());
+        assert!(
+            poll_once(sender.push(Bytes::from_static(b"wrong")))
+                .await
+                .is_none()
+        );
         assert!(input.read(0).unwrap().is_empty());
         assert_eq!(input.read(1).unwrap(), b"a"[..]);
-        assert!(poll_once(sender.push(Bytes::from_static(b"wrong")))
-            .await
-            .is_none());
+        assert!(
+            poll_once(sender.push(Bytes::from_static(b"wrong")))
+                .await
+                .is_none()
+        );
         assert_eq!(input.read(100).unwrap(), b"bc"[..]);
         sender.push(Bytes::from_static(b"def")).await.unwrap();
         sender.finish(Some(fields())).unwrap();
@@ -183,9 +187,11 @@ fn incoming_finish_discards_data_but_waits_for_trailers_and_keeps_length_account
         let (mut body, mut sender) = IncomingBody::new(StreamContext::Response, Some(6));
         let input = body.take_stream().unwrap();
         sender.push(Bytes::from_static(b"abc")).await.unwrap();
-        assert!(poll_once(sender.push(Bytes::from_static(b"def")))
-            .await
-            .is_none());
+        assert!(
+            poll_once(sender.push(Bytes::from_static(b"def")))
+                .await
+                .is_none()
+        );
         drop(input);
         let mut trailers = body.finish().unwrap();
         assert!(trailers.get().is_none());
@@ -245,9 +251,11 @@ fn incoming_parent_and_future_drop_cancel_a_pending_native_producer() {
     block_on(async {
         let (body, mut sender) = IncomingBody::new(StreamContext::Response, None);
         sender.push(Bytes::from_static(b"full")).await.unwrap();
-        assert!(poll_once(sender.push(Bytes::from_static(b"pending")))
-            .await
-            .is_none());
+        assert!(
+            poll_once(sender.push(Bytes::from_static(b"pending")))
+                .await
+                .is_none()
+        );
         drop(body);
         assert_eq!(
             sender.push(Bytes::from_static(b"pending")).await,
@@ -427,9 +435,11 @@ fn native_body_cancellation_and_context_teardown_wake_readers_and_preserve_failu
             let request = driver
                 .submit(move |_| async move {
                     sender.push(Bytes::from_static(b"accepted")).await.unwrap();
-                    assert!(poll_once(sender.push(Bytes::from_static(b"pending")))
-                        .await
-                        .is_none());
+                    assert!(
+                        poll_once(sender.push(Bytes::from_static(b"pending")))
+                            .await
+                            .is_none()
+                    );
                     started.send(()).unwrap();
                     sender.push(Bytes::from_static(b"pending")).await.unwrap();
                 })

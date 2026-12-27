@@ -1,12 +1,12 @@
 use super::*;
 
-use crate::crypto::unsupported_key::{unsupported_key_type, ASYM_UNSUPPORTED};
+use crate::crypto::unsupported_key::{ASYM_UNSUPPORTED, unsupported_key_type};
 use crate::crypto::util::{
-    ed25519_private_surrogate, ed25519_public_surrogate, key_object, new_key_object,
-    parse_ed25519_private_surrogate, parse_ed25519_public_surrogate, parse_rsa_private_key_pem,
-    parse_rsa_public_key_pem, parse_x25519_private_surrogate, parse_x25519_public_surrogate,
-    with_key, x25519_private_surrogate, x25519_public_surrogate, KeyKind as KeyObjectKind,
-    KeyObject, Zeroizing,
+    KeyKind as KeyObjectKind, KeyObject, Zeroizing, ed25519_private_surrogate,
+    ed25519_public_surrogate, key_object, new_key_object, parse_ed25519_private_surrogate,
+    parse_ed25519_public_surrogate, parse_rsa_private_key_pem, parse_rsa_public_key_pem,
+    parse_x25519_private_surrogate, parse_x25519_public_surrogate, with_key,
+    x25519_private_surrogate, x25519_public_surrogate,
 };
 
 unsafe fn throw_type_error(message: &str) -> ! {
@@ -295,7 +295,7 @@ mod rooting_tests {
 
     #[test]
     fn okp_jwk_members_survive_a_moving_collection() {
-        use perry_base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+        use perry_base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
         let expected = vec![
             (&b"kty"[..], "OKP".to_string()),
             (b"crv", "X25519".into()),

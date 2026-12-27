@@ -80,7 +80,9 @@ fn control_argv_key_reads_every_entry() {
 
 #[test]
 fn control_json_key_may_name_a_member() {
-    let v = reads("const k: any = JSON.parse(process.argv[2]); const x: any = Cache.get(k.uri); console.log(x.p);");
+    let v = reads(
+        "const k: any = JSON.parse(process.argv[2]); const x: any = Cache.get(k.uri); console.log(x.p);",
+    );
     assert!(
         v.contains(&"B".into()) && v.len() > 2,
         "control: a JSON string may be constructor: {v:?}"

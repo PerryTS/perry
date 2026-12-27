@@ -4,10 +4,10 @@ pub(crate) use crate::byte_cell_support::shared_access::copy_lane as copy_shared
 #[cfg(test)]
 pub(crate) use crate::byte_cell_support::test_typed_array_registry_probe_count;
 pub(crate) use crate::byte_cell_support::{
-    arena_payload_has_gc_type, classify_element_read_receiver, data_ptr_mut, element_kind,
-    element_length, invalidate_caches_in_range, jsvalue_to_f64, jsvalue_to_uint8, owning_u32_addr,
-    throw_range_error, throw_type_error, type_for_kind, typed_array_has_shared_backing,
-    ElementReadReceiver, TypedArrayCell,
+    ElementReadReceiver, TypedArrayCell, arena_payload_has_gc_type, classify_element_read_receiver,
+    data_ptr_mut, element_kind, element_length, invalidate_caches_in_range, jsvalue_to_f64,
+    jsvalue_to_uint8, owning_u32_addr, throw_range_error, throw_type_error, type_for_kind,
+    typed_array_has_shared_backing,
 };
 pub use crate::byte_cell_support::{
     class_id_for_kind, clean_ta_ptr, elem_size_for_kind, is_offheap_sidetable_alloc, kind_for_name,
@@ -19,11 +19,11 @@ use crate::feature_hooks::Hook;
 pub use crate::typedarray::TypedArrayHeader;
 pub use crate::typedarray::{
     CLASS_ID_BIGINT64_ARRAY, CLASS_ID_BIGUINT64_ARRAY, CLASS_ID_FLOAT16_ARRAY,
-    CLASS_ID_FLOAT32_ARRAY, CLASS_ID_FLOAT64_ARRAY, CLASS_ID_INT16_ARRAY, CLASS_ID_INT32_ARRAY,
-    CLASS_ID_INT8_ARRAY, CLASS_ID_UINT16_ARRAY, CLASS_ID_UINT32_ARRAY, CLASS_ID_UINT8_ARRAY,
-    CLASS_ID_UINT8_CLAMPED_ARRAY, KIND_BIGINT64, KIND_BIGUINT64, KIND_FLOAT16, KIND_FLOAT32,
-    KIND_FLOAT64, KIND_INT16, KIND_INT32, KIND_INT8, KIND_UINT16, KIND_UINT32, KIND_UINT8,
-    KIND_UINT8_CLAMPED,
+    CLASS_ID_FLOAT32_ARRAY, CLASS_ID_FLOAT64_ARRAY, CLASS_ID_INT8_ARRAY, CLASS_ID_INT16_ARRAY,
+    CLASS_ID_INT32_ARRAY, CLASS_ID_UINT8_ARRAY, CLASS_ID_UINT8_CLAMPED_ARRAY,
+    CLASS_ID_UINT16_ARRAY, CLASS_ID_UINT32_ARRAY, KIND_BIGINT64, KIND_BIGUINT64, KIND_FLOAT16,
+    KIND_FLOAT32, KIND_FLOAT64, KIND_INT8, KIND_INT16, KIND_INT32, KIND_UINT8, KIND_UINT8_CLAMPED,
+    KIND_UINT16, KIND_UINT32,
 };
 static COERCE_FOR_KIND: Hook<fn(u8, f64) -> f64> = Hook::empty();
 pub(crate) fn coerce_for_kind(dst_kind: u8, raw: f64) -> f64 {

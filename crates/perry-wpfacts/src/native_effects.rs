@@ -142,9 +142,11 @@ mod tests {
         assert!(matches!(calls.1, RealmOperand::Slot(s) if s.root == RealmSlotRoot::Arg(1)));
         assert_eq!(calls.2.len(), 3);
         // An undeclared native carries nothing: unknown code.
-        assert!(super::realm()
-            .iter()
-            .any(|e| e.facts.contains("\"body\"") && e.effects.is_empty()));
+        assert!(
+            super::realm()
+                .iter()
+                .any(|e| e.facts.contains("\"body\"") && e.effects.is_empty())
+        );
     }
 
     #[test]

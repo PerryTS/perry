@@ -81,7 +81,7 @@ mod class_definition;
 
 /// The parts of a callee, a receiver and an assignment target.
 mod references;
-pub use references::{assigned_exports, set_imported_names, ImportedName};
+pub use references::{ImportedName, assigned_exports, set_imported_names};
 pub(crate) use references::{is_check_of_object, scan_module};
 
 /// Visit the operands of `expr` in evaluation order.
@@ -369,15 +369,18 @@ mod tests {
         };
         let (mut next_id, mut hoisted) = (100, Vec::new());
         hoist(&mut spread_call, &mut next_id, &mut hoisted);
-        let [Stmt::Let {
-            id: 100,
-            init: Some(Expr::ArraySpread(copy)),
-            ..
-        }, Stmt::Let {
-            id: 101,
-            init: Some(Expr::Call { .. }),
-            ..
-        }] = hoisted.as_slice()
+        let [
+            Stmt::Let {
+                id: 100,
+                init: Some(Expr::ArraySpread(copy)),
+                ..
+            },
+            Stmt::Let {
+                id: 101,
+                init: Some(Expr::Call { .. }),
+                ..
+            },
+        ] = hoisted.as_slice()
         else {
             panic!("{hoisted:?}");
         };

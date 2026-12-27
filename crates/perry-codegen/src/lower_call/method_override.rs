@@ -7,12 +7,12 @@
 //! body.
 
 use crate::expr::{
-    emit_typed_feedback_register_site, i32_bool_to_nanbox, i32_to_nanbox, FnCtx,
-    TypedFeedbackContract, TypedFeedbackKind,
+    FnCtx, TypedFeedbackContract, TypedFeedbackKind, emit_typed_feedback_register_site,
+    i32_bool_to_nanbox, i32_to_nanbox,
 };
 use crate::nanbox::double_literal;
 use crate::native_value::LoweredValue;
-use crate::types::{DOUBLE, I1, I32, I64, I8};
+use crate::types::{DOUBLE, I1, I8, I32, I64};
 
 use super::direct_method_guard::{
     class_chain_may_declare_method_field, emit_inline_direct_method_shape_guard, family_clone_word,

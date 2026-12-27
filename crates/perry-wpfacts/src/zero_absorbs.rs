@@ -22,8 +22,8 @@
 //! Exported in check mode only (`FactsConfig::verify_facts`): nothing else
 //! reads it, so a normal build's facts do not change.
 use crate::bindings::ModuleBindings;
-use crate::model::{NodeId, NO_NODE};
 use crate::r#gen::Gen;
+use crate::model::{NO_NODE, NodeId};
 use perry_hir::{BinaryOp, Expr};
 
 /// One `+`, `-` or `*` operation: its operand and result nodes.

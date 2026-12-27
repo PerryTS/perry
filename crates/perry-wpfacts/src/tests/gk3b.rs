@@ -88,7 +88,9 @@ fn gk3b_red_getter_param_key() {
 /// RED: a data descriptor under an unknown String key.
 #[test]
 fn gk3b_red_value_unknown_key() {
-    let src = program("Object.defineProperty(g, String(process.argv[2]), { value: A, configurable: true, writable: true });");
+    let src = program(
+        "Object.defineProperty(g, String(process.argv[2]), { value: A, configurable: true, writable: true });",
+    );
     let (v, dump) = verdict(&src, "v", "/*A*/");
     assert!(proven(&v), "n.v proven, got {v:?}\n{dump}");
 }
@@ -153,7 +155,10 @@ fn gk3b_keep_old_path() {
     ] {
         let src = program(define);
         let (v, dump) = verdict(&src, "v", "/*A*/");
-        assert!(!proven(&v), "{define}: n escapes as before, got {v:?}\n{dump}");
+        assert!(
+            !proven(&v),
+            "{define}: n escapes as before, got {v:?}\n{dump}"
+        );
     }
 }
 

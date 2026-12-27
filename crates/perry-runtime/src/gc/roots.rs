@@ -4,7 +4,7 @@ use std::any::Any;
 mod diagnostic;
 mod mutable_slot;
 mod rooted_values;
-pub(super) use mutable_slot::{mark_mutable_slot, MutableRootSlot, MutableRootSlotKind};
+pub(super) use mutable_slot::{MutableRootSlot, MutableRootSlotKind, mark_mutable_slot};
 mod runtime_handles;
 mod scan_mode;
 mod scanner_shims;
@@ -32,6 +32,7 @@ pub use rooted_values::RootedValues;
 #[cfg(test)]
 pub(crate) use runtime_handles::RawArgsSabotage;
 pub(crate) use runtime_handles::RootedArgs;
+pub use runtime_handles::{RuntimeHandle, RuntimeHandleScope};
 pub(super) use runtime_handles::{
     new_runtime_handle_root_scan_state, scan_runtime_handle_roots_mut,
     scan_runtime_handle_roots_mut_step,
@@ -40,7 +41,6 @@ pub(crate) use runtime_handles::{
     new_target_save_pop_top, new_target_save_push, runtime_handle_nanbox,
     runtime_handle_stack_hot_addr, runtime_handle_stack_len, runtime_handle_stack_restore_to,
 };
-pub use runtime_handles::{RuntimeHandle, RuntimeHandleScope};
 pub use scanner_shims::{
     async_context_mutable_root_scanner, async_context_root_scanner,
     async_hooks_mutable_root_scanner, async_hooks_root_scanner, concat_memo_mutable_root_scanner,
@@ -58,16 +58,16 @@ pub(crate) use stack_roots::with_stack_roots;
 // whole surface is re-exported here — same shape, and same `allow`, as the
 // `shadow_stack` re-exports below.
 #[cfg(test)]
-pub(crate) use scan_mode::set_conservative_stack_scan_override;
-#[cfg(test)]
 pub(crate) use scan_mode::ConservativeScanEffectiveTestGuard;
+#[cfg(test)]
+pub(crate) use scan_mode::set_conservative_stack_scan_override;
 #[allow(unused_imports)]
 pub(crate) use scan_mode::{
-    collection_point_is_precise, conservative_scan_is_effective, conservative_stack_scan_decision,
-    conservative_stack_scan_decision_for, conservative_stack_scan_mode,
-    conservative_stack_scan_mode_from_value, resolve_conservative_stack_scan_mode,
-    ConservativeStackScanDecision, ConservativeStackScanMode, ManualGcScanGuard,
-    CONSERVATIVE_STACK_SCAN_OVERRIDE,
+    CONSERVATIVE_STACK_SCAN_OVERRIDE, ConservativeStackScanDecision, ConservativeStackScanMode,
+    ManualGcScanGuard, collection_point_is_precise, conservative_scan_is_effective,
+    conservative_stack_scan_decision, conservative_stack_scan_decision_for,
+    conservative_stack_scan_mode, conservative_stack_scan_mode_from_value,
+    resolve_conservative_stack_scan_mode,
 };
 #[cfg(any(test, not(perry_native_stack_maps)))]
 pub(crate) use shadow_stack::shadow_stack_has_active_frame;
@@ -77,18 +77,18 @@ pub(crate) fn shadow_stack_has_active_frame() -> bool {
 }
 #[allow(unused_imports)]
 #[cfg(any(test, not(perry_native_stack_maps)))]
-pub(crate) use shadow_layout::{ShadowEntry, SLOT_ACTIVE, SLOT_PTR_MASK};
+pub(crate) use shadow_layout::{SLOT_ACTIVE, SLOT_PTR_MASK, ShadowEntry};
 // ABI layout is also exported to compiler contract consumers.
 #[allow(unused_imports)]
 pub use shadow_layout::{
-    ShadowStackState, SHADOW_ENTRY_META_OFFSET, SHADOW_ENTRY_SIZE, SHADOW_SLOT_ACTIVE_BIT,
-    SHADOW_STACK_GROW_RESERVE, SHADOW_STACK_HEADER_SLOTS, SHADOW_STATE_CAP_OFFSET,
-    SHADOW_STATE_FRAME_TOP_OFFSET, SHADOW_STATE_LEN_OFFSET, SHADOW_STATE_PTR_OFFSET,
+    SHADOW_ENTRY_META_OFFSET, SHADOW_ENTRY_SIZE, SHADOW_SLOT_ACTIVE_BIT, SHADOW_STACK_GROW_RESERVE,
+    SHADOW_STACK_HEADER_SLOTS, SHADOW_STATE_CAP_OFFSET, SHADOW_STATE_FRAME_TOP_OFFSET,
+    SHADOW_STATE_LEN_OFFSET, SHADOW_STATE_PTR_OFFSET, ShadowStackState,
 };
 #[cfg(any(test, not(perry_native_stack_maps)))]
-pub(crate) use shadow_stack::bound_slot_meta;
-#[cfg(any(test, not(perry_native_stack_maps)))]
 pub(crate) use shadow_stack::SHADOW;
+#[cfg(any(test, not(perry_native_stack_maps)))]
+pub(crate) use shadow_stack::bound_slot_meta;
 #[cfg(any(test, not(perry_native_stack_maps)))]
 pub(crate) use shadow_stack::{frame_root_restore, frame_root_savepoint};
 // Only the WASI exception handlers name the savepoint type.
@@ -835,16 +835,16 @@ pub(super) fn mark_stack_roots_unchecked(
     #[repr(C, align(16))]
     struct JmpBufWords([u64; 32]);
     let mut jmp_buf = JmpBufWords([0u64; 32]); // oversized for safety
-                                               // The ONE remaining raw `setjmp` call in Rust code, and the one place
-                                               // it is sound (#9305): this buffer is never a `longjmp` target — the
-                                               // call is a register-spilling trick (setjmp dumps the callee-saved
-                                               // registers into the buffer for the conservative scan below) and
-                                               // returns exactly once, so LLVM's single-return assumption holds.
-                                               // Every jmp_buf that CAN be longjmp'd to (WASI only) is armed through
-                                               // the C trampoline `perry_sjlj_try` instead — never add a raw
-                                               // `setjmp` whose buffer reaches `js_throw`.
-                                               // WASI: wasm keeps no machine registers in linear memory, so there is
-                                               // nothing to spill (and no `setjmp` without the EH proposal, #11378).
+    // The ONE remaining raw `setjmp` call in Rust code, and the one place
+    // it is sound (#9305): this buffer is never a `longjmp` target — the
+    // call is a register-spilling trick (setjmp dumps the callee-saved
+    // registers into the buffer for the conservative scan below) and
+    // returns exactly once, so LLVM's single-return assumption holds.
+    // Every jmp_buf that CAN be longjmp'd to (WASI only) is armed through
+    // the C trampoline `perry_sjlj_try` instead — never add a raw
+    // `setjmp` whose buffer reaches `js_throw`.
+    // WASI: wasm keeps no machine registers in linear memory, so there is
+    // nothing to spill (and no `setjmp` without the EH proposal, #11378).
     #[cfg(not(target_os = "wasi"))]
     unsafe {
         crate::ffi::setjmp::setjmp(jmp_buf.0.as_mut_ptr() as *mut std::os::raw::c_int);

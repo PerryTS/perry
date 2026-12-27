@@ -8,7 +8,7 @@
 //! per-type module, so adding a type touches only its own file plus the two
 //! `match` arms below.
 
-use super::{temporal_value_ref, TemporalValue};
+use super::{TemporalValue, temporal_value_ref};
 use crate::value::JSValue;
 
 // ---- argument coercion ----------------------------------------------------

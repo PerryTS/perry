@@ -4,8 +4,8 @@
 
 use super::*;
 use crate::string::{
-    init_string_header, json_output_storage_alloc, string_storage_alloc,
-    JSON_MALLOC_OUTPUT_THRESHOLD, STRING_FLAG_JSON_ESCAPE_FREE,
+    JSON_MALLOC_OUTPUT_THRESHOLD, STRING_FLAG_JSON_ESCAPE_FREE, init_string_header,
+    json_output_storage_alloc, string_storage_alloc,
 };
 
 const MAX_FIELDS: usize = 4;
@@ -181,7 +181,7 @@ pub(super) unsafe fn scalar_piece(bits: u64) -> Option<Piece> {
     }
     match bits & crate::value::TAG_MASK {
         _ if crate::value::is_string_bits(bits) => {
-            return string_piece(crate::value::flat_string_bits(bits))
+            return string_piece(crate::value::flat_string_bits(bits));
         }
         POINTER_TAG | BIGINT_TAG | crate::value::HANDLE_TAG => return None,
         _ => {}

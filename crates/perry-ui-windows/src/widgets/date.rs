@@ -3,13 +3,13 @@
 
 use crate::wide::to_wide;
 use perry_ui::js;
-use windows::core::PCWSTR;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Controls::{InitCommonControlsEx, ICC_DATE_CLASSES, INITCOMMONCONTROLSEX};
+use windows::Win32::UI::Controls::{ICC_DATE_CLASSES, INITCOMMONCONTROLSEX, InitCommonControlsEx};
 use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::PCWSTR;
 
-use super::{action, alloc_control_id, register_widget, WidgetKind};
+use super::{WidgetKind, action, alloc_control_id, register_widget};
 
 /// A month of days.
 pub mod calendar {

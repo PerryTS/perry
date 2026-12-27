@@ -39,8 +39,8 @@
 
 use super::*;
 use crate::weakref::{
-    js_finreg_register, js_finreg_unregister, js_weakref_deref, CLASS_ID_FINALIZATION_REGISTRY,
-    CLASS_ID_WEAKMAP, CLASS_ID_WEAKREF, CLASS_ID_WEAKSET,
+    CLASS_ID_FINALIZATION_REGISTRY, CLASS_ID_WEAKMAP, CLASS_ID_WEAKREF, CLASS_ID_WEAKSET,
+    js_finreg_register, js_finreg_unregister, js_weakref_deref,
 };
 
 /// Dynamic-dispatch entry point for weak-wrapper method calls (issues

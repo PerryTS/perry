@@ -1,7 +1,7 @@
 //! A construction inlined while another one is being scalar-replaced has its
 //! own heap `this`: its field definitions are stored on that instance, not
 //! looked up among the outer binding's field slots.
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 
 fn go_body(source: &str) -> String {
     let ast = perry_parser::parse_typescript(source, "nested_new.ts").unwrap();

@@ -56,7 +56,8 @@ fn registered_native_statics_named_bind_keep_native_routing() {
         "#,
     );
     assert!(
-        debug.contains("class_name: Some(\"AsyncLocalStorage\")") && debug.contains("method: \"bind\""),
+        debug.contains("class_name: Some(\"AsyncLocalStorage\")")
+            && debug.contains("method: \"bind\""),
         "`AsyncLocalStorage.bind` is a registered native static and must stay a NativeMethodCall: {debug}"
     );
 }

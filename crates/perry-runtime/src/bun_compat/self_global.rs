@@ -1,9 +1,9 @@
 //! Bun's replaceable `self` accessor (#10306). The platform hook runs before
 //! every module, but must never undo a user's assignment or deletion.
 
-use crate::closure::{js_closure_alloc, ClosureHeader};
+use crate::closure::{ClosureHeader, js_closure_alloc};
 use crate::object::{AccessorDescriptor, ObjectHeader, PropertyAttrs};
-use crate::value::{js_nanbox_pointer, JSValue};
+use crate::value::{JSValue, js_nanbox_pointer};
 
 mod installed_tls {
     type Value = std::cell::Cell<bool>;
@@ -143,18 +143,21 @@ mod tests {
 
         // The once guard belongs to the realm, not the process-wide platform
         // flag. A second thread must install its own alias after this one did.
-        assert!(std::thread::spawn(|| {
-            super::super::js_set_bun_platform();
-            let _no_move = crate::gc::GcSuppressScope::new();
-            let global_value = crate::object::js_get_global_this();
-            let global = JSValue::from_bits(global_value.to_bits())
-                .as_pointer::<ObjectHeader>()
-                .cast_mut();
-            let key = crate::string::js_string_from_bytes(b"self".as_ptr(), 4);
-            crate::object::js_object_get_field_by_name(global, key).bits() == global_value.to_bits()
-        })
-        .join()
-        .unwrap());
+        assert!(
+            std::thread::spawn(|| {
+                super::super::js_set_bun_platform();
+                let _no_move = crate::gc::GcSuppressScope::new();
+                let global_value = crate::object::js_get_global_this();
+                let global = JSValue::from_bits(global_value.to_bits())
+                    .as_pointer::<ObjectHeader>()
+                    .cast_mut();
+                let key = crate::string::js_string_from_bytes(b"self".as_ptr(), 4);
+                crate::object::js_object_get_field_by_name(global, key).bits()
+                    == global_value.to_bits()
+            })
+            .join()
+            .unwrap()
+        );
         super::super::platform::reset_bun_platform_for_test();
     }
 }

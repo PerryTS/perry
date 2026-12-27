@@ -174,13 +174,13 @@ fn older_ciphers(list: &str) -> Result<CodePoints, Refusal> {
                 return Err((
                     Some("ERR_FEATURE_UNAVAILABLE_ON_PLATFORM"),
                     format!("Perry does not support the security level {level} of \"ciphers\""),
-                ))
+                ));
             }
             Some(_) => {
                 return Err((
                     Some("ERR_SSL_INVALID_COMMAND"),
                     "error:0A000118:SSL routines::invalid command".into(),
-                ))
+                ));
             }
         }
     }

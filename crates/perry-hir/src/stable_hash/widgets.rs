@@ -1,8 +1,8 @@
 //! `SH` impls for the widget tree (perry/ui declarative widgets).
 //! Split out of `stable_hash.rs` (no behavior change).
 
-use super::primitives::{tag, SH};
 use super::StableHasher;
+use super::primitives::{SH, tag};
 use crate::ir::*;
 
 // --- Widget tree -----------------------------------------------------------

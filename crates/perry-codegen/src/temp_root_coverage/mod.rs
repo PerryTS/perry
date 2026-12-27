@@ -24,12 +24,12 @@
 //! lowering-independent — so each test runs **unpinned under both lowerings**
 //! rather than picking one.
 
-use crate::testing::temp_slots::{
-    assert_no_temp_rooting, assert_rooted_across, first_call_result, slot_holding, slot_traffic,
-    SlotEvent,
-};
 use crate::testing::NativeRootsPin;
-use crate::{compile_module, AppMetadata, CompileOptions};
+use crate::testing::temp_slots::{
+    SlotEvent, assert_no_temp_rooting, assert_rooted_across, first_call_result, slot_holding,
+    slot_traffic,
+};
+use crate::{AppMetadata, CompileOptions, compile_module};
 use perry_hir::{Expr, Module, ModuleInitKind, Stmt};
 
 mod builtin_ctor;

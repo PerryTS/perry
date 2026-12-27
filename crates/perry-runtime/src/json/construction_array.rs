@@ -1,6 +1,6 @@
 //! An unpublished array under the parser's existing GC suppression window.
 //! Aggregate layout facts in native state; install the final facts once.
-use crate::{array::ArrayHeader, JSValue};
+use crate::{JSValue, array::ArrayHeader};
 
 pub(super) struct ConstructionArray {
     ptr: *mut ArrayHeader,

@@ -15,7 +15,7 @@
 //! then served by unwrapping the backing cell via [`subclass_backing_promise`]
 //! at the runtime dispatch points.
 
-use crate::object::{js_object_get_field_by_name_f64, js_object_set_field_by_name, ObjectHeader};
+use crate::object::{ObjectHeader, js_object_get_field_by_name_f64, js_object_set_field_by_name};
 use crate::value::{JSValue, POINTER_MASK};
 
 use super::Promise;

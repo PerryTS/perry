@@ -726,7 +726,7 @@ pub(crate) fn throw_object_to_locale_string_nullish_receiver() -> ! {
 /// answer come here (`try_namespace_member_call`), and the module's dispatcher
 /// answers a name it does not know with `undefined`.
 unsafe fn member_get_code(recv: f64, name: &[u8]) -> Option<super::method_call::ReadCode> {
-    use super::method_call::{member_read_code, ReadCode};
+    use super::method_call::{ReadCode, member_read_code};
     if class_holder::is_non_property_member_name(name) {
         return None;
     }
@@ -2750,19 +2750,21 @@ mod receiver_repr_guard_tests {
             assert!(gc_pointer_and_type_from_value(1.25).is_none());
             let scope = crate::gc::RuntimeHandleScope::new();
             let object = scope.root_nanbox_f64(1.25);
-            assert!(primitive_methods::dispatch_primitive(
-                &scope,
-                &object,
-                &[],
-                1.25,
-                &class_holder::MethodKey::bytes(b"receiver_repr_miss"),
-                "receiver_repr_miss",
-                std::ptr::null(),
-                0,
-                std::ptr::null(),
-                0,
-            )
-            .is_none());
+            assert!(
+                primitive_methods::dispatch_primitive(
+                    &scope,
+                    &object,
+                    &[],
+                    1.25,
+                    &class_holder::MethodKey::bytes(b"receiver_repr_miss"),
+                    "receiver_repr_miss",
+                    std::ptr::null(),
+                    0,
+                    std::ptr::null(),
+                    0,
+                )
+                .is_none()
+            );
         }
         assert_eq!(
             crate::object::prototype_chain::object_static_prototype(1),

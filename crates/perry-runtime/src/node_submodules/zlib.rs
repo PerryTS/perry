@@ -52,11 +52,7 @@ pub extern "C" fn js_zlib_resolve_level(opts: f64) -> i32 {
         crate::fs::validate::throw_range_error_with_code(&message);
     }
 
-    if level < 0 {
-        DEFAULT_LEVEL
-    } else {
-        level
-    }
+    if level < 0 { DEFAULT_LEVEL } else { level }
 }
 
 /// Validate the `level`/`strategy` arguments to a zlib stream's
@@ -108,11 +104,7 @@ pub extern "C" fn js_zlib_validate_params(level: f64, strategy: f64) -> i32 {
         crate::fs::validate::throw_range_error_with_code(&message);
     }
 
-    if level_i < 0 {
-        DEFAULT_LEVEL
-    } else {
-        level_i
-    }
+    if level_i < 0 { DEFAULT_LEVEL } else { level_i }
 }
 
 /// Read an options-object field by name as a raw NaN-boxed `f64`. Returns the

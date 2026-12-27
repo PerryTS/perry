@@ -24,8 +24,8 @@
 use std::sync::RwLock;
 
 use crate::layout_ordinals::StaticWord;
-use crate::read_log::{hash_of, note, Query};
-use crate::types::{DOUBLE, I1, I32, I64, I8, PTR};
+use crate::read_log::{Query, hash_of, note};
+use crate::types::{DOUBLE, I1, I8, I32, I64, PTR};
 
 static PROGRAM_PROTO_CENSUS: RwLock<Option<perry_hir::ProtoCensus>> = RwLock::new(None);
 

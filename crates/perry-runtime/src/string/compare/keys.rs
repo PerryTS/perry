@@ -139,7 +139,7 @@ unsafe fn growing_key_bytes<'a>(key: crate::JSValue) -> Option<&'a [u8]> {
 mod tests_sso_helpers {
     use super::*;
     use crate::value::SHORT_STRING_MAX_LEN;
-    use crate::{js_string_from_bytes, JSValue};
+    use crate::{JSValue, js_string_from_bytes};
 
     /// #1781: a STRING_TAG heap key and a SHORT_STRING_TAG inline key
     /// with the same bytes must both match an incoming heap key.

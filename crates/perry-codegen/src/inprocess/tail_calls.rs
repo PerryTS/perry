@@ -27,7 +27,7 @@
 //! borrows it for the call, [`BORROWING_HELPERS`]) keeps its calls: the
 //! callee could reach the freed frame.
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use inkwell::memory_buffer::MemoryBuffer;
 use inkwell::module::Module;
 use inkwell::values::AsValueRef;

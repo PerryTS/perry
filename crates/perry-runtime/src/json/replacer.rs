@@ -9,7 +9,7 @@
 //!   `js_json_stringify_full`
 
 use super::*;
-use crate::{js_string_from_bytes, JSValue, StringHeader};
+use crate::{JSValue, StringHeader, js_string_from_bytes};
 use std::fmt::Write as FmtWrite;
 
 // ─── JSON.stringify with replacer ────────────────────────────────────────────

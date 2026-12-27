@@ -13,8 +13,8 @@ mod string_truthy_tests;
 use anyhow::Result;
 use perry_hir::{Expr, LogicalOp};
 
-use crate::expr::{lower_expr, lower_expr_value, FnCtx};
-use crate::native_value::{materialize_js_value, MaterializationReason, NativeRep};
+use crate::expr::{FnCtx, lower_expr, lower_expr_value};
+use crate::native_value::{MaterializationReason, NativeRep, materialize_js_value};
 use crate::type_analysis::{
     expr_may_return_boxed_value_from_raw_f64_fallback, is_bool_expr, is_numeric_expr,
 };

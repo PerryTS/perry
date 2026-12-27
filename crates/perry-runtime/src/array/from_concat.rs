@@ -7,8 +7,8 @@
 //! sources, callability checks, `Symbol.isConcatSpreadable`) on top of them.
 use super::generic::to_object;
 use super::{
-    clean_arr_ptr, js_array_alloc, js_array_clone, js_array_is_array, js_array_push_f64,
-    js_array_set_f64_extend, ArrayHeader,
+    ArrayHeader, clean_arr_ptr, js_array_alloc, js_array_clone, js_array_is_array,
+    js_array_push_f64, js_array_set_f64_extend,
 };
 use crate::closure::ClosureHeader;
 use crate::gc::{RuntimeHandle, RuntimeHandleScope};

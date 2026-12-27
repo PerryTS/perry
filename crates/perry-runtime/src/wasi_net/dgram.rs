@@ -48,7 +48,7 @@ use std::os::fd::AsRawFd;
 use std::sync::Arc;
 
 use crate::async_context::AsyncContextSnapshot;
-use crate::turnloop_net::{errors, NodeError};
+use crate::turnloop_net::{NodeError, errors};
 
 const RECV_CAP: usize = 65536;
 /// Datagrams taken from one socket per pump, so a flooded socket cannot hold

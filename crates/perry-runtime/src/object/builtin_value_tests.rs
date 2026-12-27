@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::closure::{call_value, plain_call_receiver};
-use crate::value::{js_nanbox_string, JSValue};
+use crate::value::{JSValue, js_nanbox_string};
 
 fn builtin(name: &str) -> f64 {
     js_get_global_this_builtin_value(name.as_ptr(), name.len())

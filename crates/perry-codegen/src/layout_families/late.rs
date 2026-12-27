@@ -36,7 +36,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use perry_hir::{Expr, Module as HirModule, Stmt};
 
-use super::{explain, visit_stmt, visit_stmts, FamilyKey, RawFamily};
+use super::{FamilyKey, RawFamily, explain, visit_stmt, visit_stmts};
 
 /// Keys a family's layout may hold beyond its constructor keys
 /// (`PERRY_LAYOUT_LATE_BUDGET` overrides it for measurement; 0 = none).

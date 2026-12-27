@@ -357,8 +357,10 @@ fn a_field_of_one_class_is_a_proven_receiver() {
         assert!(b.field_receiver_elisions("step") > 0, "{}", b.elisions);
         let ir = b.ir("main");
         assert_no_probe(&ir, "perry_method_main_ts__Sched__step");
-        assert!(body(&ir, "perry_method_main_ts__Sched__step")
-            .contains("call double @perry_method_main_ts__Task__run("));
+        assert!(
+            body(&ir, "perry_method_main_ts__Sched__step")
+                .contains("call double @perry_method_main_ts__Task__run(")
+        );
     }
 }
 

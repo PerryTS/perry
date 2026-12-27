@@ -60,7 +60,9 @@ fn compile_and_run(dir: &Path, source: &str) -> String {
         if start.elapsed() > timeout {
             let _ = child.kill();
             let _ = child.wait();
-            panic!("compiled binary did not exit within {timeout:?} — regex compile-cache likely regressed");
+            panic!(
+                "compiled binary did not exit within {timeout:?} — regex compile-cache likely regressed"
+            );
         }
         std::thread::sleep(Duration::from_millis(20));
     };

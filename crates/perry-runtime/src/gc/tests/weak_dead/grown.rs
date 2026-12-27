@@ -120,11 +120,7 @@ unsafe fn seen(holder: Holder, source: usize, grown: usize, value: &[u8]) -> See
         }
         _ => true,
     };
-    if answers {
-        Seen::Array
-    } else {
-        Seen::Other
-    }
+    if answers { Seen::Array } else { Seen::Other }
 }
 
 /// One row: a weak holder of a small young array that then grew into a young
@@ -262,7 +258,9 @@ fn a_minor_that_judges_the_stub_leaves_a_tenured_weakref_on_it() {
     for promote in [false, true] {
         for lives in [false, true] {
             let (result, stub_is_a_cell) = tenured_weakref(lives, promote, true);
-            eprintln!("PROBE tenured twin promote={promote} lives={lives}: {result:?} stub_is_a_cell={stub_is_a_cell}");
+            eprintln!(
+                "PROBE tenured twin promote={promote} lives={lives}: {result:?} stub_is_a_cell={stub_is_a_cell}"
+            );
             assert_eq!(result, Seen::Stub, "promote={promote} lives={lives}");
         }
     }

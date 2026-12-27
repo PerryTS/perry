@@ -1,8 +1,8 @@
 use crate::closure::{
-    js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64, ClosureHeader,
+    ClosureHeader, js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64,
 };
 use crate::object::native_this_alias::on_client_request;
-use crate::object::property_ops::primitive_base::{put_on_primitive, PrimitiveBase};
+use crate::object::property_ops::primitive_base::{PrimitiveBase, put_on_primitive};
 use crate::value::JSValue;
 
 #[path = "node_stream_event_emitter_shape.rs"]
@@ -682,11 +682,7 @@ fn is_array_value(value: f64) -> bool {
 
 fn number_of(value: f64) -> f64 {
     let js = JSValue::from_bits(value.to_bits());
-    if js.is_number() {
-        value
-    } else {
-        f64::NAN
-    }
+    if js.is_number() { value } else { f64::NAN }
 }
 
 /// `{ __proto__: null }`, node's empty `_events`, born with its first
@@ -734,7 +730,7 @@ pub extern "C" fn js_node_http_response_enter_shape_mode(response: f64) {
 
 /// Read the same symbol that a program can obtain from an emitter.
 pub(super) fn keeps_removed_keys(target: f64) -> bool {
-    use crate::object::runtime_layouts::{runtime_symbol_value, NP_SYMBOL_SHAPE_MODE};
+    use crate::object::runtime_layouts::{NP_SYMBOL_SHAPE_MODE, runtime_symbol_value};
     let scope = crate::gc::RuntimeHandleScope::new();
     let target = scope.root_nanbox_f64(target);
     let key = runtime_symbol_value(&NP_SYMBOL_SHAPE_MODE);
@@ -744,7 +740,7 @@ pub(super) fn keeps_removed_keys(target: f64) -> bool {
 
 pub(crate) fn set_shape_mode(target: f64, on: bool) {
     use crate::object::runtime_layouts::{
-        emitter_slot, runtime_symbol_value, EVENT_EMITTER, NP_SYMBOL_SHAPE_MODE,
+        EVENT_EMITTER, NP_SYMBOL_SHAPE_MODE, emitter_slot, runtime_symbol_value,
     };
     use crate::object::slot_value::{Bool, LayoutKey, SlotValue};
     let value: <EVENT_EMITTER::NP_SYMBOL_SHAPE_MODE as LayoutKey>::Value = Bool(on);
@@ -1045,7 +1041,7 @@ fn once_wrap(target: f64, event: f64, listener: f64) -> f64 {
     // is re-stamped for it, so a read whose site saw a bag-less listener in
     // the same list still finds the wrapper's `listener`.
     use crate::object::runtime_layouts as rl;
-    use crate::object::slot_value::{init_key, Arg, Num, Str};
+    use crate::object::slot_value::{Arg, Num, Str, init_key};
     use rl::STREAM_ONCE_WRAPPER as layout;
     // The listener and wrapper handles span the allocation. Each typed
     // initialization uses the same nonallocating field-store funnel.
@@ -2130,7 +2126,7 @@ fn write_capture(
     target: f64,
     value: <crate::object::runtime_layouts::EVENT_EMITTER::NP_SYMBOL_K_CAPTURE as crate::object::slot_value::LayoutKey>::Value,
 ) {
-    use crate::object::runtime_layouts::{emitter_slot, runtime_symbol_value, NP_SYMBOL_K_CAPTURE};
+    use crate::object::runtime_layouts::{NP_SYMBOL_K_CAPTURE, emitter_slot, runtime_symbol_value};
     use crate::object::slot_value::SlotValue;
     let value = value.bits();
     if create_emitter_slot(target, emitter_slot::CAPTURE, value)
@@ -2205,7 +2201,7 @@ pub(crate) fn init_event_emitter_capture(target: f64, options: f64) {
 }
 
 fn capture_rejections_enabled(target: f64) -> bool {
-    use crate::object::runtime_layouts::{runtime_symbol_value, NP_SYMBOL_K_CAPTURE};
+    use crate::object::runtime_layouts::{NP_SYMBOL_K_CAPTURE, runtime_symbol_value};
     let scope = crate::gc::RuntimeHandleScope::new();
     let target = scope.root_nanbox_f64(target);
     let key = runtime_symbol_value(&NP_SYMBOL_K_CAPTURE);
@@ -2279,4 +2275,4 @@ mod listener_array;
 
 #[path = "node_stream_event_emitter/emit.rs"]
 mod emit;
-pub(crate) use emit::{emit_stream_event, emit_stream_event_rooted, RootedArgs};
+pub(crate) use emit::{RootedArgs, emit_stream_event, emit_stream_event_rooted};

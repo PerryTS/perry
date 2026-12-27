@@ -44,8 +44,8 @@
 
 #![cfg(target_os = "linux")]
 
-use futures_lite::future::block_on;
 use futures_lite::StreamExt;
+use futures_lite::future::block_on;
 use mpris_server::zbus;
 use perry_ffi::StringHeader;
 use std::collections::HashMap;

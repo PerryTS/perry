@@ -1,7 +1,7 @@
 //! The producers of growing strings.
 
 use super::*;
-use crate::value::{with_heap_ref_addr, JSValue, GROWING_STRING_TAG, SHORT_STRING_MAX_LEN};
+use crate::value::{GROWING_STRING_TAG, JSValue, SHORT_STRING_MAX_LEN, with_heap_ref_addr};
 
 /// `PERRY_GROWING_STRINGS=1`: `+` and the slices answer in the growing form
 /// wherever it can express the result, so an ordinary program or test suite

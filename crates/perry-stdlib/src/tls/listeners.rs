@@ -1,7 +1,7 @@
 //! EventEmitter operations shared by TLS servers and their local sockets.
 
 use super::*;
-use perry_runtime::closure::{call_value, JsThis};
+use perry_runtime::closure::{JsThis, call_value};
 use perry_runtime::gc::RuntimeHandleScope;
 use std::borrow::Cow;
 use std::sync::atomic::{AtomicBool, Ordering};

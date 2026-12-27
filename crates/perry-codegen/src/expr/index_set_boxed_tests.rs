@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use crate::codegen::{ElisionFacts, FactsArrRep, FactsElemRep, FactsRep, ProgramFactsView};
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 
 const SRC: &str = "export function storeFlag(a: any, i: number): void { a[i] = false; }\n\
                    export function storeAny(a: any, i: number, v: any): void { a[i] = v; }\n\

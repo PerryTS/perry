@@ -1,9 +1,9 @@
 //! P3 TCP resources own native transports independently of canonical streams.
 mod streams;
-use super::{slot::Slot, types::*, SocketError, SocketResult};
+use super::{SocketError, SocketResult, slot::Slot, types::*};
 use crate::sockets::{
-    tcp::{Family, TcpSocket as Native},
     WasiSockets, WasiSocketsCtxView,
+    tcp::{Family, TcpSocket as Native},
 };
 use futures_channel::oneshot;
 use wasmtime::component::{Access, Accessor, FutureReader, Resource, StreamReader};

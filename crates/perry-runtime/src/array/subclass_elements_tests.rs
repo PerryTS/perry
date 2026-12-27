@@ -2,9 +2,9 @@
 //! child exactly like `spill`: it must survive owner and meta evacuation, be
 //! rewritten to the moved inner array, and keep the inner array alive.
 use super::subclass_elements::{
-    elements_of, install_elements, set_elements_head, ArraySubclassRepresentationGuard,
+    ArraySubclassRepresentationGuard, elements_of, install_elements, set_elements_head,
 };
-use crate::object::{js_object_alloc, ObjectHeader};
+use crate::object::{ObjectHeader, js_object_alloc};
 
 const CLASS_ID_ARRAY: u32 = 0xFFFF_0024;
 
@@ -284,14 +284,18 @@ fn the_property_funnel_answers_indices_and_length_from_the_store() {
     assert!(!truthy(f64::from_bits(
         crate::object::js_object_get_field_by_name(dobj, key("enumerable")).bits()
     )));
-    assert!(crate::JSValue::from_bits(
-        crate::object::js_object_get_own_property_descriptor(recv(), key_value("0")).to_bits()
-    )
-    .is_undefined());
+    assert!(
+        crate::JSValue::from_bits(
+            crate::object::js_object_get_own_property_descriptor(recv(), key_value("0")).to_bits()
+        )
+        .is_undefined()
+    );
     // The shape never learned an index key.
-    assert!(!key_strings(crate::object::js_object_keys(obj()))
-        .iter()
-        .any(|k| k == "0" || k == "1" && false));
+    assert!(
+        !key_strings(crate::object::js_object_keys(obj()))
+            .iter()
+            .any(|k| k == "0" || k == "1" && false)
+    );
     assert!(!unsafe { elements_of(obj()) }.is_null());
 }
 

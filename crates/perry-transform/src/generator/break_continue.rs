@@ -298,7 +298,7 @@ pub fn body_contains_yield(stmts: &[Stmt]) -> bool {
             // so plain generators / async functions are unaffected. Mirrors the
             // four `Expr::Await` statement arms in `linearize.rs`.
             Stmt::Expr(Expr::Await(_, _)) if super::linearize::linearize_async_generator() => {
-                return true
+                return true;
             }
             Stmt::Let {
                 init: Some(Expr::Await(_, _)),
@@ -307,10 +307,10 @@ pub fn body_contains_yield(stmts: &[Stmt]) -> bool {
             Stmt::Return(Some(Expr::Await(_, _)), _)
                 if super::linearize::linearize_async_generator() =>
             {
-                return true
+                return true;
             }
             Stmt::Throw(Expr::Await(_, _)) if super::linearize::linearize_async_generator() => {
-                return true
+                return true;
             }
             Stmt::If {
                 then_branch,

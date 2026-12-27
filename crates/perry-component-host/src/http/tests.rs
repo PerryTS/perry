@@ -87,18 +87,19 @@ fn invoke(host: &mut Host, mode: u32) -> (Result<()>, Result<(), Error>, Vec<u8>
     (result, transport, peer.join().unwrap())
 }
 fn assert_empty(host: &mut Host) {
-    assert!(host
-        .live
-        .as_mut()
-        .unwrap()
-        .store
-        .data_mut()
-        .wasi
-        .as_mut()
-        .unwrap()
-        .view()
-        .table
-        .is_empty());
+    assert!(
+        host.live
+            .as_mut()
+            .unwrap()
+            .store
+            .data_mut()
+            .wasi
+            .as_mut()
+            .unwrap()
+            .view()
+            .table
+            .is_empty()
+    );
 }
 #[test]
 fn canonical_incoming_http_reuses_instance_and_streams_with_no_outbound_grants() {
@@ -139,11 +140,12 @@ fn canonical_incoming_http_retires_trapped_and_unset_response_instances() {
             assert!(bytes.starts_with(b"HTTP/1.1 500"));
             assert!(host.live.is_none());
             let (send, _) = oneshot::channel();
-            assert!(host
-                .handle_http(INTERFACE, empty_request(), send)
-                .unwrap_err()
-                .to_string()
-                .contains("disposed"));
+            assert!(
+                host.handle_http(INTERFACE, empty_request(), send)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("disposed")
+            );
         }
     });
 }
@@ -172,19 +174,21 @@ fn incoming_http_preflight_checks_signature_before_publishing_resources() {
     )
     .unwrap();
     let (send, receive) = oneshot::channel();
-    assert!(host
-        .handle_http("", empty_request(), send)
-        .unwrap_err()
-        .to_string()
-        .contains("signature"));
+    assert!(
+        host.handle_http("", empty_request(), send)
+            .unwrap_err()
+            .to_string()
+            .contains("signature")
+    );
     assert!(block_on(receive).is_err());
     assert_empty(&mut host);
     let (send, _) = oneshot::channel();
-    assert!(host
-        .handle_http(INTERFACE, empty_request(), send)
-        .unwrap_err()
-        .to_string()
-        .contains("missing selected"));
+    assert!(
+        host.handle_http(INTERFACE, empty_request(), send)
+            .unwrap_err()
+            .to_string()
+            .contains("missing selected")
+    );
     assert_empty(&mut host);
     host.call("", "handle", &[1.into()]).unwrap();
 }

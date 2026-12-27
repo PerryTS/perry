@@ -2,7 +2,7 @@
 //! throws for each refusal of `perry_runtime::buffer::transfer_view`.
 
 use super::*;
-use perry_runtime::buffer::{transfer_view, TransferAs, TransferRefusal, UNTRANSFERABLE_MESSAGE};
+use perry_runtime::buffer::{TransferAs, TransferRefusal, UNTRANSFERABLE_MESSAGE, transfer_view};
 
 /// Node's `ERR_INVALID_ARG_VALUE` tail: `util.inspect(value)`, cut at 128
 /// characters.

@@ -139,7 +139,7 @@ impl Scanner<'_> {
                     return Err(Failure::At(
                         self.pos,
                         "Bad control character in string literal",
-                    ))
+                    ));
                 }
                 Some(0x5C) => {
                     self.pos += 1;
@@ -212,7 +212,7 @@ impl Scanner<'_> {
                     return Err(Failure::At(
                         self.pos,
                         "Expected ',' or '}' after property value",
-                    ))
+                    ));
                 }
             }
         }
@@ -241,7 +241,7 @@ impl Scanner<'_> {
                     return Err(Failure::At(
                         self.pos,
                         "Expected ',' or ']' after array element",
-                    ))
+                    ));
                 }
             }
         }

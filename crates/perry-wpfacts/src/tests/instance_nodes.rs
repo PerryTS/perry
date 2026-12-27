@@ -5,8 +5,8 @@
 //! R-OBS-BIRTH off, the shared node holding the template token alone.
 
 use super::*;
-use crate::bindings::Rep;
 use crate::FactsConfig;
+use crate::bindings::Rep;
 
 /// The facts of the top-level `let` named `local` of function `func`.
 fn local(pf: &ProgramFacts, src: &str, func: &str, local: &str) -> crate::bindings::BindingFacts {

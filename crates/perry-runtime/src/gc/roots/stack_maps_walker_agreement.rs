@@ -38,7 +38,7 @@
 //! exercised here on whichever host runs the suite, since the walkers care
 //! about the layout and not about the object format that motivated it.
 
-use super::{fp_chain, unwind, ResolvedRoot, StackMapIndex, DWARF_REG_SP_AARCH64};
+use super::{DWARF_REG_SP_AARCH64, ResolvedRoot, StackMapIndex, fp_chain, unwind};
 
 /// Written into the slot the synthetic record names, and required to be there
 /// when a walker resolves it. Not a round number: a walker that lands on

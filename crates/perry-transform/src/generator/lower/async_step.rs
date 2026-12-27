@@ -158,9 +158,11 @@ pub fn build_async_step_driver_direct(
         // the reason in the value parameter, and `__val` is the value of a
         // normal completion (the next body's `__gen_sent = __val`, its one
         // read).
-        assert!(!normal_tail
-            .iter()
-            .any(|s| crate::deforest::stmt_references_local(s, next_param_id)));
+        assert!(
+            !normal_tail
+                .iter()
+                .any(|s| crate::deforest::stmt_references_local(s, next_param_id))
+        );
         let direct_dispatch = Stmt::If {
             condition: Expr::LocalGet(is_error_param_id),
             then_branch: throw_arm,

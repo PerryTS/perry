@@ -10,7 +10,7 @@ use perry_ui::{js, rich_text};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use super::input::{quietly, OnChange};
+use super::input::{OnChange, quietly};
 
 struct RichTextEntry {
     text_view: gtk4::TextView,

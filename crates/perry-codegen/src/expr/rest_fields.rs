@@ -38,8 +38,8 @@
 use anyhow::Result;
 use perry_hir::Expr;
 
-use super::wpfacts_access::{self, Access, FieldProof};
 use super::FnCtx;
+use super::wpfacts_access::{self, Access, FieldProof};
 use crate::nanbox::double_literal;
 use crate::types::{DOUBLE, I1, I32, I64};
 

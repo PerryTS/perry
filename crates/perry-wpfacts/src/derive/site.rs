@@ -11,7 +11,7 @@ mod facts;
 pub(super) mod judge;
 mod lengths;
 mod map_arm;
-pub(super) use accessor::{accessor_one, accessor_verdict, may_own_data_key, AccOne};
+pub(super) use accessor::{AccOne, accessor_one, accessor_verdict, may_own_data_key};
 pub(super) use build::{nullish_arms, site_facts, typeerror_arms};
 pub use facts::{Access, DispatchObligation, SiteFacts, Verdict};
 use judge::judge;

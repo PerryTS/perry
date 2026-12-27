@@ -1,6 +1,6 @@
-use perry_ffi::native_payload::{self as np, PayloadFamily, PayloadMiss};
 use perry_ffi::TransientRootScope;
-use perry_ffi::{alloc_string, js_array_alloc, js_array_push, ArrayHeader, JsValue, StringHeader};
+use perry_ffi::native_payload::{self as np, PayloadFamily, PayloadMiss};
+use perry_ffi::{ArrayHeader, JsValue, StringHeader, alloc_string, js_array_alloc, js_array_push};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 #[path = "classes_prototype.rs"]
 mod prototype;
@@ -130,11 +130,7 @@ fn optional_string(ptr: i64) -> Option<String> {
 }
 
 fn family_name(ip: &IpAddr) -> &'static str {
-    if ip.is_ipv4() {
-        "IPv4"
-    } else {
-        "IPv6"
-    }
+    if ip.is_ipv4() { "IPv4" } else { "IPv6" }
 }
 
 fn family_matches(ip: &IpAddr, family: Option<&str>) -> bool {
@@ -629,9 +625,12 @@ unsafe fn throw_json_data(value: f64) -> ! {
             .to_owned_string()
             .unwrap_or_default();
         perry_ffi::throw_with_code(
-        &format!("The \"data\" argument must be of type string or an instance of string[]. Received {received}"),
-        "ERR_INVALID_ARG_TYPE", perry_ffi::ErrorKind::TypeError,
-    )
+            &format!(
+                "The \"data\" argument must be of type string or an instance of string[]. Received {received}"
+            ),
+            "ERR_INVALID_ARG_TYPE",
+            perry_ffi::ErrorKind::TypeError,
+        )
     }
 }
 
@@ -779,11 +778,7 @@ pub extern "C" fn js_net_socket_address_get_address(handle: i64) -> *mut StringH
 #[unsafe(no_mangle)]
 pub extern "C" fn js_net_socket_address_get_family(handle: i64) -> *mut StringHeader {
     let family = with_socket_address(handle, "ipv4", |s| {
-        if s.address.is_ipv6() {
-            "ipv6"
-        } else {
-            "ipv4"
-        }
+        if s.address.is_ipv6() { "ipv6" } else { "ipv4" }
     });
     alloc_string(family).as_raw()
 }

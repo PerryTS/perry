@@ -20,7 +20,7 @@
 //!   record of the id it was keyed by.
 
 use super::byob::{ByobExtent, ByobPending};
-use super::gc::{visit_stream_value_slot, StreamRootVisitor};
+use super::gc::{StreamRootVisitor, visit_stream_value_slot};
 use super::objects::{self, ctrl as ctrl_slot, reader as reader_slot, rs as rs_slot};
 use super::*;
 use perry_runtime::native_class_ids as class_ids;

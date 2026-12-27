@@ -1097,11 +1097,13 @@ mod tests {
             },
             Stmt::Expr(inc(1)),
         ];
-        assert!(progress_counters(Loop::While {
-            condition: &cond,
-            body: &skipped
-        })
-        .is_empty());
+        assert!(
+            progress_counters(Loop::While {
+                condition: &cond,
+                body: &skipped
+            })
+            .is_empty()
+        );
         // A `continue` of a nested loop does not skip it.
         let nested = vec![
             Stmt::While {
@@ -1118,12 +1120,14 @@ mod tests {
             vec![1]
         );
         // A `for` reads its update only.
-        assert!(progress_counters(Loop::For {
-            condition: None,
-            update: None,
-            body: &first
-        })
-        .is_empty());
+        assert!(
+            progress_counters(Loop::For {
+                condition: None,
+                update: None,
+                body: &first
+            })
+            .is_empty()
+        );
     }
 
     fn cmp(op: perry_hir::CompareOp, left: Expr, right: Expr) -> Expr {

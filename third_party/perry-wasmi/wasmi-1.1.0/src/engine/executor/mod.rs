@@ -5,6 +5,7 @@ use self::{
     stack::CallFrame,
 };
 use crate::{
+    CallHook, Error, Func, FuncEntity, Store, StoreContextMut,
     engine::{
         CallParams, CallResults, EngineInner, ResumableCallBase, ResumableCallHostTrap,
         ResumableCallOutOfFuel,
@@ -12,10 +13,9 @@ use crate::{
     func::HostFuncEntity,
     ir::{Slot, SlotSpan},
     store::CallHooks,
-    CallHook, Error, Func, FuncEntity, Store, StoreContextMut,
 };
 
-use super::{code_map::CodeMap, ResumableError};
+use super::{ResumableError, code_map::CodeMap};
 
 mod cache;
 mod instr_ptr;

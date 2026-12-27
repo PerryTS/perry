@@ -1,7 +1,7 @@
 use super::*;
 use crate::value::{
-    flat_string_bits, js_get_string_pointer_unified, js_is_truthy, js_jsvalue_equals,
-    with_heap_ref_addr, JSValue, GROWING_STRING_TAG, STRING_TAG,
+    GROWING_STRING_TAG, JSValue, STRING_TAG, flat_string_bits, js_get_string_pointer_unified,
+    js_is_truthy, js_jsvalue_equals, with_heap_ref_addr,
 };
 
 fn heap(text: &str) -> f64 {

@@ -9,11 +9,11 @@ use std::sync::{LazyLock, Mutex, OnceLock};
 use std::thread::ThreadId;
 
 use crate::array::{js_array_alloc, js_array_get_f64, js_array_length, js_array_push_f64};
-use crate::closure::{js_closure_get_capture_f64, js_closure_set_capture_f64, ClosureHeader};
+use crate::closure::{ClosureHeader, js_closure_get_capture_f64, js_closure_set_capture_f64};
 use crate::object::ObjectHeader;
-use crate::string::{js_string_from_bytes, StringHeader};
+use crate::string::{StringHeader, js_string_from_bytes};
 use crate::thread::SerializedValue;
-use crate::value::{js_nanbox_get_pointer, JSValue};
+use crate::value::{JSValue, js_nanbox_get_pointer};
 
 use super::*;
 

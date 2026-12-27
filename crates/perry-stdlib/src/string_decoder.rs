@@ -25,9 +25,9 @@
 //! `ascii` hold nothing.
 
 use crate::common::handle::{get_handle_mut, with_handle};
-use perry_runtime::buffer::{decode_bytes_to_string, StringTooLong};
+use perry_runtime::buffer::{StringTooLong, decode_bytes_to_string};
 use perry_runtime::utf8_stream_decoder::{Grouping, Utf8StreamDecoder};
-use perry_runtime::{js_get_string_pointer_unified, js_string_from_bytes, JSValue, StringHeader};
+use perry_runtime::{JSValue, StringHeader, js_get_string_pointer_unified, js_string_from_bytes};
 
 /// Which textual encoding the StringDecoder was constructed with.
 /// Determines how `write`/`end` interpret the incoming bytes.
@@ -566,13 +566,8 @@ pub unsafe fn dispatch_string_decoder(handle: i64, method: &str, args: &[f64]) -
     // A string is text already: it comes back as it is, and the held bytes
     // keep waiting for a write of bytes.
     let decode = |bytes: &[u8], end: bool| {
-        let text = get_handle_mut::<StringDecoderHandle>(handle).map(|h| {
-            if end {
-                h.end(bytes)
-            } else {
-                h.write(bytes)
-            }
-        });
+        let text = get_handle_mut::<StringDecoderHandle>(handle)
+            .map(|h| if end { h.end(bytes) } else { h.write(bytes) });
         text.map_or(undefined, |text| match text {
             Ok(text) => f64::from_bits(JSValue::string_ptr(text).bits()),
             Err(error) => error.throw(),
@@ -737,7 +732,7 @@ mod tests {
             .expect("a string")
         };
         let bytes = |bytes: &[u8]| {
-            use perry_runtime::buffer::bytes::{from_slice, Brand};
+            use perry_runtime::buffer::bytes::{Brand, from_slice};
             from_slice(Brand::Buffer, bytes)
         };
         unsafe {

@@ -24,11 +24,11 @@
 //! optional extension owned by that shape record; `by_facts` remains the
 //! single identity table.
 
-use super::field_rep::{self, slot_rep, REP_ANY, REP_SLOTS};
+use super::ObjectHeader;
+use super::field_rep::{self, REP_ANY, REP_SLOTS, slot_rep};
 use super::shapes::{
     object_shape_stamp, publish_shape_result, stamp_object_shape_id_with_carrier_note,
 };
-use super::ObjectHeader;
 use crate::codegen_abi::LayoutWord;
 use crate::object::shapes::shape_descriptor_for_word;
 use crate::object::shapes::shape_descriptor_of_receiver;

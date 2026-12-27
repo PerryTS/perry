@@ -1,8 +1,8 @@
 //! Bridge the structural sign proof to the solved whole-program callee facts.
 use super::FnCtx;
 use perry_hir::{
-    analysis::{numeric_order_with, NumericCallable, NumericOrder},
     Expr,
+    analysis::{NumericCallable, NumericOrder, numeric_order_with},
 };
 
 pub(super) fn numeric_order(ctx: &FnCtx<'_>, comparator: &Expr) -> Option<NumericOrder> {

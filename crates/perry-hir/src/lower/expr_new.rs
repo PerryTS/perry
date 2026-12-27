@@ -17,7 +17,7 @@ use crate::ir::Expr;
 use crate::lower_types::extract_ts_type_with_ctx;
 
 use super::expr_new_builtins::{is_reified_global_builtin_constructor, module_constructor_name};
-use super::{lower_expr, LoweringContext};
+use super::{LoweringContext, lower_expr};
 
 /// `new Error(a, b, c...)` / `new AggregateError(e, m, o, x...)` / spread
 /// arguments: JS evaluates EVERY operand left to right before the constructor

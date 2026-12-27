@@ -2,12 +2,12 @@
 //! malformed Buffer/FFI payloads retain their bytes and per-part metadata.
 //! Search shares the UTF-16 literal path's KMP loop and offset-only scratch.
 use super::perex_api as api;
-use super::perex_literal_search::{each_readers, Read};
+use super::perex_literal_search::{Read, each_readers};
 use super::perex_memory::{MemoryBudget, StorageError};
 use super::perex_replace_storage::List;
 use super::perex_runtime::{self as host, EngineError};
 use crate::gc::{RuntimeHandle, RuntimeHandleScope};
-use crate::string::{StringHeader, STRING_FLAG_HAS_LONE_SURROGATES, STRING_FLAG_WTF8_VALIDATED};
+use crate::string::{STRING_FLAG_HAS_LONE_SURROGATES, STRING_FLAG_WTF8_VALIDATED, StringHeader};
 use crate::value::js_nanbox_string;
 use perex::Budget;
 

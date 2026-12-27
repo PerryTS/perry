@@ -94,8 +94,7 @@ fn f5_red_one_made_apply_per_site() {
     );
 }
 
-const KEEP: &str =
-    "function gA() { return 1; }\nfunction gB() { return 2; }\nfunction gC() { return 3; }\n\
+const KEEP: &str = "function gA() { return 1; }\nfunction gB() { return 2; }\nfunction gC() { return 3; }\n\
     function gD() { return 4; }\nfunction gE() { return 5; }\n\
     function one(a: any) { return a(); }\nfunction two(a: any, b: any) { return b(); }\n\
     function sp(...xs: any[]) { return xs[0](); }\n\

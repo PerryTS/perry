@@ -22,7 +22,7 @@
 //! slot the collector never scans, so `var head = null; head = { … }` left a
 //! live object's child unmarked and unrewritten.
 
-use crate::analysis::{infer_expr_type, HirTypeEnv};
+use crate::analysis::{HirTypeEnv, infer_expr_type};
 use crate::ir::*;
 use crate::types::{LocalId, Type};
 use std::collections::HashSet;

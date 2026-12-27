@@ -1,5 +1,5 @@
 use super::*;
-use crate::closure::{js_closure_alloc, ClosureHeader, JsFunctionInfo, JsThis};
+use crate::closure::{ClosureHeader, JsFunctionInfo, JsThis, js_closure_alloc};
 use crate::codegen_abi::{JsBody0, JsBody1};
 use crate::web_state::{
     perry_web_callback_invoke, perry_web_control_invoke, perry_web_dispose,
@@ -27,7 +27,7 @@ thread_local! {
 
 /// Records what the DOM host would have imported.
 pub(super) mod sink {
-    use super::{Op, OPS};
+    use super::{OPS, Op};
 
     unsafe fn text(ptr: *const u8, len: usize) -> String {
         let bytes = unsafe { std::slice::from_raw_parts(ptr, len) };
@@ -134,7 +134,11 @@ fn roots(word: f64) -> usize {
 /// The listener ID of the one button `ops` describes.
 fn listener(ops: &[Op], node: i64, label: &str) -> i32 {
     let node = i32::try_from(node).unwrap();
-    let [Op::Create(created, tag), Op::SetText(texted, text), Op::Listen(listened, kind, id)] = ops
+    let [
+        Op::Create(created, tag),
+        Op::SetText(texted, text),
+        Op::Listen(listened, kind, id),
+    ] = ops
     else {
         panic!("unexpected ops {ops:?}");
     };

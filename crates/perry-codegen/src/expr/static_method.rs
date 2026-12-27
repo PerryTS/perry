@@ -5,17 +5,17 @@
 //! `lower_expr`'s outer dispatch.
 
 use anyhow::Result;
-use perry_hir::types::Type as HirType;
 use perry_hir::Expr;
+use perry_hir::types::Type as HirType;
 
-use crate::lower_call::imported_call::{lower_imported_call, namespace_local, ImportedCallee};
+use crate::lower_call::imported_call::{ImportedCallee, lower_imported_call, namespace_local};
 use crate::nanbox::double_literal;
 use crate::native_value::MaterializationReason;
 use crate::types::{DOUBLE, I32, I64, PTR};
 
 use super::{
-    downgrade_buffer_aliases_in_expr, emit_v8_export_call, emit_v8_member_method_call, lower_expr,
-    nanbox_pointer_inline, FnCtx,
+    FnCtx, downgrade_buffer_aliases_in_expr, emit_v8_export_call, emit_v8_member_method_call,
+    lower_expr, nanbox_pointer_inline,
 };
 
 /// A static-call site's guard (`js_class_static_call_guard`): the declared

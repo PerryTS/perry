@@ -4,14 +4,14 @@
 //! value dispatch that reaches it stays there.
 
 use super::stringify::{
-    arm_to_json_result_guard, array_get_to_json, check_stringify_nesting_depth, is_closure_value,
-    is_symbol_value, json_key_non_enumerable, object_get_to_json, object_key_str,
+    ToJson, arm_to_json_result_guard, array_get_to_json, check_stringify_nesting_depth,
+    is_closure_value, is_symbol_value, json_key_non_enumerable, object_get_to_json, object_key_str,
     stringify_value_depth, tracked_keys, write_escaped_string, write_number, write_short_string,
-    write_url_href_json, ToJson,
+    write_url_href_json,
 };
 use super::stringify_shape_template::{shape_template_for, try_emit_shape_element};
 use super::*;
-use crate::{js_string_from_bytes, JSValue, StringHeader};
+use crate::{JSValue, StringHeader, js_string_from_bytes};
 use std::fmt::Write as FmtWrite;
 
 /// SerializeJSONProperty step 2 (`toJSON`) for a heap-valued object member,

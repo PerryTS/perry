@@ -2,7 +2,7 @@
 //! `mass_any` of both, in `mass_only` of neither and once in the pair
 //! table; a site with one root counts in that root's `mass_only`.
 use super::*;
-use crate::hold_ledger::{tally, Refused};
+use crate::hold_ledger::{Refused, tally};
 
 fn site(roots: &[u32], full: &[u32], store: bool) -> Refused {
     Refused {

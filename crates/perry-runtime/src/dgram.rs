@@ -13,14 +13,14 @@ use std::collections::HashMap;
 
 use crate::array::ArrayHeader;
 use crate::closure::{
-    js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64,
-    js_closure_set_capture_ptr, ClosureHeader,
+    ClosureHeader, js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64,
+    js_closure_set_capture_ptr,
 };
 use crate::object::{
-    js_object_alloc, js_object_get_field_by_name_f64, js_object_set_field_by_name, ObjectHeader,
+    ObjectHeader, js_object_alloc, js_object_get_field_by_name_f64, js_object_set_field_by_name,
 };
 use crate::value::{
-    js_nanbox_pointer, JSValue, POINTER_MASK, TAG_FALSE, TAG_NULL, TAG_TRUE, TAG_UNDEFINED,
+    JSValue, POINTER_MASK, TAG_FALSE, TAG_NULL, TAG_TRUE, TAG_UNDEFINED, js_nanbox_pointer,
 };
 
 mod ffi;
@@ -644,11 +644,7 @@ pub(crate) fn is_number_like(value: f64) -> bool {
 
 pub(crate) fn number_value(value: f64) -> Option<f64> {
     let jsval = JSValue::from_bits(value.to_bits());
-    if jsval.is_number() {
-        Some(value)
-    } else {
-        None
-    }
+    if jsval.is_number() { Some(value) } else { None }
 }
 
 pub(crate) fn port_from_value(value: f64, allow_zero: bool) -> u16 {
@@ -810,7 +806,7 @@ pub(crate) fn call_function(callback: f64, this: f64, args: &[f64]) -> f64 {
 #[cfg(test)]
 mod gc_type_for_ptr_tests {
     use super::object_ptr_from_value;
-    use crate::value::{addr_class, JSValue};
+    use crate::value::{JSValue, addr_class};
 
     /// #7531: `object_ptr_from_value` (via `gc_type_for_ptr`) is reachable
     /// with any receiver a caller passes -- including a Socket method

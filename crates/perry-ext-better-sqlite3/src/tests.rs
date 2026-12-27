@@ -1,6 +1,6 @@
 use super::*;
-use crate::bind::{limbs_to_i64, parameter_value, NO_SQLITE_TYPE};
-use crate::rows::{sqlite_value_to_jsvalue_with, Record, RowShape};
+use crate::bind::{NO_SQLITE_TYPE, limbs_to_i64, parameter_value};
+use crate::rows::{Record, RowShape, sqlite_value_to_jsvalue_with};
 use perry_ffi::{drop_handle, js_array_get, js_array_length, js_object_get_field};
 use perry_ffi::{js_array_alloc, js_array_push};
 use rusqlite::types::Value as SqliteValue;

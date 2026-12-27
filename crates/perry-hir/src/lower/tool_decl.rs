@@ -1,12 +1,12 @@
 //! `@tool` / `@param` from `perry/tools`: compile-time annotations read into
 //! `ToolDecl`s. They never run, so `lower_decorators` drops them.
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{Result, anyhow, bail};
 use serde_json::{Map, Value};
 use swc_ecma_ast as ast;
 
 use super::LoweringContext;
-use crate::ir::{tool_json_type, ToolDecl, ToolParam, TOOL_GENERATED_KEYS};
+use crate::ir::{TOOL_GENERATED_KEYS, ToolDecl, ToolParam, tool_json_type};
 use crate::lower_types::{extract_param_type_with_ctx, extract_ts_type_with_ctx};
 use crate::types::Type;
 
@@ -234,7 +234,9 @@ pub(crate) fn lower_tool_decl(
     let schema = tool.apple_schema().map_err(|e| anyhow!("{what}: {e}"))?;
     // `ToolParam::ty` reports the type a promise resolves to.
     if let (Some(schema), Some(name)) = (schema, promise) {
-        bail!("{what}: `apple.schema` `{schema}` passes plain values, so parameter `{name}` cannot be a promise");
+        bail!(
+            "{what}: `apple.schema` `{schema}` passes plain values, so parameter `{name}` cannot be a promise"
+        );
     }
     ctx.tools.push(tool);
     Ok(())
@@ -503,10 +505,12 @@ import { tool } from "perry/tools";
         assert_eq!(entries[0]["apple"]["priority"], json!(-1.0));
         assert_eq!(entries[0]["parameters"][0]["title"], "X");
         assert_eq!(entries[1]["id"], "C.other");
-        assert!(module.classes[0]
-            .methods
-            .iter()
-            .all(|m| m.decorators.is_empty()));
+        assert!(
+            module.classes[0]
+                .methods
+                .iter()
+                .all(|m| m.decorators.is_empty())
+        );
     }
 
     #[test]

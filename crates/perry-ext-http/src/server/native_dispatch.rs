@@ -175,13 +175,13 @@ pub unsafe extern "C" fn js_ext_http_native_dispatch(
         let handle = match (module, method) {
             ("bun", "serve") => super::bun_server::js_bun_serve(arg(0)),
             ("http", "createServer") => {
-                return super::js_node_http_create_server_with_options(arg(0), arg(1))
+                return super::js_node_http_create_server_with_options(arg(0), arg(1));
             }
             ("http", "Server") => return super::js_node_http_server_new(arg(0), arg(1)),
             ("https", "createServer") => return super::js_node_https_create_server(arg(0), arg(1)),
             ("https", "Server") => return super::js_node_https_server_new(arg(0), arg(1)),
             ("#tls-server", _) => {
-                return super::https_server::tls_method(arg(0), method, arg(1), arg(2))
+                return super::https_server::tls_method(arg(0), method, arg(1), arg(2));
             }
             ("http" | "https", "#Server.prototype") => {
                 super::server::object::install_prototype(arg(0), module == "https");
@@ -205,7 +205,7 @@ pub unsafe extern "C" fn js_ext_http_native_dispatch(
                     arg(1),
                     arg(2),
                     module == "https",
-                )
+                );
             }
             ("http", "OutgoingMessage" | "IncomingMessage" | "ServerResponse") => {
                 http_native_construct(method, args)

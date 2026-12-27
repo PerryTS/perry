@@ -37,7 +37,7 @@
 //! control): every sample is also stored in a global root.
 use std::collections::HashMap;
 
-use super::life::{with, Claim, State, Table};
+use super::life::{Claim, State, Table, with};
 
 const ITER: usize = 0;
 const RET: usize = 1;
@@ -1094,7 +1094,9 @@ fn write(t: &mut Table) {
     let Some(path) = knob("PERRY_LIFE_MEASURE").filter(|p| p != "1") else {
         return;
     };
-    let mut out = String::from("site\tbirths\tbytes\tunborn\tsampled\tboundary\tsamples\talive\talive_w\tdead_w\talive_bytes_w\tdead_bytes_w\tlate\tunresolved");
+    let mut out = String::from(
+        "site\tbirths\tbytes\tunborn\tsampled\tboundary\tsamples\talive\talive_w\tdead_w\talive_bytes_w\tdead_bytes_w\tlate\tunresolved",
+    );
     for h in HOLDERS {
         out.push_str(&format!("\t{h}"));
     }

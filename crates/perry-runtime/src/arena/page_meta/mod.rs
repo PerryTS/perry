@@ -171,7 +171,7 @@ pub(crate) use local::page_generations_hot_addr;
 use local::with_page_generations;
 
 mod compact;
-use compact::{page_count, PageObjects};
+use compact::{PageObjects, page_count};
 mod storage;
 use storage::{PageMap, PageMetaMap};
 #[allow(dead_code)] // retired page-class cache; its hot-TLS slot goes with it
@@ -179,7 +179,7 @@ mod page_class;
 mod sweep_tally;
 pub(crate) use page_class::*;
 pub(crate) use sweep_tally::{
-    old_object_single_page, old_page_account_swept_tally, OldPageSweepTally,
+    OldPageSweepTally, old_object_single_page, old_page_account_swept_tally,
 };
 
 #[cfg(test)]

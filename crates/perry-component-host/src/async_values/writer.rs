@@ -2,8 +2,8 @@
 use super::reader_types::Types;
 use anyhow::{Context, Result};
 use perry_wit::{
-    canonical::{layout, LayoutKind},
     Field, Type, World,
+    canonical::{LayoutKind, layout},
 };
 
 pub(super) struct Generated {

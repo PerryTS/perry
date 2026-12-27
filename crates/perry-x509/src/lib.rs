@@ -3,19 +3,19 @@
 //! the same issuer.
 
 use std::cmp::Ordering;
+use x509_cert::Version;
 use x509_cert::attr::AttributeTypeAndValue;
 use x509_cert::certificate::{CertificateInner, Profile, Raw};
 use x509_cert::der::{
+    Decode, Reader, SliceReader, Tag, Tagged,
     asn1::{AnyRef, BitStringRef, ObjectIdentifier, UintRef},
     oid::AssociatedOid,
-    Decode, Reader, SliceReader, Tag, Tagged,
 };
 use x509_cert::ext::pkix::{
-    name::GeneralName, CrlDistributionPoints, ExtendedKeyUsage, NameConstraints, SubjectAltName,
-    SubjectKeyIdentifier,
+    CrlDistributionPoints, ExtendedKeyUsage, NameConstraints, SubjectAltName, SubjectKeyIdentifier,
+    name::GeneralName,
 };
 use x509_cert::name::Name;
-use x509_cert::Version;
 
 /// A certificate as OpenSSL reads one: `Raw` does not apply RFC 5280's limits,
 /// such as the length of a serial number.
@@ -386,7 +386,7 @@ fn relax_texts(der: &mut [u8], depth: usize) -> bool {
             _ if tag & 0x20 != 0
                 && (depth == 0 || !relax_texts(&mut element[header..], depth - 1)) =>
             {
-                return false
+                return false;
             }
             _ => {}
         }

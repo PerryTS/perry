@@ -14,7 +14,7 @@
 use anyhow::Result;
 use perry_hir::Expr;
 
-use super::{emit_root_nanbox_store_on_block, lower_expr, nanbox_pointer_inline, FnCtx};
+use super::{FnCtx, emit_root_nanbox_store_on_block, lower_expr, nanbox_pointer_inline};
 use crate::types::{DOUBLE, I64};
 
 /// Can evaluating `operands` assign variable `id`? A variable no other function

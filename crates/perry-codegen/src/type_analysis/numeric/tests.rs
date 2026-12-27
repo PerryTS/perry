@@ -5,7 +5,7 @@
 //! inline `fmul` fast path; a possibly-object operand must keep the
 //! BigInt-aware `js_dynamic_mul` routing from #5970.
 
-use crate::{compile_module, AppMetadata, CompileOptions};
+use crate::{AppMetadata, CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{
     BinaryOp, CompareOp, Expr, Function, Module, ModuleInitKind, Param, Stmt, UpdateOp,

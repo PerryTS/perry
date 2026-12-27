@@ -247,7 +247,7 @@ fn escape_hatch_uses(src: &str) -> Vec<(usize, String)> {
 #[cfg(test)]
 mod migration_ledger {
     use super::{
-        escape_hatch_uses, MIGRATED_MODULES, RAW_API_PUBLIC_EXCEPTIONS, RAW_ROOTING_API_SRC,
+        MIGRATED_MODULES, RAW_API_PUBLIC_EXCEPTIONS, RAW_ROOTING_API_SRC, escape_hatch_uses,
     };
 
     /// Every `pub`-ish item declared in `temp_root.rs`, as

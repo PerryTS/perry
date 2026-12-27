@@ -145,7 +145,9 @@ impl Emitter<'_> {
                 let value = self.value(value);
                 let name = TYPES.iter().position(|other| other == ty);
                 let name = name.expect("a number type");
-                format!("call void @perry.stop_for_value(double {value}, ptr @perry.type_{name}, i32 {site})")
+                format!(
+                    "call void @perry.stop_for_value(double {value}, ptr @perry.type_{name}, i32 {site})"
+                )
             }
             Problem::DivisionByZero => {
                 format!("call void @perry.stop_for(ptr @perry.says_zero, i32 {site}, i32 0, i32 0)")

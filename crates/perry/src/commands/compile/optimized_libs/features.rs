@@ -4,8 +4,8 @@
 use perry_runtime_manifest::NodeApiReach;
 use std::collections::BTreeSet;
 
-use super::super::dynamic_code::DynamicGroup;
 use super::super::CompilationContext;
+use super::super::dynamic_code::DynamicGroup;
 
 /// Whether a run-time string can reach `group`: an interpreted body,
 /// `process.getBuiltinModule`, or a `globalThis` value used by a run-time key.

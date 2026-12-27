@@ -1,6 +1,6 @@
+use gtk4::Label;
 use gtk4::pango;
 use gtk4::prelude::*;
-use gtk4::Label;
 use perry_ui::color::Color;
 
 use super::register_widget;

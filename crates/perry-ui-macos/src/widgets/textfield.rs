@@ -1,6 +1,6 @@
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Sel};
-use objc2::{define_class, msg_send, ClassType, Message};
+use objc2::{ClassType, Message, define_class, msg_send};
 use objc2_app_kit::{NSTextField, NSTextView, NSView};
 use objc2_foundation::{
     MainThreadMarker, NSEdgeInsets, NSNotificationCenter, NSRange, NSRunLoop, NSString,

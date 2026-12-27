@@ -37,11 +37,7 @@ fn top12(x: f64) -> u32 {
 /// A multiply-add that the fused build computes with one rounding.
 #[inline(always)]
 fn fm<const F: bool>(a: f64, b: f64, c: f64) -> f64 {
-    if F {
-        a.mul_add(b, c)
-    } else {
-        a * b + c
-    }
+    if F { a.mul_add(b, c) } else { a * b + c }
 }
 
 /// Returns 0 if not int, 1 if odd int, 2 if even int. The argument is the bit

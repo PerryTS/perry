@@ -1,15 +1,15 @@
 //! Dispose typed owned resources inside the persistent Store run, without
 //! borrowing Store across an await or calling legacy Host operations.
 use super::{
+    Completion,
     async_values::call,
     requests::{Command, Target},
-    Completion,
 };
-use crate::{asynchronous::origin, cleanup::CollectedResource, StoreData};
-use anyhow::{ensure, Context, Result};
+use crate::{StoreData, asynchronous::origin, cleanup::CollectedResource};
+use anyhow::{Context, Result, ensure};
 use wasmtime::{
-    component::{Accessor, Val},
     AsContextMut,
+    component::{Accessor, Val},
 };
 
 pub(super) async fn execute(

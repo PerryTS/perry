@@ -1,6 +1,6 @@
 //! Imported function method spreads must preserve the function receiver:
 //! call/apply/bind (#11175) and a property the program stores on it (#17139).
-use perry_hir::{types::Type, CallArg, Expr, Module, Stmt};
+use perry_hir::{CallArg, Expr, Module, Stmt, types::Type};
 
 #[test]
 fn imported_function_method_spreads_use_receiver_dispatch() {

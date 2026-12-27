@@ -213,7 +213,9 @@ fn k2d_contract_escape_keeps_the_prototype() {
 /// field finds the program's data property.
 #[test]
 fn k2d_contract_escape_keeps_own_data() {
-    let src = format!("const o = {{ m() {{ return 1; }}, n: 5 }};\n{STREAM}const x = /*A*/ o.n;\nconsole.log(x);\n");
+    let src = format!(
+        "const o = {{ m() {{ return 1; }}, n: 5 }};\n{STREAM}const x = /*A*/ o.n;\nconsole.log(x);\n"
+    );
     let v = site_after(&src, "/*A*/", "n", false);
     assert!(
         !v.starts_with("No("),

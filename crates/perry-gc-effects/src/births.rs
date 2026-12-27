@@ -68,7 +68,7 @@
 //! allocated it.
 use crate::graph::Graph;
 use crate::rules::Rule;
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use perry_runtime_manifest::families::{self, FamilySet};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
@@ -138,8 +138,8 @@ pub struct Body {
 /// and no other arm's.
 fn export_bodies() -> HashMap<(&'static str, &'static str), String> {
     use perry_dispatch::native_callable_exports::{
-        canonical_native_callable_module, canonical_native_callable_property, export_bucket,
-        export_value_symbol, CALLABLE_EXPORT_TABLE,
+        CALLABLE_EXPORT_TABLE, canonical_native_callable_module,
+        canonical_native_callable_property, export_bucket, export_value_symbol,
     };
     let mut out = HashMap::new();
     for &(module, properties) in CALLABLE_EXPORT_TABLE {

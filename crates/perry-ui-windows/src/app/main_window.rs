@@ -3,7 +3,7 @@
 //! A Win32 call can send messages to the window procedure, which reads the app table: no
 //! function here calls one while it has the table borrowed.
 
-use super::{app_hwnd, AppEntry, APPS};
+use super::{APPS, AppEntry, app_hwnd};
 use perry_ui::frame::WindowState;
 use perry_ui::main_window::{ActivationPolicy, WindowLevel};
 use windows::Win32::Foundation::*;

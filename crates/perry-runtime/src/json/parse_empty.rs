@@ -2,8 +2,8 @@
 //! complete input before entering the allocator, so no source borrow or
 //! intermediate managed value needs to survive collection.
 
-use crate::codegen_abi::LayoutWord;
 use crate::JSValue;
+use crate::codegen_abi::LayoutWord;
 
 crate::perry_thread_local! {
     static EMPTY_JSON_SHAPE_ID: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };

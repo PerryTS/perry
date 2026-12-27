@@ -1,6 +1,6 @@
-use super::reader::{fields, ReadMessage};
+use super::reader::{ReadMessage, fields};
 use super::*;
-use crate::http::body::{BodyFrame, StreamContext, CHUNK_SIZE};
+use crate::http::body::{BodyFrame, CHUNK_SIZE, StreamContext};
 use futures_util::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use turnloop_http::http1::{BodyLength, Encoder, Head, Header};
 

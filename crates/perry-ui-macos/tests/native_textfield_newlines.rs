@@ -15,7 +15,7 @@ unsafe extern "C" {
 fn main() {
     use objc2::rc::Retained;
     use objc2::runtime::{AnyObject, Sel};
-    use objc2::{msg_send, sel, MainThreadOnly};
+    use objc2::{MainThreadOnly, msg_send, sel};
     use objc2_app_kit::{
         NSApplication, NSBackingStoreType, NSPasteboard, NSTextField, NSWindow, NSWindowStyleMask,
     };

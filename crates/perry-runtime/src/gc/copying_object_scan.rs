@@ -28,7 +28,7 @@
 //! (`assert_matches_generic_walk`). `gc::tests::copying_object_scan` proves that
 //! check fires on a sabotaged plan and that the path is actually taken.
 
-use super::copying_parent_facts::{weak_holder_fact, ParentRemembering};
+use super::copying_parent_facts::{ParentRemembering, weak_holder_fact};
 use super::*;
 
 /// The slots, in visit order, the generic walk's layout arm hands the drain for

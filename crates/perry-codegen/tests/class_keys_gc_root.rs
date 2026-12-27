@@ -22,7 +22,7 @@
 //! address of the class-keys global and hands it to
 //! `js_gc_register_global_root`.
 
-use perry_codegen::{compile_module, AppMetadata, CompileOptions};
+use perry_codegen::{AppMetadata, CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{Class, ClassField, Module};
 

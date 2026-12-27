@@ -23,11 +23,7 @@ unsafe fn radix_arg_to_number(radix_value: f64) -> f64 {
         crate::collection_iter::throw_type_error("Cannot convert a Symbol value to a number");
     }
     if jsval.is_bool() {
-        if jsval.as_bool() {
-            1.0
-        } else {
-            0.0
-        }
+        if jsval.as_bool() { 1.0 } else { 0.0 }
     } else if jsval.is_null() {
         0.0
     } else if jsval.is_undefined() {

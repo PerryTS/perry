@@ -1,7 +1,7 @@
 //! Human realm facts. ABI, default function properties and header encodings are
 //! constructed here, rather than copied from a reflective snapshot.
 use super::info::{self, Info};
-use super::{hash, Token};
+use super::{Token, hash};
 use crate::realm_json::Value;
 use perry_abi::realm_header::{ClosureBirth, Integrity};
 use std::collections::{BTreeMap, BTreeSet};

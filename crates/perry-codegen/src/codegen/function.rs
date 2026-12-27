@@ -4,7 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result, anyhow};
 use perry_hir::Function;
 
 use crate::expr::FnCtx;
@@ -14,22 +14,22 @@ use crate::native_value::{
 };
 use crate::stmt;
 use crate::strings::StringPool;
-use crate::types::{LlvmType, DOUBLE, I1, I32, I64, PTR};
+use crate::types::{DOUBLE, I1, I32, I64, LlvmType, PTR};
 
 use super::helpers::precise_root_analysis_enabled;
-use super::helpers::{inline_hot_small_enabled, inline_hot_small_size_cap, INLINE_HOT_SMALL_MIN};
+use super::helpers::{INLINE_HOT_SMALL_MIN, inline_hot_small_enabled, inline_hot_small_size_cap};
 use super::opts::CrossModuleCtx;
 use super::spec_abi::{
-    spec_function_name, spec_rep_llvm_ty, spec_ta_kind_class_name, spec_ta_kind_elem_width,
-    SpecFnPlan,
+    SpecFnPlan, spec_function_name, spec_rep_llvm_ty, spec_ta_kind_class_name,
+    spec_ta_kind_elem_width,
 };
 use super::typed_abi::{
-    emit_typed_arg_guard, emit_typed_arg_to_raw, generic_function_body_name, lower_typed_f64_body,
-    lower_typed_i1_body, lower_typed_i32_body, lower_typed_string_body, typed_f64_function_name,
-    typed_i1_function_name, typed_i32_function_name, typed_param_reps_for_params,
-    typed_string_function_name, TypedFunctionTrampolineKind, TypedParamRep,
+    TypedFunctionTrampolineKind, TypedParamRep, emit_typed_arg_guard, emit_typed_arg_to_raw,
+    generic_function_body_name, lower_typed_f64_body, lower_typed_i1_body, lower_typed_i32_body,
+    lower_typed_string_body, typed_f64_function_name, typed_i1_function_name,
+    typed_i32_function_name, typed_param_reps_for_params, typed_string_function_name,
 };
-use super::typed_entry::{emit_tiered_entry_dispatch, typed_entry_arg_guard, EntryArgGuard};
+use super::typed_entry::{EntryArgGuard, emit_tiered_entry_dispatch, typed_entry_arg_guard};
 
 /// Internal body name for a self-recursive allocator whose arena-state pointer
 /// is threaded through recursive calls (#8591).

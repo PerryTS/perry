@@ -15,7 +15,7 @@
 //! network.
 
 use crate::fdtable::Fd;
-use crate::preview1::{errno, map_os, put_u32, span, split, Res, Stats};
+use crate::preview1::{Res, Stats, errno, map_os, put_u32, span, split};
 use std::collections::{HashMap, VecDeque};
 use std::io::Write;
 use std::net::{IpAddr, SocketAddr};
@@ -284,7 +284,7 @@ fn connect_each(mut rest: VecDeque<SocketAddr>, mut last: u16, stats: &mut Stats
         match start_connect(addr, stats) {
             Ok(Started::Connected(sock)) => return Fd::Stream(sock),
             Ok(Started::InProgress(sock)) => {
-                return Fd::Pending(Pending::Connecting { sock, rest, last })
+                return Fd::Pending(Pending::Connecting { sock, rest, last });
             }
             Err(e) => last = e,
         }

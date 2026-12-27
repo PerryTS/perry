@@ -15,7 +15,7 @@
 //! checks `class_id == RAW_JSON_CLASS_ID` before the generic object path and
 //! writes the stored text directly into the output buffer.
 
-use crate::{js_string_from_bytes, JSValue, ObjectHeader, StringHeader};
+use crate::{JSValue, ObjectHeader, StringHeader, js_string_from_bytes};
 
 /// Reserved class id stamped onto raw-JSON wrapper objects. Kept distinct
 /// from every other reserved id used by `instanceof` / typeof so it can't be

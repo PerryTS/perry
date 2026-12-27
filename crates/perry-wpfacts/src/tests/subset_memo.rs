@@ -9,7 +9,7 @@
 
 use super::copy_edge::{foreign_edge, late_member, set, sorted};
 use super::*;
-use crate::model::{Act, CopyEdgeSabotage, Model, NodeId, Tok, TokKind, TOP};
+use crate::model::{Act, CopyEdgeSabotage, Model, NodeId, TOP, Tok, TokKind};
 use crate::model::{FN_ACTIVE, FN_INERT, FN_LIVE};
 
 fn toks(m: &mut Model, from: u32, n: u32) -> Vec<Tok> {

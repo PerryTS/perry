@@ -164,11 +164,7 @@ pub(crate) fn weak_entry_extent(map: f64) -> u32 {
     unsafe {
         let map = super::js_nanbox_get_pointer(map) as *mut super::ObjectHeader;
         let store = super::storage::owned_storage(map);
-        if store.is_null() {
-            0
-        } else {
-            (*store).len
-        }
+        if store.is_null() { 0 } else { (*store).len }
     }
 }
 

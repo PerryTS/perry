@@ -2,9 +2,9 @@
 //! file-size gate, #1987). Shares the parent module's constants, hidden-key
 //! accessors and state primitives via `use super::*`.
 use super::*;
-use crate::closure::{js_closure_alloc, ClosureHeader};
+use crate::closure::{ClosureHeader, js_closure_alloc};
 use crate::object::{
-    js_object_alloc_with_shape, js_object_set_field, js_object_set_field_by_name, ObjectHeader,
+    ObjectHeader, js_object_alloc_with_shape, js_object_set_field, js_object_set_field_by_name,
 };
 use crate::value::JSValue;
 

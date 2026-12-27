@@ -499,9 +499,10 @@ fn test_shared_live_shape_descriptor_survives_and_rekeys_once() {
     }
     assert_eq!(
         crate::gc::test_gc_rewrite_slot_addresses(a as usize),
-        Some(vec![crate::object::shapes::shape_descriptor_keys_slot(id)
-            .expect("a table-resident descriptor exposes its keys word")
-            as usize,]),
+        Some(vec![
+            crate::object::shapes::shape_descriptor_keys_slot(id)
+                .expect("a table-resident descriptor exposes its keys word") as usize,
+        ]),
         "#8047: a stamped object enumerates only the authoritative descriptor edge"
     );
     assert_eq!(

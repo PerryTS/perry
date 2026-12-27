@@ -105,8 +105,9 @@ fn a_store_through_top_still_writes_what_the_lock_leaves_open() {
         ),
     ] {
         // The prototype of a global, which a global itself never is.
-        let program =
-            |store| program(store, body).replace("[process.argv[2]]", "[process.argv[2]].prototype");
+        let program = |store| {
+            program(store, body).replace("[process.argv[2]]", "[process.argv[2]].prototype")
+        };
         let pf = one(&program(""));
         let v = verdicts(&pf, "x", false);
         assert!(proven(&v), "control {body}: {v:?}");

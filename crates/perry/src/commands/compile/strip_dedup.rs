@@ -599,7 +599,9 @@ pub(super) fn strip_duplicate_objects_from_lib_with_evidence(
             );
         }
     } else {
-        eprintln!("[strip-dedup] WARNING: {stdlib_name} not found (searched next to lib and via find_stdlib_library)");
+        eprintln!(
+            "[strip-dedup] WARNING: {stdlib_name} not found (searched next to lib and via find_stdlib_library)"
+        );
     }
 
     // Also find perry_runtime members
@@ -626,7 +628,9 @@ pub(super) fn strip_duplicate_objects_from_lib_with_evidence(
             );
         }
     } else {
-        eprintln!("[strip-dedup] WARNING: {runtime_name} not found (searched next to lib and via find_library)");
+        eprintln!(
+            "[strip-dedup] WARNING: {runtime_name} not found (searched next to lib and via find_library)"
+        );
     }
 
     eprintln!(
@@ -844,8 +848,13 @@ pub(super) fn strip_duplicate_objects_from_lib_with_evidence(
         })
         .collect();
 
-    eprintln!("[strip-dedup] {lib_name}: keeping {} of {} members (excluded: {} by symbol-subset, {} by name pattern)",
-        ui_only_deps.len(), staticlib_members.len(), excluded_by_subset, excluded_by_pattern);
+    eprintln!(
+        "[strip-dedup] {lib_name}: keeping {} of {} members (excluded: {} by symbol-subset, {} by name pattern)",
+        ui_only_deps.len(),
+        staticlib_members.len(),
+        excluded_by_subset,
+        excluded_by_pattern
+    );
 
     // Write trimmed lib to a temp directory — the source lib may be on a read-only mount (e.g. Docker)
     let tmp_base = strip_tmp_base();
@@ -1740,9 +1749,9 @@ mod nm_command;
 mod stub_symbols;
 pub(super) use android_jni::localize_bundled_jni_in_stdlib;
 use archive_symbols::{
-    collect_archive_global_symbols_by_member, collect_archive_global_symbols_flat,
+    MemberNames, collect_archive_global_symbols_by_member, collect_archive_global_symbols_flat,
     collect_archive_provided_symbols_by_member, collect_archive_provided_symbols_named,
-    collect_archive_symbols_by_member, collect_archive_undefined_by_member, MemberNames,
+    collect_archive_symbols_by_member, collect_archive_undefined_by_member,
 };
 pub(super) use stub_symbols::localize_stdlib_stub_symbols;
 use stub_symbols::strip_members_present_in_reference;

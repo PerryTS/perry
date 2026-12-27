@@ -7,7 +7,7 @@
 //! `js_dynamic_string_or_number_add` on every iteration. The runtime object is
 //! the same non-view byte store either way (`GC_TYPE_BUFFER_UINT8ARRAY`).
 
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{BinaryOp, CompareOp, Expr, Function, Module, Param, Stmt};
 

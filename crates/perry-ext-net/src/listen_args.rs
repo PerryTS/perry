@@ -46,11 +46,7 @@ pub struct ListenTarget {
 }
 
 pub fn backlog(value: f64) -> u32 {
-    if value > 0.0 {
-        value as u32
-    } else {
-        BACKLOG
-    }
+    if value > 0.0 { value as u32 } else { BACKLOG }
 }
 
 /// The socket file a listener created, for `close()` to remove. By then a

@@ -23,7 +23,7 @@
 //! errors: HTTPS only, a source-appropriate key set, an interval that means
 //! something.
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use serde::Serialize;
 
 /// The shape of the embedded blob. The runtime refuses a version it does not

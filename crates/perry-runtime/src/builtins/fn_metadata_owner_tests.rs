@@ -1,5 +1,5 @@
 use super::*;
-use crate::codegen_abi::{NativeFunctionInfo, FN_HAS_METADATA, FN_HAS_NAME, FN_HAS_SOURCE};
+use crate::codegen_abi::{FN_HAS_METADATA, FN_HAS_NAME, FN_HAS_SOURCE, NativeFunctionInfo};
 #[repr(C)]
 struct EntryImage {
     info: JsFunctionInfo,

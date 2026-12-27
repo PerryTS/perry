@@ -4,7 +4,7 @@
 //! Per-module HIR passes run before insertion, and source hashes feed
 //! the V2.2 codegen cache key.
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use perry_hir::ModuleKind;
 use perry_parser::reads::{self, AskPath, Evidence};
 use perry_transform::{
@@ -17,14 +17,14 @@ use super::collect_modules_helpers::{
     file_loader_import_sources, imported_file_asset_name, looks_like_generated_module,
     text_loader_import_sources,
 };
-use crate::commands::progress::{ProgressSnapshot, VerboseProgress};
 use crate::OutputFormat;
+use crate::commands::progress::{ProgressSnapshot, VerboseProgress};
 
 use super::{
-    declaration_sidecar_for_resolved_import, extract_compile_package_dir, has_perry_native_library,
-    is_declaration_file, is_in_perry_native_package, is_recognized_text_asset, parse_cached,
-    parse_native_library_manifest, parse_package_specifier, CompilationContext, JsModule,
-    ParseCache,
+    CompilationContext, JsModule, ParseCache, declaration_sidecar_for_resolved_import,
+    extract_compile_package_dir, has_perry_native_library, is_declaration_file,
+    is_in_perry_native_package, is_recognized_text_asset, parse_cached,
+    parse_native_library_manifest, parse_package_specifier,
 };
 
 mod assigned_imports;
@@ -644,7 +644,7 @@ fn collect_module_one(
                         &canonical,
                         &source,
                         was_cjs_wrapped,
-                    ))
+                    ));
                 }
             },
             None => match perry_parser::parse_typescript(&source, parse_filename) {

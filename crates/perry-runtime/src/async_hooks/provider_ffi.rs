@@ -1,8 +1,8 @@
 //! Exception-safe callback bridges for separately linked async providers.
 
 use super::{
-    destroy, init_resource, init_resource_with_trigger, try_enter_resource_scope,
-    try_leave_resource_scope, AsyncResourceIds,
+    AsyncResourceIds, destroy, init_resource, init_resource_with_trigger, try_enter_resource_scope,
+    try_leave_resource_scope,
 };
 
 /// A native provider whose metadata lifetime follows an ordinary GC object.

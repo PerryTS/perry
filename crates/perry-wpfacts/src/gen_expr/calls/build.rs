@@ -1,7 +1,7 @@
 //! A call site and its argument lists (spread lists included).
 
-use crate::model::*;
 use crate::r#gen::{Fx, Gen};
+use crate::model::*;
 use perry_hir::{CallArg, Expr};
 
 /// One item of an argument list: a plain argument, a spread, or a hole of

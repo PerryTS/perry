@@ -6,8 +6,8 @@
 // option. This file may not be copied, modified, or distributed
 // except according to those terms.
 
-use crate::parser::{self, to_u32, SchemeType};
 use crate::Url;
+use crate::parser::{self, SchemeType, to_u32};
 use alloc::string::String;
 use core::str;
 

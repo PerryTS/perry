@@ -4,7 +4,7 @@
 use std::ffi::c_void;
 
 use objc2::runtime::AnyObject;
-use objc2::{define_class, ClassType};
+use objc2::{ClassType, define_class};
 use objc2_foundation::NSObject;
 
 use perry_ui_apple::app;

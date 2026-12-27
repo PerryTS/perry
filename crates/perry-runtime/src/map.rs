@@ -2396,13 +2396,7 @@ fn map_has_receiver_fallback(map: *const MapHeader, key: f64) -> i32 {
         return 0;
     }
     let key = normalize_zero(key);
-    unsafe {
-        if find_key_index(map, key) >= 0 {
-            1
-        } else {
-            0
-        }
-    }
+    unsafe { if find_key_index(map, key) >= 0 { 1 } else { 0 } }
 }
 
 #[unsafe(no_mangle)]
@@ -3164,7 +3158,7 @@ pub extern "C" fn js_map_from_iterable(value: f64) -> *mut MapHeader {
 
 /// The sole iterable initializer, on the receiver with its final prototype.
 pub(crate) fn map_init_iterable(map: *mut MapHeader, value: f64) -> *mut MapHeader {
-    use crate::collection_iter::{constructor_iter, ConstructorIter};
+    use crate::collection_iter::{ConstructorIter, constructor_iter};
 
     // The constructor returns before Get(map, "set") for a nullish iterable.
     // In particular, a throwing accessor installed on Map.prototype.set must

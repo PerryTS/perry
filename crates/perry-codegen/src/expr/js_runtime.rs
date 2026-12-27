@@ -11,7 +11,7 @@ use crate::native_value::MaterializationReason;
 use crate::types::{DOUBLE, I64, PTR};
 
 use super::{
-    downgrade_buffer_aliases_in_expr, lower_expr, lower_js_args_array, unbox_to_i64, FnCtx,
+    FnCtx, downgrade_buffer_aliases_in_expr, lower_expr, lower_js_args_array, unbox_to_i64,
 };
 
 fn downgrade_unknown_call_expr(ctx: &mut FnCtx<'_>, expr: &Expr) {

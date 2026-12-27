@@ -1,18 +1,18 @@
 // Adapted from Wasmtime 48.0.5; Apache-2.0 WITH LLVM-exception. See PROVENANCE.md.
 use crate::{
-    io::poll::{subscribe, DynPollable},
+    io::poll::{DynPollable, subscribe},
     p2::{
+        SocketResult,
         bindings::sockets::{
             network::{ErrorCode, IpAddressFamily, IpSocketAddress, Network},
             tcp::{self, ShutdownType},
             tcp_create_socket,
         },
         tcp::{AsyncOperation, TcpSocket},
-        SocketResult,
     },
     sockets::{
-        tcp::{Family, TcpSocket as NativeSocket},
         WasiSocketsCtxView,
+        tcp::{Family, TcpSocket as NativeSocket},
     },
 };
 use wasmtime::component::{Resource, ResourceTable};
@@ -256,6 +256,7 @@ fn push_streams(
 
 pub mod sync {
     use crate::p2::{
+        SocketError,
         bindings::{
             sockets::{
                 network::Network,
@@ -266,7 +267,6 @@ pub mod sync {
                 OutputStream, Pollable, ShutdownType, TcpSocket,
             },
         },
-        SocketError,
     };
     use crate::sockets::WasiSocketsCtxView;
     use futures_lite::future::block_on;

@@ -3,7 +3,7 @@
 //! immutable tail of the body's own `JsFunctionInfo` constant. A function
 //! object reaches it through its info: nothing copies it at startup and no
 //! table keys it.
-use crate::{JsFunctionInfo, FN_COMPILED_BODY};
+use crate::{FN_COMPILED_BODY, JsFunctionInfo};
 
 /// The definition tail (codegen: `{ i32 x 7 }`, 4-byte aligned). The string
 /// deltas are relative to the info's start, like the name range.

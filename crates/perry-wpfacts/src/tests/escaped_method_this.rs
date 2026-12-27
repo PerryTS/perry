@@ -126,7 +126,9 @@ fn class_with(statics: &str) -> String {
 #[test]
 fn a_method_returned_inside_an_undescribed_object_runs_on_any_receiver() {
     // The MBW2 program: Box's instance is described by no contract.
-    let a = class_with("    static box() { function Box(this: any) { this.get = C.prototype.get; } return new (Box as any)(); }\n");
+    let a = class_with(
+        "    static box() { function Box(this: any) { this.get = C.prototype.get; } return new (Box as any)(); }\n",
+    );
     let m =
         format!("{MAIN}const g = C.box().get;\nconsole.log(g.call({{ pad: 0, raw: \"s\" }}));\n");
     same_claim(&[("a", &a), ("main", &m)], "raw");
@@ -135,7 +137,9 @@ fn a_method_returned_inside_an_undescribed_object_runs_on_any_receiver() {
 #[test]
 fn a_method_stored_into_the_callers_object_runs_on_its_receivers() {
     let a = class_with("    static put(o: any) { o.get = C.prototype.get; }\n");
-    let m = format!("{MAIN}const o: any = {{}};\nC.put(o);\nconsole.log(o.get.call({{ pad: 0, raw: \"s\" }}));\n");
+    let m = format!(
+        "{MAIN}const o: any = {{}};\nC.put(o);\nconsole.log(o.get.call({{ pad: 0, raw: \"s\" }}));\n"
+    );
     same_claim(&[("a", &a), ("main", &m)], "raw");
 }
 

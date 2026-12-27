@@ -98,10 +98,12 @@ fn required_compilation_failures_are_counted_and_fail_the_harness() {
     assert_eq!(report["failed"], 1);
     assert_eq!(report["skipped"], 0);
     assert_eq!(report["results"][1]["status"], "compile_fail");
-    assert!(report["results"][1]["detail"]
-        .as_str()
-        .unwrap()
-        .contains("exit=17"));
+    assert!(
+        report["results"][1]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("exit=17")
+    );
     assert_eq!(
         calls,
         "ordinary:prebuilt\nrequired:auto\nz_after:prebuilt\n"

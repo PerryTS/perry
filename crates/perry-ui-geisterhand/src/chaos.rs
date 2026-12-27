@@ -1,7 +1,7 @@
 //! Chaos mode: randomly fire registered callbacks at a configurable interval.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Instant;
 
 static CHAOS_RUNNING: AtomicBool = AtomicBool::new(false);

@@ -3,8 +3,8 @@
 
 use crate::callback;
 use crate::jni_bridge;
-use jni::objects::JObject;
 use jni::JValue;
+use jni::objects::JObject;
 use perry_ui::js;
 use perry_ui::tree::{self, Outline, Row};
 use std::collections::HashMap;

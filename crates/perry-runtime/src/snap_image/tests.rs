@@ -484,9 +484,11 @@ fn a_map_with_string_and_number_keys_has_a_self_contained_form() {
     assert!(!maps.is_empty() && !stores.is_empty());
     let has = |c: &Cell, k: u8| c.slots.iter().any(|s| s.1 == Val::Derived(k));
     assert!(maps.iter().all(|c| has(c, DERIVED_MAP_ENTRIES)));
-    assert!(stores
-        .iter()
-        .all(|c| has(c, DERIVED_STORE_ENTRIES) && has(c, DERIVED_STORE_INDEX)));
+    assert!(
+        stores
+            .iter()
+            .all(|c| has(c, DERIVED_STORE_ENTRIES) && has(c, DERIVED_STORE_INDEX))
+    );
     // The derived words are zero in the bytes: nothing of this process's heap remains.
     assert!(maps.iter().all(|c| c.bytes[16..24] == [0; 8]));
     let bad = |i: &Image| {

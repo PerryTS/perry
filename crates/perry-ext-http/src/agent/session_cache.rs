@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::is_nullish;
-use perry_ffi::{runtime_call, runtime_get, JsThis};
+use perry_ffi::{JsThis, runtime_call, runtime_get};
 
 unsafe extern "C" {
     fn js_object_get_property_key(object: f64, key: f64) -> f64;

@@ -39,7 +39,7 @@ pub extern "C" fn js_typed_array_get(ta: *const TypedArrayHeader, index: i32) ->
     let cell = match classify_element_read_receiver(ta as u64) {
         ElementReadReceiver::TypedArray(cell) => cell,
         ElementReadReceiver::Ordinary(receiver) => {
-            return crate::value::js_dyn_index_get(receiver, f64::from(index))
+            return crate::value::js_dyn_index_get(receiver, f64::from(index));
         }
         // Was `0.0`. `undefined` is the ECMAScript answer and the one node
         // prints: `let P: Int32Array = new Int32Array(1); P = 42 as any; P[0]`
@@ -776,11 +776,7 @@ pub extern "C" fn js_uint8array_get(target: *const TypedArrayHeader, index: i32)
         return 0;
     }
     let n = jsvalue_to_f64(value);
-    if n.is_finite() {
-        n as i32
-    } else {
-        0
-    }
+    if n.is_finite() { n as i32 } else { 0 }
 }
 
 /// `uint8array[i]` / `buffer[i]` read as a JS value. Mirrors the dispatch of

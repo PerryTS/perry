@@ -58,11 +58,7 @@ pub extern "C" fn js_pod_scalar_write_compatible(value: f64, native_rep: i32) ->
         _ => false,
     };
 
-    if compatible {
-        1
-    } else {
-        0
-    }
+    if compatible { 1 } else { 0 }
 }
 
 /// Whether a value that is not a number fits a `bigint` field.
@@ -266,11 +262,7 @@ pub extern "C" fn js_nanbox_bigint(ptr: i64) -> f64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_nanbox_is_bigint(value: f64) -> i32 {
     let jsval = JSValue::from_bits(value.to_bits());
-    if jsval.is_bigint() {
-        1
-    } else {
-        0
-    }
+    if jsval.is_bigint() { 1 } else { 0 }
 }
 
 /// Extract a BigInt pointer from a NaN-boxed f64 value.
@@ -292,11 +284,7 @@ pub extern "C" fn js_nanbox_get_bigint(value: f64) -> i64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_nanbox_is_pointer(value: f64) -> i32 {
     let jsval = JSValue::from_bits(value.to_bits());
-    if jsval.is_pointer() {
-        1
-    } else {
-        0
-    }
+    if jsval.is_pointer() { 1 } else { 0 }
 }
 
 /// The 48-bit payload of a NaN-boxed pointer VALUE: POINTER_TAG, STRING_TAG,

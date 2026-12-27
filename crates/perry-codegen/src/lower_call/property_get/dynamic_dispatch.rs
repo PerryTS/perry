@@ -7,7 +7,7 @@ use super::*;
 use anyhow::Result;
 use perry_hir::Expr;
 
-use crate::expr::{nanbox_pointer_inline, unbox_to_i64, FnCtx};
+use crate::expr::{FnCtx, nanbox_pointer_inline, unbox_to_i64};
 use crate::nanbox::double_literal;
 use crate::type_analysis::receiver_class_name;
 use crate::types::{DOUBLE, I32, I64};
@@ -34,7 +34,7 @@ use tower::{emit_tower_pshape_call, tower_layout_proven, tower_pshape_route};
 // Reach the override-emit helpers (`pub(super)` of `lower_call`) by their
 // canonical crate-relative path.
 use crate::lower_call::method_override::{
-    emit_guarded_direct_method_call, emit_pshape_argument_dispatch, SubclassDispatchArm,
+    SubclassDispatchArm, emit_guarded_direct_method_call, emit_pshape_argument_dispatch,
 };
 
 /// Cap on the number of extra `(class id, keys token)` arms a shape-guarded

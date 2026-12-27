@@ -2,8 +2,8 @@ use super::*;
 
 use std::collections::BTreeSet;
 
-use crate::commands::stdlib_features::compute_required_features;
 use crate::OutputFormat;
+use crate::commands::stdlib_features::compute_required_features;
 
 use super::super::CompilationContext;
 

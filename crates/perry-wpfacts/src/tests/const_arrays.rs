@@ -4,8 +4,8 @@
 //! (`BindingFacts::const_elems`).
 
 use super::*;
-use crate::bindings::Rep;
 use crate::FactsConfig;
+use crate::bindings::Rep;
 use std::collections::HashMap;
 
 /// `name -> (im, constant contents)` of every `let`/`const` of `t.ts`.

@@ -13,7 +13,7 @@ use anyhow::Result;
 use perry_hir::Expr;
 
 use crate::nanbox::POINTER_MASK_I64;
-use crate::types::{DOUBLE, I1, I32, I64, I8, PTR};
+use crate::types::{DOUBLE, I1, I8, I32, I64, PTR};
 
 /// A SPILL-located key publishes its ShapeId into the compact word with this
 /// bit flipped. **Must equal `PACKED_SPILL_FLIP` in the runtime.**
@@ -80,11 +80,7 @@ fn recv_handle(
 /// them per pointer width with `offset_of!` asserts;
 /// `collection_meta_offsets_match_the_runtime` ties these literals to them.
 pub(super) const fn collection_meta_offsets(ilp32: bool) -> (&'static str, &'static str) {
-    if ilp32 {
-        ("16", "12")
-    } else {
-        ("24", "16")
-    }
+    if ilp32 { ("16", "12") } else { ("24", "16") }
 }
 
 /// `perry_runtime::gc::GC_FLAG_FORWARDED` (0x80), spelled as a signed `i8`.

@@ -10,11 +10,7 @@ pub fn unbox_buffer_ptr(bits: u64) -> usize {
     } else {
         bits
     };
-    if raw < 0x1000 {
-        0
-    } else {
-        raw as usize
-    }
+    if raw < 0x1000 { 0 } else { raw as usize }
 }
 
 /// Compare two buffers for equality

@@ -17,7 +17,7 @@
 
 use super::{jsvalue_eq, string_view_from_bits};
 use crate::value::{
-    short_string_parts, POINTER_TAG, SHORT_STRING_MAX_LEN, SHORT_STRING_TAG, STRING_TAG,
+    POINTER_TAG, SHORT_STRING_MAX_LEN, SHORT_STRING_TAG, STRING_TAG, short_string_parts,
 };
 
 const SSO_UPPER: u64 = SHORT_STRING_TAG >> 48;

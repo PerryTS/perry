@@ -87,11 +87,13 @@ fn imports_work_during_initialization_before_exports_are_registered() {
                 crate::object::js_object_alloc(0, 0) as i64,
             ));
             js_component_register(contract.get_nanbox_f64(), exports.get_nanbox_f64());
-            assert!(crate::exception::catch_js_throw(|| js_component_register(
-                contract.get_nanbox_f64(),
-                exports.get_nanbox_f64()
-            ))
-            .is_err());
+            assert!(
+                crate::exception::catch_js_throw(|| js_component_register(
+                    contract.get_nanbox_f64(),
+                    exports.get_nanbox_f64()
+                ))
+                .is_err()
+            );
         });
         assert!(
             outcome.is_ok(),

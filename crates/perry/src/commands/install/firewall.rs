@@ -273,9 +273,10 @@ mod tests {
                 installer
             );
         }
-        assert!(env
-            .iter()
-            .any(|(k, v)| *k == "SFW_UNKNOWN_HOST_ACTION" && *v == "ignore"));
+        assert!(
+            env.iter()
+                .any(|(k, v)| *k == "SFW_UNKNOWN_HOST_ACTION" && *v == "ignore")
+        );
     }
 
     #[test]

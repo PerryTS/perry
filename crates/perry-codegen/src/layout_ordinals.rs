@@ -3,11 +3,11 @@
 //! Identity assignment stays in static_shape_ids. This plan assigns physical
 //! static rows from full keys, independently of identity hash slots and section
 //! order. Every package in an image receives the same Arc.
-use crate::read_log::{self, hash_of, Query};
+use crate::read_log::{self, Query, hash_of};
 use std::collections::{BTreeMap, HashMap};
 
 pub(crate) mod word_cells;
-pub(crate) use word_cells::{sort_by_number, StaticWord};
+pub(crate) use word_cells::{StaticWord, sort_by_number};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum LayoutKey {
@@ -662,9 +662,10 @@ mod tests {
     #[test]
     fn only_a_row_owning_image_names_the_seed_table() {
         let mut plan = ProgramLayoutOrdinals::assign(native_inputs(), Vec::new()).unwrap();
-        assert!(plan
-            .image_initializer()
-            .ends_with(", ptr @perry_static_seeds }"));
+        assert!(
+            plan.image_initializer()
+                .ends_with(", ptr @perry_static_seeds }")
+        );
         plan.dynamic_layouts = true;
         let image = plan.image_initializer();
         assert!(
@@ -876,15 +877,17 @@ mod tests {
             err.contains("needs 3 other static") && err.contains("reserved 2"),
             "{err}"
         );
-        assert!(ProgramLayoutOrdinals::assign_reserved(
-            native_inputs(),
-            app_inputs(),
-            WorkerReservation {
-                rows: 1,
-                families: 2
-            },
-        )
-        .is_err());
+        assert!(
+            ProgramLayoutOrdinals::assign_reserved(
+                native_inputs(),
+                app_inputs(),
+                WorkerReservation {
+                    rows: 1,
+                    families: 2
+                },
+            )
+            .is_err()
+        );
     }
 
     /// Without a worker band the plan, its rows and its image header are the
@@ -954,17 +957,20 @@ mod tests {
         assert_eq!((plan.family_first, plan.family_count), (first + 2, 1));
         assert_eq!(plan.entries[first as usize].role, LayoutRole::LazyImage);
         assert_eq!(plan.entries[first as usize + 1].proto_kind, 2);
-        assert!(plan
-            .table_span_initializer()
-            .contains("ptr @perry_lazy_layouts, ptr null, ptr null, i32 0, i32 0"));
-        assert!(ProgramLayoutOrdinals::assign(native_inputs(), [])
-            .unwrap()
-            .table_span_initializer()
-            .ends_with(&format!(
-                "i32 0, i32 {}, i32 0, i64 {}, ptr null, ptr null, ptr null, i32 0, i32 0",
-                perry_abi::NATIVE_LAYOUT_ROWS,
-                perry_abi::intrinsic_serials::FIRST_DYNAMIC_PROTOTYPE_SERIAL
-            )));
+        assert!(
+            plan.table_span_initializer()
+                .contains("ptr @perry_lazy_layouts, ptr null, ptr null, i32 0, i32 0")
+        );
+        assert!(
+            ProgramLayoutOrdinals::assign(native_inputs(), [])
+                .unwrap()
+                .table_span_initializer()
+                .ends_with(&format!(
+                    "i32 0, i32 {}, i32 0, i64 {}, ptr null, ptr null, ptr null, i32 0, i32 0",
+                    perry_abi::NATIVE_LAYOUT_ROWS,
+                    perry_abi::intrinsic_serials::FIRST_DYNAMIC_PROTOTYPE_SERIAL
+                ))
+        );
     }
 
     #[test]
@@ -1606,10 +1612,11 @@ mod empty_ordinary_tests {
             plan.identity_word(0x8000_0361),
             Some(perry_abi::EMPTY_ORDINARY_BIRTH_LAYOUT_WORD)
         );
-        assert!(plan
-            .entries
-            .iter()
-            .all(|e| !matches!(&e.key, LayoutKey::Identity(_, s) if s.is_empty_ordinary())));
+        assert!(
+            plan.entries
+                .iter()
+                .all(|e| !matches!(&e.key, LayoutKey::Identity(_, s) if s.is_empty_ordinary()))
+        );
         // Without the native catalog (a standalone plan) nothing aliases.
         let bare =
             ProgramLayoutOrdinals::assign([], [identity_input(&empty(0), 0x8000_0360)]).unwrap();

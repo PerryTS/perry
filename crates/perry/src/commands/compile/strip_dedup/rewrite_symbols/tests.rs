@@ -283,9 +283,11 @@ fn long_symbol_lists_are_batched_but_keep_command_lines_bounded() {
     let wrapper = f.wrapper();
     rewrite_member_symbols(&wrapper, &object, "large", &symbols, false, "a", 0).unwrap();
     let rewritten = f.symbols(&object);
-    assert!(symbols
-        .iter()
-        .all(|s| rewritten.get(s).map(String::as_str) == Some("d")));
+    assert!(
+        symbols
+            .iter()
+            .all(|s| rewritten.get(s).map(String::as_str) == Some("d"))
+    );
     let calls = f.calls();
     assert!(
         calls > 1 && calls < 10,
@@ -310,9 +312,11 @@ fn objcopy_failure_identifies_first_symbol_and_member_without_modifying_input() 
         0,
     )
     .unwrap_err();
-    assert!(error
-        .to_string()
-        .starts_with("failed to rewrite __rust_alloc in invalid.o:"));
+    assert!(
+        error
+            .to_string()
+            .starts_with("failed to rewrite __rust_alloc in invalid.o:")
+    );
     assert_eq!(std::fs::read(object).unwrap(), b"not an object");
     assert_eq!(f.calls(), 1);
 }

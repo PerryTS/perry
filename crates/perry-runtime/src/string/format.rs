@@ -898,11 +898,7 @@ fn exact_fraction_digits(x: f64) -> usize {
     // Normalize `m` to odd: each trailing zero bit is a factor of two that
     // belongs in the exponent. This is what makes `6.0` cost 0 rather than 50.
     let e = e + m.trailing_zeros() as i32;
-    if e >= 0 {
-        0
-    } else {
-        (-e) as usize
-    }
+    if e >= 0 { 0 } else { (-e) as usize }
 }
 
 fn spec_to_fixed(value: f64, dp: usize) -> String {

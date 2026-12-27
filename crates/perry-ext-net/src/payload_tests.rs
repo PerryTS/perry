@@ -498,7 +498,10 @@ fn n3_fifty_thousand_sequential_and_fifty_thousand_concurrent_sockets_release_ev
     assert_eq!(created, drops, "N3 created cells must all drop their T");
     assert_eq!(final_counts[3], 0);
     assert_eq!(measured.1[0] - measured.0[0], 100_000);
-    eprintln!("N3 after worker including warm-up: created={created} finalized={finalized} drops={drops} refs={}", final_counts[3]);
+    eprintln!(
+        "N3 after worker including warm-up: created={created} finalized={finalized} drops={drops} refs={}",
+        final_counts[3]
+    );
 }
 
 #[test]

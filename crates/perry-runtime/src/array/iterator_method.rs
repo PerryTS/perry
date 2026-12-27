@@ -1,6 +1,6 @@
 //! Array GetMethod from the same receiver/property shapes used by entry.
 use crate::object::ObjectHeader;
-use crate::value::{js_nanbox_get_pointer, TAG_UNDEFINED};
+use crate::value::{TAG_UNDEFINED, js_nanbox_get_pointer};
 
 /// A resolved property value or getter is consumed before the next reentry.
 /// No owner pointer or slot index survives a user call.

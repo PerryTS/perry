@@ -23,8 +23,8 @@
 //! exports and are not protected. A constructor may always be replaced
 //! on the global: `new X`, `instanceof X` and `X.m` see it as before.
 
-use crate::string::intern::{key_word_of_hash, KEY_WORD_MIN};
 use crate::string::StringHeader;
+use crate::string::intern::{KEY_WORD_MIN, key_word_of_hash};
 use crate::value::{POINTER_MASK, POINTER_TAG};
 use std::sync::atomic::{AtomicPtr, AtomicU64, AtomicUsize, Ordering::Relaxed};
 
@@ -150,7 +150,7 @@ fn pointer(value: f64) -> usize {
 /// that holds it was the program's to begin with. `FN_BUILTIN` does not
 /// answer this: it is a calling convention only some runtime bodies declare.
 fn is_builtin_function(value: f64) -> bool {
-    use crate::closure::{closure_info, is_closure_ptr, real_capture_count, ClosureHeader};
+    use crate::closure::{ClosureHeader, closure_info, is_closure_ptr, real_capture_count};
     let addr = pointer(value);
     if addr == 0 || !is_closure_ptr(addr) {
         return false;
@@ -298,7 +298,7 @@ fn interface_member(
     holder: &crate::gc::RuntimeHandle<'_>,
     key: &crate::gc::RuntimeHandle<'_>,
 ) -> Option<f64> {
-    use crate::object::descriptors::{own_property, OwnProperty};
+    use crate::object::descriptors::{OwnProperty, own_property};
     // SAFETY: rooted operands of a live store.
     if unsafe { own_property(holder.get_nanbox_f64(), key.get_nanbox_f64()) }.is_some() {
         return None;
@@ -375,7 +375,7 @@ fn inherits(
     parent: &crate::gc::RuntimeHandle<'_>,
     member: &crate::gc::RuntimeHandle<'_>,
 ) -> bool {
-    use crate::object::descriptors::{own_property, OwnProperty};
+    use crate::object::descriptors::{OwnProperty, own_property};
     let scope = crate::gc::RuntimeHandleScope::new();
     let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
     let key = scope.root_nanbox_f64(crate::value::js_nanbox_string(key as i64));

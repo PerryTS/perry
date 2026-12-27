@@ -16,9 +16,9 @@ use swc_ecma_ast as ast;
 use swc_ecma_visit::{Visit, VisitWith};
 
 use super::{
-    global_any_key_store, global_function_patched, is_builtin_namespace, is_global_function,
-    namespace_member_replaceable, peel, prototype_method_patched, static_member_name, stores,
-    with_set, PatchedBuiltins, GLOBAL_OBJECT_NAMES,
+    GLOBAL_OBJECT_NAMES, PatchedBuiltins, global_any_key_store, global_function_patched,
+    is_builtin_namespace, is_global_function, namespace_member_replaceable, peel,
+    prototype_method_patched, static_member_name, stores, with_set,
 };
 
 /// Pseudo-namespace of a holder of builtin functions that the program hands

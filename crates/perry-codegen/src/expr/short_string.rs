@@ -42,7 +42,7 @@ use std::cell::RefCell;
 use perry_hir::Expr;
 
 use super::FnCtx;
-use crate::nanbox::{i64_literal, SHORT_STRING_TAG};
+use crate::nanbox::{SHORT_STRING_TAG, i64_literal};
 use crate::types::{DOUBLE, I1, I32, I64};
 
 /// Bit offset of an inline string's length byte

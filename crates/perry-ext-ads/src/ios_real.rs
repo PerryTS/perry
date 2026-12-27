@@ -42,8 +42,8 @@ use objc2::{class, msg_send};
 use objc2_foundation::NSString;
 
 use crate::{
-    resolve_interstitial_show_failure, resolve_load_failure, resolve_rewarded_show_failure,
-    JsPromise,
+    JsPromise, resolve_interstitial_show_failure, resolve_load_failure,
+    resolve_rewarded_show_failure,
 };
 
 thread_local! {

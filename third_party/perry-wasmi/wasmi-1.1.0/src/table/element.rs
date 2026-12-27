@@ -1,9 +1,9 @@
 use crate::{
+    AsContext, AsContextMut, Func, Global,
     collections::arena::ArenaIndex,
     core::{CoreElementSegment, UntypedVal},
     module,
     store::Stored,
-    AsContext, AsContextMut, Func, Global,
 };
 use alloc::boxed::Box;
 

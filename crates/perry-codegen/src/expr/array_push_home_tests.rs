@@ -1,7 +1,7 @@
 //! The inline append does not depend on where the receiver's binding lives:
 //! only the write-back of a replaced head does.
 
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 
 fn module_ir(source: &str) -> String {
     let source = source.to_string();

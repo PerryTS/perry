@@ -2,7 +2,7 @@
 //! The library of a sanitizer comes with clang, and clang's `-fsanitize=`
 //! puts it into the program, so clang links instead of `cc`.
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use perry_codegen::native_mode::Sanitizer;
 use std::path::{Path, PathBuf};
 use std::process::Command;

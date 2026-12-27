@@ -1,7 +1,7 @@
 #[macro_use]
 extern crate criterion;
 
-use criterion::{black_box, Bencher, Criterion};
+use criterion::{Bencher, Criterion, black_box};
 use std::{ops::DerefMut, sync::Arc};
 
 trait Mutex<T>: Send + Sync + 'static {

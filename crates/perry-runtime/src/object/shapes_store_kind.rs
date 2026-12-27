@@ -50,12 +50,12 @@
 //! [`store_facts_agree`] checks receiver inputs against the shape at every
 //! stamp in debug builds and with `shape-fact-audit` in release builds.
 
-use super::{object_shape_stamp, ShapeObjectKind};
+use super::{ShapeObjectKind, object_shape_stamp};
 use crate::codegen_abi::LayoutWord;
+use crate::object::ObjectHeader;
 use crate::object::shapes::shape_descriptor_for_word;
 use crate::object::shapes::shape_descriptor_of_receiver;
 use crate::object::shapes::shape_record_of_receiver;
-use crate::object::ObjectHeader;
 
 #[inline(always)]
 unsafe fn gc_header(obj: *const ObjectHeader) -> *mut crate::gc::GcHeader {

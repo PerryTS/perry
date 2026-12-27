@@ -12,7 +12,7 @@
 //! `perry.toml` schema but skipped at compile time with a warning until
 //! follow-up issues wire those build paths up.
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result, anyhow};
 use clap::{Args, Subcommand};
 use std::fs;
 use std::path::{Path, PathBuf};

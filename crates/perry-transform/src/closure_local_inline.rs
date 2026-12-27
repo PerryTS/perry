@@ -66,7 +66,7 @@ use perry_hir::walker::{walk_expr_children, walk_expr_children_mut};
 use perry_hir::{CompareOp, Expr, Function, Module, Stmt};
 
 use crate::inline::substitute_locals;
-use crate::local_occurrences::{count_list_occurrences, count_module_occurrences, WriteCensus};
+use crate::local_occurrences::{WriteCensus, count_list_occurrences, count_module_occurrences};
 
 /// What the list rewrite knows about the module.
 struct Census {
@@ -804,8 +804,8 @@ fn nested_stmt_lists_ref(s: &Stmt) -> Vec<&Vec<Stmt>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use perry_hir::types::Type;
     use perry_hir::Param;
+    use perry_hir::types::Type;
 
     /// Run the list rewrite with the write census of a module whose only
     /// code is `stmts`, as `run` computes it for the whole module.

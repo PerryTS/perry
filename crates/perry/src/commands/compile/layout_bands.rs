@@ -1,7 +1,7 @@
 //! The application image's reserved layout rows for separately compiled
 //! worker images (`--native-layout-worker-rows`, `--native-layout-bands`).
 use super::CompileArgs;
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use perry_codegen::layout_ordinals::{LayoutBands, WorkerReservation};
 use std::path::{Path, PathBuf};
 
@@ -33,10 +33,14 @@ pub(super) fn request(args: &CompileArgs) -> Result<Mode> {
         };
     }
     if args.native_dynamic_layouts {
-        bail!("--native-layout-worker-rows belongs to the application image, not a --native-dynamic-layouts image");
+        bail!(
+            "--native-layout-worker-rows belongs to the application image, not a --native-dynamic-layouts image"
+        );
     }
     if families > rows {
-        bail!("--native-layout-worker-families ({families}) exceeds --native-layout-worker-rows ({rows})");
+        bail!(
+            "--native-layout-worker-families ({families}) exceeds --native-layout-worker-rows ({rows})"
+        );
     }
     let Some(receipt) = bands else {
         bail!("--native-layout-worker-rows needs --native-layout-bands <receipt path>");

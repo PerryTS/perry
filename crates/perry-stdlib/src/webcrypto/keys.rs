@@ -125,7 +125,7 @@ pub unsafe extern "C" fn js_webcrypto_generate_key(
     let algo_name = match extract_algo_name(algorithm.get_nanbox_u64()) {
         Some(s) => s,
         None => {
-            return reject_with_dom_exception("NotSupportedError", "Unrecognized algorithm name")
+            return reject_with_dom_exception("NotSupportedError", "Unrecognized algorithm name");
         }
     };
     let algo_upper = algo_name.to_ascii_uppercase();
@@ -571,7 +571,7 @@ pub unsafe extern "C" fn js_webcrypto_generate_key(
             return reject_with_dom_exception(
                 "TypeError",
                 "Failed to normalize algorithm: length is required",
-            )
+            );
         }
         None => 256,
     };

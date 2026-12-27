@@ -4,7 +4,7 @@
 //! client engine (`crate::turnloop_client`).
 //! Provides fetch() function for making HTTP requests.
 
-use perry_runtime::{js_string_from_bytes, JSValue, StringHeader};
+use perry_runtime::{JSValue, StringHeader, js_string_from_bytes};
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -1036,11 +1036,7 @@ pub extern "C" fn js_fetch_stream_close(handle: f64) -> f64 {
     let _fetch_roots = lifecycle::pin_handles(&[handle]);
     let id = handle as usize;
     let mut g = STREAM_HANDLES.lock().unwrap();
-    if g.remove(&id).is_some() {
-        1.0
-    } else {
-        0.0
-    }
+    if g.remove(&id).is_some() { 1.0 } else { 0.0 }
 }
 
 // ========================================================================
@@ -1267,11 +1263,7 @@ pub unsafe extern "C" fn js_blob_slice(
             return default;
         }
         let n = v as i64;
-        if n < 0 {
-            (len + n).max(0)
-        } else {
-            n.min(len)
-        }
+        if n < 0 { (len + n).max(0) } else { n.min(len) }
     };
     let s = normalize(start, 0);
     let e = normalize(end, len);

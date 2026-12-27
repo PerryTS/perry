@@ -551,7 +551,11 @@ pub(super) fn verify_remembered_set_after_collection(minor: bool) {
             word,
             owner,
             owner_type,
-            if owner == 0 { "no live object: a hole or a dead header" } else { "not a remembered-bit slot of it" },
+            if owner == 0 {
+                "no live object: a hole or a dead header"
+            } else {
+                "not a remembered-bit slot of it"
+            },
         );
     }
 }
@@ -1097,7 +1101,18 @@ pub(super) fn verify_minor_unmarked_young_children_report(phase: &str) {
         }
         eprintln!(
             "[gc-mark-verify:{}] SWEEP-LIVE-CHILD edges={} parents={} young_edges={} | first parent=0x{:x} ptype={}({}) slot=0x{:x} child=0x{:x} ctype={}({}) | hist:{}",
-            phase, missing, checked_parents, checked_edges, p, tn(pt), pt, s, c, tn(ct), ct, hist_str,
+            phase,
+            missing,
+            checked_parents,
+            checked_edges,
+            p,
+            tn(pt),
+            pt,
+            s,
+            c,
+            tn(ct),
+            ct,
+            hist_str,
         );
     } else {
         eprintln!(

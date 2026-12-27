@@ -1,7 +1,6 @@
 use super::check_module;
 
-const HEADER: &str =
-    "\"use native\"\nimport { alloc, arena, free, type Structs, u8, u32, type u64 } from \"@perryts/native\"\n";
+const HEADER: &str = "\"use native\"\nimport { alloc, arena, free, type Structs, u8, u32, type u64 } from \"@perryts/native\"\n";
 
 fn check_file(source: &str, path: &str) -> Result<bool, String> {
     let module = perry_parser::parse_typescript(source, path).expect("the source parses");

@@ -86,7 +86,7 @@ pub unsafe extern "C" fn napi_get_value_bigint_words(
     let mut limbs = match bigint_limbs(env, value) {
         Ok(limbs) => limbs,
         Err(NapiStatus::BigintExpected) => {
-            return set_status(env, NapiStatus::BigintExpected, "value must be a BigInt")
+            return set_status(env, NapiStatus::BigintExpected, "value must be a BigInt");
         }
         Err(status) => return set_status(env, status, "value is not a live handle"),
     };

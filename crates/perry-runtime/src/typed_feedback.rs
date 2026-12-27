@@ -15,9 +15,9 @@ use crate::array::ArrayHeader;
 use crate::codegen_abi::LayoutWord;
 use crate::object::ObjectHeader;
 use crate::value::{
-    finite_nonnegative_i32_index, finite_nonnegative_u32_index, BIGINT_TAG, INTERNAL_WORD_TAG,
-    JS_HANDLE_TAG, POINTER_MASK, POINTER_TAG, SHORT_STRING_TAG, STRING_TAG, TAG_FALSE, TAG_HOLE,
-    TAG_MASK, TAG_NULL, TAG_TRUE, TAG_UNDEFINED,
+    BIGINT_TAG, INTERNAL_WORD_TAG, JS_HANDLE_TAG, POINTER_MASK, POINTER_TAG, SHORT_STRING_TAG,
+    STRING_TAG, TAG_FALSE, TAG_HOLE, TAG_MASK, TAG_NULL, TAG_TRUE, TAG_UNDEFINED,
+    finite_nonnegative_i32_index, finite_nonnegative_u32_index,
 };
 
 const POLYMORPHIC_CAP: usize = 4;
@@ -807,7 +807,7 @@ fn object_shape(addr: usize) -> (LayoutWord, u32, u16) {
 
 #[cfg(test)]
 pub(crate) fn test_object_shape_token(addr: usize) -> u32 {
-    object_shape(addr).0 .0
+    object_shape(addr).0.0
 }
 
 fn observe(site_id: u64, fallback_kind: TypedFeedbackSiteKind, observation: Observation) {
@@ -1632,11 +1632,7 @@ fn packed_f64_range_dense_guard_impl(
         observation,
         guard(raw_addr as *const ArrayHeader, min_idx, max_idx_exclusive),
     );
-    if pass {
-        1
-    } else {
-        0
-    }
+    if pass { 1 } else { 0 }
 }
 
 /// FFI wrapper for [`packed_f64_array_loop_range_guard_dense`] — the entry
@@ -2021,11 +2017,7 @@ fn plain_array_index_get_guard_impl(
         observation,
         contract_valid,
     );
-    if pass {
-        1
-    } else {
-        0
-    }
+    if pass { 1 } else { 0 }
 }
 
 #[unsafe(no_mangle)]
@@ -2087,11 +2079,7 @@ fn numeric_array_index_get_guard_impl(
         observation,
         contract_valid,
     );
-    if pass {
-        1
-    } else {
-        0
-    }
+    if pass { 1 } else { 0 }
 }
 
 #[unsafe(no_mangle)]
@@ -2120,11 +2108,7 @@ pub extern "C" fn js_typed_feedback_packed_f64_array_loop_guard(
         observation,
         packed_f64_array_loop_guard(raw_addr as *const ArrayHeader),
     );
-    if pass {
-        1
-    } else {
-        0
-    }
+    if pass { 1 } else { 0 }
 }
 
 /// #6011: FFI wrapper for the packed-f64 range-loop guard. `min_idx` /
@@ -2167,11 +2151,7 @@ pub extern "C" fn js_typed_feedback_packed_f64_range_loop_guard(
             max_idx_exclusive,
         ),
     );
-    if pass {
-        1
-    } else {
-        0
-    }
+    if pass { 1 } else { 0 }
 }
 
 #[cfg(feature = "keepalive-anchors")]
@@ -2209,11 +2189,7 @@ pub extern "C" fn js_typed_feedback_packed_i32_array_loop_guard(
         observation,
         packed_i32_array_loop_guard(raw_addr as *const ArrayHeader),
     );
-    if pass {
-        1
-    } else {
-        0
-    }
+    if pass { 1 } else { 0 }
 }
 
 #[cfg(feature = "keepalive-anchors")]
@@ -2247,11 +2223,7 @@ pub extern "C" fn js_typed_feedback_packed_u32_array_loop_guard(
         observation,
         packed_u32_array_loop_guard(raw_addr as *const ArrayHeader),
     );
-    if pass {
-        1
-    } else {
-        0
-    }
+    if pass { 1 } else { 0 }
 }
 
 #[cfg(feature = "keepalive-anchors")]
@@ -2539,11 +2511,7 @@ pub extern "C" fn js_typed_feedback_plain_array_index_set_guard(
         observation,
         contract_valid,
     );
-    if pass {
-        1
-    } else {
-        0
-    }
+    if pass { 1 } else { 0 }
 }
 
 #[unsafe(no_mangle)]
@@ -2589,11 +2557,7 @@ pub extern "C" fn js_typed_feedback_numeric_array_index_set_guard(
         observation,
         contract_valid,
     );
-    if pass {
-        1
-    } else {
-        0
-    }
+    if pass { 1 } else { 0 }
 }
 
 #[unsafe(no_mangle)]
@@ -2634,11 +2598,7 @@ pub extern "C" fn js_typed_feedback_numeric_array_push_guard(
         observation,
         numeric_array_push_guard(raw_addr as *const ArrayHeader, value),
     );
-    if pass {
-        1
-    } else {
-        0
-    }
+    if pass { 1 } else { 0 }
 }
 
 /// `null[k] = v` / `undefined[k] = v`: the TypeError of `PutValue`'s

@@ -1,7 +1,7 @@
 //! The runs of an `AttributedText`: a label whose text has a style per run.
 
 use super::font::{font_class, styled};
-use super::{get_widget, graphics, NativeView};
+use super::{NativeView, get_widget, graphics};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{class, msg_send, sel};

@@ -13,12 +13,12 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use perry_runtime::string::{js_string_from_bytes, StringHeader};
+use perry_runtime::string::{StringHeader, js_string_from_bytes};
 const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
 
 use crate::fetch::{
-    alloc_blob, blob_bytes_clone, handle_id, handle_to_f64, string_from_header, BlobData,
-    BLOB_REGISTRY, TAG_UNDEFINED,
+    BLOB_REGISTRY, BlobData, TAG_UNDEFINED, alloc_blob, blob_bytes_clone, handle_id, handle_to_f64,
+    string_from_header,
 };
 
 // Object URLs: `URL.createObjectURL(blob)` returns a

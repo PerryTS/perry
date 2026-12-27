@@ -1,6 +1,6 @@
 //! Exercise the pinned encoder fix without an embedding callback or a resource
 //! disposer. Root function types must retain the exact imported resource alias.
-use wac_graph::{types::Package, CompositionGraph, EncodeOptions};
+use wac_graph::{CompositionGraph, EncodeOptions, types::Package};
 
 fn compose(text: &str) {
     let mut graph = CompositionGraph::new();

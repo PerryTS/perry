@@ -1,8 +1,8 @@
 //! Quiet sites (`quiet_sites`): the reads, element sites and values that
 //! run no program code.
 
-use crate::bindings::Rep;
 use crate::FactsConfig;
+use crate::bindings::Rep;
 
 struct Solved {
     pf: crate::ProgramFacts,
@@ -189,10 +189,11 @@ fn a_data_field_read_is_quiet_and_a_getter_read_is_not() {
     assert!(read("p.plain", "plain"), "{}", s.line("read", "p.plain"));
     assert!(!read("p.g;", "g"), "{}", s.line("read", "p.g;"));
     // The field holds Numbers only: a primitive value.
-    assert!(s
-        .mb()
-        .primitive_reads
-        .contains(&(member_at("p.plain"), "plain".to_string())));
+    assert!(
+        s.mb()
+            .primitive_reads
+            .contains(&(member_at("p.plain"), "plain".to_string()))
+    );
 }
 
 #[test]
@@ -208,8 +209,9 @@ fn the_negative_control_claims_every_site() {
     assert!(s.element("q[\"w\"] = 1"));
     assert!(s.element("ys[i] = 1"));
     assert!(s.element("m[k]"));
-    assert!(s
-        .mb()
-        .quiet_reads
-        .contains(&(member_at("p.g;"), "g".to_string())));
+    assert!(
+        s.mb()
+            .quiet_reads
+            .contains(&(member_at("p.g;"), "g".to_string()))
+    );
 }

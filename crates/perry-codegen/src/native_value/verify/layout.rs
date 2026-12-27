@@ -1,7 +1,7 @@
 use crate::native_value::artifact::{NativeAbiTransitionOp, NativeRepRecord, PodLayoutManifest};
 use crate::native_value::pod::recompute_layout_from_fields;
 use crate::native_value::rep::NativeRep;
-use crate::types::{DOUBLE, F32, I1, I128, I16, I32, I64, I8, PTR};
+use crate::types::{DOUBLE, F32, I1, I8, I16, I32, I64, I128, PTR};
 
 pub(crate) fn expected_llvm_type(rep: &NativeRep) -> Option<&'static str> {
     Some(match rep {

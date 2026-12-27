@@ -7,11 +7,11 @@
 //! byte ranges of the template, emitted as they are.
 use super::perex_api as api;
 use super::perex_memory::StorageError;
-use super::perex_output::{has_surrogate, wtf8_units, Output, Text};
+use super::perex_output::{Output, Text, has_surrogate, wtf8_units};
 use super::perex_runtime::EngineError;
 use crate::gc::{RuntimeHandle, RuntimeHandleScope};
 use crate::string::StringHeader;
-use crate::value::{js_nanbox_string, TAG_UNDEFINED};
+use crate::value::{TAG_UNDEFINED, js_nanbox_string};
 use perex::Budget;
 
 /// One piece of a template.

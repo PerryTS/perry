@@ -7,9 +7,9 @@
 //! receiver is its `this` or a parameter (all, and those whose receiver
 //! holds ⊤). Nothing here changes a verdict.
 
+use crate::r#gen::Gen;
 use crate::model::{NodeId, Tok, TokKind};
 use crate::pts::{FxHashMap, FxHashSet};
-use crate::r#gen::Gen;
 use std::fmt::Write as _;
 
 pub(crate) fn write(g: &Gen) {

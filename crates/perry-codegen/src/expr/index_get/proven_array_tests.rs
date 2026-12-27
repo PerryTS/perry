@@ -15,7 +15,7 @@ use std::sync::Arc;
 use crate::codegen::{
     ElisionFacts, FactsArrRep, FactsElemRep, FactsElementRead, FactsRep, ProgramFactsView,
 };
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 use perry_hir::Module;
 
 const SRC: &str = "export function at(a: number[], i: number): number { return a[i]; }\n\

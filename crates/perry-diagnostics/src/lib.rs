@@ -41,10 +41,9 @@ pub mod span;
 
 // Re-export commonly used types
 pub use compat_report::{
-    category_for_code, enqueue_report, has_report_sink, is_reportable_code,
-    maybe_enqueue_for_diagnostic, redact_snippet, set_report_sink, sha256_hash,
-    CompatibilityReport, PendingReport, RedactionError, ReportCategory, ReportSink, ReportStage,
-    MAX_SNIPPET_LEN,
+    CompatibilityReport, MAX_SNIPPET_LEN, PendingReport, RedactionError, ReportCategory,
+    ReportSink, ReportStage, category_for_code, enqueue_report, has_report_sink,
+    is_reportable_code, maybe_enqueue_for_diagnostic, redact_snippet, set_report_sink, sha256_hash,
 };
 pub use diagnostic::{
     Applicability, Diagnostic, DiagnosticBuilder, DiagnosticCode, Diagnostics, RelatedInfo,

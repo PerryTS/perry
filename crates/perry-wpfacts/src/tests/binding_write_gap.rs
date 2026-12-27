@@ -133,8 +133,8 @@ fn constructed_alike(h: &[(String, Module)], name: &str) {
 }
 
 #[test]
-fn a_value_written_into_a_module_binding_from_a_function_unit_is_constructed_by_another_unit_with_its_facts(
-) {
+fn a_value_written_into_a_module_binding_from_a_function_unit_is_constructed_by_another_unit_with_its_facts()
+ {
     let a = r#"
         export var rec: any;
         function make() {

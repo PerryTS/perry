@@ -1,4 +1,4 @@
-use super::summary::{summarize, Eval, Kind};
+use super::summary::{Eval, Kind, summarize};
 
 fn parse(src: &str) -> swc_ecma_ast::Module {
     perry_parser::parse_typescript(src, "fixture.ts").expect("parses")
@@ -76,15 +76,19 @@ fn imported_reads_wait_for_the_graph() {
 #[test]
 fn mentions_follow_names_and_namespace_members() {
     let s = summarize(
-        &parse("import * as ns from './n'; import { a } from './a'; export const f = () => ns.x + a; export const g = () => ns;"),
+        &parse(
+            "import * as ns from './n'; import { a } from './a'; export const f = () => ns.x + a; export const g = () => ns;",
+        ),
         false,
     );
     assert_eq!(s.items[0].kind, Kind::Import);
     assert!(s.items[0].mentions.is_empty());
     assert!(s.items[2].mentions.contains("a"));
-    assert!(s.items[2]
-        .members
-        .contains(&("ns".to_string(), "x".to_string())));
+    assert!(
+        s.items[2]
+            .members
+            .contains(&("ns".to_string(), "x".to_string()))
+    );
     assert!(!s.items[2].escapes.contains("ns"));
     assert!(s.items[3].escapes.contains("ns"));
 }

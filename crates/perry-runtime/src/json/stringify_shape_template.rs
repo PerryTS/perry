@@ -13,8 +13,8 @@
 //! `js_object_get_field`, never off the inline `fields_ptr` (#7264).
 
 use super::stringify::{
-    arm_to_json_result_guard, is_closure_value, is_symbol_value, object_get_to_json,
-    stringify_value_depth, ToJson,
+    ToJson, arm_to_json_result_guard, is_closure_value, is_symbol_value, object_get_to_json,
+    stringify_value_depth,
 };
 use super::*;
 use crate::{JSValue, StringHeader};

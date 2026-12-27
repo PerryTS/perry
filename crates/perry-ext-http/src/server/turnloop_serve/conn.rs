@@ -35,17 +35,17 @@ use turnloop_http::http1;
 use super::wire::{self, Framing};
 use crate::latin1;
 use crate::server::client_error::{self, ClientError, ClientErrorKind};
-use crate::server::request::{alloc_incoming_message, incoming_socket_assign, IncomingMessage};
+use crate::server::request::{IncomingMessage, alloc_incoming_message, incoming_socket_assign};
 use crate::server::request_payload::ParsedRequest;
 use crate::server::response::{
-    alloc_http1_server_response_for_turnloop, response_route, ResponseShape,
+    ResponseShape, alloc_http1_server_response_for_turnloop, response_route,
 };
-use crate::server::server::{limits, with_base_server, with_base_server_mut, HttpPendingRequest};
+use crate::server::server::{HttpPendingRequest, limits, with_base_server, with_base_server_mut};
 
 #[path = "body_delivery.rs"]
 mod body_delivery;
+use body_delivery::{INCOMING_KEY, note_body, set_reading};
 pub(crate) use body_delivery::{flush_bodies, flush_body_of, resume_body};
-use body_delivery::{note_body, set_reading, INCOMING_KEY};
 
 #[cfg(test)]
 #[path = "body_feed_tests.rs"]

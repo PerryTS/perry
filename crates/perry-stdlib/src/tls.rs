@@ -14,14 +14,14 @@ use std::sync::{Arc, Mutex, Once, OnceLock};
 
 use crate::common::string_from_header;
 use perry_ext_net::{
-    listen_args, throw_option_error, Choice, PeerIssuers, ServerOptions, ServerTls,
+    Choice, PeerIssuers, ServerOptions, ServerTls, listen_args, throw_option_error,
 };
-use perry_runtime::agent::{current_agent, AgentId, PRIMARY_AGENT};
+use perry_runtime::agent::{AgentId, PRIMARY_AGENT, current_agent};
 use perry_runtime::{
-    js_array_alloc, js_array_is_array, js_array_push, js_closure_call2,
-    js_get_string_pointer_unified, js_nanbox_pointer, js_object_alloc, js_object_get_field_by_name,
-    js_object_set_field_by_name, js_string_from_bytes, ClosureHeader, JSValue, ObjectHeader,
-    StringHeader,
+    ClosureHeader, JSValue, ObjectHeader, StringHeader, js_array_alloc, js_array_is_array,
+    js_array_push, js_closure_call2, js_get_string_pointer_unified, js_nanbox_pointer,
+    js_object_alloc, js_object_get_field_by_name, js_object_set_field_by_name,
+    js_string_from_bytes,
 };
 
 const TAG_UNDEFINED_BITS: u64 = 0x7FFC_0000_0000_0001;

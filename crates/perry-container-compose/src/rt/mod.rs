@@ -41,8 +41,8 @@ use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::io;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::task::{Context, Poll, Wake, Waker};
 
 use turnloop::{Completions, Config, Loop, Notifier, OpResult, Timeout, Token};
@@ -56,8 +56,8 @@ mod tests;
 
 pub use async_lock::{Mutex, MutexGuard};
 pub use process::{Command, ExitStatus, Output, OutputFuture, StatusFuture};
-pub use signal::{shutdown_signal, ShutdownSignal, ShutdownSignalFuture};
-pub use time::{sleep, timeout, Elapsed, Sleep, Timeout as TimeoutFuture};
+pub use signal::{ShutdownSignal, ShutdownSignalFuture, shutdown_signal};
+pub use time::{Elapsed, Sleep, Timeout as TimeoutFuture, sleep, timeout};
 
 /// Close token for handles whose `Closed` completion nobody waits for. Slot
 /// tokens start at 1, so completions carrying it are dropped by dispatch.
