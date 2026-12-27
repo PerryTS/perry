@@ -7,8 +7,7 @@
 #[path = "compare_typeof_object.rs"]
 mod typeof_object;
 use super::nanbox_inline::{
-    emit_is_growing_string, emit_is_growing_string_or_bigint, emit_is_inline_string,
-    may_equal_growing_string,
+    emit_is_growing_string, emit_is_inline_string, may_equal_growing_string, GROWING_STRING_BIT,
 };
 use typeof_object::lower_typeof_object_inline;
 
@@ -774,7 +773,8 @@ fn ordinary_object_identity(ctx: &FnCtx<'_>, expr: &Expr) -> bool {
 /// by the operands' top-16 tags: the same tag and that tag is `POINTER_TAG`,
 /// `BIGINT_TAG` or `STRING_TAG`, or one SSO string and one heap string. (Two
 /// SSO strings with different bits are different text: the encoding is
-/// canonical.) Two plain numbers are decided by the caller before this test.
+/// canonical.) The caller decides two plain numbers before this test and two
+/// growing strings after it.
 fn emit_strict_eq_needs_helper(ctx: &mut FnCtx<'_>, l_tag: &str, r_tag: &str) -> String {
     let blk = ctx.block();
     let same_tag = blk.icmp_eq(I64, l_tag, r_tag);
@@ -958,15 +958,21 @@ fn lower_strict_eq_inline_any(
         ctx.current_block = rest_idx;
     }
     let may_equal = emit_strict_eq_needs_helper(ctx, &l_tag, &r_tag);
-    // Two growing strings. It is asked last: against a heap string the test
-    // above already said yes, and an inline string never equals one. LLVM joins
-    // a test of one word to the branch above, where every pair of heap strings
-    // pays for it; the range test is too long for that.
-    let growing_idx = ctx.new_block("stricteq.growing");
+    // Two growing strings. Bit 47 first: it is clear in inline strings, in the
+    // words of heap addresses and in small integers, so most pairs end there.
+    let bit_idx = ctx.new_block("anyeq.bit47");
+    let growing_idx = ctx.new_cold_block("anyeq.growing");
+    let bit_l = ctx.block_label(bit_idx);
     let growing_l = ctx.block_label(growing_idx);
-    ctx.block().cond_br(&may_equal, &slow_l, &growing_l);
+    ctx.block().cond_br(&may_equal, &slow_l, &bit_l);
+    ctx.current_block = bit_idx;
+    let bit = ctx
+        .block()
+        .and(I64, &l_bits, &GROWING_STRING_BIT.to_string());
+    let clear = ctx.block().icmp_eq(I64, &bit, "0");
+    ctx.block().cond_br(&clear, &false_l, &growing_l);
     ctx.current_block = growing_idx;
-    let growing = emit_is_growing_string_or_bigint(ctx.block(), &l_bits);
+    let growing = emit_is_growing_string(ctx.block(), &l_bits);
     ctx.block().cond_br(&growing, &slow_l, &false_l);
 
     ctx.current_block = slow_idx;

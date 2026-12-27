@@ -318,10 +318,10 @@ fn compare_inline_or_mixed_strings(a: f64, b: f64) -> i32 {
     }
     let mut a_scratch = [0; crate::value::SHORT_STRING_MAX_LEN];
     let mut b_scratch = [0; crate::value::SHORT_STRING_MAX_LEN];
-    let (Some((a_ptr, a_len)), Some((b_ptr, b_len))) = (
-        crate::value::flat_str_bytes(a, &mut a_scratch),
-        crate::value::flat_str_bytes(b, &mut b_scratch),
-    ) else {
+    let Some((a_ptr, a_len)) = crate::value::flat_str_bytes(a, &mut a_scratch) else {
+        return compare_growing_strings(a, b);
+    };
+    let Some((b_ptr, b_len)) = crate::value::flat_str_bytes(b, &mut b_scratch) else {
         return compare_growing_strings(a, b);
     };
     // There is no allocation or user-code window while these views are live.

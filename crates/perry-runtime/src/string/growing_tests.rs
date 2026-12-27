@@ -226,6 +226,65 @@ fn json_and_a_clone_read_the_text() {
     assert_eq!(text(cloned), "quoted \" text goes on");
 }
 
+/// Each writer of `JSON.stringify` tells a growing string from an inline one in
+/// the arm of the inline one: every shape of document has to reach that test.
+/// `join`, `<` and `Set.prototype.has` decode only the flat forms at first.
+#[test]
+fn short_paths_repeat_themselves_for_a_growing_string() {
+    let _no_gc = crate::gc::GcSuppressScope::new();
+    let boxed = |p: usize| crate::value::js_nanbox_pointer(p as i64);
+    let list = |items: &[f64]| {
+        let empty = crate::array::js_array_alloc(items.len() as u32);
+        let push = |l, &v| crate::array::js_array_push_f64(l, v);
+        boxed(items.iter().fold(empty, push) as usize)
+    };
+    let record = |members: &[(&str, f64)]| {
+        let object = crate::object::js_object_alloc(0, 0);
+        for (name, value) in members {
+            crate::object::js_object_set_field_by_name(object, js_string_from_str(name), *value);
+        }
+        boxed(object as usize)
+    };
+    let shapes = |s: f64| {
+        let short = f64::from_bits(JSValue::short_string_unchecked(b"ab").bits());
+        let flat = record(&[("a", s), ("b", 1.0), ("c", short)]);
+        let mixed = record(&[("t", list(&[s, short])), ("n", flat), ("s", s), ("i", 2.0)]);
+        [
+            s,
+            flat,
+            mixed,
+            list(&[s, short, 1.0]),
+            list(&[flat, flat, flat]),
+            list(&[mixed, mixed, s]),
+            record(&[("n", record(&[("a", s)]))]),
+        ]
+    };
+    let json = |v: f64| {
+        let out = unsafe { crate::json::js_json_stringify(v, 0) };
+        text(f64::from_bits(STRING_TAG | out as u64))
+    };
+    let (ordinary, growing) = (heap("some \" text"), || grown(&["some \"", " text"]));
+    for (i, want) in shapes(ordinary).into_iter().enumerate() {
+        let got = shapes(growing())[i];
+        assert_eq!(json(got), json(want), "shape {i}");
+    }
+
+    let items = |s| (list(&[s, 1.0, s]).to_bits() & crate::value::POINTER_MASK) as *const _;
+    let joined = |s| crate::array::js_array_join(items(s), std::ptr::null());
+    let joined = |s| text(crate::value::js_nanbox_string(joined(s) as i64));
+    assert_eq!(joined(growing()), joined(ordinary));
+    for (other, want) in [("some", 1), ("some \" text", 0), ("t", -1)] {
+        let got = crate::string::compare::js_string_compare_value(growing(), heap(other));
+        assert_eq!(got.signum(), want, "{other}");
+    }
+    let set = crate::set::js_set_add(crate::set::js_set_alloc(4), ordinary);
+    assert_eq!(crate::set::js_set_has(set, growing()), 1);
+    assert_eq!(
+        crate::set::js_set_has(set, grown(&["some \"", " texts"])),
+        0
+    );
+}
+
 /// What a native function or an external package asks for.
 #[test]
 fn native_code_gets_a_header() {

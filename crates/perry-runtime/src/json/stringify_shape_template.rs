@@ -522,7 +522,11 @@ pub(crate) unsafe fn try_emit_shape_element(
                 if !write_heap_string(buf, str_ptr) {
                     buf.push_str("null");
                 }
-            } else if crate::value::is_short_string_bits(fb) {
+            } else if crate::value::is_short_tag_bits(fb) {
+                if crate::value::is_growing_string_bits(fb) {
+                    write_growing_string(buf, fb);
+                    continue;
+                }
                 let jsval = JSValue::from_bits(fb);
                 let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
                 let n = jsval.short_string_to_buf(&mut scratch);
@@ -531,8 +535,6 @@ pub(crate) unsafe fn try_emit_shape_element(
                 } else {
                     buf.push_str("null");
                 }
-            } else if crate::value::is_growing_string_bits(fb) {
-                write_growing_string(buf, fb);
             } else if crate::value::is_reference_bits(vtag) {
                 set_to_json_key_for_template_field(cur_keys(), f);
                 stringify_value_depth(field_val, TYPE_UNKNOWN, buf, depth + 1);
@@ -619,7 +621,11 @@ pub(crate) unsafe fn try_emit_shape_element(
             if !write_heap_string(buf, str_ptr) {
                 buf.push_str("null");
             }
-        } else if crate::value::is_short_string_bits(fb) {
+        } else if crate::value::is_short_tag_bits(fb) {
+            if crate::value::is_growing_string_bits(fb) {
+                write_growing_string(buf, fb);
+                continue;
+            }
             let jsval = JSValue::from_bits(fb);
             let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
             let n = jsval.short_string_to_buf(&mut scratch);
@@ -628,8 +634,6 @@ pub(crate) unsafe fn try_emit_shape_element(
             } else {
                 buf.push_str("null");
             }
-        } else if crate::value::is_growing_string_bits(fb) {
-            write_growing_string(buf, fb);
         } else if crate::value::is_reference_bits(vtag) {
             set_to_json_key_for_template_field(cur_keys(), f);
             stringify_value_depth(field_val, TYPE_UNKNOWN, buf, depth + 1);

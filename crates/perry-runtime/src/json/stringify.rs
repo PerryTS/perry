@@ -507,7 +507,11 @@ pub(crate) unsafe fn stringify_value(value: f64, type_hint: u32, buf: &mut Strin
         return;
     }
     // SSO (v0.5.213): decode inline 5-byte string, emit escaped.
-    if crate::value::is_short_string_bits(bits) {
+    if crate::value::is_short_tag_bits(bits) {
+        if crate::value::is_growing_string_bits(bits) {
+            write_growing_string(buf, bits);
+            return;
+        }
         let jsval = JSValue::from_bits(bits);
         let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
         let n = jsval.short_string_to_buf(&mut scratch);
@@ -521,11 +525,6 @@ pub(crate) unsafe fn stringify_value(value: f64, type_hint: u32, buf: &mut Strin
 
     // BigInt: apply `BigInt.prototype.toJSON` if present, else throw a TypeError
     // (test262 JSON/stringify/value-bigint*).
-    if crate::value::is_growing_string_bits(bits) {
-        write_growing_string(buf, bits);
-        return;
-    }
-
     if tag == BIGINT_TAG {
         serialize_bigint(value, buf);
         return;
@@ -823,7 +822,11 @@ pub(crate) unsafe fn stringify_value_depth(
         return;
     }
     // SSO (v0.5.213): decode inline 5-byte string, emit escaped.
-    if crate::value::is_short_string_bits(bits) {
+    if crate::value::is_short_tag_bits(bits) {
+        if crate::value::is_growing_string_bits(bits) {
+            write_growing_string(buf, bits);
+            return;
+        }
         let jsval = JSValue::from_bits(bits);
         let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
         let n = jsval.short_string_to_buf(&mut scratch);
@@ -834,11 +837,6 @@ pub(crate) unsafe fn stringify_value_depth(
         }
         return;
     }
-    if crate::value::is_growing_string_bits(bits) {
-        write_growing_string(buf, bits);
-        return;
-    }
-
     if tag == BIGINT_TAG {
         serialize_bigint(value, buf);
         return;
@@ -1213,7 +1211,11 @@ pub(crate) unsafe fn stringify_array_depth(ptr: *const u8, buf: &mut String, dep
             if !write_heap_string(buf, str_ptr) {
                 buf.push_str("null");
             }
-        } else if crate::value::is_short_string_bits(elem_bits) {
+        } else if crate::value::is_short_tag_bits(elem_bits) {
+            if crate::value::is_growing_string_bits(elem_bits) {
+                write_growing_string(buf, elem_bits);
+                continue;
+            }
             let jsval = JSValue::from_bits(elem_bits);
             let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
             let n = jsval.short_string_to_buf(&mut scratch);
@@ -1222,8 +1224,6 @@ pub(crate) unsafe fn stringify_array_depth(ptr: *const u8, buf: &mut String, dep
             } else {
                 buf.push_str("null");
             }
-        } else if crate::value::is_growing_string_bits(elem_bits) {
-            write_growing_string(buf, elem_bits);
         } else if elem_bits == TAG_NULL {
             buf.push_str("null");
         } else if elem_bits == TAG_TRUE {

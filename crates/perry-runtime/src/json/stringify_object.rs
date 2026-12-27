@@ -808,7 +808,11 @@ unsafe fn stringify_object_walk(
             if !write_heap_string(buf, str_ptr) {
                 buf.push_str("null");
             }
-        } else if crate::value::is_short_string_bits(field_bits) {
+        } else if crate::value::is_short_tag_bits(field_bits) {
+            if crate::value::is_growing_string_bits(field_bits) {
+                write_growing_string(buf, field_bits);
+                continue;
+            }
             // v0.5.213 SSO — decode inline 5-byte string and emit.
             let jsval = JSValue::from_bits(field_bits);
             let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
@@ -818,8 +822,6 @@ unsafe fn stringify_object_walk(
             } else {
                 buf.push_str("null");
             }
-        } else if crate::value::is_growing_string_bits(field_bits) {
-            write_growing_string(buf, field_bits);
         } else if val_tag == POINTER_TAG || val_tag == crate::value::HANDLE_TAG {
             // Nested object/array (or the object/array `toJSON` returned). The
             // `toJSON` key was recorded above; `member_probed` armed the guard.

@@ -30,8 +30,15 @@ pub const fn is_heap_string_bits(bits: u64) -> bool {
 /// bits: the compiler then drops them where a test of the top 16 bits has
 /// already found a heap string, which is the path that has to be short.
 #[inline(always)]
-const fn is_short_tag_bits(bits: u64) -> bool {
+pub(crate) const fn is_short_tag_bits(bits: u64) -> bool {
     bits >> 48 == SHORT_STRING_TAG >> 48
+}
+
+/// Whether a word [`is_short_tag_bits`] accepts is not `""`. One test for both
+/// forms: bit 47 is the top length bit, and a growing string is never empty.
+#[inline(always)]
+pub(crate) const fn short_tag_has_text(bits: u64) -> bool {
+    bits & SHORT_STRING_LEN_MASK != 0
 }
 
 /// Payload bit 47, which tells the two forms apart.

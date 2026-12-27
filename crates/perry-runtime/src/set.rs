@@ -501,7 +501,7 @@ fn string_view_from_bits(
     scratch: &mut [u8; crate::value::SHORT_STRING_MAX_LEN],
 ) -> Option<(*const u8, u32)> {
     if crate::value::is_short_string_bits(bits) {
-        return crate::string::str_bytes_from_jsvalue(f64::from_bits(bits), scratch);
+        return crate::value::flat_str_bytes(f64::from_bits(bits), scratch);
     }
     let ptr = extract_string_ptr_from_value(bits);
     if ptr.is_null() || (ptr as usize) < 0x1000 {

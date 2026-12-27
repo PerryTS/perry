@@ -62,7 +62,8 @@ mod tests;
 // `TAG_MARKER` lives in `tags.rs`, not re-exported: no in-crate consumer
 // outside it references it.
 pub(crate) use string_word::{
-    flat_str_bytes, flat_str_bytes_ascii, short_string_parts, string_value_utf16_len,
+    flat_str_bytes, flat_str_bytes_ascii, is_short_tag_bits, short_string_parts,
+    short_tag_has_text, string_value_utf16_len,
 };
 pub use string_word::{
     flat_string_bits, flat_string_value, heap_ref_addr, is_growing_string_bits, is_heap_ref_bits,
