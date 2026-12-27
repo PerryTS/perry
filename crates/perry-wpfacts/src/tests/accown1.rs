@@ -103,6 +103,7 @@ g(a, v); return [r(a), a.v]; }}\n{TAIL}"
     for set in [
         "Reflect.set({ k: 0 }, \"k\", v, a)",
         "Reflect.set({ k: 0 }, v, v, a)",
+        "Reflect.set({ k: 0 }, \"k\", v, new Proxy(a, {}))",
     ] {
         let pf = with(set);
         assert!(none_is(&pf, "k", false, "AccessorGet"), "{set}");

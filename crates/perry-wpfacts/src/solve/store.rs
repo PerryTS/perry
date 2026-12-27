@@ -993,10 +993,9 @@ impl Model {
             }
         }
         // An ordinary Receiver of `Reflect.set(target, ..)` may gain the key as
-        // its own (10.1.9.2 step 2.e), over the accessor its chain has. The
-        // forward of a Proxy Receiver (`store_recv`) meets its target's own.
-        if self.store_recv.is_none()
-            && matches!(self.toks[t as usize], TokKind::Obj(..))
+        // its own (10.1.9.2 step 2.e), over the accessor its chain has. A Proxy
+        // Receiver forwards the definition to its target (10.5.6 step 7).
+        if matches!(self.toks[t as usize], TokKind::Obj(..))
             && self
                 .stores
                 .get(site as usize)
