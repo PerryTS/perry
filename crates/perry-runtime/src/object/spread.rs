@@ -222,6 +222,11 @@ fn birth_width(count: u32, tail: u32) -> usize {
 /// is the number of literal keys after it.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_object_spread_fresh(prefix: f64, source: f64, tail: u32) -> f64 {
+    spread(prefix, source, tail)
+}
+
+#[inline(always)]
+unsafe fn spread(prefix: f64, source: f64, tail: u32) -> f64 {
     if let Some(result) = copy_by_layout(prefix, source, tail) {
         return result;
     }
@@ -241,7 +246,7 @@ pub unsafe extern "C" fn js_object_spread_fresh_leading(
     source: f64,
     tail: u32,
 ) -> f64 {
-    js_object_spread_fresh(f64::from_bits(crate::value::TAG_UNDEFINED), source, tail)
+    spread(f64::from_bits(crate::value::TAG_UNDEFINED), source, tail)
 }
 
 /// The most keys [`accessor_spread`] collects before its result is born.
@@ -465,7 +470,7 @@ unsafe fn copy_by_layout(prefix: f64, source: f64, tail: u32) -> Option<f64> {
     for slot in 0..inline as usize {
         copy_value(result, slot, *fields(object).add(slot));
     }
-    initialize_slack(result, inline as usize);
+    initialize_slack(result, inline as usize, birth_width(inline, 0));
     Some(crate::value::js_nanbox_pointer(result as i64))
 }
 
@@ -546,7 +551,8 @@ unsafe fn copy_to_target(
             copy_value(result, slot as usize, source.value(position));
         }
     }
-    initialize_slack(result, next as usize);
+    let width = birth_width(target.live_inline_slot_count(), 0);
+    initialize_slack(result, next as usize, width);
     Some(crate::value::js_nanbox_pointer(result as i64))
 }
 
@@ -700,8 +706,10 @@ unsafe fn finish_header(object: *mut ObjectHeader, word: LayoutWord) {
     shapes::store_kind::premark_plain_ordinary(object);
 }
 
-unsafe fn initialize_slack(object: *mut ObjectHeader, count: usize) {
-    for slot in count..object_inline_capacity(object) as usize {
+/// The slots of `object`, which has `width`, from `count` on.
+#[inline]
+unsafe fn initialize_slack(object: *mut ObjectHeader, count: usize, width: usize) {
+    for slot in count..width {
         // GC_STORE_AUDIT(INIT): untraced birth-width slack is undefined.
         fields(object)
             .cast_mut()
