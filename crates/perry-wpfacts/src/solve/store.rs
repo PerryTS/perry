@@ -1,6 +1,10 @@
 use super::*;
 
 impl Model {
+    /// The site text of what `Reflect.set(target, key, value, receiver)` writes on
+    /// its receiver: a definition (`Model::own_define_site`).
+    pub(crate) const REFLECT_RECEIVER: &str = "define Reflect.set receiver";
+
     /// DECISIONS 118/149: `src` stored under `key` into parameter `i`'s
     /// argument of contract function `f` (or what it reaches, marker `t`)
     /// is a flow of `f`'s contract (`Cons::StoreOut`).
@@ -990,6 +994,26 @@ impl Model {
             };
             if proto && self.foreign_ctor.contains_key(&f) {
                 self.fn_touched.insert(t);
+            }
+        }
+        // An ordinary Receiver of `Reflect.set(target, ..)` may gain the key as
+        // its own (10.1.9.2 step 2.e), over the accessor its chain has. The
+        // forward of a Proxy Receiver (`store_recv`) meets its target's own.
+        if self.store_recv.is_none()
+            && matches!(self.toks[t as usize], TokKind::Obj(..))
+            && self
+                .stores
+                .get(site as usize)
+                .is_some_and(|s| s.desc == Self::REFLECT_RECEIVER)
+        {
+            let reason = self.reason("E5 Reflect.set receiver");
+            match key {
+                Key::Named(key) => {
+                    let data = true;
+                    let define = Cons::DefineKey { key, data, reason };
+                    self.apply_define(NO_NODE, &define, Tokens::Slice(&[t]), 0);
+                }
+                Key::Any(_) => self.mark_hard_as(t, Hard::E5DefineProperty, reason, false),
             }
         }
         // The boundary's store for other units' code is theirs to publish.

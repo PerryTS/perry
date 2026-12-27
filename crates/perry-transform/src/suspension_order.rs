@@ -541,7 +541,8 @@ mod tests {
             *args = vec![call(2), Expr::Await(Box::new(Expr::Integer(1)), 0)];
             let (mut next_id, mut hoisted) = (100, Vec::new());
             hoist(&mut method_call, &mut next_id, &mut hoisted);
-            assert_eq!(hoisted.len(), moved, "{hoisted:?}");
+            // Beside the moved values, the null check of the receiver.
+            assert_eq!(hoisted.len(), moved + 1, "{hoisted:?}");
             let Expr::Call { callee, .. } = &method_call else {
                 unreachable!()
             };

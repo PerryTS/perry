@@ -9,6 +9,17 @@ use super::*;
 use anyhow::Result;
 use swc_ecma_ast as ast;
 
+/// The receiver of `Reflect.get` / `Reflect.set`: a bare `Expr::Undefined`
+/// means that the call has no such argument and the target stands in, so a
+/// literal `undefined` argument is written as `void undefined`.
+fn receiver_operand(argument: Option<Expr>) -> Expr {
+    match argument {
+        Some(Expr::Undefined) => Expr::Void(Box::new(Expr::Undefined)),
+        Some(receiver) => receiver,
+        None => Expr::Undefined,
+    }
+}
+
 pub(super) fn try_reflect_statics(
     ctx: &mut LoweringContext,
     call: &ast::CallExpr,
@@ -28,10 +39,9 @@ pub(super) fn try_reflect_statics(
                     let mut it = args.into_iter();
                     let target = it.next().unwrap_or(Expr::Undefined);
                     let key = it.next().unwrap_or(Expr::Undefined);
-                    // #2766: optional `receiver` (3rd arg) used as the
-                    // `this` binding for accessor getters. Default to
-                    // `undefined` — the runtime substitutes `target`.
-                    let receiver = it.next().unwrap_or(Expr::Undefined);
+                    // The optional `receiver` (3rd arg) is the `this` of an
+                    // accessor.
+                    let receiver = receiver_operand(it.next());
                     return Ok(Ok(Expr::ReflectGet {
                         target: Box::new(target),
                         key: Box::new(key),
@@ -43,9 +53,7 @@ pub(super) fn try_reflect_statics(
                     let target = it.next().unwrap_or(Expr::Undefined);
                     let key = it.next().unwrap_or(Expr::Undefined);
                     let value = it.next().unwrap_or(Expr::Undefined);
-                    // Optional `receiver` (4th arg): default `undefined`
-                    // and the runtime substitutes `target`.
-                    let receiver = it.next().unwrap_or(Expr::Undefined);
+                    let receiver = receiver_operand(it.next());
                     return Ok(Ok(Expr::ReflectSet {
                         target: Box::new(target),
                         key: Box::new(key),

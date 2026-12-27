@@ -421,9 +421,10 @@ impl Hoist<'_> {
     /// A value that is no function is called as it is, for the TypeError.
     /// A member of a global or a module (`console.log`) stays a call by name:
     /// codegen knows it by its spelling, and it may have no value to read.
-    fn call_member(&mut self, call: &mut Expr, assigned: bool) {
+    /// Answers whether it did.
+    fn call_member(&mut self, call: &mut Expr, assigned: bool) -> bool {
         let (Expr::Call { callee, .. } | Expr::CallSpread { callee, .. }) = &*call else {
-            return;
+            return false;
         };
         let may_change = NAMES.with(|names| {
             let names = names.borrow();
@@ -448,7 +449,7 @@ impl Hoist<'_> {
             {
                 object.as_ref().clone()
             }
-            _ => return,
+            _ => return false,
         };
         let mut method = callee.as_ref().clone();
         self.to_temp(&mut method);
@@ -493,6 +494,29 @@ impl Hoist<'_> {
             }),
             else_expr: Box::new(refused),
         };
+        true
+    }
+
+    /// The read of `object.name` in a call that keeps it after the arguments
+    /// throws for a null `object` before them. `member`'s parts have moved, so
+    /// naming it twice evaluates nothing twice.
+    fn require_object(&mut self, member: Expr) {
+        let (Expr::PropertyGet { object, .. } | Expr::IndexGet { object, .. }) = &member else {
+            return;
+        };
+        if !matches!(object.as_ref(), Expr::LocalGet(_)) {
+            return;
+        }
+        self.hoisted.push(Stmt::If {
+            condition: Expr::Compare {
+                byte_offset: 0,
+                op: CompareOp::LooseEq,
+                left: object.clone(),
+                right: Box::new(Expr::Null),
+            },
+            then_branch: vec![Stmt::Expr(member)],
+            else_branch: None,
+        });
     }
 
     /// `new Name(...)` and `Name.method(...)` name an imported class by its
@@ -593,7 +617,10 @@ impl Hoist<'_> {
             Expr::Call { callee, args, .. } if args.iter().any(self.suspends) => {
                 let assigned = assigned_import(callee);
                 self.callee(callee);
-                self.call_member(expr, assigned);
+                let member = callee.as_ref().clone();
+                if !self.call_member(expr, assigned) {
+                    self.require_object(member);
+                }
             }
             Expr::NewDynamicSpread { callee, args, .. } if self.any_suspends(args) => {
                 self.part(callee);
@@ -601,7 +628,10 @@ impl Hoist<'_> {
             Expr::CallSpread { callee, args, .. } if self.any_suspends(args) => {
                 let assigned = assigned_import(callee);
                 self.callee(callee);
-                self.call_member(expr, assigned);
+                let member = callee.as_ref().clone();
+                if !self.call_member(expr, assigned) {
+                    self.require_object(member);
+                }
             }
             _ => {}
         }
@@ -692,10 +722,12 @@ mod tests {
         }
         .settle(expr);
         let init = |stmt| match stmt {
-            Stmt::Let { init, .. } => init.expect("a temp has a value"),
+            Stmt::Let { init, .. } => Some(init.expect("a temp has a value")),
+            // The null check of a receiver that stays in place.
+            Stmt::If { .. } => None,
             other => panic!("{other:?}"),
         };
-        hoisted.into_iter().map(init).collect()
+        hoisted.into_iter().filter_map(init).collect()
     }
 
     fn awaited() -> Expr {
@@ -835,6 +867,29 @@ mod tests {
         }
         let mut sync = call(member(Expr::LocalGet(7), "run"), vec![Expr::Integer(1)]);
         assert!(settle(&mut sync).is_empty());
+    }
+
+    #[test]
+    fn a_receiver_that_stays_is_checked_before_a_suspending_argument() {
+        with_names(&[], &[]);
+        let checks = |arg| {
+            let mut expr = call(member(Expr::LocalGet(8), "run"), vec![arg]);
+            let (mut next_id, mut hoisted) = (100, Vec::new());
+            Hoist {
+                next_id: &mut next_id,
+                hoisted: &mut hoisted,
+                suspends: is_await,
+                full: no_hoist,
+            }
+            .settle(&mut expr);
+            hoisted
+        };
+        assert!(matches!(
+            checks(awaited()).as_slice(),
+            [Stmt::If { then_branch, .. }]
+                if matches!(then_branch.as_slice(), [Stmt::Expr(Expr::PropertyGet { .. })])
+        ));
+        assert!(checks(Expr::Integer(1)).is_empty());
     }
 
     /// Only an import that its module assigns loses its call by name.

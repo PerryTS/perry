@@ -999,8 +999,8 @@ mod property_key_tests {
                     f64::from_bits(crate::value::TAG_UNDEFINED),
                 )
                 .to_bits(),
-                base.get_nanbox_f64().to_bits(),
-                "public Reflect.get retains its target-default behavior"
+                crate::value::TAG_UNDEFINED,
+                "Reflect.get preserves an explicitly undefined receiver"
             );
         }
     }

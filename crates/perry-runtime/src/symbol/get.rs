@@ -1075,8 +1075,11 @@ pub(crate) unsafe fn js_object_get_symbol_property_with_receiver(
     // #2856: `Map.prototype[Symbol.iterator]` aliases `entries`, and
     // `Set.prototype[Symbol.iterator]` aliases `values`. Bind the matching
     // method so `m[Symbol.iterator]()` returns a real iterator object (and
-    // `Symbol.iterator in m` / `typeof m[Symbol.iterator]` are correct).
-    if raw_addr >= 0x10000 {
+    // `Symbol.iterator in m` / `typeof m[Symbol.iterator]` are correct). One with
+    // a recorded prototype inherits only what that prototype has.
+    if raw_addr >= 0x10000
+        && crate::object::prototype_chain::object_static_prototype(raw_addr).is_none()
+    {
         let iter_wk = well_known_symbol("iterator");
         if !iter_wk.is_null() {
             let iter_f64 =

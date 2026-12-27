@@ -283,7 +283,14 @@ impl<'a> Gen<'a> {
                     _ => Key::any(),
                 };
                 self.store(fx, t, key, v, "Reflect.set".into(), None, false);
-                self.store(fx, rv, key, v, "Reflect.set receiver".into(), None, false);
+                // 10.1.9.2 step 2: what target.[[Set]] writes on the receiver
+                // is a definition, which no setter of the receiver's chain
+                // intercepts.
+                let desc = match rv == t {
+                    true => "Reflect.set receiver",
+                    false => crate::model::Model::REFLECT_RECEIVER,
+                };
+                self.store(fx, rv, key, v, desc.into(), None, false);
                 // 28.1.12: target.[[Set]](key, v, receiver); a setter found on
                 // target's chain runs with this = receiver (10.1.9.2 step 7).
                 self.m.cons(

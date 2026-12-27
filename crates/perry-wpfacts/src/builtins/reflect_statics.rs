@@ -141,7 +141,15 @@ pub(super) fn value_call(m: &mut Model, ns: BuiltinNs, name: &str, call: CallId)
             let v = arg_or_undef(m, call, 2);
             let rv = arg(m, call, 3).unwrap_or(t);
             let region = m.thrown;
-            for (on, what) in [(t, "Reflect.set"), (rv, "Reflect.set receiver")] {
+            // 10.1.9.2 step 2: a write on another receiver is a definition,
+            // which no setter of its chain intercepts.
+            for (on, what) in [
+                (t, "Reflect.set"),
+                (rv, crate::model::Model::REFLECT_RECEIVER),
+            ] {
+                if on == t && what != "Reflect.set" {
+                    continue;
+                }
                 let site = m.anon_post_site(what);
                 // DECISIONS 217: the runtime checks the key (`js_reflect_set`).
                 m.stores[site as usize].proto_checked = true;

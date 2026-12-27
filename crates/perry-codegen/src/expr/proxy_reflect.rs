@@ -906,13 +906,20 @@ fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> R
             key,
             receiver,
         } => {
-            // #2766: pass the optional receiver through; the runtime defaults
-            // an `undefined` receiver to the target and binds it as `this` for
-            // accessor getters.
+            // The receiver is `this` for an accessor. `Expr::Undefined` is a
+            // call without that argument, where the target stands in; an
+            // argument that is `undefined` stays undefined.
             downgrade_unknown_call_expr(ctx, target);
             downgrade_unknown_call_expr(ctx, key);
             downgrade_unknown_call_expr(ctx, receiver);
-            lower_boxed_operand_call(ctx, "js_reflect_get", &[target, key, receiver])
+            with_operands_rooted(ctx, &[target, key, receiver], |ctx, v| {
+                let receiver = match receiver.as_ref() {
+                    Expr::Undefined => &v[0],
+                    _ => &v[2],
+                };
+                let args = [(DOUBLE, &*v[0]), (DOUBLE, &*v[1]), (DOUBLE, &**receiver)];
+                Ok(ctx.block().call(DOUBLE, "js_reflect_get", &args))
+            })
         }
         Expr::ReflectSet {
             target,
@@ -920,8 +927,7 @@ fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> R
             value,
             receiver,
         } => {
-            // Pass the optional receiver through; the runtime defaults an
-            // `undefined` receiver to the target. A receiver distinct from an
+            // The receiver is passed as in `ReflectGet`. One distinct from an
             // Integer-Indexed target redirects the write to the receiver per
             // OrdinarySet (test262 internals/Set/key-is-valid-index-reflect-set).
             downgrade_unknown_call_expr(ctx, target);
@@ -939,10 +945,20 @@ fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> R
             with_operands_rooted(ctx, &[target, key, value, receiver], |ctx, v| {
                 super::builtin_write_guard::check(ctx, key, &v[0], &v[1], Some(&v[2]));
                 // The store lands on an explicit receiver.
-                if !matches!(receiver.as_ref(), Expr::Undefined) {
-                    super::builtin_write_guard::check(ctx, key, &v[3], &v[1], Some(&v[2]));
-                }
-                Ok(ctx.block().call(DOUBLE, entry, &boxed_args(v)))
+                let receiver = match receiver.as_ref() {
+                    Expr::Undefined => &v[0],
+                    _ => {
+                        super::builtin_write_guard::check(ctx, key, &v[3], &v[1], Some(&v[2]));
+                        &v[3]
+                    }
+                };
+                let args = [
+                    (DOUBLE, &*v[0]),
+                    (DOUBLE, &*v[1]),
+                    (DOUBLE, &*v[2]),
+                    (DOUBLE, &**receiver),
+                ];
+                Ok(ctx.block().call(DOUBLE, entry, &args))
             })
         }
         Expr::PutValueSet {

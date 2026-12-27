@@ -1922,6 +1922,32 @@ unsafe fn native_call_method_tower_keyed(
         return f64::from_bits(crate::value::TAG_UNDEFINED);
     }
 
+    // `o.#f(args)` of a private field: the field's storage key depends on the
+    // evaluation of the class, so no lookup by this request name finds it.
+    if method_name.starts_with("#<perry:private-value:") {
+        let key_string = crate::string::js_string_from_bytes(
+            method_name_ptr as *const u8,
+            method_name_len as u32,
+        );
+        let receiver = JSValue::from_bits(object().to_bits());
+        let field = receiver
+            .is_pointer()
+            .then(|| {
+                super::field_get_set::private_member_get_by_name(receiver.as_pointer(), key_string)
+            })
+            .flatten();
+        if let Some(field) = field {
+            if super::method_call::member_value_is_callable(field) {
+                let args = refreshed_args();
+                return crate::closure::native_call_value_this(
+                    field,
+                    crate::closure::JsThis::from_f64(object()),
+                    args.as_ptr(),
+                    args.len(),
+                );
+            }
+        }
+    }
     // #4661 follow-up: a *fused* method call `proxy.method(args)` on a Proxy
     // receiver. The decomposed form `const f = proxy.method; f(args)` already
     // works because the property read routes through `js_proxy_get`. The fused

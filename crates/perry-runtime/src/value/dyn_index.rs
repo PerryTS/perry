@@ -305,18 +305,28 @@ pub extern "C" fn js_dyn_index_get(value: f64, index: f64) -> f64 {
     let raw_ptr = if jsval.is_reference() {
         jsval.reference_payload()
     } else {
-        if jsval.is_number() {
-            // A Number receiver reads Number.prototype with ToPropertyKey of
-            // the index (`n["toFixed"]`), exactly as the named read `n.toFixed`.
+        // A primitive reads its constructor's prototype with ToPropertyKey of
+        // the index (`n["toFixed"]`), exactly as the named read does.
+        let key = || {
             let idx_top16 = index.to_bits() >> 48;
-            let key_ptr = if idx_top16 == 0x7FFF || idx_top16 == 0x7FF9 {
+            if idx_top16 == 0x7FFF || idx_top16 == 0x7FF9 {
                 js_get_string_pointer_unified(index) as *const crate::StringHeader
             } else {
                 crate::builtins::js_string_coerce(index) as *const crate::StringHeader
-            };
+            }
+        };
+        if jsval.is_number() {
             return f64::from_bits(
-                crate::object::field_get_set::primitive_number_get(value, key_ptr).bits(),
+                crate::object::field_get_set::primitive_number_get(value, key()).bits(),
             );
+        }
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let receiver = scope.root_nanbox_f64(value);
+        let key = key();
+        if let Some(found) =
+            crate::object::field_get_set::primitive_tagged_get(receiver.get_nanbox_u64(), key)
+        {
+            return f64::from_bits(found.bits());
         }
         return f64::from_bits(TAG_UNDEFINED);
     };
