@@ -2107,6 +2107,16 @@ pub const CLASS_MEMBER_NAME_UTF8: u8 = 4;
 /// symbol's spelling (`@@__perry_wk_<name>` or a registry key without that
 /// prefix), never a string key.
 pub const CLASS_MEMBER_NAME_SYMBOL: u8 = 8;
+/// `ClassMemberDecl.flags`: an accessor half of a class evaluated more than
+/// once whose body reads its own evaluation (a captured variable, a private
+/// name, `super`), so it is called through its function object.
+pub const CLASS_MEMBER_AT_HOME: u8 = 16;
+/// `ClassMemberDecl.flags`: the body reads the class's captured variables from
+/// hidden fields of its receiver.
+pub const CLASS_MEMBER_READS_CAPTURES: u8 = 32;
+/// `ClassDeclaration.flags`: the methods read the class's captured variables
+/// from hidden fields of the instance.
+pub const CLASS_DECL_INSTANCE_CAPTURES: u32 = 128;
 
 /// Explicit dynamic mints: all returns and finalizer carriers are LayoutWords.
 pub mod dynamic_layout_ffi {

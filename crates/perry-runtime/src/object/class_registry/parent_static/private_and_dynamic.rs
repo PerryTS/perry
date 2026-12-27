@@ -266,7 +266,17 @@ pub(crate) unsafe fn class_private_instance_getter_value(
         return None;
     }
     let f = crate::closure::body_call::js_method_body_fn!(getter as *const u8;);
+    enter_private_accessor(class_id, getter, receiver.get_nanbox_f64());
     Some(f(receiver.get_nanbox_f64()))
+}
+
+/// A private accessor runs in the evaluation its access was resolved in.
+fn enter_private_accessor(class_id: u32, code: usize, receiver: f64) {
+    if let Some(evaluation) =
+        crate::object::field_get_set::current_private_lexical_brand_value(class_id)
+    {
+        super::borrowed_method::enter_borrowed_method(class_id, code, Some(evaluation), receiver);
+    }
 }
 
 /// Invoke an instance-private setter on its lexical declaring class. `false`
@@ -287,6 +297,7 @@ pub(crate) unsafe fn class_private_instance_setter_apply(
         return false;
     }
     let f = crate::closure::body_call::js_method_body_fn!(decl.raw_set as *const u8; value);
+    enter_private_accessor(class_id, decl.raw_set, receiver.get_nanbox_f64());
     let _ = f(receiver.get_nanbox_f64(), value.get_nanbox_f64());
     true
 }
@@ -310,7 +321,11 @@ pub(crate) unsafe fn call_private_static_method_for_owner(
     let this_value = scope.root_nanbox_f64(this_value);
     let private_brand = scope.root_nanbox_f64(private_brand);
     crate::object::static_private_owner_push(private_brand.get_nanbox_f64());
-    crate::object::private_lexical_brand_push(private_brand.get_nanbox_f64());
+    crate::object::private_lexical_brand_push_for(
+        crate::exception::frame_mark(),
+        private_brand.get_nanbox_f64(),
+        this_value.get_nanbox_f64(),
+    );
     crate::object::static_this_arm_if_unarmed(this_value.get_nanbox_f64());
     let result = call_registered_static_method(
         func_ptr,

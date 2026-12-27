@@ -15,7 +15,8 @@
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct PrivateEnvironment {
     /// The serial of the class object on top of the lexical brand stack; 0
-    /// when the top names no evaluation.
+    /// when the top names no evaluation. With `LEXICAL_DIRECT`, the top is of
+    /// another receiver than the brand owner.
     lexical: u64,
     /// The brand owner: `OWNER_CLASS | serial` of a class object,
     /// `OWNER_BRAND | serial` of the evaluation an instance's metadata names,
@@ -26,6 +27,7 @@ struct PrivateEnvironment {
 
 const OWNER_CLASS: u64 = 1 << 63;
 const OWNER_BRAND: u64 = 1 << 62;
+const LEXICAL_DIRECT: u64 = 1 << 63;
 
 /// The identity serial of the class object `bits` names.
 #[inline(always)]
@@ -42,18 +44,31 @@ unsafe fn class_object_serial(bits: u64) -> Option<u64> {
 
 impl PrivateEnvironment {
     /// The environment of an access whose brand owner is `brand_owner`, or
-    /// `None` when an input has no scalar identity. GC leaf.
+    /// `None` when an input has no scalar identity. `receiver` is the
+    /// receiver's [`private_plain_receiver_shape`]. GC leaf.
     #[inline(always)]
-    unsafe fn of(brand_owner: f64) -> Option<Self> {
-        let top = PRIVATE_LEXICAL_BRAND_STACK.with(|stack| stack.borrow().last().copied());
-        let lexical = match top {
-            Some(bits) if JSValue::from_bits(bits).is_pointer() => class_object_serial(bits)?,
+    unsafe fn of(
+        brand_owner: f64,
+        obj: f64,
+        receiver: (*const ObjectHeader, LayoutWord),
+    ) -> Option<Self> {
+        // A frame with several entries resolves `#x` by its class as well.
+        let top = sole_lexical_brand();
+        let lexical = match top? {
+            Some([brand, receiver, _]) if JSValue::from_bits(brand).is_pointer() => {
+                let direct = receiver != 0 && receiver != brand_owner.to_bits();
+                class_object_serial(brand)? | if direct { LEXICAL_DIRECT } else { 0 }
+            }
             _ => 0,
         };
         if !JSValue::from_bits(brand_owner.to_bits()).is_pointer() {
             return Some(Self { lexical, owner: 0 });
         }
-        let (object, shape) = private_plain_receiver_shape(brand_owner)?;
+        let (object, shape) = if brand_owner.to_bits() == obj.to_bits() {
+            receiver
+        } else {
+            private_plain_receiver_shape(brand_owner)?
+        };
         let owner = if crate::codegen_abi::is_ordinary_record_word(
             crate::object::layout_desc::layout_id_of_word(shape.0),
         ) {
@@ -134,7 +149,7 @@ unsafe fn evaluated_private_hit(
         return None;
     }
     let (object, shape_id) = private_plain_receiver_shape(obj)?;
-    let environment = PrivateEnvironment::of(brand_owner)?;
+    let environment = PrivateEnvironment::of(brand_owner, obj, (object, shape_id))?;
     let set = evaluated_proof_set(environment, shape_id, name.as_ptr() as usize);
     let matches = |proof: &EvaluatedPrivateProof| {
         proof.shape_id == shape_id
@@ -208,9 +223,11 @@ unsafe fn evaluated_private_learn(
     if !private_template_may_be_evaluated(class_id) {
         return;
     }
-    let (Some((object, shape_id)), Some(environment), Some(interned)) = (
-        private_plain_receiver_shape(obj),
-        PrivateEnvironment::of(brand_owner),
+    let Some((object, shape_id)) = private_plain_receiver_shape(obj) else {
+        return;
+    };
+    let (Some(environment), Some(interned)) = (
+        PrivateEnvironment::of(brand_owner, obj, (object, shape_id)),
         intern_private_name(name),
     ) else {
         return;
@@ -230,7 +247,7 @@ unsafe fn evaluated_private_learn(
         Some(owner) => {
             // Only the declaring class's own object is a function of its
             // serial; a derived class's answer also reads its brand.
-            if environment.lexical == 0
+            if (environment.lexical == 0 || environment.lexical & LEXICAL_DIRECT != 0)
                 && environment.owner & OWNER_CLASS != 0
                 && js_object_get_class_id(JSValue::from_bits(owner).as_pointer::<ObjectHeader>())
                     != class_id

@@ -113,8 +113,8 @@ pub extern "C" fn js_class_capture_value_for_receiver(
     // it, and when none is reachable use the declaration snapshot -- never
     // another class's array.
     let candidates = [
-        super::field_get_set::current_private_lexical_brand_value(class_id),
-        super::static_private_owner_current(),
+        super::field_get_set::running_evaluation_value(class_id, receiver),
+        super::static_private_owner_for(receiver, class_id),
         Some(receiver),
     ];
     for candidate in candidates.into_iter().flatten() {
@@ -187,6 +187,23 @@ fn class_object_capture_slot(class_value: f64, index: u32) -> Option<f64> {
         return None;
     }
     Some(crate::array::js_array_get_f64(array, index))
+}
+
+pub(crate) fn class_object_capture_count(class_value: f64) -> u32 {
+    capture_array(class_value).map_or(0, |array| crate::array::js_array_length(array))
+}
+
+pub(crate) fn class_capture_count(class_id: u32) -> u32 {
+    CLASS_CAPTURE_VALUES.with(|m| m.borrow().get(&class_id).map_or(0, |v| v.len() as u32))
+}
+
+/// Capture `index` of the evaluation of `class_id` that `evaluation` names: a
+/// class object, or the class's own value for the first one.
+pub(crate) fn evaluation_capture_value(evaluation: f64, class_id: u32, index: u32) -> f64 {
+    super::class_registry::is_class_object_value(evaluation)
+        .then(|| class_object_capture_slot(evaluation, index))
+        .flatten()
+        .unwrap_or_else(|| js_class_capture_value(class_id, index))
 }
 
 /// #1787: per-template constructor function pointers, keyed by the

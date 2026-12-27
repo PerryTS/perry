@@ -36,6 +36,7 @@ pub use super::class_handles::{
 };
 use super::*;
 
+pub(crate) mod borrowed_method;
 mod builtin_alias_construct;
 mod class_meta;
 mod construct;
@@ -66,6 +67,9 @@ pub(crate) use evaluation_heritage::{
     active_class_evaluation_parent, class_evaluation_is_active, instance_pinned_constructing_class,
     is_self_heritage_value, pin_instance_constructing_class, push_active_class_evaluation,
 };
+#[cfg(test)]
+#[path = "class_registry/borrowed_method_tests.rs"]
+mod borrowed_method_tests;
 #[cfg(test)]
 #[path = "class_registry/decl_method_slots_tests.rs"]
 mod decl_method_slots_tests;

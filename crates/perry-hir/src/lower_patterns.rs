@@ -461,8 +461,12 @@ fn generate_param_destructuring_stmts(
     }
 }
 
-/// The bindings each destructured parameter makes, by the parameter's id.
-pub(crate) type DestructuredParams = Vec<(LocalId, Vec<Stmt>)>;
+pub(crate) struct DestructuredParams {
+    /// The pattern names an earlier default reads: boxes to allocate first.
+    pub(crate) forward: Vec<LocalId>,
+    /// The bindings each destructured parameter makes, by the parameter's id.
+    pub(crate) bindings: Vec<(LocalId, Vec<Stmt>)>,
+}
 
 /// Lower the default and the pattern of each parameter, in parameter order: a
 /// default reads the names of the patterns before it (10.2.11, one
@@ -475,15 +479,17 @@ pub(crate) fn lower_param_bindings<'a>(
     params: &mut [Param],
     pats: impl IntoIterator<Item = &'a ast::Pat>,
 ) -> Result<DestructuredParams> {
-    let mut destructured = Vec::new();
+    let pats: Vec<&ast::Pat> = pats.into_iter().collect();
+    let forward = crate::lower_decl::pre_register_forward_params(ctx, &pats);
+    let mut bindings = Vec::new();
     for (param, pat) in params.iter_mut().zip(pats) {
         param.default = get_param_default(ctx, pat)?;
         let stmts = generate_param_destructuring_stmts(ctx, pat, param.id)?;
         if !stmts.is_empty() {
-            destructured.push((param.id, stmts));
+            bindings.push((param.id, stmts));
         }
     }
-    Ok(destructured)
+    Ok(DestructuredParams { forward, bindings })
 }
 
 /// Check if a pattern is a destructuring pattern (array or object)

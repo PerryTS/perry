@@ -473,7 +473,7 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
         &[DOUBLE, DOUBLE, I32, PTR, I32, PTR, I64, PTR],
     );
     module.declare_function("js_private_lexical_brand_capture", DOUBLE, &[DOUBLE, I32]);
-    module.declare_function("js_private_lexical_brand_push", DOUBLE, &[DOUBLE]);
+    module.declare_function("js_private_lexical_brand_push", DOUBLE, &[DOUBLE, DOUBLE]);
     module.declare_function("js_private_lexical_brand_pop", DOUBLE, &[]);
     module.declare_function("js_private_brand_add", DOUBLE, &[DOUBLE, I32]);
     module.declare_function(
@@ -1766,6 +1766,13 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
         DOUBLE,
         &[DOUBLE, I32, I32],
     );
+    module.declare_function(
+        "js_class_method_entry_enter_captures",
+        I64,
+        &[I32, I64, I64, I32],
+    );
+    module.declare_function("js_borrowed_method_reads", I32, &[I32, DOUBLE]);
+    module.declare_function("js_borrowed_method_capture", DOUBLE, &[I32, I32]);
     // `super(...spread)` — dynamic-arity ancestor ctor invocation on `this`.
     module.declare_function("js_super_construct_apply", VOID, &[I32, DOUBLE, DOUBLE]);
     // `super.method(...)` on a class with a runtime-registered (dynamic) parent

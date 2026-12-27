@@ -370,7 +370,9 @@ unsafe fn shaped_super_get(home: f64, key_bits: u64, receiver: f64) -> Option<f6
     let key = crate::value::JSValue::from_bits(key_bits).as_string_ptr();
     let name =
         std::slice::from_raw_parts(crate::string::string_data(key), (*key).byte_len as usize);
-    if crate::object::field_get_set::canonical_array_index_bytes(name).is_some() {
+    if name.first().is_some_and(u8::is_ascii_digit)
+        && crate::object::field_get_set::canonical_array_index_bytes(name).is_some()
+    {
         return None;
     }
     let base = layout_probe::native_row::super_base(home)?;

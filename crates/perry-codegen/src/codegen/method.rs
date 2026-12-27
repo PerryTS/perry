@@ -1862,6 +1862,9 @@ pub(super) fn compile_method(
     crate::expr::numeric_order::parameters_ready(&mut ctx, &method.params);
     let stack_guard_site = crate::expr::stack_guard::emit_stack_guard(&mut ctx);
     crate::expr::agent_ptr::begin_activation(&mut ctx);
+    if !is_constructor_method {
+        super::direct_body::enter(&mut ctx, class, method);
+    }
     super::facts_number_locals::emit_param_witnesses(
         &mut ctx,
         &facts_number_params,

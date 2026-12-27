@@ -147,9 +147,12 @@ pub(crate) fn prepend_param_prologue(
         assign_redeclared_params(params, body);
     }
     let mut out: Vec<Stmt> = Vec::new();
-    let mut guards_ahead = 0;
+    if !destructured.forward.is_empty() {
+        out.push(Stmt::PreallocateTdzBoxes(destructured.forward));
+    }
+    let mut guards_ahead = out.len();
     let mut bound = std::collections::HashSet::new();
-    let mut destructured = destructured.into_iter().peekable();
+    let mut destructured = destructured.bindings.into_iter().peekable();
     for (idx, param) in params.iter().enumerate() {
         if let Some(guard) = default_guard(params, idx) {
             let default = param.default.as_ref();
@@ -507,7 +510,7 @@ fn stmt_uses_arguments(stmt: &ast::Stmt) -> bool {
     }
 }
 
-fn expr_uses_arguments(expr: &ast::Expr) -> bool {
+pub(crate) fn expr_uses_arguments(expr: &ast::Expr) -> bool {
     match expr {
         ast::Expr::Ident(i) => i.sym.as_ref() == "arguments",
         ast::Expr::Call(c) => {
@@ -545,11 +548,16 @@ fn expr_uses_arguments(expr: &ast::Expr) -> bool {
         ast::Expr::Object(o) => o.props.iter().any(|p| match p {
             ast::PropOrSpread::Spread(s) => expr_uses_arguments(&s.expr),
             ast::PropOrSpread::Prop(p) => {
-                if let ast::Prop::KeyValue(kv) = p.as_ref() {
-                    expr_uses_arguments(&kv.value)
-                } else {
-                    false
-                }
+                let key = match p.as_ref() {
+                    ast::Prop::Shorthand(name) => return name.sym.as_ref() == "arguments",
+                    ast::Prop::KeyValue(kv) if expr_uses_arguments(&kv.value) => return true,
+                    ast::Prop::KeyValue(kv) => &kv.key,
+                    ast::Prop::Method(m) => &m.key,
+                    ast::Prop::Getter(g) => &g.key,
+                    ast::Prop::Setter(s) => &s.key,
+                    _ => return false,
+                };
+                matches!(key, ast::PropName::Computed(key) if expr_uses_arguments(&key.expr))
             }
         }),
         ast::Expr::New(n) => {
@@ -563,10 +571,13 @@ fn expr_uses_arguments(expr: &ast::Expr) -> bool {
         // If an inner arrow references `arguments`, the enclosing non-arrow
         // function must synthesize the binding so the arrow's closure
         // capture mechanism can see it via the scope chain.
-        ast::Expr::Arrow(a) => match &*a.body {
-            ast::ArrowFunctionBody::FunctionBody(b) => body_uses_arguments(&b.stmts),
-            ast::ArrowFunctionBody::Expr(e) => expr_uses_arguments(e),
-        },
+        ast::Expr::Arrow(a) => {
+            a.params.iter().any(param_pat_uses_arguments)
+                || match &*a.body {
+                    ast::ArrowFunctionBody::FunctionBody(b) => body_uses_arguments(&b.stmts),
+                    ast::ArrowFunctionBody::Expr(e) => expr_uses_arguments(e),
+                }
+        }
         // Sequence (comma) expressions: `return n.date = t, n.args = arguments, x`.
         // Minified bundlers (e.g. dayjs) hide `arguments` inside these, so the
         // synthetic-arguments pre-scan must descend through every operand.
@@ -732,7 +743,7 @@ pub fn params_use_arguments(params: &[ast::Param]) -> bool {
     params.iter().any(|p| param_pat_uses_arguments(&p.pat))
 }
 
-fn param_pat_uses_arguments(pat: &ast::Pat) -> bool {
+pub(crate) fn param_pat_uses_arguments(pat: &ast::Pat) -> bool {
     match pat {
         ast::Pat::Assign(a) => expr_uses_arguments(&a.right) || param_pat_uses_arguments(&a.left),
         ast::Pat::Array(arr) => arr.elems.iter().flatten().any(param_pat_uses_arguments),

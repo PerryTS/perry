@@ -625,6 +625,8 @@ js_bool_box_get	i32s	ptr
 js_bool_box_release	void	ptr
 js_bool_box_scope_release	void	ptr
 js_bool_box_set	void	ptr,i32s
+js_borrowed_method_capture	f64	i32u,i32u
+js_borrowed_method_reads	i32s	i32u,f64
 js_borrowed_object_define_getter	f64	f64,f64,f64
 js_borrowed_object_define_setter	f64	f64,f64,f64
 js_borrowed_object_has_own	f64	f64,f64
@@ -902,6 +904,7 @@ js_class_lexical_binding_get	f64	f64
 js_class_lexical_binding_set	f64	f64,f64
 js_class_method_bind	f64	f64,ptr,usize
 js_class_method_bind_by_id	f64	f64,i64
+js_class_method_entry_enter_captures	i64	i32u,i64,i64,i32s
 js_class_method_entry_enter_home	i64	i32u,i64,i64
 js_class_method_entry_leave	void	i64
 js_class_method_home	f64	f64,i32s
@@ -1322,6 +1325,8 @@ js_dgram_socket_set_send_buffer_size	f64	i64,ptr
 js_dgram_socket_set_ttl	f64	i64,ptr
 js_dgram_socket_unref	f64	i64,ptr
 js_dgram_socket_zero	f64	i64,ptr
+js_direct_body_enter	i32s	f64,i32u
+js_direct_body_leave	void	i32s
 js_disposable_stack_adopt	f64	ptr,f64,f64
 js_disposable_stack_defer	f64	ptr,f64
 js_disposable_stack_dispose	f64	ptr
@@ -3365,7 +3370,7 @@ js_private_guard	f64	f64,f64,i32u,ptr,i32u,i32u,i32u
 js_private_guard_site	f64	f64,f64,i32u,ptr,i32u,i32u,i32u,ptr
 js_private_lexical_brand_capture	f64	f64,i32s
 js_private_lexical_brand_pop	f64	
-js_private_lexical_brand_push	f64	f64
+js_private_lexical_brand_push	f64	f64,f64
 js_private_method_call	f64	f64,f64,i32u,ptr,i32u,ptr,usize,ptr
 js_private_method_guard	f64	f64,f64,i32u,ptr,i32u,ptr
 js_private_static_field_get	f64	f64,f64,i32u,ptr,i32u

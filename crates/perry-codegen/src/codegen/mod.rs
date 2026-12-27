@@ -77,6 +77,7 @@ mod closure_captures;
 mod closure_collect;
 mod constructor_contracts;
 mod deferred_namespace;
+pub(crate) mod direct_body;
 #[cfg(test)]
 mod fetch_userland_tests;
 #[cfg(test)]

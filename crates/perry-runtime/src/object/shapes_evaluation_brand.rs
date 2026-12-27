@@ -59,7 +59,8 @@ pub(crate) unsafe fn object_evaluation_brand(obj: *const crate::object::ObjectHe
     {
         return (*meta).private_evaluation_brand;
     }
-    let Some(identity) = shape_brands_for_word(object_shape_stamp(obj)).and_then(holder_identity)
+    let record = shape_record_of_receiver((*obj).parent_class_id);
+    let Some(identity) = record.and_then(|record| holder_identity(record.0.as_ref().brands()))
     else {
         return 0;
     };
@@ -68,6 +69,22 @@ pub(crate) unsafe fn object_evaluation_brand(obj: *const crate::object::ObjectHe
         return 0;
     }
     holder.bits()
+}
+
+/// Whether [`object_evaluation_brand`] of `obj` is the class object `class`,
+/// by the identity its shape records: no word of the agent's tables is read.
+/// `false` proves nothing.
+pub(crate) unsafe fn object_evaluation_is(
+    obj: *const crate::object::ObjectHeader,
+    class: *const crate::object::ObjectHeader,
+) -> bool {
+    // A1_UNPROVEN: record-first: class object of the evaluation (kind-A/B question for S0f).
+    let meta = crate::meta_read!(crate::meta_obj_runtime_born!(class as *mut _));
+    !meta.is_null()
+        && (*meta).proto_serial != 0
+        && shape_record_of_receiver((*obj).parent_class_id)
+            .and_then(|record| holder_identity(record.0.as_ref().brands()))
+            == Some((*meta).proto_serial)
 }
 
 /// May an instance of class family layout `family` be born directly on

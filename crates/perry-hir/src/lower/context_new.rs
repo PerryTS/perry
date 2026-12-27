@@ -110,6 +110,7 @@ impl LoweringContext {
             current_class_member_is_static: false,
             private_scopes: Vec::new(),
             object_super_home_stack: Vec::new(),
+            private_brand_stack: Vec::new(),
             extern_func_types: Vec::new(),
             source_file_path,
             empty_site_width_hints: std::collections::HashMap::new(),

@@ -321,6 +321,40 @@ extern "C" fn class_accessor_getter_thunk(
     f(this)
 }
 
+static CLASS_ACCESSOR_HOME_GETTER_THUNK_INFO: crate::closure::JsFunctionInfo =
+    crate::closure::JsFunctionInfo::of(
+        class_accessor_home_getter_thunk
+            as crate::codegen_abi::JsBody0<crate::closure::ClosureHeader>,
+    );
+static CLASS_ACCESSOR_HOME_SETTER_THUNK_INFO: crate::closure::JsFunctionInfo =
+    crate::closure::JsFunctionInfo::of(
+        class_accessor_home_setter_thunk
+            as crate::codegen_abi::JsBody1<crate::closure::ClosureHeader>,
+    );
+
+/// [`class_accessor_getter_thunk`] for a getter at home in one evaluation of
+/// its class, the second capture.
+extern "C" fn class_accessor_home_getter_thunk(
+    closure: *const crate::closure::ClosureHeader,
+    this: crate::closure::JsThis,
+) -> f64 {
+    let raw = crate::closure::js_closure_get_capture_ptr(closure, 0) as usize;
+    let home = crate::closure::js_closure_get_capture_f64(closure, 1);
+    let f = unsafe { crate::closure::body_call::js_method_body_fn!(raw as *const u8;) };
+    super::borrowed_method::call_at_home(home, raw, this.as_f64(), |this| f(this))
+}
+
+extern "C" fn class_accessor_home_setter_thunk(
+    closure: *const crate::closure::ClosureHeader,
+    this: crate::closure::JsThis,
+    value: f64,
+) -> f64 {
+    let raw = crate::closure::js_closure_get_capture_ptr(closure, 0) as usize;
+    let home = crate::closure::js_closure_get_capture_f64(closure, 1);
+    let f = unsafe { crate::closure::body_call::js_method_body_fn!(raw as *const u8; a0) };
+    super::borrowed_method::call_at_home(home, raw, this.as_f64(), |this| f(this, value))
+}
+
 /// Trampoline for a raw STATIC getter func_ptr (`fn() -> f64`): the closure
 /// call's `this` is the class the getter runs on, armed as its static `this`
 /// and its private/capture owner exactly as a direct static access arms them.
@@ -390,6 +424,8 @@ pub(crate) unsafe fn class_accessor_source_func_ptr(
     let thunk = (*closure).code();
     if thunk != class_accessor_getter_thunk as *const u8
         && thunk != class_accessor_setter_thunk as *const u8
+        && thunk != class_accessor_home_getter_thunk as *const u8
+        && thunk != class_accessor_home_setter_thunk as *const u8
         && thunk != class_static_accessor_getter_thunk as *const u8
         && thunk != class_static_accessor_setter_thunk as *const u8
     {
@@ -415,6 +451,7 @@ pub(crate) fn class_accessor_function_value(
     is_static: bool,
     prop_name: &str,
     setter_length: Option<u32>,
+    home: Option<f64>,
 ) -> f64 {
     class_accessor_function_value_bytes(
         raw_ptr,
@@ -422,6 +459,7 @@ pub(crate) fn class_accessor_function_value(
         is_static,
         prop_name.as_bytes(),
         setter_length,
+        home,
     )
 }
 
@@ -431,25 +469,34 @@ pub(crate) fn class_accessor_function_value_bytes(
     is_static: bool,
     prop_name: &[u8],
     setter_length: Option<u32>,
+    home: Option<f64>,
 ) -> f64 {
     if raw_ptr == 0 {
         return f64::from_bits(crate::value::TAG_UNDEFINED);
     }
     // The thunk matches the entry calling convention: an instance entry takes
     // the receiver as a parameter, a static one is a bare body.
-    let thunk = match (is_setter, is_static) {
-        (true, false) => &CLASS_ACCESSOR_SETTER_THUNK_INFO,
-        (false, false) => &CLASS_ACCESSOR_GETTER_THUNK_INFO,
-        (true, true) => &CLASS_STATIC_ACCESSOR_SETTER_THUNK_INFO,
-        (false, true) => &CLASS_STATIC_ACCESSOR_GETTER_THUNK_INFO,
+    let thunk = match (is_setter, is_static, home.is_some()) {
+        (true, false, false) => &CLASS_ACCESSOR_SETTER_THUNK_INFO,
+        (false, false, false) => &CLASS_ACCESSOR_GETTER_THUNK_INFO,
+        (true, false, true) => &CLASS_ACCESSOR_HOME_SETTER_THUNK_INFO,
+        (false, false, true) => &CLASS_ACCESSOR_HOME_GETTER_THUNK_INFO,
+        (true, true, _) => &CLASS_STATIC_ACCESSOR_SETTER_THUNK_INFO,
+        (false, true, _) => &CLASS_STATIC_ACCESSOR_GETTER_THUNK_INFO,
     };
-    let closure = crate::closure::js_closure_alloc(thunk, 1);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let home = home.map(|home| scope.root_nanbox_f64(home));
+    let closure = crate::closure::js_closure_alloc(thunk, 1 + u32::from(home.is_some()));
     if closure.is_null() {
         return f64::from_bits(crate::value::TAG_UNDEFINED);
     }
-    let scope = crate::gc::RuntimeHandleScope::new();
     let closure = scope.root_raw_mut_ptr(closure);
-    closure.with_mut_ptr(|closure| crate::closure::closure_set_code_word(closure, 0, raw_ptr));
+    closure.with_mut_ptr(|closure| {
+        crate::closure::closure_set_code_word(closure, 0, raw_ptr);
+        if let Some(home) = &home {
+            crate::closure::js_closure_set_capture_f64(closure, 1, home.get_nanbox_f64());
+        }
+    });
     // Spec `.length`: params before the first default/rest. A getter takes no
     // params (0); a setter takes exactly one formal param — but `set m(x = 42)`
     // has `.length === 0` (defaults don't count). Codegen records the setter's

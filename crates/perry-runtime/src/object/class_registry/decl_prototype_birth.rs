@@ -441,8 +441,17 @@ fn decl_accessor_pair_value(
     use crate::object::key_attrs as ka;
     let scope = crate::gc::RuntimeHandleScope::new();
     let (raw_get, raw_set) = class_own_accessor_ptrs_at(class_id, at)?;
+    // The declared prototype belongs to the class's first evaluation.
+    let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+    let home = |raw| super::borrowed_method::accessor_home(class_id, raw, undefined);
+    let compiled = |raw| if home(raw).is_some() { 0 } else { raw };
     let get = scope.root_nanbox_f64(class_accessor_function_value_bytes(
-        raw_get, false, false, name, None,
+        raw_get,
+        false,
+        false,
+        name,
+        None,
+        home(raw_get),
     ));
     let set = scope.root_nanbox_f64(class_accessor_function_value_bytes(
         raw_set,
@@ -450,6 +459,7 @@ fn decl_accessor_pair_value(
         false,
         name,
         class_own_setter_length_at(class_id, at),
+        home(raw_set),
     ));
     // SAFETY: both halves are rooted across the pair's allocation; the pair
     // is returned before anything else allocates.
@@ -457,8 +467,8 @@ fn decl_accessor_pair_value(
         pair_new(Accessor {
             get: get.get_nanbox_f64().to_bits(),
             set: set.get_nanbox_f64().to_bits(),
-            raw_get,
-            raw_set,
+            raw_get: compiled(raw_get),
+            raw_set: compiled(raw_set),
             static_get: 0,
             static_set: 0,
         })

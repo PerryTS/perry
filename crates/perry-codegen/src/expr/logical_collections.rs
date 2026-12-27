@@ -262,9 +262,16 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
         }
         Expr::PrivateLexicalBrandPush(value) => {
             let value = lower_expr(ctx, value)?;
-            Ok(ctx
-                .block()
-                .call(DOUBLE, "js_private_lexical_brand_push", &[(DOUBLE, &value)]))
+            // 0.0: a body without a receiver records none.
+            let this = match ctx.this_stack.last().cloned() {
+                Some(slot) => ctx.block().load(DOUBLE, &slot),
+                None => double_literal(0.0),
+            };
+            Ok(ctx.block().call(
+                DOUBLE,
+                "js_private_lexical_brand_push",
+                &[(DOUBLE, &value), (DOUBLE, &this)],
+            ))
         }
         Expr::PrivateLexicalBrandPop => {
             Ok(ctx

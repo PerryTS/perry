@@ -20,7 +20,9 @@ mod switch_case_tdz;
 mod var_names;
 
 pub(crate) use closure_ident_scan::cic_function;
-use closure_ident_scan::{cic_expr, cic_pat, cic_stmt, class_binding_reads_stmt, reads_class};
+use closure_ident_scan::{
+    cic_expr, cic_pat, cic_stmt, class_binding_reads_stmt, expr_reads, reads_class,
+};
 use early_reach::early_reached_classes;
 pub(crate) use early_reach::early_reached_decls;
 pub(crate) use forward_class_bindings::{
@@ -524,6 +526,76 @@ fn push_nested_block_stmt_lists<'a>(
         }
         _ => {}
     }
+}
+
+/// Give each name of a parameter pattern that an earlier default reads (`(f =
+/// () => a, [a])`) its box before any default runs: the parameters share one
+/// scope, and a read before the pattern binds the name is in its dead zone.
+/// Plain parameters have their locals already. Returns the boxes to allocate.
+pub(crate) fn pre_register_forward_params(
+    ctx: &mut LoweringContext,
+    pats: &[&ast::Pat],
+) -> Vec<LocalId> {
+    fn leaf(
+        ctx: &mut LoweringContext,
+        name: &ast::Ident,
+        reads: &std::collections::HashSet<String>,
+        boxes: &mut Vec<LocalId>,
+    ) {
+        if reads.contains(name.sym.as_ref()) {
+            let id = ctx.define_local(name.sym.to_string(), Type::Any);
+            ctx.mark_forward_lexical(id, ast::VarDeclKind::Let, name.span.lo.0);
+            ctx.lexical_forward_decls.insert(name.span.lo.0, id);
+            boxes.push(id);
+        }
+    }
+    fn walk(
+        ctx: &mut LoweringContext,
+        pat: &ast::Pat,
+        top: bool,
+        reads: &mut std::collections::HashSet<String>,
+        boxes: &mut Vec<LocalId>,
+    ) {
+        match pat {
+            ast::Pat::Ident(name) if !top => leaf(ctx, &name.id, reads, boxes),
+            ast::Pat::Assign(assign) => {
+                expr_reads(&assign.right, reads);
+                walk(ctx, &assign.left, top, reads, boxes);
+            }
+            ast::Pat::Array(array) => {
+                for element in array.elems.iter().flatten() {
+                    walk(ctx, element, false, reads, boxes);
+                }
+            }
+            ast::Pat::Object(object) => {
+                for prop in &object.props {
+                    match prop {
+                        ast::ObjectPatProp::KeyValue(entry) => {
+                            if let ast::PropName::Computed(key) = &entry.key {
+                                expr_reads(&key.expr, reads);
+                            }
+                            walk(ctx, &entry.value, false, reads, boxes);
+                        }
+                        ast::ObjectPatProp::Assign(entry) => {
+                            if let Some(default) = &entry.value {
+                                expr_reads(default, reads);
+                            }
+                            leaf(ctx, &entry.key, reads, boxes);
+                        }
+                        ast::ObjectPatProp::Rest(rest) => walk(ctx, &rest.arg, false, reads, boxes),
+                    }
+                }
+            }
+            ast::Pat::Rest(rest) => walk(ctx, &rest.arg, top, reads, boxes),
+            _ => {}
+        }
+    }
+    let mut boxes = Vec::new();
+    let mut reads = std::collections::HashSet::new();
+    for pat in pats {
+        walk(ctx, pat, true, &mut reads, &mut boxes);
+    }
+    boxes
 }
 
 pub(crate) fn collect_pat_forward_idents(pat: &ast::Pat, out: &mut Vec<(String, u32)>) {

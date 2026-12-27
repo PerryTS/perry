@@ -106,7 +106,13 @@ fn private_template_bit(class_id: u32) -> (usize, u64) {
 /// wherever an object becomes a class object, before it can be observed.
 pub(crate) fn note_private_template_evaluated(class_id: u32) {
     let (word, mask) = private_template_bit(class_id);
-    PERRY_PRIVATE_TEMPLATE_EVALUATED[word].fetch_or(mask, std::sync::atomic::Ordering::Relaxed);
+    let relaxed = std::sync::atomic::Ordering::Relaxed;
+    // The first evaluation of a declaration is its shared class, no object.
+    if PERRY_PRIVATE_TEMPLATE_EVALUATED[word].fetch_or(mask, relaxed) & mask != 0
+        || crate::object::class_value::class_value_is_first_evaluation(class_id)
+    {
+        TEMPLATE_EVALUATED_AGAIN.store(true, relaxed);
+    }
 }
 
 #[inline(always)]
@@ -183,19 +189,9 @@ impl PrivateShapeProof {
 }
 
 /// The lexical brand stack cannot select a fresh evaluation for `class_id`.
-///
-/// `current_private_lexical_brand` walks the top entry's pinned heritage only
-/// when it is a class object, so a non-pointer top (the `undefined` delimiter
-/// every ordinary vtable call pushes) or an empty stack answers `None` without
-/// the walk.
 #[inline]
-fn private_lexical_brand_is_inert(class_id: u32) -> bool {
-    let top = PRIVATE_LEXICAL_BRAND_STACK.with(|stack| stack.borrow().last().copied());
-    match top {
-        None => true,
-        Some(bits) if !JSValue::from_bits(bits).is_pointer() => true,
-        Some(_) => current_private_lexical_brand(class_id).is_none(),
-    }
+fn private_lexical_brand_is_inert(class_id: u32, brand_owner: f64) -> bool {
+    running_evaluation(class_id, Some(brand_owner)).is_none()
 }
 
 /// Resolve `obj` to an ordinary shaped heap object, returning it with its
@@ -250,7 +246,7 @@ fn private_instance_access_is_proven(
     let (object, shape_id) = unsafe { private_plain_receiver_shape(obj) }?;
     if private_template_may_be_evaluated(class_id) {
         if !unsafe { private_receiver_has_no_evaluation_brand(object) }
-            || !private_lexical_brand_is_inert(class_id)
+            || !private_lexical_brand_is_inert(class_id, brand_owner)
         {
             return None;
         }
@@ -812,8 +808,10 @@ pub unsafe extern "C-unwind" fn js_private_method_call(
     };
     // The lexical owner the guard's general path would have recorded. It can
     // only exist once a class object of this template does.
+    let mut running = None;
     let owner = if private_template_may_be_evaluated(declaring_class_id) {
-        private_access_owner(brand_owner, declaring_class_id)
+        running = running_evaluation(declaring_class_id, Some(brand_owner));
+        running.or_else(|| private_access_owner_of_receiver(brand_owner, declaring_class_id))
     } else {
         None
     };
@@ -853,6 +851,15 @@ pub unsafe extern "C-unwind" fn js_private_method_call(
         .map(f64::from_bits)
         .or_else(|| private_receiver_evaluation_brand(receiver))
         .unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED));
+    // An evaluation that `this` answered built it, so its captures are there.
+    if owner.is_some() && (running.is_some() || brand_owner.to_bits() != receiver.to_bits()) {
+        super::super::class_registry::borrowed_method::enter_borrowed_method(
+            declaring_class_id,
+            func_ptr,
+            Some(private_brand),
+            receiver,
+        );
+    }
     let this_bits = receiver.to_bits();
     let this = if (this_bits >> 48) == 0x7FFD {
         (this_bits & crate::value::POINTER_MASK) as i64
