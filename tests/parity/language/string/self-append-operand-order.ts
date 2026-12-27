@@ -153,6 +153,45 @@ console.log(captured(6));
 
 show("left grows", leftGrows(3));
 
+// The left side is an object that converts to a string on the heap, and the
+// conversion of the operand writes `s`.
+const heapText = ["a left side", "on the heap"].join(" ");
+const heapLeft: any = { valueOf: () => heapText };
+function leftOnHeap(rounds: number): string {
+  let s: any = "";
+  let out = "";
+  const last: any = {
+    valueOf() {
+      for (let i = 0; i < once; i++) s = s + "x" + "y";
+      return 1;
+    },
+  };
+  for (let i = 0; i < rounds; i++) {
+    s = heapLeft;
+    s = s + "-" + last;
+    out += s + "|";
+  }
+  return out;
+}
+console.log(leftOnHeap(3));
+
+// Every operand is a string on the heap, so the append in the conversion grows
+// the string that the `+` has read already in place.
+function growsInPlace(rounds: number): string {
+  let s = "a string";
+  const text = heapText + ";";
+  const o: any = {
+    valueOf() {
+      for (let i = 0; i < once; i++) s = s + text + text;
+      return text;
+    },
+  };
+  for (let i = 0; i < rounds; i++) s = s + text + o;
+  return s;
+}
+const inPlace = growsInPlace(20);
+console.log(inPlace === "a string" + (heapText + ";").repeat(40), inPlace.length);
+
 // The conversion keeps the string that it has appended to.
 function keeps(rounds: number, end: any): string {
   let s = "a string on the heap";
