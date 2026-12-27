@@ -57,7 +57,7 @@ const FINREG_RECORD_SHAPE_ID: u32 = 0x7FFF_FE14;
 /// so they must not equal another type's probe id (`Request` is 0xFFFF_0029, `Headers` 0xFFFF_002A).
 pub const CLASS_ID_WEAKREF: u32 = 0xFFFF_0064;
 pub const CLASS_ID_FINALIZATION_REGISTRY: u32 = 0xFFFF_0065;
-pub const CLASS_ID_FINALIZATION_RECORD: u32 = 0xFFFF_002B;
+pub const CLASS_ID_FINALIZATION_RECORD: u32 = 0xFFFF_0097;
 
 // Internal slots (ECMA-262 26.1.3 [[WeakRefTarget]], 26.2.3
 // [[CleanupCallback]] / [[Cells]]) are entries of the object's own layout
