@@ -291,11 +291,13 @@ def crate_of(rel: str) -> str:
     return "/".join(rel.split("/")[:2])
 
 
-# Maps owned by the web UI registry live as fields and share its disposal.
+# The UI and transport registries own these maps as fields.
 # Check each field independently so clearing one cannot vouch for a sibling.
 EMBEDDED_REGISTRIES = {
     "crates/perry-runtime/src/web_ui/mod.rs": "Widgets",
     "crates/perry-runtime/src/web_ui/owners.rs": "Owners",
+    "crates/perry-stdlib/src/turnloop_client/web.rs": "PageRequests",
+    "crates/perry-stdlib/src/fetch/body_upload.rs": "Uploads",
 }
 
 

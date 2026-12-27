@@ -4202,24 +4202,6 @@
   {
    "file": "crates/perry-runtime/src/wpfacts_check/native_promise.rs",
    "names": [
-    "WATCHED"
-   ],
-   "verdict": "thread_exit_invalidated",
-   "why": "A pending, pinned promise is keyed by its address. Registration installs the cleanup hook before insertion so arena retirement also removes unsettled addresses.",
-   "hook": "release_watched_promises_in_freed_ranges"
-  },
-  {
-   "file": "crates/perry-runtime/src/wpfacts_check/native_promise.rs",
-   "names": [
-    "ENFORCED"
-   ],
-   "verdict": "thread_exit_invalidated",
-   "why": "A pending, pinned promise is keyed by its address. Registration installs the cleanup hook before insertion so arena retirement also removes unsettled addresses.",
-   "hook": "release_enforced_promises_in_freed_ranges"
-  },
-  {
-   "file": "crates/perry-runtime/src/wpfacts_check/native_promise.rs",
-   "names": [
     "SETTLE",
     "ENFORCE"
    ],

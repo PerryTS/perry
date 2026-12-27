@@ -2846,12 +2846,6 @@
       "why": "Test fixture for async_bridge.rs recording on first settle. No production storage."
     },
     {
-      "file": "crates/perry-stdlib/src/turnloop_client/web.rs",
-      "name": "NEXT_ID",
-      "verdict": "not_a_gc_pointer",
-      "why": "Monotonically issued numeric registry identifiers."
-    },
-    {
       "file": "crates/perry-ui-android/src/media_playback.rs",
       "name": "PLAYERS",
       "verdict": "covered_elsewhere",
@@ -3256,12 +3250,6 @@
       "name": "SYNCED_GROWTHS",
       "verdict": "not_a_gc_pointer",
       "why": "Count of synchronized WebAssembly memory growth operations."
-    },
-    {
-      "file": "crates/perry-runtime/src/wpfacts_check/native_promise.rs",
-      "name": "ENFORCED",
-      "verdict": "not_a_gc_pointer",
-      "why": "The only key is a native pending promise pinned in non-moving space through settlement. Values are static ABI name addresses and lengths. Settlement removes the key, and the thread exit range hook removes abandoned entries."
     },
     {
       "file": "crates/perry-stdlib/src/streams/pipe_gc.rs",

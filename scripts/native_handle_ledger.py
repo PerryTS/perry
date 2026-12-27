@@ -264,6 +264,9 @@ def scan(root: Path = ROOT) -> tuple[dict[str, int], dict[str, int], set[tuple[s
 # that file is now only a re-export. Each pair of paths shares ONE existing budget.
 # Sum both sides: restoring a registry in the old file cannot mint headroom.
 LEDGER_PATH_MOVES = {
+    # eb580e9b3f extracts the SQLite database constructor from lib.rs.
+    "crates/perry-ext-better-sqlite3/src/database.rs":
+        "crates/perry-ext-better-sqlite3/src/lib.rs",
     "crates/perry-runtime/src/buffer/header.rs":
         "crates/perry-runtime/src/buffer/store/layout.rs",
     # The shared pool lifecycle (its one orphan queue) moved from perry-stdlib into
