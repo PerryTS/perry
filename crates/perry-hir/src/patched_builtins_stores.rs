@@ -659,6 +659,7 @@ fn is_well_known_symbol(e: &ast::Expr) -> bool {
 
 impl Visit for StoreScan<'_> {
     only_code!();
+    aliases_are_vars!();
 
     fn visit_assign_expr(&mut self, a: &ast::AssignExpr) {
         match &a.left {
