@@ -70,12 +70,6 @@ pub(crate) fn switch_from_value(raw: Option<&str>) -> bool {
     crate::gc::env_default_on_from_value(raw)
 }
 
-/// Mask of the low `len` payload bytes (`len <= 5`).
-#[inline(always)]
-fn low_bytes_mask(len: u64) -> u64 {
-    (1u64 << (len * 8)) - 1
-}
-
 /// `(payload, byte_len)` of a short ASCII string operand, or `None`.
 ///
 /// The payload holds the operand's bytes in inline-string order (byte 0 in the
