@@ -1345,6 +1345,8 @@ pub(crate) unsafe fn map_entry_value_raw(map: *const MapHeader, idx: u32) -> f64
 unsafe fn compact_map_entries(map: *mut MapHeader) {
     let used = (*map).used as usize;
     let entries = entries_ptr_mut(map);
+    // SATB: live pairs move down over tombstones and `used` shrinks; log the old words first.
+    crate::gc::satb_log_range(entries as *const u64, used * 2);
     let mut out = 0usize;
     // The raw indices squeezed out, for the cursors that were walking them.
     let mut removed: Vec<u32> = Vec::with_capacity(used.saturating_sub((*map).size as usize));

@@ -579,6 +579,8 @@ pub(crate) unsafe fn delete_key(view: ElementsView, key: ElementsKey) -> i32 {
             {
                 return 0;
             }
+            // SATB: the deleted element leaves the view; log it first.
+            crate::gc::satb_pre_store(view.ptr.add(index as usize));
             // GC_STORE_AUDIT(POINTER_FREE): TAG_HOLE is a non-pointer sentinel; a
             // mapped box word is dropped with it (delete unmaps).
             *view.ptr.add(index as usize) = crate::value::TAG_HOLE;
