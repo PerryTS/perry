@@ -198,7 +198,10 @@ fn start_locked(engine: &mut Engine, id: u64) {
             // ended the connection behind its response is seen then, and the
             // request goes out on another connection.
             let ready = engine.conns.get(&conn_id).map_or(0, |c| c.released) + POLLED;
-            if tl::check_phases() >= ready {
+            // Preview 2 can advance check phases without polling the host
+            // while JavaScript is active. Probe the socket with the request
+            // still held, even when the phase count has caught up.
+            if !cfg!(all(target_os = "wasi", target_env = "p2")) && tl::check_phases() >= ready {
                 send_head(engine, conn_id);
             } else if let Some(conn) = engine.conns.get_mut(&conn_id) {
                 conn.held = true;
