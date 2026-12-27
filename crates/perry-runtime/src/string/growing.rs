@@ -69,14 +69,6 @@ pub(crate) fn view(bits: u64) -> Option<(*const u8, u32, bool)> {
     }
 }
 
-/// [`view`] without the ASCII answer, in the return type of its caller: a tail
-/// call needs no stack frame, and `===` decodes two strings per comparison.
-#[cold]
-#[inline(never)]
-pub(crate) fn view_bytes(bits: u64) -> Option<(*const u8, u32)> {
-    view(bits).map(|(data, len, _)| (data, len))
-}
-
 /// The length JavaScript sees, without closing the buffer.
 #[inline]
 pub(crate) fn utf16_len(bits: u64) -> u32 {

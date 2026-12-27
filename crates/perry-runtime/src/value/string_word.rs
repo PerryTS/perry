@@ -134,7 +134,7 @@ pub fn str_bytes_from_jsvalue(
             return Some((data, (*hdr).byte_len));
         }
     }
-    crate::string::growing::view_bytes(bits)
+    crate::string::growing::view(bits).map(|(data, len, _)| (data, len))
 }
 
 /// Run `f` over the bytes of a string value in either representation — heap
