@@ -195,11 +195,10 @@ fn concat_string_part(
     value: f64,
     scratch: &mut [u8; crate::value::SHORT_STRING_MAX_LEN],
 ) -> Option<ConcatPart> {
-    let value = crate::value::flat_string_value(value);
-    let (data, len, ascii) = str_bytes_ascii_from_jsvalue(value, scratch)?;
-    let value = crate::value::JSValue::from_bits(value.to_bits());
-    if value.is_string() && !value.as_string_ptr().is_null() {
-        let owner = value.as_string_ptr();
+    let (data, len, ascii) = crate::value::flat_str_bytes_ascii(value, scratch)?;
+    let bits = value.to_bits();
+    let owner = (bits & crate::value::POINTER_MASK) as *const StringHeader;
+    if crate::value::is_heap_string_bits(bits) && !owner.is_null() {
         return Some(unsafe {
             ConcatPart {
                 data,
@@ -315,9 +314,13 @@ fn concat_box_general(l_value: f64, r_value: f64) -> f64 {
         }
         _ => {}
     }
-    // `str_bytes_ascii_from_jsvalue` returns `None` for exactly the
-    // non-string values, so every remaining pair — number+number included —
-    // is the annotation-lie arm and nothing else.
+    let flat = [l_value, r_value].map(crate::value::flat_string_value);
+    if flat.map(f64::to_bits) != [l_value, r_value].map(f64::to_bits) {
+        return concat_box_general(flat[0], flat[1]);
+    }
+    // `concat_string_part` returns `None` for the non-string values and for a
+    // growing string, so every remaining pair — number+number included — is
+    // the annotation-lie arm and nothing else.
     unsafe { crate::value::js_dynamic_string_or_number_add(l_value, r_value) }
 }
 

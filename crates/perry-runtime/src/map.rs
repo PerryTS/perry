@@ -1051,7 +1051,7 @@ pub(crate) fn normalize_zero(key: f64) -> f64 {
     }
     if key == 0.0 {
         0.0
-    } else if !key.is_nan() {
+    } else if !key.is_nan() || crate::value::is_heap_string_bits(key.to_bits()) {
         key
     } else if crate::value::JSValue::from_bits(key.to_bits()).is_number() {
         // SameValueZero treats every NaN as the same key (23.1.3.x). The

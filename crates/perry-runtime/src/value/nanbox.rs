@@ -350,8 +350,8 @@ pub extern "C" fn js_get_string_pointer_unified(value: f64) -> i64 {
     let jsval = JSValue::from_bits(bits);
 
     // Check if it's a properly NaN-boxed string (STRING_TAG = 0x7FFF)
-    if jsval.is_string() {
-        return jsval.as_string_ptr() as i64;
+    if is_heap_string_bits(bits) {
+        return (bits & POINTER_MASK) as i64;
     }
 
     // SSO inline value (SHORT_STRING_TAG = 0x7FF9) — caller wants a
@@ -367,6 +367,9 @@ pub extern "C" fn js_get_string_pointer_unified(value: f64) -> i64 {
     // avoid the alloc by routing through `js_jsvalue_equals` directly.
     if jsval.is_short_string() {
         return crate::string::js_string_materialize_to_heap(value) as i64;
+    }
+    if is_growing_string_bits(bits) {
+        return crate::string::growing::flatten(bits) as i64;
     }
 
     // Check if it's a POINTER_TAG (0x7FFD) NaN-boxed pointer (used for cross-module returns)

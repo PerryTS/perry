@@ -683,7 +683,7 @@ unsafe fn stringify_object_walk(
         {
             continue;
         }
-        let mut field_bits = crate::value::flat_string_bits(read_field_bits(f));
+        let mut field_bits = read_field_bits(f);
         // Own accessor properties: serialize the getter's return value (Node
         // invokes the getter), not the raw slot — which holds the getter
         // closure (object-literal `get x() {}`) or an empty placeholder
@@ -818,6 +818,8 @@ unsafe fn stringify_object_walk(
             } else {
                 buf.push_str("null");
             }
+        } else if crate::value::is_growing_string_bits(field_bits) {
+            write_growing_string(buf, field_bits);
         } else if val_tag == POINTER_TAG || val_tag == crate::value::HANDLE_TAG {
             // Nested object/array (or the object/array `toJSON` returned). The
             // `toJSON` key was recorded above; `member_probed` armed the guard.

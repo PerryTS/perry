@@ -358,8 +358,9 @@ impl JSValue {
     #[inline]
     pub fn as_string_ptr(&self) -> *const crate::string::StringHeader {
         debug_assert!(self.is_string(), "Value is not a string");
-        if string_word::is_growing_string_bits(self.bits) {
-            return crate::string::growing::flatten(self.bits);
+        // The heap form first: after `is_string` the compiler knows that answer.
+        if !string_word::is_heap_string_bits(self.bits) {
+            return string_word::header_of_other(self.bits);
         }
         (self.bits & POINTER_MASK) as *const crate::string::StringHeader
     }

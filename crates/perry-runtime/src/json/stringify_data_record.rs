@@ -186,7 +186,7 @@ pub(super) unsafe fn try_emit_with_live(
             super::stringify_primitive_array::emit_validated(arr, buf);
             continue;
         }
-        let bits = crate::value::flat_string_bits(values[i].assume_init());
+        let bits = values[i].assume_init();
         match bits {
             TAG_NULL => buf.push_str("null"),
             TAG_TRUE => buf.push_str("true"),
@@ -206,6 +206,7 @@ pub(super) unsafe fn try_emit_with_live(
                     buf.push_str("null");
                 }
             }
+            _ if crate::value::is_growing_string_bits(bits) => write_growing_string(buf, bits),
             _ => write_number(buf, f64::from_bits(bits)),
         }
     }

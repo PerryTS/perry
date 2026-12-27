@@ -10,7 +10,8 @@ use crate::{js_string_from_bytes, JSValue, StringHeader};
 
 pub(crate) use super::stringify_scalars::{
     bigint_apply_to_json, serialize_bigint, throw_bigint_serialize, write_escaped_string,
-    write_escaped_wtf8_bytes, write_heap_string, write_number, write_short_string,
+    write_escaped_wtf8_bytes, write_growing_string, write_heap_string, write_number,
+    write_short_string,
 };
 // The homogeneous-array shape template lives in a sibling (file-size gate);
 // both the object and the array emitter below drive it.
@@ -497,7 +498,6 @@ pub(crate) unsafe fn stringify_value(value: f64, type_hint: u32, buf: &mut Strin
         return;
     }
 
-    let bits = crate::value::flat_string_bits(bits);
     let tag = bits & 0xFFFF_0000_0000_0000;
     if crate::value::is_heap_string_bits(bits) {
         let str_ptr = (bits & POINTER_MASK) as *const StringHeader;
@@ -521,6 +521,11 @@ pub(crate) unsafe fn stringify_value(value: f64, type_hint: u32, buf: &mut Strin
 
     // BigInt: apply `BigInt.prototype.toJSON` if present, else throw a TypeError
     // (test262 JSON/stringify/value-bigint*).
+    if crate::value::is_growing_string_bits(bits) {
+        write_growing_string(buf, bits);
+        return;
+    }
+
     if tag == BIGINT_TAG {
         serialize_bigint(value, buf);
         return;
@@ -809,7 +814,6 @@ pub(crate) unsafe fn stringify_value_depth(
         return;
     }
 
-    let bits = crate::value::flat_string_bits(bits);
     let tag = bits & 0xFFFF_0000_0000_0000;
     if crate::value::is_heap_string_bits(bits) {
         let str_ptr = (bits & POINTER_MASK) as *const StringHeader;
@@ -828,6 +832,10 @@ pub(crate) unsafe fn stringify_value_depth(
         } else {
             buf.push_str("null");
         }
+        return;
+    }
+    if crate::value::is_growing_string_bits(bits) {
+        write_growing_string(buf, bits);
         return;
     }
 
@@ -1195,7 +1203,7 @@ pub(crate) unsafe fn stringify_array_depth(ptr: *const u8, buf: &mut String, dep
             buf.push(',');
         }
         let elem = array.get(i);
-        let elem_bits = crate::value::flat_string_bits(elem.to_bits());
+        let elem_bits = elem.to_bits();
         let elem_tag = elem_bits & 0xFFFF_0000_0000_0000;
 
         if elem_bits == TAG_UNDEFINED {
@@ -1214,6 +1222,8 @@ pub(crate) unsafe fn stringify_array_depth(ptr: *const u8, buf: &mut String, dep
             } else {
                 buf.push_str("null");
             }
+        } else if crate::value::is_growing_string_bits(elem_bits) {
+            write_growing_string(buf, elem_bits);
         } else if elem_bits == TAG_NULL {
             buf.push_str("null");
         } else if elem_bits == TAG_TRUE {

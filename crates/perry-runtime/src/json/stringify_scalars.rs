@@ -108,6 +108,16 @@ pub(crate) use crate::string::quote::escaping::{
     write_escaped_string, write_escaped_wtf8_bytes, write_wtf8_key,
 };
 
+/// A growing string has its own arm behind the inline one, not a test before
+/// the others: the writers run for every value of a document.
+#[cold]
+#[inline(never)]
+pub(crate) unsafe fn write_growing_string(buf: &mut String, bits: u64) {
+    if !write_heap_string(buf, JSValue::from_bits(bits).as_string_ptr()) {
+        buf.push_str("null");
+    }
+}
+
 /// Quote a heap string, using parser provenance to skip a redundant escape
 /// scan for payloads borrowed from an unescaped JSON token.
 #[inline]

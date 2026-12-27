@@ -60,11 +60,11 @@ unsafe fn pointer_tagged_string(element_bits: u64) -> Option<*const StringHeader
         .then_some(address as *const StringHeader)
 }
 
+/// `None` for a growing string too: `element_to_string` gives its header.
 #[inline]
 unsafe fn direct_string(element_bits: u64) -> Option<*const StringHeader> {
-    let value = JSValue::from_bits(element_bits);
-    if value.is_string() {
-        Some(value.as_string_ptr())
+    if crate::value::is_heap_string_bits(element_bits) {
+        Some((element_bits & crate::value::POINTER_MASK) as *const StringHeader)
     } else {
         unsafe { pointer_tagged_string(element_bits) }
     }

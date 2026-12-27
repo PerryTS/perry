@@ -76,8 +76,8 @@ fn boolean(b: bool) -> f64 {
 /// A heap string's header (one mask, no collection), or `None`.
 #[inline(always)]
 fn heap_string(v: f64) -> Option<*const StringHeader> {
-    let bits = crate::value::flat_string_bits(v.to_bits());
-    crate::value::is_heap_string_bits(bits).then_some((bits & POINTER_MASK) as *const StringHeader)
+    let v = JSValue::from_bits(v.to_bits());
+    v.is_string().then(|| v.as_string_ptr())
 }
 
 /// The fast path's receiver header: a heap string's own, or a short string
@@ -87,10 +87,11 @@ fn heap_string(v: f64) -> Option<*const StringHeader> {
 /// own header, a number).
 #[inline(always)]
 unsafe fn fast_recv(recv: f64) -> Option<*const StringHeader> {
-    if let Some(h) = heap_string(recv) {
-        return Some(h);
+    let bits = recv.to_bits();
+    if crate::value::is_heap_string_bits(bits) {
+        return Some((bits & POINTER_MASK) as *const StringHeader);
     }
-    if JSValue::from_bits(recv.to_bits()).is_short_string() {
+    if crate::value::is_string_bits(bits) {
         return Some(js_get_string_pointer_unified(recv) as *const StringHeader);
     }
     None

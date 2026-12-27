@@ -13,7 +13,7 @@ use crate::string::{string_data, StringHeader};
 /// A string in any form.
 #[inline(always)]
 pub const fn is_string_bits(bits: u64) -> bool {
-    is_heap_string_bits(bits) || bits >> 48 == SHORT_STRING_TAG >> 48
+    is_heap_string_bits(bits) || is_short_tag_bits(bits)
 }
 
 /// A string whose payload is the address of a flat `StringHeader`. `false`
@@ -24,10 +24,23 @@ pub const fn is_heap_string_bits(bits: u64) -> bool {
     bits >> 48 == STRING_TAG >> 48
 }
 
+/// An inline or a growing string: the two forms share their top 16 bits.
+///
+/// The two questions below are this one and then bit 47, never one test of 17
+/// bits: the compiler then drops them where a test of the top 16 bits has
+/// already found a heap string, which is the path that has to be short.
+#[inline(always)]
+const fn is_short_tag_bits(bits: u64) -> bool {
+    bits >> 48 == SHORT_STRING_TAG >> 48
+}
+
+/// Payload bit 47, which tells the two forms apart.
+const GROWING_BIT: u64 = GROWING_STRING_TAG ^ SHORT_STRING_TAG;
+
 /// A string whose bytes are in the word itself.
 #[inline(always)]
 pub const fn is_short_string_bits(bits: u64) -> bool {
-    bits >> 47 == SHORT_STRING_TAG >> 47
+    is_short_tag_bits(bits) && bits & GROWING_BIT == 0
 }
 
 /// A string whose payload names a cell of a buffer that may still grow
@@ -35,7 +48,7 @@ pub const fn is_short_string_bits(bits: u64) -> bool {
 /// [`flat_string_bits`] or [`JSValue::as_string_ptr`].
 #[inline(always)]
 pub const fn is_growing_string_bits(bits: u64) -> bool {
-    bits >> 47 == GROWING_STRING_TAG >> 47
+    is_short_tag_bits(bits) && bits & GROWING_BIT != 0
 }
 
 /// `bits` with a growing string replaced by its flat one, for code that then
@@ -46,6 +59,14 @@ pub fn flat_string_bits(bits: u64) -> u64 {
         return STRING_TAG | crate::string::growing::flatten(bits) as u64;
     }
     bits
+}
+
+/// The header behind a word that is no heap string: that of a growing string,
+/// or the payload as it is.
+#[cold]
+#[inline(never)]
+pub(super) fn header_of_other(bits: u64) -> *const StringHeader {
+    (flat_string_bits(bits) & POINTER_MASK) as *const StringHeader
 }
 
 /// [`flat_string_bits`] of a value.
@@ -118,6 +139,21 @@ pub fn str_bytes_from_jsvalue(
     value: f64,
     scratch: &mut [u8; SHORT_STRING_MAX_LEN],
 ) -> Option<(*const u8, u32)> {
+    if let Some(flat) = flat_str_bytes(value, scratch) {
+        return Some(flat);
+    }
+    crate::string::growing::view(value.to_bits()).map(|(data, len, _)| (data, len))
+}
+
+/// [`str_bytes_from_jsvalue`] without the growing form, which gets `None`. An
+/// operation that is short for ordinary strings uses this one and repeats
+/// itself for a growing string where it handles `None`, in a function of its
+/// own: its ordinary path then holds neither the test nor the call.
+#[inline]
+pub(crate) fn flat_str_bytes(
+    value: f64,
+    scratch: &mut [u8; SHORT_STRING_MAX_LEN],
+) -> Option<(*const u8, u32)> {
     let bits = value.to_bits();
     let jsval = JSValue::from_bits(bits);
     unsafe {
@@ -134,7 +170,7 @@ pub fn str_bytes_from_jsvalue(
             return Some((data, (*hdr).byte_len));
         }
     }
-    crate::string::growing::view(bits).map(|(data, len, _)| (data, len))
+    None
 }
 
 /// Run `f` over the bytes of a string value in either representation — heap
@@ -196,6 +232,18 @@ pub fn str_bytes_ascii_from_jsvalue(
     value: f64,
     scratch: &mut [u8; SHORT_STRING_MAX_LEN],
 ) -> Option<(*const u8, u32, bool)> {
+    if let Some(flat) = flat_str_bytes_ascii(value, scratch) {
+        return Some(flat);
+    }
+    crate::string::growing::view(value.to_bits())
+}
+
+/// [`flat_str_bytes`] with the ASCII answer.
+#[inline]
+pub(crate) fn flat_str_bytes_ascii(
+    value: f64,
+    scratch: &mut [u8; SHORT_STRING_MAX_LEN],
+) -> Option<(*const u8, u32, bool)> {
     let bits = value.to_bits();
     let jsval = JSValue::from_bits(bits);
     unsafe {
@@ -220,7 +268,7 @@ pub fn str_bytes_ascii_from_jsvalue(
             return Some((data, byte_len, ascii));
         }
     }
-    crate::string::growing::view(bits)
+    None
 }
 
 pub(crate) unsafe fn string_value_utf16_len(str_value: f64) -> Option<u32> {

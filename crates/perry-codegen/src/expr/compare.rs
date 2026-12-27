@@ -7,7 +7,8 @@
 #[path = "compare_typeof_object.rs"]
 mod typeof_object;
 use super::nanbox_inline::{
-    emit_is_growing_string, emit_is_inline_string, may_equal_growing_string,
+    emit_is_growing_string, emit_is_growing_string_or_bigint, emit_is_inline_string,
+    may_equal_growing_string,
 };
 use typeof_object::lower_typeof_object_inline;
 
@@ -958,12 +959,14 @@ fn lower_strict_eq_inline_any(
     }
     let may_equal = emit_strict_eq_needs_helper(ctx, &l_tag, &r_tag);
     // Two growing strings. It is asked last: against a heap string the test
-    // above already said yes, and an inline string never equals one.
+    // above already said yes, and an inline string never equals one. LLVM joins
+    // a test of one word to the branch above, where every pair of heap strings
+    // pays for it; the range test is too long for that.
     let growing_idx = ctx.new_block("stricteq.growing");
     let growing_l = ctx.block_label(growing_idx);
     ctx.block().cond_br(&may_equal, &slow_l, &growing_l);
     ctx.current_block = growing_idx;
-    let growing = emit_is_growing_string(ctx.block(), &l_bits);
+    let growing = emit_is_growing_string_or_bigint(ctx.block(), &l_bits);
     ctx.block().cond_br(&growing, &slow_l, &false_l);
 
     ctx.current_block = slow_idx;

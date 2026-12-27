@@ -61,11 +61,13 @@ mod tests;
 // ----- Tag constants (load-bearing for codegen + cross-module match patterns) -----
 // `TAG_MARKER` lives in `tags.rs`, not re-exported: no in-crate consumer
 // outside it references it.
+pub(crate) use string_word::{
+    flat_str_bytes, flat_str_bytes_ascii, short_string_parts, string_value_utf16_len,
+};
 pub use string_word::{
     flat_string_bits, flat_string_value, heap_ref_addr, is_growing_string_bits, is_heap_ref_bits,
     is_heap_string_bits, is_short_string_bits, is_string_bits, with_heap_ref_addr,
 };
-pub(crate) use string_word::{short_string_parts, string_value_utf16_len};
 pub(crate) use tags::{
     BIGINT_TAG, GROWING_STRING_ADDR_SHIFT, GROWING_STRING_TAG, INTERNAL_WORD_TAG, JS_HANDLE_TAG,
     POINTER_MASK, POINTER_TAG, SHORT_STRING_LEN_MASK, SHORT_STRING_LEN_SHIFT, SHORT_STRING_TAG,

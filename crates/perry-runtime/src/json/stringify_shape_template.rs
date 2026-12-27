@@ -488,7 +488,7 @@ pub(crate) unsafe fn try_emit_shape_element(
             let Some(at) = position(f, moved) else {
                 continue;
             };
-            let fb = crate::value::flat_string_bits(field_bits_at(at));
+            let fb = field_bits_at(at);
             let field_val = f64::from_bits(fb);
             // UNDEFINED desyncs comma placement → roll back and let the
             // slow object path emit this element correctly.
@@ -531,6 +531,8 @@ pub(crate) unsafe fn try_emit_shape_element(
                 } else {
                     buf.push_str("null");
                 }
+            } else if crate::value::is_growing_string_bits(fb) {
+                write_growing_string(buf, fb);
             } else if crate::value::is_reference_bits(vtag) {
                 set_to_json_key_for_template_field(cur_keys(), f);
                 stringify_value_depth(field_val, TYPE_UNKNOWN, buf, depth + 1);
@@ -603,7 +605,7 @@ pub(crate) unsafe fn try_emit_shape_element(
             continue;
         };
         buf.push_str(&prefixes[f]);
-        let fb = crate::value::flat_string_bits(field_bits_at(at));
+        let fb = field_bits_at(at);
         let field_val = f64::from_bits(fb);
         let vtag = fb & 0xFFFF_0000_0000_0000;
         if fb == TAG_NULL {
@@ -626,6 +628,8 @@ pub(crate) unsafe fn try_emit_shape_element(
             } else {
                 buf.push_str("null");
             }
+        } else if crate::value::is_growing_string_bits(fb) {
+            write_growing_string(buf, fb);
         } else if crate::value::is_reference_bits(vtag) {
             set_to_json_key_for_template_field(cur_keys(), f);
             stringify_value_depth(field_val, TYPE_UNKNOWN, buf, depth + 1);

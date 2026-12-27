@@ -43,9 +43,6 @@ pub extern "C" fn js_value_length_f64(value: f64) -> f64 {
     if crate::value::is_short_string_bits(bits) {
         return JSValue::from_bits(bits).short_string_utf16_len() as f64;
     }
-    if is_growing_string_bits(bits) {
-        return crate::string::growing::utf16_len(bits) as f64;
-    }
 
     // STRING_TAG — length is code-unit count from js_string_length.
     if crate::value::is_heap_string_bits(bits) {
@@ -54,6 +51,9 @@ pub extern "C" fn js_value_length_f64(value: f64) -> f64 {
             return 0.0;
         }
         return crate::string::js_string_length(ptr) as f64;
+    }
+    if is_growing_string_bits(bits) {
+        return crate::string::growing::utf16_len(bits) as f64;
     }
 
     // POINTER_TAG — Buffer / TypedArray via registries first (they

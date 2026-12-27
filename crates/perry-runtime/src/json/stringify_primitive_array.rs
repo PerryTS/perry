@@ -67,7 +67,7 @@ pub(super) unsafe fn emit_validated(arr: *const crate::ArrayHeader, buf: &mut St
     }
     buf.push('[');
     for (i, &value) in elements.iter().enumerate() {
-        let bits = crate::value::flat_string_bits(value.to_bits());
+        let bits = value.to_bits();
         if i != 0 {
             buf.push(',');
         }
@@ -89,6 +89,7 @@ pub(super) unsafe fn emit_validated(arr: *const crate::ArrayHeader, buf: &mut St
                     buf.push_str("null");
                 }
             }
+            _ if crate::value::is_growing_string_bits(bits) => write_growing_string(buf, bits),
             _ => write_number(buf, f64::from_bits(bits)),
         }
     }

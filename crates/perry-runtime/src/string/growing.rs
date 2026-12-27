@@ -50,23 +50,35 @@ pub(crate) unsafe fn buffer_slot(user_ptr: *mut u8) -> *mut usize {
     std::ptr::addr_of_mut!((*user_ptr.cast::<GrowingString>()).buffer).cast()
 }
 
-/// `(bytes, byte length, is ASCII)` of a growing string, `None` of any other
-/// word. The bytes are valid until the next allocation. Out of line: the
-/// shared decoders ask it after both other forms and stay small.
+/// `(bytes, byte length)` of a growing string; bit 32 of the length says that
+/// the bytes are ASCII. The bytes are valid until the next allocation.
+///
+/// The answer is two words because those come back in registers. The shared
+/// decoders are inlined into every reader of a string: an answer through memory
+/// makes the readers keep the bytes of ordinary strings on the stack too.
 #[cold]
 #[inline(never)]
+fn view_words(bits: u64) -> (*const u8, u64) {
+    unsafe {
+        let c = cell_of(bits);
+        let data = string_data((*c).buffer).add((*c).start as usize);
+        let len = (*c).byte_len;
+        let ascii = (*c).utf16_len == len
+            && ((*c).flags & STRING_FLAG_WTF8_VALIDATED != 0
+                || std::slice::from_raw_parts(data, len as usize).is_ascii());
+        (data, u64::from(len) | u64::from(ascii) << 32)
+    }
+}
+
+/// `(bytes, byte length, is ASCII)` of a growing string, `None` of any other
+/// word. The bytes are valid until the next allocation.
+#[inline(always)]
 pub(crate) fn view(bits: u64) -> Option<(*const u8, u32, bool)> {
     if !is_growing_string_bits(bits) {
         return None;
     }
-    unsafe {
-        let c = cell_of(bits);
-        let data = string_data((*c).buffer).add((*c).start as usize);
-        let ascii = (*c).utf16_len == (*c).byte_len
-            && ((*c).flags & STRING_FLAG_WTF8_VALIDATED != 0
-                || std::slice::from_raw_parts(data, (*c).byte_len as usize).is_ascii());
-        Some((data, (*c).byte_len, ascii))
-    }
+    let (data, len) = view_words(bits);
+    Some((data, len as u32, len >> 32 != 0))
 }
 
 /// The length JavaScript sees, without closing the buffer.

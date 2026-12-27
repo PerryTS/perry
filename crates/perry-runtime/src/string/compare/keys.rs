@@ -60,8 +60,8 @@ pub(crate) unsafe fn js_string_key_matches_bytes(
 ) -> bool {
     #[cfg(test)]
     KEY_BYTE_READS.with(|count| count.set(count.get() + 1));
-    if stored.is_string() {
-        let stored_ptr = stored.as_string_ptr();
+    if crate::value::is_heap_string_bits(stored.bits()) {
+        let stored_ptr = (stored.bits() & crate::value::POINTER_MASK) as *const StringHeader;
         if stored_ptr.is_null() {
             return false;
         }
@@ -80,7 +80,7 @@ pub(crate) unsafe fn js_string_key_matches_bytes(
         }
         return short_key_matches_bytes(stored, incoming_bytes);
     }
-    false
+    growing_key_bytes(stored) == Some(incoming_bytes)
 }
 
 /// The inline representation already contains the bytes in little-endian
@@ -111,8 +111,8 @@ pub(crate) unsafe fn js_string_key_bytes(
 ) -> Option<&[u8]> {
     #[cfg(test)]
     KEY_BYTE_READS.with(|count| count.set(count.get() + 1));
-    if stored.is_string() {
-        let stored_ptr = stored.as_string_ptr();
+    if crate::value::is_heap_string_bits(stored.bits()) {
+        let stored_ptr = (stored.bits() & crate::value::POINTER_MASK) as *const StringHeader;
         if stored_ptr.is_null() {
             return None;
         }
@@ -124,7 +124,15 @@ pub(crate) unsafe fn js_string_key_bytes(
         let n = stored.short_string_to_buf(stored_buf);
         return Some(&stored_buf[..n]);
     }
-    None
+    growing_key_bytes(stored)
+}
+
+/// A stored key is flat; only a key that a caller has not stored yet gets here.
+#[cold]
+#[inline(never)]
+unsafe fn growing_key_bytes<'a>(key: crate::JSValue) -> Option<&'a [u8]> {
+    let (data, len, _) = crate::string::growing::view(key.bits())?;
+    Some(std::slice::from_raw_parts(data, len as usize))
 }
 
 #[cfg(test)]
