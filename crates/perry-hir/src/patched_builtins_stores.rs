@@ -17,6 +17,7 @@ use std::collections::{BTreeSet, HashMap};
 use swc_ecma_ast as ast;
 use swc_ecma_visit::{Visit, VisitWith};
 
+use super::names::Names;
 use super::reach::{is_constructor, member_of};
 use super::{
     peel, prop_name_key, static_member_name, str_arg, PatchedBuiltins, ANY_MEMBER,
@@ -72,8 +73,14 @@ fn asked(member: &str) -> bool {
 }
 
 /// Record the stores of `module`.
-pub(super) fn scan(module: &ast::Module, out: &mut PatchedBuiltins) {
-    let mut bindings = Bindings::default();
+pub(super) fn scan(module: &ast::Module, names: &Names, out: &mut PatchedBuiltins) {
+    let mut bindings = Bindings {
+        names,
+        writes: HashMap::new(),
+        has: HashMap::new(),
+        symbols: false,
+        opaque: false,
+    };
     module.visit_with(&mut bindings);
     bindings.solve();
     let mut scan = StoreScan {
@@ -132,15 +139,17 @@ fn is_symbol_call(e: &ast::Expr) -> bool {
 }
 
 impl Prop {
-    fn needs(self, e: &ast::Expr) -> Needs {
+    fn needs(self, names: &Names, e: &ast::Expr) -> Needs {
         use ast::{BinaryOp::*, Expr, Lit, UnaryOp};
         match (self, peel(e)) {
+            // The global of a name the module declares elsewhere.
+            (_, Expr::Ident(id)) if names.may_be_global(id) => None,
             (_, Expr::Ident(id)) => Some(vec![(self, id.sym.to_string())]),
-            (_, Expr::Cond(c)) => both(self.needs(&c.cons), self.needs(&c.alt)),
+            (_, Expr::Cond(c)) => both(self.needs(names, &c.cons), self.needs(names, &c.alt)),
             (_, Expr::Bin(b)) if matches!(b.op, LogicalOr | LogicalAnd | NullishCoalescing) => {
-                both(self.needs(&b.left), self.needs(&b.right))
+                both(self.needs(names, &b.left), self.needs(names, &b.right))
             }
-            (_, Expr::Assign(a)) if a.op == ast::AssignOp::Assign => self.needs(&a.right),
+            (_, Expr::Assign(a)) if a.op == ast::AssignOp::Assign => self.needs(names, &a.right),
             (
                 Prop::Fresh,
                 Expr::Lit(_) | Expr::Object(_) | Expr::Array(_) | Expr::Fn(_) | Expr::Arrow(_),
@@ -154,7 +163,10 @@ impl Prop {
                 UnaryOp::Minus | UnaryOp::Plus | UnaryOp::Tilde
             )),
             (_, Expr::Bin(b)) => match b.op {
-                Add => both(Prop::Number.needs(&b.left), Prop::Number.needs(&b.right)),
+                Add => both(
+                    Prop::Number.needs(names, &b.left),
+                    Prop::Number.needs(names, &b.right),
+                ),
                 Sub | Mul | Div | Mod | Exp | LShift | RShift | ZeroFillRShift | BitAnd | BitOr
                 | BitXor => yes(true),
                 _ => None,
@@ -168,10 +180,10 @@ impl Prop {
     }
 }
 
-/// The module's names, by name and not by scope: a name has a [`Prop`] only
+/// The names the module declares, by name and not by scope: a name has a [`Prop`] only
 /// if every binding and every assignment of that name gives it.
-#[derive(Default)]
-struct Bindings {
+struct Bindings<'a> {
+    names: &'a Names,
     /// For each name what each write of it needs, by `Prop`.
     writes: HashMap<String, [Vec<Needs>; 3]>,
     has: HashMap<String, [bool; 3]>,
@@ -181,7 +193,7 @@ struct Bindings {
     opaque: bool,
 }
 
-impl Bindings {
+impl Bindings<'_> {
     fn write(&mut self, name: &str, needs: [Needs; 3]) {
         let w = self.writes.entry(name.to_string()).or_default();
         for (w, n) in w.iter_mut().zip(needs) {
@@ -194,7 +206,7 @@ impl Bindings {
     }
 
     fn value(&mut self, name: &str, e: &ast::Expr) {
-        let needs = [Prop::Fresh, Prop::Number, Prop::Inert].map(|p| p.needs(e));
+        let needs = [Prop::Fresh, Prop::Number, Prop::Inert].map(|p| p.needs(self.names, e));
         self.write(name, needs);
     }
 
@@ -235,7 +247,7 @@ impl Bindings {
     }
 
     fn is(&self, p: Prop, e: &ast::Expr) -> bool {
-        self.met(&p.needs(e))
+        self.met(&p.needs(self.names, e))
     }
 }
 
@@ -252,7 +264,7 @@ pub(super) fn wrapped_target(t: &ast::SimpleAssignTarget) -> Option<&ast::Expr> 
     })
 }
 
-impl Visit for Bindings {
+impl Visit for Bindings<'_> {
     only_code!();
 
     /// Any binding that is not one of the forms below: a parameter, a
@@ -311,7 +323,7 @@ impl Visit for Bindings {
             Assign | AndAssign | OrAssign | NullishAssign => self.value(&name.sym, &a.right),
             AddAssign => {
                 let sum = both(
-                    Prop::Number.needs(&a.right),
+                    Prop::Number.needs(self.names, &a.right),
                     Some(vec![(Prop::Number, name.sym.to_string())]),
                 );
                 self.write(&name.sym, [yes(true), sum.clone(), sum]);
@@ -387,7 +399,7 @@ impl Visit for Bindings {
 }
 
 struct StoreScan<'a> {
-    bindings: &'a Bindings,
+    bindings: &'a Bindings<'a>,
     /// `this` is the object a base class makes, or a class itself.
     this_is_fresh: bool,
     out: BTreeSet<String>,

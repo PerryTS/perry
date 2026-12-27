@@ -55,7 +55,7 @@ impl DevSession {
     /// freed: the session waits for an edit now, and a rebuild compiles few.
     pub fn return_freed_once(&mut self) {
         if !std::mem::replace(&mut self.freed_returned, true) {
-            super::dev_memory::return_freed();
+            super::host_memory::return_freed();
         }
     }
 

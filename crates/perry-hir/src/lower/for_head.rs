@@ -38,13 +38,6 @@ pub(crate) enum ForHeadBinding {
     AssignPattern { pat: ast::AssignTargetPat },
 }
 
-fn unwrap_parens_expr(mut e: &ast::Expr) -> &ast::Expr {
-    while let ast::Expr::Paren(p) = e {
-        e = &p.expr;
-    }
-    e
-}
-
 /// Phase A: resolve the head, defining any fresh bindings so the loop body
 /// (lowered next) sees them. `elem_ty` types a simple decl-ident binding.
 pub(crate) fn predefine_for_head(
@@ -91,7 +84,9 @@ pub(crate) fn predefine_for_head(
         }
         ast::ForHead::Pat(pat) => match pat.as_ref() {
             ast::Pat::Ident(ident) => Ok(assign_ident(ctx, ident.id.sym.to_string())),
-            ast::Pat::Expr(expr) => match unwrap_parens_expr(expr) {
+            // `for (o.x! of l)`: a target under parentheses or a TypeScript
+            // assertion is the target it wraps.
+            ast::Pat::Expr(expr) => match crate::patched_builtins::peel(expr) {
                 ast::Expr::Ident(ident) => Ok(assign_ident(ctx, ident.sym.to_string())),
                 ast::Expr::Member(member) => Ok(ForHeadBinding::AssignMember {
                     member: member.clone(),

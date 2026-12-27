@@ -1458,6 +1458,8 @@ pub enum Cons {
         /// its reason (`Model::define_any`).
         at: u32,
         accessor: bool,
+        /// `DefineAny::annexb`.
+        annexb: bool,
         desc: NodeId,
     },
     /// The node is the key of a store into `o` in a for-in body: a run's one
