@@ -133,6 +133,9 @@ unsafe fn ordinary_to_primitive_string_key(value: f64) -> Option<f64> {
     if extract_obj_ptr(value).is_null() {
         return None;
     }
+    if let Some(primitive) = crate::value::to_string_array::array_to_primitive(value, 2, true) {
+        return Some(primitive);
+    }
     let scope = crate::gc::RuntimeHandleScope::new();
     let value_handle = scope.root_nanbox_f64(value);
     for name in [b"toString".as_slice(), b"valueOf".as_slice()] {

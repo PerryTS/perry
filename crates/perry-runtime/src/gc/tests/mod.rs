@@ -143,6 +143,7 @@ mod runtime_root_table;
 mod runtime_roots;
 mod satb_droppers;
 mod satb_log;
+mod satb_moved_words;
 mod satb_nonpointer_store;
 mod satb_young_root;
 mod scan_fallback;

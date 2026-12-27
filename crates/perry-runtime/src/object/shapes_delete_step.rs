@@ -144,8 +144,9 @@ unsafe fn step_to(obj: *mut crate::object::ObjectHeader, p: u32, n: u32, to: Lay
         (obj as *mut u8).add(std::mem::size_of::<crate::object::ObjectHeader>()) as *mut u64;
     let moved = (n - 1 - p) as usize;
     // GCCONC slice 3 (SATB): the deleted property's value leaves the object
-    // (the run moves down over it); the moved values stay in this object.
-    crate::gc::satb_log_range(fields.add(p as usize), 1);
+    // (the run moves down over it); the moved values change slots: log the
+    // deleted slot and the whole moved run.
+    crate::gc::satb_log_range(fields.add(p as usize), (n - p) as usize);
     // GC_STORE_AUDIT(BARRIERED): the run moves values already held by this
     // object one slot down (no new referent); the remembered set and an
     // active mark are replayed for the moved run below.
