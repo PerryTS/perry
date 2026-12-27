@@ -2258,4 +2258,4 @@ fn push_type_export(module: &mut Module, source: Option<&str>, spec: &ast::Expor
 
 #[path = "module_decl/import_equals.rs"]
 mod import_equals;
-pub(crate) use import_equals::rewrite_import_equals_aliases;
+pub(crate) use import_equals::{import_alias_as_var, rewrite_import_equals_aliases};

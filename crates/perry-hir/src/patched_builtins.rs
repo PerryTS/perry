@@ -600,6 +600,7 @@ fn free_holder(e: &ast::Expr, names: &Names) -> Option<String> {
 
 impl Visit for Aliases<'_> {
     only_code!();
+    aliases_are_vars!();
     fn visit_var_declarator(&mut self, d: &ast::VarDeclarator) {
         if let (ast::Pat::Ident(name), Some(init)) = (&d.name, &d.init) {
             if let Some(binding) = self.names.binding(&name.id) {
@@ -919,6 +920,7 @@ impl Scanner<'_> {
 
 impl Visit for Scanner<'_> {
     only_code!();
+    aliases_are_vars!();
     fn visit_import_decl(&mut self, import: &ast::ImportDecl) {
         if !import.type_only && matches!(import.src.value.as_str(), Some("module" | "node:module"))
         {
@@ -1426,6 +1428,7 @@ impl EscapeScan<'_> {
 
 impl Visit for EscapeScan<'_> {
     only_code!();
+    aliases_are_vars!();
     fn visit_expr(&mut self, e: &ast::Expr) {
         if let ast::Expr::Ident(id) = e {
             if is_builtin_namespace(id.sym.as_ref()) {

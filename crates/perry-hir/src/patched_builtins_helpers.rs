@@ -447,6 +447,7 @@ impl Collector<'_> {
 
 impl Visit for Collector<'_> {
     only_code!();
+    aliases_are_vars!();
 
     fn visit_import_decl(&mut self, import: &ast::ImportDecl) {
         for s in import.specifiers.iter().filter(|s| !is_type_import(s)) {

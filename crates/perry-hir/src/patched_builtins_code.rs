@@ -69,6 +69,18 @@ macro_rules! only_code {
     };
 }
 
+/// The part of `impl Visit` that reads `import B = Buffer` as the `var` the
+/// lowering makes of it, for a scan that follows values.
+macro_rules! aliases_are_vars {
+    () => {
+        fn visit_ts_import_equals_decl(&mut self, d: &ast::TsImportEqualsDecl) {
+            if let Some(var) = $crate::lower::import_alias_as_var(d) {
+                var.visit_with(self);
+            }
+        }
+    };
+}
+
 /// `import type ..`, `export type { .. }`, `import type X = ..`.
 pub(super) fn is_type_only(d: &ast::ModuleDecl) -> bool {
     match d {
