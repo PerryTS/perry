@@ -1890,10 +1890,21 @@ fn get_field_by_name_past_data_probe(
                             let v = crate::object::builtin_constructor_value("Promise");
                             return JSValue::from_bits(v.to_bits());
                         }
-                        // A Promise is a `GC_TYPE_PROMISE` cell, not an
-                        // `ObjectHeader`; never fall through to the field/vtable
-                        // path below (it would reinterpret the promise's bytes).
-                        return JSValue::from_bits(crate::value::TAG_UNDEFINED);
+                        // Any other name is a member of `Promise.prototype`; a
+                        // recorded prototype was walked before this arm. A Promise
+                        // is a `GC_TYPE_PROMISE` cell, not an `ObjectHeader`;
+                        // never fall through to the field/vtable path below (it
+                        // would reinterpret the promise's bytes).
+                        if crate::object::prototype_chain::object_static_prototype(raw).is_some() {
+                            return JSValue::undefined();
+                        }
+                        let proto = crate::object::builtin_prototype_value("Promise");
+                        let value = crate::proxy::js_reflect_get(
+                            proto,
+                            f64::from_bits(JSValue::string_ptr(key.cast_mut()).bits()),
+                            f64::from_bits(JSValue::pointer(raw as *const u8).bits()),
+                        );
+                        return JSValue::from_bits(value.to_bits());
                     }
                 }
             }

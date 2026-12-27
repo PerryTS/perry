@@ -332,6 +332,8 @@ unsafe fn apply_sorted_indices(data: &RootedArrayElems<'_>, order: &mut [u32]) {
     let arr = data.arr();
     let elements = crate::array::array_elements_ptr(arr as *const ArrayHeader) as *mut f64;
     mark_array_layout_unknown(arr);
+    // SATB: the permutation moves elements inside the cell; log the old words first.
+    crate::gc::satb_log_range(elements as *const u64, order.len());
     for start in 0..order.len() {
         if order[start] as usize == start {
             continue;
@@ -601,6 +603,8 @@ unsafe fn publish_sorted_values(
             crate::array::array_elements_ptr(values.arr() as *const ArrayHeader) as *const f64;
         let dest = crate::array::array_elements_ptr(arr as *const ArrayHeader) as *mut f64;
         mark_array_layout_unknown(arr);
+        // SATB: the sorted copy overwrites the receiver's elements; log the old words first.
+        crate::gc::satb_log_range(dest as *const u64, original_length);
         if let Some(order) = order {
             debug_assert_eq!(order.len(), count);
             for (i, &index) in order.iter().enumerate() {

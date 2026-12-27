@@ -26,6 +26,9 @@
 //!   2026-12-12). A debug build sets its own budget (`debug_facts_budget`);
 //! - `PERRY_FACTS_MAX_PTS` (default none): the same limit on points-to
 //!   entries (and nodes = entries / 8);
+//! - `PERRY_FACTS_MAX_MEMORY` (GB; default half of the memory; 0 = none;
+//!   `--facts-memory <GB|unlimited>` sets it): what the compiler may hold
+//!   during the phase; past it no facts, like the budget (`facts_memory`);
 //! - `PERRY_FACTS_BUDGET_SECS` (default off): an optional wall-clock bound;
 //!   past it the program gets no facts (machine-dependent, so never the
 //!   default);
@@ -45,7 +48,8 @@
 //! builtin or program class or object, so no fact is withheld or guarded
 //! for it.
 
-use super::debug_facts_budget::{self, Memory, Stage};
+use super::debug_facts_budget::{self, Memory, MemoryStop, Stage};
+use super::facts_memory;
 use perry_wpfacts::elide_enabled;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
@@ -247,6 +251,9 @@ pub(super) fn configure(args: &mut super::types::CompileArgs) -> anyhow::Result<
     if dev && args.facts_budget.is_some() {
         anyhow::bail!("--facts dev has no budget. Leave out --facts-budget.");
     }
+    if dev && args.facts_memory.is_some() {
+        anyhow::bail!("--facts dev has no memory limit. Leave out --facts-memory.");
+    }
     if let Some(mode) = mode {
         // Set process knobs before starting compilation workers, like the
         // other session knobs. The CLI takes precedence over inherited flags.
@@ -274,9 +281,15 @@ pub(super) fn configure(args: &mut super::types::CompileArgs) -> anyhow::Result<
         if args.facts_budget.is_some() {
             anyhow::bail!("unknown-value diagnostics have no budget. Leave out --facts-budget.");
         }
+        if args.facts_memory.is_some() {
+            anyhow::bail!(
+                "unknown-value diagnostics have no memory limit. Leave out --facts-memory."
+            );
+        }
         args.no_cache = true;
         unsafe {
             std::env::set_var("PERRY_FACTS_MAX_WORK", "0");
+            std::env::set_var(facts_memory::VARIABLE, "0");
             std::env::remove_var("PERRY_DYNAMIC_REACH_MAX_WORK");
             std::env::remove_var("PERRY_FACTS_MAX_PTS");
             std::env::remove_var("PERRY_FACTS_BUDGET_SECS");
@@ -297,6 +310,19 @@ pub(super) fn configure(args: &mut super::types::CompileArgs) -> anyhow::Result<
             anyhow::anyhow!("--facts-budget {budget}: expected a number of work units or unlimited")
         })?;
         unsafe { std::env::set_var("PERRY_FACTS_MAX_WORK", units.to_string()) };
+    }
+    if let Some(memory) = args.facts_memory.as_deref() {
+        if facts_memory::parse(memory).is_none() {
+            anyhow::bail!("--facts-memory {memory}: expected a number of gigabytes or unlimited");
+        }
+        unsafe { std::env::set_var(facts_memory::VARIABLE, memory) };
+    } else if let Ok(memory) = std::env::var(facts_memory::VARIABLE) {
+        if !memory.trim().is_empty() && facts_memory::parse(&memory).is_none() {
+            anyhow::bail!(
+                "{}={memory}: expected a number of gigabytes or unlimited",
+                facts_memory::VARIABLE
+            );
+        }
     }
     Ok(())
 }
@@ -492,13 +518,10 @@ pub(crate) fn run(
         return None;
     }
     let started = std::time::Instant::now();
-    let memory = Memory::open(
-        Stage::Solve,
-        cache_dir,
-        modules,
-        &roots,
-        &format!("{target:?} {dynamic_code} {data_url_import} {node_addons}"),
-    );
+    let flags = format!("{target:?} {dynamic_code} {data_url_import} {node_addons}");
+    let memory = Memory::open(Stage::Solve, cache_dir, modules, &roots, &flags);
+    let limit = facts_memory::limit();
+    let memory_stop = MemoryStop::open(Stage::Solve, cache_dir, modules, &roots, &flags, limit);
     // A debug build whose analysis ran out before: no attempt, no facts.
     if memory.as_ref().is_some_and(Memory::ran_out) {
         stopped(
@@ -507,8 +530,33 @@ pub(crate) fn run(
         );
         return None;
     }
+    // An earlier build of the same program was stopped at the same memory
+    // limit: this one would be, too.
+    if let Some(limit) = limit.filter(|_| memory_stop.as_ref().is_some_and(MemoryStop::ran_out)) {
+        stopped(
+            facts_memory::leave_out(limit, true),
+            "skipped: past the memory limit in an earlier build",
+        );
+        return None;
+    }
+    // Past the memory limit now, in the activation pass or below.
+    let out_of_memory = || {
+        let limit = limit.filter(|_| facts_memory::stopped())?;
+        facts_memory::give_back(std::env::var("PERRY_FACTS_REPORT").is_ok_and(|v| v == "1"));
+        if let Some(memory_stop) = memory_stop.as_ref() {
+            memory_stop.remember();
+        }
+        Some(facts_memory::leave_out(limit, false))
+    };
     // The compile's activation pass stopped at the limit (`activation`):
     // the phase claims nothing, so the solve is not run.
+    let activation_stopped = activation
+        .as_ref()
+        .is_some_and(|a| a.bound_error().is_some());
+    if let Some(message) = activation_stopped.then(&out_of_memory).flatten() {
+        stopped(message, "the activation pass stopped at the memory limit");
+        return None;
+    }
     if let Some(a) = activation.as_ref().filter(|a| a.bound_error().is_some()) {
         let pts = a.bound_error().is_some_and(|e| !e.contains("max_work"));
         if let Some(memory) = memory.as_ref().filter(|_| !pts) {
@@ -637,6 +685,7 @@ pub(crate) fn run(
         // Past the wall budget the program gets no facts (sound).
         budget_secs: env_count("PERRY_FACTS_BUDGET_SECS").filter(|&s| s != 0),
         max_work: precise_bounds().0,
+        stop: Some(facts_memory::flag()),
         profile: std::env::var("PERRY_FACTS_PROFILE").is_ok_and(|v| v == "1"),
         max_pts: precise_bounds().1,
         export_sources,
@@ -678,11 +727,15 @@ pub(crate) fn run(
     let activation_secs = activation.as_ref().map_or(0.0, |a| a.secs());
     let activation_work = activation.as_ref().map_or(0, |a| a.work());
     let activation = activation.map(|a| if check { a.recheck() } else { a });
+    let watch = facts_memory::Watch::start(std::time::Duration::from_secs_f64(activation_secs));
     let pf = perry_wpfacts::compute_with(&list, &cfg, activation);
+    drop(watch);
     // Production mode (owner 2026-12-17): past its limit the program is
     // compiled with no facts (`stats.aborted`; `run` returns `None` below,
     // as with the pass off) and the build goes on.
-    if let Some(e) = pf.bound_error.as_deref() {
+    if let Some(message) = pf.stats.aborted.then(&out_of_memory).flatten() {
+        stopped(message, "stopped at the memory limit");
+    } else if let Some(e) = pf.bound_error.as_deref() {
         let pts = !e.contains("max_work");
         if let Some(memory) = memory.as_ref().filter(|_| !pts) {
             memory.remember();
@@ -2325,16 +2378,16 @@ pub(crate) fn activation(
     if !perry_wpfacts::enabled_from_env() {
         return None;
     }
-    let memory = Memory::open(
-        Stage::Activation,
-        cache_dir,
-        modules,
-        &roots,
-        &format!("{dynamic_code} {data_url_import} {node_addons}"),
-    );
-    // It ran out in an earlier debug build: every dynamic edge stays, as
-    // with a stopped pass, and `run` finds the same outcome.
-    if memory.as_ref().is_some_and(Memory::ran_out) {
+    let flags = format!("{dynamic_code} {data_url_import} {node_addons}");
+    let memory = Memory::open(Stage::Activation, cache_dir, modules, &roots, &flags);
+    let limit = facts_memory::limit();
+    let memory_stop =
+        MemoryStop::open(Stage::Activation, cache_dir, modules, &roots, &flags, limit);
+    // It ran out in an earlier build: every dynamic edge stays, as with a
+    // stopped pass, and `run` finds the same outcome.
+    if memory.as_ref().is_some_and(Memory::ran_out)
+        || memory_stop.as_ref().is_some_and(MemoryStop::ran_out)
+    {
         return None;
     }
     let cfg = perry_wpfacts::FactsConfig {
@@ -2422,6 +2475,7 @@ pub(crate) fn activation(
         profile: std::env::var("PERRY_FACTS_PROFILE").is_ok_and(|v| v == "1"),
         budget_secs: env_count("PERRY_FACTS_BUDGET_SECS").filter(|&s| s != 0),
         max_work: Some(activation_budget()),
+        stop: Some(facts_memory::flag()),
         max_pts: precise_bounds().1,
         export_sources,
         dynamic_code_reach: dynamic_code_reach.clone(),
@@ -2439,7 +2493,13 @@ pub(crate) fn activation(
         .iter()
         .map(|(p, m)| (p.clone(), m.as_ref()))
         .collect();
+    let watch = facts_memory::Watch::start(std::time::Duration::ZERO);
     let activation = perry_wpfacts::activation(&list, &cfg);
+    drop(watch);
+    let stopped = activation.bound_error().is_some() && facts_memory::stopped();
+    if let Some(memory_stop) = memory_stop.filter(|_| stopped) {
+        memory_stop.remember();
+    }
     if let Some(memory) = memory.filter(|_| {
         activation
             .bound_error()

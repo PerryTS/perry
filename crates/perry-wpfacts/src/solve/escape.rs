@@ -678,6 +678,9 @@ impl Model {
         }
         let fresh = self.esc_writer_bits[w] & (1 << (t & 63)) == 0;
         self.esc_writer_bits[w] |= 1 << (t & 63);
+        if fresh {
+            self.later_changed();
+        }
         if fresh
             && self.stop_top.is_some()
             && super::escaped_beside_top(

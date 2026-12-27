@@ -427,12 +427,12 @@ pub(crate) use self::flat_clone::{
 };
 pub(crate) use self::header::{
     array_byte_size, array_byte_size_within_ceiling, array_gc_header,
-    array_has_element_descriptors, array_has_element_descriptors_resolved, array_has_named_layout,
-    array_has_plain_shape_resolved, array_is_frozen, array_is_sealed_or_no_extend,
-    array_numeric_layout_resolved, array_numeric_raw_f64_get,
-    array_numeric_raw_f64_push_inbounds_resolved, array_numeric_raw_f64_set_inbounds,
-    array_object_flags, array_object_flags_from_tag, array_object_flags_resolved,
-    array_ptr_as_proxy, array_receiver_addr, array_receiver_gc_tag,
+    array_has_default_prototype_resolved, array_has_element_descriptors,
+    array_has_element_descriptors_resolved, array_has_named_layout, array_has_plain_shape_resolved,
+    array_is_frozen, array_is_sealed_or_no_extend, array_numeric_layout_resolved,
+    array_numeric_raw_f64_get, array_numeric_raw_f64_push_inbounds_resolved,
+    array_numeric_raw_f64_set_inbounds, array_object_flags, array_object_flags_from_tag,
+    array_object_flags_resolved, array_ptr_as_proxy, array_receiver_addr, array_receiver_gc_tag,
     buffer_receiver_as_uint8_typed_array, canonicalize_array_numeric_store_value_from_flags,
     clean_arr_ptr, clean_arr_ptr_mut, clean_headed_arr_ptr, clear_array_numeric_layout,
     clear_array_numeric_layout_ptr, fill_resolved_array_slot, finish_array_dense_move_layout,
@@ -450,10 +450,10 @@ pub(crate) use self::named_props::{
     array_has_named_properties_resolved, array_named_property_delete,
     array_named_property_delete_by_name, array_named_property_enumeration_names,
     array_named_property_get, array_named_property_get_by_name, array_named_property_has,
-    array_named_property_names, array_named_property_set, array_property_bag,
-    array_property_bag_ensure, array_property_bag_resolved, array_prototype_property_bag_ensure,
-    carry_key_attrs_reserve, ensure_key_attrs_slot, key_attrs_reserve, key_attrs_slot,
-    store_key_attrs_word,
+    array_named_property_has_by_name, array_named_property_names, array_named_property_set,
+    array_property_bag, array_property_bag_ensure, array_property_bag_resolved,
+    array_prototype_property_bag_ensure, carry_key_attrs_reserve, ensure_key_attrs_slot,
+    key_attrs_reserve, key_attrs_slot, store_key_attrs_word,
 };
 
 // Sole caller is the regex-engine-gated `regex::perex_results`, so the helpers

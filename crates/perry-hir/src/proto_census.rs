@@ -259,9 +259,12 @@ impl CensusScanner<'_> {
         match t {
             ast::SimpleAssignTarget::Member(m) => self.member_target(m),
             ast::SimpleAssignTarget::SuperProp(s) => self.super_target(s),
-            ast::SimpleAssignTarget::Paren(p) => self.expr_target(&p.expr),
             ast::SimpleAssignTarget::OptChain(_) => self.out.dynamic_write = true,
-            _ => {}
+            t => {
+                if let Some(e) = super::stores::wrapped_target(t) {
+                    self.expr_target(e);
+                }
+            }
         }
     }
 
@@ -570,7 +573,12 @@ impl Visit for CensusScanner<'_> {
     fn visit_ts_type_param_instantiation(&mut self, _: &ast::TsTypeParamInstantiation) {}
     fn visit_ts_interface_decl(&mut self, _: &ast::TsInterfaceDecl) {}
     fn visit_ts_type_alias_decl(&mut self, _: &ast::TsTypeAliasDecl) {}
-    fn visit_ts_module_decl(&mut self, _: &ast::TsModuleDecl) {}
+    /// An ambient one is no code.
+    fn visit_ts_module_decl(&mut self, m: &ast::TsModuleDecl) {
+        if !m.declare && !m.global {
+            m.body.visit_with(self);
+        }
+    }
 
     fn visit_ident(&mut self, id: &ast::Ident) {
         // `eval`/`Function` passed or aliased as a value.
@@ -751,6 +759,21 @@ mod tests {
         let mut out = ProtoCensus::default();
         scan_module(&module, &mut out);
         out
+    }
+
+    #[test]
+    fn a_namespace_is_code_unless_it_is_ambient() {
+        for src in [
+            "namespace N { A.prototype.run = f; }",
+            "namespace N.M { export function g() { A.prototype.run = f; } }",
+            "export namespace N { export namespace M { A.prototype.run = f; } }",
+        ] {
+            assert!(census(src).written.contains("run"), "{src}");
+        }
+        assert!(census("namespace N { o[k] = f; }").dynamic_write);
+        assert!(census("namespace N { Object.setPrototypeOf(a, b); }").relink);
+        let ambient = "declare namespace N { const run: any; } declare global { const run: any; }";
+        assert_eq!(census(ambient), census(""));
     }
 
     #[test]

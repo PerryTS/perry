@@ -292,7 +292,7 @@ fn an_ambient_constant_is_no_known_key() {
             "Math[E.A] = f;",
         ),
         (
-            "namespace N { const k = 'max'; } Math[k] = f;",
+            "namespace N { const k = 'max'; Math[k] = f; }",
             "declare namespace N { const k = 'max'; } Math[k] = f;",
             "Math[k] = f;",
         ),

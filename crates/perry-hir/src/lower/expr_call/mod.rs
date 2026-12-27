@@ -184,6 +184,7 @@ mod server_response_call_tests;
 mod static_and_instance;
 mod static_receiver;
 mod stream;
+mod suspended_receiver;
 mod textencoder;
 mod url_date_instance;
 mod url_search_params;
@@ -400,6 +401,8 @@ pub(super) fn lower_call(ctx: &mut LoweringContext, call: &ast::CallExpr) -> Res
         Some(guard) => guard.wrap(fast),
         None => fast,
     });
+    let result =
+        result.and_then(|lowered| suspended_receiver::read_before_arguments(ctx, call, lowered));
     if let (Some(mut named), Ok(lowered)) = (named, &result) {
         // A namespace pair is noted as one: which of its arms the call takes
         // is not decided yet (`namespace_pairs`).

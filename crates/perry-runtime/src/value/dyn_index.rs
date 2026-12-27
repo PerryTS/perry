@@ -304,17 +304,34 @@ pub extern "C" fn js_dyn_index_get(value: f64, index: f64) -> f64 {
     let raw_ptr = if jsval.is_reference() {
         jsval.reference_payload()
     } else {
+        // A primitive reads its constructor's prototype with ToPropertyKey of
+        // the index (`n["toFixed"]`), exactly as the named read does.
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let receiver = scope.root_nanbox_f64(value);
+        let index_value = JSValue::from_bits(index.to_bits());
+        let key = if index_value.is_any_string() {
+            js_get_string_pointer_unified(index) as *const crate::StringHeader
+        } else if index_value.is_number() {
+            crate::builtins::js_string_coerce(index) as *const crate::StringHeader
+        } else {
+            // SAFETY: a NaN-boxed key; its conversion may run user code (rooted above).
+            let key = unsafe { crate::object::js_to_property_key(index) };
+            if unsafe { crate::symbol::js_is_symbol(key) } != 0 {
+                let receiver = receiver.get_nanbox_f64();
+                return unsafe { crate::symbol::js_object_get_symbol_property(receiver, key) };
+            }
+            js_get_string_pointer_unified(key) as *const crate::StringHeader
+        };
+        let receiver = receiver.get_nanbox_f64();
         if jsval.is_number() {
-            // A Number receiver reads Number.prototype with ToPropertyKey of
-            // the index (`n["toFixed"]`), exactly as the named read `n.toFixed`.
-            let key_ptr = if crate::value::is_string_bits(index.to_bits()) {
-                js_get_string_pointer_unified(index) as *const crate::StringHeader
-            } else {
-                crate::builtins::js_string_coerce(index) as *const crate::StringHeader
-            };
             return f64::from_bits(
-                crate::object::field_get_set::primitive_number_get(value, key_ptr).bits(),
+                crate::object::field_get_set::primitive_number_get(receiver, key).bits(),
             );
+        }
+        if let Some(found) =
+            crate::object::field_get_set::primitive_tagged_get(receiver.to_bits(), key)
+        {
+            return f64::from_bits(found.bits());
         }
         return f64::from_bits(TAG_UNDEFINED);
     };

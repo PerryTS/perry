@@ -1265,6 +1265,7 @@ impl Model {
             proto_named: false,
             assign: false,
             copy_define: false,
+            reflect_receiver: false,
             proto_checked: false,
             proto_of: None,
         });
@@ -2078,25 +2079,54 @@ impl Model {
     /// 5, 10.1.14 GetPrototypeFromConstructor), which a run's
     /// `F.prototype = P` replaced; `proto_node` links only the template
     /// token's. The default prototype object F was made with is
-    /// `Proto(tm)`, whose `constructor` is F (10.2.5 MakeConstructor step
-    /// 6.a): what reaches the instance's chain reaches this F.
+    /// `Proto(tm)`, whose `constructor` is F (rule R-FN-CTOR): what reaches
+    /// the instance's chain reaches this F, the template token too.
     pub(crate) fn fn_inst_proto_from(&mut self, ftok: Tok, inst: Tok) {
         let TokKind::Func(f, _) = self.toks[ftok as usize] else {
             return;
         };
+        let fp = self.fn_birth_prototype(ftok, f);
         if inst == TOP || ftok == self.funcs[f as usize].token {
             return;
         }
+        let pn = self.proto_node(inst);
+        self.edge(fp, pn);
+    }
+
+    /// Rule R-FN-CTOR: the prototype object the function object `ftok` of
+    /// `f` is made with; the result is the node of `ftok.prototype`, which
+    /// holds it. ECMA-262 10.2.5 MakeConstructor step 6:
+    /// OrdinaryObjectCreate, then DefinePropertyOrThrow(prototype,
+    /// "constructor", F). Called where the function object itself is at
+    /// hand: every construction (`fn_inst_proto_from`) and every read of
+    /// `F.prototype` (`builtins::loads`). `proto_node` knows the layout
+    /// only, whose functions made per run are not the template token.
+    pub(crate) fn fn_birth_prototype(&mut self, ftok: Tok, f: FnIdx) -> NodeId {
         let tm = self.fn_inst_template(f);
         let a = self.atom("prototype");
         let fp = self.field_r(ftok, a);
         let p = self.tok(TokKind::Proto(tm));
         self.add_tok(fp, p);
-        let pn = self.proto_node(inst);
-        self.edge(fp, pn);
-        let ca = self.atom("constructor");
-        let cf = self.field_r(p, ca);
-        self.add_tok(cf, ftok);
+        if self.makes_constructor(f) {
+            let ca = self.atom("constructor");
+            let cf = self.field_r(p, ca);
+            self.add_tok(cf, ftok);
+        }
+        fp
+    }
+
+    /// Does the evaluation of `f` run MakeConstructor (10.2.5)? The
+    /// prototype object of a generator or an async generator is made by
+    /// OrdinaryObjectCreate alone (15.5.3, 15.6.3) and has no own
+    /// `constructor` (27.3.4.3, 27.4.4.3); an arrow (15.3.4), an async
+    /// function (15.8.2) and a method or accessor (15.4.4) are made with no
+    /// prototype object. A function of no known kind runs it.
+    pub(crate) fn makes_constructor(&self, f: FnIdx) -> bool {
+        use perry_hir::fn_proto::FnProtoKind as K;
+        let fi = &self.funcs[f as usize];
+        matches!(fi.proto, None | Some(K::Function))
+            && !fi.lexical_this
+            && !self.method_fns.contains(&f)
     }
 
     pub fn fn_inst_template(&mut self, f: FnIdx) -> TmplId {

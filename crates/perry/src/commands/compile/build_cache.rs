@@ -929,6 +929,9 @@ impl BuildCacheProbe {
         let reason = if failed_modules > 0 {
             // Its errors are to be seen again.
             "failed-modules"
+        } else if ctx.analysis_out_of_memory {
+            // The default limit is the computer's: no key says it.
+            "analysis-out-of-memory"
         } else if ctx.needs_ui
             || ctx.needs_geisterhand
             || ctx.needs_plugins
