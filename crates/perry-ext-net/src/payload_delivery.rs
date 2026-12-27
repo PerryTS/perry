@@ -48,6 +48,7 @@ fn data_delivery<'a>(
     if ready.is_empty() {
         DataDelivery::Silent
     } else {
+        fields.did_read = true;
         DataDelivery::Chunk(ready, fields.encoding)
     }
 }

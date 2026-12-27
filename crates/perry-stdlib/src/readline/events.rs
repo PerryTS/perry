@@ -6,11 +6,11 @@ use std::borrow::Cow;
 
 #[derive(Clone)]
 pub(super) struct Listener {
-    event: Cow<'static, str>,
+    pub(super) event: Cow<'static, str>,
     /// `event` is "line", which is asked for each line.
     is_line: bool,
     pub(super) callback: i64,
-    once: bool,
+    pub(super) once: bool,
 }
 
 #[derive(Clone)]
@@ -73,7 +73,7 @@ fn emit(handle: i64, event: &str, line: Option<&str>) -> i32 {
     callbacks.len() as i32
 }
 
-fn call_listener(callback: i64, line: Option<&str>) {
+pub(super) fn call_listener(callback: i64, line: Option<&str>) {
     let this = perry_runtime::closure::plain_call_receiver();
     let scope = RuntimeHandleScope::new();
     let callback = scope.root_raw_const_ptr(callback as *const ClosureHeader);
@@ -83,7 +83,7 @@ fn call_listener(callback: i64, line: Option<&str>) {
     };
 }
 
-fn remove_listener(handle: i64, event: &str, callback: i64, once_only: bool) {
+pub(super) fn remove_listener(handle: i64, event: &str, callback: i64, once_only: bool) {
     with_interface_mut(handle, |state| {
         let found =
             |l: &Listener| l.event == event && l.callback == callback && (l.once || !once_only);
@@ -182,6 +182,8 @@ pub(super) fn deliver_lines(handle: i64, lines: Vec<String>, answers: bool) {
         }
         return;
     }
+    let scope = RuntimeHandleScope::new();
+    let _interface = scope.root_nanbox_f64(handle_value(handle));
     let outer = with_interface_mut(handle, |state| {
         std::mem::replace(&mut state.delivering, true)
     });
@@ -252,8 +254,11 @@ pub(super) fn close_interface(handle: i64) -> i32 {
     let closed = emit(handle, "close", None);
     // An input can end before the program had a chance to listen: the state of
     // a stream interface stays for `on()`, which replays its lines and close.
-    if closed > 0 && handle != STDIN_READLINE_HANDLE {
-        release_interface(handle);
+    if handle != STDIN_READLINE_HANDLE {
+        if closed > 0 {
+            release_interface(handle);
+        }
+        crate::common::handle::release_to_js(handle);
     }
     paused + ended + closed
 }
@@ -329,7 +334,7 @@ fn cancel_question_on_abort(handle: i64, id: u64, signal: f64) {
     let signal = scope.root_nanbox_f64(signal);
     let cancel = perry_runtime::fn_info!(question_aborted, 0; with_declared(0));
     let cancel = js_closure_alloc(cancel, 2);
-    js_closure_set_capture_f64(cancel, 0, handle as f64);
+    js_closure_set_capture_f64(cancel, 0, handle_value(handle));
     js_closure_set_capture_f64(cancel, 1, id as f64);
     let cancel = f64::from_bits(JSValue::pointer(cancel as *const u8).bits());
     let cancel = scope.root_nanbox_f64(cancel);
@@ -351,7 +356,7 @@ extern "C" fn question_aborted(
     closure: *const ClosureHeader,
     _this: perry_runtime::closure::JsThis,
 ) -> f64 {
-    let handle = js_closure_get_capture_f64(closure, 0) as i64;
+    let handle = captured_handle(closure);
     let id = js_closure_get_capture_f64(closure, 1) as u64;
     let output = with_interface_mut(handle, |state| {
         let question = state.question.take_if(|question| question.id == id)?;
@@ -379,7 +384,9 @@ fn add_listener(handle: i64, event: *const StringHeader, callback: i64, once: bo
     let is_line = event == "line";
     let replay_close = event == "close";
     let added = with_interface_mut(handle, |state| {
-        let at = if first { 0 } else { state.listeners.len() };
+        // In front of its own event only: `eventNames()` keeps their order.
+        let same = first.then(|| state.listeners.iter().position(|l| l.event == event));
+        let at = same.flatten().unwrap_or(state.listeners.len());
         let listener = Listener {
             event,
             is_line,

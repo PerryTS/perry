@@ -37,7 +37,7 @@
 1 0 crates/perry-runtime/src/dgram_reactor.rs
 1 0 crates/perry-runtime/src/frame.rs
 4 0 crates/perry-runtime/src/fs/dir_glob_watch/watch.rs
-3 0 crates/perry-runtime/src/fs/filehandle.rs
+2 0 crates/perry-runtime/src/fs/filehandle.rs
 4 0 crates/perry-runtime/src/fs/mod.rs
 2 0 crates/perry-runtime/src/fs/stream.rs
 1 0 crates/perry-runtime/src/geisterhand_registry.rs

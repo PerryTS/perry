@@ -26,36 +26,73 @@ enum Phase {
     Failed(f64),
 }
 
-thread_local! {
-    static WRITERS: RefCell<HashMap<usize, WriterState>> = RefCell::new(HashMap::new());
+/// The slots of the array that holds a [`WriterState`]. Every method of the
+/// writer captures it, so it lives as long as they do.
+#[repr(u32)]
+enum Slot {
+    Fd,
+    Handle,
+    AutoClose,
+    Position,
+    Remaining,
+    SyncThreshold,
+    Written,
+    Phase,
+    Reason,
+    Count,
 }
 
-pub(super) fn scan_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
-    WRITERS.with(|states| {
-        for state in states.borrow_mut().values_mut() {
-            visitor.visit_nanbox_f64_slot(&mut state.handle);
-            if let Phase::Failed(reason) = &mut state.phase {
-                visitor.visit_nanbox_f64_slot(reason);
-            }
+impl WriterState {
+    fn slots(&self) -> [f64; Slot::Count as usize] {
+        let optional = |value: Option<u64>| value.map_or(undefined_value(), |value| value as f64);
+        let (phase, reason) = match self.phase {
+            Phase::Open => (0.0, undefined_value()),
+            Phase::Ended => (1.0, undefined_value()),
+            Phase::Failed(reason) => (2.0, reason),
+        };
+        [
+            f64::from(self.fd),
+            self.handle,
+            bool_value(self.auto_close),
+            optional(self.position),
+            optional(self.remaining),
+            self.sync_threshold as f64,
+            self.written as f64,
+            phase,
+            reason,
+        ]
+    }
+
+    fn read(state: *const crate::array::ArrayHeader) -> Self {
+        let slot = |slot: Slot| crate::array::js_array_get_f64(state, slot as u32);
+        let optional = |value: f64| (!value.is_nan()).then_some(value as u64);
+        Self {
+            fd: slot(Slot::Fd) as i32,
+            handle: slot(Slot::Handle),
+            auto_close: slot(Slot::AutoClose).to_bits() == crate::value::TAG_TRUE,
+            position: optional(slot(Slot::Position)),
+            remaining: optional(slot(Slot::Remaining)),
+            sync_threshold: slot(Slot::SyncThreshold) as usize,
+            written: slot(Slot::Written) as u64,
+            phase: match slot(Slot::Phase) {
+                0.0 => Phase::Open,
+                1.0 => Phase::Ended,
+                _ => Phase::Failed(slot(Slot::Reason)),
+            },
         }
-    });
+    }
 }
 
-/// Whether a writer that has not ended owns `handle`.
-pub(super) fn holds(handle: f64) -> bool {
-    WRITERS.with(|states| {
-        let states = states.borrow();
-        let mut open = states.values().filter(|s| matches!(s.phase, Phase::Open));
-        open.any(|state| state.handle.to_bits() == handle.to_bits())
-    })
-}
-
+/// `f` must not allocate on the heap: it holds values of the state.
 fn with_writer<R>(closure: *const ClosureHeader, f: impl FnOnce(&mut WriterState) -> R) -> R {
-    let id = crate::closure::js_closure_get_capture_ptr(closure, 0) as usize;
-    WRITERS.with(|states| {
-        let mut states = states.borrow_mut();
-        f(states.get_mut(&id).expect("a writer keeps its state"))
-    })
+    let array = crate::closure::js_closure_get_capture_f64(closure, 0);
+    let array = crate::value::js_nanbox_get_pointer(array) as *mut crate::array::ArrayHeader;
+    let mut state = WriterState::read(array);
+    let result = f(&mut state);
+    for (index, value) in state.slots().into_iter().enumerate() {
+        crate::array::js_array_set_f64(array, index as u32, value);
+    }
+    result
 }
 
 fn invalid_argument(message: &str) -> ! {
@@ -238,12 +275,15 @@ fn write_sync(closure: *const ClosureHeader, chunks: &[f64]) -> f64 {
 
 /// Unlocks the handle, and closes it with `autoClose`.
 fn finish(closure: *const ClosureHeader, phase: Phase) {
-    let close = with_writer(closure, |state| {
+    let (fd, handle, auto_close) = with_writer(closure, |state| {
         state.phase = phase;
         let handle = std::mem::replace(&mut state.handle, undefined_value());
-        state.auto_close.then_some((state.fd, handle))
+        (state.fd, handle, state.auto_close)
     });
-    maybe_close_iter_handle(close);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let handle = scope.root_nanbox_f64(handle);
+    set_filehandle_bool_field(handle.get_nanbox_f64(), FILEHANDLE_LOCKED, false);
+    maybe_close_iter_handle(auto_close.then(|| (fd, handle.get_nanbox_f64())));
 }
 
 /// The arguments, rooted, before a conversion that can run the program.
@@ -387,7 +427,7 @@ pub(crate) extern "C" fn filehandle_writer_impl(
     }
     throw_if_locked(handle.get_nanbox_f64());
     let options = parse_stream_iter_options(options);
-    let id = next_stream_iter_id();
+    set_filehandle_bool_field(handle.get_nanbox_f64(), FILEHANDLE_LOCKED, true);
     let state = WriterState {
         fd,
         handle: handle.get_nanbox_f64(),
@@ -398,13 +438,15 @@ pub(crate) extern "C" fn filehandle_writer_impl(
         written: 0,
         phase: Phase::Open,
     };
-    WRITERS.with(|states| states.borrow_mut().insert(id, state));
+    let slots = state.slots();
+    let state = crate::array::js_array_from_f64(slots.as_ptr(), slots.len() as u32);
+    let state = scope.root_nanbox_f64(boxed_ptr(state as *const u8));
 
     let writer =
         scope.root_nanbox_f64(boxed_ptr(crate::object::js_object_alloc(0, 7) as *const u8));
     let method = |info| {
         let method = crate::closure::js_closure_alloc(info, 1);
-        crate::closure::closure_set_capture_word(method, 0, id as i64);
+        crate::closure::js_closure_set_capture_f64(method, 0, state.get_nanbox_f64());
         boxed_ptr(method as *const u8)
     };
     let methods: [(&str, *const crate::closure::JsFunctionInfo); 7] = [
@@ -453,4 +495,46 @@ pub(crate) extern "C" fn filehandle_writer_impl(
         install_symbol_method(writer.get_nanbox_f64(), symbol, method);
     }
     writer.get_nanbox_f64()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The state is an ordinary heap value that only the writer's methods hold.
+    #[test]
+    fn a_writer_keeps_its_state_in_what_its_methods_capture() {
+        let state = WriterState {
+            fd: 7,
+            handle: undefined_value(),
+            auto_close: true,
+            position: None,
+            remaining: Some(5),
+            sync_threshold: 128,
+            written: 0,
+            phase: Phase::Open,
+        };
+        let slots = state.slots();
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let array = crate::array::js_array_from_f64(slots.as_ptr(), slots.len() as u32);
+        let array = scope.root_nanbox_f64(boxed_ptr(array as *const u8));
+        let info = crate::fn_info!(writer_end_sync_impl, 0; with_declared(0));
+        let method = crate::closure::js_closure_alloc(info, 1);
+        crate::closure::js_closure_set_capture_f64(method, 0, array.get_nanbox_f64());
+        with_writer(method, |state| {
+            state.position = Some(1 << 40);
+            state.remaining = None;
+            state.written = 3;
+            state.phase = Phase::Failed(1.5);
+        });
+        with_writer(method, |state| {
+            assert_eq!(
+                (state.fd, state.auto_close, state.sync_threshold),
+                (7, true, 128)
+            );
+            assert_eq!((state.position, state.remaining), (Some(1 << 40), None));
+            assert_eq!(state.written, 3);
+            assert!(matches!(state.phase, Phase::Failed(1.5)));
+        });
+    }
 }

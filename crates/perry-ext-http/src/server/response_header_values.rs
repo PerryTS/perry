@@ -638,10 +638,10 @@ pub(crate) fn raw_fields(fields: f64) -> Vec<(String, String)> {
         if list {
             check_name("Header name", &name);
             for i in 0..array_len(value.get()) {
-                validate(&name, array_get(value.get(), i));
+                validate(0, &name, array_get(value.get(), i));
             }
         } else {
-            validate(&name, value.get());
+            validate(0, &name, value.get());
         }
         render_value(&name, value.get(), &mut out);
     }
@@ -721,7 +721,7 @@ pub(crate) fn apply_write_head(handle: i64, headers: f64) -> Option<Vec<(String,
     }
     for i in 0..form.len(headers.get()) {
         let (name, v) = form.get(&scope, &headers, i);
-        validate(&name, v.get());
+        validate(owner.get(), &name, v.get());
         if !existing {
             render_value(&name, v.get(), &mut direct);
         } else if matches!(form, Fields::Object(_)) || seen.insert(name.to_ascii_lowercase()) {
@@ -772,7 +772,9 @@ pub(crate) fn render_value(name: &str, value: f64, out: &mut Vec<(String, String
     }
 }
 
-pub(crate) fn validate(name: &str, value: f64) {
+/// Whether the field `name: value` of the response `handle` (0 for a head of
+/// its own) is one Node takes. HTTP/2 leaves a bad value out of the block.
+pub(crate) fn validate(handle: i64, name: &str, value: f64) {
     check_name("Header name", name);
     if value.to_bits() == TAG_UNDEFINED {
         perry_ffi::throw_with_code(
@@ -781,7 +783,8 @@ pub(crate) fn validate(name: &str, value: f64) {
             perry_ffi::ErrorKind::TypeError,
         );
     }
-    if !is_valid(value) {
+    let http2 = || response_state(handle).is_some_and(|sr| sr.http2_compat);
+    if !is_valid(value) && !http2() {
         throw_invalid_char("header content", name);
     }
 }

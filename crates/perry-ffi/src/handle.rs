@@ -124,7 +124,8 @@ pub type HandleIdBuildHasher = std::hash::BuildHasherDefault<HandleIdHasher>;
 static HANDLES: Lazy<DashMap<Handle, Arc<NativePayloadCell>, HandleIdBuildHasher>> =
     Lazy::new(|| DashMap::with_hasher(HandleIdBuildHasher::default()));
 static DEFERRED: crate::DeferredCells = crate::DeferredCells::new();
-const FFI_HANDLE_ID_START: Handle = 1;
+/// 1 is the `node:readline` interface of `process.stdin`.
+const FFI_HANDLE_ID_START: Handle = 2;
 
 // ---------------------------------------------------------------------------
 // Per-type id index for rarely-instanced, frequently-enumerated types.

@@ -452,7 +452,8 @@ pub unsafe fn dispatch_tls_property(handle: i64, property: &str) -> Option<f64> 
             return Some(bind_static_handle_method(handle, method));
         }
     }
-    None
+    // A closed socket still tells how it ended.
+    flow::property(handle, property)
 }
 
 #[cfg(test)]

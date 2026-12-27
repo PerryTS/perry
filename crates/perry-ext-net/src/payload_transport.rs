@@ -68,7 +68,12 @@ pub(crate) struct SocketFields {
     /// The state holds the [`super::payload_provider::WRITE`] resource.
     pub write_resource: bool,
     pub bytes_read: u64,
+    /// The bytes of the writes that completed.
     pub bytes_written: u64,
+    /// The bytes that the transport took, which it may still have to send.
+    pub submitted: u64,
+    /// The program got data.
+    pub did_read: bool,
     pub queued: usize,
     pub callback_seq: u64,
     pub cork_depth: u32,

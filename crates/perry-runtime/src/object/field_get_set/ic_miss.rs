@@ -37,9 +37,14 @@ pub extern "C" fn js_object_get_field_by_name_f64(
     // Only an ordinary object carries an alias. It is asked before the read:
     // the read can run a getter, or build a function-kind intrinsic, and
     // collect, and `obj` and `key` are raw.
+    // The address is boxed here; any other word is the value itself, which can
+    // be a Number.
+    let receiver = match obj as u64 >> 48 {
+        0 => crate::value::js_nanbox_pointer(obj as i64),
+        _ => f64::from_bits(obj as u64),
+    };
     if !key.is_null()
-        && super::super::native_this_alias::alias_handle_for_object(f64::from_bits(obj as u64))
-            .is_some()
+        && super::super::native_this_alias::alias_handle_for_object(receiver).is_some()
     {
         return aliased_get_field_by_name(obj, key);
     }

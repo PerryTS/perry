@@ -252,7 +252,7 @@ const SIGNAL: u32 = 3;
 const ON_ABORT: u32 = 4;
 /// The listeners, in the order of [`EVENTS`].
 const LISTENERS: u32 = 5;
-const EVENTS: [&[u8]; 5] = [b"end", b"finish", b"error", b"close", b"aborted"];
+const EVENTS: [&[u8]; 6] = [b"end", b"finish", b"error", b"close", b"aborted", b"abort"];
 
 const READABLE: u32 = 1;
 const WRITABLE: u32 = 2;
@@ -382,6 +382,12 @@ pub(crate) fn eos(
         && flag_of(stream, crate::runtime_state_key!(b"aborted")).is_some()
     {
         listen(&state, stream, 4, &close);
+        // A client request, which can have an `'error'` after it.
+        if has_method(stream, crate::runtime_state_key!(b"setHeader"))
+            && has_method(stream, crate::runtime_state_key!(b"abort"))
+        {
+            listen(&state, stream, 5, &close);
+        }
     }
     let end = rooted_closure(&scope, crate::fn_info!(eos_ended, 0), &[&state]);
     listen(&state, stream, 0, &end);

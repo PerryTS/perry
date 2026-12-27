@@ -174,8 +174,6 @@ pub(crate) fn new_tls_wrapper(parent: f64) -> f64 {
         for key in [
             "bytesRead",
             "bytesWritten",
-            "readableEnded",
-            "writableEnded",
             "localAddress",
             "localPort",
             "localFamily",
@@ -186,6 +184,9 @@ pub(crate) fn new_tls_wrapper(parent: f64) -> f64 {
             let value = scope.root_nanbox(p::record_get(parent_state.get(), key));
             p::record_set(state.get(), key, value.get());
         }
+        let last = LastFlow::of(parent_state.get());
+        let ended = LastFlow(last.0 & (LastFlow::READ_ENDED | LastFlow::WRITE_ENDED));
+        p::record_set(state.get(), LastFlow::KEY, ended.0 as f64);
     }
     if open {
         let parent_state = scope.root_nanbox(self::state(transport_owner.get()));
@@ -412,17 +413,10 @@ fn initialize_open_state(owner: f64, state: f64) {
     let scope = TransientRootScope::enter();
     let owner = scope.root_nanbox(owner);
     let state = scope.root_nanbox(state);
-    for key in [
-        "destroyed",
-        "hadError",
-        "readableEnded",
-        "writableEnded",
-        "writableFinished",
-        "unconnectedWriteFailed",
-    ] {
+    for key in ["destroyed", "hadError", "unconnectedWriteFailed"] {
         p::record_set(state.get(), key, f64::from_bits(JsValue::FALSE.bits()));
     }
-    for key in ["bytesRead", "bytesWritten"] {
+    for key in ["bytesRead", "bytesWritten", LastFlow::KEY] {
         p::record_set(state.get(), key, 0.0);
     }
     for key in [
@@ -714,6 +708,51 @@ pub(crate) fn update_addresses(socket: OwnerLink) {
     }
 }
 
+/// The stream fields of a socket whose native memory is gone, in one number of
+/// its state record: a field each would cost every connection its writes.
+#[derive(Clone, Copy)]
+struct LastFlow(u32);
+
+impl LastFlow {
+    const KEY: &str = "lastFlow";
+    const READ_ENDED: u32 = 1;
+    const WRITE_ENDED: u32 = 1 << 1;
+    const FINISHED: u32 = 1 << 2;
+    const DID_READ: u32 = 1 << 3;
+    const FLOWING_SET: u32 = 1 << 4;
+    const FLOWING: u32 = 1 << 5;
+    /// The encoding tag plus one, from this bit on.
+    const ENCODING: u32 = 6;
+
+    fn read(fields: &p::SocketFields) -> Self {
+        let bit = |on: bool, bit| if on { bit } else { 0 };
+        Self(
+            bit(fields.read_end_emitted, Self::READ_ENDED)
+                | bit(fields.write_ended, Self::WRITE_ENDED)
+                | bit(fields.shutdown_done, Self::FINISHED)
+                | bit(fields.did_read, Self::DID_READ)
+                | bit(fields.flowing.is_some(), Self::FLOWING_SET)
+                | bit(fields.flowing == Some(true), Self::FLOWING)
+                | fields
+                    .encoding
+                    .map_or(0, |tag| (tag as u32 + 1) << Self::ENCODING),
+        )
+    }
+
+    fn of(state: f64) -> Self {
+        Self(p::record_get(state, Self::KEY) as u32)
+    }
+
+    fn has(self, bit: u32) -> bool {
+        self.0 & bit != 0
+    }
+
+    fn encoding(self) -> Option<&'static str> {
+        let tag = (self.0 >> Self::ENCODING).checked_sub(1)?;
+        ENCODING_NAMES.get(tag as usize).copied()
+    }
+}
+
 /// Copy terminal getters before disposing native memory. The owner and state
 /// remain ordinary, usable JS objects after the native resource is released.
 pub(crate) fn prepare_release(owner: f64, socket: OwnerLink) {
@@ -726,34 +765,18 @@ pub(crate) fn prepare_release(owner: f64, socket: OwnerLink) {
             let fields = &(*payload).ext;
             (
                 fields.bytes_read,
-                fields.bytes_written,
-                fields.read_end_emitted,
-                fields.write_ended,
-                fields.shutdown_done,
+                accepted_bytes(fields),
+                LastFlow::read(fields),
                 fields.local,
                 fields.peer,
             )
         })
     };
     let state = scope.root_nanbox(state(owner.get()));
-    if let Some((read, written, read_ended, write_ended, finished, local, peer)) = cached {
+    if let Some((read, written, flow, local, peer)) = cached {
         p::record_set(state.get(), "bytesRead", read as f64);
         p::record_set(state.get(), "bytesWritten", written as f64);
-        p::record_set(
-            state.get(),
-            "readableEnded",
-            f64::from_bits(JsValue::from_bool(read_ended).bits()),
-        );
-        p::record_set(
-            state.get(),
-            "writableEnded",
-            f64::from_bits(JsValue::from_bool(write_ended).bits()),
-        );
-        p::record_set(
-            state.get(),
-            "writableFinished",
-            f64::from_bits(JsValue::from_bool(finished).bits()),
-        );
+        p::record_set(state.get(), LastFlow::KEY, flow.0 as f64);
         for (key, address) in [("local", local), ("peer", peer)] {
             if let Some(address) = address {
                 let endpoint = scope.root_nanbox(events::string(&address.ip().to_string()));
@@ -777,9 +800,7 @@ pub(crate) fn prepare_release(owner: f64, socket: OwnerLink) {
         for key in [
             "bytesRead",
             "bytesWritten",
-            "readableEnded",
-            "writableEnded",
-            "writableFinished",
+            LastFlow::KEY,
             "localAddress",
             "localPort",
             "localFamily",
@@ -857,7 +878,10 @@ pub(crate) fn destroy(owner: f64, error_value: f64) -> f64 {
         } else {
             [0; 4]
         }));
-        p::record_set(record.get(), "error", error_value.get());
+        if !JsValue::from_bits(error_value.get().to_bits()).is_undefined() {
+            p::record_set(record.get(), "error", error_value.get());
+            p::record_set(state.get(), "closeError", error_value.get());
+        }
         p::record_set(
             record.get(),
             "hadHandle",
@@ -1585,6 +1609,7 @@ pub(crate) fn read(owner: f64, size: f64) -> f64 {
             if count == 0 {
                 return None;
             }
+            fields.did_read = true;
             let mut bytes = buffer.drain(..count).collect::<Vec<u8>>();
             let Some(tag) = fields.encoding else {
                 return Some((bytes, None));
@@ -1708,6 +1733,12 @@ pub(crate) fn set_ref(owner: f64, referenced: bool) -> f64 {
     owner.get()
 }
 
+/// `bytesWritten`: what the transport took and what still waits for it.
+fn accepted_bytes(fields: &p::SocketFields) -> u64 {
+    let held = fields.held_tls_writes.iter().map(|write| write.0.len());
+    fields.submitted + (fields.cork_bytes.len() + held.sum::<usize>()) as u64
+}
+
 pub(crate) fn get(owner: f64, key: &str) -> f64 {
     let scope = TransientRootScope::enter();
     let owner = scope.root_nanbox(owner);
@@ -1716,6 +1747,20 @@ pub(crate) fn get(owner: f64, key: &str) -> f64 {
     let state = scope.root_nanbox(state(owner.get()));
     if key == "destroyed" {
         return p::record_get(state.get(), key);
+    }
+    if key == "errored" {
+        let error = p::record_get(state.get(), "closeError");
+        return if JsValue::from_bits(error.to_bits()).is_undefined() {
+            f64::from_bits(JsValue::NULL.bits())
+        } else {
+            error
+        };
+    }
+    if key == "readableAborted" {
+        let gone = JsValue::from_bits(p::record_get(state.get(), "destroyed").to_bits()).to_bool();
+        let ended =
+            gone && JsValue::from_bits(get(owner.get(), "readableEnded").to_bits()).to_bool();
+        return f64::from_bits(JsValue::from_bool(gone && !ended).bits());
     }
     if key == "writableHighWaterMark" || key == "readableHighWaterMark" {
         return HIGH_WATER_MARK as f64;
@@ -1734,6 +1779,10 @@ pub(crate) fn get(owner: f64, key: &str) -> f64 {
         Text(String),
         Cached,
     }
+    let last_flag = |flag| {
+        let set = LastFlow::of(state.get()).has(flag);
+        Scalar::Value(f64::from_bits(JsValue::from_bool(set).bits()))
+    };
     // SAFETY: The retained link belongs to this agent; projection checks family/open lifecycle, and
     // field/core access ends before allocation or JS.
     let value = unsafe {
@@ -1761,9 +1810,8 @@ pub(crate) fn get(owner: f64, key: &str) -> f64 {
                     },
                     "writableNeedDrain" => bool_value(fields.need_drain),
                     "bytesRead" => Scalar::Value(fields.bytes_read as f64),
-                    "bytesWritten" => Scalar::Value(
-                        fields.bytes_written.saturating_add(fields.queued as u64) as f64,
-                    ),
+                    "bytesWritten" => Scalar::Value(accepted_bytes(fields) as f64),
+                    "readableDidRead" => bool_value(fields.did_read),
                     "bufferSize" if !fields.opened && !fields.connecting => {
                         Scalar::Value(p::undefined())
                     }
@@ -1835,6 +1883,25 @@ pub(crate) fn get(owner: f64, key: &str) -> f64 {
                 "writableLength" | "writableCorked" | "readableLength" => Scalar::Value(0.0),
                 "readyState" => Scalar::Text("closed".into()),
                 "bufferSize" => Scalar::Value(p::undefined()),
+                "readableEnded" => last_flag(LastFlow::READ_ENDED),
+                "writableEnded" => last_flag(LastFlow::WRITE_ENDED),
+                "writableFinished" => last_flag(LastFlow::FINISHED),
+                "readableDidRead" => last_flag(LastFlow::DID_READ),
+                "readableFlowing" => {
+                    let last = LastFlow::of(state.get());
+                    Scalar::Value(f64::from_bits(
+                        if last.has(LastFlow::FLOWING_SET) {
+                            JsValue::from_bool(last.has(LastFlow::FLOWING))
+                        } else {
+                            JsValue::NULL
+                        }
+                        .bits(),
+                    ))
+                }
+                "readableEncoding" => match LastFlow::of(state.get()).encoding() {
+                    Some(name) => Scalar::Text(name.into()),
+                    None => Scalar::Value(f64::from_bits(JsValue::NULL.bits())),
+                },
                 _ => Scalar::Cached,
             },
         }

@@ -137,7 +137,22 @@ pub(super) unsafe fn headers_store_of_init(init: f64) -> HeadersStore {
 
 unsafe fn header_init_string(value: f64) -> String {
     let ptr = perry_runtime::value::js_jsvalue_to_string(value);
-    string_from_header(ptr as *const StringHeader).unwrap_or_default()
+    byte_string(string_from_header(ptr as *const StringHeader).unwrap_or_default())
+}
+
+/// Web IDL's conversion to a ByteString, of a value that is a string already.
+pub(super) fn byte_string(text: String) -> String {
+    if !text.is_ascii() {
+        let mut units = text.encode_utf16().enumerate();
+        if let Some((index, unit)) = units.find(|(_, unit)| *unit > 0xff) {
+            let message = format!(
+                "Cannot convert argument to a ByteString because the character at index {index} \
+                 has a value of {unit} which is greater than 255."
+            );
+            unsafe { throw_fetch_type_error(&message) };
+        }
+    }
+    text
 }
 
 unsafe fn headers_init_type_error(message: &str) -> ! {
@@ -258,6 +273,7 @@ fn read_headers_record_entries(
                 continue;
             }
             let key = string_from_header(key_ptr as *const StringHeader).unwrap_or_default();
+            let key = byte_string(key);
             let val_value = perry_runtime::js_object_get_field_by_name_f64(
                 obj_handle.get_raw_const_ptr::<perry_runtime::ObjectHeader>(),
                 key_ptr,
@@ -324,6 +340,7 @@ unsafe fn read_proxy_record_entries(
             continue;
         }
         let name = string_from_header(key_ptr as *const StringHeader).unwrap_or_default();
+        let name = byte_string(name);
         let value = perry_runtime::proxy_hooks::proxy_get(
             proxy_handle.get_nanbox_f64(),
             key.get_nanbox_f64(),
