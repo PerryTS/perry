@@ -63,8 +63,17 @@ pub(crate) unsafe fn array_object_flags_resolved(arr: *const ArrayHeader) -> u16
 /// `arr` must satisfy [`array_object_flags_resolved`]'s contract.
 #[inline(always)]
 pub(crate) unsafe fn array_has_plain_shape_resolved(arr: *const ArrayHeader) -> bool {
+    array_has_default_prototype_resolved(arr) && (*arr).named.is_null()
+}
+
+/// Is the array's prototype `%Array.prototype%`?
+///
+/// # Safety
+///
+/// `arr` must satisfy [`array_object_flags_resolved`]'s contract.
+#[inline(always)]
+pub(crate) unsafe fn array_has_default_prototype_resolved(arr: *const ArrayHeader) -> bool {
     array_object_flags_resolved(arr) & crate::gc::GC_ARRAY_CUSTOM_PROTO == 0
-        && (*arr).named.is_null()
 }
 
 /// Does the array own any property beyond its elements? Its named layout
