@@ -411,29 +411,7 @@ fn is_undefined(value: f64) -> bool {
     value.to_bits() == super::TAG_UNDEFINED
 }
 
-/// The bytes of a string value (heap or inline), handed to `f`; `None` for
-/// any other value (a symbol, a number to be coerced).
-fn with_string_bytes<R>(key: f64, f: impl FnOnce(&[u8]) -> R) -> Option<R> {
-    let value = JSValue::from_bits(key.to_bits());
-    if value.is_string() {
-        let ptr = value.as_string_ptr();
-        if ptr.is_null() {
-            return None;
-        }
-        // SAFETY: a string value's pointer names a live string header whose
-        // payload follows it.
-        let bytes = unsafe {
-            std::slice::from_raw_parts(crate::string::string_data(ptr), (*ptr).byte_len as usize)
-        };
-        return Some(f(bytes));
-    }
-    if value.is_short_string() {
-        let mut buf = [0u8; crate::value::SHORT_STRING_MAX_LEN];
-        let n = value.short_string_to_buf(&mut buf);
-        return Some(f(&buf[..n]));
-    }
-    None
-}
+use crate::string::with_string_bytes;
 
 /// `target[name]` answered by the shapes: an ordinary data property on the
 /// chain, or a definite miss at a null `[[Prototype]]`. `None` when the

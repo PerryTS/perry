@@ -29,28 +29,10 @@ pub extern "C" fn js_proto_key_guard_arm() {
     ARMED.store(true, Relaxed);
 }
 
-/// Is `key` (a NaN-boxed value) the string `"__proto__"`? A short string
-/// holds at most `SHORT_STRING_MAX_LEN` (5) bytes, so only a heap string can
-/// spell it: its tag, then its length, then its bytes. GC leaf.
+/// The computed key is compared without allocating, including for inline strings.
 #[inline]
 pub(crate) fn key_is_proto(key: f64) -> bool {
-    let bits = key.to_bits();
-    if !crate::value::is_heap_string_bits(bits) {
-        return false;
-    }
-    let ptr = (bits & crate::value::POINTER_MASK) as *const crate::StringHeader;
-    if ptr.is_null() {
-        return false;
-    }
-    // SAFETY: a STRING_TAG word names a live heap string header whose
-    // payload follows it (`string::StringHeader` ABI pin).
-    unsafe {
-        if (*ptr).utf16_len != 9 || (*ptr).byte_len != 9 {
-            return false;
-        }
-        let data = (ptr as *const u8).add(std::mem::size_of::<crate::StringHeader>());
-        std::slice::from_raw_parts(data, 9) == b"__proto__"
-    }
+    crate::string::with_string_bytes(key, |bytes| bytes == b"__proto__").unwrap_or(false)
 }
 
 crate::cteval!(pure);
