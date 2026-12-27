@@ -7,7 +7,8 @@ use super::*;
 /// stores (`fields`; under an unknown key `named_any`, whose values its
 /// named keys read, apart from its elements in `field_any`; another
 /// unit's named stores, `cell_arrs`; an accessor); no `__proto__`
-/// relink, no hard operation and no escape gives unknown code the array. The key is
+/// relink, no other prototype from its new target (`birth_proto_kept`), no
+/// hard operation and no escape gives unknown code the array. The key is
 /// no index, not `length` and no private name; [[Get]] is OrdinaryGet
 /// (10.1.8.1) and walks `%Array.prototype%` and `%Object.prototype%`,
 /// whose descriptions lack it, and no write reaches either under it
@@ -37,6 +38,7 @@ pub(in crate::derive) fn array_absent(m: &Model, t: Tok, key: &str, a: Atom) -> 
         && m.accessor_keys.get(&t).is_none_or(|k| k.is_empty())
         && m.tmpls[tm as usize].accessor_keys.is_empty()
         && !m.super_relink.contains(&t)
+        && m.birth_proto_kept(t)
         && !m.hard.contains_key(&t)
         && !m.is_escaped(t)
         && family_absent(m, crate::builtins::NativeFamily::Array, key, a)
@@ -140,6 +142,10 @@ pub(in crate::derive) fn prim_absent(
 /// collection's entries and a Buffer's bytes are internal data. Only an
 /// applied property store on this receiver can shadow the member: an
 /// own definition, or [[Set]] where the inherited descriptor allows it.
+///
+/// An object of any of these families must also still inherit from the
+/// prototype it was born with (`Model::birth_proto_kept`): another one may
+/// hold the key, or not lead to the family's prototype at all.
 pub(in crate::derive) fn native_own_free(
     m: &Model,
     fam: crate::builtins::NativeFamily,
@@ -153,6 +159,13 @@ pub(in crate::derive) fn native_own_free(
             !nd.dropped() && nd.pts.is_empty() && nd.prim == 0
         })
     };
+    let primitive = matches!(
+        fam,
+        NativeFamily::Str | NativeFamily::Num | NativeFamily::Bool | NativeFamily::BigInt
+    );
+    if !primitive && !m.birth_proto_kept(t) {
+        return false;
+    }
     match fam {
         // A primitive owns no property ToObject's wrapper would not get
         // from its prototype (a Number wrapper owns no string key).

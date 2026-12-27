@@ -1457,6 +1457,29 @@ impl Model {
                 && self.birth_protos.get(&t).is_some_and(|v| v.contains(&p)))
     }
 
+    /// Is the [[Prototype]] of builtin object `t` the one it was born with?
+    /// Every value of its prototype node is a [`Model::collapsed_end`] of
+    /// `t`. A builtin constructor gives its object the `prototype` of the
+    /// new target (OrdinaryCreateFromConstructor, ECMA-262 10.1.13), so an
+    /// object no operation relinks (`super_relink`) may still inherit from
+    /// another object. A prototype node nothing asked for has no value but
+    /// the birth one; `%Object.prototype%` given as a prototype adds ⊤
+    /// (`Cons::ProtoGiven`), which is no birth prototype. The answer goes
+    /// from true to false only, as the node grows.
+    pub(crate) fn birth_proto_kept(&self, t: Tok) -> bool {
+        self.birth_proto_sabotage
+            || self.proto_node.get(&t).is_none_or(|&n| {
+                let nd = &self.nodes[n as usize];
+                !nd.dropped()
+                    && nd.prim == 0
+                    && nd
+                        .pts
+                        .to_sorted()
+                        .into_iter()
+                        .all(|p| self.collapsed_end(t, p))
+            })
+    }
+
     pub fn proto_node(&mut self, t: Tok) -> NodeId {
         #[cfg(test)]
         if self.packet_scope.is_some() && self.packet_protocol_depth == 0 {

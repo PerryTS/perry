@@ -21,7 +21,8 @@
 //!   `IndexUpdate` or `PutValueSet` by its element offset): at every copy,
 //!   and every summary instance's copy of it, the receiver holds only plain
 //!   program Arrays (no ⊤, no marker, no escaped or foreign Array, none
-//!   with an accessor or a named key defined on it) or only Strings, and the
+//!   with an accessor or a named key defined on it, none with another
+//!   prototype than the one it was born with) or only Strings, and the
 //!   key holds only Numbers (ToPropertyKey runs nothing); no unit solved a
 //!   native-prototype write and no accessor sits on `Object.prototype`, so
 //!   no index accessor is on the Arrays' chain. These are the conditions
@@ -129,6 +130,10 @@ pub(crate) fn not_plain_arrays(m: &Model, n: NodeId) -> Option<&'static str> {
         }
         if owner_metadata_written(m, tm) || m.accessor_keys.get(&t).is_some_and(|k| !k.is_empty()) {
             return Some("receiver:defined-key");
+        }
+        // Another prototype may hold an index accessor.
+        if !m.birth_proto_kept(t) {
+            return Some("receiver:other-prototype");
         }
     }
     None
