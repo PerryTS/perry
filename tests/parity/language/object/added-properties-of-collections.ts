@@ -43,7 +43,21 @@ for (const [kind, make] of kinds) {
   result.toJSON = () => { calls++; return "again"; };
   const holder = { toJSON: () => result };
   console.log(kind, "| result |", JSON.stringify(holder), JSON.stringify([holder], null, 1), JSON.stringify(holder, (_, v) => v), JSON.stringify(holder, ["a"]), calls);
+  const empty = make();
+  empty[""] = 42; empty.x = 1;
+  console.log(kind, "| empty name |", JSON.stringify(Object.values(empty)), JSON.stringify(Object.entries(empty)), JSON.stringify(empty));
+  const shown = make();
+  Object.defineProperty(shown, "g", { enumerable: true, get() { Object.defineProperty(shown, "later", { enumerable: true }); Object.defineProperty(shown, "last", { enumerable: false }); return 0; } });
+  Object.defineProperty(shown, "later", { value: 1, enumerable: false, configurable: true });
+  shown.last = 2;
+  console.log(kind, "| shown |", JSON.stringify(Object.entries(shown)), Object.keys(shown).join());
   const circular = make();
   circular.self = circular;
   console.log(kind, "| circular |", attempt(() => JSON.stringify(circular)));
 }
+// The same reads on an object of the platform.
+const headers: any = new Headers();
+headers[""] = 1;
+Object.defineProperty(headers, "g", { enumerable: true, configurable: true, get() { delete headers.later; return this === headers; } });
+headers.later = 1; headers.last = 2;
+console.log("Headers |", JSON.stringify(Object.entries(headers)), JSON.stringify(Object.values(headers)));

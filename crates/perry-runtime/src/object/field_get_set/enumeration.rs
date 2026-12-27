@@ -992,42 +992,72 @@ enum HandleEnum {
 /// for a Date, Error, Map, Set, Promise or Temporal value, whose added
 /// properties live outside an `ObjectHeader`.
 ///
-/// Reuses `js_object_keys_value`'s own-key list (so all three agree on what the
-/// value owns) and reads each value back through the ordinary dynamic property
-/// get, including a `defineProperty` getter. The getter can collect, so every
-/// address is read from its root, and it can delete or hide a later key, which
-/// EnumerableOwnProperties (ECMA-262 7.3.23) then skips.
+/// The keys are those of `js_object_keys_value` (so all three agree on what the
+/// value owns), and each value is read back through the ordinary dynamic
+/// property get. A getter can collect, so every address is read from its root.
+/// It can also delete, hide or show a later key: with a getter among the
+/// properties the list is of all own keys, and each is asked for its
+/// enumerability when its turn comes (EnumerableOwnProperties, ECMA-262 7.3.23).
 fn own_values_or_entries(value: f64, what: HandleEnum) -> *mut ArrayHeader {
     let scope = crate::gc::RuntimeHandleScope::new();
     let source = scope.root_nanbox_f64(value);
+    let added = |name: &[u8]| {
+        !JSValue::from_bits(value.to_bits()).is_handle()
+            || std::str::from_utf8(name).is_ok_and(|name| {
+                crate::object::handle_expando::handle_expando_has(
+                    JSValue::from_bits(value.to_bits()).as_handle() as i64,
+                    name,
+                )
+            })
+    };
+    let has_getter = unsafe { has_added_getter(value) };
     let keys = scope.root_raw_const_ptr(js_object_keys_value(value));
-    let n = keys.with_const_ptr::<ArrayHeader, _>(|keys| crate::array::js_array_length(keys));
-    let out = scope.root_raw_mut_ptr(crate::array::js_array_alloc(n));
+    // Where each key is, and whether to ask for its enumerability.
+    let mut places: Vec<(bool, u32)> = Vec::new();
+    let mut list = |keys: &crate::gc::RuntimeHandle<'_>, take_added: bool| {
+        let n = keys.with_const_ptr::<ArrayHeader, _>(|keys| crate::array::js_array_length(keys));
+        for i in 0..n {
+            let key =
+                keys.with_const_ptr::<ArrayHeader, _>(|keys| crate::array::js_array_get(keys, i));
+            let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+            // SAFETY: a live key, read before anything can collect.
+            let name = unsafe { crate::string::js_string_key_bytes(key, &mut scratch) };
+            if name.is_some_and(|name| !has_getter || added(name) == take_added) {
+                places.push((has_getter && take_added, i));
+            }
+        }
+    };
+    list(&keys, false);
+    let all = scope.root_raw_const_ptr(if has_getter {
+        crate::value::js_nanbox_get_pointer(
+            super::super::descriptors::js_object_get_own_property_names(source.get_nanbox_f64()),
+        ) as *const ArrayHeader
+    } else {
+        std::ptr::null()
+    });
+    if has_getter {
+        list(&all, true);
+    }
+    let out = scope.root_raw_mut_ptr(crate::array::js_array_alloc(places.len() as u32));
     let push = |array: &crate::gc::RuntimeHandle<'_>, value: f64| {
         let grown = array
             .with_mut_ptr::<ArrayHeader, _>(|array| crate::array::js_array_push_f64(array, value));
         array.set_raw_mut_ptr(grown);
     };
-    let has_getter = !JSValue::from_bits(value.to_bits()).is_handle()
-        && !super::super::accessor_descriptor_keys_for_obj(
-            (source.get_nanbox_u64() & crate::value::POINTER_MASK) as usize,
-        )
-        .is_empty();
-    for i in 0..n {
+    for (ask, at) in places {
         let step = crate::gc::RuntimeHandleScope::new();
-        let key = keys.with_const_ptr::<ArrayHeader, _>(|keys| crate::array::js_array_get(keys, i));
-        let key = step.root_nanbox_u64(key.bits());
+        let key = if ask { &all } else { &keys }
+            .with_const_ptr::<ArrayHeader, _>(|keys| crate::array::js_array_get(keys, at));
         let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
-        let name = unsafe {
-            crate::string::js_string_key_bytes(
-                JSValue::from_bits(key.get_nanbox_u64()),
-                &mut scratch,
-            )
-        };
-        let Some(name) = name.map(<[u8]>::to_vec) else {
+        // SAFETY: a live key, read before anything can collect.
+        let Some(mut name) =
+            (unsafe { crate::string::js_string_key_bytes(key, &mut scratch) }).map(<[u8]>::to_vec)
+        else {
             continue;
         };
-        if has_getter
+        let length = name.len();
+        let key = step.root_nanbox_u64(key.bits());
+        if ask
             && !unsafe {
                 super::super::assign::own_property_is_enumerable(
                     source.get_nanbox_f64(),
@@ -1037,11 +1067,13 @@ fn own_values_or_entries(value: f64, what: HandleEnum) -> *mut ArrayHeader {
         {
             continue;
         }
+        // The read takes a name of length 0 for a C string.
+        name.push(0);
         let read = step.root_nanbox_f64(unsafe {
             crate::value::js_dynamic_object_get_property(
                 source.get_nanbox_f64(),
                 name.as_ptr() as *const i8,
-                name.len(),
+                length,
             )
         });
         match what {
@@ -1058,6 +1090,23 @@ fn own_values_or_entries(value: f64, what: HandleEnum) -> *mut ArrayHeader {
         }
     }
     out.with_mut_ptr::<ArrayHeader, _>(|out| out)
+}
+
+/// Is a getter among the properties that a program added to `value`, a native
+/// handle or a cell with a property bag?
+///
+/// # Safety
+/// `value` is a live value.
+unsafe fn has_added_getter(value: f64) -> bool {
+    let value = JSValue::from_bits(value.to_bits());
+    let bag = if value.is_handle() {
+        crate::object::handle_expando::handle_property_bag(value.as_handle() as i64)
+    } else {
+        super::super::exotic_expando::property_bag(value.reference_payload())
+    };
+    !bag.is_null()
+        && super::super::key_attrs::object_summary(bag) & super::super::key_attrs::SUMMARY_ACCESSOR
+            != 0
 }
 
 /// Tag-dispatching `Object.entries(value)` — see [`js_object_keys_value`].
