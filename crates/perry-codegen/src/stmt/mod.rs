@@ -35,6 +35,8 @@ mod const_array_walk;
 #[cfg(test)]
 mod const_array_walk_tests;
 #[cfg(test)]
+mod constant_loop_read_tests;
+#[cfg(test)]
 mod contents_stable_ir_tests;
 mod counter_range;
 pub(crate) mod eh_actions;
@@ -53,6 +55,8 @@ mod held_len;
 mod if_stmt;
 pub(crate) mod indexed_owner_loop;
 mod iterator_record;
+#[cfg(test)]
+mod known_value_tests;
 mod let_buffer_views;
 mod let_object_facts;
 mod let_scalar_new;
@@ -238,7 +242,7 @@ fn lower_stmts_from(
     // The list's frame of cell roots its direct statements initialize
     // (`binding_cell::ReadyCellRoots`).
     ctx.ready_cell_roots.push_list();
-    ctx.numeric_order_ready.push_list();
+    ctx.initialized_lets.push_list();
     crate::verify_facts::life::list_begin(ctx, stmts);
     crate::verify_facts::life_measure::list_begin(ctx, stmts);
     let iom = crate::expr::int_or_miss::list_enter(ctx, stmts);
@@ -264,7 +268,7 @@ fn lower_stmts_from(
     end_var_proofs(ctx, stmts);
     let_buffer_views::end_views_of_only_stores(ctx, stmts);
     ctx.ready_cell_roots.pop_list();
-    ctx.numeric_order_ready.pop_list();
+    ctx.initialized_lets.pop_list();
     lowered
 }
 
@@ -445,8 +449,13 @@ fn lower_stmts_list(
             id, init: Some(_), ..
         } = &stmts[i]
         {
-            ctx.numeric_order_ready.note_stored(*id);
-            ctx.numeric_order_ready.settle([*id]);
+            ctx.initialized_lets.note_stored(*id);
+            ctx.initialized_lets.settle([*id]);
+            if let Some(flag) = ctx.declared_flags.get(id).cloned()
+                && !ctx.block().is_terminated()
+            {
+                ctx.block().store(crate::types::I1, "true", &flag);
+            }
         }
         if let [Stmt::Let { id, .. }, next, ..] = &stmts[i..] {
             if indexed_owner_loop::is_var_head(&stmts[i], next) {

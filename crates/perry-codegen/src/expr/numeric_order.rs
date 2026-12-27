@@ -23,7 +23,7 @@ pub(super) fn numeric_order(ctx: &FnCtx<'_>, comparator: &Expr) -> Option<Numeri
                 crate::facts_consumed::used();
                 // FVA closes the values, not the temporal dead zone. A direct
                 // enclosing statement must also have initialized this binding.
-                if !ctx.numeric_order_ready.is_ready(*local) {
+                if !ctx.initialized_lets.is_ready(*local) {
                     return None;
                 }
                 (body.func_id, body.closure)
@@ -48,9 +48,9 @@ pub(crate) fn parameters_ready(ctx: &mut FnCtx<'_>, params: &[perry_hir::Param])
     {
         return;
     }
-    ctx.numeric_order_ready.push_list();
+    ctx.initialized_lets.push_list();
     for param in params {
-        ctx.numeric_order_ready.note_stored(param.id);
-        ctx.numeric_order_ready.settle([param.id]);
+        ctx.initialized_lets.note_stored(param.id);
+        ctx.initialized_lets.settle([param.id]);
     }
 }

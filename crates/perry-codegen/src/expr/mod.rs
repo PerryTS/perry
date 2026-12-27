@@ -362,6 +362,8 @@ mod call_return_array_index_tests;
 #[cfg(test)]
 mod call_spread_rooting_tests;
 #[cfg(test)]
+mod constant_key_store_tests;
+#[cfg(test)]
 mod issue7628_rooting_tests;
 #[cfg(test)]
 mod readonly_collection_tests;
@@ -467,8 +469,13 @@ pub(crate) struct FnCtx<'a> {
     pub for_in: crate::expr::logical_collections::for_in_live::ForInSlots,
     pub numeric_order_functions: &'a [perry_hir::Function],
     pub numeric_order_closures: &'a [(u32, Expr)],
-    /// Lexical initialization dominance for closed callee reads.
-    pub numeric_order_ready: crate::stmt::binding_cell::ReadyCellRoots,
+    /// The bindings whose declaration ran before the code being lowered: a
+    /// direct statement of an enclosing statement list of this function.
+    pub initialized_lets: crate::stmt::binding_cell::ReadyCellRoots,
+    /// The `i1` slot of each binding that a `case` being lowered declares and
+    /// that can be read early: whether its declaration has run in this
+    /// execution of the `switch` (`tdz_module_check::emit_is_declared`).
+    pub declared_flags: std::collections::HashMap<u32, String>,
     /// wpfacts slice 2: this module's elision facts (`expr/wpfacts_access.rs`).
     pub wpfacts: std::sync::Arc<crate::codegen::ElisionFacts>,
     /// Object model step 5 (case 2c): the program's key colouring

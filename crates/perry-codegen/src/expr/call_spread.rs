@@ -505,9 +505,8 @@ fn lower_call_spread(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                         (true, false) => None,
                     };
                     if let Some((fixed, rest, arguments)) = abi {
-                        if matches!(callee.as_ref(), Expr::LocalGet(_)) {
-                            // The read throws when the declaration has not run.
-                            lower_expr(ctx, callee)?;
+                        if let Expr::LocalGet(id) = callee.as_ref() {
+                            super::tdz_module_check::lower_read_of_known_local(ctx, *id)?;
                         }
                         return crate::lower_call::property_get::lower_function_spread_call(
                             ctx, &fname, args, fixed, rest, arguments,
