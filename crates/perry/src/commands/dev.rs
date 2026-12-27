@@ -325,6 +325,14 @@ fn build_once(
     if let Some(summary) = summary {
         eprintln!("  {} session: {summary}", paint("•", "dim", use_color));
     }
+    let compiled = result.as_ref().is_ok_and(|built| {
+        built
+            .codegen_cache_stats
+            .is_none_or(|(_, misses, ..)| misses > 0)
+    });
+    if compiled {
+        session.return_freed_once();
+    }
     if let Some(large) = session.forget_if_large() {
         eprintln!("  {} {large}", paint("•", "dim", use_color));
     }

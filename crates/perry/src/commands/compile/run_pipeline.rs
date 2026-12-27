@@ -113,7 +113,9 @@ pub fn run_in_session(
     use_color: bool,
     verbose: u8,
 ) -> Result<CompileResult> {
-    let DevSession { parse_cache, walks } = session;
+    let DevSession {
+        parse_cache, walks, ..
+    } = session;
     let walks = (!args.type_check && dev_session::is_on()).then_some(walks);
     run(args, Some(parse_cache), walks, format, use_color, verbose)
 }

@@ -78,7 +78,7 @@ fn resident() -> Option<u64> {
 
 /// Return memory the allocators hold but nobody uses to the system: the
 /// compiler's own, and the C library's, which LLVM allocates from.
-fn return_freed() {
+pub(super) fn return_freed() {
     #[cfg(all(unix, target_pointer_width = "64", not(test)))]
     {
         unsafe extern "C" {
