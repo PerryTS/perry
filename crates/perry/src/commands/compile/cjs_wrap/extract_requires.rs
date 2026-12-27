@@ -182,6 +182,7 @@ pub fn extract_require_aliases_with_ranges(source: &str) -> Vec<(String, String,
     )
     .unwrap();
     let bytes = source.as_bytes();
+    let code = super::detect::CodeText::of(source);
     let mut seen = Vec::new();
     let mut out = Vec::new();
     for cap in re.captures_iter(source) {
@@ -213,6 +214,9 @@ pub fn extract_require_aliases_with_ranges(source: &str) -> Vec<(String, String,
             // The single-line form `var a = require('x'), b = 42;` never
             // matched in the first place (`\s*(?:;|$)` rejects the `,`), so
             // this check only affects the multi-line style.
+            if !code.holds(whole.range()) {
+                continue;
+            }
             let mut p = whole.end();
             while p < bytes.len() && (bytes[p] as char).is_whitespace() {
                 p += 1;

@@ -531,7 +531,11 @@ fn wrap_form(
     // a downstream `class Memory extends RateLimiterAbstract { constructor(o){
     // super(o); ... } }` silently no-ops the parent constructor. The fix
     // mirrors the declaration-form path that v0.5.839 already wired up.
-    if let Some(rewritten) = rewrite_module_exports_class_expression(source_cow.as_ref()) {
+    let mut top_level = TopLevel::of(source_cow.as_ref(), source_path).unwrap_or_default();
+    if let Some(rewritten) =
+        rewrite_module_exports_class_expression(source_cow.as_ref(), &top_level)
+    {
+        top_level = TopLevel::of(&rewritten, source_path).unwrap_or_default();
         source_cow = Cow::Owned(rewritten);
     }
     let source: &str = source_cow.as_ref();
@@ -580,157 +584,6 @@ fn wrap_form(
         })
         .cloned()
         .collect();
-    // Issue #652: hoist top-level `class X { ... }` declarations OUT of the
-    // IIFE so the consumer's `import { X } from "pkg"` resolves to the real
-    // class instead of a runtime property access on `_cjs.X`.
-    //
-    // Pre-fix the cjs_wrap left every class inside the IIFE body. Perry's
-    // HIR then sees `MiniPool` as `exported: false` (it's nested in a
-    // closure body), and the consumer-side resolver couldn't find the
-    // class. Calling `new MiniPool(...)` produced an empty instance with
-    // no fields and no methods — typeof p.query was undefined, p.url was
-    // undefined.
-    //
-    // The hoisted classes still get `exports.X = X` set inside the IIFE
-    // body, so the default-export `_cjs` shape (`_cjs.X`) keeps working.
-    // We replace the hoisted-class names in `named_exports` with direct
-    // re-exports `export { X }` instead of `export const X = _cjs.X`,
-    // so the import resolves to the class declaration directly.
-    //
-    // R-LITCONST: the hoisted block also declares module-scope copies of the
-    // factory's literal consts its classes and helpers read
-    // (`hoisted_const_names`). The flat emission (#4933 below) runs the body
-    // itself at module scope, where a copy would redeclare the original, so a
-    // module that takes that path is hoisted without the copies; the copies
-    // only ever hoist more, so its default class stays unhoisted either way.
-    let flat_candidate = extract_single_module_exports_assignment(source)
-        .filter(|name| top_level_class_names(source).iter().any(|c| c == name) && !body_function);
-    // R-CJS-FLAT (`flat`): in a CommonJS-closed program an eligible module
-    // (E1, E2 here; E3 once its module scope is known) is emitted flat. Its
-    // import surface is the factory form's: a class the factory form would
-    // hoist is exported directly (`export_class_names`) from its module-scope
-    // declaration, hoisted or not.
-    let closed_flat = closed_program
-        && !body_function
-        && !super::flat::reads_top_level_receiver(source, source_path);
-    // An alias the body declares again stays in the body (#17758), and so does
-    // a class that reads it.
-    let (kept_aliases, raw_aliases): (Vec<_>, Vec<_>) = extract_require_aliases_with_ranges(source)
-        .into_iter()
-        .partition(|(alias, _, _)| require_sites.redeclared.contains(alias));
-    let kept_aliases: Vec<String> = kept_aliases
-        .into_iter()
-        .map(|(alias, _, _)| alias)
-        .collect();
-    let (
-        hoisted_class_block,
-        hoisted_class_names,
-        source_without_hoists,
-        hoisted_const_names,
-        export_class_names,
-    ) = {
-        let hoisted =
-            extract_top_level_class_decls_with_exports(source, &plain_exports, &kept_aliases, true);
-        let flat_hoist =
-            closed_flat || matches!(&flat_candidate, Some(name) if !hoisted.1.contains(name));
-        if flat_hoist {
-            let (block, names, without, consts) = extract_top_level_class_decls_with_exports(
-                source,
-                &plain_exports,
-                &kept_aliases,
-                false,
-            );
-            let export_names = if closed_flat {
-                hoisted.1
-            } else {
-                names.clone()
-            };
-            (block, names, without, consts, export_names)
-        } else {
-            let (block, names, without, consts) = hoisted;
-            (block, names.clone(), without, consts, names)
-        }
-    };
-
-    // Issue #665 (third pass): for each spec that has a unique CJS-side alias
-    // `var/const/let X = require('Y')`, use X as the import local name instead
-    // of `_req_N`. This lets compile.rs propagate class identity for X — the
-    // default-import handler registers `imported_class_ctors[X]`, and the
-    // codegen super-call dispatch at expr.rs:5094 then resolves a child
-    // class's `extends X` to the source module's standalone constructor.
-    //
-    // Without this, the wrap surfaced the alias only as a module-scope
-    // `const X = _req_N;`, which HIR sees as a plain Let aliasing an import
-    // — class identity for X is lost, so `class Child extends X { ctor(){
-    // super(o) } }` silently no-ops the parent constructor (the
-    // rate-limiter-flexible RateLimiterMemory ← RateLimiterAbstract shape).
-    //
-    // We only swap the import local name when the alias is "safe": a valid
-    // identifier that won't collide with the wrap's own bindings (`_cjs`,
-    // `module`, `exports`, `require`, `_req_*`) or with a hoisted class
-    // name. The first alias for each spec wins; subsequent aliases of the
-    // same spec keep their `const X = <chosen>;` form (handled below).
-
-    // Names this module will declare at MODULE scope as `export const X =
-    // _cjs.X;` (the `named_export_decls` set computed below). Adopting an
-    // alias whose name matches one of these is a self-collision: the wrap
-    // would emit BOTH `import X from '<spec>';` (the adopted alias import) and
-    // `export const X = _cjs.X;` — two module-scope bindings named `X`. HIR's
-    // resolver then binds the IIFE-body reference `X` (e.g. `const { ... } =
-    // X`) to the `export const`, whose value `_cjs.X` is `undefined` until the
-    // IIFE returns. This is the pino `const symbols = require('./lib/symbols')`
-    // + `module.exports.symbols = symbols` shape: the top-level
-    // `const { ...30 syms... } = symbols` destructure read `undefined` and
-    // threw `Cannot convert undefined or null to object` (pino.js:23).
-    //
-    // Refusing adoption keeps the spec on `_req_N`, so the original body line
-    // `const X = require('<spec>')` is NOT blanked, runs inside the IIFE, and
-    // binds an IIFE-LOCAL `X = _req_N` — distinct from the module-scope
-    // `export const X`. The body's `X` references resolve to the local; the
-    // export still surfaces the value. This mirrors how a destructured
-    // `const { ... } = require('<spec>')` spec (levels/constants/tools) already
-    // keeps `_req_N` and works. The collision set deliberately excludes
-    // re-export-via-require names (those become `export { _req_N as X };`, no
-    // module-scope `const X`) and hoisted-class names (already blocked below),
-    // so class-identity adoption (#665) is unaffected.
-    let export_const_collision_names: std::collections::HashSet<String> = {
-        let mut reexport_names: std::collections::HashSet<String> =
-            named_requires.iter().map(|(n, _)| n.clone()).collect();
-        for (name, _) in &object_literal_requires {
-            reexport_names.insert(name.clone());
-        }
-        plain_exports
-            .iter()
-            .cloned()
-            .filter(|n| !reexport_names.contains(n))
-            .filter(|n| !hoisted_class_names.contains(n))
-            .collect()
-    };
-
-    let alias_is_safe = |alias: &str| -> bool {
-        if alias.starts_with("_req_") || alias.starts_with("_lazyreq_") {
-            return false;
-        }
-        if matches!(alias, "_cjs" | "module" | "exports" | "require") {
-            return false;
-        }
-        if hoisted_class_names.iter().any(|c| c == alias) {
-            return false;
-        }
-        // Self-collision with a module-scope `export const <alias> = _cjs.<alias>;`
-        // (see `export_const_collision_names` above) — keep the spec on `_req_N`.
-        if export_const_collision_names.contains(alias) {
-            return false;
-        }
-        // #5006: a reassigned alias (`s = s.filter(...)`) must stay a real
-        // mutable local — adopting it into an immutable `import s from '...'`
-        // and blanking the declaration makes the reassignment unresolvable
-        // (`ReferenceError: s is not defined`, the signal-exit → ink wall).
-        if identifier_is_reassigned(source, alias) {
-            return false;
-        }
-        true
-    };
     // Specifiers whose every `require('S')` call site is conditional or inside
     // a function body. Computed up front because it also suppresses alias
     // ADOPTION below — a function-local `const dep = require('S')` is a
@@ -785,6 +638,126 @@ fn wrap_form(
             })
             .map(|(spec, _)| spec.clone()),
     );
+    // Issue #652: hoist top-level `class X { ... }` declarations OUT of the
+    // IIFE so the consumer's `import { X } from "pkg"` resolves to the real
+    // class instead of a runtime property access on `_cjs.X`.
+    //
+    // Pre-fix the cjs_wrap left every class inside the IIFE body. Perry's
+    // HIR then sees `MiniPool` as `exported: false` (it's nested in a
+    // closure body), and the consumer-side resolver couldn't find the
+    // class. Calling `new MiniPool(...)` produced an empty instance with
+    // no fields and no methods — typeof p.query was undefined, p.url was
+    // undefined.
+    //
+    // The hoisted classes still get `exports.X = X` set inside the IIFE
+    // body, so the default-export `_cjs` shape (`_cjs.X`) keeps working.
+    // We replace the hoisted-class names in `named_exports` with direct
+    // re-exports `export { X }` instead of `export const X = _cjs.X`,
+    // so the import resolves to the class declaration directly.
+    //
+    // R-LITCONST: the hoisted block also declares module-scope copies of the
+    // factory's literal consts its classes and helpers read
+    // (`hoisted_const_names`). The flat emission (#4933 below) runs the body
+    // itself at module scope, where a copy would redeclare the original, so a
+    // module that takes that path is hoisted without the copies; the copies
+    // only ever hoist more, so its default class stays unhoisted either way.
+    let flat_candidate = extract_single_module_exports_assignment(source)
+        .filter(|name| top_level.declares_class(name) && !body_function);
+    // R-CJS-FLAT (`flat`): in a CommonJS-closed program an eligible module
+    // (E1, E2 here; E3 once its module scope is known) is emitted flat. Its
+    // import surface is the factory form's: a class the factory form would
+    // hoist is exported directly (`export_class_names`) from its module-scope
+    // declaration, hoisted or not.
+    let closed_flat = closed_program
+        && !body_function
+        && !super::flat::reads_top_level_receiver(source, source_path);
+    // An alias the body declares again stays in the body (#17758), and so does
+    // a class that reads it.
+    let (kept_aliases, raw_aliases): (Vec<_>, Vec<_>) = extract_require_aliases_with_ranges(source)
+        .into_iter()
+        .partition(|(alias, _, _)| require_sites.redeclared.contains(alias));
+    let kept_aliases: Vec<String> = kept_aliases
+        .into_iter()
+        .map(|(alias, _, _)| alias)
+        .collect();
+    // Issue #665 (third pass): for each spec that has a unique CJS-side alias
+    // `var/const/let X = require('Y')`, use X as the import local name instead
+    // of `_req_N`. This lets compile.rs propagate class identity for X — the
+    // default-import handler registers `imported_class_ctors[X]`, and the
+    // codegen super-call dispatch at expr.rs:5094 then resolves a child
+    // class's `extends X` to the source module's standalone constructor.
+    //
+    // Without this, the wrap surfaced the alias only as a module-scope
+    // `const X = _req_N;`, which HIR sees as a plain Let aliasing an import
+    // — class identity for X is lost, so `class Child extends X { ctor(){
+    // super(o) } }` silently no-ops the parent constructor (the
+    // rate-limiter-flexible RateLimiterMemory ← RateLimiterAbstract shape).
+    //
+    // We only swap the import local name when the alias is "safe": a valid
+    // identifier that won't collide with the wrap's own bindings (`_cjs`,
+    // `module`, `exports`, `require`, `_req_*`) or with a hoisted class
+    // name. The first alias for each spec wins; subsequent aliases of the
+    // same spec keep their `const X = <chosen>;` form (handled below).
+
+    // Names this module will declare at MODULE scope as `export const X =
+    // _cjs.X;` (the `named_export_decls` set computed below). Adopting an
+    // alias whose name matches one of these is a self-collision: the wrap
+    // would emit BOTH `import X from '<spec>';` (the adopted alias import) and
+    // `export const X = _cjs.X;` — two module-scope bindings named `X`. HIR's
+    // resolver then binds the IIFE-body reference `X` (e.g. `const { ... } =
+    // X`) to the `export const`, whose value `_cjs.X` is `undefined` until the
+    // IIFE returns. This is the pino `const symbols = require('./lib/symbols')`
+    // + `module.exports.symbols = symbols` shape: the top-level
+    // `const { ...30 syms... } = symbols` destructure read `undefined` and
+    // threw `Cannot convert undefined or null to object` (pino.js:23).
+    //
+    // Refusing adoption keeps the spec on `_req_N`, so the original body line
+    // `const X = require('<spec>')` is NOT blanked, runs inside the IIFE, and
+    // binds an IIFE-LOCAL `X = _req_N` — distinct from the module-scope
+    // `export const X`. The body's `X` references resolve to the local; the
+    // export still surfaces the value. This mirrors how a destructured
+    // `const { ... } = require('<spec>')` spec (levels/constants/tools) already
+    // keeps `_req_N` and works. The collision set deliberately excludes
+    // re-export-via-require names (those become `export { _req_N as X };`, no
+    // module-scope `const X`) and hoisted-class names (already blocked below),
+    // so class-identity adoption (#665) is unaffected.
+    let export_const_collision_names: std::collections::HashSet<String> = {
+        let mut reexport_names: std::collections::HashSet<String> =
+            named_requires.iter().map(|(n, _)| n.clone()).collect();
+        for (name, _) in &object_literal_requires {
+            reexport_names.insert(name.clone());
+        }
+        plain_exports
+            .iter()
+            .cloned()
+            .filter(|n| !reexport_names.contains(n))
+            .collect()
+    };
+
+    let alias_is_safe = |alias: &str| -> bool {
+        if alias.starts_with("_req_") || alias.starts_with("_lazyreq_") {
+            return false;
+        }
+        if matches!(alias, "_cjs" | "module" | "exports" | "require") {
+            return false;
+        }
+        if top_level.declares_class(alias) {
+            return false;
+        }
+        // Self-collision with a module-scope `export const <alias> = _cjs.<alias>;`
+        // (see `export_const_collision_names` above) — keep the spec on `_req_N`.
+        if export_const_collision_names.contains(alias) {
+            return false;
+        }
+        // #5006: a reassigned alias (`s = s.filter(...)`) must stay a real
+        // mutable local — adopting it into an immutable `import s from '...'`
+        // and blanking the declaration makes the reassignment unresolvable
+        // (`ReferenceError: s is not defined`, the signal-exit → ink wall).
+        if identifier_is_reassigned(source, alias) {
+            return false;
+        }
+        true
+    };
     // Two specifiers naming one target (`./x` and `./x.js`) are one edge:
     // Node links a module into its requirer's `children` once per module,
     // so the flag and the edge function belong to the first specifier.
@@ -868,6 +841,65 @@ fn wrap_form(
             }
         }
     }
+
+    // The aliases that are module-scope bindings when a class hoists (see
+    // `import_aliases` below), so a hoisted class reads them too.
+    // The target of a static edge evaluates when the body's edge runs, so only
+    // the import's own binding, which is live, shows its value: a further
+    // alias of such a spec stays in the body.
+    let is_surfaced = |alias: &str, spec: &String| {
+        require_specs
+            .iter()
+            .position(|s| s == spec)
+            .is_some_and(|i| {
+                import_local_names[i] == alias
+                    || (edge_targets[i].is_none()
+                        && !lazy_specs.contains(spec)
+                        && !identifier_is_reassigned(source, alias))
+            })
+    };
+    let surfaced_aliases: Vec<(&str, std::ops::Range<usize>)> = raw_aliases
+        .iter()
+        .filter(|(alias, spec, _)| is_surfaced(alias, spec) && !plain_exports.contains(alias))
+        .map(|(alias, _, (start, end))| (alias.as_str(), *start..*end))
+        .collect();
+    let (
+        hoisted_class_block,
+        hoisted_class_names,
+        source_without_hoists,
+        hoisted_const_names,
+        export_class_names,
+    ) = {
+        let hoisted = extract_top_level_class_decls_with_exports(
+            source,
+            &top_level,
+            &plain_exports,
+            &kept_aliases,
+            &surfaced_aliases,
+            true,
+        );
+        let flat_hoist =
+            closed_flat || matches!(&flat_candidate, Some(name) if !hoisted.1.contains(name));
+        if flat_hoist {
+            let (block, names, without, consts) = extract_top_level_class_decls_with_exports(
+                source,
+                &top_level,
+                &plain_exports,
+                &kept_aliases,
+                &surfaced_aliases,
+                false,
+            );
+            let export_names = if closed_flat {
+                hoisted.1
+            } else {
+                names.clone()
+            };
+            (block, names, without, consts, export_names)
+        } else {
+            let (block, names, without, consts) = hoisted;
+            (block, names.clone(), without, consts, names)
+        }
+    };
 
     // A literal builtin `require` in the body reads its hoisted native
     // binding (#13296): the `require` function's arm returned that binding
@@ -1435,9 +1467,7 @@ fn wrap_form(
     // broken* (a top-level class that is the single `module.exports = X`
     // target but did not hoist), so working packages are unaffected.
     let flat_default_class = extract_single_module_exports_assignment(source).filter(|name| {
-        !hoisted_class_names.contains(name)
-            && top_level_class_names(source).iter().any(|c| c == name)
-            && !body_function
+        !hoisted_class_names.contains(name) && top_level.declares_class(name) && !body_function
     });
     let flat = closed_flat || flat_default_class.is_some();
 
@@ -1613,15 +1643,12 @@ fn wrap_form(
         // require(spec)` lines so they don't shadow the hoisted import (#1721).
         (String::new(), adopted_alias_strip_ranges)
     } else {
-        let aliases = raw_aliases.clone();
+        let aliases: Vec<_> = (raw_aliases.iter())
+            .filter(|(alias, spec, _)| is_surfaced(alias, spec))
+            .cloned()
+            .collect();
         let lines = aliases
             .iter()
-            // #5006: a reassigned alias must keep its mutable `var alias =
-            // require(...)` local in the IIFE body — never surface it as an
-            // immutable module-scope `const alias = _req_N;` (the const write
-            // would throw) nor strip its declaration below.
-            .filter(|(alias, _, _)| !identifier_is_reassigned(source, alias))
-            .filter(|(_, spec, _)| !lazy_specs.contains(spec))
             .filter_map(|(alias, spec, _range)| {
                 let idx = require_specs.iter().position(|s| s == spec)?;
                 // When the alias is already the spec's import local name
@@ -1639,9 +1666,6 @@ fn wrap_form(
             .join("\n");
         let ranges = aliases
             .into_iter()
-            .filter(|(_, spec, _)| require_specs.iter().any(|s| s == spec))
-            .filter(|(_, spec, _)| !lazy_specs.contains(spec))
-            .filter(|(alias, _, _)| !identifier_is_reassigned(source, alias))
             .map(|(_, _, range)| range)
             .collect::<Vec<_>>();
         (lines, ranges)
@@ -2003,23 +2027,6 @@ function __perry_require_static_{i}() {{
 }}
 "#
         );
-    }
-    // Hoisted classes run at module scope before the body: a target whose
-    // binding they can read is evaluated first, as before. That binding is an
-    // alias the wrap surfaced at module scope, whose declaration it blanked
-    // (`blanked_alias_ranges`); a function-local or conditional alias stays in
-    // the body, no class can read it, and its target loads when the body's
-    // edge runs. The edge in the body then only links it.
-    if !hoisted_class_block.is_empty() {
-        for i in 0..edge_targets.len() {
-            if edge_fn[i] == Some(i)
-                && raw_aliases.iter().any(|(_, spec, range)| {
-                    spec == &require_specs[i] && blanked_alias_ranges.contains(range)
-                })
-            {
-                let _ = writeln!(cjs_link_decls, "__perry_cjs_init(__perry_cjs_rec_{i});");
-            }
-        }
     }
     // Hoisted require helpers capture private factory cells whose entry value
     // is undefined. Lexical TDZ preallocations would block factory outlining.
